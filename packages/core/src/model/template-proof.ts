@@ -30,6 +30,7 @@ export function isTemplateProofCandidate(pr: PrFact): boolean {
   return pr.head.startsWith("template-sync/") || pr.labels.includes("template-sync");
 }
 
+// Cached delta and tree reads live with their SHAs, so rename the object or version the cache when their contents change.
 export function templateProofObject(
   repo: string,
   number: number | "viewer",
@@ -44,6 +45,7 @@ export function templateReadCurrent(
   records: readonly ReadRecord[] | undefined,
   object: string,
   source = TEMPLATE_REPO,
+  accept?: (record: ReadRecord) => boolean,
 ): boolean {
   const found = records?.filter((record) => record.source === source && record.object === object);
   if (!found?.length) return false;
@@ -54,7 +56,8 @@ export function templateReadCurrent(
       (record) =>
         record.failure === undefined &&
         record.retainedFrom === undefined &&
-        record.completeness.kind === "complete",
+        record.completeness.kind === "complete" &&
+        (accept?.(record) ?? true),
     );
 }
 

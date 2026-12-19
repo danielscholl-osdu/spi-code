@@ -214,7 +214,11 @@ it("returns eligible template merge rows while their saved evidence is fresh", a
     const object = (part: string) => `proof:${key}:${part}`;
     const objects = {
       pull: object("pull"),
-      delta: [object("delta")],
+      delta: [
+        object(`delta:${baseSha}:${pr.headSha}`),
+        object(`tree:${baseSha}`),
+        object(`tree:${pr.headSha}`),
+      ],
       rules: object("rules"),
       reviews: object("reviews"),
       checks: [object("checks"), object("statuses")],

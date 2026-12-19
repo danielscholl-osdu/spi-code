@@ -1,0 +1,1859 @@
+{
+  "sweep": {
+    "at": "2026-12-19T15:11:51.648Z",
+    "ms": 193412,
+    "calls": 284,
+    "errors": 0
+  },
+  "github": {
+    "at": "2026-12-19T15:12:21.940Z",
+    "data": {
+      "repos": {
+        "Azure/osdu-spi-crs-catalog": {
+          "repo": "Azure/osdu-spi-crs-catalog",
+          "url": "https://github.com/Azure/osdu-spi-crs-catalog",
+          "head": {
+            "sha": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+            "at": "2026-12-19T03:14:18Z"
+          },
+          "marker": "831a536cfae6cf9599a40386579ded2c6545689f",
+          "prs": [],
+          "issues": [],
+          "deployments": []
+        },
+        "Azure/osdu-spi-crs-conversion": {
+          "repo": "Azure/osdu-spi-crs-conversion",
+          "url": "https://github.com/Azure/osdu-spi-crs-conversion",
+          "head": {
+            "sha": "74def0b095a76aeb6113fc5dfc221b5b399653eb",
+            "at": "2026-12-18T14:38:42Z"
+          },
+          "marker": "831a536cfae6cf9599a40386579ded2c6545689f",
+          "prs": [],
+          "issues": [],
+          "deployments": []
+        }
+      },
+      "lists": {
+        "Azure/osdu-spi-crs-catalog": {
+          "pullRequests": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-catalog@pullRequests",
+              "observedAt": "2026-12-19T15:12:18.615Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            },
+            "data": {
+              "rows": [
+                {
+                  "repo": "Azure/osdu-spi-crs-catalog",
+                  "number": 94,
+                  "title": "chore(template-sync): sync template updates (updated 2026-12-19)",
+                  "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/94",
+                  "createdAt": "2026-12-19T04:58:09Z",
+                  "updatedAt": "2026-12-19T14:22:41Z",
+                  "draft": false,
+                  "head": "template-sync/20261219-045805",
+                  "base": "main",
+                  "headSha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+                  "state": "OPEN",
+                  "baseSha": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+                  "headRepo": "Azure/osdu-spi-crs-catalog",
+                  "baseRepo": "Azure/osdu-spi-crs-catalog",
+                  "queueRequired": false,
+                  "queueEntry": null,
+                  "headAt": "2026-12-19T08:09:03Z",
+                  "headMarker": "77e1a059ac7e9e433bc0d97409e54cfb040c0c65",
+                  "mergeState": "UNSTABLE",
+                  "reviewDecision": "APPROVED",
+                  "author": "osdu-spi-automation",
+                  "authorApp": true,
+                  "association": "CONTRIBUTOR",
+                  "labels": ["template-sync"],
+                  "checks": [
+                    {
+                      "id": 155708478094,
+                      "name": "Check if Code Changes Present",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463580722,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:16Z",
+                      "completedAt": "2026-12-19T08:09:19Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580722/job/155708478094"
+                    },
+                    {
+                      "id": 155708478205,
+                      "name": "Check Initialization",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:17Z",
+                      "completedAt": "2026-12-19T08:09:22Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708478205"
+                    },
+                    {
+                      "id": 155708532040,
+                      "name": "Detect Project Languages",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463580722,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:28Z",
+                      "completedAt": "2026-12-19T08:09:33Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580722/job/155708532040"
+                    },
+                    {
+                      "id": 155708545046,
+                      "name": "Check Repository",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:30Z",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708545046"
+                    },
+                    {
+                      "id": 155708595426,
+                      "name": "Analyze Code (java-kotlin)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463580722,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:40Z",
+                      "completedAt": "2026-12-19T08:11:51Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580722/job/155708595426"
+                    },
+                    {
+                      "id": 155708545052,
+                      "name": "Check Paths",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:30Z",
+                      "completedAt": "2026-12-19T08:09:34Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708545052"
+                    },
+                    {
+                      "id": 155708595442,
+                      "name": "Analyze Code (python)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463580722,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:41Z",
+                      "completedAt": "2026-12-19T08:10:44Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580722/job/155708595442"
+                    },
+                    {
+                      "id": 155708595422,
+                      "name": "Analyze Code (actions)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463580722,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:42Z",
+                      "completedAt": "2026-12-19T08:10:50Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580722/job/155708595422"
+                    },
+                    {
+                      "id": 155708607029,
+                      "name": "Java Build",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:09:36Z",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708607029"
+                    },
+                    {
+                      "id": 155709265038,
+                      "name": "CodeQL",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463580722,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:59Z",
+                      "completedAt": "2026-12-19T08:12:01Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580722/job/155709265038"
+                    },
+                    {
+                      "id": 155708607249,
+                      "name": "Docker Build",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:09:36Z",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708607249"
+                    },
+                    {
+                      "id": 155708605729,
+                      "name": "Check Code Quality",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:43Z",
+                      "completedAt": "2026-12-19T08:09:49Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708605729"
+                    },
+                    {
+                      "id": 155708607412,
+                      "name": "Docker Push",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:09:36Z",
+                      "completedAt": "2026-12-19T08:09:36Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708607412"
+                    },
+                    {
+                      "id": 155708606422,
+                      "name": "Deploy Gate",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:43Z",
+                      "completedAt": "2026-12-19T08:09:48Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708606422"
+                    },
+                    {
+                      "id": 155708662855,
+                      "name": "Deploy and Test",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:09:49Z",
+                      "completedAt": "2026-12-19T08:09:48Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708662855"
+                    },
+                    {
+                      "id": 155708667404,
+                      "name": "Validation Summary",
+                      "workflow": "Validation",
+                      "runId": 50463580745,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:09:57Z",
+                      "completedAt": "2026-12-19T08:10:02Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50463580745/job/155708667404"
+                    },
+                    {
+                      "id": 155708560230,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "startedAt": "2026-12-19T08:09:26Z",
+                      "url": "https://github.com/apps/microsoft-github-policy-service"
+                    },
+                    {
+                      "id": 155708890774,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:10:34Z",
+                      "completedAt": "2026-12-19T08:10:36Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/runs/155708890774"
+                    }
+                  ],
+                  "reviewers": {
+                    "requested": [],
+                    "latest": [
+                      {
+                        "login": "copilot-pull-request-reviewer",
+                        "state": "COMMENTED"
+                      },
+                      {
+                        "login": "danielscholl",
+                        "state": "APPROVED"
+                      }
+                    ],
+                    "cut": false
+                  }
+                },
+                {
+                  "repo": "Azure/osdu-spi-crs-catalog",
+                  "number": 93,
+                  "title": "chore: release 2.0.1",
+                  "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/93",
+                  "createdAt": "2026-12-19T03:14:58Z",
+                  "updatedAt": "2026-12-19T03:17:35Z",
+                  "draft": false,
+                  "head": "release-please--branches--main",
+                  "base": "main",
+                  "headSha": "898ac7a239d46a149801b11864df6a9862b03d47",
+                  "state": "OPEN",
+                  "baseSha": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+                  "headRepo": "Azure/osdu-spi-crs-catalog",
+                  "baseRepo": "Azure/osdu-spi-crs-catalog",
+                  "queueRequired": false,
+                  "queueEntry": null,
+                  "headAt": "2026-12-19T03:14:56Z",
+                  "headMarker": "831a536cfae6cf9599a40386579ded2c6545689f",
+                  "mergeState": "BLOCKED",
+                  "reviewDecision": "REVIEW_REQUIRED",
+                  "author": "osdu-spi-automation",
+                  "authorApp": true,
+                  "association": "CONTRIBUTOR",
+                  "labels": ["autorelease: pending"],
+                  "checks": [
+                    {
+                      "id": 155622111401,
+                      "name": "Check Repository",
+                      "workflow": "Dependabot Validation",
+                      "runId": 50436439699,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:02Z",
+                      "completedAt": "2026-12-19T03:15:01Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439699/job/155622111401"
+                    },
+                    {
+                      "id": 155622100815,
+                      "name": "Check Repository",
+                      "workflow": "Build and Test",
+                      "runId": 50436437200,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:08Z",
+                      "completedAt": "2026-12-19T03:15:14Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436437200/job/155622100815"
+                    },
+                    {
+                      "id": 155622108551,
+                      "name": "Check if Code Changes Present",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50436439654,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:09Z",
+                      "completedAt": "2026-12-19T03:15:16Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439654/job/155622108551"
+                    },
+                    {
+                      "id": 155622108899,
+                      "name": "Check Initialization",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:09Z",
+                      "completedAt": "2026-12-19T03:15:15Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622108899"
+                    },
+                    {
+                      "id": 155622157974,
+                      "name": "Dependabot Build Validation",
+                      "workflow": "Dependabot Validation",
+                      "runId": 50436439699,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:10Z",
+                      "completedAt": "2026-12-19T03:15:01Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439699/job/155622157974"
+                    },
+                    {
+                      "id": 155622185924,
+                      "name": "Java Build",
+                      "workflow": "Build and Test",
+                      "runId": 50436437200,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:21Z",
+                      "completedAt": "2026-12-19T03:16:52Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436437200/job/155622185924"
+                    },
+                    {
+                      "id": 155622193196,
+                      "name": "Detect Project Languages",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50436439654,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:25Z",
+                      "completedAt": "2026-12-19T03:15:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439654/job/155622193196"
+                    },
+                    {
+                      "id": 155622186965,
+                      "name": "Check Repository",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:22Z",
+                      "completedAt": "2026-12-19T03:15:28Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622186965"
+                    },
+                    {
+                      "id": 155622112083,
+                      "name": "Dependabot Docker Build",
+                      "workflow": "Dependabot Validation",
+                      "runId": 50436439699,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:02Z",
+                      "completedAt": "2026-12-19T03:15:01Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439699/job/155622112083"
+                    },
+                    {
+                      "id": 155622724640,
+                      "name": "\ud83d\udcca Code Coverage",
+                      "workflow": "Build and Test",
+                      "runId": 50436437200,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:17:00Z",
+                      "completedAt": "2026-12-19T03:18:43Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436437200/job/155622724640"
+                    },
+                    {
+                      "id": 155622273902,
+                      "name": "Analyze Code (java-kotlin)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50436439654,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:38Z",
+                      "completedAt": "2026-12-19T03:18:23Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439654/job/155622273902"
+                    },
+                    {
+                      "id": 155622187020,
+                      "name": "Check Paths",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:23Z",
+                      "completedAt": "2026-12-19T03:15:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622187020"
+                    },
+                    {
+                      "id": 155622273998,
+                      "name": "Analyze Code (python)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50436439654,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:38Z",
+                      "completedAt": "2026-12-19T03:16:40Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439654/job/155622273998"
+                    },
+                    {
+                      "id": 155622273965,
+                      "name": "Analyze Code (actions)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50436439654,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:37Z",
+                      "completedAt": "2026-12-19T03:16:19Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439654/job/155622273965"
+                    },
+                    {
+                      "id": 155622273745,
+                      "name": "Java Build",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:30Z",
+                      "completedAt": "2026-12-19T03:15:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622273745"
+                    },
+                    {
+                      "id": 155623218198,
+                      "name": "CodeQL",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50436439654,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:18:32Z",
+                      "completedAt": "2026-12-19T03:18:35Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439654/job/155623218198"
+                    },
+                    {
+                      "id": 155622274663,
+                      "name": "Docker Build",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:31Z",
+                      "completedAt": "2026-12-19T03:15:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622274663"
+                    },
+                    {
+                      "id": 155622273077,
+                      "name": "Check Code Quality",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:38Z",
+                      "completedAt": "2026-12-19T03:15:45Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622273077"
+                    },
+                    {
+                      "id": 155622275190,
+                      "name": "Docker Push",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:31Z",
+                      "completedAt": "2026-12-19T03:15:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622275190"
+                    },
+                    {
+                      "id": 155622274178,
+                      "name": "Deploy Gate",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:38Z",
+                      "completedAt": "2026-12-19T03:15:42Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622274178"
+                    },
+                    {
+                      "id": 155622342988,
+                      "name": "Deploy and Test",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T03:15:43Z",
+                      "completedAt": "2026-12-19T03:15:42Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622342988"
+                    },
+                    {
+                      "id": 155622357213,
+                      "name": "Validation Summary",
+                      "workflow": "Validation",
+                      "runId": 50436439689,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:15:53Z",
+                      "completedAt": "2026-12-19T03:16:00Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/actions/runs/50436439689/job/155622357213"
+                    },
+                    {
+                      "id": 155622133322,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "startedAt": "2026-12-19T03:15:06Z",
+                      "url": "https://github.com/apps/microsoft-github-policy-service"
+                    },
+                    {
+                      "id": 155622524477,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T03:16:15Z",
+                      "completedAt": "2026-12-19T03:16:17Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-catalog/runs/155622524477"
+                    }
+                  ],
+                  "reviewers": {
+                    "requested": ["osdu-spi"],
+                    "latest": [
+                      {
+                        "login": "copilot-pull-request-reviewer",
+                        "state": "COMMENTED"
+                      }
+                    ],
+                    "cut": false
+                  }
+                }
+              ],
+              "total": 2
+            }
+          },
+          "issues": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-catalog@issues",
+              "observedAt": "2026-12-19T15:12:18.615Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          },
+          "pastPrs": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-catalog@pastPrs",
+              "observedAt": "2026-12-19T15:12:18.615Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          },
+          "closedIssues": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-catalog@closedIssues",
+              "observedAt": "2026-12-19T15:12:18.615Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          }
+        },
+        "Azure/osdu-spi-crs-conversion": {
+          "pullRequests": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-conversion@pullRequests",
+              "observedAt": "2026-12-19T15:12:18.842Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            },
+            "data": {
+              "rows": [
+                {
+                  "repo": "Azure/osdu-spi-crs-conversion",
+                  "number": 85,
+                  "title": "chore(template-sync): sync template updates (updated 2026-12-19)",
+                  "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/85",
+                  "createdAt": "2026-12-19T04:58:26Z",
+                  "updatedAt": "2026-12-19T14:21:39Z",
+                  "draft": false,
+                  "head": "template-sync/20261219-045822",
+                  "base": "main",
+                  "headSha": "9a1d29dab8a03432a21a31225b48357d2c63b74a",
+                  "state": "OPEN",
+                  "baseSha": "74def0b095a76aeb6113fc5dfc221b5b399653eb",
+                  "headRepo": "Azure/osdu-spi-crs-conversion",
+                  "baseRepo": "Azure/osdu-spi-crs-conversion",
+                  "queueRequired": false,
+                  "queueEntry": null,
+                  "headAt": "2026-12-19T08:10:26Z",
+                  "headMarker": "77e1a059ac7e9e433bc0d97409e54cfb040c0c65",
+                  "mergeState": "UNSTABLE",
+                  "reviewDecision": "APPROVED",
+                  "author": "osdu-spi-automation",
+                  "authorApp": true,
+                  "association": "CONTRIBUTOR",
+                  "labels": ["template-sync"],
+                  "checks": [
+                    {
+                      "id": 155708892836,
+                      "name": "Check if Code Changes Present",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463714385,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:10:42Z",
+                      "completedAt": "2026-12-19T08:10:50Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714385/job/155708892836"
+                    },
+                    {
+                      "id": 155708893337,
+                      "name": "Check Initialization",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:10:42Z",
+                      "completedAt": "2026-12-19T08:10:49Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155708893337"
+                    },
+                    {
+                      "id": 155708970766,
+                      "name": "Detect Project Languages",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463714385,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:10:58Z",
+                      "completedAt": "2026-12-19T08:11:06Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714385/job/155708970766"
+                    },
+                    {
+                      "id": 155708967914,
+                      "name": "Check Repository",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:10:58Z",
+                      "completedAt": "2026-12-19T08:11:10Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155708967914"
+                    },
+                    {
+                      "id": 155709047519,
+                      "name": "Analyze Code (java-kotlin)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463714385,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:14Z",
+                      "completedAt": "2026-12-19T08:13:51Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714385/job/155709047519"
+                    },
+                    {
+                      "id": 155708967956,
+                      "name": "Check Paths",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:10:57Z",
+                      "completedAt": "2026-12-19T08:11:06Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155708967956"
+                    },
+                    {
+                      "id": 155709047563,
+                      "name": "Analyze Code (python)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463714385,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:14Z",
+                      "completedAt": "2026-12-19T08:12:13Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714385/job/155709047563"
+                    },
+                    {
+                      "id": 155709047490,
+                      "name": "Analyze Code (actions)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463714385,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:15Z",
+                      "completedAt": "2026-12-19T08:12:20Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714385/job/155709047490"
+                    },
+                    {
+                      "id": 155709067999,
+                      "name": "Java Build",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:11:11Z",
+                      "completedAt": "2026-12-19T08:11:10Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709067999"
+                    },
+                    {
+                      "id": 155709851378,
+                      "name": "CodeQL",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50463714385,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:13:59Z",
+                      "completedAt": "2026-12-19T08:14:02Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714385/job/155709851378"
+                    },
+                    {
+                      "id": 155709068047,
+                      "name": "Docker Build",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:11:11Z",
+                      "completedAt": "2026-12-19T08:11:11Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709068047"
+                    },
+                    {
+                      "id": 155709066899,
+                      "name": "Check Code Quality",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:17Z",
+                      "completedAt": "2026-12-19T08:11:29Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709066899"
+                    },
+                    {
+                      "id": 155709069306,
+                      "name": "Docker Push",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:11:11Z",
+                      "completedAt": "2026-12-19T08:11:11Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709069306"
+                    },
+                    {
+                      "id": 155709067984,
+                      "name": "Deploy Gate",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:18Z",
+                      "completedAt": "2026-12-19T08:11:22Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709067984"
+                    },
+                    {
+                      "id": 155709126728,
+                      "name": "Deploy and Test",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-19T08:11:23Z",
+                      "completedAt": "2026-12-19T08:11:22Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709126728"
+                    },
+                    {
+                      "id": 155709158288,
+                      "name": "Validation Summary",
+                      "workflow": "Validation",
+                      "runId": 50463714410,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:11:37Z",
+                      "completedAt": "2026-12-19T08:11:41Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50463714410/job/155709158288"
+                    },
+                    {
+                      "id": 155708905453,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "startedAt": "2026-12-19T08:10:37Z",
+                      "url": "https://github.com/apps/microsoft-github-policy-service"
+                    },
+                    {
+                      "id": 155709318901,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-19T08:12:02Z",
+                      "completedAt": "2026-12-19T08:12:04Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/runs/155709318901"
+                    }
+                  ],
+                  "reviewers": {
+                    "requested": [],
+                    "latest": [
+                      {
+                        "login": "copilot-pull-request-reviewer",
+                        "state": "COMMENTED"
+                      },
+                      {
+                        "login": "danielscholl",
+                        "state": "APPROVED"
+                      }
+                    ],
+                    "cut": false
+                  }
+                },
+                {
+                  "repo": "Azure/osdu-spi-crs-conversion",
+                  "number": 84,
+                  "title": "chore: release 2.0.1",
+                  "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/84",
+                  "createdAt": "2026-12-18T14:39:33Z",
+                  "updatedAt": "2026-12-18T14:41:27Z",
+                  "draft": false,
+                  "head": "release-please--branches--main",
+                  "base": "main",
+                  "headSha": "c110b48752f9bfab68d937cc9393760e572d1c9c",
+                  "state": "OPEN",
+                  "baseSha": "74def0b095a76aeb6113fc5dfc221b5b399653eb",
+                  "headRepo": "Azure/osdu-spi-crs-conversion",
+                  "baseRepo": "Azure/osdu-spi-crs-conversion",
+                  "queueRequired": false,
+                  "queueEntry": null,
+                  "headAt": "2026-12-18T14:39:31Z",
+                  "headMarker": "831a536cfae6cf9599a40386579ded2c6545689f",
+                  "mergeState": "BLOCKED",
+                  "reviewDecision": "REVIEW_REQUIRED",
+                  "author": "osdu-spi-automation",
+                  "authorApp": true,
+                  "association": "CONTRIBUTOR",
+                  "labels": ["autorelease: pending"],
+                  "checks": [
+                    {
+                      "id": 155211937253,
+                      "name": "Check Repository",
+                      "workflow": "Dependabot Validation",
+                      "runId": 50317668758,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:39:38Z",
+                      "completedAt": "2026-12-18T14:39:37Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668758/job/155211937253"
+                    },
+                    {
+                      "id": 155211911565,
+                      "name": "Check Repository",
+                      "workflow": "Build and Test",
+                      "runId": 50317662764,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:39:46Z",
+                      "completedAt": "2026-12-18T14:39:58Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317662764/job/155211911565"
+                    },
+                    {
+                      "id": 155211933318,
+                      "name": "Check if Code Changes Present",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50317668727,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:39:47Z",
+                      "completedAt": "2026-12-18T14:39:58Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668727/job/155211933318"
+                    },
+                    {
+                      "id": 155211934767,
+                      "name": "Check Initialization",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:39:47Z",
+                      "completedAt": "2026-12-18T14:39:56Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155211934767"
+                    },
+                    {
+                      "id": 155211938157,
+                      "name": "Dependabot Build Validation",
+                      "workflow": "Dependabot Validation",
+                      "runId": 50317668758,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:39:38Z",
+                      "completedAt": "2026-12-18T14:39:37Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668758/job/155211938157"
+                    },
+                    {
+                      "id": 155212150616,
+                      "name": "Java Build",
+                      "workflow": "Build and Test",
+                      "runId": 50317662764,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:08Z",
+                      "completedAt": "2026-12-18T14:42:27Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317662764/job/155212150616"
+                    },
+                    {
+                      "id": 155212146161,
+                      "name": "Detect Project Languages",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50317668727,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:08Z",
+                      "completedAt": "2026-12-18T14:40:17Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668727/job/155212146161"
+                    },
+                    {
+                      "id": 155212126426,
+                      "name": "Check Repository",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:06Z",
+                      "completedAt": "2026-12-18T14:40:14Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212126426"
+                    },
+                    {
+                      "id": 155212021022,
+                      "name": "Dependabot Docker Build",
+                      "workflow": "Dependabot Validation",
+                      "runId": 50317668758,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:39:46Z",
+                      "completedAt": "2026-12-18T14:39:37Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668758/job/155212021022"
+                    },
+                    {
+                      "id": 155213739322,
+                      "name": "\ud83d\udcca Code Coverage",
+                      "workflow": "Build and Test",
+                      "runId": 50317662764,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:42:40Z",
+                      "completedAt": "2026-12-18T14:44:58Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317662764/job/155213739322"
+                    },
+                    {
+                      "id": 155212357429,
+                      "name": "Analyze Code (java-kotlin)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50317668727,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:28Z",
+                      "completedAt": "2026-12-18T14:42:55Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668727/job/155212357429"
+                    },
+                    {
+                      "id": 155212126196,
+                      "name": "Check Paths",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:05Z",
+                      "completedAt": "2026-12-18T14:40:13Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212126196"
+                    },
+                    {
+                      "id": 155212357362,
+                      "name": "Analyze Code (python)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50317668727,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:24Z",
+                      "completedAt": "2026-12-18T14:41:31Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668727/job/155212357362"
+                    },
+                    {
+                      "id": 155212357364,
+                      "name": "Analyze Code (actions)",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50317668727,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:29Z",
+                      "completedAt": "2026-12-18T14:41:45Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668727/job/155212357364"
+                    },
+                    {
+                      "id": 155212330218,
+                      "name": "Java Build",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:40:15Z",
+                      "completedAt": "2026-12-18T14:40:15Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212330218"
+                    },
+                    {
+                      "id": 155214032437,
+                      "name": "CodeQL",
+                      "workflow": "CodeQL Analysis",
+                      "runId": 50317668727,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:43:06Z",
+                      "completedAt": "2026-12-18T14:43:09Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668727/job/155214032437"
+                    },
+                    {
+                      "id": 155212330179,
+                      "name": "Docker Build",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:40:15Z",
+                      "completedAt": "2026-12-18T14:40:15Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212330179"
+                    },
+                    {
+                      "id": 155212327539,
+                      "name": "Check Code Quality",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:25Z",
+                      "completedAt": "2026-12-18T14:40:35Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212327539"
+                    },
+                    {
+                      "id": 155212332977,
+                      "name": "Docker Push",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:40:15Z",
+                      "completedAt": "2026-12-18T14:40:15Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212332977"
+                    },
+                    {
+                      "id": 155212329654,
+                      "name": "Deploy Gate",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:25Z",
+                      "completedAt": "2026-12-18T14:40:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212329654"
+                    },
+                    {
+                      "id": 155212501106,
+                      "name": "Deploy and Test",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "startedAt": "2026-12-18T14:40:31Z",
+                      "completedAt": "2026-12-18T14:40:30Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212501106"
+                    },
+                    {
+                      "id": 155212548275,
+                      "name": "Validation Summary",
+                      "workflow": "Validation",
+                      "runId": 50317668890,
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:40:45Z",
+                      "completedAt": "2026-12-18T14:40:49Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/actions/runs/50317668890/job/155212548275"
+                    },
+                    {
+                      "id": 155211970940,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "startedAt": "2026-12-18T14:39:41Z",
+                      "url": "https://github.com/apps/microsoft-github-policy-service"
+                    },
+                    {
+                      "id": 155213026214,
+                      "name": "CodeQL",
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "startedAt": "2026-12-18T14:41:20Z",
+                      "completedAt": "2026-12-18T14:41:24Z",
+                      "url": "https://github.com/Azure/osdu-spi-crs-conversion/runs/155213026214"
+                    }
+                  ],
+                  "reviewers": {
+                    "requested": ["osdu-spi"],
+                    "latest": [
+                      {
+                        "login": "copilot-pull-request-reviewer",
+                        "state": "COMMENTED"
+                      }
+                    ],
+                    "cut": false
+                  }
+                },
+                {
+                  "repo": "Azure/osdu-spi-crs-conversion",
+                  "number": 79,
+                  "title": "\u2b06\ufe0f Sync with upstream b288f308",
+                  "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/79",
+                  "createdAt": "2026-12-11T00:09:59Z",
+                  "updatedAt": "2026-12-11T00:10:27Z",
+                  "draft": false,
+                  "head": "sync/upstream-20261211-000950",
+                  "base": "fork_upstream",
+                  "headSha": "5b00ee1d17e510c81df0e1fc91e8414ef98b4f9d",
+                  "state": "OPEN",
+                  "baseSha": "69f815f8c7c5fb0f72fa530c7ec0f55b9bf9fced",
+                  "headRepo": "Azure/osdu-spi-crs-conversion",
+                  "baseRepo": "Azure/osdu-spi-crs-conversion",
+                  "queueRequired": false,
+                  "queueEntry": null,
+                  "headAt": "2026-12-11T00:09:53Z",
+                  "mergeState": "UNSTABLE",
+                  "author": "osdu-spi-automation",
+                  "authorApp": true,
+                  "association": "CONTRIBUTOR",
+                  "labels": ["upstream-sync", "human-required"],
+                  "checks": [
+                    {
+                      "id": 149625114906,
+                      "name": "license/cla",
+                      "status": "QUEUED",
+                      "startedAt": "2026-12-11T00:10:22Z",
+                      "url": "https://github.com/apps/microsoft-github-policy-service"
+                    }
+                  ],
+                  "reviewers": {
+                    "requested": [],
+                    "latest": [],
+                    "cut": false
+                  }
+                }
+              ],
+              "total": 3
+            }
+          },
+          "issues": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-conversion@issues",
+              "observedAt": "2026-12-19T15:12:18.842Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          },
+          "pastPrs": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-conversion@pastPrs",
+              "observedAt": "2026-12-19T15:12:18.842Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          },
+          "closedIssues": {
+            "read": {
+              "source": "github-list",
+              "object": "Azure/osdu-spi-crs-conversion@closedIssues",
+              "observedAt": "2026-12-19T15:12:18.842Z",
+              "completeness": {
+                "kind": "complete"
+              }
+            }
+          }
+        }
+      },
+      "planned": {}
+    }
+  },
+  "template": {
+    "at": "2026-12-19T15:14:50.764Z",
+    "data": {
+      "compares": {},
+      "proofs": {
+        "Azure/osdu-spi-crs-catalog#94": {
+          "repo": "Azure/osdu-spi-crs-catalog",
+          "number": 94,
+          "headSha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+          "baseSha": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+          "mergeBaseSha": "d4f0eafd8f998fc74a24aba33f21001bcd322433",
+          "pullState": "OPEN",
+          "pullRefs": {
+            "head": "template-sync/20261219-045805",
+            "base": "main",
+            "headRepo": "Azure/osdu-spi-crs-catalog",
+            "baseRepo": "Azure/osdu-spi-crs-catalog"
+          },
+          "autoMerge": false,
+          "delta": [
+            {
+              "path": ".github/.template-sync-commit",
+              "status": "modified",
+              "before": "0ee3b52e1310cea114f4907bb491c384e26260b1",
+              "after": "bccd8dd5f26bd7b14dfa1158843902326cf8e708"
+            },
+            {
+              "path": ".github/actions/java-build/action.yml",
+              "status": "modified",
+              "before": "1a7cb1dafb9f367f6fb078d184451223301c349a",
+              "after": "85a04e01cc70c63afc64bae7aa46c2983771fd47"
+            },
+            {
+              "path": ".github/workflows/build.yml",
+              "status": "modified",
+              "before": "25ff0d3f2b73486175a63f0017a50775d9494672",
+              "after": "4caf8f7285ae559c8107e7b9f285d04d12e6b14b"
+            },
+            {
+              "path": ".github/workflows/cascade.yml",
+              "status": "modified",
+              "before": "b04cba42af3de3c91f7273e6235d8921299ee4b0",
+              "after": "db020a260f41588c4ed27dfb96df153c8495b86f"
+            },
+            {
+              "path": ".github/workflows/codeql.yml",
+              "status": "modified",
+              "before": "ed8a96e6f88891b28c925b3cdd15c6cf9b68b3df",
+              "after": "b224ff37d59ba9048aca9aeee2d562955776073d"
+            },
+            {
+              "path": ".github/workflows/dependabot-validation.yml",
+              "status": "modified",
+              "before": "580a6780902983d70caf5d6d170da1f9176d148a",
+              "after": "50da0bcd45bfb8823a57ede8e1b2a302454409e8"
+            },
+            {
+              "path": ".github/workflows/validate.yml",
+              "status": "modified",
+              "before": "faa56b1e00ef955dbc6d42861caa091d5f7a9b64",
+              "after": "891b38519a4e5c145752be4ca884f82f41cea161"
+            }
+          ],
+          "rules": {
+            "codeOwnerReview": true,
+            "dismissStaleReviews": true,
+            "lastPushApproval": true,
+            "mergeQueueRequired": false,
+            "strict": true,
+            "requiredChecks": [
+              {
+                "context": "CodeQL"
+              },
+              {
+                "context": "Validation Summary"
+              }
+            ]
+          },
+          "reviews": [
+            {
+              "headSha": "f1230bbcff9ce597fb0eea09c3ee9412f1ac1bd6",
+              "state": "COMMENTED",
+              "reviewer": 175728472,
+              "authorAssociation": "NONE"
+            },
+            {
+              "headSha": "e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+              "state": "APPROVED",
+              "reviewer": 26447046,
+              "authorAssociation": "MEMBER"
+            }
+          ],
+          "checks": {
+            "runs": [
+              {
+                "context": "CodeQL",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "CodeQL",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 57789
+              },
+              {
+                "context": "Validation Summary",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Deploy and Test",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Docker Push",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Docker Build",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Java Build",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Deploy Gate",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check Code Quality",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Analyze Code (python)",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Analyze Code (java-kotlin)",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Analyze Code (actions)",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "license/cla",
+                "status": "QUEUED",
+                "appId": 95686
+              },
+              {
+                "context": "Check Paths",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check Repository",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Detect Project Languages",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check Initialization",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check if Code Changes Present",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              }
+            ],
+            "statuses": []
+          },
+          "operatorCodeOwner": true,
+          "reads": {
+            "pull": "proof:Azure/osdu-spi-crs-catalog#94:pull",
+            "delta": [
+              "proof:Azure/osdu-spi-crs-catalog#94:delta:d4f0eafd8f998fc74a24aba33f21001bcd322433:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+              "proof:Azure/osdu-spi-crs-catalog#94:tree:d4f0eafd8f998fc74a24aba33f21001bcd322433",
+              "proof:Azure/osdu-spi-crs-catalog#94:tree:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811"
+            ],
+            "rules": "proof:Azure/osdu-spi-crs-catalog#94:rules:main",
+            "reviews": "proof:Azure/osdu-spi-crs-catalog#94:reviews:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+            "checks": [
+              "proof:Azure/osdu-spi-crs-catalog#94:checks:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+              "proof:Azure/osdu-spi-crs-catalog#94:statuses:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811"
+            ],
+            "owner": [
+              "proof:Azure/osdu-spi#viewer:viewer",
+              "proof:Azure/osdu-spi-crs-catalog#94:codeowners:d4f0eafd8f998fc74a24aba33f21001bcd322433",
+              "proof:Azure/osdu-spi-crs-catalog#94:membership:Azure/osdu-spi:danielscholl"
+            ]
+          }
+        },
+        "Azure/osdu-spi-crs-conversion#85": {
+          "repo": "Azure/osdu-spi-crs-conversion",
+          "number": 85,
+          "headSha": "9a1d29dab8a03432a21a31225b48357d2c63b74a",
+          "baseSha": "74def0b095a76aeb6113fc5dfc221b5b399653eb",
+          "mergeBaseSha": "74def0b095a76aeb6113fc5dfc221b5b399653eb",
+          "pullState": "OPEN",
+          "pullRefs": {
+            "head": "template-sync/20261219-045822",
+            "base": "main",
+            "headRepo": "Azure/osdu-spi-crs-conversion",
+            "baseRepo": "Azure/osdu-spi-crs-conversion"
+          },
+          "autoMerge": false,
+          "delta": [
+            {
+              "path": ".github/.template-sync-commit",
+              "status": "modified",
+              "before": "0ee3b52e1310cea114f4907bb491c384e26260b1",
+              "after": "bccd8dd5f26bd7b14dfa1158843902326cf8e708"
+            },
+            {
+              "path": ".github/actions/java-build/action.yml",
+              "status": "modified",
+              "before": "1a7cb1dafb9f367f6fb078d184451223301c349a",
+              "after": "85a04e01cc70c63afc64bae7aa46c2983771fd47"
+            },
+            {
+              "path": ".github/workflows/build.yml",
+              "status": "modified",
+              "before": "25ff0d3f2b73486175a63f0017a50775d9494672",
+              "after": "4caf8f7285ae559c8107e7b9f285d04d12e6b14b"
+            },
+            {
+              "path": ".github/workflows/cascade.yml",
+              "status": "modified",
+              "before": "b04cba42af3de3c91f7273e6235d8921299ee4b0",
+              "after": "db020a260f41588c4ed27dfb96df153c8495b86f"
+            },
+            {
+              "path": ".github/workflows/codeql.yml",
+              "status": "modified",
+              "before": "ed8a96e6f88891b28c925b3cdd15c6cf9b68b3df",
+              "after": "b224ff37d59ba9048aca9aeee2d562955776073d"
+            },
+            {
+              "path": ".github/workflows/dependabot-validation.yml",
+              "status": "modified",
+              "before": "580a6780902983d70caf5d6d170da1f9176d148a",
+              "after": "50da0bcd45bfb8823a57ede8e1b2a302454409e8"
+            },
+            {
+              "path": ".github/workflows/validate.yml",
+              "status": "modified",
+              "before": "faa56b1e00ef955dbc6d42861caa091d5f7a9b64",
+              "after": "891b38519a4e5c145752be4ca884f82f41cea161"
+            }
+          ],
+          "rules": {
+            "codeOwnerReview": true,
+            "dismissStaleReviews": true,
+            "lastPushApproval": true,
+            "mergeQueueRequired": false,
+            "strict": true,
+            "requiredChecks": [
+              {
+                "context": "CodeQL"
+              },
+              {
+                "context": "Validation Summary"
+              }
+            ]
+          },
+          "reviews": [
+            {
+              "headSha": "e06d0f14cfbed9bafa1e52fb6496841e4c3c0237",
+              "state": "COMMENTED",
+              "reviewer": 175728472,
+              "authorAssociation": "NONE"
+            },
+            {
+              "headSha": "9a1d29dab8a03432a21a31225b48357d2c63b74a",
+              "state": "APPROVED",
+              "reviewer": 26447046,
+              "authorAssociation": "MEMBER"
+            }
+          ],
+          "checks": {
+            "runs": [
+              {
+                "context": "CodeQL",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "CodeQL",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 57789
+              },
+              {
+                "context": "Validation Summary",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Deploy and Test",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Docker Push",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Docker Build",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Java Build",
+                "conclusion": "SKIPPED",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Deploy Gate",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check Code Quality",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Analyze Code (python)",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Analyze Code (java-kotlin)",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Analyze Code (actions)",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Detect Project Languages",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check Paths",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check Repository",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "license/cla",
+                "status": "QUEUED",
+                "appId": 95686
+              },
+              {
+                "context": "Check Initialization",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              },
+              {
+                "context": "Check if Code Changes Present",
+                "conclusion": "SUCCESS",
+                "status": "COMPLETED",
+                "appId": 15368
+              }
+            ],
+            "statuses": []
+          },
+          "operatorCodeOwner": true,
+          "reads": {
+            "pull": "proof:Azure/osdu-spi-crs-conversion#85:pull",
+            "delta": [
+              "proof:Azure/osdu-spi-crs-conversion#85:delta:74def0b095a76aeb6113fc5dfc221b5b399653eb:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+              "proof:Azure/osdu-spi-crs-conversion#85:tree:74def0b095a76aeb6113fc5dfc221b5b399653eb",
+              "proof:Azure/osdu-spi-crs-conversion#85:tree:9a1d29dab8a03432a21a31225b48357d2c63b74a"
+            ],
+            "rules": "proof:Azure/osdu-spi-crs-conversion#85:rules:main",
+            "reviews": "proof:Azure/osdu-spi-crs-conversion#85:reviews:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+            "checks": [
+              "proof:Azure/osdu-spi-crs-conversion#85:checks:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+              "proof:Azure/osdu-spi-crs-conversion#85:statuses:9a1d29dab8a03432a21a31225b48357d2c63b74a"
+            ],
+            "owner": [
+              "proof:Azure/osdu-spi#viewer:viewer",
+              "proof:Azure/osdu-spi-crs-conversion#85:codeowners:74def0b095a76aeb6113fc5dfc221b5b399653eb",
+              "proof:Azure/osdu-spi-crs-conversion#85:membership:Azure/osdu-spi:danielscholl"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "fleet": {
+    "at": "2026-12-19T15:12:08.611Z",
+    "data": {
+      "vars": {
+        "Azure/osdu-spi-crs-catalog": {},
+        "Azure/osdu-spi-crs-conversion": {}
+      }
+    }
+  },
+  "reads": {
+    "github": [
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-crs-catalog",
+        "observedAt": "2026-12-19T15:12:18.615Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "github",
+        "object": "Azure/osdu-spi-crs-conversion",
+        "observedAt": "2026-12-19T15:12:18.842Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "template": [
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:pull",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:delta:d4f0eafd8f998fc74a24aba33f21001bcd322433:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "observedAt": "2026-12-19T14:15:23.589Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:tree:d4f0eafd8f998fc74a24aba33f21001bcd322433",
+        "observedAt": "2026-12-19T05:01:19.138Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:tree:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "observedAt": "2026-12-19T14:15:23.589Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:rules:main",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:reviews:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:checks:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-catalog#94:statuses:e488d0e1fd47cfb96c88b51b04d15b1bdffb5811",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:pull",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:delta:74def0b095a76aeb6113fc5dfc221b5b399653eb:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+        "observedAt": "2026-12-19T14:15:23.589Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:tree:74def0b095a76aeb6113fc5dfc221b5b399653eb",
+        "observedAt": "2026-12-19T05:01:19.138Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:tree:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+        "observedAt": "2026-12-19T14:15:23.589Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:rules:main",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:reviews:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:checks:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi",
+        "object": "proof:Azure/osdu-spi-crs-conversion#85:statuses:9a1d29dab8a03432a21a31225b48357d2c63b74a",
+        "observedAt": "2026-12-19T15:12:53.108Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ],
+    "fleet": [
+      {
+        "source": "Azure/osdu-spi-crs-catalog",
+        "object": "actions/variables",
+        "observedAt": "2026-12-19T14:48:02.562Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi-crs-conversion",
+        "object": "actions/variables",
+        "observedAt": "2026-12-19T14:48:02.562Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ]
+  }
+}
