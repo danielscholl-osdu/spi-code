@@ -18,6 +18,7 @@ import "./rollout-board.css";
 const GROUPS = {
   "Ready to merge": "ready to merge",
   "Waiting for you": "waiting for you",
+  "Merged, verifying": "merged, verifying",
   "Needs your review on GitHub": "need review",
   Running: "running",
   Held: "held",
@@ -71,7 +72,8 @@ export function RolloutBoard({
   const checksGreen = board.rows.filter(
     ({ checks }) => typeof checks === "object" && checks.total > 0 && checks.total === checks.green,
   ).length;
-  const title = `Rollout · osdu-spi ${board.target.slice(0, 7)} → ${board.rows.length} forks`;
+  const target = board.target === "not read" ? board.target : board.target.slice(0, 7);
+  const title = `Rollout · osdu-spi ${target} → ${board.rows.length} forks`;
   return (
     <section className="rollout-board" aria-label={title}>
       <header>
@@ -84,11 +86,15 @@ export function RolloutBoard({
       <div className="rollout-summary">
         {synced > 0 && <span data-group="Done">{synced} synced</span>}
         {checksGreen > 0 && <span data-group="Done">{checksGreen} checks green</span>}
+        {board.rows.some(({ group }) => group !== "Not read") &&
+          !board.rows.some(({ group }) => group === "Done" || group === "Merged, verifying") && (
+            <span data-group="Done">0 merged</span>
+          )}
         {groups
-          .filter(({ group, rows }) => rows.length > 0 || group === "Done")
+          .filter(({ rows }) => rows.length > 0)
           .map(({ group, rows }) => (
             <span key={group} data-group={group}>
-              {rows.length} {group === "Done" && rows.length === 0 ? "merged" : GROUPS[group]}
+              {rows.length} {GROUPS[group]}
             </span>
           ))}
       </div>
@@ -96,11 +102,13 @@ export function RolloutBoard({
         <table>
           <thead>
             <tr>
-              {["Fork", "Sync", "PR", "Required checks", "Review", "Next"].map((column) => (
-                <th key={column} scope="col">
-                  {column}
-                </th>
-              ))}
+              {["Fork", "Sync", "PR", "Required checks", "Review", "Verify", "Next"].map(
+                (column) => (
+                  <th key={column} scope="col">
+                    {column}
+                  </th>
+                ),
+              )}
             </tr>
           </thead>
           {groups.map(
@@ -108,7 +116,7 @@ export function RolloutBoard({
               rows.length > 0 && (
                 <tbody key={group} data-group={group}>
                   <tr className="rollout-group">
-                    <th colSpan={6} scope="rowgroup">
+                    <th colSpan={7} scope="rowgroup">
                       {group}
                     </th>
                   </tr>
@@ -162,6 +170,12 @@ export function RolloutBoard({
                           </td>
                           <td>{row.review === "approved" ? "✓ approved" : (row.review ?? "—")}</td>
                           <td>
+                            {row.verify?.url
+                              ? button(row.verify.url, row.verify.text)
+                              : (row.verify?.text ?? "—")}
+                          </td>
+                          <td>
+                            {row.merged && <p>merged {row.merged.slice(0, 7)}</p>}
                             {row.reason ??
                               (card &&
                               (waiting ||
@@ -186,6 +200,7 @@ export function RolloutBoard({
                                 {request.label}
                               </button>
                             )}
+                            {!!row.after?.length && <p>after {row.after.join(", ")}</p>}
                             {(pending || waiting) && card && (
                               <CardActions
                                 card={card}
@@ -197,7 +212,7 @@ export function RolloutBoard({
                         </tr>
                         {open && (
                           <tr className="rollout-details">
-                            <td colSpan={6}>
+                            <td colSpan={7}>
                               {card ? (
                                 <>
                                   <p>{bindingLine(card)}</p>

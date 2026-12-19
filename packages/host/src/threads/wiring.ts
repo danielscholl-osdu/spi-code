@@ -71,6 +71,7 @@ export interface ThreadHostOptions {
   exec?: Exec;
   forgeCwd?: string;
   onCardError?: (error: unknown) => void;
+  requestSweep?: () => Promise<boolean>;
   workspaces: (git: PrivilegedGit) => ScopeWorkspaces;
   runtime: (onCredential: (token: string) => void) => Promise<CopilotRuntime>;
   env: NodeJS.ProcessEnv;
@@ -277,7 +278,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
-    cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged);
+    cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged, (card) => {
+      if (card.tool === "sync_template" || card.tool === "merge_pr")
+        void options.requestSweep?.().catch(reportCardError);
+    });
     const reconciler = new SyncTemplateReconciler(cards, cardExec);
     const mergeReconciler = new MergePrReconciler(cards, cardExec);
     const reportCardError = (error: unknown) => {
@@ -525,7 +529,11 @@ export function openThreadHost(options: ThreadHostOptions) {
         const empty = { threadId, boards: [], sync: false, merge: false };
         if (!thread) return empty;
         const all = cards.listCards();
-        if (!all.some((card) => card.threadId === threadId && rolloutCardTarget(card)))
+        const templateThread = thread.scope === "template";
+        if (
+          !templateThread &&
+          !all.some((card) => card.threadId === threadId && rolloutCardTarget(card))
+        )
           return empty;
         const saved = options.savedSweep();
         const sweep = saved?.actionEvidence;
@@ -555,7 +563,11 @@ export function openThreadHost(options: ThreadHostOptions) {
             cards: all,
             threadId,
             forks,
-            sweep,
+            templateThread,
+            sweep: sweep && {
+              ...sweep,
+              dispatched: dispatchedTemplateForks(cards, sweep.facts, sweep.reads),
+            },
             laneRoom,
             readAt: saved?.view.sweptAt,
             liveRepos,

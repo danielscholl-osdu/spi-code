@@ -49,7 +49,10 @@ afterEach(async () => {
   }
 });
 
-function open(run: ThreadRuntime<never>["run"] = async () => {}) {
+function open(
+  run: ThreadRuntime<never>["run"] = async () => {},
+  applied?: ConstructorParameters<typeof CardStore>[4],
+) {
   const db = openStore(path);
   const engine = new ThreadEngine<never>(db, {
     runtime: { run },
@@ -61,7 +64,7 @@ function open(run: ThreadRuntime<never>["run"] = async () => {}) {
     await engine.shutdown();
     db.close();
   };
-  return { db, engine, cards: new CardStore(db, engine) };
+  return { db, engine, cards: new CardStore(db, engine, undefined, undefined, applied) };
 }
 
 async function reopen(run?: ThreadRuntime<never>["run"]) {
@@ -181,7 +184,8 @@ it("gates approve and decline on a pending owned card and runs only one concurre
 it.each(["applied", "not applied"] as const)(
   "enforces intent transitions and preserves a closed %s result",
   async (state) => {
-    const { engine, cards } = open();
+    const applied = vi.fn();
+    const { engine, cards } = open(undefined, applied);
     const thread = engine.create({ scope: "service:search" });
     const card = raised(cards, thread);
     const result =
@@ -216,6 +220,8 @@ it.each(["applied", "not applied"] as const)(
     expect(await cards.decide(approval(thread, card.id))).toMatchObject({ card: result });
     expect(executor.mock.results).toEqual([{ type: "return", value: undefined }]);
     expect(cards.listIntents()).toMatchObject([{ intent: input, closedAs: state }]);
+    if (state === "applied") expect(applied).toHaveBeenCalledExactlyOnceWith(cards.get(card.id));
+    else expect(applied).not.toHaveBeenCalled();
     const restarted = await reopen();
     expect(restarted.cards.get(card.id)).toMatchObject(result);
     if (state === "applied") {

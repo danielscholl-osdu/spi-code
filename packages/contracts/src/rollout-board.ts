@@ -12,13 +12,15 @@ const group = z.enum([
   "Held",
   "Not started",
   "Not read",
+  "Merged, verifying",
   "Done",
 ]);
 const url = z.url({ protocol: /^https$/, hostname: /^github\.com$/ });
+const sha = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
 const count = z.int().nonnegative();
 
 export const RolloutBoardSchema = z.strictObject({
-  target: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
+  target: z.union([sha, z.literal("not read")]),
   readAt: z.iso.datetime().optional(),
   laneRoom: z.union([
     z.literal("not read"),
@@ -39,6 +41,9 @@ export const RolloutBoardSchema = z.strictObject({
           .union([z.literal("not read"), z.strictObject({ green: count, total: count })])
           .optional(),
         review: z.string().optional(),
+        verify: z.strictObject({ text: z.string(), url: url.optional() }).optional(),
+        merged: sha.optional(),
+        after: z.array(z.string()).optional(),
         carried: z.string().optional(),
         prEvidence: z.array(z.string()).optional(),
         action: z.enum(["merge", "review", "sync"]).optional(),
@@ -66,5 +71,5 @@ export function rolloutCardTarget(card: Card): string | undefined {
         ? "templateCommit"
         : undefined;
   const target = card.bindings.find(({ name }) => name === binding)?.value;
-  return RolloutBoardSchema.shape.target.safeParse(target).data;
+  return sha.safeParse(target).data;
 }

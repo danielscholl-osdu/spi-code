@@ -506,9 +506,11 @@ function open(exec = fixtureExec(), flag = true) {
   const database = join(directory, "store.sqlite");
   const db = openStore(database);
   const scopes = new ScopeRegistry(services);
+  const requestSweep = vi.fn(async () => true);
   const host = openThreadHost({
     db,
     storePath: database,
+    requestSweep,
     scopes,
     savedSweep: () => saved,
     git: stop,
@@ -537,7 +539,7 @@ function open(exec = fixtureExec(), flag = true) {
       arguments: args,
     });
   }
-  return { host, db, threadId, raise };
+  return { host, db, threadId, raise, requestSweep };
 }
 
 function cardId(offer: unknown): string {
@@ -547,7 +549,11 @@ function cardId(offer: unknown): string {
 
 it("records the bound merge and charge before sending once, then looks up the receipt", async () => {
   saved = await validSweep();
-  const { host, db, threadId, raise } = open();
+  const { host, db, threadId, raise, requestSweep } = open();
+  const templateThread = host.engine.create({ scope: "template" });
+  const [board] = host.rollouts(templateThread).boards;
+  expect(board).toMatchObject({ cardIds: [] });
+  expect(board?.rows).toHaveLength(services.length);
   const id = cardId(await raise());
   expect(host.cards.get(id)).toMatchObject({
     target: { repo, label: `${repo}#${number} → main` },
@@ -557,6 +563,11 @@ it("records the bound merge and charge before sending once, then looks up the re
       { name: "templateCommit", value: headMarker },
       { name: "laneRoom", value: "checked on approval" },
     ]),
+  });
+  expect(requestSweep).not.toHaveBeenCalled();
+  requestSweep.mockImplementation(async () => {
+    expect(host.cards.get(id)?.state).toBe("applied");
+    return true;
   });
   beforeCommand = (args) => {
     if (args[0] !== "pr") return;
@@ -588,6 +599,8 @@ it("records the bound merge and charge before sending once, then looks up the re
       }),
     { timeout: 8000 },
   );
+  expect(requestSweep).toHaveBeenCalledOnce();
+  expect(requestSweep).toHaveResolvedWith(true);
   expect(sends()).toEqual([mergeArgv]);
   const { intent } = need(host.cards.listIntents()[0]);
   expect(intent.receipt?.output).toContain(ack);

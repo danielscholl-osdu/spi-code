@@ -195,7 +195,7 @@ export class WatchRoutes {
         resolvedServices,
         resolvedRollout,
         reads,
-        ...(evidence ? { envelopeReads: evidence.envelopeReads } : {}),
+        ...(evidence ? { envelopeReads: evidence.envelopeReads, modelReads: evidence.reads } : {}),
       };
     }, options);
     if (options.onResolvedServices) {

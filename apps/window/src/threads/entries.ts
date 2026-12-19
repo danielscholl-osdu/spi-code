@@ -312,6 +312,7 @@ export function threadEntries(
         if (!view) break;
         const boards = boardCards.get(event.card.id);
         if (boards) {
+          if (scope === "template") break;
           for (const target of boards) {
             if (placed.has(target)) continue;
             placed.add(target);
@@ -367,6 +368,15 @@ export function threadEntries(
         break;
     }
     if (turn && "turnId" in event && event.turnId === turn.id) turn.last = event.type;
+  }
+
+  if (scope === "template") {
+    const boards = (options.rollouts ?? []).map(({ target }) => ({
+      kind: "rollout" as const,
+      id: `rollout:${target}`,
+      target,
+    }));
+    entries.unshift(...boards);
   }
 
   const { pending } = options;

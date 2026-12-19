@@ -305,6 +305,7 @@ export function startHost(options: HostOptions) {
     env,
     scopes,
     savedSweep: watch.savedSweep,
+    requestSweep: () => setup.requestSweep({ now: true }),
     git: memo(async () => {
       if (stub) throw new Error("Threads are unavailable in stub mode.");
       return new PrivilegedGit({

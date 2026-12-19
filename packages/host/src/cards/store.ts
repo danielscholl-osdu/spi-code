@@ -94,6 +94,7 @@ export class CardStore {
     private readonly journal: ThreadJournal,
     private readonly redact = journalOutputRedactor.value,
     private readonly changed?: () => void,
+    private readonly applied?: (card: Card) => void,
   ) {
     this.recover();
     this.scheduleExpiry();
@@ -389,7 +390,8 @@ export class CardStore {
   }
 
   close(id: string, { state, outcome }: Result, receipt?: IntentReceipt): Card {
-    return this.write((emit) => {
+    let newlyApplied = false;
+    const closed = this.write((emit) => {
       const { row, card, intent } = this.requireIntent(id, ["executing", "unknown"], "lookup");
       if (
         (state !== "applied" && state !== "not applied") ||
@@ -410,8 +412,11 @@ export class CardStore {
         WHERE card_id = ?
       `)
         .run(state, state, id);
+      newlyApplied = state === "applied" && row.closed_as === null;
       return this.save({ ...card, state, outcome }, emit);
     });
+    if (newlyApplied) this.applied?.(closed);
+    return closed;
   }
 
   updateWorkflowResult(id: string, workflowResult: string): Card {

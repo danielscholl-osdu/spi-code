@@ -33,6 +33,7 @@ export interface ActionEvidence {
   readonly facts: Facts;
   readonly context: CoreContext;
   readonly reads: SweepReads;
+  readonly modelReads?: SweepReads;
 }
 
 /** The latest persisted sweep, as threads read it. */
@@ -50,6 +51,7 @@ export function latestSweep(
     | (InspectSnapshot & {
         readonly reads: CollectorReads;
         readonly envelopeReads?: SweepReads;
+        readonly modelReads?: SweepReads;
       })
     | undefined,
   { exec: _onDemand, ...saved }: InspectDependencies,
@@ -65,6 +67,7 @@ export function latestSweep(
         facts: snapshot.facts,
         context: snapshotContext(saved.ctx, snapshot.resolvedServices, snapshot.resolvedRollout),
         reads: snapshot.envelopeReads ?? {},
+        ...(snapshot.modelReads ? { modelReads: snapshot.modelReads } : {}),
       },
       async inspect(id) {
         scope ??= inspectScope(snapshot, saved);

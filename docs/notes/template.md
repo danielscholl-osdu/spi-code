@@ -22,3 +22,5 @@ GitHub CLI emits its merge acknowledgment on stderr only with terminal output en
 Template merge evidence binds the existing GraphQL pull list to the per-PR REST proof. The queue requirement (`isMergeQueueEnabled`) and queue entry (`mergeQueueEntry { id }`) add fields to that list and cost zero additional requests each per sweep. The rules read requests one page of 100 in its existing REST call and holds a full page as unread. A combined commit status reports only the latest result per context, so a legacy status alone cannot prove an unpinned source.
 
 Single-PR approval re-reads the selected fork and uses the shared delta assessment from the latest committed sweep. A merge charge can outlive the five-run Validation window, so the lookup keeps GitHub's merge timestamp for comparison with later main pushes when the PR has also left the pull history.
+
+The thread rollout board uses the saved sweep's rollout for fork order and main verification. Its Ready rows still require the current PR head and the action evaluator's bound merge evidence. A card receipt can report a merge before the sweep, and its main run is shown when the sweep ties the run to that merge.

@@ -23,6 +23,6 @@
 .rollout-request { display: block; padding: 1px 8px; border: 1px solid var(--accent); border-radius: 5px; color: var(--accent-text); background: var(--surface); font: inherit; font-weight: 600; cursor: pointer; }
 .rollout-request:disabled { opacity: .6; cursor: default; }
 .rollout-details td { padding: 6px 12px 8px 26px; }
-.rollout-details p, .rollout-carried { margin: 0; }
+.rollout-details p, .rollout-board td:last-child p { margin: 0; }
 .rollout-board .thread-card-actions { justify-content: start; gap: 4px; margin-top: 3px; }
 .rollout-board .thread-card-actions button { padding-inline: 6px; }
