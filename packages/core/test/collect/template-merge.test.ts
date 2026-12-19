@@ -5,14 +5,16 @@ import { describe, expect, it } from "vitest";
 import { parseGithub } from "../../src/collect/github-parse.js";
 import { GITHUB_LIST_SOURCE, githubListKey, readGithub } from "../../src/collect/github-read.js";
 import { readTemplate } from "../../src/collect/template.js";
-import { fleetOf } from "../../src/config.js";
+import { fleetOf, SWEEP_MS } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/index.js";
-import type { GithubLists, RepoFact } from "../../src/facts.js";
+import { emptyFacts, type GithubLists, type RepoFact } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { Gh, GraphqlBudget } from "../../src/forge.js";
 import { evaluateTemplateMerge, projectTemplateMerges } from "../../src/model/template-merge.js";
-import { templateProofKey } from "../../src/model/template-proof.js";
+import { templateProofKey, templateProofObject } from "../../src/model/template-proof.js";
+import { readRecordSchema } from "../../src/sweep/record.js";
+import capturedMergeSweep from "../fixtures/template-merge-sweep-1219.json";
 import {
   capturedLiveFacts,
   LIVE_NOW,
@@ -459,6 +461,174 @@ const boundReviewFlagOff = (flag: string) => [
   { ...pullRule, parameters: { ...pullRule?.parameters, [flag]: false } },
   checkRule,
 ];
+
+function savedMergeSweep() {
+  const { reads: savedReads, ...saved } = structuredClone(capturedMergeSweep);
+  const facts = factsSchema.parse({ ...emptyFacts(), ...saved });
+  const reads = {
+    github: savedReads.github.map((record) => readRecordSchema.parse(record)),
+    fleet: savedReads.fleet.map((record) => readRecordSchema.parse(record)),
+    template: savedReads.template.map((record) => readRecordSchema.parse(record)),
+  };
+  const now = Date.parse(saved.sweep.at);
+  const ctx = createContext({
+    fleet: fleetOf(
+      liveServices.filter(({ id }) => id === "crs-catalog" || id === "crs-conversion"),
+    ),
+    clock: { now: () => new Date(now) },
+  });
+  const catalog = "Azure/osdu-spi-crs-catalog";
+  const number = 94;
+  const list = required(facts.github.data?.lists?.[catalog]).pullRequests;
+  const pr = required(list.data?.rows.find((row) => row.number === number));
+  const proof = required(facts.template.data?.proofs?.[templateProofKey(catalog, number)]);
+  const row = (sweepAt = now) =>
+    required(
+      projectTemplateMerges(facts, ctx, reads, sweepAt).pullRequests.find(
+        (candidate) => candidate.repo === catalog && candidate.number === number,
+      ),
+    );
+  return { list, now, pr, proof, reads, row };
+}
+
+describe("cached delta evidence from the 15:11 saved sweep", () => {
+  it("uses the complete compare and trees read at 14:15, 05:01 and 14:15", () => {
+    const { proof, reads, row } = savedMergeSweep();
+    expect(
+      proof.reads.delta.map(
+        (name) => reads.template.find(({ object }) => object === name)?.observedAt,
+      ),
+    ).toEqual(["2026-12-19T14:15:23.589Z", "2026-12-19T05:01:19.138Z", "2026-12-19T14:15:23.589Z"]);
+    expect(row()).toMatchObject({ eligible: true, evidence: { coreHeldGates: [] } });
+  });
+
+  it.each([
+    ["failed compare", 0, { failure: "GitHub unavailable" }],
+    ["retained base tree", 1, { retainedFrom: "2026-12-19T05:01:19.138Z" }],
+    ["inferred head tree", 2, { inferred: true }],
+    [
+      "cut compare",
+      0,
+      {
+        completeness: { kind: "cut", reason: "GitHub compare file limit", read: 300, total: 300 },
+      },
+    ],
+    [
+      "truncated tree",
+      2,
+      {
+        completeness: { kind: "cut", reason: "Git tree truncated", read: 100, total: 100 },
+      },
+    ],
+  ] as const)("holds when the latest record shows %s", (_label, index, change) => {
+    const { now, proof, reads, row } = savedMergeSweep();
+    expect(row().eligible).toBe(true);
+    const original = required(
+      reads.template.find(({ object }) => object === proof.reads.delta[index]),
+    );
+    reads.template.unshift({ ...original, observedAt: new Date(now).toISOString(), ...change });
+    expect(row()).toMatchObject({
+      eligible: false,
+      heldReason: expect.stringContaining("template delta not read"),
+    });
+  });
+
+  it("uses a newer complete record over an older inferred failure", () => {
+    const { proof, reads, row } = savedMergeSweep();
+    const original = required(reads.template.find(({ object }) => object === proof.reads.delta[0]));
+    reads.template.push({
+      ...original,
+      observedAt: "2026-12-19T13:00:00.000Z",
+      inferred: true,
+      failure: "unavailable",
+    });
+    expect(row().eligible).toBe(true);
+  });
+
+  it.each(["missing", "extra", "duplicate", "wrong SHA"] as const)(
+    "holds with %s delta evidence even when the listed records are fresh",
+    (change) => {
+      const { now, proof, reads, row } = savedMergeSweep();
+      const compare = required(proof.reads.delta[0]);
+      const baseTree = required(proof.reads.delta[1]);
+      const headTree = required(proof.reads.delta[2]);
+      const wrongTree = templateProofObject(proof.repo, proof.number, "tree", older);
+      const names = {
+        missing: [compare, baseTree],
+        extra: [compare, baseTree, headTree, wrongTree],
+        duplicate: [compare, baseTree, baseTree],
+        "wrong SHA": [compare, baseTree, wrongTree],
+      };
+      const headRead = required(reads.template.find(({ object }) => object === headTree));
+      reads.template.push({ ...headRead, object: wrongTree });
+      for (const record of reads.template) {
+        if (proof.reads.delta.includes(record.object) || record.object === wrongTree) {
+          Object.assign(record, { observedAt: new Date(now).toISOString() });
+        }
+      }
+      proof.reads.delta = names[change];
+      expect(row()).toMatchObject({
+        eligible: false,
+        heldReason: expect.stringContaining("template delta not read"),
+      });
+    },
+  );
+
+  it.each(["headSha", "baseSha"] as const)(
+    "does not count a cached delta after %s moves",
+    (sha) => {
+      const { now, pr, proof, reads, row } = savedMergeSweep();
+      for (const record of reads.template) {
+        if (proof.reads.delta.includes(record.object))
+          Object.assign(record, { observedAt: new Date(now).toISOString() });
+      }
+      pr[sha] = older;
+      expect(row()).toMatchObject({
+        eligible: false,
+        heldReason: expect.stringContaining("head or base moved"),
+      });
+      expect(row().heldReason).toContain("template delta not read");
+    },
+  );
+
+  it("holds on a read merge base different from the bound base", async () => {
+    const { facts, reads } = await collected({ mergeBase: older });
+    const proof = required(facts.template.data?.proofs?.[templateProofKey(repo, legal.number)]);
+    for (const record of reads.template) {
+      if (proof.reads.delta.includes(record.object)) {
+        Object.assign(record, { observedAt: new Date(+LIVE_NOW - 2 * SWEEP_MS - 1).toISOString() });
+      }
+    }
+    const row = required(
+      projectTemplateMerges(facts, context, reads).pullRequests.find((r) => r.repo === repo),
+    );
+    expect(row.eligible).toBe(false);
+    expect(row.heldReason).toContain("merge base is not at the bound base");
+    expect(row.heldReason).not.toContain("template delta not read");
+  });
+
+  it.each(["carried over", "missing"] as const)(
+    "holds when the pull binding read is %s",
+    (state) => {
+      const { list, proof, reads, row } = savedMergeSweep();
+      const pullRead = required(reads.template.find(({ object }) => object === proof.reads.pull));
+      const later = Date.parse(pullRead.observedAt) + 2 * SWEEP_MS + 1;
+      if (state === "missing") {
+        reads.template = reads.template.filter(({ object }) => object !== proof.reads.pull);
+      }
+      // GitHub refreshed while the template area was skipped, throttled or deferred.
+      const observedAt = new Date(later).toISOString();
+      Object.assign(list.read, { observedAt });
+      for (const read of reads.github) Object.assign(read, { observedAt });
+      expect(row(later)).toMatchObject({
+        read: "read",
+        eligible: false,
+        heldReason: expect.stringContaining("head and base binding not read"),
+      });
+      expect(row(later).heldReason).not.toContain("template delta not read");
+    },
+  );
+});
 
 describe("template merge evidence from the sweep's raw forge reads", () => {
   it.each([

@@ -876,9 +876,11 @@ it.each(["peer author", "peer pull", "peer delta"] as const)(
     } else {
       const objects = gap === "peer pull" ? [proof.reads.pull] : proof.reads.delta;
       const before = new Date(source.context.clock.now().getTime() - 11 * 60_000).toISOString();
+      const unread =
+        gap === "peer pull" ? { observedAt: before } : { failure: "delta read failed" };
       source.reads.template =
         source.reads.template?.map((record) =>
-          objects.includes(record.object) ? { ...record, observedAt: before } : record,
+          objects.includes(record.object) ? { ...record, ...unread } : record,
         ) ?? [];
     }
     expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({

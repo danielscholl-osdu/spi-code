@@ -13,6 +13,8 @@ import {
   isTemplateProofCandidate,
   type TemplateProofAssessment,
   templateProofKey,
+  templateProofObject,
+  templateReadCurrent,
 } from "./template-proof.js";
 
 const NOT_READ = "not read";
@@ -143,9 +145,20 @@ function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head
   return standing.some(({ state }) => state === "APPROVED");
 }
 
-function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRecord[], now: number) {
-  return !!proof?.mergeBaseSha && !!proof.delta && proof.reads.delta.length > 0 &&
-    proof.reads.delta.every((object) => freshProofRead(reads, object, now));
+function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRecord[], pr: PrFact) {
+  if (!proof?.mergeBaseSha || !proof.delta || proof.headSha !== pr.headSha ||
+    (pr.baseSha !== undefined && proof.baseSha !== pr.baseSha)) return false;
+
+  const { repo, number, baseSha, headSha, mergeBaseSha } = proof;
+  const expected = [
+    templateProofObject(repo, number, "delta", baseSha, headSha),
+    templateProofObject(repo, number, "tree", mergeBaseSha),
+    templateProofObject(repo, number, "tree", headSha),
+  ].sort();
+  const recorded = [...proof.reads.delta].sort();
+  return recorded.length === expected.length &&
+    expected.every((object, index) => object === recorded[index] &&
+      templateReadCurrent(reads, object, TEMPLATE_REPO, (record) => !record.inferred));
 }
 
 export interface TemplateMergeBinding {
@@ -253,7 +266,7 @@ export function evaluateTemplateMerge({
   else if (!bound || forkHead !== baseSha ||
     (binding && (binding.headSha !== headSha || binding.baseSha !== baseSha)))
     reasons.push("head or base moved");
-  const deltaRead = freshDelta(proof, proofReads, now);
+  const deltaRead = freshDelta(proof, proofReads, pr);
   if (!deltaRead) reasons.push("template delta not read");
   else if (baseSha === NOT_READ) reasons.push("merge base not read");
   else if (proof?.mergeBaseSha !== baseSha) reasons.push("merge base is not at the bound base");
@@ -365,7 +378,7 @@ export function projectTemplateMerges(
       pullRefsMatch(pr, proof.pullRefs) &&
       pr.state === "OPEN" && proof.pullState === "OPEN" &&
       freshProofRead(proofReads, proof.reads.pull, now)) {
-      sharedProofs[templateProofKey(fork.repo, pr.number)] = freshDelta(proof, proofReads, now)
+      sharedProofs[templateProofKey(fork.repo, pr.number)] = freshDelta(proof, proofReads, pr)
         ? proof : { ...proof, delta: undefined };
     }
     return {
