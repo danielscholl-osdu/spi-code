@@ -422,8 +422,8 @@ it("does not close on a read begun before the bound even if it returns after the
 
 it("does not accept an end recorded before the intent", async () => {
   readOpen();
-  const { cards, id, reconciler } = await recorded(
-    (intentAt) => receipt({ exitCode: null, sendEndedAt: intentAt - 1 })(intentAt),
+  const { cards, id, reconciler } = await recorded((intentAt) =>
+    receipt({ exitCode: null, sendEndedAt: intentAt - 1 })(intentAt),
   );
   now += 2 * MERGE_VISIBILITY_MS;
   await reconciler.reconcileCard(id);
