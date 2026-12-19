@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { STACK_REPO, TEMPLATE_REPO } from "@spi-code/core";
 import type { TurnRequest } from "@spi-code/threads";
 import type { CardExecutor, CardStore } from "../cards/store.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
@@ -8,6 +9,9 @@ import type { GatedTool } from "./registry.js";
 import type { ChangeOffer } from "./spi-reads.js";
 
 export type ResolveCardFork = (name: string) => { repo: string } | { reason: string };
+
+const nonForkRepos = new Set([TEMPLATE_REPO.toLowerCase(), STACK_REPO.toLowerCase()]);
+const templateTools = new Set(["sync_template", "merge_pr"]);
 
 interface CardToolRegistration {
   description: ChangeOffer["description"];
@@ -24,7 +28,7 @@ export function registerCardTools(
   for (const { description, execute } of registrations) cards.register(description.name, execute);
 
   const resolveFork: ResolveCardFork = (name) => {
-    const forks = scopes.fleetForks();
+    const forks = scopes.fleetForks().filter(({ repo }) => !nonForkRepos.has(repo.toLowerCase()));
     const repoName = name.toLowerCase();
     const matches = forks.filter(({ id, repo }) => id === name || repo.toLowerCase() === repoName);
     const [match] = matches;
@@ -43,10 +47,17 @@ export function registerCardTools(
     )
       return [];
     const scope = scopes.lookup(thread.scope);
-    const fork = scope?.kind === "program" ? resolveFork : scope && scopes.fleetFork(scope);
-    if (!fork) return [];
+    if (!scope) return [];
+    const fork =
+      scope.kind === "program" || scope.kind === "template" ? resolveFork : scopes.fleetFork(scope);
+    if (!fork || (typeof fork === "string" && nonForkRepos.has(fork.toLowerCase()))) return [];
     return registrations
-      .filter(({ description, enabled }) => enabled() && cards.hasExecutor(description.name))
+      .filter(
+        ({ description: { name }, enabled }) =>
+          (scope.kind !== "template" || templateTools.has(name)) &&
+          enabled() &&
+          cards.hasExecutor(name),
+      )
       .map(({ description, bind }) => ({ description, bind: (request) => bind(request, fork) }));
   };
 }

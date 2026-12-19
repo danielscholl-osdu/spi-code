@@ -2024,7 +2024,8 @@ it.each<{
     thread: { scope: "template" },
     flag: true,
     registered: true,
-    offered: false,
+    offered: true,
+    fork: "partition",
   },
   {
     label: "upstream",
@@ -2251,54 +2252,66 @@ it.each([
   }
 });
 
-it.each([
+it.each<[ThreadDefinition, boolean, boolean?]>([
   [{ scope: "program", accessMode: "supervised" }, true],
   [{ scope: "program", accessMode: "auto-accept-edits" }, true],
   [{ scope: "partition" }, true],
   [{ scope: "environment" }, false],
-  [{ scope: "template" }, false],
+  [{ scope: "template" }, true],
   [{ scope: "planned-fork" }, false],
   [{ scope: "partition", startedOn: "upstream" }, false],
-] as const)("only offers merge_pr for allowed rollout turns (%j)", async (thread, offered) => {
-  const { host, session, start } = syncHost({ flag: true, registered: true, rollout: true });
-  try {
-    const { config, pending, permission } = await start(thread);
-    const tool = config.tools?.find(({ name }) => name === "merge_pr");
-    expect(Boolean(tool)).toBe(offered);
-    expect(config.systemMessage?.content?.includes("- merge_pr: ")).toBe(offered);
-    await expect(permission("merge_pr")).resolves.toEqual({
-      kind: offered ? "approve-once" : "reject",
-    });
-    if (tool?.handler && thread.scope === "program") {
-      const args = { fork: "invented", number: 1 };
-      await expect(
-        tool.handler(args, {
-          sessionId: session.id,
-          toolCallId: "unresolved",
-          toolName: "merge_pr",
-          arguments: args,
-        }),
-      ).resolves.toMatchObject({
-        raised: false,
-        reason: expect.stringContaining(`partition (${syncFork})`),
+  ...["program", "template", "partition"].map((scope): [ThreadDefinition, boolean, boolean] => [
+    { scope },
+    false,
+    false,
+  ]),
+])(
+  "only offers merge_pr for allowed rollout turns (%j, %s, exec: %s)",
+  async (thread, offered, registered = true) => {
+    const { host, session, start } = syncHost({ flag: true, registered, rollout: true });
+    try {
+      const { config, pending, permission } = await start(thread);
+      const tool = config.tools?.find(({ name }) => name === "merge_pr");
+      expect(Boolean(tool)).toBe(offered);
+      expect(config.systemMessage?.content?.includes("- merge_pr: ")).toBe(offered);
+      await expect(permission("merge_pr")).resolves.toEqual({
+        kind: offered ? "approve-once" : "reject",
       });
+      if (!registered) {
+        expect(config.tools?.some(({ name }) => name === "sync_template")).toBe(false);
+        await expect(permission("sync_template")).resolves.toEqual({ kind: "reject" });
+      }
+      if (tool?.handler && (thread.scope === "program" || thread.scope === "template")) {
+        const args = { fork: "invented", number: 1 };
+        await expect(
+          tool.handler(args, {
+            sessionId: session.id,
+            toolCallId: "unresolved",
+            toolName: "merge_pr",
+            arguments: args,
+          }),
+        ).resolves.toMatchObject({
+          raised: false,
+          reason: expect.stringContaining(`partition (${syncFork})`),
+        });
+      }
+      if (offered) {
+        await expect(permission("merge_pr", { requestSandboxBypass: true })).resolves.toEqual({
+          kind: "reject",
+        });
+        await expect(
+          permission("merge_pr", {
+            sandboxPathGrant: { access: "readWrite", path: "/outside" },
+          }),
+        ).resolves.toEqual({ kind: "reject" });
+      }
+      session.finish("sync-template-turn");
+      await expect(pending).resolves.toBe("completed");
+    } finally {
+      await host.stop();
     }
-    if (offered) {
-      await expect(permission("merge_pr", { requestSandboxBypass: true })).resolves.toEqual({
-        kind: "reject",
-      });
-      await expect(
-        permission("merge_pr", {
-          sandboxPathGrant: { access: "readWrite", path: "/outside" },
-        }),
-      ).resolves.toEqual({ kind: "reject" });
-    }
-    session.finish("sync-template-turn");
-    await expect(pending).resolves.toBe("completed");
-  } finally {
-    await host.stop();
-  }
-});
+  },
+);
 
 it.each<AccessMode>(["supervised", "auto-accept-edits"])(
   "offers two registered card tools in a folderless Program turn in %s mode",
