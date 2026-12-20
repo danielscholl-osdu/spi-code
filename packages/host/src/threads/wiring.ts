@@ -407,6 +407,9 @@ export function openThreadHost(options: ThreadHostOptions) {
       reopen: async (id: string) => {
         (await adapter)?.reopen(id);
       },
+      settle: async (id: string) => {
+        await (await adapter)?.settle(id);
+      },
       changes: async (id: string): Promise<ThreadChanges> => {
         try {
           const at = await worktreeOf(id);

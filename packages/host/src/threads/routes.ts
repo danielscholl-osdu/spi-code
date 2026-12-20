@@ -148,6 +148,10 @@ export class ThreadRoutes {
           thread.rollout === sha && status !== "Settled" && status !== "Can't be read",
       );
     const settled = open.filter(({ id }) => engine.settle(id));
+    for (const { id } of settled)
+      void this.open()
+        .settle(id)
+        .catch((error) => console.error("Could not close the settled rollout session.", error));
     if (settled.length === open.length) this.ledger().markSettled(sha);
   }
 
@@ -275,8 +279,7 @@ export class ThreadRoutes {
       if (!this.options.scopes.lookup(ROLLOUT_SCOPE)?.canStart)
         throw new Error("Thread scope is unavailable.");
       const engine = this.engine();
-      const { id: threadId, reopened } = rolloutThread(engine, request.payload.sha);
-      if (reopened) await this.open().reopen(threadId);
+      const threadId = rolloutThread(engine, request.payload.sha);
       const thread = engine.list().find(({ id }) => id === threadId);
       if (!thread) throw new Error("The rollout's thread could not be read.");
       send({
@@ -487,8 +490,11 @@ export class ThreadRoutes {
         payload: request.payload,
       });
     },
-    "thread.settle": (request, send) => {
+    "thread.settle": async (request, send) => {
       if (request.type !== "thread.settle") return;
+      const thread = this.engine()
+        .list()
+        .find(({ id }) => id === request.payload.threadId);
       if (!this.engine().settle(request.payload.threadId)) {
         send({
           version: PROTOCOL_VERSION,
@@ -502,6 +508,7 @@ export class ThreadRoutes {
         });
         return;
       }
+      if (thread?.thread.rollout) await this.open().settle(thread.id);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,

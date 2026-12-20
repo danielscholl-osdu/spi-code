@@ -2,11 +2,82 @@
 // SPDX-License-Identifier: MIT
 
 import type { RolloutProgress, ViewSnapshot } from "@spi-code/contracts";
+import { useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { navigate } from "../app/navigation.js";
 import { useRegistry } from "../app/routes.js";
 import { rolloutProjection } from "../views/template/projection.js";
 import { type RolloutCommit, type ThreadSummary, threadStore } from "./store.js";
+
+export const ROLLOUT_PIN_STORAGE_KEY = "spi-code.sidebar.rollout-pins.v1";
+
+const pinListeners = new Set<() => void>();
+let heldUnpinned: readonly string[] | undefined;
+
+function readUnpinned(): readonly string[] {
+  if (heldUnpinned) return heldUnpinned;
+  let raw: string | null;
+  try {
+    raw = window.localStorage.getItem(ROLLOUT_PIN_STORAGE_KEY);
+  } catch {
+    heldUnpinned = [];
+    return heldUnpinned;
+  }
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.every((sha) => typeof sha === "string" && sha.length > 0)
+      ? [...new Set<string>(parsed)]
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeUnpinned(unpinned: readonly string[]) {
+  try {
+    window.localStorage.setItem(ROLLOUT_PIN_STORAGE_KEY, JSON.stringify(unpinned));
+  } catch {
+    heldUnpinned = unpinned;
+  }
+  for (const listener of pinListeners) listener();
+}
+
+export function isRolloutPinned(sha: string) {
+  return !readUnpinned().includes(sha);
+}
+
+export function pinRollout(sha: string) {
+  const unpinned = readUnpinned();
+  if (!unpinned.includes(sha)) return;
+  writeUnpinned(unpinned.filter((commit) => commit !== sha));
+}
+
+export function unpinRollout(sha: string) {
+  const unpinned = readUnpinned();
+  if (unpinned.includes(sha)) return;
+  writeUnpinned([...unpinned, sha]);
+}
+
+function subscribePins(listener: () => void) {
+  pinListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === ROLLOUT_PIN_STORAGE_KEY) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    pinListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function useRolloutPinned(sha: string | undefined): boolean {
+  return useSyncExternalStore(
+    subscribePins,
+    () => (sha ? isRolloutPinned(sha) : true),
+    () => true,
+  );
+}
 
 export interface Rollout {
   sha: string;
@@ -74,7 +145,11 @@ export function rolloutThread(
   threads: readonly ThreadSummary[] | null,
   sha: string | undefined,
 ): ThreadSummary | undefined {
-  return sha ? threads?.find(({ thread }) => thread.rollout === sha) : undefined;
+  if (!sha) return undefined;
+  const matching = threads?.filter(({ thread }) => thread.rollout === sha) ?? [];
+  return (
+    matching.find(({ status }) => status !== "Settled" && status !== "Can't be read") ?? matching[0]
+  );
 }
 
 /** The sweep's rollout, or the last one proved, and its thread, while threads can be opened at all. */

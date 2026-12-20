@@ -12,6 +12,7 @@ import { PINS_STORAGE_KEY, pin, readPins, unpin, V3_PINS_STORAGE_KEY } from "../
 import { createWatchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
+import { isRolloutPinned, rolloutOf } from "../../threads/rollout.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { ProgramSidebar } from "./ProgramSidebar.js";
 import { serviceMark } from "./service-mark.js";
@@ -421,6 +422,7 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
     harness.restore();
   }
   for (const [key, init] of [
+    ["rollout", { key: "F10", shiftKey: true }],
     ["service/schema", { key: "F10", shiftKey: true }],
     ["upstream", { key: "ContextMenu" }],
   ] as const) {
@@ -431,6 +433,61 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
     });
     expect(menuItems(key).length, key).toBeGreaterThan(0);
   }
+});
+
+it("pins each rollout by default, lets its menu hide or pin it, and returns it for activity", async () => {
+  const rollout = rolloutOf(recordedBody);
+  if (!rollout) throw new Error("The recorded sweep has no rollout");
+  const summary = (status: ThreadSummary["status"]): ThreadSummary => ({
+    id: "rollout-thread",
+    thread: {
+      scope: "template",
+      title: rollout.title,
+      rollout: rollout.sha,
+    },
+    status,
+    sequence: 1,
+    updatedAt: 10,
+    activeAt: 10,
+    settledAt: status === "Settled" ? 10 : null,
+    unread: false,
+  });
+
+  await render();
+  expect(isRolloutPinned(rollout.sha)).toBe(true);
+  await openMenu("rollout");
+  expect(menuItems("rollout")).toEqual(["Open", "—", "Unpin"]);
+  await choose("rollout", "Unpin");
+  expect(row("rollout")).toBeNull();
+  expect(isRolloutPinned(rollout.sha)).toBe(false);
+
+  await setThreads([summary("Waiting on you")]);
+  const active = row("rollout");
+  expect(active?.closest("li")?.getAttribute("data-row-kind")).toBe("unpinned");
+  expect(active?.querySelector(".sidebar-icon-dashed")).not.toBeNull();
+  await openMenu("rollout");
+  expect(menuItems("rollout")).toEqual(["Open", "—", "Pin"]);
+  await choose("rollout", "Pin");
+  await setThreads([summary("Settled")]);
+  expect(row("rollout")).not.toBeNull();
+  expect(isRolloutPinned(rollout.sha)).toBe(true);
+});
+
+it("removes a rollout row when the model reads it done, even while it is pinned", async () => {
+  const body = structuredClone(recordedBody);
+  const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
+  if (visual?.kind !== "rollout" || !visual.projection)
+    throw new Error("The recorded sweep has no rollout projection");
+  visual.projection.progress = {
+    total: 17,
+    merged: 17,
+    review: 0,
+    merge: 0,
+    stopped: 0,
+    done: true,
+  };
+  await render({ kind: "today" }, vi.fn(), body);
+  expect(row("rollout")).toBeNull();
 });
 
 it("offers no repository link core did not read, and no separator for none", async () => {

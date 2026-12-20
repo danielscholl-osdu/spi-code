@@ -127,6 +127,11 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       this.sandboxReopen.set(threadId, "requested");
   }
 
+  async settle(threadId: string): Promise<void> {
+    const lease = this.sessions.get(threadId);
+    if (lease) await this.release(threadId, lease);
+  }
+
   async run(input: RuntimeTurn<Tool>, events: RuntimeEvents): Promise<RuntimeStop | undefined> {
     const { threadId, message, signal } = input;
     const workspace = input.workspace as AskingTurnWorkspace;

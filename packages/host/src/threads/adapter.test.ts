@@ -1653,8 +1653,10 @@ it("returns the new thread's summary from thread.start", async () => {
   });
 });
 
-it("keeps one thread per template commit's rollout: reopened when settled, started again when deleted, settled once done", async () => {
-  const { runtime } = recordedRuntime();
+it("keeps one open thread per rollout commit, filing settled history and starting fresh", async () => {
+  const { runtime, sessions } = recordedRuntime("first-rollout", "done-rollout");
+  const [session, doneSession] = sessions;
+  if (!session || !doneSession) throw new Error("No recorded rollout sessions");
   const sha = "77e1a05c3b6f8e2d9a4b1c0d7e6f5a4b3c2d1e0f";
   let state: "not-read" | "ready" | "rolling" | "stopped" | "current" = "ready";
   let progress: RolloutProgress | undefined = {
@@ -1704,7 +1706,7 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
   const status = async (port: Awaited<ReturnType<typeof connect>>, threadId: string) =>
     (await listed(port)).threads.find(({ id }) => id === threadId)?.status;
 
-  const first = await connect(runtime, undefined, savedSweep, undefined, false);
+  const first = await connect(runtime, undefined, savedSweep, undefined, false, true);
   const opened = await rollout(first);
   expect(opened.thread.thread).toEqual({
     scope: "template",
@@ -1715,19 +1717,57 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
   expect((await rollout(first)).threadId).toBe(opened.threadId);
   expect((await rollout(first, "1".repeat(40))).threadId).not.toBe(opened.threadId);
 
-  await first.response(first.dispatch("thread.settle", { threadId: opened.threadId }));
-  expect(await status(first, opened.threadId)).toBe("Settled");
-  const reopened = await rollout(first);
-  expect([reopened.threadId, reopened.thread.status]).toEqual([opened.threadId, "Open"]);
+  const sent = first.dispatch("thread.send", {
+    threadId: opened.threadId,
+    message: { prompt: "Keep this in the filed conversation" },
+  });
+  await first.waitForSend(session, sent);
+  session.begin("rollout-turn");
+  session.finish("rollout-turn");
+  await first.response(sent);
+  first.dispatch("thread.subscribe", { threadId: opened.threadId, fromSequence: 0 });
+  await first.waitForEvent(
+    (event) => event.type === "message.sent" && event.threadId === opened.threadId,
+  );
 
-  await first.response(first.dispatch("thread.delete", { threadId: opened.threadId }));
+  await first.response(first.dispatch("thread.settle", { threadId: opened.threadId }));
+  await session.waitForRelease();
+  expect(await status(first, opened.threadId)).toBe("Settled");
+  const fresh = await rollout(first);
+  expect(fresh.threadId).not.toBe(opened.threadId);
+  expect(fresh.thread.status).toBe("Open");
+  expect(
+    first
+      .events()
+      .filter((event) => event.type === "message.sent" && event.threadId === opened.threadId),
+  ).toHaveLength(1);
+  first.dispatch("thread.subscribe", { threadId: fresh.threadId, fromSequence: 0 });
+  await first.waitForEvent(
+    (event) => event.type === "thread.created" && event.threadId === fresh.threadId,
+  );
+  expect(first.events().filter((event) => event.threadId === fresh.threadId)).toEqual([
+    expect.objectContaining({ type: "thread.created" }),
+  ]);
+
+  await first.response(first.dispatch("thread.delete", { threadId: fresh.threadId }));
   const restarted = await rollout(first);
-  expect(restarted.threadId).not.toBe(opened.threadId);
+  expect([restarted.threadId, await status(first, opened.threadId)]).toEqual([
+    expect.not.stringMatching(`^${opened.threadId}$`),
+    "Settled",
+  ]);
   expect(restarted.thread.thread.rollout).toBe(sha);
 
   await first.host.stop();
-  const second = await connect(runtime, restarted.threadId, savedSweep, undefined, false);
+  const second = await connect(runtime, restarted.threadId, savedSweep, undefined, false, true);
   expect((await rollout(second)).threadId).toBe(restarted.threadId);
+  const doneSend = second.dispatch("thread.send", {
+    threadId: restarted.threadId,
+    message: { prompt: "Finish the current rollout" },
+  });
+  await second.waitForSend(doneSession, doneSend);
+  doneSession.begin("done-rollout-turn");
+  doneSession.finish("done-rollout-turn");
+  await second.response(doneSend);
   for (const phase of ["not-read", "ready", "rolling", "stopped"] as const) {
     state = phase;
     second.host.afterSweep(() => false);
@@ -1753,17 +1793,20 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
 
   progress = { ...progress, done: true };
   second.host.afterSweep(() => false);
+  await doneSession.waitForRelease();
   expect(await status(second, restarted.threadId)).toBe("Settled");
   const afterDone = await rollout(second);
-  expect([afterDone.threadId, afterDone.thread.status]).toEqual([restarted.threadId, "Open"]);
+  expect(afterDone.threadId).not.toBe(restarted.threadId);
+  expect(afterDone.thread.status).toBe("Open");
+  expect(await status(second, restarted.threadId)).toBe("Settled");
   second.host.afterSweep(() => false);
-  expect(await status(second, restarted.threadId)).toBe("Open");
+  expect(await status(second, afterDone.threadId)).toBe("Open");
 
   await second.host.stop();
-  const third = await connect(runtime, restarted.threadId, savedSweep, undefined, false);
+  const third = await connect(runtime, afterDone.threadId, savedSweep, undefined, false);
   third.host.start();
   third.host.afterSweep(() => false);
-  expect(await status(third, restarted.threadId)).toBe("Open");
+  expect(await status(third, afterDone.threadId)).toBe("Open");
 });
 
 it("finds every proved rollout commit: by prefix past the newest twenty, and from memory when the ledger cannot be read", async () => {

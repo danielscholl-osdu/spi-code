@@ -137,7 +137,9 @@ function fakeHost() {
         });
       case "thread.rollout": {
         const { sha } = request.payload;
-        const known = started.find(({ thread }) => thread.rollout === sha);
+        const known = started.find(
+          ({ id, thread }) => thread.rollout === sha && statuses.get(id) !== "Settled",
+        );
         const id = known?.id ?? `r${++rollouts}`;
         if (!known)
           started.push({
@@ -149,7 +151,7 @@ function fakeHost() {
               landsIn: { target: "asking" },
             },
           });
-        if (!known || statuses.get(id) === "Settled") statuses.set(id, "Open");
+        statuses.set(id, "Open");
         return send("thread.rollout.result", request.id, {
           threadId: id,
           thread: summaries().find((summary) => summary.id === id),
@@ -732,28 +734,43 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   expect(host.sent("thread.start")).toHaveLength(0);
   expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 7d269b5");
   expect(sub()).toBe("Not read · 0+ of 13 merged");
-  await click(row() as HTMLElement);
+  await act(async () =>
+    row()?.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
+    ),
+  );
+  const unpin = [
+    ...document.querySelectorAll<HTMLElement>('[data-sidebar-menu="rollout"] [role="menuitem"]'),
+  ].find((item) => item.textContent === "Unpin");
+  await click(unpin as HTMLElement);
+  expect(row()).toBeNull();
+
+  await goTo("Rollout 7d269b5");
   expect(opened()).toEqual([{ sha }]);
   expect(window.location.hash).toBe("#thread/r1");
   expect(row()?.getAttribute("aria-current")).toBe("page");
   expect(container.querySelector('#app-sidebar [data-thread-row="r1"]')).toBeNull();
 
-  // Settled mid-rollout: the row stays, and opening it reopens the same thread.
+  // Settled mid-rollout: the quiet unpinned row leaves, but the Template link starts fresh.
   host.statuses.set("r1", "Settled");
   await act(async () => host.relist());
   await go("#today");
-  await click(row() as HTMLElement);
-  expect(window.location.hash).toBe("#thread/r1");
-  expect(host.statuses.get("r1")).toBe("Open");
-
-  // Deleted: opening starts a new thread for the same commit.
-  const summary = threadStore.getState().threads?.find(({ id }) => id === "r1");
-  if (!summary) throw new Error("No rollout thread");
-  await act(async () => threadStore.getState().remove(summary));
+  expect(row()).toBeNull();
   await go("#today/template");
   await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
   expect(window.location.hash).toBe("#thread/r2");
-  expect(opened()).toEqual([{ sha }, { sha }, { sha }]);
+  expect(host.statuses.get("r1")).toBe("Settled");
+  await go("#today");
+  await click(row() as HTMLElement);
+  expect(window.location.hash).toBe("#thread/r2");
+
+  // Deleted: a hidden rollout is still reachable from ⌘K and starts a new thread.
+  const summary = threadStore.getState().threads?.find(({ id }) => id === "r2");
+  if (!summary) throw new Error("No rollout thread");
+  await act(async () => threadStore.getState().remove(summary));
+  await goTo("Rollout 7d269b5");
+  expect(window.location.hash).toBe("#thread/r3");
+  expect(opened()).toEqual([{ sha }, { sha }, { sha }, { sha }]);
   expect(host.sent("thread.start")).toHaveLength(0);
 
   for (const state of ["ready", "rolling", "stopped"] as const) {
@@ -791,16 +808,15 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   // Done: the row leaves, and the Template tab and ⌘K still open the thread.
   await phase("current", progress(13, { done: true }));
   expect(row()).toBeNull();
-  expect(container.querySelector('#app-sidebar [data-thread-row="r2"]')).not.toBeNull();
   await go("#today/template");
   await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
-  expect(window.location.hash).toBe("#thread/r2");
+  expect(window.location.hash).toBe("#thread/r3");
   await goTo("Rollout 7d269b5");
-  expect(window.location.hash).toBe("#thread/r2");
-  expect(opened()).toHaveLength(5);
+  expect(window.location.hash).toBe("#thread/r3");
+  expect(opened()).toHaveLength(6);
 
   // The target moves on and the done rollout's thread is deleted: ⌘K still opens it by commit.
-  const done = threadStore.getState().threads?.find(({ id }) => id === "r2");
+  const done = threadStore.getState().threads?.find(({ id }) => id === "r3");
   if (!done) throw new Error("No done rollout thread");
   await act(async () => threadStore.getState().remove(done));
   await sweep((projection) => {
@@ -811,7 +827,7 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 9a8b7c6");
   await goTo("Rollout 7d269b5");
   expect(opened().at(-1)).toEqual({ sha });
-  expect(window.location.hash).toBe("#thread/r3");
+  expect(window.location.hash).toBe("#thread/r4");
 });
 
 it("keeps an old rollout in ⌘K: from its thread when the host lists none, and by a commit prefix past the newest twenty", async () => {
@@ -855,7 +871,8 @@ it("keeps an old rollout in ⌘K: from its thread when the host lists none, and 
   await openFind();
   await pick("Rollout 0b44444");
   expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: followed });
-  expect(window.location.hash).toBe("#thread/old");
+  expect(window.location.hash).toBe("#thread/r1");
+  expect(host.statuses.get("old")).toBe("Settled");
 
   host.archive.push({
     sha: archived,
@@ -874,7 +891,7 @@ it("keeps an old rollout in ⌘K: from its thread when the host lists none, and 
   ]);
   await pick("Rollout 0a11111");
   expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: archived });
-  expect(window.location.hash).toBe("#thread/r1");
+  expect(window.location.hash).toBe("#thread/r2");
 });
 
 it("keeps a rollout the window was told of when a later list holds only another", async () => {

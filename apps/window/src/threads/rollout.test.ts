@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import type { RolloutProgress, TemplateProjection, ViewSnapshot } from "@spi-code/contracts";
-import { expect, it } from "vitest";
-import { knownRollouts, rolloutOf } from "./rollout.js";
+import { expect, it, vi } from "vitest";
+import {
+  isRolloutPinned,
+  knownRollouts,
+  ROLLOUT_PIN_STORAGE_KEY,
+  rolloutOf,
+  rolloutThread,
+  unpinRollout,
+} from "./rollout.js";
 import type { RolloutCommit } from "./store.js";
 
 const SHA = "77e1a05c3b6f8e2d9a4b1c0d7e6f5a4b3c2d1e0f";
@@ -138,4 +145,37 @@ it("lists every proved rollout for ⌘K, the sweep's own first and done ones inc
     ["Rollout 5f0e1d2", "Not read · 17 of 17 merged"],
   ]);
   expect(knownRollouts(undefined, [])).toEqual([]);
+});
+
+it("persists a rollout pin choice per template commit, with each new commit pinned", async () => {
+  localStorage.clear();
+  expect(isRolloutPinned(SHA)).toBe(true);
+  expect(isRolloutPinned(OLDER)).toBe(true);
+  unpinRollout(SHA);
+  expect(isRolloutPinned(SHA)).toBe(false);
+  expect(isRolloutPinned(OLDER)).toBe(true);
+  vi.resetModules();
+  const restarted = await import("./rollout.js");
+  expect(restarted.isRolloutPinned(SHA)).toBe(false);
+  expect(restarted.isRolloutPinned(OLDER)).toBe(true);
+  restarted.pinRollout(SHA);
+  expect(restarted.isRolloutPinned(SHA)).toBe(true);
+  expect(localStorage.getItem(ROLLOUT_PIN_STORAGE_KEY)).toBe("[]");
+  localStorage.clear();
+});
+
+it("keeps a rollout bound to its open thread before filed history on a relist", () => {
+  const summary = (id: string, status: "Open" | "Settled") => ({
+    id,
+    thread: { scope: "template", rollout: SHA },
+    status,
+    sequence: 1,
+    updatedAt: 1,
+    activeAt: 1,
+    settledAt: status === "Settled" ? 1 : null,
+    unread: false,
+  });
+  expect(rolloutThread([summary("filed", "Settled"), summary("open", "Open")], SHA)?.id).toBe(
+    "open",
+  );
 });
