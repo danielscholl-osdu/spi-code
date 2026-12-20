@@ -568,17 +568,20 @@ export function projectRolloutBoards({
             : !!fork && fork.stage !== "Not read" && !fork.unread && (!prs.length || !!merge));
         const validation = primary && read ? fork?.validation : undefined;
         const delivery =
-          !run && read && !merge && !fork?.pr && templateRow?.delivery.state === "failed"
+          read &&
+          !merge &&
+          !fork?.pr &&
+          !run?.active &&
+          templateRow?.delivery.state === "failed" &&
+          templateRow.delivery.run &&
+          templateRow.delivery.run.url !== run?.url &&
+          Date.parse(templateRow.delivery.run.createdAt) > (syncCard?.approvedAt ?? 0)
             ? templateRow.delivery.run
             : undefined;
-        const failedSync = run?.failed ?? (delivery ? "sync failed" : undefined);
+        const failedSync = delivery ? "sync failed" : run?.failed;
         const sync =
-          run ??
-          (delivery
-            ? { result: delivery.conclusion ?? "failure", url: delivery.url }
-            : validation
-              ? { result: validation.text, url: validation.url }
-              : undefined);
+          (delivery ? { result: delivery.conclusion ?? "failure", url: delivery.url } : run) ??
+          (validation ? { result: validation.text, url: validation.url } : undefined);
         const active = run?.active ?? (validation?.tone === "run" && !fork?.pr);
         const after = primary ? fork?.heldBy : undefined;
         const canMove = movement === "open";
@@ -754,10 +757,7 @@ export function projectRolloutBoards({
       target,
       readAt,
       state,
-      onTarget: rows.filter(
-        ({ repo, group }) =>
-          landed.has(repo) && (group === "Done" || group === "Merged, verifying"),
-      ).length,
+      onTarget: rows.filter(({ repo, group }) => landed.has(repo) && group !== "Not read").length,
       ...(COMMIT.test(target) ? { compare: githubUrl(TEMPLATE_REPO, `/commit/${target}`) } : {}),
       laneRoom,
       rows,

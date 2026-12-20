@@ -681,6 +681,7 @@ describe("thread rollout boards", () => {
     const f = fixture();
     const legal = "Azure/osdu-spi-legal";
     const failedAt = new Date(+now - 60_000).toISOString();
+    const before = f.board().onTarget;
     recordMerge(f, legal, mergeSha, failedAt);
     const run = recordMain(f, legal, mergeSha, "completed", "failure");
     f.facts.rolloutStops = { [legal]: { why: "real", where: "main", run: run.id, at: failedAt } };
@@ -691,6 +692,8 @@ describe("thread rollout boards", () => {
     });
     expect(f.row()).toMatchObject({ group: "Held", reason });
     expect(f.row().action).toBeUndefined();
+    expect(f.row("legal")).toMatchObject({ group: "Held", merged: mergeSha });
+    expect(f.board().onTarget).toBe(required(before) + 1);
 
     const history = required(f.github.lists?.[legal]?.pastPrs.data);
     const fix = "c".repeat(40);
@@ -1124,6 +1127,25 @@ describe("thread rollout boards", () => {
       tone: "failed",
       sync: { result: "failure", url: run.url },
     });
+    const synced = (approvedAt: number): Card => ({
+      id: "sync-register",
+      tool: "sync_template",
+      threadId: first,
+      tier: "change",
+      state: "applied",
+      target: { repo, label: repo },
+      bindings: [
+        { name: "templateCommit", value: target },
+        { name: "templateTarget", value: target },
+      ],
+      args: {},
+      approvedAt,
+      outcome: { runUrl: `https://github.com/${repo}/actions/runs/400`, workflowResult: "success" },
+    });
+    f.cards.push(synced(Date.parse(captured.sweptAt) - 60_000));
+    expect(board().rows.find((row) => row.repo === repo)).toMatchObject({ status: "sync failed" });
+    f.cards.splice(-1, 1, synced(Date.parse(captured.sweptAt) + 60_000));
+    expect(board().rows.find((row) => row.repo === repo)?.status).not.toBe("sync failed");
   });
 
   it("names a merge made outside the app as outside even when a card raised it", () => {

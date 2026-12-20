@@ -158,3 +158,32 @@ it("reads a hold every Review row shares on the fold, and a lone Review row's ho
   const lone = await draw({ board: { ...board, rows: [review("search", 131, hold)] } });
   expect(lone.querySelector(".rollout-note")?.textContent).toBe(hold);
 });
+
+it("draws no card receipt for a merge GitHub has not confirmed in the sweep", async () => {
+  const card = {
+    id: "merge-273",
+    threadId: "thread-1",
+    tool: "merge_pr",
+    tier: "change",
+    target: { repo: "org/partition", label: "org/partition#273" },
+    args: { number: 273 },
+    bindings: [{ name: "headSha", value: "b".repeat(40) }],
+    state: "applied",
+    outcome: {
+      mergeSha: "c".repeat(40),
+      merge: { source: "receipt", mergedBy: { id: 1, login: "someone" } },
+    },
+  } satisfies RolloutBoardRow["card"];
+  const sent = fork("partition", {
+    group: "Not read",
+    reason: "merge sent by this card · GitHub has not confirmed it yet",
+    status: "not read · merge sent by this card · GitHub has not confirmed it yet",
+    card,
+  });
+  const container = await draw({ board: { ...board, rows: [sent] } });
+  const toggle = container.querySelector<HTMLButtonElement>('[aria-label="partition, evidence"]');
+  await act(async () => toggle?.click());
+  const evidence = container.querySelector(".rollout-evidence")?.textContent ?? "";
+  expect(evidence).not.toContain("Merged by this card");
+  expect(evidence).not.toContain("ccccccc");
+});

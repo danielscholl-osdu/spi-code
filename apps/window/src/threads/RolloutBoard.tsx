@@ -110,7 +110,8 @@ function Evidence({ row, onOpenLink }: { row: RolloutBoardRow; onOpenLink(url: s
       {card ? (
         <>
           <p>{bindingLine(card)}</p>
-          {cardDetail(card, onOpenLink)}
+          {(card.tool !== "merge_pr" || card.state !== "applied" || row.merged) &&
+            cardDetail(card, onOpenLink)}
         </>
       ) : (
         <p>no card raised</p>
