@@ -1,7 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  type RolloutProgress,
+  RolloutProgressSchema,
+  type ViewSnapshot,
+} from "@spi-code/contracts";
 import type { ThreadEngine } from "@spi-code/threads";
 
 export const ROLLOUT_SCOPE = "template";
@@ -25,10 +30,73 @@ export function rolloutThread(engine: Engine, sha: string): { id: string; reopen
   return { id: found.id, reopened: true };
 }
 
-/** The template commit whose rollout the sweep read as done; a rollout not read is never done. */
-export function doneRollout(view: ViewSnapshot | undefined): string | undefined {
+export interface RolloutCommit {
+  sha: string;
+  label: string;
+  provedAt: string;
+  progress: RolloutProgress;
+}
+
+/** The rollout the sweep's rollout model proved; none when core built no model for it. */
+export function provedRollout(
+  view: ViewSnapshot | undefined,
+): Omit<RolloutCommit, "provedAt"> | undefined {
   const visual = view?.briefing.places?.find(({ place }) => place === "engineering")?.visual;
   if (visual?.kind !== "rollout") return undefined;
-  const { status, target } = visual.projection ?? {};
-  return status?.state === "current" ? target?.sha : undefined;
+  const { progress, target } = visual.projection ?? {};
+  if (!progress || !target) return undefined;
+  return { sha: target.sha, label: target.label, progress };
+}
+
+const KEPT = 20;
+
+/** Every template commit whose rollout a sweep proved, kept apart from thread records. */
+export class RolloutLedger {
+  constructor(private readonly db: DatabaseSync) {
+    db.exec(`CREATE TABLE IF NOT EXISTS rollout_commits (
+      sha TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      proved_at TEXT NOT NULL,
+      progress TEXT NOT NULL,
+      settled INTEGER NOT NULL DEFAULT 0
+    ) STRICT`);
+  }
+
+  record(commit: RolloutCommit) {
+    this.db
+      .prepare(
+        `INSERT INTO rollout_commits (sha, label, proved_at, progress) VALUES (?, ?, ?, ?)
+         ON CONFLICT(sha) DO UPDATE SET label = excluded.label, proved_at = excluded.proved_at,
+           progress = excluded.progress`,
+      )
+      .run(commit.sha, commit.label, commit.provedAt, JSON.stringify(commit.progress));
+  }
+
+  /** Newest proof first; a row that no longer parses is left out. */
+  list(): RolloutCommit[] {
+    const rows = this.db
+      .prepare(
+        "SELECT sha, label, proved_at, progress FROM rollout_commits ORDER BY proved_at DESC LIMIT ?",
+      )
+      .all(KEPT) as { sha: string; label: string; proved_at: string; progress: string }[];
+    return rows.flatMap(({ sha, label, proved_at, progress }) => {
+      try {
+        const parsed = RolloutProgressSchema.safeParse(JSON.parse(progress));
+        return parsed.success ? [{ sha, label, provedAt: proved_at, progress: parsed.data }] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+
+  settled(sha: string): boolean {
+    const row = this.db.prepare("SELECT settled FROM rollout_commits WHERE sha = ?").get(sha) as
+      | { settled: number }
+      | undefined;
+    return row?.settled === 1;
+  }
+
+  markSettled(sha: string) {
+    this.db.prepare("UPDATE rollout_commits SET settled = 1 WHERE sha = ?").run(sha);
+  }
 }

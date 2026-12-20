@@ -75,7 +75,11 @@ function Mark({ row }: { row: TodoRow }) {
 function Name({ row }: { row: TodoRow }) {
   return (
     <>
-      {row.verb && <span className="todo-verb">{row.verb} </span>}
+      {row.verb && (
+        <>
+          <span className="todo-verb">{row.verb}</span>{" "}
+        </>
+      )}
       {row.name}
     </>
   );
@@ -203,7 +207,7 @@ export function NextMove({
   nextSync,
   snapshot,
 }: {
-  todo: Todo;
+  todo: Todo | undefined;
   nextSync: Projection["nextSync"] | undefined;
   snapshot: Pick<ViewSnapshot, "briefing">;
 }) {
@@ -213,9 +217,10 @@ export function NextMove({
   useEffect(() => {
     if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
-  const { rows, idle } = todo;
+  const rows = todo?.rows ?? [];
+  const idle = todo?.idle;
   const rollout = useRollout(snapshot)?.rollout;
-  if (rows.length === 0 && !idle) return null;
+  if (rows.length === 0 && !idle && !rollout) return null;
   return (
     <section
       ref={card}

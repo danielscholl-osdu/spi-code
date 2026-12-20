@@ -20,6 +20,7 @@ import { CopilotClient, type SessionEvent } from "@microsoft/copilot-sdk";
 import {
   type Message,
   PROTOCOL_VERSION,
+  type RolloutProgress,
   type ThreadWireEvent,
   todayMembers,
   type ViewSnapshot,
@@ -1655,6 +1656,15 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
   const { runtime } = recordedRuntime();
   const sha = "77e1a05c3b6f8e2d9a4b1c0d7e6f5a4b3c2d1e0f";
   let state: "not-read" | "ready" | "rolling" | "stopped" | "current" = "ready";
+  let progress: RolloutProgress | undefined = {
+    total: 17,
+    merged: 2,
+    review: 15,
+    merge: 0,
+    stopped: 0,
+    done: false,
+  };
+  let read = true;
   const savedSweep: LatestSweep = () => ({
     view: {
       briefing: {
@@ -1665,7 +1675,13 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
               kind: "rollout",
               target: "osdu-spi",
               slots: [],
-              projection: { status: { state }, target: { sha, label: "77e1a05" } },
+              projection: read
+                ? {
+                    status: { state },
+                    target: { sha, label: "77e1a05" },
+                    ...(progress ? { progress } : {}),
+                  }
+                : {},
             },
           },
         ],
@@ -1679,11 +1695,13 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
     if (reply.type !== "thread.rollout.result") throw new Error("No rollout thread");
     return reply.payload;
   };
-  const status = async (port: Awaited<ReturnType<typeof connect>>, threadId: string) => {
-    const listed = await port.response(port.dispatch("threads.list", {}));
-    if (listed.type !== "threads.result") throw new Error("No thread list");
-    return listed.payload.threads.find(({ id }) => id === threadId)?.status;
+  const listed = async (port: Awaited<ReturnType<typeof connect>>) => {
+    const reply = await port.response(port.dispatch("threads.list", {}));
+    if (reply.type !== "threads.result") throw new Error("No thread list");
+    return reply.payload;
   };
+  const status = async (port: Awaited<ReturnType<typeof connect>>, threadId: string) =>
+    (await listed(port)).threads.find(({ id }) => id === threadId)?.status;
 
   const first = await connect(runtime, undefined, savedSweep, undefined, false);
   const opened = await rollout(first);
@@ -1709,18 +1727,42 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
   await first.host.stop();
   const second = await connect(runtime, restarted.threadId, savedSweep, undefined, false);
   expect((await rollout(second)).threadId).toBe(restarted.threadId);
-  for (const read of ["not-read", "ready", "rolling", "stopped"] as const) {
-    state = read;
+  for (const phase of ["not-read", "ready", "rolling", "stopped"] as const) {
+    state = phase;
     second.host.afterSweep(() => false);
     expect(await status(second, restarted.threadId)).toBe("Open");
   }
+  expect((await listed(second)).rollouts).toEqual([
+    { sha, label: "77e1a05", provedAt: expect.any(String), progress },
+  ]);
+
+  read = false;
+  second.host.afterSweep(() => false);
+  expect((await listed(second)).rollouts?.map((commit) => commit.sha)).toEqual([sha]);
+  read = true;
+
   state = "current";
+  progress = undefined;
+  second.host.afterSweep(() => false);
+  expect(await status(second, restarted.threadId)).toBe("Open");
+
+  progress = { total: 17, merged: 17, review: 0, merge: 0, stopped: 0, done: false };
+  second.host.afterSweep(() => false);
+  expect(await status(second, restarted.threadId)).toBe("Open");
+
+  progress = { ...progress, done: true };
   second.host.afterSweep(() => false);
   expect(await status(second, restarted.threadId)).toBe("Settled");
   const afterDone = await rollout(second);
   expect([afterDone.threadId, afterDone.thread.status]).toEqual([restarted.threadId, "Open"]);
   second.host.afterSweep(() => false);
   expect(await status(second, restarted.threadId)).toBe("Open");
+
+  await second.host.stop();
+  const third = await connect(runtime, restarted.threadId, savedSweep, undefined, false);
+  third.host.start();
+  third.host.afterSweep(() => false);
+  expect(await status(third, restarted.threadId)).toBe("Open");
 });
 
 it("stops a turn whose stop arrives right behind its send, before Copilot is asked", async () => {

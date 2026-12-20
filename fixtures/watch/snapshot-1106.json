@@ -10199,6 +10199,15 @@
             "status": {
               "state": "not-read"
             },
+            "progress": {
+              "total": 13,
+              "merged": 0,
+              "atLeast": true,
+              "review": 0,
+              "merge": 0,
+              "stopped": 0,
+              "done": false
+            },
             "head": {
               "sha": "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
               "tag": "v1.4.0",

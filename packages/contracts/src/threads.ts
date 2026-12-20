@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { CardDecisionResultSchema, CardDecisionSchema, CardSchema } from "./cards.js";
 import { ThreadRolloutsSchema } from "./rollout-board.js";
+import { RolloutProgressSchema } from "./watch/briefing.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
 
 export * from "./rollout-board.js";
@@ -306,9 +307,22 @@ function envelope<
   });
 }
 
+/** A template commit whose rollout the sweep proved, newest first, kept whatever later reads find. */
+const rolloutCommit = z.strictObject({
+  sha,
+  label: z.string(),
+  /** When a sweep last proved its progress. */
+  provedAt: z.iso.datetime(),
+  progress: RolloutProgressSchema,
+});
+
 export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("threads.list", "request", z.strictObject({})),
-  envelope("threads.result", "response", z.strictObject({ threads: z.array(summary) })),
+  envelope(
+    "threads.result",
+    "response",
+    z.strictObject({ threads: z.array(summary), rollouts: z.array(rolloutCommit).optional() }),
+  ),
   envelope("threads.active-count", "request", z.strictObject({})),
   envelope(
     "threads.active-count.result",

@@ -23,6 +23,9 @@ export type ThreadSummary = Extract<
   { type: "threads.result" }
 >["payload"]["threads"][number];
 export type ChipResult = Extract<Message, { type: "thread.chip.result" }>["payload"];
+export type RolloutCommit = NonNullable<
+  Extract<Message, { type: "threads.result" }>["payload"]["rollouts"]
+>[number];
 /** A card decision this window sent: on its way, or refused with the host's reason. */
 export type CardDecisionState =
   | { state: "deciding"; request: string }
@@ -87,6 +90,8 @@ type ThreadsState = {
   listed: readonly ThreadSummary[] | null;
   /** Threads the host started for this window that its list does not hold yet. */
   started: Readonly<Record<string, ThreadSummary>>;
+  /** Template commits whose rollout a sweep proved, newest first; kept when a list leaves them out. */
+  rolloutCommits: readonly RolloutCommit[];
   catalog: ModelCatalogResult | null;
   choices: Readonly<Record<string, ModelChoice>>;
   draft: Draft | null;
@@ -428,6 +433,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       deleted: {},
       listed: null,
       started: {},
+      rolloutCommits: [],
       catalog: null,
       choices: {},
       draft: null,
@@ -716,8 +722,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           waiting.delete(reply.id);
           then(reply);
         }
-        if (reply.type === "threads.result") setListed(reply.payload.threads);
-        else if (reply.type === "models.result") set({ catalog: reply.payload });
+        if (reply.type === "threads.result") {
+          const { rollouts } = reply.payload;
+          if (rollouts) set({ rolloutCommits: rollouts });
+          setListed(reply.payload.threads);
+        } else if (reply.type === "models.result") set({ catalog: reply.payload });
         else if (reply.type === "thread.rollouts") {
           const { threadId } = reply.payload;
           if (!get().deleted[threadId])

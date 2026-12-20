@@ -68,6 +68,7 @@ interface TemplateProjection {
   groups: TemplateProjectionGroup[];
   batch: TemplateProjectionBatch;
   status?: ReturnType<typeof rolloutProjection>["status"];
+  progress?: ReturnType<typeof rolloutProjection>["progress"];
   head?: ReturnType<typeof rolloutProjection>["head"];
   target?: ReturnType<typeof rolloutProjection>["target"];
   stages?: ReturnType<typeof rolloutProjection>["stages"];

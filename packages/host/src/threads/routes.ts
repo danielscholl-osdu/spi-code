@@ -9,7 +9,13 @@ import type { HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
-import { doneRollout, ROLLOUT_SCOPE, rolloutThread } from "./rollout-thread.js";
+import {
+  provedRollout,
+  ROLLOUT_SCOPE,
+  type RolloutCommit,
+  RolloutLedger,
+  rolloutThread,
+} from "./rollout-thread.js";
 import { openThreadHost, type ThreadHostOptions } from "./wiring.js";
 
 type ThreadChipResult = Extract<Message, { type: "thread.chip.result" }>["payload"];
@@ -37,8 +43,7 @@ export class ThreadRoutes {
   private readonly known = new Set<string>();
   private publishThreads: (() => void) | undefined;
   private readonly publishRollouts = new Map<string, () => void>();
-  /** Template commits whose rollout threads were settled once the sweep read the rollout done. */
-  private readonly settledRollouts = new Set<string>();
+  private rolloutLedger: RolloutLedger | undefined;
 
   private refreshRollouts() {
     for (const publish of this.publishRollouts.values()) {
@@ -82,14 +87,40 @@ export class ThreadRoutes {
   afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
     this.host?.reconcileAll(covered, coveredMerge);
     this.refreshRollouts();
-    this.settleDoneRollout();
+    this.recordRollout();
   }
 
-  /** Settles a rollout's thread once, when the sweep reads every fork verified; a busy thread waits. */
-  private settleDoneRollout() {
+  private ledger() {
+    this.open();
+    this.rolloutLedger ??= new RolloutLedger(this.options.db);
+    return this.rolloutLedger;
+  }
+
+  private rolloutCommits(): RolloutCommit[] | undefined {
+    try {
+      return this.ledger().list();
+    } catch (error) {
+      console.error("Could not read the rollout commits.", error);
+      return undefined;
+    }
+  }
+
+  /**
+   * Keeps what the sweep's rollout model proved, and settles a rollout's threads once, ever, when
+   * the model reads it done; a busy thread waits for a later sweep.
+   */
+  private recordRollout() {
     if (!this.host) return;
-    const sha = doneRollout(this.options.savedSweep()?.view);
-    if (!sha || this.settledRollouts.has(sha)) return;
+    const proved = provedRollout(this.options.savedSweep()?.view);
+    if (!proved) return;
+    const ledger = this.ledger();
+    ledger.record({ ...proved, provedAt: new Date().toISOString() });
+    const { sha } = proved;
+    if (proved.progress.done && !ledger.settled(sha)) this.settleRollout(sha);
+    this.publishThreads?.();
+  }
+
+  private settleRollout(sha: string) {
     const engine = this.engine();
     const open = engine
       .list()
@@ -98,8 +129,7 @@ export class ThreadRoutes {
           thread.rollout === sha && status !== "Settled" && status !== "Can't be read",
       );
     const settled = open.filter(({ id }) => engine.settle(id));
-    if (settled.length === open.length) this.settledRollouts.add(sha);
-    if (settled.length > 0) this.publishThreads?.();
+    if (settled.length === open.length) this.ledger().markSettled(sha);
   }
 
   private engine() {
@@ -164,7 +194,11 @@ export class ThreadRoutes {
           id: request.id,
           kind: "response",
           type: "threads.result",
-          payload: { threads: this.engine().list() },
+          payload: (() => {
+            const threads = this.engine().list();
+            const rollouts = this.rolloutCommits();
+            return rollouts?.length ? { threads, rollouts } : { threads };
+          })(),
         });
       this.publishThreads = publish;
       publish();

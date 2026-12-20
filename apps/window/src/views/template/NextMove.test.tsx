@@ -105,7 +105,7 @@ it("leads each row with its move, merge before review, and approved in green", a
     ["Review 15 forks ›", "v2.1.0", "15 PRs", "review required · checks passed · 4 hours"],
     ["osdu-spi", "release 2.2.0", "PR #319↗", "open 4 hours"],
   ]);
-  expect(tab.text(".todo-verb")).toEqual(["Merge ", "Review "]);
+  expect(tab.text(".todo-verb")).toEqual(["Merge", "Review"]);
   expect(
     tab.all(".todo-lead").map(({ dataset, textContent }) => [dataset.tone, textContent]),
   ).toEqual([
@@ -162,9 +162,19 @@ it("says what is left when no row is open, with its one link", async () => {
   expect(link?.href).toBe("https://github.com/Azure/osdu-spi/actions/workflows/fleet-release.yml");
 });
 
-it("draws no card when core holds no row and nothing to say", async () => {
+it("keeps the rollout's link when core holds no row, and draws no card with nothing to say", async () => {
   await tab.inState("released", (projection) => {
     projection.todo = { rows: [] };
+  });
+  expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
+  expect(card()?.querySelector("table")).toBeNull();
+  await tab.inState("released", (projection) => {
+    Reflect.deleteProperty(projection, "todo");
+  });
+  expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
+  await tab.inState("released", (projection) => {
+    projection.todo = { rows: [] };
+    delete projection.target;
   });
   expect(card()).toBeNull();
   expect(tab.container.querySelector(".template-timeline")).not.toBeNull();

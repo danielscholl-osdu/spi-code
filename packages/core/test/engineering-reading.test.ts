@@ -543,6 +543,43 @@ describe("Template reading", () => {
     expect(engineeringReading(fewerPrs).tiles[1].value).toBe("12");
   });
 
+  it("gives the rollout's progress only from its model, counting review by GitHub's decision", () => {
+    const f = facts();
+    const decide = (repo: string, reviewDecision: string, draft = false) => {
+      const pr = f.github.data?.repos[repo]?.prs.find(({ head }) =>
+        head.startsWith("template-sync/"),
+      );
+      if (!pr) throw new Error(`Missing ${repo}'s template PR`);
+      Object.assign(pr, { reviewDecision, draft });
+    };
+    decide("Azure/osdu-spi-partition", "REVIEW_REQUIRED");
+    decide("Azure/osdu-spi-legal", "APPROVED", true);
+    const model = buildModel(f, now, {}, context);
+    const projection = rolloutVisual({
+      model,
+      facts: f,
+      reads: currentReads(f),
+      context,
+    })?.projection;
+    expect(projection?.stages?.filter(({ stage }) => stage === "Review")).toHaveLength(13);
+    expect(projection?.progress).toMatchObject({
+      total: 13,
+      merged: model.rollout?.merged,
+      review: 1,
+    });
+    expect(projection?.progress?.done).toBe(false);
+
+    delete model.rollout;
+    const unproved = rolloutVisual({
+      model,
+      facts: f,
+      reads: currentReads(f),
+      context,
+    })?.projection;
+    expect(unproved?.target?.sha).toBe(model.template.target?.sha);
+    expect(unproved).not.toHaveProperty("progress");
+  });
+
   it("does not verify a merged fork until its main run succeeds on the target", () => {
     const merged = (
       status: "in_progress" | "completed",

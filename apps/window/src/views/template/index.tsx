@@ -140,7 +140,7 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
                   </a>
                 </p>
               )}
-              {todo && snapshot && (
+              {snapshot && (
                 <NextMove todo={todo} nextSync={projection.nextSync} snapshot={snapshot} />
               )}
             </div>

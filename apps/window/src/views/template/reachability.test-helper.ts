@@ -62,6 +62,11 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
       "rows",
     ] as const)
       exemptAll(`${p}/${key}`, projection[key], RETIRED);
+    exemptAll(
+      `${p}/progress`,
+      projection.progress,
+      "spicode-svy.40: the rollout's sidebar row words its progress, and done takes the row away",
+    );
     const { status, head, nextSync, timeline, todo } = projection;
     if (status) {
       add(`${p}/status/state`, status.state, ".template-state", { attribute: "data-state" });

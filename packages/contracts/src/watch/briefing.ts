@@ -30,6 +30,24 @@ export { todayWording } from "../today-wording.js";
 export { type BriefFact, BriefFactSchema, type Tone, ToneSchema } from "./panes.js";
 
 /** In the system (forks, PRs, environment, template, releases), or coming from upstream GitLab. */
+
+/** A template rollout's counts as its model reads them. */
+export const RolloutProgressSchema = z.strictObject({
+  total: z.int().nonnegative(),
+  /** Forks whose main carries the target, whatever happened after the merge. */
+  merged: z.int().nonnegative(),
+  /** Some fork was not read, so merged may be short. */
+  atLeast: z.literal(true).optional(),
+  /** Carrying PRs whose review is still required or has changes requested. */
+  review: z.int().nonnegative(),
+  merge: z.int().nonnegative(),
+  stopped: z.int().nonnegative(),
+  /** Every fork verified on the target: the only done a thread may settle on. */
+  done: z.boolean(),
+});
+
+export type RolloutProgress = z.infer<typeof RolloutProgressSchema>;
+
 export const OriginSchema = z.enum(["system", "upstream"]);
 
 /** What a link opens, derived once in core from its URL; other when core does not know the URL's shape. */
@@ -497,6 +515,8 @@ export const TemplateProjectionSchema = z.strictObject({
       last: z.string().optional(),
     })
     .optional(),
+  /** The rollout model's own counts; absent when core built no rollout model, which is never done. */
+  progress: RolloutProgressSchema.optional(),
   /** osdu-spi main for the name line: its latest tag and how far main is past it (T2). */
   head: z
     .strictObject({

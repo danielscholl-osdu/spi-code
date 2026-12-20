@@ -174,9 +174,10 @@ function PaletteContent({
   const registry = useRegistry();
   const pins = usePins();
   const threads = useStore(threadStore, (state) => state.threads);
+  const rolloutCommits = useStore(threadStore, (state) => state.rolloutCommits);
   const groups = useMemo(
-    () => buildPaletteGroups(body, registry, threads),
-    [body, registry, threads],
+    () => buildPaletteGroups(body, registry, threads, rolloutCommits),
+    [body, registry, threads, rolloutCommits],
   );
   const asks = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
   const shown = useMemo(() => {

@@ -4,7 +4,9 @@
 import {
   FocusItemSchema,
   type Message,
+  type PlaceVisual,
   PROTOCOL_VERSION,
+  type RolloutProgress,
   type ThreadWireEvent,
   TodayLineSchema,
   ViewSnapshotSchema,
@@ -26,7 +28,13 @@ import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { upstreamSession } from "../views/upstream/session.js";
 import { scopePickerStore } from "./picker.js";
 import { statusWord } from "./status.js";
-import { CHIP_ONLY_PROMPT, type ChipResult, type ThreadSummary, threadStore } from "./store.js";
+import {
+  CHIP_ONLY_PROMPT,
+  type ChipResult,
+  type RolloutCommit,
+  type ThreadSummary,
+  threadStore,
+} from "./store.js";
 
 type Request = Extract<Message, { kind: "request" }>;
 type Status = ThreadSummary["status"];
@@ -67,6 +75,8 @@ function fakeHost() {
   const subscriptions = new Map<string, string>();
   const failing = new Set<Request["type"]>();
   let rollouts = 0;
+  /** The rollout commits the host proved, which a list carries once there are any. */
+  const commits: RolloutCommit[] = [];
   const silent = new Set<Request["type"]>();
   /** No port yet: the preload throws, as it does before the host port arrives. */
   let offline = false;
@@ -85,6 +95,10 @@ function fakeHost() {
       unread: false,
       ...details.get(id),
     }));
+  const listing = () => ({
+    threads: summaries(),
+    ...(commits.length > 0 ? { rollouts: commits } : {}),
+  });
   const answer = (request: Request) => {
     if (offline) throw new Error("Host port is not connected");
     posted.push(request);
@@ -93,7 +107,7 @@ function fakeHost() {
       return send("error", request.id, { code: "host_failed", message: "Host request failed" });
     switch (request.type) {
       case "threads.list":
-        return send("threads.result", request.id, { threads: summaries() });
+        return send("threads.result", request.id, listing());
       case "thread.chip":
         return send(
           "thread.chip.result",
@@ -189,6 +203,7 @@ function fakeHost() {
     posted,
     chips,
     statuses,
+    commits,
     failing,
     silent,
     hello: () => {
@@ -230,7 +245,7 @@ function fakeHost() {
       send(reply, request.id, payload);
     },
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
-    relist: (id = "push") => send("threads.result", id, { threads: summaries() }),
+    relist: (id = "push") => send("threads.result", id, listing()),
     fail: (id: string) =>
       send("error", id, { code: "host_failed", message: "Host request failed" }),
     events: (threadId: string, events: ThreadWireEvent[]) =>
@@ -661,23 +676,55 @@ it("starts a thread from the row through the routes, and the row then opens that
 
 it("opens a rollout's thread from the sweep alone, from its row, the Template tab and ⌘K, reopened or started again", async () => {
   const sha = "7d269b57e9b114711a7de9d0052b5ae4fd261e97";
+  const next = "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3";
   const row = () =>
     container.querySelector<HTMLElement>('#app-sidebar [data-sidebar-row="rollout"]');
+  const sub = () => row()?.querySelector(".sidebar-thread-sub")?.textContent;
   const opened = () => host.sent("thread.rollout").map(({ payload }) => payload);
-  const phase = (state: "ready" | "stopped" | "current") => {
+  const progress = (merged: number, extra: Partial<RolloutProgress> = {}): RolloutProgress => ({
+    total: 13,
+    merged,
+    review: 0,
+    merge: 0,
+    stopped: 0,
+    done: false,
+    ...extra,
+  });
+  const sweep = (
+    edit: (
+      projection: NonNullable<Extract<PlaceVisual, { kind: "rollout" }>["projection"]>,
+    ) => void,
+  ) => {
     const body = structuredClone(watchStore.getState().snapshot?.body);
     const visual = body?.briefing.places?.find(({ place }) => place === "engineering")?.visual;
     if (!body || visual?.kind !== "rollout" || !visual.projection) throw new Error("No rollout");
-    visual.projection.status = { state };
+    edit(visual.projection);
     return act(async () => watchStore.setState({ snapshot: { cursor: body.cursor, body } }));
   };
+  const phase = (state: "ready" | "rolling" | "stopped" | "current", proved?: RolloutProgress) =>
+    sweep((projection) => {
+      projection.status = { state };
+      if (proved) projection.progress = proved;
+      else delete projection.progress;
+    });
+  const goTo = async (title: string) => {
+    await go("#today");
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+      );
+    });
+    const item = [
+      ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
+    ].find((option) => option.textContent?.startsWith(title));
+    if (!item) throw new Error(`No ${title} in ⌘K`);
+    await click(item);
+  };
 
-  // A rollout no card started, with no thread yet.
+  // A rollout no card started, with no thread yet, its forks not all read.
   expect(host.sent("thread.start")).toHaveLength(0);
   expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 7d269b5");
-  expect(row()?.querySelector(".sidebar-thread-sub")?.textContent).toBe(
-    "Not read · 0 of 13 merged",
-  );
+  expect(sub()).toBe("Not read · 0+ of 13 merged");
   await click(row() as HTMLElement);
   expect(opened()).toEqual([{ sha }]);
   expect(window.location.hash).toBe("#thread/r1");
@@ -702,28 +749,62 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   expect(opened()).toEqual([{ sha }, { sha }, { sha }]);
   expect(host.sent("thread.start")).toHaveLength(0);
 
-  for (const state of ["ready", "stopped"] as const) {
-    await phase(state);
+  for (const state of ["ready", "rolling", "stopped"] as const) {
+    await phase(
+      state,
+      progress(state === "ready" ? 0 : 2, { stopped: state === "stopped" ? 1 : 0 }),
+    );
     expect(row()?.querySelector(".sidebar-row-label")?.textContent, state).toBe("Rollout 7d269b5");
   }
+  expect(sub()).toBe("2 of 13 merged · 1 stopped");
+
+  // A sweep that proves no rollout keeps the last proved one, as Not read.
+  host.commits.push({
+    sha,
+    label: "7d269b5",
+    provedAt: "2026-12-19T10:00:00.000Z",
+    progress: progress(2),
+  });
+  await act(async () => host.relist());
+  await sweep((projection) => {
+    projection.status = { state: "not-read" };
+    delete projection.progress;
+    delete projection.target;
+  });
+  expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 7d269b5");
+  expect(sub()).toBe("Not read · 2 of 13 merged");
+
+  // A current status without the rollout model's done is not done.
+  await sweep((projection) => {
+    projection.target = { sha, label: "7d269b5" };
+  });
+  await phase("current");
+  expect(sub()).toBe("Not read · 2 of 13 merged");
 
   // Done: the row leaves, and the Template tab and ⌘K still open the thread.
-  await phase("current");
+  await phase("current", progress(13, { done: true }));
   expect(row()).toBeNull();
   expect(container.querySelector('#app-sidebar [data-thread-row="r2"]')).not.toBeNull();
   await go("#today/template");
   await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
   expect(window.location.hash).toBe("#thread/r2");
-  await go("#today");
-  await act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
-  });
-  const item = [
-    ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
-  ].find((option) => option.textContent?.startsWith("Rollout 7d269b5"));
-  await click(item as HTMLElement);
+  await goTo("Rollout 7d269b5");
   expect(window.location.hash).toBe("#thread/r2");
   expect(opened()).toHaveLength(5);
+
+  // The target moves on and the done rollout's thread is deleted: ⌘K still opens it by commit.
+  const done = threadStore.getState().threads?.find(({ id }) => id === "r2");
+  if (!done) throw new Error("No done rollout thread");
+  await act(async () => threadStore.getState().remove(done));
+  await sweep((projection) => {
+    projection.target = { sha: next, label: "9a8b7c6" };
+    projection.status = { state: "ready" };
+    projection.progress = progress(0);
+  });
+  expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 9a8b7c6");
+  await goTo("Rollout 7d269b5");
+  expect(opened().at(-1)).toEqual({ sha });
+  expect(window.location.hash).toBe("#thread/r3");
 });
 
 it("settles with Undo, keeps settled threads in the footer, and nests below a pinned service", async () => {
