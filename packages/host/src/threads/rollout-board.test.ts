@@ -801,10 +801,37 @@ describe("thread rollout boards", () => {
     const [, afterHistoryExpires] = f.project(first, context.fleet.forks, true);
     expect(afterHistoryExpires?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
       group: "Done",
-      verify: undefined,
+      verify: { text: "green" },
       merged: sha,
       pr: { number: 85 },
     });
+  });
+
+  it("draws Done on an old rollout's board only on a green main run for its merge", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const storage = "Azure/osdu-spi-storage";
+    const red = "a1".padEnd(40, "5");
+    const green = "b2".padEnd(40, "6");
+    recordMerge(f, catalog, red);
+    const failed = recordMain(f, catalog, red, "completed", "failure");
+    recordMerge(f, conversion, mergeSha);
+    recordMerge(f, storage, green);
+    recordMain(f, storage, green, "completed", "success");
+    moveTarget(f);
+    const [board] = f.project(first, context.fleet.forks, true, target);
+    const at = (repo: string) => required(board?.rows.find((row) => row.repo === repo));
+    expect(board?.target).toBe(target);
+    expect(at(catalog)).toMatchObject({
+      group: "Held",
+      reason: "stopped",
+      verify: { text: "red", url: failed.url },
+    });
+    expect(at(conversion)).toMatchObject({ group: "Not read", reason: "main run not read" });
+    expect(at(storage)).toMatchObject({ group: "Done", verify: { text: "green" } });
+    expect(board?.rows.filter(({ group }) => group === "Done").map(({ repo }) => repo)).toEqual([
+      storage,
+    ]);
   });
 
   it("draws a rollout thread's own commit after the target moves, never the current board", () => {

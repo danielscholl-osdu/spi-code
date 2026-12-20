@@ -877,6 +877,31 @@ it("keeps an old rollout in ⌘K: from its thread when the host lists none, and 
   expect(window.location.hash).toBe("#thread/r1");
 });
 
+it("keeps a rollout the window was told of when a later list holds only another", async () => {
+  const older = "0d".padEnd(40, "7");
+  const newer = "0e".padEnd(40, "8");
+  const proof = (sha: string, provedAt: string): RolloutCommit => ({
+    sha,
+    label: sha.slice(0, 7),
+    provedAt,
+    progress: { total: 13, merged: 13, review: 0, merge: 0, stopped: 0, done: true },
+  });
+  host.commits.push(proof(older, "2026-12-01T00:00:00.000Z"));
+  await act(async () => host.relist());
+  host.commits.splice(0, host.commits.length, proof(newer, "2026-12-10T00:00:00.000Z"));
+  await act(async () => host.relist());
+  expect(threadStore.getState().rolloutCommits.map(({ sha }) => sha)).toEqual([newer, older]);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+  });
+  const option = [
+    ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
+  ].find((item) => item.textContent?.startsWith("Rollout 0d77777"));
+  if (!option) throw new Error("No Rollout 0d77777 in ⌘K");
+  await click(option);
+  expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: older });
+});
+
 it("settles with Undo, keeps settled threads in the footer, and nests below a pinned service", async () => {
   await askAndSend("Why is the sync halted?");
   host.statuses.set("t1", "Waiting on you");

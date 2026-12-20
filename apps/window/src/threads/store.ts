@@ -208,6 +208,19 @@ const REDONE_AT_HELLO = new Set<Request["type"]>([
 /** The thread.start refusal that means the chip's preview is no longer what Copilot would get. */
 const STALE_PREVIEW = "stale_preview";
 
+/** Each commit's newest proof from both lists, newest first: a partial list never drops one. */
+function withProofs(
+  held: readonly RolloutCommit[],
+  listed: readonly RolloutCommit[],
+): RolloutCommit[] {
+  const by = new Map(held.map((commit) => [commit.sha, commit]));
+  for (const commit of listed) {
+    const known = by.get(commit.sha);
+    if (!known || known.provedAt <= commit.provedAt) by.set(commit.sha, commit);
+  }
+  return [...by.values()].sort((a, b) => b.provedAt.localeCompare(a.provedAt));
+}
+
 export function createThreadStore(post: (message: Message) => void = postToHost) {
   const waiting = new Map<string, (message: Message) => void>();
   /** Requests made before the host port arrived, posted after the next hello; a start keeps its draft's serial. */
@@ -735,7 +748,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }
         if (reply.type === "threads.result") {
           const { rollouts } = reply.payload;
-          if (rollouts) set({ rolloutCommits: rollouts });
+          if (rollouts)
+            set(({ rolloutCommits }) => ({ rolloutCommits: withProofs(rolloutCommits, rollouts) }));
           setListed(reply.payload.threads);
         } else if (reply.type === "models.result") set({ catalog: reply.payload });
         else if (reply.type === "thread.rollouts") {

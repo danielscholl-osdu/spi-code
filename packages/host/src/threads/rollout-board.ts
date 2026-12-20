@@ -12,9 +12,11 @@ import {
   type CoreContext,
   type Facts,
   githubUrl,
+  type PastPrFact,
   projectTemplateMerges,
   type ReadRecord,
   type RolloutFork,
+  type RunFact,
   SWEEP_MS,
   type SweepReads,
   TEMPLATE_REPO,
@@ -230,6 +232,37 @@ function binding(card: Card | undefined, name: string) {
   return card?.bindings.find((entry) => entry.name === name)?.value;
 }
 
+/** The template-sync PR a fork merged last, whose merge commit its main run is matched to. */
+function latestTemplateMerge(past: readonly PastPrFact[] | undefined) {
+  return past
+    ?.filter(
+      ({ head, mergedAt, mergeSha }) => head.startsWith("template-sync/") && mergedAt && mergeSha,
+    )
+    .sort((a, b) => Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""))[0];
+}
+
+/** What the main run on a fork's merge of the board's commit proved: Done needs it read green. */
+function mainProof(
+  mergeSha: string | undefined,
+  sweep: Sweep | undefined,
+  repo: string,
+  now: number,
+): { state: "green" | "red" | "running" | "unread"; run?: RunFact } {
+  const runsRead = fresh(
+    (sweep?.reads.runs ?? []).filter(
+      ({ source, object }) => source === repo && object === "fork-runs",
+    ),
+    now,
+  );
+  if (!mergeSha || !runsRead) return { state: "unread" };
+  const run = (sweep?.facts.runs.data?.[repo]?.main ?? [])
+    .filter(({ sha }) => sha === mergeSha)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  if (!run) return { state: "unread" };
+  if (run.status !== "completed") return { state: "running", run };
+  return { state: run.conclusion === "success" ? "green" : "red", run };
+}
+
 function verifyRun(fork: RolloutFork | undefined, provisional: boolean) {
   if (provisional) return { text: "not read" };
   if (!fork || (!fork.onTarget && !fork.merged)) return undefined;
@@ -398,10 +431,23 @@ export function projectRolloutBoards({
         const templateRow = templateRows.get(repo);
         const marker = positionFor(templateRow?.marker, target, history);
         const fallback = !rollout || !primary;
-        const markerDone =
+        const onMarker =
           fallback &&
           marker === 0 &&
           (target === current ? !prs.length && !templateRow?.pr : !covering.length);
+        const proof =
+          onMarker && target !== current
+            ? mainProof(
+                receipt ??
+                  (templateRow?.marker === target
+                    ? latestTemplateMerge(past)?.mergeSha
+                    : undefined),
+                sweep,
+                repo,
+                now,
+              )
+            : undefined;
+        const markerDone = proof ? proof.state === "green" : onMarker;
         const provisional = !!receipt && !confirms && !markerDone;
         const verify = verifyRun(primary ? fork : undefined, provisional);
         const movement =
@@ -416,6 +462,7 @@ export function projectRolloutBoards({
         const liveCard = card && card.state !== "unknown" && LIVE.has(card.state);
         const completed =
           provisional ||
+          proof?.state === "running" ||
           (primary && fork?.stage === "Verify") ||
           (stopped && fork?.onTarget && !liveCard)
             ? "Merged, verifying"
@@ -511,6 +558,12 @@ export function projectRolloutBoards({
                 reason: fork?.note ?? classified.reason ?? "stopped",
               }
             : {}),
+          ...(proof?.state === "red" && classified.group !== "Not read"
+            ? { group: "Held" as const, reason: "stopped", action: undefined }
+            : {}),
+          ...(proof?.state === "unread" && !provisional
+            ? { group: "Not read" as const, reason: "main run not read", action: undefined }
+            : {}),
           ...(staleCard
             ? {
                 group: "Not read" as const,
@@ -523,7 +576,11 @@ export function projectRolloutBoards({
           review,
           carried,
           merged,
-          verify: read || provisional || redRead ? verify : undefined,
+          verify: proof?.run
+            ? { text: proof.state, url: proof.run.url }
+            : read || provisional || redRead
+              ? verify
+              : undefined,
           after: after?.length ? after : undefined,
           ...(evidence && merge
             ? { prEvidence: prEvidence(merge), checks: checkCount(evidence.requiredChecks) }
