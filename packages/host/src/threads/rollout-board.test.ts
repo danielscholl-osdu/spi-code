@@ -834,6 +834,23 @@ describe("thread rollout boards", () => {
     ]);
   });
 
+  it("draws Not read when the rollout's merge has no merge commit, never an earlier run", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const earlier = "c3".padEnd(40, "7");
+    recordMerge(f, catalog, earlier, "2026-01-01T00:00:00Z");
+    recordMain(f, catalog, earlier, "completed", "success");
+    const past = required(f.github.lists?.[catalog]?.pastPrs.data);
+    const { mergeSha: _, ...prior } = required(past.rows[0]);
+    past.rows = [{ ...prior, number: 4242, mergedAt: captured.sweptAt }, ...past.rows];
+    past.total = past.rows.length;
+    moveTarget(f);
+    const [board] = f.project(first, context.fleet.forks, true, target);
+    const row = required(board?.rows.find(({ repo }) => repo === catalog));
+    expect(row).toMatchObject({ group: "Not read", reason: "main run not read" });
+    expect(row.verify?.text).not.toBe("green");
+  });
+
   it("draws a rollout thread's own commit after the target moves, never the current board", () => {
     const f = fixture();
     f.cards.length = 0;

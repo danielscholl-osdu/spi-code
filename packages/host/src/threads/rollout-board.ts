@@ -232,12 +232,10 @@ function binding(card: Card | undefined, name: string) {
   return card?.bindings.find((entry) => entry.name === name)?.value;
 }
 
-/** The template-sync PR a fork merged last, whose merge commit its main run is matched to. */
+/** The template-sync PR a fork merged last; without its merge commit no earlier merge stands in. */
 function latestTemplateMerge(past: readonly PastPrFact[] | undefined) {
   return past
-    ?.filter(
-      ({ head, mergedAt, mergeSha }) => head.startsWith("template-sync/") && mergedAt && mergeSha,
-    )
+    ?.filter(({ head, mergedAt }) => head.startsWith("template-sync/") && mergedAt)
     .sort((a, b) => Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""))[0];
 }
 
