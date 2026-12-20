@@ -3522,6 +3522,43 @@ it("stores settle, un-settle and seen through the thread routes", async () => {
   );
 });
 
+it("files a settled rollout even when its Copilot session fails to release", async () => {
+  const { runtime, sessions } = recordedRuntime("rollout-session");
+  const [session] = sessions;
+  if (!session) throw new Error("No recorded rollout session");
+  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  const opened = await port.response(port.dispatch("thread.rollout", { sha: "7".repeat(40) }));
+  if (opened.type !== "thread.rollout.result") throw new Error("No rollout thread");
+  const sent = port.dispatch("thread.send", {
+    threadId: opened.payload.threadId,
+    message: { prompt: "Keep this rollout conversation" },
+  });
+  await port.waitForSend(session, sent);
+  session.begin("rollout-release");
+  session.finish("rollout-release");
+  await port.response(sent);
+
+  const failure = new Error("release refused");
+  session.release.mockRejectedValueOnce(failure);
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await expect(
+      port.response(port.dispatch("thread.settle", { threadId: opened.payload.threadId })),
+    ).resolves.toMatchObject({
+      type: "thread.settled",
+      payload: { threadId: opened.payload.threadId },
+    });
+    expect(error).toHaveBeenCalledWith("Could not close the settled rollout session.", failure);
+    const listed = await port.response(port.dispatch("threads.list", {}));
+    if (listed.type !== "threads.result") throw new Error("Threads were not listed");
+    expect(listed.payload.threads.find(({ id }) => id === opened.payload.threadId)?.status).toBe(
+      "Settled",
+    );
+  } finally {
+    error.mockRestore();
+  }
+});
+
 it("publishes an hourly auto-settlement as a thread list update without a subscriber", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));

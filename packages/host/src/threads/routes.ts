@@ -508,7 +508,10 @@ export class ThreadRoutes {
         });
         return;
       }
-      if (thread?.thread.rollout) await this.open().settle(thread.id);
+      if (thread?.thread.rollout)
+        await this.open()
+          .settle(thread.id)
+          .catch((error) => console.error("Could not close the settled rollout session.", error));
       send({
         version: PROTOCOL_VERSION,
         id: request.id,

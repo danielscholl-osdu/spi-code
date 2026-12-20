@@ -471,6 +471,17 @@ it("pins each rollout by default, lets its menu hide or pin it, and returns it f
   await setThreads([summary("Settled")]);
   expect(row("rollout")).not.toBeNull();
   expect(isRolloutPinned(rollout.sha)).toBe(true);
+  expect(container.querySelector(".sidebar-thread-count")?.textContent).toBe("1");
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>(".sidebar-settled-toggle")?.click(),
+  );
+  expect(
+    [
+      ...container.querySelectorAll<HTMLElement>(
+        'ul[aria-label="Settled threads"] [data-thread-row]',
+      ),
+    ].map((item) => item.querySelector(".sidebar-row-label")?.textContent),
+  ).toEqual([rollout.title]);
 });
 
 it("removes a rollout row when the model reads it done, even while it is pinned", async () => {
@@ -486,8 +497,27 @@ it("removes a rollout row when the model reads it done, even while it is pinned"
     stopped: 0,
     done: true,
   };
+  const rollout = rolloutOf(body);
+  if (!rollout) throw new Error("The recorded sweep has no rollout");
+  await setThreads([
+    {
+      id: "waiting-rollout",
+      thread: {
+        scope: "template",
+        title: rollout.title,
+        rollout: rollout.sha,
+      },
+      status: "Waiting on you",
+      sequence: 1,
+      updatedAt: 10,
+      activeAt: 10,
+      settledAt: null,
+      unread: true,
+    },
+  ]);
   await render({ kind: "today" }, vi.fn(), body);
   expect(row("rollout")).toBeNull();
+  expect(container.querySelector('[data-thread-row="waiting-rollout"]')).not.toBeNull();
 });
 
 it("offers no repository link core did not read, and no separator for none", async () => {

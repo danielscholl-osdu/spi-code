@@ -518,8 +518,9 @@ export function ProgramSidebar({
     found?.thread?.status === "Waiting on you";
   const rollout =
     threadsOn && found && !found.rollout.done && (rolloutPinned || rolloutActive) ? found : null;
-  const threadRows = useSidebarThreads().filter(
-    ({ thread }) => !found || thread.rollout !== found.rollout.sha,
+  const allThreadRows = useSidebarThreads();
+  const threadRows = allThreadRows.filter(
+    ({ thread }) => !rollout || thread.rollout !== rollout.rollout.sha,
   );
   const grouped = new Map<string, ThreadSummary[]>();
   for (const thread of threadRows) {
@@ -784,7 +785,11 @@ export function ProgramSidebar({
         )}
       </SidebarContent>
       {threadsOn && (
-        <SettledFooter threads={threadRows} route={route} onNavigate={(target) => go(target)()} />
+        <SettledFooter
+          threads={allThreadRows}
+          route={route}
+          onNavigate={(target) => go(target)()}
+        />
       )}
       <PinNotice placement="sidebar" />
       <UpdateBand />

@@ -808,6 +808,7 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   // Done: the row leaves, and the Template tab and ⌘K still open the thread.
   await phase("current", progress(13, { done: true }));
   expect(row()).toBeNull();
+  expect(container.querySelector('#app-sidebar [data-thread-row="r3"]')).not.toBeNull();
   await go("#today/template");
   await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
   expect(window.location.hash).toBe("#thread/r3");
