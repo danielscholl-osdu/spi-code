@@ -186,4 +186,10 @@ it("draws no card receipt for a merge GitHub has not confirmed in the sweep", as
   const evidence = container.querySelector(".rollout-evidence")?.textContent ?? "";
   expect(evidence).not.toContain("Merged by this card");
   expect(evidence).not.toContain("ccccccc");
+  const earlier = await draw({ board: { ...board, rows: [{ ...sent, merged: "d".repeat(40) }] } });
+  const again = earlier.querySelector<HTMLButtonElement>('[aria-label="partition, evidence"]');
+  await act(async () => again?.click());
+  expect(earlier.querySelector(".rollout-evidence")?.textContent).not.toContain(
+    "Merged by this card",
+  );
 });

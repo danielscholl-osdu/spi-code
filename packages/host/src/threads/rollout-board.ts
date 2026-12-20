@@ -658,7 +658,8 @@ export function projectRolloutBoards({
           !merge && rollout?.schedule.templateOpeners.includes(service)
             ? rollout.schedule.template
             : undefined;
-        if ((markerDone || (completed && !provisional)) && read) landed.add(repo);
+        if ((markerDone || proof?.state === "red" || (completed && !provisional)) && read)
+          landed.add(repo);
         const row: RolloutBoardRow = {
           service,
           repo,

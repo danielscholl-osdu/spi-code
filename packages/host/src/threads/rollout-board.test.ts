@@ -855,6 +855,7 @@ describe("thread rollout boards", () => {
     expect(board?.rows.filter(({ group }) => group === "Done").map(({ repo }) => repo)).toEqual([
       storage,
     ]);
+    expect(board?.onTarget).toBe(2);
   });
 
   it("draws Not read when the rollout's merge has no merge commit, never an earlier run", () => {
