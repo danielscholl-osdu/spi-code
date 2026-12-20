@@ -4,86 +4,17 @@
 import type { ViewSnapshot } from "@spi-code/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useOpenSelection } from "../../app/navigation.js";
-import { useNow } from "../../components/evidence/useNow.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
+import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
 import { openRollout, type Rollout, useRollout } from "../../threads/rollout.js";
 import { dayClock } from "../../time.js";
 import { GapMark } from "../today/marks.js";
 import type { Projection, Todo } from "./projection.js";
-import { ageWords } from "./State.js";
+import { Mark, Name, StatusWords } from "./TodoCells.js";
 
 type TodoRow = Todo["rows"][number];
-
-/** A row's status reads in its tone only when something is wrong or running; a PR in review stays quiet. */
-function statusTone(row: TodoRow): "failed" | "verifying" | "warn" | "quiet" {
-  if (row.tone === "failed" || row.tone === "verifying") return row.tone;
-  if (row.tone === "not-read" || (row.tone === "behind" && !row.link && !row.members))
-    return "warn";
-  return "quiet";
-}
-
-/** The status, with the words that lead it set apart: approved in green, review required plain. */
-function Words({ row }: { row: TodoRow }) {
-  const status = plainTitle(row.status);
-  const lead = row.lead && plainTitle(row.lead.words);
-  if (!row.lead || !lead || !status.startsWith(lead)) return <>{status}</>;
-  return (
-    <>
-      <span className="todo-lead" data-tone={row.lead.tone}>
-        {lead}
-      </span>
-      {status.slice(lead.length)}
-    </>
-  );
-}
-
-function StatusWords({ row }: { row: TodoRow }) {
-  const now = useNow(60_000);
-  return (
-    <span className="todo-status" data-tone={statusTone(row)}>
-      <Words row={row} />
-      {row.since && (
-        <>
-          {/\s/.test(row.status) ? " · " : " "}
-          <time dateTime={row.since} title={dayClock(row.since)}>
-            {ageWords(row.since, now)}
-          </time>
-        </>
-      )}
-      {row.opens && (
-        <>
-          {" · opens "}
-          <time dateTime={row.opens}>{dayClock(row.opens)}</time>
-        </>
-      )}
-    </span>
-  );
-}
-
-function Mark({ row }: { row: TodoRow }) {
-  return row.kind === "release" ? (
-    <span className="todo-mark" data-tone="release" aria-hidden="true">
-      <Icon name="tag" size={12} stroke={2.2} />
-    </span>
-  ) : (
-    <i className="todo-mark" data-tone={row.tone} aria-hidden="true" />
-  );
-}
-
-function Name({ row }: { row: TodoRow }) {
-  return (
-    <>
-      {row.verb && (
-        <>
-          <span className="todo-verb">{row.verb}</span>{" "}
-        </>
-      )}
-      {row.name}
-    </>
-  );
-}
 
 /** The rollout's thread, from the card's head and the forks-behind row; it only navigates. */
 function RolloutLink({ rollout }: { rollout: Rollout }) {
@@ -201,6 +132,8 @@ function NextSync({ sync }: { sync: NonNullable<Projection["nextSync"]> }) {
   );
 }
 
+const NEXT_MOVE_TARGET = { subject: "Template Next move", label: "Next move", scope: "template" };
+
 /** Every fork not yet green on latest and the release PR, most urgent first; links only. */
 export function NextMove({
   todo,
@@ -220,6 +153,7 @@ export function NextMove({
   const rows = todo?.rows ?? [];
   const idle = todo?.idle;
   const rollout = useRollout(snapshot)?.rollout;
+  const ask = useAskAbout(NEXT_MOVE_TARGET);
   if (rows.length === 0 && !idle && !rollout) return null;
   return (
     <section
@@ -233,6 +167,7 @@ export function NextMove({
         <h2 className="template-label">Next move</h2>
         <span className="template-card-acts">
           {nextSync && <NextSync sync={nextSync} />}
+          {ask && <AskAboutThis ask={ask} />}
           {rollout && <RolloutLink rollout={rollout} />}
         </span>
       </header>

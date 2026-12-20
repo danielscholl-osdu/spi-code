@@ -285,6 +285,7 @@ export function ThreadPage({ id }: { id: string }) {
               offers={rollouts}
               decisions={state.cardDecisions}
               busy={running || !!pending}
+              short={summary?.thread.scope === "template" && !summary.thread.rollout}
               onAsk={(words) => state.send(id, words)}
               onDecide={(card, decision) => state.decideCard(card.threadId, card.id, decision)}
               onOpenLink={shared.onOpenLink}

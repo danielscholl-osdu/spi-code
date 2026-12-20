@@ -24,3 +24,5 @@ Template merge evidence binds the existing GraphQL pull list to the per-PR REST 
 Single-PR approval re-reads the selected fork and uses the shared delta assessment from the latest committed sweep. A merge charge can outlive the five-run Validation window, so the lookup keeps GitHub's merge timestamp for comparison with later main pushes when the PR has also left the pull history.
 
 The thread rollout board uses the saved sweep's rollout for fork order and main verification. Its Ready rows still require the current PR head and the action evaluator's bound merge evidence. A card receipt can report a merge before the sweep, and its main run is shown when the sweep ties the run to that merge.
+
+The rollout thread's table and the Template tab's Next move share their cells (`views/template/TodoCells.tsx`), but each keeps its own projection. The rollout's rows come from `projectRolloutBoards`, which computes their words and groups, and the Template's rows come from `templateTimeline`. Change a Next move word in core's `VERIFY_WORDS` and both surfaces follow.

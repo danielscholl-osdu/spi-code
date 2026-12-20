@@ -195,6 +195,15 @@ const HELD_WORDS: Readonly<Record<string, string>> = Object.freeze({
   "merge history not read": "The fork's merge history was not read",
 });
 
+/** What a merged fork's main run did, in Next move's words. */
+export const VERIFY_WORDS = Object.freeze({
+  running: "CI running",
+  filtered: "no CI run",
+  awaiting: "CI not started",
+  held: "can't read CI",
+  failed: "CI failed on main",
+} as const);
+
 export interface VerifyWait {
   state: "running" | "filtered" | "awaiting" | "held" | "failed";
   reason?: string;

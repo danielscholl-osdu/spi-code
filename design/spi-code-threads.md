@@ -167,7 +167,8 @@ A write to GitHub is a typed tool Copilot calls. The tool raises a card in the t
 |---|---|
 | All services (Program) | `merge_pr` for a named fork's template PR; `roll_out`, a wave of approved template PRs; `sync_template` for a named fork; `sync_all_forks` |
 | A service | `sync_template` and `merge_pr`, for its own fork and its own fork's template PR |
-| Template, Environment | None |
+| Template | `merge_pr` and `sync_template`, for a named fork |
+| Environment | None |
 
 - The host resolves a named fork against the fleet's forks by service id or repository. An unknown or ambiguous name raises no card, and the tool says which names it knows.
 - A thread started on Upstream, or landing in an upstream or GitLab request, is offered none of them.
@@ -178,11 +179,51 @@ A write to GitHub is a typed tool Copilot calls. The tool raises a card in the t
 
 ## The rollout board
 
-A Sync Template card opens a board for its template target. Every thread with a card for that rollout shows the same board where its first card appeared. Cards on the board appear there once, with the newest card for each fork on its row. The host rebuilds the board from the saved sweep and the cards across threads after restart.
+A rollout is drawn as the Template tab's Next move table (Template T22, T23), by the same renderer. Each surface keeps its own rows: the Template tab draws Next move's own, read-only. The rollout's thread draws one row for each of the rollout's forks, with an Action column and each fork's evidence. A Template chat that is not the rollout's thread draws a short card. The host rebuilds the rollout from the saved sweep and the cards across threads after restart. Settled 2026-12-20 in [the rollout table canvas](https://claude.ai/artifact/YL8DxJrbgn2vBbr3VwWXrs) (spicode-cews).
 
-Rows keep fleet order inside each group. The header shows the target, available lane room, read time and group counts. Fork, Sync, PR, Required checks, Review and Next read left to right. Open a fork row to see its card's bindings and result. An unread lane load, fork, PR or merge proof says “not read.” A PR covers the rollout when its marker matches the target or is proved newer under Sync Template's currentness rule. A newer marker is named on the row. A PR carrying an older revision is held.
+**Header.** `Rollout 77e1a05`, then one state chip:
+- Rolling out, in amber.
+- Current, in green, only when every fork is Done and the rollout was read.
+- Not read, dashed, when the rollout itself was not read.
 
-**Review** opens the PR's files on GitHub. **Merge** asks Copilot in this thread to raise the merge card. **Sync** asks Copilot for a new Sync Template card. Each request appears only where that tool is offered. **Approve** and **Decline** decide the card in the thread that raised it. The host rechecks its bindings on approval before sending anything to GitHub.
+Then `osdu-spi → 17 forks · 2 of 17 on 77e1a05`, counting confirmed merges and forks already there. Then the Template change link and the read time. Lane room shows only when some fork waits on lane order. There is no progress strip and there are no count pills.
+
+**Columns.** To do, Version, Link, Status with the PR's age, and Action. The move leads To do in Next move's amber chip: Approve, Merge, Review or Sync. Status uses Next move's words and tone, and only `approved` is green. Blue marks merged forks only. The app's own work in flight, a sync running or a merge being sent, takes the plain running mark.
+
+**Order.** There are no group headings. The order is:
+1. Stopped and failed.
+2. Not read.
+3. Waiting for you.
+4. Merge, then Review, then the rest: held, then not started.
+5. Running.
+6. Merged and verifying.
+
+A fork leaves the table once its main run is proved: CI passed, or no CI run once the path-filter grace has passed. There are no Done rows.
+
+**States.**
+- A card waiting on another fork to settle is held, with Decline.
+- An unknown outcome is Not read (`outcome not known`), and so is a merge sent but not yet confirmed on GitHub. Neither reads as merged or Ready, and neither counts.
+- A PR whose required checks are pending is a Review row (`checks running`) while review is required. Once approved, it is running (`approved · checks running`).
+- Merged and verifying says what main did, in T22's words: `CI running`, `CI not started`, or `no CI run` within the grace. `can't read CI` is Not read and never Done.
+- A stop rides on every row of its fork, recovery rows included, as a red `stop:` line beside the row's action. A stop pauses the rollout and names its fork; a failed row is red on one fork only.
+
+**Folds.** Review rows that share their checks word fold into one row (T23). A hold only some members have is written on that member's line. Every name, fold members included, opens its evidence: the card's binding and result, the receipt (by a card in this app, or on GitHub outside the app), the PR's checks, what main did, lane order and the run links.
+
+**Actions.**
+- **Review** opens the PR's files on GitHub.
+- **Merge** asks Copilot in this thread to raise the merge card.
+- **Sync** asks Copilot for a new Sync Template card.
+- Each request appears only where that tool is offered, and each button is named for its fork.
+- **Approve** and **Decline** decide the card in the thread that raised it, from whichever board shows it. The host rechecks its bindings on approval before sending anything to GitHub.
+
+**Short card.** In a Template chat, the card keeps a row whenever it has any of these, whatever its group:
+- a stop or a failure;
+- unread evidence;
+- an offered move: a Merge or Sync request, a card waiting on the operator, or Review.
+
+Open rollout › leads to the rollout's thread. When every fork is Done, the card is one line: `Current · All 17 forks are on 77e1a05.`
+
+**Narrow.** Under 640 px the header wraps, and each row stacks: the move and fork, then version, link, status and action. The words and button names are the same as at full width.
 
 ## Rulings
 

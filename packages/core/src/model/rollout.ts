@@ -261,7 +261,7 @@ function settleCell(
 ): Cell {
   if (run) return mainCell(run, judgement, now, context);
   if (settle?.state === "settled")
-    return cell("unvalidated", "idle", undefined, "path-filtered push: no main run expected");
+    return cell("no CI run", "idle", undefined, "path-filtered push: no main run expected");
   if (settle?.state === "pending") return cell("waiting", "run", undefined, "main run not started yet");
   if (settle?.state === "held") return cell("unread", "idle", undefined, settle.reason);
   return cell("·", "idle");
@@ -656,7 +656,7 @@ export function buildRollout(input: {
             ? "template only ahead"
             : settle?.state === "settled" && onTarget
               ? settle.how === "unvalidated"
-                ? "unvalidated"
+                ? "no CI run"
                 : "green on main"
               : settle?.state === "held" && onTarget
                 ? settle.reason

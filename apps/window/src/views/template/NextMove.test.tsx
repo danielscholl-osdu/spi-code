@@ -198,15 +198,15 @@ it("reads the next sync as a chip, amber while it would undo work, with its reas
 });
 
 it.each(["today", "after", "released", "later", "broke"] as const)(
-  "holds no button on %s but the rollout's links and a group's own toggle",
+  "holds no button on %s but Ask about this, the rollout's links and a group's own toggle",
   async (name) => {
     await tab.inState(name);
     const buttons = tab.all("button", card() ?? tab.container);
-    expect(card()?.querySelector(".ask-about")).toBeNull();
+    expect(card()?.querySelectorAll(".template-card-acts .ask-about")).toHaveLength(1);
     expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
     expect(
       buttons.every((button) =>
-        button.matches(".template-thread-link, .todo-rollout, .todo-group"),
+        button.matches(".ask-about, .template-thread-link, .todo-rollout, .todo-group"),
       ),
     ).toBe(true);
   },

@@ -22,6 +22,11 @@ const count = z.int().nonnegative();
 export const RolloutBoardSchema = z.strictObject({
   target: z.union([sha, z.literal("not read")]),
   readAt: z.iso.datetime().optional(),
+  /** Rolling out until every fork is Done; Not read when the rollout itself was not read. */
+  state: z.enum(["Rolling out", "Current", "Not read"]).optional(),
+  /** Forks whose main carries the target, by a confirmed merge or already. */
+  onTarget: count.optional(),
+  compare: url.optional(),
   laneRoom: z.union([
     z.literal("not read"),
     z.literal("no lane cap set"),
@@ -49,6 +54,18 @@ export const RolloutBoardSchema = z.strictObject({
         carried: z.string().optional(),
         prEvidence: z.array(z.string()).optional(),
         action: z.enum(["merge", "review", "sync"]).optional(),
+        /** The board's words for the row, as Next move says them. */
+        status: z.string().optional(),
+        lead: z.literal("approved").optional(),
+        /** Red rows: a failure on this fork only, or a stop that pauses the rollout. */
+        tone: z.enum(["failed", "stopped"]).optional(),
+        /** A stop on this fork, carried on every row of it, recovery rows included. */
+        stop: z.string().optional(),
+        version: z.string().optional(),
+        since: z.iso.datetime().optional(),
+        opens: z.iso.datetime().optional(),
+        /** Who merged it: a card in this app, or someone on GitHub. */
+        receipt: z.enum(["card", "outside"]).optional(),
       })
       .partial({ pr: true }),
   ),

@@ -6,7 +6,7 @@ import type { PrFact, TemplateChange, TemplateFacts } from "../facts.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
 import { consequenceOf, type TemplateModel, type TemplateRow } from "../model/template.js";
 import { plural, short } from "../util.js";
-import { verifyWait } from "./rollout.js";
+import { VERIFY_WORDS, verifyWait } from "./rollout.js";
 
 type Link = { label: string; url: string; kind?: "pr" | "run" | "other" };
 type Tone = "current" | "behind" | "verifying" | "failed";
@@ -382,13 +382,6 @@ function prRead(fork: RolloutFork): PrRead {
   return { status };
 }
 
-const VERIFY_WORDS = Object.freeze({
-  running: "CI running",
-  filtered: "no CI run",
-  awaiting: "CI not started",
-  held: "can't read CI",
-  failed: "CI failed on main",
-} as const);
 
 const runLink = (url: string | undefined, label: string): Link | undefined =>
   url ? { kind: "run", label, url } : undefined;

@@ -45,7 +45,7 @@ A fork that merged and whose main run is red or unsettled is never green. A fork
 
 ### T22. Next move is one table
 
-Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, then Ask about this. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
+Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, then Ask about this. A rollout's thread draws this table with the same renderer, for its own forks, with an Action column and evidence ([threads](spi-code-threads.md#the-rollout-board)); this tab stays read-only. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
 
 | Row | Version | Link | Status |
 |---|---|---|---|
@@ -172,7 +172,7 @@ Deliver, Review, Merge, Verify, Current; Stopped and Not read only when they hol
 
 - **Verify:** merged, its main run on the recorded merge SHA not yet finished.
 
-- **Current:** on target, noted `green on main`, `unvalidated` (a proven path-filtered push, T7) or `template only ahead`. Every Current fork completes the rollout. The campaign's meter (TH-11) keeps its meaning, verified on the target, and counts only green on main, so TH-11 and PS-09 are unchanged.
+- **Current:** on target, noted `green on main`, `no CI run` (a proven path-filtered push, T7) or `template only ahead`. Every Current fork completes the rollout. The campaign's meter (TH-11) keeps its meaning, verified on the target, and counts only green on main, so TH-11 and PS-09 are unchanged.
 
 - A fork owed an environment re-run stays where it is with `re-run owed`. A fork not read is Not read, never Deliver or Current.
 

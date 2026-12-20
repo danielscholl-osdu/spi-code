@@ -291,7 +291,7 @@ describe("thread rollout boards", () => {
     expect(boards[0]?.cardIds).toEqual([pending.id, waiting.id]);
     expect(boards[0]?.rows).toHaveLength(17);
     expect(f.row()).toMatchObject({ card: pending, group: "Waiting for you" });
-    expect(f.row("crs-conversion")).toMatchObject({ card: waiting, group: "Running" });
+    expect(f.row("crs-conversion")).toMatchObject({ card: waiting, group: "Held" });
   });
 
   it("keeps an older card on its own board without lending it current PR evidence", () => {
@@ -320,9 +320,11 @@ describe("thread rollout boards", () => {
       applied(catalog, mergeSha),
       applied(conversion, "eec0f26".padEnd(40, "2")),
     );
-    expect(f.board().rows.filter(({ group }) => group === "Merged, verifying")).toHaveLength(2);
+    expect(
+      f.board().rows.filter(({ reason }) => reason?.startsWith("merge sent by this card")),
+    ).toHaveLength(2);
     expect(f.row()).toMatchObject({
-      group: "Merged, verifying",
+      group: "Not read",
       merged: mergeSha,
       pr: { number: 94 },
       verify: { text: "not read" },
@@ -330,33 +332,35 @@ describe("thread rollout boards", () => {
 
     recordMerge(f, catalog, mergeSha);
     expect(f.row()).toMatchObject({
-      group: "Merged, verifying",
-      verify: { text: "not read" },
+      group: "Not read",
+      reason: "can't read CI",
+      verify: { text: "can't read CI" },
       merged: mergeSha,
+      receipt: "card",
     });
     f.facts.runs = { error: "read failed" };
     expect(f.row()).toMatchObject({
-      group: "Merged, verifying",
-      verify: { text: "not read" },
+      group: "Not read",
+      verify: { text: "can't read CI" },
       merged: mergeSha,
     });
     const run = recordMain(f, catalog, mergeSha, "in_progress");
     expect(f.row()).toMatchObject({
       group: "Merged, verifying",
-      verify: { text: "running", url: run.url },
+      verify: { text: "CI running", url: run.url },
     });
     run.status = "completed";
     Object.assign(run, { conclusion: "success" });
     expect(f.row()).toMatchObject({
       group: "Done",
       merged: mergeSha,
-      verify: { text: "green", url: run.url },
+      verify: { text: "CI passed", url: run.url },
     });
     f.cards.shift();
     expect(f.row()).toMatchObject({
       group: "Done",
       merged: mergeSha,
-      verify: { text: "green", url: run.url },
+      verify: { text: "CI passed", url: run.url },
     });
   });
 
@@ -443,7 +447,7 @@ describe("thread rollout boards", () => {
         group: "Held",
         reason: fork.note ?? "stopped",
         action: undefined,
-        verify: { text: "red", url: run.url },
+        verify: { text: "CI failed on main", url: run.url },
       });
     },
   );
@@ -471,7 +475,13 @@ describe("thread rollout boards", () => {
       const ready = state === "none" || state === "sync";
       expect(f.mergeCheck().eligible).toBe(true);
       expect(row?.group).toBe(
-        ready ? "Ready to merge" : state === "pending" ? "Waiting for you" : "Held",
+        ready
+          ? "Ready to merge"
+          : state === "pending"
+            ? "Waiting for you"
+            : state === "unknown"
+              ? "Not read"
+              : "Held",
       );
       expect(row?.action).toBe(ready || state === "declined" ? "merge" : undefined);
     },
@@ -496,7 +506,7 @@ describe("thread rollout boards", () => {
       const [board] = f.project(first, context.fleet.forks, true);
       const row = required(board?.rows.find(({ repo }) => repo === catalog));
       expectNotRead(row);
-      expect(row.verify).toEqual({ text: "red", url: run.url });
+      expect(row.verify).toEqual({ text: "CI failed on main", url: run.url });
     }
   });
 
@@ -602,10 +612,10 @@ describe("thread rollout boards", () => {
 
   it.each([
     ["pending", "Waiting for you"],
-    ["waiting", "Running"],
+    ["waiting", "Held"],
     ["executing", "Running"],
-    ["unknown", "Running"],
-    ["applied", "Merged, verifying"],
+    ["unknown", "Not read"],
+    ["applied", "Not read"],
   ] as const)("keeps a %s merge row in %s when another fork stops", (state, group) => {
     const f = fixture();
     const reason = "merges paused: legal stopped on main";
@@ -619,7 +629,15 @@ describe("thread rollout boards", () => {
       "Azure/osdu-spi-legal": { why: "real", where: "main", run: 123, at: captured.sweptAt },
     };
     expect(f.row()).toMatchObject({ card, group });
-    expect(f.row().reason).toBe(state === "pending" || state === "waiting" ? reason : undefined);
+    expect(f.row().reason).toBe(
+      state === "pending" || state === "waiting"
+        ? reason
+        : state === "unknown"
+          ? "outcome not known"
+          : state === "applied"
+            ? "merge sent by this card · GitHub has not confirmed it yet"
+            : undefined,
+    );
     expect(f.row().action).toBeUndefined();
   });
 
@@ -631,7 +649,7 @@ describe("thread rollout boards", () => {
       state: "applied",
       outcome: { mergeSha, mergedAt },
     });
-    expect(f.row()).toMatchObject({ group: "Merged, verifying" });
+    expect(f.row()).toMatchObject({ group: "Not read" });
     expect(f.row("crs-conversion")).toMatchObject({
       group: "Held",
       reason: "merges after crs-catalog settles",
@@ -768,11 +786,11 @@ describe("thread rollout boards", () => {
     });
     expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
       group: "Merged, verifying",
-      verify: { text: "running" },
+      verify: { text: "CI running" },
     });
     expect(board?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
       group: "Done",
-      verify: { text: "green" },
+      verify: { text: "CI passed" },
     });
   });
 
@@ -801,7 +819,7 @@ describe("thread rollout boards", () => {
     const [, afterHistoryExpires] = f.project(first, context.fleet.forks, true);
     expect(afterHistoryExpires?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
       group: "Done",
-      verify: { text: "green" },
+      verify: { text: "CI passed" },
       merged: sha,
       pr: { number: 85 },
     });
@@ -825,10 +843,10 @@ describe("thread rollout boards", () => {
     expect(at(catalog)).toMatchObject({
       group: "Held",
       reason: "stopped",
-      verify: { text: "red", url: failed.url },
+      verify: { text: "CI failed on main", url: failed.url },
     });
-    expect(at(conversion)).toMatchObject({ group: "Not read", reason: "main run not read" });
-    expect(at(storage)).toMatchObject({ group: "Done", verify: { text: "green" } });
+    expect(at(conversion)).toMatchObject({ group: "Not read", reason: "can't read CI" });
+    expect(at(storage)).toMatchObject({ group: "Done", verify: { text: "CI passed" } });
     expect(board?.rows.filter(({ group }) => group === "Done").map(({ repo }) => repo)).toEqual([
       storage,
     ]);
@@ -847,7 +865,7 @@ describe("thread rollout boards", () => {
     moveTarget(f);
     const [board] = f.project(first, context.fleet.forks, true, target);
     const row = required(board?.rows.find(({ repo }) => repo === catalog));
-    expect(row).toMatchObject({ group: "Not read", reason: "main run not read" });
+    expect(row).toMatchObject({ group: "Not read", reason: "can't read CI" });
     expect(row.verify?.text).not.toBe("green");
   });
 
@@ -971,6 +989,82 @@ describe("thread rollout boards", () => {
     });
   });
 
+  it("words each row as Next move does and keeps Review only while review is required", () => {
+    const f = fixture();
+    expect(f.row()).toMatchObject({
+      group: "Ready to merge",
+      status: "approved · checks passed",
+      lead: "approved",
+      version: target.slice(0, 7),
+    });
+    expect(f.row("schema")).toMatchObject({
+      group: "Needs your review on GitHub",
+      status: "review required · checks passed",
+    });
+    const pending = (repo?: string) => {
+      const check = required(f.proof(repo).checks?.runs[0]);
+      check.status = "IN_PROGRESS";
+      delete check.conclusion;
+    };
+    pending("Azure/osdu-spi-schema");
+    expect(f.row("schema")).toMatchObject({
+      group: "Needs your review on GitHub",
+      action: "review",
+      status: "review required · checks running",
+    });
+    pending();
+    expect(f.row()).toMatchObject({
+      group: "Running",
+      status: "approved · checks running",
+      lead: "approved",
+    });
+    expect(f.row().action).toBeUndefined();
+  });
+
+  it("reads the rollout as Rolling out, counts forks on the target and links the change", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const board = () => required(f.project(first, context.fleet.forks, true)[0]);
+    const before = required(board().onTarget);
+    expect(board()).toMatchObject({
+      state: "Rolling out",
+      compare: `https://github.com/${TEMPLATE_REPO}/commit/${target}`,
+    });
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "in_progress");
+    expect(board().rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Merged, verifying",
+      receipt: "outside",
+      status: "merged 706dcda · CI running",
+    });
+    expect(board().onTarget).toBe(before + 1);
+    f.facts.github = { error: "read failed" };
+    expect(board().state).toBe("Not read");
+  });
+
+  it("carries a stop on its fork's recovery row beside the Merge", () => {
+    const f = fixture();
+    const pr = f.pullFor();
+    f.cards.length = 0;
+    f.facts.rolloutStops = {
+      [catalog]: {
+        why: "real",
+        where: "PR",
+        run: 123,
+        at: captured.sweptAt,
+        pr: pr.number,
+        head: pr.headSha,
+      },
+    };
+    const [board] = f.project(first, context.fleet.forks, true);
+    expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Ready to merge",
+      action: "merge",
+      tone: "stopped",
+      stop: expect.any(String),
+    });
+  });
+
   it("holds a fork on a genuinely failed required check", () => {
     const { proof, row } = fixture();
     const schema = proof("Azure/osdu-spi-schema");
@@ -1043,10 +1137,15 @@ describe("thread rollout boards", () => {
       card: { id: merge.id, threadId: first },
     });
     expect(board(second).rows).toEqual(board().rows);
-    for (const state of ["approved", "waiting", "executing", "unknown"] as const) {
+    for (const [state, group] of [
+      ["approved", "Running"],
+      ["waiting", "Held"],
+      ["executing", "Running"],
+      ["unknown", "Not read"],
+    ] as const) {
       cards.pop();
       cards.push({ ...merge, state });
-      expect(row()).toMatchObject({ group: "Running", card: { state } });
+      expect(row()).toMatchObject({ group, card: { state } });
       expect(row().action).toBeUndefined();
     }
   });
@@ -1110,6 +1209,7 @@ describe("thread rollout boards", () => {
   it("requires a fresh repository read even when no PR remains to evaluate", () => {
     const f = fixture();
     recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "in_progress");
     expect(f.row()).toMatchObject({ group: "Merged, verifying", review: undefined });
     f.reads.github = f.reads.github.map((read) =>
       read.object === catalog ? { ...read, observedAt: old } : read,
@@ -1199,6 +1299,7 @@ describe("thread rollout boards", () => {
     const f = fixture();
     const { row, findCard, github } = f;
     recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "in_progress");
     findCard().state = "pending";
     expect(row().group).toBe("Merged, verifying");
     const list = required(github.lists?.[catalog]).pullRequests;

@@ -22,6 +22,8 @@ import {
   TEMPLATE_REPO,
   templateDispatchRunId,
   templatePosition,
+  VERIFY_WORDS,
+  verifyWait,
 } from "@spi-code/core";
 import { pressedTemplateMerges } from "../sweep/template-dispatch.js";
 
@@ -185,9 +187,10 @@ function classify(
     .filter((text) => text !== orderReason)
     .join(". ");
   const rolloutReason = reason ? { reason } : {};
+  if (card?.state === "unknown") return { group: "Not read", reason: "outcome not known" };
   if (card?.state === "pending") return { group: "Waiting for you", ...rolloutReason };
-  if (card && LIVE.has(card.state))
-    return { group: "Running", ...(card.state === "waiting" ? rolloutReason : {}) };
+  if (card?.state === "waiting") return { group: "Held", ...rolloutReason };
+  if (card && LIVE.has(card.state)) return { group: "Running" };
   if (onTarget && rolloutHolds?.length && !reviewOnly) return { group: "Held", ...rolloutReason };
   if (active) return { group: "Running", ...(!merge ? { reason: "PR not read yet" } : {}) };
   if (card && TERMINAL.has(card.state)) {
@@ -216,7 +219,10 @@ function classify(
   if (!merge) return { group: "Not started", ...(canSync && !live ? { action: "sync" } : {}) };
   const { requiredChecks } = merge.evidence;
   if (Array.isArray(requiredChecks) && requiredChecks.some(({ state }) => state === "pending"))
-    return { group: "Running", reason: merge.heldReason };
+    return merge.evidence.reviewDecision === "REVIEW_REQUIRED" &&
+      !requiredChecks.some(({ state }) => state === "red")
+      ? { group: "Needs your review on GitHub", action: "review", ...rolloutReason }
+      : { group: "Running", reason: "checks running" };
   if (merge.eligible && canMerge)
     return { group: "Ready to merge", ...(!live ? { action: "merge" } : {}) };
   if (reviewOnly)
@@ -261,11 +267,72 @@ function mainProof(
   return { state: run.conclusion === "success" ? "green" : "red", run };
 }
 
+const MAIN_WORDS: Readonly<Record<string, string>> = {
+  unread: VERIFY_WORDS.held,
+  running: VERIFY_WORDS.running,
+  waiting: VERIFY_WORDS.awaiting,
+  "no CI run": VERIFY_WORDS.filtered,
+  red: VERIFY_WORDS.failed,
+  env: VERIFY_WORDS.failed,
+};
+const PROOF_WORDS = {
+  green: "CI passed",
+  red: VERIFY_WORDS.failed,
+  running: VERIFY_WORDS.running,
+  unread: VERIFY_WORDS.held,
+} as const;
+
+/** What the main run did after the merge, in Next move's words (T22). */
 function verifyRun(fork: RolloutFork | undefined, provisional: boolean) {
-  if (provisional) return { text: "not read" };
+  if (provisional) return { text: NOT_READ };
   if (!fork || (!fork.onTarget && !fork.merged)) return undefined;
+  const wait = verifyWait(fork);
+  if (wait) return { text: VERIFY_WORDS[wait.state], ...(wait.run ? { url: wait.run } : {}) };
   const { text, url } = fork.main;
-  return { text: text === "unread" ? "not read" : text, url };
+  if (text === "·") return undefined;
+  return { text: text.startsWith("green") ? "CI passed" : (MAIN_WORDS[text] ?? text), url };
+}
+
+const short = (commit: string | undefined) =>
+  commit && COMMIT.test(commit) ? commit.slice(0, 7) : commit;
+
+/** The row's words, as Next move says them; a card waiting on the operator is drawn by the window. */
+function rowWords(
+  row: RolloutBoardRow,
+  checksRunning: boolean,
+): Pick<RolloutBoardRow, "status" | "lead"> {
+  const { card, group, reason, verify } = row;
+  const merged = row.merged ? `merged ${row.merged.slice(0, 7)}` : "merged";
+  switch (group) {
+    case "Ready to merge":
+      return { status: "approved · checks passed", lead: "approved" };
+    case "Needs your review on GitHub":
+      return { status: `review required · checks ${checksRunning ? "running" : "passed"}` };
+    case "Waiting for you":
+      return { status: reason ?? "merge card waiting for you" };
+    case "Held":
+      return card?.state === "waiting"
+        ? { status: `approved · ${reason ?? "waits for its turn"}`, lead: "approved" }
+        : { status: reason ?? "held" };
+    case "Running":
+      if (card && LIVE.has(card.state))
+        return card.tool === "merge_pr"
+          ? { status: "approved · sending the merge", lead: "approved" }
+          : { status: "starting the sync" };
+      if (reason === "checks running")
+        return { status: "approved · checks running", lead: "approved" };
+      return { status: reason ? `sync running · ${reason}` : "sync running" };
+    case "Not started":
+      return { status: "no PR" };
+    case "Not read":
+      if (reason === "outcome not known")
+        return { status: "outcome not known · merge sent, GitHub did not answer" };
+      if (reason === VERIFY_WORDS.held) return { status: `${merged} · ${VERIFY_WORDS.held}` };
+      return { status: !reason || reason === NOT_READ ? NOT_READ : `not read · ${reason}` };
+    case "Merged, verifying":
+    case "Done":
+      return { status: verify ? `${merged} · ${verify.text}` : merged };
+  }
 }
 
 export function projectRolloutBoards({
@@ -381,6 +448,7 @@ export function projectRolloutBoards({
       cardsByFork.set(key, stack);
     }
 
+    const landed = new Set<string>();
     const rows = [...fleet.values()].map(
       ({ fork: { id: service, repo }, model: fork }): RolloutBoardRow => {
         const own = cardsByFork.get(repo.toLowerCase()) ?? [];
@@ -541,7 +609,25 @@ export function projectRolloutBoards({
             now,
           );
         const merged = receipt ?? (primary ? recorded?.mergeSha : undefined);
-        return {
+        const verified = proof?.run
+          ? { text: PROOF_WORDS[proof.state], url: proof.run.url }
+          : read || provisional || redRead
+            ? verify
+            : undefined;
+        const stop = stopped
+          ? (fork?.note ?? "stopped")
+          : proof?.state === "red"
+            ? VERIFY_WORDS.failed
+            : undefined;
+        const checksRunning =
+          Array.isArray(merge?.evidence.requiredChecks) &&
+          merge.evidence.requiredChecks.some(({ state }) => state === "pending");
+        const opens =
+          !merge && rollout?.schedule.templateOpeners.includes(service)
+            ? rollout.schedule.template
+            : undefined;
+        if ((markerDone || (completed && !provisional)) && read) landed.add(repo);
+        const row: RolloutBoardRow = {
           service,
           repo,
           ...classified,
@@ -560,7 +646,17 @@ export function projectRolloutBoards({
             ? { group: "Held" as const, reason: "stopped", action: undefined }
             : {}),
           ...(proof?.state === "unread" && !provisional
-            ? { group: "Not read" as const, reason: "main run not read", action: undefined }
+            ? { group: "Not read" as const, reason: VERIFY_WORDS.held, action: undefined }
+            : {}),
+          ...(!proof && completed === "Merged, verifying" && verified?.text === VERIFY_WORDS.held
+            ? { group: "Not read" as const, reason: VERIFY_WORDS.held, action: undefined }
+            : {}),
+          ...(provisional
+            ? {
+                group: "Not read" as const,
+                reason: "merge sent by this card · GitHub has not confirmed it yet",
+                action: undefined,
+              }
             : {}),
           ...(staleCard
             ? {
@@ -574,11 +670,7 @@ export function projectRolloutBoards({
           review,
           carried,
           merged,
-          verify: proof?.run
-            ? { text: proof.state, url: proof.run.url }
-            : read || provisional || redRead
-              ? verify
-              : undefined,
+          verify: verified,
           after: after?.length ? after : undefined,
           ...(evidence && merge
             ? { prEvidence: prEvidence(merge), checks: checkCount(evidence.requiredChecks) }
@@ -593,9 +685,43 @@ export function projectRolloutBoards({
               }
             : {}),
         };
+        const version = short(merge?.templateCommit ?? templateRow?.marker);
+        const since =
+          stop || row.group === "Held"
+            ? fork?.stop?.at
+            : row.group === "Merged, verifying"
+              ? fork?.merged?.at
+              : merge
+                ? templateRow?.pr?.createdAt
+                : undefined;
+        return {
+          ...row,
+          ...rowWords(row, checksRunning),
+          ...(stop ? { stop, tone: "stopped" as const } : {}),
+          ...(!stop && run?.failed && row.group === "Held" ? { tone: "failed" as const } : {}),
+          ...(version ? { version } : {}),
+          ...(since ? { since } : {}),
+          ...(opens && row.group === "Not started" ? { opens } : {}),
+          ...(row.merged ? { receipt: receipt ? ("card" as const) : ("outside" as const) } : {}),
+        };
       },
     );
-    boards.push({ target, readAt, laneRoom, rows, cardIds });
+    const state =
+      !readAt || target === NOT_READ || !model
+        ? ("Not read" as const)
+        : rows.length > 0 && rows.every(({ group }) => group === "Done")
+          ? ("Current" as const)
+          : ("Rolling out" as const);
+    boards.push({
+      target,
+      readAt,
+      state,
+      onTarget: rows.filter(({ repo }) => landed.has(repo)).length,
+      ...(COMMIT.test(target) ? { compare: githubUrl(TEMPLATE_REPO, `/commit/${target}`) } : {}),
+      laneRoom,
+      rows,
+      cardIds,
+    });
   }
   return boards;
 }

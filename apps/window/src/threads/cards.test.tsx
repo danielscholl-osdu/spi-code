@@ -322,14 +322,14 @@ it("replaces rollout cards in the timeline and sends each decision to the owner"
   delete row.card;
   rollout.merge = false;
   await act(async () => publish());
-  expect(named(/^Merge$/u)).toHaveLength(0);
+  expect(named(/^Merge partition$/u)).toHaveLength(0);
   rollout.merge = true;
   rollout.fork = "danielscholl-osdu/legal";
   await act(async () => publish());
-  expect(named(/^Merge$/u)).toHaveLength(0);
+  expect(named(/^Merge partition$/u)).toHaveLength(0);
   rollout.fork = "danielscholl-osdu/partition";
   await act(async () => publish());
-  await click(named(/^Merge$/u)[0]);
+  await click(named(/^Merge partition$/u)[0]);
   expect(host.sent("thread.send").map(({ payload }) => payload)).toMatchObject([
     { threadId: "t1", message: { prompt: "Merge the template PR on partition (#94)." } },
   ]);
