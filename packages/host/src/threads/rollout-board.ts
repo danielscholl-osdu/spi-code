@@ -21,6 +21,7 @@ import {
   templateDispatchRunId,
   templatePosition,
 } from "@spi-code/core";
+import { pressedTemplateMerges } from "../sweep/template-dispatch.js";
 
 type Merge = ReturnType<typeof projectTemplateMerges>["pullRequests"][number];
 type Required = Merge["evidence"]["requiredChecks"];
@@ -163,9 +164,11 @@ function classify(
   live: boolean,
   canSync: boolean,
   canMerge: boolean,
+  after: readonly string[] | undefined,
 ): Pick<RolloutBoardRow, "group" | "reason" | "action"> {
   const onTarget = position === 0;
   if (!read || (merge && position === undefined)) return { group: "Not read", reason: "not read" };
+  if (completed) return { group: completed };
   const unread = merge && onTarget && reasonNotRead(merge);
   if (unread) return { group: "Not read", reason: unread };
   const reviewOnly =
@@ -173,12 +176,17 @@ function classify(
     merge.bindingHolds.every(
       (hold) => REVIEW_HOLDS.has(hold.reason) || merge.rolloutHolds.includes(hold),
     );
-  const rolloutHolds = merge?.rolloutHolds.filter(({ unread }) => !unread);
-  if (onTarget && rolloutHolds?.length && !reviewOnly)
-    return { group: "Held", reason: rolloutHolds.map(({ reason }) => reason).join(". ") };
-  if (completed) return { group: completed };
-  if (card?.state === "pending") return { group: "Waiting for you" };
-  if (card && LIVE.has(card.state)) return { group: "Running" };
+  const rolloutHolds = onTarget ? merge?.rolloutHolds.filter(({ unread }) => !unread) : undefined;
+  const orderReason = after?.length ? `merges after ${after.join(", ")}` : undefined;
+  const reason = rolloutHolds
+    ?.map((hold) => hold.reason)
+    .filter((text) => text !== orderReason)
+    .join(". ");
+  const rolloutReason = reason ? { reason } : {};
+  if (card?.state === "pending") return { group: "Waiting for you", ...rolloutReason };
+  if (card && LIVE.has(card.state))
+    return { group: "Running", ...(card.state === "waiting" ? rolloutReason : {}) };
+  if (onTarget && rolloutHolds?.length && !reviewOnly) return { group: "Held", ...rolloutReason };
   if (active) return { group: "Running", ...(!merge ? { reason: "PR not read yet" } : {}) };
   if (card && TERMINAL.has(card.state)) {
     const action = live
@@ -213,9 +221,7 @@ function classify(
     return {
       group: "Needs your review on GitHub",
       action: "review",
-      ...(rolloutHolds?.length
-        ? { reason: rolloutHolds.map(({ reason }) => reason).join(". ") }
-        : {}),
+      ...rolloutReason,
     };
   return { group: "Held", reason: merge.heldReason };
 }
@@ -265,6 +271,7 @@ export function projectRolloutBoards({
       readAt ? new Date(readAt) : new Date(now),
       {
         reads: sweep.modelReads ?? sweep.reads,
+        pressed: pressedTemplateMerges(cards, readAt ?? sweep.facts.sweep?.at),
         ...(sweep.dispatched ? { dispatched: sweep.dispatched } : {}),
       },
       sweep.context,
@@ -442,10 +449,11 @@ export function projectRolloutBoards({
           run?.failed,
           liveRepos.has(repo.toLowerCase()),
           canMove,
-          canMove &&
+          movement !== "unavailable" &&
             !!fork?.pr &&
             fork.pr.number === merge?.number &&
             fork.pr.headSha === merge.evidence.headSha,
+          after,
         );
         const pr =
           number && (provisional || (markerDone && receipt))
@@ -488,7 +496,11 @@ export function projectRolloutBoards({
           service,
           repo,
           ...classified,
-          ...(stopped && !provisional && classified.group !== "Not read" && !liveCard
+          ...(stopped &&
+          !provisional &&
+          classified.group !== "Not read" &&
+          classified.action !== "merge" &&
+          !liveCard
             ? {
                 group: "Held" as const,
                 action: undefined,

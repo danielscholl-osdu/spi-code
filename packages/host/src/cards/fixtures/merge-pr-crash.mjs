@@ -77,7 +77,7 @@ const host = openThreadHost({
   db,
   storePath: database,
   scopes: new ScopeRegistry(services),
-  savedSweep: () => ({ actionEvidence: { facts, context, reads } }),
+  savedSweep: () => ({ view: { sweptAt: at }, actionEvidence: { facts, context, reads } }),
   git: unavailable,
   runtime: unavailable,
   workspaces: unavailable,

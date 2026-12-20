@@ -41,6 +41,7 @@ function offers(disabled?: string) {
     register: (name: string) => names.add(name),
     hasExecutor: (name: string) => names.has(name),
     liveCard: vi.fn(() => held),
+    listCards: () => [],
     raise: vi.fn(() => {
       throw new Error("Unexpected card raise");
     }),

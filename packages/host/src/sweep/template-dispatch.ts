@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { Card } from "@spi-code/contracts";
 import {
   buildModel,
   type CoreContext,
@@ -22,6 +23,19 @@ export type { AdmissionLanes } from "../cards/template-admission.js";
 
 const directlyRead = (record: ReadRecord) =>
   record.failure === undefined && record.retainedFrom === undefined && !record.inferred;
+
+export function pressedTemplateMerges(cards: readonly Card[], sweptAt: string | undefined) {
+  const start = Date.parse(sweptAt ?? "");
+  const pressed: Record<string, string> = {};
+  for (const { tool, state, outcome, target } of cards) {
+    const at = outcome?.mergedAt;
+    if (tool !== "merge_pr" || state !== "applied" || !outcome?.mergeSha || !at) continue;
+    const time = Date.parse(at);
+    const prior = pressed[target.repo];
+    if (time >= start && (!prior || time > Date.parse(prior))) pressed[target.repo] = at;
+  }
+  return pressed;
+}
 
 export function admissionLanes(source: ActionEvidence | undefined): AdmissionLanes {
   if (!source) return {};

@@ -277,7 +277,7 @@ function graphPull(patch: Record<string, unknown>, forkHead = baseSha) {
   };
 }
 
-function setMerged() {
+function setMerged(mergedAt?: string) {
   replies.lookup = {
     json: {
       data: {
@@ -300,6 +300,7 @@ function setMerged() {
       number,
       state: "closed",
       merged: true,
+      ...(mergedAt ? { merged_at: mergedAt } : {}),
       merge_commit_sha: mergeSha,
       merged_by: account,
       base: { repo: { full_name: repo } },
@@ -416,12 +417,12 @@ function fixtureExec(): Exec {
   };
 }
 
-async function collect(exec: Exec): Promise<SavedSweep> {
+async function collect(exec: Exec, roster = services): Promise<SavedSweep> {
   const facts = structuredClone(captured);
   const now = new Date(snapshot.sweptAt);
   const at = now.toISOString();
   const context = createContext({
-    fleet: fleetOf(services),
+    fleet: fleetOf(roster),
     clock: { now: () => now },
     rollout: { ...recordedInput().context.rollout, lanes: 1 },
   });
@@ -446,7 +447,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
   template.push(atRecord(TEMPLATE_REPO, "compare"));
   const vars = Object.fromEntries(
     await Promise.all(
-      services.map(async ({ repo: name }) => {
+      roster.map(async ({ repo: name }) => {
         const sync = await readSyncMode(exec, name);
         return [name, !sync ? null : sync.mode ? { syncMode: sync.mode } : {}] as const;
       }),
@@ -454,7 +455,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
   );
   const proofs = Object.fromEntries(
     await Promise.all(
-      services.map(async ({ repo: name }) => {
+      roster.map(async ({ repo: name }) => {
         const fork = need(data.repos[name]);
         const pr = need(fork.prs[0]);
         const proof = await readTemplateMergeProof(gh, name, pr, now);
@@ -466,7 +467,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
     ),
   );
   const lists = Object.fromEntries(
-    services.map(({ repo: name }) => {
+    roster.map(({ repo: name }) => {
       const list = (kind: keyof GithubLists) => ({
         read: need(github.find(({ object }) => object === githubListKey(name, kind))),
       });
@@ -500,7 +501,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
   facts.runs = {
     at,
     data: Object.fromEntries(
-      services.map(({ repo: name }) => [name, { main: [], template: [], cascade: [], sync: [] }]),
+      roster.map(({ repo: name }) => [name, { main: [], template: [], cascade: [], sync: [] }]),
     ),
   };
   const reads = { github, template, fleet, runs };
@@ -569,6 +570,25 @@ function cardId(offer: unknown): string {
   expect(offer, JSON.stringify(offer)).toMatchObject({ raised: true });
   return (offer as { id: string }).id;
 }
+
+it("keeps an approved card waiting when the newer sweep reads its merge order", async () => {
+  const exec = fixtureExec();
+  saved = await validSweep(exec);
+  const { host, threadId, raise } = open(exec);
+  const id = cardId(await raise());
+  const evidence = need(saved.actionEvidence);
+  const rollout = {
+    ...evidence.context.rollout,
+    ordering: [{ service: "legal", after: ["schema"] }],
+  };
+  need(evidence.facts.fleet.data).rollout = JSON.stringify({ schema: 1, ...rollout });
+  saved = { ...saved, actionEvidence: { ...evidence, context: { ...evidence.context, rollout } } };
+  expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
+    card: { state: "waiting", outcome: { reason: "merges after schema" } },
+  });
+  expect(host.cards.listIntents()).toEqual([]);
+  expect(sends()).toEqual([]);
+});
 
 it.each([
   ["a fleet stop", "merges paused: schema stopped on main"],
@@ -678,6 +698,106 @@ it("records the bound merge and charge before sending once, then looks up the re
 });
 
 const liveChecks = `${commits}/check-runs?filter=latest&per_page=100&page=1`;
+
+it("waits on an applied merge until the next sweep reads it settled", async () => {
+  const exec = fixtureExec();
+  const extra = { id: "storage", repo: "Azure/osdu-spi-storage", upstream: "" };
+  const repository = need(captured.github.data?.repos[extra.repo]);
+  const extraPr = need(repository.prs.find(({ head }) => head.startsWith("template-sync/")));
+  for (const fork of [...forks, { name: extra.repo, repository, pr: extraPr, alias: "r_fork2" }]) {
+    const fixture = fixtureFork(fork.name, fork.repository, fork.pr, "docs/adr.md");
+    Object.assign(replies, fixture.routes, {
+      [fork.alias]: { json: { data: { [fork.alias]: fixture.graph } } },
+    });
+  }
+  saved = await collect(exec, [...services, extra]);
+  const { host, threadId, raise } = open(exec);
+  const approve = (cardId: string) => host.decideCard({ threadId, cardId, decision: "approve" });
+  const peerFork = need(forks[1]);
+  const peerOffer = () => raise(peer, { number: peerFork.pr.number });
+  const first = cardId(await raise());
+  const second = cardId(await peerOffer());
+  const mergedAt = new Date(Date.parse(saved.view.sweptAt) + 1000).toISOString();
+  beforeCommand = (args) => {
+    if (args[0] === "pr" && args.includes(repo)) setMerged(mergedAt);
+  };
+  await approve(first);
+  await vi.waitFor(
+    () =>
+      expect(host.cards.get(first)).toMatchObject({
+        state: "applied",
+        outcome: { mergedAt },
+      }),
+    { timeout: 8000 },
+  );
+
+  beforeCommand = undefined;
+  const peerFixture = fixtureFork(peer, peerFork.repository, peerFork.pr, "docs/adr.md");
+  replies.fork = {
+    json: {
+      data: {
+        fork: {
+          nameWithOwner: peer,
+          main: { target: { oid: peerFork.repository.head?.sha } },
+          pullRequest: peerFixture.pull,
+        },
+      },
+    },
+  };
+  const peerArgv = [
+    "pr",
+    "merge",
+    String(peerFork.pr.number),
+    "-R",
+    peer,
+    "--merge",
+    "--match-head-commit",
+    peerFork.pr.headSha,
+  ];
+  replies[peerArgv.join(" ")] = {
+    stderr: `✓ Merged pull request ${peer}#${peerFork.pr.number} (Sync Template)\n`,
+  };
+  const reason = "merges after legal settles";
+  expect(await raise(extra.repo, { number: extraPr.number })).toMatchObject({
+    raised: false,
+    reason,
+  });
+  expect(await approve(second)).toMatchObject({ card: { state: "waiting", outcome: { reason } } });
+  expect(sends()).toEqual([mergeArgv]);
+
+  const { facts } = need(saved.actionEvidence);
+  const github = need(facts.github.data);
+  const legalRepo = need(github.repos[repo]);
+  const list = need(github.lists?.[repo]);
+  const pr = need(legalRepo.prs[0]);
+  legalRepo.marker = headMarker;
+  legalRepo.prs = [];
+  legalRepo.openPrs = 0;
+  list.pullRequests = { ...list.pullRequests, data: { total: 0, rows: [] } };
+  list.pastPrs = { ...list.pastPrs, data: { rows: [{ ...pr, mergedAt, mergeSha }] } };
+  const run = need(captured.runs.data?.[repo]?.main[0]);
+  need(facts.runs.data)[repo] = {
+    main: [
+      {
+        ...run,
+        sha: mergeSha,
+        createdAt: mergedAt,
+        updatedAt: mergedAt,
+        status: "completed",
+        conclusion: "success",
+      },
+    ],
+    template: [],
+    cascade: [],
+    sync: [],
+  };
+  saved = {
+    ...saved,
+    view: { ...saved.view, sweptAt: new Date(Date.parse(mergedAt) + 1000).toISOString() },
+  };
+  await host.reconcileAll(() => false);
+  expect(sends()).toEqual([mergeArgv, peerArgv]);
+});
 
 it.each([
   ["both required check apps", "success", null, "github-actions, github-advanced-security"],

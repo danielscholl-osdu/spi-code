@@ -14,10 +14,10 @@ import {
   readMergePull,
   readTemplateMergeProof,
 } from "@spi-code/core";
-import { templateMergeBorrow } from "../sweep/template-dispatch.js";
-import type { ActionEvidence } from "../threads/context/sweep.js";
+import { pressedTemplateMerges, templateMergeBorrow } from "../sweep/template-dispatch.js";
+import type { LatestSweep } from "../threads/context/sweep.js";
 import { mergePrArgs } from "../tools/merge-pr.js";
-import type { CardExecutor, IntentWriter } from "./store.js";
+import type { CardExecutor, CardStore, IntentWriter } from "./store.js";
 import { commitSha, readSyncMode } from "./sync-template-bindings.js";
 import {
   type AdmissionOptions,
@@ -32,21 +32,22 @@ const HEAD_REFUSAL =
   /^GraphQL: Head (?:sha|branch) was modified\.(?: Review and try the merge again\.)? \(mergePullRequest\)$/iu;
 
 interface Options extends AdmissionOptions {
+  cards: AdmissionOptions["cards"] & Pick<CardStore, "listCards">;
   exec: Exec;
-  latest: () => ActionEvidence | undefined;
+  latest: LatestSweep;
   reconcile: (id: string) => void;
 }
 
 async function bind(
   card: Card,
   exec: Exec,
-  latest: Options["latest"],
+  { latest, cards }: Pick<Options, "latest" | "cards">,
 ): Promise<TemplateWriteBinding> {
   const mergePr = mergeBinding(card);
   if (!mergePr) return { kind: "unread", reason: "Merge PR bindings not read." };
   const { repo, number, headSha, baseSha } = mergePr;
   const binding = card.bindings.find(({ name }) => name === "templateCommit");
-  const source = latest();
+  const source = latest()?.actionEvidence;
   if (!source?.context.fleet.forks.some((fork) => fork.repo === repo))
     return { kind: "unread", reason: "Fleet fork not read." };
 
@@ -60,12 +61,14 @@ async function bind(
   if (!live) return { kind: "unread", reason: "Pull request not read." };
   const observedAt = clock.now();
   const collected = await readTemplateMergeProof(gh, repo, live.pr, observedAt);
-  const current = latest();
-  if (!current?.context.fleet.forks.some((fork) => fork.repo === repo))
+  const sweep = latest();
+  const current = sweep?.actionEvidence;
+  if (!sweep || !current?.context.fleet.forks.some((fork) => fork.repo === repo))
     return { kind: "unread", reason: "Fleet fork not read." };
   const { facts, context, reads, modelReads } = current;
   const now = clock.now();
-  const model = buildModel(facts, now, { reads: modelReads ?? reads }, context);
+  const pressed = pressedTemplateMerges(cards.listCards(), sweep.view.sweptAt);
+  const model = buildModel(facts, now, { reads: modelReads ?? reads, pressed }, context);
   const projected = projectTemplateMerges(facts, context, reads, +now, model);
   const row = projected.pullRequests.find((row) => row.repo === repo && row.number === number);
   const held = row?.held;
@@ -192,10 +195,10 @@ export function mergePrSender(options: Options): CardExecutor {
       options,
       card,
       writes,
-      (signal) => bind(card, bindingExec(options.exec, signal), options.latest),
+      (signal) => bind(card, bindingExec(options.exec, signal), options),
       () => {
         const binding = mergeBinding(card);
-        return binding ? templateMergeBorrow(options.latest(), binding) : "unread";
+        return binding ? templateMergeBorrow(options.latest()?.actionEvidence, binding) : "unread";
       },
     );
     if (!intent) return;

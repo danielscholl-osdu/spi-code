@@ -183,7 +183,9 @@ export function RolloutBoard({
                                 row.group === "Waiting for you")
                                 ? cardStateWords(card)
                                 : undefined)}
-                            {row.reason && waiting && <p>{cardStateWords(card)}</p>}
+                            {row.reason && waiting && row.reason !== cardStateWords(card) && (
+                              <p>{cardStateWords(card)}</p>
+                            )}
                             {row.carried && (
                               <p className="rollout-carried">
                                 carries {row.carried.slice(0, 7)}, newer than the target

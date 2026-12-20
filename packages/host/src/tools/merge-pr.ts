@@ -6,6 +6,7 @@ import type { TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import type { CardStore } from "../cards/store.js";
 import { commitSha } from "../cards/sync-template-bindings.js";
+import { pressedTemplateMerges } from "../sweep/template-dispatch.js";
 import type { LatestSweep } from "../threads/context/sweep.js";
 import type { ResolveCardFork } from "./card-offers.js";
 import { buildGatedTool } from "./registry.js";
@@ -27,18 +28,23 @@ const programArgs = mergePrArgs.extend({
 const refused = (reason: string) => ({ raised: false as const, reason });
 
 export function mergePrTool(
-  { cards, latest }: { cards: Pick<CardStore, "raise" | "liveCard">; latest: LatestSweep },
+  {
+    cards,
+    latest,
+  }: { cards: Pick<CardStore, "raise" | "liveCard" | "listCards">; latest: LatestSweep },
   fork: string | ResolveCardFork,
   { threadId, signal }: Pick<TurnRequest, "threadId" | "signal">,
 ) {
   function raise(repo: string, number: number) {
     const existing = cards.liveCard(repo);
     if (existing) return { ...refused("This fork already has a live card."), ...existing };
-    const source = latest()?.actionEvidence;
+    const sweep = latest();
+    const source = sweep?.actionEvidence;
     if (!source) return refused("Template pull requests not read.");
     const { facts, context, reads, modelReads } = source;
     const now = context.clock.now();
-    const model = buildModel(facts, now, { reads: modelReads ?? reads }, context);
+    const pressed = pressedTemplateMerges(cards.listCards(), sweep.view.sweptAt);
+    const model = buildModel(facts, now, { reads: modelReads ?? reads, pressed }, context);
     const projection = projectTemplateMerges(facts, context, reads, +now, model);
     const row = projection.pullRequests.find((pr) => pr.repo === repo && pr.number === number);
     if (row?.heldReason) return refused(row.heldReason);

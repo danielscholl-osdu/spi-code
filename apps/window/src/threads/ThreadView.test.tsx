@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubActEnvironment } from "../test-utils/harness.js";
 import { CHIP_LIMIT } from "./Composer.js";
 import { FIXTURE_MODELS, fixtureThread, longThread } from "./fixture.test-helper.js";
+import { RolloutBoard } from "./RolloutBoard.js";
 import { ThreadView } from "./ThreadView.js";
 import type { ContextChip, ThreadViewProps, ToolCall } from "./types.js";
 import { ROW_BUDGET } from "./VirtualList.js";
@@ -43,6 +44,47 @@ const button = (name: string | RegExp) => {
   return found;
 };
 const click = (element: HTMLElement) => act(() => element.click());
+
+it("renders a waiting merge's shared hold reason once", () => {
+  const reason = "merges paused: schema stopped on main";
+  const repo = "Azure/osdu-spi-legal";
+  act(() =>
+    root.render(
+      <RolloutBoard
+        board={{
+          target: "a".repeat(40),
+          laneRoom: "no lane cap set",
+          rows: [
+            {
+              service: "legal",
+              repo,
+              group: "Running",
+              reason,
+              card: {
+                id: "card",
+                threadId: "thread",
+                tool: "merge_pr",
+                tier: "change",
+                state: "waiting",
+                target: { repo, label: "Merge legal" },
+                args: { number: 1 },
+                bindings: [],
+                outcome: { reason },
+              },
+            },
+          ],
+        }}
+        offers={{ merge: true, sync: true }}
+        decisions={{}}
+        busy={false}
+        onAsk={vi.fn()}
+        onDecide={vi.fn()}
+        onOpenLink={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.querySelector("tbody")?.textContent?.split(reason)).toHaveLength(2);
+});
 
 function type(text: string) {
   const area = host.querySelector("textarea");

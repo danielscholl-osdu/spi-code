@@ -349,7 +349,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                       cards,
                       exec: cardExec,
                       lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
-                      latest: () => options.savedSweep()?.actionEvidence,
+                      latest: options.savedSweep,
                       reconcile: (id) => {
                         void reconcileMergeCard(id);
                       },

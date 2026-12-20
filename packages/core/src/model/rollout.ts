@@ -464,6 +464,7 @@ export function buildRollout(input: {
   const from = Date.parse(campaignFrom(target.at, input.stops, input.campaign));
   const unreadHistory = new Set<string>();
   const unreadFailure = new Set<string>();
+  const unreadMergeFailure = new Set<string>();
   const staleEvidence = new Set<string>();
   const observedMerge = new Map<string, string | undefined>();
   const forks: RolloutFork[] = t.rows.map((row) => {
@@ -555,18 +556,16 @@ export function buildRollout(input: {
       !!row.pr && (!(input.prsRead?.[row.repo] ?? true) || !!row.pr.checksCut);
     const prFail: FailureEvidence | undefined =
       carries && row.pr
-        ? stale
-          ? kept || currentValidation(row.pr)?.checks.some((c) => c.status !== "COMPLETED" || c.conclusion !== "SUCCESS")
-            ? { kind: "unread" }
-            : undefined
+        ? stale && (kept || currentValidation(row.pr)?.checks.some((c) => c.status !== "COMPLETED" || c.conclusion !== "SUCCESS"))
+          ? { kind: "unread" }
           : prEvidence({
               pr: row.pr,
               details: input.details ?? {},
-              read: input.detailRead ?? (() => true),
+              read: stale ? () => false : input.detailRead ?? (() => true),
               deployable: !input.held,
             })
         : undefined;
-    if (stale && (kept || prFail)) staleEvidence.add(row.service);
+    if (stale && (kept || prFail?.kind === "unread")) staleEvidence.add(row.service);
     const proved: StopRecord | undefined =
       prFail?.kind === "stop"
         ? { ...prFail.record, ...(row.pr?.headMarker ? { target: row.pr.headMarker } : {}) }
@@ -608,6 +607,8 @@ export function buildRollout(input: {
         : undefined;
     const failureUnread = !record && evidence?.kind === "unread";
     if (failureUnread) unreadFailure.add(row.service);
+    if (failureUnread || (!record && prFail?.kind === "undecided"))
+      unreadMergeFailure.add(row.service);
     const marker = row.pr?.headMarker;
     const targetAt = t.history.indexOf(target.sha);
     const markerPosition = templatePosition(
@@ -737,10 +738,11 @@ export function buildRollout(input: {
   for (const rule of borrows ? ordering : []) {
     const fork = forks.find((f) => f.service === rule.service);
     if (!fork || fork.onTarget) continue;
-    fork.heldBy = rule.after.filter((a) => {
+    const held = rule.after.filter((a) => {
       const before = forks.find((f) => f.service === a);
       return before !== undefined && !settled(before);
     });
+    fork.heldBy = [...new Set([...fork.heldBy, ...held])];
   }
 
   const cohort = forks.filter((f) => f.stop);
@@ -834,6 +836,10 @@ export function buildRollout(input: {
       f.mergeHolds.push({ reason: `merges after ${f.heldBy.join(", ")}`, unread: false });
     if (gate.length)
       f.mergeHolds.push({ reason: settleReason, unread: gate.some(({ atLeast }) => !!atLeast) });
+    for (const service of unreadMergeFailure) {
+      if (service !== f.service && !gate.some((h) => h.service === service && h.atLeast))
+        f.mergeHolds.push({ reason: `${service}: failed jobs not read`, unread: true });
+    }
   }
   // A merge waits on a held environment only when it borrows; the move and the cell both ask this.
   const envHeld = (f: RolloutFork) => !!input.held && f.borrow.merge;
