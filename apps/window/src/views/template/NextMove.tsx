@@ -132,7 +132,11 @@ function NextSync({ sync }: { sync: NonNullable<Projection["nextSync"]> }) {
   );
 }
 
-const NEXT_MOVE_TARGET = { subject: "Template Next move", label: "Next move", scope: "template" };
+const NEXT_MOVE_TARGET = {
+  subject: "place:engineering-system",
+  label: "Next move",
+  scope: "template",
+};
 
 /** Every fork not yet green on latest and the release PR, most urgent first; links only. */
 export function NextMove({

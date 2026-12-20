@@ -212,6 +212,16 @@ it.each(["today", "after", "released", "later", "broke"] as const)(
   },
 );
 
+it("asks about the Template place, an id the host can pack", async () => {
+  await tab.inState("today");
+  const ask = card()?.querySelector<HTMLButtonElement>(".template-card-acts .ask-about");
+  act(() => ask?.click());
+  expect(threadStore.getState().draft).toMatchObject({
+    scope: "template",
+    subject: { id: "place:engineering-system", label: "Next move" },
+  });
+});
+
 it("opens the rollout's thread from the card's link and from a forks-behind row", async () => {
   const opened = vi.spyOn(threadStore.getState(), "openRollout").mockImplementation(() => {});
   try {
