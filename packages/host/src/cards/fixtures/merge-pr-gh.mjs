@@ -18,7 +18,7 @@ if (
 const command = argv[0];
 const endpoint = argv[1] === "--hostname" ? argv[3] : argv[1];
 const query = argv.find((value) => value.startsWith("query=")) ?? "";
-const graph = /\b(r_fork\d+|fork): repository\(/u.exec(query)?.[1];
+const graph = /\b(r_fork\d+|r_template|fork): repository\(/u.exec(query)?.[1];
 const key =
   command === "api"
     ? endpoint === "graphql"

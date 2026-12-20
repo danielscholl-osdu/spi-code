@@ -18,10 +18,12 @@ export interface OrderRule {
 export interface Rollout {
   lanes?: number;
   ordering?: readonly OrderRule[];
+  orderingUnread?: true;
 }
 
 export const rolloutSchema = z.strictObject({
   lanes: z.int().positive().optional(),
+  orderingUnread: z.literal(true).optional(),
   ordering: z.array(z.strictObject({
     service: z.string(),
     after: z.array(z.string()),
@@ -29,6 +31,7 @@ export const rolloutSchema = z.strictObject({
   })).readonly().optional(),
 }).transform((value): Rollout => ({
   ...(value.lanes === undefined ? {} : { lanes: value.lanes }),
+  ...(value.orderingUnread ? { orderingUnread: true as const } : {}),
   ...(value.ordering === undefined
     ? {}
     : {
@@ -64,7 +67,7 @@ function orderingOf(raw: unknown, voice: Voice): { ordering?: OrderRule[]; warni
     warnings:
       dropped > 0
         ? [
-            `rollout file has ${dropped === 1 ? "an ordering rule" : `${dropped} ordering rules`} ${voice.name} cannot read; merges ignore it`,
+            `rollout file has ${dropped === 1 ? "an ordering rule" : `${dropped} ordering rules`} ${voice.name} cannot read`,
           ]
         : [],
   };
@@ -91,7 +94,10 @@ export function parseRollout(text: string, voice: Voice = APP_VOICE): ParsedRoll
     };
   }
   const order = orderingOf(doc.ordering, voice);
-  const ordering = order.ordering?.length ? { ordering: order.ordering } : {};
+  const ordering = {
+    ...(order.ordering?.length ? { ordering: order.ordering } : {}),
+    ...(order.warnings.length ? { orderingUnread: true as const } : {}),
+  };
   if (doc.lanes === undefined) return { rollout: { ...ordering }, warnings: order.warnings };
   if (typeof doc.lanes !== "number" || !Number.isSafeInteger(doc.lanes) || doc.lanes < 1) {
     return {

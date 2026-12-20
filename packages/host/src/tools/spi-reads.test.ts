@@ -190,20 +190,16 @@ function eligibleTemplateSweep(
     completeness: { kind: "complete" },
   });
   let now = Date.parse(view.sweptAt);
-  const [firstFork, secondFork] = forks;
   const context = {
     ...recorded.context,
     fleet: fleetOf(forks),
     clock: { now: () => new Date(now) },
-    rollout: {
-      lanes: 5,
-      ordering: firstFork && secondFork ? [{ service: secondFork.id, after: [firstFork.id] }] : [],
-    },
+    rollout: { lanes: 5 },
   };
   const reads = {
-    github: [] as ReadRecord[],
-    template: [] as ReadRecord[],
-    fleet: [] as ReadRecord[],
+    github: [read("github", TEMPLATE_REPO)],
+    template: [read(TEMPLATE_REPO, "compare")],
+    fleet: [read(TEMPLATE_REPO, ".github/fleet/rollout.json")],
   };
   const vars: NonNullable<typeof facts.fleet.data>["vars"] = {};
   github.lists = {};
@@ -233,7 +229,6 @@ function eligibleTemplateSweep(
       state: "OPEN",
       headRepo: repo,
       baseRepo: repo,
-      headMarker: "target-marker",
       author: AUTOMATION_APP,
       authorApp: true,
       draft: false,
@@ -245,12 +240,11 @@ function eligibleTemplateSweep(
     };
     fork.prs = [pr];
     github.repos[repo] = fork;
-    fork.marker = "current-marker";
     const listRead = read("github-list", `${repo}@pullRequests`);
     github.lists[repo] = {
       pullRequests: { read: listRead, data: { total: 1, rows: [pr] } },
       issues: { read: read("github-list", `${repo}@issues`) },
-      pastPrs: { read: read("github-list", `${repo}@pastPrs`) },
+      pastPrs: { read: read("github-list", `${repo}@pastPrs`), data: { rows: [] } },
       closedIssues: { read: read("github-list", `${repo}@closedIssues`) },
     };
     const key = templateProofKey(repo, pr.number);
@@ -299,7 +293,10 @@ function eligibleTemplateSweep(
     reads.fleet.push(read(repo, "actions/variables"));
     vars[repo] = {};
   }
-  facts.fleet = { at: view.sweptAt, data: { vars } };
+  facts.fleet = {
+    at: view.sweptAt,
+    data: { vars, rollout: JSON.stringify({ schema: 1, ...context.rollout }) },
+  };
   const sweep = { ...saved(), actionEvidence: { facts, context, reads } };
   return {
     sweep,

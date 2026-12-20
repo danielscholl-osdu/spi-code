@@ -286,17 +286,24 @@ const READS: readonly SpiRead<Fields>[] = [
       const found = readPlace(view, "place:engineering-system");
       if (!found) return { found: false, reason: "The saved sweep has no Template place." };
       const answer = placeAnswer(found);
-      const merges = actionEvidence
-        ? projectTemplateMerges(actionEvidence.facts, actionEvidence.context, actionEvidence.reads)
-        : undefined;
       const model = actionEvidence
         ? buildModel(
             actionEvidence.facts,
             actionEvidence.context.clock.now(),
-            { reads: actionEvidence.reads },
+            { reads: actionEvidence.modelReads ?? actionEvidence.reads },
             actionEvidence.context,
           )
         : undefined;
+      const merges =
+        actionEvidence && model
+          ? projectTemplateMerges(
+              actionEvidence.facts,
+              actionEvidence.context,
+              actionEvidence.reads,
+              actionEvidence.context.clock.now().getTime(),
+              model,
+            )
+          : undefined;
       const fork =
         service === undefined
           ? undefined
@@ -308,7 +315,7 @@ const READS: readonly SpiRead<Fields>[] = [
       }
       const projected = merges?.pullRequests
         .filter((row) => fork === undefined || row.repo === fork.repo)
-        .map(({ held: _held, bindingHolds, ...row }) => {
+        .map(({ held: _held, bindingHolds, rolloutHolds: _rolloutHolds, ...row }) => {
           const applied = appliedMergeCard(
             cards,
             row.repo,

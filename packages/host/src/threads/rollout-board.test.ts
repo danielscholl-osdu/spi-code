@@ -11,6 +11,7 @@ import {
   type FleetFacts,
   fleetOf,
   type GithubFacts,
+  projectTemplateMerges,
   type ReadRecord,
   type RunFact,
   SWEEP_MS,
@@ -62,8 +63,19 @@ function expectNotRead(row: { group: string; action?: string | undefined }) {
 function fixture(projectionContext = context) {
   const seed = structuredClone(captured);
   const { github, template, reads } = seed;
-  for (const repo of Object.values(github.repos))
+  for (const repo of Object.values(github.repos)) {
     repo.prs = github.lists?.[repo.repo]?.pullRequests.data?.rows ?? [];
+    repo.pastPrs ??= [];
+  }
+  reads.fleet = [
+    ...reads.fleet,
+    {
+      source: TEMPLATE_REPO,
+      object: ".github/fleet/rollout.json",
+      observedAt: captured.sweptAt,
+      completeness: { kind: "complete" },
+    },
+  ];
   const deltaReads = new Set(
     Object.values(template.proofs ?? {}).flatMap(({ reads }) => reads.delta),
   );
@@ -74,7 +86,12 @@ function fixture(projectionContext = context) {
     ...emptyFacts(),
     github: { data: github },
     template: { data: template },
-    fleet: { data: { vars: seed.vars } },
+    fleet: {
+      data: {
+        vars: seed.vars,
+        rollout: JSON.stringify({ schema: 1, ...projectionContext.rollout }),
+      },
+    },
   };
   const cards = CardSchema.array().parse(seed.cards);
   const liveRepos = new Set<string>();
@@ -105,6 +122,12 @@ function fixture(projectionContext = context) {
   const board = (threadId = first) => required(project(threadId)[0]);
   const row = (service = "crs-catalog") =>
     required(board().rows.find((item) => item.service === service));
+  const mergeCheck = (repo = catalog) =>
+    required(
+      projectTemplateMerges(facts, projectionContext, reads).pullRequests.find(
+        (item) => item.repo === repo,
+      ),
+    );
   const pull = (repo = catalog) => required(github.lists?.[repo]?.pullRequests.data);
   const pullFor = (repo = catalog) =>
     required(pull(repo).rows.find(({ head }) => head.startsWith("template-sync/")));
@@ -117,6 +140,7 @@ function fixture(projectionContext = context) {
     findCard,
     github,
     liveRepos,
+    mergeCheck,
     project,
     proof,
     pull,
@@ -504,6 +528,11 @@ describe("thread rollout boards", () => {
     expect(f.row()).toMatchObject({
       group: "Held",
       after: ["storage", "indexer"],
+      reason: "merges after storage, indexer",
+    });
+    expect(f.mergeCheck().bindingHolds).toContainEqual({
+      reason: "merges after storage, indexer",
+      unread: false,
     });
     expect(f.row().action).toBeUndefined();
     expect(f.row("crs-conversion")).toMatchObject({ group: "Ready to merge", action: "merge" });
@@ -518,6 +547,79 @@ describe("thread rollout boards", () => {
     const indexer = required(captured.services.find(({ id }) => id === "indexer")).repo;
     recordMain(f, indexer, mergeSha, "completed", "success");
     expect(f.row()).toMatchObject({ group: "Ready to merge", action: "merge", after: undefined });
+  });
+
+  it("holds a merge while the preceding wave settles and clears on a green main run", () => {
+    const f = fixture();
+    const storage = "Azure/osdu-spi-storage";
+    recordMerge(f, storage, mergeSha);
+    recordMain(f, storage, mergeSha, "in_progress");
+    const reason = "merges after storage settles";
+    expect(f.mergeCheck()).toMatchObject({
+      eligible: false,
+      bindingHolds: [{ reason, unread: false }],
+    });
+    expect(f.row()).toMatchObject({ group: "Held", reason });
+    expect(f.row().action).toBeUndefined();
+    recordMain(f, storage, mergeSha, "completed", "success");
+    expect(f.mergeCheck().eligible).toBe(true);
+    expect(f.row()).toMatchObject({ group: "Ready to merge", action: "merge" });
+  });
+
+  it("holds the fleet on a proved main stop until a newer merge settles", () => {
+    const f = fixture();
+    const legal = "Azure/osdu-spi-legal";
+    const failedAt = new Date(+now - 60_000).toISOString();
+    recordMerge(f, legal, mergeSha, failedAt);
+    const run = recordMain(f, legal, mergeSha, "completed", "failure");
+    f.facts.rolloutStops = { [legal]: { why: "real", where: "main", run: run.id, at: failedAt } };
+    const reason = "merges paused: legal stopped on main";
+    expect(f.mergeCheck()).toMatchObject({
+      eligible: false,
+      bindingHolds: [{ reason, unread: false }],
+    });
+    expect(f.row()).toMatchObject({ group: "Held", reason });
+    expect(f.row().action).toBeUndefined();
+
+    const history = required(f.github.lists?.[legal]?.pastPrs.data);
+    const fix = "c".repeat(40);
+    history.rows.unshift({
+      ...required(history.rows[0]),
+      mergedAt: captured.sweptAt,
+      mergeSha: fix,
+    });
+    history.total = history.rows.length;
+    recordMain(f, legal, fix, "completed", "success");
+    expect(f.mergeCheck().eligible).toBe(true);
+    expect(f.row()).toMatchObject({ group: "Ready to merge", action: "merge" });
+  });
+
+  it.each(["missing model", "retained ordering", "malformed ordering"] as const)(
+    "cannot merge with %s",
+    (missing) => {
+      const f = fixture();
+      const rolloutRead = required(
+        f.reads.fleet.find(({ object }) => object === ".github/fleet/rollout.json"),
+      );
+      if (missing === "missing model") delete f.github.repos[TEMPLATE_REPO];
+      if (missing === "retained ordering")
+        f.reads.fleet = f.reads.fleet.map((read) =>
+          read === rolloutRead ? { ...read, retainedFrom: old } : read,
+        );
+      if (missing === "malformed ordering")
+        required(f.facts.fleet.data).rollout = JSON.stringify({ schema: 1, ordering: null });
+      const reason = missing === "missing model" ? "rollout not read" : "merge ordering not read";
+      expect(f.mergeCheck()).toMatchObject({
+        eligible: false,
+        bindingHolds: [{ reason, unread: true }],
+      });
+      expectNotRead(f.row());
+    },
+  );
+
+  it("uses the ordering source the sweep read when an unused local path is configured", () => {
+    const f = fixture({ ...context, paths: { rolloutFile: "/unused/rollout.json" } });
+    expect(f.mergeCheck().eligible).toBe(true);
   });
 
   it("projects an outside rollout mid-campaign without any cards", () => {
@@ -821,17 +923,13 @@ describe("thread rollout boards", () => {
   });
 
   it("requires a fresh repository read even when no PR remains to evaluate", () => {
-    const { github, pull, pullFor, reads, row } = fixture();
-    required(github.repos[catalog]).marker = target;
-    const pr = pullFor();
-    const list = pull();
-    list.rows = list.rows.filter((item) => item !== pr);
-    list.total = list.rows.length;
-    expect(row()).toMatchObject({ group: "Merged, verifying", review: undefined });
-    reads.github = reads.github.map((read) =>
+    const f = fixture();
+    recordMerge(f, catalog, mergeSha);
+    expect(f.row()).toMatchObject({ group: "Merged, verifying", review: undefined });
+    f.reads.github = f.reads.github.map((read) =>
       read.object === catalog ? { ...read, observedAt: old } : read,
     );
-    expectNotRead(row());
+    expectNotRead(f.row());
   });
 
   it("reports Not read when two template PRs cover the same target", () => {
@@ -913,13 +1011,10 @@ describe("thread rollout boards", () => {
   );
 
   it("moves a fork on target to verification even with a pending card", () => {
-    const { row, findCard, github, pull, pullFor } = fixture();
-    const pr = pullFor();
-    const listing = pull();
-    listing.rows = listing.rows.filter((item) => item !== pr);
-    listing.total = listing.rows.length;
+    const f = fixture();
+    const { row, findCard, github } = f;
+    recordMerge(f, catalog, mergeSha);
     findCard().state = "pending";
-    required(github.repos[catalog]).marker = target;
     expect(row().group).toBe("Merged, verifying");
     const list = required(github.lists?.[catalog]).pullRequests;
     list.read = {

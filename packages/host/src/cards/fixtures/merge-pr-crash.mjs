@@ -15,11 +15,11 @@ const root = dirname(database);
 const cwd = join(root, "forge");
 const bin = join(root, "bin");
 const gh = join(bin, "gh");
-const { facts, reads, services, at } = JSON.parse(readFileSync(evidenceFile, "utf8"));
+const { facts, reads, services, at, rollout } = JSON.parse(readFileSync(evidenceFile, "utf8"));
 const context = createContext({
   fleet: fleetOf(services),
   clock: { now: () => new Date(at) },
-  rollout: { lanes: 1 },
+  rollout,
 });
 const checkpoint = (point) => {
   if (point !== stopAt) return;

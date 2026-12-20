@@ -1,12 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { ROLLOUT_PATH, resolveRollout } from "../collect/fleet.js";
 import { AUTOMATION_APP, GITLAB_EVERY_MS, SWEEP_MS, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { Facts, PrFact, TemplateProofFact, TemplateRequiredCheck } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
 import { clip } from "../util.js";
+import { buildModel, type Model } from "./index.js";
+import type { RolloutFork } from "./rollout.js";
 import { heldGates, type TemplateRow } from "./template.js";
 import {
   assessTemplateProofs,
@@ -36,12 +39,21 @@ function freshRead(record: ReadRecord | undefined, now: number, interval = SWEEP
     now - Date.parse(record.observedAt) <= 2 * interval;
 }
 
-function freshProofRead(reads: readonly ReadRecord[], object: string, now: number): boolean {
-  const matching = reads.filter((record) => record.source === TEMPLATE_REPO && record.object === object);
+function freshObject(
+  reads: readonly ReadRecord[],
+  source: string,
+  object: string,
+  now: number,
+): boolean {
+  const matching = reads.filter((record) => record.source === source && record.object === object);
   const latest = Math.max(...matching.map((record) => Date.parse(record.observedAt)));
   return Number.isFinite(latest) &&
     matching.filter((record) => Date.parse(record.observedAt) === latest)
       .every((record) => freshRead(record, now));
+}
+
+function freshProofRead(reads: readonly ReadRecord[], object: string, now: number): boolean {
+  return freshObject(reads, TEMPLATE_REPO, object, now);
 }
 
 function isAutomationAuthor(author: string | undefined, bot: boolean | undefined): boolean {
@@ -179,6 +191,7 @@ export interface TemplateMergeInput {
   syncVariables?: { syncMode?: string } | null;
   syncVariablesRead?: ReadRecord;
   held?: TemplateMergeBinding & { assessment: TemplateProofAssessment };
+  rolloutHolds?: readonly RolloutFork["mergeHolds"][number][];
   binding?: TemplateMergeBinding;
   now: number;
 }
@@ -186,7 +199,7 @@ export interface TemplateMergeInput {
 /** The same evidence and binding requirements apply to a sweep and to an approval-time read. */
 export function evaluateTemplateMerge({
   repo, pr, prRead, forkHead, proof, proofReads, syncVariables, syncVariablesRead,
-  held, binding, now,
+  held, rolloutHolds, binding, now,
 }: TemplateMergeInput) {
   const read = freshRead(prRead, now);
   const headSha = (read && pr.headSha) || NOT_READ;
@@ -335,6 +348,8 @@ export function evaluateTemplateMerge({
       (gate === "mergeability not read" && mergeState === NOT_READ)) continue;
     hold(reason, unreadCoreGate(gate));
   }
+  if (!rolloutHolds) hold("rollout not read", true);
+  else bindingHolds.push(...rolloutHolds);
 
   const reasons = bindingHolds.map(({ reason }) => reason);
   return {
@@ -353,15 +368,38 @@ export function evaluateTemplateMerge({
   };
 }
 
+function orderingRead(facts: Facts, context: CoreContext, reads: SweepReads, now: number) {
+  if (facts.fleet.error !== undefined) return false;
+  const fleetReads = reads.fleet ?? [];
+  const path = context.paths.rolloutFile;
+  if (path && fleetReads.some(({ source, object }) => source === "file" && object === path))
+    return freshObject(fleetReads, "file", path, now) &&
+      !!context.rollout && !context.rollout.orderingUnread;
+  if (!freshObject(fleetReads, TEMPLATE_REPO, ROLLOUT_PATH, now)) return false;
+  const config = resolveRollout(facts.fleet.data, context.voice).rollout;
+  if (config?.orderingUnread || (!config && facts.fleet.data?.rollout !== null)) return false;
+  const observed = config?.ordering ?? [];
+  const applied = context.rollout?.ordering ?? [];
+  return observed.length === applied.length && observed.every(({ service, after }, i) =>
+    applied[i]?.service === service && applied[i]?.after.length === after.length &&
+    after.every((predecessor, j) => applied[i]?.after[j] === predecessor),
+  );
+}
+
 export function projectTemplateMerges(
   facts: Facts,
   context: CoreContext,
   reads: SweepReads,
   now = context.clock.now().getTime(),
+  model: Model = buildModel(facts, new Date(now), { reads }, context),
 ) {
   const github = facts.github.data;
   const proofs = facts.template.error === undefined ? facts.template.data?.proofs : undefined;
   const proofReads = reads.template ?? [];
+  const orderRead = orderingRead(facts, context, reads, now);
+  const modelRead = facts.github.error === undefined && facts.template.error === undefined &&
+    freshObject(reads.github ?? [], "github", TEMPLATE_REPO, now);
+  const rolloutForks = new Map(model.rollout?.forks.map((fork) => [fork.repo, fork]));
   const forks = context.fleet.forks.map(({ repo, id: service }) => {
     const repository = github?.repos[repo];
     const list = github?.lists?.[repo]?.pullRequests;
@@ -413,6 +451,11 @@ export function projectTemplateMerges(
       const held = sharedProofs[key] && proof && assessment
         ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
         : undefined;
+      const rollout = rolloutForks.get(fork.repo);
+      const rolloutHolds = [...(rollout?.mergeHolds ?? [])];
+      if (!modelRead || !rollout || rollout.unread || rollout.stage === "Not read")
+        rolloutHolds.push({ reason: "rollout not read", unread: true });
+      if (!orderRead) rolloutHolds.push({ reason: "merge ordering not read", unread: true });
       const evaluated = evaluateTemplateMerge({
         repo: fork.repo, pr, proof, proofReads, now,
         prRead: fork.listRead ? fork.prRead : undefined,
@@ -420,6 +463,7 @@ export function projectTemplateMerges(
         syncVariables: facts.fleet.data?.vars[fork.repo],
         syncVariablesRead: fork.syncVariablesRead,
         held,
+        rolloutHolds,
       });
       const cut = fork.cut && `GitHub ${fork.cut.reason === "pullRequests"
         ? "pull requests" : fork.cut.reason} list cut (${fork.cut.read} of ${fork.cut.total})`;
@@ -430,6 +474,7 @@ export function projectTemplateMerges(
         url: pr.url,
         templateCommit: pr.headMarker,
         held,
+        rolloutHolds,
         read: fork.listRead ? "read" as const : NOT_READ,
         ...evaluated,
         ...(cut ? {

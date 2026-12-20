@@ -320,6 +320,24 @@ beforeEach(() => {
   mkdirSync(forge);
   cpSync(new URL("./fixtures/merge-pr-gh.mjs", import.meta.url), join(path, "gh"));
   replies = { user: { json: account }, [sendKey]: { stderr: `${ack}\n` } };
+  const templateRepo = need(captured.github.data?.repos[TEMPLATE_REPO]);
+  replies.r_template = {
+    json: {
+      data: {
+        r_template: {
+          nameWithOwner: TEMPLATE_REPO,
+          url: templateRepo.url,
+          defaultBranchRef: {
+            target: { oid: templateRepo.head?.sha, committedDate: templateRepo.head?.at },
+          },
+          pullRequests: { totalCount: 0, nodes: [] },
+          issues: { totalCount: 0, nodes: [] },
+          pastPrs: { nodes: [] },
+          releases: { nodes: [] },
+        },
+      },
+    },
+  };
   for (const { name, repository, pr, alias } of forks) {
     const fixture = fixtureFork(name, repository, pr);
     Object.assign(replies, fixture.routes, {
@@ -410,7 +428,14 @@ async function collect(exec: Exec): Promise<SavedSweep> {
   const gh = new Gh(exec);
   const { facts: data, records: github } = await readGithub(gh, context, parseGithub);
   const template: ReadRecord[] = [];
-  const fleet: ReadRecord[] = [];
+  const fleet: ReadRecord[] = [
+    {
+      source: TEMPLATE_REPO,
+      object: ".github/fleet/rollout.json",
+      observedAt: at,
+      completeness: { kind: "complete" },
+    },
+  ];
   const runs: ReadRecord[] = [];
   const atRecord = (source: string, object: string): ReadRecord => ({
     source,
@@ -418,6 +443,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
     observedAt: at,
     completeness: { kind: "complete" },
   });
+  template.push(atRecord(TEMPLATE_REPO, "compare"));
   const vars = Object.fromEntries(
     await Promise.all(
       services.map(async ({ repo: name }) => {
@@ -453,7 +479,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
             data: { total: need(fork.openPrs), rows: fork.prs },
           },
           issues: list("issues"),
-          pastPrs: list("pastPrs"),
+          pastPrs: { ...list("pastPrs"), data: { rows: fork.pastPrs ?? [] } },
           closedIssues: list("closedIssues"),
         },
       ];
@@ -464,13 +490,9 @@ async function collect(exec: Exec): Promise<SavedSweep> {
     data: {
       ...data,
       lists,
-      repos: {
-        ...data.repos,
-        [TEMPLATE_REPO]: need(captured.github.data?.repos[TEMPLATE_REPO]),
-      },
     },
   };
-  facts.fleet = { at, data: { vars } };
+  facts.fleet = { at, data: { vars, rollout: JSON.stringify({ schema: 1, ...context.rollout }) } };
   const proved = Object.fromEntries(
     Object.entries(proofs).flatMap(([key, proof]) => (proof ? [[key, proof] as const] : [])),
   );
@@ -482,6 +504,7 @@ async function collect(exec: Exec): Promise<SavedSweep> {
     ),
   };
   const reads = { github, template, fleet, runs };
+
   return {
     view: snapshot,
     reads,
@@ -546,6 +569,43 @@ function cardId(offer: unknown): string {
   expect(offer, JSON.stringify(offer)).toMatchObject({ raised: true });
   return (offer as { id: string }).id;
 }
+
+it.each([
+  ["a fleet stop", "merges paused: schema stopped on main"],
+  ["an unread rollout", "rollout not read"],
+] as const)(
+  "waits when %s appears during the approved merge's binding reads",
+  async (change, reason) => {
+    const exec = fixtureExec();
+    saved = await validSweep(exec);
+    const clear = saved;
+    const paused = await validSweep(exec);
+    const { facts } = need(paused.actionEvidence);
+    if (change === "a fleet stop")
+      facts.rolloutStops = {
+        [peer]: { why: "real", where: "main", run: 99, at: paused.view.sweptAt },
+      };
+    else delete need(facts.github.data).repos[TEMPLATE_REPO];
+    const { host, threadId, raise } = open(exec);
+    saved = paused;
+    expect(await raise()).toMatchObject({ raised: false, reason });
+    saved = clear;
+    const id = cardId(await raise());
+    beforeCommand = (args) => {
+      if (args.includes(reviewsUrl)) saved = paused;
+    };
+    expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
+      card: { state: "waiting", outcome: { reason } },
+    });
+    expect(host.cards.listIntents()).toEqual([]);
+    expect(sends()).toEqual([]);
+
+    beforeCommand = undefined;
+    saved = clear;
+    await host.reconcileAll(() => false);
+    expect(sends()).toEqual([mergeArgv]);
+  },
+);
 
 it("records the bound merge and charge before sending once, then looks up the receipt", async () => {
   saved = await validSweep();
@@ -1129,6 +1189,7 @@ it.each([
       reads: source.reads,
       services,
       at: source.context.clock.now().toISOString(),
+      rollout: source.context.rollout,
     }),
   );
   if (point === "closed")

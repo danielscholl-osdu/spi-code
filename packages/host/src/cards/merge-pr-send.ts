@@ -4,6 +4,7 @@
 import { stripVTControlCharacters } from "node:util";
 import type { Card } from "@spi-code/contracts";
 import {
+  buildModel,
   type Exec,
   evaluateTemplateMerge,
   Gh,
@@ -62,10 +63,12 @@ async function bind(
   const current = latest();
   if (!current?.context.fleet.forks.some((fork) => fork.repo === repo))
     return { kind: "unread", reason: "Fleet fork not read." };
-  const projected = projectTemplateMerges(current.facts, current.context, current.reads);
-  const held = projected.pullRequests.find(
-    (row) => row.repo === repo && row.number === number,
-  )?.held;
+  const { facts, context, reads, modelReads } = current;
+  const now = clock.now();
+  const model = buildModel(facts, now, { reads: modelReads ?? reads }, context);
+  const projected = projectTemplateMerges(facts, context, reads, +now, model);
+  const row = projected.pullRequests.find((row) => row.repo === repo && row.number === number);
+  const held = row?.held;
   const syncVariablesRead: ReadRecord = {
     source: repo,
     object: "actions/variables",
@@ -78,6 +81,7 @@ async function bind(
     ...(live.forkHead === undefined ? {} : { forkHead: live.forkHead }),
     repo,
     ...(held ? { held } : {}),
+    ...(row ? { rolloutHolds: row.rolloutHolds } : {}),
     binding: { headSha, baseSha },
     ...(collected.proof ? { proof: collected.proof } : {}),
     proofReads: collected.reads,
@@ -87,12 +91,14 @@ async function bind(
           syncVariablesRead,
         }
       : {}),
-    now: clock.now().getTime(),
+    now: +now,
   });
   const unread = (reason: string) => ({ kind: "unread" as const, reason });
   const fail = (reason: string) => ({ kind: "false" as const, reason });
   if (!evaluated.eligible) {
-    const disproved = evaluated.bindingHolds.filter(({ unread }) => !unread);
+    const disproved = evaluated.bindingHolds.filter(
+      (hold) => !hold.unread && !row?.rolloutHolds.includes(hold),
+    );
     if (disproved.length)
       return fail([...new Set(disproved.map(({ reason }) => reason))].join(". "));
     return unread(evaluated.heldReason ?? "Merge bindings not proved.");

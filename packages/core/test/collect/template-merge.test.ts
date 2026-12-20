@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest";
 import { parseGithub } from "../../src/collect/github-parse.js";
 import { GITHUB_LIST_SOURCE, githubListKey, readGithub } from "../../src/collect/github-read.js";
 import { readTemplate } from "../../src/collect/template.js";
-import { fleetOf, SWEEP_MS } from "../../src/config.js";
+import { fleetOf, SWEEP_MS, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/index.js";
 import { emptyFacts, type GithubLists, type RepoFact } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { Gh, GraphqlBudget } from "../../src/forge.js";
+import { buildModel } from "../../src/model/index.js";
 import { evaluateTemplateMerge, projectTemplateMerges } from "../../src/model/template-merge.js";
 import { templateProofKey, templateProofObject } from "../../src/model/template-proof.js";
 import { readRecordSchema } from "../../src/sweep/record.js";
@@ -293,7 +294,7 @@ async function collected(options: Case) {
             ...(fork ? { data: { rows: fork.prs, total: fork.openPrs } } : {}),
           },
           issues: listFor(name, "issues"),
-          pastPrs: listFor(name, "pastPrs"),
+          pastPrs: { ...listFor(name, "pastPrs"), data: { rows: fork?.pastPrs ?? [] } },
           closedIssues: listFor(name, "closedIssues"),
         },
       ];
@@ -421,6 +422,7 @@ async function collected(options: Case) {
   facts.fleet = {
     at,
     data: {
+      rollout: null,
       vars: {
         [repo]: options.noVariables ? null : options.mirror ? { syncMode: "mirror" } : {},
         [peer]: {},
@@ -430,9 +432,9 @@ async function collected(options: Case) {
   const reads = {
     github: result.records,
     template,
-    fleet: [repo, peer].map((source) => ({
+    fleet: [repo, peer, TEMPLATE_REPO].map((source) => ({
       source,
-      object: "actions/variables",
+      object: source === TEMPLATE_REPO ? ".github/fleet/rollout.json" : "actions/variables",
       observedAt: at,
       completeness: { kind: "complete" as const },
     })),
@@ -471,6 +473,19 @@ function savedMergeSweep() {
     template: savedReads.template.map((record) => readRecordSchema.parse(record)),
   };
   const now = Date.parse(saved.sweep.at);
+  required(facts.fleet.data).rollout = null;
+  reads.fleet.push({
+    source: TEMPLATE_REPO,
+    object: ".github/fleet/rollout.json",
+    observedAt: saved.sweep.at,
+    completeness: { kind: "complete" },
+  });
+  reads.github.push({
+    source: "github",
+    object: TEMPLATE_REPO,
+    observedAt: saved.sweep.at,
+    completeness: { kind: "complete" },
+  });
   const ctx = createContext({
     fleet: fleetOf(
       liveServices.filter(({ id }) => id === "crs-catalog" || id === "crs-conversion"),
@@ -482,9 +497,12 @@ function savedMergeSweep() {
   const list = required(facts.github.data?.lists?.[catalog]).pullRequests;
   const pr = required(list.data?.rows.find((row) => row.number === number));
   const proof = required(facts.template.data?.proofs?.[templateProofKey(catalog, number)]);
+  const rolloutFacts = capturedLiveFacts();
+  for (const repo of Object.values(required(rolloutFacts.github.data).repos)) repo.pastPrs ??= [];
+  const model = buildModel(rolloutFacts, LIVE_NOW, {}, ctx);
   const row = (sweepAt = now) =>
     required(
-      projectTemplateMerges(facts, ctx, reads, sweepAt).pullRequests.find(
+      projectTemplateMerges(facts, ctx, reads, sweepAt, model).pullRequests.find(
         (candidate) => candidate.repo === catalog && candidate.number === number,
       ),
     );
@@ -1085,6 +1103,7 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
       syncVariables: {},
       syncVariablesRead: reads.fleet[0],
       held: { headSha: pr.headSha, baseSha: base, assessment: { gates: [], reasons: {} } },
+      rolloutHolds: [],
     };
     expect(evaluateTemplateMerge(input).heldReason).toBe("Validation Summary: failing");
     expect(

@@ -89,7 +89,7 @@ describe("the rollout file's ordering", () => {
       ordering: [{ service: "search", after: "storage" }],
     });
     const parsed = parseRollout(text);
-    expect(parsed.rollout).toEqual({ lanes: 5 });
+    expect(parsed.rollout).toEqual({ lanes: 5, orderingUnread: true });
     expect(parsed.warnings[0]).toContain("an ordering rule SPI Code cannot read");
     expect(parseRollout(text, RIB_VOICE).warnings[0]).toContain(
       "an ordering rule the rib cannot read",

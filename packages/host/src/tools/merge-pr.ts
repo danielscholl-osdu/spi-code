@@ -36,8 +36,10 @@ export function mergePrTool(
     if (existing) return { ...refused("This fork already has a live card."), ...existing };
     const source = latest()?.actionEvidence;
     if (!source) return refused("Template pull requests not read.");
-    const { facts, context, reads } = source;
-    const projection = projectTemplateMerges(facts, context, reads);
+    const { facts, context, reads, modelReads } = source;
+    const now = context.clock.now();
+    const model = buildModel(facts, now, { reads: modelReads ?? reads }, context);
+    const projection = projectTemplateMerges(facts, context, reads, +now, model);
     const row = projection.pullRequests.find((pr) => pr.repo === repo && pr.number === number);
     if (row?.heldReason) return refused(row.heldReason);
     if (projection.forksNotRead.includes(repo)) return refused("Fork pull requests not read.");
@@ -47,7 +49,7 @@ export function mergePrTool(
       return refused("Head and base SHA not read.");
     const templateCommit = commitSha.safeParse(row.templateCommit);
     if (!templateCommit.success) return refused("Template commit not read.");
-    const target = buildModel(facts, context.clock.now(), { reads }, context).template.target;
+    const target = model.template.target;
     const { requiredChecks, unrequiredChecks } = row.evidence;
     const required = Array.isArray(requiredChecks)
       ? requiredChecks.flatMap((check) =>

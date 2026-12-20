@@ -115,6 +115,7 @@ export interface RolloutFork {
   note?: string;
   // Forks it merges after that have not merged with a green main run yet.
   heldBy: string[];
+  mergeHolds: { reason: string; unread: boolean }[];
   env?: EnvRerun;
   // A proved stop: Stopped until it clears, then recovering until the fork settles on its fix.
   stop?: StopRecord & { state: "stopped" | "recovering" };
@@ -700,6 +701,7 @@ export function buildRollout(input: {
       ...(row.proof ? { reviewProof: true as const } : {}),
       ...(note ? { note } : {}),
       heldBy: [],
+      mergeHolds: [],
       ...(env ? { env: { service: row.service, repo: row.repo, ...env } } : {}),
       ...(record ? { stop: { ...record, state: record.recovering ? "recovering" : "stopped" } } : {}),
       ...(evidence?.kind === "rerunning" ? { rerunning: true as const } : {}),
@@ -820,6 +822,19 @@ export function buildRollout(input: {
   });
   // The red merge a recovery repairs never holds a recovery PR; every other unsettled or unseen merge does.
   const gate = phase === "stopped" ? hold.filter((h) => !superseded.has(h.service)) : hold;
+  const settleReason = `merges after ${gate.map(({ service }) => service).join(", ")} ${gate.length === 1 ? "settles" : "settle"}`;
+  for (const f of forks) {
+    if (f.onTarget) continue;
+    if (phase === "stopped" && !inCohort.has(f.service)) {
+      for (const { service, stop } of cohort) {
+        if (stop) f.mergeHolds.push({ reason: `merges paused: ${service} ${stop.state} on ${stop.where}`, unread: false });
+      }
+    }
+    if (f.heldBy.length)
+      f.mergeHolds.push({ reason: `merges after ${f.heldBy.join(", ")}`, unread: false });
+    if (gate.length)
+      f.mergeHolds.push({ reason: settleReason, unread: gate.some(({ atLeast }) => !!atLeast) });
+  }
   // A merge waits on a held environment only when it borrows; the move and the cell both ask this.
   const envHeld = (f: RolloutFork) => !!input.held && f.borrow.merge;
   const lanePicks = mergeable.filter((f) => f.borrow.merge);
@@ -851,7 +866,8 @@ export function buildRollout(input: {
   const dispatchWaits = dispatchable.slice(dispatchNext.length);
 
   if (phase === "stopped") {
-    for (const f of forks) if (!f.onTarget && !moves(f)) f.merge = cell("paused", "idle");
+    for (const f of forks) if (!f.onTarget && !moves(f))
+      f.merge = cell("paused", "idle", undefined, f.mergeHolds[0]?.reason);
   }
   for (const f of mergeNext) f.merge = cell("next", "warn", undefined, "merges on the next press");
   for (const f of mergeWaits) {
@@ -859,12 +875,12 @@ export function buildRollout(input: {
       envHeld(f)
         ? cell("env", "idle", undefined, "merges once the environment is deployable")
         : gate.length > 0
-          ? cell("held", "idle", undefined, `merges after ${names(gate.map((h) => h.service))} settle`)
+          ? cell("held", "idle", undefined, settleReason)
           : cell("lane", "idle", undefined, "merge waits for a lane");
   }
   for (const f of forks) {
     if (f.onTarget || !f.carries || f.heldBy.length === 0 || !moves(f)) continue;
-    f.merge = cell("held", "idle", undefined, `merges after ${names(f.heldBy)}`);
+    f.merge = cell("held", "idle", undefined, `merges after ${f.heldBy.join(", ")}`);
   }
   for (const f of dispatchWaits) {
     if (!f.pr) f.validation = cell("lane", "idle", undefined, "Sync Template waits for a lane");

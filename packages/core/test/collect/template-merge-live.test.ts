@@ -80,6 +80,7 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
     binding: { headSha: pr.headSha, baseSha },
     forkHead: baseSha,
     held: { headSha: pr.headSha, baseSha, assessment: { gates: [], reasons: {} } },
+    rolloutHolds: [],
     syncVariables: {},
     syncVariablesRead: prRead,
     now: +now,

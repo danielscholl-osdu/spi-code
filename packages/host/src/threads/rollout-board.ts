@@ -163,17 +163,23 @@ function classify(
   live: boolean,
   canSync: boolean,
   canMerge: boolean,
-  ordered: boolean,
 ): Pick<RolloutBoardRow, "group" | "reason" | "action"> {
   const onTarget = position === 0;
   if (!read || (merge && position === undefined)) return { group: "Not read", reason: "not read" };
   const unread = merge && onTarget && reasonNotRead(merge);
   if (unread) return { group: "Not read", reason: unread };
+  const reviewOnly =
+    merge?.evidence.reviewDecision === "REVIEW_REQUIRED" &&
+    merge.bindingHolds.every(
+      (hold) => REVIEW_HOLDS.has(hold.reason) || merge.rolloutHolds.includes(hold),
+    );
+  const rolloutHolds = merge?.rolloutHolds.filter(({ unread }) => !unread);
+  if (onTarget && rolloutHolds?.length && !reviewOnly)
+    return { group: "Held", reason: rolloutHolds.map(({ reason }) => reason).join(". ") };
   if (completed) return { group: completed };
   if (card?.state === "pending") return { group: "Waiting for you" };
   if (card && LIVE.has(card.state)) return { group: "Running" };
   if (active) return { group: "Running", ...(!merge ? { reason: "PR not read yet" } : {}) };
-  if (ordered && onTarget && merge?.eligible) return { group: "Held" };
   if (card && TERMINAL.has(card.state)) {
     const action = live
       ? undefined
@@ -198,16 +204,19 @@ function classify(
       reason: `PR carries ${merge.templateCommit?.slice(0, 7)}, not the target`,
     };
   if (!merge) return { group: "Not started", ...(canSync && !live ? { action: "sync" } : {}) };
-  const { reviewDecision, requiredChecks } = merge.evidence;
+  const { requiredChecks } = merge.evidence;
   if (Array.isArray(requiredChecks) && requiredChecks.some(({ state }) => state === "pending"))
     return { group: "Running", reason: merge.heldReason };
   if (merge.eligible && canMerge)
     return { group: "Ready to merge", ...(!live ? { action: "merge" } : {}) };
-  if (
-    reviewDecision === "REVIEW_REQUIRED" &&
-    merge.heldReason?.split(". ").every((hold) => REVIEW_HOLDS.has(hold))
-  )
-    return { group: "Needs your review on GitHub", action: "review" };
+  if (reviewOnly)
+    return {
+      group: "Needs your review on GitHub",
+      action: "review",
+      ...(rolloutHolds?.length
+        ? { reason: rolloutHolds.map(({ reason }) => reason).join(". ") }
+        : {}),
+    };
   return { group: "Held", reason: merge.heldReason };
 }
 
@@ -281,7 +290,8 @@ export function projectRolloutBoards({
     now,
   );
   const fleetRepos = new Set(forks.map(({ repo }) => repo.toLowerCase()));
-  const merges = sweep && projectTemplateMerges(sweep.facts, sweep.context, sweep.reads, now);
+  const merges =
+    sweep && model && projectTemplateMerges(sweep.facts, sweep.context, sweep.reads, now, model);
 
   const byTarget = new Map<string, Card[]>();
   if (templateThread) byTarget.set(current, []);
@@ -436,7 +446,6 @@ export function projectRolloutBoards({
             !!fork?.pr &&
             fork.pr.number === merge?.number &&
             fork.pr.headSha === merge.evidence.headSha,
-          !!after?.length,
         );
         const pr =
           number && (provisional || (markerDone && receipt))
