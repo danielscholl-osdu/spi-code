@@ -229,7 +229,7 @@ export function RolloutBoard({
       </section>
     );
 
-  const forkRow = (row: RolloutBoardRow, member = false) => {
+  const forkRow = (row: RolloutBoardRow, member = false, shared?: string) => {
     const { card, repo } = row;
     const view = cells(row);
     const isOpen = !!expanded[repo];
@@ -256,7 +256,9 @@ export function RolloutBoard({
         <td>
           <StatusWords row={view} />
           {row.stop && !isOpen && <span className="rollout-stop">stop: {row.stop}</span>}
-          {member && row.reason && <span className="rollout-note">{row.reason}</span>}
+          {row.reason && row.action === "review" && row.reason !== shared && (
+            <span className="rollout-note">{row.reason}</span>
+          )}
           {isOpen && <Evidence row={row} onOpenLink={onOpenLink} />}
         </td>
         <td className="rollout-action">
@@ -337,13 +339,16 @@ export function RolloutBoard({
               if (line.kind === "fork") return forkRow(line.row);
               const key = `review:${line.status}`;
               const isOpen = !!expanded[key];
+              const hold = line.rows[0]?.reason;
+              const shared =
+                hold && line.rows.every(({ reason }) => reason === hold) ? hold : undefined;
               const view: TodoCellRow = {
                 kind: "group",
                 verb: "Review",
                 name: `${line.rows.length} forks`,
                 tone: "behind",
                 members: line.rows,
-                status: line.status,
+                status: shared ? `${line.status} · ${shared}` : line.status,
                 since: line.rows.flatMap(({ since }) => (since ? [since] : [])).sort()[0],
               };
               return (
@@ -370,7 +375,7 @@ export function RolloutBoard({
                     </td>
                     <td className="rollout-action todo-count">on GitHub</td>
                   </tr>
-                  {isOpen && line.rows.map((row) => forkRow(row, true))}
+                  {isOpen && line.rows.map((row) => forkRow(row, true, shared))}
                 </Fragment>
               );
             })}

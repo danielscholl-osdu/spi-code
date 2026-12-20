@@ -218,9 +218,12 @@ function classify(
     };
   if (!merge) return { group: "Not started", ...(canSync && !live ? { action: "sync" } : {}) };
   const { requiredChecks } = merge.evidence;
-  if (Array.isArray(requiredChecks) && requiredChecks.some(({ state }) => state === "pending"))
-    return merge.evidence.reviewDecision === "REVIEW_REQUIRED" &&
-      !requiredChecks.some(({ state }) => state === "red")
+  if (
+    Array.isArray(requiredChecks) &&
+    requiredChecks.some(({ state }) => state === "pending") &&
+    requiredChecks.every(({ state }) => state === "pending" || state === "green")
+  )
+    return merge.evidence.reviewDecision === "REVIEW_REQUIRED"
       ? { group: "Needs your review on GitHub", action: "review", ...rolloutReason }
       : { group: "Running", reason: "checks running" };
   if (merge.eligible && canMerge)
@@ -232,6 +235,17 @@ function classify(
       ...rolloutReason,
     };
   return { group: "Held", reason: merge.heldReason };
+}
+
+/** A stop's words from its record, so a recovery row keeps it after the fork leaves Stopped. */
+function stopWords(stop: NonNullable<RolloutFork["stop"]>): string {
+  const failed =
+    stop.why === "environment"
+      ? "the environment failed again"
+      : stop.where === "main"
+        ? VERIFY_WORDS.failed
+        : "CI failed on its PR";
+  return stop.state === "recovering" ? `${failed} · recovering` : failed;
 }
 
 function binding(card: Card | undefined, name: string) {
@@ -320,7 +334,9 @@ function rowWords(
           ? { status: "approved · sending the merge", lead: "approved" }
           : { status: "starting the sync" };
       if (reason === "checks running")
-        return { status: "approved · checks running", lead: "approved" };
+        return row.review === "approved"
+          ? { status: "approved · checks running", lead: "approved" }
+          : { status: "checks running" };
       return { status: reason ? `sync running · ${reason}` : "sync running" };
     case "Not started":
       return { status: "no PR" };
@@ -551,8 +567,18 @@ export function projectRolloutBoards({
               (marker !== undefined || !!merge)
             : !!fork && fork.stage !== "Not read" && !fork.unread && (!prs.length || !!merge));
         const validation = primary && read ? fork?.validation : undefined;
+        const delivery =
+          !run && read && !merge && !fork?.pr && templateRow?.delivery.state === "failed"
+            ? templateRow.delivery.run
+            : undefined;
+        const failedSync = run?.failed ?? (delivery ? "sync failed" : undefined);
         const sync =
-          run ?? (validation ? { result: validation.text, url: validation.url } : undefined);
+          run ??
+          (delivery
+            ? { result: delivery.conclusion ?? "failure", url: delivery.url }
+            : validation
+              ? { result: validation.text, url: validation.url }
+              : undefined);
         const active = run?.active ?? (validation?.tone === "run" && !fork?.pr);
         const after = primary ? fork?.heldBy : undefined;
         const canMove = movement === "open";
@@ -563,7 +589,7 @@ export function projectRolloutBoards({
           read,
           completed,
           active,
-          run?.failed,
+          failedSync,
           liveRepos.has(repo.toLowerCase()),
           canMove,
           movement !== "unavailable" &&
@@ -608,17 +634,20 @@ export function projectRolloutBoards({
             ),
             now,
           );
-        const merged = receipt ?? (primary ? recorded?.mergeSha : undefined);
+        const merged =
+          (provisional ? undefined : receipt) ?? (primary ? recorded?.mergeSha : undefined);
         const verified = proof?.run
           ? { text: PROOF_WORDS[proof.state], url: proof.run.url }
           : read || provisional || redRead
             ? verify
             : undefined;
         const stop = stopped
-          ? (fork?.note ?? "stopped")
-          : proof?.state === "red"
-            ? VERIFY_WORDS.failed
-            : undefined;
+          ? (fork?.note ?? (fork?.stop ? stopWords(fork.stop) : "stopped"))
+          : primary && fork?.stop
+            ? stopWords(fork.stop)
+            : proof?.state === "red"
+              ? VERIFY_WORDS.failed
+              : undefined;
         const checksRunning =
           Array.isArray(merge?.evidence.requiredChecks) &&
           merge.evidence.requiredChecks.some(({ state }) => state === "pending");
@@ -698,11 +727,20 @@ export function projectRolloutBoards({
           ...row,
           ...rowWords(row, checksRunning),
           ...(stop ? { stop, tone: "stopped" as const } : {}),
-          ...(!stop && run?.failed && row.group === "Held" ? { tone: "failed" as const } : {}),
+          ...(!stop && failedSync && row.group === "Held" ? { tone: "failed" as const } : {}),
           ...(version ? { version } : {}),
           ...(since ? { since } : {}),
           ...(opens && row.group === "Not started" ? { opens } : {}),
-          ...(row.merged ? { receipt: receipt ? ("card" as const) : ("outside" as const) } : {}),
+          ...(row.merged
+            ? {
+                receipt:
+                  receipt &&
+                  row.merged === receipt &&
+                  mergeCard?.outcome?.merge?.source !== "outside"
+                    ? ("card" as const)
+                    : ("outside" as const),
+              }
+            : {}),
         };
       },
     );
@@ -716,7 +754,10 @@ export function projectRolloutBoards({
       target,
       readAt,
       state,
-      onTarget: rows.filter(({ repo }) => landed.has(repo)).length,
+      onTarget: rows.filter(
+        ({ repo, group }) =>
+          landed.has(repo) && (group === "Done" || group === "Merged, verifying"),
+      ).length,
       ...(COMMIT.test(target) ? { compare: githubUrl(TEMPLATE_REPO, `/commit/${target}`) } : {}),
       laneRoom,
       rows,

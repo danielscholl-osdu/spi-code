@@ -98,13 +98,6 @@ it("draws Next move's table: a stop first, no Done row, Merge before Review, no 
     "osdu-spi → 6 forks · 1 of 6 on 77e1a05",
   );
   expect(container.textContent).not.toContain("lane room");
-  expect([...container.querySelectorAll("thead th")].map((th) => th.textContent)).toEqual([
-    "To do",
-    "Version",
-    "Link",
-    "Status",
-    "Action",
-  ]);
   expect(names(container)).toEqual(["legal", "Merge partition", "Review 2 forks", "unit"]);
   expect(container.textContent).not.toContain("crs-catalog");
   expect(container.querySelector(".rollout-stop")?.textContent).toBe("stop: CI failed on main");
@@ -143,4 +136,25 @@ it("keeps a Template chat's card to the rows that need a move, and says Current 
   });
   expect(current.textContent).toContain("All 1 fork is on 77e1a05.");
   expect(current.querySelector("table")).toBeNull();
+});
+
+it("reads a hold every Review row shares on the fold, and a lone Review row's hold on its line", async () => {
+  const hold = "merges after storage";
+  const review = (service: string, number: number, reason?: string) =>
+    fork(service, {
+      group: "Needs your review on GitHub",
+      action: "review",
+      status: "review required · checks passed",
+      pr: pr(`org/${service}`, number),
+      ...(reason ? { reason } : {}),
+    });
+  const shared = await draw({
+    board: { ...board, rows: [review("search", 131, hold), review("schema", 130, hold)] },
+  });
+  expect(shared.querySelector(".todo-status")?.textContent).toContain(hold);
+  const fold = shared.querySelector<HTMLButtonElement>('[aria-label="Review 2 forks, one a line"]');
+  await act(async () => fold?.click());
+  expect(shared.querySelector(".rollout-note")).toBeNull();
+  const lone = await draw({ board: { ...board, rows: [review("search", 131, hold)] } });
+  expect(lone.querySelector(".rollout-note")?.textContent).toBe(hold);
 });

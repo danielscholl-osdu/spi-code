@@ -325,12 +325,14 @@ describe("thread rollout boards", () => {
     ).toHaveLength(2);
     expect(f.row()).toMatchObject({
       group: "Not read",
-      merged: mergeSha,
       pr: { number: 94 },
       verify: { text: "not read" },
     });
+    expect(f.row().merged).toBeUndefined();
 
+    const before = f.board().onTarget;
     recordMerge(f, catalog, mergeSha);
+    expect(f.board().onTarget).toBe(before);
     expect(f.row()).toMatchObject({
       group: "Not read",
       reason: "can't read CI",
@@ -1040,6 +1042,103 @@ describe("thread rollout boards", () => {
     expect(board().onTarget).toBe(before + 1);
     f.facts.github = { error: "read failed" };
     expect(board().state).toBe("Not read");
+  });
+
+  it("keeps a stop on a recovery row after its replacement PR leaves Stopped", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const pr = f.pullFor();
+    f.facts.rolloutStops = {
+      [catalog]: {
+        why: "real",
+        where: "PR",
+        run: 123,
+        at: captured.sweptAt,
+        pr: pr.number,
+        head: "f".repeat(40),
+        recovering: true,
+      },
+    };
+    const [board] = f.project(first, context.fleet.forks, true);
+    expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Ready to merge",
+      stop: "CI failed on its PR · recovering",
+      tone: "stopped",
+    });
+  });
+
+  it("holds a fork whose required check failed while another is still pending", () => {
+    const f = fixture();
+    const runs = required(f.proof("Azure/osdu-spi-schema").checks?.runs);
+    const codeql = required(runs.find(({ context }) => context === "CodeQL"));
+    codeql.status = "COMPLETED";
+    codeql.conclusion = "FAILURE";
+    const other = required(runs.find(({ context }) => context !== "CodeQL"));
+    other.status = "IN_PROGRESS";
+    delete other.conclusion;
+    const row = f.row("schema");
+    expect(row).toMatchObject({
+      group: "Held",
+      reason: expect.stringContaining("CodeQL: failing"),
+    });
+    expect(row.action).toBeUndefined();
+  });
+
+  it("reads a scheduled Sync Template failure on a fork with no PR", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const board = () => required(f.project(first, context.fleet.forks, true)[0]);
+    const repo = "Azure/osdu-spi-register";
+    const sync = f.pullFor(repo);
+    const list = f.pull(repo);
+    list.rows = list.rows.filter(({ number }) => number !== sync.number);
+    list.total = list.rows.length;
+    const idle = required(board().rows.find((row) => row.repo === repo));
+    expect(idle).toMatchObject({ group: "Not started", status: "no PR" });
+    const run: RunFact = {
+      id: 456,
+      name: "Sync Template",
+      path: ".github/workflows/sync-template.yml",
+      event: "schedule",
+      status: "completed",
+      conclusion: "failure",
+      createdAt: captured.sweptAt,
+      updatedAt: captured.sweptAt,
+      branch: "main",
+      sha: "a".repeat(40),
+      title: "Sync Template",
+      attempt: 1,
+      url: `https://github.com/${idle.repo}/actions/runs/456`,
+    };
+    const prior = f.facts.runs.data?.[idle.repo];
+    f.facts.runs = {
+      at: captured.sweptAt,
+      data: {
+        ...f.facts.runs.data,
+        [idle.repo]: { main: [], cascade: [], sync: [], ...prior, template: [run] },
+      },
+    };
+    expect(board().rows.find(({ repo }) => repo === idle.repo)).toMatchObject({
+      group: "Held",
+      status: "sync failed",
+      tone: "failed",
+      sync: { result: "failure", url: run.url },
+    });
+  });
+
+  it("names a merge made outside the app as outside even when a card raised it", () => {
+    const f = fixture();
+    f.cards.splice(0, f.cards.length, {
+      ...mergeCard(f),
+      state: "applied",
+      outcome: {
+        mergeSha,
+        mergedAt: captured.sweptAt,
+        merge: { source: "outside", mergedBy: { id: 7, login: "someone" } },
+      },
+    });
+    recordMerge(f, catalog, mergeSha);
+    expect(f.row()).toMatchObject({ merged: mergeSha, receipt: "outside" });
   });
 
   it("carries a stop on its fork's recovery row beside the Merge", () => {
