@@ -319,7 +319,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         ? [
             {
               description: syncTemplateDescription,
-              enabled: () => options.env.SPI_CODE_SYNC_TEMPLATE === "1",
+              enabled: () => options.env.SPI_CODE_SYNC_TEMPLATE !== "0",
               bind: (request, fork) =>
                 syncTemplateTool(
                   { cards, latest: options.savedSweep, exec, forgeCwd },
@@ -336,11 +336,11 @@ export function openThreadHost(options: ThreadHostOptions) {
                 signal: cardAbort.signal,
               }),
             },
-            ...(options.env.SPI_CODE_ROLLOUT === "1"
+            ...(options.env.SPI_CODE_ROLLOUT !== "0"
               ? [
                   {
                     description: mergePrDescription,
-                    enabled: () => options.env.SPI_CODE_ROLLOUT === "1",
+                    enabled: () => options.env.SPI_CODE_ROLLOUT !== "0",
                     bind: (
                       request: Parameters<typeof mergePrTool>[2],
                       fork: Parameters<typeof mergePrTool>[1],

@@ -83,7 +83,7 @@ const host = openThreadHost({
   workspaces: unavailable,
   forgeCwd: cwd,
   exec,
-  env: { SPI_CODE_ROLLOUT: "1" },
+  env: {},
 });
 const { threadId } = host.cards.get(cardId);
 await host.decideCard({ threadId, cardId, decision: "approve" });

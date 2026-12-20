@@ -600,7 +600,7 @@ it.each([false, true])(
     const threadRoutes = new ThreadRoutes({
       db,
       storePath: path,
-      env: { SPI_CODE_ROLLOUT: merge ? "1" : "0" },
+      env: merge ? {} : { SPI_CODE_ROLLOUT: "0" },
       scopes: new ScopeRegistry([
         { id: "search", repo: "Azure/search", upstream: "search" },
         { id: "legal", repo: "Azure/legal", upstream: "legal" },

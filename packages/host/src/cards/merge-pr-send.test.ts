@@ -526,7 +526,7 @@ async function validSweep(exec = fixtureExec()): Promise<SavedSweep> {
   };
 }
 
-function open(exec = fixtureExec(), flag = true) {
+function open(exec = fixtureExec()) {
   const database = join(directory, "store.sqlite");
   const db = openStore(database);
   const scopes = new ScopeRegistry(services);
@@ -542,7 +542,7 @@ function open(exec = fixtureExec(), flag = true) {
     workspaces: stop,
     forgeCwd: forge,
     exec,
-    env: { SPI_CODE_ROLLOUT: flag ? "1" : "0", SPI_CODE_SYNC_TEMPLATE: "1" },
+    env: {},
   });
   dispose = async () => {
     await host.stop();
@@ -631,7 +631,9 @@ it("records the bound merge and charge before sending once, then looks up the re
   saved = await validSweep();
   const { host, db, threadId, raise, requestSweep } = open();
   const templateThread = host.engine.create({ scope: "template" });
-  const [board] = host.rollouts(templateThread).boards;
+  const rollout = host.rollouts(templateThread);
+  expect(rollout).toMatchObject({ sync: true, merge: true });
+  const [board] = rollout.boards;
   expect(board).toMatchObject({ cardIds: [] });
   expect(board?.rows).toHaveLength(services.length);
   const id = cardId(await raise());

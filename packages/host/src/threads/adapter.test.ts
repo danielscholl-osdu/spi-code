@@ -2108,7 +2108,7 @@ const syncLanding = {
 };
 
 function syncHost(
-  { flag, registered, rollout }: { flag: boolean; registered: boolean; rollout?: boolean },
+  { registered, env }: { registered: boolean; env?: NodeJS.ProcessEnv },
   input = syncTemplateFixture(),
   ambiguous?: "id" | "repo",
 ) {
@@ -2147,11 +2147,7 @@ function syncHost(
     ...options,
     scopes,
     ...(registered ? { exec } : {}),
-    env: {
-      ...options.env,
-      SPI_CODE_SYNC_TEMPLATE: flag ? "1" : "0",
-      ...(rollout ? { SPI_CODE_ROLLOUT: "1" } : {}),
-    },
+    env: { ...options.env, ...env },
   });
   const session = recording.sessions[0];
   if (!session) throw new Error("Incomplete recording");
@@ -2187,7 +2183,7 @@ function syncHost(
 it.each<{
   label: string;
   thread: ThreadDefinition;
-  flag: boolean;
+  syncDisabled?: boolean;
   registered: boolean;
   offered: boolean;
   fork?: string;
@@ -2195,14 +2191,12 @@ it.each<{
   {
     label: "fleet service",
     thread: { scope: "partition" },
-    flag: true,
     registered: true,
     offered: true,
   },
   {
     label: "program by service ID",
     thread: { scope: "program" },
-    flag: true,
     registered: true,
     offered: true,
     fork: "partition",
@@ -2210,29 +2204,26 @@ it.each<{
   {
     label: "program by GitHub repo",
     thread: { scope: "program" },
-    flag: true,
     registered: true,
     offered: true,
     fork: syncFork.toLowerCase(),
   },
   {
-    label: "program with flag off",
+    label: "program with Sync Template disabled",
     thread: { scope: "program" },
-    flag: false,
+    syncDisabled: true,
     registered: true,
     offered: false,
   },
   {
     label: "program started on Upstream",
     thread: { scope: "program", startedOn: "upstream" },
-    flag: true,
     registered: true,
     offered: false,
   },
   {
     label: "program landing in Upstream",
     thread: { scope: "program", landsIn: { ...syncLanding, target: "upstream" } },
-    flag: true,
     registered: true,
     offered: false,
   },
@@ -2249,14 +2240,12 @@ it.each<{
         sourceBranch: "fix",
       },
     },
-    flag: true,
     registered: true,
     offered: false,
   },
   {
     label: "template",
     thread: { scope: "template" },
-    flag: true,
     registered: true,
     offered: true,
     fork: "partition",
@@ -2264,42 +2253,41 @@ it.each<{
   {
     label: "upstream",
     thread: { scope: "partition", startedOn: "upstream" },
-    flag: true,
     registered: true,
     offered: false,
   },
   {
     label: "environment",
     thread: { scope: "environment" },
-    flag: true,
     registered: true,
     offered: false,
   },
   {
     label: "non-fleet service",
     thread: { scope: "planned-fork" },
-    flag: true,
     registered: true,
     offered: false,
   },
   {
-    label: "flag off",
+    label: "service with Sync Template disabled",
     thread: { scope: "partition" },
-    flag: false,
+    syncDisabled: true,
     registered: true,
     offered: false,
   },
   {
     label: "no executor",
     thread: { scope: "partition" },
-    flag: true,
     registered: false,
     offered: false,
   },
 ])(
   "offers and permits Sync Template only in an enabled fleet turn ($label)",
-  async ({ thread, flag, registered, offered, fork }) => {
-    const { host, session, cli, start } = syncHost({ flag, registered });
+  async ({ thread, syncDisabled, registered, offered, fork }) => {
+    const { host, session, cli, start } = syncHost({
+      registered,
+      env: { SPI_CODE_ROLLOUT: "0", ...(syncDisabled ? { SPI_CODE_SYNC_TEMPLATE: "0" } : {}) },
+    });
     try {
       const executorCheck = vi.spyOn(host.cards, "hasExecutor");
       const { threadId, pending, config, permission } = await start(thread);
@@ -2440,7 +2428,7 @@ it.each([
   if (name === "PR carrying the target") input.pr.headMarker = input.main;
   if (name === "evidence unread") input.reads.runs.length = 0;
   const { host, session, cli, start } = syncHost(
-    { flag: true, registered: true },
+    { registered: true },
     input,
     name === "ambiguous service ID" ? "id" : name === "ambiguous repo" ? "repo" : undefined,
   );
@@ -2486,7 +2474,13 @@ it.each([
   }
 });
 
-it.each<[ThreadDefinition, boolean, boolean?]>([
+it.each<
+  [
+    ThreadDefinition,
+    boolean,
+    { registered?: boolean; env?: NodeJS.ProcessEnv; syncOffered?: boolean }?,
+  ]
+>([
   [{ scope: "program", accessMode: "supervised" }, true],
   [{ scope: "program", accessMode: "auto-accept-edits" }, true],
   [{ scope: "partition" }, true],
@@ -2494,15 +2488,20 @@ it.each<[ThreadDefinition, boolean, boolean?]>([
   [{ scope: "template" }, true],
   [{ scope: "planned-fork" }, false],
   [{ scope: "partition", startedOn: "upstream" }, false],
-  ...["program", "template", "partition"].map((scope): [ThreadDefinition, boolean, boolean] => [
-    { scope },
-    false,
-    false,
-  ]),
+  [{ scope: "program" }, false, { env: { SPI_CODE_ROLLOUT: "0" }, syncOffered: true }],
+  [{ scope: "program" }, true, { env: { SPI_CODE_SYNC_TEMPLATE: "0" }, syncOffered: false }],
+  [{ scope: "program" }, true, { env: { SPI_CODE_ROLLOUT: "", SPI_CODE_SYNC_TEMPLATE: "on" } }],
+  ...["program", "template", "partition"].map(
+    (scope): [ThreadDefinition, boolean, { registered: boolean }] => [
+      { scope },
+      false,
+      { registered: false },
+    ],
+  ),
 ])(
-  "only offers merge_pr for allowed rollout turns (%j, %s, exec: %s)",
-  async (thread, offered, registered = true) => {
-    const { host, session, start } = syncHost({ flag: true, registered, rollout: true });
+  "only offers merge_pr for allowed rollout turns (%j, %s, %j)",
+  async (thread, offered, { registered = true, env = {}, syncOffered = offered } = {}) => {
+    const { host, session, start } = syncHost({ registered, env });
     try {
       const { config, pending, permission } = await start(thread);
       const tool = config.tools?.find(({ name }) => name === "merge_pr");
@@ -2511,10 +2510,10 @@ it.each<[ThreadDefinition, boolean, boolean?]>([
       await expect(permission("merge_pr")).resolves.toEqual({
         kind: offered ? "approve-once" : "reject",
       });
-      if (!registered) {
-        expect(config.tools?.some(({ name }) => name === "sync_template")).toBe(false);
-        await expect(permission("sync_template")).resolves.toEqual({ kind: "reject" });
-      }
+      expect(config.tools?.some(({ name }) => name === "sync_template")).toBe(syncOffered);
+      await expect(permission("sync_template")).resolves.toEqual({
+        kind: syncOffered ? "approve-once" : "reject",
+      });
       if (tool?.handler && (thread.scope === "program" || thread.scope === "template")) {
         const args = { fork: "invented", number: 1 };
         await expect(
@@ -2573,7 +2572,10 @@ it.each<AccessMode>(["supervised", "auto-accept-edits"])(
         },
       ]),
     );
-    const { host, session, start } = syncHost({ flag: true, registered: true });
+    const { host, session, start } = syncHost({
+      registered: true,
+      env: { SPI_CODE_ROLLOUT: "0" },
+    });
     try {
       const executorCheck = vi.spyOn(host.cards, "hasExecutor");
       const { config, pending, permission, threadId, workspace } = await start({
