@@ -103,7 +103,12 @@ function fixture(projectionContext = context) {
           target.repo.toLowerCase() === catalog.toLowerCase() && state === "applied",
       ),
     );
-  const project = (threadId = first, forks = context.fleet.forks, templateThread = false) => {
+  const project = (
+    threadId = first,
+    forks = context.fleet.forks,
+    templateThread = false,
+    rollout?: string,
+  ) => {
     for (const repo of Object.values(github.repos)) {
       const list = github.lists?.[repo.repo]?.pullRequests.data;
       repo.prs = list?.rows ?? [];
@@ -113,6 +118,7 @@ function fixture(projectionContext = context) {
       cards,
       threadId,
       templateThread,
+      rollout,
       forks,
       laneRoom: { available: 5, cap: 5 },
       sweep: { facts, context: projectionContext, reads },
@@ -799,6 +805,20 @@ describe("thread rollout boards", () => {
       merged: sha,
       pr: { number: 85 },
     });
+  });
+
+  it("draws a rollout thread's own commit after the target moves, never the current board", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "completed", "success");
+    const next = moveTarget(f);
+    const boards = f.project(first, context.fleet.forks, true, target);
+    expect(boards.map((board) => board.target)).toEqual([target]);
+    expect(boards[0]?.rows.find(({ repo }) => repo === catalog)).toMatchObject({ group: "Done" });
+    expect(f.project(first, context.fleet.forks, true).map((board) => board.target)).toEqual([
+      next,
+    ]);
   });
 
   const unreadVariants: [string, (read: ReadRecord) => ReadRecord][] = [

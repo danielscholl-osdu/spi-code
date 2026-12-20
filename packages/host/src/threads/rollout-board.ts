@@ -241,6 +241,7 @@ export function projectRolloutBoards({
   cards,
   threadId,
   templateThread = false,
+  rollout: followed,
   forks,
   sweep,
   laneRoom,
@@ -250,6 +251,8 @@ export function projectRolloutBoards({
   cards: readonly Card[];
   threadId: string;
   templateThread?: boolean;
+  /** The template commit a rollout thread follows, whose board it draws in place of the current one. */
+  rollout?: string | undefined;
   forks: readonly Fork[];
   sweep?: Sweep | undefined;
   laneRoom: RolloutBoard["laneRoom"];
@@ -300,8 +303,9 @@ export function projectRolloutBoards({
   const merges =
     sweep && model && projectTemplateMerges(sweep.facts, sweep.context, sweep.reads, now, model);
 
+  const threadTarget = templateThread ? (followed ?? current) : undefined;
   const byTarget = new Map<string, Card[]>();
-  if (templateThread) byTarget.set(current, []);
+  if (threadTarget) byTarget.set(threadTarget, []);
   for (const { card, commit } of known) {
     const target = binding(card, "templateTarget");
     // Merge cards bind the PR's marker and, separately, the rollout it covered when raised.
@@ -321,7 +325,7 @@ export function projectRolloutBoards({
   const boards: Board[] = [];
   for (const [target, members] of byTarget) {
     const cardIds = members.filter((card) => card.threadId === threadId).map(({ id }) => id);
-    if (!cardIds.length && !(templateThread && target === current)) continue;
+    if (!cardIds.length && target !== threadTarget) continue;
     const primary = target === rollout?.target.sha;
     const templateRows = new Map(template?.rows.map((row) => [row.repo, row]));
     const fleet = new Map<string, { fork: Fork; model?: RolloutFork }>();

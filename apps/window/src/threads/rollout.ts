@@ -53,16 +53,21 @@ export function rolloutOf(
   return titled(sha, ["Not read", last && merged(last)]);
 }
 
-/** Every rollout ⌘K can open: the sweep's own first, then each commit proved before it. */
+/** Every rollout ⌘K can open: the sweep's own first, then each commit proved or followed before it. */
 export function knownRollouts(
   body: Pick<ViewSnapshot, "briefing"> | undefined,
   known: readonly RolloutCommit[],
+  threads: readonly ThreadSummary[] | null = null,
 ): Rollout[] {
   const current = rolloutOf(body, known);
+  const listed = new Set(current ? [current.sha] : []);
   const earlier = known
-    .filter(({ sha }) => sha !== current?.sha)
+    .filter(({ sha }) => !listed.has(sha) && listed.add(sha))
     .map(({ sha, progress }) => titled(sha, [merged(progress), next(progress)], progress.done));
-  return current ? [current, ...earlier] : earlier;
+  const followed = (threads ?? []).flatMap(({ thread: { rollout } }) =>
+    rollout && !listed.has(rollout) && listed.add(rollout) ? [titled(rollout, ["Not read"])] : [],
+  );
+  return [...(current ? [current] : []), ...earlier, ...followed];
 }
 
 export function rolloutThread(

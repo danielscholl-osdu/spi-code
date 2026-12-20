@@ -50,6 +50,16 @@ export function provedRollout(
 
 const KEPT = 20;
 
+/** The newest proof of each commit across both lists, newest first. */
+export function newestFirst(...lists: (readonly RolloutCommit[])[]): RolloutCommit[] {
+  const by = new Map<string, RolloutCommit>();
+  for (const commit of lists.flat()) {
+    const known = by.get(commit.sha);
+    if (!known || known.provedAt < commit.provedAt) by.set(commit.sha, commit);
+  }
+  return [...by.values()].sort((a, b) => b.provedAt.localeCompare(a.provedAt));
+}
+
 /** Every template commit whose rollout a sweep proved, kept apart from thread records. */
 export class RolloutLedger {
   constructor(private readonly db: DatabaseSync) {
@@ -74,11 +84,30 @@ export class RolloutLedger {
 
   /** Newest proof first; a row that no longer parses is left out. */
   list(): RolloutCommit[] {
-    const rows = this.db
-      .prepare(
-        "SELECT sha, label, proved_at, progress FROM rollout_commits ORDER BY proved_at DESC LIMIT ?",
-      )
-      .all(KEPT) as { sha: string; label: string; proved_at: string; progress: string }[];
+    return this.read(
+      "SELECT sha, label, proved_at, progress FROM rollout_commits ORDER BY proved_at DESC LIMIT ?",
+      KEPT,
+    );
+  }
+
+  /** Every proof whose commit starts with the prefix, however far back it was recorded. */
+  search(prefix: string): RolloutCommit[] {
+    return this.read(
+      `SELECT sha, label, proved_at, progress FROM rollout_commits
+       WHERE substr(sha, 1, ?) = ? ORDER BY proved_at DESC LIMIT ?`,
+      prefix.length,
+      prefix,
+      KEPT,
+    );
+  }
+
+  private read(sql: string, ...values: (string | number)[]): RolloutCommit[] {
+    const rows = this.db.prepare(sql).all(...values) as {
+      sha: string;
+      label: string;
+      proved_at: string;
+      progress: string;
+    }[];
     return rows.flatMap(({ sha, label, proved_at, progress }) => {
       try {
         const parsed = RolloutProgressSchema.safeParse(JSON.parse(progress));

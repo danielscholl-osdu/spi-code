@@ -341,6 +341,17 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   ),
   envelope("thread.rollout", "request", z.strictObject({ sha })),
   envelope("thread.rollout.result", "response", threadId.extend({ thread: summary }).strict()),
+  /** Every proved rollout commit whose sha starts with the prefix, however old. */
+  envelope(
+    "thread.rollout.search",
+    "request",
+    z.strictObject({ prefix: z.string().regex(/^[0-9a-f]{4,64}$/u) }),
+  ),
+  envelope(
+    "thread.rollout.search.result",
+    "response",
+    z.strictObject({ rollouts: z.array(rolloutCommit) }),
+  ),
   envelope("thread.land", "request", threadId.extend({ landsIn: landingRequest }).strict()),
   envelope("thread.landed", "response", threadId.extend({ landsIn: landing }).strict()),
   envelope("thread.delete", "request", threadId.strict()),

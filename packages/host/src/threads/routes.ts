@@ -10,6 +10,7 @@ import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
 import {
+  newestFirst,
   provedRollout,
   ROLLOUT_SCOPE,
   type RolloutCommit,
@@ -44,6 +45,8 @@ export class ThreadRoutes {
   private publishThreads: (() => void) | undefined;
   private readonly publishRollouts = new Map<string, () => void>();
   private rolloutLedger: RolloutLedger | undefined;
+  /** What this process proved, which stands in for the ledger when it cannot be read. */
+  private readonly heldRollouts = new Map<string, RolloutCommit>();
 
   private refreshRollouts() {
     for (const publish of this.publishRollouts.values()) {
@@ -96,12 +99,23 @@ export class ThreadRoutes {
     return this.rolloutLedger;
   }
 
-  private rolloutCommits(): RolloutCommit[] | undefined {
+  private rolloutCommits(): RolloutCommit[] {
+    const held = [...this.heldRollouts.values()];
     try {
-      return this.ledger().list();
+      return newestFirst(this.ledger().list(), held);
     } catch (error) {
       console.error("Could not read the rollout commits.", error);
-      return undefined;
+      return newestFirst(held);
+    }
+  }
+
+  private searchRollouts(prefix: string): RolloutCommit[] {
+    const held = [...this.heldRollouts.values()].filter(({ sha }) => sha.startsWith(prefix));
+    try {
+      return newestFirst(this.ledger().search(prefix), held);
+    } catch (error) {
+      console.error("Could not search the rollout commits.", error);
+      return newestFirst(held);
     }
   }
 
@@ -113,10 +127,15 @@ export class ThreadRoutes {
     if (!this.host) return;
     const proved = provedRollout(this.options.savedSweep()?.view);
     if (!proved) return;
-    const ledger = this.ledger();
-    ledger.record({ ...proved, provedAt: new Date().toISOString() });
-    const { sha } = proved;
-    if (proved.progress.done && !ledger.settled(sha)) this.settleRollout(sha);
+    const commit = { ...proved, provedAt: new Date().toISOString() };
+    this.heldRollouts.set(commit.sha, commit);
+    try {
+      const ledger = this.ledger();
+      ledger.record(commit);
+      if (commit.progress.done && !ledger.settled(commit.sha)) this.settleRollout(commit.sha);
+    } catch (error) {
+      console.error("Could not record the rollout commit.", error);
+    }
     this.publishThreads?.();
   }
 
@@ -197,7 +216,7 @@ export class ThreadRoutes {
           payload: (() => {
             const threads = this.engine().list();
             const rollouts = this.rolloutCommits();
-            return rollouts?.length ? { threads, rollouts } : { threads };
+            return rollouts.length ? { threads, rollouts } : { threads };
           })(),
         });
       this.publishThreads = publish;
@@ -268,6 +287,16 @@ export class ThreadRoutes {
         payload: { threadId, thread },
       });
       this.publishThreads?.();
+    },
+    "thread.rollout.search": (request, send) => {
+      if (request.type !== "thread.rollout.search") return;
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.rollout.search.result",
+        payload: { rollouts: this.searchRollouts(request.payload.prefix) },
+      });
     },
     "thread.land": async (request, send) => {
       if (request.type !== "thread.land") return;

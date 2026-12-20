@@ -92,6 +92,8 @@ type ThreadsState = {
   started: Readonly<Record<string, ThreadSummary>>;
   /** Template commits whose rollout a sweep proved, newest first; kept when a list leaves them out. */
   rolloutCommits: readonly RolloutCommit[];
+  /** The host's answer to the last rollout search. */
+  foundRollouts: readonly RolloutCommit[];
   catalog: ModelCatalogResult | null;
   choices: Readonly<Record<string, ModelChoice>>;
   draft: Draft | null;
@@ -129,6 +131,8 @@ type ThreadsState = {
   open(threadId: string, entered?: boolean): void;
   /** Opens the one thread that follows a template commit's rollout, which the host starts the first time. */
   openRollout(sha: string, onOpened: (threadId: string) => void): void;
+  /** Asks the host for every proved rollout commit starting with the prefix, past the newest twenty. */
+  searchRollouts(prefix: string): void;
   settle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
   unsettle(threadId: string, options?: { restore?: boolean }): void;
   toggle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
@@ -434,6 +438,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       listed: null,
       started: {},
       rolloutCommits: [],
+      foundRollouts: [],
       catalog: null,
       choices: {},
       draft: null,
@@ -638,6 +643,12 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           }));
           showThreads();
           onOpened(threadId);
+        });
+      },
+      searchRollouts(prefix) {
+        request("thread.rollout.search", { prefix }, (reply) => {
+          if (reply.type === "thread.rollout.search.result")
+            set({ foundRollouts: reply.payload.rollouts });
         });
       },
       settle(thread, onSettled) {

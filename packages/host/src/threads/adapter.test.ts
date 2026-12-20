@@ -49,6 +49,7 @@ import { projectWatch } from "../watch/project.js";
 import { CopilotThreadAdapter, DRIVE_VISIBLE } from "./adapter.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { askingPermission } from "./permissions.js";
+import { RolloutLedger } from "./rollout-thread.js";
 import { ThreadRoutes } from "./routes.js";
 import { openThreadHost } from "./wiring.js";
 
@@ -1763,6 +1764,81 @@ it("keeps one thread per template commit's rollout: reopened when settled, start
   third.host.start();
   third.host.afterSweep(() => false);
   expect(await status(third, restarted.threadId)).toBe("Open");
+});
+
+it("finds every proved rollout commit: by prefix past the newest twenty, and from memory when the ledger cannot be read", async () => {
+  const { runtime } = recordedRuntime();
+  const proof = { total: 17, merged: 17, review: 0, merge: 0, stopped: 0, done: true };
+  let sha = "f".repeat(40);
+  const savedSweep: LatestSweep = () => ({
+    view: {
+      briefing: {
+        places: [
+          {
+            place: "engineering",
+            visual: {
+              kind: "rollout",
+              target: "osdu-spi",
+              slots: [],
+              projection: {
+                status: { state: "current" },
+                target: { sha, label: sha.slice(0, 7) },
+                progress: proof,
+              },
+            },
+          },
+        ],
+      },
+    } as unknown as ViewSnapshot,
+    reads: {},
+    inspect: async () => undefined,
+  });
+  const listed = async (port: Awaited<ReturnType<typeof connect>>) => {
+    const reply = await port.response(port.dispatch("threads.list", {}));
+    if (reply.type !== "threads.result") throw new Error("No thread list");
+    return reply.payload.rollouts?.map((commit) => commit.sha) ?? [];
+  };
+  const search = async (port: Awaited<ReturnType<typeof connect>>, prefix: string) => {
+    const reply = await port.response(port.dispatch("thread.rollout.search", { prefix }));
+    if (reply.type !== "thread.rollout.search.result") throw new Error("No search result");
+    return reply.payload.rollouts.map((commit) => commit.sha);
+  };
+
+  const port = await connect(runtime, undefined, savedSweep, undefined, false);
+  expect(await listed(port)).toEqual([]);
+  const oldest = `0a${"1".repeat(38)}`;
+  const insert = database.prepare(
+    "INSERT INTO rollout_commits (sha, label, proved_at, progress) VALUES (?, ?, ?, ?)",
+  );
+  insert.run(oldest, "0a11111", "2026-01-01T00:00:00.000Z", JSON.stringify(proof));
+  for (let at = 1; at <= 20; at++)
+    insert.run(
+      `${at.toString(16).padStart(2, "b")}${"2".repeat(38)}`,
+      "newer",
+      `2026-02-${String(at).padStart(2, "0")}T00:00:00.000Z`,
+      JSON.stringify(proof),
+    );
+  expect(await listed(port)).toHaveLength(20);
+  expect(await listed(port)).not.toContain(oldest);
+  expect(await search(port, "0a11")).toEqual([oldest]);
+  expect(await search(port, oldest)).toEqual([oldest]);
+
+  sha = `0c${"3".repeat(38)}`;
+  port.host.afterSweep(() => false);
+  const unreadable = () => {
+    throw new Error("database disk image is malformed");
+  };
+  const list = vi.spyOn(RolloutLedger.prototype, "list").mockImplementation(unreadable);
+  const find = vi.spyOn(RolloutLedger.prototype, "search").mockImplementation(unreadable);
+  try {
+    expect(await listed(port)).toEqual([sha]);
+    expect(await search(port, "0c33")).toEqual([sha]);
+    expect(await search(port, "0a11")).toEqual([]);
+  } finally {
+    list.mockRestore();
+    find.mockRestore();
+  }
+  expect(await search(port, "0c33")).toEqual([sha]);
 });
 
 it("stops a turn whose stop arrives right behind its send, before Copilot is asked", async () => {

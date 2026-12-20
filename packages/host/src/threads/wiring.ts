@@ -567,6 +567,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             threadId,
             forks,
             templateThread,
+            rollout: thread.rollout,
             sweep: sweep && {
               ...sweep,
               dispatched: dispatchedTemplateForks(cards, sweep.facts, sweep.reads),

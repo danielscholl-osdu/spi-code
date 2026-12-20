@@ -316,6 +316,14 @@ function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGro
  * routes, the snapshot and the host's threads; empty groups and routes with no registered view are
  * left out.
  */
+/** The commit prefix a query names, as in "Rollout 0a11" or "0a11f", for the host's rollout search. */
+export function rolloutPrefix(query: string): string | undefined {
+  const words = query.trim().toLowerCase().split(/\s+/u);
+  const named = words[0] === "rollout" ? words.slice(1) : words;
+  const [prefix] = named;
+  return named.length === 1 && prefix && /^[0-9a-f]{4,40}$/u.test(prefix) ? prefix : undefined;
+}
+
 export function buildPaletteGroups(
   body: ViewSnapshot | SnapshotBody | undefined,
   registry: Registry = DEFAULT_REGISTRY,
@@ -333,7 +341,7 @@ export function buildPaletteGroups(
     return children ? { ...item, children } : item;
   });
   const rollouts = reachable({ kind: "thread", id: "new" })
-    ? knownRollouts(swept, rolloutCommits)
+    ? knownRollouts(swept, rolloutCommits, threads)
     : [];
   const groups: PaletteGroup[] = [
     {

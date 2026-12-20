@@ -23,7 +23,7 @@
 
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
-import { type ComponentProps, type ReactNode, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { parseRoute } from "../app/navigation.js";
 import {
@@ -50,6 +50,7 @@ import {
   buildPaletteGroups,
   filterPaletteGroups,
   type PaletteItem,
+  rolloutPrefix,
 } from "./palette.logic.js";
 import "./palette.css";
 
@@ -174,7 +175,21 @@ function PaletteContent({
   const registry = useRegistry();
   const pins = usePins();
   const threads = useStore(threadStore, (state) => state.threads);
-  const rolloutCommits = useStore(threadStore, (state) => state.rolloutCommits);
+  const listedRollouts = useStore(threadStore, (state) => state.rolloutCommits);
+  const foundRollouts = useStore(threadStore, (state) => state.foundRollouts);
+  const prefix = rolloutPrefix(query);
+  useEffect(() => {
+    if (prefix) threadStore.getState().searchRollouts(prefix);
+  }, [prefix]);
+  const rolloutCommits = useMemo(
+    () => [
+      ...listedRollouts,
+      ...(prefix ? foundRollouts : []).filter(
+        ({ sha }) => !listedRollouts.some((listed) => listed.sha === sha),
+      ),
+    ],
+    [listedRollouts, foundRollouts, prefix],
+  );
   const groups = useMemo(
     () => buildPaletteGroups(body, registry, threads, rolloutCommits),
     [body, registry, threads, rolloutCommits],

@@ -77,6 +77,8 @@ function fakeHost() {
   let rollouts = 0;
   /** The rollout commits the host proved, which a list carries once there are any. */
   const commits: RolloutCommit[] = [];
+  /** Proved commits only the host's search reaches, past its newest twenty. */
+  const archive: RolloutCommit[] = [];
   const silent = new Set<Request["type"]>();
   /** No port yet: the preload throws, as it does before the host port arrives. */
   let offline = false;
@@ -129,6 +131,10 @@ function fakeHost() {
           thread: summaries().find((summary) => summary.id === id),
         });
       }
+      case "thread.rollout.search":
+        return send("thread.rollout.search.result", request.id, {
+          rollouts: archive.filter(({ sha }) => sha.startsWith(request.payload.prefix)),
+        });
       case "thread.rollout": {
         const { sha } = request.payload;
         const known = started.find(({ thread }) => thread.rollout === sha);
@@ -204,6 +210,7 @@ function fakeHost() {
     chips,
     statuses,
     commits,
+    archive,
     failing,
     silent,
     hello: () => {
@@ -805,6 +812,69 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   await goTo("Rollout 7d269b5");
   expect(opened().at(-1)).toEqual({ sha });
   expect(window.location.hash).toBe("#thread/r3");
+});
+
+it("keeps an old rollout in ⌘K: from its thread when the host lists none, and by a commit prefix past the newest twenty", async () => {
+  const followed = "0b".padEnd(40, "4");
+  const archived = "0a".padEnd(40, "1");
+  const options = () => [
+    ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
+  ];
+  const openFind = () =>
+    act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+      );
+    });
+  const typeFind = async (text: string) => {
+    const field = find()?.querySelector<HTMLInputElement>("input");
+    if (!field) throw new Error("Find is closed");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, text);
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    });
+  };
+  const pick = async (title: string) => {
+    const option = options().find((item) => item.textContent?.startsWith(title));
+    if (!option) throw new Error(`No ${title} in ⌘K`);
+    await click(option);
+  };
+
+  host.addThread(
+    "old",
+    {
+      scope: "template",
+      title: "Rollout 0b44444",
+      rollout: followed,
+      landsIn: { target: "asking" },
+    },
+    "Settled",
+  );
+  await act(async () => host.relist());
+  expect(threadStore.getState().rolloutCommits).toEqual([]);
+  await openFind();
+  await pick("Rollout 0b44444");
+  expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: followed });
+  expect(window.location.hash).toBe("#thread/old");
+
+  host.archive.push({
+    sha: archived,
+    label: "0a11111",
+    provedAt: "2026-01-01T00:00:00.000Z",
+    progress: { total: 13, merged: 13, review: 0, merge: 0, stopped: 0, done: true },
+  });
+  await go("#today");
+  await openFind();
+  await typeFind("rollout 0a1");
+  expect(host.sent("thread.rollout.search")).toEqual([]);
+  expect(options().some((item) => item.textContent?.startsWith("Rollout 0a11111"))).toBe(false);
+  await typeFind("rollout 0a11");
+  expect(host.sent("thread.rollout.search").map(({ payload }) => payload)).toEqual([
+    { prefix: "0a11" },
+  ]);
+  await pick("Rollout 0a11111");
+  expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: archived });
+  expect(window.location.hash).toBe("#thread/r1");
 });
 
 it("settles with Undo, keeps settled threads in the footer, and nests below a pinned service", async () => {
