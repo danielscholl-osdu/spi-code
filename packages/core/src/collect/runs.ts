@@ -173,6 +173,19 @@ export async function readRolloutForkRuns(
 export const mainRunsPath = (repo: string) =>
   `repos/${repo}/actions/workflows/validate.yml/runs?branch=main&event=push&per_page=5`;
 
+export async function readPhaseRunDurations(gh: Gh, repo: string, step: "sync" | "checks" | "main") {
+  const workflow = step === "sync" ? SYNC_TEMPLATE_WORKFLOW : "validate.yml";
+  const event = step === "main" ? "&branch=main&event=push" : step === "checks" ? "&event=pull_request" : "";
+  const path = `repos/${repo}/actions/workflows/${workflow}/runs?status=success${event}&per_page=10`;
+  const history = await runs(gh, path, 10, true);
+  if (history.completeness.kind === "cut") throw new Error(history.completeness.reason);
+  return history.data.flatMap((run) => {
+    const duration = Date.parse(run.updatedAt) - Date.parse(run.createdAt);
+    return run.status === "completed" && run.conclusion === "success" && duration > 0
+      ? [duration] : [];
+  });
+}
+
 export function readMainRuns(gh: Gh, repo: string) {
   return runs(gh, mainRunsPath(repo), 5, true);
 }

@@ -26,6 +26,10 @@ export async function reconcilePhases(
   ) => void,
   project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
     currentPhasePlan(evidence, phase, store),
+  measure?: (
+    evidence: PhaseEvidence,
+    phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+  ) => Promise<void>,
 ) {
   const reconciled = new Set<string>();
   const broken = new Set<string>();
@@ -141,11 +145,15 @@ export async function reconcilePhases(
           if (reason) store.failBinding(id, service, reason);
         }
       }
+      if (measure) await measure(evidence, phase);
+      if (signal.aborted) return reconciled;
       const current = store.read(id) ?? phase;
-      const { plan, stops } = project(evidence?.targetRead ? evidence : undefined, current);
+      if (current.state === "ended" || current.state === "superseded") continue;
+      const observed = latest();
+      const { plan, stops } = project(observed, current);
       store.updateStops(id, stops);
-      observe?.(evidence, current, plan);
-      if (!evidence?.targetRead) continue;
+      observe?.(observed, current, plan);
+      if (!observed?.targetRead) continue;
       if (plan.gate?.code !== "newer-commit") store.retireTargets(id, plan.waiting);
       if (plan.word === "done" || plan.finished) store.finish(id, plan.word === "done");
       if (!broken.has(id)) reconciled.add(id);

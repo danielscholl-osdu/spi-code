@@ -354,7 +354,11 @@ export function ThreadPage({ id }: { id: string }) {
               onDecide={(phaseId, decision, confirmation, revision) =>
                 state.decidePhase(id, phaseId, decision, confirmation, revision)
               }
-              onWay={(card, way) => state.takePhaseWay(id, card, way)}
+              onWay={(card, way) =>
+                state.takePhaseWay(id, card, way, (threadId) =>
+                  navigate({ kind: "thread", id: threadId }),
+                )
+              }
               onOpenLink={shared.onOpenLink}
             />
             <CardStrip

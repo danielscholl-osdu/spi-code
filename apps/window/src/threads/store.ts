@@ -255,6 +255,9 @@ const NEVER_REPLAYED = new Set<Request["type"]>([
   "thread.phase.pause",
   "thread.phase.resume",
   "thread.phase.hold",
+  "thread.phase.keep-waiting",
+  "thread.phase.read-again",
+  "thread.phase.finish-first",
   "thread.phase.end",
   "thread.phase.supersede",
 ]);

@@ -21,6 +21,7 @@ import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
+import { phaseControl } from "../cards/phase-controls.js";
 import {
   currentPhasePlan,
   phaseDraft,
@@ -76,7 +77,7 @@ import {
 } from "./publication.js";
 import { projectRolloutBoards } from "./rollout-board.js";
 import { phaseViews } from "./rollout-phase-view.js";
-import { isOpenRolloutThread } from "./rollout-thread.js";
+import { isOpenRolloutThread, rolloutThread } from "./rollout-thread.js";
 
 export interface ThreadHostOptions {
   db: DatabaseSync;
@@ -363,6 +364,29 @@ export function openThreadHost(options: ThreadHostOptions) {
       evidence: ReturnType<typeof phaseEvidence>,
       phase: NonNullable<ReturnType<PhaseStore["read"]>>,
     ) => runner?.view(evidence, phase) ?? currentPhasePlan(evidence, phase, phaseStore);
+    const controls = (
+      evidence: ReturnType<typeof phaseEvidence>,
+      phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+      card: PhaseStartCard,
+      view = projectPhase(evidence, phase),
+    ) =>
+      phaseControl(
+        phaseStore,
+        phase,
+        card,
+        evidence,
+        view,
+        () => {
+          const stop = view.plan.stops[0];
+          if (stop)
+            return projectPhase(evidence, {
+              ...phase,
+              held: [...(phase.held ?? []), { service: stop.service, stopId: stop.id }],
+            });
+        },
+        (repo) => runner?.isDispatching(repo) ?? false,
+        chipRedactor.text,
+      );
     const liveWords = (
       phase: NonNullable<ReturnType<PhaseStore["read"]>>,
       card: PhaseStartCard,
@@ -456,6 +480,13 @@ export function openThreadHost(options: ThreadHostOptions) {
             cardAbort.signal,
             (evidence, phase, plan) => runner?.observe(evidence, phase, plan),
             projectPhase,
+            runner &&
+              ((evidence, phase) =>
+                runner.measureWaits(
+                  evidence,
+                  phase,
+                  () => evidence?.source.facts === latest()?.source.facts,
+                )),
           );
           if (!cardAbort.signal.aborted) {
             settleEndedPhases();
@@ -775,14 +806,30 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       operatePhase(action: Parameters<PhaseStore["operate"]>[0], input: PhaseOperatorInput) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        const {
+          phase: { card },
+        } = phaseStore.readStored({ threadId: input.threadId, phaseId: input.phaseId });
         const phase = phaseStore.read(input.phaseId);
+        if (!phase) throw new Error("Unknown phase in this thread.");
         const evidence = latestPhase();
-        const view = phase && projectPhase(evidence, phase);
-        const newer = evidence?.targetRead ? evidence.model?.target.sha : undefined;
-        const stop =
-          action === "hold" &&
-          "stopId" in input &&
-          view?.stops.find(({ id }) => id === input.stopId);
+        const view = projectPhase(evidence, phase);
+        const raised = controls(evidence, phase, card, view)?.card;
+        const way = action === "supersede" ? "move-to" : action;
+        if (
+          input.stopId !== undefined ||
+          ["hold", "keep-waiting", "read-again", "finish-first", "supersede"].includes(action) ||
+          (action === "end" && raised)
+        ) {
+          if (
+            !raised ||
+            (raised.kind !== "stop" && raised.kind !== "newer-commit") ||
+            raised.id !== input.stopId ||
+            !raised.ways.some((offered) => offered === way)
+          )
+            throw new Error("This rollout choice is no longer offered.");
+        }
+        const newer = raised?.kind === "newer-commit" ? raised.newer.sha : undefined;
+        const stop = action === "hold" && view.stops.find(({ id }) => id === input.stopId);
         const retirements =
           phase && stop
             ? projectPhase(evidence, {
@@ -794,13 +841,24 @@ export function openThreadHost(options: ThreadHostOptions) {
           action,
           input,
           phaseActor,
-          action === "hold" ? view?.stops : view?.plan.stops,
+          action === "hold" ? view.stops : view.plan.stops,
           newer,
           retirements,
+          view.limits.find(({ id }) => id === input.stopId),
         );
+        const openedThreadId =
+          action === "supersede" && newer ? rolloutThread(engine, newer) : undefined;
+        if (action === "read-again") {
+          void (options.requestSweep?.() ?? Promise.resolve(false))
+            .then((read) => {
+              if (!read) return reconcileRolloutPhases();
+            })
+            .catch(reportCardError);
+        }
         settleEndedPhases();
         refreshPhaseSending();
         options.onThreadsChanged?.();
+        return openedThreadId;
       },
       readPhase(input: { threadId: string; phaseId?: string | undefined }) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
@@ -828,9 +886,17 @@ export function openThreadHost(options: ThreadHostOptions) {
           },
         };
         const phase = phaseStore.read(phaseId);
-        if (!phase || !["not-approved", "active", "paused"].includes(result.phase.state))
+        if (
+          !phase ||
+          !["not-approved", "active", "paused", "finished"].includes(result.phase.state)
+        )
           return result;
-        return { ...result, words: liveWords(phase, card, evidence) };
+        const raised = controls(evidence, phase, card);
+        return {
+          ...result,
+          words: liveWords(phase, card, evidence),
+          ...(raised ? { raised } : {}),
+        };
       },
       reconcileRolloutPhases,
       needsRolloutRead: () => runner?.needsRead(latestPhase()) ?? false,

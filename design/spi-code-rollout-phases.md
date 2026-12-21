@@ -252,7 +252,7 @@ The sender checks that osdu-spi main is the rollout's commit, then dispatches Sy
 
 ## Time limits
 
-Each step (a sync run, a pull request's checks, CI on main) has a limit: twice the median of that fork's last 10 successful runs of the step, at least 20 minutes, and 60 minutes when there is no history. Past the usual time the row shows the minutes, `checks running · 62 min, usually 25`. At the limit the app stops sending, notifies and raises the stop card with Keep waiting. Keep waiting sets a new limit of the same length and can be chosen again. Holding the fork instead does not free its place in the 5 while its run may still be going.
+Each step has a limit: twice the median of that fork's last 10 successful runs of the step, at least 20 minutes for a sync run, at least 60 for a pull request's checks, send checks and CI on main, and 60 when there is no history. Past the usual time the row shows the minutes, `checks running · 62 min, usually 25`. At the limit the app stops sending, notifies and raises the stop card with Keep waiting. Keep waiting sets a new limit of the same length and can be chosen again. Holding the fork instead does not free its place in the 5 while its run may still be going.
 
 ## Notifications
 

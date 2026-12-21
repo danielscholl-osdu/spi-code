@@ -24,7 +24,9 @@ import {
   githubUrl,
   type PhaseLedgerEntry,
   type PhasePlan,
+  type PhaseStepLimit,
   type PhaseStop,
+  type PhaseWait,
   type StartedRolloutPhase,
   SYNC_TEMPLATE_WORKFLOW,
 } from "@spi-code/core";
@@ -72,7 +74,15 @@ type Draft<K> = Omit<OfKind<K>, "id" | "threadId" | "confirmation" | "leftOut"> 
 export type PhaseDraft = Draft<"deliver"> | Draft<"merge">;
 type OperatorAction = Extract<
   Action,
-  "declined" | "pause" | "resume" | "hold" | "end" | "supersede"
+  | "declined"
+  | "pause"
+  | "resume"
+  | "hold"
+  | "end"
+  | "supersede"
+  | "keep-waiting"
+  | "read-again"
+  | "finish-first"
 >;
 type Result = {
   state: "sent" | "applied" | "unknown" | "failed";
@@ -86,6 +96,17 @@ const stopList = z.array(PhaseStopSchema);
 const live = "('not-approved', 'active', 'paused')";
 const settlementBlockingStates: readonly State[] = ["not-approved", "active", "paused", "finished"];
 const awayLimit = 30 * 60_000;
+const waitState = z.strictObject({
+  seen: z.record(z.string(), z.number()),
+  clocks: z.record(
+    z.string(),
+    z.strictObject({
+      start: z.number(),
+      ms: z.number().positive(),
+    }),
+  ),
+});
+
 function deliverBoundTo({ argv, bindings }: PhaseIntent, repo: string) {
   const [command, verb, workflow, repoFlag, destination, refFlag, ref] = argv;
   const bound = bindings.filter(({ name }) => name === "repo");
@@ -109,8 +130,13 @@ function deliverBoundTo({ argv, bindings }: PhaseIntent, repo: string) {
 function storedStops(json: string): PhaseStop[] {
   return stopList.parse(JSON.parse(json)).map(({ url, ...stop }) => {
     if (stop.code === "step-limit") {
-      const { number, ...limit } = stop;
-      return { ...limit, ...(number === undefined ? {} : { number }), ...(url ? { url } : {}) };
+      const { number, fact, ...limit } = stop;
+      return {
+        ...limit,
+        ...(number === undefined ? {} : { number }),
+        ...(fact ? { fact } : {}),
+        ...(url ? { url } : {}),
+      };
     }
     return { ...stop, ...(url ? { url } : {}) };
   });
@@ -507,6 +533,7 @@ export class PhaseStore {
     stops: readonly PhaseStop[] = [],
     newer?: string,
     retirements: Retirements = [],
+    limit?: PhaseStepLimit,
   ) {
     this.requireEnabled();
     const input = action === "hold" ? PhaseHoldSchema.parse(raw) : PhaseOperatorSchema.parse(raw);
@@ -515,6 +542,7 @@ export class PhaseStore {
       const card = this.card(row);
       if (["void", "done", "ended", "superseded"].includes(row.state))
         throw new Error("This rollout phase is closed.");
+      let note: string | undefined;
       switch (action) {
         case "declined":
           if (row.state !== "not-approved") throw new Error("Only a start card can be declined.");
@@ -530,7 +558,14 @@ export class PhaseStore {
             throw new Error(
               "A newer template commit is waiting. Decide the newer commit card first.",
             );
-          if (stops.length) throw new Error("The rollout still has a stop.");
+          if (
+            stops.length ||
+            storedStops(row.stops_json).some(
+              (stop) =>
+                !holdList.parse(JSON.parse(row.held_json)).some(({ stopId }) => stopId === stop.id),
+            )
+          )
+            throw new Error("The rollout still has a stop.");
           this.requireSender(row);
           this.setState(row.id, "active");
           break;
@@ -551,6 +586,15 @@ export class PhaseStore {
               retire: { code: "held", forks: [stop.service] },
             },
           ]);
+          const after = retirements
+            .filter(
+              ({ target, retire }) =>
+                target.service !== stop.service &&
+                retire?.code === "held" &&
+                retire.forks.includes(stop.service),
+            )
+            .map(({ target }) => target.service);
+          note = `${stop.service} held by you. Carrying on with the others.${after.length ? ` ${after.join(", ")} ${after.length === 1 ? "waits" : "wait"} for ${stop.service}.` : ""}`;
           break;
         }
         case "supersede":
@@ -559,6 +603,46 @@ export class PhaseStore {
           this.db.prepare("UPDATE phases SET superseded_by = ? WHERE id = ?").run(newer, row.id);
           this.setState(row.id, "superseded");
           break;
+        case "finish-first":
+          if (
+            !newer ||
+            row.newer ||
+            card.kind !== "merge" ||
+            row.approved_at === null ||
+            (row.state !== "active" && row.state !== "paused")
+          )
+            throw new Error("Finish first is no longer offered.");
+          this.requireSender(row);
+          this.db.prepare("UPDATE phases SET newer = 'finish-first' WHERE id = ?").run(row.id);
+          this.setState(row.id, "active");
+          note = `Finishing ${card.commit.label} first, chosen by you. Only the merges you started go on. Nothing more is delivered. ${newer.slice(0, 7)} waits.`;
+          break;
+        case "keep-waiting": {
+          if (!limit || limit.id !== input.stopId)
+            throw new Error("This limit is no longer offered.");
+          const state = this.waitState(row.id);
+          const key = limit.id.slice(0, limit.id.lastIndexOf(":"));
+          const clock = state.clocks[key];
+          if (!clock || `${key}:${clock.start + clock.ms}` !== limit.id)
+            throw new Error("This limit is no longer offered.");
+          clock.start = this.now();
+          this.saveWaitState(row.id, state);
+          note = `Keeping the wait for ${limit.service}, chosen by you. The same time limit starts again.`;
+          break;
+        }
+        case "read-again": {
+          const stop = stops.find(({ id, code }) => id === input.stopId && code === "send-unknown");
+          if (!stop || this.noteData(row.id, `read-again:${stop.id}`))
+            throw new Error("Read again is no longer offered for this send.");
+          this.writeData(row.id, `read-again:${stop.id}`, true);
+          this.db
+            .prepare(`
+            UPDATE phase_targets SET state = 'unknown' WHERE fork = ? AND state = 'sending'
+          `)
+            .run(stop.repo.toLowerCase());
+          note = `Reading GitHub again for ${stop.service}, chosen by you. This send is not repeated.`;
+          break;
+        }
         case "end":
           this.setState(row.id, "ended");
           break;
@@ -572,17 +656,96 @@ export class PhaseStore {
           ? "Ended by you. Nothing more is sent. Open pull requests stay open on GitHub."
           : action === "supersede"
             ? `Superseded by ${newer?.slice(0, 7)}, chosen by you. Nothing more is sent.`
-            : undefined,
+            : note,
       );
     });
+  }
+
+  private writeData(id: string, key: string, value: unknown) {
+    this.db
+      .prepare(`
+      INSERT INTO phase_receipts (phase_id, event, data) VALUES (?, ?, ?)
+      ON CONFLICT(phase_id, event) DO UPDATE SET data = excluded.data
+    `)
+      .run(id, key, JSON.stringify(value));
+  }
+
+  private waitState(id: string) {
+    return waitState.parse(this.noteData(id, "wait-clocks") ?? { seen: {}, clocks: {} });
+  }
+
+  private saveWaitState(id: string, state: z.infer<typeof waitState>) {
+    this.writeData(id, "wait-clocks", state);
+  }
+
+  limits(id: string, waits: readonly PhaseWait[]): PhaseStepLimit[] {
+    const { clocks } = this.waitState(id);
+    return waits.flatMap(({ id: key, since: _, ...wait }) => {
+      const clock = clocks[key];
+      if (!clock) return [];
+      const deadline = clock.start + clock.ms;
+      return [{ ...wait, id: `${key}:${deadline}`, deadline: new Date(deadline).toISOString() }];
+    });
+  }
+
+  measureWaits(
+    id: string,
+    waits: readonly PhaseWait[],
+    read: ReadonlyMap<string, number>,
+    measured: ReadonlyMap<string, number>,
+    at: number,
+  ) {
+    const phase = this.read(id);
+    if (!phase?.authorization || (phase.state !== "active" && phase.state !== "paused")) return;
+    const approvedAt = phase.authorization.at;
+    const state = this.waitState(id);
+    for (const [repo, seen] of read) state.seen[repo] = Math.max(seen, state.seen[repo] ?? 0);
+    state.clocks = Object.fromEntries([
+      ...Object.entries(state.clocks).filter(([key]) => !read.has(key.slice(0, key.indexOf(":")))),
+      ...waits.map((wait) => {
+        const since = Date.parse(wait.since ?? "");
+        const start =
+          wait.step === "read"
+            ? (state.seen[wait.repo] ?? approvedAt)
+            : Number.isFinite(since)
+              ? Math.min(at, since)
+              : at;
+        return [
+          wait.id,
+          state.clocks[wait.id] ?? {
+            start,
+            ms: measured.get(wait.id) ?? 60 * 60_000,
+          },
+        ] as const;
+      }),
+    ]);
+    this.saveWaitState(id, state);
+  }
+
+  bindingWait(
+    id: string,
+    target: { service: string; repo: string },
+    wait?: { fact: string; ms: number },
+  ) {
+    const key = `${target.repo}:binding:live`;
+    const state = this.waitState(id);
+    if (wait) state.clocks[key] ??= { start: this.now(), ms: wait.ms };
+    else if (!state.clocks[key]) return;
+    else delete state.clocks[key];
+    this.saveWaitState(id, state);
+    this.writeData(id, key, wait ? this.safeValue({ fact: wait.fact }) : null);
+  }
+
+  bindingFact(id: string, key: string) {
+    return z.object({ fact: z.string() }).nullable().optional().parse(this.noteData(id, key))?.fact;
   }
 
   updateStops(id: string, stops: readonly PhaseStop[]) {
     const row = this.row(id);
     if (!row) throw new Error("Unknown rollout phase.");
     const held = holdList.parse(JSON.parse(row.held_json));
-    const keep = held.filter((h) =>
-      stops.some((stop) => stop.id === h.stopId && stop.service === h.service),
+    const keep = held.filter(
+      (h) => !h.stopId.includes(":unknown:") || stops.some((stop) => stop.id === h.stopId),
     );
     this.db
       .prepare("UPDATE phases SET stops_json = ?, held_json = ? WHERE id = ?")
@@ -980,7 +1143,9 @@ export class PhaseStore {
 
   private setState(id: string, state: State): void {
     this.db
-      .prepare("UPDATE phases SET state = ?, last_seen_at = ?, closing_receipt = ? WHERE id = ?")
+      .prepare(
+        "UPDATE phases SET state = ?1, last_seen_at = ?2, closing_receipt = ?3, held_json = CASE WHEN ?1 = 'ended' THEN '[]' ELSE held_json END WHERE id = ?4",
+      )
       .run(state, this.now(), Number(["done", "ended", "superseded"].includes(state)), id);
     if (state !== "paused" && state !== "active")
       this.db

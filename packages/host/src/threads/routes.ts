@@ -242,23 +242,29 @@ export class ThreadRoutes {
         case "thread.phase.pause":
         case "thread.phase.resume":
         case "thread.phase.hold":
+        case "thread.phase.keep-waiting":
+        case "thread.phase.read-again":
+        case "thread.phase.finish-first":
         case "thread.phase.end":
         case "thread.phase.supersede": {
           const { type } = request;
-          const action =
-            type === "thread.phase.decline"
-              ? "declined"
-              : type === "thread.phase.pause"
-                ? "pause"
-                : type === "thread.phase.resume"
-                  ? "resume"
-                  : type === "thread.phase.hold"
-                    ? "hold"
-                    : type === "thread.phase.end"
-                      ? "end"
-                      : "supersede";
-          host.operatePhase(action, request.payload);
-          payload = { threadId: request.payload.threadId, phaseId: request.payload.phaseId };
+          const actions = {
+            "thread.phase.decline": "declined",
+            "thread.phase.pause": "pause",
+            "thread.phase.resume": "resume",
+            "thread.phase.hold": "hold",
+            "thread.phase.keep-waiting": "keep-waiting",
+            "thread.phase.read-again": "read-again",
+            "thread.phase.finish-first": "finish-first",
+            "thread.phase.end": "end",
+            "thread.phase.supersede": "supersede",
+          } as const;
+          const openedThreadId = host.operatePhase(actions[type], request.payload);
+          payload = {
+            threadId: request.payload.threadId,
+            phaseId: request.payload.phaseId,
+            ...(openedThreadId ? { openedThreadId } : {}),
+          };
           break;
         }
         default:
@@ -304,6 +310,9 @@ export class ThreadRoutes {
     "thread.phase.pause": this.phaseAction,
     "thread.phase.resume": this.phaseAction,
     "thread.phase.hold": this.phaseAction,
+    "thread.phase.keep-waiting": this.phaseAction,
+    "thread.phase.read-again": this.phaseAction,
+    "thread.phase.finish-first": this.phaseAction,
     "thread.phase.end": this.phaseAction,
     "thread.phase.supersede": this.phaseAction,
   };

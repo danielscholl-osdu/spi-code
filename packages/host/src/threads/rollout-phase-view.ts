@@ -354,7 +354,7 @@ function status(
     return line(
       "Waiting on you",
       `${counts.toReview} to review on GitHub · ${counts.approved} approved${requested.length ? ` · ${plural(requested.length, "change")} requested` : ""}.`,
-      ["review", "merge", "end"],
+      ["review", "deliver", "merge", "end"],
     );
   };
   const approved = () =>
@@ -365,7 +365,7 @@ function status(
         : allApproved(counts)
           ? "every pull request is approved."
           : `${counts.approved} of ${counts.open} approved.`,
-      ["merge", "end"],
+      ["deliver", "merge", "end"],
     );
   if (!phase) {
     if (can.has("deliver"))
@@ -402,13 +402,13 @@ function status(
           ["resume", "end"],
         );
   }
-  const held = phase.held?.map(({ service }) => service) ?? [];
+  const held = [...new Set(phase.held?.map(({ service }) => service))];
   const green = new Set(plan.mainSettled.map(({ service }) => service));
   if (held.length && held.every((service) => green.has(service)) && can.has("merge"))
     return line(
       "Waiting on you",
       `${list(held)} ${held.length === 1 ? "is" : "are"} green on ${input.commit.label}${input.merges?.length ? ` · ${list(input.merges)} can merge` : ""}.`,
-      ["merge", "end"],
+      ["deliver", "merge", "end"],
     );
   if (chip === "Held") {
     const fork = held.find((service) => !green.has(service)) ?? "the held fork";
@@ -430,6 +430,8 @@ function status(
   if (chip === "Reviews") {
     if (counts.toReview > 0) return reviews();
     if (can.has("merge")) return approved();
+    if (can.has("deliver"))
+      return line("Waiting on you", "nothing is sent until you start.", ["deliver", "end"]);
     const first = plan.firstPending;
     if (input.firstHeldBy && first)
       return line(
@@ -727,8 +729,12 @@ export function phaseViews(source: PhaseViewSource) {
           current: drawn.draft.leftOut?.filter(({ reason }) => reason === "current").length ?? 0,
         };
       }
-      if (offered(threadId, "deliver", read)) can.add("deliver");
     }
+    if (
+      (!phase || (phase.state === "finished" && phase.kind === "deliver")) &&
+      offered(threadId, "deliver", read)
+    )
+      can.add("deliver");
     if (!phase || phase.state === "finished") {
       merges = offered(threadId, "merge", read);
       if (merges) can.add("merge");

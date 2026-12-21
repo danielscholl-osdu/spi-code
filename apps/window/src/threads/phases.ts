@@ -42,15 +42,17 @@ export interface StopWords {
 /** A stop or newer commit card the host raised, with the counts its words need. */
 export interface RaisedPhaseCard {
   card: StopCard | NewerCard;
-  stop?: StopWords;
-  openPrs?: number | "not-read";
+  stop?: StopWords | undefined;
+  openPrs?: number | "not-read" | undefined;
 }
 
-/** The ways the host has a route for; the others wait on svy.57. */
-export const WAY_ROUTES: Partial<Record<PhaseWay, Request["type"]>> = {
+export const WAY_ROUTES: Record<PhaseWay, Request["type"]> = {
   hold: "thread.phase.hold",
   end: "thread.phase.end",
   "move-to": "thread.phase.supersede",
+  "finish-first": "thread.phase.finish-first",
+  "keep-waiting": "thread.phase.keep-waiting",
+  "read-again": "thread.phase.read-again",
 };
 
 export type PhaseStep = Exclude<PhaseButton, "review">;
@@ -75,7 +77,12 @@ export interface PhaseState {
     confirmation?: string,
     revision?: string,
   ): void;
-  takePhaseWay(threadId: string, card: StopCard | NewerCard, way: PhaseWay): void;
+  takePhaseWay(
+    threadId: string,
+    card: StopCard | NewerCard,
+    way: PhaseWay,
+    opened?: (id: string) => void,
+  ): void;
 }
 
 const refusal = (reply: Message) => (reply.type === "error" ? reply.payload.message : undefined);
@@ -109,6 +116,16 @@ export function phaseActions(
             read: reply.payload,
             ...(before === reply.payload.phaseId ? {} : { refused: undefined }),
           });
+          const raised = reply.payload.raised;
+          set(({ phaseCards }) => ({
+            phaseCards: {
+              ...phaseCards,
+              [threadId]:
+                raised && (raised.card.kind === "stop" || raised.card.kind === "newer-commit")
+                  ? [{ ...raised, card: raised.card }]
+                  : [],
+            },
+          }));
         } else if (reply.type === "error") put(threadId, { read: undefined, refused: undefined });
       }
       then?.();
@@ -217,10 +234,18 @@ export function phaseActions(
           id,
         );
     },
-    takePhaseWay(threadId, card, way) {
+    takePhaseWay(threadId, card, way, opened) {
       const route = WAY_ROUTES[way];
-      const phaseId = get().phases[threadId]?.read?.phaseId;
-      if (!route || !phaseId || get().phaseAsks[card.id]?.state === "deciding") return;
+      const { phaseId } = card;
+      if (
+        card.threadId !== threadId ||
+        get().phases[threadId]?.read?.phaseId !== phaseId ||
+        !get().phaseCards[threadId]?.some(
+          ({ card: current }) => current.id === card.id && current.phaseId === phaseId,
+        ) ||
+        get().phaseAsks[card.id]?.state === "deciding"
+      )
+        return;
       const id = crypto.randomUUID();
       const ask = (next?: PhaseCardAsk) =>
         set(({ phaseAsks }) => {
@@ -228,16 +253,31 @@ export function phaseActions(
           return { phaseAsks: next ? { ...rest, [card.id]: next } : rest };
         });
       ask({ state: "deciding", request: id });
-      const base = { threadId, phaseId, confirmation: "" as const };
-      const payload =
-        way === "hold" && card.kind === "stop" ? { ...base, stopId: card.stop.id } : base;
       request(
         route,
-        payload,
+        { threadId, phaseId, confirmation: "", stopId: card.id },
         (reply) => {
           const current = get().phaseAsks[card.id];
           if (current?.state !== "deciding" || current.request !== id) return;
-          const reason = refusal(reply);
+          const matched =
+            reply.type === "thread.phase.changed" &&
+            reply.payload.threadId === threadId &&
+            reply.payload.phaseId === phaseId;
+          const reason = matched
+            ? undefined
+            : (refusal(reply) ?? "This rollout reply did not match the card.");
+          if (matched) {
+            latest.set(threadId, ++sequence);
+            set(({ phaseCards }) => ({
+              phaseCards: {
+                ...phaseCards,
+                [threadId]: (phaseCards[threadId] ?? []).filter(
+                  ({ card: current }) => current.id !== card.id || current.phaseId !== phaseId,
+                ),
+              },
+            }));
+            if (reply.payload.openedThreadId) opened?.(reply.payload.openedThreadId);
+          }
           ask(reason ? { state: "refused", reason } : undefined);
           read(threadId);
         },

@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 import type { Card } from "@spi-code/contracts";
-import { carriesTemplateTarget, type Exec, type PhasePlan, prVerdict } from "@spi-code/core";
+import {
+  carriesTemplateTarget,
+  type Exec,
+  Gh,
+  median,
+  type PhasePlan,
+  type PhaseWait,
+  pool,
+  prVerdict,
+  readPhaseRunDurations,
+} from "@spi-code/core";
 import { z } from "zod";
 import { leftOutSentence } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
@@ -49,6 +59,8 @@ function stopWords(stop: PhasePlan["stops"][number]) {
     case "send-unknown":
       return `${service}'s send is not confirmed`;
     case "step-limit":
+      if (stop.step === "read") return `${service} could not be read before its limit`;
+      if (stop.step === "binding") return `${service} could not confirm its send before its limit`;
       return `${service} ${stop.step === "main" ? "CI on main" : stop.step === "sync" ? "Sync Template" : "checks"} ran past its limit`;
   }
 }
@@ -121,6 +133,7 @@ function waitWords(reason: PhasePlan["waiting"][number]["reason"] | undefined): 
 
 export class PhaseRunner {
   private readonly inFlight = new Set<Promise<void>>();
+  private readonly dispatchRepos = new Set<string>();
   private quitting = false;
   private active = false;
 
@@ -132,6 +145,56 @@ export class PhaseRunner {
     private readonly changed: () => void,
     private readonly sending?: (active: boolean) => void,
   ) {}
+
+  isDispatching(repo: string) {
+    return this.dispatchRepos.has(repo.toLowerCase());
+  }
+
+  private async waitLength(repo: string, step: PhaseWait["step"]) {
+    const minute = 60_000;
+    if (step === "read") return 60 * minute;
+    const signal = AbortSignal.any([this.signal, AbortSignal.timeout(15_000)]);
+    try {
+      const history = await readPhaseRunDurations(
+        new Gh(bindingExec(this.exec, signal)),
+        repo,
+        step === "binding" ? "checks" : step,
+      );
+      const typical = median(history);
+      return typical === undefined
+        ? 60 * minute
+        : Math.max((step === "sync" ? 20 : 60) * minute, 2 * typical);
+    } catch (error) {
+      if (!this.signal.aborted)
+        console.error(`Could not read ${step} run history for ${repo}.`, error);
+      return 60 * minute;
+    }
+  }
+
+  async measureWaits(evidence: PhaseEvidence, phase: Phase, current: () => boolean) {
+    if (!phase.authorization || !evidence || (phase.state !== "active" && phase.state !== "paused"))
+      return;
+    const { waits } = this.view(evidence, phase);
+    const read = new Map(
+      (evidence.model?.forks ?? []).flatMap(({ repo, phaseEvidence }) => {
+        if (!phaseEvidence || waits.some((wait) => wait.repo === repo && wait.step === "read"))
+          return [];
+        const scope = evidence.schedule.read;
+        const at = Date.parse(
+          scope ? (scope.forks[repo]?.readAt ?? "") : (evidence.source.facts.sweep?.at ?? ""),
+        );
+        return Number.isFinite(at) && at <= +evidence.now ? [[repo, at] as const] : [];
+      }),
+    );
+    const missing = waits.filter((wait) => this.phases.limits(phase.id, [wait]).length === 0);
+    const lengths = await pool(
+      missing,
+      3,
+      async (wait) => [wait.id, await this.waitLength(wait.repo, wait.step)] as const,
+    );
+    if (current() && !this.signal.aborted)
+      this.phases.measureWaits(phase.id, waits, read, new Map(lengths), +evidence.now);
+  }
 
   charges(evidence: PhaseEvidence) {
     const deliveries = this.phases.deliveryCharges((repo, intent) =>
@@ -278,15 +341,11 @@ export class PhaseRunner {
     if (gate?.code === "stopped") {
       for (const stop of gate.stops) {
         const words =
-          stop.code === "send-unknown"
-            ? `${stop.service}: send not confirmed`
-            : stop.code === "step-limit"
-              ? `${stop.service} ${stop.step} past its limit`
-              : stopWords(stop);
+          stop.code === "send-unknown" ? `${stop.service}: send not confirmed` : stopWords(stop);
         this.phases.note(
           phase.id,
           `stop:${stop.id}`,
-          `${words}. Paused: nothing more is sent.`,
+          `${words}. ${stop.code === "step-limit" && stop.fact ? `${stop.fact} ` : ""}Paused: nothing more is sent.`,
           "stop",
         );
       }
@@ -619,7 +678,7 @@ export class PhaseRunner {
         this.phases.note(
           id,
           `stop:${stop.id}`,
-          `${word}. Paused: nothing more is sent.${rest}`,
+          `${word}. ${stop.code === "step-limit" && stop.fact ? `${stop.fact} ` : ""}Paused: nothing more is sent.${rest}`,
           "stop",
           { service: stop.service, at: stop.at },
         );
@@ -790,6 +849,8 @@ export class PhaseRunner {
       if (gate && gate.code !== "inactive") return `Not now: ${waitWords(gate)}.`;
       if (phase.state === "paused") return "Not now: the rollout is paused.";
       if (card.tool !== "merge_pr" && card.tool !== "sync_template") continue;
+      if (phase.newer && evidence?.model?.target.sha !== phase.commit.sha)
+        return "Not now: only the pull requests already in this merge can be sent.";
       const fork = evidence?.model?.forks.find(({ repo }) => repo === card.target.repo);
       if (!fork) return "Not now: SPI Code couldn't read this fork.";
       const { service, repo } = fork;
@@ -858,6 +919,12 @@ export class PhaseRunner {
         this.signal,
         (evidence, phase, plan) => this.observe(evidence, phase, plan),
         (evidence, phase) => this.view(evidence, phase),
+        (evidence, phase) =>
+          this.measureWaits(
+            evidence,
+            phase,
+            () => evidence === latest() || evidence?.source.facts === latest()?.source.facts,
+          ),
       );
       await reconcileCards?.();
       return phases;
@@ -889,6 +956,7 @@ export class PhaseRunner {
       done = resolve;
     });
     this.inFlight.add(tracked);
+    this.dispatchRepos.add(repo.toLowerCase());
     const task = (async () => {
       if (phase.kind === "merge" && intent.mergePr) {
         let response: Awaited<ReturnType<typeof sendMergePr>>;
@@ -944,6 +1012,7 @@ export class PhaseRunner {
     })();
     const settled = () => {
       this.inFlight.delete(tracked);
+      this.dispatchRepos.delete(repo.toLowerCase());
       done();
     };
     void task.then(settled, settled);
@@ -1061,11 +1130,22 @@ export class PhaseRunner {
                     exec,
                     true,
                   );
-            if (bound.kind === "unread") return;
-            observedMain = await readTemplateMain(exec);
+            if (bound.kind !== "unread") observedMain = await readTemplateMain(exec);
           } catch (error) {
-            if (signal.aborted) return;
-            throw error;
+            if (!signal.aborted) throw error;
+            if (this.signal.aborted) return;
+            bound = { kind: "unread", reason: "GitHub did not finish reading the send checks" };
+          }
+          if (bound.kind === "unread") {
+            const existing = this.phases.bindingFact(id, `${repo}:binding:live`);
+            const ms = existing ? 60 * 60_000 : await this.waitLength(repo, "binding");
+            if (!this.signal.aborted && this.phases.read(id)?.ledger[service]?.state === "pending")
+              this.phases.bindingWait(id, target, {
+                fact: `${bound.reason.trim().replace(/[;–—]/gu, ",").replace(/\.+$/u, "")}.`,
+                ms,
+              });
+            this.changed();
+            return;
           }
           const current = latest();
           const liveBorrow =
@@ -1129,6 +1209,7 @@ export class PhaseRunner {
             return { failed: true } as const;
           }
           const now = () => +current.source.context.clock.now();
+          this.phases.bindingWait(id, target);
           this.phases.recordIntent(id, service, {
             ...bound.intent,
             tool: phase.kind === "merge" ? "merge_pr" : "sync_template",

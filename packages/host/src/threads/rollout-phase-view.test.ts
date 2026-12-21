@@ -32,6 +32,8 @@ const counts = (over: Partial<PhasePlan["counts"]> = {}): PhasePlan["counts"] =>
 const plan = (over: Partial<PhasePlan> = {}): PhasePlan => ({
   send: [],
   waiting: [],
+  waits: [],
+  finishable: false,
   word: "delivering",
   stops: [],
   finished: false,
@@ -76,7 +78,7 @@ const input = (over: Partial<PhaseViewInput> = {}): PhaseViewInput => ({
   modelRead: true,
   forks: [],
   template: { history: [SHA] },
-  can: new Set(["deliver", "merge", "pause", "resume", "end", "review"]),
+  can: new Set(["merge", "pause", "resume", "end", "review"]),
   pending: false,
   sync: { at: SYNC, quietFrom: SYNC },
   readAt: "2026-11-17T11:38:00.000Z",
@@ -91,6 +93,7 @@ describe("the rollout thread's phase, line by line", () => {
     const view = rolloutPhaseView(
       input({
         phase: undefined,
+        can: new Set(["deliver"]),
         draft: { targets: 14, leftOut: 3, current: 3 },
         commit: { sha: SHA, label: "PR #318 Pin setup-java in validate.yml" },
         fast: false,

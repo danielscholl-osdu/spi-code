@@ -323,7 +323,7 @@ export function currentPhasePlan(
   let reservationsRead = true;
   for (const { service, repo } of candidates.values()) {
     const hold = store.reservation(repo);
-    if (hold?.state !== "unknown") continue;
+    if (hold?.state !== "unknown" && hold?.state !== "sending") continue;
     try {
       const previous = store.get(hold.id);
       const target = previous?.targets.find(
@@ -336,7 +336,7 @@ export function currentPhasePlan(
       ledger[service] = { state: "unknown", sentAt, ...(url ? { url } : {}) };
       const deadline = intent.intentAt + 5 * 60_000;
       const id = `${target.repo}:unknown:${sentAt}`;
-      if (+now > deadline) {
+      if (+now >= deadline) {
         unknown.set(id, {
           code: "send-unknown",
           id,
@@ -451,27 +451,65 @@ export function currentPhasePlan(
     ...(fences ? { mergeAttempts: fences.mergeAttempts } : {}),
     phase: current,
   };
-  const plan = planRolloutPhase(input);
+  const firstPlan = planRolloutPhase(input);
+  const waits = [...firstPlan.waits];
+  for (const target of phase.targets) {
+    if (phase.held?.some(({ service }) => service === target.service)) continue;
+    const attempt = store.attempt(phase.id, target.service);
+    const { intent } = attempt ?? {};
+    const state = ledger[target.service]?.state;
+    if (phase.kind === "deliver" && intent && state === "sent") {
+      const observed = waits.findIndex(
+        ({ service, step }) => service === target.service && step === "sync",
+      );
+      if (observed >= 0) waits.splice(observed, 1);
+      waits.push({
+        service: target.service,
+        repo: target.repo,
+        step: "sync",
+        id: `${target.repo}:sync:${intent.intentAt}`,
+        since: new Date(intent.receipt?.sendEndedAt ?? intent.intentAt).toISOString(),
+        ...(intent.receipt?.runUrl ? { url: intent.receipt.runUrl } : {}),
+      });
+    } else if (phase.kind === "merge" && intent) {
+      const wait = waits.find(({ service, step }) => service === target.service && step === "main");
+      if (wait && !wait.since && !wait.url)
+        wait.since = new Date(intent.receipt?.sendEndedAt ?? intent.intentAt).toISOString();
+    }
+    const key = `${target.repo}:binding:live`;
+    const fact = store.bindingFact(phase.id, key);
+    if (fact && state === "pending")
+      waits.push({ service: target.service, repo: target.repo, step: "binding", id: key, fact });
+  }
+  const limits = store.limits(phase.id, waits);
+  const planned = limits.length
+    ? planRolloutPhase({ ...input, phase: { ...current, limits } })
+    : firstPlan;
+  const history = model?.phaseEvidence?.history ?? [];
+  const next = history.indexOf(model?.target.sha ?? "");
+  const previous = history.indexOf(phase.commit.sha);
   const newer =
     phase.kind === "deliver" &&
     (phase.state === "active" || phase.state === "paused") &&
-    plan.word === "done" &&
+    planned.word === "done" &&
     evidence?.targetRead &&
-    model?.phaseEvidence?.history.includes(phase.commit.sha) &&
-    model.target.sha !== phase.commit.sha
-      ? model.target.sha
+    next >= 0 &&
+    previous > next
+      ? model?.target.sha
       : undefined;
   return {
     plan: newer
       ? {
-          ...plan,
+          ...planned,
           send: [],
           finished: false,
           word: "stopped" as const,
           gate: { code: "newer-commit" as const, sha: newer },
         }
-      : plan,
-    stops: planRolloutPhase({ ...input, phase: { ...current, held: [] } }).stops,
+      : planned,
+    stops: planRolloutPhase({ ...input, phase: { ...current, limits, held: [] } }).stops,
+    waits,
+    limits,
     crons: schedule.crons,
   };
 }
@@ -481,8 +519,10 @@ export function phaseDraft(
   commitSha: string | undefined,
   kind: PhaseDraft["kind"],
   store: PhaseStore,
-  project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
-    currentPhasePlan(evidence, phase, store),
+  project: (
+    evidence: PhaseEvidence,
+    phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+  ) => { stops: PhaseStop[] } = (evidence, phase) => currentPhasePlan(evidence, phase, store),
 ) {
   const model = evidence?.model;
   if (!evidence?.targetRead || !model || model.target.sha !== commitSha) return;

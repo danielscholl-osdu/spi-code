@@ -264,10 +264,12 @@ const STOP_TITLE: Record<StopCard["stop"]["code"], string> = {
   "step-limit": "",
   "send-unknown": "send not confirmed",
 };
-const STEP: Record<"sync" | "checks" | "main", string> = {
+const STEP: Record<Extract<StopCard["stop"], { code: "step-limit" }>["step"], string> = {
   sync: "sync past its limit",
   checks: "checks past their limit",
   main: "CI on main past its limit",
+  read: "read past its limit",
+  binding: "send check past its limit",
 };
 
 function Ways<W extends PhaseWay>({
@@ -316,16 +318,29 @@ function Ways<W extends PhaseWay>({
 
 function Link({
   url,
+  repo,
   text,
   onOpen,
 }: {
   url?: string | undefined;
+  repo: string;
   text: string;
   onOpen(url: string): void;
 }) {
-  if (!url) return null;
+  const parsed = url && URL.canParse(url) ? new URL(url) : undefined;
+  const prefix = `/${repo.toLowerCase()}/`;
+  if (
+    parsed?.origin !== "https://github.com" ||
+    parsed.username ||
+    parsed.password ||
+    !parsed.pathname.toLowerCase().startsWith(prefix) ||
+    !/^(?:pull\/\d+|actions\/runs\/\d+(?:\/job\/\d+)?)\/?$/u.test(
+      parsed.pathname.slice(prefix.length),
+    )
+  )
+    return null;
   return (
-    <button type="button" className="thread-card-link" onClick={() => onOpen(url)}>
+    <button type="button" className="thread-card-link" onClick={() => onOpen(parsed.href)}>
       {text} ↗
     </button>
   );
@@ -351,18 +366,23 @@ export function StopCardView({
   const c = card.commit.label;
   const title = `${svc} ${stop.code === "step-limit" ? STEP[stop.step] : STOP_TITLE[stop.code]}`;
   const red = stop.code === "main-failed" || stop.code === "pr-failed";
-  const merging = kind === "merge";
+  const merging = (card.phaseKind ?? kind) === "merge";
+  const failedJob = [card.failedJob, card.failedStep, card.failureReason]
+    .filter(Boolean)
+    .join(", ");
   const waiting =
     !words || words.waiting === NOT_READ
       ? "How many wait was not read."
-      : words.waiting === 1
-        ? `1 ${merging ? "approved pull request waits" : "fork waits for its pull request"}.`
-        : `${words.waiting} ${merging ? "approved pull requests wait" : "forks wait for their pull request"}.`;
+      : words.waiting === 0
+        ? ""
+        : words.waiting === 1
+          ? `1 ${merging ? "approved pull request waits" : "fork waits for its pull request"}.`
+          : `${words.waiting} ${merging ? "approved pull requests wait" : "forks wait for their pull request"}.`;
   const others =
     !words || words.others === NOT_READ || words.others === 0
       ? ""
       : words.others === 1
-        ? `The other 1 ${merging ? "is merged" : "gets its pull request"} in its turn.`
+        ? `The other one ${merging ? "is merged" : "gets its pull request"} in its turn.`
         : `The other ${words.others} ${merging ? "are merged" : "get their pull request"} in their turn.`;
   const after =
     !words || words.after === NOT_READ || words.after.length === 0
@@ -393,16 +413,23 @@ export function StopCardView({
           {title}
         </span>
         <span className="phase-links">
-          <Link url={stop.url} text="CI run" onOpen={onOpenLink} />
-          <Link url={card.rerunUrl} text="Re-run on GitHub" onOpen={onOpenLink} />
-          <Link url={card.revertUrl} text="Revert on GitHub" onOpen={onOpenLink} />
+          <Link url={stop.url} repo={stop.repo} text="CI run" onOpen={onOpenLink} />
+          <Link url={card.rerunUrl} repo={stop.repo} text="Re-run on GitHub" onOpen={onOpenLink} />
+          <Link url={card.revertUrl} repo={stop.repo} text="Revert on GitHub" onOpen={onOpenLink} />
         </span>
         <span className="thread-card-state">Needs you</span>
       </p>
       <p className="thread-card-line">
-        {card.failedJob ? `Failed job: ${card.failedJob}. ` : ""}Nothing more is sent. {waiting}
+        {failedJob ? `Failed job: ${failedJob.replace(/\.+$/u, "")}. ` : ""}
+        {stop.code === "step-limit" &&
+          (stop.step === "binding"
+            ? "GitHub could not finish checking whether this send can go ahead. "
+            : stop.fact
+              ? `${stop.fact} `
+              : "")}
+        Nothing more is sent. {waiting}
       </p>
-      {stop.code === "main-failed" && (
+      {merging && stop.code === "main-failed" && (
         <p className="thread-card-line">
           If a re-run of this merge commit passes on GitHub, the stop clears and merging carries on.
         </p>

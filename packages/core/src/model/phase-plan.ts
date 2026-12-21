@@ -39,17 +39,20 @@ export type PhaseStop = DeliveryTarget & {
 } & (
     | { code: "main-failed"; run: number }
     | { code: "pr-failed"; run: number; number: number; headSha: string }
-    | { code: "step-limit"; step: "sync" | "checks" | "main"; number?: number }
+    | { code: "step-limit"; step: PhaseStepLimit["step"]; number?: number; fact?: string }
     | { code: "send-unknown" }
   );
 
 export interface PhaseStepLimit extends DeliveryTarget {
   id: string;
   deadline: string;
-  step: "sync" | "checks" | "main";
+  step: "sync" | "checks" | "main" | "read" | "binding";
   number?: number;
   url?: string;
+  fact?: string;
 }
+
+export type PhaseWait = Omit<PhaseStepLimit, "deadline"> & { since?: string };
 
 export type StartedRolloutPhase = {
   commit: { sha: string; at: string; label: string };
@@ -139,6 +142,8 @@ export interface PhasePlan {
   firstAlone?: string;
   firstPending?: string;
   mergeBatch: string[];
+  waits: PhaseWait[];
+  finishable: boolean;
   mainSettled: { service: string; how: "green" | "unvalidated" }[];
   counts: {
     taking: number;
@@ -280,7 +285,7 @@ function stopsOf(
     }
     const target = named.get(service);
     const pr = f.pr;
-    if (phase.state !== "active") continue;
+    if (phase.state !== "active" && phase.state !== "paused") continue;
     if (!target || !pr || pr.state === "CLOSED" || pr.state === "MERGED" || (hasHead(target)
       ? target.number !== pr.number || target.headSha !== pr.headSha
       : !f.carries)) continue;
@@ -295,11 +300,12 @@ function stopsOf(
     }
   }
   for (const { id, deadline, ...step } of phase.limits ?? []) {
-    if (now >= Date.parse(deadline)) add({ ...step, id, code: "step-limit", at: deadline });
+    if (now >= Date.parse(deadline) && !phase.held?.some((h) => h.service === step.service))
+      add({ ...step, id, code: "step-limit", at: deadline });
   }
   for (const { service, repo } of [...named.values(), ...(singleFirst ? [singleFirst] : [])]) {
     const entry = singleFirst?.service === service ? singleFirst.delivery : phase.ledger[service];
-    if (entry?.state === "unknown" && now - Date.parse(entry.sentAt) > 5 * MINUTE) {
+    if (entry?.state === "unknown" && now - Date.parse(entry.sentAt) >= 5 * MINUTE) {
       add({
         service, repo, id: `${repo}:unknown:${entry.sentAt}`, code: "send-unknown",
         at: new Date(Date.parse(entry.sentAt) + 5 * MINUTE).toISOString(), url: entry.url,
@@ -399,8 +405,8 @@ function localAdmission(
   f: Fork | undefined,
   phase: StartedRolloutPhase,
   heldBy: readonly string[],
+  entry = phase.ledger[target.service],
 ): Admission {
-  const entry = phase.ledger[target.service];
   const watchingMain = !!f?.campaign && !f.green &&
     f.settlement?.state !== "red" && f.settlement?.state !== "settled";
   const watchingPr = !!f?.carries && f.checks !== "green" && f.checks !== "red";
@@ -462,7 +468,7 @@ function localAdmission(
     reserve: !knownHold,
   };
   return knownHold
-    ? { reason: knownHold, alive: knownHold.code === "checks-running", checkOrder: true }
+    ? { reason: knownHold, alive: ["checks-running", "behind", "merge-blocked"].includes(knownHold.code), checkOrder: true }
     : { checkOrder: true };
 }
 
@@ -503,7 +509,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     ? { service: firstFact.fork.service, repo: firstFact.fork.repo, delivery: firstDelivery } : undefined;
   const first = firstService && !heldBy(firstService).length ? firstService :
     deploys ? facts.find((f) => f.member !== "out" && !heldBy(f.fork.service).length)?.fork.service : undefined;
-  const unsettledMerges = (service: string, f: Fork, includeBatch: boolean) => {
+  const unsettledMerges = (service: string, f: Fork | undefined, includeBatch: boolean) => {
     const attempts = input.mergeAttempts?.filter((attempt) => attempt.service === service) ?? [];
     if (attempts.length) return attempts.some((attempt) =>
       (includeBatch || !attempt.inBatch) && (!attempt.covered || !namedMergeSettled(f, attempt)));
@@ -538,7 +544,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     namedMerged: merged.filter((f) => named.has(f.fork.service)).length,
   };
   const reached = model?.phaseEvidence?.history.includes(phase.commit.sha) === true;
-  const missing = targets.some((t) => byName.get(t.service)?.fork.repo !== t.repo);
+  const missing = targets.some((t) => !heldBy(t.service).length &&
+    byName.get(t.service)?.fork.repo !== t.repo);
   const read = !!model && input.targetRead && reached &&
     Number.isFinite(Date.parse(phase.commit.at)) && Number.isFinite(input.now.getTime());
   const done = read && !missing && counts.taking > 0 &&
@@ -550,7 +557,10 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const acknowledged = (stop: PhaseStop) =>
     phase.held?.some((h) => h.service === stop.service && h.stopId === stop.id) === true;
   const stops = allStops.filter((stop) => !acknowledged(stop));
-  const newer = read && model.target.sha !== phase.commit.sha
+  const history = model?.phaseEvidence?.history ?? [];
+  const moved = read && model.target.sha !== phase.commit.sha;
+  const newer = moved && history.indexOf(model.target.sha) >= 0 &&
+    history.indexOf(model.target.sha) < history.indexOf(phase.commit.sha)
     ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
   const load = model?.phaseEvidence?.laneLoad;
   const openPhase = phase.state === "active" || phase.state === "paused";
@@ -572,7 +582,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     !openPhase || done ? { code: "inactive" } :
     stopGate ??
     (phase.state === "paused" ? { code: "paused" } :
-      !read ? notRead("target") :
+      !read || (moved && !newer) ? notRead("target") :
       missing || named.size !== phase.targets.length ? notRead("fleet") :
       scheduledGate(input, targets) ??
         (deploys && input.environment !== "free"
@@ -614,10 +624,23 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const additional = Math.max(0, running.size - (load?.inflight.length ?? 0) - (load?.claims?.length ?? 0));
   let room = !deploys || !load ? Infinity :
     Math.max(0, laneRoom({ ...load, cap: model?.lanes.cap ?? null }) - (busy - load.inflight.length) - additional);
+  const heldLanes = [...running].filter((service) => {
+    const f = byName.get(service);
+    return held.has(service) && (load?.inflight.some((lane) => lane.service === service) ||
+      load?.claims?.some((claim) => claim.service === service) || ledger(service) === "unknown" ||
+      sentDelivery(service) || singleState(service) === "unknown" || f?.data?.sync === "active" ||
+      f?.settlement?.state === "pending" || f?.checks === "pending" ||
+      (!f?.green && phase.held?.some((h) => h.service === service && h.stopId.includes(":main:"))));
+  });
+  const cap = model?.lanes.cap;
+  const heldRoom = deploys && !!cap && heldLanes.length >= cap;
   const send: PhaseTarget[] = [];
+  const decisions = new Map(targets.map((t) => [
+    t.service, localAdmission(t, byName.get(t.service), phase, heldBy(t.service)),
+  ]));
   const admission = new Map(targets.map((target): [string, Admission] => {
     const { service } = target;
-    const local = localAdmission(target, byName.get(service), phase, heldBy(service));
+    const local = decisions.get(service) ?? {};
     if (local.reason && !local.reserve && !local.checkOrder) return [service, local];
     if (gate) return [service, { reason: local.reason ?? gate, alive: true }];
     const blockers = (order.get(service) ?? []).filter((before) => !through(before));
@@ -637,7 +660,9 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     if (phase.kind === "merge" && batch.size)
       return [service, { reason: local.reason ?? { code: "batch", forks: [...batch] }, alive: true }];
     if (running.has(service)) return [service, { reason: local.reason ?? { code: "lane-busy" }, alive: true }];
-    if (room <= 0) return [service, { reason: local.reason ?? { code: "room" }, alive: true }];
+    if (room <= 0) return [service, !local.reason && heldRoom
+      ? { reason: { code: "held", forks: heldLanes } }
+      : { reason: local.reason ?? { code: "room" }, alive: true }];
     room--;
     if (local.reserve) return [service, local];
     send.push(target);
@@ -665,28 +690,60 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       }
     }
   }
+  const laneBlocked = new Set([...admission].filter(([, a]) =>
+    a.reason?.code === "held" && !a.retire).map(([service]) => service));
+  for (const service of laneBlocked) {
+    for (const [next, a] of admission) {
+      if (!alive.has(next) && a.after?.includes(service) &&
+          a.after.every((before) => laneBlocked.has(before))) laneBlocked.add(next);
+    }
+  }
   const externalMergePending = phase.kind === "merge" && (input.mergeAttempts ?? []).some(
     ({ service }) => batch.has(service),
   );
+  const watchingUnread = facts.some((f) =>
+    f.unread && !heldBy(f.fork.service).length && !awaitsReview(named.get(f.fork.service), f.pr));
   const finished = phase.state === "finished" ||
     (openPhase && (done || (!stopGate && gate?.code !== "not-read" && alive.size === 0 &&
-      !externalMergePending &&
+      !externalMergePending && !watchingUnread &&
       (!singleFirst || !watching(singleFirst.service)))));
+  const blockedByHeld = (heldRoom || facts.some((f) =>
+    held.has(f.fork.service) && !f.green)) &&
+    facts.every(({ fork: { service }, member, green }) => member === "out" || green ||
+      heldBy(service).length > 0 || laneBlocked.has(service) ||
+      admission.get(service)?.retire?.code === "held");
   const waiting = targets.flatMap((target) => {
     const decision = admission.get(target.service);
     const pr = byName.get(target.service)?.pr;
+    const laneHold = finished && blockedByHeld && laneBlocked.has(target.service)
+      ? { code: "held" as const, forks: heldLanes } : undefined;
     return decision?.reason ? [{
-      target, reason: decision.reason, ...(decision.retire ? { retire: decision.retire } : {}),
+      target, reason: laneHold ?? decision.reason,
+      ...(laneHold || decision.retire ? { retire: laneHold ?? decision.retire } : {}),
       ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
     }] : [];
   });
-  const blockedByHeld = members.some((f) => held.has(f.fork.service) && !f.green) &&
-    members.every((f) => f.green || heldBy(f.fork.service).length > 0) && counts.notRead === 0;
+  const finishableTargets = phase.kind === "merge" && openPhase ? targets.filter((t) => {
+    const f = byName.get(t.service);
+    const decision = decisions.get(t.service);
+    return hasHead(t) && ledger(t.service) === "pending" && !decision?.retire &&
+      f?.carries && f.pr?.number === t.number && f.pr.headSha === t.headSha &&
+      f.pr.reviewDecision === "APPROVED" && !f.pr.draft && f.data?.autoMerge === false &&
+      f.checks !== "red" && f.pr.mergeState !== "DIRTY";
+  }) : [];
+  const canSettle = (service: string) => through(service) ||
+    (!heldBy(service).length && !stops.some((stop) => stop.service === service) &&
+      (ledger(service) === "sent" || ledger(service) === "applied" ||
+        (byName.get(service)?.on && byName.get(service)?.historyRead && byName.get(service)?.settlement?.state === "pending")));
+  const finishable = finishableTargets.some(({ service }) =>
+    (!first || first === service || canSettle(first)) &&
+    (order.get(service) ?? []).every((before) => before !== service && canSettle(before)));
+  const showNewer = newer && !stopGate && finished && (phase.newer || !done) ? newer : undefined;
   const word: RolloutWord =
     phase.state === "ended" || phase.state === "superseded" ? phase.state :
-    done ? "done" :
+    done && !showNewer ? "done" :
     phase.state === "not-approved" ? "not-started" :
-    stopGate || (newer && finished) ? "stopped" :
+    stopGate || showNewer ? "stopped" :
     phase.state === "paused" ? "paused" :
     openPhase && !finished ? phase.kind === "merge" ? "merging" : "delivering" :
     blockedByHeld ? "held" : "reviews";
@@ -722,8 +779,56 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const mainSettled = facts.flatMap((f) =>
     f.green && f.settlement?.state === "settled" && !unsettledMerges(f.fork.service, f, true)
       ? [{ service: f.fork.service, how: f.settlement.how }] : []);
+  const waits: PhaseWait[] = [];
+  const observe = (target: DeliveryTarget, step: PhaseWait["step"], key: string,
+    details: Omit<PhaseWait, keyof DeliveryTarget | "id" | "step"> = {}) => {
+    waits.push({ service: target.service, repo: target.repo, step, id: `${target.repo}:${step}:${key}`, ...details });
+  };
+  for (const f of facts) {
+    const { fork, data, pr, campaign, settlement } = f;
+    if (fork.skip === "mirror" || held.has(fork.service)) continue;
+    const target = named.get(fork.service);
+    const reason = decisions.get(fork.service)?.reason;
+    if ((f.unread || reason?.code === "not-read" || reason?.code === "sync-not-read") &&
+        !awaitsReview(target, pr))
+      observe(fork, "read", "fork", { fact: "The fork could not be read." });
+    if (data?.sync === "active")
+      observe(fork, "sync", data.syncUrl ?? "active", { url: data.syncUrl });
+    if (f.carries && pr && f.checks === "pending") {
+      const validation = currentValidation(pr);
+      observe(fork, "checks", `${pr.headSha}:${validation?.runId ?? "pending"}`, {
+        number: pr.number,
+        since: validation?.checks.map((check) => check.startedAt).filter(
+          (at): at is string => !!at).sort()[0],
+      });
+    }
+    if (target && (reason?.code === "behind" || reason?.code === "merge-blocked"))
+      observe(target, "binding", "plan", {
+        fact: reason.code === "behind" ? "GitHub shows the pull request behind main." : "GitHub still blocks the merge.",
+      });
+    if (campaign && settlement?.state === "pending") {
+      const rerun = settlement.run && settlement.run.attempt > 1 ? settlement.run : undefined;
+      observe(fork, "main", rerun ? `${rerun.id}#${rerun.attempt}` :
+        hasHead(target) && campaign.number === target.number ? target.headSha :
+          campaign.sha ?? String(campaign.number), {
+        since: rerun ? undefined : settlement.run?.createdAt ?? campaign.at,
+        url: settlement.run?.url,
+        fact: settlement.why === "awaiting" ? "CI on main has not started." : undefined,
+      });
+    }
+  }
+  for (const t of targets) {
+    if (held.has(t.service)) continue;
+    if (!byName.has(t.service))
+      observe(t, "read", "fork", { fact: "The fork could not be read." });
+    if (hasHead(t) && unsettledMerges(t.service, byName.get(t.service), true) &&
+        !waits.some((wait) => wait.service === t.service && wait.step === "main") &&
+        (ledger(t.service) === "sent" || ledger(t.service) === "applied"))
+      observe(t, "main", t.headSha, { fact: "CI on main for the merge was not read." });
+  }
   return {
-    send, waiting, word, gate, stops, finished, order: applies, counts, mainSettled,
+    send, waiting, word, gate: showNewer ?? gate, stops,
+    finished: finished && !showNewer, order: applies, counts, mainSettled, waits, finishable,
     mergeBatch: phase.kind === "merge" ? [...batch] : [],
     ...(first && !through(first) ? { firstPending: first } : {}),
     ...(first && !through(first) && send[0]?.service === first ? { firstAlone: first } : {}),

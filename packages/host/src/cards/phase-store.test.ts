@@ -773,6 +773,68 @@ it("waits for the next read when a binding request is unread", async () => {
   expect(writes).toEqual(targets.map(({ repo }) => repo));
 });
 
+it("stops a binding that stays unread and starts the same clock again on Keep waiting", async () => {
+  const { phases, cards, engine } = await open();
+  const { card, input } = ready(phases, thread(engine));
+  const start = now;
+  const writes: string[] = [];
+  const exec = deliverGh(writes);
+  const runner = new PhaseRunner(
+    phases,
+    cards,
+    {
+      ...exec,
+      async runJSON<T>(cmd: string, args: string[]) {
+        const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
+        if (path.includes("status=success")) return { ok: true, data: { total: 0, runs: [] } as T };
+        if (path.startsWith("repos/Azure/search/actions/workflows/"))
+          return { ok: false, code: 502, error: "Bad Gateway" };
+        return exec.runJSON<T>(cmd, args);
+      },
+    },
+    signal,
+    () => {},
+  );
+  const read = async () => {
+    const snapshot = { ...deliverRead(), now: new Date(now) };
+    await runner.afterRead(() => snapshot);
+    return runner.view(snapshot, storedPhase(phases, card.id));
+  };
+  expect((await read()).plan.stops).toEqual([]);
+  for (let minute = 1; minute <= 60; minute++) {
+    now = start + minute * 60_000;
+    phases.markSeen();
+  }
+  const { plan, limits } = await read();
+  expect(plan.stops, JSON.stringify({ writes, limits })).toMatchObject([
+    { code: "step-limit", step: "binding", service: "search" },
+  ]);
+  const limit = limits.find(({ step }) => step === "binding");
+  if (!limit) throw new Error("Missing binding limit");
+  phases.operate(
+    "keep-waiting",
+    { ...input, stopId: limit.id },
+    "Operator",
+    plan.stops,
+    undefined,
+    [],
+    limit,
+  );
+  expect(engine.eventsSince(card.threadId, 0)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.note",
+      text: expect.stringMatching(/^Keeping the wait for search/),
+    }),
+  );
+  expect((await read()).limits).toContainEqual(
+    expect.objectContaining({
+      step: "binding",
+      deadline: stamp(now + 60 * 60_000),
+    }),
+  );
+  expect(writes).toEqual([]);
+});
+
 it("holds an already waiting single-fork card while delivery is paused", async () => {
   const { phases, cards, engine } = await open();
   const { card, input } = ready(phases, thread(engine));
@@ -1119,6 +1181,119 @@ function wiredFirstSingle() {
   };
 }
 
+it("offers only current stop choices and reads the failed PR check for its approved head", async () => {
+  const ctx = wiredFirstSingle();
+  const { host } = ctx;
+  const { threadId, phaseId } = ctx.input;
+  host.decidePhase({ ...ctx.input, revision: ctx.words().revision });
+  const t = targets[0];
+  const pr = openPr(t.repo, 8, baseline);
+  pr.checks = pr.checks.map((check) => ({ ...check, conclusion: "FAILURE" }));
+  const read = evidence([fork(t, { pr }), fork(targets[1])], now, now);
+  read.source.facts.details.data = {
+    [`${t.repo}#8`]: {
+      id: 8,
+      name: "Build",
+      failedStep: "Compile",
+      reason: "Compilation failed.",
+      status: "completed",
+      conclusion: "failure",
+      steps: [],
+      url: pr.url,
+    },
+  };
+  wiredRead.value = read;
+  const raised = host.readPhase({ threadId }).raised?.card;
+  expect(raised).toMatchObject({
+    kind: "stop",
+    phaseId,
+    phaseKind: "deliver",
+    failedJob: "Build",
+    failedStep: "Compile",
+    failureReason: "Compilation failed.",
+    ways: ["hold", "end"],
+    stop: { code: "pr-failed", number: 8, headSha: baseline },
+  });
+  if (!raised) throw new Error("Missing stop");
+  const choice = { ...ctx.input, stopId: raised.id };
+  expect(() => host.operatePhase("end", { ...choice, stopId: "another-stop" })).toThrow(
+    /no longer offered/,
+  );
+  expect(() => host.operatePhase("hold", { ...choice, phaseId: "another-phase" })).toThrow(
+    /Unknown phase/,
+  );
+  host.operatePhase("hold", choice);
+  expect(() => host.operatePhase("hold", choice)).toThrow(/no longer offered/);
+  expect(host.readPhase({ threadId }).raised).toBeUndefined();
+  expect(ctx.writes).toEqual([]);
+});
+
+it("finishes only the approved merge, offers Move again, and opens the new plan without sending", async () => {
+  const ctx = wiredFirstSingle();
+  const { host } = ctx;
+  host.phases.operate("declined", ctx.input, "You");
+  const target = merge[0];
+  if (!target) throw new Error("Missing merge target");
+  const { threadId } = ctx.input;
+  const draft = { kind: "merge" as const, commit, targets: [target] };
+  const { id: phaseId } = host.phases.raise(threadId, draft);
+  host.phases.decide({ threadId, phaseId, confirmation: "merge 1" }, draft, "You");
+  const pr = openPr(target.repo, target.number, target.headSha);
+  const scan = (tip: typeof commit, forks: RolloutFork[]) => {
+    const read = evidence(forks, now, now, tip);
+    read.model.head = { sha: tip.sha };
+    wiredRead.value = read;
+    return read;
+  };
+  const current = [fork(target, { pr }), fork(targets[1])];
+  scan({ ...commit, sha: baseline }, current);
+  expect(host.readPhase({ threadId }).raised).toBeUndefined();
+  expect(() =>
+    host.operatePhase("supersede", {
+      threadId,
+      phaseId,
+      confirmation: "",
+      stopId: `newer:${baseline}:first`,
+    }),
+  ).toThrow(/no longer offered/);
+  const read = scan(newer, current);
+  const original = host.readPhase({ threadId }).raised?.card;
+  expect(original).toMatchObject({
+    kind: "newer-commit",
+    ways: ["move-to", "finish-first", "end"],
+  });
+  if (!original) throw new Error("Missing newer commit card");
+  const choice = { threadId, phaseId, confirmation: "" as const, stopId: original.id };
+  host.operatePhase("finish-first", choice);
+  expect(host.engine.eventsSince(threadId, 0)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.note",
+      text: `Finishing ${commit.label} first, chosen by you. Only the merges you started go on. Nothing more is delivered. ${newer.sha.slice(0, 7)} waits.`,
+    }),
+  );
+  expect(() => host.operatePhase("finish-first", choice)).toThrow(/no longer offered/);
+  expect(ctx.runner().view(read, storedPhase(host.phases, phaseId)).plan.send).toEqual([target]);
+  const landed = fork(target, {
+    ...firstGreen.phaseEvidence,
+    mainMarker: commit.sha,
+    latestMerge: {
+      ...firstGreen.phaseEvidence?.latestMerge,
+      number: target.number,
+      at: commit.at,
+      url: pr.url,
+    },
+  });
+  scan(newer, [landed, current[1] ?? fork(targets[1])]);
+  const after = host.readPhase({ threadId }).raised?.card;
+  expect(after).toMatchObject({ kind: "newer-commit", ways: ["move-to", "end"] });
+  if (!after) throw new Error("Missing returning newer commit card");
+  expect(() => host.operatePhase("supersede", choice)).toThrow(/no longer offered/);
+  const opened = host.operatePhase("supersede", { ...choice, stopId: after.id });
+  expect(opened && host.engine.read(opened).thread.rollout).toBe(newer.sha);
+  expect(host.readPhase({ threadId }).phase.state).toBe("superseded");
+  expect(ctx.writes).toEqual([]);
+});
+
 const waitsForFirst = {
   outside: targets.map(({ service }) => ({ service, after: [firstFork.service] })),
 };
@@ -1368,20 +1543,268 @@ it("lets a new search card send after End while the unknown first fork stays res
   expect(writes).toEqual([search.repo]);
 });
 
-it("pauses an awake process after a gap of more than 30 minutes between reads", async () => {
+it.each(["named", "unnamed"])(
+  "limits a never-sent %s unread fork from its last good read",
+  async (who) => {
+    const { phases, cards, engine } = await open();
+    const { card, input } = ready(phases, thread(engine));
+    const target = who === "named" ? targets[0] : extraFork;
+    const writes: string[] = [];
+    const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
+    const at = now;
+    const sample = (unread: boolean) => {
+      const peers = targets.filter(({ repo }) => repo !== target.repo).map((t) => fork(t));
+      const suspect = fork(target, unread ? { prsRead: false, sync: "not-read" } : {});
+      return evidence(who === "named" ? [suspect, ...peers] : [...peers, suspect], now, now);
+    };
+    const good = sample(false);
+    await runner.afterRead(() => good, undefined, false);
+    for (const elapsed of [29, 59, 60]) {
+      while (now < at + elapsed * 60_000) {
+        now += 60_000;
+        phases.markSeen();
+      }
+      const read = sample(true);
+      await runner.afterRead(() => read, undefined, elapsed === 60);
+      const view = runner.view(read, storedPhase(phases, card.id));
+      if (elapsed < 60) expect(view.plan.stops).toEqual([]);
+      else {
+        expect(
+          view.plan.stops,
+          JSON.stringify({ waits: view.waits, limits: view.limits }),
+        ).toMatchObject([
+          {
+            repo: target.repo,
+            code: "step-limit",
+            step: "read",
+            fact: "The fork could not be read.",
+          },
+        ]);
+        const [limit] = view.limits.filter(({ step }) => step === "read");
+        if (!limit) throw new Error("Missing wait limit");
+        phases.operate(
+          "keep-waiting",
+          { ...input, stopId: limit.id },
+          "Operator",
+          view.plan.stops,
+          undefined,
+          [],
+          limit,
+        );
+        expect(() =>
+          phases.operate(
+            "keep-waiting",
+            { ...input, stopId: limit.id },
+            "Operator",
+            [],
+            undefined,
+            [],
+            limit,
+          ),
+        ).toThrow(/no longer offered/);
+        expect(runner.view(read, storedPhase(phases, card.id)).limits).toContainEqual(
+          expect.objectContaining({ deadline: stamp(now + 60 * 60_000), step: "read" }),
+        );
+        expect(writes).toEqual([]);
+      }
+    }
+  },
+);
+
+it("floors the main limit at an hour even with a short captured run duration", async () => {
   const { phases, cards, engine } = await open();
-  const { card } = ready(phases, thread(engine));
+  const target = merge[0];
+  if (!target) throw new Error("Missing merge target");
+  const threadId = thread(engine);
+  const draft = { kind: "merge" as const, commit, targets: [target] };
+  const card = phases.raise(threadId, draft);
+  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  const capture = JSON.parse(
+    readFileSync(
+      new URL("../../../core/test/fixtures/file-main-repair.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const run = capture.runs.runs[0];
+  const duration = Date.parse(run.updated_at) - Date.parse(run.created_at);
+  expect(2 * duration).toBeLessThan(60 * 60_000);
+  const asked: string[] = [];
+  const exec: Exec = {
+    ...readsNothing,
+    async runJSON<T>(_: string, args: string[]) {
+      asked.push(args[1] ?? "");
+      return { ok: true, data: { total: 1, runs: [run] } as T };
+    },
+  };
+  const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
+  const start = now;
+  const landed = fork(target, {
+    mainMarker: commit.sha,
+    latestMerge: { ...capture.merge, number: target.number, at: stamp(start) },
+    latestSettlement: { state: "pending", why: "awaiting" },
+  });
+  const inspect = async () => {
+    const read = evidence([landed], now, now);
+    await runner.afterRead(() => read, undefined, false);
+    return runner.view(read, storedPhase(phases, card.id));
+  };
+  expect((await inspect()).plan.stops).toEqual([]);
+  now += 60 * 60_000 - 1;
+  const before = await inspect();
+  expect(before.plan.stops).toEqual([]);
+  expect(before.limits).toContainEqual(
+    expect.objectContaining({ deadline: stamp(start + 60 * 60_000) }),
+  );
+  now++;
+  expect((await inspect()).plan.stops).toMatchObject([
+    { code: "step-limit", step: "main", fact: "CI on main has not started." },
+  ]);
+  expect(asked).toEqual([
+    expect.stringContaining("status=success&branch=main&event=push&per_page=10"),
+  ]);
+});
+
+it("keeps the extended clock through an unread minute and drops it on a fresh clear read", async () => {
+  const { phases, engine } = await open();
+  const { card, input } = ready(phases, thread(engine));
+  const [target] = targets;
+  const wait = {
+    ...target,
+    id: `${target.repo}:checks:9`,
+    step: "checks" as const,
+    since: stamp(now),
+  };
+  const hour = 60 * 60_000;
+  phases.measureWaits(card.id, [wait], new Map([[target.repo, now]]), new Map(), now);
+  const limit = phases.limits(card.id, [wait])[0];
+  if (!limit) throw new Error("Missing check limit");
+  now += hour;
+  phases.operate("keep-waiting", { ...input, stopId: limit.id }, "You", [], undefined, [], limit);
+  phases.measureWaits(card.id, [], new Map(), new Map(), now + 60_000);
+  phases.measureWaits(
+    card.id,
+    [wait],
+    new Map([[target.repo, now + 120_000]]),
+    new Map(),
+    now + 120_000,
+  );
+  expect(phases.limits(card.id, [wait])).toMatchObject([{ deadline: stamp(now + hour) }]);
+  phases.measureWaits(
+    card.id,
+    [],
+    new Map([[target.repo, now + 180_000]]),
+    new Map(),
+    now + 180_000,
+  );
+  expect(phases.limits(card.id, [wait])).toEqual([]);
+});
+
+it("starts a main re-run clock when the attempt is first seen", async () => {
+  const { phases, cards, engine } = await open();
+  const [target] = merge;
+  if (!target) throw new Error("Missing merge target");
+  const threadId = thread(engine);
+  const draft = { kind: "merge" as const, commit, targets: [target] };
+  const card = phases.raise(threadId, draft);
+  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  const at = stamp(now - 90 * 60_000);
+  const read = evidence(
+    [
+      fork(target, {
+        mainMarker: commit.sha,
+        latestMerge: {
+          number: target.number,
+          url: `https://github.com/${target.repo}/pull/${target.number}`,
+          at,
+        },
+        latestSettlement: {
+          state: "pending",
+          why: "running",
+          run: {
+            id: 99,
+            attempt: 2,
+            status: "in_progress",
+            name: "Validation",
+            event: "push",
+            path: "validate.yml",
+            createdAt: at,
+            updatedAt: stamp(now),
+            sha: baseline,
+            title: "",
+            url: `https://github.com/${target.repo}/actions/runs/99`,
+          },
+        },
+      }),
+    ],
+    now,
+    now,
+  );
+  const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+  await runner.measureWaits(read, storedPhase(phases, card.id), () => true);
+  expect(runner.view(read, storedPhase(phases, card.id))).toMatchObject({
+    limits: [expect.objectContaining({ step: "main", deadline: stamp(now + 60 * 60_000) })],
+    plan: { stops: [] },
+  });
+});
+
+it("attributes a merge paused after more than 30 minutes away to SPI Code", async () => {
+  const { phases, engine } = await open();
+  const threadId = thread(engine);
+  const [target] = merge;
+  if (!target) throw new Error("Missing merge target");
+  const draft = { kind: "merge" as const, commit, targets: [target] };
+  const card = phases.raise(threadId, draft);
+  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  now += 31 * 60_000;
+  expect(phases.pauseIfAway()).toBe(true);
+  expect(engine.eventsSince(threadId, 0)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.note",
+      text: "Paused after time away. Nothing more is sent.",
+    }),
+  );
+});
+
+it("recovers an accepted delivery left in sending and never repeats it", async () => {
+  const { phases, cards, engine } = await open();
+  const { card, input } = ready(phases, thread(engine));
   const writes: string[] = [];
-  const found = deliverRead();
   const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
-  await runner.afterRead(() => ({ ...found, targetRead: false }));
-  now += 30 * 60_000;
-  await runner.afterRead(() => ({ ...found, targetRead: false }));
-  expect(phases.read(card.id)?.state).toBe("active");
-  now += 30 * 60_000 + 1;
-  await runner.afterRead(() => found);
-  expect(phases.read(card.id)?.state).toBe("paused");
-  expect(writes).toEqual([]);
+  const write = vi.spyOn(phases, "recordResult").mockImplementationOnce(() => {
+    throw new Error("Store write failed after dispatch");
+  });
+  await expect(runner.afterRead(deliverRead)).rejects.toThrow("Store write failed");
+  const [target] = targets;
+  const attempt = phases.attempt(card.id, target.service);
+  expect(attempt?.state).toBe("sending");
+  if (!attempt?.intent) throw new Error("Missing committed send");
+  const at = attempt.intent.intentAt + 5 * 60_000;
+  const read = { ...deliverRead(), now: new Date(at) };
+  const stop = runner.view(read, storedPhase(phases, card.id)).plan.stops[0];
+  expect(stop?.code).toBe("send-unknown");
+  if (!stop) throw new Error("Expected an unknown-send stop");
+  const choice = { ...input, stopId: stop.id };
+  phases.operate("read-again", choice, "Operator", [stop]);
+  expect(engine.eventsSince(card.threadId, 0)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.note",
+      text: expect.stringMatching(/^Reading GitHub again for search/),
+    }),
+  );
+  expect(() => phases.operate("read-again", choice, "Operator", [stop])).toThrow(
+    /no longer offered/,
+  );
+  write.mockRestore();
+  await runner.afterRead(() => read);
+  expect(phases.attempt(card.id, target.service)?.state).toBe("unknown");
+  expect(writes).toEqual([target.repo]);
+  const observed = evidence(
+    [fork(target, { pr: openPr(target.repo, 99, baseline) }), fork(targets[1])],
+    at + 1,
+    at + 2,
+  );
+  await runner.afterRead(() => observed, undefined, false);
+  expect(phases.attempt(card.id, target.service)?.state).toBe("applied");
 });
 
 it("fails an ended dispatch only after a full read sees its run and no PR or fork main on the commit", async () => {
@@ -2144,25 +2567,44 @@ it("atomically admits only one sending rollout and records the superseding bindi
   );
 });
 
-it("keeps Reviews and Held open and preserves the unread closing receipt", async () => {
+it("writes one Hold line that names the forks waiting on it", async () => {
   const { engine, phases } = await open();
-  const { card, input, draft } = ready(phases, thread(engine));
-  const id = input.threadId;
-  phases.updateStops(card.id, [stop]);
+  const { input } = ready(phases, thread(engine));
   phases.operate("hold", { ...input, stopId: stop.id }, "You", [stop], undefined, [
     {
       target: targets[1],
       retire: { code: "held", forks: ["search"] },
     },
   ]);
+  expect(
+    engine
+      .eventsSince(input.threadId, 0)
+      .filter((event) => event.type === "thread.note" && event.text.includes("held by you")),
+  ).toEqual([
+    expect.objectContaining({
+      type: "thread.note",
+      text: "search held by you. Carrying on with the others. storage waits for search.",
+    }),
+  ]);
+});
+
+it("keeps a cleared Hold visible until a new Start and preserves the unread closing receipt", async () => {
+  const { engine, phases } = await open();
+  const { card, input, draft } = ready(phases, thread(engine));
+  const id = input.threadId;
+  phases.updateStops(card.id, [stop]);
+  phases.operate("hold", { ...input, stopId: stop.id }, "You", [stop]);
+  phases.updateStops(card.id, []);
+  expect(phases.read(card.id)?.held).toEqual([{ service: "search", stopId: stop.id }]);
   phases.finish(card.id, false);
   expect(engine.settle(id)).toBe(false);
   expect(engine.autoSettle(Date.now() + 8 * 86400_000)).toBe(0);
-  const again = phases.raise(id, draft, [stop]);
-  expect(phases.read(again.id)?.held).toEqual([{ service: "search", stopId: stop.id }]);
-  phases.updateStops(again.id, []);
+  const again = phases.raise(id, draft);
   expect(phases.read(again.id)?.held).toEqual([]);
+  phases.decide({ ...input, phaseId: again.id }, draft, "You");
+  phases.operate("hold", { ...input, phaseId: again.id, stopId: stop.id }, "You", [stop]);
   phases.operate("end", { ...input, phaseId: again.id }, "You");
+  expect(phases.read(again.id)?.held).toEqual([]);
   expect(engine.settle(id)).toBe(true);
   const events = engine.eventsSince(id, 0);
   const receipt = events.filter(({ type }) => type === "thread.note").at(-1);
@@ -3123,6 +3565,7 @@ async function agreeHost(spec: AgreeCase) {
     db.close();
     await before?.();
   };
+  await host.reconcileRolloutPhases();
   const threadId = host.engine.create({ scope: "template", rollout: commit.sha });
   const start = (kind: "deliver" | "merge") => {
     const card = host.raisePhase(threadId, kind);
@@ -3140,13 +3583,13 @@ async function agreeHost(spec: AgreeCase) {
     const input = start("deliver");
     wiredRead.value = final;
     if (spec.stage === "paused") host.operatePhase("pause", input);
-    if (spec.stage === "ended") host.operatePhase("end", input);
-    if (spec.stage === "held") {
-      const phase = host.phases.read(input.phaseId);
-      const stop =
-        phase && currentPhasePlan(wiredRead.value as PhaseEvidence, phase, host.phases).stops[0];
-      if (!stop) throw new Error("No stop to hold.");
-      host.operatePhase("hold", { ...input, stopId: stop.id });
+    if (spec.stage === "ended" || spec.stage === "held") {
+      const card = host.readPhase(input).raised?.card;
+      if (spec.stage === "held" && card?.kind !== "stop") throw new Error("No stop to hold.");
+      host.operatePhase(spec.stage === "held" ? "hold" : "end", {
+        ...input,
+        ...(card ? { stopId: card.id } : {}),
+      });
     }
     if (["finished", "held", "merge"].includes(spec.stage))
       host.phases.finish(input.phaseId, false);
@@ -3160,16 +3603,84 @@ async function agreeHost(spec: AgreeCase) {
   }
   return { host, threadId, phaseId };
 }
+
+it("offers review, merge and end when Deliver holds one fork and the rest are delivered", async () => {
+  const legal = { service: "legal", repo: "Azure/legal" };
+  const pr = openPr(legal.repo, 100, baseline);
+  pr.checks = pr.checks.map((check) => ({ ...check, conclusion: "FAILURE" }));
+  const { host, threadId, phaseId } = await agreeHost({
+    forks: [
+      fork(legal, { pr }),
+      agreeFork(1, "approved", "storage"),
+      agreeFork(2, "review", "search"),
+    ],
+    stage: "deliver",
+  });
+  if (!phaseId) throw new Error("Missing phase.");
+  await host.reconcileRolloutPhases();
+  const input = { threadId, phaseId, confirmation: "" as const };
+  const card = host.readPhase(input).raised?.card;
+  expect(card).toMatchObject({ kind: "stop", stop: { service: "legal", code: "pr-failed" } });
+  if (card?.kind !== "stop") throw new Error("Missing stop.");
+  host.operatePhase("hold", { ...input, stopId: card.id });
+  await host.reconcileRolloutPhases();
+
+  expect(host.phases.read(phaseId)?.state).toBe("finished");
+  expect(host.rollouts(threadId).phase).toMatchObject({
+    chip: "Reviews",
+    status: { buttons: ["review", "merge", "end"] },
+  });
+});
+
+it("R36 offers only End when an unknown send is held at the only Deliver lane", async () => {
+  const [search, storage] = targets;
+  const { host, threadId, phaseId } = await agreeHost({
+    forks: [firstGreen, fork(search), fork(storage), fork(extraFork)],
+    stage: "deliver",
+    first: true,
+    adjust(read) {
+      read.now = new Date(now + 6 * 60_000);
+      read.model.lanes.cap = 1;
+      if (read.model.phaseEvidence) read.model.phaseEvidence.laneLoad.cap = 1;
+    },
+  });
+  if (!phaseId) throw new Error("Missing phase.");
+  host.phases.recordIntent(phaseId, search.service, { ...delivery(search.repo), intentAt: now });
+  host.phases.recordResult(phaseId, search.service, { state: "unknown" });
+  await host.reconcileRolloutPhases();
+  const input = { threadId, phaseId, confirmation: "" as const };
+  const card = host.readPhase(input).raised?.card;
+  expect(card).toMatchObject({ kind: "stop", stop: { service: "search", code: "send-unknown" } });
+  if (card?.kind !== "stop") throw new Error("Missing stop.");
+  host.operatePhase("hold", { ...input, stopId: card.id });
+  await host.reconcileRolloutPhases();
+
+  expect(host.phases.read(phaseId)).toMatchObject({
+    state: "finished",
+    ledger: {
+      search: { state: "unknown" },
+      storage: { state: "left-out" },
+      extra: { state: "left-out" },
+    },
+  });
+  expect(host.rollouts(threadId).phase).toMatchObject({
+    chip: "Held",
+    status: { buttons: ["end"] },
+  });
+});
+
 async function pressed(spec: AgreeCase, button: PhaseButton) {
   const { host, threadId, phaseId } = await agreeHost(spec);
   if (button === "deliver" || button === "merge") host.raisePhase(threadId, button);
-  else if (phaseId)
+  else if (phaseId) {
+    const card = button === "end" ? host.readPhase({ threadId, phaseId }).raised?.card : undefined;
     host.operatePhase(button === "review" ? "end" : button, {
       threadId,
       phaseId,
       confirmation: "",
+      ...(card ? { stopId: card.id } : {}),
     });
-  else throw new Error(`${button} with no phase`);
+  } else throw new Error(`${button} with no phase`);
 }
 async function accepts(spec: AgreeCase, button: PhaseButton) {
   try {
@@ -3193,7 +3704,7 @@ async function agree(spec: AgreeCase) {
   }
   if (["Done", "Ended", "Superseded"].includes(chip)) {
     expect(status).toBeUndefined();
-    expect(view.open).toBeUndefined();
+    expect(!!view.open).toBe(chip === "Done" && host.phases.blocksSettlement(threadId));
   }
   if (chip === "Done" && counted) expect(counted.green).toBe(counted.taking);
   if (chip === "Ended" || chip === "Superseded") expect(view.read.each).toBeUndefined();
@@ -3206,9 +3717,9 @@ async function agree(spec: AgreeCase) {
   if (status?.working) expect(status.text).toMatch(/^[1-9]/u);
   if (sidebar.endsWith("all approved") || status?.text === "every pull request is approved.")
     expect(counted?.notRead).toBe(0);
-  if (view.open) expect(status?.buttons.length).toBeGreaterThan(0);
+  if (view.open && chip !== "Done") expect(status?.buttons.length).toBeGreaterThan(0);
   if (status?.word === "Watching") expect(status.buttons).not.toContain("deliver");
-  if (status?.buttons.includes("deliver")) expect(chip).toBe("Not started");
+  if (status?.buttons.includes("deliver")) expect(["Not started", "Reviews"]).toContain(chip);
   if (status && chip === "Not started")
     expect(status.buttons.includes("deliver")).toBe(await accepts(spec, "deliver"));
   if (
@@ -3349,7 +3860,11 @@ it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
     },
     (view) => {
       expect(view.chip).toBe("Reviews");
-      expect(view.status).toMatchObject({ word: "Waiting on you", buttons: ["merge", "end"] });
+      expect(view.status).toMatchObject({
+        word: "Waiting on you",
+        text: `search is green on ${commit.label} · storage can merge.`,
+        buttons: ["merge", "end"],
+      });
       expect(Object.values(view.rows).map((row) => row.status)).not.toContainEqual(
         expect.stringMatching(/^waits for/u),
       );
@@ -3547,6 +4062,17 @@ it("agrees with the host: a paused rollout with no read model still offers End",
     buttons: ["end"],
   });
   host.operatePhase("end", { threadId, phaseId, confirmation: "" });
+});
+
+it("offers another Start delivery after an incomplete Deliver finishes", async () => {
+  const { host, threadId } = await agreeHost({ forks: pair("green", "needs"), stage: "finished" });
+  expect(host.rollouts(threadId).phase?.status).toMatchObject({
+    word: "Waiting on you",
+    buttons: ["deliver", "end"],
+  });
+  expect(host.raisePhase(threadId, "deliver").targets.map(({ service }) => service)).toEqual([
+    "storage",
+  ]);
 });
 
 it("agrees with the host: a settled thread with no phase offers no Start delivery", async () => {

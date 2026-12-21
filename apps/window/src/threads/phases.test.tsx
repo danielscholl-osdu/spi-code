@@ -111,7 +111,8 @@ const changed = (sequence: number, phaseId: string, action = "raised"): ThreadWi
     by: "SPI Code",
   }) as ThreadWireEvent;
 const stopCard: StopCard = {
-  id: "s1",
+  id: "stop1",
+  phaseId: "p2",
   threadId: "t1",
   commit,
   kind: "stop",
@@ -131,6 +132,7 @@ const stopCard: StopCard = {
 };
 const newerCard: NewerCard = {
   id: "n1",
+  phaseId: "p2",
   threadId: "t1",
   commit,
   kind: "newer-commit",
@@ -890,21 +892,89 @@ it("redraws an approved phase with its ledger from the read, with nothing to dec
   expect(all("button", strip() ?? container)).toEqual([]);
 });
 
+it.each(["runs not read.", "SYNC_MODE not read."])(
+  "keeps internal send checks out of the card: %s",
+  async (fact) => {
+    const card: StopCard = {
+      ...stopCard,
+      phaseId: deliver.id,
+      phaseKind: "deliver",
+      failedJob: undefined,
+      rerunUrl: undefined,
+      revertUrl: undefined,
+      stop: {
+        id: stopCard.id,
+        at: commit.at,
+        service: "storage",
+        repo: "o/storage",
+        code: "step-limit",
+        step: "binding",
+        fact,
+      },
+      ways: ["keep-waiting", "hold", "end"],
+    };
+    await mount((h) =>
+      h.on("thread.phase.read", () => [
+        "thread.phase.read-result",
+        {
+          ...result(phase(deliver, "active")),
+          raised: { card, stop: { waiting: 0, others: 1, after: [] } },
+        },
+      ]),
+    );
+    const text = strip()?.textContent;
+    expect(text).toContain("GitHub could not finish checking whether this send can go ahead.");
+    expect(text).not.toContain(fact);
+    expect(text).not.toContain("0 forks wait");
+    expect(text).toContain("The other one gets its pull request");
+  },
+);
+
+it("shows no merge re-run explanation on a Deliver stop", async () => {
+  await mount((h) =>
+    h.on("thread.phase.read", () => [
+      "thread.phase.read-result",
+      {
+        ...result(phase(deliver, "active")),
+        raised: {
+          card: { ...stopCard, phaseId: deliver.id, phaseKind: "deliver" },
+          stop: { waiting: 0, others: 0, after: [] },
+        },
+      },
+    ]),
+  );
+  expect(strip()?.textContent).toContain("storage failed CI on main");
+  expect(strip()?.textContent).not.toContain("If a re-run of this merge commit");
+});
+
 it("draws the stop and newer commit cards and sends each way once, even on a double click", async () => {
+  let live: typeof stopCard | typeof newerCard | undefined = stopCard;
   await mount((h) => {
     h.on("thread.phase.read", () => [
       "thread.phase.read-result",
-      result(phase(merge, "paused"), mergeWords),
+      {
+        ...result(phase(merge, "paused"), mergeWords),
+        ...(live
+          ? {
+              raised:
+                live.kind === "stop"
+                  ? { card: live, stop: { waiting: 8, others: 7, after: ["search"] } }
+                  : { card: live, openPrs: 6 },
+            }
+          : {}),
+      },
     ]);
-    for (const type of ["thread.phase.hold", "thread.phase.end", "thread.phase.supersede"] as const)
-      h.on(type, () => ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }]);
-  });
-  await act(async () => {
-    threadStore.setState({ phaseCards: { t1: raisedCards } });
+    h.on("thread.phase.hold", () => {
+      live = newerCard;
+      return ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }];
+    });
+    h.on("thread.phase.supersede", () => {
+      live = undefined;
+      return ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }];
+    });
   });
   const stop = strip()?.querySelector<HTMLElement>('[data-phase-card="stop"]');
-  const newerView = strip()?.querySelector<HTMLElement>('[data-phase-card="newer-commit"]');
-  if (!stop || !newerView) throw new Error("No stop or newer commit card");
+  if (!stop) throw new Error("No stop card");
   expect(lines(stop)).toEqual([
     "storage failed CI on main",
     "Failed job: Deploy, timed out after 30 min waiting for the environment. Nothing more is sent. 8 approved pull requests wait.",
@@ -928,6 +998,13 @@ it("draws the stop and newer commit cards and sends each way once, even on a dou
     ),
   ).toEqual([]);
 
+  host.later();
+  await click(button("Hold storage, carry on", stop), 2);
+  expect(button("End rollout", stop)?.disabled).toBe(true);
+  await host.flush();
+  const newerView = strip()?.querySelector<HTMLElement>('[data-phase-card="newer-commit"]');
+  if (!newerView) throw new Error("No newer commit card");
+  expect(strip()?.querySelector('[data-phase-card="stop"]')).toBeNull();
   expect(lines(newerView)).toEqual([
     "A newer template commit, 8be41d0, is on osdu-spi",
     `Nothing more is sent. Your start cards cover 3fa9c21 only. The scheduled sync at ${dayClock(sync.at)} rebuilds every open pull request on 8be41d0, which dismisses its approval.`,
@@ -939,39 +1016,34 @@ it("draws the stop and newer commit cards and sends each way once, even on a dou
   ]);
 
   host.later();
-  await click(button("Hold storage, carry on", stop), 2);
-  expect(button("End rollout", stop)?.disabled).toBe(true);
   await click(button("Move to 8be41d0", newerView), 2);
   await host.flush();
-  host.later();
-  await click(button("End rollout", newerView), 2);
-  await click(button("Finish 3fa9c21 first", newerView), 2);
-  await host.flush();
-  expect(button("Finish 3fa9c21 first", newerView)?.disabled).toBe(true);
+  expect(strip()?.querySelector('[data-phase-card="newer-commit"]')).toBeNull();
   const ways = host.posted.filter(({ type }) => /^thread\.phase\.(hold|end|supersede)$/.test(type));
   expect(ways.map(({ type, payload }) => [type, payload])).toEqual([
     ["thread.phase.hold", { threadId: "t1", phaseId: "p2", confirmation: "", stopId: "stop1" }],
-    ["thread.phase.supersede", { threadId: "t1", phaseId: "p2", confirmation: "" }],
-    ["thread.phase.end", { threadId: "t1", phaseId: "p2", confirmation: "" }],
+    ["thread.phase.supersede", { threadId: "t1", phaseId: "p2", confirmation: "", stopId: "n1" }],
   ]);
-  const hold = button("Hold storage, carry on", stop);
-  expect(
-    document.getElementById(hold?.getAttribute("aria-describedby") ?? "")?.textContent,
-  ).toMatch(/^The other 7 are merged/);
 });
 
-it("announces a refused way and leaves its card in place", async () => {
+it("keeps a refused or mismatched way on its card and refuses out-of-repository links", async () => {
+  const card = {
+    ...stopCard,
+    rerunUrl: "https://github.com/o/storage-other/actions/runs/9",
+    revertUrl: "https://github.com/o/storage/../other/pull/118",
+  };
   await mount((h) => {
     h.on("thread.phase.read", () => [
       "thread.phase.read-result",
-      result(phase(merge, "paused"), mergeWords),
+      { ...result(phase(merge, "paused"), mergeWords), raised: { card } },
     ]);
     h.on("thread.phase.hold", () => refuse("This stop is no longer current."));
-  });
-  await act(async () => {
-    threadStore.setState({ phaseCards: { t1: [{ card: stopCard }] } });
+    h.on("thread.phase.end", () => ["thread.phase.changed", { threadId: "t1", phaseId: "p1" }]);
   });
   const stop = strip()?.querySelector<HTMLElement>('[data-phase-card="stop"]');
+  expect(all(".thread-card-link", stop ?? container).map((b) => b.textContent)).toEqual([
+    "CI run ↗",
+  ]);
   expect(lines(stop ?? null)[1]).toBe(
     "Failed job: Deploy, timed out after 30 min waiting for the environment. Nothing more is sent. How many wait was not read.",
   );
@@ -980,6 +1052,10 @@ it("announces a refused way and leaves its card in place", async () => {
     "This stop is no longer current.",
   );
   expect(button("Hold storage, carry on", stop ?? container)?.disabled).toBe(false);
+  await click(button("End rollout", stop ?? container));
+  expect(stop?.querySelector('.thread-card-refusal[role="status"]')?.textContent).toBe(
+    "This rollout reply did not match the card.",
+  );
 });
 
 it("puts a live Approve, Decline or way only in the rollout thread's strip", async () => {

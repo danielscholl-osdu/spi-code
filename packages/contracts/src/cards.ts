@@ -128,7 +128,8 @@ export const PhaseStopSchema = z.discriminatedUnion("code", [
   z.strictObject({
     ...phaseStop,
     code: z.literal("step-limit"),
-    step: z.enum(["sync", "checks", "main"]),
+    step: z.enum(["sync", "checks", "main", "read", "binding"]),
+    fact: id.optional(),
     number: z.int().positive().optional(),
   }),
   z.strictObject({ ...phaseStop, code: z.literal("send-unknown") }),
@@ -139,8 +140,12 @@ export const PhaseCardSchema = z.union([
   z.strictObject({
     ...phaseCard,
     kind: z.literal("stop"),
+    phaseId: id,
     stop: PhaseStopSchema,
     failedJob: id.optional(),
+    failedStep: id.optional(),
+    failureReason: id.optional(),
+    phaseKind: z.enum(["deliver", "merge"]).optional(),
     ways: z.array(z.enum(["hold", "end", "keep-waiting", "read-again"])),
     rerunUrl: https.optional(),
     revertUrl: https.optional(),
@@ -148,6 +153,7 @@ export const PhaseCardSchema = z.union([
   z.strictObject({
     ...phaseCard,
     kind: z.literal("newer-commit"),
+    phaseId: id,
     newer: phaseCommit,
     ways: z.array(z.enum(["move-to", "finish-first", "end"])),
   }),
@@ -165,6 +171,9 @@ export const PhaseActionSchema = z.enum([
   "pause",
   "resume",
   "hold",
+  "keep-waiting",
+  "read-again",
+  "finish-first",
   "end",
   "supersede",
   "finished",
@@ -173,6 +182,7 @@ export const PhaseActionSchema = z.enum([
 export const PhaseReadSchema = z.strictObject({ threadId: id, phaseId: id });
 export const PhaseOperatorSchema = PhaseReadSchema.extend({
   confirmation: z.literal(""),
+  stopId: id.optional(),
 });
 export const PhaseHoldSchema = PhaseOperatorSchema.extend({ stopId: id });
 export const PhaseDecisionSchema = PhaseOperatorSchema.extend({
@@ -184,8 +194,22 @@ export const PhaseReplySchema = z.strictObject({
   threadId: id,
   phaseId: id,
   card: PhaseCardSchema.optional(),
+  openedThreadId: id.optional(),
 });
 
+const notRead = z.literal("not-read");
+const countOrUnread = z.union([z.int().nonnegative(), notRead]);
+export const RaisedPhaseCardSchema = z.strictObject({
+  card: PhaseCardSchema,
+  stop: z
+    .strictObject({
+      waiting: countOrUnread,
+      others: countOrUnread,
+      after: z.union([z.array(id), notRead]),
+    })
+    .optional(),
+  openPrs: countOrUnread.optional(),
+});
 export const PhaseRetirementSchema = z.union([
   z.strictObject({ code: z.literal("held"), forks: z.array(id) }),
   z.strictObject({ code: z.literal("other-commit"), marker: id }),
@@ -202,7 +226,6 @@ export const PhaseRetirementSchema = z.union([
     ]),
   }),
 ]);
-const notRead = z.literal("not-read");
 const phaseEdge = z.strictObject({ service: id, after: z.array(id).min(1) });
 /** What a start card says from the live plan: worked out by the host, never by the window. */
 export const PhaseWordsSchema = z.strictObject({
@@ -252,6 +275,7 @@ export const PhaseReadResultSchema = PhaseReadSchema.extend({
     supersededBy: commitSha.optional(),
   }),
   words: PhaseWordsSchema.optional(),
+  raised: RaisedPhaseCardSchema.optional(),
 });
 
 export type PhaseStartCard = z.infer<typeof PhaseStartCardSchema>;
