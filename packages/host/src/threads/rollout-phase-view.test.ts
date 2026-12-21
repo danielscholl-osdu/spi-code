@@ -640,6 +640,10 @@ describe("the rollout thread's phase, line by line", () => {
               id: service,
             })),
           ],
+          waitsOn: ["legal", "schema", "file", "storage", "indexer"].map((service) => ({
+            service,
+            stage: true,
+          })),
         }),
         forks: [
           ...["legal", "schema", "file"].map((s) => fork(s, { sync: "active" })),
@@ -675,6 +679,7 @@ describe("the rollout thread's phase, line by line", () => {
         plan: plan({
           waiting: [{ target: t("file"), reason: { code: "checks-running" } }],
           waits: [{ ...t("file"), step: "checks", id: "file" }],
+          waitsOn: [{ service: "file", stage: true }],
         }),
       }),
     );
@@ -858,6 +863,9 @@ describe("the rollout thread's phase, line by line", () => {
             waiting: ["a", "b"].map((s) => ({ target: t(s), reason: { code: "sent" as const } })),
             mergeBatch: ["a", "b"],
             waits: ["a", "b"].map((s) => ({ ...t(s), step: "read", id: s })),
+            ...(kind === "deliver"
+              ? { waitsOn: ["a", "b"].map((service) => ({ service, stage: false })) }
+              : {}),
           }),
           history: { pausedBy: "you" },
         }),

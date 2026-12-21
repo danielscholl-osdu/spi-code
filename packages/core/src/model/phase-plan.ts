@@ -143,6 +143,7 @@ export interface PhasePlan {
   firstPending?: string;
   mergeBatch: string[];
   waits: PhaseWait[];
+  waitsOn?: { service: string; stage: boolean }[];
   finishable: boolean;
   mainSettled: { service: string; how: "green" | "unvalidated" }[];
   counts: {
@@ -786,11 +787,6 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const mainSettled = facts.flatMap((f) =>
     f.green && f.settlement?.state === "settled" && !unsettledMerges(f.fork.service, f, true)
       ? [{ service: f.fork.service, how: f.settlement.how }] : []);
-  const waitsOn = new Set(targets.flatMap((target) => {
-    const decision = decisions.get(target.service);
-    return decision?.reason && decision.alive && !held.has(target.service) ? [target.service] : [];
-  }));
-  if (singleFirst && watching(singleFirst.service)) waitsOn.add(singleFirst.service);
   const waits: PhaseWait[] = [];
   const observe = (target: DeliveryTarget, step: PhaseWait["step"], key: string,
     details: Omit<PhaseWait, keyof DeliveryTarget | "id" | "step"> = {}) => {
@@ -806,13 +802,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       observe(fork, "read", "fork", { fact: "The fork could not be read." });
     if (data?.sync === "active")
       observe(fork, "sync", data.syncUrl ?? "active", { url: data.syncUrl });
-    if (
-      f.carries &&
-      pr &&
-      (pr.state ?? "OPEN") === "OPEN" &&
-      f.checks === "pending" &&
-      latestChecks(pr.checks).some((check) => check.workflow && RUNNING_CHECK.has(check.status))
-    ) {
+    if (f.carries && pr && f.checks === "pending") {
       const validation = currentValidation(pr);
       observe(fork, "checks", `${pr.headSha}:${validation?.runId ?? "pending"}`, {
         number: pr.number,
@@ -836,30 +826,36 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     }
   }
   for (const t of targets) {
-    if (!waitsOn.has(t.service)) continue;
-    if (!byName.has(t.service)) observe(t, "read", "fork", { fact: "The fork could not be read." });
+    if (held.has(t.service)) continue;
+    if (!byName.has(t.service))
+      observe(t, "read", "fork", { fact: "The fork could not be read." });
     if (hasHead(t) && unsettledMerges(t.service, byName.get(t.service), true) &&
         !waits.some((wait) => wait.service === t.service && wait.step === "main") &&
         (ledger(t.service) === "sent" || ledger(t.service) === "applied"))
       observe(t, "main", t.headSha, { fact: "CI on main for the merge was not read." });
-    if (!waits.some(({ service }) => service === t.service)) {
-      const entry = phase.ledger[t.service];
-      observe(t, "read", "plan", {
-        ...(entry?.state === "unknown" ? { since: entry.sentAt } : {}),
-      });
-    }
   }
-  if (singleFirst && waitsOn.has(singleFirst.service) &&
-      !waits.some(({ service }) => service === singleFirst.service)) {
-    const entry = singleFirst.delivery;
-    observe(singleFirst, "read", "plan", {
-      ...(entry.state === "unknown" ? { since: entry.sentAt } : {}),
-    });
+  const displayWaits = phase.kind === "deliver" ? new Set(targets.flatMap((target) => {
+    const decision = decisions.get(target.service);
+    return decision?.reason && decision.alive && !held.has(target.service) ? [target.service] : [];
+  })) : undefined;
+  if (displayWaits && singleFirst && watching(singleFirst.service)) {
+    displayWaits.add(singleFirst.service);
   }
+  const staged = new Set(facts.flatMap((f) => {
+    const { fork, data, pr } = f;
+    if (data?.sync === "active") return [fork.service];
+    return f.carries && pr && (pr.state ?? "OPEN") === "OPEN" && f.checks === "pending" &&
+        latestChecks(pr.checks).some((check) => check.workflow && RUNNING_CHECK.has(check.status))
+      ? [fork.service]
+      : [];
+  }));
   return {
     send, waiting, word, gate: showNewer ?? gate, stops,
     finished: finished && !showNewer, order: applies, counts, mainSettled, waits, finishable,
     mergeBatch: phase.kind === "merge" ? [...batch] : [],
+    ...(displayWaits ? {
+      waitsOn: [...displayWaits].map((service) => ({ service, stage: staged.has(service) })),
+    } : {}),
     ...(first && !through(first) ? { firstPending: first } : {}),
     ...(first && !through(first) && send[0]?.service === first ? { firstAlone: first } : {}),
     ...(singleFirst ? { singleFirst: singleFirst.service } : {}),
