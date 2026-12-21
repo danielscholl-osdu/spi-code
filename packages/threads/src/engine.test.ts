@@ -777,6 +777,47 @@ it("runs two durable queued messages in their original send order", async () => 
   database.close();
 });
 
+it("starts the operator before a stopped host runtime drains and keeps the queued message on late completion", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "template", rollout: "a".repeat(40) });
+  const wake = engine.startHostTurn(id, { prompt: "Report the stop" });
+  const report = await turn();
+  report.events.toolStarted({ callId: "read", name: "read_run_log", kind: "tool", arguments: {} });
+
+  const first = engine.send(id, { prompt: "First" });
+  const second = engine.send(id, { prompt: "Second" });
+  const operator = await turn(1);
+  expect(operator.input.message.prompt).toBe("First");
+  expect(report.input.signal.reason).toBe("operator");
+  report.events.delta("Late report");
+  report.events.toolFinished({ callId: "read", outcome: "completed", result: "Late result" });
+  report.finish();
+  await expect(wake).resolves.toBe("stopped");
+  expect(engine.activeTurnCount()).toBe(1);
+  expect(engine.read(id).turns[0]).toMatchObject({
+    outcome: "stopped",
+    text: "",
+    tools: [{ end: { type: "tool.cancelled" } }],
+  });
+  operator.finish();
+  const next = await turn(2);
+  expect(next.input.message.prompt).toBe("Second");
+  next.finish();
+  await expect(Promise.all([first, second])).resolves.toEqual(["completed", "completed"]);
+  const reopened = harness(database);
+  expect(reopened.engine.read(id).messages.map(({ message }) => message.prompt)).toEqual([
+    "First",
+    "Second",
+  ]);
+  expect(reopened.engine.read(id).turns.map(({ outcome }) => outcome)).toEqual([
+    "stopped",
+    "completed",
+    "completed",
+  ]);
+  expect(reopened.runtime.run).not.toHaveBeenCalled();
+  database.close();
+});
+
 it("keeps a tool running for 400 seconds and journals its arguments, result, size and duration", async () => {
   vi.useFakeTimers();
   const { engine, turn, database } = harness();

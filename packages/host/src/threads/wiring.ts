@@ -233,15 +233,15 @@ export function openThreadHost(options: ThreadHostOptions) {
     engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
       workspace: {
-        async resolve({ threadId, thread, signal }, preparation): Promise<AskingTurnWorkspace> {
+        async resolve(
+          { threadId, thread, signal, host },
+          preparation,
+        ): Promise<AskingTurnWorkspace> {
           const scope = scopes.lookup(thread.scope);
           if (!scope) throw new Error("Thread scope is unavailable.");
           const git = await options.git();
           workspaces ??= options.workspaces(git);
-          const landsIn =
-            phasesEnabled && thread.scope === "template" && thread.rollout
-              ? undefined
-              : thread.landsIn;
+          const landsIn = host ? undefined : thread.landsIn;
           const prepared = await workspaces.prepareThread(db, scope, threadId, landsIn, {
             signal,
             onPrepare: ({ phase, operation }) =>
@@ -521,6 +521,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         return {
           ...shown,
           ...(stored ? { stored } : {}),
+          ...(options.env.SPI_CODE_ROLLOUT === "0" ? { mergeDisabled: true as const } : {}),
         };
       },
       events: (id) => engine.eventsSince(id, 0),
@@ -530,16 +531,23 @@ export function openThreadHost(options: ThreadHostOptions) {
         refreshPhaseSending();
         options.onThreadsChanged?.();
       },
-      async log(stop, signal) {
+      failedJobs(stops) {
         const evidence = latestPhase();
-        if (!evidence?.targetRead) return "GitHub was not read. No failed-job log was read.";
-        const { job } = failedJob(evidence, stop);
-        if (!job) return "The failed job was not read.";
-        const log = await readRolloutJobLog(cardExec, stop.repo, job, signal, (text) =>
-          modelRedactor.text(profiles.journal.text(text)),
+        if (!evidence?.targetRead) return;
+        return stops.flatMap((stop) => {
+          const { job } = failedJob(evidence, stop);
+          return job ? [{ stop, job }] : [];
+        });
+      },
+      log(stop, job, budget) {
+        return readRolloutJobLog(
+          cardExec,
+          stop.repo,
+          job,
+          cardAbort.signal,
+          (text) => modelRedactor.text(profiles.journal.text(text)),
+          budget,
         );
-        if (!rolloutTools.enabled() || signal.aborted) return "Not available in this rollout turn.";
-        return log;
       },
       redact: spiRedactor.value,
     };

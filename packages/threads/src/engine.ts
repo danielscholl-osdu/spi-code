@@ -39,6 +39,7 @@ interface PendingMessage {
 
 interface RunningTurn {
   turn: TimelineTurn;
+  host?: true;
   controller: AbortController;
   approvals: Map<string, PendingApproval>;
   assistant: ReturnType<JournalOutputRedactor["assistantText"]>;
@@ -279,9 +280,14 @@ export class ThreadEngine<Tool> {
     const input = structuredClone(message);
     const { text } = this.redactor;
     const { prompt, attachments, model, reasoningEffort } = input;
+    const wake = this.running.get(id);
+    const interrupted = wake?.host && wake.turn.outcome === "running" ? wake : undefined;
     this.record(
       id,
       [
+        ...(interrupted
+          ? this.finishEntries(interrupted, { outcome: "stopped", reason: "operator" })
+          : []),
         {
           type: "message.sent",
           messageId,
@@ -302,6 +308,10 @@ export class ThreadEngine<Tool> {
       ],
       recorded,
     );
+    if (wake?.host) {
+      this.running.delete(id);
+      this.abort(wake, "operator");
+    }
     return new Promise((resolve, reject) => {
       const queue = this.queues.get(id) ?? [];
       queue.push({ id: messageId, message: input, resolve, reject });
@@ -640,6 +650,7 @@ export class ThreadEngine<Tool> {
     });
     const running: RunningTurn = {
       turn,
+      ...(pending.host ? { host: pending.host } : {}),
       controller: new AbortController(),
       approvals: new Map(),
       assistant: this.redactor.assistantText(),
@@ -649,14 +660,17 @@ export class ThreadEngine<Tool> {
     if (pending.stopped) this.abort(running, "operator");
     void done.then(
       (outcome) => {
-        this.running.delete(id);
+        const current = this.running.get(id) === running;
+        if (current) this.running.delete(id);
         pending.resolve(outcome);
-        this.startNext(timeline);
+        if (current) this.startNext(timeline);
       },
       (error) => {
         this.releaseApprovals(running);
-        this.running.delete(id);
-        this.rejectQueue(id, error);
+        if (this.running.get(id) === running) {
+          this.running.delete(id);
+          this.rejectQueue(id, error);
+        }
         pending.reject(error);
       },
     );

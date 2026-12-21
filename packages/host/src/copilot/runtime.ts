@@ -394,13 +394,14 @@ export class CopilotRuntime {
     throw error;
   }
 
-  private async openSession<T>(operation: () => Promise<T>): Promise<T> {
+  private async openSession<T>(operation: () => Promise<T>, transient = false): Promise<T> {
     try {
       const session = await operation();
       this.shutdown.signal.throwIfAborted();
       return session;
     } catch (error) {
-      if (error instanceof RuntimeOpenTimeout) return this.failedOpen(error, error.message);
+      if (!transient && error instanceof RuntimeOpenTimeout)
+        return this.failedOpen(error, error.message);
       throw error;
     }
   }
@@ -532,37 +533,43 @@ export class CopilotRuntime {
     let registered = false;
     // A forced stop retires the client through the runtime, so its Packages link goes with it.
     const forceStop = async () => {
+      if (options.transient) {
+        console.error("Could not disconnect the rollout's Copilot report session.");
+        return;
+      }
       if (opened && this.threadSessions.get(opened.sessionId) === opened)
         this.threadSessions.delete(opened.sessionId);
       if (this.client === client) await this.disposeClient(true);
       else await client.forceStop();
     };
     try {
-      opened = await this.openSession(() =>
-        openSandboxedThread(
-          client,
-          token,
-          canonical,
-          {
-            canaryRoot,
-            tempPath: this.threadRuntimeTemp,
-            sessionState: join(this.options.appDataDir, "copilot", "session-state"),
-            ...(prepared.packages ? { packages: prepared.packages } : {}),
-          },
-          options,
-          () => !released && this.client === client && connected(client),
-          (operation) =>
-            this.serialize(async () => {
-              await this.acquire("thread");
-            })
-              .then(() => operation())
-              .catch((error: unknown) => {
-                throw redactError(error, new Set([token]));
-              }),
-          process.platform,
-          this.shutdown.signal,
-          confined ? forceStop : undefined,
-        ),
+      opened = await this.openSession(
+        () =>
+          openSandboxedThread(
+            client,
+            token,
+            canonical,
+            {
+              canaryRoot,
+              tempPath: this.threadRuntimeTemp,
+              sessionState: join(this.options.appDataDir, "copilot", "session-state"),
+              ...(prepared.packages ? { packages: prepared.packages } : {}),
+            },
+            options,
+            () => !released && this.client === client && connected(client),
+            (operation) =>
+              this.serialize(async () => {
+                await this.acquire("thread");
+              })
+                .then(() => operation())
+                .catch((error: unknown) => {
+                  throw redactError(error, new Set([token]));
+                }),
+            process.platform,
+            this.shutdown.signal,
+            confined || options.transient ? forceStop : undefined,
+          ),
+        options.transient,
       );
       this.shutdown.signal.throwIfAborted();
       if (this.client !== client || !connected(client))
@@ -607,6 +614,15 @@ export class CopilotRuntime {
       send: thread.send,
       release: () => {
         released = true;
+        if (options.transient)
+          return thread.release().finally(() =>
+            this.serialize(async () => {
+              if (this.threadSessions.get(thread.sessionId) === thread)
+                this.threadSessions.delete(thread.sessionId);
+              if (confined) await this.unlinkWhenIdle(client);
+              else this.retireWhenIdle(client);
+            }),
+          );
         return this.serialize(async () => {
           try {
             if (this.threadSessions.get(thread.sessionId) === thread) {
