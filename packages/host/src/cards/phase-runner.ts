@@ -4,7 +4,12 @@
 import type { Card } from "@spi-code/contracts";
 import { carriesTemplateTarget, type Exec, type PhasePlan, prVerdict } from "@spi-code/core";
 import { z } from "zod";
-import { currentPhasePlan, forkReadAfter, type PhaseEvidence } from "./phase-evidence.js";
+import {
+  currentPhasePlan,
+  forkReadAfter,
+  type PhaseEvidence,
+  singleDeliveries,
+} from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
 import type { PhaseStore } from "./phase-store.js";
 import type { CardStore } from "./store.js";
@@ -130,11 +135,24 @@ export class PhaseRunner {
     );
   }
 
-  private plan(evidence: PhaseEvidence, phase: Phase) {
-    return currentPhasePlan(evidence, phase, this.phases, [
-      ...this.cards.laneCharges(),
-      ...this.charges(evidence),
-    ]).plan;
+  view(evidence: PhaseEvidence, phase: Phase, charges: readonly string[] = [], except?: string) {
+    const singles = singleDeliveries(
+      evidence,
+      phase,
+      this.phases.get(phase.id)?.leftOut ?? [],
+      this.cards,
+      except,
+    );
+    return currentPhasePlan(evidence, phase, this.phases, charges, singles);
+  }
+
+  private plan(evidence: PhaseEvidence, phase: Phase, except?: string) {
+    return this.view(
+      evidence,
+      phase,
+      [...this.cards.laneCharges(), ...this.charges(evidence)],
+      except,
+    ).plan;
   }
 
   private failed(id: string, service: string, reason: string) {
@@ -184,11 +202,25 @@ export class PhaseRunner {
     if (!phase.authorization || phase.kind !== "deliver") return;
     this.sendNotes(phase);
     const failed: string[] = [];
+    let singleFailure: string | undefined;
     for (const { service } of phase.targets) {
       const attempt = this.phases.attempt(phase.id, service);
       if (attempt?.state === "failed") {
         failed.push(service);
         if (attempt.outcome?.reason) this.failed(phase.id, service, attempt.outcome.reason);
+      }
+    }
+    if (plan.singleFirst) {
+      const single = singleDeliveries(
+        evidence,
+        phase,
+        this.phases.get(phase.id)?.leftOut ?? [],
+        this.cards,
+      ).get(plan.singleFirst);
+      if (single?.state === "failed") {
+        failed.push(plan.singleFirst);
+        singleFailure = single.reason ?? "The single-fork card did not send.";
+        this.failed(phase.id, plan.singleFirst, singleFailure);
       }
     }
     const model = evidence?.model;
@@ -271,7 +303,7 @@ export class PhaseRunner {
         phase.id,
         "delivery-done",
         failed.length
-          ? `Delivery ended. Failed: ${failed.join(", ")}.${notSent.length ? ` Not sent because of these failures: ${notSent.join(", ")}.` : ""} ${open}`
+          ? `Delivery ended. Failed: ${failed.join(", ")}.${singleFailure ? ` ${singleFailure.replace(/\.?$/u, ".")}` : ""}${notSent.length ? ` Not sent because of these failures: ${notSent.join(", ")}.` : ""} ${open}`
           : `${named && namedOpen === named ? "Delivery done." : "Delivery ended."} ${open}`,
         "done",
       );
@@ -455,26 +487,30 @@ export class PhaseRunner {
         (phase.state !== "active" && phase.state !== "paused")
       )
         continue;
-      const gate = this.plan(evidence, phase).gate;
+      const gate = this.plan(evidence, phase, card.id).gate;
       if (gate && gate.code !== "inactive") return `Not now: ${waitWords(gate)}.`;
       if (phase.state === "paused") return "Not now: the rollout is paused.";
       if (card.tool !== "sync_template") continue;
       const fork = evidence?.model?.forks.find(({ repo }) => repo === card.target.repo);
       if (!fork) return "Not now: SPI Code couldn't read this fork.";
       const { service, repo } = fork;
-      const plan = this.plan(evidence, {
-        ...phase,
-        targets: [...phase.targets.filter((t) => t.service !== service), { service, repo }],
-        ledger: {
-          ...Object.fromEntries(
-            Object.entries(phase.ledger).map(([name, entry]) => [
-              name,
-              entry?.state === "pending" ? { state: "left-out" } : entry,
-            ]),
-          ),
-          [service]: { state: "pending" },
+      const plan = this.plan(
+        evidence,
+        {
+          ...phase,
+          targets: [...phase.targets.filter((t) => t.service !== service), { service, repo }],
+          ledger: {
+            ...Object.fromEntries(
+              Object.entries(phase.ledger).map(([name, entry]) => [
+                name,
+                entry?.state === "pending" ? { state: "left-out" } : entry,
+              ]),
+            ),
+            [service]: { state: "pending" },
+          },
         },
-      });
+        card.id,
+      );
       if (plan.send.some((target) => target.service === service)) continue;
       const why = plan.waiting.find((entry) => entry.target.service === service)?.reason;
       return `Not now: ${waitWords(why)}.`;
@@ -494,6 +530,7 @@ export class PhaseRunner {
         latest,
         this.signal,
         (evidence, phase, plan) => this.observe(evidence, phase, plan),
+        (evidence, phase) => this.view(evidence, phase),
       );
       await reconcileCards?.();
       return phases;

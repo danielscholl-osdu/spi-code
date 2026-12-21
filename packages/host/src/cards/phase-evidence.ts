@@ -3,18 +3,23 @@
 
 import {
   buildModel,
+  carriesTemplateTarget,
   envelopeOf,
   type PhasePlanInput,
   type PhaseStop,
   planRolloutPhase,
   projectTemplateMerges,
   type ReadRecord,
+  type SingleDelivery,
   type StartedRolloutPhase,
   SWEEP_MS,
   TEMPLATE_REPO,
+  templateDispatchRunId,
+  templatePosition,
 } from "@spi-code/core";
 import type { SavedSweep } from "../threads/context/sweep.js";
 import type { PhaseDraft, PhaseStore } from "./phase-store.js";
+import type { CardStore } from "./store.js";
 
 export function phaseEvidence(saved: SavedSweep | undefined) {
   const source = saved?.actionEvidence;
@@ -109,11 +114,118 @@ export function forkReadAfter(
   return start >= outcomeNotBefore && within(fork) && within(prs);
 }
 
+export function singleDeliveries(
+  evidence: PhaseEvidence,
+  phase: StartedRolloutPhase & { authorization?: { at: number } },
+  leftOut: NonNullable<PhaseDraft["leftOut"]>,
+  cards: CardStore,
+  except?: string,
+) {
+  const deliveries = new Map<string, SingleDelivery & { reason?: string }>();
+  const model = evidence?.model;
+  if (phase.kind !== "deliver" || !phase.authorization) return deliveries;
+  const template = model?.phaseEvidence && { ...model.phaseEvidence, target: phase.commit };
+  const forks = new Map(
+    [...leftOut, ...(phase.stops ?? []), ...(model?.forks ?? [])].map((fork) => [
+      fork.repo.toLowerCase(),
+      fork,
+    ]),
+  );
+  const intents = new Map(cards.listIntents().map((entry) => [entry.card.id, entry]));
+  const known = new Map(cards.listCards().map((card) => [card.id, card]));
+  for (const { card } of intents.values()) if (!known.has(card.id)) known.set(card.id, card);
+  for (const card of known.values()) {
+    if (card.id === except || card.tool !== "sync_template") continue;
+    const repo = card.target.repo.toLowerCase();
+    const fork = forks.get(repo);
+    if (!fork || phase.targets.some((target) => target.service === fork.service)) continue;
+    const { service } = fork;
+    const fact = "phaseEvidence" in fork ? fork.phaseEvidence : undefined;
+    const intent = intents.get(card.id)?.intent;
+    if (card.state === "unknown" && intent) {
+      const url = card.outcome?.runUrl;
+      deliveries.set(service, {
+        state: "unknown",
+        sentAt: new Date(intent.intentAt).toISOString(),
+        ...(url ? { url } : {}),
+      });
+      continue;
+    }
+    if (deliveries.get(service)?.state === "unknown") continue;
+    if (
+      !card.bindings.some(
+        ({ name, value }) => name === "templateTarget" && value === phase.commit.sha,
+      ) ||
+      !(
+        leftOut.some((entry) => entry.cardId === card.id) ||
+        (card.approvedAt !== undefined && card.approvedAt >= phase.authorization.at)
+      )
+    )
+      continue;
+    switch (card.state) {
+      case "waiting":
+      case "approved":
+        deliveries.set(service, { state: intent ? "sent" : "waiting" });
+        break;
+      case "executing":
+        deliveries.set(service, { state: "sent" });
+        break;
+      case "binding failed":
+      case "not applied":
+        deliveries.set(service, {
+          state: "failed",
+          reason: card.outcome?.reason ?? "The single-fork card did not send.",
+        });
+        break;
+      case "applied": {
+        const after = intent?.receipt?.sendEndedAt ?? intent?.intentAt;
+        if (
+          after === undefined ||
+          !evidence?.targetRead ||
+          !template ||
+          !fact?.prsRead ||
+          fact.sync !== "idle" ||
+          !forkReadAfter(evidence, fork.repo, after)
+        ) {
+          deliveries.set(service, { state: "sent" });
+          break;
+        }
+        const pr = fact.pr?.state === "OPEN" ? fact.pr : undefined;
+        const url = card.outcome?.runUrl;
+        const runId = url && templateDispatchRunId(fork.repo, url);
+        const completed =
+          runId &&
+          evidence.source.facts.runs.data?.[fork.repo]?.template.find(
+            (run) => run.id === runId && run.status === "completed",
+          );
+        if (
+          completed &&
+          !carriesTemplateTarget(template, fact.mainMarker) &&
+          !carriesTemplateTarget(template, pr?.headMarker) &&
+          templatePosition(template, fact.mainMarker) !== undefined &&
+          (!pr || templatePosition(template, pr.headMarker) !== undefined) &&
+          forkReadAfter(evidence, fork.repo, after, Date.parse(completed.updatedAt))
+        ) {
+          deliveries.set(service, {
+            state: "failed",
+            reason: `Sync Template ended${completed.conclusion ? ` (${completed.conclusion})` : ""} without a pull request or fork main on the rollout commit.`,
+          });
+        } else {
+          deliveries.set(service, { state: "applied" });
+        }
+        break;
+      }
+    }
+  }
+  return deliveries;
+}
+
 export function currentPhasePlan(
   evidence: PhaseEvidence,
   phase: StartedRolloutPhase & { id: string },
   store: PhaseStore,
   charges: readonly string[] = [],
+  singles?: ReadonlyMap<string, SingleDelivery>,
 ) {
   const ledger = Object.assign(Object.create(null), phase.ledger) as Record<
     string,
@@ -172,6 +284,14 @@ export function currentPhasePlan(
   }
   const stops = [
     ...(phase.stops ?? []).filter(({ code }) => code !== "send-unknown"),
+    ...(phase.stops ?? []).filter((stop) => {
+      const single = singles?.get(stop.service);
+      return (
+        stop.code === "send-unknown" &&
+        single?.state === "unknown" &&
+        stop.id === `${stop.repo}:unknown:${single.sentAt}`
+      );
+    }),
     ...unknown.values(),
   ];
   const current = {
@@ -182,7 +302,16 @@ export function currentPhasePlan(
       (hold) =>
         (phase.stops ?? []).every(
           (stop) => stop.id !== hold.stopId || stop.code !== "send-unknown",
-        ) || unknown.has(hold.stopId),
+        ) ||
+        unknown.has(hold.stopId) ||
+        [...candidates.values()].some(({ service, repo }) => {
+          const single = singles?.get(service);
+          return (
+            service === hold.service &&
+            single?.state === "unknown" &&
+            hold.stopId === `${repo}:unknown:${single.sentAt}`
+          );
+        }),
     ),
   };
   const crons = phase.targets.map(
@@ -233,6 +362,7 @@ export function currentPhasePlan(
     environment: evidence?.environment ?? "not-read",
     schedule,
     otherRollout: reservationsRead ? store.otherRollout(phase.commit.sha) : "not-read",
+    ...(singles ? { singleDeliveries: singles } : {}),
     phase: current,
   };
   const plan = planRolloutPhase(input);
@@ -264,6 +394,8 @@ export function phaseDraft(
   commitSha: string | undefined,
   kind: PhaseDraft["kind"],
   store: PhaseStore,
+  project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
+    currentPhasePlan(evidence, phase, store),
 ) {
   const model = evidence?.model;
   if (!evidence?.targetRead || !model || model.target.sha !== commitSha) return;
@@ -271,7 +403,7 @@ export function phaseDraft(
   const commit = { sha, label, at };
   const priorId = store.latestForCommit(sha);
   const previous = priorId ? store.read(priorId) : undefined;
-  const stops = previous ? currentPhasePlan(evidence, previous, store).stops : [];
+  const stops = previous ? project(evidence, previous).stops : [];
   const held = (previous?.held ?? []).filter((entry) =>
     stops.some(({ id }) => id === entry.stopId),
   );

@@ -24,6 +24,8 @@ export async function reconcilePhases(
     phase: NonNullable<ReturnType<PhaseStore["read"]>>,
     plan: PhasePlan,
   ) => void,
+  project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
+    currentPhasePlan(evidence, phase, store),
 ) {
   const reconciled = new Set<string>();
   const broken = new Set<string>();
@@ -118,11 +120,7 @@ export async function reconcilePhases(
     try {
       const phase = store.read(id);
       if (!phase) continue;
-      const { plan, stops } = currentPhasePlan(
-        evidence?.targetRead ? evidence : undefined,
-        phase,
-        store,
-      );
+      const { plan, stops } = project(evidence?.targetRead ? evidence : undefined, phase);
       store.updateStops(id, stops);
       observe?.(evidence, phase, plan);
       if (!evidence?.targetRead) continue;

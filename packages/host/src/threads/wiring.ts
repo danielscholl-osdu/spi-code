@@ -350,6 +350,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       hold: (card: Parameters<PhaseRunner["holdSingle"]>[0]) =>
         runner.holdSingle(card, latestPhase()),
     };
+    const projectPhase = (
+      evidence: ReturnType<typeof phaseEvidence>,
+      phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+    ) => runner?.view(evidence, phase) ?? currentPhasePlan(evidence, phase, phaseStore);
     const refreshPhaseSending = () => {
       if (runner) runner.refreshSending(latestPhase());
     };
@@ -371,6 +375,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             latest,
             cardAbort.signal,
             (evidence, phase, plan) => runner?.observe(evidence, phase, plan),
+            projectPhase,
           );
           if (!cardAbort.signal.aborted) {
             settleEndedPhases();
@@ -658,6 +663,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           engine.read(threadId).thread.rollout,
           kind,
           phaseStore,
+          projectPhase,
         );
         if (!computed) throw new Error("This rollout commit was not proved by the latest read.");
         const card = phaseStore.raise(threadId, computed.draft, computed.stops);
@@ -672,7 +678,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         const draft =
           card?.threadId === input.threadId && evidence?.targetRead
             ? evidence.model?.target.sha === sha
-              ? phaseDraft(evidence, sha, card.kind, phaseStore)?.draft
+              ? phaseDraft(evidence, sha, card.kind, phaseStore, projectPhase)?.draft
               : null
             : undefined;
         try {
@@ -686,7 +692,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
         const phase = phaseStore.read(input.phaseId);
         const evidence = latestPhase();
-        const view = phase && currentPhasePlan(evidence, phase, phaseStore);
+        const view = phase && projectPhase(evidence, phase);
         const newer = evidence?.targetRead ? evidence.model?.target.sha : undefined;
         const stop =
           action === "hold" &&
@@ -694,14 +700,10 @@ export function openThreadHost(options: ThreadHostOptions) {
           view?.stops.find(({ id }) => id === input.stopId);
         const retirements =
           phase && stop
-            ? currentPhasePlan(
-                evidence,
-                {
-                  ...phase,
-                  held: [...(phase.held ?? []), { service: stop.service, stopId: stop.id }],
-                },
-                phaseStore,
-              ).plan.waiting.filter(({ retire }) => retire?.code === "held")
+            ? projectPhase(evidence, {
+                ...phase,
+                held: [...(phase.held ?? []), { service: stop.service, stopId: stop.id }],
+              }).plan.waiting.filter(({ retire }) => retire?.code === "held")
             : [];
         phaseStore.operate(
           action,

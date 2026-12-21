@@ -28,6 +28,10 @@ export type PhaseLedgerEntry =
   | { state: "left-out"; reason?: PhaseRetirement }
   | { state: "unknown"; sentAt: string; url?: string };
 
+export type SingleDelivery =
+  | { state: "waiting" | "sent" | "applied" | "failed" }
+  | Extract<PhaseLedgerEntry, { state: "unknown" }>;
+
 export type PhaseStop = DeliveryTarget & {
   id: string;
   at: string;
@@ -67,6 +71,7 @@ export interface PhasePlanInput {
   targetRead: boolean;
   environment: "free" | "held" | "not-read";
   otherRollout: false | { commit: string } | "not-read";
+  singleDeliveries?: ReadonlyMap<string, SingleDelivery>;
   schedule: {
     crons: readonly string[] | undefined;
     currentReadAt?: string;
@@ -121,6 +126,7 @@ export interface PhasePlan {
   gate?: PhaseGate;
   stops: PhaseStop[];
   finished: boolean;
+  singleFirst?: string;
   counts: {
     taking: number;
     notRead: number;
@@ -227,6 +233,7 @@ function stopsOf(
   forks: readonly Fork[],
   named: ReadonlyMap<string, PhaseTarget>,
   now: number,
+  singleFirst?: DeliveryTarget & { delivery: SingleDelivery },
 ): PhaseStop[] {
   const raised = new Map<string, PhaseStop>();
   const add = (stop: PhaseStop) => {
@@ -277,8 +284,8 @@ function stopsOf(
   for (const { id, deadline, ...step } of phase.limits ?? []) {
     if (now >= Date.parse(deadline)) add({ ...step, id, code: "step-limit", at: deadline });
   }
-  for (const { service, repo } of named.values()) {
-    const entry = phase.ledger[service];
+  for (const { service, repo } of [...named.values(), ...(singleFirst ? [singleFirst] : [])]) {
+    const entry = singleFirst?.service === service ? singleFirst.delivery : phase.ledger[service];
     if (entry?.state === "unknown" && now - Date.parse(entry.sentAt) > 5 * MINUTE) {
       add({
         service, repo, id: `${repo}:unknown:${entry.sentAt}`, code: "send-unknown",
@@ -461,15 +468,39 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const held = new Set(phase.held?.map((h) => h.service));
   const heldBy = (service: string) => [service, ...order.get(service) ?? []].filter((f) => held.has(f));
   const ledger = (service: string) => phase.ledger[service]?.state;
+  const members = facts.filter((f) => f.member === "in");
+  const deploysRead = members.length === 0 ||
+    facts.some(({ fork: { service, borrow }, member }) => held.has(service)
+      ? (borrow.pr && borrow.proved.pr) || (borrow.merge && borrow.proved.merge)
+      : member === "in" && (borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge));
+  const unreadMember = facts.some((f) => f.member === "not-read" && !heldBy(f.fork.service).length);
+  const deploys = deploysRead || unreadMember;
+  const awaitingRead = !deploysRead && unreadMember;
+  const deliveryOf = (service: string) =>
+    phase.kind === "deliver" && !named.has(service) ? input.singleDeliveries?.get(service) : undefined;
+  const firstFact = deploys ? facts.find(({ fork: { service, repo, skip }, member, on }) => {
+    const delivery = deliveryOf(service);
+    if (member === "out" && !(delivery && on && skip !== "mirror")) return false;
+    return heldBy(service).every((before) => before === service && delivery?.state === "unknown" &&
+      phase.held?.some((h) => h.stopId === `${repo}:unknown:${delivery.sentAt}`));
+  }) : undefined;
+  const firstService = firstFact?.fork.service;
+  const firstDelivery = firstService && deliveryOf(firstService);
+  const singleFirst = firstFact && firstDelivery
+    ? { service: firstFact.fork.service, repo: firstFact.fork.repo, delivery: firstDelivery } : undefined;
+  const first = firstService && !heldBy(firstService).length ? firstService :
+    deploys ? facts.find((f) => f.member !== "out" && !heldBy(f.fork.service).length)?.fork.service : undefined;
+  const singleState = (service: string) => singleFirst?.service === service ? singleFirst.delivery.state : undefined;
   const sentDelivery = (service: string) => phase.kind === "deliver" && ledger(service) === "sent";
   const through = (service: string) => {
-    if (ledger(service) === "unknown" || sentDelivery(service)) return false;
+    const single = singleState(service);
+    if (ledger(service) === "unknown" || sentDelivery(service) || (single && single !== "applied"))
+      return false;
     const f = byName.get(service);
     if (!f || f.unread) return false;
     if (f.member === "out" && (!f.campaign || model?.target.sha === phase.commit.sha)) return true;
     return phase.kind === "merge" ? f.green : f.on || (f.carries && f.checks === "green");
   };
-  const members = facts.filter((f) => f.member === "in");
   const open = members.filter((f) => f.carries);
   const merged = members.filter((f) => f.on && f.campaign && f.historyRead);
   const counts = {
@@ -494,23 +525,17 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       !namedMergeSettled(f, target);
   };
   const done = read && !missing && counts.taking > 0 &&
+    (!singleFirst || heldBy(singleFirst.service).length > 0 || through(singleFirst.service)) &&
     !targets.some(({ service }) => sentDelivery(service) && !heldBy(service).length) &&
     facts.every((f) => !f.unread && !waitingForNamedMerge(f.fork.service, f) && ledger(f.fork.service) !== "unknown") &&
     counts.green === counts.taking;
-  const allStops = stopsOf(phase, facts, named, input.now.getTime());
+  const allStops = stopsOf(phase, facts, named, input.now.getTime(), singleFirst);
   const acknowledged = (stop: PhaseStop) =>
     phase.held?.some((h) => h.service === stop.service && h.stopId === stop.id) === true;
   const stops = allStops.filter((stop) => !acknowledged(stop));
   const newer = read && model.target.sha !== phase.commit.sha
     ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
   const load = model?.phaseEvidence?.laneLoad;
-  const deploysRead = members.length === 0 ||
-    facts.some(({ fork: { service, borrow }, member }) => held.has(service)
-      ? (borrow.pr && borrow.proved.pr) || (borrow.merge && borrow.proved.merge)
-      : member === "in" && (borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge));
-  const unreadMember = facts.some((f) => f.member === "not-read" && !heldBy(f.fork.service).length);
-  const deploys = deploysRead || unreadMember;
-  const awaitingRead = !deploysRead && unreadMember;
   const openPhase = phase.state === "active" || phase.state === "paused";
   const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
@@ -555,7 +580,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     const press = f.data?.mergePress;
     const waitingForMerge = waitingForNamedMerge(service, f);
     const unseenPress = !!press && !(f.campaign && Date.parse(f.campaign.at) >= Date.parse(press));
-    if (unseenPress || (waitingForMerge && settlement?.state !== "red") || ledger(service) === "unknown")
+    if (unseenPress || (waitingForMerge && settlement?.state !== "red") || ledger(service) === "unknown" ||
+        singleState(service) === "sent" || singleState(service) === "unknown")
       running.add(service);
     if (!held.has(service) && (waitingForMerge || unseenPress || (phase.kind === "merge" && ledger(service) === "unknown") ||
         (f.member !== "out" && !f.historyRead) ||
@@ -567,7 +593,6 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       running.add(t.service);
     }
   }
-  const first = deploys ? facts.find((f) => f.member !== "out" && !heldBy(f.fork.service).length)?.fork.service : undefined;
   const busy = Math.max(load?.inflight.length ?? 0, model?.lanes.busy ?? 0);
   const additional = Math.max(0, running.size - (load?.inflight.length ?? 0) - (load?.claims?.length ?? 0));
   let room = !deploys || !load ? Infinity :
@@ -604,6 +629,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const alive = new Set([...admission].filter(([, a]) => a.alive).map(([service]) => service));
   const watching = (service: string) => {
     if (heldBy(service).length) return false;
+    const single = singleState(service);
+    if (single) return single !== "failed" && !through(service);
     const f = byName.get(service);
     if (!f || f.unread) return !awaitsReview(named.get(service), f?.pr);
     return !named.has(service) && (batch.has(service) ||
@@ -622,7 +649,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     }
   }
   const finished = phase.state === "finished" ||
-    (openPhase && (done || (!stopGate && gate?.code !== "not-read" && alive.size === 0)));
+    (openPhase && (done || (!stopGate && gate?.code !== "not-read" && alive.size === 0 &&
+      (!singleFirst || !watching(singleFirst.service)))));
   const waiting = targets.flatMap((target) => {
     const decision = admission.get(target.service);
     const pr = byName.get(target.service)?.pr;
@@ -641,5 +669,5 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     phase.state === "paused" ? "paused" :
     openPhase && !finished ? phase.kind === "merge" ? "merging" : "delivering" :
     blockedByHeld ? "held" : "reviews";
-  return { send, waiting, word, gate, stops, finished, counts };
+  return { send, waiting, word, gate, stops, finished, counts, ...(singleFirst ? { singleFirst: singleFirst.service } : {}) };
 }

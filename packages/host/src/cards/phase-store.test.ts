@@ -756,6 +756,362 @@ it("holds an already waiting single-fork card while delivery is paused", async (
   expect(writes).toEqual([extraFork.repo]);
 });
 
+async function firstSingle(
+  result: "accepted" | "refused" | "unknown" = "accepted",
+  beforeReceipt?: () => Promise<void>,
+) {
+  let host = await open();
+  const writes: string[] = [];
+  const [search, storage] = targets;
+  const snapshot = (first = fork(firstFork), at = now, searchFork = fork(search)) => {
+    const read = evidence([first, searchFork, fork(storage), fork(extraFork)], at, at + 1);
+    read.model.head = { sha: commit.sha };
+    read.model.lanes.cap = 1;
+    if (read.model.phaseEvidence) read.model.phaseEvidence.laneLoad.cap = 1;
+    return {
+      ...read,
+      source: { ...read.source, context: createContext({ clock: { now: () => read.now } }) },
+    };
+  };
+  let found = snapshot();
+  let capacity = 0;
+  const fixture = deliverGh(writes, undefined, undefined, [
+    firstFork.repo,
+    search.repo,
+    storage.repo,
+  ]);
+  const exec: Exec = {
+    ...fixture,
+    async runText(cmd, args, opts) {
+      const response = await fixture.runText(cmd, args, opts);
+      if (args[0] !== "workflow" || args[4] !== firstFork.repo) return response;
+      await beforeReceipt?.();
+      if (result === "refused")
+        return {
+          ok: true,
+          exitCode: 1,
+          data: "",
+          stderr: "could not create workflow dispatch event: HTTP 422 (refused)",
+        };
+      return result === "unknown" ? { ok: true, exitCode: 0, data: "" } : response;
+    },
+  };
+  function make() {
+    const runner = new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
+    host.cards.register(
+      "sync_template",
+      syncTemplateSender({
+        cards: host.cards,
+        exec,
+        signal,
+        reconcile: () => {},
+        lanes: () => ({ load: { cap: capacity, inflight: [] } }),
+        hold: (card) => runner.holdSingle(card, found),
+        phaseCharges: () => runner.charges(found),
+      }),
+    );
+    return runner;
+  }
+  let runner = make();
+  const singleThread = host.engine.create({ scope: "template", rollout: commit.sha });
+  const raised = host.cards.raise({
+    threadId: singleThread,
+    tier: "change",
+    target: { repo: firstFork.repo, label: firstFork.service },
+    tool: "sync_template",
+    args: {},
+    bindings: [
+      { name: "templateMain", value: commit.sha },
+      { name: "templateTarget", value: commit.sha },
+      { name: "workflowRef", value: "main" },
+    ],
+  });
+  if (!raised.raised) throw new Error("Missing first-fork card.");
+  const single = { threadId: singleThread, cardId: raised.card.id };
+  await host.cards.decide({ ...single, decision: "approve" });
+  expect(host.cards.get(single.cardId)?.state).toBe("waiting");
+  const draft = { kind: "deliver" as const, commit, targets: [firstFork, ...targets] };
+  const card = host.phases.raise(thread(host.engine), draft);
+  expect(card.targets).toEqual(targets);
+  const input = { threadId: card.threadId, phaseId: card.id, confirmation: "" as const };
+  host.phases.decide(input, draft, "You");
+  const read = async (value = found) => {
+    found = value;
+    await runner.afterRead(() => found);
+  };
+  return {
+    get host() {
+      return host;
+    },
+    get runner() {
+      return runner;
+    },
+    async restart() {
+      host.cards.stopWaiting();
+      host = await open();
+      runner = make();
+    },
+    card,
+    input,
+    single,
+    snapshot,
+    read,
+    writes,
+    allow: (cap = 1) => {
+      capacity = cap;
+    },
+    state: () => host.phases.read(card.id)?.state,
+    singleState: () => host.cards.get(single.cardId)?.state,
+    receipt: () => host.cards.listIntents().find(({ card }) => card.id === single.cardId)?.intent,
+    applied() {
+      const runUrl = `https://github.com/${firstFork.repo}/actions/runs/99`;
+      host.cards.close(single.cardId, { state: "applied", outcome: { runUrl } });
+      host.cards.releaseLane(single.cardId, runUrl);
+    },
+  };
+}
+
+it("keeps delivery open until the single first fork is through, then sends only named forks at cap", async () => {
+  let dispatch!: () => void;
+  let receipt!: () => void;
+  const started = new Promise<void>((resolve) => {
+    dispatch = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    receipt = resolve;
+  });
+  const ctx = await firstSingle("accepted", () => {
+    dispatch();
+    return released;
+  });
+  await ctx.read();
+  expect(ctx.state()).toBe("active");
+  expect(ctx.writes).toEqual([]);
+  ctx.allow();
+  const waking = ctx.read();
+  try {
+    await started;
+    expect(ctx.singleState()).toBe("executing");
+    await ctx.read();
+    expect(ctx.state()).toBe("active");
+    expect(ctx.writes).toEqual([firstFork.repo]);
+  } finally {
+    receipt();
+    await waking;
+  }
+  const sent = ctx.receipt()?.receipt;
+  if (sent?.sendEndedAt === undefined) throw new Error("Missing the send receipt.");
+  const firstPr = openPr(firstFork.repo, 99, baseline);
+  const green = fork(firstFork, { pr: firstPr });
+  await ctx.read(ctx.snapshot(green, sent.sendEndedAt));
+  expect(ctx.singleState()).toBe("executing");
+  expect(ctx.writes).toEqual([firstFork.repo]);
+  ctx.applied();
+  await ctx.read(ctx.snapshot(green, sent.sendEndedAt));
+  expect(ctx.state()).toBe("active");
+  expect(ctx.writes).toEqual([firstFork.repo]);
+  const pending = {
+    ...firstPr,
+    checks: firstPr.checks.map((check) => ({ ...check, status: "IN_PROGRESS" as const })),
+  };
+  await ctx.read(ctx.snapshot(fork(firstFork, { pr: pending }), sent.sendEndedAt + 1));
+  expect(ctx.writes).toEqual([firstFork.repo]);
+  await ctx.read(ctx.snapshot(green, sent.sendEndedAt + 2));
+  expect(ctx.writes).toEqual([firstFork.repo, targets[0].repo]);
+  const searchSend = ctx.host.phases.attempt(ctx.card.id, targets[0].service)?.intent?.receipt;
+  if (searchSend?.sendEndedAt === undefined) throw new Error("Missing the phase send receipt.");
+  await ctx.read(
+    ctx.snapshot(
+      green,
+      searchSend.sendEndedAt + 1,
+      fork(targets[0], {
+        pr: openPr(targets[0].repo, 100, baseline),
+      }),
+    ),
+  );
+  expect(ctx.writes).toEqual([firstFork.repo, ...targets.map(({ repo }) => repo)]);
+  expect(ctx.host.phases.read(ctx.card.id)?.targets).toEqual(targets);
+});
+
+it.each(["refused", "no pull request"] as const)(
+  "ends delivery with the first single-fork card's failure in its closing line: %s",
+  async (failure) => {
+    const ctx = await firstSingle(failure === "refused" ? "refused" : "accepted");
+    ctx.allow();
+    await ctx.read();
+    if (failure === "no pull request") {
+      const sent = ctx.receipt()?.receipt;
+      if (sent?.sendEndedAt === undefined) throw new Error("Missing the send receipt.");
+      ctx.applied();
+      const ended = sent.sendEndedAt + 2;
+      const readWithRun = (started: number) => {
+        const found = ctx.snapshot(fork(firstFork), started);
+        found.source.facts.runs.data = {
+          [firstFork.repo]: {
+            sync: [],
+            cascade: [],
+            main: [],
+            template: [
+              {
+                id: 99,
+                status: "completed",
+                conclusion: "success",
+                url: `https://github.com/${firstFork.repo}/actions/runs/99`,
+                createdAt: stamp(sent.sendEndedAt ?? ended),
+                updatedAt: stamp(ended),
+                sha: baseline,
+                name: "Sync Template",
+                path: ".github/workflows/sync-template.yml",
+                event: "workflow_dispatch",
+                title: "Sync Template",
+                attempt: 1,
+              },
+            ],
+          },
+        };
+        return found;
+      };
+      await ctx.read(readWithRun(ended - 1));
+      expect(ctx.state()).toBe("active");
+      await ctx.read(readWithRun(ended));
+    } else {
+      expect(ctx.singleState()).toBe("not applied");
+      await ctx.read();
+    }
+    expect(ctx.state()).toBe("finished");
+    expect(ctx.writes).toEqual([firstFork.repo]);
+    expect(ctx.host.engine.eventsSince(ctx.card.threadId, 0)).toContainEqual(
+      expect.objectContaining({
+        type: "thread.note",
+        text: expect.stringMatching(
+          new RegExp(
+            `^Delivery ended.*Failed: first\\..*${failure === "refused" ? "HTTP 422" : "without a pull request"}.*Not sent.*search, storage`,
+          ),
+        ),
+      }),
+    );
+  },
+);
+
+it("keeps the first-fork unknown send fenced and raises and clears its original stop", async () => {
+  const ctx = await firstSingle("unknown");
+  ctx.allow();
+  await ctx.read();
+  const send = ctx.receipt();
+  if (!send) throw new Error("Missing the send intent.");
+  expect(ctx.singleState()).toBe("unknown");
+  const before = ctx.snapshot(fork(firstFork), send.intentAt + 60_000);
+  await ctx.read(before);
+  expect(ctx.state()).toBe("active");
+  expect(ctx.host.phases.read(ctx.card.id)?.stops).toEqual([]);
+  const after = ctx.snapshot(fork(firstFork), send.intentAt + 6 * 60_000);
+  await ctx.read(after);
+  const id = `${firstFork.repo}:unknown:${stamp(send.intentAt)}`;
+  expect(ctx.host.phases.read(ctx.card.id)?.stops).toMatchObject([
+    { id, service: firstFork.service, code: "send-unknown" },
+  ]);
+  expect(ctx.writes).toEqual([firstFork.repo]);
+  const phase = storedPhase(ctx.host.phases, ctx.card.id);
+  const stops = ctx.runner.view(after, phase).stops;
+  ctx.host.phases.operate("hold", { ...ctx.input, stopId: id }, "You", stops);
+  ctx.host.cards.close(ctx.single.cardId, {
+    state: "not applied",
+    outcome: { reason: "not accepted" },
+  });
+  await ctx.read(after);
+  expect(ctx.host.phases.read(ctx.card.id)).toMatchObject({ stops: [], held: [] });
+  expect(ctx.writes).toEqual([firstFork.repo]);
+});
+
+it.each(["decline", "withdraw"] as const)(
+  "leaves the first fork out when its waiting card is removed: %s",
+  async (action) => {
+    const ctx = await firstSingle();
+    await ctx.read();
+    expect(ctx.state()).toBe("active");
+    expect(ctx.writes).toEqual([]);
+    if (action === "decline") await ctx.host.cards.decide({ ...ctx.single, decision: "decline" });
+    else
+      ctx.host.engine.delete(ctx.single.threadId, () =>
+        ctx.host.cards.deleteThread(ctx.single.threadId),
+      );
+    ctx.allow();
+    await ctx.read();
+    expect(ctx.state()).toBe("finished");
+    expect(ctx.writes).toEqual([]);
+    expect(ctx.host.phases.read(ctx.card.id)?.targets).toEqual(targets);
+  },
+);
+
+it.each(["immediate", "away"] as const)(
+  "restores a waiting first-fork card after an %s restart",
+  async (restart) => {
+    const ctx = await firstSingle();
+    await ctx.read();
+    expect(ctx.state()).toBe("active");
+    if (restart === "away") now += 31 * 60_000;
+    await ctx.restart();
+    await ctx.read();
+    expect(ctx.state()).toBe(restart === "away" ? "paused" : "active");
+    expect(ctx.singleState()).toBe("waiting");
+    expect(ctx.writes).toEqual([]);
+    if (restart === "away") ctx.host.phases.operate("resume", ctx.input, "You");
+    ctx.allow();
+    await ctx.read();
+    expect(ctx.state()).toBe("active");
+    expect(ctx.writes).toEqual([firstFork.repo]);
+  },
+);
+
+it("lets a new search card send after End while the unknown first fork stays reserved", async () => {
+  const { phases, cards, engine } = await open();
+  const threadId = thread(engine);
+  const { card, input } = ready(phases, threadId);
+  const [search, storage] = targets;
+  phases.recordIntent(card.id, storage.service, delivery(storage.repo));
+  phases.recordResult(card.id, storage.service, { state: "unknown" });
+  phases.operate("end", input, "You");
+  const found = deliverRead();
+  found.model.ordering = [{ service: search.service, after: [storage.service] }];
+  const writes: string[] = [];
+  const exec = deliverGh(writes);
+  const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
+  cards.register(
+    "sync_template",
+    syncTemplateSender({
+      cards,
+      exec,
+      signal,
+      reconcile: () => {},
+      lanes: () => ({ load: { cap: 2, inflight: [] } }),
+      hold: (single) => runner.holdSingle(single, found),
+      phaseCharges: () => runner.charges(found),
+    }),
+  );
+  const draft = {
+    threadId,
+    tier: "change" as const,
+    tool: "sync_template",
+    args: {},
+    bindings: [
+      { name: "templateMain", value: commit.sha },
+      { name: "templateTarget", value: commit.sha },
+      { name: "workflowRef", value: "main" },
+    ],
+  };
+  expect(
+    cards.raise({ ...draft, target: { repo: storage.repo, label: storage.service } }).raised,
+  ).toBe(false);
+  const raised = cards.raise({
+    ...draft,
+    target: { repo: search.repo, label: search.service },
+  });
+  if (!raised.raised) throw new Error("Search is not reserved after End.");
+  await cards.decide({ threadId, cardId: raised.card.id, decision: "approve" });
+  expect(cards.get(raised.card.id)?.state).toBe("executing");
+  expect(writes).toEqual([search.repo]);
+});
+
 it("pauses an awake process after a gap of more than 30 minutes between reads", async () => {
   const { phases, cards, engine } = await open();
   const { card } = ready(phases, thread(engine));

@@ -163,7 +163,7 @@ export async function dispatchSyncTemplate(
 async function send(exec: Exec, argv: string[], repo: string, writes: IntentWriter) {
   try {
     writes.executing();
-    const result = await dispatchSyncTemplate(exec, argv, repo);
+    const result = await dispatchSyncTemplate(exec, argv, repo, Date.now);
     if (result.kind === "refused")
       writes.close({ state: "not applied", outcome: { reason: result.reason } }, result.receipt);
     else {
