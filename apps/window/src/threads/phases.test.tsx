@@ -1090,6 +1090,17 @@ it("never says all at once while an order edge holds a fork in the card", () => 
       orderLine(three, { ...free, first: "partition" }),
       orderLine(three, { ...free, first: "partition", after: storage }),
       orderLine(two, { ...free, first: "partition", after: storage }),
+      orderLine(three, {
+        ...free,
+        after: storage,
+        outside: [{ service: "indexer", after: ["unit"] }],
+      }),
+      orderLine(deliver, {
+        ...free,
+        first: "partition",
+        after: storage,
+        outside: [{ service: "indexer", after: ["unit"] }],
+      }),
       orderLine(three, { ...free, cap: 2, after: storage }),
       orderLine(two, { ...free, cap: 2, outside: [{ service: "storage", after: ["unit"] }] }),
     ].map((line) => line.replace(/, which is not in this delivery\./g, ".")),
@@ -1103,6 +1114,8 @@ it("never says all at once while an order edge holds a fork in the card", () => 
     "partition first, alone. Then all at once.",
     "partition first, alone. Then storage after partition, the rest at once.",
     "partition first, alone. Then storage after partition.",
+    "storage after partition. indexer waits for unit. The rest at once.",
+    "partition first, alone. Then storage after partition. indexer waits for unit. The rest at once.",
     "Up to 2 at a time, storage after partition.",
     "Up to 2 at a time. storage waits for unit.",
   ]);
@@ -1138,4 +1151,82 @@ it("sends no phase read while the host's thread list says phases are off, and st
   await hello();
   expect(host.sent("thread.phase.read")).toHaveLength(1);
   expect(strip()).toBeNull();
+});
+
+it("approves only where a press began and ended on the drawn revision, never on a second click or a held Enter", async () => {
+  const book = phaseBook(merge, mergeWords);
+  await mount((h) => {
+    h.on("thread.phase.read", book.read);
+    h.on("thread.phase.decide", () => ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }]);
+  });
+  const field = container.querySelector<HTMLInputElement>(".phase-confirm input");
+  if (!field) throw new Error("No field");
+  await type(field, "merge 2");
+  const pressed = button("Approve Start merging 3fa9c21");
+  if (!pressed) throw new Error("No Approve");
+  const mouse = (target: HTMLElement, type: string, detail = 1) =>
+    target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail }));
+  await act(async () => {
+    pressed.focus();
+    mouse(pressed, "mousedown");
+  });
+  await act(async () => {
+    if (book.kept[0]) book.kept[0].words = { ...mergeWords, revision: "r2" };
+    host.events([changed(1, "p2")]);
+  });
+  const drawn = button("Approve Start merging 3fa9c21");
+  if (!drawn) throw new Error("No Approve");
+  await act(async () => {
+    mouse(drawn, "mouseup");
+    if (drawn === pressed && drawn.isConnected) mouse(drawn, "click");
+  });
+  expect(host.sent("thread.phase.decide")).toEqual([]);
+  expect(document.activeElement).toBe(drawn);
+  expect(container.querySelector<HTMLInputElement>(".phase-confirm input")?.value).toBe("merge 2");
+  await act(async () => {
+    mouse(drawn, "click", 2);
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true }),
+    );
+  });
+  const held = new KeyboardEvent("keydown", {
+    key: "Enter",
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => drawn.dispatchEvent(held));
+  expect(held.defaultPrevented).toBe(true);
+  expect(host.sent("thread.phase.decide")).toEqual([]);
+  await click(drawn);
+  expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
+    { threadId: "t1", phaseId: "p2", confirmation: "merge 2", revision: "r2" },
+  ]);
+});
+
+it("reads a thread watched between a hello and the first list, and clears every phase view when a list says phases are off", () => {
+  const port = storeOnPort();
+  const list = (on: boolean) =>
+    port.receive({
+      id: "list",
+      kind: "response",
+      type: "threads.result",
+      payload: { threads: [], ...(on ? { phases: true } : {}) },
+    } as Omit<Message, "version">);
+  const restart = () =>
+    port.receive({ id: "h", kind: "event", type: "host.hello", payload: { pid: 3 } } as Omit<
+      Message,
+      "version"
+    >);
+  restart();
+  port.store.getState().readPhase("t1");
+  expect(port.reads()).toEqual([]);
+  list(true);
+  expect(port.reads().map(({ payload }) => payload)).toEqual([{ threadId: "t1" }]);
+  port.answer(port.reads()[0], result(phase(deliver)));
+  port.store.getState().decidePhase("t1", "p0", "approve", "", "r1");
+  expect(port.store.getState().phases.t1?.notice).toBeDefined();
+  restart();
+  list(false);
+  expect(port.store.getState().phases).toEqual({});
 });

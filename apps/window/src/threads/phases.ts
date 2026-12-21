@@ -240,21 +240,20 @@ export function phaseActions(
       enabled = on;
       const again = afterHello;
       afterHello = undefined;
-      if (!again) {
-        if (on && !was) for (const threadId of watched) read(threadId);
+      if (!on) {
+        if (Object.keys(get().phases).length > 0) set(() => ({ phases: {} }));
         return;
       }
-      for (const [threadId, token] of again) {
-        const free = () => {
+      if (!again) {
+        if (!was) for (const threadId of watched) read(threadId);
+        return;
+      }
+      for (const threadId of watched) if (!again.has(threadId)) again.set(threadId, undefined);
+      for (const [threadId, token] of again)
+        read(threadId, () => {
           if (token && get().phases[threadId]?.sending === token)
             put(threadId, { sending: undefined });
-        };
-        if (on) read(threadId, free);
-        else {
-          free();
-          if (get().phases[threadId]) put(threadId, { read: undefined, refused: undefined });
-        }
-      }
+        });
     },
     unavailable: () => settleAll(),
     forget: (threadId: string) => watched.delete(threadId),

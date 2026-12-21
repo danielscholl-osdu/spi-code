@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { PhaseReadResult, PhaseStartCard, PhaseWords } from "@spi-code/contracts";
-import { type FocusEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type FocusEvent, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { dayClock } from "../time.js";
 import {
   type NewerCard,
@@ -45,7 +45,8 @@ export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | und
         : free === rest.length
           ? "all at once"
           : "the rest at once";
-  const parts = cap !== null ? [pace, ...after] : [...after, pace];
+  const restLast = cap === null && order.outside.length > 0;
+  const parts = cap !== null ? [pace, ...after] : restLast ? after : [...after, pace];
   const body = parts.filter(Boolean).join(", ");
   let line = "";
   if (card.targets.length > 1 && (first || body)) {
@@ -63,8 +64,8 @@ export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | und
         : `${and(held.map(({ service }) => label(card, service)))} ${held.length > 1 ? "wait" : "waits"}`;
     return `${who} for ${blocker}, which is not in this ${card.kind === "merge" ? "merge" : "delivery"}.`;
   });
-  const restLast = !first && after.length === 0 && pace === "the rest at once";
-  return (restLast ? [...outside, line] : [line, ...outside]).filter(Boolean).join(" ");
+  const tail = restLast && pace ? `${pace[0]?.toUpperCase()}${pace.slice(1)}.` : "";
+  return [line, ...outside, tail].filter(Boolean).join(" ");
 }
 
 /** What the next scheduled sync does to a phase that has not finished by then. */
@@ -124,6 +125,15 @@ function StartCard({
   const approve = () => {
     if (confirmed && !sending) onDecide(card.id, "approve", merge ? typed : "", words?.revision);
   };
+  const approveButton = useRef<HTMLButtonElement | null>(null);
+  const refocus = useRef(false);
+  const holdApprove = useCallback((button: HTMLButtonElement | null) => {
+    if (button) {
+      if (refocus.current) button.focus();
+      refocus.current = false;
+    } else refocus.current = document.activeElement === approveButton.current;
+    approveButton.current = button;
+  }, []);
   return (
     <div className="thread-card-pending phase-card" data-phase-card={card.kind}>
       <p className="thread-card-head">
@@ -170,7 +180,7 @@ function StartCard({
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") approve();
+              if (event.key === "Enter" && !event.repeat) approve();
             }}
           />
         </p>
@@ -190,12 +200,19 @@ function StartCard({
           Decline
         </button>
         <button
+          key={`${card.id} ${words?.revision}`}
+          ref={holdApprove}
           type="button"
           className="thread-card-approve"
           aria-label={`Approve ${title}`}
           aria-disabled={!confirmed || sending}
           aria-describedby={confirmed ? undefined : why}
-          onClick={approve}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && event.repeat) event.preventDefault();
+          }}
+          onClick={(event) => {
+            if (event.detail < 2) approve();
+          }}
         >
           Approve
         </button>
