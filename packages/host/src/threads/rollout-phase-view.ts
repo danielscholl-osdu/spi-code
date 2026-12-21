@@ -22,7 +22,7 @@ import type { ThreadEvent, ThreadSummary } from "@spi-code/threads";
 import { phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import type { PhaseDraft, PhaseStore } from "../cards/phase-store.js";
 import type { LatestSweep } from "./context/sweep.js";
-import { nextSync } from "./phase-words.js";
+import { allApproved, nextSync } from "./phase-words.js";
 
 type Phase = Pick<StartedRolloutPhase, "kind" | "state" | "stops" | "held" | "newer"> & {
   id: string;
@@ -58,7 +58,7 @@ export interface PhaseViewInput {
   readAt?: string;
   fast: boolean;
   /** From the thread's own phase lines: who paused it, and when the rollout started and ended. */
-  history: { pausedBy?: "you" | "closed"; started?: number; finished?: number };
+  history: { pausedBy?: "you" | "closed" | "copilot"; started?: number; finished?: number };
   clock(at: number): string;
 }
 
@@ -317,9 +317,6 @@ function inFlight(input: PhaseViewInput, plan: PhasePlan) {
   return { all: waits.size, read: [...waits].filter(staged).length };
 }
 
-const allApproved = ({ open, approved, notRead }: PhasePlan["counts"]) =>
-  open > 0 && approved === open && !notRead;
-
 const list = (names: readonly string[]) =>
   names.length > 3 ? plural(names.length, "fork") : names.join(", ");
 
@@ -398,7 +395,7 @@ function status(
         ])
       : line(
           "Paused",
-          `by you · nothing more is sent${read ? ` · still reading ${plural(read, "fork")}` : ""}.`,
+          `by ${input.history.pausedBy === "copilot" ? "Copilot" : "you"} · nothing more is sent${read ? ` · still reading ${plural(read, "fork")}` : ""}.`,
           ["resume", "end"],
         );
   }
@@ -498,7 +495,7 @@ function sidebar(chip: PhaseChip, status: Status | undefined, input: PhaseViewIn
     case "Paused": {
       const cause = stopCause(input);
       if (cause) return `Paused · ${"newer" in cause ? "newer commit" : stopWords(cause.stop)}`;
-      return input.history.pausedBy === "closed" ? "Paused · was closed" : "Paused · by you";
+      return `Paused · ${input.history.pausedBy === "closed" ? "was closed" : input.history.pausedBy === "copilot" ? "by Copilot" : "by you"}`;
     }
     case "Held":
       return `Held · ${status?.word.replace(/^Waiting on /u, "") ?? input.phase?.held?.[0]?.service ?? "a fork"}`;
@@ -661,7 +658,7 @@ function scheduledOnly(read: NonNullable<Evidence>, forks: readonly RolloutFork[
 /** The thread's phase view from the latest sweep, the phase store and the thread's own lines. */
 export function phaseViews(source: PhaseViewSource) {
   let cached: { saved: unknown; evidence: Evidence } | undefined;
-  const closed = new Map<string, RolloutPhaseView>();
+  const closed = new Map<string, { view: RolloutPhaseView; plan?: PhasePlan }>();
   const evidence = () => {
     const saved = source.savedSweep();
     if (!cached || cached.saved !== saved) cached = { saved, evidence: phaseEvidence(saved) };
@@ -680,7 +677,14 @@ export function phaseViews(source: PhaseViewSource) {
       .at(-1)?.at;
     return {
       ...(pause
-        ? { pausedBy: pause.by === "You" || pause.by === "SPI Code" ? "closed" : "you" }
+        ? {
+            pausedBy:
+              pause.by === "Copilot"
+                ? "copilot"
+                : pause.by === "You" || pause.by === "SPI Code"
+                  ? "closed"
+                  : "you",
+          }
         : {}),
       ...(started ? { started } : {}),
       ...(finished ? { finished } : {}),
@@ -690,7 +694,7 @@ export function phaseViews(source: PhaseViewSource) {
     const offer = source.offer(threadId, kind, read);
     return "refusal" in offer || !offer.free.length ? undefined : offer.draft;
   };
-  const view = (threadId: string, sha: string): RolloutPhaseView | undefined => {
+  const snapshot = (threadId: string, sha: string) => {
     const id = source.store.latest(threadId);
     const phase = id ? source.store.read(id) : undefined;
     const open = source.store.blocksSettlement(threadId);
@@ -774,9 +778,11 @@ export function phaseViews(source: PhaseViewSource) {
       history: history(threadId, phase?.id),
       clock: source.clock ?? hhmm,
     });
-    if (key) closed.set(key, shown);
-    return shown;
+    const result = { view: shown, ...(plan ? { plan } : {}) };
+    if (key) closed.set(key, result);
+    return result;
   };
+  const view = (threadId: string, sha: string) => snapshot(threadId, sha)?.view;
   const rows = (): PhaseRows => {
     const threads: PhaseRows["threads"] = {};
     for (const { id, thread, status } of source.threads()) {
@@ -797,5 +803,5 @@ export function phaseViews(source: PhaseViewSource) {
       commit: templateCommit(model, latest ? source.store.read(latest)?.state : undefined),
     };
   };
-  return { view, rows };
+  return { view, rows, snapshot };
 }

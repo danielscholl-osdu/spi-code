@@ -14,7 +14,7 @@ import {
   readPhaseRunDurations,
 } from "@spi-code/core";
 import { z } from "zod";
-import { leftOutSentence } from "../threads/phase-words.js";
+import { allApproved, leftOutSentence } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
 import {
@@ -376,6 +376,14 @@ export class PhaseRunner {
       return line;
     });
     this.scheduleNotes(evidence, phase, plan);
+    if (phase.state === "finished" && plan.word === "reviews" && allApproved(plan.counts))
+      this.phases.note(
+        phase.id,
+        "delivery-all-approved",
+        plan.counts.open === 1
+          ? "The pull request is approved on GitHub."
+          : `All ${plan.counts.open} pull requests are approved on GitHub.`,
+      );
     if (plan.finished) {
       const { named, namedOpen } = plan.counts;
       const blocked = new Set(failed);

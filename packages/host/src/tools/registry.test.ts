@@ -16,6 +16,7 @@ const appendix = prd.split("### Appendix A:")[1]?.split("### Appendix B:")[0] ??
 const rows = appendix.split("\n").filter((line) => line.startsWith("| **"));
 const expected = rows
   .filter((row) => !row.startsWith("| **Not offered**"))
+  .filter((row) => !row.startsWith("| **Read / Change (rollout thread only)**"))
   .flatMap((row) => {
     const [tier, tools] = row.split("|").slice(1, 3);
     return [...(tools ?? "").matchAll(/`([^`]+)`/g)].map((match) => ({

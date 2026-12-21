@@ -2127,6 +2127,262 @@ const syncLanding = {
   head: "a".repeat(40),
 };
 
+const phaseTools = [
+  "rollout_status",
+  "read_run_log",
+  "start_delivery",
+  "start_merge",
+  "pause_rollout",
+] as const;
+const phaseCommit = { sha: "a".repeat(40), label: "aaaaaaa", at: "2026-12-20T14:00:00.000Z" };
+const phaseDraft = {
+  kind: "deliver",
+  commit: phaseCommit,
+  targets: [{ repo: "Azure/storage", service: "storage" }],
+} as const;
+
+function rolloutAdapterOptions(
+  runtime: CopilotRuntime,
+  env: NodeJS.ProcessEnv,
+  copilotReady = () => true,
+) {
+  const options = dependencies(runtime);
+  vi.spyOn(options.workspaces(), "prepareThread").mockResolvedValue({
+    ok: true,
+    workspace: { kind: "program" },
+  });
+  const flags: NodeJS.ProcessEnv = { ...options.env, ...env };
+  return { ...options, env: flags, copilotReady };
+}
+
+it.each([
+  { scope: "template", rollout: phaseCommit.sha, flag: "1", offered: true },
+  { scope: "template", rollout: phaseCommit.sha, flag: "0", offered: false },
+  { scope: "template", rollout: phaseCommit.sha, flag: undefined, offered: false },
+  { scope: "template", rollout: undefined, flag: "1", offered: false },
+  { scope: "program", rollout: undefined, flag: "1", offered: false },
+  { scope: "environment", rollout: undefined, flag: "1", offered: false },
+])("offers rollout tools only on the enabled rollout: $scope/$rollout/$flag", async (row) => {
+  const recording = recordedRuntime("rollout-tools");
+  const [session] = recording.sessions;
+  if (!session) throw new Error("Missing session fixture.");
+  const options = rolloutAdapterOptions(recording.runtime, { SPI_CODE_ROLLOUT_PHASES: row.flag });
+  const host = openThreadHost(options);
+  try {
+    const id = host.engine.create({
+      scope: row.scope,
+      ...(row.rollout ? { rollout: row.rollout } : {}),
+      ...(row.offered ? { landsIn: { ...syncLanding, target: "upstream" as const } } : {}),
+    });
+    const pending = host.engine.send(id, { prompt: "Read the rollout." });
+    await Promise.race([
+      session.waitForSend(),
+      pending.then((outcome) => {
+        throw new Error(`Turn ended before the fake session sent: ${outcome}`);
+      }),
+    ]);
+    session.begin("rollout-op");
+    const config = recording.open.mock.calls[0]?.[1];
+    if (!config) throw new Error("Missing tool configuration.");
+    for (const name of phaseTools) {
+      const tool = config.tools?.find((item) => item.name === name);
+      expect(Boolean(tool)).toBe(row.offered);
+      expect(config.systemMessage?.content?.includes(`- ${name}:`)).toBe(row.offered);
+      if (!tool) continue;
+      if (!tool.handler) throw new Error(`Missing handler for ${name}.`);
+      expect(tool.parameters).toMatchObject({ properties: {}, additionalProperties: false });
+      expect(Object.keys((tool.parameters as { properties: object }).properties)).toEqual([]);
+      for (const args of [
+        { repo: "Azure/search" },
+        { run: 2, targets: [] },
+        { decision: "approve" },
+      ]) {
+        await expect(
+          tool.handler(args, {
+            sessionId: session.id,
+            toolCallId: "forged",
+            toolName: name,
+            arguments: args,
+          }),
+        ).resolves.toMatchObject({ resultType: "failure" });
+      }
+    }
+    if (row.offered) {
+      expect(vi.mocked(options.workspaces().prepareThread).mock.calls.at(-1)?.[3]).toBeUndefined();
+      const invoke = async (name: (typeof phaseTools)[number]): Promise<unknown> => {
+        const tool = config.tools?.find((item) => item.name === name);
+        if (!tool?.handler) throw new Error(`Missing handler for ${name}.`);
+        const result = await tool.handler(
+          {},
+          { sessionId: session.id, toolCallId: name, toolName: name, arguments: {} },
+        );
+        return typeof result === "string" ? JSON.parse(result) : result;
+      };
+      expect(await invoke("start_merge")).toMatchObject({
+        text: expect.stringMatching(/not read/u),
+      });
+      expect(host.phases.latest(id)).toBeUndefined();
+      const card = host.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] });
+      const already = await invoke("start_delivery");
+      expect(already).toMatchObject({
+        text: expect.stringContaining("already up"),
+        card: { id: card.id },
+      });
+      expect(host.phases.read(card.id)?.state).toBe("not-approved");
+      host.phases.decide(
+        { threadId: id, phaseId: card.id, confirmation: "" },
+        { ...phaseDraft, targets: [...phaseDraft.targets] },
+        "Operator",
+      );
+      expect(await invoke("pause_rollout")).toBe("Paused by Copilot. Nothing more is sent.");
+      expect(host.phases.read(card.id)?.state).toBe("paused");
+      expect(host.engine.eventsSince(id, 0)).toContainEqual(
+        expect.objectContaining({ type: "phase.changed", action: "pause", by: "Copilot" }),
+      );
+      options.env.SPI_CODE_ROLLOUT_PHASES = "0";
+      expect(await invoke("rollout_status")).toMatchObject({ resultType: "failure" });
+    }
+    session.finish("rollout-op");
+    await expect(pending).resolves.toBe("completed");
+  } finally {
+    await host.stop();
+  }
+});
+
+it.each([
+  { label: "idle", ready: true, wake: undefined, start: true },
+  { label: "busy", ready: true, wake: undefined, start: false },
+  { label: "signed out", ready: false, wake: undefined, start: false },
+  { label: "opted out", ready: true, wake: "0", start: false },
+  { label: "phase flag off", ready: true, wake: undefined, start: false },
+])("admits a rollout report once and never replays it on restart: $label", async (row) => {
+  const first = recordedRuntime("first");
+  const options = rolloutAdapterOptions(
+    first.runtime,
+    {
+      SPI_CODE_ROLLOUT_PHASES: "1",
+      SPI_CODE_ROLLOUT_WAKE: row.wake,
+    },
+    () => row.ready,
+  );
+  const host = openThreadHost(options);
+  let id: string;
+  let phaseId: string;
+  try {
+    id = host.engine.create({
+      scope: "template",
+      rollout: phaseCommit.sha,
+      landsIn: { ...syncLanding, target: "upstream" },
+      accessMode: "auto-accept-edits",
+    });
+    phaseId = host.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] }).id;
+    const [session] = first.sessions;
+    if (!session) throw new Error("Missing session fixture.");
+    const operator =
+      row.label === "busy" ? host.engine.send(id, { prompt: "An operator message." }) : undefined;
+    if (operator) {
+      await session.waitForSend();
+      session.begin("operator");
+    }
+    if (row.label === "phase flag off") options.env.SPI_CODE_ROLLOUT_PHASES = "0";
+    host.phases.note(phaseId, "stop:one", "Storage failed.", "stop");
+    host.phases.note(phaseId, "newer:two", "A newer commit was read.", "stop");
+    host.phases.note(phaseId, "stop:one", "Storage failed.", "stop");
+    const events = host.engine.eventsSince(id, 0);
+    expect(events.filter((e) => e.type === "turn.started" && e.host)).toHaveLength(
+      Number(row.start),
+    );
+    expect(events.filter((e) => e.type === "thread.note")).toHaveLength(2);
+    expect(events.filter((e) => e.type === "message.sent")).toHaveLength(Number(Boolean(operator)));
+    if (row.start) {
+      await session.waitForSend();
+      const config = first.open.mock.calls[0]?.[1];
+      if (!config) throw new Error("Missing tool configuration.");
+      const tools = (config.tools ?? []).map(({ name }) => name);
+      expect(tools.filter((name) => !isSpiReadTool(name))).toEqual([
+        "rollout_status",
+        "read_run_log",
+      ]);
+      expect(tools).toContain("spi_brief");
+      expect(vi.mocked(options.workspaces().prepareThread).mock.calls.at(-1)?.[3]).toBeUndefined();
+      expect(session.send.mock.calls[0]?.[0].prompt).toContain(
+        "SPI Code host event (not an operator message)",
+      );
+    }
+    if (operator) {
+      session.finish("operator");
+      await operator;
+    }
+    expect(host.phases.read(phaseId)?.state).toBe("not-approved");
+  } finally {
+    await host.stop();
+  }
+
+  const second = recordedRuntime("second");
+  const reopened = openThreadHost(
+    rolloutAdapterOptions(second.runtime, { SPI_CODE_ROLLOUT_PHASES: "1" }),
+  );
+  try {
+    reopened.phases.note(phaseId, "stop:one", "Storage failed.", "stop");
+    reopened.phases.note(phaseId, "newer:two", "A newer commit was read.", "stop");
+    expect(second.open).not.toHaveBeenCalled();
+    expect(
+      reopened.engine.eventsSince(id, 0).filter((e) => e.type === "turn.started" && e.host),
+    ).toHaveLength(Number(row.start));
+    reopened.phases.operate("declined", { threadId: id, phaseId, confirmation: "" }, "Operator");
+    const next = reopened.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] });
+    reopened.phases.note(next.id, "stop:one", "Storage failed.", "stop");
+    expect(
+      reopened.engine.eventsSince(id, 0).filter((e) => e.type === "turn.started" && e.host),
+    ).toHaveLength(Number(row.start));
+    reopened.phases.note(next.id, "delivery-done", "Delivery done.", "done");
+    expect(
+      reopened.engine.eventsSince(id, 0).filter((e) => e.type === "turn.started" && e.host),
+    ).toHaveLength(Number(row.start) + 1);
+  } finally {
+    await reopened.stop();
+  }
+});
+
+it.each([
+  { event: "delivery-all-approved", prefix: "the rollout reached a handover" },
+  { event: "merge-finished", prefix: "the rollout reached a handover" },
+  { event: "newer:next", prefix: "a newer template commit was read" },
+  { event: "done", prefix: "the rollout is done" },
+])(
+  "reports a fresh $event from durable host evidence, even when Copilot fails",
+  async ({ event, prefix }) => {
+    const { runtime, sessions } = recordedRuntime("failed-report");
+    const [session] = sessions;
+    if (!session) throw new Error("Missing session fixture.");
+    session.send.mockRejectedValueOnce(new Error("Fixture Copilot disconnect"));
+    const host = openThreadHost(rolloutAdapterOptions(runtime, { SPI_CODE_ROLLOUT_PHASES: "1" }));
+    try {
+      const id = host.engine.create({ scope: "template", rollout: phaseCommit.sha });
+      const card = host.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] });
+      if (event === "done") host.phases.finish(card.id, true);
+      else host.phases.note(card.id, event, "Host wrote the event facts.");
+      expect(host.phases.readStored({ threadId: id, phaseId: card.id }).phase.state).toBe(
+        event === "done" ? "done" : "not-approved",
+      );
+      await session.waitForSend();
+      expect(session.send.mock.calls[0]?.[0].prompt).toContain(prefix);
+      await vi.waitFor(() => {
+        expect(host.engine.eventsSince(id, 0)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: "turn.finished", outcome: "failed" }),
+          ]),
+        );
+      });
+      expect(host.phases.readStored({ threadId: id, phaseId: card.id }).phase.state).toBe(
+        event === "done" ? "done" : "not-approved",
+      );
+    } finally {
+      await host.stop();
+    }
+  },
+);
+
 function syncHost(
   { registered, env }: { registered: boolean; env?: NodeJS.ProcessEnv },
   input = syncTemplateFixture(),

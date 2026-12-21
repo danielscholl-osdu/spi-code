@@ -2,13 +2,49 @@
 // SPDX-License-Identifier: MIT
 
 import type { PhaseReadResult, PhaseStartCard } from "@spi-code/contracts";
-import { githubUrl, summarizeReason } from "@spi-code/core";
+import { githubUrl, type PhaseStop, summarizeReason } from "@spi-code/core";
 import type { currentPhasePlan, PhaseEvidence } from "./phase-evidence.js";
 import type { PhaseStore } from "./phase-store.js";
 
 type View = ReturnType<typeof currentPhasePlan>;
 type Phase = NonNullable<ReturnType<PhaseStore["read"]>>;
 type Raised = NonNullable<PhaseReadResult["raised"]>;
+
+export function failedJob(evidence: PhaseEvidence, stop: PhaseStop) {
+  const fork = evidence?.model?.forks.find(({ repo }) => repo === stop.repo);
+  const observed = fork?.phaseEvidence?.pr;
+  const run = stop.code === "main-failed" || stop.code === "pr-failed" ? stop.run : undefined;
+  const check =
+    stop.code === "pr-failed" && observed?.headSha === stop.headSha
+      ? observed.checks
+          .filter(
+            ({ runId, conclusion }) =>
+              runId === stop.run &&
+              ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(conclusion ?? ""),
+          )
+          .sort(
+            (a, b) =>
+              Number(a.name === "Validation Summary") - Number(b.name === "Validation Summary"),
+          )[0]
+      : undefined;
+  const facts = evidence?.source.facts;
+  const runs = facts?.runs.data?.[stop.repo];
+  const mainRun = runs?.main.find(({ id }) => id === run);
+  const jobs =
+    run === undefined
+      ? undefined
+      : runs?.mainRunJobs?.[
+          mainRun && mainRun.status !== "completed" ? `${run}#${mainRun.attempt - 1}` : String(run)
+        ];
+  const job =
+    stop.code === "main-failed"
+      ? jobs?.find(
+          ({ failedStep, conclusion }) =>
+            failedStep || conclusion === "failure" || conclusion === "timed_out",
+        )
+      : check && facts?.details.data?.[`${stop.repo}#${check.id}`];
+  return { job, check, run, fork };
+}
 
 export function phaseControl(
   store: PhaseStore,
@@ -51,39 +87,8 @@ export function phaseControl(
   }
   const stop = gate?.code === "stopped" ? gate.stops[0] : undefined;
   if (!stop) return;
-  const fork = model?.forks.find(({ repo }) => repo === stop.repo);
-  const observed = fork?.phaseEvidence?.pr;
-  const run = stop.code === "main-failed" || stop.code === "pr-failed" ? stop.run : undefined;
+  const { job, check, run, fork } = failedJob(evidence, stop);
   const runUrl = run === undefined ? undefined : githubUrl(stop.repo, `/actions/runs/${run}`);
-  const facts = evidence?.source.facts;
-  const check =
-    stop.code === "pr-failed" && observed?.headSha === stop.headSha
-      ? observed.checks
-          .filter(
-            ({ runId, conclusion }) =>
-              runId === stop.run &&
-              ["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"].includes(conclusion ?? ""),
-          )
-          .sort(
-            (a, b) =>
-              Number(a.name === "Validation Summary") - Number(b.name === "Validation Summary"),
-          )[0]
-      : undefined;
-  const runs = facts?.runs.data?.[stop.repo];
-  const mainRun = runs?.main.find(({ id }) => id === run);
-  const jobs =
-    run === undefined
-      ? undefined
-      : runs?.mainRunJobs?.[
-          mainRun && mainRun.status !== "completed" ? `${run}#${mainRun.attempt - 1}` : String(run)
-        ];
-  const job =
-    stop.code === "main-failed"
-      ? jobs?.find(
-          ({ failedStep, conclusion }) =>
-            failedStep || conclusion === "failure" || conclusion === "timed_out",
-        )
-      : check && facts?.details.data?.[`${stop.repo}#${check.id}`];
   const merge = fork?.phaseEvidence?.latestMerge;
   const text = (value: string | undefined) =>
     (value &&

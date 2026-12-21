@@ -325,6 +325,10 @@ export function startHost(options: HostOptions) {
     forgeCwd: join(appData, "forge"),
     onCardError: () => console.error("Could not reconcile write cards."),
     onRolloutSending: (active) => parentPort.postMessage?.({ type: "rollout-sending", active }),
+    copilotReady: () =>
+      !stub &&
+      setup.current?.tools.some(({ tool, state }) => tool === "copilot" && state === "ready") ===
+        true,
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) => {
       const runtime = new CopilotRuntime({

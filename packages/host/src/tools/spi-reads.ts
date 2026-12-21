@@ -715,18 +715,20 @@ export const offeredTools = (tools: readonly GatedTool[]) =>
   tools.map(({ name, tier, tool }) => ({ name, tier, description: tool.description ?? name }));
 
 type TurnThread = TurnRequest["thread"];
-export interface ChangeOffer {
-  readonly description: ReturnType<typeof offeredTools>[number] & {
-    tier: "Change" | "Consequential";
-  };
+export interface TurnToolOffer {
+  readonly description: ReturnType<typeof offeredTools>[number];
   bind(request: TurnRequest): GatedTool;
+}
+
+export interface ChangeOffer extends TurnToolOffer {
+  readonly description: TurnToolOffer["description"] & { tier: "Change" | "Consequential" };
 }
 
 export function spiToolProvider(
   tools: readonly GatedTool[],
-  changes?: (thread: TurnThread) => readonly ChangeOffer[],
+  changes?: (thread: TurnThread) => readonly TurnToolOffer[],
 ) {
-  const choices = new WeakMap<TurnThread, readonly ChangeOffer[]>();
+  const choices = new WeakMap<TurnThread, readonly TurnToolOffer[]>();
   const offered = (thread: TurnThread) => {
     const existing = choices.get(thread);
     if (existing) return existing;
@@ -737,17 +739,26 @@ export function spiToolProvider(
   const descriptions = offeredTools(tools);
   const definitions = tools.map(({ tool }) => tool);
   return {
-    describe(thread: TurnThread) {
-      return [...descriptions, ...offered(thread).map(({ description }) => description)];
+    describe(thread: TurnThread, host?: true) {
+      return [
+        ...descriptions,
+        ...offered(thread)
+          .map(({ description }) => description)
+          .filter(({ tier }) => !host || tier === "Read"),
+      ];
     },
     offer(request?: TurnRequest) {
       if (!request) return definitions;
-      const extra = offered(request.thread).map(({ description, bind }) => {
-        const { name, tier, tool } = bind(request);
-        if (name !== description.name || tool.name !== name || tier !== description.tier)
-          throw new Error("The card tool does not match its offer.");
-        return { ...tool, description: description.description };
-      });
+      const extra = offered(request.thread)
+        .filter(({ description }) => !request.host || description.tier === "Read")
+        .map(({ description, bind }) => {
+          const { name, tier, tool } = bind(request);
+          if (name !== description.name || tool.name !== name || tier !== description.tier) {
+            const kind = description.tier === "Read" ? "turn" : "card";
+            throw new Error(`The ${kind} tool does not match its offer.`);
+          }
+          return { ...tool, description: description.description };
+        });
       return [...definitions, ...extra];
     },
   };
