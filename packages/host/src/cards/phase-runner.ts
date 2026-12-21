@@ -7,17 +7,20 @@ import {
   type Exec,
   Gh,
   median,
+  nextFire,
   type PhasePlan,
   type PhaseWait,
   pool,
   prVerdict,
   readPhaseRunDurations,
+  toCrons,
 } from "@spi-code/core";
 import { z } from "zod";
 import { allApproved, leftOutSentence } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
 import {
+  afterRolloutReturn,
   currentPhasePlan,
   forkReadAfter,
   mergeFences,
@@ -172,6 +175,7 @@ export class PhaseRunner {
   }
 
   async measureWaits(evidence: PhaseEvidence, phase: Phase, current: () => boolean) {
+    evidence = afterRolloutReturn(evidence, this.phases);
     if (!phase.authorization || !evidence || (phase.state !== "active" && phase.state !== "paused"))
       return;
     const { waits } = this.view(evidence, phase);
@@ -192,7 +196,7 @@ export class PhaseRunner {
       3,
       async (wait) => [wait.id, await this.waitLength(wait.repo, wait.step)] as const,
     );
-    if (current() && !this.signal.aborted)
+    if (current() && !this.signal.aborted && afterRolloutReturn(evidence, this.phases))
       this.phases.measureWaits(phase.id, waits, read, new Map(lengths), +evidence.now);
   }
 
@@ -220,6 +224,7 @@ export class PhaseRunner {
     except?: string,
     batch?: ReadonlySet<string>,
   ) {
+    evidence = afterRolloutReturn(evidence, this.phases);
     const singles = singleDeliveries(
       evidence,
       phase,
@@ -266,7 +271,8 @@ export class PhaseRunner {
       !this.signal.aborted &&
       this.phases.livePhases().some(({ id }) => {
         const phase = this.phases.read(id);
-        if (!phase?.authorization || phase.state !== "active") return false;
+        if (!phase?.authorization || phase.state !== "active" || this.phases.reopenedAt(id))
+          return false;
         const { word } = this.plan(evidence, phase);
         return word === "delivering" || word === "merging";
       });
@@ -297,7 +303,29 @@ export class PhaseRunner {
     }
   }
 
+  cancelQuit(latest: () => PhaseEvidence) {
+    this.quitting = false;
+    this.phases.cancelQuit();
+    this.refreshSending(latest());
+    this.changed();
+    return this.cards.wakeWaiting(this.signal);
+  }
+
   observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
+    if (evidence?.targetRead) {
+      this.observeReturn(evidence, phase);
+      if (!this.phases.reopenedAt(phase.id))
+        this.phases.rememberPullRequests(phase.id, this.pullRequests(evidence));
+      const green = new Set(plan.mainSettled.map(({ service }) => service));
+      for (const { service, stopId } of phase.held ?? []) {
+        if (green.has(service))
+          this.phases.note(
+            phase.id,
+            `held-green:${stopId}`,
+            `${service}'s main is green on ${phase.commit.label}. Read from GitHub.`,
+          );
+      }
+    }
     if (!phase.authorization) return;
     this.sendNotes(phase);
     if (phase.kind === "merge") {
@@ -570,15 +598,6 @@ export class PhaseRunner {
           : `All ${open} pull requests are approved on GitHub.`,
       );
     }
-    const reopened = this.phases.reopenedAt(id);
-    if (reopened && +evidence.now > reopened.lastSeen) {
-      const { lastSeen, inFlight } = reopened;
-      this.phases.note(
-        id,
-        `reopened:${lastSeen}`,
-        `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was closed.${inFlight ? ` ${plural(inFlight, "committed merge")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}`,
-      );
-    }
     const late = new Set(
       phase.targets.flatMap(({ service, number }) =>
         (phase.ledger[service]?.state === "left-out" ||
@@ -746,30 +765,12 @@ export class PhaseRunner {
         !plan.waiting.some(({ reason }) => reason.code === "scheduled-sync")
       )
         return;
-      const data = Object.fromEntries(
-        forks.flatMap(({ service, phaseEvidence: facts }) =>
-          !facts?.prsRead
-            ? []
-            : [
-                [
-                  service,
-                  facts.pr
-                    ? {
-                        number: facts.pr.number,
-                        head: facts.pr.headSha,
-                        approved: facts.pr.reviewDecision === "APPROVED",
-                      }
-                    : null,
-                ],
-              ],
-        ),
-      );
       this.phases.note(
         phase.id,
         `before:${slot}`,
         `The scheduled sync runs at ${clockAt(at, evidence)}. Nothing is sent from ${clockAt(at - 30 * 60_000, evidence)} until each fork's run and its checks have ended.`,
         "progress",
-        data,
+        this.pullRequests(evidence),
       );
       return;
     }
@@ -828,9 +829,89 @@ export class PhaseRunner {
     );
   }
 
+  private pullRequests(evidence: NonNullable<PhaseEvidence>): z.infer<typeof scheduleBaseline> {
+    return Object.fromEntries(
+      (evidence.model?.forks ?? []).flatMap(({ service, phaseEvidence: facts }) => {
+        if (!facts?.prsRead) return [];
+        const pr = facts.pr;
+        return [
+          [
+            service,
+            pr
+              ? { number: pr.number, head: pr.headSha, approved: pr.reviewDecision === "APPROVED" }
+              : null,
+          ],
+        ];
+      }),
+    );
+  }
+
+  private observeReturn(evidence: NonNullable<PhaseEvidence>, phase: Phase) {
+    const reopened = this.phases.reopenedAt(phase.id);
+    if (!reopened) return;
+    const { lastSeen, kind, inFlight } = reopened;
+    const crons = evidence.schedule.crons;
+    const parsed = crons && toCrons(crons);
+    if (phase.state === "active" && (!parsed || parsed.length !== crons?.length)) return;
+    const slot = parsed && nextFire(parsed, new Date(lastSeen));
+    const crossed = slot !== undefined && slot <= +evidence.now;
+    const read = evidence.schedule.read;
+    const evidencedSlot = phase.targets.map(({ repo }) => read?.forks[repo]?.slot)[0];
+    const ended =
+      crossed &&
+      read &&
+      phase.targets.length > 0 &&
+      phase.targets.every(({ repo }) => {
+        const row = read?.forks[repo];
+        return (
+          row?.repo === repo &&
+          row.slot != null &&
+          row.slot === evidencedSlot &&
+          Date.parse(row.slot) >= slot &&
+          Date.parse(row.slot) <= Date.parse(read.at) &&
+          row.readAt === read.at &&
+          row.scheduledRun === "ended" &&
+          row.checksEnded
+        );
+      });
+    const previous = scheduleBaseline.safeParse(this.phases.noteData(phase.id, "last-prs"));
+    const opened: string[] = [];
+    const rebuilt: string[] = [];
+    const dismissed: string[] = [];
+    for (const { service, phaseEvidence: facts } of evidence.model?.forks ?? []) {
+      const pr = facts?.prsRead && facts.pr;
+      if (!pr || !previous.success || !Object.hasOwn(previous.data, service)) continue;
+      const old = previous.data[service];
+      if (old?.number !== pr.number && Date.parse(pr.createdAt) >= lastSeen) opened.push(service);
+      if (old?.number !== pr.number) continue;
+      if (old.head !== pr.headSha && Date.parse(pr.updatedAt) >= lastSeen) rebuilt.push(service);
+      if (old.approved && pr.reviewDecision === "REVIEW_REQUIRED") dismissed.push(service);
+    }
+    const changes = [
+      opened.length && `${plural(opened.length, "pull request")} opened (${opened.join(", ")})`,
+      rebuilt.length && `${plural(rebuilt.length, "pull request")} rebuilt (${rebuilt.join(", ")})`,
+      dismissed.length &&
+        `${plural(dismissed.length, "approval")} no longer held (${dismissed.join(", ")})`,
+    ].filter(Boolean);
+    const detail = `${changes.length ? ` Read GitHub: ${changes.join(", ")}.` : ""}${
+      crossed
+        ? ended
+          ? " The scheduled runs and their checks have ended."
+          : " Not all scheduled runs and checks are confirmed ended."
+        : ""
+    }`;
+    this.phases.note(
+      phase.id,
+      `reopened:${lastSeen}`,
+      `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was ${kind}.${inFlight ? ` ${plural(inFlight, "committed send")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}${detail}`,
+    );
+    this.phases.completeReturn(phase.id, crossed);
+  }
+
   needsRead(evidence: PhaseEvidence) {
     if (!this.phases.enabled) return false;
     return this.phases.livePhases().some(({ id }) => {
+      if (this.phases.reopenedAt(id)) return true;
       const phase = this.phases.read(id);
       if (!phase?.authorization) return false;
       const { word, gate } = this.plan(evidence, phase);
@@ -849,9 +930,13 @@ export class PhaseRunner {
       this.refreshSending(evidence);
       this.changed();
     }
+    if (!afterRolloutReturn(evidence, this.phases) && !this.phases.readAfterReturn(-Infinity))
+      return "Not now: waiting for a GitHub read after SPI Code returned.";
     for (const { id } of this.phases.livePhases()) {
       const phase = this.phases.read(id);
       if (!phase?.authorization || (phase.state !== "active" && phase.state !== "paused")) continue;
+      if (this.phases.reopenedAt(id))
+        return "Not now: waiting for a GitHub read after SPI Code returned.";
       const control = this.plan(evidence, phase, card.id);
       const { gate } = control;
       if (gate && gate.code !== "inactive") return `Not now: ${waitWords(gate)}.`;
@@ -914,11 +999,12 @@ export class PhaseRunner {
   }
 
   async afterRead(
-    latest: () => PhaseEvidence,
+    readLatest: () => PhaseEvidence,
     reconcileCards?: () => Promise<void>,
     allowSend: boolean | ((kind: Phase["kind"]) => boolean) = true,
   ) {
     if (!this.phases.enabled || this.signal.aborted) return;
+    const latest = () => afterRolloutReturn(readLatest(), this.phases);
     const reconciled = await withTemplateAdmission(this.cards, async () => {
       const phases = await reconcilePhases(
         this.phases,
@@ -1085,7 +1171,13 @@ export class PhaseRunner {
           if (this.signal.aborted || this.quitting) return;
           const evidence = latest();
           const phase = this.phases.read(id);
-          if (!phase?.authorization || !allowed(phase.kind) || phase.state !== "active") return;
+          if (
+            !phase?.authorization ||
+            !allowed(phase.kind) ||
+            phase.state !== "active" ||
+            this.phases.reopenedAt(id)
+          )
+            return;
           if (!evidence?.targetRead) return;
           const model = evidence.model;
           const main = model?.head?.sha;
@@ -1144,10 +1236,17 @@ export class PhaseRunner {
             if (this.signal.aborted) return;
             bound = { kind: "unread", reason: "GitHub did not finish reading the send checks" };
           }
+          if (this.phases.pauseIfAway()) this.changed();
+          if (!latest() || this.quitting) return;
           if (bound.kind === "unread") {
             const existing = this.phases.bindingFact(id, `${repo}:binding:live`);
             const ms = existing ? 60 * 60_000 : await this.waitLength(repo, "binding");
-            if (!this.signal.aborted && this.phases.read(id)?.ledger[service]?.state === "pending")
+            if (
+              !this.signal.aborted &&
+              latest() &&
+              !this.quitting &&
+              this.phases.read(id)?.ledger[service]?.state === "pending"
+            )
               this.phases.bindingWait(id, target, {
                 fact: `${bound.reason.trim().replace(/[;–—]/gu, ",").replace(/\.+$/u, "")}.`,
                 ms,
@@ -1177,13 +1276,13 @@ export class PhaseRunner {
                   },
                 }
               : current;
-          if (this.phases.pauseIfAway()) this.changed();
           const still = this.phases.read(id);
           if (
             !current?.targetRead ||
             current.model?.head?.sha !== observedMain ||
             !observedMain ||
             observedMain !== main ||
+            !afterRolloutReturn(evidence, this.phases) ||
             (phase.kind === "merge" && (!allowed("merge") || !sameRead(evidence, current))) ||
             (current.model?.target.sha !== phase.commit.sha &&
               (phase.kind !== "merge" || still?.newer !== "finish-first")) ||

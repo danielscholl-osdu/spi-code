@@ -20,7 +20,9 @@ const engine = new ThreadEngine(db, {
   context: { prepare: () => ({ instructions: "", attachments: [] }) },
   tools: { offer: () => [] },
 });
-const phases = new PhaseStore(db, engine, true);
+const phases = new PhaseStore(db, engine, true, undefined, () =>
+  Date.parse(found.source.facts.sweep.at),
+);
 const cards = new CardStore(db, engine, undefined, undefined, undefined, true);
 
 function checkpoint(point) {

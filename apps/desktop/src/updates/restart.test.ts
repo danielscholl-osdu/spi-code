@@ -33,7 +33,7 @@ function fixture(count?: number) {
     warn,
   });
   const countTurns = vi.fn(async () => count);
-  const restart = vi.fn(() => true);
+  const restart = vi.fn<() => boolean | Promise<boolean>>(() => true);
   const isQuitting = vi.fn(() => false);
   const handle = createRestartHandler({
     contents,
@@ -99,6 +99,7 @@ it("binds confirmations to the downloaded version and joins a restart already un
     count: 4,
     version,
   });
+
   await expect(app.ask({ ...confirm, version: "1.1.0" })).resolves.toEqual(refused);
   expect(app.controller.state()).toEqual({ status: "downloaded", updateVersion: version });
   const results = await Promise.all([app.ask(confirm), app.ask(confirm), app.ask(ask)]);
@@ -109,6 +110,21 @@ it("binds confirmations to the downloaded version and joins a restart already un
     sha512: "fixture",
   });
   expect(app.countTurns).toHaveBeenCalledOnce();
+});
+
+it("releases the restart reservation when rollout quit is cancelled", async () => {
+  const app = fixture(0);
+  await app.controller.check();
+  const dialog = deferred<boolean>();
+  app.restart.mockReturnValueOnce(dialog.promise);
+  const first = app.ask(confirm);
+  const joined = app.ask(confirm);
+  dialog.resolve(false);
+  await expect(first).resolves.toEqual(refused);
+  await expect(joined).resolves.toEqual(refused);
+  expect(app.restart).toHaveBeenCalledOnce();
+  await expect(app.ask(confirm)).resolves.toEqual(restarting);
+  expect(app.restart).toHaveBeenCalledTimes(2);
 });
 
 it("refuses restart from another sender, a subframe, or an invalid body and logs no content", async () => {

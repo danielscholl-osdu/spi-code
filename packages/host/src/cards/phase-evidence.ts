@@ -72,6 +72,11 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
 
 export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
 
+export function afterRolloutReturn(evidence: PhaseEvidence, store: PhaseStore): PhaseEvidence {
+  const at = Date.parse(evidence?.schedule.currentReadAt ?? evidence?.source.facts.sweep?.at ?? "");
+  return store.readAfterReturn(Number.isFinite(at) ? at : -Infinity) ? evidence : undefined;
+}
+
 export function mergeFences(
   evidence: PhaseEvidence,
   store: PhaseStore,
@@ -300,6 +305,7 @@ export function currentPhasePlan(
   singles?: ReadonlyMap<string, SingleDelivery>,
   fences?: ReturnType<typeof mergeFences>,
 ) {
+  evidence = afterRolloutReturn(evidence, store);
   const ledger = Object.assign(Object.create(null), phase.ledger) as Record<
     string,
     StartedRolloutPhase["ledger"][string]
@@ -481,7 +487,7 @@ export function currentPhasePlan(
     if (fact && state === "pending")
       waits.push({ service: target.service, repo: target.repo, step: "binding", id: key, fact });
   }
-  const limits = store.limits(phase.id, waits);
+  const limits = evidence || store.readAfterReturn(-Infinity) ? store.limits(phase.id, waits) : [];
   const planned = limits.length
     ? planRolloutPhase({ ...input, phase: { ...current, limits } })
     : firstPlan;
@@ -522,7 +528,10 @@ export function phaseDraft(
   project: (
     evidence: PhaseEvidence,
     phase: NonNullable<ReturnType<PhaseStore["read"]>>,
-  ) => { stops: PhaseStop[] } = (evidence, phase) => currentPhasePlan(evidence, phase, store),
+  ) => { stops: PhaseStop[]; plan: Pick<ReturnType<typeof planRolloutPhase>, "mainSettled"> } = (
+    evidence,
+    phase,
+  ) => currentPhasePlan(evidence, phase, store),
 ) {
   const model = evidence?.model;
   if (!evidence?.targetRead || !model || model.target.sha !== commitSha) return;
@@ -530,9 +539,13 @@ export function phaseDraft(
   const commit = { sha, label, at };
   const priorId = store.latestForCommit(sha);
   const previous = priorId ? store.read(priorId) : undefined;
-  const stops = previous ? project(evidence, previous).stops : [];
-  const held = (previous?.held ?? []).filter((entry) =>
-    stops.some(({ id }) => id === entry.stopId),
+  const observed = previous && project(evidence, previous);
+  const stops = observed?.stops ?? [];
+  const held = (previous?.held ?? []).filter(
+    ({ service, stopId }) =>
+      stops.some(({ id }) => id === stopId) ||
+      (stopId.includes(":main:") &&
+        !observed?.plan.mainSettled.some((fork) => fork.service === service)),
   );
   const base = { commit, held, state: "not-approved" as const };
   const ledger = Object.fromEntries(

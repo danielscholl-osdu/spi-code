@@ -92,6 +92,8 @@ export function createDesktop({
   let stopping: Promise<void> | undefined;
   const phasesEnabled = process.env.SPI_CODE_ROLLOUT_PHASES === "1";
   let rolloutBlocker: number | undefined;
+  const suspendRollout = () => child?.postMessage("rollout-suspend");
+  const wakeRollout = () => child?.postMessage("rollout-wake");
   function rolloutSending(active: boolean) {
     if (active && rolloutBlocker === undefined)
       rolloutBlocker = powerSaveBlocker.start("prevent-app-suspension");
@@ -113,13 +115,16 @@ export function createDesktop({
     });
     if (answer.response !== 1) return false;
     if (child !== host) return false;
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<boolean>((resolve) => {
       const finish = (error?: Error) => {
         clearTimeout(timer);
         host.off("message", receive);
         host.off("exit", exit);
-        if (error) reject(error);
-        else resolve();
+        if (error) {
+          if (child === host) host.postMessage("cancel-rollout-quit");
+          console.warn(error.message);
+        }
+        resolve(error === undefined);
       };
       const receive = (message: unknown) => {
         if (message === "rollout-paused-for-quit") finish();
@@ -135,7 +140,6 @@ export function createDesktop({
       host.once("exit", exit);
       host.postMessage("pause-rollout-for-quit");
     });
-    return true;
   }
   function clearPackages(): void {
     if (managesPackages && storePath)
@@ -304,6 +308,10 @@ export function createDesktop({
 
   function dispose(): void {
     rolloutSending(false);
+    if (phasesEnabled) {
+      powerMonitor.off("suspend", suspendRollout);
+      powerMonitor.off("resume", wakeRollout);
+    }
     hostPorts?.dispose();
     relay?.dispose();
     wake?.dispose();
@@ -388,6 +396,10 @@ export function createDesktop({
         : {}),
     });
     wake = wakeSweep(powerMonitor, (message) => relay?.request(message) ?? false);
+    if (phasesEnabled) {
+      powerMonitor.on("suspend", suspendRollout);
+      powerMonitor.on("resume", wakeRollout);
+    }
     focus = focusSweep(window, (message) => relay?.request(message) ?? false);
     interrupts = createInterruptNotifications({
       focused: () => !window.isDestroyed() && window.isFocused(),

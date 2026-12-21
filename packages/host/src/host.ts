@@ -444,7 +444,15 @@ export function startHost(options: HostOptions) {
     console.error,
     managesPackages ? stopThreadRuntime : undefined,
     env.SPI_CODE_ROLLOUT_PHASES === "1"
-      ? () => {
+      ? (message) => {
+          if (message === "rollout-suspend" || message === "rollout-wake") {
+            threads.rolloutPower(message === "rollout-suspend");
+            return;
+          }
+          if (message === "cancel-rollout-quit") {
+            void threads.cancelRolloutQuit()?.catch(console.error);
+            return;
+          }
           void threads.pauseRolloutForQuit().then(
             () => parentPort.postMessage?.("rollout-paused-for-quit"),
             (error) => {

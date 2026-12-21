@@ -19,7 +19,7 @@ import {
   type StartedRolloutPhase,
 } from "@spi-code/core";
 import type { ThreadEvent, ThreadSummary } from "@spi-code/threads";
-import { phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
+import { afterRolloutReturn, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import type { PhaseDraft, PhaseStore } from "../cards/phase-store.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { allApproved, nextSync } from "./phase-words.js";
@@ -58,7 +58,12 @@ export interface PhaseViewInput {
   readAt?: string;
   fast: boolean;
   /** From the thread's own phase lines: who paused it, and when the rollout started and ended. */
-  history: { pausedBy?: "you" | "closed" | "copilot"; started?: number; finished?: number };
+  history: {
+    pausedBy?: "you" | "closed" | "copilot";
+    appPause?: NonNullable<ReturnType<PhaseStore["appPause"]>>;
+    started?: number;
+    finished?: number;
+  };
   clock(at: number): string;
 }
 
@@ -387,8 +392,19 @@ function status(
     );
   if (phase.state === "paused") {
     const read = inFlight(input, plan).all;
+    const pause = input.history.appPause;
+    if (pause?.reason === "quit")
+      return line("Paused", "SPI Code paused for quit · nothing more is sent.", ["resume", "end"]);
+    const away = pause?.reason ?? "closed";
+    const minutes = Math.floor((pause?.ms ?? 0) / 60_000);
+    const duration =
+      minutes >= 60
+        ? ` for ${Math.floor(minutes / 60)} h`
+        : minutes > 0
+          ? ` for ${minutes} min`
+          : "";
     return input.history.pausedBy === "closed"
-      ? line("Paused", "SPI Code was closed · nothing was sent while it was closed.", [
+      ? line("Paused", `SPI Code was ${away}${duration} · nothing was sent while it was ${away}.`, [
           "resume",
           "end",
         ])
@@ -494,7 +510,13 @@ function sidebar(chip: PhaseChip, status: Status | undefined, input: PhaseViewIn
     case "Paused": {
       const cause = stopCause(input);
       if (cause) return `Paused · ${"newer" in cause ? "newer commit" : stopWords(cause.stop)}`;
-      return `Paused · ${input.history.pausedBy === "closed" ? "was closed" : input.history.pausedBy === "copilot" ? "by Copilot" : "by you"}`;
+      return input.history.appPause?.reason === "quit"
+        ? "Paused · for quit"
+        : input.history.pausedBy === "closed"
+          ? `Paused · was ${input.history.appPause?.reason ?? "closed"}`
+          : input.history.pausedBy === "copilot"
+            ? "Paused · by Copilot"
+            : "Paused · by you";
     }
     case "Held":
       return `Held · ${status?.word.replace(/^Waiting on /u, "") ?? input.phase?.held?.[0]?.service ?? "a fork"}`;
@@ -622,6 +644,7 @@ export function phaseActions(
   if (phase.state === "active") can.add("pause");
   if (
     phase.state === "paused" &&
+    !store.reopenedAt(phase.id) &&
     !plan?.stops.length &&
     (!newer || newer === phase.commit.sha || phase.newer === "finish-first") &&
     store.otherRollout(phase.commit.sha) === false
@@ -661,7 +684,7 @@ export function phaseViews(source: PhaseViewSource) {
   const evidence = () => {
     const saved = source.savedSweep();
     if (!cached || cached.saved !== saved) cached = { saved, evidence: phaseEvidence(saved) };
-    return cached.evidence;
+    return afterRolloutReturn(cached.evidence, source.store);
   };
   const history = (threadId: string, phaseId: string | undefined): PhaseViewInput["history"] => {
     const lines = source
@@ -674,17 +697,19 @@ export function phaseViews(source: PhaseViewSource) {
     const finished = lines
       .filter(({ action }) => ["done", "end", "supersede"].includes(action))
       .at(-1)?.at;
+    const appPause = phaseId ? source.store.appPause(phaseId) : undefined;
     return {
       ...(pause
         ? {
             pausedBy:
-              pause.by === "Copilot"
-                ? "copilot"
-                : pause.by === "You" || pause.by === "SPI Code"
-                  ? "closed"
+              appPause || pause.by === "SPI Code"
+                ? "closed"
+                : pause.by === "Copilot"
+                  ? "copilot"
                   : "you",
           }
         : {}),
+      ...(appPause ? { appPause } : {}),
       ...(started ? { started } : {}),
       ...(finished ? { finished } : {}),
     };

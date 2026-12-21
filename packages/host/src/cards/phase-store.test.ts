@@ -409,11 +409,11 @@ it("refuses a sent delivery receipt without the end of the dispatch", async () =
   expect(phases.attempt(card.id, "search")?.state).toBe("sent");
 });
 
-function deliverRead(): NonNullable<PhaseEvidence> & { model: RolloutModel } {
+function deliverRead(at = clock): NonNullable<PhaseEvidence> & { model: RolloutModel } {
   const found = evidence(
     [structuredClone(firstGreen), fork(targets[0]), fork(targets[1])],
-    clock,
-    clock + 1,
+    at,
+    at + 1,
   );
   return {
     ...found,
@@ -1486,6 +1486,9 @@ it.each(["immediate", "away"] as const)(
     expect(ctx.state()).toBe(restart === "away" ? "paused" : "active");
     expect(ctx.singleState()).toBe("waiting");
     expect(ctx.writes).toEqual([]);
+    if (restart === "away")
+      expect(() => ctx.host.phases.operate("resume", ctx.input, "You")).toThrow(/Read GitHub/);
+    await ctx.read(ctx.snapshot());
     if (restart === "away") ctx.host.phases.operate("resume", ctx.input, "You");
     ctx.allow();
     await ctx.read();
@@ -1759,10 +1762,208 @@ it("attributes a merge paused after more than 30 minutes away to SPI Code", asyn
   expect(phases.pauseIfAway()).toBe(true);
   expect(engine.eventsSince(threadId, 0)).toContainEqual(
     expect.objectContaining({
-      type: "thread.note",
-      text: "Paused after time away. Nothing more is sent.",
+      type: "phase.changed",
+      action: "pause",
+      by: "SPI Code",
     }),
   );
+});
+
+it.each([5, 31])(
+  "uses a covering read after %d minutes asleep before delivering",
+  async (minutes) => {
+    now = clock;
+    const { phases, cards, engine } = await open();
+    const { card, input } = ready(phases, thread(engine));
+    const writes: string[] = [];
+    const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
+    const stale = deliverRead(now - 1);
+    phases.power(true);
+    now += minutes * 60_000;
+    await runner.afterRead(() => deliverRead(now));
+    expect(writes).toEqual([]);
+    phases.power(false);
+    await runner.afterRead(() => stale);
+    expect(writes).toEqual([]);
+    expect(runner.view(stale, storedPhase(phases, card.id)).plan.stops).toEqual([]);
+    if (minutes > 30) expect(() => phases.operate("resume", input, "You")).toThrow(/Read GitHub/);
+    await runner.afterRead(() => deliverRead(now));
+    expect(
+      engine
+        .eventsSince(card.threadId, 0)
+        .filter(
+          (event) => event.type === "thread.note" && event.text.includes("while it was asleep"),
+        ),
+    ).toHaveLength(1);
+    if (minutes > 30) {
+      expect(writes).toEqual([]);
+      expect(phases.read(card.id)?.state).toBe("paused");
+      phases.operate("resume", input, "You");
+      await runner.afterRead(() => deliverRead(now));
+    }
+    expect(writes).toEqual(targets.map(({ repo }) => repo));
+    await runner.afterRead(() => deliverRead(now + 1));
+    expect(writes).toEqual(targets.map(({ repo }) => repo));
+  },
+);
+
+it("keeps a slow but awake sweep from pausing delivery", async () => {
+  now = clock;
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const writes: string[] = [];
+  const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
+  for (let i = 0; i < 4; i++) {
+    now += 10 * 60_000;
+    phases.markSeen();
+  }
+  expect(phases.read(card.id)?.state).toBe("active");
+  await runner.afterRead(() => deliverRead(now));
+  expect(writes).toEqual(targets.map(({ repo }) => repo));
+});
+
+it("does not turn a pre-wake binding wait into a step stop", async () => {
+  now = clock;
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  phases.bindingWait(card.id, targets[0], { fact: "Binding not read.", ms: 60_000 });
+  phases.power(true);
+  now += 5 * 60_000;
+  phases.power(false);
+  const stale = { ...deliverRead(clock), now: new Date(now) };
+  const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+  const phase = storedPhase(phases, card.id);
+  expect(runner.view(stale, phase).plan.stops).toEqual([]);
+  expect(runner.view(deliverRead(now), phase).plan.stops).toContainEqual(
+    expect.objectContaining({ code: "step-limit", step: "binding" }),
+  );
+});
+
+it("discards an in-progress Deliver binding when the computer wakes", async () => {
+  now = clock;
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const writes: string[] = [];
+  let latest = deliverRead();
+  let asleep = false;
+  const exec = deliverGh(writes, () => {
+    if (!asleep) {
+      asleep = true;
+      phases.power(true);
+      now += 5 * 60_000;
+      phases.power(false);
+    }
+    return commit.sha;
+  });
+  const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
+  await runner.afterRead(() => latest);
+  expect(asleep).toBe(true);
+  expect(writes).toEqual([]);
+  expect(phases.attempt(card.id, targets[0].service)?.intent).toBeNull();
+  latest = deliverRead(now);
+  await runner.afterRead(() => latest);
+  expect(writes).toEqual(targets.map(({ repo }) => repo));
+});
+
+it.each(["unchanged", "new PR"] as const)(
+  "requires fresh scheduled-run evidence and Resume when delivery returns to %s",
+  async (change) => {
+    const slot = Date.UTC(2026, 11, 21, 8);
+    now = slot - 10 * 60_000;
+    let host = await open();
+    const { card, input } = ready(host.phases, thread(host.engine));
+    const writes: string[] = [];
+    const runner = () =>
+      new PhaseRunner(host.phases, host.cards, deliverGh(writes), signal, () => {});
+    const read = (at: number, ended = false, applies = false) => {
+      const base = deliverRead(at);
+      for (const { repo } of targets) {
+        const fork = base.source.facts.github.data?.repos[repo];
+        if (fork) fork.syncCrons = ["0 8 * * *"];
+      }
+      const found =
+        applies && change === "new PR"
+          ? evidence(
+              [
+                firstGreen,
+                fork(targets[0], {
+                  pr: {
+                    ...openPr(targets[0].repo, 180, baseline),
+                    createdAt: stamp(slot + 30_000),
+                  },
+                }),
+                fork(targets[1]),
+              ],
+              at,
+              at + 1,
+            )
+          : base;
+      return {
+        ...found,
+        model: { ...found.model, head: { sha: commit.sha } },
+        source: base.source,
+        schedule: {
+          crons: ["0 8 * * *"],
+          currentReadAt: stamp(at),
+          read: {
+            at: stamp(at),
+            templateMain: commit.sha,
+            forks: Object.fromEntries(
+              targets.map(({ repo }) => [
+                repo,
+                {
+                  repo,
+                  slot: stamp(slot),
+                  readAt: stamp(at),
+                  scheduledRun: ended ? ("ended" as const) : ("running" as const),
+                  checksEnded: ended,
+                },
+              ]),
+            ),
+          },
+        },
+      };
+    };
+    const before = read(now);
+    await runner().afterRead(() => before);
+    now = slot + 5 * 60_000;
+    host = await open();
+    const returned = runner();
+    await returned.afterRead(() => before);
+    expect(writes).toEqual([]);
+    await returned.afterRead(() => read(now, false, true));
+    expect(host.phases.read(card.id)?.state).toBe("paused");
+    expect(writes).toEqual([]);
+    host.phases.operate("resume", input, "You");
+    await returned.afterRead(() => read(now, false, true));
+    expect(writes).toEqual([]);
+    await returned.afterRead(() => read(now + 1, true, true));
+    expect(writes).toEqual(
+      (change === "new PR" ? targets.slice(1) : targets).map(({ repo }) => repo),
+    );
+    await returned.afterRead(() => read(now + 2, true, true));
+    expect(new Set(writes).size).toBe(writes.length);
+  },
+);
+
+it("releases the provisional quit pause and retries an approved single-fork card", async () => {
+  const ctx = await firstSingle();
+  await ctx.runner.pauseForQuit();
+  expect(ctx.host.phases.appPause(ctx.card.id)?.reason).toBe("quit");
+  expect(ctx.host.engine.eventsSince(ctx.card.threadId, 0)).toContainEqual(
+    expect.objectContaining({ type: "phase.changed", action: "pause", by: "SPI Code" }),
+  );
+  ctx.allow();
+  await ctx.read();
+  expect(ctx.writes).toEqual([]);
+  await ctx.runner.cancelQuit(ctx.snapshot);
+  expect(ctx.state()).toBe("active");
+  expect(ctx.writes).toEqual([firstFork.repo]);
+  ctx.host.phases.operate("pause", ctx.input, "You");
+  await ctx.runner.pauseForQuit();
+  await ctx.runner.cancelQuit(ctx.snapshot);
+  expect(ctx.state()).toBe("paused");
+  expect(ctx.host.phases.appPause(ctx.card.id)).toBeNull();
 });
 
 it("recovers an accepted delivery left in sending and never repeats it", async () => {
@@ -2059,7 +2260,7 @@ it.each([
   let host = await open();
   const { card } = ready(host.phases, thread(host.engine));
   const written = targets[0];
-  const read = deliverRead();
+  const read = deliverRead(now);
   await close?.();
   close = undefined;
   const input = join(dir, "phase-read.json");
@@ -2099,7 +2300,7 @@ it.each([
   host = await open();
   const exec = deliverGh(writes);
   const runner = new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
-  await runner.afterRead(() => read);
+  await runner.afterRead(() => deliverRead(now));
   expect(writes.filter((repo) => repo === written.repo)).toHaveLength(
     cut === "after intent" ? 0 : 1,
   );
@@ -2129,6 +2330,7 @@ it("keeps phase progress read and journals a batch once across restart", async (
 });
 
 it("names an accepted send recovered before its batch note and does not claim an unknown send", async () => {
+  now = clock;
   let host = await open();
   const { card } = ready(host.phases, thread(host.engine));
   const [search, storage] = targets;
@@ -2846,6 +3048,7 @@ it.each(["sent", "applied", "unknown", "single-fork"] as const)(
 it.each([commit, newer])(
   "raises the original stop and clears its unnamed hold in rollout $label",
   async (next) => {
+    now = clock;
     let host = await open();
     const first = ready(host.phases, thread(host.engine));
     host.phases.recordIntent(first.card.id, "search", intent);
@@ -2885,6 +3088,7 @@ it.each([
   { marker: baseline, sync: "idle", started: clock + 1, expected: "unknown" },
   { marker: commit.sha, sync: "idle", started: clock - 1, expected: "unknown" },
 ] as const)("releases unknown delivery only on proved newer idle evidence: %j", async (row) => {
+  now = clock;
   let host = await open();
   const { card } = ready(host.phases, thread(host.engine));
   host.phases.recordIntent(card.id, "search", intent);
@@ -2903,6 +3107,7 @@ it.each([
   { sweep: "after", expected: "applied" },
   { sweep: "before", expected: "unknown" },
 ])("counts a scoped read only with a full sweep $sweep the send", async ({ sweep, expected }) => {
+  now = clock;
   let host = await open();
   const { card } = ready(host.phases, thread(host.engine));
   host.phases.recordIntent(card.id, "search", intent);
@@ -2919,6 +3124,7 @@ it.each([
     ...read,
     schedule: {
       ...read.schedule,
+      currentReadAt: stamp(started),
       read: {
         at: stamp(started),
         templateMain: newer.sha,
@@ -2990,6 +3196,7 @@ it("keeps a green delivery charged on a scoped read after an older full sweep", 
 });
 
 it("reconciles past an unreadable intent", async () => {
+  now = clock;
   let host = await open();
   const first = ready(host.phases, thread(host.engine));
   host.phases.recordIntent(first.card.id, "search", intent);
@@ -3359,9 +3566,10 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
   );
   send("thread.phase.resume", input);
   await vi.waitFor(() =>
-    expect(db.prepare("SELECT state FROM phases WHERE id = ?").get(input.phaseId)?.state).toBe(
-      "active",
-    ),
+    expect(messages.at(-1)).toMatchObject({
+      type: "error",
+      payload: { message: "Read GitHub before resuming the rollout." },
+    }),
   );
   const republished = vi.fn();
   (routes as unknown as { publishRollouts: Map<string, () => void> }).publishRollouts.set(
@@ -3799,6 +4007,35 @@ const pair = (a: AgreeKind, b: AgreeKind) => [
   agreeFork(0, a, "search"),
   agreeFork(1, b, "storage"),
 ];
+
+it("offers a new Merge after a Held fork goes green, but not after it reverts", async () => {
+  const adjust = (read: ReturnType<typeof evidence>) => {
+    read.model.ordering = [{ service: "storage", after: ["search"] }];
+  };
+  const spec = { forks: pair("red", "approved"), stage: "held", adjust } as const;
+  const { host, threadId, phaseId } = await agreeHost(spec);
+  const green = pair("green", "approved");
+  wiredRead.value = agreeRead({ ...spec, forks: green });
+  agreeSweep.value = { view: {} };
+  await host.reconcileRolloutPhases();
+  expect(host.phases.read(phaseId ?? "")?.state).toBe("finished");
+  expect(host.rollouts(threadId).phase?.status?.buttons).toContain("merge");
+  expect(host.engine.eventsSince(threadId, 0)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.note",
+      text: expect.stringContaining("main is green"),
+    }),
+  );
+  const reverted = pair("green", "approved");
+  if (!reverted[0]?.phaseEvidence) throw new Error("Missing fork fixture.");
+  reverted[0].phaseEvidence.mainMarker = baseline;
+  wiredRead.value = agreeRead({ ...spec, forks: reverted });
+  agreeSweep.value = { view: {} };
+  await host.reconcileRolloutPhases();
+  expect(host.rollouts(threadId).phase?.status?.buttons).not.toContain("merge");
+  expect(() => host.raisePhase(threadId, "merge")).toThrow();
+});
+
 it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
   [
     "14 of 17 green with no phase is Done",

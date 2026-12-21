@@ -111,6 +111,14 @@ export class ThreadRoutes {
     await this.host?.pauseRolloutForQuit();
   }
 
+  cancelRolloutQuit() {
+    return this.host?.cancelRolloutQuit();
+  }
+
+  rolloutPower(asleep: boolean) {
+    this.host?.rolloutPower(asleep);
+  }
+
   private ledger() {
     this.open();
     this.rolloutLedger ??= new RolloutLedger(this.options.db);
