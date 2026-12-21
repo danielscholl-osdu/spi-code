@@ -389,11 +389,11 @@ function localAdmission(
   if (entry?.state === "left-out" && entry.reason) return retire(entry.reason,
     !f || !!f.unread || watchingMain || (entry.reason.code === "already-open" && watchingDelivery));
   if (entry && entry.state !== "pending") {
-    const alive = entry.state === "unknown" || (
+    const alive = entry.state === "unknown" || (phase.kind === "deliver" && entry.state === "sent") || (
       (entry.state === "sent" || entry.state === "applied") &&
       (!f || f.unread || (hasHead(target)
         ? !namedMergeSettled(f, target)
-        : !f.green && (watchingDelivery || (!f.on && !f.carries && entry.state === "sent"))))
+        : !f.green && watchingDelivery))
     );
     return { reason: { code: entry.state }, alive };
   }
@@ -461,8 +461,9 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const held = new Set(phase.held?.map((h) => h.service));
   const heldBy = (service: string) => [service, ...order.get(service) ?? []].filter((f) => held.has(f));
   const ledger = (service: string) => phase.ledger[service]?.state;
+  const sentDelivery = (service: string) => phase.kind === "deliver" && ledger(service) === "sent";
   const through = (service: string) => {
-    if (ledger(service) === "unknown") return false;
+    if (ledger(service) === "unknown" || sentDelivery(service)) return false;
     const f = byName.get(service);
     if (!f || f.unread) return false;
     if (f.member === "out" && (!f.campaign || model?.target.sha === phase.commit.sha)) return true;
@@ -493,6 +494,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       !namedMergeSettled(f, target);
   };
   const done = read && !missing && counts.taking > 0 &&
+    !targets.some(({ service }) => sentDelivery(service) && !heldBy(service).length) &&
     facts.every((f) => !f.unread && !waitingForNamedMerge(f.fork.service, f) && ledger(f.fork.service) !== "unknown") &&
     counts.green === counts.taking;
   const allStops = stopsOf(phase, facts, named, input.now.getTime());
@@ -503,8 +505,9 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
   const load = model?.phaseEvidence?.laneLoad;
   const deploysRead = members.length === 0 ||
-    members.some(({ fork: { borrow } }) =>
-      borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge);
+    facts.some(({ fork: { service, borrow }, member }) => held.has(service)
+      ? (borrow.pr && borrow.proved.pr) || (borrow.merge && borrow.proved.merge)
+      : member === "in" && (borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge));
   const unreadMember = facts.some((f) => f.member === "not-read" && !heldBy(f.fork.service).length);
   const deploys = deploysRead || unreadMember;
   const awaitingRead = !deploysRead && unreadMember;
@@ -561,7 +564,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   }
   if (phase.kind === "deliver") {
     for (const t of targets) if (ledger(t.service) === "sent" || ledger(t.service) === "unknown") {
-      if (!through(t.service)) running.add(t.service);
+      running.add(t.service);
     }
   }
   const first = deploys ? facts.find((f) => f.member !== "out" && !heldBy(f.fork.service).length)?.fork.service : undefined;

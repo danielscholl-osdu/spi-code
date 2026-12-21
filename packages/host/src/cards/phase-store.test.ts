@@ -776,6 +776,57 @@ it.each([
   expect(host.phases.attempt(card.id, "search")?.state).toBe(expected);
 });
 
+it("keeps a green delivery charged on a scoped read after an older full sweep", async () => {
+  const { engine, phases } = await open();
+  const { card } = ready(phases, thread(engine));
+  phases.recordIntent(card.id, "search", intent);
+  phases.recordResult(card.id, "search", {
+    state: "applied",
+    receipt: { exitCode: 0, sendEndedAt: clock + 1_000 },
+  });
+  const [search, storage] = targets;
+  const observed = clock + 3_000;
+  const scoped = (sweep: number) => {
+    const read = evidence(
+      [firstGreen, fork(search, { pr: openPr(search.repo, 1, baseline) }), fork(storage)],
+      sweep,
+      observed,
+    );
+    read.model.lanes.cap = 1;
+    read.model.phaseEvidence.laneLoad.cap = 1;
+    return {
+      ...read,
+      schedule: {
+        ...read.schedule,
+        read: {
+          at: stamp(observed),
+          templateMain: commit.sha,
+          forks: {
+            [search.repo]: {
+              repo: search.repo,
+              slot: null,
+              readAt: stamp(observed),
+              scheduledRun: "ended" as const,
+              checksEnded: true,
+            },
+          },
+        },
+      },
+    };
+  };
+  const old = scoped(clock - 1_000);
+  await reconcilePhases(phases, readsNothing, () => old, signal);
+  const phase = storedPhase(phases, card.id);
+  expect(phase).toMatchObject({ state: "active", ledger: { search: { state: "applied" } } });
+  expect(currentPhasePlan(old, phase, phases).plan).toMatchObject({
+    send: [],
+    finished: false,
+    word: "delivering",
+    waiting: [{ reason: { code: "sent" } }, { reason: { code: "room" } }],
+  });
+  expect(currentPhasePlan(scoped(clock + 2_000), phase, phases).plan.send).toEqual([storage]);
+});
+
 it("reconciles past an unreadable intent", async () => {
   let host = await open();
   const first = ready(host.phases, thread(host.engine));

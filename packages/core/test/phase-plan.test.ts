@@ -232,6 +232,22 @@ const noBorrow = {
   proved: { pr: true, merge: true, run: true },
 } as const;
 
+function heldDeploy(borrow: RolloutFork["borrow"]) {
+  const value = input(
+    [fork("held", {}, borrow), fork("first", {}, noBorrow), fork("next", {}, noBorrow)],
+    "deliver",
+    ["first", "next"],
+    1,
+  );
+  value.phase.held = [{ service: "held", stopId: "previous" }];
+  const load = value.model.phaseEvidence?.laneLoad;
+  if (!load) throw new Error("missing lane evidence");
+  load.inflight = [busy("elsewhere")];
+  return value;
+}
+
+const provedDeploy = { ...noBorrow, pr: true };
+
 function patchFork(
   value: PhasePlanInput & { model: RolloutModel },
   name: string,
@@ -977,6 +993,33 @@ describe("C and D: local admission", () => {
     expect(reason(value, "b")).toEqual({ code: "room" });
   });
 
+  test("C8 a green PR for a sent delivery still takes the only lane", () => {
+    const value = input([firstGreen(), mergeFork("a"), fork("b")], "deliver", ["a", "b"], 1);
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "sent" } };
+    expect(planRolloutPhase(value)).toMatchObject({
+      send: [],
+      finished: false,
+      word: "delivering",
+      counts: { green: 1, open: 1, namedOpen: 1 },
+    });
+    expect(reason(value, "b")).toEqual({ code: "room" });
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "applied" } };
+    expect(sends(value)).toEqual(["b"]);
+  });
+
+  test.each(["first", "order"] as const)(
+    "a green PR for a sent delivery cannot satisfy %s",
+    (blocker) => {
+      const value = input([mergeFork("storage"), fork("search")]);
+      if (blocker === "order") value.model.ordering = [{ service: "search", after: ["storage"] }];
+      value.phase.ledger = { ...value.phase.ledger, storage: { state: "sent" } };
+      expect(planRolloutPhase(value)).toMatchObject({ send: [], finished: false });
+      expect(reason(value, "search")).toEqual({ code: blocker, forks: ["storage"] });
+      value.phase.ledger = { ...value.phase.ledger, storage: { state: "applied" } };
+      expect(sends(value)).toEqual(["search"]);
+    },
+  );
+
   test("D1 a recorded sweep with no legal template PR can deliver", () => {
     const value = recorded("deliver");
     expect(sends(value)).toEqual(["legal"]);
@@ -1006,6 +1049,20 @@ describe("C and D: local admission", () => {
     expect(sends(value)).toEqual([]);
     value.environment = "free";
     expect(reason(value, "a")).toEqual({ code: "room" });
+  });
+
+  test.each([
+    { proof: "proved", borrow: provedDeploy, expected: [] },
+    { proof: "never read", borrow: forkBorrow(undefined, undefined), expected: ["first", "next"] },
+  ])("D3 a held fork with deploy proof $proof keeps the same limits on PR read loss", (row) => {
+    const value = heldDeploy(row.borrow);
+    expect.soft(sends(value)).toEqual(row.expected);
+    patchFork(value, "held", { prsRead: false });
+    expect(sends(value)).toEqual(row.expected);
+    if (row.proof === "proved") {
+      expect(reason(value, "first")).toEqual({ code: "room" });
+      expect(reason(value, "next")).toEqual({ code: "first", forks: ["first"] });
+    }
   });
 });
 
@@ -1196,6 +1253,22 @@ describe("E: green, counts and transitions", () => {
     expect(planRolloutPhase(value)).toMatchObject({ word: "done", finished: true, send: [] });
   });
 
+  test.each([
+    { fact: "PR", fork: mergeFork("a"), word: "reviews", counts: { green: 0, namedOpen: 1 } },
+    { fact: "main", fork: merged("a"), word: "done", counts: { green: 1, namedMerged: 1 } },
+  ])("E5 only named delivery stays open even with a green $fact", ({ fork, word, counts }) => {
+    const value = input([fork], "deliver", ["a"], 1);
+    value.phase.ledger = { a: { state: "sent" } };
+    expect(planRolloutPhase(value)).toMatchObject({
+      word: "delivering",
+      finished: false,
+      send: [],
+      counts,
+    });
+    value.phase.ledger = { a: { state: "applied" } };
+    expect(planRolloutPhase(value)).toMatchObject({ word, finished: true, send: [], counts });
+  });
+
   test("E4 a behind fork that would take nothing is out despite an older campaign merge", () => {
     const value = input([merged("a", undefined, "older"), fork("b")]);
     expect(planRolloutPhase(value).counts.taking).toBe(1);
@@ -1227,7 +1300,7 @@ describe("E: green, counts and transitions", () => {
     delivery.phase.commit = newer;
     for (const service of ["a", "b", "c"]) patchFork(delivery, service, { nextSync: "stage" });
     expect(sends(delivery)).toEqual(["a"]);
-    delivery.phase.ledger = { ...delivery.phase.ledger, a: { state: "sent" } };
+    delivery.phase.ledger = { ...delivery.phase.ledger, a: { state: "applied" } };
     patchFork(delivery, "a", { pr: pr("a", { headMarker: newer.sha }) });
     expect(sends(delivery)).toEqual(["b", "c"]);
     expect(reason(delivery, "none")).toEqual({ code: "nothing-to-take" });
@@ -1526,6 +1599,13 @@ describe("E: green, counts and transitions", () => {
         },
       ]);
       for (const side of ["pr", "merge"] as const) {
+        // A held fork's positive proof is retained independently of its membership read.
+        if (
+          value.phase.held?.some((h) => h.service === service) &&
+          f.borrow[side] &&
+          f.borrow.proved[side]
+        )
+          continue;
         fleet.push([
           `${service}: borrow ${side}`,
           (v) => {
@@ -1565,7 +1645,7 @@ describe("E: green, counts and transitions", () => {
     });
 
     test("I4 losing any one or pair of reads cannot add a send", () => {
-      const generated = scenarios();
+      const generated = [...scenarios(), heldDeploy(provedDeploy), heldDeploy(noBorrow)];
       const admittedUnstable = generated.filter((value) =>
         sends(value).some((service) =>
           value.model.forks.some(
