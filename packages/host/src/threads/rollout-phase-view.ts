@@ -57,6 +57,7 @@ export interface PhaseViewInput {
   sync: PhaseWords["sync"];
   readAt?: string;
   quitting?: boolean;
+  returning?: boolean;
   fast: boolean;
   /** From the thread's own phase lines: who paused it, and when the rollout started and ended. */
   history: {
@@ -345,7 +346,11 @@ function status(
   if (input.quitting && phase?.state !== "paused")
     return line("Paused", "SPI Code is quitting · nothing more is sent.", []);
   const cause = input.modelRead && stopCause(input);
-  if (phase?.state === "paused" && !cause) {
+  if (
+    phase?.state === "paused" &&
+    !cause &&
+    (input.modelRead || input.returning || input.quitting || input.history.appPause)
+  ) {
     const read = plan && input.modelRead ? inFlight(input, plan).all : 0;
     const pause = input.history.appPause;
     const buttons: PhaseButton[] = input.modelRead ? ["resume", "end"] : ["end"];
@@ -809,6 +814,7 @@ export function phaseViews(source: PhaseViewSource) {
       scheduled: !!read && scheduledOnly(read, model?.forks ?? []),
       pending: phase?.state === "not-approved" || source.pendingCard(threadId),
       quitting,
+      returning,
       sync: nextSync(crons, read?.now ?? new Date()),
       ...(readAt ? { readAt } : {}),
       fast: !quitting && (!!read || returning) && source.needsRead(read),
