@@ -44,7 +44,7 @@ Settled by the maintainer on 2026-12-20 (spicode-svy.49). They win over everythi
 | P16 | The wave cards (spicode-svy.17, .19, .20, .25) and batch approve (spicode-svy.33) are closed as superseded by this design. |
 | P17 | Deliver stays automated, and the race on osdu-spi main is accepted as it is for today's single-fork card ([The accepted race](#the-accepted-race)). |
 | P18 | Hold acknowledges only the named stop. It keeps that fork's lane charge and what the order puts after it, and lets independent forks go on. Finish first allows only merges already authorized on the old commit. |
-| P19 | Done and the green count take green CI on the merge commit and a proved path-filtered settlement. Unread counts for neither. A fork with nothing to take is not in the rollout. |
+| P19 | Done and the green count take green CI and a proved path-filtered settlement. Unread counts for neither. A fork with nothing to take is not in the rollout. |
 
 ## The flow
 
@@ -169,7 +169,7 @@ Each fact is shown once.
 
 - **Header**: `Rollout 3fa9c21`, the chip, the count, and at the right the read time, as `read 11:38 · each minute` or `read 09:12 · every 5 min`.
 - **Chip**: the phase, one word: Not started, Delivering, Reviews, Merging, Paused, Held, Done, Ended, Superseded. A stop reads Paused, with its cause on the sidebar row and the card. Core's summary word for a stop is `stopped`, with its cause.
-- **Count**: forks green on the commit out of the forks that take it, `8 of 14 green on 3fa9c21` (P19). A fork counts when its main carries the commit and CI passed on that merge commit, or its settlement is a proved path-filtered push. A fork not read counts for neither side's good news: its row reads Not read and it is not green. Merged and still verifying is a row, not a count.
+- **Count**: forks green on the commit out of the forks that take it, `8 of 14 green on 3fa9c21` (P19). A fork counts when its current main carries the commit and CI passed on the merge commit or on a later commit of that main, or its settlement is a proved path-filtered push. The later commit is how a fix made in the fork's own repository counts. A fork not read counts for neither side's good news: its row reads Not read and it is not green. Merged and still verifying is a row, not a count.
 - **Table**: each fork's next move, in Next move's columns (To do, Version, Link, Status, Action). Rows fold by state, and the Review row opens.
 - **Status line above the composer**: whose move it is, what it waits on, and the buttons for it. It carries no count of green forks. While a card that needs the operator is open, the status line is hidden: the card says Needs you.
 - **Sidebar row**: the dot, the phase word and one count for that phase. An unread mark after a notification or a host line, until the thread is opened.
@@ -396,8 +396,8 @@ The slice is spicode-svy.51 to .61, with spicode-svy.43 (a stop clears on a gree
 | The 2 hour warning before the sync | svy.60 |
 | `next sync 02:00` on the status line | svy.59 |
 | After the sync: rows of dismissed approvals and pull requests it opened | svy.59 |
-| After the sync: the host line of what it opened and dismissed | specified only |
-| Closed across the scheduled sync | specified only |
+| After the sync: the host line of what it opened and dismissed | svy.55, svy.56 |
+| Closed across the scheduled sync | svy.57 |
 | The 02:00 sync, no rollout started: Watching | svy.59 (rows and status line). Its host line is specified only. |
 | Merged or synced by hand | svy.51 |
 | One fork taken out of turn | svy.52, svy.55 |
