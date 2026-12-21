@@ -86,6 +86,7 @@ export function ThreadPage({ id }: { id: string }) {
   const isDraft = id === NEW_THREAD;
   const { draft, open } = state;
   const summary = isDraft ? undefined : state.threads?.find((thread) => thread.id === id);
+  const events = isDraft ? undefined : state.events[id];
   const status = summary?.status ?? NOT_KNOWN;
   const settled = status === "Settled";
   const settle = useCallback(() => {
@@ -97,12 +98,41 @@ export function ThreadPage({ id }: { id: string }) {
   }, [state, summary]);
 
   const opened = useRef<string | undefined>(undefined);
+  const observedStatus = useRef({ id: "", status: "" });
+  const seen = useRef({ id: "", sequence: -1 });
   useEffect(() => {
     if (isDraft && !draft && window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
       replaceRoute(registry.fallback);
-    if (!isDraft && summary?.status !== "Can't be read") open(id, opened.current !== id);
+    const sequence = Math.max(summary?.sequence ?? 0, events?.at(-1)?.sequence ?? 0);
+    const entered = opened.current !== id;
+    const statusChanged =
+      observedStatus.current.id !== id || observedStatus.current.status !== summary?.status;
+    if (
+      !isDraft &&
+      summary?.status !== "Can't be read" &&
+      (entered ||
+        ((statusChanged || seen.current.id !== id) && sequence > seen.current.sequence))
+    ) {
+      open(id, entered);
+      seen.current = { id, sequence };
+    }
     opened.current = isDraft ? undefined : id;
-  }, [isDraft, draft, id, open, registry.fallback, summary?.status]);
+    observedStatus.current = { id, status: summary?.status ?? "" };
+  }, [isDraft, draft, id, open, registry.fallback, summary?.status, summary?.sequence, events]);
+  useEffect(() => {
+    if (isDraft || !summary || summary.status === "Can't be read") return;
+    const previous = seen.current.id === id ? seen.current.sequence : -1;
+    const unread = events?.some(
+      (event) =>
+        event.sequence > previous &&
+        (event.type === "turn.finished" ||
+          (event.type === "thread.note" && event.kind !== "progress")),
+    );
+    if (!unread) return;
+    const sequence = Math.max(summary.sequence, events?.at(-1)?.sequence ?? 0);
+    open(id);
+    seen.current = { id, sequence };
+  }, [events, id, isDraft, open, summary]);
   useEffect(() => {
     if (!summary || (status !== "Open" && !settled)) return;
     const onKey = (event: KeyboardEvent) => {
@@ -114,7 +144,6 @@ export function ThreadPage({ id }: { id: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [summary, status, settled, settle]);
 
-  const events = isDraft ? undefined : state.events[id];
   const rollouts = isDraft ? undefined : state.rollouts[id];
   const pending = isDraft ? draft?.sending?.message : state.pending[id];
   const knownScope = isDraft ? draft?.scope : summary?.thread.scope;

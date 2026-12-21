@@ -1265,6 +1265,65 @@ it("clears a host note when opened and refreshes unread state when another note 
   expect(host.sent("threads.list")).toHaveLength(lists + 1);
 });
 
+it("sees an unread note once while its thread is on screen and leaves an off-screen note unread", async () => {
+  host.addThread("rollout", { scope: "program", title: "Rollout 3fa9c21" }, "Open", {
+    sequence: 1,
+    unread: false,
+  });
+  await act(async () => host.relist());
+  await go("#thread/rollout");
+  const opened = host.sent("thread.seen").length;
+
+  host.addThread("rollout", { scope: "program", title: "Rollout 3fa9c21" }, "Open", {
+    sequence: 2,
+    unread: true,
+  });
+  await act(async () =>
+    host.events("rollout", [
+      {
+        threadId: "rollout",
+        sequence: 2,
+        at: 1,
+        type: "thread.note",
+        kind: "stop",
+        text: "Storage stopped on CI.",
+      },
+    ]),
+  );
+  expect(host.sent("thread.seen")).toHaveLength(opened + 1);
+  expect(host.sent("thread.seen").at(-1)?.payload).toEqual({
+    threadId: "rollout",
+    sequence: 2,
+  });
+
+  host.addThread("rollout", { scope: "program", title: "Rollout 3fa9c21" }, "Open", {
+    sequence: 2,
+    unread: false,
+  });
+  await act(async () => host.relist());
+  expect(host.sent("thread.seen")).toHaveLength(opened + 1);
+
+  await go("#today");
+  host.addThread("rollout", { scope: "program", title: "Rollout 3fa9c21" }, "Open", {
+    sequence: 3,
+    unread: true,
+  });
+  await act(async () =>
+    host.events("rollout", [
+      {
+        threadId: "rollout",
+        sequence: 3,
+        at: 2,
+        type: "thread.note",
+        kind: "done",
+        text: "All 14 forks are green.",
+      },
+    ]),
+  );
+  expect(host.sent("thread.seen")).toHaveLength(opened + 1);
+  expect(threadStore.getState().threads?.find(({ id }) => id === "rollout")?.unread).toBe(true);
+});
+
 it("keeps an unreadable thread muted in place and does not open it", async () => {
   const thread: ThreadSummary = {
     id: "damaged",

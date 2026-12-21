@@ -202,10 +202,12 @@ function journalEntry(payload: string): JournalEntry {
     case "thread.note":
       strictKeys(entry, ["type", "text", "kind"]);
       if (
-        !nonemptyString(entry.text) ||
+        typeof entry.text !== "string" ||
+        !nonemptyString(entry.text.trim()) ||
         !["progress", "stop", "done", "receipt"].includes(String(entry.kind))
       )
         throw new Error("Invalid thread note");
+      entry.text = entry.text.trim();
       break;
     case "thread.landed":
       strictKeys(entry, ["type", "landsIn"], ["request"]);

@@ -174,7 +174,7 @@ export class Timeline {
       case "thread.sandbox":
         return;
       case "thread.note":
-        this.lastUnreadSequence = event.sequence;
+        if (event.kind !== "progress") this.lastUnreadSequence = event.sequence;
         return;
       case "card.raised":
       case "card.state":

@@ -131,6 +131,11 @@ export function threadEntries(
   let queued: { id: string; at: number } | null = null;
   let turn: RunningTurn | null = null;
   let setup: SetupStep | null = null;
+  const deferredNotes: TimelineEntry[] = [];
+  const flushNotes = () => {
+    entries.push(...deferredNotes);
+    deferredNotes.length = 0;
+  };
   const endSetup = () => {
     if (!turn) return;
     turn.preparing = false;
@@ -163,7 +168,7 @@ export function threadEntries(
         });
         break;
       case "thread.note":
-        entries.push({
+        (turn ? deferredNotes : entries).push({
           kind: "host",
           id: `host:${event.sequence}`,
           noteKind: event.kind,
@@ -371,6 +376,7 @@ export function threadEntries(
             state: "cancelled",
             detail: ENDED[event.reason ?? "operator"] ?? "Stopped.",
           });
+        flushNotes();
         break;
       }
       default:
@@ -378,6 +384,7 @@ export function threadEntries(
     }
     if (turn && "turnId" in event && event.turnId === turn.id) turn.last = event.type;
   }
+  flushNotes();
 
   if (scope === "template") {
     const boards = (options.rollouts ?? []).map(({ target }) => ({

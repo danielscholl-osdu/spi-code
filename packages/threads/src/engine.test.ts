@@ -1335,6 +1335,10 @@ it.each([
       JSON.stringify({ type: "thread.note", text: "Rollout stopped.", kind: "mystery" }),
   },
   {
+    name: "whitespace-only host note",
+    payload: () => JSON.stringify({ type: "thread.note", text: " \n\t ", kind: "stop" }),
+  },
+  {
     name: "malformed landed target",
     payload: () =>
       JSON.stringify({
@@ -1395,7 +1399,7 @@ it("journals host notes in order with no turn and during a turn, and remembers t
 
   engine.note(id, "Delivery started on partition, alone.", "progress");
   expect(engine.activeTurnCount()).toBe(0);
-  expect(engine.read(id).unread).toBe(true);
+  expect(engine.read(id).unread).toBe(false);
 
   const sent = engine.send(id, { prompt: "Where are we?" });
   const running = await turn();
@@ -1432,6 +1436,71 @@ it("journals host notes in order with no turn and during a turn, and remembers t
   reopened.seen(id, reopened.read(id).sequence);
   expect(reopened.read(id).unread).toBe(false);
   expect(harness(database).engine.read(id).unread).toBe(false);
+  database.close();
+});
+
+it("marks notifying notes unread without letting progress move an older unread event", async () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine, turn } = harness(database);
+
+  for (const kind of ["progress", "stop", "done", "receipt"] as const) {
+    const id = engine.create({ scope: "program", rollout: "a".repeat(40) });
+    engine.seen(id, engine.read(id).sequence);
+    engine.note(id, `${kind} line`, kind);
+    expect(engine.read(id).unread, kind).toBe(kind !== "progress");
+  }
+
+  const stopped = engine.create({ scope: "program", rollout: "b".repeat(40) });
+  engine.seen(stopped, engine.read(stopped).sequence);
+  engine.note(stopped, "Stopped on storage.", "stop");
+  const stopSequence = engine.read(stopped).sequence;
+  engine.note(stopped, "The stop card is open.", "progress");
+  expect(engine.read(stopped).unread).toBe(true);
+
+  const finished = engine.create({ scope: "partition" });
+  const outcome = engine.send(finished, { prompt: "Inspect" });
+  (await turn()).finish();
+  await outcome;
+  const finishSequence = engine.read(finished).sequence;
+  engine.note(finished, "The batch is waiting for review.", "progress");
+  expect(engine.read(finished).unread).toBe(true);
+
+  const reopened = harness(database).engine;
+  expect(reopened.read(stopped).unread).toBe(true);
+  reopened.seen(stopped, stopSequence);
+  expect(reopened.read(stopped).unread).toBe(false);
+  expect(reopened.read(finished).unread).toBe(true);
+  reopened.seen(finished, finishSequence);
+  expect(reopened.read(finished).unread).toBe(false);
+  database.close();
+});
+
+it("trims engine and journal notes and refuses whitespace-only text", () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine } = harness(database);
+  const id = engine.create({ scope: "program" });
+  expect(() => engine.note(id, " \n\t ")).toThrow("Thread note text is required");
+  engine.note(id, "  A trimmed line. \n", "progress");
+  expect(engine.eventsSince(id, 0).at(-1)).toMatchObject({
+    type: "thread.note",
+    text: "A trimmed line.",
+  });
+
+  database
+    .prepare(
+      "INSERT INTO thread_engine_journal (thread_id, sequence, at, payload) VALUES (?, ?, ?, ?)",
+    )
+    .run(
+      id,
+      engine.read(id).sequence + 1,
+      Date.now(),
+      JSON.stringify({ type: "thread.note", kind: "done", text: "  A journal line. \n" }),
+    );
+  const reopened = harness(database).engine;
+  expect(reopened.eventsSince(id, 0).at(-1)).toMatchObject({
+    type: "thread.note",
+    text: "A journal line.",
+  });
   database.close();
 });
 

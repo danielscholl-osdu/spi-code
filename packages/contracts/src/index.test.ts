@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { type Message, PROTOCOL_VERSION, parseMessage } from "./index.js";
+import { type Message, PROTOCOL_VERSION, parseMessage, ThreadEventSchema } from "./index.js";
 
 const envelope = { version: PROTOCOL_VERSION, id: "request-1" } as const;
 const messages = [
@@ -109,6 +109,20 @@ describe("M0 message contract", () => {
       if (parsed.ok && parsed.message.type === "threads.result")
         expect(parsed.message.payload.threads[0]).not.toHaveProperty("lastOutcome");
     });
+  });
+
+  it("trims thread note text and rejects whitespace-only text", () => {
+    const note = {
+      threadId: "thread-1",
+      sequence: 2,
+      at: 1700000000000,
+      type: "thread.note",
+      kind: "done",
+    };
+    expect(ThreadEventSchema.parse({ ...note, text: " \n Finished. \t " })).toMatchObject({
+      text: "Finished.",
+    });
+    expect(ThreadEventSchema.safeParse({ ...note, text: " \n\t " }).success).toBe(false);
   });
 
   it.each([

@@ -189,7 +189,9 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision, renderRollout 
     case "host":
       return (
         <p className="thread-host-note" data-kind={row.noteKind}>
-          <time>{clockTime(row.at, { hint: false })}</time>
+          <time dateTime={new Date(row.at).toISOString()}>
+            {clockTime(row.at, { hint: false })}
+          </time>
           <span className="thread-host-note-who">SPI Code</span>
           <span className="thread-host-note-text">{row.text}</span>
         </p>
@@ -259,7 +261,7 @@ const ESTIMATES: Record<Item["kind"], number> = {
   setup: 40,
   "turn-end": 40,
   "model-switch": 40,
-  host: 40,
+  host: 27,
   sandbox: 56,
   approval: 144,
   card: 64,
