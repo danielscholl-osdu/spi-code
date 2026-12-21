@@ -186,6 +186,7 @@ export type ScheduledTemplateRunState = "ended" | "running" | "never started" | 
 
 export interface RolloutReadFork {
   repo: string;
+  slot: string | null;
   readAt: string | null;
   scheduledRun: ScheduledTemplateRunState;
   checksEnded: boolean;

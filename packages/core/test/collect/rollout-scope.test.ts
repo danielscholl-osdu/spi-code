@@ -1,23 +1,29 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
+import { checksEnded, type RawCheck, type RawPr } from "../../src/collect/github-parse.js";
+import { GITHUB_LIST_SOURCE, githubListKey } from "../../src/collect/github-read.js";
 import { readRolloutScope } from "../../src/collect/rollout-scope.js";
 import { fleetOf, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import type { Exec } from "../../src/exec/index.js";
-import { emptyFacts } from "../../src/facts.js";
+import { emptyFacts, type GithubLists } from "../../src/facts.js";
+import { factsSchema } from "../../src/facts-schema.js";
 import { BUDGET_KEY } from "../../src/forge.js";
+import { buildModel } from "../../src/model/index.js";
+import { projectTemplateMerges } from "../../src/model/template-merge.js";
 import { emptyCache } from "../../src/sweep/cache.js";
+import { readRecordSchema } from "../../src/sweep/record.js";
+import type { SweepReads } from "../../src/sweep/sweeper.js";
 import captures from "../fixtures/template-merge-1219.json";
-import { capturedLiveFacts } from "../live-template.js";
+import capturedMergeSweep from "../fixtures/template-merge-sweep-1219.json";
+import { capturedLiveFacts, LIVE_NOW, liveServices, required } from "../live-template.js";
 
 const repo = "Azure/osdu-spi-crs-catalog";
-const pr = structuredClone(captures["crs-catalog-94"].pr);
-for (const node of pr.commits.nodes[0]?.commit.statusCheckRollup.contexts.nodes ?? []) {
-  node.status = "COMPLETED";
-}
+const pr = structuredClone(captures["crs-catalog-94"].pr) as RawPr;
 const now = new Date("2026-12-20T02:00:00.000Z");
+const complete = { kind: "complete" as const };
 
 function rawRun(status = "completed") {
   const run = capturedLiveFacts().runs.data?.[repo]?.template[0];
@@ -39,22 +45,43 @@ function rawRun(status = "completed") {
   };
 }
 
-function exec(
-  fail: () => boolean,
-  scheduled: "completed" | "running" | "none" = "completed",
-): Exec {
+function rollupOf(raw: RawPr) {
+  const rollup = raw.commits?.nodes?.[0]?.commit?.statusCheckRollup;
+  if (rollup === null || rollup === undefined || !rollup.contexts) {
+    throw new Error("The captured PR needs a check rollup");
+  }
+  return rollup;
+}
+
+interface ExecOptions {
+  pulls?: RawPr[];
+  openPrs?: number;
+  scheduled?: "completed" | "running" | "none";
+  afterScheduled?: RawPr[];
+  failRun?: "scheduled" | "sync" | "main";
+}
+
+function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
+  let pulls = structuredClone(options.pulls ?? [pr]);
   return {
     runJSON: async <T>(_cmd: string, args: string[]) => {
-      if (fail()) return { ok: false, code: 1, error: "offline" };
       const endpoint = args[1] ?? "";
-      const isScheduledEndpoint = endpoint.includes("event=schedule");
+      const scheduled = endpoint.includes("event=schedule");
+      const kind = scheduled ? "scheduled" : endpoint.includes("/sync.yml/") ? "sync" : "main";
+      if (scheduled && options.afterScheduled) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        pulls = structuredClone(options.afterScheduled);
+      }
+      if (fail() || options.failRun === kind)
+        return { ok: false, code: 1, error: `${kind} offline` };
+      const hasScheduled = options.scheduled !== "none";
       return {
         ok: true,
         data: {
-          total: isScheduledEndpoint && scheduled !== "none" ? 1 : 0,
+          total: scheduled && hasScheduled ? 1 : 0,
           runs:
-            isScheduledEndpoint && scheduled !== "none"
-              ? [rawRun(scheduled === "running" ? "in_progress" : "completed")]
+            scheduled && hasScheduled
+              ? [rawRun(options.scheduled === "running" ? "in_progress" : "completed")]
               : [],
         } as T,
       };
@@ -75,11 +102,14 @@ function exec(
               url: `https://github.com/${repo}`,
               main: {
                 target: {
-                  oid: pr.baseRefOid,
+                  oid: pulls[0]?.baseRefOid ?? pr.baseRefOid,
                   committedDate: "2026-12-20T01:00:00Z",
                 },
               },
-              pullRequests: { totalCount: 1, nodes: [pr] },
+              pullRequests: {
+                totalCount: options.openPrs ?? pulls.length,
+                nodes: pulls,
+              },
             },
           };
       return {
@@ -100,6 +130,47 @@ function exec(
   };
 }
 
+function emptyLists(at: string): GithubLists {
+  return {
+    pullRequests: {
+      read: {
+        source: GITHUB_LIST_SOURCE,
+        object: githubListKey(repo, "pullRequests"),
+        observedAt: at,
+        completeness: complete,
+      },
+      data: { rows: [], total: 0 },
+    },
+    issues: {
+      read: {
+        source: GITHUB_LIST_SOURCE,
+        object: githubListKey(repo, "issues"),
+        observedAt: at,
+        completeness: complete,
+      },
+      data: { rows: [], total: 0 },
+    },
+    pastPrs: {
+      read: {
+        source: GITHUB_LIST_SOURCE,
+        object: githubListKey(repo, "pastPrs"),
+        observedAt: at,
+        completeness: complete,
+      },
+      data: { rows: [] },
+    },
+    closedIssues: {
+      read: {
+        source: GITHUB_LIST_SOURCE,
+        object: githubListKey(repo, "closedIssues"),
+        observedAt: at,
+        completeness: complete,
+      },
+      data: { rows: [] },
+    },
+  };
+}
+
 function input(reader: Exec) {
   const context = createContext({
     fleet: fleetOf([
@@ -111,9 +182,11 @@ function input(reader: Exec) {
     ]),
     clock: { now: () => now },
   });
+  const oldAt = "2026-12-20T01:59:00.000Z";
   const facts = emptyFacts();
   facts.github = {
     data: {
+      lists: { [repo]: emptyLists(oldAt) },
       repos: {
         [repo]: {
           repo,
@@ -134,13 +207,172 @@ function input(reader: Exec) {
     force: false,
     facts,
     cache: emptyCache(),
-    reads: {},
+    reads: {
+      github: [
+        {
+          source: "github",
+          object: repo,
+          observedAt: oldAt,
+          completeness: complete,
+        },
+      ],
+      runs: [
+        {
+          source: repo,
+          object: "fork-runs",
+          observedAt: oldAt,
+          completeness: complete,
+        },
+      ],
+    } satisfies SweepReads,
   };
 }
+
+describe("checksEnded", () => {
+  function currentValidation(raw: RawPr): RawCheck[] {
+    return (
+      rollupOf(raw).contexts?.nodes?.flatMap((node) =>
+        node?.__typename === "CheckRun" &&
+        node.checkSuite?.workflowRun?.workflow?.name === "Validation"
+          ? [node]
+          : [],
+      ) ?? []
+    );
+  }
+
+  it.each([
+    [
+      "null rollup",
+      (raw: RawPr) => {
+        required(required(raw.commits?.nodes?.[0]).commit).statusCheckRollup = null;
+      },
+    ],
+    [
+      "empty rollup",
+      (raw: RawPr) => {
+        const contexts = rollupOf(raw).contexts;
+        if (contexts) {
+          contexts.nodes = [];
+          contexts.totalCount = 0;
+        }
+      },
+    ],
+    [
+      "cut rollup",
+      (raw: RawPr) => {
+        const contexts = rollupOf(raw).contexts;
+        if (contexts) contexts.totalCount = (contexts.nodes?.length ?? 0) + 1;
+      },
+    ],
+    [
+      "Validation not started",
+      (raw: RawPr) => {
+        const contexts = rollupOf(raw).contexts;
+        if (contexts) {
+          contexts.nodes = contexts.nodes?.filter(
+            (node) => node?.checkSuite?.workflowRun?.workflow?.name !== "Validation",
+          );
+          contexts.totalCount = contexts.nodes?.length;
+        }
+      },
+    ],
+    [
+      "Validation still running",
+      (raw: RawPr) => {
+        required(currentValidation(raw)[0]).status = "IN_PROGRESS";
+      },
+    ],
+    [
+      "newest Validation still running",
+      (raw: RawPr) => {
+        const newest = structuredClone(required(currentValidation(raw)[0]));
+        newest.databaseId = 999_999_999;
+        newest.status = "IN_PROGRESS";
+        newest.conclusion = null;
+        newest.checkSuite = {
+          workflowRun: {
+            databaseId: 999_999_999,
+            workflow: { name: "Validation" },
+          },
+        };
+        rollupOf(raw).contexts?.nodes?.push(newest);
+        const contexts = rollupOf(raw).contexts;
+        if (contexts) contexts.totalCount = contexts.nodes?.length;
+      },
+    ],
+    [
+      "another check still running",
+      (raw: RawPr) => {
+        const other = rollupOf(raw).contexts?.nodes?.find(
+          (node) =>
+            node?.__typename === "CheckRun" &&
+            node.checkSuite?.workflowRun?.workflow?.name === "CodeQL Analysis",
+        );
+        if (other) other.status = "IN_PROGRESS";
+      },
+    ],
+  ])("does not end for %s", (_name, change) => {
+    const raw = structuredClone(pr);
+    change(raw);
+    expect(checksEnded(raw)).toBe(false);
+  });
+
+  it("sets aside only the queued CLA check that the noise rule permits", () => {
+    expect(checksEnded(pr)).toBe(true);
+    const person = structuredClone(pr);
+    person.author = { __typename: "User", login: "octocat" };
+    expect(checksEnded(person)).toBe(false);
+  });
+
+  it("ends when completed Validation failed because ended is not passed", () => {
+    const raw = structuredClone(pr);
+    required(currentValidation(raw)[0]).status = "COMPLETED";
+    required(currentValidation(raw)[0]).conclusion = "FAILURE";
+    expect(checksEnded(raw)).toBe(true);
+  });
+
+  it("requires the parsed commit to be the PR head", () => {
+    const raw = structuredClone(pr);
+    required(required(raw.commits?.nodes?.[0]).commit).oid = "old-head";
+    expect(checksEnded(raw)).toBe(false);
+  });
+});
 
 it("refreshes captured PR and nightly-run evidence, then replaces it with not read on outage", async () => {
   let offline = false;
   const state = input(exec(() => offline));
+  const previous = required(state.facts.github.data?.repos[repo]);
+  previous.prsUnread = true;
+  previous.issues = [
+    {
+      repo,
+      number: 7,
+      title: "kept issue",
+      url: `https://github.com/${repo}/issues/7`,
+      createdAt: "2026-12-19T00:00:00Z",
+      updatedAt: "2026-12-19T00:00:00Z",
+      labels: [],
+      comments: 0,
+    },
+  ];
+  previous.deployments = [
+    {
+      createdAt: "2026-12-19T00:00:00Z",
+      sha: "deployment-head",
+      state: "SUCCESS",
+    },
+  ];
+  previous.pastPrs = [
+    {
+      number: 6,
+      title: "kept past PR",
+      url: `https://github.com/${repo}/pull/6`,
+      head: "old",
+      base: "main",
+      createdAt: "2026-12-18T00:00:00Z",
+    },
+  ];
+  const oldLists = structuredClone(required(state.facts.github.data?.lists?.[repo]));
   await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
   expect(state.facts.rolloutRead).toEqual({
     at: now.toISOString(),
@@ -148,17 +380,35 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
     forks: {
       [repo]: {
         repo,
+        slot: "2026-12-20T01:00:00.000Z",
         readAt: now.toISOString(),
         scheduledRun: "ended",
         checksEnded: true,
       },
     },
   });
-  expect(state.facts.github.data?.repos[repo]?.prs[0]).toMatchObject({
-    number: pr.number,
-    headSha: pr.headRefOid,
-    reviewDecision: "APPROVED",
+  expect(state.facts.github.data?.repos[repo]).toMatchObject({
+    prs: [{ number: pr.number, headSha: pr.headRefOid, reviewDecision: "APPROVED" }],
+    openPrs: 1,
   });
+  expect(state.facts.github.data?.repos[repo]?.prsUnread).toBeUndefined();
+  expect(state.facts.github.data?.repos[repo]).toMatchObject({
+    issues: previous.issues,
+    deployments: previous.deployments,
+    pastPrs: previous.pastPrs,
+  });
+  expect(state.facts.github.data?.lists?.[repo]?.pullRequests).toMatchObject({
+    read: {
+      source: GITHUB_LIST_SOURCE,
+      object: githubListKey(repo, "pullRequests"),
+      observedAt: now.toISOString(),
+      completeness: complete,
+    },
+    data: { rows: [{ number: pr.number, reviewDecision: "APPROVED" }], total: 1 },
+  });
+  expect(state.facts.github.data?.lists?.[repo]?.issues).toEqual(oldLists.issues);
+  expect(state.facts.github.data?.lists?.[repo]?.pastPrs).toEqual(oldLists.pastPrs);
+  expect(state.facts.github.data?.lists?.[repo]?.closedIssues).toEqual(oldLists.closedIssues);
   expect(state.facts.runs.data?.[repo]?.sync).toEqual([]);
   expect(state.facts.runs.data?.[repo]?.main).toEqual([]);
 
@@ -170,6 +420,7 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
     forks: {
       [repo]: {
         repo,
+        slot: "2026-12-20T01:00:00.000Z",
         readAt: null,
         scheduledRun: "not read",
         checksEnded: false,
@@ -178,11 +429,173 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
   });
 });
 
+it("waits for the scheduled run list before reading the rewritten PR head", async () => {
+  const rewritten = structuredClone(pr);
+  rewritten.headRefOid = "f".repeat(40);
+  required(required(rewritten.commits?.nodes?.[0]).commit).oid = rewritten.headRefOid;
+  const state = input(exec(() => false, { afterScheduled: [rewritten] }));
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
+  expect(state.facts.github.data?.repos[repo]?.prs[0]?.headSha).toBe(rewritten.headRefOid);
+});
+
+it("counts every open template-sync PR and accepts a whole empty list", async () => {
+  const other = structuredClone(pr);
+  other.number += 1;
+  const pending = rollupOf(other).contexts?.nodes?.find(
+    (node) => node?.checkSuite?.workflowRun?.workflow?.name === "CodeQL Analysis",
+  );
+  if (pending) pending.status = "IN_PROGRESS";
+  const pendingState = input(exec(() => false, { pulls: [pr, other] }));
+  await readRolloutScope(pendingState);
+  expect(pendingState.facts.rolloutRead?.forks[repo]?.checksEnded).toBe(false);
+
+  const emptyState = input(exec(() => false, { pulls: [] }));
+  await readRolloutScope(emptyState);
+  expect(emptyState.facts.rolloutRead?.forks[repo]?.checksEnded).toBe(true);
+});
+
+it("does not end on a cut open PR list", async () => {
+  const state = input(exec(() => false, { pulls: [pr], openPrs: 2 }));
+  await readRolloutScope(state);
+  expect(state.facts.rolloutRead?.forks[repo]?.checksEnded).toBe(false);
+  expect(state.facts.github.data?.lists?.[repo]?.pullRequests.read.completeness).toEqual({
+    kind: "cut",
+    reason: "pullRequests",
+    read: 1,
+    total: 2,
+  });
+});
+
+it("leaves GitHub and run facts alone when no previous fork sweep exists", async () => {
+  const state = input(exec(() => false));
+  required(state.facts.github.data).repos = {};
+  required(state.facts.github.data).lists = {};
+  const before = structuredClone(state.facts.github);
+  const runsBefore = structuredClone(state.facts.runs);
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: true });
+  expect(state.facts.github).toEqual(before);
+  expect(state.facts.runs).toEqual(runsBefore);
+  expect(state.facts.rolloutRead?.forks[repo]).toEqual({
+    repo,
+    slot: null,
+    readAt: null,
+    scheduledRun: "not read",
+    checksEnded: false,
+  });
+});
+
+it("projects an approval read after the last full sweep through the template merge row", async () => {
+  const { reads: savedReads, ...saved } = structuredClone(capturedMergeSweep);
+  const facts = factsSchema.parse({ ...emptyFacts(), ...saved });
+  const scopeAt = new Date(required(facts.github.at));
+  const context = createContext({
+    fleet: fleetOf(liveServices.filter(({ repo: name }) => name === repo)),
+    clock: { now: () => scopeAt },
+  });
+  const projectionContext = createContext({
+    fleet: fleetOf(
+      liveServices.filter(
+        ({ repo: name }) => name === repo || name === "Azure/osdu-spi-crs-conversion",
+      ),
+    ),
+    clock: { now: () => scopeAt },
+  });
+  const rolloutFacts = capturedLiveFacts();
+  for (const entry of Object.values(required(rolloutFacts.github.data).repos)) entry.pastPrs ??= [];
+  const model = buildModel(rolloutFacts, LIVE_NOW, {}, projectionContext);
+  required(facts.fleet.data).rollout = null;
+  required(facts.github.data?.repos[repo]).syncCrons = ["0 1 * * *"];
+  const savedPull = required(
+    required(required(facts.github.data?.lists?.[repo]).pullRequests.data).rows[0],
+  );
+  savedPull.reviewDecision = "REVIEW_REQUIRED";
+  const reads: SweepReads = {
+    github: savedReads.github.map((record) => readRecordSchema.parse(record)),
+    template: savedReads.template.map((record) => readRecordSchema.parse(record)),
+    fleet: savedReads.fleet.map((record) => readRecordSchema.parse(record)),
+  };
+  reads.github = [
+    ...(reads.github ?? []),
+    {
+      source: "github",
+      object: TEMPLATE_REPO,
+      observedAt: scopeAt.toISOString(),
+      completeness: complete,
+    },
+  ];
+  reads.fleet = [
+    ...(reads.fleet ?? []),
+    {
+      source: TEMPLATE_REPO,
+      object: ".github/fleet/rollout.json",
+      observedAt: scopeAt.toISOString(),
+      completeness: complete,
+    },
+  ];
+  const state = {
+    ctx: context,
+    exec: exec(() => false),
+    clock: context.clock,
+    force: false,
+    facts,
+    cache: emptyCache(),
+    reads,
+  };
+  const row = () =>
+    required(
+      projectTemplateMerges(
+        state.facts,
+        projectionContext,
+        state.reads,
+        scopeAt.getTime(),
+        model,
+      ).pullRequests.find((candidate) => candidate.repo === repo && candidate.number === pr.number),
+    );
+  expect(row().heldReason).toContain("needs review");
+
+  await readRolloutScope(state);
+  expect(row().bindingHolds).toEqual([]);
+  expect(row()).toMatchObject({
+    eligible: true,
+    evidence: { reviewDecision: "APPROVED", approvalAtHead: true },
+  });
+});
+
+it("marks a failed run list as unread instead of retaining its current fork-runs read", async () => {
+  const state = input(exec(() => false, { failRun: "sync" }));
+  state.facts.runs = {
+    data: {
+      [repo]: {
+        sync: [],
+        template: [],
+        cascade: [],
+        main: [],
+      },
+    },
+  };
+  const oldRuns = structuredClone(state.facts.runs.data?.[repo]);
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: true });
+  expect(state.facts.runs.data?.[repo]).toEqual(oldRuns);
+  const read = state.reads.runs?.find(
+    ({ source, object }) => source === repo && object === "fork-runs",
+  );
+  expect(read).toMatchObject({
+    observedAt: now.toISOString(),
+    failure: expect.stringContaining("sync offline"),
+    retainedFrom: "2026-12-20T01:59:00.000Z",
+  });
+  expect(state.facts.rolloutRead?.forks[repo]).toMatchObject({
+    readAt: null,
+    scheduledRun: "ended",
+    checksEnded: true,
+  });
+});
+
 it.each([
   ["running", "running"],
   ["none", "never started"],
 ] as const)("reports the night's scheduled run as %s", async (scheduled, expected) => {
-  const state = input(exec(() => false, scheduled));
+  const state = input(exec(() => false, { scheduled }));
   await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
   expect(state.facts.rolloutRead?.forks[repo]?.scheduledRun).toBe(expected);
 });
