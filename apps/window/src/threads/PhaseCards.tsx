@@ -263,6 +263,7 @@ const STOP_TITLE: Record<StopCard["stop"]["code"], string> = {
   "pr-failed": "checks failed",
   "step-limit": "",
   "send-unknown": "send not confirmed",
+  "local-refusal": "",
 };
 const STEP: Record<Extract<StopCard["stop"], { code: "step-limit" }>["step"], string> = {
   sync: "sync past its limit",
@@ -364,7 +365,10 @@ export function StopCardView({
   const { stop } = card;
   const svc = stop.service;
   const c = card.commit.label;
-  const title = `${svc} ${stop.code === "step-limit" ? STEP[stop.step] : STOP_TITLE[stop.code]}`;
+  const title =
+    stop.code === "local-refusal"
+      ? stop.reason
+      : `${svc} ${stop.code === "step-limit" ? STEP[stop.step] : STOP_TITLE[stop.code]}`;
   const red = stop.code === "main-failed" || stop.code === "pr-failed";
   const merging = (card.phaseKind ?? kind) === "merge";
   const failedJob = [card.failedJob, card.failedStep, card.failureReason]
@@ -390,7 +394,9 @@ export function StopCardView({
       : `${and([...words.after])} ${words.after.length > 1 ? "are" : "is"} not ${merging ? "merged" : "sent"}, because ${words.after.length > 1 ? "they wait" : "it waits"} for ${svc}.`;
   const consequence = (way: PhaseWay) =>
     way === "keep-waiting"
-      ? "Sets a new limit of the same length. You can choose it again."
+      ? stop.code === "local-refusal"
+        ? "Checks whether sending can go on at the next read."
+        : "Sets a new limit of the same length. You can choose it again."
       : way === "read-again"
         ? "Reads GitHub once more for this send. It is never sent again."
         : way === "hold"

@@ -41,6 +41,7 @@ export type PhaseStop = DeliveryTarget & {
     | { code: "pr-failed"; run: number; number: number; headSha: string }
     | { code: "step-limit"; step: PhaseStepLimit["step"]; number?: number; fact?: string }
     | { code: "send-unknown" }
+    | { code: "local-refusal"; reason: string }
   );
 
 export interface PhaseStepLimit extends DeliveryTarget {
@@ -129,6 +130,7 @@ export interface PhasePlan {
   word: RolloutWord;
   gate?: PhaseGate;
   stops: PhaseStop[];
+  allStops: PhaseStop[];
   finished: boolean;
   singleFirst?: string;
   /** What the order still holds back, or not read when whether the change deploys is unproved. */
@@ -288,8 +290,11 @@ function stopsOf(
   for (const f of forks) {
     const { service, repo } = f.fork;
     if (f.campaign && f.settlement?.state === "red") {
-      const { id: run, updatedAt: at, url } = f.settlement.run;
-      add({ service, repo, id: `${repo}:main:${run}`, code: "main-failed", at, run, url });
+      const { id: run, attempt, updatedAt: at, url } = f.settlement.run;
+      const id = `${repo}:main:${run}${attempt > 1 ? `#${attempt}` : ""}`;
+      const previous = raised.get(`${repo}:main:${run}`);
+      if (!previous || phase.held?.some((h) => h.stopId === previous.id))
+        raised.set(`${repo}:main:${run}`, { service, repo, id, code: "main-failed", at, run, url });
     }
     const target = named.get(service);
     const pr = f.pr;
@@ -323,7 +328,9 @@ function stopsOf(
   return [...raised.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
 }
 
-function scheduledGate(input: PhasePlanInput, targets: readonly PhaseTarget[]): PhaseGate | undefined {
+function scheduledGate(
+  input: PhasePlanInput, targets: readonly PhaseTarget[], late: Set<string>,
+): PhaseGate | undefined {
   const { crons, read, currentReadAt } = input.schedule;
   if (crons === undefined) return notRead("schedule");
   if (crons.length === 0 || targets.length === 0) return undefined;
@@ -335,11 +342,14 @@ function scheduledGate(input: PhasePlanInput, targets: readonly PhaseTarget[]): 
   if (at === undefined) return notRead("schedule");
   const atIso = new Date(at).toISOString();
   const readAt = Date.parse(read?.at ?? "");
-  const current = read && read.at === currentReadAt && at <= readAt && readAt <= now && slot(readAt) === at;
+  const sameSlot = at <= readAt && readAt <= now && slot(readAt) === at;
   const waiting = targets.filter(({ repo }) => {
-    const row = current ? read.forks[repo] : undefined;
-    return !(row?.repo === repo && row.slot === atIso && row.readAt === read?.at &&
-      row.scheduledRun === "ended" && row.checksEnded);
+    const row = sameSlot ? read?.forks[repo] : undefined;
+    if (!row || row.repo !== repo || row.slot !== atIso || row.readAt !== read?.at ||
+        row.scheduledRun === "not read") return true;
+    if (row.scheduledRun === "ended" && row.checksEnded) return false;
+    if (read.at === currentReadAt) late.add(repo);
+    return true;
   });
   return waiting.length ? {
     code: "scheduled-sync", at: atIso, forks: waiting.map((t) => t.service),
@@ -574,7 +584,10 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
   const load = model?.phaseEvidence?.laneLoad;
   const openPhase = phase.state === "active" || phase.state === "paused";
-  const scheduled = openPhase && !done ? scheduledGate(input, targets) : undefined;
+  const late = new Set<string>();
+  const scheduled = openPhase && !done
+    ? scheduledGate(input, targets.filter(({ service }) => !heldBy(service).length), late)
+    : undefined;
   const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
   const unreadHistory = facts.some((f) => !held.has(f.fork.service) && (
@@ -618,12 +631,14 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     const press = f.data?.mergePress;
     const waitingForMerge = unsettledMerges(service, f, false);
     const unseenPress = !!press && !(f.campaign && Date.parse(f.campaign.at) >= Date.parse(press));
+    const batchMerge = input.mergeAttempts?.some((attempt) =>
+      attempt.service === service && attempt.inBatch && attempt.number === f.campaign?.number);
     if (unseenPress || (unsettledMerges(service, f, true) && settlement?.state !== "red") || ledger(service) === "unknown" ||
         singleState(service) === "sent" || singleState(service) === "unknown")
       running.add(service);
     if (!held.has(service) && (waitingForMerge || unseenPress || (phase.kind === "merge" && ledger(service) === "unknown") ||
         (f.member !== "out" && !f.historyRead) ||
-        (f.campaign && (!settlement || settlement.state === "pending" || settlement.state === "held"))))
+        (f.campaign && (!settlement || (settlement.state === "pending" && !batchMerge) || settlement.state === "held"))))
       batch.add(service);
   }
   if (phase.kind === "deliver") {
@@ -840,7 +855,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   if (scheduled?.code === "scheduled-sync" && +input.now >= Date.parse(scheduled.at)) {
     for (const service of scheduled.forks) {
       const target = named.get(service);
-      if (target && !held.has(service))
+      if (target && late.has(target.repo))
         observe(target, "sync", `scheduled:${scheduled.at}`, {
           since: scheduled.at,
           fact: "The scheduled run and its pull request checks were not read as ended.",
@@ -866,7 +881,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       : [];
   }));
   return {
-    send, waiting, word, gate: showNewer ?? gate, stops,
+    send, waiting, word, gate: showNewer ?? gate, stops, allStops,
     finished: finished && !showNewer, order: applies, counts, mainSettled, waits, finishable,
     mergeBatch: phase.kind === "merge" ? [...batch] : [],
     ...(displayWaits ? {

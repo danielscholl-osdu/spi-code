@@ -2575,7 +2575,7 @@ it("blocks from 30 minutes before scheduled sync until all named runs and checks
 it.each([
   [72, "never started", "hold"],
   [173, "running", "release"],
-  [274, "not read", "end"],
+  [274, "never started", "end"],
   [375, "ended", "release"],
 ] as const)(
   "bounds only named scheduled Deliver waits across restart: seed %i (%s)",
@@ -2597,10 +2597,7 @@ it.each([
     );
     const run = capture.runs.runs[0];
     if (seed % 2 === 0) run.updated_at = stamp(Date.parse(run.created_at) + 3 * minute);
-    const wait = Math.max(
-      20 * minute,
-      2 * (Date.parse(run.updated_at) - Date.parse(run.created_at)),
-    );
+    const wait = 60 * minute;
     const exec: Exec = {
       ...base,
       async runJSON<T>(cmd: string, args: string[]) {
@@ -2616,7 +2613,7 @@ it.each([
     const makeRunner = () => new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
     let runner = makeRunner();
     let released = false;
-    const drive = async (at: number) => {
+    const drive = async (at: number, current = true) => {
       while (now + 5 * minute < at) {
         now += 5 * minute;
         host.phases.markSeen();
@@ -2638,7 +2635,7 @@ it.each([
         repo.syncCrons = crons;
       read.schedule = {
         crons,
-        currentReadAt: observed,
+        ...(current ? { currentReadAt: observed } : {}),
         read: {
           at: observed,
           templateMain: commit.sha,
@@ -2648,8 +2645,7 @@ it.each([
               {
                 repo,
                 slot: stamp(slot),
-                readAt:
-                  repo === blocking.repo && state === "not read" && !released ? null : observed,
+                readAt: observed,
                 scheduledRun: repo === blocking.repo && !released ? state : "ended",
                 checksEnded: (repo === blocking.repo && released) || repo === covered.repo,
               },
@@ -2691,6 +2687,7 @@ it.each([
     );
     host = await open();
     runner = makeRunner();
+    expect(slotWaits(await drive(slot + wait + minute, false))).toEqual([]);
     expect((await drive(slot + 2 * wait - 1)).plan.stops).toEqual([]);
     const again = await drive(slot + 2 * wait);
     expect(again.plan.stops).toMatchObject([{ ...blocking, code: "step-limit" }]);
@@ -2700,9 +2697,10 @@ it.each([
     if (answer === "hold") {
       host.phases.operate("hold", { ...input, stopId }, "You", again.plan.stops);
       const held = await drive(now + minute);
-      expect(held.plan.gate).toMatchObject({ code: "scheduled-sync", forks: [blocking.service] });
+      expect(held.plan.gate?.code).not.toBe("scheduled-sync");
+      expect(slotWaits(held)).toEqual([]);
       expect(held.plan.stops).toEqual([]);
-      expect(writes).toEqual([]);
+      expect(writes).toEqual([covered.repo]);
     } else if (answer === "end") {
       host.phases.operate("end", input, "You");
     }
@@ -4446,6 +4444,7 @@ it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
         for (const { phaseEvidence } of read.model.forks)
           if (phaseEvidence?.pr)
             phaseEvidence.pr.createdAt = new Date(clock - 120_000).toISOString();
+        read.schedule.currentReadAt = at;
         read.schedule.read = {
           at,
           templateMain: commit.sha,

@@ -625,6 +625,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                 kind === "merge"
                   ? options.env.SPI_CODE_ROLLOUT !== "0"
                   : options.env.SPI_CODE_SYNC_TEMPLATE !== "0",
+              latestPhase,
             );
             if (!cardAbort.signal.aborted) settleEndedPhases();
           })

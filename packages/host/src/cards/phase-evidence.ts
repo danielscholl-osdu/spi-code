@@ -59,7 +59,8 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
     read?: NonNullable<typeof scope>;
   } = {
     crons: undefined,
-    ...(currentScope ? { currentReadAt: currentScope.at, read: currentScope } : {}),
+    ...(scope ? { read: scope } : {}),
+    ...(currentScope ? { currentReadAt: currentScope.at } : {}),
   };
   return {
     model: model.rollout,
@@ -522,7 +523,7 @@ export function currentPhasePlan(
           gate: { code: "newer-commit" as const, sha: newer },
         }
       : planned,
-    stops: planRolloutPhase({ ...input, phase: { ...current, limits, held: [] } }).stops,
+    stops: planned.allStops,
     waits,
     limits,
     crons: schedule.crons,

@@ -137,13 +137,15 @@ export function phaseControl(
       failedStep: text(job?.failedStep),
       failureReason: text(summarizeReason(job?.reason)),
       ways: [
-        ...(stop.code === "step-limit" ? ["keep-waiting" as const] : []),
+        ...(stop.code === "step-limit" || stop.code === "local-refusal"
+          ? ["keep-waiting" as const]
+          : []),
         ...(stop.code === "send-unknown" &&
         !reading(stop.repo) &&
         !store.noteData(phase.id, `read-again:${stop.id}`)
           ? ["read-again" as const]
           : []),
-        "hold",
+        ...(stop.code === "local-refusal" ? [] : ["hold" as const]),
         "end",
       ],
       ...(runUrl ? { rerunUrl: runUrl } : {}),

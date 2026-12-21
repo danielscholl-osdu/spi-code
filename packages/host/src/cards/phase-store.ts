@@ -567,7 +567,7 @@ export class PhaseStore {
           break;
         case "hold": {
           const stop = "stopId" in input && stops.find(({ id }) => id === input.stopId);
-          if (!stop || row.state === "not-approved")
+          if (!stop || stop.code === "local-refusal" || row.state === "not-approved")
             throw new Error("This stop is no longer offered.");
           const held = holdList.parse(JSON.parse(row.held_json));
           if (held.some(({ stopId }) => stopId === stop.id))
@@ -615,6 +615,17 @@ export class PhaseStore {
           note = `Finishing ${card.commit.label} first, chosen by you. Only the merges you started go on. Nothing more is delivered. ${newer.slice(0, 7)} waits.`;
           break;
         case "keep-waiting": {
+          const refusal = stops.find(
+            ({ id, code }) => id === input.stopId && code === "local-refusal",
+          );
+          if (refusal) {
+            this.updateStops(
+              row.id,
+              storedStops(row.stops_json).filter(({ id }) => id !== refusal.id),
+            );
+            note = `Keeping the wait for ${refusal.service}, chosen by you. The next read checks whether sending can go on.`;
+            break;
+          }
           if (!limit || limit.id !== input.stopId)
             throw new Error("This limit is no longer offered.");
           const state = this.waitState(row.id);
@@ -691,6 +702,7 @@ export class PhaseStore {
     read: ReadonlyMap<string, number>,
     measured: ReadonlyMap<string, number>,
     at: number,
+    scheduledRead: ReadonlySet<string> = new Set(),
   ) {
     const phase = this.read(id);
     if (!phase?.authorization || (phase.state !== "active" && phase.state !== "paused")) return;
@@ -698,7 +710,10 @@ export class PhaseStore {
     const state = this.waitState(id);
     for (const [repo, seen] of read) state.seen[repo] = Math.max(seen, state.seen[repo] ?? 0);
     state.clocks = Object.fromEntries([
-      ...Object.entries(state.clocks).filter(([key]) => !read.has(key.slice(0, key.indexOf(":")))),
+      ...Object.entries(state.clocks).filter(([key]) => {
+        const repo = key.slice(0, key.indexOf(":"));
+        return !(key.includes(":sync:scheduled:") ? scheduledRead : read).has(repo);
+      }),
       ...waits.map((wait) => {
         const since = Date.parse(wait.since ?? "");
         const start =
@@ -1192,6 +1207,32 @@ export class PhaseStore {
     return !!this.db
       .prepare("SELECT 1 FROM phase_targets WHERE state IN ('unknown', 'sent') LIMIT 1")
       .get();
+  }
+
+  recordLocalRefusal(id: string, service: string, reason: string) {
+    return this.journal.transactCards(() => {
+      const phase = this.read(id);
+      const target = phase?.targets.find((entry) => entry.service === service);
+      const attempt = this.attempt(id, service);
+      if (phase?.kind !== "merge" || !target || attempt?.state !== "sending")
+        throw new Error("This phase target cannot record a local merge refusal.");
+      const stop = {
+        service,
+        repo: target.repo,
+        code: "local-refusal" as const,
+        reason,
+        id: `local-refusal:${reason}`,
+        at: new Date(this.now()).toISOString(),
+      };
+      this.requireSafe(stop);
+      this.updateStops(id, [...(phase.stops ?? []), stop]);
+      this.db
+        .prepare(
+          "UPDATE phase_targets SET state = 'pending', intent_json = NULL, outcome_json = NULL WHERE phase_id = ? AND service = ?",
+        )
+        .run(id, service);
+      return stop;
+    });
   }
 
   recordResult(id: string, service: string, { state, outcome, receipt }: Result): void {

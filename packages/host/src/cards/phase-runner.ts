@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Card } from "@spi-code/contracts";
 import {
+  AREAS,
   carriesTemplateTarget,
   type Exec,
   Gh,
@@ -11,6 +12,7 @@ import {
   nextFire,
   type PhasePlan,
   type PhaseWait,
+  type PrFact,
   pool,
   prVerdict,
   readPhaseRunDurations,
@@ -54,50 +56,93 @@ const clockAt = (at: number, evidence: NonNullable<PhaseEvidence>) =>
     timeZone: evidence.source.context.timeZone,
   }).format(at);
 
-function batchFacts({ source, targetRead, environment, schedule }: NonNullable<PhaseEvidence>) {
-  const { github, rolloutRead, ...facts } = source.facts;
-  const lists = github.data?.lists;
-  const githubFacts =
-    github.data && lists && rolloutRead
-      ? {
-          ...github,
-          data: {
-            ...github.data,
-            lists: Object.fromEntries(
-              Object.entries(lists).map(([repo, lists]) => {
-                const { read, ...pulls } = lists.pullRequests;
-                return [
-                  repo,
-                  {
-                    ...lists,
-                    pullRequests: {
-                      ...pulls,
-                      read: {
-                        ...read,
-                        observedAt: read.observedAt === rolloutRead.at ? null : read.observedAt,
-                      },
-                    },
-                  },
-                ];
+type BatchMerge = { number: number; headSha: string; mergeSha: string };
+
+function batchFacts(
+  { source, targetRead, environment, schedule }: NonNullable<PhaseEvidence>,
+  ownMerges: ReadonlyMap<string, BatchMerge>,
+  next?: NonNullable<PhaseEvidence>,
+) {
+  const { github, rolloutRead, sweep, ...facts } = source.facts;
+  for (const area of AREAS) {
+    if (area === "github") continue;
+    const { at: _at, ...sample } = facts[area];
+    Object.assign(facts, { [area]: sample });
+  }
+  const sweepStart = Date.parse(sweep?.at ?? "");
+  const { data, at: _at, ...githubRead } = github;
+  const { repos, lists, rate: _rate, ...other } = data ?? {};
+  const withoutMerge = (repo: string, prs: PrFact[], total?: number) => {
+    const merge = ownMerges.get(repo);
+    if (
+      !merge ||
+      next?.source.facts.github.data?.repos[repo]?.head?.sha !== merge.mergeSha ||
+      repos?.[repo]?.head?.sha === merge.mergeSha
+    )
+      return { prs, total };
+    const left = prs.filter((pr) => pr.number !== merge.number || pr.headSha !== merge.headSha);
+    return {
+      prs: left,
+      total: total === undefined ? undefined : total - (prs.length - left.length),
+    };
+  };
+  const githubFacts = {
+    ...githubRead,
+    data: data && {
+      ...other,
+      repos: Object.fromEntries(
+        Object.entries(repos ?? {}).map(([repo, row]) => {
+          const { prs, total } = withoutMerge(repo, row.prs, row.openPrs);
+          const head =
+            prs.length !== row.prs.length
+              ? next?.source.facts.github.data?.repos[repo]?.head
+              : row.head;
+          return [repo, { ...row, head, prs, openPrs: total }];
+        }),
+      ),
+      lists:
+        lists &&
+        Object.fromEntries(
+          Object.entries(lists).map(([repo, entries]) => [
+            repo,
+            Object.fromEntries(
+              Object.entries(entries).map(([kind, list]) => {
+                const { observedAt, ...read } = list.read;
+                const at = Date.parse(observedAt);
+                const time =
+                  observedAt === rolloutRead?.at ||
+                  (sweep && at >= sweepStart && at <= sweepStart + sweep.ms)
+                    ? null
+                    : observedAt;
+                let data = list.data;
+                if (kind === "pullRequests" && entries.pullRequests.data) {
+                  const { rows, total, ...rest } = entries.pullRequests.data;
+                  const kept = withoutMerge(repo, rows, total);
+                  data = { ...rest, rows: kept.prs, total: kept.total };
+                }
+                return [kind, { data, read: { ...read, observedAt: time } }];
               }),
             ),
-          },
-        }
-      : github;
+          ]),
+        ),
+    },
+  };
   const scope = rolloutRead && {
     templateMain: rolloutRead.templateMain,
-    current: schedule.currentReadAt === rolloutRead.at,
     forks: Object.fromEntries(
       Object.entries(rolloutRead.forks).map(([repo, { readAt, ...row }]) => [
         repo,
         {
           ...row,
           readAt: readAt === rolloutRead.at ? true : readAt,
+          current:
+            (row.scheduledRun === "ended" && row.checksEnded && readAt === rolloutRead.at) ||
+            schedule.currentReadAt === rolloutRead.at,
         },
       ]),
     ),
   };
-  return { facts, githubFacts, scope, targetRead, environment };
+  return { facts, errors: sweep?.errors, githubFacts, scope, targetRead, environment };
 }
 
 function stopWords(stop: PhasePlan["stops"][number]) {
@@ -109,6 +154,8 @@ function stopWords(stop: PhasePlan["stops"][number]) {
       return `${service} checks failed`;
     case "send-unknown":
       return `${service}'s send is not confirmed`;
+    case "local-refusal":
+      return stop.reason;
     case "step-limit":
       if (stop.step === "read") return `${service} could not be read before its limit`;
       if (stop.step === "binding") return `${service} could not confirm its send before its limit`;
@@ -228,11 +275,22 @@ export class PhaseRunner {
     if (!phase.authorization || !evidence || (phase.state !== "active" && phase.state !== "paused"))
       return;
     const { waits } = this.view(evidence, phase);
+    const scope = evidence.schedule.read;
+    const scheduledRead = new Set(
+      Object.values(scope?.forks ?? {}).flatMap((row) =>
+        row?.readAt &&
+        row.readAt === scope?.at &&
+        row.readAt === evidence.schedule.currentReadAt &&
+        row.scheduledRun !== "not read"
+          ? [row.repo]
+          : [],
+      ),
+    );
     const read = new Map(
       (evidence.model?.forks ?? []).flatMap(({ repo, phaseEvidence }) => {
         if (!phaseEvidence || waits.some((wait) => wait.repo === repo && wait.step === "read"))
           return [];
-        const scope = evidence.schedule.read;
+        const scope = evidence.schedule.currentReadAt ? evidence.schedule.read : undefined;
         const at = Date.parse(
           scope ? (scope.forks[repo]?.readAt ?? "") : (evidence.source.facts.sweep?.at ?? ""),
         );
@@ -243,10 +301,23 @@ export class PhaseRunner {
     const lengths = await pool(
       missing,
       3,
-      async (wait) => [wait.id, await this.waitLength(wait.repo, wait.step)] as const,
+      async (wait) =>
+        [
+          wait.id,
+          wait.id.includes(":sync:scheduled:")
+            ? 60 * 60_000
+            : await this.waitLength(wait.repo, wait.step),
+        ] as const,
     );
     if (current() && !this.signal.aborted && afterRolloutReturn(evidence, this.phases))
-      this.phases.measureWaits(phase.id, waits, read, new Map(lengths), +evidence.now);
+      this.phases.measureWaits(
+        phase.id,
+        waits,
+        read,
+        new Map(lengths),
+        +evidence.now,
+        scheduledRead,
+      );
   }
 
   charges(evidence: PhaseEvidence) {
@@ -824,6 +895,7 @@ export class PhaseRunner {
     const slot = phase.targets.map(({ repo }) => read?.forks[repo]?.slot)[0];
     if (
       !read ||
+      read.at !== evidence.schedule.currentReadAt ||
       !slot ||
       Date.parse(slot) > Date.parse(read.at) ||
       !phase.targets.every(({ repo }) => {
@@ -1050,9 +1122,12 @@ export class PhaseRunner {
     readLatest: () => PhaseEvidence,
     reconcileCards?: () => Promise<void>,
     allowSend: boolean | ((kind: Phase["kind"]) => boolean) = true,
+    readLatestMerge = readLatest,
   ) {
     if (!this.phases.enabled || this.signal.aborted) return;
     const latest = () => afterRolloutReturn(readLatest(), this.phases);
+    const latestMerge = () => afterRolloutReturn(readLatestMerge(), this.phases);
+    let read: PhaseEvidence;
     const reconciled = await withTemplateAdmission(this.cards, async () => {
       const phases = await reconcilePhases(
         this.phases,
@@ -1068,16 +1143,19 @@ export class PhaseRunner {
             () => evidence === latest() || evidence?.source.facts === latest()?.source.facts,
           ),
       );
+      read = latest();
       await reconcileCards?.();
       return phases;
     });
     this.refreshSending(latest());
-    if (!latest() || this.signal.aborted || this.phases.isQuitting()) return;
+    if (!read || this.signal.aborted || this.phases.isQuitting()) return;
     try {
-      await this.cards.wakeWaiting(this.signal);
+      if (latest()) await this.cards.wakeWaiting(this.signal);
       if (allowSend)
         await this.send(
           latest,
+          latestMerge,
+          read,
           reconciled,
           typeof allowSend === "function" ? allowSend : () => true,
         );
@@ -1109,9 +1187,19 @@ export class PhaseRunner {
           response = { receipt: { exitCode: null } };
         }
         const { receipt, refusal, localRefusal } = response;
-        const refused = localRefusal
-          ? `${localRefusal}.`
-          : refusal && `GitHub refused the merge: ${refusal.replace(/\.+$/u, "")}.`;
+        if (localRefusal) {
+          const stop = this.phases.recordLocalRefusal(id, service, localRefusal);
+          this.phases.note(
+            id,
+            `stop:${stop.id}`,
+            `${stop.reason}. Paused: nothing more is sent.`,
+            "stop",
+            { service, at: stop.at },
+          );
+          this.changed();
+          return false;
+        }
+        const refused = refusal && `GitHub refused the merge: ${refusal.replace(/\.+$/u, "")}.`;
         this.phases.recordResult(id, service, {
           receipt,
           state: refused ? "failed" : receipt.exitCode === 0 ? "sent" : "unknown",
@@ -1206,20 +1294,27 @@ export class PhaseRunner {
 
   private async send(
     latest: () => PhaseEvidence,
+    latestMerge: () => PhaseEvidence,
+    read: NonNullable<PhaseEvidence>,
     reconciled: ReadonlySet<string>,
     allowed: (kind: Phase["kind"]) => boolean,
   ) {
     for (const { id } of this.phases.livePhases()) {
       if (!reconciled.has(id)) continue;
-      const batch = new Set<string>();
-      let batchRead: PhaseEvidence;
+      const batch = new Map<string, { repo: string; merge: BatchMerge }>();
+      const batchServices = new Set<string>();
+      let batchRead = read;
       const sameRead = (a: PhaseEvidence, b: PhaseEvidence) =>
         a?.source.facts === b?.source.facts &&
         a?.schedule.currentReadAt === b?.schedule.currentReadAt;
+      const compatible = (a: NonNullable<PhaseEvidence>, b: NonNullable<PhaseEvidence>) => {
+        if (sameRead(a, b)) return true;
+        const merges = new Map([...batch.values()].map(({ repo, merge }) => [repo, merge]));
+        return isDeepStrictEqual(batchFacts(a, merges, b), batchFacts(b, merges));
+      };
       for (;;) {
         const next = await withTemplateAdmission(this.cards, async () => {
           if (this.signal.aborted || this.phases.isQuitting()) return;
-          const evidence = latest();
           const phase = this.phases.read(id);
           if (
             !phase?.authorization ||
@@ -1228,6 +1323,8 @@ export class PhaseRunner {
             this.phases.reopenedAt(id)
           )
             return;
+          const currentRead = phase.kind === "merge" ? latestMerge : latest;
+          const evidence = currentRead();
           if (!evidence?.targetRead) return;
           const model = evidence.model;
           const main = model?.head?.sha;
@@ -1237,13 +1334,14 @@ export class PhaseRunner {
               (phase.kind !== "merge" || phase.newer !== "finish-first"))
           )
             return;
+          if (phase.kind === "merge" && !compatible(batchRead, evidence)) return;
+          const plan = this.plan(evidence, phase, undefined, batchServices);
           if (
-            batch.size &&
-            !sameRead(batchRead, evidence) &&
-            (!batchRead || !isDeepStrictEqual(batchFacts(batchRead), batchFacts(evidence)))
+            phase.kind === "merge" &&
+            batchServices.size >= 5 &&
+            (plan.order === "not-read" || plan.order.deploys)
           )
             return;
-          const plan = this.plan(evidence, phase, undefined, batch);
           const target = plan.send[0];
           if (
             !target ||
@@ -1309,7 +1407,7 @@ export class PhaseRunner {
             this.changed();
             return;
           }
-          const current = latest();
+          const current = currentRead();
           const liveBorrow =
             phase.kind === "merge" &&
             bound.kind === "holds" &&
@@ -1338,13 +1436,13 @@ export class PhaseRunner {
             !observedMain ||
             observedMain !== main ||
             !afterRolloutReturn(evidence, this.phases) ||
-            (phase.kind === "merge" && (!allowed("merge") || !sameRead(evidence, current))) ||
+            (phase.kind === "merge" && (!allowed("merge") || !compatible(evidence, current))) ||
             (current.model?.target.sha !== phase.commit.sha &&
               (phase.kind !== "merge" || still?.newer !== "finish-first")) ||
             signal.aborted ||
             this.phases.isQuitting() ||
             still?.state !== "active" ||
-            !this.plan(admitted, still, undefined, batch).send.some(
+            !this.plan(admitted, still, undefined, batchServices).send.some(
               (entry) => entry.service === service && entry.repo === repo,
             ) ||
             !this.phases
@@ -1381,7 +1479,8 @@ export class PhaseRunner {
           return {
             dispatch: this.dispatch(phase, target, bound.intent, now),
             service,
-            evidence,
+            evidence: current,
+            target,
             kind: phase.kind,
             paceChanged,
           };
@@ -1395,7 +1494,18 @@ export class PhaseRunner {
         if (next.kind === "merge") {
           if (!confirmed || next.paceChanged) break;
           batchRead = next.evidence;
-          batch.add(next.service);
+          batchServices.add(next.service);
+          const outcome = this.phases.attempt(id, next.service)?.outcome;
+          if ("number" in next.target && outcome?.mergeSha && outcome.merge?.source === "receipt") {
+            batch.set(next.service, {
+              repo: next.target.repo,
+              merge: {
+                number: next.target.number,
+                headSha: next.target.headSha,
+                mergeSha: outcome.mergeSha,
+              },
+            });
+          }
         }
       }
       const phase = this.phases.read(id);

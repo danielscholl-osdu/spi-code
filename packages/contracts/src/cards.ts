@@ -133,6 +133,7 @@ export const PhaseStopSchema = z.discriminatedUnion("code", [
     number: z.int().positive().optional(),
   }),
   z.strictObject({ ...phaseStop, code: z.literal("send-unknown") }),
+  z.strictObject({ ...phaseStop, code: z.literal("local-refusal"), reason: id }),
 ]);
 
 export const PhaseCardSchema = z.union([

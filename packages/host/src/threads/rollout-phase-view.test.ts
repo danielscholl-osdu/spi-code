@@ -43,6 +43,7 @@ const plan = (over: Partial<PhasePlan> = {}): PhasePlan => ({
   finishable: false,
   word: "delivering",
   stops: [],
+  allStops: [],
   finished: false,
   order: {
     deploys: true,

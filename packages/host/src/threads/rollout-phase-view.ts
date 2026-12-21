@@ -106,6 +106,8 @@ function stopWords(stop: PhaseStop): string {
       return `${stop.service} ${stop.step === "main" ? "CI on main" : stop.step} past its limit`;
     case "send-unknown":
       return "1 send not confirmed";
+    case "local-refusal":
+      return stop.reason;
   }
 }
 
@@ -676,6 +678,7 @@ const latestIso = (...times: (string | undefined)[]) =>
     .at(-1);
 
 function scheduledOnly(read: NonNullable<Evidence>, forks: readonly RolloutFork[]) {
+  if (!read.schedule.currentReadAt) return false;
   const open = forks.filter(({ phaseEvidence: data }) => data?.prsRead && data.pr);
   return (
     open.length > 0 &&

@@ -503,7 +503,7 @@ describe("A: phase gates", () => {
     expect(sends(value)).toEqual(["a"]);
   });
 
-  test("A7 a nightly blackout ends only on fresh ended evidence for every named fork", () => {
+  test("A7 a nightly blackout ends only on ended evidence for every named fork in the slot", () => {
     const value = input([firstGreen(), fork("a"), fork("b")], "deliver", ["a", "b"]);
     value.schedule.crons = ["0 8 * * *"];
     const sync = "2026-12-20T08:00:00.000Z";
@@ -584,7 +584,7 @@ describe("A: phase gates", () => {
     };
     expect(sends(value)).toEqual(["a", "b"]);
     clock("2026-12-20T22:01:00Z");
-    expect(sends(value)).toEqual([]);
+    expect(sends(value)).toEqual(["a", "b"]);
     clock("2026-12-21T07:30:00Z");
     expect(sends(value)).toEqual([]);
   });
