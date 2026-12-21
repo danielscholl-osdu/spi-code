@@ -1870,6 +1870,72 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
+  it.each(["open", "release"])(
+    "keeps the operator's session when a transient wake stalls on %s",
+    async (operation) => {
+      const root = await mkdtemp(join(tmpdir(), "spicode-wake-timeout-"));
+      const runtime = new CopilotRuntime(
+        { appDataDir: root, capturedPath: "" },
+        async () => "token",
+      );
+      const lateDisconnect = vi.fn(async () => {});
+      const report = {
+        ...openedThread(),
+        sessionId: "report",
+        disconnect: lateDisconnect,
+      };
+      let enter = () => {};
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      let complete = () => {};
+      fake.createSession
+        .mockImplementationOnce(async () => {
+          if (operation === "release")
+            return {
+              ...report,
+              disconnect: async () => {
+                enter();
+                await new Promise<void>((resolve) => {
+                  complete = resolve;
+                });
+              },
+            };
+          enter();
+          return new Promise((resolve) => {
+            complete = () => resolve(report);
+          });
+        })
+        .mockResolvedValueOnce(openedThread());
+      const workspace = { tempPath: root };
+      const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+      try {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const opening = runtime.openThreadSession(workspace, { ...options, transient: true });
+        const draining =
+          operation === "open"
+            ? expect(opening).rejects.toThrow("session creation timed out")
+            : opening.then((session) => session.release());
+        await entered;
+        const operator = await runtime.openThreadSession(workspace, options);
+        expect(operator.connected).toBe(true);
+        await vi.advanceTimersByTimeAsync(operation === "open" ? 15_000 : 700);
+        await draining;
+        complete();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(fake.forceStop).not.toHaveBeenCalled();
+        expect(operator.connected).toBe(true);
+        if (operation === "open") expect(lateDisconnect).toHaveBeenCalledOnce();
+        await operator.release();
+      } finally {
+        complete();
+        vi.useRealTimers();
+        await runtime.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each(["runtime startup", "session creation", "thread creation", "session resume"] as const)(
     "bounds %s and waits for retirement before the next open",
     async (phase) => {

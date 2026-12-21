@@ -1180,7 +1180,13 @@ export class PhaseStore {
       const read = merge
         ? `${n} committed ${n === 1 ? "merge is" : "merges are"}`
         : `${n} already sent ${n === 1 ? "is" : "are"}`;
-      note = `${by === "SPI Code" ? "Paused after time away" : "Paused by you"}. Nothing more is sent.${n ? ` ${read} still read.` : ""}`;
+      const pausedBy =
+        by === "SPI Code"
+          ? "Paused after time away"
+          : by === "Copilot"
+            ? "Paused by Copilot"
+            : "Paused by you";
+      note = `${pausedBy}. Nothing more is sent.${n ? ` ${read} still read.` : ""}`;
     }
     if (card.kind === "merge" && action === "resume") note = "Resumed by you.";
     emit({ type: "phase.changed", phaseId: card.id, threadId: card.threadId, action, by }, note);
