@@ -561,6 +561,25 @@ it("projects an approval read after the last full sweep through the template mer
   });
 });
 
+it("leaves the last sweep's failed whole-fork and whole-repository reads failed after a success", async () => {
+  const state = input(exec(() => false));
+  const failed = (source: string, object: string) => ({
+    source,
+    object,
+    observedAt: "2026-12-20T01:59:00.000Z",
+    completeness: complete,
+    failure: "sweep 502",
+    retainedFrom: "2026-12-20T01:00:00.000Z",
+  });
+  const runs = failed(repo, "fork-runs");
+  const github = failed("github", repo);
+  state.reads.runs = [runs];
+  state.reads.github = [github];
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
+  expect(state.reads.runs).toEqual([runs]);
+  expect(state.reads.github).toEqual([github]);
+});
+
 it("marks a failed run list as unread instead of retaining its current fork-runs read", async () => {
   const state = input(exec(() => false, { failRun: "sync" }));
   state.facts.runs = {
