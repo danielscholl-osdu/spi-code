@@ -201,6 +201,7 @@ export interface ThreadEngineOptions<Tool> {
   onUnreadableThread?(id: string): void;
   /** Refuse an event that would reopen a settled thread before its journal commit. */
   reopenRefusal?(thread: ThreadSummary): string | undefined;
+  blocksSettlement?(id: string): boolean;
   /** Synchronous host writes made in the legacy tombstone's journal-removal transaction. */
   recoverDeletedThread?(id: string): void;
 }
@@ -281,6 +282,24 @@ export type CardEvent =
   | { type: "card.raised"; card: ThreadCard }
   | { type: "card.state"; card: ThreadCard };
 
+export interface PhaseEvent {
+  type: "phase.changed";
+  phaseId: string;
+  action:
+    | "raised"
+    | "approved"
+    | "declined"
+    | "invalidated"
+    | "pause"
+    | "resume"
+    | "hold"
+    | "end"
+    | "supersede"
+    | "finished"
+    | "done";
+  by: string;
+}
+
 export type JournalEntry =
   | { type: "thread.created"; thread: ThreadDefinition }
   | {
@@ -299,6 +318,7 @@ export type JournalEntry =
   | { type: "message.sent"; messageId: string; message: ThreadMessage }
   | { type: "message.cancelled"; messageId: string; reason: InterruptionReason }
   | CardEvent
+  | PhaseEvent
   | TurnEvent;
 
 export type ThreadEvent = JournalEntry & { threadId: string; sequence: number; at: number };

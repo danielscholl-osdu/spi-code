@@ -10,6 +10,7 @@ import { finishTurn, Timeline } from "./timeline.js";
 import type {
   CardEvent,
   JournalEntry,
+  PhaseEvent,
   RuntimeEvents,
   ThreadDefinition,
   ThreadEngineOptions,
@@ -162,15 +163,30 @@ export class ThreadEngine<Tool> {
     return this.threads.has(id);
   }
 
-  transactCards<T>(write: (emit: (event: CardEvent) => void) => T): T {
+  transactCards<T>(
+    write: (
+      emit: (event: CardEvent | (PhaseEvent & { threadId: string }), note?: string) => void,
+    ) => T,
+  ): T {
     this.assertOpen();
     const events: ThreadEvent[] = [];
     this.db.exec("BEGIN IMMEDIATE");
     let result: T;
     try {
-      result = write((entry) => {
-        const id = entry.card.threadId;
-        if (this.hasThread(id)) events.push(...this.journal.append(id, [entry]));
+      result = write((entry, note) => {
+        const id = entry.type === "phase.changed" ? entry.threadId : entry.card.threadId;
+        if (!this.hasThread(id)) return;
+        if (entry.type === "phase.changed") {
+          const { threadId: _, ...phase } = entry;
+          events.push(
+            ...this.journal.append(
+              id,
+              note
+                ? [phase, { type: "thread.note", kind: "receipt", text: this.redactor.text(note) }]
+                : [phase],
+            ),
+          );
+        } else events.push(...this.journal.append(id, [entry]));
       });
       this.db.exec("COMMIT");
     } catch (error) {
@@ -297,7 +313,12 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     const timeline = this.get(id);
     const summary = timeline.summary();
-    if (summary.status === "Waiting on you" || summary.status === "Working") return false;
+    if (
+      summary.status === "Waiting on you" ||
+      summary.status === "Working" ||
+      this.options.blocksSettlement?.(id)
+    )
+      return false;
     if (summary.status !== "Settled")
       this.record(id, [
         {
@@ -339,6 +360,7 @@ export class ThreadEngine<Tool> {
       const summary = timeline.summary();
       if (
         summary.status === "Open" &&
+        !this.options.blocksSettlement?.(id) &&
         !timeline.heldByOperator &&
         now - summary.updatedAt >= 7 * 24 * 60 * 60 * 1000
       ) {

@@ -172,6 +172,7 @@ export class Timeline {
         return;
       case "thread.deleted":
       case "thread.sandbox":
+      case "phase.changed":
         return;
       case "thread.note":
         if (event.kind !== "progress") this.lastUnreadSequence = event.sequence;

@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
-import { CardDecisionResultSchema, CardDecisionSchema, CardSchema } from "./cards.js";
+import {
+  CardDecisionResultSchema,
+  CardDecisionSchema,
+  CardSchema,
+  PhaseActionSchema,
+  PhaseDecisionSchema,
+  PhaseHoldSchema,
+  PhaseOperatorSchema,
+  PhaseReplySchema,
+} from "./cards.js";
 import { ThreadRolloutsSchema } from "./rollout-board.js";
 import { RolloutProgressSchema } from "./watch/briefing.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
@@ -157,6 +166,13 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...event, type: z.literal("thread.deleted") }),
   z.strictObject({ ...event, type: z.literal("card.raised"), card: CardSchema }),
   z.strictObject({ ...event, type: z.literal("card.state"), card: CardSchema }),
+  z.strictObject({
+    ...event,
+    type: z.literal("phase.changed"),
+    phaseId: id,
+    action: PhaseActionSchema,
+    by: id,
+  }),
   z.strictObject({ ...event, type: z.literal("message.sent"), messageId: id, message }),
   z.strictObject({
     ...event,
@@ -393,6 +409,16 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("thread.sent", "response", threadId.extend({ outcome }).strict()),
   envelope("thread.card.decide", "request", CardDecisionSchema),
   envelope("thread.card.decided", "response", CardDecisionResultSchema),
+  envelope("thread.phase.deliver", "request", threadId.strict()),
+  envelope("thread.phase.merge", "request", threadId.strict()),
+  envelope("thread.phase.decide", "request", PhaseDecisionSchema),
+  envelope("thread.phase.decline", "request", PhaseOperatorSchema),
+  envelope("thread.phase.pause", "request", PhaseOperatorSchema),
+  envelope("thread.phase.resume", "request", PhaseOperatorSchema),
+  envelope("thread.phase.hold", "request", PhaseHoldSchema),
+  envelope("thread.phase.end", "request", PhaseOperatorSchema),
+  envelope("thread.phase.supersede", "request", PhaseOperatorSchema),
+  envelope("thread.phase.changed", "response", PhaseReplySchema),
   envelope(
     "thread.approval",
     "request",

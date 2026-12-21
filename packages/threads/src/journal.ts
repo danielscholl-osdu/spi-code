@@ -234,6 +234,27 @@ function journalEntry(payload: string): JournalEntry {
       strictKeys(entry, ["type", "card"]);
       validateCard(entry.card);
       break;
+    case "phase.changed":
+      strictKeys(entry, ["type", "phaseId", "action", "by"]);
+      if (
+        !nonemptyString(entry.phaseId) ||
+        !nonemptyString(entry.by) ||
+        ![
+          "raised",
+          "approved",
+          "declined",
+          "invalidated",
+          "pause",
+          "resume",
+          "hold",
+          "end",
+          "supersede",
+          "finished",
+          "done",
+        ].includes(String(entry.action))
+      )
+        throw new Error("Invalid rollout phase event");
+      break;
   }
   return parsed as JournalEntry;
 }

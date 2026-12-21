@@ -91,3 +91,102 @@ export type CardIntent = z.infer<typeof CardIntentSchema>;
 export type IntentReceipt = z.infer<typeof IntentReceiptSchema>;
 export type CardDecision = z.infer<typeof CardDecisionSchema>;
 export type CardDecisionResult = z.infer<typeof CardDecisionResultSchema>;
+
+const phaseCommit = z.strictObject({ sha: commitSha, at: z.iso.datetime(), label: id });
+const phaseTarget = z.strictObject({
+  repo: repository.refine((repo) => repo.split("/").every((part) => part !== "." && part !== "..")),
+  service: id,
+});
+const phaseLeftOut = phaseTarget.extend({ reason: id, cardId: id.optional() });
+const phaseCard = { id, threadId: id, commit: phaseCommit };
+const phaseStart = { ...phaseCard, leftOut: z.array(phaseLeftOut) };
+
+export const PhaseStartCardSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...phaseStart,
+    kind: z.literal("deliver"),
+    targets: z.array(phaseTarget).min(1),
+  }),
+  z.strictObject({
+    ...phaseStart,
+    kind: z.literal("merge"),
+    targets: z.array(phaseTarget.extend({ number: z.int().positive(), headSha: commitSha })).min(1),
+    confirmation: z.string().regex(/^merge [1-9]\d*$/u),
+  }),
+]);
+
+const phaseStop = { ...phaseTarget.shape, id, at: z.iso.datetime(), url: https.optional() };
+export const PhaseStopSchema = z.discriminatedUnion("code", [
+  z.strictObject({ ...phaseStop, code: z.literal("main-failed"), run: z.int().positive() }),
+  z.strictObject({
+    ...phaseStop,
+    code: z.literal("pr-failed"),
+    run: z.int().positive(),
+    number: z.int().positive(),
+    headSha: commitSha,
+  }),
+  z.strictObject({
+    ...phaseStop,
+    code: z.literal("step-limit"),
+    step: z.enum(["sync", "checks", "main"]),
+    number: z.int().positive().optional(),
+  }),
+  z.strictObject({ ...phaseStop, code: z.literal("send-unknown") }),
+]);
+
+export const PhaseCardSchema = z.union([
+  PhaseStartCardSchema,
+  z.strictObject({
+    ...phaseCard,
+    kind: z.literal("stop"),
+    stop: PhaseStopSchema,
+    failedJob: id.optional(),
+    ways: z.array(z.enum(["hold", "end", "keep-waiting", "read-again"])),
+    rerunUrl: https.optional(),
+    revertUrl: https.optional(),
+  }),
+  z.strictObject({
+    ...phaseCard,
+    kind: z.literal("newer-commit"),
+    newer: phaseCommit,
+    ways: z.array(z.enum(["move-to", "finish-first", "end"])),
+  }),
+]);
+
+export const PhaseIntentSchema = CardIntentSchema.omit({ cardId: true }).extend({
+  tool: z.enum(["sync_template", "merge_pr"]),
+  templateMain: commitSha,
+});
+export const PhaseActionSchema = z.enum([
+  "raised",
+  "approved",
+  "declined",
+  "invalidated",
+  "pause",
+  "resume",
+  "hold",
+  "end",
+  "supersede",
+  "finished",
+  "done",
+]);
+export const PhaseOperatorSchema = z.strictObject({
+  threadId: id,
+  phaseId: id,
+  confirmation: z.literal(""),
+});
+export const PhaseHoldSchema = PhaseOperatorSchema.extend({ stopId: id });
+export const PhaseDecisionSchema = PhaseOperatorSchema.extend({ confirmation: z.string() });
+export const PhaseReplySchema = z.strictObject({
+  threadId: id,
+  phaseId: id,
+  card: PhaseCardSchema.optional(),
+});
+
+export type PhaseStartCard = z.infer<typeof PhaseStartCardSchema>;
+export type PhaseCard = z.infer<typeof PhaseCardSchema>;
+export type PhaseIntent = z.infer<typeof PhaseIntentSchema>;
+export type PhaseDecision = z.infer<typeof PhaseDecisionSchema>;
+export type PhaseOperatorInput =
+  | z.infer<typeof PhaseOperatorSchema>
+  | z.infer<typeof PhaseHoldSchema>;
