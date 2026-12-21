@@ -152,7 +152,7 @@ export interface SweepState<C> {
 
 export interface SweepPersist<C> {
   load(): Promise<unknown>;
-  save(state: SweepState<C>): Promise<void>;
+  save(state: SweepState<C>, kind?: "sweep" | "scoped"): Promise<void>;
 }
 
 export interface SweepInput<C> extends SweepState<C> {
@@ -279,6 +279,54 @@ export class Sweeper<C> {
       this.polling = undefined;
     });
     return this.polling;
+  }
+
+  async scoped<R>(read: (input: SweepInput<C>) => Promise<R>): Promise<R> {
+    if (this.running || this.polling) return Promise.reject(new Error("Sweep already running"));
+    let result: R | undefined;
+    this.running = this.runScoped(read, (value) => {
+      result = value;
+    }).finally(() => {
+      this.running = undefined;
+    });
+    await this.running;
+    return result as R;
+  }
+
+  private async runScoped<R>(
+    read: (input: SweepInput<C>) => Promise<R>,
+    save: (result: R) => void,
+  ): Promise<void> {
+    await this.load();
+    const input: SweepInput<C> = {
+      ctx: this.context(),
+      exec: this.opts.exec,
+      clock: this.clock,
+      force: false,
+      facts: structuredClone(this.facts),
+      cache: structuredClone(this.cache),
+      reads: structuredClone(this.reads),
+    };
+    const result = await read(input);
+    const context = this.context();
+    const state = this.schema.parse({
+      facts: input.facts,
+      cache: input.cache,
+      reads: input.reads,
+      resolvedServices: context.fleet.services,
+      resolvedRollout: context.rollout ?? null,
+    });
+    this.facts = state.facts;
+    this.cache = state.cache;
+    this.reads = state.reads;
+    this.rebuild(context);
+    try {
+      await this.opts.persist.save(state, "scoped");
+    } catch (error) {
+      this.failure("scoped-save", error);
+      throw error;
+    }
+    save(result);
   }
 
   private async poll(inflight: SweepInflight<C>): Promise<void> {
@@ -481,7 +529,7 @@ export class Sweeper<C> {
         facts: this.facts, cache: this.cache, reads,
         resolvedServices: context.fleet.services,
         resolvedRollout: context.rollout ?? null,
-      }));
+      }), "sweep");
       if (this.reads.persist === previousPersistFailure) delete this.reads.persist;
     } catch (error) {
       this.failure("save", error);

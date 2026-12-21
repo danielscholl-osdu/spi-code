@@ -54,6 +54,7 @@ export interface SetupSweep {
   readonly progress?: SweepProgress | undefined;
   start(): Promise<boolean>;
   sweep(force?: boolean, requested?: boolean): Promise<boolean>;
+  scopedRead?(requested?: boolean): Promise<boolean>;
   stop(): Promise<void>;
 }
 
@@ -195,11 +196,19 @@ export class SetupService {
   }
 
   /** Sweep now: `now` forces a full read past cadence; the gate and the budget floor still hold. */
-  requestSweep({ now }: { now?: boolean | undefined } = {}): Promise<boolean> {
+  requestSweep({
+    now,
+    scope,
+  }: {
+    now?: boolean | undefined;
+    scope?: "rollout" | undefined;
+  } = {}): Promise<boolean> {
     if (this.stopped || !this.state || this.state.tools.some(blocksWatch) || !this.sweep) {
       return Promise.reject(new Error("Watch is blocked by Readiness"));
     }
-    return this.sweep.instance.sweep(now === true, true);
+    return scope === "rollout"
+      ? (this.sweep.instance.scopedRead?.() ?? Promise.resolve(false))
+      : this.sweep.instance.sweep(now === true, true);
   }
 
   /**

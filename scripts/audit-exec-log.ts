@@ -543,6 +543,19 @@ export const GRAPHQL_BLOCKS: readonly BlockTemplate[] = [
     pattern: tpl`${"(?<key>r_fork\\d+)"} : repository ( owner : ${OWNER} name : ${REPO_NAME} ) { ... Base ... Fork }`,
   },
   {
+    id: "rollout fork",
+    cmd: "gh",
+    class: "public-content",
+    spreads: ["RolloutFork"],
+    pattern: tpl`${"(?<key>fork)"} : repository ( owner : ${OWNER} name : ${REPO_NAME} ) { ... RolloutFork }`,
+  },
+  {
+    id: "rollout template main",
+    cmd: "gh",
+    class: "public-content",
+    pattern: tpl`${"(?<key>template)"} : repository ( owner : ${OWNER} name : ${REPO_NAME} ) { nameWithOwner main : ref ( qualifiedName : "refs/heads/main" ) { target { ... on Commit { oid } } } }`,
+  },
+  {
     id: "planned repository",
     cmd: "gh",
     class: "public-content",
@@ -590,6 +603,7 @@ export const GRAPHQL_BLOCKS: readonly BlockTemplate[] = [
  * sends it. Any other fragment text is unrecognized. */
 export const FRAGMENT_HASHES: Readonly<Record<string, readonly string[]>> = {
   Base: [
+    "edf2478e6780b12439ed9c9dbb847e4f6b3ad0583ea41114b30e18c18d8ed7fd",
     "e49ae8c28e12b69f20c6dc66090abbb06bd351d64ed96c42c28cd1c3067b38c3",
     "3a87e2ceb4a3fb3657ee8b58cfee4bc7e897c30201fa42cb70d67c7e319b9b33",
     "bd2dd43cdb453999a5d983b1aec04ec254b1c736471de1c67e8d004623265106",
@@ -608,6 +622,7 @@ export const FRAGMENT_HASHES: Readonly<Record<string, readonly string[]>> = {
     "7e9be32536546dd43de851827f6041a4c3c6184591934481e552906e49f6068f",
     "63ac4ee097988ff3deb29c264527fc14c44a1d24e764cacc02dcbae48dce0709",
   ],
+  RolloutFork: ["28dd5f07ee432cfbc3336765e34ca8270d553cc42230dafbd5d1dbde84e1aac3"],
 };
 
 const GRAPHQL_TOKEN =

@@ -765,6 +765,7 @@ it.each(["git", "gh"] as const)("keeps Watch ready when %s needs an update", asy
 it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only Sweep now when ready", async () => {
   let signedIn = false;
   const sweep = vi.fn(async () => true);
+  const scopedRead = vi.fn(async () => true);
   const start = vi.fn(async () => true);
   const { service } = setup({
     exec: fakeExec((cmd, args) => {
@@ -773,12 +774,13 @@ it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only S
       return undefined;
     }),
     tools: async () => managedGh,
-    createSweep: () => ({ start, sweep, stop: async () => {} }),
+    createSweep: () => ({ start, sweep, scopedRead, stop: async () => {} }),
   });
   await expect(service.requestSweep()).rejects.toThrow("Readiness");
   await service.refresh();
   await expect(service.requestSweep()).rejects.toThrow("Readiness");
   await expect(service.requestSweep({ now: true })).rejects.toThrow("Readiness");
+  await expect(service.requestSweep({ scope: "rollout" })).rejects.toThrow("Readiness");
   expect(start).not.toHaveBeenCalled();
   expect(sweep).not.toHaveBeenCalled();
   signedIn = true;
@@ -787,6 +789,8 @@ it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only S
   expect(sweep).toHaveBeenCalledExactlyOnceWith(false, true);
   await expect(service.requestSweep({ now: true })).resolves.toBe(true);
   expect(sweep).toHaveBeenLastCalledWith(true, true);
+  await expect(service.requestSweep({ scope: "rollout" })).resolves.toBe(true);
+  expect(scopedRead).toHaveBeenCalledOnce();
   signedIn = false;
   await service.refresh();
   await expect(service.requestSweep()).rejects.toThrow("Readiness");

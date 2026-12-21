@@ -617,6 +617,21 @@ const schema = z.strictObject({
     recovering: z.literal(true).optional(),
   })).optional(),
   rolloutCampaign: z.object({ from: z.string() }).optional(),
+  rolloutRead: z
+    .object({
+      at: z.string(),
+      templateMain: z.string().nullable(),
+      forks: z.record(
+        z.string(),
+        z.object({
+          repo: z.string(),
+          readAt: z.string().nullable(),
+          scheduledRun: z.enum(["ended", "running", "never started", "not read"]),
+          checksEnded: z.boolean(),
+        }),
+      ),
+    })
+    .optional(),
   sweep: z
     .object({ at: z.string(), ms: z.number(), calls: z.number(), errors: z.number() })
     .optional(),

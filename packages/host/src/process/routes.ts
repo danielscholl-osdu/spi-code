@@ -58,7 +58,10 @@ export interface WatchRoutesOptions {
   readonly exec: Exec;
   readonly inspect?: InspectOptions;
   readonly onError: (error: unknown) => void;
-  readonly requestSweep?: (request: { now?: true | undefined }) => Promise<boolean>;
+  readonly requestSweep?: (request: {
+    now?: true | undefined;
+    scope?: "rollout" | undefined;
+  }) => Promise<boolean>;
   readonly sweepProgress?: () => SweepProgress | undefined;
   readonly onResolvedServices?: (services: readonly ServiceDef[]) => void;
 }
@@ -307,8 +310,8 @@ export class WatchRoutes {
         ...options,
         persist: {
           ...options.persist,
-          save: async (state) => {
-            await options.persist.save(state);
+          save: async (state, kind) => {
+            await options.persist.save(state, kind);
             this.options.onResolvedServices?.(
               state.resolvedServices ?? this.options.ctx.fleet.services,
             );

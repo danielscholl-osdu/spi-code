@@ -241,7 +241,10 @@ export const SweepProgressSchema = z
     { message: "A failure while saving names no source", path: ["source"] },
   );
 // `now` is optional, so a payload without it still parses and the protocol version stays.
-export const SweepRequestSchema = z.strictObject({ now: z.literal(true).optional() });
+export const SweepRequestSchema = z.strictObject({
+  now: z.literal(true).optional(),
+  scope: z.literal("rollout").optional(),
+});
 export const ViewSubscribeSchema = z.strictObject({ fromCursor: z.int().nonnegative() });
 const envelope = { version: z.literal(PROTOCOL_VERSION), id: IdentifierSchema };
 export const WatchMessageSchema = z.discriminatedUnion("type", [

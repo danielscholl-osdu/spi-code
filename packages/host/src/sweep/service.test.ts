@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { type SweepProgress, SweepProgressSchema } from "@spi-code/contracts";
 import {
   BudgetPacer,
+  type CollectorCache,
   cacheSchema,
   createContext,
   createSweeper,
@@ -35,6 +36,7 @@ import {
   fleetOf,
   INFLIGHT_POLL_MS,
   LEAD_TIME_MS,
+  ROLLOUT_READ_MS,
   SWEEP_MS,
   type SweepArea,
   type SweepInput,
@@ -206,6 +208,94 @@ it("renews at ttl/3, excludes a second service and schedules full sweeps at SWEE
   await first.stop();
   expect(await second.sweep()).toBe(true);
   expect(second.latest()?.cursor).toBe(3);
+});
+
+it("reads a needed rollout each minute, stops while unneeded, and preserves the focus cooldown", async () => {
+  const { timers, fire } = controlledTimers();
+  let needed = true;
+  const readRollout = vi.fn(async (input: SweepInput<CollectorCache>) => {
+    input.facts.rolloutRead = {
+      at: input.clock.now().toISOString(),
+      templateMain: "template",
+      forks: {},
+    };
+    return { failed: false };
+  });
+  const first = service([], {
+    timers,
+    ttlMs: 10 * SWEEP_MS,
+    needsRolloutRead: () => needed,
+    readRollout,
+  });
+  await first.start();
+
+  await expect(first.scopedRead()).resolves.toBe(true);
+  await expect(first.scopedRead()).resolves.toBe(false);
+  vi.setSystemTime(epoch + ROLLOUT_READ_MS);
+  await fire(ROLLOUT_READ_MS);
+  expect(readRollout).toHaveBeenCalledTimes(2);
+
+  needed = false;
+  vi.setSystemTime(epoch + 2 * ROLLOUT_READ_MS);
+  await fire(ROLLOUT_READ_MS);
+  expect(readRollout).toHaveBeenCalledTimes(2);
+
+  needed = true;
+  vi.setSystemTime(epoch + 3 * ROLLOUT_READ_MS);
+  await fire(ROLLOUT_READ_MS);
+  expect(readRollout).toHaveBeenCalledTimes(3);
+});
+
+it("backs off a failed rollout read and never overlaps itself or a full sweep", async () => {
+  let release: (() => void) | undefined;
+  let active = 0;
+  const committed = vi.fn();
+  const readRollout = vi.fn(async () => {
+    active++;
+    expect(active).toBe(1);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    active--;
+    return { failed: false };
+  });
+  const first = service([], {
+    needsRolloutRead: () => true,
+    readRollout,
+    onCommitted: committed,
+  });
+  await first.start();
+  committed.mockClear();
+  const scoped = first.scopedRead();
+  await vi.advanceTimersByTimeAsync(0);
+  const full = first.sweep(true, true);
+  await expect(first.scopedRead()).resolves.toBe(false);
+  expect(committed).not.toHaveBeenCalled();
+  release?.();
+  await expect(scoped).resolves.toBe(true);
+  await expect(full).resolves.toBe(true);
+  expect(readRollout).toHaveBeenCalledOnce();
+  expect(active).toBe(0);
+  expect(committed).toHaveBeenCalledOnce();
+});
+
+it("retries a failed rollout read with exponential backoff, not the one-minute cadence", async () => {
+  const { timers, fire } = controlledTimers();
+  const readRollout = vi.fn(async () => ({ failed: true }));
+  const first = service([], {
+    timers,
+    ttlMs: 10 * SWEEP_MS,
+    needsRolloutRead: () => true,
+    readRollout,
+  });
+  await first.start();
+  await first.scopedRead();
+  vi.setSystemTime(epoch + ROLLOUT_READ_MS);
+  await fire(ROLLOUT_READ_MS);
+  expect(readRollout).toHaveBeenCalledOnce();
+  vi.setSystemTime(epoch + 2 * ROLLOUT_READ_MS);
+  await fire(ROLLOUT_READ_MS);
+  expect(readRollout).toHaveBeenCalledTimes(2);
 });
 
 it("sends no progress while another host holds the fleet lease", async () => {
@@ -828,8 +918,8 @@ it("does not rearm an old timer generation when restarted during its sweep", asy
   await stopped;
   await restarted;
   await vi.advanceTimersByTimeAsync(0);
-  // Only the new full-sweep, poll and daily-prune chains remain.
-  expect(vi.getTimerCount()).toBe(3);
+  // Only the new full-sweep, scoped-read, poll and daily-prune chains remain.
+  expect(vi.getTimerCount()).toBe(4);
   blocked = false;
   await vi.advanceTimersByTimeAsync(100);
   expect(first.latest()?.cursor).toBe(2);

@@ -32,5 +32,6 @@ export * from "./releases.js";
 export * from "./runs.js";
 export * from "./security.js";
 export * from "./template-active-runs.js";
+export * from "./rollout-scope.js";
 export * from "./template.js";
 export * from "./upstream.js";

@@ -19,7 +19,7 @@ import type { GithubLists } from "../facts.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import { ForgeError, type Gh, type GqlError } from "../forge.js";
 import { pool } from "../util.js";
-import { parsePr } from "./github-parse.js";
+import { checksEnded, parsePr, type RawPr } from "./github-parse.js";
 
 const PULL_FIELDS = `
   number title url createdAt updatedAt isDraft headRefName baseRefName headRefOid mergeStateStatus reviewDecision
@@ -33,6 +33,7 @@ const PULL_FIELDS = `
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 80) { totalCount nodes {
     __typename
     ... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl checkSuite { workflowRun { databaseId workflow { name } } } }
+    ... on StatusContext { context state targetUrl }
   } } } } } }
 `;
 const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {${PULL_FIELDS}} }`;
@@ -119,6 +120,97 @@ export async function readMergePull(gh: Gh, repo: string, number: number, now: D
     completeness: { kind: "complete" },
   };
   return { pr: parsePr(repo, fork.pullRequest), prRead: read, forkHead: fork.main?.target?.oid };
+}
+
+export function rolloutForkQuery(repo: string): string {
+  const field = repoField("fork", repo, `
+    ...RolloutFork
+  `);
+  const fragment = `
+fragment RolloutFork on Repository {
+    nameWithOwner url
+    main: ref(qualifiedName: "refs/heads/main") { target { ... on Commit { oid committedDate } } }
+    pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) {
+      totalCount nodes { ${PULL_FIELDS} }
+    }
+}`;
+  return `query { ${field} }\n${fragment}`;
+}
+
+export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
+  const { data, errors } = await gh.graphql<{
+    fork?: {
+      nameWithOwner?: string;
+      url?: string;
+      main?: { target?: { oid?: string; committedDate?: string } | null } | null;
+      pullRequests?: { totalCount?: number; nodes?: (RawPr | null)[] };
+    } | null;
+  }>(rolloutForkQuery(repo), 1, { resend: false });
+  const fork = data.fork;
+  if (
+    errors.length ||
+    fork?.nameWithOwner?.toLowerCase() !== repo.toLowerCase() ||
+    !fork.url ||
+    !fork.main?.target?.oid ||
+    !fork.main.target.committedDate ||
+    !Array.isArray(fork.pullRequests?.nodes)
+  ) {
+    throw new ForgeError(
+      errors[0]?.message ?? "GitHub returned an incomplete rollout fork read",
+      null,
+      "cut",
+    );
+  }
+  const rawPrs = fork.pullRequests.nodes.filter((pr): pr is RawPr => pr !== null);
+  const prs = rawPrs.map((pr) => parsePr(repo, pr));
+  const openPrs = fork.pullRequests.totalCount;
+  if (openPrs === undefined || openPrs < rawPrs.length) {
+    throw new ForgeError("GitHub returned an inconsistent rollout pull list", null, "cut");
+  }
+  return {
+    repo: {
+      repo,
+      url: fork.url,
+      head: { sha: fork.main.target.oid, at: fork.main.target.committedDate },
+      prs,
+      issues: [],
+      deployments: [],
+      openPrs,
+      ...(openPrs > rawPrs.length ? { prsUnread: true as const } : {}),
+    },
+    checks: Object.fromEntries(
+      rawPrs.map((pr) => [pr.number, checksEnded(pr)]),
+    ),
+    at: now.toISOString(),
+  };
+}
+
+export function rolloutTemplateMainQuery(): string {
+  const field = repoField(
+    "template",
+    TEMPLATE_REPO,
+    "nameWithOwner main: ref(qualifiedName: \"refs/heads/main\") { target { ... on Commit { oid } } }",
+  );
+  return `query { ${field} }`;
+}
+
+export async function readRolloutTemplateMain(gh: Gh): Promise<string> {
+  const { data, errors } = await gh.graphql<{
+    template?: { nameWithOwner?: string; main?: { target?: { oid?: string } | null } | null } | null;
+  }>(rolloutTemplateMainQuery(), 1, { resend: false });
+  const sha = data.template?.main?.target?.oid;
+  if (
+    errors.length ||
+    data.template?.nameWithOwner?.toLowerCase() !== TEMPLATE_REPO.toLowerCase() ||
+    !sha
+  ) {
+    throw new ForgeError(
+      errors[0]?.message ?? "GitHub returned an incomplete template main read",
+      null,
+      "cut",
+    );
+  }
+  return sha;
 }
 
 /** Most GraphQL requests one GitHub read keeps in flight. Each fork is its own request, so a
