@@ -199,6 +199,8 @@ export interface ThreadEngineOptions<Tool> {
   /** Supply the journal profile from createToolOutputRedactor to include host-known secrets. */
   redactor?: JournalOutputRedactor;
   onUnreadableThread?(id: string): void;
+  /** Refuse an event that would reopen a settled thread before its journal commit. */
+  reopenRefusal?(thread: ThreadSummary): string | undefined;
   /** Synchronous host writes made in the legacy tombstone's journal-removal transaction. */
   recoverDeletedThread?(id: string): void;
 }

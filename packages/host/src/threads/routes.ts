@@ -10,6 +10,7 @@ import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
 import {
+  isOpenRolloutThread,
   newestFirst,
   provedRollout,
   ROLLOUT_SCOPE,
@@ -141,12 +142,7 @@ export class ThreadRoutes {
 
   private settleRollout(sha: string) {
     const engine = this.engine();
-    const open = engine
-      .list()
-      .filter(
-        ({ thread, status }) =>
-          thread.rollout === sha && status !== "Settled" && status !== "Can't be read",
-      );
+    const open = engine.list().filter((thread) => isOpenRolloutThread(thread, sha));
     const settled = open.filter(({ id }) => engine.settle(id));
     for (const { id } of settled)
       void this.open()
@@ -522,10 +518,15 @@ export class ThreadRoutes {
     },
     "thread.unsettle": async (request, send) => {
       if (request.type !== "thread.unsettle") return;
-      this.engine().unsettle(
-        request.payload.threadId,
-        request.payload.restore ? { restore: true } : {},
-      );
+      try {
+        this.engine().unsettle(
+          request.payload.threadId,
+          request.payload.restore ? { restore: true } : {},
+        );
+      } catch (error) {
+        this.failed(request, send, error, "thread_unsettle_failed");
+        return;
+      }
       if (!request.payload.restore) await this.open().reopen(request.payload.threadId);
       send({
         version: PROTOCOL_VERSION,

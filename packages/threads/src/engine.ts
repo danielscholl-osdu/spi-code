@@ -244,6 +244,7 @@ export class ThreadEngine<Tool> {
       throw new Error("Thread is busy changing Lands in or deleting; try again shortly.");
     if (timeline.active && !this.running.has(id))
       throw new Error("Thread requires journal recovery");
+    this.refuseReopen(timeline);
     const messageId = randomUUID();
     const input = structuredClone(message);
     const { text } = this.redactor;
@@ -311,7 +312,8 @@ export class ThreadEngine<Tool> {
   unsettle(id: string, options: { restore?: boolean } = {}): void {
     this.assertOpen();
     const timeline = this.get(id);
-    if (timeline.summary().status === "Settled")
+    if (timeline.summary().status === "Settled") {
+      this.refuseReopen(timeline);
       this.record(id, [
         {
           type: "thread.unsettled",
@@ -319,6 +321,7 @@ export class ThreadEngine<Tool> {
           ...(options.restore ? { restore: true as const } : {}),
         },
       ]);
+    }
   }
 
   seen(id: string, sequence: number): void {
@@ -474,6 +477,13 @@ export class ThreadEngine<Tool> {
     const timeline = this.threads.get(id);
     if (!timeline) throw new Error("Unknown thread");
     return timeline;
+  }
+
+  private refuseReopen(timeline: Timeline): void {
+    const summary = timeline.summary();
+    if (summary.status !== "Settled") return;
+    const reason = this.options.reopenRefusal?.(summary);
+    if (reason) throw new Error(reason);
   }
 
   private apply(event: ThreadEvent): void {

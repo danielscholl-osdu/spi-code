@@ -61,6 +61,7 @@ import {
   requestFromLanding,
 } from "./publication.js";
 import { projectRolloutBoards } from "./rollout-board.js";
+import { isOpenRolloutThread } from "./rollout-thread.js";
 
 export interface ThreadHostOptions {
   db: DatabaseSync;
@@ -204,7 +205,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       spiGuideTool(),
     ];
     const turnTools = spiToolProvider(tools, (thread) => offerCardTools(thread));
-    const engine = new ThreadEngine<Tool>(db, {
+    let engine: ThreadEngine<Tool>;
+    engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
       workspace: {
         async resolve({ threadId, thread, signal }, preparation): Promise<AskingTurnWorkspace> {
@@ -276,6 +278,14 @@ export function openThreadHost(options: ThreadHostOptions) {
         },
       },
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
+      reopenRefusal: (thread) => {
+        const sha = thread.thread.rollout;
+        if (
+          sha &&
+          engine.list().some((candidate) => isOpenRolloutThread(candidate, sha, thread.id))
+        )
+          return "This rollout is already open in another thread.";
+      },
       recoverDeletedThread: queueDeletion,
     });
     cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged, (card) => {
