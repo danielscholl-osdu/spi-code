@@ -200,7 +200,7 @@ function StartCard({
           Decline
         </button>
         <button
-          key={`${card.id} ${words?.revision}`}
+          key={`${card.id} ${words?.revision} ${confirmed && !sending}`}
           ref={holdApprove}
           type="button"
           className="thread-card-approve"

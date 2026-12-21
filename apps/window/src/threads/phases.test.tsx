@@ -539,7 +539,7 @@ it("draws Start delivery from the host's words and approves it with one click, s
   expect(approve?.getAttribute("aria-disabled")).toBe("false");
   host.later();
   await click(approve, 2);
-  expect(approve?.getAttribute("aria-disabled")).toBe("true");
+  expect(button("Approve Start delivery of 3fa9c21")?.getAttribute("aria-disabled")).toBe("true");
   await host.flush();
   expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
     { threadId: "t1", phaseId: "p1", confirmation: "", revision: "r1" },
@@ -591,7 +591,7 @@ it("starts merging only on the exact phrase, by click or Enter, typed into a fie
   const field = container.querySelector<HTMLInputElement>(".phase-confirm input");
   if (!field) throw new Error("No field");
   expect(field.value).toBe("");
-  const approve = button("Approve Start merging 3fa9c21");
+  const approve = () => button("Approve Start merging 3fa9c21");
   const label = container.querySelector(".phase-confirm label");
   const enter = () =>
     act(async () => {
@@ -599,15 +599,15 @@ it("starts merging only on the exact phrase, by click or Enter, typed into a fie
     });
   for (const text of ["", "Merge 2", "merge  2", " merge 2", "merge 2 ", "merge 3", "merge"]) {
     await type(field, text);
-    expect(approve?.getAttribute("aria-disabled")).toBe("true");
-    expect(approve?.getAttribute("aria-describedby")).toBe(label?.id);
-    await click(approve);
+    expect(approve()?.getAttribute("aria-disabled")).toBe("true");
+    expect(approve()?.getAttribute("aria-describedby")).toBe(label?.id);
+    await click(approve());
     await enter();
   }
   expect(host.sent("thread.phase.decide")).toEqual([]);
   await type(field, "merge 2");
-  expect(approve?.getAttribute("aria-disabled")).toBe("false");
-  expect(approve?.hasAttribute("aria-describedby")).toBe(false);
+  expect(approve()?.getAttribute("aria-disabled")).toBe("false");
+  expect(approve()?.hasAttribute("aria-describedby")).toBe(false);
   await enter();
   expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
     { threadId: "t1", phaseId: "p2", confirmation: "merge 2", revision: "r1" },
@@ -1352,15 +1352,22 @@ it("sends no phase read while the host's thread list says phases are off, and st
   expect(strip()).toBeNull();
 });
 
-it("approves only where a press began and ended on the drawn revision, never on a second click or a held Enter or Space", async () => {
+it("approves only where a press began and ended on the drawn revision with Approve enabled, never on a second click or a held Enter or Space", async () => {
   const book = phaseBook(merge, mergeWords);
   await mount((h) => {
     h.on("thread.phase.read", book.read);
-    h.on("thread.phase.decide", () => ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }]);
+    let refused = false;
+    h.on("thread.phase.decide", () => {
+      if (refused) return ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }];
+      refused = true;
+      return refuse("GitHub was not read. Try again after a read.");
+    });
   });
   const field = container.querySelector<HTMLInputElement>(".phase-confirm input");
   if (!field) throw new Error("No field");
+  await act(async () => field.focus());
   await type(field, "merge 2");
+  expect(document.activeElement).toBe(field);
   const pressed = button("Approve Start merging 3fa9c21");
   if (!pressed) throw new Error("No Approve");
   const mouse = (target: HTMLElement, type: string, detail = 1) =>
@@ -1399,10 +1406,30 @@ it("approves only where a press began and ended on the drawn revision, never on 
     expect(held.defaultPrevented).toBe(true);
   }
   expect(host.sent("thread.phase.decide")).toEqual([]);
+  host.later();
   await click(drawn);
-  expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
-    { threadId: "t1", phaseId: "p2", confirmation: "merge 2", revision: "r2" },
-  ]);
+  const decided = () => host.sent("thread.phase.decide").map(({ payload }) => payload);
+  const once = { threadId: "t1", phaseId: "p2", confirmation: "merge 2", revision: "r2" };
+  expect(decided()).toEqual([once]);
+  const busy = button("Approve Start merging 3fa9c21");
+  if (!busy) throw new Error("No Approve");
+  expect(busy.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => {
+    busy.focus();
+    mouse(busy, "mousedown");
+  });
+  await host.flush();
+  const ready = button("Approve Start merging 3fa9c21");
+  if (!ready) throw new Error("No Approve");
+  expect(ready.getAttribute("aria-disabled")).toBe("false");
+  await act(async () => {
+    mouse(ready, "mouseup");
+    if (ready === busy && ready.isConnected) mouse(ready, "click");
+  });
+  expect(decided()).toEqual([once]);
+  expect(document.activeElement).toBe(ready);
+  await click(ready);
+  expect(decided()).toEqual([once, once]);
 });
 
 it("reads a thread watched between a hello and the first list, and clears every phase view when a list says phases are off", () => {
