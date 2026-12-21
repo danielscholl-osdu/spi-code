@@ -77,7 +77,6 @@ const CHIP: Record<PhasePlan["word"], PhaseChip> = {
 
 const short = (sha: string) => sha.slice(0, 7);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const moving = new Set(["sent", "applied", "unknown", "sync-active", "checks-running"]);
 
 function chipOf(phase: Phase | undefined, plan: PhasePlan | undefined): PhaseChip {
   if (phase?.state === "superseded") return "Superseded";
@@ -299,15 +298,18 @@ function planBlock(input: PhaseViewInput & { draft: NonNullable<PhaseViewInput["
 
 type Status = NonNullable<RolloutPhaseView["status"]>;
 
-/** The forks the phase waits on, and how many GitHub read in CI on main. */
+/** The forks the phase waits on, and how many have a running stage read from GitHub. */
 function inFlight(input: PhaseViewInput, plan: PhasePlan) {
-  const waits = new Set(input.phase?.kind === "merge" ? plan.mergeBatch : []);
   if (input.phase?.kind === "deliver") {
-    for (const { target, reason } of plan.waiting)
-      if (moving.has(reason.code)) waits.add(target.service);
-    const first = plan.singleFirst;
-    if (first && plan.firstPending === first && input.single) waits.add(first);
+    const waits = new Set(plan.waits.map(({ service }) => service));
+    const staged = new Set(
+      plan.waits
+        .filter(({ step }) => step === "sync" || step === "checks")
+        .map(({ service }) => service),
+    );
+    return { all: waits.size, read: staged.size };
   }
+  const waits = new Set(plan.mergeBatch);
   const staged = (service: string) => {
     const { settle, phaseEvidence: data } = input.forks.find((f) => f.service === service) ?? {};
     const main = settle ?? data?.latestSettlement;
@@ -387,7 +389,7 @@ function status(
       ["end"],
     );
   if (phase.state === "paused") {
-    const read = phase.kind === "merge" && inFlight(input, plan).all;
+    const read = inFlight(input, plan).all;
     return input.history.pausedBy === "closed"
       ? line("Paused", "SPI Code was closed · nothing was sent while it was closed.", [
           "resume",
@@ -461,7 +463,7 @@ function status(
   const parts =
     phase.kind === "merge"
       ? [read && `${read} in CI on main`, waits, "merges the next when they pass"]
-      : ["sends the next when the ones before it pass"];
+      : [read && `${read} syncing or in checks`, waits, "sends the next when they pass"];
   if (all)
     return line("Working", `${parts.filter(Boolean).join(" · ")}.`, ["review", "pause"], true);
   if (gate?.code === "environment")

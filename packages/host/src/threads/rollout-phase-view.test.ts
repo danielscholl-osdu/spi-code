@@ -612,7 +612,7 @@ describe("the rollout thread's phase, line by line", () => {
     expect(rolloutPhaseView(input({ pending: true })).status).toBeUndefined();
   });
 
-  it("delivers: Working with a pulse, no count and no stage, and Pause", () => {
+  it("delivers: Working with a pulse, counts, stage and Pause", () => {
     const view = rolloutPhaseView(
       input({
         plan: plan({
@@ -628,6 +628,18 @@ describe("the rollout thread's phase, line by line", () => {
             },
           ],
           counts: counts({ open: 6, green: 1 }),
+          waits: [
+            ...["legal", "schema", "file"].map((service) => ({
+              ...t(service),
+              step: "sync" as const,
+              id: service,
+            })),
+            ...["storage", "indexer"].map((service) => ({
+              ...t(service),
+              step: "checks" as const,
+              id: service,
+            })),
+          ],
         }),
         forks: [
           ...["legal", "schema", "file"].map((s) => fork(s, { sync: "active" })),
@@ -650,7 +662,7 @@ describe("the rollout thread's phase, line by line", () => {
     expect(view.status).toMatchObject({
       word: "Working",
       working: true,
-      text: "sends the next when the ones before it pass.",
+      text: "5 syncing or in checks · sends the next when they pass.",
       buttons: ["pause"],
     });
     expect(view.rows).toEqual({ search: { status: "after storage, indexer" } });
@@ -660,7 +672,10 @@ describe("the rollout thread's phase, line by line", () => {
     const view = rolloutPhaseView(
       input({
         forks: [fork("legal", { pr: pr() })],
-        plan: plan({ waiting: [{ target: t("file"), reason: { code: "checks-running" } }] }),
+        plan: plan({
+          waiting: [{ target: t("file"), reason: { code: "checks-running" } }],
+          waits: [{ ...t("file"), step: "checks", id: "file" }],
+        }),
       }),
     );
     expect(view.status?.buttons).toEqual(["review", "pause"]);
@@ -829,7 +844,7 @@ describe("the rollout thread's phase, line by line", () => {
   });
 
   it.each([
-    ["deliver", "by you · nothing more is sent."],
+    ["deliver", "by you · nothing more is sent · still reading 2 forks."],
     ["merge", "by you · nothing more is sent · still reading 2 forks."],
   ] as const)(
     "pauses by the operator in %s: Resume and End, and what is still read",
@@ -842,6 +857,7 @@ describe("the rollout thread's phase, line by line", () => {
             gate: { code: "paused" },
             waiting: ["a", "b"].map((s) => ({ target: t(s), reason: { code: "sent" as const } })),
             mergeBatch: ["a", "b"],
+            waits: ["a", "b"].map((s) => ({ ...t(s), step: "read", id: s })),
           }),
           history: { pausedBy: "you" },
         }),
