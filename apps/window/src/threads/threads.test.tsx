@@ -1683,6 +1683,76 @@ describe("a send the host refuses", () => {
     expect(buttonNamed("Send").hasAttribute("disabled")).toBe(true);
   });
 
+  it("sends a refused chip-only first message's chip again from the empty composer", async () => {
+    host.failing.add("thread.send");
+    host.chips.set(PACKED.id, PACKED);
+    await openRow(halted);
+    await click(askAbout() as HTMLElement);
+    await click(buttonNamed("Send"));
+    host.failing.delete("thread.send");
+    await click(buttonNamed("Send"));
+    expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+      message: { prompt: CHIP_ONLY_PROMPT, attachments: [PACKED.attachment] },
+    });
+    expect(chipLabels()).toEqual([]);
+  });
+
+  it("leaves a refused first message's chip for the composer when a board action sends", async () => {
+    host.failing.add("thread.send");
+    host.chips.set(PACKED.id, PACKED);
+    await openRow(halted);
+    await click(askAbout() as HTMLElement);
+    await act(async () => threadStore.getState().setDraftScope("template"));
+    await type("Why is the sync halted?");
+    await click(buttonNamed("Send"));
+    expect(window.location.hash).toBe("#thread/t1");
+    expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
+
+    host.failing.delete("thread.send");
+    const target = "77e1a05".padEnd(40, "0");
+    await act(async () =>
+      threadStore.setState(({ rollouts }) => ({
+        rollouts: {
+          ...rollouts,
+          t1: {
+            threadId: "t1",
+            merge: false,
+            sync: true,
+            boards: [
+              {
+                target,
+                laneRoom: "no lane cap set",
+                rows: [
+                  { service: "partition", repo: "org/partition", group: "Held", action: "sync" },
+                ],
+                cardIds: [],
+              },
+            ],
+          },
+        },
+      })),
+    );
+    await click(buttonNamed("Sync partition"));
+    expect(host.sent("thread.send").at(-1)?.payload).toEqual({
+      threadId: "t1",
+      message: { prompt: "Sync Template on partition." },
+    });
+    expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
+
+    await click(buttonNamed("Send"));
+    expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+      message: { prompt: "Why is the sync halted?", attachments: [PACKED.attachment] },
+    });
+    expect(chipLabels()).toEqual([]);
+    const sends = host.sent("thread.send").map(({ payload }) => JSON.stringify(payload));
+    expect(sends.map((sent) => sent.includes("Sync Template on partition."))).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(sends.filter((sent) => sent.includes(PACKED.attachment.name))).toHaveLength(2);
+  });
+
   it("packs a refused first message's stale chip again and holds send until it is packed", async () => {
     host.silent.add("thread.send");
     await askAndSend("Why is the sync halted?");

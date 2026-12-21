@@ -136,7 +136,10 @@ type ThreadsState = {
     send: { words: string; chipOnly: boolean },
     onStarted: (threadId: string) => void,
   ): void;
-  /** Sends a thread's message; the words as typed go back to its composer if the host refuses it. */
+  /**
+   * Sends a thread's message. Words come only from the composer: they go back to it if the host
+   * refuses the message, and only such a send carries the chip the thread holds.
+   */
   send(threadId: string, text: string, words?: string): void;
   takeUnsent(threadId: string): void;
   removeChip(threadId: string): void;
@@ -692,7 +695,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         set({ draft: { ...draft, sending: { ...draft.sending, stopping: true } } });
       },
       send(threadId, text, words) {
-        const held = get().chips[threadId];
+        const held = words === undefined ? undefined : get().chips[threadId];
         const chip = held?.chip.state === "done" && held.chip.ok ? held.chip : undefined;
         if (held) get().removeChip(threadId);
         const payload = message(threadId, text, chip?.attachment);
