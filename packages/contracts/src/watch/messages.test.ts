@@ -475,11 +475,16 @@ describe("sweep progress", () => {
     expect(parse({ ...failed, nextAttemptAt: "soon" }).ok).toBe(false);
     expect(parse({ ...progress, sources: [source, source] }).ok).toBe(false);
   });
-  it("round-trips sweep.request with an empty payload or now: true only", () => {
+  it("round-trips full and rollout sweep requests and rejects other payloads", () => {
     const message = messages[13];
     expect(parseMessage(JSON.parse(JSON.stringify(message)))).toEqual({ ok: true, message });
     const now = { ...message, payload: { now: true } };
     expect(parseMessage(JSON.parse(JSON.stringify(now)))).toEqual({ ok: true, message: now });
+    const rollout = { ...message, payload: { scope: "rollout" } };
+    expect(parseMessage(JSON.parse(JSON.stringify(rollout)))).toEqual({
+      ok: true,
+      message: rollout,
+    });
     for (const payload of [
       null,
       undefined,
@@ -488,6 +493,7 @@ describe("sweep progress", () => {
       { now: false },
       { now: "yes" },
       { now: 1 },
+      { scope: "github" },
       { now: true, area: "github" },
     ]) {
       expect(parseMessage({ ...message, payload }).ok).toBe(false);

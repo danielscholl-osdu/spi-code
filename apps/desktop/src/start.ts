@@ -44,7 +44,7 @@ import { HostSupervisor, hostPortCallbacks } from "./supervisor.js";
 import { createSweepTray, trayChannel } from "./tray.js";
 import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
 import { installFailureReason } from "./updates/install-failure.js";
-import { wakeSweep } from "./wake.js";
+import { focusSweep, wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
 import { showDestination } from "./window-navigation.js";
 
@@ -75,6 +75,7 @@ export function createDesktop({
   let outage: ReturnType<typeof createOutageNotifications> | undefined;
   let relay: ReturnType<typeof trayChannel<MessagePortMain>> | undefined;
   let wake: ReturnType<typeof wakeSweep> | undefined;
+  let focus: ReturnType<typeof focusSweep> | undefined;
   let storePath: string | undefined;
   let leaving: ReturnType<typeof windowLeave> | undefined;
   const spawnedHosts = new WeakSet<UtilityProcess>();
@@ -241,6 +242,7 @@ export function createDesktop({
     hostPorts?.dispose();
     relay?.dispose();
     wake?.dispose();
+    focus?.dispose();
     tray?.dispose();
     interrupts?.dispose();
     outage?.dispose();
@@ -320,6 +322,7 @@ export function createDesktop({
         : {}),
     });
     wake = wakeSweep(powerMonitor, (message) => relay?.request(message) ?? false);
+    focus = focusSweep(window, (message) => relay?.request(message) ?? false);
     interrupts = createInterruptNotifications({
       focused: () => !window.isDestroyed() && window.isFocused(),
       open: (destination) => showDestination(lifecycle.open, window.webContents, destination),

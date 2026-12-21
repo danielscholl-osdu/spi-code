@@ -24,7 +24,7 @@ import type {
 
 const LIFECYCLE_KINDS = Object.keys(LIFECYCLE_WORKFLOWS) as LifecycleKind[];
 
-interface RawCheck {
+export interface RawCheck {
   __typename: string;
   databaseId?: number;
   name?: string;
@@ -33,10 +33,12 @@ interface RawCheck {
   startedAt?: string | null;
   completedAt?: string | null;
   detailsUrl?: string | null;
+  state?: string | null;
+  context?: string | null;
   checkSuite?: { workflowRun?: { databaseId?: number; workflow?: { name?: string } } | null };
 }
 
-interface RawPr {
+export interface RawPr {
   number: number;
   title: string;
   url: string;
@@ -61,8 +63,34 @@ interface RawPr {
   headRef?: { target?: { file?: { object?: { text?: string } | null } | null } } | null;
   labels?: { totalCount?: number; nodes?: ({ name: string } | null)[] };
   commits?: {
-    nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: (RawCheck | null)[] } } | null } }[];
+    nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: (RawCheck | null)[] } | null } | null } }[];
   };
+}
+
+export function checksEnded(
+  p: Pick<RawPr, "headRefOid" | "commits">,
+): boolean | undefined {
+  const commit = p.commits?.nodes?.[0]?.commit;
+  if (!commit) return undefined;
+  if (commit.oid !== p.headRefOid) return false;
+  if (commit.statusCheckRollup === null) return true;
+  const contexts = commit.statusCheckRollup?.contexts;
+  if (
+    commit.statusCheckRollup === undefined ||
+    contexts === undefined ||
+    contexts === null ||
+    contexts.totalCount === undefined ||
+    contexts.nodes === undefined ||
+    contexts.totalCount > contexts.nodes.filter(Boolean).length
+  )
+    return undefined;
+  return contexts.nodes.every((node) => {
+    if (!node) return false;
+    if (node.__typename === "CheckRun") return node.status === "COMPLETED";
+    if (node.__typename === "StatusContext")
+      return node.state !== "EXPECTED" && node.state !== "PENDING";
+    return false;
+  });
 }
 
 interface RawIssue {

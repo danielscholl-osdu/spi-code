@@ -15,7 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync, deflateSync, gzipSync, inflateRawSync } from "node:zlib";
 import { afterEach, describe, expect, test } from "vitest";
-import { buildQueries } from "../packages/core/src/collect/github-read.js";
+import {
+  buildQueries,
+  rolloutForkQuery,
+  rolloutTemplateMainQuery,
+} from "../packages/core/src/collect/github-read.js";
 import { CODE_JQ } from "../packages/core/src/collect/security.js";
 import { readServiceRuns } from "../packages/core/src/collect/service-runs.js";
 import { fleetOf } from "../packages/core/src/config.js";
@@ -389,10 +393,21 @@ describe("call shapes", () => {
       const args = ["api", "graphql", "-f", `query=${doc.replace("query {", `query { ${BUDGET}`)}`];
       return sorted(callTargets("gh", args)?.github);
     });
+
     expect(read).toEqual([
       ["Azure/osdu-spi", "Azure/osdu-spi-planned", "Azure/osdu-spi-stack"],
       ...forks.map((f) => [f.repo]),
     ]);
+  });
+
+  test("reads the rollout fork and template main documents", () => {
+    for (const [doc, repo] of [
+      [rolloutForkQuery("Azure/osdu-spi-f0"), "Azure/osdu-spi-f0"],
+      [rolloutTemplateMainQuery(), "Azure/osdu-spi"],
+    ] as const) {
+      const args = ["api", "graphql", "-f", `query=${doc.replace("query {", `query { ${BUDGET}`)}`];
+      expect(sorted(callTargets("gh", args)?.github)).toEqual([repo]);
+    }
   });
 
   test("classifies the actual service run requests from core", async () => {

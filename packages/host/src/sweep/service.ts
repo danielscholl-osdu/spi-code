@@ -36,8 +36,13 @@ import {
   GraphqlBudget,
   INFLIGHT_POLL_MS,
   LEAD_TIME_MS,
+  ROLLOUT_READ_MS,
+  type RolloutScopeResult,
+  readRolloutScope,
   SWEEP_MS,
+  type SweepInput,
   sweepStateSchema,
+  unreadRolloutScope,
 } from "@spi-code/core";
 import { z } from "zod";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
@@ -90,6 +95,12 @@ export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | 
   /** Called when a timer is armed, a sweep starts or finishes, cooldown expires, and on stop. */
   readonly onStatus?: (status: SweepSchedulerStatus) => void;
   readonly createSweeper?: typeof createSweeper;
+  /** The runner owns this decision; absence keeps rollout scoping off. */
+  readonly needsRolloutRead?: () => boolean;
+  readonly readRollout?: (
+    input: SweepInput<CollectorCache>,
+    budget: GraphqlBudget,
+  ) => Promise<RolloutScopeResult>;
   readonly onCommitted?: (
     covered: CommittedSweepCoverage,
     coveredMerge: MergeSweepCoverage,
@@ -132,6 +143,10 @@ export class SweepService {
   private running: Promise<boolean> | undefined;
   private polling = false;
   private queuedSweep: QueuedSweep | undefined;
+  private scopedRunning = false;
+  private scopedFailures = 0;
+  private scopedRetryAt = 0;
+  private scopedEndedAt: number | undefined;
   private started = false;
   private generation = 0;
   private readonly stopReason = new Error("Sweep service stopped");
@@ -214,6 +229,7 @@ export class SweepService {
       this.scheduleSweep();
       this.scheduleForceCooldown();
       this.repeat(INFLIGHT_POLL_MS, () => this.poll());
+      this.repeat(ROLLOUT_READ_MS, () => this.scopedRead(false));
       this.repeat(DAY_MS, async () => this.trimBudgetLog());
     }
     return this.sweep();
@@ -227,7 +243,7 @@ export class SweepService {
    */
   sweep(force = false, requested = false): Promise<boolean> {
     if (!this.started) return Promise.reject(this.stopReason);
-    if (this.polling && this.running) {
+    if ((this.polling || this.scopedRunning) && this.running) {
       if (this.queuedSweep) {
         this.queuedSweep.force ||= force;
         this.queuedSweep.requested ||= requested;
@@ -599,8 +615,8 @@ export class SweepService {
             resetBudget(parsed.data.cache);
             return parsed.data;
           },
-          save: async (state) => {
-            if (!this.progressActive) this.beginProgress();
+          save: async (state, kind) => {
+            if (kind !== "scoped" && !this.progressActive) this.beginProgress();
             holder.saves++;
             this.guard(holder);
             const { at, ...releases } = state.cache.releases;
@@ -649,13 +665,15 @@ export class SweepService {
               this.lose(holder, "save");
               throw error;
             }
-            try {
-              this.options.onCommitted?.(
-                templateRunCoverage(state.facts, state.reads, context),
-                mergeRunCoverage(state.facts, state.reads, context),
-              );
-            } catch (error) {
-              this.options.onError(error);
+            if (kind !== "scoped") {
+              try {
+                this.options.onCommitted?.(
+                  templateRunCoverage(state.facts, state.reads, context),
+                  mergeRunCoverage(state.facts, state.reads, context),
+                );
+              } catch (error) {
+                this.options.onError(error);
+              }
             }
           },
         },
@@ -813,5 +831,119 @@ export class SweepService {
     }
     if (failure) throw failure.error;
     return true;
+  }
+
+  /** A focus request gets one read; the timer supplies the one-minute cadence. */
+  scopedRead(requested = true): Promise<boolean> {
+    let needed = false;
+    try {
+      needed = this.options.needsRolloutRead?.() ?? false;
+    } catch (error) {
+      this.options.onError(error);
+      return Promise.resolve(false);
+    }
+    if (!this.started || !needed || this.running) return Promise.resolve(false);
+    if (
+      requested &&
+      (this.forceCooldownUntil !== null ||
+        (this.scopedEndedAt !== undefined && this.scopedEndedAt + FORCE_COOLDOWN_MS > this.now()))
+    ) {
+      return Promise.resolve(false);
+    }
+    if (this.scopedRetryAt > this.now()) return Promise.resolve(false);
+    const holder = this.holder;
+    if (!holder) return Promise.resolve(false);
+    this.scopedRunning = true;
+    this.running = this.collectScoped(holder).finally(() => {
+      this.scopedRunning = false;
+      this.running = undefined;
+    });
+    return this.running;
+  }
+
+  private async collectScoped(holder: Holder): Promise<boolean> {
+    this.guard(holder);
+    const before = holder.budget.snapshot();
+    const planned = this.pacer.plan({
+      ...(before.remaining === null ? {} : { remaining: before.remaining }),
+      ...(before.resetAt === null ? {} : { resetAt: before.resetAt }),
+      history: holder.sweeper.cache.history.filter(({ area }) => area !== "rollout"),
+      areas: [
+        {
+          area: "rollout",
+          core: true,
+          estimate: 2 * this.options.ctx.fleet.forks.length + 1,
+        },
+      ],
+      now: this.now(),
+    })[0];
+    const startedAt = this.options.ctx.clock.now().toISOString();
+    let failed = true;
+    let retryAt: string | undefined;
+    try {
+      const outcome = await holder.sweeper.scoped(async (input) => {
+        if (planned?.kind !== "run") {
+          return unreadRolloutScope(
+            input,
+            planned?.reason ?? "budget unknown",
+            planned?.kind === "wait-until-reset" ? planned.until : undefined,
+          );
+        }
+        const reader = this.options.readRollout ?? readRolloutScope;
+        const result = await reader(input, holder.budget);
+        const spent = holder.budget.snapshot();
+        input.cache.budget = {
+          ...input.cache.budget,
+          cost: Math.max(0, spent.spent - before.spent),
+          calls: Math.max(0, spent.calls - before.calls),
+          remaining: spent.remaining,
+          resetAt: spent.resetAt,
+        };
+        input.cache.history = [
+          ...input.cache.history.filter(({ area }) => area !== "rollout"),
+          {
+            area: "rollout",
+            cost: Math.max(0, spent.spent - before.spent),
+          },
+        ];
+        return result;
+      });
+      failed = outcome.failed;
+      retryAt = outcome.retryAt;
+      this.guard(holder);
+      const spent = holder.budget.snapshot();
+      const line = {
+        fleet: this.options.fleet,
+        cursor: holder.cursor,
+        startedAt,
+        endedAt: this.options.ctx.clock.now().toISOString(),
+        ...holder.sweeper.cache.budget,
+        ...(spent.calls > before.calls
+          ? {
+              cost: spent.spent - before.spent,
+              calls: spent.calls - before.calls,
+              remaining: spent.remaining,
+              resetAt: spent.resetAt,
+            }
+          : {}),
+      };
+      mkdirSync(this.options.appData, { recursive: true });
+      this.readBudgetLog();
+      appendFileSync(join(this.options.appData, "sweep-budget.jsonl"), `${JSON.stringify(line)}\n`);
+      return !failed;
+    } finally {
+      this.scopedEndedAt = this.now();
+      if (failed) {
+        this.scopedFailures++;
+        const backoff = Math.min(SWEEP_MS, ROLLOUT_READ_MS * 2 ** Math.min(this.scopedFailures, 3));
+        this.scopedRetryAt = Math.max(
+          this.now() + backoff,
+          retryAt === undefined ? 0 : Date.parse(retryAt),
+        );
+      } else {
+        this.scopedFailures = 0;
+        this.scopedRetryAt = 0;
+      }
+    }
   }
 }

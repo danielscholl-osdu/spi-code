@@ -226,6 +226,7 @@ export const RELEASE_REPOS = DEFAULT_FLEET.releaseRepos;
 export const PROJECT_REPOS = DEFAULT_FLEET.projectRepos;
 
 export const SWEEP_MS = 5 * 60_000;
+export const ROLLOUT_READ_MS = 60_000;
 export const RELEASES_EVERY_MS = 60 * 60_000;
 export const GITLAB_EVERY_MS = 30 * 60_000;
 export const SECURITY_EVERY_MS = 30 * 60_000;

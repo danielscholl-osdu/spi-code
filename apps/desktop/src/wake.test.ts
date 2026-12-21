@@ -14,7 +14,7 @@ vi.mock("electron", () => ({}));
 
 import { readGenerated } from "../../../scripts/watch-generated.mjs";
 import { trayChannel } from "./tray.js";
-import { WAKE_DELAY_MS, wakeSweep } from "./wake.js";
+import { focusSweep, WAKE_DELAY_MS, wakeSweep } from "./wake.js";
 
 const MINUTE = 60_000;
 const START = new Date(2026, 10, 9, 8, 0).getTime();
@@ -88,6 +88,22 @@ function wake() {
   const sweep = wakeSweep(power, request);
   return { power, request, sweep };
 }
+
+it("asks the host for one rollout scope read whenever the window fronts", () => {
+  const window = new EventEmitter();
+  const request = vi.fn((_message: Message) => true);
+  const focus = focusSweep(window, request);
+  window.emit("focus");
+  expect(request).toHaveBeenCalledOnce();
+  expect(request.mock.calls[0]?.[0]).toMatchObject({
+    kind: "request",
+    type: "sweep.request",
+    payload: { scope: "rollout" },
+  });
+  focus.dispose();
+  window.emit("focus");
+  expect(request).toHaveBeenCalledOnce();
+});
 
 it("asks for one non-forced sweep 15 s after resume when the last sweep is older than the interval", () => {
   const { power, request, sweep } = wake();

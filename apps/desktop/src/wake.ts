@@ -22,6 +22,31 @@ export interface WakeSweepOptions {
   delayMs?: number;
 }
 
+export interface FocusEvents {
+  on(event: "focus", listener: () => void): unknown;
+  off(event: "focus", listener: () => void): unknown;
+}
+
+/** A fronted window asks only for one rollout scope read; the host applies cadence and cooldown. */
+export function focusSweep(window: FocusEvents, request: (message: Message) => boolean) {
+  const focused = () => {
+    const sent = request({
+      version: PROTOCOL_VERSION,
+      id: randomUUID(),
+      kind: "request",
+      type: "sweep.request",
+      payload: { scope: "rollout" },
+    });
+    if (!sent) console.warn("The focus sweep could not reach the host");
+  };
+  window.on("focus", focused);
+  return {
+    dispose() {
+      window.off("focus", focused);
+    },
+  };
+}
+
 /**
  * Asks the host for a non-forced sweep once, 15 s after the machine resumes or unlocks, when the
  * last sweep is older than the host's sweep interval. Nothing is asked while the interval or the

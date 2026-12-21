@@ -182,6 +182,21 @@ export interface GithubFacts {
   rate?: { remaining: number; resetAt: string; cost?: number };
 }
 
+export type ScheduledTemplateRunState = "ended" | "running" | "never started" | "not read";
+
+export interface RolloutReadFork {
+  repo: string;
+  readAt: string | null;
+  scheduledRun: ScheduledTemplateRunState;
+  checksEnded: boolean;
+}
+
+export interface RolloutRead {
+  at: string;
+  templateMain: string | null;
+  forks: Record<string, RolloutReadFork>;
+}
+
 export interface RunFact {
   id: number;
   name: string;
@@ -667,6 +682,7 @@ export interface Facts {
   rolloutStops?: Record<string, RolloutStopFact> | undefined;
   /** A retargeted campaign's start, kept after its stops clear until the merges made since it settle. */
   rolloutCampaign?: { from: string } | undefined;
+  rolloutRead?: RolloutRead | undefined;
   sweep?: { at: string; ms: number; calls: number; errors: number };
 }
 
