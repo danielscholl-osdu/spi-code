@@ -53,7 +53,7 @@ export function bindDesktopUpdates(
     dataDir: string;
     countTurns(): Promise<number | undefined> | undefined;
     isQuitting(): boolean;
-    restart(install: InstallUpdate): boolean;
+    restart(install: InstallUpdate): boolean | Promise<boolean>;
   },
 ) {
   const contents = window.webContents;

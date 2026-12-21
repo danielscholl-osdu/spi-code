@@ -80,7 +80,7 @@ export function createLifecycle(
   let sessionEndPending = false;
   let stopped = false;
   let shutdown: Promise<void> | undefined;
-  let confirming: Promise<void> | undefined;
+  let confirming: Promise<boolean> | undefined;
   const noteAppUse = () => {
     sessionEndPending = false;
   };
@@ -153,8 +153,13 @@ export function createLifecycle(
     if (!options.confirmQuit || ending) return quit(mode, update);
     confirming ??= options
       .confirmQuit()
-      .then(async (confirmed) => {
-        if (confirmed && !ending) await quit(mode, update);
+      .then((confirmed) => {
+        if (confirmed && !ending) {
+          const shutdown = quit(mode, update);
+          if (mode === "quit") return shutdown.then(() => true);
+          void shutdown.catch(options.onError);
+        }
+        return confirmed;
       })
       .finally(() => {
         confirming = undefined;
@@ -175,6 +180,14 @@ export function createLifecycle(
     noteAppUse,
     restart(install: InstallUpdate) {
       if (ending) return false;
+      if (options.confirmQuit)
+        return Promise.resolve(requestQuit("restart", install)).then(
+          (confirmed) => confirmed === true,
+          (error) => {
+            options.onError(error);
+            return false;
+          },
+        );
       void requestQuit("restart", install).catch(options.onError);
       return true;
     },

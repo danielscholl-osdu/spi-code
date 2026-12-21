@@ -1021,6 +1021,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
   let liveMain = commit.sha;
   let observedMain = liveMain;
   let target = commit;
+  let provedNewer = false;
   const log: string[] = [];
   const sendsAt: number[] = [];
   const activeStates: boolean[] = [];
@@ -1195,7 +1196,11 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
         ordering: [{ service: dependent, after: [after] }],
         forks: fleet,
         lanes: { ...model.lanes, cap, busy: 0 },
-        phaseEvidence: { ...need(model.phaseEvidence), laneLoad: { cap, inflight: [] } },
+        phaseEvidence: {
+          ...need(model.phaseEvidence),
+          ...(provedNewer ? { history: [target.sha, ...need(model.phaseEvidence).history] } : {}),
+          laneLoad: { cap, inflight: [] },
+        },
       },
       merges: () => ({
         ...baseline.merges(),
@@ -1450,9 +1455,9 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
     get t() {
       return t;
     },
-    tick: (ms = 60_000) => {
+    tick: (ms = 60_000, refresh = true) => {
       t += ms;
-      read();
+      if (refresh) read();
     },
     async readScope(mixed = false) {
       const projection = need(read());
@@ -1487,11 +1492,12 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       abort = new AbortController();
       runner = runnerFor();
     },
-    moveMain: (newTarget: boolean) => {
+    moveMain: (newTarget: boolean, proved = false) => {
       liveMain = other;
       if (newTarget) {
         observedMain = liveMain;
         target = { ...target, sha: other };
+        provedNewer = proved;
         read();
       }
     },
@@ -1951,6 +1957,14 @@ it("names the held fork and what waits for it when nothing more can merge", asyn
     expect(notes.filter((line) => line.startsWith("Nothing more can be merged"))).toEqual([
       `Nothing more can be merged. 3 of 5 green on ${sim.draft.commit.sha.slice(0, 7)}. legal is held and storage waits for it.`,
     ]);
+    const sent = [...sim.log];
+    sim.restart();
+    sim.moveMain(true, true);
+    sim.tick();
+    await sim.drive();
+    expect(sim.phases.read(phaseId)?.state).toBe("finished");
+    expect(sim.plan.finishable).toBe(false);
+    expect(sim.log).toEqual(sent);
   } finally {
     await sim.close();
   }
@@ -2143,6 +2157,52 @@ it("keeps Merge awake and minute reads on, drains quit, and pauses after 30 minu
     await sim.close();
   }
 });
+
+it.each(["unchanged", "rewritten", "newer target"] as const)(
+  "returns Merge safely when closed across the scheduled sync: %s",
+  async (change) => {
+    const sim = mergeSimulation(await validSweep(), 9, true);
+    try {
+      sim.read();
+      await sim.drive();
+      expect(sim.log).toEqual([]);
+      sim.tick(21 * 60_000, false);
+      sim.restart();
+      await sim.drive();
+      expect(sim.log).toEqual([]);
+      if (change === "rewritten") {
+        need(sim.rows.find(({ service }) => service === "last")).changedHead = true;
+        need(sim.rows.find(({ service }) => service === "legal")).approvalGone = true;
+      } else if (change === "newer target") sim.moveMain(true, true);
+      sim.read();
+      await sim.drive();
+      expect(sim.log).toEqual([]);
+      expect(sim.phases.read(sim.phase.id)?.state).toBe("paused");
+      if (change === "newer target") {
+        expect(sim.plan.gate?.code).toBe("newer-commit");
+        sim.phases.operate("end", { ...sim.input, confirmation: "" }, "You");
+        sim.tick();
+        await sim.drive();
+        expect(sim.log).toEqual([]);
+        return;
+      }
+      sim.phases.operate("resume", { ...sim.input, confirmation: "" }, "You");
+      await sim.drive();
+      expect(sim.log).toEqual([]);
+      sim.tick(5 * 60_000);
+      await sim.drive();
+      expect(sim.log).toEqual(["first"]);
+      if (change === "rewritten") {
+        expect(sim.phases.read(sim.phase.id)?.ledger.last?.state).toBe("left-out");
+        expect(sim.phases.read(sim.phase.id)?.ledger.legal?.state).toBe("failed");
+      }
+      await sim.drive();
+      expect(sim.log).toEqual(["first"]);
+    } finally {
+      await sim.close();
+    }
+  },
+);
 
 it("keeps an approved card waiting when the newer sweep reads its merge order", async () => {
   const exec = fixtureExec();

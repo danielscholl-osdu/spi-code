@@ -1096,6 +1096,9 @@ describe("the phase source", () => {
         latestForCommit: () => undefined,
         blocksSettlement: () => true,
         otherRollout: () => false,
+        readAfterReturn: () => true,
+        reopenedAt: () => undefined,
+        appPause: () => undefined,
       } as never,
       project: () => ({ plan: plan({ word: "paused" }), stops: [], crons: undefined }),
       offer: () => ({ refusal: "no" }),
@@ -1120,6 +1123,7 @@ describe("the phase source", () => {
 
   it("reads who paused from the thread's own phase lines", () => {
     expect(source("dscholl").view("th1", SHA)?.sidebar).toBe("Paused · by you");
+    expect(source("You").view("th1", SHA)?.sidebar).toBe("Paused · by you");
     expect(source("SPI Code").view("th1", SHA)?.sidebar).toBe("Paused · was closed");
   });
 

@@ -11,13 +11,18 @@ export interface HostConnection {
 }
 
 export const stopThreadRuntimeMessage = "stop-thread-runtime";
+type RolloutLifecycle =
+  | "pause-rollout-for-quit"
+  | "cancel-rollout-quit"
+  | "rollout-suspend"
+  | "rollout-wake";
 
 export function attachHostConnections(
   parent: { on(event: "message", listener: (event: HostConnection) => void): unknown },
   connect: (port: TransferredPort) => void,
   log: (message: string) => void,
   stopThreadRuntime?: () => void,
-  pauseRollout?: () => void,
+  rolloutLifecycle?: (message: RolloutLifecycle) => void,
 ): void {
   let current: TransferredPort | undefined;
   parent.on("message", ({ data, ports }) => {
@@ -25,8 +30,15 @@ export function attachHostConnections(
       stopThreadRuntime();
       return;
     }
-    if (pauseRollout && ports.length === 0 && data === "pause-rollout-for-quit") {
-      pauseRollout();
+    if (
+      rolloutLifecycle &&
+      ports.length === 0 &&
+      (data === "pause-rollout-for-quit" ||
+        data === "cancel-rollout-quit" ||
+        data === "rollout-suspend" ||
+        data === "rollout-wake")
+    ) {
+      rolloutLifecycle(data);
       return;
     }
     const parsed = parseMessage(data);

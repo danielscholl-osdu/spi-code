@@ -35,12 +35,13 @@ export function createRestartHandler({
   prepare(version?: string): DownloadedUpdate | undefined;
   countTurns(): Promise<number | undefined> | undefined;
   isQuitting(): boolean;
-  restart(update: DownloadedUpdate): boolean;
+  restart(update: DownloadedUpdate): boolean | Promise<boolean>;
   warn?(message: string): void;
 }) {
   const refused = { status: "refused" } as const;
   const restarting = { status: "restarting" } as const;
   let restartingVersion: string | undefined;
+  let pending: Promise<RestartUpdateResult> | undefined;
   return async (
     event: Pick<Electron.IpcMainInvokeEvent, "sender" | "senderFrame">,
     ...args: unknown[]
@@ -53,7 +54,7 @@ export function createRestartHandler({
     }
     const expected = request.confirmed ? request.version : undefined;
     if (restartingVersion)
-      return !expected || expected === restartingVersion ? restarting : refused;
+      return !expected || expected === restartingVersion ? (pending ?? restarting) : refused;
     if (isQuitting()) return refused;
     let update = prepare(expected);
     if (!update) return refused;
@@ -66,14 +67,28 @@ export function createRestartHandler({
         // A broken host connection is an unknown count.
       }
       if (frame !== contents.mainFrame) return refused;
-      if (restartingVersion) return restartingVersion === version ? restarting : refused;
+      if (restartingVersion)
+        return restartingVersion === version ? (pending ?? restarting) : refused;
       if (isQuitting()) return refused;
       update = prepare(version);
       if (!update) return refused;
       if (count !== 0) return { status: "needs-confirmation", version, count: count ?? null };
     }
-    if (!restart(update)) return refused;
+    const accepted = restart(update);
+    if (!accepted) return refused;
     restartingVersion = update.version;
+    if (typeof accepted !== "boolean") {
+      pending = accepted.then((confirmed) => (confirmed ? restarting : refused));
+      let confirmed = false;
+      try {
+        const result = await pending;
+        confirmed = result === restarting;
+        return result;
+      } finally {
+        if (!confirmed) restartingVersion = undefined;
+        pending = undefined;
+      }
+    }
     return restarting;
   };
 }

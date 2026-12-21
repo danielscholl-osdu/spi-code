@@ -11,13 +11,18 @@ import {
   templatePosition,
 } from "@spi-code/core";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
-import { currentPhasePlan, forkReadAfter, type PhaseEvidence } from "./phase-evidence.js";
+import {
+  afterRolloutReturn,
+  currentPhasePlan,
+  forkReadAfter,
+  type PhaseEvidence,
+} from "./phase-evidence.js";
 import type { PhaseStore } from "./phase-store.js";
 
 export async function reconcilePhases(
   store: PhaseStore,
   exec: Exec,
-  latest: () => PhaseEvidence,
+  readLatest: () => PhaseEvidence,
   signal: AbortSignal,
   observe?: (
     evidence: PhaseEvidence,
@@ -35,6 +40,7 @@ export async function reconcilePhases(
   const broken = new Set<string>();
   if (signal.aborted) return reconciled;
   if (store.enabled) store.markSeen();
+  const latest = () => afterRolloutReturn(readLatest(), store);
   for (const { phaseId, service } of store.unresolved()) {
     if (signal.aborted) return reconciled;
     try {
@@ -151,9 +157,12 @@ export async function reconcilePhases(
       if (current.state === "ended" || current.state === "superseded") continue;
       const observed = latest();
       const { plan, stops } = project(observed, current);
-      store.updateStops(id, stops);
       observe?.(observed, current, plan);
       if (!observed?.targetRead) continue;
+      store.updateStops(id, stops);
+      if (store.reopenedAt(id)) continue;
+      const live = store.read(id);
+      if (live?.state !== current.state) continue;
       if (plan.gate?.code !== "newer-commit") store.retireTargets(id, plan.waiting);
       if (plan.word === "done" || plan.finished) store.finish(id, plan.word === "done");
       if (!broken.has(id)) reconciled.add(id);

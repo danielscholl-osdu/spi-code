@@ -23,6 +23,7 @@ import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
 import { failedJob, phaseControl } from "../cards/phase-controls.js";
 import {
+  afterRolloutReturn,
   currentPhasePlan,
   phaseDraft,
   phaseEvidence,
@@ -346,7 +347,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       Date.now,
       onRolloutNote,
     );
-    const latestPhase = () => phaseEvidence(options.savedSweep());
+    const latestPhase = () => afterRolloutReturn(phaseEvidence(options.savedSweep()), phaseStore);
     const marker = (evidence: ReturnType<typeof latestPhase>, service: string) =>
       evidence?.model?.forks.find((fork) => fork.service === service)?.phaseEvidence?.pr
         ?.headMarker;
@@ -689,7 +690,11 @@ export function openThreadHost(options: ThreadHostOptions) {
         : [],
     );
     const decisions = new Set<Promise<CardDecisionResult>>();
+    const heartbeat = phasesEnabled
+      ? setInterval(() => phaseStore.markSeen(), 30_000).unref()
+      : undefined;
     const quiesceCards = () => {
+      clearInterval(heartbeat);
       reconciler.stop();
       mergeReconciler.stop();
       cardAbort.abort();
@@ -988,6 +993,17 @@ export function openThreadHost(options: ThreadHostOptions) {
         if (runner) return runner.pauseForQuit();
         phaseStore.pauseSending();
         options.onThreadsChanged?.();
+      },
+      cancelRolloutQuit() {
+        if (runner) return runner.cancelQuit(latestPhase);
+        phaseStore.cancelQuit();
+        options.onThreadsChanged?.();
+      },
+      rolloutPower(asleep: boolean) {
+        phaseStore.power(asleep);
+        refreshPhaseSending();
+        options.onThreadsChanged?.();
+        if (!asleep) void options.requestSweep?.().catch(reportCardError);
       },
       rollouts(threadId: string): ThreadRollouts {
         const thread = engine.list().find(({ id }) => id === threadId)?.thread;

@@ -96,6 +96,11 @@ const stopList = z.array(PhaseStopSchema);
 const live = "('not-approved', 'active', 'paused')";
 const settlementBlockingStates: readonly State[] = ["not-approved", "active", "paused", "finished"];
 const awayLimit = 30 * 60_000;
+const absenceRecord = z.object({
+  lastSeen: z.number(),
+  inFlight: z.number(),
+  kind: z.enum(["closed", "asleep", "away"]),
+});
 const waitState = z.strictObject({
   seen: z.record(z.string(), z.number()),
   clocks: z.record(
@@ -181,7 +186,9 @@ export class PhaseRefused extends Error {
 }
 
 export class PhaseStore {
-  private readonly reopened = new Map<string, { lastSeen: number; inFlight: number }>();
+  private readFloor = -Infinity;
+  private suspendedAt: number | undefined;
+  private readonly quitPaused = new Set<string>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -200,20 +207,6 @@ export class PhaseStore {
           .map(({ id }) => id),
       );
       for (const row of this.rows()) {
-        if (
-          enabled &&
-          row.approved_at !== null &&
-          (row.state === "active" || row.state === "paused") &&
-          this.card(row).kind === "merge" &&
-          journal.hasThread(row.thread_id)
-        ) {
-          this.reopened.set(row.id, {
-            lastSeen: row.last_seen_at,
-            inFlight: this.targets(row.id).filter(
-              ({ state }) => state === "sent" || state === "unknown",
-            ).length,
-          });
-        }
         if (!journal.hasThread(row.thread_id)) this.deleteThread(row.thread_id);
         else if (
           enabled &&
@@ -222,12 +215,10 @@ export class PhaseStore {
         ) {
           this.setState(row.id, "ended");
           this.emit(emit, this.card(row), "end", "SPI Code");
-        } else if (enabled && row.state === "active" && now() - row.last_seen_at > awayLimit) {
-          this.setState(row.id, "paused");
-          this.emit(emit, this.card(row), "pause", "SPI Code");
         }
       }
     });
+    if (enabled) this.returned("closed", now(), true);
   }
 
   private rows(): PhaseRow[] {
@@ -552,9 +543,11 @@ export class PhaseStore {
         case "pause":
           if (row.state !== "active") throw new Error("This phase is not sending.");
           this.setState(row.id, "paused");
+          this.writeData(row.id, "app-pause", null);
           break;
         case "resume":
           if (row.state !== "paused") throw new Error("This phase is not paused.");
+          if (this.reopenedAt(row.id)) throw new Error("Read GitHub before resuming the rollout.");
           if (newer && row.commit_sha !== newer && row.newer !== "finish-first")
             throw new Error(
               "A newer template commit is waiting. Decide the newer commit card first.",
@@ -569,6 +562,7 @@ export class PhaseStore {
             throw new Error("The rollout still has a stop.");
           this.requireSender(row);
           this.setState(row.id, "active");
+          this.writeData(row.id, "app-pause", null);
           break;
         case "hold": {
           const stop = "stopId" in input && stops.find(({ id }) => id === input.stopId);
@@ -758,27 +752,87 @@ export class PhaseStore {
   }
 
   markSeen(): void {
+    if (!this.enabled || this.suspendedAt !== undefined) return;
     const now = this.now();
     this.pauseIfAway(now);
-    this.db.prepare("UPDATE phases SET last_seen_at = ? WHERE state = 'active'").run(now);
+    this.db
+      .prepare(`UPDATE phases SET last_seen_at = ? WHERE state IN ${live} OR state = 'finished'`)
+      .run(now);
   }
 
   pauseIfAway(now = this.now()): boolean {
-    if (!this.enabled) return false;
-    const away = this.db
-      .prepare("SELECT * FROM phases WHERE state = 'active' AND last_seen_at < ?")
-      .all(now - awayLimit) as PhaseRow[];
-    if (!away.length) return false;
+    return this.returned("away", now);
+  }
+
+  power(asleep: boolean) {
+    if (!this.enabled) return;
+    if (asleep) this.suspendedAt ??= this.now();
+    else {
+      const start = this.suspendedAt;
+      this.suspendedAt = undefined;
+      this.returned("asleep", this.now(), true, start);
+    }
+  }
+
+  readAfterReturn(readAt: number) {
+    return this.suspendedAt === undefined && readAt >= this.readFloor;
+  }
+
+  private returned(
+    kind: z.infer<typeof absenceRecord>["kind"],
+    at: number,
+    force = false,
+    suspendedAt?: number,
+  ) {
+    if (!this.enabled || this.suspendedAt !== undefined) return false;
+    const ids = new Set(this.livePhases().map(({ id }) => id));
+    const rows = this.rows().filter(
+      (row) => ids.has(row.id) && (force || at - row.last_seen_at > awayLimit),
+    );
+    if (!rows.length) return false;
+    this.readFloor = Math.max(this.readFloor, at);
     return this.journal.transactCards((emit) => {
-      let paused = false;
-      for (const row of away) {
-        if (!this.journal.hasThread(row.thread_id)) continue;
-        this.setState(row.id, "paused");
-        this.emit(emit, this.card(row), "pause", "SPI Code");
-        paused = true;
+      for (const row of rows) {
+        const lastSeen = this.reopenedAt(row.id)?.lastSeen ?? suspendedAt ?? row.last_seen_at;
+        this.writeData(row.id, "return-pending", {
+          lastSeen,
+          kind,
+          inFlight: this.targets(row.id).filter(({ state }) =>
+            ["sending", "sent", "unknown"].includes(state),
+          ).length,
+        });
+        if (at - lastSeen > awayLimit) this.pauseForReturn(row.id, kind, emit);
       }
-      return paused;
+      this.db
+        .prepare(`UPDATE phases SET last_seen_at = ? WHERE state IN ${live} OR state = 'finished'`)
+        .run(at);
+      return true;
     });
+  }
+
+  private pauseForReturn(
+    id: string,
+    reason: z.infer<typeof absenceRecord>["kind"] | "quit",
+    emit: Emit,
+  ) {
+    const row = this.row(id);
+    if (row?.state !== "active") return;
+    this.setState(id, "paused");
+    const reopened = this.reopenedAt(id);
+    this.writeData(id, "app-pause", {
+      reason,
+      ...(reopened ? { ms: this.now() - reopened.lastSeen } : {}),
+    });
+    emit(
+      {
+        type: "phase.changed",
+        phaseId: id,
+        threadId: row.thread_id,
+        action: "pause",
+        by: "SPI Code",
+      },
+      reason === "quit" ? "SPI Code paused the rollout for quit. Nothing more is sent." : undefined,
+    );
   }
 
   note(
@@ -839,7 +893,18 @@ export class PhaseStore {
   }
 
   reopenedAt(id: string) {
-    return this.reopened.get(id);
+    const data = this.noteData(id, "return-pending");
+    return data ? absenceRecord.parse(data) : undefined;
+  }
+
+  appPause(id: string) {
+    return z
+      .object({
+        reason: z.enum(["closed", "away", "asleep", "quit"]),
+        ms: z.number().optional(),
+      })
+      .nullish()
+      .parse(this.noteData(id, "app-pause"));
   }
 
   pauseSending(): void {
@@ -847,10 +912,46 @@ export class PhaseStore {
     this.journal.transactCards((emit) => {
       for (const row of this.rows()) {
         if (row.state !== "active" || !this.threadMatches(row.thread_id, row.commit_sha)) continue;
-        this.setState(row.id, "paused");
-        this.emit(emit, this.card(row), "pause", "You");
+        this.pauseForReturn(row.id, "quit", emit);
+        this.quitPaused.add(row.id);
       }
     });
+  }
+
+  cancelQuit() {
+    this.journal.transactCards((emit) => {
+      for (const row of this.rows()) {
+        if (
+          !this.quitPaused.has(row.id) ||
+          row.state !== "paused" ||
+          this.appPause(row.id)?.reason !== "quit" ||
+          this.reopenedAt(row.id)
+        )
+          continue;
+        this.setState(row.id, "active");
+        this.writeData(row.id, "app-pause", null);
+        this.emit(
+          emit,
+          this.card(row),
+          "resume",
+          "SPI Code",
+          "SPI Code stayed open. The quit pause was lifted.",
+        );
+      }
+    });
+    this.quitPaused.clear();
+  }
+
+  completeReturn(id: string, crossesSync: boolean) {
+    this.journal.transactCards((emit) => {
+      const reopened = this.reopenedAt(id);
+      if (crossesSync && reopened) this.pauseForReturn(id, reopened.kind, emit);
+      this.writeData(id, "return-pending", null);
+    });
+  }
+
+  rememberPullRequests(id: string, data: object) {
+    this.writeData(id, "last-prs", data);
   }
 
   retireTargets(id: string, waiting: Retirements) {
@@ -1172,7 +1273,7 @@ export class PhaseStore {
   }
 
   private emit(emit: Emit, card: PhaseStartCard, action: Action, by: string, note?: string): void {
-    if (action === "pause") {
+    if (action === "pause" && !note) {
       const n = this.targets(card.id).filter((row) =>
         ["sending", "sent", "unknown"].includes(row.state),
       ).length;
@@ -1188,7 +1289,7 @@ export class PhaseStore {
             : "Paused by you";
       note = `${pausedBy}. Nothing more is sent.${n ? ` ${read} still read.` : ""}`;
     }
-    if (card.kind === "merge" && action === "resume") note = "Resumed by you.";
+    if (card.kind === "merge" && action === "resume" && !note) note = "Resumed by you.";
     emit({ type: "phase.changed", phaseId: card.id, threadId: card.threadId, action, by }, note);
   }
 }
