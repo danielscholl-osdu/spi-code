@@ -323,7 +323,8 @@ export class ThreadRoutes {
           payload: (() => {
             const threads = this.engine().list();
             const rollouts = this.rolloutCommits();
-            return rollouts.length ? { threads, rollouts } : { threads };
+            const phases = this.open().phases.enabled ? { phases: true as const } : {};
+            return rollouts.length ? { threads, rollouts, ...phases } : { threads, ...phases };
           })(),
         });
       this.publishThreads = publish;

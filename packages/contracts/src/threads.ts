@@ -346,7 +346,11 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope(
     "threads.result",
     "response",
-    z.strictObject({ threads: z.array(summary), rollouts: z.array(rolloutCommit).optional() }),
+    z.strictObject({
+      threads: z.array(summary),
+      rollouts: z.array(rolloutCommit).optional(),
+      phases: z.literal(true).optional(),
+    }),
   ),
   envelope("threads.active-count", "request", z.strictObject({})),
   envelope(

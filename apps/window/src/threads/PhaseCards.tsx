@@ -32,15 +32,27 @@ const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? on
 export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | undefined) {
   if (!order || order === NOT_READ) return "The order was not read.";
   const after = order.after.map(({ service, after: before }) => `${service} after ${and(before)}`);
-  const several = card.targets.length > 1;
+  const first = order.deploys ? order.first : undefined;
+  const cap = order.deploys ? order.cap : null;
+  const waiting = new Set([...order.after, ...order.outside].map(({ service }) => service));
+  const rest = card.targets.filter(({ service }) => service !== first);
+  const free = rest.filter(({ service }) => !waiting.has(service)).length;
+  const pace =
+    cap !== null
+      ? `up to ${cap} at a time`
+      : free === 0
+        ? undefined
+        : free === rest.length
+          ? "all at once"
+          : "the rest at once";
+  const parts = cap !== null ? [pace, ...after] : [...after, pace];
+  const body = parts.filter(Boolean).join(", ");
   let line = "";
-  if (several && !order.deploys) line = `${["All at once", ...after].join(", ")}.`;
-  else if (several) {
-    const then = order.cap === null ? "all at once" : `up to ${order.cap} at a time`;
-    const rest = `${[then, ...after].join(", ")}.`;
-    line = order.first
-      ? `${label(card, order.first)} first, alone. Then ${rest}`
-      : `${rest[0]?.toUpperCase()}${rest.slice(1)}`;
+  if (card.targets.length > 1 && (first || body)) {
+    const lead = parts[0] === pace ? `${body[0]?.toUpperCase()}${body.slice(1)}` : body;
+    line = first
+      ? `${label(card, first)} first, alone.${body ? ` Then ${body}.` : ""}`
+      : `${lead}.`;
   }
   const blockers = [...new Set(order.outside.flatMap(({ after: before }) => before))];
   const outside = blockers.map((blocker) => {
@@ -51,7 +63,8 @@ export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | und
         : `${and(held.map(({ service }) => label(card, service)))} ${held.length > 1 ? "wait" : "waits"}`;
     return `${who} for ${blocker}, which is not in this ${card.kind === "merge" ? "merge" : "delivery"}.`;
   });
-  return [line, ...outside].filter(Boolean).join(" ");
+  const restLast = !first && after.length === 0 && pace === "the rest at once";
+  return (restLast ? [...outside, line] : [line, ...outside]).filter(Boolean).join(" ");
 }
 
 /** What the next scheduled sync does to a phase that has not finished by then. */
@@ -90,7 +103,12 @@ function StartCard({
   card: PhaseStartCard;
   words: PhaseWords | undefined;
   view: PhaseView;
-  onDecide(phaseId: string, decision: "approve" | "decline", confirmation?: string): void;
+  onDecide(
+    phaseId: string,
+    decision: "approve" | "decline",
+    confirmation?: string,
+    revision?: string,
+  ): void;
 }) {
   const [typed, setTyped] = useState("");
   const field = useId();
@@ -104,7 +122,7 @@ function StartCard({
     words?.leftOut ?? card.leftOut.map(({ service }) => ({ service, reason: "why was not read" }));
   const title = merge ? `Start merging ${c}` : `Start delivery of ${c}`;
   const approve = () => {
-    if (confirmed && !sending) onDecide(card.id, "approve", merge ? typed : "");
+    if (confirmed && !sending) onDecide(card.id, "approve", merge ? typed : "", words?.revision);
   };
   return (
     <div className="thread-card-pending phase-card" data-phase-card={card.kind}>
@@ -463,7 +481,12 @@ export function PhaseStrip({
   view: PhaseView | undefined;
   raised: readonly RaisedPhaseCard[];
   asks: Readonly<Record<string, PhaseCardAsk>>;
-  onDecide(phaseId: string, decision: "approve" | "decline", confirmation?: string): void;
+  onDecide(
+    phaseId: string,
+    decision: "approve" | "decline",
+    confirmation?: string,
+    revision?: string,
+  ): void;
   onWay(card: StopCard | NewerCard, way: PhaseWay): void;
   onOpenLink(url: string): void;
 }) {

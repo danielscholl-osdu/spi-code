@@ -759,9 +759,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           set({ rollouts: {} });
           keepDecisions(new Set(queued.map(({ message }) => message.id)));
           lose(null, replayed);
+          phase.hello();
           list();
           for (const threadId of Object.keys(get().events)) subscribe(threadId);
-          phase.hello();
           for (const entry of queued)
             if (!REDONE_AT_HELLO.has(entry.message.type as Request["type"])) deliver(entry);
           return;
@@ -780,6 +780,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }
         if (reply.type === "threads.result") {
           const { rollouts } = reply.payload;
+          phase.listed(reply.payload.phases === true);
           if (rollouts)
             set(({ rolloutCommits }) => ({ rolloutCommits: withProofs(rolloutCommits, rollouts) }));
           setListed(reply.payload.threads);

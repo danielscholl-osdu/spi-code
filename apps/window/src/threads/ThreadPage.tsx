@@ -337,8 +337,8 @@ export function ThreadPage({ id }: { id: string }) {
               view={state.phases[id]}
               raised={state.phaseCards[id] ?? []}
               asks={state.phaseAsks}
-              onDecide={(phaseId, decision, confirmation) =>
-                state.decidePhase(id, phaseId, decision, confirmation)
+              onDecide={(phaseId, decision, confirmation, revision) =>
+                state.decidePhase(id, phaseId, decision, confirmation, revision)
               }
               onWay={(card, way) => state.takePhaseWay(id, card, way)}
               onOpenLink={shared.onOpenLink}

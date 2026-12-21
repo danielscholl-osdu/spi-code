@@ -2690,3 +2690,32 @@ it.each([PhaseDecisionSchema, PhaseOperatorSchema, PhaseHoldSchema])(
     }
   },
 );
+
+it("says in the thread list whether the host has rollout phases", async () => {
+  const unavailable = () => {
+    throw new Error("Not needed for the thread list.");
+  };
+  const listed: unknown[] = [];
+  for (const env of [{ SPI_CODE_ROLLOUT_PHASES: "1" }, {}]) {
+    const path = join(dir, `list-${listed.length}.sqlite`);
+    const db = openStore(path);
+    const routes = new ThreadRoutes({
+      db,
+      storePath: path,
+      scopes: new ScopeRegistry([]),
+      savedSweep: () => undefined,
+      env,
+      git: unavailable,
+      runtime: unavailable,
+      workspaces: unavailable,
+      exec: readsNothing,
+    });
+    routes.routes["threads.list"]?.(
+      { version: PROTOCOL_VERSION, id: "list", kind: "request", type: "threads.list", payload: {} },
+      (message: Message) => listed.push(message.payload),
+    );
+    await routes.stop();
+    db.close();
+  }
+  expect(listed).toEqual([{ threads: [], phases: true }, { threads: [] }]);
+});

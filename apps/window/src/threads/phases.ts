@@ -60,6 +60,7 @@ export interface PhaseState {
     phaseId: string,
     decision: "approve" | "decline",
     confirmation?: string,
+    revision?: string,
   ): void;
   takePhaseWay(threadId: string, card: StopCard | NewerCard, way: PhaseWay): void;
 }
@@ -81,7 +82,10 @@ export function phaseActions(
   let sequence = 0;
   const latest = new Map<string, number>();
   const watched = new Set<string>();
+  let enabled = false;
+  let afterHello: Map<string, string | undefined> | undefined;
   const read = (threadId: string, then?: () => void) => {
+    if (!enabled) return then?.();
     const mine = ++sequence;
     latest.set(threadId, mine);
     request("thread.phase.read", { threadId }, (reply) => {
@@ -103,11 +107,11 @@ export function phaseActions(
       watched.add(threadId);
       read(threadId);
     },
-    decidePhase(threadId, phaseId, decision, confirmation = "") {
+    decidePhase(threadId, phaseId, decision, confirmation = "", revision) {
       const view = get().phases[threadId];
       if (!view?.read || view.sending) return;
       const approve = decision === "approve";
-      if (view.read.phaseId !== phaseId) {
+      if (view.read.phaseId !== phaseId || (approve && view.read.words?.revision !== revision)) {
         put(threadId, {
           refused: undefined,
           said: undefined,
@@ -159,7 +163,7 @@ export function phaseActions(
             threadId,
             phaseId,
             confirmation,
-            ...(view.read.words ? { revision: view.read.words.revision } : {}),
+            ...(revision === undefined ? {} : { revision }),
           },
           onReply,
           undefined,
@@ -225,9 +229,32 @@ export function phaseActions(
     /** The host restarted: what was in flight is gone, and a control comes back once its thread is read again. */
     hello() {
       set(() => ({ phaseAsks: {} }));
-      const busy = Object.keys(get().phases).filter((id) => get().phases[id]?.sending);
-      for (const threadId of new Set([...watched, ...busy]))
-        read(threadId, () => put(threadId, { sending: undefined }));
+      enabled = false;
+      afterHello = new Map([...watched].map((id) => [id, undefined]));
+      for (const [id, view] of Object.entries(get().phases))
+        if (view.sending) afterHello.set(id, view.sending);
+    },
+    /** The thread list says whether the host has rollout phases; no read is sent while it does not. */
+    listed(on: boolean) {
+      const was = enabled;
+      enabled = on;
+      const again = afterHello;
+      afterHello = undefined;
+      if (!again) {
+        if (on && !was) for (const threadId of watched) read(threadId);
+        return;
+      }
+      for (const [threadId, token] of again) {
+        const free = () => {
+          if (token && get().phases[threadId]?.sending === token)
+            put(threadId, { sending: undefined });
+        };
+        if (on) read(threadId, free);
+        else {
+          free();
+          if (get().phases[threadId]) put(threadId, { read: undefined, refused: undefined });
+        }
+      }
     },
     unavailable: () => settleAll(),
     forget: (threadId: string) => watched.delete(threadId),
