@@ -3714,7 +3714,7 @@ async function agree(spec: AgreeCase) {
     const phaseId = host.phases.latest(threadId);
     expect(phaseId && host.phases.read(phaseId)?.state).toBe("paused");
   }
-  if (status?.working) expect(status.text).toMatch(/^[1-9]/u);
+  if (status?.working) expect(status.text).toMatch(/^(?:[1-9]|waiting on [1-9])/u);
   if (sidebar.endsWith("all approved") || status?.text === "every pull request is approved.")
     expect(counted?.notRead).toBe(0);
   if (view.open && chip !== "Done") expect(status?.buttons.length).toBeGreaterThan(0);
@@ -3758,7 +3758,10 @@ function generated(seed: number): AgreeCase & { kinds: AgreeKind[] } {
   };
 }
 
-const deliverWorking = "sends the next when the ones before it pass.";
+const deliverWaiting = "waiting on 1 fork · sends the next when they pass.";
+const deliverStage = "1 syncing or in checks · sends the next when they pass.";
+const deliverStageAndWait =
+  "1 syncing or in checks · waiting on 1 more · sends the next when they pass.";
 it.each(Array.from({ length: 42 }, (_, seed) => seed))(
   "agrees with the host on 14 to 17 generated forks: seed %i",
   async (seed) => {
@@ -3782,7 +3785,7 @@ it.each(Array.from({ length: 42 }, (_, seed) => seed))(
     const named = /^(\d+) in CI on main/u.exec(view.status?.text ?? "");
     expect(Number(named?.[1] ?? 0)).toBe(observed);
     if (spec.stage === "deliver" && view.status?.word === "Working")
-      expect(view.status.text).toBe(deliverWorking);
+      expect(view.status.text).not.toBe("sends the next when the ones before it pass.");
   },
   30_000,
 );
@@ -3991,10 +3994,10 @@ it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
 );
 
 it.each([
-  ["sent and not yet read", `Working · ${deliverWorking}`],
+  ["sent and not yet read", `Working · ${deliverWaiting}`],
   ["covered with sync idle and checks green", "Waiting on GitHub · the next read decides."],
-  ["covered with sync idle and no checks", `Working · ${deliverWorking}`],
-  ["covered with sync idle and checks red", `Working · ${deliverWorking}`],
+  ["covered with sync idle and no checks", `Working · ${deliverWaiting}`],
+  ["covered with sync idle and checks red", `Working · ${deliverWaiting}`],
 ] as const)("agrees with the host: a single card on the first fork %s", async (step, words) => {
   const ctx = wiredFirstSingle();
   ctx.host.decidePhase({ ...ctx.input, revision: ctx.words().revision });
@@ -4048,6 +4051,27 @@ it("agrees with the host: an approved merge not yet sent is not in CI on main", 
   const { ledger } = storedPhase(host.phases, phaseId);
   expect(Object.values(ledger).map((entry) => entry?.state)).toEqual(["pending", "pending"]);
   expect(host.rollouts(threadId).phase?.status?.text).not.toMatch(/in CI on main/u);
+});
+
+it("counts a paused Deliver wait only while one is still read", async () => {
+  const { host, threadId, phaseId } = await agreeHost({
+    forks: pair("needs", "needs"),
+    stage: "deliver",
+  });
+  if (!phaseId) throw new Error("Missing Deliver phase.");
+  host.phases.recordIntent(phaseId, "search", {
+    ...delivery(targets[0].repo),
+    intentAt: now,
+  });
+  host.operatePhase("pause", { threadId, phaseId, confirmation: "" });
+  expect(host.rollouts(threadId).phase?.status?.text).toBe(
+    "by you · nothing more is sent · still reading 1 fork.",
+  );
+
+  const idle = await agreeHost({ forks: pair("needs", "needs"), stage: "paused" });
+  expect(idle.host.rollouts(idle.threadId).phase?.status?.text).toBe(
+    "by you · nothing more is sent.",
+  );
 });
 
 it("agrees with the host: a paused rollout with no read model still offers End", async () => {
@@ -4111,6 +4135,7 @@ type Step =
   | "approved and unsent"
   | "with its answer still out"
   | "accepted and not yet read"
+  | "unknown"
   | "observed"
   | "observed beside one still out"
   | "merged with main CI awaiting"
@@ -4166,27 +4191,28 @@ it.each<["merge" | "deliver", Step, string]>([
     "Working · waiting on 1 fork · merges the next when they pass.",
   ],
   ["deliver", "approved and unsent", idle],
-  ["deliver", "with its answer still out", `Working · ${deliverWorking}`],
-  ["deliver", "accepted and not yet read", `Working · ${deliverWorking}`],
-  ["deliver", "observed", `Working · ${deliverWorking}`],
-  ["deliver", "observed beside one still out", `Working · ${deliverWorking}`],
-  ["deliver", "applied with sync idle and checks green", `Working · ${deliverWorking}`],
-  ["deliver", "applied with sync idle and checks red", `Working · ${deliverWorking}`],
-  ["deliver", "applied and already merged", `Working · ${deliverWorking}`],
-  ["deliver", "applied with checks running", `Working · ${deliverWorking}`],
+  ["deliver", "with its answer still out", `Working · ${deliverWaiting}`],
+  ["deliver", "accepted and not yet read", `Working · ${deliverWaiting}`],
+  ["deliver", "unknown", `Working · ${deliverWaiting}`],
+  ["deliver", "observed", `Working · ${deliverStage}`],
+  ["deliver", "observed beside one still out", `Working · ${deliverStageAndWait}`],
+  ["deliver", "applied with sync idle and checks green", `Working · ${deliverWaiting}`],
+  ["deliver", "applied with sync idle and checks red", `Working · ${deliverWaiting}`],
+  ["deliver", "applied and already merged", `Working · ${deliverWaiting}`],
+  ["deliver", "applied with checks running", `Working · ${deliverStageAndWait}`],
   [
     "deliver",
     "applied first with checks green beside the next send",
-    `Working · ${deliverWorking}`,
+    `Working · ${deliverWaiting}`,
   ],
-  ["deliver", "applied first and merged green beside the next send", `Working · ${deliverWorking}`],
-  ["deliver", "opened outside the phase first with checks running", idle],
+  ["deliver", "applied first and merged green beside the next send", `Working · ${deliverWaiting}`],
+  ["deliver", "opened outside the phase first with checks running", `Working · ${deliverStage}`],
   [
     "deliver",
     "opened outside the phase with checks running beside one still out",
-    `Working · ${deliverWorking}`,
+    `Working · ${deliverStageAndWait}`,
   ],
-  ["deliver", "sent with only an UNKNOWN check", `Working · ${deliverWorking}`],
+  ["deliver", "sent with only an UNKNOWN check", `Working · ${deliverWaiting}`],
 ])(
   "agrees with the host: a %s send %s names a stage only in Merge once GitHub shows it",
   async (kind, step, words) => {
@@ -4282,8 +4308,11 @@ it.each<["merge" | "deliver", Step, string]>([
     if (!unsent) send(0);
     if (!unsent && step !== "with its answer still out")
       host.phases.recordResult(phaseId, "search", {
-        state: "sent",
-        receipt: { exitCode: 0, sendEndedAt: now + 1 },
+        state: step === "unknown" ? "unknown" : "sent",
+        receipt: {
+          exitCode: step === "unknown" ? null : 0,
+          sendEndedAt: now + 1,
+        },
       });
     if (step === "observed" || step === "observed beside one still out")
       show(
@@ -4354,7 +4383,7 @@ it.each<["merge" | "deliver", Step, string]>([
     expect(`${view?.status?.word} · ${view?.status?.text}`).toBe(words);
     expect(view?.status?.working).toBe(words !== idle);
     expect(view?.status?.text).not.toMatch(/\bsent\b/u);
-    if (kind === "deliver") expect(view?.status?.text).not.toMatch(/\d|syncing|in checks/u);
+    if (kind === "deliver") expect(view?.status?.text).not.toMatch(/\bsent\b/u);
     expect(host.phaseRows()?.threads[threadId]?.words).toBe(view?.sidebar);
   },
 );

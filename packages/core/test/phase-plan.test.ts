@@ -729,6 +729,51 @@ describe("B: dispositions", () => {
     expect(planRolloutPhase(value).finished).toBe(true);
   });
 
+  test("Deliver publishes only unresolved sends and read stages as waits", () => {
+    const value = input([fork("a"), fork("b")], "deliver", ["a", "b"]);
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "sent" } };
+    expect(planRolloutPhase(value).waits).toMatchObject([
+      { service: "a", step: "read", id: `${repo("a")}:read:plan` },
+    ]);
+
+    value.phase.ledger = {
+      ...value.phase.ledger,
+      a: { state: "unknown", sentAt: at(-2) },
+    };
+    expect(planRolloutPhase(value).waits).toMatchObject([
+      { service: "a", step: "read", since: at(-2) },
+    ]);
+
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "pending" } };
+    patchFork(value, "a", {
+      pr: pr("a", { checks: pr("a").checks.map((check) => ({ ...check, status: "IN_PROGRESS" })) }),
+    });
+    expect(planRolloutPhase(value).waits).toMatchObject([
+      { service: "a", step: "checks", number: 31 },
+    ]);
+
+    patchFork(value, "a", {
+      pr: pr("a", { checks: pr("a").checks.map((check) => ({ ...check, status: "UNKNOWN" })) }),
+    });
+    expect(planRolloutPhase(value).waits).toMatchObject([{ service: "a", step: "read" }]);
+
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "applied" } };
+    patchFork(value, "a", { pr: pr("a") });
+    expect(planRolloutPhase(value).waits.map(({ service }) => service)).not.toContain("a");
+  });
+
+  test("Deliver counts a single-first card until its read passes", () => {
+    const value = input([fork("single"), fork("a")], "deliver", ["a"]);
+    value.singleDeliveries = new Map([["single", { state: "sent" }]]);
+    expect(planRolloutPhase(value).waits).toMatchObject([
+      { service: "single", step: "read", id: `${repo("single")}:read:plan` },
+    ]);
+
+    patchFork(value, "single", { pr: pr("single") });
+    value.singleDeliveries = new Map([["single", { state: "applied" }]]);
+    expect(planRolloutPhase(value).waits.map(({ service }) => service)).not.toContain("single");
+  });
+
   test("B8 Deliver leaves a current but staged fork out", () => {
     const value = input([fork("a", { mainMarker: commit.sha, nextSync: "stage" })]);
     expect(reason(value, "a")).toEqual({ code: "current" });
