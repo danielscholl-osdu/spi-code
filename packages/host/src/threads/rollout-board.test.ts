@@ -869,7 +869,9 @@ describe("thread rollout boards", () => {
 
   it("ties an old board to the template commit carried by its merge", () => {
     const f = fixture();
-    f.cards.length = 0;
+    const sync = f.findCard();
+    f.cards.splice(0, f.cards.length, sync);
+    required(sync.bindings.find(({ name }) => name === "templateMain")).value = target;
     const next = moveTarget(f);
     const mergeA = "a1".padEnd(40, "5");
     const mergeB = "b2".padEnd(40, "6");
@@ -920,14 +922,83 @@ describe("thread rollout boards", () => {
     recordMerge(f, catalog, earlier, "2026-01-01T00:00:00Z");
     recordMain(f, catalog, earlier, "completed", "success");
     const past = required(f.github.lists?.[catalog]?.pastPrs.data);
-    const { mergeSha: _, ...prior } = required(past.rows[0]);
-    past.rows = [{ ...prior, number: 4242, mergedAt: captured.sweptAt }, ...past.rows];
+    const prior = required(past.rows[0]);
+    prior.templateCommit = older;
+    const { mergeSha: _, templateCommit: __, ...withoutProof } = prior;
+    past.rows = [{ ...withoutProof, number: 4242, mergedAt: captured.sweptAt }, prior];
     past.total = past.rows.length;
     moveTarget(f);
     const [board] = f.project(first, context.fleet.forks, true, target);
     const row = required(board?.rows.find(({ repo }) => repo === catalog));
     expect(row).toMatchObject({ group: "Not read", reason: "can't read CI" });
     expect(row.verify?.text).not.toBe("green");
+  });
+
+  it("keeps a confirmed merge on an old board after the fork moves to a newer target", () => {
+    const f = fixture();
+    const sha = "eec0f26".padEnd(40, "2");
+    f.cards.push({ ...mergeCard(f, conversion), state: "applied", outcome: { mergeSha: sha } });
+    recordMerge(f, conversion, sha);
+    recordMain(f, conversion, sha, "completed", "success");
+    const next = moveTarget(f);
+    required(f.github.repos[conversion]).marker = next;
+    const board = required(
+      f
+        .project(first, context.fleet.forks, true, target)
+        .find(({ target: item }) => item === target),
+    );
+    expect(required(board.rows.find(({ repo }) => repo === conversion))).toMatchObject({
+      group: "Done",
+      merged: sha,
+      verify: { text: "CI passed" },
+    });
+  });
+
+  it("confirms a current merge receipt when an older saved sweep lacks its template commit", () => {
+    const f = fixture();
+    const applied = {
+      ...mergeCard(f),
+      state: "applied" as const,
+      outcome: { mergeSha, mergedAt: captured.sweptAt },
+    };
+    f.cards.splice(0, f.cards.length, applied);
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "completed", "success");
+    delete required(required(f.github.lists?.[catalog]?.pastPrs.data).rows[0]).templateCommit;
+    expect(f.row()).toMatchObject({
+      group: "Done",
+      merged: mergeSha,
+      verify: { text: "CI passed" },
+    });
+  });
+
+  it("confirms a current merge receipt when its PR carried a newer template main", () => {
+    const f = fixture();
+    const newer = "a".repeat(40);
+    const sync = f.findCard();
+    required(sync.bindings.find(({ name }) => name === "templateMain")).value = newer;
+    f.pullFor().headMarker = newer;
+    const applied = {
+      ...mergeCard(f),
+      threadId: sync.threadId,
+      state: "applied" as const,
+      outcome: { mergeSha, mergedAt: captured.sweptAt },
+    };
+    f.cards.splice(0, f.cards.length, sync, applied);
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "completed", "success");
+    delete required(required(f.github.lists?.[catalog]?.pastPrs.data).rows[0]).templateCommit;
+    expect(
+      required(
+        f
+          .project(sync.threadId, context.fleet.forks, true)[0]
+          ?.rows.find(({ repo }) => repo === catalog),
+      ),
+    ).toMatchObject({
+      group: "Done",
+      merged: mergeSha,
+      verify: { text: "CI passed" },
+    });
   });
 
   it("restores an old sweep without a merge template commit and draws Not read", () => {

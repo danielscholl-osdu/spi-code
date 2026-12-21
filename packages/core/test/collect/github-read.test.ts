@@ -117,6 +117,13 @@ describe("GraphQL query", () => {
       'syncTemplate: object(expression: "main:.github/workflows/sync-template.yml")',
     ])
       expect(q).toContain(selection);
+    const templateQuery = buildQueries(ctx)[0] ?? "";
+    const template = templateQuery.slice(
+      templateQuery.indexOf("fragment Template"),
+      templateQuery.indexOf("fragment Stack"),
+    );
+    expect(template).toContain("mergeCommit { oid }");
+    expect(template).not.toContain(`file(path: "${MARKER_PATH}")`);
   });
 
   it("reads each fork in its own query with only the fragments it uses, leaving rate accounting to FORGE", () => {

@@ -43,10 +43,12 @@ const ISSUES = `issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, dir
   labels(first: ${ISSUE_LABEL_PAGE}) { totalCount nodes { name } } comments { totalCount } body
 } }`;
 
-const PAST_PULLS = `pastPrs: pullRequests(states: [MERGED, CLOSED], first: ${PAST_PR_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+function pastPulls(readMarker: boolean): string {
+  return `pastPrs: pullRequests(states: [MERGED, CLOSED], first: ${PAST_PR_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
   number title url createdAt updatedAt mergedAt closedAt headRefName baseRefName author { login }
-  mergeCommit { oid file(path: "${MARKER_PATH}") { object { ... on Blob { text } } } }
+  mergeCommit { oid${readMarker ? ` file(path: "${MARKER_PATH}") { object { ... on Blob { text } } }` : ""} }
 } }`;
+}
 
 export const CLOSED_ISSUE_PAGE = 20;
 const CLOSED_ISSUES = `closedIssues: issues(states: CLOSED, first: ${CLOSED_ISSUE_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
@@ -74,7 +76,7 @@ fragment Base on Repository {
   ${ISSUES}
 }
 fragment Template on Repository {
-  ${PAST_PULLS}
+  ${pastPulls(false)}
   releases(first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { tagName publishedAt url isDraft } }
 }
 fragment Fork on Repository {
@@ -85,7 +87,7 @@ fragment Fork on Repository {
     nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } }
     pageInfo { hasNextPage }
   }
-  ${PAST_PULLS}
+  ${pastPulls(true)}
   ${PAST_ISSUES}
   ${CLOSED_ISSUES}
 }
