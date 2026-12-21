@@ -2119,6 +2119,7 @@ describe("a stopped rollout recovers forward", () => {
         rollout: state.rollout,
         template: state.model.template,
         facts: state.facts.template.data,
+        mergeReads: { model: true, order: true },
       });
     expect(tab(before).todo.rows).toContainEqual(
       expect.objectContaining({ name: "file", tone: "failed" }),
