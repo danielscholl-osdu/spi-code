@@ -58,8 +58,8 @@ Template's Next move has the link `Plan rollout ›`, which opens the rollout th
 |---|---|
 | Change | `PR #318 Pin setup-java in validate.yml` |
 | Takes it | `14 forks, 3 more have nothing to take and are not in this rollout`. Once the forks are read it counts every fork the rollout would take and names the ones whose main already has the commit: `17 forks, 4 already have 77e1a05` |
-| Deploys | `yes, each pull request's checks and each merge use the shared environment`, or `no, nothing uses the shared environment` |
-| Order | `partition first alone, then up to 5 at a time, search after storage and indexer`, or when nothing deploys `all at once` |
+| Deploys | `yes, each pull request's checks and each merge use the shared environment` only when that is proved for every fork that takes the change, `some steps use the shared environment` when it is not proved for each, `no, nothing uses the shared environment`, or `not read` |
+| Order | `partition first alone, then up to 5 at a time, search after storage and indexer`, or when nothing deploys `all at once`, or `not read`. A fork is named first only while it still takes the change: on 77e1a05 partition already has it, so the order does not start with it |
 | Takes | `about 2 h to open the pull requests, then your reviews, then about 1 h to merge` |
 | Next sync | `Wed 02:00, in 16 h 48 min. It opens a pull request on every fork that has none, all at once, and rebuilds every open one, which dismisses its approval and runs its checks again.` The time is always still to come. The line is left out when the sync was not read. |
 
@@ -91,7 +91,7 @@ When osdu-spi main moves past the rollout's commit, the app stops sending, notif
 
 | Word | Means | After it | Template tab |
 |---|---|---|---|
-| **Done** | Every fork in the rollout is green on the commit (P19), or settled on it with no CI run on main, which is never called green. | A notification with the count and the times. The thread settles. Its sidebar row stays, marked unread, until the thread is opened once. | Current. The commit's node links to the thread. |
+| **Done** | Every fork in the rollout is green on the commit (P19), or settled on it with no CI run on main, which is never called green. | A notification with the count and the times. The thread settles. A start asked for after it reads `This rollout is done. Nothing is left to start.` Its sidebar row stays, marked unread, until the thread is opened once. | Current. The commit's node links to the thread. |
 | **Held** | Everything that can merge has. A held fork is red, and what waits for it by order is not merged. | The thread stays open and is read every 5 minutes. Held ends one of three ways. The held fork goes green on the commit, by a fix in its own repository or a re-run on GitHub: the operator is notified, and Start merging… raises a merge card for what waited. A newer commit lands, and its card offers Move to. Or the operator ends it. A revert on GitHub does not end it. | Rolling out, with the red fork first in Next move. |
 | **Ended** | The operator ended it. Nothing more is sent. | Every start card is void. The thread settles. Open pull requests stay open on GitHub. | Rolling out. `Plan rollout ›` opens a new thread that plans only what is left. |
 | **Superseded** | A newer commit replaced it, by the operator's choice on the newer commit card. | The thread settles and links to the new rollout. The new plan covers every fork that takes the newer commit. Open pull requests need a new delivery onto the newer commit and a new review. | The newer commit's node carries the rollout. |
@@ -131,7 +131,7 @@ Type merge 14 to confirm [          ]
 ```
 
 - The field starts empty. Approve stays off until the text typed is exactly `merge 14`, and the host checks the phrase too.
-- A pull request left out is named with its reason: `review required`, `approval dismissed`, `changes requested`, `auto-merge is on`, `checks running`, `on 8be41d0, not 3fa9c21`.
+- A pull request left out is named with its reason: `review required`, `review required · earlier approval not read` when its review history was not read, `approval dismissed`, `changes requested`, `auto-merge is on`, `checks running`, `on 8be41d0, not 3fa9c21`.
 
 ### The stop card
 
@@ -171,8 +171,8 @@ Each fact is shown once.
 
 - **Header**: `Rollout 3fa9c21`, the chip, the count, and at the right the read time, as `read 11:38 · each minute` or `read 09:12 · every 5 min`.
 - **Chip**: the phase, one word: Not started, Delivering, Reviews, Merging, Paused, Held, Done, Ended, Superseded. A stop reads Paused, with its cause on the sidebar row and the card. Core's summary word for a stop is `stopped`, with its cause.
-- **Count**: forks green on the commit out of the forks that take it, `8 of 14 green on 3fa9c21` (P19). A fork counts when its current main carries the commit and CI passed on the merge commit or on a later commit of that main, or its settlement is a proved path-filtered push. The later commit is how a fix made in the fork's own repository counts. A fork not read counts for neither side's good news: its row reads Not read and it is not green. Merged and still verifying is a row, not a count. A fork whose main settled with no CI run is never called green: while one does, the count reads `9 of 17 done on 77e1a05 · CI on main did not run on 5`.
-- **Table**: each fork's next move, in Next move's columns (To do, Version, Link, Status, Action). Rows fold by state, and the Review row opens.
+- **Count**: forks green on the commit out of the forks that take it, `8 of 14 green on 3fa9c21` (P19). The done count and its `CI on main did not run on 4` come from the same forks. A fork the rollout is proved to hold stays in the total while its row is not read, so 17 stays 17, and it counts as neither done nor no run until a read covers it. A fork counts when its current main carries the commit and CI passed on the merge commit or on a later commit of that main, or its settlement is a proved path-filtered push. The later commit is how a fix made in the fork's own repository counts. A fork not read counts for neither side's good news: its row reads Not read and it is not green. Merged and still verifying is a row, not a count. A fork whose main settled with no CI run is never called green: while one does, the count reads `9 of 17 done on 77e1a05 · CI on main did not run on 5`.
+- **Table**: each fork's next move, in Next move's columns (To do, Version, Link, Status, Action). Rows fold by state, and the Review row opens. A merge the app sent and GitHub took reads `merged · not read yet` with its pull request link and no Merge button, until a read covers it. A fork in the batch after the one going out reads `waiting for this batch to settle` until the plan names the next sends. Only the phase says when a fork merges: no row, fold or Evidence repeats an older `merges after storage`.
 - **Status line above the composer**: whose move it is, what it waits on, and the buttons for it. It carries no count of green forks. While a card that needs the operator is open, the status line is hidden: the card says Needs you.
 - **Sidebar row**: the dot, the phase word and one count for that phase. An unread mark after a notification, a stop or the closing line, until the thread is opened.
 - **Thread**: the app's dated lines as GitHub changes, Copilot's reports, and one receipt line for each card decision.
@@ -181,8 +181,8 @@ Each fact is shown once.
 
 | Word | Dot | Example | Buttons |
 |---|---|---|---|
-| Working | pulsing | `Working · 5 syncing or in checks · sends the next when they pass.` `Working · 5 in CI on main · merges the next when they pass.` `Working · waits for the environment, held by release 0.29 until 14:00` | Review next › when something is to review, Pause |
-| Waiting on you | still | `Waiting on you · nothing is sent until you start.` `Waiting on you · 13 to review on GitHub · 1 approved.` `Waiting on you · every pull request is approved.` `Waiting on you · storage is green on 3fa9c21 · search can merge.` `Waiting on you · 1 change requested` | Start delivery…, or Review next ›, Start merging…, End rollout |
+| Working | pulsing | `Working · 5 syncing or in checks · sends the next when they pass.` `Working · 5 in CI on main · merges the next when they pass.` `Working · waiting for legal's merge to settle · CI on main does not run for this change.` `Working · waiting on 1 fork.` `Working · waits for the environment, held by release 0.29 until 14:00`. A merge line says `merges the next when they pass` only while a run is in CI on main and the plan names a next send. With nothing read yet it says only `waiting on 1 fork` | Review next › when something is to review, Pause |
+| Waiting on you | still | `Waiting on you · nothing is sent until you start.` `Waiting on you · 13 to review on GitHub · 1 approved.` `Waiting on you · every pull request is approved.` `Waiting on you · storage is green on 3fa9c21 · search can merge.` `Waiting on you · legal settled on 77e1a05 without CI on main · schema can merge.` `Waiting on you · 1 change requested` | Start delivery…, or Review next ›, Start merging…, End rollout |
 | Paused | still | `Paused · by you · nothing more is sent · 5 already sent are still read.` `Paused · SPI Code was closed for 2 h · nothing was sent while it was closed.` | Resume, End rollout |
 | Waiting on storage | still | `Waiting on storage · search waits for it · you are told when storage is green on 3fa9c21.` | End rollout, and Start merging… once the held fork is green |
 | Waiting on the 02:00 sync | still | `Waiting on the 02:00 sync · nothing is sent until each fork's run and checks have ended.` | Pause, End rollout |
@@ -190,6 +190,8 @@ Each fact is shown once.
 | Watching | still | `Watching · 14 in checks · opened by the scheduled sync, not by this rollout.` | End rollout |
 
 While the next scheduled sync would change something in the rollout (a fork with no pull request, or an open one), the status line ends with `next sync 02:00`. End rollout is on the status line in Reviews, Paused and Held, and on every stop card. While Delivering or Merging the status line holds Pause, and End follows from Paused. Resume is offered only for a pause with no stop behind it: the operator's own Pause, or the app having been closed.
+
+A switch that is off leads the status line: `Merging is off · SPI_CODE_ROLLOUT=0.` or `Delivery is off · SPI_CODE_SYNC_TEMPLATE=0.` Its line drops a wait on GitHub or on the operator, since neither turns the switch on.
 
 ### Sidebar row words
 
@@ -205,7 +207,7 @@ While the next scheduled sync would change something in the rollout (a fork with
 
 ### The Template tab
 
-Next move's header reads `Next sync Wed 02:00`, then `Plan rollout ›` while nothing has been sent for the commit, then `Rollout 3fa9c21 ›` once delivery has started. Either link opens the rollout's thread and sends nothing. The tab's state chip (Template T19) gains one word: Not rolled out, while no phase has started for the commit and not every fork has it on main. Then Rolling out, then Current, as T19 has them. The link stays on the commit's node in the Timeline after the rollout is Done, Held or Ended. The tab stays read-only and draws no card and no button that changes anything.
+Next move's header reads `Next sync Wed 02:00`, then `Plan rollout ›` while nothing has been sent for the commit, then `Rollout 3fa9c21 ›` once delivery has started. Either link opens the rollout's thread and sends nothing. The tab's state chip (Template T19) gains one word: Not rolled out, while no phase has started for the commit and not every fork has it on main. Then Rolling out once a phase has started, including after End, then Current, as T19 has them. The link stays on the commit's node in the Timeline after the rollout is Done, Held or Ended. The tab stays read-only and draws no card and no button that changes anything.
 
 ## Reading GitHub
 
@@ -273,7 +275,7 @@ One rule (P13): a notification is sent when the rollout can do nothing more unti
 | `Rollout 3fa9c21` | `storage is green. search can merge` | The held fork is green on the commit, so what waited can merge. |
 | `Rollout 3fa9c21` | `GitHub not read for 10 min. Sends are held` | SPI Code has not been able to work for 10 minutes. |
 | `Rollout 3fa9c21` | `The scheduled sync runs at 02:00` | 6 approved pull requests are not merged and 3 forks have no pull request. At 02:00 the sync dismisses every approval and opens the rest at once. |
-| `Rollout 3fa9c21 done` | `14 of 14 green. Started 09:12, finished 12:20`, or `All 17 forks have 77e1a05. CI on main did not run for this change on 13.` when some settled with no run | The last fork passed CI on main. |
+| `Rollout 3fa9c21 done` | `14 of 14 green. Started 09:12, finished 12:20`, or `All 17 forks have 77e1a05. CI on main did not run for this change on 17.` when some settled with no run | The last fork passed CI on main, or settled on the commit without a run. |
 
 Never for a batch going out, a pull request opening, a merge landing, or anything the operator did (Pause, End, Hold, Move to, Finish first). Changes requested by another reviewer is a row and a part of the status line, and is named in the next notification the rule sends. The 10 minute notification fires once, and again only after a read has succeeded.
 
@@ -314,7 +316,7 @@ The host's lines (SPI Code) and Copilot's reports, in the order a rollout with o
 | 11:52 | SPI Code | storage's re-run of its merge commit passed CI on main. The stop is cleared. Carrying on. |
 | 11:52 | SPI Code | Merged the next 5: indexer, workflow, indexer-queue, unit, dataset. |
 | 12:06 | SPI Code | 5 forks passed CI on main. Merged the next 3: search, secret, register. |
-| 12:20 | SPI Code | 3 forks passed CI on main. Rollout done. All 14 are merged and green on 3fa9c21, after 1 stop on storage. When some forks settled with no CI run on main the line reads `Rollout done. All 17 forks have 77e1a05. CI on main did not run for this change on 13.` |
+| 12:20 | SPI Code | 3 forks passed CI on main. Rollout done. All 14 are merged and green on 3fa9c21, after 1 stop on storage. When some forks settled with no CI run on main the line reads `Rollout done. All 17 forks have 77e1a05. CI on main did not run for this change on 17.` |
 
 Other host lines:
 

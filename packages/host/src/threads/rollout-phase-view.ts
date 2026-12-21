@@ -22,7 +22,7 @@ import type { ThreadEvent, ThreadSummary } from "@spi-code/threads";
 import { afterRolloutReturn, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import type { PhaseDraft, PhaseStore } from "../cards/phase-store.js";
 import type { LatestSweep } from "./context/sweep.js";
-import { allApproved, nextSync, noRun } from "./phase-words.js";
+import { allApproved, nextSync, shownCounts } from "./phase-words.js";
 
 type Phase = Pick<StartedRolloutPhase, "kind" | "state" | "stops" | "held" | "newer"> & {
   id: string;
@@ -162,7 +162,7 @@ function forkWords(reason: PhaseReason, commit: string, fork?: RolloutFork): str
     case "first":
       return `after ${reason.forks.join(", ")}, which goes first alone`;
     case "batch":
-      return "in the next batch";
+      return "waiting for this batch to settle";
     case "room":
     case "lane-busy":
       return "waits for lane room";
@@ -211,6 +211,7 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
     rows[service] = { ...was, ...words, ...(notes ? { note: notes } : {}) };
   };
   const green = new Set(input.plan?.mainSettled.map(({ service }) => service));
+  const unread = new Set(input.plan?.unread);
   const byService = new Map(input.forks.map((fork) => [fork.service, fork]));
   for (const { target, reason, retire } of input.plan?.waiting ?? []) {
     const why = retire ?? reason;
@@ -251,10 +252,17 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
     const target = phase?.targets?.find(({ service }) => service === fork.service);
     const own = target && phase?.ledger?.[fork.service]?.state;
     const open = pr && (pr.state ?? "OPEN") === "OPEN" && carries(input, pr.headMarker);
-    if (merging && open && pr.number === target?.number && (own === "sent" || own === "applied"))
+    const number = target?.number;
+    const covered =
+      !(open && pr.number === number) &&
+      data?.latestMerge?.number === number &&
+      carries(input, data?.mainMarker) &&
+      !unread.has(fork.service);
+    if (merging && number && (own === "sent" || own === "applied") && !covered)
       add(fork.service, {
         status: own === "applied" ? "merged · not read yet" : "merge sent · not read yet",
         sent: true,
+        pr: { number, url: githubUrl(fork.repo, `/pull/${number}`) },
       });
     const after = open && !rows[fork.service]?.status ? tail(fork.service) : undefined;
     if (pr?.reviewDecision === "APPROVED" && !rows[fork.service]?.status) {
@@ -312,6 +320,19 @@ const orderWords = (order: PhasePlan["order"], taking: number) => {
     : "all at once";
 };
 
+/** Every fork still taking the change was proved to borrow the environment for its checks and its merge. */
+function eachBorrows(input: PhaseViewInput) {
+  const taking = input.forks.filter(
+    ({ skip, phaseEvidence: data }) => skip !== "mirror" && !carries(input, data?.mainMarker),
+  );
+  return (
+    taking.length > 0 &&
+    taking.every(
+      ({ borrow: b }) => b?.pr && b.merge && b.run && b.proved.pr && b.proved.merge && b.proved.run,
+    )
+  );
+}
+
 function planBlock(input: PhaseViewInput & { draft: NonNullable<PhaseViewInput["draft"]> }) {
   const { plan, draft, commit } = input;
   const counted = input.modelRead && plan && input.forks.length > 0;
@@ -335,9 +356,11 @@ function planBlock(input: PhaseViewInput & { draft: NonNullable<PhaseViewInput["
   const deploys =
     !input.modelRead || !plan || plan.order === "not-read"
       ? "not read"
-      : plan.order.deploys
-        ? "yes, each pull request's checks and each merge use the shared environment"
-        : "no, nothing uses the shared environment";
+      : !plan.order.deploys
+        ? "no, nothing uses the shared environment"
+        : eachBorrows(input)
+          ? "yes, each pull request's checks and each merge use the shared environment"
+          : "some steps use the shared environment";
   return {
     change: commit.label,
     takes,
@@ -357,17 +380,32 @@ function inFlight(input: PhaseViewInput, plan: PhasePlan) {
     return {
       all: plan.waitsOn?.length ?? 0,
       read: plan.waitsOn?.filter(({ stage }) => stage).length ?? 0,
+      filtered: [],
     };
   }
-  const waits = new Set(plan.mergeBatch);
-  const staged = (service: string) => {
+  const waits = [...new Set(plan.mergeBatch)];
+  const pending = (service: string) => {
     const { settle, phaseEvidence: data } = input.forks.find((f) => f.service === service) ?? {};
     const main = settle ?? data?.latestSettlement;
     const merged = Date.parse(data?.latestMerge?.at ?? "") >= Date.parse(input.commit.at ?? "");
-    return merged && main?.state === "pending" && main.why === "running";
+    return merged && main?.state === "pending" ? main.why : undefined;
   };
-  return { all: waits.size, read: [...waits].filter(staged).length };
+  const filtered = waits.filter((service) => pending(service) === "filtered");
+  return {
+    all: waits.length - filtered.length,
+    read: waits.filter((service) => pending(service) === "running").length,
+    filtered,
+  };
 }
+
+/** Reasons a named fork waits that clear once the forks in flight settle. */
+const QUEUED: ReadonlySet<PhaseReason["code"]> = new Set([
+  "batch",
+  "order",
+  "first",
+  "room",
+  "lane-busy",
+]);
 
 const list = (names: readonly string[]) =>
   names.length > 3 ? plural(names.length, "fork") : names.join(", ");
@@ -475,12 +513,17 @@ function status(
     );
   const held = [...new Set(phase.held?.map(({ service }) => service))];
   const green = new Set(plan.mainSettled.map(({ service }) => service));
-  if (held.length && held.every((service) => green.has(service)) && can.has("merge"))
+  if (held.length && held.every((service) => green.has(service)) && can.has("merge")) {
+    const how = plan.mainSettled.filter(({ service }) => held.includes(service));
+    const settled = how.every((h) => h.how === "green")
+      ? `${held.length === 1 ? "is" : "are"} green on ${input.commit.label}`
+      : `settled on ${input.commit.label}${how.every((h) => h.how === "unvalidated") ? " without CI on main" : ""}`;
     return line(
       "Waiting on you",
-      `${list(held)} ${held.length === 1 ? "is" : "are"} green on ${input.commit.label}${input.merges?.length ? ` · ${list(input.merges)} can merge` : ""}.`,
+      `${list(held)} ${settled}${input.merges?.length ? ` · ${list(input.merges)} can merge` : ""}.`,
       ["deliver", "merge", "end"],
     );
+  }
   if (chip === "Held") {
     const fork = held.find((service) => !green.has(service)) ?? "the held fork";
     const after = plan.waiting
@@ -530,13 +573,26 @@ function status(
       "it is sending · nothing is sent until it ends.",
       ["pause", "end"],
     );
-  const { all, read } = inFlight(input, plan);
-  const waits = all - read && `waiting on ${read ? `${all - read} more` : plural(all, "fork")}`;
+  const { all, read, filtered } = inFlight(input, plan);
+  const waits =
+    all - read &&
+    `waiting on ${read || filtered.length ? `${all - read} more` : plural(all, "fork")}`;
+  const settling = filtered.length
+    ? filtered.length === 1
+      ? `waiting for ${filtered[0]}'s merge to settle · CI on main does not run for this change`
+      : `waiting for ${list(filtered)} to settle · CI on main does not run for this change`
+    : undefined;
+  const next = plan.waiting.some(({ reason }) => QUEUED.has(reason.code));
   const parts =
     phase.kind === "merge"
-      ? [read && `${read} in CI on main`, waits, "merges the next when they pass"]
+      ? [
+          settling,
+          read && `${read} in CI on main`,
+          waits,
+          read && next && "merges the next when they pass",
+        ]
       : [read && `${read} syncing or in checks`, waits, "sends the next when they pass"];
-  if (all)
+  if (all || filtered.length)
     return line("Working", `${parts.filter(Boolean).join(" · ")}.`, ["review", "pause"], true);
   if (gate?.code === "environment")
     return line("Waiting on the environment", "nothing is sent until it is free.", [
@@ -548,8 +604,13 @@ function status(
   return line("Waiting on GitHub", "the next read decides.", ["review", "pause", "end"]);
 }
 
-function sidebar(chip: PhaseChip, status: Status | undefined, input: PhaseViewInput): string {
-  const counts = input.plan?.counts;
+function sidebar(
+  chip: PhaseChip,
+  status: Status | undefined,
+  input: PhaseViewInput,
+  taking: number | undefined,
+): string {
+  const counts = input.plan?.counts && { ...input.plan.counts, taking: taking ?? 0 };
   const known = counts && input.modelRead;
   switch (chip) {
     case "Delivering":
@@ -619,28 +680,40 @@ function endWords(input: PhaseViewInput, chip: PhaseChip, count: RolloutPhaseVie
     };
 }
 
+/** A switch that is off leads the line; a wait on GitHub or on you is not why nothing starts. */
+function switchedOff(shown: Status, off: readonly string[]): Status {
+  const [lead, ...rest] = off.map(
+    (name) =>
+      [`${name === "SPI_CODE_ROLLOUT" ? "Merging" : "Delivery"} is off`, `${name}=0`] as const,
+  );
+  if (!lead) return shown;
+  const keep = shown.word !== "Waiting on GitHub" && shown.word !== "Waiting on you";
+  const text = [
+    lead[1],
+    ...rest.flat(),
+    ...(keep ? [shown.word, shown.text.replace(/\.$/u, "")] : []),
+  ].join(" · ");
+  return { ...shown, word: lead[0], text: `${text}.`, working: keep && shown.working };
+}
+
 export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
   const { plan, phase } = input;
   const chip = chipOf(phase, plan);
   const commit = input.commit.label;
   const closed = chip === "Ended" || chip === "Superseded";
+  const shownCount =
+    plan && shownCounts(plan, new Set(phase?.targets?.map(({ service }) => service)));
   const count: RolloutPhaseView["count"] =
-    plan && input.modelRead && plan.gate?.code !== "not-read"
+    shownCount && input.modelRead && plan.gate?.code !== "not-read"
       ? {
-          green: plan.counts.green,
-          taking: plan.counts.taking,
-          notRead: plan.counts.notRead,
-          ...(noRun(plan) ? { noRun: noRun(plan) } : {}),
+          green: shownCount.green,
+          taking: shownCount.taking,
+          notRead: shownCount.notRead,
+          ...(shownCount.noRun ? { noRun: shownCount.noRun } : {}),
         }
       : "not read";
   const shown = closed ? undefined : status(input, chip, reviewLink(input));
-  const switched = input.off?.map(
-    (name) => `${name}=0 turns ${name === "SPI_CODE_ROLLOUT" ? "merging" : "delivery"} off`,
-  );
-  const line =
-    shown && switched?.length
-      ? { ...shown, text: `${[shown.text.replace(/\.$/u, ""), ...switched].join(" · ")}.` }
-      : shown;
+  const line = shown && switchedOff(shown, input.off ?? []);
   const syncAt = typeof input.sync === "object" ? input.sync.at : undefined;
   const syncChanges = !!plan && plan.counts.taking > plan.counts.merged;
   const end = endWords(input, chip, count);
@@ -653,7 +726,7 @@ export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
       ...(input.readAt ? { at: input.readAt } : {}),
       ...(closed ? {} : { each: input.fast ? "minute" : "5 min" }),
     },
-    sidebar: sidebar(chip, line, input),
+    sidebar: sidebar(chip, shown, input, shownCount?.taking),
     ...(input.can.has("end") ? { open: true } : {}),
     ...(line
       ? {
@@ -677,12 +750,13 @@ export function templateCommit(
     history: model.phaseEvidence?.history ?? [],
     ...(ahead ? { ahead } : {}),
   };
-  const sent = !!state && state !== "not-approved" && state !== "ended";
+  const started = !!state && state !== "not-approved";
+  const sent = started && state !== "ended";
   const forks = model.forks.filter(({ skip }) => skip !== "mirror");
   const rolledOut =
     forks.length > 0 &&
     forks.every(({ phaseEvidence: fork }) => carriesTemplateTarget(template, fork?.mainMarker));
-  return { sha: model.target.sha, sent, rolledOut };
+  return { sha: model.target.sha, sent, started, rolledOut };
 }
 
 type Evidence = ReturnType<typeof phaseEvidence>;

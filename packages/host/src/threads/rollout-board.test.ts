@@ -1,270 +1,38 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readFileSync } from "node:fs";
-import {
-  type Card,
-  CardSchema,
-  RolloutBoardSchema,
-  TemplateProjectionSchema,
-} from "@spi-code/contracts";
+import { type Card, RolloutBoardSchema } from "@spi-code/contracts";
 import {
   buildModel,
-  createContext,
   emptyFacts,
-  type Facts,
-  type FleetFacts,
   factsSchema,
-  fleetOf,
-  type GithubFacts,
   parseRollout,
-  placesOf,
-  projectTemplateMerges,
   type ReadRecord,
   type RunFact,
-  SWEEP_MS,
-  type SweepReads,
   TEMPLATE_REPO,
-  type TemplateFacts,
 } from "@spi-code/core";
 import { describe, expect, it } from "vitest";
+import {
+  captured,
+  catalog,
+  context,
+  conversion,
+  expectNotRead,
+  type Fixture,
+  first,
+  fixture,
+  mergeCard,
+  mergeSha,
+  now,
+  old,
+  older,
+  recordMain,
+  recordMerge,
+  required,
+  second,
+  target,
+} from "../../test/rollout-1219.js";
 import { projectRolloutBoards } from "./rollout-board.js";
-
-const captured = JSON.parse(
-  readFileSync(new URL("../../test/fixtures/rollout-board-1219.json", import.meta.url), "utf8"),
-) as {
-  sweptAt: string;
-  services: { id: string; repo: string }[];
-  lanes: number;
-  github: GithubFacts;
-  template: TemplateFacts;
-  reads: SweepReads & Required<Pick<SweepReads, "github" | "template" | "fleet">>;
-  vars: FleetFacts["vars"];
-  cards: unknown;
-};
-
-function required<T>(value: T | undefined): T {
-  if (value === undefined) throw new Error("Rollout capture is incomplete");
-  return value;
-}
-
-const target = "77e1a059ac7e9e433bc0d97409e54cfb040c0c65";
-const first = "first-thread";
-const second = "second-thread";
-const catalog = "Azure/osdu-spi-crs-catalog";
-const now = new Date(captured.sweptAt);
-const old = new Date(now.getTime() - 3 * SWEEP_MS).toISOString();
-const context = createContext({
-  fleet: fleetOf(captured.services.map((fork) => ({ ...fork, upstream: "" }))),
-  rollout: {
-    lanes: captured.lanes,
-    ordering: [{ service: "search", after: ["storage", "indexer"] }],
-  },
-  clock: { now: () => now },
-});
-
-function expectNotRead(row: { group: string; action?: string | undefined }) {
-  expect(row.group).toBe("Not read");
-  expect(row.action).toBeUndefined();
-}
-
-function fixture(projectionContext = context) {
-  const seed = structuredClone(captured);
-  const { github, template, reads } = seed;
-  for (const repo of Object.values(github.repos)) {
-    repo.prs = github.lists?.[repo.repo]?.pullRequests.data?.rows ?? [];
-    repo.pastPrs ??= [];
-  }
-  reads.fleet = [
-    ...reads.fleet,
-    {
-      source: TEMPLATE_REPO,
-      object: ".github/fleet/rollout.json",
-      observedAt: captured.sweptAt,
-      completeness: { kind: "complete" },
-    },
-  ];
-  const deltaReads = new Set(
-    Object.values(template.proofs ?? {}).flatMap(({ reads }) => reads.delta),
-  );
-  reads.template = reads.template.map((read) =>
-    deltaReads.has(read.object) ? { ...read, observedAt: captured.sweptAt } : read,
-  );
-  const facts: Facts = {
-    ...emptyFacts(),
-    github: { data: github },
-    template: { data: template },
-    fleet: {
-      data: {
-        vars: seed.vars,
-        rollout: JSON.stringify({ schema: 1, ...projectionContext.rollout }),
-      },
-    },
-  };
-  const cards = CardSchema.array().parse(seed.cards);
-  const liveRepos = new Set<string>();
-  const findCard = () =>
-    required(
-      cards.find(
-        ({ target, state }) =>
-          target.repo.toLowerCase() === catalog.toLowerCase() && state === "applied",
-      ),
-    );
-  const project = (
-    threadId = first,
-    forks = context.fleet.forks,
-    templateThread = false,
-    rollout?: string,
-  ) => {
-    for (const repo of Object.values(github.repos)) {
-      const list = github.lists?.[repo.repo]?.pullRequests.data;
-      repo.prs = list?.rows ?? [];
-      if (list?.total !== undefined) repo.openPrs = list.total;
-    }
-    return projectRolloutBoards({
-      cards,
-      threadId,
-      templateThread,
-      rollout,
-      forks,
-      laneRoom: { available: 5, cap: 5 },
-      sweep: { facts, context: projectionContext, reads },
-      readAt: captured.sweptAt,
-      liveRepos,
-    });
-  };
-  const board = (threadId = first) => required(project(threadId)[0]);
-  const row = (service = "crs-catalog") =>
-    required(board().rows.find((item) => item.service === service));
-  const mergeCheck = (repo = catalog, model?: Parameters<typeof projectTemplateMerges>[4]) =>
-    required(
-      projectTemplateMerges(facts, projectionContext, reads, +now, model).pullRequests.find(
-        (item) => item.repo === repo,
-      ),
-    );
-  const tabRow = (
-    service = "crs-catalog",
-    visualModel = buildModel(facts, now, { reads }, projectionContext),
-  ) => {
-    const visual = placesOf({
-      readings: [],
-      items: [],
-      areas: [],
-      source: { model: visualModel, facts, reads, context: projectionContext },
-    }).find(({ place }) => place === "engineering")?.visual;
-    if (visual?.kind !== "rollout") throw new Error("Template projection is incomplete");
-    const projection = TemplateProjectionSchema.parse(visual.projection);
-    return required(
-      projection.todo?.rows.find(
-        (row) => row.name === service || row.members?.some((member) => member.service === service),
-      ),
-    );
-  };
-  const pull = (repo = catalog) => required(github.lists?.[repo]?.pullRequests.data);
-  const pullFor = (repo = catalog) =>
-    required(pull(repo).rows.find(({ head }) => head.startsWith("template-sync/")));
-  const proof = (repo = catalog) => required(template.proofs?.[`${repo}#${pullFor(repo).number}`]);
-  return {
-    board,
-    cards,
-    deltaReads,
-    facts,
-    findCard,
-    github,
-    liveRepos,
-    mergeCheck,
-    project,
-    proof,
-    pull,
-    pullFor,
-    reads,
-    row,
-    tabRow,
-    template,
-  };
-}
-
-const conversion = "Azure/osdu-spi-crs-conversion";
-const older = "831a536cfae6cf9599a40386579ded2c6545689f";
-const mergeSha = "706dcda".padEnd(40, "1");
-
-function mergeCard(input: ReturnType<typeof fixture>, repo = catalog, commit = target): Card {
-  const pr = input.pullFor(repo);
-  return {
-    id: `merge-${pr.number}`,
-    tool: "merge_pr",
-    threadId: first,
-    tier: "change",
-    state: "pending",
-    target: { repo, label: `${repo}#${pr.number}` },
-    bindings: [
-      { name: "templateCommit", value: commit },
-      { name: "templateTarget", value: commit },
-      { name: "headSha", value: pr.headSha },
-    ],
-    args: { number: pr.number },
-  };
-}
-
-type Fixture = ReturnType<typeof fixture>;
-
-function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = captured.sweptAt) {
-  const pr = f.pullFor(repo);
-  const list = f.pull(repo);
-  list.rows = list.rows.filter(({ number }) => number !== pr.number);
-  list.total = list.rows.length;
-  const repository = required(f.github.repos[repo]);
-  repository.marker = target;
-  repository.prs = list.rows;
-  repository.openPrs = list.total;
-  const lists = required(f.github.lists?.[repo]);
-  lists.pastPrs = {
-    read: { ...lists.pullRequests.read, object: `repos/${repo}/pulls?state=closed` },
-    data: {
-      rows: [
-        {
-          ...pr,
-          mergedAt,
-          mergeSha: sha,
-          ...(pr.headMarker ? { templateCommit: pr.headMarker } : {}),
-        },
-      ],
-      total: 1,
-    },
-  };
-}
-
-function recordMain(f: Fixture, repo: string, sha: string, status: string, conclusion?: string) {
-  const run: RunFact = {
-    id: 123,
-    name: "Build",
-    path: ".github/workflows/build.yml",
-    event: "push",
-    status,
-    ...(conclusion ? { conclusion } : {}),
-    createdAt: captured.sweptAt,
-    updatedAt: captured.sweptAt,
-    branch: "main",
-    sha,
-    title: "Template merge",
-    attempt: 1,
-    url: `https://github.com/${repo}/actions/runs/123`,
-  };
-  f.facts.runs = {
-    at: captured.sweptAt,
-    data: { ...f.facts.runs.data, [repo]: { main: [run], template: [], cascade: [], sync: [] } },
-  };
-  f.reads.runs = [
-    ...(f.reads.runs ?? []),
-    {
-      source: repo,
-      object: "fork-runs",
-      observedAt: captured.sweptAt,
-      completeness: { kind: "complete" },
-    },
-  ];
-  return run;
-}
 
 function moveTarget(f: Fixture) {
   const head = required(f.github.repos[TEMPLATE_REPO]?.head);

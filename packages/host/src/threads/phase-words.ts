@@ -157,8 +157,24 @@ export function phaseWords(input: {
   };
 }
 
-export const noRun = (plan: Pick<PhasePlan, "mainSettled">) =>
-  plan.mainSettled.filter(({ how }) => how === "unvalidated").length;
+/**
+ * The counts a rollout shows, from one set: a fork whose membership is not read is neither done nor
+ * counted as having no run, and stays in the total when the phase is proved to hold it.
+ */
+export function shownCounts(
+  plan: Pick<PhasePlan, "counts" | "mainSettled" | "unread">,
+  held: ReadonlySet<string>,
+) {
+  const unread = new Set(plan.unread);
+  const settled = plan.mainSettled.filter(({ service }) => !unread.has(service));
+  const kept = plan.unread.filter((service) => held.has(service)).length;
+  return {
+    green: settled.length,
+    taking: plan.counts.taking + kept,
+    notRead: plan.counts.notRead - kept,
+    noRun: settled.filter(({ how }) => how === "unvalidated").length,
+  };
+}
 
 /** Why a start is refused in a thread whose rollout closed, and what to do instead. */
 export function endedRefusal(state: string, supersededBy?: string): string | undefined {
@@ -166,6 +182,5 @@ export function endedRefusal(state: string, supersededBy?: string): string | und
     return "This rollout was ended. Nothing more is sent from this thread. Plan rollout › on the Template tab opens a new thread that plans only what is left.";
   if (state === "superseded")
     return `This rollout was superseded${supersededBy ? ` by ${supersededBy.slice(0, 7)}` : ""}. Nothing more is sent from this thread. Start from the newer rollout's thread.`;
-  if (state === "done")
-    return "This rollout is done. Every fork is green on its commit, so nothing is left to start.";
+  if (state === "done") return "This rollout is done. Nothing is left to start.";
 }

@@ -185,6 +185,14 @@ describe("captured template merge checks", () => {
         "not approved yet",
       ],
       [
+        "review required, review history not read",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = undefined;
+        },
+        "review required · earlier approval not read",
+      ],
+      [
         "no bound approval",
         (i) => {
           i.proof.reviews = [];

@@ -332,7 +332,6 @@ it("adds what the phase reads to each row and keeps the board's own words", asyn
   await act(async () => fold?.click());
   expect(fold?.getAttribute("aria-expanded")).toBe("true");
   expect([...container.querySelectorAll(".rollout-note")].map((note) => note.textContent)).toEqual([
-    "merges after storage",
     "its own diff: also re-renders dependabot.yml",
   ]);
   expect(

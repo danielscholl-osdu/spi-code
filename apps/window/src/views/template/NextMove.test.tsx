@@ -246,7 +246,10 @@ it("marks the card for the rollout's selection, and opens no popover", async () 
 });
 
 it("offers Plan rollout and says Not rolled out while the host reads no phase sent", async () => {
-  const unsent = { threads: {}, commit: { sha: SHA, sent: false, rolledOut: false } };
+  const unsent = {
+    threads: {},
+    commit: { sha: SHA, sent: false, started: false, rolledOut: false },
+  };
   try {
     await tab.inState("today");
     await act(async () => threadStore.setState({ phaseRows: unsent }));
@@ -259,10 +262,17 @@ it("offers Plan rollout and says Not rolled out while the host reads no phase se
     await act(async () => threadStore.setState({ phaseRows: carried }));
     expect(tab.text(".template-next .template-thread-link")).toEqual(["Plan rollout ›"]);
     expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
-    const sending = { ...unsent, commit: { sha: SHA, sent: true, rolledOut: false } };
+    const sending = {
+      ...unsent,
+      commit: { sha: SHA, sent: true, started: true, rolledOut: false },
+    };
     await act(async () => threadStore.setState({ phaseRows: sending }));
     expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
-    const sent = { ...unsent, commit: { sha: SHA, sent: true, rolledOut: true } };
+    const ended = { ...unsent, commit: { sha: SHA, sent: false, started: true, rolledOut: false } };
+    await act(async () => threadStore.setState({ phaseRows: ended }));
+    expect(tab.text(".template-next .template-thread-link")).toEqual(["Plan rollout ›"]);
+    expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
+    const sent = { ...unsent, commit: { sha: SHA, sent: true, started: true, rolledOut: true } };
     await act(async () => threadStore.setState({ phaseRows: sent }));
     expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
   } finally {

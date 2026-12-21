@@ -6,6 +6,7 @@
  * environment leaves those in place of the window's, so the window project's setup file installs the window's.
  */
 export function installWebStorage(global: typeof globalThis = globalThis) {
+  if (typeof Storage === "undefined") return;
   for (const name of ["localStorage", "sessionStorage"] as const)
     if (!(global[name] instanceof Storage))
       Object.defineProperty(global, name, {

@@ -4170,9 +4170,11 @@ async function accepts(spec: AgreeCase, button: PhaseButton) {
     return false;
   }
 }
-async function agree(spec: AgreeCase) {
+async function agree(spec: AgreeCase, held?: (services: ReadonlySet<string>) => void) {
   const { host, threadId } = await agreeHost(spec);
   const view = host.rollouts(threadId).phase;
+  const phaseId = host.phases.latest(threadId);
+  held?.(new Set(phaseId ? host.phases.read(phaseId)?.targets.map((t) => t.service) : []));
   if (!view) throw new Error("Expected the rollout's phase.");
   const { chip, status, count, sidebar } = view;
   const counted = typeof count === "object" ? count : undefined;
@@ -4194,7 +4196,7 @@ async function agree(spec: AgreeCase) {
     const phaseId = host.phases.latest(threadId);
     expect(phaseId && host.phases.read(phaseId)?.state).toBe("paused");
   }
-  if (status?.working) expect(status.text).toMatch(/^(?:[1-9]|waiting on [1-9])/u);
+  if (status?.working) expect(status.text).toMatch(/^(?:[1-9]|waiting on [1-9]|waiting for )/u);
   if (sidebar.endsWith("all approved") || status?.text === "every pull request is approved.")
     expect(counted?.notRead).toBe(0);
   if (view.open && chip !== "Done") expect(status?.buttons.length).toBeGreaterThan(0);
@@ -4246,13 +4248,20 @@ it.each(Array.from({ length: 42 }, (_, seed) => seed))(
   "agrees with the host on 14 to 17 generated forks: seed %i",
   async (seed) => {
     const { kinds: picked, ...spec } = generated(seed);
-    const view = await agree(spec);
+    let held: ReadonlySet<string> = new Set();
+    const view = await agree(spec, (services) => {
+      held = services;
+    });
     const count = (kind: AgreeKind) => picked.filter((k) => k === kind).length;
+    // An unread fork the phase holds stays in the total.
+    const kept = spec.forks.filter(
+      ({ service }, at) => picked[at] === "unread" && held.has(service),
+    ).length;
     if (view.count !== "not read")
       expect(view.count).toEqual({
         green: count("green"),
-        taking: picked.length - count("nothing") - count("unread"),
-        notRead: count("unread"),
+        taking: picked.length - count("nothing") - count("unread") + kept,
+        notRead: count("unread") - kept,
       });
     if (spec.stage === "merge") expect(view.chip).toBe("Merging");
     if (spec.stage === "deliver" && !picked.includes("red")) expect(view.chip).toBe("Delivering");
@@ -4706,42 +4715,18 @@ type Step =
 const idle = "Waiting on GitHub · the next read decides.";
 it.each<["merge" | "deliver", Step, string]>([
   ["merge", "approved and unsent", idle],
-  [
-    "merge",
-    "with its answer still out",
-    "Working · waiting on 1 fork · merges the next when they pass.",
-  ],
-  [
-    "merge",
-    "accepted and not yet read",
-    "Working · waiting on 1 fork · merges the next when they pass.",
-  ],
+  ["merge", "with its answer still out", "Working · waiting on 1 fork."],
+  ["merge", "accepted and not yet read", "Working · waiting on 1 fork."],
   ["merge", "observed", "Working · 1 in CI on main · merges the next when they pass."],
-  [
-    "merge",
-    "observed beside one still out",
-    "Working · 1 in CI on main · waiting on 1 more · merges the next when they pass.",
-  ],
-  [
-    "merge",
-    "merged with main CI awaiting",
-    "Working · waiting on 1 fork · merges the next when they pass.",
-  ],
+  ["merge", "observed beside one still out", "Working · 1 in CI on main · waiting on 1 more."],
+  ["merge", "merged with main CI awaiting", "Working · waiting on 1 fork."],
   [
     "merge",
     "merged with main CI filtered",
-    "Working · waiting on 1 fork · merges the next when they pass.",
+    "Working · waiting for search's merge to settle · CI on main does not run for this change.",
   ],
-  [
-    "merge",
-    "merged with main CI absent",
-    "Working · waiting on 1 fork · merges the next when they pass.",
-  ],
-  [
-    "merge",
-    "unsent beside an unread history",
-    "Working · waiting on 1 fork · merges the next when they pass.",
-  ],
+  ["merge", "merged with main CI absent", "Working · waiting on 1 fork."],
+  ["merge", "unsent beside an unread history", "Working · waiting on 1 fork."],
   ["deliver", "approved and unsent", idle],
   ["deliver", "with its answer still out", `Working · ${deliverWaiting}`],
   ["deliver", "accepted and not yet read", `Working · ${deliverWaiting}`],

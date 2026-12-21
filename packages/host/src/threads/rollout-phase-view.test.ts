@@ -5,6 +5,14 @@ import type { PhaseReadResult, PhaseStartCard } from "@spi-code/contracts";
 import { type JobDetail, type PhasePlan, RecordingExec, type RolloutFork } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
+import {
+  approve,
+  legalMergedUnread,
+  mergedWithoutRun,
+  readAt,
+  rollout77e,
+  rolloutHarness,
+} from "../../test/rollout-1219.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
 import { readRolloutJobLog, rolloutToolOffers } from "../tools/rollout-phases.js";
@@ -36,7 +44,17 @@ const counts = (over: Partial<PhasePlan["counts"]> = {}): PhasePlan["counts"] =>
   ...over,
 });
 
-const plan = (over: Partial<PhasePlan> = {}): PhasePlan => ({
+// The planner lists each green fork in mainSettled. A test that names them passes its own.
+const plan = (over: Partial<PhasePlan> = {}): PhasePlan => {
+  const made = base(over);
+  if (over.mainSettled) return made;
+  const mainSettled = Array.from({ length: made.counts.green }, (_, i) => ({
+    service: `settled-${i}`,
+    how: "green" as const,
+  }));
+  return { ...made, mainSettled };
+};
+const base = (over: Partial<PhasePlan>): PhasePlan => ({
   send: [],
   waiting: [],
   waits: [],
@@ -55,6 +73,7 @@ const plan = (over: Partial<PhasePlan> = {}): PhasePlan => ({
   counts: counts(),
   mergeBatch: [],
   mainSettled: [],
+  unread: [],
   ...over,
 });
 
@@ -543,10 +562,35 @@ describe("the rollout thread's phase, line by line", () => {
     expect(view.plan).toEqual({
       change: "PR #318 Pin setup-java in validate.yml",
       takes: "14 forks, 3 more have nothing to take and are not in this rollout",
-      deploys: "yes, each pull request's checks and each merge use the shared environment",
+      deploys: "some steps use the shared environment",
       order: "partition first alone, then up to 5 at a time, search after storage and indexer",
       sync: SYNC,
     });
+  });
+
+  it("says each step uses the shared environment only when every fork's borrow is proved", () => {
+    const borrows = (run: boolean) =>
+      ({
+        pr: true,
+        merge: true,
+        run,
+        proved: { pr: true, merge: true, run: true },
+      }) as RolloutFork["borrow"];
+    const planned = (merge: boolean) =>
+      rolloutPhaseView(
+        input({
+          phase: undefined,
+          draft: { targets: 2, leftOut: 0, current: 0 },
+          forks: ["legal", "schema"].map((s, i) => ({
+            ...fork(s),
+            borrow: borrows(merge || i === 0),
+          })),
+        }),
+      ).plan?.deploys;
+    expect(planned(true)).toBe(
+      "yes, each pull request's checks and each merge use the shared environment",
+    );
+    expect(planned(false)).toBe("some steps use the shared environment");
   });
 
   it("says all at once, and no to the environment, when the order holds nothing back", () => {
@@ -822,6 +866,9 @@ describe("the rollout thread's phase, line by line", () => {
         plan: plan({
           word: "merging",
           mergeBatch: ["a", "b", "c", "d", "e"],
+          waiting: [
+            { target: t("f"), reason: { code: "batch", forks: ["a", "b", "c", "d", "e"] } },
+          ],
           counts: counts({ merged: 11, green: 8 }),
         }),
         forks: ["a", "b", "c", "d", "e"].map((s) =>
@@ -843,6 +890,7 @@ describe("the rollout thread's phase, line by line", () => {
       buttons: ["pause"],
       sync: SYNC,
     });
+    expect(view.rows.f).toEqual({ status: "waiting for this batch to settle" });
   });
 
   it("ends the line with the next sync only while the sync would change something", () => {
@@ -999,6 +1047,28 @@ describe("the rollout thread's phase, line by line", () => {
     expect(view.rows.search?.status).toBeUndefined();
   });
 
+  it("never calls a held fork that settled with no run green", () => {
+    const view = rolloutPhaseView(
+      input({
+        phase: {
+          id: "p2",
+          kind: "merge",
+          state: "active",
+          held: [{ service: "legal", stopId: "s1" }],
+        },
+        plan: plan({
+          word: "held",
+          mainSettled: [{ service: "legal", how: "unvalidated" }],
+          waiting: [{ target: t("schema"), reason: { code: "held", forks: ["legal"] } }],
+        }),
+        merges: ["schema"],
+      }),
+    );
+    expect(view.status?.text).toBe(
+      "legal settled on 3fa9c21 without CI on main · schema can merge.",
+    );
+  });
+
   it("pauses on a newer commit with no invented card", () => {
     const view = rolloutPhaseView(
       input({ plan: plan({ word: "stopped", gate: { code: "newer-commit", sha: NEWER } }) }),
@@ -1115,7 +1185,71 @@ describe("the rollout thread's phase, line by line", () => {
   });
 });
 
-describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI on main ignores the change", () => {
+describe("the 1219 read of 77e1a05: four forks settled with no run, legal approved", () => {
+  const minutes = (n: number) => +readAt - n * 60_000;
+  const rollout = async (
+    test: (h: ReturnType<typeof rolloutHarness>, f: ReturnType<typeof rollout77e>) => void,
+  ) => {
+    const f = rollout77e();
+    approve(f, "legal");
+    const h = rolloutHarness(f);
+    try {
+      test(h, f);
+    } finally {
+      await h.close();
+    }
+  };
+
+  it("plans and raises Merge from one read, counting the four as done with no run", () =>
+    rollout((h) => {
+      const view = h.view();
+      expect(view.count).toEqual({ green: 4, taking: 17, notRead: 0, noRun: 4 });
+      expect(view.plan).toMatchObject({ deploys: "not read", order: "not read" });
+      expect(view.plan?.takes).toMatch(/^17 forks, 4 already have /u);
+      const { draft, words } = h.raiseMerge();
+      expect(draft.targets.map(({ service }) => service)).toEqual(["legal"]);
+      expect(words.order).toBe("not-read");
+    }));
+
+  it("keeps legal in 17 and shows its merge after legal merged and before its read", () =>
+    rollout((h, f) => {
+      legalMergedUnread(f, h);
+      const view = h.view();
+      expect(view.count).toEqual({ green: 4, taking: 17, notRead: 0, noRun: 4 });
+      expect(view.sidebar).toBe("Merging · 4 of 17 merged");
+      expect(view.rows.legal).toMatchObject({
+        status: "merged · not read yet",
+        sent: true,
+        pr: { number: 115, url: "https://github.com/Azure/osdu-spi-legal/pull/115" },
+      });
+      expect(view.status).toMatchObject({ word: "Working", text: "waiting on 1 fork." });
+    }));
+
+  it("says legal's merge waits to settle with no CI run to pass", () =>
+    rollout((h, f) => {
+      const id = h.startMerge();
+      h.merged(id, "legal", minutes(6));
+      mergedWithoutRun(f, "legal", 5);
+      expect(h.view().status).toMatchObject({
+        word: "Working",
+        text: "waiting for legal's merge to settle · CI on main does not run for this change.",
+      });
+    }));
+
+  it("counts done and no run from one set until a full read after the send covers legal", () =>
+    rollout((h, f) => {
+      const id = h.startMerge();
+      h.merged(id, "legal", minutes(16));
+      mergedWithoutRun(f, "legal", 15);
+      const fenced = h.view();
+      expect(fenced.count).toEqual({ green: 4, taking: 17, notRead: 0, noRun: 4 });
+      expect(fenced.status?.text).toBe("waiting on 1 fork.");
+      f.facts.sweep = { at: new Date(minutes(2)).toISOString(), ms: 90_000, calls: 1, errors: 0 };
+      expect(h.view().count).toEqual({ green: 5, taking: 17, notRead: 0, noRun: 5 });
+    }));
+});
+
+describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit with no run, 13 open, CI on main ignores the change", () => {
   const R = "77e1a05".padEnd(40, "0");
   const HAVE = ["partition", "entitlements", "crs-catalog", "crs-conversion"];
   const OPEN = [
@@ -1145,12 +1279,20 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
     });
   const forks = (merged: readonly string[] = []) => [
     ...[...HAVE, ...merged].map((service) =>
-      fork(service, { mainMarker: R, latestMerge: { at: SYNC, number: 1, url: "", sha: R } }),
+      fork(service, {
+        mainMarker: R,
+        latestMerge: {
+          at: SYNC,
+          number: OPEN.includes(service) ? number(service) : 1,
+          url: "",
+          sha: R,
+        },
+      }),
     ),
     ...OPEN.filter((s) => !merged.includes(s)).map((s) => fork(s, { pr: approved(s) })),
   ];
   const settled = (merged: readonly string[]) => [
-    ...HAVE.map((service) => ({ service, how: "green" as const })),
+    ...HAVE.map((service) => ({ service, how: "unvalidated" as const })),
     ...merged.map((service) => ({ service, how: "unvalidated" as const })),
   ];
   const at = (merged: readonly string[], over: Partial<PhasePlan> = {}) =>
@@ -1186,24 +1328,11 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
   const FIRST = ["legal", "schema", "file", "storage", "indexer"];
   const sendNext = (services: readonly string[]) => services.map((service) => t(service));
 
-  it("plans before any phase: the forks it takes, the ones that have it, and no unread sync", () => {
-    const view = rolloutPhaseView(
-      shape({
-        phase: undefined,
-        plan: at([], { word: "reviews" }),
-        draft: { targets: 0, leftOut: 17, current: 0 },
-        sync: "not-read",
-      }),
-    );
-    expect(view.plan?.takes).toBe("17 forks, 4 already have 77e1a05");
-    expect(view.plan).not.toHaveProperty("sync");
-  });
-
   it("counts no fork green whose merge ran no CI on main", () => {
     const view = rolloutPhaseView(
       shape({ phase: mergePhase(), plan: at(FIRST), forks: forks(FIRST) }),
     );
-    expect(view.count).toEqual({ green: 9, taking: 17, notRead: 0, noRun: 5 });
+    expect(view.count).toEqual({ green: 9, taking: 17, notRead: 0, noRun: 9 });
   });
 
   it("ends Done with every fork on the commit and where CI on main did not run", () => {
@@ -1219,7 +1348,7 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
       }),
     );
     expect(view.end?.words).toBe(
-      "All 17 forks have 77e1a05. CI on main did not run for this change on 13. Started 10:00, finished 10:30.",
+      "All 17 forks have 77e1a05. CI on main did not run for this change on 17. Started 10:00, finished 10:30.",
     );
   });
 
@@ -1233,7 +1362,7 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
       }),
     );
     expect(ended.end?.words).toBe(
-      "Ended at 10:47. 9 of 17 done on 77e1a05. CI on main did not run for this change on 5. Open pull requests stay open on GitHub. Plan rollout › on the Template tab plans what is left in a new thread.",
+      "Ended at 10:47. 9 of 17 done on 77e1a05. CI on main did not run for this change on 9. Open pull requests stay open on GitHub. Plan rollout › on the Template tab plans what is left in a new thread.",
     );
     const superseded = rolloutPhaseView(
       shape({
@@ -1243,7 +1372,7 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
       }),
     );
     expect(superseded.end?.words).toBe(
-      "Superseded by 8be41d0. 9 of 17 done on 77e1a05. CI on main did not run for this change on 5. The table shows what was left.",
+      "Superseded by 8be41d0. 9 of 17 done on 77e1a05. CI on main did not run for this change on 9. The table shows what was left.",
     );
   });
 
@@ -1348,9 +1477,10 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
         off: ["SPI_CODE_ROLLOUT"],
       }),
     );
-    expect(view.status?.text).toBe(
-      "nothing can start until GitHub shows more · SPI_CODE_ROLLOUT=0 turns merging off.",
-    );
+    expect(view.status).toMatchObject({
+      word: "Merging is off",
+      text: "SPI_CODE_ROLLOUT=0.",
+    });
     const both = rolloutPhaseView(
       shape({
         phase: undefined,
@@ -1358,9 +1488,10 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI 
         off: ["SPI_CODE_SYNC_TEMPLATE", "SPI_CODE_ROLLOUT"],
       }),
     );
-    expect(both.status?.text).toMatch(
-      / · SPI_CODE_SYNC_TEMPLATE=0 turns delivery off · SPI_CODE_ROLLOUT=0 turns merging off\.$/u,
-    );
+    expect(both.status).toMatchObject({
+      word: "Delivery is off",
+      text: "SPI_CODE_SYNC_TEMPLATE=0 · Merging is off · SPI_CODE_ROLLOUT=0.",
+    });
   });
 
   it("is rolled out only when every fork has the commit", () => {
@@ -1500,14 +1631,22 @@ describe("the Template tab's commit", () => {
     expect(templateCommit(model([fork("legal")]), undefined)).toEqual({
       sha: SHA,
       sent: false,
+      started: false,
       rolledOut: false,
     });
     expect(templateCommit(model([fork("legal")]), "not-approved")).toMatchObject({
       sent: false,
+      started: false,
       rolledOut: false,
     });
     expect(templateCommit(model([fork("legal")]), "paused")).toMatchObject({
       sent: true,
+      started: true,
+      rolledOut: false,
+    });
+    expect(templateCommit(model([fork("legal")]), "ended")).toMatchObject({
+      sent: false,
+      started: true,
       rolledOut: false,
     });
     expect(templateCommit(model([fork("legal", { pr: pr() })]), undefined)).toMatchObject({
@@ -1516,6 +1655,7 @@ describe("the Template tab's commit", () => {
     expect(templateCommit(model([fork("legal", { mainMarker: SHA })]), undefined)).toEqual({
       sha: SHA,
       sent: false,
+      started: false,
       rolledOut: true,
     });
     expect(

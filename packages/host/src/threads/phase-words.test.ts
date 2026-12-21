@@ -33,7 +33,7 @@ it("says why a start is refused once the rollout closed and what to do", () => {
   expect(endedRefusal("superseded", "8be41d0aaaa")).toBe(
     "This rollout was superseded by 8be41d0. Nothing more is sent from this thread. Start from the newer rollout's thread.",
   );
-  expect(endedRefusal("done")).toMatch(/^This rollout is done\./);
+  expect(endedRefusal("done")).toBe("This rollout is done. Nothing is left to start.");
   expect(endedRefusal("paused")).toBeUndefined();
 });
 

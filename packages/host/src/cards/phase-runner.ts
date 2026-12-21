@@ -19,7 +19,7 @@ import {
   toCrons,
 } from "@spi-code/core";
 import { z } from "zod";
-import { allApproved, leftOutSentence, noRun } from "../threads/phase-words.js";
+import { allApproved, leftOutSentence, shownCounts } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
 import {
@@ -841,7 +841,11 @@ export class PhaseRunner {
       return;
     }
     if (!plan.finished && plan.word !== "done") return;
-    const { green, taking, toReview, merged, approved } = plan.counts;
+    const { toReview, merged, approved } = plan.counts;
+    const { green, taking, noRun } = shownCounts(
+      plan,
+      new Set(phase.targets.map(({ service }) => service)),
+    );
     const quiet = (n: number) => (n ? ` CI on main did not run for this change on ${n}.` : "");
     if (plan.word === "done") {
       const sha = phase.commit.sha.slice(0, 7);
@@ -852,8 +856,8 @@ export class PhaseRunner {
       this.phases.note(
         id,
         "merge-done",
-        noRun(plan)
-          ? `Rollout done. ${green === 1 ? "1 fork has" : `All ${green} forks have`} ${sha}${after}.${quiet(noRun(plan))}`
+        noRun
+          ? `Rollout done. ${green === 1 ? "1 fork has" : `All ${green} forks have`} ${sha}${after}.${quiet(noRun)}`
           : `Rollout done. ${green === 1 ? "1 fork is" : `All ${green} forks are`} ${merged === green ? "merged and " : ""}green on ${sha}${after}.`,
         "done",
         {},
@@ -881,7 +885,7 @@ export class PhaseRunner {
       this.phases.note(
         id,
         "merge-held",
-        `Nothing more can be merged. ${green} of ${taking} ${noRun(plan) ? "done" : "green"} on ${phase.commit.sha.slice(0, 7)}.${quiet(noRun(plan))}${who}`,
+        `Nothing more can be merged. ${green} of ${taking} ${noRun ? "done" : "green"} on ${phase.commit.sha.slice(0, 7)}.${quiet(noRun)}${who}`,
         "done",
       );
     }

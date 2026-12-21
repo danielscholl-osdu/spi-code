@@ -148,6 +148,8 @@ export interface PhasePlan {
   waitsOn?: { service: string; stage: boolean }[];
   finishable: boolean;
   mainSettled: { service: string; how: "green" | "unvalidated" }[];
+  /** Forks whose membership in this rollout is not read. */
+  unread: string[];
   counts: {
     taking: number;
     notRead: number;
@@ -883,6 +885,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   return {
     send, waiting, word, gate: showNewer ?? gate, stops, allStops,
     finished: finished && !showNewer, order: applies, counts, mainSettled, waits, finishable,
+    unread: facts.flatMap((f) => f.member === "not-read" ? [f.fork.service] : []),
     mergeBatch: phase.kind === "merge" ? [...batch] : [],
     ...(displayWaits ? {
       waitsOn: [...displayWaits].map((service) => ({ service, stage: staged.has(service) })),

@@ -1,0 +1,605 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type Card,
+  CardSchema,
+  type PhaseStartCard,
+  TemplateProjectionSchema,
+  type ViewSnapshot,
+} from "@spi-code/contracts";
+import {
+  buildModel,
+  createContext,
+  emptyFacts,
+  type Facts,
+  type FleetFacts,
+  fleetOf,
+  type GithubFacts,
+  type LifecycleRun,
+  placesOf,
+  projectTemplateMerges,
+  type RunFact,
+  SWEEP_MS,
+  type SweepReads,
+  TEMPLATE_REPO,
+  type TemplateFacts,
+} from "@spi-code/core";
+import { ThreadEngine } from "@spi-code/threads";
+import { expect } from "vitest";
+import { mergeArgv } from "../src/cards/merge-pr-send.js";
+import { type PhaseEvidence, phaseDraft, phaseEvidence } from "../src/cards/phase-evidence.js";
+import { PhaseRunner } from "../src/cards/phase-runner.js";
+import { type PhaseDraft, PhaseStore, phaseBlocksSettlement } from "../src/cards/phase-store.js";
+import { CardStore } from "../src/cards/store.js";
+import { openStore } from "../src/store/open.js";
+import type { SavedSweep } from "../src/threads/context/sweep.js";
+import { endedRefusal, phaseWords } from "../src/threads/phase-words.js";
+import { projectRolloutBoards } from "../src/threads/rollout-board.js";
+import { phaseViews } from "../src/threads/rollout-phase-view.js";
+
+// A green env-refresh that cleared maintenance, from the rib's capture, so the environment reads free.
+const greenRefresh = (
+  JSON.parse(
+    readFileSync(
+      new URL("../../core/test/fixtures/rib-59d6895/facts.json", import.meta.url),
+      "utf8",
+    ),
+  ) as { lifecycle: { data: { refresh: LifecycleRun[] } } }
+).lifecycle.data.refresh.find(({ id }) => id === 38177432359) as LifecycleRun;
+
+export const captured = JSON.parse(
+  readFileSync(new URL("./fixtures/rollout-board-1219.json", import.meta.url), "utf8"),
+) as {
+  sweptAt: string;
+  services: { id: string; repo: string }[];
+  lanes: number;
+  github: GithubFacts;
+  template: TemplateFacts;
+  reads: SweepReads & Required<Pick<SweepReads, "github" | "template" | "fleet">>;
+  vars: FleetFacts["vars"];
+  cards: unknown;
+};
+
+export function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error("Rollout capture is incomplete");
+  return value;
+}
+
+export const target = "77e1a059ac7e9e433bc0d97409e54cfb040c0c65";
+export const first = "first-thread";
+export const second = "second-thread";
+export const catalog = "Azure/osdu-spi-crs-catalog";
+export const now = new Date(captured.sweptAt);
+export const old = new Date(now.getTime() - 3 * SWEEP_MS).toISOString();
+export const context = createContext({
+  fleet: fleetOf(captured.services.map((fork) => ({ ...fork, upstream: "" }))),
+  rollout: {
+    lanes: captured.lanes,
+    ordering: [{ service: "search", after: ["storage", "indexer"] }],
+  },
+  clock: { now: () => now },
+});
+
+export function expectNotRead(row: { group: string; action?: string | undefined }) {
+  expect(row.group).toBe("Not read");
+  expect(row.action).toBeUndefined();
+}
+
+export function fixture(projectionContext = context) {
+  const seed = structuredClone(captured);
+  const { github, template, reads } = seed;
+  for (const repo of Object.values(github.repos)) {
+    repo.prs = github.lists?.[repo.repo]?.pullRequests.data?.rows ?? [];
+    repo.pastPrs ??= [];
+  }
+  reads.fleet = [
+    ...reads.fleet,
+    {
+      source: TEMPLATE_REPO,
+      object: ".github/fleet/rollout.json",
+      observedAt: captured.sweptAt,
+      completeness: { kind: "complete" },
+    },
+  ];
+  const deltaReads = new Set(
+    Object.values(template.proofs ?? {}).flatMap(({ reads }) => reads.delta),
+  );
+  reads.template = reads.template.map((read) =>
+    deltaReads.has(read.object) ? { ...read, observedAt: captured.sweptAt } : read,
+  );
+  const facts: Facts = {
+    ...emptyFacts(),
+    github: { data: github },
+    template: { data: template },
+    fleet: {
+      data: {
+        vars: seed.vars,
+        rollout: JSON.stringify({ schema: 1, ...projectionContext.rollout }),
+      },
+    },
+  };
+  const cards = CardSchema.array().parse(seed.cards);
+  const liveRepos = new Set<string>();
+  const findCard = () =>
+    required(
+      cards.find(
+        ({ target, state }) =>
+          target.repo.toLowerCase() === catalog.toLowerCase() && state === "applied",
+      ),
+    );
+  const project = (
+    threadId = first,
+    forks = context.fleet.forks,
+    templateThread = false,
+    rollout?: string,
+  ) => {
+    for (const repo of Object.values(github.repos)) {
+      const list = github.lists?.[repo.repo]?.pullRequests.data;
+      repo.prs = list?.rows ?? [];
+      if (list?.total !== undefined) repo.openPrs = list.total;
+    }
+    return projectRolloutBoards({
+      cards,
+      threadId,
+      templateThread,
+      rollout,
+      forks,
+      laneRoom: { available: 5, cap: 5 },
+      sweep: { facts, context: projectionContext, reads },
+      readAt: captured.sweptAt,
+      liveRepos,
+    });
+  };
+  const board = (threadId = first) => required(project(threadId)[0]);
+  const row = (service = "crs-catalog") =>
+    required(board().rows.find((item) => item.service === service));
+  const mergeCheck = (repo = catalog, model?: Parameters<typeof projectTemplateMerges>[4]) =>
+    required(
+      projectTemplateMerges(facts, projectionContext, reads, +now, model).pullRequests.find(
+        (item) => item.repo === repo,
+      ),
+    );
+  const tabRow = (
+    service = "crs-catalog",
+    visualModel = buildModel(facts, now, { reads }, projectionContext),
+  ) => {
+    const visual = placesOf({
+      readings: [],
+      items: [],
+      areas: [],
+      source: { model: visualModel, facts, reads, context: projectionContext },
+    }).find(({ place }) => place === "engineering")?.visual;
+    if (visual?.kind !== "rollout") throw new Error("Template projection is incomplete");
+    const projection = TemplateProjectionSchema.parse(visual.projection);
+    return required(
+      projection.todo?.rows.find(
+        (row) => row.name === service || row.members?.some((member) => member.service === service),
+      ),
+    );
+  };
+  const pull = (repo = catalog) => required(github.lists?.[repo]?.pullRequests.data);
+  const opened = structuredClone(github.lists);
+  // A pull request merged since the capture is still the one it opened.
+  const pullFor = (repo = catalog) =>
+    required(
+      [...pull(repo).rows, ...(opened?.[repo]?.pullRequests.data?.rows ?? [])].find(({ head }) =>
+        head.startsWith("template-sync/"),
+      ),
+    );
+  const proof = (repo = catalog) => required(template.proofs?.[`${repo}#${pullFor(repo).number}`]);
+  return {
+    board,
+    cards,
+    deltaReads,
+    facts,
+    findCard,
+    github,
+    liveRepos,
+    mergeCheck,
+    project,
+    proof,
+    pull,
+    pullFor,
+    reads,
+    row,
+    tabRow,
+    template,
+  };
+}
+
+export const conversion = "Azure/osdu-spi-crs-conversion";
+export const older = "831a536cfae6cf9599a40386579ded2c6545689f";
+export const mergeSha = "706dcda".padEnd(40, "1");
+
+export function mergeCard(
+  input: ReturnType<typeof fixture>,
+  repo = catalog,
+  commit = target,
+): Card {
+  const pr = input.pullFor(repo);
+  return {
+    id: `merge-${pr.number}`,
+    tool: "merge_pr",
+    threadId: first,
+    tier: "change",
+    state: "pending",
+    target: { repo, label: `${repo}#${pr.number}` },
+    bindings: [
+      { name: "templateCommit", value: commit },
+      { name: "templateTarget", value: commit },
+      { name: "headSha", value: pr.headSha },
+    ],
+    args: { number: pr.number },
+  };
+}
+
+export type Fixture = ReturnType<typeof fixture>;
+
+export function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = captured.sweptAt) {
+  const pr = f.pullFor(repo);
+  const list = f.pull(repo);
+  list.rows = list.rows.filter(({ number }) => number !== pr.number);
+  list.total = list.rows.length;
+  const repository = required(f.github.repos[repo]);
+  repository.marker = target;
+  repository.prs = list.rows;
+  repository.openPrs = list.total;
+  const lists = required(f.github.lists?.[repo]);
+  lists.pastPrs = {
+    read: { ...lists.pullRequests.read, object: `repos/${repo}/pulls?state=closed` },
+    data: {
+      rows: [
+        {
+          ...pr,
+          mergedAt,
+          mergeSha: sha,
+          ...(pr.headMarker ? { templateCommit: pr.headMarker } : {}),
+        },
+      ],
+      total: 1,
+    },
+  };
+}
+
+export function recordMain(
+  f: Fixture,
+  repo: string,
+  sha: string,
+  status: string,
+  conclusion?: string,
+) {
+  const run: RunFact = {
+    id: 123,
+    name: "Build",
+    path: ".github/workflows/build.yml",
+    event: "push",
+    status,
+    ...(conclusion ? { conclusion } : {}),
+    createdAt: captured.sweptAt,
+    updatedAt: captured.sweptAt,
+    branch: "main",
+    sha,
+    title: "Template merge",
+    attempt: 1,
+    url: `https://github.com/${repo}/actions/runs/123`,
+  };
+  f.facts.runs = {
+    at: captured.sweptAt,
+    data: { ...f.facts.runs.data, [repo]: { main: [run], template: [], cascade: [], sync: [] } },
+  };
+  f.reads.runs = [
+    ...(f.reads.runs ?? []),
+    {
+      source: repo,
+      object: "fork-runs",
+      observedAt: captured.sweptAt,
+      completeness: { kind: "complete" },
+    },
+  ];
+  return run;
+}
+
+/** What `parseValidation` reads from the forks' validate.yml (core/test/fixtures/validation/validate-1210.yml). */
+export const validate1210 = {
+  pushIgnore: [
+    ".github/workflows/**",
+    ".github/template-workflows/**",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/actions/**",
+    ".github/*.md",
+    ".github/*.json",
+    ".github/*.yml",
+    ".github/*.yaml",
+    ".github/.template-sync-commit",
+    ".vscode/**",
+    "docs/**",
+    "**.md",
+    "**.txt",
+  ],
+  configRegex: "^(\\.github/|devops/|docs/|\\.)|\\.md$",
+  never: [".mvn/", ".spi/"],
+  legal: ["LICENSE", "NOTICE", "NOTICE-OSDU-SPI"],
+  pushBorrowsConfigOnly: false,
+};
+
+/** A minute after the sweep, when the thread reads it: every read is in the past. */
+export const readAt = new Date(now.getTime() + 60_000);
+export const readContext = createContext({
+  fleet: context.fleet,
+  rollout: required(context.rollout),
+  clock: { now: () => readAt },
+});
+
+/** The merge commits the 77e1a05 rollout recorded, by fork. */
+export const merged77e = {
+  partition: "8fbe505".padEnd(40, "0"),
+  entitlements: "809f2d8".padEnd(40, "0"),
+  "crs-catalog": "706dcda".padEnd(40, "0"),
+  "crs-conversion": "eec0f26".padEnd(40, "0"),
+  legal: "cd20848".padEnd(40, "0"),
+} as const;
+
+const repoOf = (service: string) => `Azure/osdu-spi-${service}`;
+const templateRead = (object: string) => ({
+  source: TEMPLATE_REPO,
+  object,
+  observedAt: captured.sweptAt,
+  completeness: { kind: "complete" as const },
+});
+
+/** Main's run history for a fork, read whole: no run on main since the merge. */
+export function noMainRun(f: Fixture, repo: string) {
+  f.facts.runs = {
+    at: captured.sweptAt,
+    data: { ...f.facts.runs.data, [repo]: { main: [], template: [], cascade: [], sync: [] } },
+  };
+  f.reads.runs = [
+    ...(f.reads.runs ?? []),
+    {
+      source: repo,
+      object: "fork-runs",
+      observedAt: captured.sweptAt,
+      completeness: { kind: "complete" },
+    },
+  ];
+}
+
+/**
+ * A template merge the forks' own path filter keeps off CI on main, as the collector proves it: the
+ * merge's push delta, the validate.yml it ran, and a whole run history with no run since.
+ */
+export function mergedWithoutRun(
+  f: Fixture,
+  service: string,
+  minutesAgo: number,
+  sha: string = required(merged77e[service as keyof typeof merged77e]),
+) {
+  const repo = repoOf(service);
+  const pr = f.pullFor(repo);
+  const files = f.proof(repo).delta?.map(({ path }) => ({ path })) ?? [];
+  recordMerge(f, repo, sha, new Date(readAt.getTime() - minutesAgo * 60_000).toISOString());
+  const rules = `borrow:${repo}:rules:${sha}`;
+  const delta = `borrow:${repo}:merge:${sha}`;
+  f.template.borrow = {
+    ...f.template.borrow,
+    [repo]: {
+      forkHead: required(f.github.repos[repo]?.head).sha,
+      merge: { number: pr.number, sha, files, rules: validate1210, reads: { rules, delta } },
+    },
+  };
+  f.reads.template = [...f.reads.template, templateRead(rules), templateRead(delta)];
+  noMainRun(f, repo);
+}
+
+/** The 1219 read with the four forks already on 77e1a05 merged and settled with no run. */
+export function rollout77e() {
+  const f = fixture(readContext);
+  for (const service of ["partition", "entitlements", "crs-catalog", "crs-conversion"] as const)
+    mergedWithoutRun(f, service, 60);
+  for (const { repo } of context.fleet.forks)
+    required(f.github.repos[repo]).syncCrons = ["0 2 * * *"];
+  f.facts.lifecycle = {
+    at: captured.sweptAt,
+    data: { refresh: [greenRefresh], upgrade: [], sweeper: [], reset: [] },
+  };
+  const at = new Date(readAt.getTime() - 20_000).toISOString();
+  f.facts.rolloutRead = {
+    at,
+    templateMain: target,
+    forks: Object.fromEntries(
+      context.fleet.forks.map(({ repo }) => [
+        repo,
+        {
+          repo,
+          slot: "2026-12-19T02:00:00.000Z",
+          readAt: at,
+          scheduledRun: "ended" as const,
+          checksEnded: true,
+        },
+      ]),
+    ),
+  };
+  return f;
+}
+
+/** An approval at the pull request's head by a member, as GitHub records it. */
+export function approve(f: Fixture, service: string) {
+  const repo = repoOf(service);
+  const pr = f.pullFor(repo);
+  pr.reviewDecision = "APPROVED";
+  pr.mergeState = "UNSTABLE";
+  const proof = f.proof(repo);
+  proof.reviews = [
+    ...(proof.reviews ?? []),
+    { headSha: pr.headSha, state: "APPROVED", reviewer: 26447046, authorAssociation: "MEMBER" },
+  ];
+}
+
+const readsNothing = {
+  runText: async () => ({ ok: false as const, error: "not read", code: null }),
+  runJSON: async () => ({ ok: false as const, error: "not read", code: null }),
+};
+const utc = (at: number) => new Date(at).toISOString().slice(11, 16);
+
+/**
+ * The rollout thread as the host runs it, on a store in a temporary folder: the phase store, the card
+ * store and the phase runner's plan, read from the fixture's facts each time a view is asked for.
+ */
+export function rolloutHarness(f: Fixture) {
+  const dir = mkdtempSync(join(tmpdir(), "spi-1219-"));
+  const db = openStore(join(dir, "host.sqlite"));
+  let phases: PhaseStore | undefined;
+  const engine = new ThreadEngine<never>(db, {
+    runtime: { run: async () => {} },
+    workspace: { resolve: () => ({ cwd: "." }) },
+    context: { prepare: () => ({ instructions: "", attachments: [] }) },
+    tools: { offer: () => [] },
+    blocksSettlement: (id) => phases?.blocksSettlement(id) ?? phaseBlocksSettlement(db, id, true),
+  });
+  const store = new PhaseStore(db, engine, true, undefined, () => +readAt);
+  phases = store;
+  const cards = new CardStore(db, engine, undefined, undefined, undefined, true);
+  const runner = new PhaseRunner(
+    store,
+    cards,
+    readsNothing,
+    new AbortController().signal,
+    () => {},
+  );
+  const saved = (): SavedSweep => ({
+    view: { sweptAt: captured.sweptAt } as ViewSnapshot,
+    reads: {},
+    actionEvidence: { facts: f.facts, context: readContext, reads: f.reads },
+    inspect: async () => undefined,
+  });
+  const project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
+    runner.view(evidence, phase);
+  const offer = (threadId: string, kind: PhaseDraft["kind"], evidence: PhaseEvidence) => {
+    const last = store.latest(threadId);
+    const closed = last ? store.read(last) : undefined;
+    const ended = closed && endedRefusal(closed.state, closed.supersededBy);
+    if (ended) return { refusal: ended };
+    const live = store.livePhases().some(({ id }) => {
+      const phase = store.read(id);
+      return !!phase && phase.commit.sha === target && phase.state !== "finished";
+    });
+    if (live) return { refusal: "This rollout already has a live phase." };
+    const computed = phaseDraft(evidence, target, kind, store, project);
+    return computed ? { ...computed, free: computed.draft.targets } : { refusal: "Not proved." };
+  };
+  let off: string[] = [];
+  const views = phaseViews({
+    savedSweep: saved,
+    store,
+    project,
+    offer,
+    singles: () => new Map(),
+    needsRead: (evidence) => runner.needsRead(evidence),
+    reservation: (repo) => store.reservation(repo)?.commit,
+    pendingCard: () => false,
+    events: (id) => engine.eventsSince(id, 0),
+    threads: () => engine.list(),
+    clock: utc,
+    off: () => off,
+  });
+  const threadId = engine.create({ scope: "template", rollout: target });
+  const words = (card: PhaseStartCard) => {
+    const evidence = phaseEvidence(saved());
+    const phase = { ...required(store.read(card.id)), state: "active" as const };
+    phase.authorization ??= { by: "You", at: +readAt };
+    const { plan, crons } = project(evidence, phase);
+    return phaseWords({
+      card,
+      plan,
+      modelRead: !!evidence?.model,
+      crons,
+      now: readAt,
+      marker: (service) =>
+        evidence?.model?.forks.find((fork) => fork.service === service)?.phaseEvidence?.pr
+          ?.headMarker,
+      ...(evidence?.model ? { forks: evidence.model.forks } : {}),
+    });
+  };
+  /** Raises the Merge card on this read, as Start merging does, and returns it with its words. */
+  const raiseMerge = () => {
+    const evidence = phaseEvidence(saved());
+    const drawn = required(phaseDraft(evidence, target, "merge", store, project));
+    const card = store.raise(threadId, drawn.draft, drawn.stops);
+    return { card, draft: drawn.draft, words: words(card) };
+  };
+  const startMerge = () => {
+    const { card, draft } = raiseMerge();
+    store.decide(
+      { threadId, phaseId: card.id, confirmation: `merge ${draft.targets.length}` },
+      draft,
+      "You",
+    );
+    return card.id;
+  };
+  /** The send the phase runner records for one named pull request, and GitHub's answer. */
+  const merged = (phaseId: string, service: string, sendEndedAt: number) => {
+    const card = required(store.get(phaseId));
+    if (card.kind !== "merge") throw new Error("Not a merge phase.");
+    const named = required(card.targets.find((t) => t.service === service));
+    const pr = f.proof(named.repo);
+    const mergePr = {
+      repo: named.repo,
+      number: named.number,
+      headSha: named.headSha,
+      baseSha: pr.baseSha,
+    };
+    store.recordIntent(phaseId, service, {
+      tool: "merge_pr",
+      templateMain: target,
+      intentAt: sendEndedAt - 1_000,
+      accountId: "26447046",
+      argv: mergeArgv(mergePr),
+      bindings: [{ name: "templateCommit", value: target }],
+      mergePr,
+    });
+    store.recordResult(phaseId, service, {
+      state: "applied",
+      receipt: { exitCode: 0, sendEndedAt },
+    });
+  };
+  const close = async () => {
+    await engine.shutdown();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  return {
+    threadId,
+    store,
+    engine,
+    saved,
+    raiseMerge,
+    startMerge,
+    merged,
+    view: () => required(views.view(threadId, target)),
+    snapshot: () => required(views.snapshot(threadId, target)),
+    rows: () => views.rows(),
+    board: () => required(f.project(threadId, context.fleet.forks, true, target)[0]),
+    setOff: (names: string[]) => {
+      off = names;
+    },
+    close,
+  };
+}
+
+/** The maintainer's second screenshot: legal merged by this app and GitHub's list of past pull requests kept from the earlier read. */
+export function legalMergedUnread(f: Fixture, h: ReturnType<typeof rolloutHarness>) {
+  const legal = "Azure/osdu-spi-legal";
+  const id = h.startMerge();
+  h.merged(id, "legal", +readAt - 30_000);
+  recordMerge(f, legal, merged77e.legal, new Date(+readAt - 20_000).toISOString());
+  const lists = required(f.github.lists?.[legal]);
+  lists.pastPrs = {
+    read: { ...required(lists.pastPrs).read, retainedFrom: captured.sweptAt },
+    data: { rows: [], total: 0 },
+  };
+  return id;
+}

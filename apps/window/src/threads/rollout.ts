@@ -89,8 +89,9 @@ export interface Rollout {
   done: boolean;
   /** The rollout thread's phase, which the host projects behind the rollout phases flag. */
   phase?: PhaseChip;
-  /** Whether a phase was sent for the commit, and whether every fork has it on main. */
+  /** Whether a phase was sent for the commit, whether one ever started, and whether every fork has it on main. */
   sent?: boolean;
+  started?: boolean;
   rolledOut?: boolean;
 }
 
@@ -173,7 +174,9 @@ export function useRollout(
     rollout: {
       ...rollout,
       ...(phase ? { progress: phase.words, phase: phase.chip } : {}),
-      ...(commit ? { sent: commit.sent, rolledOut: commit.rolledOut } : {}),
+      ...(commit
+        ? { sent: commit.sent, started: commit.started, rolledOut: commit.rolledOut }
+        : {}),
     },
     thread,
   };

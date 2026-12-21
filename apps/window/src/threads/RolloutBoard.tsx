@@ -58,13 +58,27 @@ function nextSyncWords(sync: string) {
   return `${dayClock(at)}${ahead > 0 ? `, in ${until(ahead)}` : ""}. It opens a pull request on every fork that has none, all at once, and rebuilds every open one, which dismisses its approval and runs its checks again.`;
 }
 
+/** The parts of a board reason that promise a merge, which only the phase may promise. */
+function unpromised(text: string | undefined, by: string) {
+  const kept = text?.split(by).filter((part) => !part.startsWith("merges after "));
+  return kept?.length ? kept.join(by) : undefined;
+}
+
 /** The board's row with what the phase adds: its own status, who approved, a note. */
-function withPhase(row: RolloutBoardRow, phase: RolloutPhaseView): RolloutBoardRow {
+function withPhase(given: RolloutBoardRow, phase: RolloutPhaseView): RolloutBoardRow {
+  const { after: _, reason: said, status: shown, ...rest } = given;
+  const reason = unpromised(said, ". ");
+  const kept = shown && (unpromised(shown, " · ") ?? "held");
+  const row = { ...rest, ...(reason ? { reason } : {}), ...(kept ? { status: kept } : {}) };
   const words = phase.rows[row.service];
   if (!words) return row;
   if (words.sent) {
-    const { action: _, ...rest } = row;
-    return { ...rest, ...(words.status ? { status: words.status } : {}) };
+    const { action: __, ...left } = row;
+    return {
+      ...left,
+      ...(words.status ? { status: words.status } : {}),
+      ...(words.pr ? { pr: words.pr } : {}),
+    };
   }
   const status =
     words.status ??
@@ -349,7 +363,7 @@ export function RolloutBoard({
   const rows = brief ? board.rows.filter((row) => needsYou(row, live)) : board.rows;
   const drawn = lines(rows, live, phase);
   const lanes =
-    board.rows.some(({ after }) => after?.length) && typeof board.laneRoom === "object"
+    given.rows.some(({ after }) => after?.length) && typeof board.laneRoom === "object"
       ? `lane room ${board.laneRoom.available} of ${board.laneRoom.cap}`
       : undefined;
   const open = sha ? () => openRollout(sha) : undefined;

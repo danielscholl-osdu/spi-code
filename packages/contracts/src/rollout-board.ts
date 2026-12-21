@@ -136,6 +136,8 @@ export const RolloutPhaseViewSchema = z.strictObject({
       same: z.string().optional(),
       run: url.optional(),
       sent: z.literal(true).optional(),
+      /** The pull request a sent merge took, shown until a read covers it. */
+      pr: z.strictObject({ number: z.int().positive(), url }).optional(),
     }),
   ),
   end: z.strictObject({ words: z.string(), supersededBy: sha.optional() }).optional(),
@@ -145,7 +147,9 @@ export type RolloutPhaseView = z.infer<typeof RolloutPhaseViewSchema>;
 /** A rollout thread's sidebar words, and whether anything was sent for the Template tab's commit. */
 export const PhaseRowsSchema = z.strictObject({
   threads: z.record(z.string(), z.strictObject({ chip: PhaseChipSchema, words: z.string() })),
-  commit: z.strictObject({ sha, sent: z.boolean(), rolledOut: z.boolean() }).optional(),
+  commit: z
+    .strictObject({ sha, sent: z.boolean(), started: z.boolean(), rolledOut: z.boolean() })
+    .optional(),
 });
 export type PhaseRows = z.infer<typeof PhaseRowsSchema>;
 
