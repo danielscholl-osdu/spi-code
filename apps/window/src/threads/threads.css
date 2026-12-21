@@ -160,6 +160,23 @@
 .thread-card-actions .thread-card-approve { border-color: var(--warning); color: var(--warning-text); font-weight: 600; }
 .thread-card-actions button:disabled { opacity: 0.5; cursor: default; }
 .thread-card-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.thread-card-actions button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.phase-card .thread-card-line { margin-top: 6px; }
+.phase-card .phase-left-out { margin-top: 4px; }
+.phase-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 8px 0 0; font-size: var(--text-sm); }
+.phase-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0 0; font-size: var(--text-sm); }
+.phase-confirm input { width: 12ch; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.phase-confirm input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.phase-ledger { margin: 6px 0 0; padding: 0; list-style: none; color: var(--text); font-size: var(--text-sm); }
+.phase-ways { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.phase-ways li { display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: baseline; gap: 12px; color: var(--text-muted); font-size: var(--text-sm); }
+.phase-ways button { justify-self: start; padding: 2px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.phase-ways button:disabled { opacity: 0.5; cursor: default; }
+.phase-ways button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.phase-notice { width: 100%; }
+.thread-card-pending[data-red] { border-color: var(--error); background: var(--error-surface); }
+.thread-card-pending[data-red] .thread-card-state { color: var(--error-text); }
+@container (max-width: 520px) { .phase-ways li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 
 .thread-composer { position: relative; flex: none; box-sizing: border-box; width: min(var(--thread-column), calc(100% - 44px)); display: flex; flex-direction: column; gap: 8px; margin: 4px auto 16px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 1px 0 var(--border-soft); }
 .thread-composer textarea { width: 100%; min-height: 40px; box-sizing: border-box; resize: none; padding: 2px 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: var(--thread-read); line-height: 1.5; }

@@ -1,0 +1,487 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { PhaseReadResult, PhaseStartCard, PhaseWords } from "@spi-code/contracts";
+import { useId, useState } from "react";
+import { dayClock } from "../time.js";
+import {
+  type NewerCard,
+  type PhaseCardAsk,
+  type PhaseView,
+  type PhaseWay,
+  type RaisedPhaseCard,
+  type StopCard,
+  type StopWords,
+  WAY_ROUTES,
+} from "./phases.js";
+
+type Phase = PhaseReadResult["phase"];
+const NOT_READ = "not-read";
+
+const and = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+function label(card: PhaseStartCard, service: string) {
+  const pr = card.kind === "merge" && card.targets.find((t) => t.service === service);
+  return pr ? `${service} #${pr.number}` : service;
+}
+
+/** The order line's second sentence onwards, from the host's reading of the live plan. */
+export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | undefined) {
+  if (!order || order === NOT_READ) return "The order was not read.";
+  const after = order.after.map(({ service, after: before }) => `${service} after ${and(before)}`);
+  if (!order.deploys) return `${["All at once", ...after].join(", ")}.`;
+  const then = order.cap === null ? "all at once" : `up to ${order.cap} at a time`;
+  const rest = `${[then, ...after].join(", ")}.`;
+  return order.first
+    ? `${label(card, order.first)} first, alone. Then ${rest}`
+    : `${rest[0]?.toUpperCase()}${rest.slice(1)}`;
+}
+
+/** How long, and what the next scheduled sync does to a phase that has not finished by then. */
+export function timeLine(card: PhaseStartCard, words: PhaseWords | undefined) {
+  const takes =
+    words?.takes && words.takes !== NOT_READ
+      ? `Takes about ${Math.round(words.takes.minutes / 60) || 1} h.`
+      : "How long it takes was not read.";
+  const sync = words?.sync ?? NOT_READ;
+  const merging = card.kind === "merge";
+  const syncLine =
+    sync === NOT_READ
+      ? "When the scheduled sync runs was not read."
+      : sync === "none"
+        ? ""
+        : `The scheduled sync runs ${dayClock(sync.at)}. Nothing is ${merging ? "merged" : "sent"} from ${dayClock(sync.quietFrom).slice(-5)} until its runs have ended, and ${merging ? "a pull request it rebuilds leaves this merge" : "a fork without a pull request by then gets one from the sync"}.`;
+  return [takes, syncLine, "Runs while SPI Code is open and awake."].filter(Boolean).join(" ");
+}
+
+function countLine(words: PhaseWords | undefined) {
+  if (!words || words.now === NOT_READ || words.wait === NOT_READ)
+    return "How many go now was not read.";
+  return `${words.now} now, ${words.wait} wait their turn.`;
+}
+
+function StartCard({
+  card,
+  words,
+  view,
+  onDecide,
+}: {
+  card: PhaseStartCard;
+  words: PhaseWords | undefined;
+  view: PhaseView;
+  onDecide(decision: "approve" | "decline", confirmation?: string): void;
+}) {
+  const [typed, setTyped] = useState("");
+  const field = useId();
+  const why = useId();
+  const c = card.commit.label;
+  const merge = card.kind === "merge";
+  const n = card.targets.length;
+  const sending = view.sending !== undefined;
+  const confirmed = !merge || typed === card.confirmation;
+  const leftOut = words?.leftOut ?? card.leftOut;
+  const title = merge ? `Start merging ${c}` : `Start delivery of ${c}`;
+  const approve = () => {
+    if (confirmed && !sending) onDecide("approve", merge ? typed : "");
+  };
+  return (
+    <div className="thread-card-pending phase-card" data-phase-card={card.kind}>
+      <p className="thread-card-head">
+        <span className="thread-card-title">{title}</span>
+        <span className="thread-card-state">Needs you</span>
+      </p>
+      <p className="thread-card-line">
+        {merge
+          ? `Merge ${n} pull requests. `
+          : `Open a pull request on ${n} forks with Sync Template. `}
+        {orderLine(card, words?.order)}
+      </p>
+      <p className="thread-card-binds">
+        {card.targets.map((t) => label(card, t.service)).join(", ")}.
+      </p>
+      {leftOut.map(({ service, reason }) => (
+        <p key={service} className="thread-card-binds phase-left-out">
+          Left out: {service}, {reason}
+        </p>
+      ))}
+      {!merge && <p className="thread-card-line">{countLine(words)}</p>}
+      <p className="thread-card-line">
+        {merge
+          ? "Each is merged only at the head that was approved, with its checks passed. Each batch waits for the one before it to pass CI on main. Stops at a failure. Never approves. A pull request approved later is not in this merge."
+          : `Each send first checks that osdu-spi main is still ${c}. Opens them in batches. Does not merge. Skips a fork that already has a pull request on ${c}. Stops at a failure or a newer commit.`}
+      </p>
+      <p className="thread-card-line">{timeLine(card, words)}</p>
+      {merge && (
+        <p className="phase-confirm">
+          <label htmlFor={field} id={why}>
+            Type {card.confirmation} to confirm
+          </label>
+          <input
+            id={field}
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") approve();
+            }}
+          />
+        </p>
+      )}
+      {view.refused && (
+        <p className="thread-card-refusal" role="status">
+          {view.refused}
+        </p>
+      )}
+      <div className="thread-card-actions">
+        <button
+          type="button"
+          aria-label={`Decline ${title}`}
+          disabled={sending}
+          onClick={() => onDecide("decline")}
+        >
+          Decline
+        </button>
+        <button
+          type="button"
+          className="thread-card-approve"
+          aria-label={`Approve ${title}`}
+          aria-disabled={!confirmed || sending}
+          aria-describedby={confirmed ? undefined : why}
+          onClick={approve}
+        >
+          Approve
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const LEDGER: Record<Phase["targets"][number]["state"], string> = {
+  pending: "waiting its turn",
+  sending: "sending",
+  sent: "sent",
+  applied: "done",
+  unknown: "sent, result not read",
+  failed: "failed",
+  "left-out": "left out",
+};
+
+function retired(reason: Phase["targets"][number]["reason"], c: string) {
+  if (!reason) return "";
+  if (typeof reason === "string") return `, ${reason}`;
+  if (reason.code === "other-commit") return `, on ${reason.marker.slice(0, 7)}, not ${c}`;
+  if (reason.code === "held") return ", held";
+  return `, ${reason.code.replaceAll("-", " ")}`;
+}
+
+function LedgerCard({ phase }: { phase: Phase }) {
+  const { card } = phase;
+  const c = card.commit.label;
+  return (
+    <div className="thread-card phase-card" data-state="approved" data-phase-card="ledger">
+      <p className="thread-card-head">
+        <span className="thread-card-title">
+          {card.kind === "merge" ? `Start merging ${c}` : `Start delivery of ${c}`}
+        </span>
+        <span className="thread-card-state">
+          {phase.state === "paused" ? "Paused" : "Approved"}
+        </span>
+      </p>
+      <ul className="phase-ledger" aria-label="Each fork">
+        {phase.targets.map((target) => (
+          <li key={target.service}>
+            {label(card, target.service)}: {LEDGER[target.state]}
+            {retired(target.reason, c)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const STOP_TITLE: Record<StopCard["stop"]["code"], string> = {
+  "main-failed": "failed CI on main",
+  "pr-failed": "checks failed",
+  "step-limit": "",
+  "send-unknown": "send not confirmed",
+};
+const STEP: Record<"sync" | "checks" | "main", string> = {
+  sync: "sync past its limit",
+  checks: "checks past their limit",
+  main: "CI on main past its limit",
+};
+
+function Ways<W extends PhaseWay>({
+  ways,
+  order,
+  label: name,
+  consequence,
+  ask,
+  onWay,
+}: {
+  ways: readonly W[];
+  order: readonly W[];
+  label(way: W): string;
+  consequence(way: W): string;
+  ask: PhaseCardAsk | undefined;
+  onWay(way: W): void;
+}) {
+  const id = useId();
+  return (
+    <>
+      {ask?.state === "refused" && (
+        <p className="thread-card-refusal" role="status">
+          {ask.reason}
+        </p>
+      )}
+      <ul className="phase-ways">
+        {order
+          .filter((way) => ways.includes(way))
+          .map((way) => (
+            <li key={way}>
+              <button
+                type="button"
+                aria-describedby={`${id}-${way}`}
+                disabled={ask?.state === "deciding" || !WAY_ROUTES[way]}
+                onClick={() => onWay(way)}
+              >
+                {name(way)}
+              </button>
+              <span id={`${id}-${way}`}>{consequence(way)}</span>
+            </li>
+          ))}
+      </ul>
+    </>
+  );
+}
+
+function Link({
+  url,
+  text,
+  onOpen,
+}: {
+  url?: string | undefined;
+  text: string;
+  onOpen(url: string): void;
+}) {
+  if (!url) return null;
+  return (
+    <button type="button" className="thread-card-link" onClick={() => onOpen(url)}>
+      {text} ↗
+    </button>
+  );
+}
+
+export function StopCardView({
+  card,
+  kind,
+  words,
+  ask,
+  onWay,
+  onOpenLink,
+}: {
+  card: StopCard;
+  kind: PhaseStartCard["kind"] | undefined;
+  words: StopWords | undefined;
+  ask: PhaseCardAsk | undefined;
+  onWay(way: PhaseWay): void;
+  onOpenLink(url: string): void;
+}) {
+  const { stop } = card;
+  const svc = stop.service;
+  const c = card.commit.label;
+  const title = `${svc} ${stop.code === "step-limit" ? STEP[stop.step] : STOP_TITLE[stop.code]}`;
+  const red = stop.code === "main-failed" || stop.code === "pr-failed";
+  const merging = kind === "merge";
+  const waiting =
+    !words || words.waiting === NOT_READ
+      ? "How many wait was not read."
+      : `${words.waiting} ${merging ? "approved pull requests wait" : "forks wait for their pull request"}.`;
+  const others =
+    !words || words.others === NOT_READ
+      ? ""
+      : `The other ${words.others} ${merging ? "are merged" : "get their pull request"} in their turn.`;
+  const after =
+    !words || words.after === NOT_READ || words.after.length === 0
+      ? ""
+      : `${and([...words.after])} ${words.after.length > 1 ? "are" : "is"} not ${merging ? "merged" : "sent"}, because ${words.after.length > 1 ? "they wait" : "it waits"} for ${svc}.`;
+  const consequence = (way: PhaseWay) =>
+    way === "keep-waiting"
+      ? "Sets a new limit of the same length. You can choose it again."
+      : way === "read-again"
+        ? "Reads GitHub once more for this send. It is never sent again."
+        : way === "hold"
+          ? [
+              others,
+              after,
+              `${svc} stays ${red ? "red" : "held"} until it is green on ${c} or a newer commit takes over.`,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : `Nothing more is sent. Open pull requests stay open on GitHub.${card.revertUrl ? ` To undo ${svc}, use Revert on GitHub.` : ""}`;
+  return (
+    <div
+      className="thread-card-pending phase-card"
+      data-phase-card="stop"
+      data-red={red || undefined}
+    >
+      <p className="thread-card-head">
+        <span className="thread-card-title">{title}</span>
+        <span className="thread-card-state">Needs you</span>
+      </p>
+      <p className="thread-card-line">
+        {card.failedJob ? `Failed job: ${card.failedJob}. ` : ""}Nothing more is sent. {waiting}
+      </p>
+      {stop.code === "main-failed" && (
+        <p className="thread-card-line">
+          If a re-run of this merge commit passes on GitHub, the stop clears and merging carries on.
+        </p>
+      )}
+      <Ways
+        ways={card.ways}
+        order={["keep-waiting", "read-again", "hold", "end"]}
+        label={(way) =>
+          way === "keep-waiting"
+            ? "Keep waiting"
+            : way === "read-again"
+              ? "Read again"
+              : way === "hold"
+                ? `Hold ${svc}, carry on`
+                : "End rollout"
+        }
+        consequence={consequence}
+        ask={ask}
+        onWay={onWay}
+      />
+      <p className="phase-links">
+        <Link url={stop.url} text="CI run" onOpen={onOpenLink} />
+        <Link url={card.rerunUrl} text="Re-run on GitHub" onOpen={onOpenLink} />
+        <Link url={card.revertUrl} text="Revert on GitHub" onOpen={onOpenLink} />
+      </p>
+    </div>
+  );
+}
+
+export function NewerCardView({
+  card,
+  sync,
+  openPrs,
+  ask,
+  onWay,
+}: {
+  card: NewerCard;
+  sync: PhaseWords["sync"] | undefined;
+  openPrs: number | "not-read" | undefined;
+  ask: PhaseCardAsk | undefined;
+  onWay(way: PhaseWay): void;
+}) {
+  const c = card.commit.label;
+  const n = card.newer.label;
+  const syncLine =
+    !sync || sync === NOT_READ
+      ? " When the scheduled sync runs was not read."
+      : sync === "none"
+        ? ""
+        : ` The scheduled sync at ${dayClock(sync.at)} rebuilds every open pull request on ${n}, which dismisses its approval.`;
+  const prs =
+    openPrs === undefined || openPrs === NOT_READ
+      ? "How many open pull requests need delivery onto it was not read."
+      : `${openPrs} open pull requests need delivery onto ${n} and your review again.`;
+  return (
+    <div className="thread-card-pending phase-card" data-phase-card="newer-commit">
+      <p className="thread-card-head">
+        <span className="thread-card-title">A newer template commit, {n}, is on osdu-spi</span>
+        <span className="thread-card-state">Needs you</span>
+      </p>
+      <p className="thread-card-line">
+        Nothing more is sent. Your start cards cover {c} only.{syncLine}
+      </p>
+      <Ways
+        ways={card.ways}
+        order={["move-to", "finish-first", "end"]}
+        label={(way) =>
+          way === "move-to"
+            ? `Move to ${n}`
+            : way === "finish-first"
+              ? `Finish ${c} first`
+              : "End rollout"
+        }
+        consequence={(way) =>
+          way === "move-to"
+            ? `Ends this rollout as Superseded and opens the plan for ${n}. Nothing is sent until you start that one. ${prs}`
+            : way === "finish-first"
+              ? `Merges only the pull requests your Start merging already covers that carry ${c}. Nothing more is delivered, since a send can no longer build on ${c}. ${n} waits until this is done.`
+              : "Nothing more is sent. Open pull requests stay open on GitHub."
+        }
+        ask={ask}
+        onWay={onWay}
+      />
+    </div>
+  );
+}
+
+/** A rollout thread's phase cards, decided only here in its composer strip (AU-10). */
+export function PhaseStrip({
+  view,
+  raised,
+  asks,
+  onDecide,
+  onWay,
+  onOpenLink,
+}: {
+  view: PhaseView | undefined;
+  raised: readonly RaisedPhaseCard[];
+  asks: Readonly<Record<string, PhaseCardAsk>>;
+  onDecide(decision: "approve" | "decline", confirmation?: string): void;
+  onWay(card: StopCard | NewerCard, way: PhaseWay): void;
+  onOpenLink(url: string): void;
+}) {
+  const phase = view?.read?.phase;
+  const live = phase && ["not-approved", "active", "paused"].includes(phase.state);
+  if (!live && raised.length === 0 && !view?.notice) return null;
+  return (
+    <section className="thread-card-strip" aria-label="Rollout cards">
+      {view?.notice && (
+        <p className="thread-card-refusal phase-notice" role="status">
+          {view.notice}
+        </p>
+      )}
+      {raised.map(({ card, stop, openPrs }) =>
+        card.kind === "stop" ? (
+          <StopCardView
+            key={card.id}
+            card={card}
+            kind={phase?.card.kind}
+            words={stop}
+            ask={asks[card.id]}
+            onWay={(way) => onWay(card, way)}
+            onOpenLink={onOpenLink}
+          />
+        ) : (
+          <NewerCardView
+            key={card.id}
+            card={card}
+            sync={view?.read?.words?.sync}
+            openPrs={openPrs}
+            ask={asks[card.id]}
+            onWay={(way) => onWay(card, way)}
+          />
+        ),
+      )}
+      {phase && view && phase.state === "not-approved" ? (
+        <StartCard
+          key={phase.card.id}
+          card={phase.card}
+          words={view.read?.words}
+          view={view}
+          onDecide={onDecide}
+        />
+      ) : live && phase ? (
+        <LedgerCard phase={phase} />
+      ) : null}
+    </section>
+  );
+}

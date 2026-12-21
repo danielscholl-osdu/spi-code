@@ -61,6 +61,7 @@ import { threadContext } from "./context/provider.js";
 import { redactSpiText, type SpiRedactor } from "./context/redaction.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { operatorIdentity } from "./identity.js";
+import { endedRefusal, phaseWords } from "./phase-words.js";
 import {
   observePublication,
   preparePublication,
@@ -656,6 +657,12 @@ export function openThreadHost(options: ThreadHostOptions) {
       phases: phaseStore,
       raisePhase(threadId: string, kind: PhaseStartCard["kind"]) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        const last = phaseStore.latest(threadId);
+        const closed = last && phaseStore.readStored({ threadId, phaseId: last }).phase;
+        if (closed) {
+          const refusal = endedRefusal(closed.state, closed.supersededBy);
+          if (refusal) throw new Error(refusal);
+        }
         const computed = phaseDraft(
           latestPhase(),
           engine.read(threadId).thread.rollout,
@@ -714,6 +721,29 @@ export function openThreadHost(options: ThreadHostOptions) {
         settleEndedPhases();
         refreshPhaseSending();
         options.onThreadsChanged?.();
+      },
+      readPhase(input: Parameters<PhaseStore["readStored"]>[0]) {
+        const result = phaseStore.readStored(input);
+        const phase = phaseStore.read(input.phaseId);
+        if (!phase || !["not-approved", "active", "paused"].includes(result.phase.state))
+          return result;
+        const evidence = latestPhase();
+        const { card } = result.phase;
+        const { plan } = currentPhasePlan(evidence, { ...phase, state: "active" }, phaseStore);
+        const repos = evidence?.source.facts.github.data?.repos;
+        const forks = evidence?.model?.forks;
+        return {
+          ...result,
+          words: phaseWords({
+            card,
+            plan,
+            modelRead: !!evidence?.model,
+            crons: card.targets.map(({ repo }) => repos?.[repo]?.syncCrons),
+            now: evidence?.now ?? new Date(),
+            marker: (service) =>
+              forks?.find((fork) => fork.service === service)?.phaseEvidence?.pr?.headMarker,
+          }),
+        };
       },
       reconcileRolloutPhases,
       needsRolloutRead: () => runner?.needsRead(latestPhase()) ?? false,

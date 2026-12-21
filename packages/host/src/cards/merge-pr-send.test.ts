@@ -616,6 +616,39 @@ it("recomputes the named merge heads from captured single-fork proofs at approva
   expect(commands().filter((args) => args[0] === "pr" || args[0] === "workflow")).toEqual([]);
 });
 
+it("reads a start card's words from the live plan and refuses a start once the rollout ended", async () => {
+  saved = await validSweep();
+  const { host } = open(fixtureExec(), true);
+  const sha = need(phaseEvidence(saved)?.model?.target.sha);
+  const id = host.engine.create({ scope: "template", rollout: sha });
+  const card = host.raisePhase(id, "merge");
+  const read = () => host.readPhase({ threadId: id, phaseId: card.id }).words;
+  expect(read()).toMatchObject({
+    order: { deploys: true, first: "legal", cap: 1, after: [] },
+    now: "not-read",
+    wait: "not-read",
+    takes: "not-read",
+    sync: "not-read",
+  });
+  const repos = need(need(saved.actionEvidence).facts.github.data?.repos);
+  for (const fact of Object.values(repos)) fact.syncCrons = ["0 2 * * 3"];
+  expect(read()).toMatchObject({
+    now: 0,
+    wait: 2,
+    takes: "not-read",
+    sync: { at: "2026-11-11T02:00:00.000Z", quietFrom: "2026-11-11T01:30:00.000Z" },
+  });
+  repos[repo] = { ...need(repos[repo]), syncCrons: ["not a cron"] };
+  expect(read()?.sync).toBe("not-read");
+  saved = undefined;
+  expect(read()).toMatchObject({ order: "not-read", now: "not-read", sync: "not-read" });
+  host.operatePhase("end", { threadId: id, phaseId: card.id, confirmation: "" });
+  expect(read()).toBeUndefined();
+  expect(() => host.raisePhase(id, "merge")).toThrow(
+    "This rollout was ended. Nothing more is sent from this thread. Plan rollout › on the Template tab opens a new thread that plans only what is left.",
+  );
+});
+
 it("keeps an approved card waiting when the newer sweep reads its merge order", async () => {
   const exec = fixtureExec();
   saved = await validSweep(exec);

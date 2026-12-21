@@ -14,6 +14,7 @@ import { createStore } from "zustand/vanilla";
 import type { Route } from "../app/navigation.js";
 import type { PendingSend } from "./entries.js";
 import type { LandsInChoice } from "./LandsInChip.js";
+import { type PhaseState, phaseActions } from "./phases.js";
 import { PLACE_SCOPES } from "./scopes.js";
 import type { ModelChoice } from "./types.js";
 
@@ -104,6 +105,11 @@ type ThreadsState = {
   notDeleted: string | null;
   /** Card decisions sent from this window, by thread and card, until the host answers or refuses. */
   cardDecisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
+  phases: PhaseState["phases"];
+  phaseCards: PhaseState["phaseCards"];
+  phaseAsks: PhaseState["phaseAsks"];
+  decidePhase: PhaseState["decidePhase"];
+  takePhaseWay: PhaseState["takePhaseWay"];
   setTarget(target: AskTarget | null): void;
   startDraft(
     scope: string,
@@ -329,6 +335,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         stopping: without(state.stopping, threadId),
         started: without(state.started, threadId),
         cardDecisions: without(state.cardDecisions, threadId),
+        phases: without(state.phases, threadId),
+        phaseCards: without(state.phaseCards, threadId),
         undo: state.undo?.id === threadId ? null : state.undo,
       }));
       setListed(get().listed);
@@ -441,6 +449,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       if (next?.chip?.state === "packing" && next.subject) pack(next.subject.id);
     };
 
+    const phase = phaseActions(get, set, request);
     return {
       threads: null,
       events: {},
@@ -460,6 +469,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       undo: null,
       notDeleted: null,
       cardDecisions: {},
+      phases: {},
+      phaseCards: {},
+      phaseAsks: {},
+      ...phase.actions,
       setTarget: (target) => set({ target }),
       startDraft(scope, target, from, text, landsIn) {
         draftSerial += 1;
@@ -732,6 +745,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           lose(null, replayed);
           list();
           for (const threadId of Object.keys(get().events)) subscribe(threadId);
+          phase.hello();
           for (const entry of queued)
             if (!REDONE_AT_HELLO.has(entry.message.type as Request["type"])) deliver(entry);
           return;
@@ -739,6 +753,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         if (reply.type === "error" && reply.payload.code === "host_unavailable") {
           waiting.clear();
           keepDecisions(new Set(held.map(({ message }) => message.id)));
+          phase.unavailable();
           lose(reply.payload.message, heldStarts());
           return;
         }
@@ -755,8 +770,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         } else if (reply.type === "models.result") set({ catalog: reply.payload });
         else if (reply.type === "thread.rollouts") {
           const { threadId } = reply.payload;
-          if (!get().deleted[threadId])
-            set(({ rollouts }) => ({ rollouts: { ...rollouts, [threadId]: reply.payload } }));
+          if (get().deleted[threadId]) return;
+          set(({ rollouts }) => ({ rollouts: { ...rollouts, [threadId]: reply.payload } }));
+          phase.swept(threadId);
         } else if (reply.type === "thread.events") {
           const { threadId, events } = reply.payload;
           if (get().deleted[threadId]) return;
@@ -781,6 +797,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           }));
           if (answered) showThreads();
           if (fresh.some(({ type }) => STATUS_EVENTS.has(type))) list();
+          phase.events(threadId, fresh);
         }
       },
     };

@@ -1,0 +1,136 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { PhaseStartCard, PhaseWords } from "@spi-code/contracts";
+import { nextFire, type PhasePlan, toCrons } from "@spi-code/core";
+
+const QUIET_MS = 30 * 60_000;
+
+const unread: Record<string, string> = {
+  target: "osdu-spi main was not read",
+  fleet: "the fleet was not read",
+  schedule: "the scheduled sync was not read",
+  environment: "the environment was not read",
+  "other-rollout": "other rollouts were not read",
+  lanes: "the environment's lanes were not read",
+  prs: "its pull requests were not read",
+  fork: "the fork was not read",
+  marker: "its template marker was not read",
+  checks: "its checks were not read",
+  review: "its review was not read",
+  mergeability: "its mergeability was not read",
+  "auto-merge": "its auto-merge setting was not read",
+  history: "its merge history was not read",
+  ledger: "its ledger was not read",
+  "pull request": "its pull request was not read",
+};
+
+const plain = (text: string) =>
+  text.replace(/\.$/u, "").replace(/^[A-Z](?![A-Z])/u, (first) => first.toLowerCase());
+
+/** The design's sentence for a stored left-out reason, naming the commit, card or rollout. */
+export function leftOutSentence(reason: string, commit: string, marker?: string): string {
+  const pr = (words: string) => `its pull request ${words}`;
+  switch (reason) {
+    case "current":
+      return `its main is already on ${commit}, and Sync Template refuses a current fork even when the next sync would stage it`;
+    case "on commit":
+      return `its main is already on ${commit}`;
+    case "merged":
+      return pr(`on ${commit} is already merged`);
+    case "already open":
+      return `it already has a pull request on ${commit}`;
+    case "nothing to take":
+      return `it has nothing to take from ${commit}`;
+    case "mirror":
+      return "it is a mirror, which never runs Sync Template";
+    case "other commit":
+      return marker ? `on ${marker.slice(0, 7)}, not ${commit}` : pr(`is not on ${commit}`);
+    case "new head":
+      return pr("has a new head");
+    case "closed":
+      return pr("is closed");
+    case "held":
+      return "it is held after a stop";
+    case "other rollout":
+      return "another rollout holds it";
+    case "main failed":
+      return "it failed CI on main";
+    case "pr failed":
+      return pr("failed its checks");
+    case "newer commit":
+      return `a newer template commit than ${commit} is on osdu-spi`;
+    case "needs approval":
+    case "needs review":
+      return "review required";
+    case "auto merge":
+      return "auto-merge is on";
+    case "draft":
+      return pr("is a draft");
+    case "conflicts":
+      return "it conflicts with main";
+    case "behind":
+      return "it is behind main";
+    case "merge blocked":
+      return "GitHub blocks the merge";
+  }
+  const fact = /^(.+) not read$/u.exec(reason)?.[1];
+  if (fact) return unread[fact] ?? `its ${fact} was not read`;
+  const parts = reason.split(/\.\s+/u);
+  if (parts.length > 1)
+    return parts.map((part) => leftOutSentence(part, commit, marker)).join(", ");
+  return plain(reason);
+}
+
+function nextSync(
+  crons: readonly (readonly string[] | undefined)[],
+  now: Date,
+): PhaseWords["sync"] {
+  if (crons.length === 0 || crons.some((entry) => entry === undefined)) return "not-read";
+  const parsed = crons.map((entry) => toCrons(entry ?? []));
+  if (parsed.some((entry, i) => entry.length !== crons[i]?.length)) return "not-read";
+  if (parsed.every((entry) => entry.length === 0)) return "none";
+  const fires = parsed.flatMap((entry) => nextFire(entry, now) ?? []);
+  if (fires.length === 0) return "not-read";
+  const at = Math.min(...fires);
+  return { at: new Date(at).toISOString(), quietFrom: new Date(at - QUIET_MS).toISOString() };
+}
+
+/**
+ * A start card's words from core's live plan of it as if approved now. Anything the plan
+ * could not read stays not read, and how long it takes has no estimate yet.
+ */
+export function phaseWords(input: {
+  card: PhaseStartCard;
+  plan: PhasePlan | undefined;
+  modelRead: boolean;
+  crons: readonly (readonly string[] | undefined)[];
+  now: Date;
+  marker: (service: string) => string | undefined;
+}): PhaseWords {
+  const { card, plan } = input;
+  const commit = card.commit.label;
+  const planned = input.modelRead && plan;
+  const now = planned && plan.gate?.code !== "not-read" ? plan.send.length : "not-read";
+  return {
+    order: planned ? plan.order : "not-read",
+    now,
+    wait: now === "not-read" ? now : Math.max(0, card.targets.length - now),
+    takes: "not-read",
+    sync: nextSync(input.crons, input.now),
+    leftOut: card.leftOut.map(({ service, reason }) => ({
+      service,
+      reason: leftOutSentence(reason, commit, input.marker(service)),
+    })),
+  };
+}
+
+/** Why a start is refused in a thread whose rollout closed, and what to do instead. */
+export function endedRefusal(state: string, supersededBy?: string): string | undefined {
+  if (state === "ended")
+    return "This rollout was ended. Nothing more is sent from this thread. Plan rollout › on the Template tab opens a new thread that plans only what is left.";
+  if (state === "superseded")
+    return `This rollout was superseded${supersededBy ? ` by ${supersededBy.slice(0, 7)}` : ""}. Nothing more is sent from this thread. Start from the newer rollout's thread.`;
+  if (state === "done")
+    return "This rollout is done. Every fork is green on its commit, so nothing is left to start.";
+}

@@ -127,6 +127,13 @@ export interface PhasePlan {
   stops: PhaseStop[];
   finished: boolean;
   singleFirst?: string;
+  /** The order the plan applies: the first fork alone and the cap only when the change deploys. */
+  order: {
+    deploys: boolean;
+    first?: string;
+    cap: number | null;
+    after: { service: string; after: string[] }[];
+  };
   counts: {
     taking: number;
     notRead: number;
@@ -669,5 +676,14 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     phase.state === "paused" ? "paused" :
     openPhase && !finished ? phase.kind === "merge" ? "merging" : "delivering" :
     blockedByHeld ? "held" : "reviews";
-  return { send, waiting, word, gate, stops, finished, counts, ...(singleFirst ? { singleFirst: singleFirst.service } : {}) };
+  const applies = {
+    deploys,
+    ...(first ? { first } : {}),
+    cap: deploys ? model?.lanes.cap ?? null : null,
+    after: (model?.ordering ?? []).flatMap(({ service, after }) => {
+      const before = after.filter((name) => named.has(name));
+      return named.has(service) && before.length ? [{ service, after: before }] : [];
+    }),
+  };
+  return { send, waiting, word, gate, stops, finished, order: applies, counts, ...(singleFirst ? { singleFirst: singleFirst.service } : {}) };
 }

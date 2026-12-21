@@ -17,6 +17,7 @@ import { threadCards } from "./cards.js";
 import { threadEntries } from "./entries.js";
 import { AUTO } from "./ModelPicker.js";
 import { NeedsYou } from "./NeedsYou.js";
+import { PhaseStrip } from "./PhaseCards.js";
 import { openScopePicker } from "./picker.js";
 import { RolloutBoard } from "./RolloutBoard.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
@@ -326,11 +327,21 @@ export function ThreadPage({ id }: { id: string }) {
           ) : undefined
         }
         strip={
-          <CardStrip
-            cards={decisionCards}
-            decisions={state.cardDecisions[id]}
-            onDecide={(card, decision) => state.decideCard(id, card.id, decision)}
-          />
+          <>
+            <PhaseStrip
+              view={state.phases[id]}
+              raised={state.phaseCards[id] ?? []}
+              asks={state.phaseAsks}
+              onDecide={(decision, confirmation) => state.decidePhase(id, decision, confirmation)}
+              onWay={(card, way) => state.takePhaseWay(id, card, way)}
+              onOpenLink={shared.onOpenLink}
+            />
+            <CardStrip
+              cards={decisionCards}
+              decisions={state.cardDecisions[id]}
+              onDecide={(card, decision) => state.decideCard(id, card.id, decision)}
+            />
+          </>
         }
       />
     </>

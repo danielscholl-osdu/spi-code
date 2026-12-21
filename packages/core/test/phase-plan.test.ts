@@ -1771,3 +1771,22 @@ describe("E: green, counts and transitions", () => {
     });
   });
 });
+
+describe("order the start card names", () => {
+  test("names the first fork, the cap and order among the targets only when the change deploys", () => {
+    const value = input([fork("a"), fork("b"), fork("c")], "deliver", ["a", "b", "c"], 3);
+    value.model.ordering = [
+      { service: "c", after: ["a", "b", "outside"] },
+      { service: "outside", after: ["a"] },
+    ];
+    expect(planRolloutPhase(value).order).toEqual({
+      deploys: true,
+      first: "a",
+      cap: 3,
+      after: [{ service: "c", after: ["a", "b"] }],
+    });
+    value.model.forks = value.model.forks.map((f) => ({ ...f, borrow: noBorrow }));
+    expect(planRolloutPhase(value).order).toMatchObject({ deploys: false, cap: null });
+    expect(planRolloutPhase(value).order.first).toBeUndefined();
+  });
+});

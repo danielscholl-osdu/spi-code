@@ -198,6 +198,28 @@ export const PhaseRetirementSchema = z.union([
     ]),
   }),
 ]);
+const notRead = z.literal("not-read");
+/** What a start card says from the live plan: worked out by the host, never by the window. */
+export const PhaseWordsSchema = z.strictObject({
+  order: z.union([
+    notRead,
+    z.strictObject({
+      deploys: z.boolean(),
+      first: id.optional(),
+      cap: z.int().positive().nullable(),
+      after: z.array(z.strictObject({ service: id, after: z.array(id).min(1) })),
+    }),
+  ]),
+  now: z.union([z.int().nonnegative(), notRead]),
+  wait: z.union([z.int().nonnegative(), notRead]),
+  takes: z.union([notRead, z.strictObject({ minutes: z.int().positive() })]),
+  sync: z.union([
+    notRead,
+    z.literal("none"),
+    z.strictObject({ at: z.iso.datetime(), quietFrom: z.iso.datetime() }),
+  ]),
+  leftOut: z.array(z.strictObject({ service: id, reason: id })),
+});
 export const PhaseReadResultSchema = PhaseReadSchema.extend({
   phase: z.strictObject({
     card: PhaseStartCardSchema,
@@ -223,10 +245,13 @@ export const PhaseReadResultSchema = PhaseReadSchema.extend({
     stops: z.array(PhaseStopSchema),
     supersededBy: commitSha.optional(),
   }),
+  words: PhaseWordsSchema.optional(),
 });
 
 export type PhaseStartCard = z.infer<typeof PhaseStartCardSchema>;
 export type PhaseCard = z.infer<typeof PhaseCardSchema>;
+export type PhaseWords = z.infer<typeof PhaseWordsSchema>;
+export type PhaseReadResult = z.infer<typeof PhaseReadResultSchema>;
 export type PhaseIntent = z.infer<typeof PhaseIntentSchema>;
 export type PhaseDecision = z.infer<typeof PhaseDecisionSchema>;
 export type PhaseOperatorInput =

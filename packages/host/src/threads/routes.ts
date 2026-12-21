@@ -274,7 +274,7 @@ export class ThreadRoutes {
           id: request.id,
           kind: "response",
           type: "thread.phase.read-result",
-          payload: this.open().phases.readStored(request.payload),
+          payload: this.open().readPhase(request.payload),
         });
       } catch (error) {
         this.failed(request, send, error, "phase_refused");

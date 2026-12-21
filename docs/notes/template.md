@@ -36,3 +36,5 @@ Full-sweep GitHub read records mark request completion, so the phase host uses t
 Deliver reconciles the committed read, lets waiting single-fork cards try in approval order, and then takes targets in planner order. The shared admission lock ends when the intent is committed, not when `gh` answers. Pause, End, Hold or a newer target can stop the next intent; the in-flight call still records its result and is never retried.
 
 An approved app-opened template PR can be `UNSTABLE` while `license/cla` stays queued, even after Validation passes. The phase planner uses the noise-free rollup, including the Validation Summary and checks without a workflow; the `merge_pr` binding still proves the branch rules and required checks on the live head and base before any write.
+
+The window learns a rollout thread's phase from the latest `phase.changed` in its journal (replayed from 0 on subscribe) and reads it with `thread.phase.read`, again on `host.hello` and on `thread.rollouts`. The read's optional `words` come from `threads/phase-words.ts` over the live plan; the window only formats them and draws an unread fact as not read.
