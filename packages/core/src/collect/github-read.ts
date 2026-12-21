@@ -178,9 +178,11 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
       openPrs,
       ...(openPrs > rawPrs.length ? { prsUnread: true as const } : {}),
     },
-    checks: Object.fromEntries(
-      rawPrs.map((pr) => [pr.number, checksEnded(pr)]),
-    ),
+    checks: Object.fromEntries(rawPrs.map((pr) => [pr.number, checksEnded(pr)])),
+    pullRequests: {
+      read: listRecord(fork, repo, "pullRequests", [], now.toISOString()),
+      data: { rows: prs, total: openPrs },
+    },
     at: now.toISOString(),
   };
 }
