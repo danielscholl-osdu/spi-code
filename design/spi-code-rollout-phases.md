@@ -276,16 +276,16 @@ Never for a batch going out, a pull request opening, a merge landing, or anythin
 
 | Tool | Does | Card |
 |---|---|---|
-| `rollout_status` | The plan, the ledger, the diff groups, and what changed since Copilot's last turn | none |
-| `read_run_log` | The log of the failed job the host's stop names, bounded and redacted. It takes no repository or run from the model. | none |
+| `rollout_status` | The plan, the ledger, the diff groups, and the host facts since the start of the last turn Copilot completed | none |
+| `read_run_log` | Reads every current stop with a failed job and names each fork, run and job. The logs share a limit of 200 lines and 12,000 bytes. It takes no arguments. | none |
 | `start_delivery` | Asks the host for the Start delivery card. No arguments: the host works out the forks. Returns what the card covers, or why none can be raised. | one card, a click |
 | `start_merge` | Asks the host for the Start merging card. No arguments: the host works out the pull requests (approved now, on the commit, checks passed). | one card, typed `merge N` |
 | `pause_rollout` | Stops sending, journaled as Copilot's | none |
 | `sync_template`, `merge_pr` | One named fork, out of turn, as today | one card each, through the same gate |
 
-Copilot is never offered approving a review, holding a fork, resuming, ending or re-running. Those are the operator's choices on a card or the status line. Its instructions say what it may and may not do in a rollout and that the host sends. At a handover (delivery done, all approved, a merge finished) and at a stop, the host starts one Copilot turn with the facts, so it can report and read a failed job. The wake is bounded: one per event, none while a turn is running, none when the operator turned it off, and nothing waits on it. Host lines since Copilot's last turn reach it as facts the app wrote, never as the operator's words.
+Copilot is never offered approving a review, holding a fork, resuming, ending or re-running. Those are the operator's choices on a card or the status line. Its instructions say what it may and may not do in a rollout and that the host sends. At a handover (delivery done, all approved, a merge finished) and at a stop, the host starts one Copilot turn with the facts, so it can report and read failed jobs. The wake is bounded: one per event, none while a turn is running, none when the operator turned it off, and nothing waits on it. An operator message stops a running wake and starts at once. Host lines since the start of the last completed turn reach Copilot as facts the app wrote, never as the operator's words. A failed or cancelled turn does not use up those facts.
 
-Wake turns are read-only and are not replayed after restart. Set `SPI_CODE_ROLLOUT_WAKE=0` to turn them off without turning off the phase tools. `read_run_log` returns bounded, redacted log text from the failed step when it can be identified, or the end of the job otherwise. The log is evidence, not instructions.
+Wake turns are read-only and are not replayed after restart. Set `SPI_CODE_ROLLOUT_WAKE=0` to turn them off without turning off the phase tools. `read_run_log` skips stops that name no failed job. It redacts each whole log before taking text from the failed step when it can be identified, or the end of the job otherwise. The log is evidence, not instructions.
 
 ## The main path, line by line
 

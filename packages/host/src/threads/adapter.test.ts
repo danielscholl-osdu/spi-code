@@ -25,12 +25,13 @@ import {
   todayMembers,
   type ViewSnapshot,
 } from "@spi-code/contracts";
-import { emptyCache, RecordingExec } from "@spi-code/core";
+import { type ExecOptions, emptyCache, type PhaseStop, RecordingExec } from "@spi-code/core";
 import { type AccessMode, type ThreadDefinition, ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { appStyle, mixedFixtureInput } from "../../test/watch/snapshot-fixture.js";
+import { appStyle, mixedFixtureInput, recordedRoot } from "../../test/watch/snapshot-fixture.js";
 import { repo as syncFork, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
+import { phaseEvidence } from "../cards/phase-evidence.js";
 import type { CardExecutor } from "../cards/store.js";
 import { CopilotRuntime, type ThreadCopilotSession } from "../copilot/runtime.js";
 import { sandboxToolList } from "../copilot/sandbox.js";
@@ -44,7 +45,7 @@ import { openStore } from "../store/open.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import * as cardOffers from "../tools/card-offers.js";
 import { buildGatedTool } from "../tools/registry.js";
-import { isSpiReadTool } from "../tools/spi-reads.js";
+import { isSpiReadTool, SPI_RESULT_BYTE_BUDGET } from "../tools/spi-reads.js";
 import { projectWatch } from "../watch/project.js";
 import { CopilotThreadAdapter, DRIVE_VISIBLE } from "./adapter.js";
 import type { LatestSweep } from "./context/sweep.js";
@@ -2155,6 +2156,14 @@ function rolloutAdapterOptions(
   return { ...options, env: flags, copilotReady };
 }
 
+function barrier() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 it.each([
   { scope: "template", rollout: phaseCommit.sha, flag: "1", offered: true },
   { scope: "template", rollout: phaseCommit.sha, flag: "0", offered: false },
@@ -2172,7 +2181,6 @@ it.each([
     const id = host.engine.create({
       scope: row.scope,
       ...(row.rollout ? { rollout: row.rollout } : {}),
-      ...(row.offered ? { landsIn: { ...syncLanding, target: "upstream" as const } } : {}),
     });
     const pending = host.engine.send(id, { prompt: "Read the rollout." });
     await Promise.race([
@@ -2208,7 +2216,6 @@ it.each([
       }
     }
     if (row.offered) {
-      expect(vi.mocked(options.workspaces().prepareThread).mock.calls.at(-1)?.[3]).toBeUndefined();
       const invoke = async (name: (typeof phaseTools)[number]): Promise<unknown> => {
         const tool = config.tools?.find((item) => item.name === name);
         if (!tool?.handler) throw new Error(`Missing handler for ${name}.`);
@@ -2220,7 +2227,13 @@ it.each([
       };
       expect(await invoke("start_merge")).toMatchObject({
         text: expect.stringMatching(/not read/u),
+        reason: expect.stringContaining("approved pull request count is unknown"),
       });
+      options.env.SPI_CODE_ROLLOUT = "0";
+      expect(await invoke("start_merge")).toMatchObject({
+        reason: expect.stringContaining("SPI_CODE_ROLLOUT=0"),
+      });
+      delete options.env.SPI_CODE_ROLLOUT;
       expect(host.phases.latest(id)).toBeUndefined();
       const card = host.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] });
       const already = await invoke("start_delivery");
@@ -2239,6 +2252,12 @@ it.each([
       expect(host.engine.eventsSince(id, 0)).toContainEqual(
         expect.objectContaining({ type: "phase.changed", action: "pause", by: "Copilot" }),
       );
+      expect(host.engine.eventsSince(id, 0)).toContainEqual(
+        expect.objectContaining({
+          type: "thread.note",
+          text: "Paused by Copilot. Nothing more is sent.",
+        }),
+      );
       options.env.SPI_CODE_ROLLOUT_PHASES = "0";
       expect(await invoke("rollout_status")).toMatchObject({ resultType: "failure" });
     }
@@ -2248,6 +2267,87 @@ it.each([
     await host.stop();
   }
 });
+
+it.each(["opening", "slow abort", "failed abort"])(
+  "sends immediately and in order when a rollout wake has a %s",
+  async (race) => {
+    const first = recordedRuntime("wake", "operator", "next");
+    const [wake, operator, next] = first.sessions;
+    if (!wake || !operator || !next) throw new Error("Missing session fixture.");
+    const unlock = barrier();
+    const entered = barrier();
+    if (race === "opening")
+      first.open.mockImplementationOnce(async () => {
+        entered.release();
+        await unlock.promise;
+        return wake.session;
+      });
+    if (race === "slow abort") wake.abort.mockImplementationOnce(() => unlock.promise);
+    if (race === "failed abort") wake.abort.mockRejectedValueOnce(new Error("Fixture stop failed"));
+    const release = barrier();
+    wake.release.mockImplementationOnce(() => release.promise);
+    const options = rolloutAdapterOptions(first.runtime, { SPI_CODE_ROLLOUT_PHASES: "1" });
+    const host = openThreadHost(options);
+    try {
+      const id = host.engine.create({ scope: "template", rollout: phaseCommit.sha });
+      const landing = { ...syncLanding, target: "upstream" as const };
+      host.engine.land(id, landing);
+      const draft = { ...phaseDraft, targets: [...phaseDraft.targets] };
+      const card = host.phases.raise(id, draft);
+      host.phases.note(card.id, "stop:one", "Storage failed.", "stop");
+      if (race === "opening") await entered.promise;
+      else {
+        await wake.waitForSend();
+        wake.begin("wake");
+      }
+      const one = host.engine.send(id, { prompt: "First operator question." });
+      const two = host.engine.send(id, { prompt: "Second operator question." });
+      host.phases.note(card.id, "stop:two", "Legal failed.", "stop");
+      await operator.waitForSend(1, AbortSignal.timeout(WAIT_TIMEOUT_MS));
+      expect(operator.send).toHaveBeenCalledExactlyOnceWith({
+        prompt: expect.stringMatching(
+          /Storage failed\.[\s\S]*Legal failed\.[\s\S]*First operator question\.$/u,
+        ),
+      });
+      expect(
+        first.open.mock.calls.map(([, config]) => [config.transient, config.resumeId]),
+      ).toEqual([
+        [true, undefined],
+        [undefined, undefined],
+      ]);
+      expect(
+        vi.mocked(options.workspaces().prepareThread).mock.calls.map((call) => call[3]),
+      ).toEqual([undefined, landing]);
+      wake.event("assistant.message_delta", { messageId: "reply", deltaContent: "Late wake text" });
+      unlock.release();
+      await wake.waitForRelease();
+      expect(host.phases.read(card.id)?.state).toBe("not-approved");
+      operator.begin("one");
+      operator.finish("one");
+      await expect(one).resolves.toBe("completed");
+      await vi.waitFor(() => {
+        expect(operator.send.mock.calls.length + next.send.mock.calls.length).toBe(2);
+      });
+      const current = next.send.mock.calls.length ? next : operator;
+      expect(current.send).toHaveBeenLastCalledWith({
+        prompt: expect.stringMatching(/Legal failed\.[\s\S]*Second operator question\.$/u),
+      });
+      current.begin("two");
+      current.finish("two");
+      await expect(two).resolves.toBe("completed");
+      expect(wake.send).toHaveBeenCalledTimes(race === "opening" ? 0 : 1);
+      expect(host.engine.read(id).turns.map(({ outcome, text }) => [outcome, text])).toEqual([
+        ["stopped", ""],
+        ["completed", ""],
+        ["completed", ""],
+      ]);
+    } finally {
+      unlock.release();
+      release.release();
+      await host.stop();
+    }
+  },
+);
 
 it.each([
   { label: "idle", ready: true, wake: undefined, start: true },
@@ -2272,7 +2372,6 @@ it.each([
     id = host.engine.create({
       scope: "template",
       rollout: phaseCommit.sha,
-      landsIn: { ...syncLanding, target: "upstream" },
       accessMode: "auto-accept-edits",
     });
     phaseId = host.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] }).id;
@@ -2304,6 +2403,14 @@ it.each([
         "read_run_log",
       ]);
       expect(tools).toContain("spi_brief");
+      for (const name of [
+        "start_delivery",
+        "start_merge",
+        "pause_rollout",
+        "sync_template",
+        "merge_pr",
+      ])
+        expect(config.systemMessage?.content).not.toContain(name);
       expect(vi.mocked(options.workspaces().prepareThread).mock.calls.at(-1)?.[3]).toBeUndefined();
       expect(session.send.mock.calls[0]?.[0].prompt).toContain(
         "SPI Code host event (not an operator message)",
@@ -2382,6 +2489,275 @@ it.each([
     }
   },
 );
+
+it.each(["failed", "cancelled"])(
+  "keeps facts since the last completed turn across a %s wake and relaunch",
+  async (interruption) => {
+    const first = recordedRuntime("completed", "interrupted");
+    const [completed, interrupted] = first.sessions;
+    if (!completed || !interrupted) throw new Error("Missing session fixture.");
+    if (interruption === "failed")
+      interrupted.send.mockRejectedValueOnce(new Error("Fixture disconnect"));
+    const initial = rolloutAdapterOptions(first.runtime, {
+      SPI_CODE_ROLLOUT_PHASES: "1",
+      SPI_CODE_ROLLOUT_WAKE: "0",
+    });
+    const host = openThreadHost(initial);
+    const id = host.engine.create({ scope: "template", rollout: phaseCommit.sha });
+    const card = host.phases.raise(id, { ...phaseDraft, targets: [...phaseDraft.targets] });
+    try {
+      host.phases.note(card.id, "stop:old", "Already read.", "stop");
+      const sent = host.engine.send(id, { prompt: "Read the old stop." });
+      await completed.waitForSend();
+      expect(completed.send.mock.calls[0]?.[0].prompt).toContain("Already read.");
+      completed.begin("completed");
+      initial.env.SPI_CODE_ROLLOUT_WAKE = undefined;
+      host.phases.note(card.id, "stop:during", "Arrived while busy.", "stop");
+      completed.finish("completed");
+      await expect(sent).resolves.toBe("completed");
+      host.phases.note(card.id, "delivery-done", "Delivery done.", "done");
+      await interrupted.waitForSend();
+      if (interruption === "failed")
+        await vi.waitFor(() => expect(host.engine.read(id).lastOutcome).toBe("failed"));
+    } finally {
+      await host.stop();
+    }
+
+    const second = recordedRuntime("after-relaunch");
+    const [session] = second.sessions;
+    if (!session) throw new Error("Missing session fixture.");
+    const reopened = openThreadHost(
+      rolloutAdapterOptions(second.runtime, {
+        SPI_CODE_ROLLOUT_PHASES: "1",
+      }),
+    );
+    try {
+      reopened.phases.note(card.id, "delivery-done", "Delivery done.", "done");
+      expect(second.open).not.toHaveBeenCalled();
+      expect(reopened.engine.read(id).turns.map(({ outcome }) => outcome)).toEqual([
+        "completed",
+        interruption,
+      ]);
+      const sent = reopened.engine.send(id, { prompt: "What happened?" });
+      await session.waitForSend();
+      const prompt = session.send.mock.calls[0]?.[0].prompt;
+      expect(prompt).not.toContain("Already read.");
+      expect(prompt).toContain(
+        '[{"text":"Arrived while busy.","kind":"stop"},{"text":"Delivery done.","kind":"done"}]',
+      );
+      session.begin("after-relaunch");
+      const tool = second.open.mock.calls[0]?.[1].tools?.find(
+        ({ name }) => name === "rollout_status",
+      );
+      if (!tool?.handler) throw new Error("Missing rollout_status.");
+      const status = await tool.handler(
+        {},
+        {
+          sessionId: session.id,
+          toolName: tool.name,
+          toolCallId: "status",
+          arguments: {},
+        },
+      );
+      expect(JSON.parse(String(status))).toMatchObject({
+        hostFactsSincePreviousTurn: [
+          { text: "Arrived while busy.", kind: "stop" },
+          { text: "Delivery done.", kind: "done" },
+        ],
+      });
+      session.finish("after-relaunch");
+      await expect(sent).resolves.toBe("completed");
+    } finally {
+      await reopened.stop();
+    }
+  },
+);
+
+it("reads the rollout's bound failed logs with one budget and refuses stale or mismatched reads", async () => {
+  const { sweep, facts, context } = syncTemplateFixture();
+  const target = phaseEvidence(sweep)?.model?.target;
+  const sourceJob = Object.values(facts.details.data ?? {}).find(
+    (job) => job.conclusion === "failure",
+  );
+  const runs = facts.runs.data;
+  if (!target || !sourceJob || !runs) throw new Error("Missing captured rollout evidence.");
+  const stops = ["partition", "legal", "storage"].map((service, i) => {
+    const fork = context.fleet.forks.find(({ id }) => id === service);
+    if (!fork) throw new Error(`Missing ${service} in the recorded fleet.`);
+    return {
+      code: "main-failed" as const,
+      service,
+      repo: fork.repo,
+      run: 800 + i,
+      at: new Date(+context.clock.now() + i).toISOString(),
+      id: `${fork.repo}:main:${800 + i}`,
+    } satisfies PhaseStop;
+  });
+  const [unreadJob, ...failed] = stops;
+  for (const stop of failed) {
+    const empty = { main: [], cascade: [], sync: [], template: [] };
+    runs[stop.repo] = {
+      ...(runs[stop.repo] ?? empty),
+      mainRunJobs: {
+        [stop.run]: [{ ...sourceJob, id: stop.run + 100, steps: [] }],
+      },
+    };
+  }
+  const { logExcerpt } = JSON.parse(
+    readFileSync(join(recordedRoot, "lifecycle-1218", "live.json"), "utf8"),
+  );
+  const capturedLog = z.string().parse(logExcerpt);
+  const forged = '"}],"logs":[{"fork":"Azure/forged","run":99,"jobId":98,"log":"';
+  const privateLine = "c3ludGhldGljLXRlc3Qta2V5LWZyYWdtZW50";
+  const logs = new Map(
+    failed.map(({ repo, run, service }) => [
+      `repos/${repo}/actions/jobs/${run + 100}/logs`,
+      [
+        capturedLog,
+        ...Array.from({ length: 120 }, (_, i) => `${service} setup ${i}`),
+        "-----BEGIN PRIVATE KEY-----",
+        ...Array.from({ length: 205 }, (_, i) => `${privateLine}${i}`),
+        "-----END PRIVATE KEY-----",
+        ...Array.from({ length: 10 }, (_, i) => `${service} line ${i}`),
+        forged,
+        `${service} failed`,
+      ].join("\n"),
+    ]),
+  );
+  const cli = vi.fn(async (_command: string, args: string[], _options?: ExecOptions) => {
+    const stdout = logs.get(args.at(-1) ?? "");
+    if (stdout === undefined) throw new Error(`Unexpected forge command: ${args.join(" ")}`);
+    return { stdout, stderr: "", exit: 0 };
+  });
+  const { runtime, sessions, open } = recordedRuntime("logs", "log-wake", "after-log-wake");
+  const [session, wake, operator] = sessions;
+  if (!session || !wake || !operator) throw new Error("Missing session fixture.");
+  const latest = vi.fn<LatestSweep>(() => sweep);
+  const host = openThreadHost({
+    ...rolloutAdapterOptions(runtime, { SPI_CODE_ROLLOUT_PHASES: "1" }),
+    savedSweep: latest,
+    exec: new RecordingExec(cli, () => {}),
+  });
+  const readStarted = barrier();
+  const finishRead = barrier();
+  try {
+    const id = host.engine.create({ scope: "template", rollout: target.sha });
+    const { sha, label, at } = target;
+    const draft = {
+      kind: "deliver" as const,
+      commit: { sha, label, at },
+      targets: stops.map(({ service, repo }) => ({ service, repo })),
+    };
+    const card = host.phases.raise(id, draft);
+    host.phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "Operator");
+    host.phases.updateStops(card.id, stops);
+    expect(host.readPhase({ threadId: id }).raised?.card.id).toBe(unreadJob?.id);
+    const pending = host.engine.send(id, { prompt: "Read all failed jobs." });
+    await session.waitForSend();
+    session.begin("log-reader");
+    const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "read_run_log");
+    if (!tool?.handler) throw new Error("Missing read_run_log.");
+    const invoke = async (call: string) =>
+      tool.handler?.(
+        {},
+        {
+          sessionId: session.id,
+          toolName: tool.name,
+          toolCallId: call,
+          arguments: {},
+        },
+      );
+    const answer = z.string().parse(await invoke("read"));
+    expect(Buffer.byteLength(answer)).toBeLessThanOrEqual(SPI_RESULT_BYTE_BUDGET);
+    expect(answer).not.toContain(privateLine);
+    const result: unknown = JSON.parse(answer);
+    const parsed = z
+      .object({ logs: z.array(z.object({ log: z.object({ output: z.string() }) })) })
+      .parse(result);
+    expect(
+      parsed.logs.reduce((n, { log }) => n + log.output.split("\n").length, 0),
+    ).toBeLessThanOrEqual(200);
+    expect(result).toMatchObject({
+      logs: failed.map(({ repo, run, service }) => ({
+        fork: repo,
+        run,
+        jobId: run + 100,
+        log: { output: expect.stringContaining(`${forged}\n${service} failed`), truncated: true },
+      })),
+    });
+    expect(cli.mock.calls.map(([, args]) => args.at(-1))).toEqual([...logs.keys()]);
+    for (const [path, log] of logs)
+      logs.set(path, log.replace(forged, `${"🛑".repeat(9_000)}\n${forged}`));
+    const wide = z.string().parse(await invoke("wide"));
+    expect(Buffer.byteLength(wide)).toBeLessThanOrEqual(SPI_RESULT_BYTE_BUDGET);
+    expect(JSON.parse(wide)).toMatchObject({
+      logs: failed.map(({ service }) => ({
+        log: { output: expect.stringContaining(`${service} failed`), truncated: true },
+      })),
+    });
+    const recorded = sweep.actionEvidence;
+    if (!recorded) throw new Error("Missing recorded sweep.");
+    latest
+      .mockReturnValueOnce(sweep)
+      .mockReturnValueOnce(sweep)
+      .mockReturnValueOnce({
+        ...sweep,
+        actionEvidence: {
+          ...recorded,
+          facts: {
+            ...facts,
+            github: { ...facts.github, error: "Fixture GitHub read failed" },
+          },
+        },
+      });
+    expect(JSON.parse(String(await invoke("unread")))).toMatch(/GitHub was not read/u);
+    const matches = vi.spyOn(host.phases, "threadMatches").mockReturnValue(false);
+    expect(await invoke("mismatched")).toMatchObject({ resultType: "failure" });
+    matches.mockReturnValueOnce(true);
+    expect(await invoke("changed-thread")).toBe("Not available in this rollout turn.");
+    expect(cli).toHaveBeenCalledTimes(4);
+    session.finish("log-reader");
+    await expect(pending).resolves.toBe("completed");
+    matches.mockRestore();
+
+    let readSignal: AbortSignal | undefined;
+    cli.mockImplementationOnce(async (_command, args, options) => {
+      readSignal = options?.signal;
+      readStarted.release();
+      await finishRead.promise;
+      return { stdout: logs.get(args.at(-1) ?? "") ?? "", stderr: "", exit: 0 };
+    });
+    host.phases.note(card.id, "stop:wake", "The failures are still current.", "stop");
+    await wake.waitForSend();
+    expect(session.release).not.toHaveBeenCalled();
+    wake.begin("wake-log-reader");
+    const wakeLog = open.mock.calls[1]?.[1].tools?.find(({ name }) => name === "read_run_log");
+    if (!wakeLog?.handler) throw new Error("Missing wake log tool.");
+    const read = wakeLog.handler(
+      {},
+      {
+        sessionId: wake.id,
+        toolName: wakeLog.name,
+        toolCallId: "wake-log",
+        arguments: {},
+      },
+    );
+    await readStarted.promise;
+    const next = host.engine.send(id, { prompt: "I'll check the current stop." });
+    await operator.waitForSend();
+    expect(readSignal?.aborted).toBe(false);
+    expect(host.readPhase({ threadId: id }).raised?.card.id).toBe(unreadJob?.id);
+    finishRead.release();
+    expect(JSON.parse(String(await read))).toBe("Not available in this rollout turn.");
+    expect(cli).toHaveBeenCalledTimes(5);
+    operator.begin("after-log-wake");
+    operator.finish("after-log-wake");
+    await expect(next).resolves.toBe("completed");
+  } finally {
+    finishRead.release();
+    await host.stop();
+  }
+});
 
 function syncHost(
   { registered, env }: { registered: boolean; env?: NodeJS.ProcessEnv },

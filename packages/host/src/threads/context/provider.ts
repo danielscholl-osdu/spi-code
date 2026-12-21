@@ -37,6 +37,7 @@ export function threadContext({ scopes, tools, redactor, hostFacts }: ThreadCont
           scope,
           scopes.list(),
           typeof tools === "function" ? tools(thread, host) : tools,
+          host,
         ),
         attachments: [
           ...(message.attachments ?? []).map(({ name, content }) => ({
