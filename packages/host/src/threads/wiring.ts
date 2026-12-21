@@ -304,22 +304,6 @@ export function openThreadHost(options: ThreadHostOptions) {
     const marker = (evidence: ReturnType<typeof latestPhase>, service: string) =>
       evidence?.model?.forks.find((fork) => fork.service === service)?.phaseEvidence?.pr
         ?.headMarker;
-    const liveWords = (
-      phase: NonNullable<ReturnType<PhaseStore["read"]>>,
-      card: PhaseStartCard,
-      evidence: ReturnType<typeof latestPhase>,
-    ) => {
-      const live = { ...phase, state: "active" as const };
-      const { plan, crons } = currentPhasePlan(evidence, live, phaseStore);
-      return phaseWords({
-        card,
-        plan,
-        modelRead: !!evidence?.model,
-        crons,
-        now: evidence?.now ?? new Date(),
-        marker: (service) => marker(evidence, service),
-      });
-    };
     const phaseActor = options.env.LOGNAME ?? options.env.USERNAME ?? options.env.USER ?? "You";
     const settleEndedPhases = () => {
       for (const id of phaseStore.closingThreads()) {
@@ -372,6 +356,26 @@ export function openThreadHost(options: ThreadHostOptions) {
       evidence: ReturnType<typeof phaseEvidence>,
       phase: NonNullable<ReturnType<PhaseStore["read"]>>,
     ) => runner?.view(evidence, phase) ?? currentPhasePlan(evidence, phase, phaseStore);
+    const liveWords = (
+      phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+      card: PhaseStartCard,
+      evidence: ReturnType<typeof latestPhase>,
+    ) => {
+      const live = {
+        ...phase,
+        state: "active" as const,
+        authorization: phase.authorization ?? { by: phaseActor, at: Date.now() },
+      };
+      const { plan, crons } = projectPhase(evidence, live);
+      return phaseWords({
+        card,
+        plan,
+        modelRead: !!evidence?.model,
+        crons,
+        now: evidence?.now ?? new Date(),
+        marker: (service) => marker(evidence, service),
+      });
+    };
     const refreshPhaseSending = () => {
       if (runner) runner.refreshSending(latestPhase());
     };

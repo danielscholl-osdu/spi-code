@@ -37,15 +37,15 @@ export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | und
   const waiting = new Set([...order.after, ...order.outside].map(({ service }) => service));
   const rest = card.targets.filter(({ service }) => service !== first);
   const free = rest.filter(({ service }) => !waiting.has(service)).length;
+  const restLast = cap === null && order.outside.length > 0;
   const pace =
     cap !== null
       ? `up to ${cap} at a time`
       : free === 0
         ? undefined
-        : free === rest.length
+        : free === rest.length && !restLast
           ? "all at once"
           : "the rest at once";
-  const restLast = cap === null && order.outside.length > 0;
   const parts = cap !== null ? [pace, ...after] : restLast ? after : [...after, pace];
   const body = parts.filter(Boolean).join(", ");
   let line = "";
@@ -208,7 +208,8 @@ function StartCard({
           aria-disabled={!confirmed || sending}
           aria-describedby={confirmed ? undefined : why}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && event.repeat) event.preventDefault();
+            if ((event.key === "Enter" || event.key === " ") && event.repeat)
+              event.preventDefault();
           }}
           onClick={(event) => {
             if (event.detail < 2) approve();

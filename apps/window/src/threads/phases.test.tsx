@@ -1103,6 +1103,11 @@ it("never says all at once while an order edge holds a fork in the card", () => 
       }),
       orderLine(three, { ...free, cap: 2, after: storage }),
       orderLine(two, { ...free, cap: 2, outside: [{ service: "storage", after: ["unit"] }] }),
+      orderLine(three, {
+        ...free,
+        first: "partition",
+        outside: [{ service: "partition", after: ["unit"] }],
+      }),
     ].map((line) => line.replace(/, which is not in this delivery\./g, ".")),
   ).toEqual([
     "All at once.",
@@ -1118,7 +1123,201 @@ it("never says all at once while an order edge holds a fork in the card", () => 
     "partition first, alone. Then storage after partition. indexer waits for unit. The rest at once.",
     "Up to 2 at a time, storage after partition.",
     "Up to 2 at a time. storage waits for unit.",
+    "partition first, alone. partition waits for unit. The rest at once.",
   ]);
+});
+
+type PlannedOrder = Exclude<PhaseWords["order"], "not-read">;
+type Plan = {
+  send: { service: string }[];
+  waiting: {
+    target: { service: string };
+    reason: { code: string; forks?: string[] };
+    retire?: unknown;
+  }[];
+  order: PlannedOrder | "not-read";
+};
+type PlannerModule = { planRolloutPhase(input: unknown): Plan };
+
+it("says only what the planner does, over every small uncapped and capped plan", async () => {
+  const { planRolloutPhase } = await import(
+    /* @vite-ignore */ "../../../../packages/core/src/model/phase-plan.js" as string
+  ).then((module) => module as PlannerModule);
+  const now = new Date("2026-12-20T14:00:00Z");
+  const at = (min: number) => new Date(now.getTime() + min * 60_000).toISOString();
+  const target = { sha: "target", at: at(-3_000), label: "v2" };
+  const cell = { text: "", tone: "idle" };
+  const borrow = (deploys: boolean) => ({
+    pr: deploys,
+    merge: false,
+    run: false,
+    proved: { pr: true, merge: true, run: true },
+  });
+  const fork = (service: string, deploys: boolean, through: boolean) => {
+    const merged = { at: at(-40), number: 31, url: `https://x/${service}/31`, sha: `m-${service}` };
+    const settle = { state: "settled", how: "green", at: at(-25) };
+    return {
+      service,
+      repo: `o/${service}`,
+      carries: false,
+      onTarget: false,
+      validation: cell,
+      review: cell,
+      merge: cell,
+      main: cell,
+      stage: "Deliver",
+      ready: false,
+      borrow: borrow(deploys),
+      release: "absent",
+      gates: [],
+      heldBy: [],
+      mergeHolds: [],
+      released: false,
+      unread: false,
+      ...(through ? { settle } : {}),
+      phaseEvidence: {
+        mainMarker: through ? target.sha : "older",
+        prsRead: true,
+        sync: "idle",
+        autoMerge: false,
+        past: through
+          ? [
+              {
+                ...merged,
+                mergedAt: merged.at,
+                title: "Sync Template",
+                head: "template-sync/rollout",
+                base: "main",
+                createdAt: at(-60),
+              },
+            ]
+          : [],
+        ...(through ? { latestMerge: merged, latestSettlement: settle, nextSync: "nothing" } : {}),
+      },
+    };
+  };
+  const all = ["a", "b", "c", "d"];
+  let plans = 0;
+  const found = new Map<string, string>();
+  const cyclic = (edges: ReadonlyMap<string, readonly string[]>) => {
+    const left = new Map(edges);
+    let removed = true;
+    while (removed) {
+      removed = false;
+      for (const [service, after] of left)
+        if (!after.some((before) => left.has(before))) removed = left.delete(service);
+    }
+    return left.size > 0;
+  };
+  for (const n of [2, 3, 4]) {
+    const card = all.slice(0, n);
+    const pairs = card.flatMap((service) =>
+      card
+        .filter((before) => n < 4 || before !== service)
+        .map((before) => [service, before] as const),
+    );
+    const modes = [
+      ...(["inside", "outside"] as const).flatMap((first) =>
+        [false, true].flatMap((through) =>
+          [null, 1, 2].map((cap) => ({ first, through, cap, deploys: true })),
+        ),
+      ),
+      { first: "none" as const, through: false, cap: null, deploys: false },
+    ];
+    for (let inside = 0; inside < 1 << pairs.length; inside++) {
+      for (let outside = 0; outside < 1 << n; outside++) {
+        const edges = new Map<string, string[]>();
+        pairs.forEach(([service, before], i) => {
+          if (inside & (1 << i)) edges.set(service, [...(edges.get(service) ?? []), before]);
+        });
+        card.forEach((service, i) => {
+          if (outside & (1 << i)) edges.set(service, [...(edges.get(service) ?? []), "x"]);
+        });
+        if (n === 4 && cyclic(edges)) continue;
+        const ordering = [...edges].map(([service, after]) => ({ service, after }));
+        for (const { first, through, cap, deploys } of modes) {
+          const forks = [
+            ...(first === "outside" ? [fork("o", deploys, through)] : []),
+            ...card.map((service, i) =>
+              fork(service, deploys, i === 0 && first === "inside" && through),
+            ),
+            fork("x", deploys, false),
+          ];
+          const plan = planRolloutPhase({
+            model: {
+              target: { ...target, url: "https://x/target" },
+              ordering,
+              forks,
+              phaseEvidence: {
+                history: [target.sha, "older"],
+                ahead: {},
+                laneLoad: { cap, inflight: [] },
+              },
+              lanes: { cap, busy: 0, room: cap ?? forks.length, needed: 0, waves: null },
+            },
+            targetRead: true,
+            environment: "free",
+            otherRollout: false,
+            now,
+            schedule: { crons: [] },
+            phase: {
+              commit: target,
+              state: "active",
+              kind: "deliver",
+              ledger: Object.fromEntries(card.map((service) => [service, { state: "pending" }])),
+              targets: card.map((service) => ({ service, repo: `o/${service}` })),
+            },
+          });
+          plans++;
+          if (plan.order === "not-read") throw new Error("The order was not read.");
+          const order = plan.order;
+          const line = orderLine(
+            { ...deliver, targets: card.map((service) => ({ service, repo: `o/${service}` })) },
+            order,
+          );
+          const sent = new Set(plan.send.map(({ service }) => service));
+          const named = new Set([...order.after, ...order.outside].map(({ service }) => service));
+          const lead = order.deploys ? order.first : undefined;
+          const why = (service: string) =>
+            plan.waiting.find((wait) => wait.target.service === service);
+          const done = (service: string) => why(service)?.retire !== undefined;
+          const onlyFirst = (service: string) =>
+            sent.has(service) || done(service) || (why(service)?.reason.code === "first" && !!lead);
+          const unnamed = card.filter((service) => service !== lead && !named.has(service));
+          const faults = [
+            line.includes("All at once") &&
+            card.some((service) => !sent.has(service) && !done(service))
+              ? "All at once, but not every fork is sent now"
+              : "",
+            /the rest at once|then all at once/i.test(line) &&
+            (unnamed.length === 0 || unnamed.some((service) => !onlyFirst(service)))
+              ? "the rest at once, but a fork it covers waits for more than the first fork"
+              : "",
+            [...named].some((service) => sent.has(service))
+              ? "a fork named as waiting is sent"
+              : "",
+            card.some((service) => {
+              if (sent.has(service) || done(service) || service === lead || named.has(service))
+                return false;
+              const reason = why(service)?.reason;
+              if (cap !== null && reason?.code === "room") return false;
+              return !(reason?.code === "first" && reason.forks?.every((f) => line.includes(f)));
+            })
+              ? "a waiting fork goes unnamed"
+              : "",
+          ].filter(Boolean);
+          for (const fault of faults)
+            if (!found.has(fault))
+              found.set(
+                fault,
+                `${line} | ${JSON.stringify({ n, ordering, first, through, cap, send: [...sent] })}`,
+              );
+        }
+      }
+    }
+  }
+  expect(plans).toBe(167_024);
+  expect(Object.fromEntries(found)).toEqual({});
 });
 
 it("lets a hello's read free only the decision that was in flight at hello", () => {
@@ -1153,7 +1352,7 @@ it("sends no phase read while the host's thread list says phases are off, and st
   expect(strip()).toBeNull();
 });
 
-it("approves only where a press began and ended on the drawn revision, never on a second click or a held Enter", async () => {
+it("approves only where a press began and ended on the drawn revision, never on a second click or a held Enter or Space", async () => {
   const book = phaseBook(merge, mergeWords);
   await mount((h) => {
     h.on("thread.phase.read", book.read);
@@ -1189,14 +1388,16 @@ it("approves only where a press began and ended on the drawn revision, never on 
       new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true }),
     );
   });
-  const held = new KeyboardEvent("keydown", {
-    key: "Enter",
-    repeat: true,
-    bubbles: true,
-    cancelable: true,
-  });
-  await act(async () => drawn.dispatchEvent(held));
-  expect(held.defaultPrevented).toBe(true);
+  for (const key of ["Enter", " "]) {
+    const held = new KeyboardEvent("keydown", {
+      key,
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => drawn.dispatchEvent(held));
+    expect(held.defaultPrevented).toBe(true);
+  }
   expect(host.sent("thread.phase.decide")).toEqual([]);
   await click(drawn);
   expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([

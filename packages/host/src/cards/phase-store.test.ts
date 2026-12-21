@@ -41,6 +41,16 @@ import { type PhaseDraft, PhaseRefused, PhaseStore, phaseBlocksSettlement } from
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
+const wiredRead = vi.hoisted(() => ({ value: undefined as unknown }));
+vi.mock("./phase-evidence.js", async (original) => {
+  const actual = await original<typeof import("./phase-evidence.js")>();
+  return {
+    ...actual,
+    phaseEvidence: (saved: Parameters<typeof actual.phaseEvidence>[0]) =>
+      (wiredRead.value as ReturnType<typeof actual.phaseEvidence>) ?? actual.phaseEvidence(saved),
+  };
+});
+
 const commit = { sha: "a".repeat(40), label: "aaaaaaa", at: "2026-12-20T14:00:00.000Z" };
 const newer = { ...commit, sha: "b".repeat(40), label: "bbbbbbb" };
 const targets = [
@@ -980,6 +990,132 @@ it("keeps delivery open until the single first fork is through, then sends only 
   );
   expect(ctx.writes).toEqual([firstFork.repo, ...targets.map(({ repo }) => repo)]);
   expect(ctx.host.phases.read(ctx.card.id)?.targets).toEqual(targets);
+});
+
+function wiredFirstSingle() {
+  const db = openStore(join(dir, "wired.sqlite"));
+  const [search, storage] = targets;
+  const deploys = (f: RolloutFork): RolloutFork => ({
+    ...f,
+    borrow: { pr: true, merge: false, run: false, proved: { pr: true, merge: true, run: true } },
+  });
+  const setRead = (first: RolloutFork, at = now) => {
+    const read = evidence([first, fork(search), fork(storage)].map(deploys), at, at + 1);
+    read.model.head = { sha: commit.sha };
+    wiredRead.value = {
+      ...read,
+      source: { ...read.source, context: createContext({ clock: { now: () => read.now } }) },
+    };
+  };
+  setRead(fork(firstFork));
+  const writes: string[] = [];
+  const exec = deliverGh(writes, undefined, undefined, [firstFork.repo, search.repo, storage.repo]);
+  const unavailable = () => {
+    throw new Error("Not used by this host.");
+  };
+  const host = openThreadHost({
+    db,
+    storePath: join(dir, "wired.sqlite"),
+    scopes: new ScopeRegistry([]),
+    savedSweep: () => undefined,
+    env: { SPI_CODE_ROLLOUT_PHASES: "1" },
+    git: unavailable,
+    runtime: unavailable,
+    workspaces: unavailable,
+    exec,
+  });
+  close = async () => {
+    wiredRead.value = undefined;
+    await host.stop();
+    db.close();
+  };
+  const singleThread = host.engine.create({ scope: "template", rollout: commit.sha });
+  const raised = host.cards.raise({
+    threadId: singleThread,
+    tier: "change",
+    target: { repo: firstFork.repo, label: firstFork.service },
+    tool: "sync_template",
+    args: {},
+    bindings: [
+      { name: "templateMain", value: commit.sha },
+      { name: "templateTarget", value: commit.sha },
+      { name: "workflowRef", value: "main" },
+    ],
+  });
+  if (!raised.raised) throw new Error("Missing first-fork card.");
+  const threadId = thread(host.engine);
+  const card = host.raisePhase(threadId, "deliver");
+  expect(card.targets).toEqual(targets);
+  expect(host.phases.get(card.id)?.leftOut).toMatchObject([{ cardId: raised.card.id }]);
+  const sendEndedAt = now + 1000;
+  const runUrl = `https://github.com/${firstFork.repo}/actions/runs/99`;
+  const sender = new CardStore(db, host.engine, undefined, undefined, undefined, true);
+  sender.register("sync_template", (single, send) => {
+    send.record({
+      argv: delivery(firstFork.repo).argv,
+      bindings: single.bindings,
+      accountId: "123",
+    });
+    send.executing();
+    send.close({ state: "applied", outcome: { runUrl } }, { exitCode: 0, sendEndedAt });
+  });
+  const green = fork(firstFork, { pr: openPr(firstFork.repo, 99, baseline) });
+  return {
+    host,
+    writes,
+    input: { threadId, phaseId: card.id, confirmation: "" as const },
+    words() {
+      const found = host.readPhase({ threadId }).words;
+      if (!found) throw new Error("Expected the card's words.");
+      return found;
+    },
+    async sendSingle() {
+      await sender.decide({ threadId: singleThread, cardId: raised.card.id, decision: "approve" });
+      expect(host.cards.get(raised.card.id)?.state).toBe("applied");
+      host.cards.releaseLane(raised.card.id, runUrl);
+      setRead(green);
+    },
+    readSent: () => setRead(green, sendEndedAt + 1),
+    runner: () => new PhaseRunner(host.phases, host.cards, exec, signal, () => {}),
+    latest: () => wiredRead.value as PhaseEvidence,
+  };
+}
+
+const waitsForFirst = {
+  outside: targets.map(({ service }) => ({ service, after: [firstFork.service] })),
+};
+
+it("words an unapproved start card from the runner's view: an unread single send on the first fork is a wait", async () => {
+  const ctx = wiredFirstSingle();
+  const drawn = ctx.words();
+  expect(drawn).toMatchObject({ order: waitsForFirst, now: 0, wait: 2 });
+  await ctx.sendSingle();
+  expect(ctx.words()).toMatchObject({ order: waitsForFirst, now: 0, wait: 2 });
+  expect(
+    ctx.runner().view(ctx.latest(), {
+      ...storedPhase(ctx.host.phases, ctx.input.phaseId),
+      state: "active",
+      authorization: { by: "You", at: Date.now() },
+    }).plan.send,
+  ).toEqual([]);
+  expect(
+    refusal(() => ctx.host.decidePhase({ ...ctx.input, revision: drawn.revision })),
+  ).toMatchObject({ code: "phase_void" });
+});
+
+it("words an approved start card from the runner's view and sends what it says once a read covers the single send", async () => {
+  const ctx = wiredFirstSingle();
+  ctx.host.decidePhase({ ...ctx.input, revision: ctx.words().revision });
+  await ctx.sendSingle();
+  const runner = ctx.runner();
+  expect(ctx.words()).toMatchObject({ order: waitsForFirst, now: 0, wait: 2 });
+  await runner.afterRead(ctx.latest);
+  expect(ctx.writes).toEqual([]);
+  ctx.readSent();
+  const through = ctx.words();
+  expect(through).toMatchObject({ order: { outside: [] }, now: 2, wait: 0 });
+  await runner.afterRead(ctx.latest);
+  expect(ctx.writes).toEqual(targets.map(({ repo }) => repo));
 });
 
 it("sends the named forks when the single first fork is through despite a later waiting card", async () => {

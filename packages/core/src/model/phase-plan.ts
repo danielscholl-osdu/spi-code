@@ -688,7 +688,9 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const edges = targets.flatMap(({ service }) => {
     if (heldBy(service).length || through(service)) return [];
     const blockers = holding(service);
-    const direct = blockers.filter((b) => !blockers.some((c) => c !== b && order.get(c)?.includes(b)));
+    const reaches = (from: string, to: string) => order.get(from)?.includes(to) === true;
+    const direct = blockers.filter((b) => b === service ? blockers.length === 1 : !blockers.some((c) =>
+      c !== b && c !== service && reaches(c, b) && !reaches(b, c)));
     return direct.length ? [{ service, direct }] : [];
   });
   const applies: PhasePlan["order"] = deploys && !provedDeploys ? "not-read" : {

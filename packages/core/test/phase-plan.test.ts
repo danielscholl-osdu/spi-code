@@ -736,6 +736,14 @@ describe("C and D: local admission", () => {
     value.model.ordering.push({ service: "a", after: ["c"] });
     expect(sends(value)).toEqual([]);
     expect(planRolloutPhase(value).finished).toBe(true);
+    value.model.forks = value.model.forks.map((f) => ({ ...f, borrow: noBorrow }));
+    expect(planRolloutPhase(value).order).toMatchObject({
+      after: [
+        { service: "a", after: ["c", "b"] },
+        { service: "b", after: ["a", "c"] },
+        { service: "c", after: ["b", "a"] },
+      ],
+    });
   });
 
   test("C4 first fork goes alone even though the cap has room", () => {
