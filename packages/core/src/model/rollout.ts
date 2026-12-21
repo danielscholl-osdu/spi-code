@@ -449,7 +449,7 @@ export function buildRollout(input: {
   detailRead?: (repo: string, id: number) => boolean;
   // Whether each fork's open PRs and their checks came whole from this sweep's own read.
   prsRead?: Record<string, boolean>;
-  autoMerge?: (pr: PrFact) => boolean | undefined;
+  phaseEvidence?: { autoMerge: (pr: PrFact) => boolean | undefined };
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
@@ -752,21 +752,23 @@ export function buildRollout(input: {
       released: input.releases?.[row.repo] === "at",
       unread: row.behind === undefined || markerUnread || predictionUnread || failureUnread,
       ...(mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {}),
-      phaseEvidence: {
-        mainMarker: row.behind !== undefined ? row.marker : undefined,
-        prsRead: input.prsRead?.[row.repo] === true && !row.prsIncomplete,
-        pr: row.pr,
-        autoMerge: row.pr && input.autoMerge?.(row.pr),
-        nextSync: prediction?.state ?? (t.nextSyncProjection ? "unknown" : undefined),
-        sync: row.syncing || row.dispatched
-          ? "active"
-          : input.runsRead?.[row.repo] === true && forkRuns ? "idle" : "not-read",
-        syncUrl: row.syncing?.url,
-        mergePress: input.pressed?.[row.repo],
-        past: input.historyRead?.[row.repo] === true ? past : undefined,
-        latestMerge: campaign,
-        latestSettlement: judged,
-      },
+      ...(input.phaseEvidence ? {
+        phaseEvidence: {
+          mainMarker: row.behind !== undefined ? row.marker : undefined,
+          prsRead: input.prsRead?.[row.repo] === true && !row.prsIncomplete,
+          pr: row.pr,
+          autoMerge: row.pr && input.phaseEvidence.autoMerge(row.pr),
+          nextSync: prediction?.state ?? (t.nextSyncProjection ? "unknown" : undefined),
+          sync: row.syncing || row.dispatched
+            ? "active" as const
+            : input.runsRead?.[row.repo] === true && forkRuns ? "idle" as const : "not-read" as const,
+          syncUrl: row.syncing?.url,
+          mergePress: input.pressed?.[row.repo],
+          past: input.historyRead?.[row.repo] === true ? past : undefined,
+          latestMerge: campaign,
+          latestSettlement: judged,
+        },
+      } : {}),
     };
     if (onTarget && merge?.mergedAt) {
       fork.merge = cell(stamp(merge.mergedAt, now, context) ?? "merged", "ok", merge.url);
@@ -1057,7 +1059,9 @@ export function buildRollout(input: {
       ...(lanes.unread ? { unread: lanes.unread } : {}),
     },
     ordering,
-    phaseEvidence: { history: t.history, ahead: t.ahead, laneLoad: lanes },
+    ...(input.phaseEvidence ? {
+      phaseEvidence: { history: t.history, ahead: t.ahead, laneLoad: lanes },
+    } : {}),
     forks,
     ...(t.reviewPosition ? { reviewPosition: t.reviewPosition } : {}),
     total,

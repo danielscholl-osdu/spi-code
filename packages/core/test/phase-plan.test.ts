@@ -780,7 +780,12 @@ function recorded(path: "deliver" | "review" | "merge"): PhasePlanInput {
     if (path === "review") Object.assign(prFact, { reviewDecision, mergeState });
   }
   const reads = proveTemplateFacts(facts);
-  const m = buildModel(facts, FIXTURE_NOW, { reads }, fixtureContext).rollout;
+  const m = buildModel(
+    facts,
+    FIXTURE_NOW,
+    { reads, rolloutPhaseEvidence: true },
+    fixtureContext,
+  ).rollout;
   if (!m?.phaseEvidence) throw new Error("recorded rollout missing");
   const legal = m.forks.find((f) => f.service === "legal");
   if (!legal?.phaseEvidence) throw new Error("recorded legal fork missing");

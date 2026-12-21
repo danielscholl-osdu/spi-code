@@ -82,6 +82,7 @@ export function buildModel(
     pressed?: Record<string, string>;
     dismissed?: readonly DismissEntry[];
     reads?: SweepReads;
+    rolloutPhaseEvidence?: boolean;
   } = {},
   context: CoreContext,
 ): Model {
@@ -249,13 +250,17 @@ export function buildModel(
     ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),
     details,
     detailRead: detailsRead(opts.reads?.details),
-    autoMerge: (pr) => {
-      const proof = facts.template.data?.proofs?.[templateProofKey(pr.repo, pr.number)];
-      return proof?.headSha === pr.headSha &&
-        templateReadCurrent(opts.reads?.template, proof.reads.pull)
-        ? proof.autoMerge
-        : undefined;
-    },
+    phaseEvidence: opts.rolloutPhaseEvidence
+      ? {
+          autoMerge: (pr) => {
+            const proof = facts.template.data?.proofs?.[templateProofKey(pr.repo, pr.number)];
+            return proof?.headSha === pr.headSha &&
+              templateReadCurrent(opts.reads?.template, proof.reads.pull)
+              ? proof.autoMerge
+              : undefined;
+          },
+        }
+      : undefined,
     prsRead: Object.fromEntries(
       forks.map(({ repo }) => [
         repo,
