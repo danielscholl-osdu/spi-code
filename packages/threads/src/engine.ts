@@ -32,6 +32,7 @@ interface PendingMessage {
   id: string;
   message: ThreadMessage;
   stopped?: true;
+  host?: true;
   resolve(outcome: TurnOutcome): void;
   reject(error: unknown): void;
 }
@@ -325,6 +326,23 @@ export class ThreadEngine<Tool> {
     await running.done;
   }
 
+  /** A host report is admitted immediately or dropped; it is not an operator message. */
+  startHostTurn(id: string, message: ThreadMessage): Promise<TurnOutcome> | undefined {
+    const timeline = this.threads.get(id);
+    if (
+      this.closing ||
+      !timeline ||
+      timeline.summary().status !== "Open" ||
+      this.running.has(id) ||
+      this.queues.has(id) ||
+      this.transitions.has(id)
+    )
+      return;
+    return new Promise((resolve, reject) => {
+      this.startPending(timeline, { id: randomUUID(), message, host: true, resolve, reject });
+    });
+  }
+
   settle(id: string): boolean {
     this.assertOpen();
     const timeline = this.get(id);
@@ -578,8 +596,20 @@ export class ThreadEngine<Tool> {
     const pending = queue?.shift();
     if (!pending) return;
     if (!queue?.length) this.queues.delete(id);
+    this.startPending(timeline, pending);
+  }
+
+  private startPending(timeline: Timeline, pending: PendingMessage): void {
+    const { threadId: id } = timeline.created;
     try {
-      this.record(id, [{ type: "turn.started", turnId: randomUUID(), messageId: pending.id }]);
+      this.record(id, [
+        {
+          type: "turn.started",
+          turnId: randomUUID(),
+          messageId: pending.id,
+          ...(pending.host ? { host: true as const } : {}),
+        },
+      ]);
     } catch (error) {
       this.rejectQueue(id, error);
       pending.reject(error);
@@ -602,7 +632,7 @@ export class ThreadEngine<Tool> {
         else signal.addEventListener("abort", boundAbort, { once: true });
       });
       try {
-        return await Promise.race([this.run(timeline, pending.message, running), promise]);
+        return await Promise.race([this.run(timeline, pending, running), promise]);
       } finally {
         clearTimeout(timer);
         signal.removeEventListener("abort", boundAbort);
@@ -639,7 +669,7 @@ export class ThreadEngine<Tool> {
 
   private async run(
     timeline: Timeline,
-    message: ThreadMessage,
+    pending: PendingMessage,
     running: RunningTurn,
   ): Promise<TurnOutcome> {
     const { threadId } = timeline.created;
@@ -649,7 +679,8 @@ export class ThreadEngine<Tool> {
       threadId,
       thread: { ...thread },
       turnId: running.turn.id,
-      message,
+      message: pending.message,
+      ...(pending.host ? { host: pending.host } : {}),
       signal,
     };
     let outcome: TurnEnd = { outcome: "completed" };

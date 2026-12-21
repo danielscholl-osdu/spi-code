@@ -88,6 +88,7 @@ export interface TurnRequest {
   turnId: string;
   message: Readonly<ThreadMessage>;
   signal: AbortSignal;
+  host?: true;
 }
 
 export interface ThreadWorkspace {
@@ -211,7 +212,7 @@ type StopReason = "operator" | RuntimeStop["reason"];
 type CancelReason = InterruptionReason | StopReason | "turn-ended";
 
 type TurnEvent = { turnId: string } & (
-  | { type: "turn.started"; messageId: string }
+  | { type: "turn.started"; messageId: string; host?: true }
   | { type: "workspace.started"; operation: WorkspaceOperation }
   | { type: "workspace.finished" }
   | { type: "assistant.thinking" }

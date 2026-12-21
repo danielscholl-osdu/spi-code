@@ -201,7 +201,7 @@ export class Timeline {
         return;
       case "turn.started":
         assert(!this.active, "A thread may run only one turn at a time");
-        this.queuedMessage(event.messageId).status = "started";
+        if (!event.host) this.queuedMessage(event.messageId).status = "started";
         this.turns.push({
           id: event.turnId,
           messageId: event.messageId,

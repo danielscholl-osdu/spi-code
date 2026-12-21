@@ -809,6 +809,42 @@ it("keeps a tool running for 400 seconds and journals its arguments, result, siz
   database.close();
 });
 
+it.each(["before runtime", "during runtime"])(
+  "does not replay a host wake interrupted %s",
+  async (when) => {
+    const dir = mkdtempSync(join(tmpdir(), "spi-host-turn-"));
+    try {
+      const path = join(dir, "journal.sqlite");
+      const first = harness(new DatabaseSync(path));
+      const id = first.engine.create({ scope: "template", rollout: "a".repeat(40) });
+      const wake = first.engine.startHostTurn(id, { prompt: "Host report, not a user message." });
+      expect(wake).toBeDefined();
+      if (when === "during runtime") expect((await first.turn()).input.host).toBe(true);
+      first.database.close();
+
+      const reopened = harness(new DatabaseSync(path));
+      expect(reopened.engine.read(id)).toMatchObject({
+        status: "Open",
+        messages: [],
+        turns: [{ outcome: "cancelled" }],
+      });
+      const events = reopened.engine.eventsSince(id, 0);
+      expect(events.filter((event) => event.type === "turn.started")).toEqual([
+        expect.objectContaining({ host: true }),
+      ]);
+      expect(reopened.runtime.run).not.toHaveBeenCalled();
+      reopened.database.close();
+
+      const again = harness(new DatabaseSync(path));
+      expect(again.engine.eventsSince(id, 0)).toEqual(events);
+      expect(again.runtime.run).not.toHaveBeenCalled();
+      again.database.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 it("cancels interrupted work on disk once, leaves process fate unknown and starts no turn on reopening", async () => {
   const dir = mkdtempSync(join(tmpdir(), "spi-threads-"));
   try {

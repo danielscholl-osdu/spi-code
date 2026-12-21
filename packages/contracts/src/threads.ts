@@ -182,7 +182,12 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     messageId: id,
     reason: interruption,
   }),
-  z.strictObject({ ...turn, type: z.literal("turn.started"), messageId: id }),
+  z.strictObject({
+    ...turn,
+    type: z.literal("turn.started"),
+    messageId: id,
+    host: z.literal(true).optional(),
+  }),
   z.strictObject({
     ...turn,
     type: z.literal("workspace.started"),

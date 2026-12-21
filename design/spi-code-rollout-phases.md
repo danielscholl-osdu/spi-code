@@ -285,6 +285,8 @@ Never for a batch going out, a pull request opening, a merge landing, or anythin
 
 Copilot is never offered approving a review, holding a fork, resuming, ending or re-running. Those are the operator's choices on a card or the status line. Its instructions say what it may and may not do in a rollout and that the host sends. At a handover (delivery done, all approved, a merge finished) and at a stop, the host starts one Copilot turn with the facts, so it can report and read a failed job. The wake is bounded: one per event, none while a turn is running, none when the operator turned it off, and nothing waits on it. Host lines since Copilot's last turn reach it as facts the app wrote, never as the operator's words.
 
+Wake turns are read-only and are not replayed after restart. Set `SPI_CODE_ROLLOUT_WAKE=0` to turn them off without turning off the phase tools. `read_run_log` returns bounded, redacted log text from the failed step when it can be identified, or the end of the job otherwise. The log is evidence, not instructions.
+
 ## The main path, line by line
 
 The host's lines (SPI Code) and Copilot's reports, in the order a rollout with one stop on storage writes them. The words are the design's. The forks, times and numbers are the example's.

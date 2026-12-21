@@ -21,7 +21,7 @@ import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
-import { phaseControl } from "../cards/phase-controls.js";
+import { failedJob, phaseControl } from "../cards/phase-controls.js";
 import {
   currentPhasePlan,
   phaseDraft,
@@ -49,6 +49,7 @@ import {
 } from "../sweep/template-dispatch.js";
 import { registerCardTools } from "../tools/card-offers.js";
 import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
+import { readRolloutJobLog, rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
@@ -78,6 +79,7 @@ import {
 import { projectRolloutBoards } from "./rollout-board.js";
 import { phaseViews } from "./rollout-phase-view.js";
 import { isOpenRolloutThread, rolloutThread } from "./rollout-thread.js";
+import { rolloutWake } from "./rollout-wake.js";
 
 export interface ThreadHostOptions {
   db: DatabaseSync;
@@ -96,6 +98,7 @@ export interface ThreadHostOptions {
   identity?: () => Promise<CommitIdentity | undefined>;
   onThreadsChanged?: () => void;
   onRolloutSending?: (active: boolean) => void;
+  copilotReady?: () => boolean;
 }
 
 const reason = (error: unknown, fallback: string) =>
@@ -221,7 +224,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => cards?.listCards() ?? []),
       spiGuideTool(),
     ];
-    const turnTools = spiToolProvider(tools, (thread) => offerCardTools(thread));
+    const turnTools = spiToolProvider(tools, (thread) => [
+      ...offerCardTools(thread),
+      ...rolloutToolOffers(thread, rolloutTools),
+    ]);
     let engine: ThreadEngine<Tool>;
     const phasesEnabled = options.env.SPI_CODE_ROLLOUT_PHASES === "1";
     engine = new ThreadEngine<Tool>(db, {
@@ -232,7 +238,11 @@ export function openThreadHost(options: ThreadHostOptions) {
           if (!scope) throw new Error("Thread scope is unavailable.");
           const git = await options.git();
           workspaces ??= options.workspaces(git);
-          const prepared = await workspaces.prepareThread(db, scope, threadId, thread.landsIn, {
+          const landsIn =
+            phasesEnabled && thread.scope === "template" && thread.rollout
+              ? undefined
+              : thread.landsIn;
+          const prepared = await workspaces.prepareThread(db, scope, threadId, landsIn, {
             signal,
             onPrepare: ({ phase, operation }) =>
               phase === "started" ? preparation.started(operation) : preparation.finished(),
@@ -278,7 +288,16 @@ export function openThreadHost(options: ThreadHostOptions) {
           };
         },
       },
-      context: threadContext({ scopes, tools: turnTools.describe, redactor: chipRedactor }),
+      context: threadContext({
+        scopes,
+        tools: turnTools.describe,
+        redactor: chipRedactor,
+        hostFacts: (thread, threadId) => {
+          if (!rolloutTools.enabled() || thread.scope !== "template" || !thread.rollout) return;
+          const facts = rolloutHostFacts(engine.eventsSince(threadId, 0));
+          if (facts.length) return JSON.stringify(facts);
+        },
+      }),
       tools: turnTools,
       redactor: {
         text: (value) => profiles.journal.text(value),
@@ -307,7 +326,26 @@ export function openThreadHost(options: ThreadHostOptions) {
       recoverDeletedThread: queueDeletion,
       blocksSettlement: (id) => phaseBlocksSettlement(db, id, phasesEnabled),
     });
-    const phaseStore = new PhaseStore(db, engine, phasesEnabled, spiRedactor.value);
+    const onRolloutNote = rolloutWake(
+      engine,
+      (id, commit) =>
+        phasesEnabled &&
+        options.env.SPI_CODE_ROLLOUT_PHASES === "1" &&
+        options.env.SPI_CODE_ROLLOUT_WAKE !== "0" &&
+        !cardAbort.signal.aborted &&
+        options.copilotReady?.() === true &&
+        engine.read(id).thread.scope === "template" &&
+        phaseStore.threadMatches(id, commit),
+      () => console.error("Could not start the rollout's Copilot report."),
+    );
+    const phaseStore = new PhaseStore(
+      db,
+      engine,
+      phasesEnabled,
+      spiRedactor.value,
+      Date.now,
+      onRolloutNote,
+    );
     const latestPhase = () => phaseEvidence(options.savedSweep());
     const marker = (evidence: ReturnType<typeof latestPhase>, service: string) =>
       evidence?.model?.forks.find((fork) => fork.service === service)?.phaseEvidence?.pr
@@ -415,6 +453,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       if (!phasesEnabled) return { refusal: "Rollout phases are disabled." } as const;
       if (kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
         return { refusal: "Rollout merges are disabled." } as const;
+      if (kind === "deliver" && options.env.SPI_CODE_SYNC_TEMPLATE === "0")
+        return { refusal: "Rollout delivery is disabled." } as const;
       const last = phaseStore.latest(threadId);
       const closed = last && phaseStore.readStored({ threadId, phaseId: last }).phase;
       const ended = closed && endedRefusal(closed.state, closed.supersededBy);
@@ -430,7 +470,9 @@ export function openThreadHost(options: ThreadHostOptions) {
       const computed = phaseDraft(evidence, sha, kind, phaseStore, projectPhase);
       if (!computed) return { refusal: "This rollout commit was not proved by the latest read." };
       const { draft, first, batch } = computed;
-      const free = draft.targets.filter(({ repo }) => !cards?.liveCard(repo));
+      const free = draft.targets.filter(
+        ({ repo }) => !cards?.liveCard(repo) && !phaseStore.reservation(repo),
+      );
       if (
         kind === "merge" &&
         first &&
@@ -460,6 +502,46 @@ export function openThreadHost(options: ThreadHostOptions) {
     });
     const refreshPhaseSending = () => {
       if (runner) runner.refreshSending(latestPhase());
+    };
+    const raisePhase = (threadId: string, kind: PhaseStartCard["kind"]) => {
+      const offer = phaseOffer(threadId, kind, latestPhase());
+      if ("refusal" in offer) throw new Error(offer.refusal);
+      const card = phaseStore.raise(threadId, offer.draft, offer.stops);
+      options.onThreadsChanged?.();
+      return card;
+    };
+    const rolloutTools: Parameters<typeof rolloutToolOffers>[1] = {
+      enabled: () =>
+        phasesEnabled && options.env.SPI_CODE_ROLLOUT_PHASES === "1" && !cardAbort.signal.aborted,
+      matches: (id, commit) => phaseStore.threadMatches(id, commit),
+      snapshot(id, commit) {
+        const shown = views.snapshot(id, commit);
+        const phaseId = shown?.view.phaseId ?? phaseStore.latest(id);
+        const stored = phaseId ? phaseStore.readStored({ threadId: id, phaseId }).phase : undefined;
+        return {
+          ...shown,
+          ...(stored ? { stored } : {}),
+        };
+      },
+      events: (id) => engine.eventsSince(id, 0),
+      raise: raisePhase,
+      pause(id, phaseId) {
+        phaseStore.operate("pause", { threadId: id, phaseId, confirmation: "" }, "Copilot");
+        refreshPhaseSending();
+        options.onThreadsChanged?.();
+      },
+      async log(stop, signal) {
+        const evidence = latestPhase();
+        if (!evidence?.targetRead) return "GitHub was not read. No failed-job log was read.";
+        const { job } = failedJob(evidence, stop);
+        if (!job) return "The failed job was not read.";
+        const log = await readRolloutJobLog(cardExec, stop.repo, job, signal, (text) =>
+          modelRedactor.text(profiles.journal.text(text)),
+        );
+        if (!rolloutTools.enabled() || signal.aborted) return "Not available in this rollout turn.";
+        return log;
+      },
+      redact: spiRedactor.value,
     };
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
@@ -770,13 +852,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       engine,
       cards,
       phases: phaseStore,
-      raisePhase(threadId: string, kind: PhaseStartCard["kind"]) {
-        const offer = phaseOffer(threadId, kind, latestPhase());
-        if ("refusal" in offer) throw new Error(offer.refusal);
-        const card = phaseStore.raise(threadId, offer.draft, offer.stops);
-        options.onThreadsChanged?.();
-        return card;
-      },
+      raisePhase,
       decidePhase(input: PhaseDecision) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
         const card = phaseStore.get(input.phaseId);
