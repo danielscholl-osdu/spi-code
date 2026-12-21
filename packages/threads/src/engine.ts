@@ -265,7 +265,8 @@ export class ThreadEngine<Tool> {
     return unsubscribe;
   }
 
-  async send(id: string, message: ThreadMessage): Promise<TurnOutcome> {
+  /** Calls `recorded` once the message is in the journal, so a failure can say whether it was. */
+  async send(id: string, message: ThreadMessage, recorded?: () => void): Promise<TurnOutcome> {
     this.assertOpen();
     const timeline = this.get(id);
     if (this.transitions.has(id))
@@ -277,25 +278,29 @@ export class ThreadEngine<Tool> {
     const input = structuredClone(message);
     const { text } = this.redactor;
     const { prompt, attachments, model, reasoningEffort } = input;
-    this.record(id, [
-      {
-        type: "message.sent",
-        messageId,
-        message: {
-          prompt: text(prompt),
-          ...(attachments === undefined
-            ? {}
-            : {
-                attachments: attachments.map(({ name, content }) => ({
-                  name: text(name),
-                  content: text(content),
-                })),
-              }),
-          ...(model === undefined ? {} : { model: text(model) }),
-          ...(reasoningEffort === undefined ? {} : { reasoningEffort: text(reasoningEffort) }),
+    this.record(
+      id,
+      [
+        {
+          type: "message.sent",
+          messageId,
+          message: {
+            prompt: text(prompt),
+            ...(attachments === undefined
+              ? {}
+              : {
+                  attachments: attachments.map(({ name, content }) => ({
+                    name: text(name),
+                    content: text(content),
+                  })),
+                }),
+            ...(model === undefined ? {} : { model: text(model) }),
+            ...(reasoningEffort === undefined ? {} : { reasoningEffort: text(reasoningEffort) }),
+          },
         },
-      },
-    ]);
+      ],
+      recorded,
+    );
     return new Promise((resolve, reject) => {
       const queue = this.queues.get(id) ?? [];
       queue.push({ id: messageId, message: input, resolve, reject });
@@ -541,8 +546,10 @@ export class ThreadEngine<Tool> {
     } else this.get(event.threadId).apply(event);
   }
 
-  private record(id: string, entries: JournalEntry[]): void {
-    for (const event of this.journal.append(id, entries)) this.apply(event);
+  private record(id: string, entries: JournalEntry[], appended?: () => void): void {
+    const events = this.journal.append(id, entries);
+    appended?.();
+    for (const event of events) this.apply(event);
     this.deliver(id);
   }
 

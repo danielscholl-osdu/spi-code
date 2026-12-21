@@ -779,6 +779,25 @@ it("keeps a thread on Asking when its worktree cannot be made", async () => {
   }
 });
 
+it("says a refused send was recorded only when the engine journalled it", async () => {
+  const { runtime } = recordedRuntime();
+  const port = await connect(runtime);
+  const send = vi
+    .spyOn(ThreadEngine.prototype, "send")
+    .mockImplementation(async (_id, _message, recorded) => {
+      recorded?.();
+      throw new Error("cannot write turn finish");
+    });
+  try {
+    expect(await port.response(port.send({ prompt: "Kept" }))).toMatchObject({
+      type: "error",
+      payload: { code: "thread_send_failed", recorded: true },
+    });
+  } finally {
+    send.mockRestore();
+  }
+});
+
 it("reserves an Asking thread for a gated landing and refuses a send during it", async () => {
   const { runtime } = recordedRuntime();
   let enter = () => {};
@@ -813,6 +832,7 @@ it("reserves an Asking thread for a gated landing and refuses a send during it",
       payload: {
         code: "thread_send_failed",
         message: expect.stringMatching(/busy.*Lands in/u),
+        recorded: false,
       },
     });
     expect(
@@ -3644,7 +3664,7 @@ it("refuses a send whose bytes would differ from the preview, and sends the fres
   expect(await listed()).toBe(threads);
   await expect(
     port.response(port.send({ prompt: "Why", attachments: [previewed] })),
-  ).resolves.toMatchObject(stale);
+  ).resolves.toMatchObject({ payload: { ...stale.payload, recorded: false } });
   expect(session.send).not.toHaveBeenCalled();
 
   const fresh = await chip();

@@ -83,6 +83,8 @@ function fakeHost() {
   /** No port yet: the preload throws, as it does before the host port arrives. */
   let offline = false;
   let refuseStart: { code: string; message: string } | undefined;
+  /** What a refusal adds to its code and message, as whether the host recorded a send. */
+  let refusal: Record<string, unknown> = {};
   const send = (type: string, id: string, payload: unknown, kind = "response") =>
     deliver({ version: PROTOCOL_VERSION, id, kind, type, payload });
   const summaries = () =>
@@ -106,7 +108,11 @@ function fakeHost() {
     posted.push(request);
     if (silent.has(request.type)) return;
     if (failing.has(request.type))
-      return send("error", request.id, { code: "host_failed", message: "Host request failed" });
+      return send("error", request.id, {
+        code: "host_failed",
+        message: "Host request failed",
+        ...refusal,
+      });
     switch (request.type) {
       case "threads.list":
         return send("threads.result", request.id, listing());
@@ -222,8 +228,11 @@ function fakeHost() {
     disconnect: () => {
       offline = true;
     },
-    refuseStart: (refusal?: { code: string; message: string }) => {
-      refuseStart = refusal;
+    refuseStart: (refused?: { code: string; message: string }) => {
+      refuseStart = refused;
+    },
+    refuseWith: (extra: Record<string, unknown>) => {
+      refusal = extra;
     },
     unavailable: (message: string) =>
       send("error", "host-supervisor", { code: "host_unavailable", message }),
@@ -254,9 +263,17 @@ function fakeHost() {
       send(reply, request.id, payload);
     },
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
+    /** Answers the latest request of a type the host held silent, as it would have. */
+    release: (type: Request["type"]) => {
+      silent.delete(type);
+      const request = posted.filter((entry) => entry.type === type).at(-1);
+      if (!request) throw new Error(`No posted ${type}`);
+      posted.splice(posted.indexOf(request), 1);
+      answer(request);
+    },
     relist: (id = "push") => send("threads.result", id, listing()),
-    fail: (id: string) =>
-      send("error", id, { code: "host_failed", message: "Host request failed" }),
+    fail: (id: string, extra: Record<string, unknown> = refusal) =>
+      send("error", id, { code: "host_failed", message: "Host request failed", ...extra }),
     events: (threadId: string, events: ThreadWireEvent[]) =>
       send("thread.events", subscriptions.get(threadId) ?? "", { threadId, events }, "event"),
   };
@@ -1486,6 +1503,220 @@ it("clears only the displayed unread mark while a send is optimistic", async () 
     status: "Open",
     unread: true,
     lastOutcome: "completed",
+  });
+});
+
+describe("a send the host refuses", () => {
+  const box = () => container.querySelector("textarea")?.value;
+  const area = () => container.querySelector("textarea") as HTMLTextAreaElement;
+  const notice = () => container.querySelector(".thread-notice")?.textContent;
+  const chipLabels = () =>
+    all(".thread-chip > button[aria-expanded]").map((chip) => chip.textContent);
+  const goTo = async (hash: string) => {
+    window.location.hash = hash;
+    await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
+  };
+  const refuseLast = (type: Request["type"], extra?: Record<string, unknown>) =>
+    act(async () => host.fail(host.sent(type).at(-1)?.id ?? "", extra));
+  const sendNow = async (words: string) => {
+    await act(async () => threadStore.getState().send("t1", words, words));
+    return host.sent("thread.send").at(-1)?.id ?? "";
+  };
+  const history = (prompts: string[]) =>
+    act(async () =>
+      host.events(
+        "t1",
+        prompts.map((prompt, index) => ({
+          threadId: "t1",
+          at: 1,
+          sequence: index + 1,
+          type: "message.sent" as const,
+          messageId: `m${index + 1}`,
+          message: { prompt },
+        })),
+      ),
+    );
+  beforeEach(() => host.refuseWith({ recorded: false }));
+
+  it("puts the words back ahead of what was typed since, and a send that goes clears", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.send");
+    await type("Look again.");
+    await click(buttonNamed("Send"));
+    expect(box()).toBe("");
+    await type("And the logs.");
+    await refuseLast("thread.send");
+    expect(box()).toBe("Look again.\nAnd the logs.");
+    expect(notice()).toBe("Host request failed");
+
+    host.silent.delete("thread.send");
+    await click(buttonNamed("Send"));
+    expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+      message: { prompt: "Look again.\nAnd the logs." },
+    });
+    expect(box()).toBe("");
+    expect(notice()).toBeUndefined();
+  });
+
+  it("keeps the words for the thread they were sent in", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.addThread("t9", { scope: "partition", title: "Other" }, "Open");
+    host.silent.add("thread.send");
+    await type("Look again.");
+    await click(buttonNamed("Send"));
+    await goTo("#thread/t9");
+    await refuseLast("thread.send");
+    expect(box()).toBe("");
+    await goTo("#thread/t1");
+    expect(box()).toBe("Look again.");
+    expect(notice()).toBe("Host request failed");
+  });
+
+  it("puts back only the refused one of two sends in flight, and holds send for the other", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.send");
+    const first = await sendNow("First");
+    await sendNow("Second");
+    await act(async () => host.fail(first));
+    expect(box()).toBe("First");
+    expect(threadStore.getState().pending.t1?.prompt).toBe("Second");
+    expect(buttonNamed("Stop")).toBeDefined();
+  });
+
+  it("puts nothing back when the host recorded the message, or does not say", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.send");
+    await type("Look again with ghp_fixture.");
+    await click(buttonNamed("Send"));
+    await history(["Why is the sync halted?", "Look again with [REDACTED]."]);
+    await refuseLast("thread.send", { recorded: true });
+    expect(box()).toBe("");
+    expect(notice()).toBe("Host request failed");
+
+    await act(async () => host.fail(await sendNow("Once more."), {}));
+    expect(box()).toBe("");
+  });
+
+  it("puts the words back when a history that arrives later holds the same words", async () => {
+    host.addThread("t1", { scope: "partition", title: "Settled" }, "Settled");
+    await act(async () => host.relist());
+    await goTo("#thread/t1");
+    host.silent.add("thread.send");
+    await type("Try again.");
+    await click(buttonNamed("Send"));
+    await history(["Try again."]);
+    await refuseLast("thread.send");
+    expect(box()).toBe("Try again.");
+  });
+
+  it("puts back one of two identical sends when only the other was recorded", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.send");
+    await sendNow("Try again.");
+    const second = await sendNow("Try again.");
+    await history(["Why is the sync halted?", "Try again."]);
+    await act(async () => host.fail(second));
+    expect(box()).toBe("Try again.");
+  });
+
+  it("keeps two refused messages in the order they were sent, ahead of what was typed", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.send");
+    const first = await sendNow("First");
+    const second = await sendNow("Second");
+    await act(async () => host.fail(first));
+    await type("First\nTyped since.");
+    await act(async () => host.fail(second));
+    expect(box()).toBe("First\nSecond\nTyped since.");
+  });
+
+  it("keeps the text typed since exactly, moves its selection with it and leaves focus alone", async () => {
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.send");
+    await type("Look again.");
+    await click(buttonNamed("Send"));
+    await type("  and the logs \n");
+    const model = buttonNamed(/^Model: /);
+    await act(async () => {
+      area().setSelectionRange(2, 5);
+      model.focus();
+    });
+    await refuseLast("thread.send");
+    expect(box()).toBe("Look again.\n  and the logs \n");
+    expect([area().selectionStart, area().selectionEnd]).toEqual([14, 17]);
+    expect(document.activeElement).toBe(model);
+
+    await type("Once more.");
+    await click(buttonNamed("Send"));
+    await type("  ");
+    await refuseLast("thread.send");
+    expect(box()).toBe("Once more.\n  ");
+  });
+
+  it("puts a refused first message back in the thread it started, with its chip", async () => {
+    host.failing.add("thread.send");
+    await askAndSend("Why is the sync halted?");
+    expect(window.location.hash).toBe("#thread/t1");
+    expect(box()).toBe("Why is the sync halted?");
+    expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
+    expect(notice()).toBe("Host request failed");
+
+    host.failing.delete("thread.send");
+    await click(buttonNamed("Send"));
+    expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+      message: { prompt: "Why is the sync halted?", attachments: [PACKED.attachment] },
+    });
+    expect(chipLabels()).toEqual([]);
+  });
+
+  it("keeps a refused chip-only first message's chip, to send again or remove", async () => {
+    host.failing.add("thread.send");
+    host.chips.set(PACKED.id, PACKED);
+    await openRow(halted);
+    await click(askAbout() as HTMLElement);
+    await click(buttonNamed("Send"));
+    expect(window.location.hash).toBe("#thread/t1");
+    expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
+    expect(buttonNamed("Send").hasAttribute("disabled")).toBe(false);
+    await click(buttonNamed(`Remove ${halted.title} · trimmed`));
+    expect(chipLabels()).toEqual([]);
+    expect(buttonNamed("Send").hasAttribute("disabled")).toBe(true);
+  });
+
+  it("packs a refused first message's stale chip again and holds send until it is packed", async () => {
+    host.silent.add("thread.send");
+    await askAndSend("Why is the sync halted?");
+    host.silent.add("thread.chip");
+    await refuseLast("thread.send", { code: "stale_preview", recorded: false });
+    expect(host.sent("thread.chip").at(-1)?.payload).toEqual({ id: PACKED.id });
+    expect(chipLabels()).toEqual([]);
+    expect(box()).toBe("Why is the sync halted?");
+    expect(buttonNamed("Send").hasAttribute("disabled")).toBe(true);
+    await act(async () => host.release("thread.chip"));
+    expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
+    expect(buttonNamed("Send").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("carries what was typed while a thread started into it, after the refused first message", async () => {
+    host.silent.add("thread.start");
+    host.failing.add("thread.send");
+    await askAndSend("Why is the sync halted?");
+    await type("Also the lag.");
+    await act(async () => host.release("thread.start"));
+    expect(window.location.hash).toBe("#thread/t1");
+    expect(box()).toBe("Why is the sync halted?\nAlso the lag.");
+    expect(notice()).toBe("Host request failed");
+  });
+
+  it("keeps what was typed while a refused thread was starting, after the words and with the chip", async () => {
+    host.silent.add("thread.start");
+    await askAndSend("Why is the sync halted?");
+    await type("Also the lag.");
+    await refuseLast("thread.start");
+    expect(window.location.hash).toBe("#thread/new");
+    expect(box()).toBe("Why is the sync halted?\nAlso the lag.");
+    expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
+    expect(notice()).toBe("Host request failed");
   });
 });
 

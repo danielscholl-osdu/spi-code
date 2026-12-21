@@ -693,6 +693,36 @@ it("retains the runtime stop reason in the journal and timeline and settles open
   database.close();
 });
 
+it("says a send was recorded only once its message is in the journal", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const refuse = (type: string) =>
+    database.exec(`
+      CREATE TEMP TRIGGER refuse_write BEFORE INSERT ON thread_engine_journal
+      WHEN json_extract(NEW.payload, '$.type') = '${type}'
+      BEGIN SELECT RAISE(ABORT, 'cannot write ${type}'); END
+    `);
+  refuse("message.sent");
+  const before = vi.fn();
+  await expect(engine.send(id, { prompt: "Not kept" }, before)).rejects.toThrow(
+    "cannot write message.sent",
+  );
+  expect(before).not.toHaveBeenCalled();
+  expect(engine.read(id).messages).toEqual([]);
+  database.exec("DROP TRIGGER refuse_write");
+
+  refuse("turn.finished");
+  const after = vi.fn();
+  const sent = engine.send(id, { prompt: "Kept" }, after);
+  expect(after).toHaveBeenCalledTimes(1);
+  (await turn()).finish();
+  await expect(sent).rejects.toThrow("cannot write turn.finished");
+  expect(after).toHaveBeenCalledTimes(1);
+  expect(engine.read(id).messages.map(({ message }) => message.prompt)).toEqual(["Kept"]);
+  database.exec("DROP TRIGGER refuse_write");
+  database.close();
+});
+
 it("rolls back incomplete cancellation but still signals stop and denies pending approvals", async () => {
   const { engine, turn, database } = harness();
   const id = engine.create({ scope: "partition" });

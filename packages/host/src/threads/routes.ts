@@ -174,13 +174,17 @@ export class ThreadRoutes {
     return redact(name) === name && redact(content) === content;
   }
 
-  private stale(request: { id: string }, send: (message: Message) => void) {
+  private stale(request: { id: string }, send: (message: Message) => void, recorded?: false) {
     send({
       version: PROTOCOL_VERSION,
       id: request.id,
       kind: "response",
       type: "error",
-      payload: { code: "stale_preview", message: STALE_PREVIEW },
+      payload: {
+        code: "stale_preview",
+        message: STALE_PREVIEW,
+        ...(recorded === undefined ? {} : { recorded }),
+      },
     });
   }
 
@@ -189,6 +193,7 @@ export class ThreadRoutes {
     send: (message: Message) => void,
     error: unknown,
     code = "lands_in_failed",
+    recorded?: boolean,
   ) {
     send({
       version: PROTOCOL_VERSION,
@@ -200,6 +205,7 @@ export class ThreadRoutes {
         message: this.open().redact(
           error instanceof Error ? error.message : "The worktree could not be prepared.",
         ),
+        ...(recorded === undefined ? {} : { recorded }),
       },
     });
   }
@@ -469,6 +475,7 @@ export class ThreadRoutes {
     },
     "thread.send": async (request, send) => {
       if (request.type !== "thread.send") return;
+      let recorded = false;
       try {
         const { threadId, message } = request.payload;
         const previewed = (message.attachments ?? []).filter(({ name, content }) => {
@@ -478,19 +485,25 @@ export class ThreadRoutes {
           return id !== undefined && this.previews.get(id)?.content === content;
         });
         if (!previewed.every((attachment) => this.unchanged(attachment)))
-          return this.stale(request, send);
+          return this.stale(request, send, false);
         const engine = this.engine();
         const previous = engine.read(threadId).messages.at(-1)?.message;
         const model = message.model ?? previous?.model ?? "auto";
         const effort =
           message.reasoningEffort ??
           (model === previous?.model ? previous.reasoningEffort : undefined);
-        const outcome = await engine.send(threadId, {
-          prompt: message.prompt,
-          model,
-          ...(message.attachments ? { attachments: message.attachments } : {}),
-          ...(effort ? { reasoningEffort: effort } : {}),
-        });
+        const outcome = await engine.send(
+          threadId,
+          {
+            prompt: message.prompt,
+            model,
+            ...(message.attachments ? { attachments: message.attachments } : {}),
+            ...(effort ? { reasoningEffort: effort } : {}),
+          },
+          () => {
+            recorded = true;
+          },
+        );
         send({
           version: PROTOCOL_VERSION,
           id: request.id,
@@ -499,7 +512,7 @@ export class ThreadRoutes {
           payload: { threadId, outcome },
         });
       } catch (error) {
-        this.failed(request, send, error, "thread_send_failed");
+        this.failed(request, send, error, "thread_send_failed", recorded);
       }
     },
     "thread.card.decide": async (request, send) => {
