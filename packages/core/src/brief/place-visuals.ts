@@ -552,7 +552,12 @@ export function rolloutVisual({
         at: model.template.target.at,
       }
     : undefined;
-  const mergeReads = templateMergeRolloutReads(facts, context, reads);
+  const mergeReads = templateMergeRolloutReads(
+    facts,
+    context,
+    reads,
+    facts.sweep?.at ? Date.parse(facts.sweep.at) : context.clock.now().getTime(),
+  );
   const drawn = templateTimeline({
     rollout: model.rollout,
     template: model.template,
