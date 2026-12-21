@@ -209,6 +209,15 @@ function input(
 }
 
 const mergeFork = (s: string, overrides?: Partial<PrFact>) => fork(s, { pr: pr(s, overrides) });
+const appCla = { id: 9, name: "license/cla", status: "QUEUED" };
+function unstablePr(s: string, checks = pr(s).checks): PrFact {
+  return pr(s, {
+    author: "osdu-spi-automation",
+    authorApp: true,
+    mergeState: "UNSTABLE",
+    checks: [...checks, appCla],
+  });
+}
 const sends = (value: PhasePlanInput) => planRolloutPhase(value).send.map((t) => t.service);
 const reason = (value: PhasePlanInput, s: string) =>
   planRolloutPhase(value).waiting.find((w) => w.target.service === s)?.reason;
@@ -682,6 +691,7 @@ describe("C and D: local admission", () => {
     ["draft", { draft: true }],
     ["conflicts", { mergeState: "DIRTY" }],
     ["behind", { mergeState: "BEHIND" }],
+    ["merge-blocked", { mergeState: "BLOCKED" }],
     ["checks-running", { checks: pr("a").checks.map((c) => ({ ...c, status: "IN_PROGRESS" })) }],
     [
       "checks-failed",
@@ -700,6 +710,59 @@ describe("C and D: local admission", () => {
     patchFork(value, "a", { autoMerge: true });
     expect(reason(value, "a")).toEqual({ code: "auto-merge" });
     expect(sends(value)).toEqual([]);
+  });
+
+  test.each(["UNKNOWN", undefined])("C6 merge state %s is not read", (mergeState) => {
+    const value = input([mergeFork("a", { mergeState })], "merge");
+    expect(reason(value, "a")).toEqual({ code: "not-read", fact: "mergeability" });
+    expect(sends(value)).toEqual([]);
+    expect(planRolloutPhase(value).finished).toBe(false);
+  });
+
+  test.each([
+    ["required pending", { workflow: "CI", status: "IN_PROGRESS" }, { code: "checks-running" }],
+    [
+      "required failed",
+      { workflow: "CI", status: "COMPLETED", conclusion: "FAILURE" },
+      {
+        code: "checks-failed",
+      },
+    ],
+    [
+      "required not read",
+      { workflow: "CI", status: "COMPLETED" },
+      {
+        code: "not-read",
+        fact: "checks",
+      },
+    ],
+    ["unknown pending", { status: "QUEUED" }, { code: "checks-running" }],
+    ["unknown failed", { status: "COMPLETED", conclusion: "FAILURE" }, { code: "checks-failed" }],
+    ["unknown not read", { status: "UNKNOWN" }, { code: "not-read", fact: "checks" }],
+  ] as const)("C6 UNSTABLE with a %s check cannot merge", (_, check, expected) => {
+    const pull = unstablePr("a", [...pr("a").checks, { id: 10, name: "Policy", ...check }]);
+    const value = input([mergeFork("a", pull)], "merge");
+    expect(reason(value, "a")).toEqual(expected);
+    expect(sends(value)).toEqual([]);
+  });
+
+  test("C2 a cut UNSTABLE check rollup cannot merge", () => {
+    const value = input([mergeFork("a", { ...unstablePr("a"), checksCut: true })], "merge");
+    expect(reason(value, "a")).toEqual({ code: "not-read", fact: "checks" });
+    expect(sends(value)).toEqual([]);
+  });
+
+  test("C6 an UNSTABLE PR waits for its Validation Summary even when its jobs have passed", () => {
+    const jobs = pr("a").checks;
+    const summary = { id: 10, name: "Validation Summary", runId: 7, workflow: "Validation" };
+    const pull = unstablePr("a", [...jobs, { ...summary, status: "IN_PROGRESS" }]);
+    const value = input([mergeFork("a", pull)], "merge");
+    expect(reason(value, "a")).toEqual({ code: "checks-running" });
+    expect(sends(value)).toEqual([]);
+    patchFork(value, "a", {
+      pr: unstablePr("a", [...jobs, { ...summary, status: "COMPLETED", conclusion: "SUCCESS" }]),
+    });
+    expect(sends(value)).toEqual(["a"]);
   });
 
   test.each<Settlement>([
@@ -745,13 +808,13 @@ describe("C and D: local admission", () => {
     expect(sends(value)).toEqual(["legal"]);
   });
 
-  test("D2 a recorded sweep reviews a PR before it can merge at its approved head", () => {
+  test("D2 a recorded app-opened PR with green Validation and queued CLA merges once approved", () => {
     const review = recorded("review");
     expect(reason(review, "legal")).toEqual({ code: "needs-approval" });
     expect(planRolloutPhase(review).word).toBe("reviews");
     const merge = recorded("merge");
     expect(sends(merge)).toEqual(["legal"]);
-    expect(planRolloutPhase(merge).send[0]).toMatchObject({ number: 33 });
+    expect(planRolloutPhase(merge).send).toEqual(merge.phase.targets);
   });
 
   test("D3 proved no deploy bypasses first-alone and room but an unread proof does not", () => {
@@ -780,7 +843,12 @@ function recorded(path: "deliver" | "review" | "merge"): PhasePlanInput {
   if (path === "deliver") repoFacts.prs = repoFacts.prs.filter((p) => p !== prFact);
   else {
     const { reviewDecision, mergeState } = prFact;
+    const cla = prFact.checks.find((c) => c.name === "license/cla" && c.status === "QUEUED");
+    if (!cla) throw new Error("recorded legal PR missing its queued CLA check");
     ready(facts, "legal");
+    prFact.checks = prFact.checks.map((c) => (c.id === cla.id ? cla : c));
+    prFact.authorApp = true;
+    prFact.mergeState = "UNSTABLE";
     if (path === "review") Object.assign(prFact, { reviewDecision, mergeState });
   }
   const reads = proveTemplateFacts(facts);
@@ -930,12 +998,19 @@ describe("E: green, counts and transitions", () => {
       return (seed >>> 0) % max;
     };
     const values: Scenario[] = [
-      input([firstGreen(), mergeFork("a"), mergeFork("b")], "merge", ["a", "b"], 1),
+      input(
+        [firstGreen(), mergeFork("a", unstablePr("a")), mergeFork("b")],
+        "merge",
+        ["a", "b"],
+        1,
+      ),
     ];
     for (let i = 0; i < 24; i++) {
       const kind = i % 2 === 0 ? "deliver" : "merge";
       const names = ["a", "b", "c"];
-      const generated = names.map((s) => (kind === "deliver" ? fork(s) : mergeFork(s)));
+      const generated = names.map((s) =>
+        kind === "deliver" ? fork(s) : mergeFork(s, next(3) === 0 ? undefined : unstablePr(s)),
+      );
       const value = input([firstGreen(), ...generated, mergeFork("outside")], kind, names, next(4));
       const load = value.model.phaseEvidence?.laneLoad;
       if (!load) throw new Error("missing generated lane evidence");
@@ -1145,7 +1220,16 @@ describe("E: green, counts and transitions", () => {
     });
 
     test("I4 losing any one or pair of reads cannot add a send", () => {
-      for (const [index, original] of scenarios().entries()) {
+      const generated = scenarios();
+      const admittedUnstable = generated.filter((value) =>
+        sends(value).some((service) =>
+          value.model.forks.some(
+            (f) => f.service === service && f.phaseEvidence?.pr?.mergeState === "UNSTABLE",
+          ),
+        ),
+      );
+      expect(admittedUnstable.length).toBeGreaterThanOrEqual(4);
+      for (const [index, original] of generated.entries()) {
         const initial = new Set(sends(original));
         const mutations = losses(original).map(([label, lose]) => {
           const one = structuredClone(original);

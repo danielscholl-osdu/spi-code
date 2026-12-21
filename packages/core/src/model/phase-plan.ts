@@ -4,6 +4,7 @@
 import type { PrFact } from "../facts.js";
 import { FAILED_CONCLUSIONS, latestChecks, prVerdict } from "./checks.js";
 import { laneRoom } from "./lanes.js";
+import { noiseRule } from "./noise.js";
 import type { RolloutFork, RolloutModel } from "./rollout.js";
 import { currentValidation } from "./rollout-stop.js";
 import { firesBetween, toCrons } from "./schedule.js";
@@ -150,15 +151,18 @@ type Verdict = ReturnType<typeof prVerdict> | "not-read";
 
 function checksOf(pr: PrFact): Verdict {
   if (pr.checksCut) return "not-read";
-  const validation = currentValidation(pr);
-  const checks = validation
-    ? [...pr.checks.filter((c) => c.workflow !== "Validation"), ...validation.checks]
-    : pr.checks;
-  const jobs = latestChecks(checks).filter((c) => c.workflow);
-  if (jobs.some((c) => c.status === "COMPLETED" &&
+  const unstable = pr.mergeState === "UNSTABLE";
+  const validation = unstable ? undefined : currentValidation(pr);
+  const checks = unstable ? pr.checks.filter((c) => !noiseRule(pr, c)) : validation
+    ? [...pr.checks.filter((c) => c.workflow !== "Validation"), ...validation.checks] : pr.checks;
+  // The rollup does not prove which contexts are required; merge_pr binds that live.
+  const jobs = latestChecks(checks).filter((c) => unstable || c.workflow);
+  if (jobs.some((c) => (unstable && c.status === "UNKNOWN") || (c.status === "COMPLETED" &&
       !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? "") &&
-      !FAILED_CONCLUSIONS.has(c.conclusion ?? ""))) return "not-read";
-  return prVerdict({ ...pr, checks });
+      !FAILED_CONCLUSIONS.has(c.conclusion ?? "")))) return "not-read";
+  const verdict = prVerdict({ ...pr, checks });
+  return unstable && verdict !== "red" && jobs.some((c) => c.status !== "COMPLETED")
+    ? "pending" : verdict;
 }
 
 function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRolloutPhase) {
@@ -399,7 +403,7 @@ function localAdmission(
     hasHead(target) && !["APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(pr?.reviewDecision ?? "")
       ? notRead("review") :
     hasHead(target) && data.autoMerge === undefined ? notRead("auto-merge") :
-    hasHead(target) && (!pr?.mergeState || ["UNKNOWN", "UNSTABLE"].includes(pr.mergeState))
+    hasHead(target) && (!pr?.mergeState || pr.mergeState === "UNKNOWN")
       ? notRead("mergeability") : undefined;
   if (!hasHead(target) && data?.sync !== "idle") {
     return { reason: unread ?? (data?.sync === "active"
