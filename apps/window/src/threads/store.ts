@@ -118,6 +118,9 @@ type ThreadsState = {
   readPhase: PhaseState["readPhase"];
   decidePhase: PhaseState["decidePhase"];
   takePhaseWay: PhaseState["takePhaseWay"];
+  phaseRows?: PhaseState["phaseRows"];
+  phaseSteps: PhaseState["phaseSteps"];
+  stepPhase: PhaseState["stepPhase"];
   setTarget(target: AskTarget | null): void;
   startDraft(
     scope: string,
@@ -552,6 +555,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       phases: {},
       phaseCards: {},
       phaseAsks: {},
+      phaseSteps: {},
       ...phase.actions,
       setTarget: (target) => set({ target }),
       startDraft(scope, target, from, text, landsIn) {
@@ -862,7 +866,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }
         if (reply.type === "threads.result") {
           const { rollouts } = reply.payload;
-          phase.listed(reply.payload.phases === true);
+          phase.listed(reply.payload.phases === true, reply.payload.phaseRows);
           if (rollouts)
             set(({ rolloutCommits }) => ({ rolloutCommits: withProofs(rolloutCommits, rollouts) }));
           setListed(reply.payload.threads);

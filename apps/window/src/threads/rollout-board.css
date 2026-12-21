@@ -14,6 +14,7 @@
 .todo-mark[data-tone="running"] { background: var(--placeholder-fill); }
 .rollout-stop { display: block; color: var(--error-text); font-weight: 600; }
 .rollout-note { display: block; color: var(--warning-text); }
+.rollout-members { display: block; max-width: 24ch; padding-left: 14px; color: var(--text-muted); font-size: var(--text-sm); font-weight: 400; }
 .rollout-evidence { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; color: var(--text-muted); font-size: var(--text-xs); }
 .rollout-evidence p { margin: 0; }
 .rollout-links { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -28,3 +29,12 @@
   .rollout-table th { flex-basis: 100%; }
   .rollout-table .rollout-action { margin-left: auto; }
 }
+.rollout-plan { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.rollout-plan dt { color: var(--text-muted); font-weight: 600; }
+.rollout-plan dd { margin: 0; color: var(--text); }
+.rollout-end { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin: 0; color: var(--text-muted); }
+@container (max-width: 520px) {
+  .rollout-plan { grid-template-columns: 1fr; gap: 0; }
+  .rollout-plan dd + dt { margin-top: 6px; }
+}
+.rollout-same { display: block; color: var(--text-muted); }

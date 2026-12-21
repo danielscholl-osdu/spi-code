@@ -62,7 +62,8 @@ export function RolloutRow({
           <span className="sidebar-thread-text">
             <span className="sidebar-row-label">{rollout.title}</span>
             {!pinned && <span className="visually-hidden">, not pinned</span>}
-            <span className="sidebar-thread-sub">
+            <span className="sidebar-thread-sub" data-phase={rollout.phase}>
+              {rollout.phase && <span className="sidebar-rollout-dot" aria-hidden />}
               {rollout.progress.split(" · ").map((part, at, parts) => (
                 <Fragment key={part}>
                   <span className="sidebar-rollout-part">{part}</span>

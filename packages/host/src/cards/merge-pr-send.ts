@@ -14,6 +14,7 @@ import {
   readMergePull,
   readTemplateMergeProof,
 } from "@spi-code/core";
+import { journalOutputRedactor } from "@spi-code/threads";
 import { pressedTemplateMerges, templateMergeBorrow } from "../sweep/template-dispatch.js";
 import type { ActionEvidence, LatestSweep } from "../threads/context/sweep.js";
 import { mergePrArgs } from "../tools/merge-pr.js";
@@ -202,7 +203,7 @@ export async function sendMergePr(exec: Exec, argv: string[], now = Date.now) {
     exitCode !== 0 &&
     (REFUSED_STATUS.test(diagnostic) || HEAD_REFUSAL.test(diagnostic))
   )
-    return { receipt, refusal: diagnostic.slice(0, 300) };
+    return { receipt, refusal: journalOutputRedactor.text(diagnostic).slice(0, 300) };
   return { receipt };
 }
 

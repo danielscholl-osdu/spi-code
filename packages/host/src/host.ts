@@ -199,7 +199,7 @@ export function startHost(options: HostOptions) {
         dispatched: (facts, reads) => threads.dispatched(facts, reads),
         needsRolloutRead: () => threads.needsRolloutRead(),
         onCommitted: (covered, coveredMerge) => threads.afterSweep(covered, coveredMerge),
-        onScopedCommitted: () => threads.afterScopedRead(),
+        onScopedCommitted: () => void threads.afterScopedRead(),
       }),
     onError: console.error,
   });

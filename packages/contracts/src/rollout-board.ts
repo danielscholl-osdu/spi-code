@@ -56,7 +56,8 @@ export const RolloutBoardSchema = z.strictObject({
         action: z.enum(["merge", "review", "sync"]).optional(),
         /** The board's words for the row, as Next move says them. */
         status: z.string().optional(),
-        lead: z.literal("approved").optional(),
+        /** The words that lead the status in green: approved, or who approved it. */
+        lead: z.string().optional(),
         /** Red rows: a failure on this fork only, or a stop that pauses the rollout. */
         tone: z.enum(["failed", "stopped"]).optional(),
         /** A stop on this fork, carried on every row of it, recovery rows included. */
@@ -73,12 +74,87 @@ export const RolloutBoardSchema = z.strictObject({
 export type RolloutBoard = z.infer<typeof RolloutBoardSchema>;
 export type RolloutBoardRow = RolloutBoard["rows"][number];
 
+export const PhaseChipSchema = z.enum([
+  "Not started",
+  "Delivering",
+  "Reviews",
+  "Merging",
+  "Paused",
+  "Held",
+  "Done",
+  "Ended",
+  "Superseded",
+]);
+export type PhaseChip = z.infer<typeof PhaseChipSchema>;
+export const PhaseButtonSchema = z.enum(["deliver", "merge", "review", "pause", "resume", "end"]);
+export type PhaseButton = z.infer<typeof PhaseButtonSchema>;
+const nextSync = z.union([z.literal("none"), z.literal("not read"), z.iso.datetime()]);
+
+/** A rollout thread's phase as the host projects it from its plan, its store and GitHub. */
+export const RolloutPhaseViewSchema = z.strictObject({
+  commit: sha,
+  phaseId: z.string().min(1).optional(),
+  chip: PhaseChipSchema,
+  count: z.union([
+    z.literal("not read"),
+    z.strictObject({ green: count, taking: count, notRead: count }),
+  ]),
+  read: z.strictObject({
+    at: z.iso.datetime().optional(),
+    each: z.enum(["minute", "5 min"]).optional(),
+  }),
+  sidebar: z.string(),
+  /** A phase in this thread is not closed, so the thread cannot be settled. */
+  open: z.boolean().optional(),
+  status: z
+    .strictObject({
+      word: z.string(),
+      working: z.boolean(),
+      text: z.string(),
+      sync: z.iso.datetime().optional(),
+      buttons: z.array(PhaseButtonSchema),
+      review: url.optional(),
+    })
+    .optional(),
+  plan: z
+    .strictObject({
+      change: z.string(),
+      takes: z.string(),
+      deploys: z.string(),
+      order: z.string(),
+      sync: nextSync,
+    })
+    .optional(),
+  /** What GitHub shows on a fork's row beyond the board's words, and the proved diff it shares. */
+  rows: z.record(
+    z.string(),
+    z.strictObject({
+      status: z.string().optional(),
+      lead: z.string().optional(),
+      note: z.string().optional(),
+      group: z.string().optional(),
+      same: z.string().optional(),
+      run: url.optional(),
+    }),
+  ),
+  end: z.strictObject({ words: z.string(), supersededBy: sha.optional() }).optional(),
+});
+export type RolloutPhaseView = z.infer<typeof RolloutPhaseViewSchema>;
+
+/** A rollout thread's sidebar words, and whether anything was sent for the Template tab's commit. */
+export const PhaseRowsSchema = z.strictObject({
+  threads: z.record(z.string(), z.strictObject({ chip: PhaseChipSchema, words: z.string() })),
+  commit: z.strictObject({ sha, sent: z.boolean(), rolledOut: z.boolean() }).optional(),
+});
+export type PhaseRows = z.infer<typeof PhaseRowsSchema>;
+
 export const ThreadRolloutsSchema = z.strictObject({
   threadId: z.string().min(1),
   boards: z.array(RolloutBoardSchema.extend({ cardIds: z.array(z.string()) })),
   merge: z.boolean(),
   sync: z.boolean(),
   fork: z.string().optional(),
+  phase: RolloutPhaseViewSchema.optional(),
 });
 export type ThreadRollouts = z.infer<typeof ThreadRolloutsSchema>;
 

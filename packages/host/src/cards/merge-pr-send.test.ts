@@ -976,7 +976,8 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       approvalGone: excluded && service === "last",
       auto: false,
       otherCommit: false,
-      failedSend: undefined as "open" | "closed" | undefined,
+      failedSend: undefined as "open" | "closed" | "refused" | undefined,
+      refusalDiagnostic: undefined as string | undefined,
     };
   });
   const db = new DatabaseSync(":memory:");
@@ -1256,6 +1257,12 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
         log.push(service);
         sendsAt.push(calls);
         if (row.failedSend) {
+          if (row.failedSend === "refused")
+            opts?.onOutput?.(
+              "stderr",
+              row.refusalDiagnostic ??
+                "GraphQL: HTTP 422: Base branch was modified (mergePullRequest)\n",
+            );
           opts?.onExit?.();
           return { ok: true, data: "", exitCode: 1 };
         }
@@ -1585,6 +1592,92 @@ it("ends the current batch if a later merge cannot be confirmed", async () => {
   }
 });
 
+it("leaves a refused merge out with GitHub's own reason", async () => {
+  const sim = mergeSimulation(await validSweep(), 9);
+  try {
+    const first = need(sim.rows[0]);
+    first.failedSend = "refused";
+    sim.read();
+    await sim.drive();
+    expect(sim.phases.attempt(sim.phase.id, first.service)?.state).toBe("failed");
+    const notes = sim.engine
+      .eventsSince(sim.input.threadId, 0)
+      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    expect(notes).toContain(
+      `${first.service} left out: GitHub refused the merge: GraphQL: HTTP 422: Base branch was modified (mergePullRequest).`,
+    );
+  } finally {
+    await sim.close();
+  }
+});
+
+it("redacts a refusal before it clips it, so no part of a credential reaches the journal", async () => {
+  const sim = mergeSimulation(await validSweep(), 9);
+  try {
+    const first = need(sim.rows[0]);
+    first.failedSend = "refused";
+    const marker = `ghp_${"q".repeat(36)}`;
+    const lead = "GraphQL: HTTP 422: ";
+    first.refusalDiagnostic = `\u001b[31m${lead}${marker} ${"x".repeat(261 - lead.length - marker.length - 1)}${marker} (mergePullRequest)\u001b[0m\n`;
+    sim.read();
+    await sim.drive();
+    const line = sim.engine
+      .eventsSince(sim.input.threadId, 0)
+      .flatMap((event) =>
+        event.type === "thread.note" && event.text.includes("GitHub refused") ? [event.text] : [],
+      )[0];
+    expect(line).toContain("GitHub refused the merge: GraphQL: HTTP 422: [redacted]");
+    expect(line?.length).toBeLessThan(400);
+    expect(line?.includes("\u001b")).toBe(false);
+    expect(line?.includes(marker)).toBe(false);
+    expect(line?.includes(marker.slice(0, 39))).toBe(false);
+  } finally {
+    await sim.close();
+  }
+});
+
+it.each([1, 4])(
+  "says a merge read late was merged and counts it, row %i",
+  async (which) => {
+    const sim = mergeSimulation(await validSweep(), 9);
+    try {
+      const row = need(sim.rows[which]);
+      row.failedSend = "open";
+      for (
+        let i = 0;
+        i < 40 && sim.phases.attempt(sim.phase.id, row.service)?.state !== "failed";
+        i++
+      ) {
+        sim.read();
+        await sim.drive();
+        sim.tick();
+      }
+      expect(sim.phases.attempt(sim.phase.id, row.service)?.state).toBe("failed");
+      Object.assign(row, {
+        failedSend: undefined,
+        mergedAt: sim.t,
+        visibleAt: sim.t,
+        greenAt: sim.t + 2 * 60_000,
+      });
+      await driveMerge(sim, 60);
+      await driveMerge(sim, 2);
+      const notes = sim.engine
+        .eventsSince(sim.input.threadId, 0)
+        .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+      expect(notes).toContain(`${row.service} #${row.number} was merged on GitHub.`);
+      expect(
+        notes.some((line) => line.includes(row.service) && line.endsWith("passed CI on main.")),
+      ).toBe(true);
+      expect(notes.at(-1)).toBe(
+        `Rollout done. All 5 forks are merged and green on ${sim.draft.commit.sha.slice(0, 7)}.`,
+      );
+    } finally {
+      await sim.close();
+    }
+  },
+  60_000,
+);
+
 it("frees a proved failed merge without ever queuing that pull request again", async () => {
   const sim = mergeSimulation(await validSweep(), 9);
   try {
@@ -1684,6 +1777,33 @@ it("names an excluded head and returns a partial Merge to Reviews with the count
     expect(notes).toContain(
       "Merge phase ended. 4 pull requests are merged and green. 0 left to review. 1 approved pull request is still open.",
     );
+  } finally {
+    await sim.close();
+  }
+});
+
+it("names the held fork and what waits for it when nothing more can merge", async () => {
+  const sim = mergeSimulation(await validSweep(), 9);
+  try {
+    need(sim.rows.find((row) => row.service === "legal")).red = true;
+    await driveMerge(sim, 50);
+    const { threadId, phaseId } = sim.input;
+    const stops = sim.phases.read(phaseId)?.stops ?? [];
+    const stop = need(stops.find((one) => one.service === "legal"));
+    sim.phases.operate(
+      "hold",
+      { threadId, phaseId, confirmation: "", stopId: stop.id },
+      "You",
+      stops,
+    );
+    await driveMerge(sim, 50);
+    await driveMerge(sim, 2);
+    const notes = sim.engine
+      .eventsSince(threadId, 0)
+      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    expect(notes.filter((line) => line.startsWith("Nothing more can be merged"))).toEqual([
+      `Nothing more can be merged. 3 of 5 green on ${sim.draft.commit.sha.slice(0, 7)}. legal is held and storage waits for it.`,
+    ]);
   } finally {
     await sim.close();
   }

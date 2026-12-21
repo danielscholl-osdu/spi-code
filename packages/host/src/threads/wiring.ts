@@ -13,6 +13,7 @@ import {
   type PhaseOperatorInput,
   type PhaseStartCard,
   type RolloutBoard,
+  type RolloutPhaseView,
   rolloutCardTarget,
   type ThreadRollouts,
 } from "@spi-code/contracts";
@@ -20,7 +21,12 @@ import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
-import { currentPhasePlan, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
+import {
+  currentPhasePlan,
+  phaseDraft,
+  phaseEvidence,
+  singleDeliveries,
+} from "../cards/phase-evidence.js";
 import { reconcilePhases } from "../cards/phase-reconcile.js";
 import { PhaseRunner } from "../cards/phase-runner.js";
 import { PhaseStore, phaseBlocksSettlement } from "../cards/phase-store.js";
@@ -69,6 +75,7 @@ import {
   requestFromLanding,
 } from "./publication.js";
 import { projectRolloutBoards } from "./rollout-board.js";
+import { phaseViews } from "./rollout-phase-view.js";
 import { isOpenRolloutThread } from "./rollout-thread.js";
 
 export interface ThreadHostOptions {
@@ -376,6 +383,57 @@ export function openThreadHost(options: ThreadHostOptions) {
         marker: (service) => marker(evidence, service),
       });
     };
+    const phaseOffer = (
+      threadId: string,
+      kind: PhaseStartCard["kind"],
+      evidence: ReturnType<typeof latestPhase>,
+    ) => {
+      if (!phasesEnabled) return { refusal: "Rollout phases are disabled." } as const;
+      if (kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
+        return { refusal: "Rollout merges are disabled." } as const;
+      const last = phaseStore.latest(threadId);
+      const closed = last && phaseStore.readStored({ threadId, phaseId: last }).phase;
+      const ended = closed && endedRefusal(closed.state, closed.supersededBy);
+      if (ended) return { refusal: ended } as const;
+      const sha = engine.read(threadId).thread.rollout;
+      if (!sha || !phaseStore.threadMatches(threadId, sha))
+        return { refusal: "No open rollout for this phase in this thread." } as const;
+      const live = phaseStore.livePhases().some(({ id }) => {
+        const phase = phaseStore.read(id);
+        return !!phase && phase.commit.sha === sha && phase.state !== "finished";
+      });
+      if (live) return { refusal: "This rollout already has a live phase." } as const;
+      const computed = phaseDraft(evidence, sha, kind, phaseStore, projectPhase);
+      if (!computed) return { refusal: "This rollout commit was not proved by the latest read." };
+      const { draft, first, batch } = computed;
+      const free = draft.targets.filter(({ repo }) => !cards?.liveCard(repo));
+      if (
+        kind === "merge" &&
+        first &&
+        !batch.includes(first) &&
+        !free.some(({ service }) => service === first)
+      )
+        return {
+          refusal: `${first} goes first alone and its pull request cannot be merged yet.`,
+        } as const;
+      return { ...computed, free };
+    };
+    const views = phaseViews({
+      savedSweep: options.savedSweep,
+      store: phaseStore,
+      project: projectPhase,
+      offer: phaseOffer,
+      needsRead: (evidence) => runner?.needsRead(evidence) ?? false,
+      reservation: (repo) => phaseStore.reservation(repo)?.commit,
+      singles: (evidence, phase) =>
+        cards
+          ? singleDeliveries(evidence, phase, phaseStore.get(phase.id)?.leftOut ?? [], cards)
+          : new Map(),
+      pendingCard: (id) =>
+        !!cards?.listCards().some(({ threadId, state }) => threadId === id && state === "pending"),
+      events: (id) => engine.eventsSince(id, 0),
+      threads: () => engine.list(),
+    });
     const refreshPhaseSending = () => {
       if (runner) runner.refreshSending(latestPhase());
     };
@@ -682,24 +740,9 @@ export function openThreadHost(options: ThreadHostOptions) {
       cards,
       phases: phaseStore,
       raisePhase(threadId: string, kind: PhaseStartCard["kind"]) {
-        if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
-        if (kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
-          throw new Error("Rollout merges are disabled.");
-        const last = phaseStore.latest(threadId);
-        const closed = last && phaseStore.readStored({ threadId, phaseId: last }).phase;
-        if (closed) {
-          const refusal = endedRefusal(closed.state, closed.supersededBy);
-          if (refusal) throw new Error(refusal);
-        }
-        const computed = phaseDraft(
-          latestPhase(),
-          engine.read(threadId).thread.rollout,
-          kind,
-          phaseStore,
-          projectPhase,
-        );
-        if (!computed) throw new Error("This rollout commit was not proved by the latest read.");
-        const card = phaseStore.raise(threadId, computed.draft, computed.stops);
+        const offer = phaseOffer(threadId, kind, latestPhase());
+        if ("refusal" in offer) throw new Error(offer.refusal);
+        const card = phaseStore.raise(threadId, offer.draft, offer.stops);
         options.onThreadsChanged?.();
         return card;
       },
@@ -827,6 +870,13 @@ export function openThreadHost(options: ThreadHostOptions) {
           forks.filter(({ repo }) => cards.liveCard(repo)).map(({ repo }) => repo.toLowerCase()),
         );
         const offers = new Set(offerCardTools(thread).map(({ description }) => description.name));
+        let phase: RolloutPhaseView | undefined;
+        if (phasesEnabled && templateThread && thread.rollout)
+          try {
+            phase = views.view(threadId, thread.rollout);
+          } catch (error) {
+            console.error("Could not project the rollout thread's phase.", error);
+          }
         const scope = scopes.lookup(thread.scope);
         const fork = scope && scopes.fleetFork(scope);
         return {
@@ -848,7 +898,16 @@ export function openThreadHost(options: ThreadHostOptions) {
           sync: offers.has("sync_template"),
           merge: offers.has("merge_pr"),
           ...(fork ? { fork } : {}),
+          ...(phase ? { phase } : {}),
         };
+      },
+      phaseRows() {
+        if (!phasesEnabled) return;
+        try {
+          return views.rows();
+        } catch (error) {
+          console.error("Could not project the rollout threads' phases.", error);
+        }
       },
       async decideCard(input: CardDecision): Promise<CardDecisionResult> {
         if (cardAbort.signal.aborted)

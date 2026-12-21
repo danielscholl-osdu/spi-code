@@ -674,6 +674,9 @@ it.each([false, true])(
       failRefresh = false;
       error.mockRestore();
     }
+    const beforeRead = updates(other).length;
+    await threadRoutes.afterScopedRead();
+    expect(updates(other)).toHaveLength(beforeRead + 1);
     const rolloutRows = () => updates(thread).at(-1)?.boards[0]?.rows;
     const remoteRow = () => rolloutRows()?.find((row) => row.card?.id === remote.id);
     expect(remoteRow()?.card).toMatchObject({ threadId: other, state: "pending" });

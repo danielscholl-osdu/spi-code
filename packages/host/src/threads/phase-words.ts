@@ -98,7 +98,7 @@ export function targetReason(
 }
 
 /** The next run of the one schedule the planner gates on; schedules that disagree are not read. */
-function nextSync(crons: readonly string[] | undefined, now: Date): PhaseWords["sync"] {
+export function nextSync(crons: readonly string[] | undefined, now: Date): PhaseWords["sync"] {
   if (crons === undefined) return "not-read";
   if (crons.length === 0) return "none";
   const parsed = toCrons(crons);

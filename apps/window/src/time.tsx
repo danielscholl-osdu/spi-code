@@ -44,7 +44,7 @@ function fields(date: Date, timeZone: string | undefined) {
   };
 }
 
-function until(ms: number): string {
+export function until(ms: number): string {
   const minutes = Math.max(1, Math.round(ms / 60_000));
   if (minutes < 60) return timeUnit(minutes, "min");
   if (minutes < 48 * 60) {

@@ -14,7 +14,7 @@ import {
   PhaseReadResultSchema,
   PhaseReplySchema,
 } from "./cards.js";
-import { ThreadRolloutsSchema } from "./rollout-board.js";
+import { PhaseRowsSchema, ThreadRolloutsSchema } from "./rollout-board.js";
 import { RolloutProgressSchema } from "./watch/briefing.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
 
@@ -350,6 +350,7 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
       threads: z.array(summary),
       rollouts: z.array(rolloutCommit).optional(),
       phases: z.literal(true).optional(),
+      phaseRows: PhaseRowsSchema.optional(),
     }),
   ),
   envelope("threads.active-count", "request", z.strictObject({})),

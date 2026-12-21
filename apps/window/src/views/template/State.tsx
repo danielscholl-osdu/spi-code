@@ -36,15 +36,19 @@ export function ageWords(since: string, now: number): string {
 }
 
 /** Rolling out or Current on the right of the name line, with when it began on hover and focus. */
-export function RolloutState({ status }: { status: Status }) {
+export function RolloutState({ status, unsent = false }: { status: Status; unsent?: boolean }) {
   const now = useNow(60_000);
-  const word = stateWord(status.state);
-  const moving = status.state !== "current" && status.state !== "not-read";
+  const rolling = status.state !== "current" && status.state !== "not-read";
+  const word = unsent && rolling ? "Not rolled out" : stateWord(status.state);
+  const moving = rolling && !unsent;
   const since = moving ? status.started : status.state === "current" ? status.since : undefined;
   const began = since ? `${moving ? "Started" : "Finished"} ${dayDateClock(since)}` : undefined;
   const length = since && moving ? lengthWords(since, now) : undefined;
   return (
-    <span className="template-state" data-state={status.state}>
+    <span
+      className="template-state"
+      data-state={unsent && rolling ? "not-rolled-out" : status.state}
+    >
       {status.state === "not-read" ? (
         <a
           className="template-state-word"

@@ -92,11 +92,15 @@ export class ThreadRoutes {
   afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
     this.host?.reconcileAll(covered, coveredMerge);
     this.refreshRollouts();
+    if (this.host?.phases.enabled) this.publishThreads?.();
     this.recordRollout();
   }
 
-  afterScopedRead(): void {
-    void this.host?.reconcileAll(undefined, undefined, true);
+  afterScopedRead(): Promise<void> {
+    return Promise.resolve(this.host?.reconcileAll(undefined, undefined, true)).then(() => {
+      this.refreshRollouts();
+      if (this.host?.phases.enabled) this.publishThreads?.();
+    }, console.error);
   }
 
   needsRolloutRead(): boolean {
@@ -268,6 +272,7 @@ export class ThreadRoutes {
         payload,
       });
     } catch (error) {
+      this.refreshRollouts();
       this.failed(
         request,
         send,
@@ -329,7 +334,11 @@ export class ThreadRoutes {
           payload: (() => {
             const threads = this.engine().list();
             const rollouts = this.rolloutCommits();
-            const phases = this.open().phases.enabled ? { phases: true as const } : {};
+            const phaseRows = this.open().phaseRows();
+            const shown = phaseRows && (phaseRows.commit || Object.keys(phaseRows.threads).length);
+            const phases = this.open().phases.enabled
+              ? { phases: true as const, ...(shown ? { phaseRows } : {}) }
+              : {};
             return rollouts.length ? { threads, rollouts, ...phases } : { threads, ...phases };
           })(),
         });

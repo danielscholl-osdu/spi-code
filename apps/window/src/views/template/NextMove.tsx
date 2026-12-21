@@ -20,7 +20,7 @@ type TodoRow = Todo["rows"][number];
 function RolloutLink({ rollout }: { rollout: Rollout }) {
   return (
     <button type="button" className="template-thread-link" onClick={() => openRollout(rollout.sha)}>
-      {`${rollout.title} ›`}
+      {rollout.sent === false ? "Plan rollout ›" : `${rollout.title} ›`}
     </button>
   );
 }

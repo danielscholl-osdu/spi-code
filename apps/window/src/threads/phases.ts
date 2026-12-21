@@ -1,7 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Message, PhaseCard, PhaseReadResult } from "@spi-code/contracts";
+import type {
+  Message,
+  PhaseButton,
+  PhaseCard,
+  PhaseReadResult,
+  PhaseRows,
+} from "@spi-code/contracts";
 
 type Request = Extract<Message, { kind: "request" }>;
 type Send = (
@@ -47,6 +53,8 @@ export const WAY_ROUTES: Partial<Record<PhaseWay, Request["type"]>> = {
   "move-to": "thread.phase.supersede",
 };
 
+export type PhaseStep = Exclude<PhaseButton, "review">;
+
 export const CHANGED = "Not approved. What this card covers changed since it was drawn.";
 
 export interface PhaseState {
@@ -54,6 +62,11 @@ export interface PhaseState {
   /** The stop and newer commit cards the host raises in a thread. */
   phaseCards: Readonly<Record<string, readonly RaisedPhaseCard[]>>;
   phaseAsks: Readonly<Record<string, PhaseCardAsk>>;
+  /** Each rollout thread's sidebar words and the Template commit's rollout, as the host projects them. */
+  phaseRows?: PhaseRows | undefined;
+  /** A status line button pressed in this window, by thread, until the host answers or refuses. */
+  phaseSteps: Readonly<Record<string, PhaseCardAsk>>;
+  stepPhase(threadId: string, step: PhaseStep, phaseId?: string): void;
   readPhase(threadId: string): void;
   decidePhase(
     threadId: string,
@@ -102,7 +115,33 @@ export function phaseActions(
     });
   };
 
-  const actions: Pick<PhaseState, "readPhase" | "decidePhase" | "takePhaseWay"> = {
+  const actions: Pick<PhaseState, "readPhase" | "decidePhase" | "takePhaseWay" | "stepPhase"> = {
+    stepPhase(threadId, step, phaseId) {
+      if (get().phaseSteps[threadId]?.state === "deciding") return;
+      if (step !== "deliver" && step !== "merge" && !phaseId) return;
+      const id = crypto.randomUUID();
+      const ask = (next?: PhaseCardAsk) =>
+        set(({ phaseSteps }) => {
+          const { [threadId]: _, ...rest } = phaseSteps;
+          return { phaseSteps: next ? { ...rest, [threadId]: next } : rest };
+        });
+      ask({ state: "deciding", request: id });
+      request(
+        `thread.phase.${step}`,
+        step === "deliver" || step === "merge"
+          ? { threadId }
+          : { threadId, phaseId: phaseId ?? "", confirmation: "" },
+        (reply) => {
+          const current = get().phaseSteps[threadId];
+          if (current?.state !== "deciding" || current.request !== id) return;
+          const reason = refusal(reply);
+          ask(reason ? { state: "refused", reason } : undefined);
+          read(threadId);
+        },
+        undefined,
+        id,
+      );
+    },
     readPhase(threadId) {
       watched.add(threadId);
       read(threadId);
@@ -214,6 +253,7 @@ export function phaseActions(
         Object.entries(phases).map(([id, { sending: _, ...view }]) => [id, view]),
       ),
       phaseAsks: {},
+      phaseSteps: {},
     }));
 
   return {
@@ -228,16 +268,18 @@ export function phaseActions(
     },
     /** The host restarted: what was in flight is gone, and a control comes back once its thread is read again. */
     hello() {
-      set(() => ({ phaseAsks: {} }));
+      set(() => ({ phaseAsks: {}, phaseSteps: {} }));
       enabled = false;
       afterHello = new Map([...watched].map((id) => [id, undefined]));
       for (const [id, view] of Object.entries(get().phases))
         if (view.sending) afterHello.set(id, view.sending);
     },
     /** The thread list says whether the host has rollout phases; no read is sent while it does not. */
-    listed(on: boolean) {
+    listed(on: boolean, rows?: PhaseRows) {
       const was = enabled;
       enabled = on;
+      if (on ? rows !== get().phaseRows : get().phaseRows)
+        set(() => ({ phaseRows: on ? rows : undefined }));
       const again = afterHello;
       afterHello = undefined;
       if (!on) {

@@ -542,5 +542,5 @@ export function phaseDraft(
     kind === "deliver"
       ? { kind, commit, targets: targets.filter((t) => !excluded.has(t.service)), leftOut }
       : { kind, commit, targets: mergeTargets.filter((t) => !excluded.has(t.service)), leftOut };
-  return { draft, stops };
+  return { draft, stops, first: plan.firstPending, batch: plan.mergeBatch };
 }

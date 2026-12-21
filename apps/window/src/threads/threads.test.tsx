@@ -937,6 +937,59 @@ it("keeps a rollout the window was told of when a later list holds only another"
   expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: older });
 });
 
+it("keeps Settle and its shortcut off while the thread's rollout is open, Held included", async () => {
+  await askAndSend("Why is the sync halted?");
+  host.statuses.set("t1", "Open");
+  await act(async () => host.relist());
+  const rollout = (open: boolean) =>
+    act(async () =>
+      threadStore.setState(({ rollouts }) => ({
+        rollouts: {
+          ...rollouts,
+          t1: {
+            threadId: "t1",
+            boards: [],
+            merge: false,
+            sync: false,
+            phase: {
+              commit: "3fa9c21".padEnd(40, "0"),
+              phaseId: "p1",
+              chip: open ? "Held" : "Ended",
+              count: { green: 0, taking: 2, notRead: 0 },
+              read: {},
+              sidebar: open ? "Held · storage" : "Ended",
+              ...(open ? { open } : {}),
+              rows: {},
+            },
+          },
+        },
+      })),
+    );
+  await rollout(true);
+  const settle = document.querySelector<HTMLButtonElement>("button.thread-settle");
+  expect(settle?.disabled).toBe(true);
+  expect(settle?.title).toBe("End the rollout to settle it");
+  const mac = /Mac|iPhone|iPad/u.test(navigator.userAgent);
+  const shortcut = () =>
+    act(async () =>
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "s",
+          shiftKey: true,
+          metaKey: mac,
+          ctrlKey: !mac,
+          bubbles: true,
+        }),
+      ),
+    );
+  await shortcut();
+  expect(host.sent("thread.settle")).toEqual([]);
+  await rollout(false);
+  expect(settle?.disabled).toBe(false);
+  await shortcut();
+  expect(host.sent("thread.settle")).toHaveLength(1);
+});
+
 it("settles with Undo, keeps settled threads in the footer, and nests below a pinned service", async () => {
   await askAndSend("Why is the sync halted?");
   host.statuses.set("t1", "Waiting on you");

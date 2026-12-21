@@ -4,6 +4,7 @@
 import type { Card } from "@spi-code/contracts";
 import { carriesTemplateTarget, type Exec, type PhasePlan, prVerdict } from "@spi-code/core";
 import { z } from "zod";
+import { leftOutSentence } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
 import {
@@ -338,12 +339,25 @@ export class PhaseRunner {
       const open = namedOpen
         ? `${plural(namedOpen, "pull request")} open on ${sha}${prs.length === namedOpen ? ", checks passed" : ""}.`
         : `No pull requests open on ${sha}.`;
+      const first = plan.firstPending;
+      const holder =
+        first &&
+        !Object.values(phase.ledger).some(
+          (entry) => entry && entry.state !== "pending" && entry.state !== "left-out",
+        ) &&
+        this.phases.get(phase.id)?.leftOut?.find(({ service }) => service === first)?.reason;
+      const nothing = holder
+        ? ` Nothing was sent. ${first} goes first and ${holder
+            .replace(/^Rollout (\w+) holds this fork\.$/u, "rollout $1 holds it")
+            .replace(/^A /u, "a ")
+            .replace(/\.+$/u, "")}.`
+        : "";
       this.phases.note(
         phase.id,
         "delivery-done",
         failed.length
           ? `Delivery ended. Failed: ${failed.join(", ")}.${singleFailure ? ` ${singleFailure.replace(/\.?$/u, ".")}` : ""}${notSent.length ? ` Not sent because of these failures: ${notSent.join(", ")}.` : ""} ${open}`
-          : `${named && namedOpen === named ? "Delivery done." : "Delivery ended."} ${open}`,
+          : `${named && namedOpen === named ? "Delivery done." : "Delivery ended."}${nothing} ${open}`,
         "done",
       );
     }
@@ -361,12 +375,17 @@ export class PhaseRunner {
               "forks" in why && (why.code === "order" || why.code === "held")
                 ? `waits for ${why.forks.join(", ")}`
                 : why.code.replaceAll("-", " "),
+            ...("marker" in why ? { marker: why.marker } : {}),
           },
         ];
       }),
     ];
-    for (const { service, reason } of omitted)
-      this.phases.note(phase.id, `left-out:${service}`, `${service} left out: ${reason}.`);
+    for (const entry of omitted)
+      this.phases.note(
+        phase.id,
+        `left-out:${entry.service}`,
+        `${entry.service} left out: ${leftOutSentence(entry.reason, phase.commit.sha.slice(0, 7), "marker" in entry ? entry.marker : undefined)}.`,
+      );
   }
 
   private sendNotes(phase: Phase) {
@@ -493,9 +512,20 @@ export class PhaseRunner {
         `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was closed.${inFlight ? ` ${plural(inFlight, "committed merge")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}`,
       );
     }
+    const late = new Set(
+      phase.targets.flatMap(({ service, number }) =>
+        (phase.ledger[service]?.state === "left-out" ||
+          this.phases.attempt(id, service)?.state === "failed") &&
+        evidence.model?.forks.find((fork) => fork.service === service)?.phaseEvidence?.latestMerge
+          ?.number === number
+          ? [service]
+          : [],
+      ),
+    );
     for (const target of phase.targets) {
       const attempt = this.phases.attempt(id, target.service);
-      if (attempt?.state === "failed" && attempt.outcome?.reason)
+      if (late.has(target.service)) this.mergedOnGitHub(id, target.service, target.number);
+      else if (attempt?.state === "failed" && attempt.outcome?.reason)
         this.mergeLeftOut(id, target.service, attempt.outcome.reason);
     }
     for (const { target, retire, reason } of plan.waiting) {
@@ -532,7 +562,7 @@ export class PhaseRunner {
     const settled = plan.mainSettled.filter(
       ({ service }) =>
         phase.targets.some((target) => target.service === service) &&
-        phase.ledger[service]?.state === "applied",
+        (phase.ledger[service]?.state === "applied" || late.has(service)),
     );
     for (const stop of phase.stops ?? []) {
       if (stop.code !== "main-failed" || plan.stops.some(({ id }) => id === stop.id)) continue;
@@ -623,10 +653,17 @@ export class PhaseRunner {
         "done",
       );
     } else if (plan.word === "held") {
+      const held = [...new Set(phase.held?.map(({ service }) => service))];
+      const waits = plan.waiting.flatMap(({ target, reason }) =>
+        reason.code === "held" && !held.includes(target.service) ? [target.service] : [],
+      );
+      const who = held.length
+        ? ` ${held.join(", ")} ${held.length === 1 ? "is" : "are"} held${waits.length ? ` and ${waits.join(", ")} ${waits.length === 1 ? "waits" : "wait"} for ${held.length === 1 ? "it" : "them"}` : ""}.`
+        : "";
       this.phases.note(
         id,
         "merge-held",
-        `Nothing more can be merged. ${green} of ${taking} green on ${phase.commit.sha.slice(0, 7)}.`,
+        `Nothing more can be merged. ${green} of ${taking} green on ${phase.commit.sha.slice(0, 7)}.${who}`,
         "done",
       );
     }
@@ -862,15 +899,16 @@ export class PhaseRunner {
           response = { receipt: { exitCode: null } };
         }
         const { receipt, refusal } = response;
+        const refused = refusal && `GitHub refused the merge: ${refusal.replace(/\.+$/u, "")}.`;
         this.phases.recordResult(id, service, {
           receipt,
-          state: refusal ? "failed" : receipt.exitCode === 0 ? "sent" : "unknown",
-          ...(refusal ? { outcome: { reason: "GitHub refused the merge." } } : {}),
+          state: refused ? "failed" : receipt.exitCode === 0 ? "sent" : "unknown",
+          ...(refused ? { outcome: { reason: refused } } : {}),
         });
         this.inFlight.delete(tracked);
         done();
-        if (refusal) {
-          this.mergeLeftOut(id, service, "GitHub refused the merge.");
+        if (refused) {
+          this.mergeLeftOut(id, service, refused);
           this.changed();
           return false;
         }

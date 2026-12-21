@@ -1458,3 +1458,54 @@ it("reads a thread watched between a hello and the first list, and clears every 
   list(false);
   expect(port.store.getState().phases).toEqual({});
 });
+
+it("sends a status line's verb once, with the phase only where the verb takes one, and says a refusal", () => {
+  const calls: {
+    type: string;
+    payload: unknown;
+    then?: ((message: Message) => void) | undefined;
+    id?: string;
+  }[] = [];
+  let state = {
+    phases: {},
+    phaseCards: {},
+    phaseAsks: {},
+    phaseSteps: {},
+  } as unknown as PhaseState;
+  const phases = phaseActions(
+    () => state,
+    (change) => {
+      state = { ...state, ...change(state) };
+    },
+    (type, payload, then, _serial, id) => {
+      calls.push({ type, payload, then, ...(id ? { id } : {}) });
+    },
+  );
+  phases.listed(true);
+  const reply = (call: (typeof calls)[number] | undefined, type: string, payload: unknown) =>
+    call?.then?.({
+      version: PROTOCOL_VERSION,
+      id: call.id ?? "",
+      kind: "response",
+      type,
+      payload,
+    } as Message);
+  const steps = () => calls.filter(({ type }) => type !== "thread.phase.read");
+
+  phases.actions.stepPhase("t1", "deliver", undefined);
+  phases.actions.stepPhase("t1", "pause", "p1");
+  expect(steps().map(({ type, payload }) => [type, payload])).toEqual([
+    ["thread.phase.deliver", { threadId: "t1" }],
+  ]);
+  expect(state.phaseSteps.t1?.state).toBe("deciding");
+  reply(steps()[0], "thread.phase.changed", { threadId: "t1", phaseId: "p1" });
+  expect(state.phaseSteps.t1).toBeUndefined();
+  expect(calls.at(-1)?.type).toBe("thread.phase.read");
+
+  phases.actions.stepPhase("t1", "end", undefined);
+  expect(steps()).toHaveLength(1);
+  phases.actions.stepPhase("t1", "end", "p1");
+  expect(steps().at(-1)?.payload).toEqual({ threadId: "t1", phaseId: "p1", confirmation: "" });
+  reply(steps().at(-1), "error", { code: "refused", message: "A stop remains." });
+  expect(state.phaseSteps.t1).toEqual({ state: "refused", reason: "A stop remains." });
+});

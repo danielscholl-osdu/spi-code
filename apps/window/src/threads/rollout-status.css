@@ -1,0 +1,28 @@
+/* Copyright 2026, Daniel Scholl
+ * SPDX-License-Identifier: MIT */
+
+.rollout-status { container-type: inline-size; flex: none; box-sizing: border-box; width: min(var(--thread-column), calc(100% - 44px)); margin: 4px auto 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 2px 8px; font-size: var(--text-sm); }
+.rollout-status-words { display: flex; flex: 1 1 340px; align-items: baseline; gap: 8px; min-width: 0; margin: 0; color: var(--text-muted); }
+.rollout-status-words strong { color: var(--warning-text); font-weight: 600; white-space: nowrap; }
+.rollout-status[data-tone="working"] .rollout-status-words strong { color: var(--accent-text); }
+.rollout-status[data-tone="still"] .rollout-status-words strong { color: var(--text-strong); }
+.rollout-status[data-tone="held"] .rollout-status-words strong { color: var(--error-text); }
+.rollout-status-dot { flex: none; align-self: flex-start; margin-top: .55em; width: 7px; height: 7px; border-radius: 50%; background: var(--warning); }
+.rollout-status[data-tone="working"] .rollout-status-dot { background: var(--accent); }
+.rollout-status[data-tone="still"] .rollout-status-dot { background: var(--placeholder-fill); }
+.rollout-status[data-tone="held"] .rollout-status-dot { background: var(--error); }
+.rollout-status-dot[data-working] { animation: rollout-pulse 1.6s ease-in-out infinite; }
+@keyframes rollout-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .rollout-status-dot[data-working] { animation: none; } }
+.rollout-status-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.rollout-status-buttons button { padding: 3px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text-strong); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.rollout-status-buttons .rollout-status-main { border-color: var(--accent); background: var(--accent); color: var(--on-fill); }
+.rollout-status-buttons button:disabled { opacity: .6; cursor: default; }
+.rollout-status-buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rollout-status-sync { white-space: nowrap; }
+.rollout-status-refused { flex-basis: 100%; margin: 0; color: var(--error-text); }
+.rollout-status-refused:empty { position: absolute; }
+@container (max-width: 520px) {
+  .rollout-status-words { flex-basis: 100%; }
+  .rollout-status-buttons { margin-left: 0; }
+}

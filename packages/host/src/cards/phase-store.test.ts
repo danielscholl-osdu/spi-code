@@ -11,10 +11,12 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
   type Message,
+  type PhaseButton,
   PhaseDecisionSchema,
   PhaseHoldSchema,
   PhaseOperatorSchema,
   PROTOCOL_VERSION,
+  type RolloutPhaseView,
 } from "@spi-code/contracts";
 import {
   createContext,
@@ -32,6 +34,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachHostPort } from "../process/port.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
+import { rolloutThread } from "../threads/rollout-thread.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { currentPhasePlan, type PhaseEvidence } from "./phase-evidence.js";
@@ -41,13 +44,17 @@ import { type PhaseDraft, PhaseRefused, PhaseStore, phaseBlocksSettlement } from
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
-const wiredRead = vi.hoisted(() => ({ value: undefined as unknown }));
+const wiredRead = vi.hoisted(() => ({ value: undefined as unknown, reads: 0 }));
 vi.mock("./phase-evidence.js", async (original) => {
   const actual = await original<typeof import("./phase-evidence.js")>();
   return {
     ...actual,
-    phaseEvidence: (saved: Parameters<typeof actual.phaseEvidence>[0]) =>
-      (wiredRead.value as ReturnType<typeof actual.phaseEvidence>) ?? actual.phaseEvidence(saved),
+    phaseEvidence: (saved: Parameters<typeof actual.phaseEvidence>[0]) => {
+      wiredRead.reads++;
+      return (
+        (wiredRead.value as ReturnType<typeof actual.phaseEvidence>) ?? actual.phaseEvidence(saved)
+      );
+    },
   };
 });
 
@@ -818,6 +825,7 @@ it("holds an already waiting single-fork card while delivery is paused", async (
 async function firstSingle(
   result: "accepted" | "refused" | "unknown" = "accepted",
   beforeReceipt?: () => Promise<void>,
+  approve: boolean | "rollout" = true,
 ) {
   let host = await open();
   const writes: string[] = [];
@@ -887,9 +895,18 @@ async function firstSingle(
   });
   if (!raised.raised) throw new Error("Missing first-fork card.");
   const single = { threadId: singleThread, cardId: raised.card.id };
-  await host.cards.decide({ ...single, decision: "approve" });
-  expect(host.cards.get(single.cardId)?.state).toBe("waiting");
-  const draft = { kind: "deliver" as const, commit, targets: [firstFork, ...targets] };
+  if (approve === true) {
+    await host.cards.decide({ ...single, decision: "approve" });
+    expect(host.cards.get(single.cardId)?.state).toBe("waiting");
+  } else if (approve === "rollout") await host.cards.decide({ ...single, decision: "decline" });
+  const draft = {
+    kind: "deliver" as const,
+    commit,
+    targets: approve === "rollout" ? [...targets] : [firstFork, ...targets],
+    ...(approve === "rollout"
+      ? { leftOut: [{ ...firstFork, reason: "Rollout bbbbbbb holds this fork." }] }
+      : {}),
+  };
   const card = host.phases.raise(thread(host.engine), draft);
   expect(card.targets).toEqual(targets);
   const input = { threadId: card.threadId, phaseId: card.id, confirmation: "" as const };
@@ -929,6 +946,27 @@ async function firstSingle(
     },
   };
 }
+
+it.each([
+  [false, "a Sync Template card is open in another thread"],
+  ["rollout", "rollout bbbbbbb holds it"],
+] as const)(
+  "names the first fork and what holds it when a delivery ends with nothing sent: %s",
+  async (holder, words) => {
+    const ctx = await firstSingle("accepted", undefined, holder);
+    ctx.allow();
+    await ctx.read();
+    expect(ctx.state()).toBe("finished");
+    expect(ctx.writes).toEqual([]);
+    expect(
+      ctx.host.engine
+        .eventsSince(ctx.card.threadId, 0)
+        .flatMap((event) => (event.type === "thread.note" ? [event.text] : [])),
+    ).toContain(
+      `Delivery ended. Nothing was sent. ${firstFork.service} goes first and ${words}. No pull requests open on ${commit.sha.slice(0, 7)}.`,
+    );
+  },
+);
 
 it("keeps delivery open until the single first fork is through, then sends only named forks at cap", async () => {
   let dispatch!: () => void;
@@ -1075,7 +1113,7 @@ function wiredFirstSingle() {
       host.cards.releaseLane(raised.card.id, runUrl);
       setRead(green);
     },
-    readSent: () => setRead(green, sendEndedAt + 1),
+    readSent: (observed = green) => setRead(observed, sendEndedAt + 1),
     runner: () => new PhaseRunner(host.phases, host.cards, exec, signal, () => {}),
     latest: () => wiredRead.value as PhaseEvidence,
   };
@@ -2012,6 +2050,11 @@ it("pauses and resumes the same approval, holds only a named stop, and ends with
   const { card, input } = ready(host.phases, thread(host.engine));
   host.phases.recordIntent(card.id, "search", intent);
   host.phases.operate("pause", input, "You");
+  expect(
+    host.engine
+      .eventsSince(input.threadId, 0)
+      .flatMap((event) => (event.type === "thread.note" ? [event.text] : [])),
+  ).toContain("Paused by you. Nothing more is sent. 1 already sent is still read.");
   expect(host.phases.queued(card.id)).toEqual([]);
   expect(host.phases.read(card.id)?.ledger.storage).toMatchObject({ state: "pending" });
   host.phases.operate("resume", input, "You");
@@ -2878,6 +2921,11 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
       "active",
     ),
   );
+  const republished = vi.fn();
+  (routes as unknown as { publishRollouts: Map<string, () => void> }).publishRollouts.set(
+    input.threadId,
+    republished,
+  );
   for (const code of ["phase_void", "phase_changed"] as const) {
     const decide = vi.spyOn(PhaseStore.prototype, "decide").mockImplementation(() => {
       throw new PhaseRefused(code, "Refused.");
@@ -2888,6 +2936,10 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
     );
     decide.mockRestore();
   }
+  republished.mockClear();
+  send("thread.phase.deliver", { threadId: input.threadId });
+  await vi.waitFor(() => expect(messages.at(-1)).toMatchObject({ type: "error" }));
+  expect(republished).toHaveBeenCalledTimes(1);
   expect(runText).not.toHaveBeenCalled();
   expect(runJSON).not.toHaveBeenCalled();
 });
@@ -2936,3 +2988,847 @@ it("says in the thread list whether the host has rollout phases", async () => {
   }
   expect(listed).toEqual([{ threads: [], phases: true }, { threads: [] }]);
 });
+
+type AgreeKind = "green" | "needs" | "review" | "approved" | "unread" | "nothing" | "red";
+type AgreeStage = "none" | "deliver" | "paused" | "finished" | "held" | "merge" | "ended";
+interface AgreeCase {
+  forks: RolloutFork[];
+  stage: AgreeStage;
+  environment?: "held";
+  first?: boolean;
+  adjust?: (read: ReturnType<typeof evidence>) => void;
+  later?: RolloutFork[];
+}
+const redRun = (repo: string) => ({
+  id: 1,
+  name: "Validation",
+  path: ".github/workflows/validate.yml",
+  event: "push",
+  status: "completed",
+  conclusion: "failure",
+  createdAt: commit.at,
+  updatedAt: commit.at,
+  sha: commit.sha,
+  title: "",
+  url: `https://github.com/${repo}/actions/runs/1`,
+  attempt: 1,
+});
+function agreeFork(at: number, kind: AgreeKind, name = `svc${at}`): RolloutFork {
+  const target = { service: name, repo: `Azure/${name}` };
+  const head = String(at % 10).repeat(40);
+  const landed = {
+    mainMarker: commit.sha,
+    latestMerge: {
+      at: commit.at,
+      number: at + 1,
+      url: `https://github.com/${target.repo}/pull/1`,
+      sha: baseline,
+    },
+  };
+  switch (kind) {
+    case "green":
+      return fork(target, {
+        ...landed,
+        latestSettlement: { state: "settled", how: "green", at: commit.at },
+      });
+    case "red":
+      return fork(target, {
+        ...landed,
+        latestSettlement: { state: "red", run: redRun(target.repo) as never },
+      });
+    case "needs":
+      return fork(target);
+    case "review":
+      return fork(target, {
+        pr: { ...openPr(target.repo, 100 + at, head), reviewDecision: "REVIEW_REQUIRED" },
+      });
+    case "approved":
+      return fork(target, { pr: openPr(target.repo, 100 + at, head) });
+    case "unread":
+      return fork(target, { prsRead: false });
+    case "nothing":
+      return fork(target, { nextSync: "nothing" });
+  }
+}
+function agreeRead(spec: AgreeCase) {
+  const forks = spec.forks.map((f) => ({
+    ...f,
+    borrow: {
+      pr: !!spec.first,
+      merge: false,
+      run: false,
+      proved: { pr: true, merge: true, run: true },
+    },
+  }));
+  const read = evidence(forks, now, now + 1);
+  read.model.head = { sha: commit.sha };
+  if (spec.environment) read.environment = spec.environment as never;
+  const proved = forks.flatMap(({ repo, phaseEvidence: data }) =>
+    data?.pr?.reviewDecision === "APPROVED"
+      ? [
+          {
+            repo,
+            number: data.pr.number,
+            evidence: { headSha: data.pr.headSha, approvalAtHead: true },
+            bindingHolds: [],
+            rolloutHolds: [],
+          },
+        ]
+      : [],
+  );
+  read.merges = () => ({ forksNotRead: [], pullRequests: proved }) as never;
+  spec.adjust?.(read);
+  return {
+    ...read,
+    source: { ...read.source, context: createContext({ clock: { now: () => read.now } }) },
+  };
+}
+let agreeHosts = 0;
+const agreeSweep: { value: unknown } = { value: undefined };
+async function agreeHost(spec: AgreeCase) {
+  const path = join(dir, `agree-${agreeHosts++}.sqlite`);
+  const db = openStore(path);
+  const final = agreeRead(spec);
+  wiredRead.value =
+    spec.stage === "none"
+      ? final
+      : agreeRead({
+          ...spec,
+          forks: spec.forks.map(({ repo, service }) => fork({ repo, service })),
+        });
+  const unavailable = () => {
+    throw new Error("Not used by this host.");
+  };
+  const host = openThreadHost({
+    db,
+    storePath: path,
+    scopes: new ScopeRegistry([]),
+    savedSweep: () => agreeSweep.value as never,
+    env: { SPI_CODE_ROLLOUT_PHASES: "1", LOGNAME: "operator" },
+    git: unavailable,
+    runtime: unavailable,
+    workspaces: unavailable,
+    exec: deliverGh(
+      [],
+      undefined,
+      undefined,
+      spec.forks.map(({ repo }) => repo),
+    ),
+  });
+  const before = close;
+  close = async () => {
+    wiredRead.value = undefined;
+    agreeSweep.value = undefined;
+    await host.stop();
+    db.close();
+    await before?.();
+  };
+  const threadId = host.engine.create({ scope: "template", rollout: commit.sha });
+  const start = (kind: "deliver" | "merge") => {
+    const card = host.raisePhase(threadId, kind);
+    const revision = host.readPhase({ threadId }).words?.revision;
+    host.decidePhase({
+      threadId,
+      phaseId: card.id,
+      confirmation: card.kind === "merge" ? card.confirmation : "",
+      ...(revision ? { revision } : {}),
+    });
+    return { threadId, phaseId: card.id, confirmation: "" as const };
+  };
+  const stage = (): string | undefined => {
+    if (spec.stage === "none") return;
+    const input = start("deliver");
+    wiredRead.value = final;
+    if (spec.stage === "paused") host.operatePhase("pause", input);
+    if (spec.stage === "ended") host.operatePhase("end", input);
+    if (spec.stage === "held") {
+      const phase = host.phases.read(input.phaseId);
+      const stop =
+        phase && currentPhasePlan(wiredRead.value as PhaseEvidence, phase, host.phases).stops[0];
+      if (!stop) throw new Error("No stop to hold.");
+      host.operatePhase("hold", { ...input, stopId: stop.id });
+    }
+    if (["finished", "held", "merge"].includes(spec.stage))
+      host.phases.finish(input.phaseId, false);
+    if (spec.stage === "merge") return start("merge").phaseId;
+    return input.phaseId;
+  };
+  const phaseId = stage();
+  if (spec.later) {
+    wiredRead.value = agreeRead({ ...spec, forks: spec.later });
+    agreeSweep.value = { view: {} };
+  }
+  return { host, threadId, phaseId };
+}
+async function pressed(spec: AgreeCase, button: PhaseButton) {
+  const { host, threadId, phaseId } = await agreeHost(spec);
+  if (button === "deliver" || button === "merge") host.raisePhase(threadId, button);
+  else if (phaseId)
+    host.operatePhase(button === "review" ? "end" : button, {
+      threadId,
+      phaseId,
+      confirmation: "",
+    });
+  else throw new Error(`${button} with no phase`);
+}
+async function accepts(spec: AgreeCase, button: PhaseButton) {
+  try {
+    await pressed(spec, button);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function agree(spec: AgreeCase) {
+  const { host, threadId } = await agreeHost(spec);
+  const view = host.rollouts(threadId).phase;
+  if (!view) throw new Error("Expected the rollout's phase.");
+  const { chip, status, count, sidebar } = view;
+  const counted = typeof count === "object" ? count : undefined;
+  expect(sidebar.split(" · ")[0]).toBe(chip);
+  expect(host.phaseRows()?.threads[threadId]).toEqual({ chip, words: sidebar });
+  for (const button of status?.buttons ?? []) {
+    if (button === "review") expect(status?.review).toMatch(/^https:\/\/github\.com\/Azure\//u);
+    else await expect(pressed(spec, button), `${chip} offers ${button}`).resolves.toBeUndefined();
+  }
+  if (["Done", "Ended", "Superseded"].includes(chip)) {
+    expect(status).toBeUndefined();
+    expect(view.open).toBeUndefined();
+  }
+  if (chip === "Done" && counted) expect(counted.green).toBe(counted.taking);
+  if (chip === "Ended" || chip === "Superseded") expect(view.read.each).toBeUndefined();
+  if (/^[1-9]\d* to review/u.test(status?.text ?? "")) expect(status?.buttons).toContain("review");
+  if (chip === "Paused" && status) expect(status.word).toBe("Paused");
+  if (sidebar === "Paused · by you" || sidebar === "Paused · was closed") {
+    const phaseId = host.phases.latest(threadId);
+    expect(phaseId && host.phases.read(phaseId)?.state).toBe("paused");
+  }
+  if (status?.working) expect(status.text).toMatch(/^[1-9]/u);
+  if (sidebar.endsWith("all approved") || status?.text === "every pull request is approved.")
+    expect(counted?.notRead).toBe(0);
+  if (view.open) expect(status?.buttons.length).toBeGreaterThan(0);
+  if (status?.word === "Watching") expect(status.buttons).not.toContain("deliver");
+  if (status?.buttons.includes("deliver")) expect(chip).toBe("Not started");
+  if (status && chip === "Not started")
+    expect(status.buttons.includes("deliver")).toBe(await accepts(spec, "deliver"));
+  if (
+    status &&
+    (chip === "Reviews" || (chip === "Not started" && !status.buttons.includes("deliver")))
+  )
+    expect(status.buttons.includes("merge")).toBe(await accepts(spec, "merge"));
+  return view;
+}
+
+const kinds: AgreeKind[] = ["green", "needs", "review", "approved", "unread", "nothing", "red"];
+const stages: AgreeStage[] = ["none", "deliver", "paused", "finished", "held", "merge", "ended"];
+function generated(seed: number): AgreeCase & { kinds: AgreeKind[] } {
+  let state = seed * 2654435761;
+  const next = (n: number) => {
+    state = (state * 1103515245 + 12345) % 2 ** 31;
+    return state % n;
+  };
+  const stage = stages[seed % stages.length] ?? "none";
+  const merge = stage === "merge";
+  const size = 14 + (seed % 4);
+  const from = merge ? kinds.filter((kind) => !["needs", "unread", "red"].includes(kind)) : kinds;
+  const mix = from.filter(() => next(3) > 0);
+  const pool = mix.length ? mix : from;
+  const picked = Array.from({ length: size }, () => pool[next(pool.length)] ?? "needs");
+  if (merge) picked[0] = "approved";
+  if (stage === "held") picked[0] = "red";
+  const environment = next(4) === 0;
+  const first = next(2) === 0;
+  return {
+    kinds: picked,
+    forks: picked.map((kind, at) => agreeFork(at, kind)),
+    stage,
+    ...(environment && !merge ? { environment: "held" as const } : {}),
+    first: first && !merge,
+  };
+}
+
+const deliverWorking = "sends the next when the ones before it pass.";
+it.each(Array.from({ length: 42 }, (_, seed) => seed))(
+  "agrees with the host on 14 to 17 generated forks: seed %i",
+  async (seed) => {
+    const { kinds: picked, ...spec } = generated(seed);
+    const view = await agree(spec);
+    const count = (kind: AgreeKind) => picked.filter((k) => k === kind).length;
+    if (view.count !== "not read")
+      expect(view.count).toEqual({
+        green: count("green"),
+        taking: picked.length - count("nothing") - count("unread"),
+        notRead: count("unread"),
+      });
+    if (spec.stage === "merge") expect(view.chip).toBe("Merging");
+    if (spec.stage === "deliver" && !picked.includes("red")) expect(view.chip).toBe("Delivering");
+    const observed = spec.forks.filter(
+      ({ phaseEvidence: data }) =>
+        spec.stage === "merge" &&
+        data?.latestSettlement?.state === "pending" &&
+        data.latestSettlement.why === "running",
+    ).length;
+    const named = /^(\d+) in CI on main/u.exec(view.status?.text ?? "");
+    expect(Number(named?.[1] ?? 0)).toBe(observed);
+    if (spec.stage === "deliver" && view.status?.word === "Working")
+      expect(view.status.text).toBe(deliverWorking);
+  },
+  30_000,
+);
+
+const pair = (a: AgreeKind, b: AgreeKind) => [
+  agreeFork(0, a, "search"),
+  agreeFork(1, b, "storage"),
+];
+it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
+  [
+    "14 of 17 green with no phase is Done",
+    {
+      forks: [
+        ...Array.from({ length: 14 }, (_, at) => agreeFork(at, "green")),
+        ...Array.from({ length: 3 }, (_, at) => agreeFork(14 + at, "nothing")),
+      ],
+      stage: "none",
+    },
+    (view) => expect(view.chip).toBe("Done"),
+  ],
+  [
+    "one pull request a person opened and a fork to deliver offers Start delivery",
+    { forks: pair("needs", "review"), stage: "none" },
+    (view) => {
+      expect(view.status?.word).not.toBe("Watching");
+      expect(view.status?.buttons).toContain("deliver");
+    },
+  ],
+  [
+    "pull requests a person opened, with nothing to deliver, are to review and not watched",
+    { forks: pair("review", "review"), stage: "none" },
+    (view) => expect(view.status?.word).toBe("Waiting on you"),
+  ],
+  [
+    "an unapproved first fork offers no Start merging",
+    { forks: pair("review", "approved"), stage: "finished", first: true },
+    (view) => expect(view.status?.buttons).not.toContain("merge"),
+  ],
+  [
+    "the environment with nothing in flight is not Working",
+    { forks: pair("needs", "needs"), stage: "deliver", environment: "held", first: true },
+    (view) => expect(view.status?.working).toBe(false),
+  ],
+  [
+    "unread membership never says all approved",
+    { forks: pair("unread", "nothing"), stage: "finished" },
+    (view) => {
+      expect(view.sidebar).not.toContain("all approved");
+      expect(view.status?.text).not.toBe("every pull request is approved.");
+    },
+  ],
+  [
+    "held and still red waits on the held fork with End",
+    {
+      forks: pair("red", "approved"),
+      stage: "held",
+      adjust: (read) => {
+        read.model.ordering = [{ service: "storage", after: ["search"] }];
+      },
+    },
+    (view) => {
+      expect(view.chip).toBe("Held");
+      expect(view.status).toMatchObject({ word: "Waiting on search", buttons: ["end"] });
+    },
+  ],
+  [
+    "held and now green waits on you with Start merging, and no row waits for it",
+    {
+      forks: pair("red", "approved"),
+      stage: "held",
+      adjust: (read) => {
+        read.model.ordering = [{ service: "storage", after: ["search"] }];
+      },
+      later: pair("green", "approved"),
+    },
+    (view) => {
+      expect(view.chip).toBe("Reviews");
+      expect(view.status).toMatchObject({ word: "Waiting on you", buttons: ["merge", "end"] });
+      expect(Object.values(view.rows).map((row) => row.status)).not.toContainEqual(
+        expect.stringMatching(/^waits for/u),
+      );
+    },
+  ],
+  [
+    "a pull request built at a later main that carries the commit is the one to review",
+    {
+      forks: [
+        agreeFork(0, "needs", "search"),
+        fork(
+          { service: "storage", repo: "Azure/storage" },
+          {
+            pr: {
+              ...openPr("Azure/storage", 101, "1".repeat(40), "d".repeat(40)),
+              reviewDecision: "REVIEW_REQUIRED",
+            },
+          },
+        ),
+      ],
+      stage: "finished",
+      adjust: (read) => {
+        const proof = read.model.phaseEvidence;
+        if (proof)
+          read.model.phaseEvidence = {
+            ...proof,
+            history: [newer.sha, "d".repeat(40), commit.sha, baseline],
+          };
+      },
+    },
+    (view) => {
+      expect(view.status?.text).toContain("1 to review");
+      expect(view.status?.review).toBe("https://github.com/Azure/storage/pull/101/files");
+    },
+  ],
+  [
+    "a fork a person merged whose main still runs is not 0 in CI on main",
+    {
+      forks: [
+        fork(
+          { service: "search", repo: "Azure/search" },
+          {
+            mainMarker: commit.sha,
+            latestMerge: {
+              at: commit.at,
+              number: 1,
+              url: "https://github.com/Azure/search/pull/1",
+              sha: baseline,
+            },
+            latestSettlement: { state: "pending", why: "running" },
+          },
+        ),
+        agreeFork(1, "approved", "storage"),
+      ],
+      stage: "merge",
+    },
+    (view) => expect(view.status?.text).not.toMatch(/^0 /u),
+  ],
+  [
+    "pull requests opened after the sync's slot are not said to be the sync's",
+    {
+      forks: [agreeFork(0, "review", "search"), agreeFork(1, "review", "storage")],
+      stage: "none",
+      adjust(read) {
+        const at = new Date(clock).toISOString();
+        const slot = new Date(clock - 240_000).toISOString();
+        for (const { phaseEvidence } of read.model.forks)
+          if (phaseEvidence?.pr)
+            phaseEvidence.pr.createdAt = new Date(clock - 120_000).toISOString();
+        read.schedule.read = {
+          at,
+          templateMain: commit.sha,
+          forks: Object.fromEntries(
+            ["Azure/search", "Azure/storage"].map((repo) => [
+              repo,
+              { repo, slot, readAt: at, scheduledRun: "ended" as const, checksEnded: true },
+            ]),
+          ),
+        };
+      },
+    },
+    (view) =>
+      expect(view.status).toMatchObject({
+        word: "Watching",
+        text: "2 open on GitHub · not opened by this rollout.",
+      }),
+  ],
+  [
+    "one approved and one with no review decision is not all approved",
+    {
+      forks: [
+        agreeFork(0, "approved", "search"),
+        fork(
+          { service: "storage", repo: "Azure/storage" },
+          {
+            pr: (({ reviewDecision: _, ...pr }) => pr)(
+              openPr("Azure/storage", 101, "2".repeat(40)),
+            ),
+          },
+        ),
+      ],
+      stage: "finished",
+    },
+    (view) => {
+      expect(view.sidebar).toBe("Reviews · 1 of 2 approved");
+      expect(view.status?.text).toBe("1 of 2 approved.");
+    },
+  ],
+  [
+    "ended keeps no status and no read cadence",
+    { forks: pair("review", "needs"), stage: "ended" },
+    (view) => {
+      expect(view.chip).toBe("Ended");
+      expect(view.status).toBeUndefined();
+      expect(view.read.each).toBeUndefined();
+    },
+  ],
+])(
+  "agrees with the host: %s",
+  async (_name, spec, check) => {
+    check(await agree(spec));
+  },
+  30_000,
+);
+
+it.each([
+  ["sent and not yet read", `Working · ${deliverWorking}`],
+  ["covered with sync idle and checks green", "Waiting on GitHub · the next read decides."],
+  ["covered with sync idle and no checks", `Working · ${deliverWorking}`],
+  ["covered with sync idle and checks red", `Working · ${deliverWorking}`],
+] as const)("agrees with the host: a single card on the first fork %s", async (step, words) => {
+  const ctx = wiredFirstSingle();
+  ctx.host.decidePhase({ ...ctx.input, revision: ctx.words().revision });
+  await ctx.sendSingle();
+  if (step !== "sent and not yet read") {
+    const pr = openPr(firstFork.repo, 99, baseline);
+    if (step.endsWith("no checks")) pr.checks = [];
+    if (step.endsWith("red"))
+      pr.checks = pr.checks.map((check) => ({ ...check, conclusion: "FAILURE" }));
+    ctx.readSent(fork(firstFork, { pr }));
+  }
+  const view = ctx.host.rollouts(ctx.input.threadId).phase;
+  expect(`${view?.status?.word} · ${view?.status?.text}`).toBe(words);
+});
+
+it("agrees with the host: Plan rollout after an ended rollout opens a new thread and sends nothing", async () => {
+  const { host, threadId } = await agreeHost({ forks: pair("review", "needs"), stage: "ended" });
+  expect(host.engine.list().find(({ id }) => id === threadId)?.status).toBe("Settled");
+  expect(host.phaseRows()?.commit).toMatchObject({ sha: commit.sha, sent: false });
+  const fresh = rolloutThread(host.engine, commit.sha);
+  expect(fresh).not.toBe(threadId);
+  const view = host.rollouts(fresh).phase;
+  expect(view).toMatchObject({ chip: "Not started", status: { buttons: ["deliver"] } });
+  expect(view?.phaseId).toBeUndefined();
+});
+
+it("reads the evidence once a sweep, and keeps an ended rollout's words across sweeps", async () => {
+  const { host, threadId } = await agreeHost({ forks: pair("review", "needs"), stage: "ended" });
+  const other = host.engine.create({ scope: "template", rollout: commit.sha });
+  wiredRead.reads = 0;
+  agreeSweep.value = { view: {} };
+  host.phaseRows();
+  host.phaseRows();
+  const ended = host.rollouts(threadId).phase;
+  host.rollouts(other);
+  expect(wiredRead.reads).toBe(1);
+  agreeSweep.value = { view: {} };
+  wiredRead.value = agreeRead({ forks: pair("green", "green"), stage: "none" });
+  expect(host.rollouts(threadId).phase).toBe(ended);
+  expect(wiredRead.reads).toBe(1);
+  host.phaseRows();
+  expect(wiredRead.reads).toBe(2);
+});
+
+it("agrees with the host: an approved merge not yet sent is not in CI on main", async () => {
+  const { host, threadId, phaseId } = await agreeHost({
+    forks: pair("approved", "approved"),
+    stage: "merge",
+  });
+  if (!phaseId) throw new Error("Missing phase.");
+  const { ledger } = storedPhase(host.phases, phaseId);
+  expect(Object.values(ledger).map((entry) => entry?.state)).toEqual(["pending", "pending"]);
+  expect(host.rollouts(threadId).phase?.status?.text).not.toMatch(/in CI on main/u);
+});
+
+it("agrees with the host: a paused rollout with no read model still offers End", async () => {
+  const { host, threadId, phaseId } = await agreeHost({
+    forks: pair("needs", "needs"),
+    stage: "paused",
+  });
+  if (!phaseId) throw new Error("Missing phase.");
+  wiredRead.value = undefined;
+  expect(host.rollouts(threadId).phase?.status).toMatchObject({
+    word: "Reconnecting",
+    buttons: ["end"],
+  });
+  host.operatePhase("end", { threadId, phaseId, confirmation: "" });
+});
+
+it("agrees with the host: a settled thread with no phase offers no Start delivery", async () => {
+  const { host, threadId } = await agreeHost({ forks: pair("needs", "needs"), stage: "none" });
+  expect(host.engine.settle(threadId)).toBe(true);
+  expect(host.rollouts(threadId).phase?.status?.buttons ?? []).not.toContain("deliver");
+  expect(() => host.raisePhase(threadId, "deliver")).toThrow("No open rollout");
+});
+
+it("agrees with the host: a review link waits for auto-merge to be read", async () => {
+  const search = { service: "search", repo: "Azure/search" };
+  const pr = { ...openPr(search.repo, 100, "1".repeat(40)), reviewDecision: "REVIEW_REQUIRED" };
+  const unreadAutoMerge = fork(search, { pr });
+  delete unreadAutoMerge.phaseEvidence?.autoMerge;
+  const { host, threadId } = await agreeHost({
+    forks: [unreadAutoMerge, agreeFork(1, "approved", "storage")],
+    stage: "finished",
+  });
+  expect(host.rollouts(threadId).phase?.status).toMatchObject({
+    text: expect.stringMatching(/^1 to review/u),
+  });
+  expect(host.rollouts(threadId).phase?.status?.buttons).not.toContain("review");
+});
+
+it("agrees with the host: a merge with an unread main marker is not a revert", async () => {
+  const search = { ...agreeFork(0, "green", "search"), unread: true };
+  delete search.phaseEvidence?.mainMarker;
+  const { host, threadId } = await agreeHost({
+    forks: [search, agreeFork(1, "approved", "storage")],
+    stage: "finished",
+  });
+  expect(host.rollouts(threadId).phase?.rows.search?.status ?? "").not.toContain("reverted");
+});
+
+type Step =
+  | "approved and unsent"
+  | "with its answer still out"
+  | "accepted and not yet read"
+  | "observed"
+  | "observed beside one still out"
+  | "merged with main CI awaiting"
+  | "merged with main CI filtered"
+  | "merged with main CI absent"
+  | "unsent beside an unread history"
+  | "applied with sync idle and checks green"
+  | "applied with sync idle and checks red"
+  | "applied and already merged"
+  | "applied with checks running"
+  | "applied first with checks green beside the next send"
+  | "applied first and merged green beside the next send"
+  | "opened outside the phase first with checks running"
+  | "opened outside the phase with checks running beside one still out"
+  | "sent with only an UNKNOWN check";
+const idle = "Waiting on GitHub · the next read decides.";
+it.each<["merge" | "deliver", Step, string]>([
+  ["merge", "approved and unsent", idle],
+  [
+    "merge",
+    "with its answer still out",
+    "Working · waiting on 1 fork · merges the next when they pass.",
+  ],
+  [
+    "merge",
+    "accepted and not yet read",
+    "Working · waiting on 1 fork · merges the next when they pass.",
+  ],
+  ["merge", "observed", "Working · 1 in CI on main · merges the next when they pass."],
+  [
+    "merge",
+    "observed beside one still out",
+    "Working · 1 in CI on main · waiting on 1 more · merges the next when they pass.",
+  ],
+  [
+    "merge",
+    "merged with main CI awaiting",
+    "Working · waiting on 1 fork · merges the next when they pass.",
+  ],
+  [
+    "merge",
+    "merged with main CI filtered",
+    "Working · waiting on 1 fork · merges the next when they pass.",
+  ],
+  [
+    "merge",
+    "merged with main CI absent",
+    "Working · waiting on 1 fork · merges the next when they pass.",
+  ],
+  [
+    "merge",
+    "unsent beside an unread history",
+    "Working · waiting on 1 fork · merges the next when they pass.",
+  ],
+  ["deliver", "approved and unsent", idle],
+  ["deliver", "with its answer still out", `Working · ${deliverWorking}`],
+  ["deliver", "accepted and not yet read", `Working · ${deliverWorking}`],
+  ["deliver", "observed", `Working · ${deliverWorking}`],
+  ["deliver", "observed beside one still out", `Working · ${deliverWorking}`],
+  ["deliver", "applied with sync idle and checks green", `Working · ${deliverWorking}`],
+  ["deliver", "applied with sync idle and checks red", `Working · ${deliverWorking}`],
+  ["deliver", "applied and already merged", `Working · ${deliverWorking}`],
+  ["deliver", "applied with checks running", `Working · ${deliverWorking}`],
+  [
+    "deliver",
+    "applied first with checks green beside the next send",
+    `Working · ${deliverWorking}`,
+  ],
+  ["deliver", "applied first and merged green beside the next send", `Working · ${deliverWorking}`],
+  ["deliver", "opened outside the phase first with checks running", idle],
+  [
+    "deliver",
+    "opened outside the phase with checks running beside one still out",
+    `Working · ${deliverWorking}`,
+  ],
+  ["deliver", "sent with only an UNKNOWN check", `Working · ${deliverWorking}`],
+])(
+  "agrees with the host: a %s send %s names a stage only in Merge once GitHub shows it",
+  async (kind, step, words) => {
+    const first = step.startsWith("applied first") || step.endsWith("first with checks running");
+    const spec = {
+      forks: kind === "merge" ? pair("approved", "approved") : pair("needs", "needs"),
+      stage: kind,
+      first,
+    };
+    const { host, threadId, phaseId } = await agreeHost(spec);
+    const card = phaseId ? host.phases.get(phaseId) : undefined;
+    if (!phaseId || !card) throw new Error("Missing phase.");
+    const send = (at: number) => {
+      const target = card.targets[at];
+      if (!target) throw new Error("Missing target.");
+      host.phases.recordIntent(
+        phaseId,
+        target.service,
+        "headSha" in target
+          ? {
+              ...intent,
+              intentAt: now,
+              tool: "merge_pr",
+              mergePr: {
+                repo: target.repo,
+                number: target.number,
+                headSha: target.headSha,
+                baseSha: baseline,
+              },
+              argv: [
+                "pr",
+                "merge",
+                String(target.number),
+                "-R",
+                target.repo,
+                "--merge",
+                "--match-head-commit",
+                target.headSha,
+              ],
+            }
+          : { ...delivery(target.repo), intentAt: now },
+      );
+    };
+    const show = (
+      first: RolloutFork,
+      second = spec.forks[1] as RolloutFork,
+      at = now + 2,
+      full = at,
+    ) => {
+      const read = agreeRead({ ...spec, forks: [first, second] });
+      const source = evidence(read.model.forks, full, full + 1).source;
+      const current = {
+        ...read,
+        now: new Date(at + 1),
+        source: { ...source, context: createContext({ clock: { now: () => new Date(at + 1) } }) },
+      };
+      wiredRead.value = current;
+      agreeSweep.value = { view: {} };
+      return current;
+    };
+    type Settled = NonNullable<NonNullable<RolloutFork["phaseEvidence"]>["latestSettlement"]>;
+    const mergedMain = (settlement: Settled, at = commit.at) =>
+      fork(targets[0], {
+        mainMarker: commit.sha,
+        latestMerge: {
+          at,
+          number: 100,
+          url: "https://github.com/Azure/search/pull/100",
+          sha: baseline,
+        },
+        latestSettlement: settlement,
+        past: [{ ...openPr("Azure/search", 100, "0".repeat(40)), mergedAt: at }],
+      });
+    const searchPr = (shape: "green" | "red" | "running" | "UNKNOWN") => {
+      const pr = openPr("Azure/search", 100, baseline);
+      if (shape === "red")
+        pr.checks = pr.checks.map((check) => ({
+          ...check,
+          workflow: "Build",
+          conclusion: "FAILURE",
+        }));
+      if (shape === "running" || shape === "UNKNOWN")
+        pr.checks = pr.checks.map(({ completedAt: _, conclusion: __, ...check }) => ({
+          ...check,
+          status: shape === "running" ? "IN_PROGRESS" : shape,
+        }));
+      return fork(targets[0], { pr });
+    };
+    const unsent =
+      step === "approved and unsent" ||
+      step === "unsent beside an unread history" ||
+      step.startsWith("opened outside the phase");
+    if (!unsent) send(0);
+    if (!unsent && step !== "with its answer still out")
+      host.phases.recordResult(phaseId, "search", {
+        state: "sent",
+        receipt: { exitCode: 0, sendEndedAt: now + 1 },
+      });
+    if (step === "observed" || step === "observed beside one still out")
+      show(
+        kind === "merge"
+          ? mergedMain({ state: "pending", why: "running" })
+          : fork(targets[0], { sync: "active" }),
+      );
+    if (step.startsWith("merged with main CI")) {
+      host.phases.recordResult(phaseId, "search", {
+        state: "applied",
+        outcome: { mergedAt: stamp(now + 1), mergeSha: baseline },
+      });
+      show(
+        mergedMain(
+          step.endsWith("absent")
+            ? { state: "held", reason: "expected main run absent" }
+            : { state: "pending", why: step.endsWith("awaiting") ? "awaiting" : "filtered" },
+          stamp(now + 1),
+        ),
+      );
+    }
+    if (step === "unsent beside an unread history") {
+      const storage = fork(targets[1], { pr: openPr("Azure/storage", 101, "1".repeat(40)) });
+      delete storage.phaseEvidence?.past;
+      show(spec.forks[0] as RolloutFork, storage);
+    }
+    if (step.startsWith("applied")) {
+      const current = show(
+        step === "applied and already merged"
+          ? agreeFork(0, "green", "search")
+          : step.startsWith("applied first and merged")
+            ? mergedMain({ state: "settled", how: "green", at: stamp(now + 2) }, stamp(now + 1))
+            : searchPr(
+                step.endsWith("red") ? "red" : step.endsWith("running") ? "running" : "green",
+              ),
+      );
+      await reconcilePhases(host.phases, deliverGh([]), () => current, signal);
+      expect(host.phases.attempt(phaseId, "search")?.state).toBe("applied");
+      if (first) {
+        const { plan } = currentPhasePlan(current, storedPhase(host.phases, phaseId), host.phases);
+        expect(plan.firstPending).toBeUndefined();
+        expect(plan.send.map(({ service }) => service)).toEqual(["storage"]);
+      }
+    }
+    if (step === "opened outside the phase first with checks running") {
+      const current = show(searchPr("running"));
+      const { plan } = currentPhasePlan(current, storedPhase(host.phases, phaseId), host.phases);
+      expect(plan).toMatchObject({ finished: false, firstPending: "search", send: [] });
+    }
+    const late = step.endsWith("beside one still out") && step.startsWith("opened");
+    if (late || step === "sent with only an UNKNOWN check") {
+      if (late) send(1);
+      const pr = searchPr(late ? "running" : "UNKNOWN");
+      const current = show(pr, undefined, now + 60_000, now);
+      const prs = current.source.facts.github.data?.lists?.[targets[0].repo]?.pullRequests;
+      if (!prs) throw new Error("Missing PR read.");
+      prs.read = { ...prs.read, observedAt: stamp(+current.now) };
+      await reconcilePhases(host.phases, deliverGh([]), () => current, signal);
+      const { plan } = currentPhasePlan(current, storedPhase(host.phases, phaseId), host.phases);
+      if (late)
+        expect(plan.waiting.find(({ target }) => target.service === "search")?.reason.code).toBe(
+          "already-open",
+        );
+      else expect(host.phases.attempt(phaseId, "search")?.state).toBe("sent");
+    }
+    if (step === "observed beside one still out" || step.startsWith("applied")) send(1);
+    const view = host.rollouts(threadId).phase;
+    expect(`${view?.status?.word} · ${view?.status?.text}`).toBe(words);
+    expect(view?.status?.working).toBe(words !== idle);
+    expect(view?.status?.text).not.toMatch(/\bsent\b/u);
+    if (kind === "deliver") expect(view?.status?.text).not.toMatch(/\d|syncing|in checks/u);
+    expect(host.phaseRows()?.threads[threadId]?.words).toBe(view?.sidebar);
+  },
+);

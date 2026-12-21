@@ -20,6 +20,7 @@ import { NeedsYou } from "./NeedsYou.js";
 import { PhaseStrip } from "./PhaseCards.js";
 import { openScopePicker } from "./picker.js";
 import { RolloutBoard } from "./RolloutBoard.js";
+import { RolloutStatusLine } from "./RolloutStatusLine.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
 import { statusWord } from "./status.js";
 import { type Draft, lastChoice, NEW_THREAD, threadStore } from "./store.js";
@@ -90,13 +91,14 @@ export function ThreadPage({ id }: { id: string }) {
   const events = isDraft ? undefined : state.events[id];
   const status = summary?.status ?? NOT_KNOWN;
   const settled = status === "Settled";
+  const locked = !settled && !isDraft && !!state.rollouts[id]?.phase?.open;
   const settle = useCallback(() => {
-    if (!summary) return;
+    if (!summary || locked) return;
     state.toggle(summary, (threads) => {
       const next = routeAfterSettle(threads, summary.id);
       if (next) navigate(next);
     });
-  }, [state, summary]);
+  }, [state, summary, locked]);
 
   const opened = useRef<string | undefined>(undefined);
   const observedStatus = useRef({ id: "", status: "" });
@@ -279,7 +281,12 @@ export function ThreadPage({ id }: { id: string }) {
               type="button"
               className="thread-settle"
               data-settled={settled || undefined}
-              title={`${settled ? "Reopen" : "Settle"} ${shiftShortcutLabel("s")}`}
+              disabled={locked}
+              title={
+                locked
+                  ? "End the rollout to settle it"
+                  : `${settled ? "Reopen" : "Settle"} ${shiftShortcutLabel("s")}`
+              }
               onClick={settle}
             >
               <Icon name={settled ? "refresh" : "check"} size={13} stroke={2} />
@@ -323,6 +330,7 @@ export function ThreadPage({ id }: { id: string }) {
               key={target}
               board={board}
               offers={rollouts}
+              phase={board.target === rollouts.phase?.commit ? rollouts.phase : undefined}
               decisions={state.cardDecisions}
               busy={running || !!pending}
               short={summary?.thread.scope === "template" && !summary.thread.rollout}
@@ -353,6 +361,13 @@ export function ThreadPage({ id }: { id: string }) {
               cards={decisionCards}
               decisions={state.cardDecisions[id]}
               onDecide={(card, decision) => state.decideCard(id, card.id, decision)}
+            />
+            <RolloutStatusLine
+              phase={rollouts?.phase}
+              covered={(state.phaseCards[id]?.length ?? 0) > 0}
+              ask={state.phaseSteps[id]}
+              onStep={(step, phaseId) => state.stepPhase(id, step, phaseId)}
+              onOpenLink={shared.onOpenLink}
             />
           </>
         }

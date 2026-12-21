@@ -933,7 +933,7 @@ export class PhaseStore {
     return this.redact(JSON.parse(JSON.stringify(value)));
   }
 
-  private threadMatches(threadId: string, sha: string, allowSettled = false): boolean {
+  threadMatches(threadId: string, sha: string, allowSettled = false): boolean {
     return this.journal
       .list()
       .some(
@@ -991,11 +991,15 @@ export class PhaseStore {
   }
 
   private emit(emit: Emit, card: PhaseStartCard, action: Action, by: string, note?: string): void {
-    if (card.kind === "merge" && action === "pause") {
-      const committed = this.targets(card.id).filter((row) =>
+    if (action === "pause") {
+      const n = this.targets(card.id).filter((row) =>
         ["sending", "sent", "unknown"].includes(row.state),
       ).length;
-      note = `${by === "SPI Code" ? "Paused after time away" : "Paused by you"}. Nothing more is sent.${committed ? ` ${committed} committed ${committed === 1 ? "merge is" : "merges are"} still read.` : ""}`;
+      const merge = card.kind === "merge";
+      const read = merge
+        ? `${n} committed ${n === 1 ? "merge is" : "merges are"}`
+        : `${n} already sent ${n === 1 ? "is" : "are"}`;
+      note = `${by === "SPI Code" ? "Paused after time away" : "Paused by you"}. Nothing more is sent.${n ? ` ${read} still read.` : ""}`;
     }
     if (card.kind === "merge" && action === "resume") note = "Resumed by you.";
     emit({ type: "phase.changed", phaseId: card.id, threadId: card.threadId, action, by }, note);

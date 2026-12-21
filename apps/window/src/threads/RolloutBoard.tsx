@@ -5,12 +5,14 @@ import type {
   RolloutBoard as Board,
   Card,
   Link,
+  PhaseChip,
   RolloutBoardRow,
+  RolloutPhaseView,
   ThreadRollouts,
 } from "@spi-code/contracts";
 import { Fragment, useState } from "react";
 import { LinkPill } from "../components/kit/LinkPill.js";
-import { clockTime } from "../time.js";
+import { clockTime, dayClock, until } from "../time.js";
 import { Mark, Name, StatusWords, type TodoCellRow } from "../views/template/TodoCells.js";
 import { cardDetail } from "./CardRows.js";
 import { CardActions } from "./CardStrip.js";
@@ -30,6 +32,74 @@ const ORDER: readonly RolloutBoardRow["group"][] = [
   "Merged, verifying",
 ];
 
+const CHIP_TONE: Record<PhaseChip, string> = {
+  "Not started": "kit-chip--plain",
+  Delivering: "kit-chip--accent",
+  Reviews: "kit-chip--warn",
+  Merging: "kit-chip--accent",
+  Paused: "kit-chip--warn",
+  Held: "kit-chip--bad",
+  Done: "kit-chip--ok",
+  Ended: "kit-chip--plain",
+  Superseded: "kit-chip--plain",
+};
+
+function phaseCount(phase: RolloutPhaseView, sha: string | undefined) {
+  if (phase.count === "not read") return "Not read";
+  const { green, taking, notRead } = phase.count;
+  return `${green} of ${taking} green on ${sha}${notRead ? ` · ${notRead} not read` : ""}`;
+}
+
+function nextSyncWords(sync: string) {
+  const at = Date.parse(sync);
+  if (!Number.isFinite(at)) return sync;
+  const ahead = at - Date.now();
+  return `${dayClock(at)}${ahead > 0 ? `, in ${until(ahead)}` : ""}. It opens a pull request on every fork that has none, all at once, and rebuilds every open one, which dismisses its approval and runs its checks again.`;
+}
+
+/** The board's row with what the phase adds: its own status, who approved, a note. */
+function withPhase(row: RolloutBoardRow, phase: RolloutPhaseView): RolloutBoardRow {
+  const words = phase.rows[row.service];
+  if (!words) return row;
+  const status =
+    words.status ??
+    (words.lead && row.lead && row.status?.startsWith(row.lead)
+      ? `${words.lead}${row.status.slice(row.lead.length)}`
+      : (row.status ?? words.lead));
+  return {
+    ...row,
+    ...(status ? { status } : {}),
+    ...(words.lead && !words.status ? { lead: words.lead } : {}),
+  };
+}
+
+function PlanBlock({ plan }: { plan: NonNullable<RolloutPhaseView["plan"]> }) {
+  const facts: [string, string][] = [
+    ["Change", plan.change],
+    ["Takes it", plan.takes],
+    ["Deploys", plan.deploys],
+    ["Order", plan.order],
+    [
+      "Next sync",
+      plan.sync === "none"
+        ? "none scheduled"
+        : plan.sync === "not read"
+          ? "not read"
+          : nextSyncWords(plan.sync),
+    ],
+  ];
+  return (
+    <dl className="rollout-plan" aria-label="Plan">
+      {facts.map(([label, words]) => (
+        <Fragment key={label}>
+          <dt>{label}</dt>
+          <dd>{words}</dd>
+        </Fragment>
+      ))}
+    </dl>
+  );
+}
+
 export function rolloutRequest(
   row: RolloutBoardRow,
   offers: Pick<ThreadRollouts, "sync" | "merge" | "fork">,
@@ -45,7 +115,13 @@ export function rolloutRequest(
 }
 
 const red = (row: RolloutBoardRow) => !!row.tone || !!row.stop;
-const rank = (row: RolloutBoardRow) => (red(row) ? -1 : ORDER.indexOf(row.group));
+const REVIEW_FIRST = ORDER.indexOf("Ready to merge") - 0.5;
+const rank = (row: RolloutBoardRow, phased: boolean) =>
+  red(row)
+    ? -1
+    : phased && row.group === "Needs your review on GitHub"
+      ? REVIEW_FIRST
+      : ORDER.indexOf(row.group);
 const short = (sha: string | undefined) => sha?.slice(0, 7);
 
 function verb(row: RolloutBoardRow): string | undefined {
@@ -63,7 +139,8 @@ function tone(row: RolloutBoardRow): TodoCellRow["tone"] {
   return "behind";
 }
 
-function link(row: RolloutBoardRow): Link | undefined {
+function link(row: RolloutBoardRow, run?: string): Link | undefined {
+  if (run && red(row)) return { kind: "run", label: "CI run", url: run };
   if (row.pr && row.group !== "Merged, verifying")
     return { kind: "pr", label: `#${row.pr.number}`, url: row.pr.url };
   if (row.verify?.url) return { kind: "run", label: "CI run", url: row.verify.url };
@@ -82,7 +159,7 @@ function cardWords(row: RolloutBoardRow, card: Card): string {
   return `merge card: PR #${row.pr?.number ?? "?"}${head ? ` at head ${head}` : ""} into main${checks}${review}`;
 }
 
-function cells(row: RolloutBoardRow): TodoCellRow {
+function cells(row: RolloutBoardRow, run?: string): TodoCellRow {
   const status =
     row.card?.state === "pending"
       ? cardWords(row, row.card)
@@ -92,7 +169,7 @@ function cells(row: RolloutBoardRow): TodoCellRow {
     verb: verb(row),
     name: row.service,
     tone: tone(row),
-    link: link(row),
+    link: link(row, run),
     status,
     lead: row.lead && status.startsWith(row.lead) ? { words: row.lead, tone: "ok" } : undefined,
     since: row.since,
@@ -142,33 +219,80 @@ function Evidence({ row, onOpenLink }: { row: RolloutBoardRow; onOpenLink(url: s
 
 type Line =
   | { kind: "fork"; row: RolloutBoardRow }
-  | { kind: "review"; rows: RolloutBoardRow[]; status: string };
+  | {
+      kind: "fold";
+      key: string;
+      verb?: string | undefined;
+      rows: RolloutBoardRow[];
+      status: string;
+    };
 
-/** Rows in the thread's order; review rows that share their checks word fold into one (T23). */
-function lines(rows: readonly RolloutBoardRow[]): Line[] {
+const FOLD_VERB: Partial<Record<RolloutBoardRow["group"], string>> = {
+  "Needs your review on GitHub": "Review",
+  "Not started": "Queued",
+  "Ready to merge": "Approved",
+  Running: "Running",
+  Held: "Held",
+  "Merged, verifying": "Verifying",
+};
+
+/** Rows in the thread's order. Review rows fold by their checks word (T23), or with a phase by the diff the host proved they share, and with a phase every quiet state folds. */
+function lines(
+  rows: readonly RolloutBoardRow[],
+  offers: Parameters<typeof rolloutRequest>[1],
+  phase: RolloutPhaseView | undefined,
+): Line[] {
   const shown = rows
     .filter(({ group }) => group !== "Done")
     .map((row, at) => ({ row, at }))
-    .sort((a, b) => rank(a.row) - rank(b.row) || a.at - b.at)
+    .sort((a, b) => rank(a.row, !!phase) - rank(b.row, !!phase) || a.at - b.at)
     .map(({ row }) => row);
+  const foldKey = (row: RolloutBoardRow) => {
+    if (
+      red(row) ||
+      row.group === "Not read" ||
+      row.group === "Waiting for you" ||
+      row.card?.state === "pending" ||
+      row.card?.state === "waiting" ||
+      rolloutRequest(row, offers)
+    )
+      return;
+    const words = `${row.group}:${row.status ?? ""}`;
+    if (row.group !== "Needs your review on GitHub") return phase && words;
+    if (!phase) return words;
+    const diff = phase.rows[row.service]?.group;
+    return diff && `${words}:${diff}`;
+  };
   const folds = new Map<string, RolloutBoardRow[]>();
-  for (const row of shown)
-    if (row.group === "Needs your review on GitHub" && !red(row)) {
-      const key = row.status ?? "";
-      folds.set(key, [...(folds.get(key) ?? []), row]);
-    }
+  for (const row of shown) {
+    const key = foldKey(row);
+    if (key) folds.set(key, [...(folds.get(key) ?? []), row]);
+  }
   const out: Line[] = [];
   const placed = new Set<string>();
   for (const row of shown) {
-    const fold =
-      row.group === "Needs your review on GitHub" && !red(row) && folds.get(row.status ?? "");
-    if (fold && fold.length > 1) {
-      if (placed.has(row.status ?? "")) continue;
-      placed.add(row.status ?? "");
-      out.push({ kind: "review", rows: fold, status: row.status ?? "" });
+    const key = foldKey(row);
+    const fold = key && folds.get(key);
+    if (key && fold && fold.length > 1) {
+      if (placed.has(key)) continue;
+      placed.add(key);
+      out.push({
+        kind: "fold",
+        key: phase ? `${row.group}:${fold[0]?.repo}` : `review:${row.status ?? ""}`,
+        verb: FOLD_VERB[row.group],
+        rows: fold,
+        status: row.status ?? "",
+      });
     } else out.push({ kind: "fork", row });
   }
   return out;
+}
+
+function members(rows: readonly RolloutBoardRow[]): string {
+  const names = rows.map(({ service }) => service);
+  return names.length > 5
+    ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more`
+    : names.join(", ");
 }
 
 /** A row the chat's short card keeps: one that needs the operator, or one that must never hide. */
@@ -184,7 +308,8 @@ export function needsYou(row: RolloutBoardRow, offers: Parameters<typeof rollout
 }
 
 export function RolloutBoard({
-  board,
+  board: given,
+  phase,
   offers,
   decisions,
   busy,
@@ -194,6 +319,8 @@ export function RolloutBoard({
   onOpenLink,
 }: {
   board: Board;
+  /** The rollout thread's phase, which the host projects behind the rollout phases flag. */
+  phase?: RolloutPhaseView | undefined;
   offers: Pick<ThreadRollouts, "sync" | "merge" | "fork">;
   decisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
   busy: boolean;
@@ -205,12 +332,16 @@ export function RolloutBoard({
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const toggle = (key: string) => setExpanded((open) => ({ ...open, [key]: !open[key] }));
+  const board = phase ? { ...given, rows: given.rows.map((row) => withPhase(row, phase)) } : given;
+  const receipt = phase?.chip === "Ended" || phase?.chip === "Superseded";
+  const live = receipt ? { merge: false, sync: false } : offers;
   const sha = board.target === "not read" ? undefined : board.target;
   const title = `Rollout ${short(sha) ?? "not read"}`;
   const state = board.state ?? (board.readAt ? "Rolling out" : "Not read");
   const total = board.rows.length;
   const onTarget = board.onTarget ?? board.rows.filter(({ group }) => group === "Done").length;
-  const rows = brief ? board.rows.filter((row) => needsYou(row, offers)) : board.rows;
+  const rows = brief ? board.rows.filter((row) => needsYou(row, live)) : board.rows;
+  const drawn = lines(rows, live, phase);
   const lanes =
     board.rows.some(({ after }) => after?.length) && typeof board.laneRoom === "object"
       ? `lane room ${board.laneRoom.available} of ${board.laneRoom.cap}`
@@ -234,9 +365,15 @@ export function RolloutBoard({
 
   const forkRow = (row: RolloutBoardRow, member = false, shared?: string) => {
     const { card, repo } = row;
-    const view = cells(row);
+    const words = phase?.rows[row.service];
+    const view = cells(row, words?.run);
     const isOpen = !!expanded[repo];
-    const request = rolloutRequest(row, offers);
+    const request = rolloutRequest(row, live);
+    const facts = [
+      row.action === "review" && row.reason !== shared ? row.reason : undefined,
+      member ? undefined : words?.same,
+      words?.note,
+    ].filter((fact) => !!fact);
     const decide = card?.state === "pending" || card?.state === "waiting";
     return (
       <tr key={repo} className={member ? "todo-row todo-row--member" : "todo-row"}>
@@ -259,9 +396,11 @@ export function RolloutBoard({
         <td>
           <StatusWords row={view} />
           {row.stop && !isOpen && <span className="rollout-stop">stop: {row.stop}</span>}
-          {row.reason && row.action === "review" && row.reason !== shared && (
-            <span className="rollout-note">{row.reason}</span>
-          )}
+          {facts.map((fact) => (
+            <span key={fact} className="rollout-note">
+              {fact}
+            </span>
+          ))}
           {isOpen && <Evidence row={row} onOpenLink={onOpenLink} />}
         </td>
         <td className="rollout-action">
@@ -283,7 +422,7 @@ export function RolloutBoard({
               onDecide={onDecide}
             />
           )}
-          {row.action === "review" && row.pr && (
+          {row.action === "review" && row.pr && !receipt && (
             <LinkPill
               link={{ kind: "pr", label: `#${row.pr.number}`, url: `${row.pr.url}/files` }}
               label="Review"
@@ -299,25 +438,38 @@ export function RolloutBoard({
     <section className="rollout-board" aria-label={title}>
       <header>
         <h2 title={board.target}>{title}</h2>
-        <span
-          className={
-            state === "Current"
-              ? "kit-chip kit-chip--ok"
-              : state === "Not read"
-                ? "kit-chip rollout-chip--unread"
-                : "kit-chip kit-chip--warn"
-          }
-        >
-          {state}
-        </span>
-        <span className="rollout-count">
-          osdu-spi → {total} forks · {onTarget} of {total} on {short(sha) ?? "the target"}
-        </span>
+        {phase ? (
+          <>
+            <span className={`kit-chip ${CHIP_TONE[phase.chip]}`}>{phase.chip}</span>
+            <span className="rollout-count">{phaseCount(phase, short(sha))}</span>
+          </>
+        ) : (
+          <>
+            <span
+              className={
+                state === "Current"
+                  ? "kit-chip kit-chip--ok"
+                  : state === "Not read"
+                    ? "kit-chip rollout-chip--unread"
+                    : "kit-chip kit-chip--warn"
+              }
+            >
+              {state}
+            </span>
+            <span className="rollout-count">
+              osdu-spi → {total} forks · {onTarget} of {total} on {short(sha) ?? "the target"}
+            </span>
+          </>
+        )}
         <span className="rollout-read">
           {board.compare && <LinkPill link={{ kind: "compare", label: "", url: board.compare }} />}
           {lanes && <span>{lanes}</span>}
           <span>
-            {board.readAt ? `read ${clockTime(board.readAt, { hint: false })}` : "not read"}
+            {phase
+              ? `${phase.read.at ? `read ${clockTime(phase.read.at, { hint: false })}` : "not read"} · ${phase.read.each === "minute" ? "each minute" : "every 5 min"}`
+              : board.readAt
+                ? `read ${clockTime(board.readAt, { hint: false })}`
+                : "not read"}
           </span>
           {brief && open && (
             <button type="button" className="rollout-open" onClick={open}>
@@ -326,7 +478,8 @@ export function RolloutBoard({
           )}
         </span>
       </header>
-      {rows.length > 0 && (
+      {phase?.plan && <PlanBlock plan={phase.plan} />}
+      {(phase ? drawn.length : rows.length) > 0 && (
         <table className="template-table rollout-table">
           <thead>
             <tr>
@@ -338,18 +491,26 @@ export function RolloutBoard({
             </tr>
           </thead>
           <tbody>
-            {lines(rows).map((line) => {
+            {drawn.map((line) => {
               if (line.kind === "fork") return forkRow(line.row);
-              const key = `review:${line.status}`;
+              const { key } = line;
+              const review = line.verb === "Review";
               const isOpen = !!expanded[key];
+              const version = line.rows[0]?.version;
+              const prs = line.rows.filter(({ pr }) => pr).length;
               const hold = line.rows[0]?.reason;
               const shared =
                 hold && line.rows.every(({ reason }) => reason === hold) ? hold : undefined;
+              const same = line.rows.every(({ service }) => phase?.rows[service]?.same)
+                ? phase?.rows[line.rows[0]?.service ?? ""]?.same
+                : undefined;
+              const word =
+                line.verb === "Queued" && phase?.chip === "Not started" ? undefined : line.verb;
               const view: TodoCellRow = {
                 kind: "group",
-                verb: "Review",
-                name: `${line.rows.length} forks`,
-                tone: "behind",
+                verb: review ? word : undefined,
+                name: `${!review && word ? `${word} ` : ""}${line.rows.length} forks`,
+                tone: line.rows[0] ? tone(line.rows[0]) : "behind",
                 members: line.rows,
                 status: shared ? `${line.status} · ${shared}` : line.status,
                 since: line.rows.flatMap(({ since }) => (since ? [since] : [])).sort()[0],
@@ -362,7 +523,7 @@ export function RolloutBoard({
                         type="button"
                         className="todo-group rollout-toggle"
                         aria-expanded={isOpen}
-                        aria-label={`Review ${line.rows.length} forks, one a line`}
+                        aria-label={`${view.verb ? `${view.verb} ` : ""}${view.name}, one a line`}
                         onClick={() => toggle(key)}
                       >
                         <span className="todo-name">
@@ -370,13 +531,23 @@ export function RolloutBoard({
                           <Name row={view} />
                         </span>
                       </button>
+                      {phase && !isOpen && (
+                        <span className="rollout-members">{members(line.rows)}</span>
+                      )}
                     </th>
-                    <td>{line.rows[0]?.version && <code>{line.rows[0].version}</code>}</td>
-                    <td className="todo-count">{line.rows.length} PRs</td>
+                    <td>
+                      {version && (!phase || line.rows.every((row) => row.version === version)) && (
+                        <code>{version}</code>
+                      )}
+                    </td>
+                    <td className="todo-count">{prs > 0 && `${prs} PRs`}</td>
                     <td>
                       <StatusWords row={view} />
+                      {same && <span className="rollout-same">{same}</span>}
                     </td>
-                    <td className="rollout-action todo-count">on GitHub</td>
+                    <td className="rollout-action todo-count">
+                      {review && !receipt && "on GitHub"}
+                    </td>
                   </tr>
                   {isOpen && line.rows.map((row) => forkRow(row, true, shared))}
                 </Fragment>
@@ -384,6 +555,20 @@ export function RolloutBoard({
             })}
           </tbody>
         </table>
+      )}
+      {phase?.end && (
+        <p className="rollout-end">
+          {phase.end.words}
+          {phase.end.supersededBy && (
+            <button
+              type="button"
+              className="rollout-open"
+              onClick={() => phase.end?.supersededBy && openRollout(phase.end.supersededBy)}
+            >
+              Rollout {short(phase.end.supersededBy)} ›
+            </button>
+          )}
+        </p>
       )}
     </section>
   );

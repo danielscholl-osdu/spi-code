@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { RolloutProgress, ViewSnapshot } from "@spi-code/contracts";
+import type { PhaseChip, RolloutProgress, ViewSnapshot } from "@spi-code/contracts";
 import { useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 import { navigate } from "../app/navigation.js";
@@ -87,6 +87,11 @@ export interface Rollout {
   progress: string;
   /** The rollout model read every fork verified. */
   done: boolean;
+  /** The rollout thread's phase, which the host projects behind the rollout phases flag. */
+  phase?: PhaseChip;
+  /** Whether a phase was sent for the commit, and whether any fork carries it yet. */
+  sent?: boolean;
+  rolledOut?: boolean;
 }
 
 const merged = (p: RolloutProgress) => `${p.merged}${p.atLeast ? "+" : ""} of ${p.total} merged`;
@@ -159,8 +164,19 @@ export function useRollout(
   const known = useStore(threadStore, (state) => state.rolloutCommits);
   const rollout = rolloutOf(body, known);
   const thread = useStore(threadStore, (state) => rolloutThread(state.threads, rollout?.sha));
+  const rows = useStore(threadStore, (state) => state.phaseRows);
   const threads = useRegistry().views.thread;
-  return rollout && threads ? { rollout, thread } : null;
+  if (!rollout || !threads) return null;
+  const phase = thread && rows?.threads[thread.id];
+  const commit = rows?.commit?.sha === rollout.sha ? rows.commit : undefined;
+  return {
+    rollout: {
+      ...rollout,
+      ...(phase ? { progress: phase.words, phase: phase.chip } : {}),
+      ...(commit ? { sent: commit.sent, rolledOut: commit.rolledOut } : {}),
+    },
+    thread,
+  };
 }
 
 export function openRollout(sha: string, onOpened?: () => void) {
