@@ -141,22 +141,19 @@ export async function readRolloutScope(
 
     const runRead = await readRolloutForkRuns(gh, fork.repo, slot);
     if (runRead.failures.length > 0) failed = true;
-    const runRecord: ReadRecord = {
-      source: fork.repo,
-      object: "fork-runs",
-      observedAt: now.toISOString(),
-      completeness: { kind: "complete" },
-      ...(runRead.failures.length > 0 ? { failure: runRead.failures.join("; ") } : {}),
-    };
-    const priorRunRead = input.reads.runs?.find(
-      (record) => record.source === fork.repo && record.object === "fork-runs",
-    );
-    input.reads.runs = replaceRead(
-      input.reads.runs,
-      runRecord.failure
-        ? retainedFailure(runRecord, priorRunRead, facts.runs.data?.[fork.repo] !== undefined)
-        : runRecord,
-    );
+    // Success writes no whole-fork or whole-repository record: this read covers only part of either.
+    if (runRead.failures.length > 0) {
+      const priorRunRead = input.reads.runs?.find(
+        (record) => record.source === fork.repo && record.object === "fork-runs",
+      );
+      input.reads.runs = replaceRead(input.reads.runs, retainedFailure({
+        source: fork.repo,
+        object: "fork-runs",
+        observedAt: now.toISOString(),
+        completeness: { kind: "complete" },
+        failure: runRead.failures.join("; "),
+      }, priorRunRead, facts.runs.data?.[fork.repo] !== undefined));
+    }
 
     let pullRead: Awaited<ReturnType<typeof readRolloutFork>> | undefined;
     try {
@@ -220,12 +217,6 @@ export async function readRolloutScope(
           },
         },
       };
-      input.reads.github = replaceRead(input.reads.github, {
-        source: "github",
-        object: fork.repo,
-        observedAt: now.toISOString(),
-        completeness: { kind: "complete" },
-      });
     }
 
     const oldRuns = facts.runs.data?.[fork.repo];
