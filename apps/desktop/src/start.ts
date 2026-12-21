@@ -129,7 +129,7 @@ export function createDesktop({
       const exit = () => finish(new Error("The rollout host stopped before confirming pause."));
       const timer = setTimeout(
         () => finish(new Error("The rollout host did not confirm pause.")),
-        2000,
+        33_000,
       );
       host.on("message", receive);
       host.once("exit", exit);

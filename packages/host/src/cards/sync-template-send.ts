@@ -29,7 +29,7 @@ import {
 
 const POSITIVE_REFUSAL =
   /^could not create workflow dispatch event: HTTP (400|401|403|404|422|429)(?=[:\s(]|$)/u;
-const SEND_TIMEOUT_MS = 30_000;
+export const SEND_TIMEOUT_MS = 30_000;
 
 interface Options extends AdmissionOptions {
   exec: Exec;

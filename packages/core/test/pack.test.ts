@@ -332,7 +332,7 @@ it.for([
       const bytes = await readFile(tarball);
       expect(bytes[9]).toBe(19);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expect(sha256).toBe("7b8aeb5154837aa506753da08f9066c8c0283aeb079b76968eac95b40388a8b7");
+      expect(sha256).toBe("e04290f5b546829b23513c4408543d7c6a7b0c7e352879e9d1c39cce1293c979");
       expect(packed.stdout).toContain(`${sha256}  ${tarball}`);
       const vendored: Record<string, string> = JSON.parse(
         await readFile(join(core, "pack-shas.json"), "utf8"),

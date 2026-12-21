@@ -393,7 +393,7 @@ function localAdmission(
       (entry.state === "sent" || entry.state === "applied") &&
       (!f || f.unread || (hasHead(target)
         ? !namedMergeSettled(f, target)
-        : !f.green && watchingDelivery))
+        : (!f.on && !f.carries) || (!f.green && watchingDelivery)))
     );
     return { reason: { code: entry.state }, alive };
   }

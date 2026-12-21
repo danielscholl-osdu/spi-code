@@ -350,6 +350,9 @@ export function openThreadHost(options: ThreadHostOptions) {
       hold: (card: Parameters<PhaseRunner["holdSingle"]>[0]) =>
         runner.holdSingle(card, latestPhase()),
     };
+    const refreshPhaseSending = () => {
+      if (runner) runner.refreshSending(latestPhase());
+    };
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
     };
@@ -369,7 +372,10 @@ export function openThreadHost(options: ThreadHostOptions) {
             cardAbort.signal,
             (evidence, phase, plan) => runner?.observe(evidence, phase, plan),
           );
-          if (!cardAbort.signal.aborted) settleEndedPhases();
+          if (!cardAbort.signal.aborted) {
+            settleEndedPhases();
+            refreshPhaseSending();
+          }
         })
         .catch(reportCardError);
       return phaseReads;
@@ -481,6 +487,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       cards.stopWaiting();
     };
     reconcileAll();
+    refreshPhaseSending();
     const settlement = setInterval(
       () => {
         try {
@@ -671,6 +678,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         try {
           return phaseStore.decide(input, draft, phaseActor);
         } finally {
+          refreshPhaseSending();
           options.onThreadsChanged?.();
         }
       },
@@ -704,11 +712,13 @@ export function openThreadHost(options: ThreadHostOptions) {
           retirements,
         );
         settleEndedPhases();
+        refreshPhaseSending();
         options.onThreadsChanged?.();
       },
       reconcileRolloutPhases,
       needsRolloutRead: () => runner?.needsRead(latestPhase()) ?? false,
-      pauseRolloutForQuit() {
+      async pauseRolloutForQuit() {
+        if (runner) return runner.pauseForQuit();
         phaseStore.pauseSending();
         options.onThreadsChanged?.();
       },
@@ -816,13 +826,15 @@ export function openThreadHost(options: ThreadHostOptions) {
           const git = await options.git();
           workspaces ??= options.workspaces(git);
           const activeWorkspaces = workspaces;
-          return engine.delete(id, () => {
+          const deleted = engine.delete(id, () => {
             const kept = activeWorkspaces.keepWorktree(db, id);
             cards.deleteThread(id);
             phaseStore.deleteThread(id);
             queueDeletion(id);
             return kept;
           });
+          refreshPhaseSending();
+          return deleted;
         });
       },
       worktrees: async () => {

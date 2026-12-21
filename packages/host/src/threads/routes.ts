@@ -102,8 +102,8 @@ export class ThreadRoutes {
     return this.host?.needsRolloutRead() ?? false;
   }
 
-  pauseRolloutForQuit(): void {
-    this.host?.pauseRolloutForQuit();
+  async pauseRolloutForQuit(): Promise<void> {
+    await this.host?.pauseRolloutForQuit();
   }
 
   private ledger() {

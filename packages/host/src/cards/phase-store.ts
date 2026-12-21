@@ -534,7 +534,27 @@ export class PhaseStore {
   }
 
   markSeen(): void {
-    this.db.prepare("UPDATE phases SET last_seen_at = ? WHERE state = 'active'").run(this.now());
+    const now = this.now();
+    this.pauseIfAway(now);
+    this.db.prepare("UPDATE phases SET last_seen_at = ? WHERE state = 'active'").run(now);
+  }
+
+  pauseIfAway(now = this.now()): boolean {
+    if (!this.enabled) return false;
+    const away = this.db
+      .prepare("SELECT * FROM phases WHERE state = 'active' AND last_seen_at < ?")
+      .all(now - awayLimit) as PhaseRow[];
+    if (!away.length) return false;
+    return this.journal.transactCards((emit) => {
+      let paused = false;
+      for (const row of away) {
+        if (!this.journal.hasThread(row.thread_id)) continue;
+        this.setState(row.id, "paused");
+        this.emit(emit, this.card(row), "pause", "SPI Code");
+        paused = true;
+      }
+      return paused;
+    });
   }
 
   note(

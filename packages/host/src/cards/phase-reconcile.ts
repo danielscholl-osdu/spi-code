@@ -94,7 +94,10 @@ export async function reconcilePhases(
         const completed = evidence.source.facts.runs.data?.[target.repo]?.template.find(
           (run) => run.id === runId && run.status === "completed",
         );
-        if (completed) {
+        if (
+          completed &&
+          forkReadAfter(evidence, target.repo, after, Date.parse(completed.updatedAt))
+        ) {
           store.recordResult(phaseId, service, {
             state: "failed",
             outcome: {

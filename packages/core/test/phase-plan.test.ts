@@ -751,6 +751,18 @@ describe("C and D: local admission", () => {
     expect(sends(value)).toEqual(["b"]);
   });
 
+  test("an applied first delivery with no visible effect keeps delivery open", () => {
+    const value = input([fork("a"), fork("b")], "deliver", ["a", "b"], 5);
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "applied" } };
+    expect(planRolloutPhase(value)).toMatchObject({
+      word: "delivering",
+      send: [],
+      finished: false,
+    });
+    patchFork(value, "a", { pr: pr("a") });
+    expect(sends(value)).toEqual(["b"]);
+  });
+
   test.each(["active", "not-read"] as const)(
     "C5 a %s Sync Template run keeps a lane charged",
     (sync) => {

@@ -9,16 +9,112 @@ import { reconcilePhases } from "./phase-reconcile.js";
 import type { PhaseStore } from "./phase-store.js";
 import type { CardStore } from "./store.js";
 import { readTemplateMain } from "./sync-template-bindings.js";
-import { bindSyncTemplate, dispatchSyncTemplate } from "./sync-template-send.js";
-import { bindingExec, withTemplateAdmission } from "./template-admission.js";
+import { bindSyncTemplate, dispatchSyncTemplate, SEND_TIMEOUT_MS } from "./sync-template-send.js";
+import {
+  bindingExec,
+  type TemplateWriteBinding,
+  withTemplateAdmission,
+} from "./template-admission.js";
 
 type Phase = NonNullable<ReturnType<PhaseStore["read"]>>;
 const scheduleBaseline = z.record(
   z.string(),
   z.object({ number: z.number(), head: z.string(), approved: z.boolean() }).nullable(),
 );
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const clockAt = (at: number, evidence: NonNullable<PhaseEvidence>) =>
+  new Intl.DateTimeFormat("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: evidence.source.context.timeZone,
+  }).format(at);
+
+function stopWords(stop: PhasePlan["stops"][number]) {
+  const { service } = stop;
+  switch (stop.code) {
+    case "main-failed":
+      return `${service} failed CI on main`;
+    case "pr-failed":
+      return `${service} checks failed`;
+    case "send-unknown":
+      return `${service}'s send is not confirmed`;
+    case "step-limit":
+      return `${service} ${stop.step === "main" ? "CI on main" : stop.step === "sync" ? "Sync Template" : "checks"} ran past its limit`;
+  }
+}
+
+function waitWords(reason: PhasePlan["waiting"][number]["reason"] | undefined): string {
+  switch (reason?.code) {
+    case "not-read":
+      return `SPI Code couldn't verify ${
+        {
+          target: "the rollout commit",
+          fleet: "the forks in the rollout",
+          schedule: "the sync schedule",
+          environment: "the environment",
+          "other-rollout": "whether another rollout is sending",
+          history: "the forks' history",
+          lanes: "the available lanes",
+          fork: "this fork",
+          ledger: "the rollout's send records",
+          prs: "the pull requests",
+          marker: "the template commit on GitHub",
+          checks: "the checks",
+          review: "the review decision",
+          mergeability: "whether the pull request can merge",
+          "auto-merge": "whether auto-merge is on",
+        }[reason.fact]
+      }`;
+    case "stopped":
+      return `${reason.stops.map(stopWords).join("; ")} and the rollout is paused`;
+    case "newer-commit":
+      return `${reason.sha.slice(0, 7)} is on osdu-spi main and the rollout is paused`;
+    case "scheduled-sync":
+      return `the rollout is waiting for the scheduled sync and checks on ${reason.forks.join(", ")}`;
+    case "other-rollout":
+      return `rollout ${reason.commit.slice(0, 7)} is sending`;
+    case "environment":
+      return "the environment cannot take deploys";
+    case "paused":
+      return "the rollout is paused";
+    case "first":
+      return `${reason.forks.join(", ")} must go first`;
+    case "order":
+      return `this fork waits for ${reason.forks.join(", ")}`;
+    case "held":
+      return `${reason.forks.join(", ")} ${reason.forks.length === 1 ? "is" : "are"} held`;
+    case "batch":
+      return `the rollout is waiting for ${reason.forks.join(", ")}`;
+    case "sync-active":
+      return "Sync Template is already running on this fork";
+    case "sync-not-read":
+      return "SPI Code couldn't read this fork's Sync Template runs";
+    case "lane-busy":
+      return "this fork already has work in a deploy lane";
+    case "room":
+      return "all deploy lanes are full";
+    case "already-open":
+    case "other-commit":
+      return "this fork has an open pull request; Sync again waits until delivery ends";
+    case "merged":
+    case "on-commit":
+    case "current":
+      return "this fork is already on the rollout commit";
+    case "mirror":
+      return "this fork mirrors upstream";
+    case "nothing-to-take":
+      return "this fork has nothing to take from the rollout commit";
+    default:
+      return "the rollout has not cleared this fork to send";
+  }
+}
 
 export class PhaseRunner {
+  private readonly inFlight = new Set<Promise<void>>();
+  private quitting = false;
+  private active = false;
+
   constructor(
     private readonly phases: PhaseStore,
     private readonly cards: CardStore,
@@ -42,16 +138,58 @@ export class PhaseRunner {
   }
 
   private failed(id: string, service: string, reason: string) {
-    this.phases.note(id, `failed:${service}`, `${service}: ${reason}`);
+    this.phases.note(id, `failed:${service}`, `${service}: ${reason}`, "stop");
+  }
+
+  refreshSending(evidence: PhaseEvidence) {
+    if (!this.sending) return;
+    const active =
+      this.phases.enabled &&
+      !this.quitting &&
+      !this.signal.aborted &&
+      this.phases.livePhases().some(({ id }) => {
+        const phase = this.phases.read(id);
+        if (!phase?.authorization || phase.kind !== "deliver" || phase.state !== "active")
+          return false;
+        return this.plan(evidence, phase).word === "delivering";
+      });
+    if (active === this.active) return;
+    this.active = active;
+    this.sending(active);
+  }
+
+  async pauseForQuit() {
+    this.phases.pauseSending();
+    this.quitting = true;
+    this.refreshSending(undefined);
+    this.changed();
+    if (!this.inFlight.size) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(this.inFlight),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(() => {
+            console.warn("Quitting before Sync Template confirmed its result.");
+            resolve();
+          }, SEND_TIMEOUT_MS + 1_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
     if (!phase.authorization || phase.kind !== "deliver") return;
     this.sendNotes(phase);
+    const failed: string[] = [];
     for (const { service } of phase.targets) {
       const attempt = this.phases.attempt(phase.id, service);
-      if (attempt?.state === "failed" && attempt.outcome?.reason)
-        this.failed(phase.id, service, attempt.outcome.reason);
+      if (attempt?.state === "failed") {
+        failed.push(service);
+        if (attempt.outcome?.reason) this.failed(phase.id, service, attempt.outcome.reason);
+      }
     }
     const model = evidence?.model;
     if (!evidence?.targetRead || !model?.phaseEvidence) return;
@@ -67,26 +205,25 @@ export class PhaseRunner {
     }
     if (gate?.code === "stopped") {
       for (const stop of gate.stops) {
-        const reason =
-          stop.code === "main-failed"
-            ? `${stop.service} failed CI on main.`
-            : stop.code === "pr-failed"
-              ? `${stop.service} checks failed.`
-              : stop.code === "send-unknown"
-                ? `${stop.service}: send not confirmed.`
-                : `${stop.service} ${stop.step} past its limit.`;
+        const words =
+          stop.code === "send-unknown"
+            ? `${stop.service}: send not confirmed`
+            : stop.code === "step-limit"
+              ? `${stop.service} ${stop.step} past its limit`
+              : stopWords(stop);
         this.phases.note(
           phase.id,
           `stop:${stop.id}`,
-          `${reason} Paused: nothing more is sent.`,
+          `${words}. Paused: nothing more is sent.`,
           "stop",
         );
       }
     }
     const template = { ...model.phaseEvidence, target: phase.commit };
-    const prs = model.forks.flatMap(({ service, phaseEvidence }) => {
+    const prs = model.forks.flatMap(({ repo, service, phaseEvidence }) => {
       const pr = phaseEvidence?.prsRead && phaseEvidence.pr;
       return pr &&
+        phase.targets.some((target) => target.service === service && target.repo === repo) &&
         !pr.checksCut &&
         prVerdict(pr) === "green" &&
         carriesTemplateTarget(template, pr.headMarker)
@@ -109,13 +246,33 @@ export class PhaseRunner {
     });
     this.scheduleNotes(evidence, phase, plan);
     if (plan.finished) {
-      const complete = prs.length === plan.counts.taking && plan.counts.taking > 0;
+      const { named, namedOpen } = plan.counts;
+      const blocked = new Set(failed);
+      let previous = 0;
+      while (previous < blocked.size) {
+        previous = blocked.size;
+        for (const { target, reason } of plan.waiting) {
+          if (
+            phase.ledger[target.service]?.state === "pending" &&
+            (reason.code === "first" || reason.code === "order") &&
+            reason.forks.some((service) => blocked.has(service))
+          )
+            blocked.add(target.service);
+        }
+      }
+      const notSent = phase.targets.flatMap(({ service }) =>
+        blocked.has(service) && !failed.includes(service) ? [service] : [],
+      );
+      const sha = phase.commit.sha.slice(0, 7);
+      const open = namedOpen
+        ? `${plural(namedOpen, "pull request")} open on ${sha}${prs.length === namedOpen ? ", checks passed" : ""}.`
+        : `No pull requests open on ${sha}.`;
       this.phases.note(
         phase.id,
         "delivery-done",
-        complete
-          ? `Delivery done. ${prs.length} pull requests open on ${phase.commit.sha.slice(0, 7)}, checks passed.`
-          : `Delivery done. ${plan.counts.open} pull requests open on ${phase.commit.sha.slice(0, 7)}.`,
+        failed.length
+          ? `Delivery ended. Failed: ${failed.join(", ")}.${notSent.length ? ` Not sent because of these failures: ${notSent.join(", ")}.` : ""} ${open}`
+          : `${named && namedOpen === named ? "Delivery done." : "Delivery ended."} ${open}`,
         "done",
       );
     }
@@ -144,25 +301,35 @@ export class PhaseRunner {
   private sendNotes(phase: Phase) {
     const batches = new Map<string, { first: number; forks: string[] }>();
     for (const { service } of phase.targets) {
-      const intent = this.phases.attempt(phase.id, service)?.intent;
+      const attempt = this.phases.attempt(phase.id, service);
+      const intent = attempt?.intent;
       const read = intent?.bindings.find(({ name }) => name === "rolloutRead")?.value;
-      if (typeof read !== "string" || !intent?.receipt?.runUrl || intent.receipt.exitCode !== 0)
+      if (!intent || typeof read !== "string") continue;
+      if (intent.receipt?.exitCode !== 0 || !intent.receipt.runUrl) {
+        if (attempt.state === "applied" && attempt.outcome?.reason)
+          this.phases.note(
+            phase.id,
+            `read-back:${service}`,
+            `${service}: the send was not confirmed. ${attempt.outcome.reason}`,
+          );
         continue;
+      }
       const batch = batches.get(read) ?? { first: intent.intentAt, forks: [] as string[] };
       batch.forks.push(service);
       batches.set(read, batch);
     }
-    for (const [i, [key, { forks }]] of [...batches]
-      .sort((a, b) => a[1].first - b[1].first)
+    for (const [i, { forks }] of [...batches.values()]
+      .sort((a, b) => a.first - b.first)
       .entries()) {
-      const sent =
-        forks.length === 1
-          ? `Sent Sync Template to ${forks[0]}${i === 0 ? ", alone" : ""}.`
-          : `Sent the next ${forks.length}: ${forks.join(", ")}.`;
       this.phases.note(
         phase.id,
-        `sent:${key}`,
-        i === 0 ? `Start delivery approved by you: ${phase.targets.length} forks. ${sent}` : sent,
+        forks.map((service) => `sent:${service}`),
+        (fresh) => {
+          const names = fresh.map((key) => key.slice("sent:".length));
+          return names.length === 1
+            ? `Sent Sync Template to ${names[0]}${i === 0 && forks.length === 1 ? ", alone" : ""}.`
+            : `Sent the next ${names.length}: ${names.join(", ")}.`;
+        },
       );
     }
   }
@@ -171,9 +338,15 @@ export class PhaseRunner {
     const forks = evidence.model?.forks ?? [];
     if (plan.gate?.code === "scheduled-sync") {
       const slot = plan.gate.at;
+      const at = Date.parse(slot);
+      if (
+        !(at > +evidence.now) ||
+        !plan.waiting.some(({ reason }) => reason.code === "scheduled-sync")
+      )
+        return;
       const data = Object.fromEntries(
         forks.flatMap(({ service, phaseEvidence: facts }) =>
-          !facts?.prsRead || +evidence.now >= Date.parse(slot)
+          !facts?.prsRead
             ? []
             : [
                 [
@@ -192,7 +365,7 @@ export class PhaseRunner {
       this.phases.note(
         phase.id,
         `before:${slot}`,
-        "The scheduled sync runs at 02:00. Nothing is sent from 01:30 until each fork's run and its checks have ended.",
+        `The scheduled sync runs at ${clockAt(at, evidence)}. Nothing is sent from ${clockAt(at - 30 * 60_000, evidence)} until each fork's run and its checks have ended.`,
         "progress",
         data,
       );
@@ -249,7 +422,7 @@ export class PhaseRunner {
     this.phases.note(
       phase.id,
       `after:${slot}`,
-      `The scheduled sync ran at 02:00.${changes} Each fork's run and checks have ended.${plan.send.length ? " Sending again." : ""}`,
+      `The scheduled sync ran at ${clockAt(Date.parse(slot), evidence)}.${changes} Each fork's run and checks have ended.${plan.send.length ? " Sending again." : ""}`,
     );
   }
 
@@ -269,15 +442,25 @@ export class PhaseRunner {
   }
 
   holdSingle(card: Card, evidence: PhaseEvidence) {
+    if (this.quitting) return "Not now: SPI Code is quitting.";
+    if (this.phases.pauseIfAway()) {
+      this.refreshSending(evidence);
+      this.changed();
+    }
     for (const { id } of this.phases.livePhases()) {
       const phase = this.phases.read(id);
-      if (!phase?.authorization || phase.kind !== "deliver" || phase.state !== "active") continue;
+      if (
+        !phase?.authorization ||
+        phase.kind !== "deliver" ||
+        (phase.state !== "active" && phase.state !== "paused")
+      )
+        continue;
       const gate = this.plan(evidence, phase).gate;
-      if (gate && gate.code !== "inactive")
-        return `Rollout is held: ${gate.code.replaceAll("-", " ")}.`;
+      if (gate && gate.code !== "inactive") return `Not now: ${waitWords(gate)}.`;
+      if (phase.state === "paused") return "Not now: the rollout is paused.";
       if (card.tool !== "sync_template") continue;
       const fork = evidence?.model?.forks.find(({ repo }) => repo === card.target.repo);
-      if (!fork) return "Rollout fork not read.";
+      if (!fork) return "Not now: SPI Code couldn't read this fork.";
       const { service, repo } = fork;
       const plan = this.plan(evidence, {
         ...phase,
@@ -294,9 +477,7 @@ export class PhaseRunner {
       });
       if (plan.send.some((target) => target.service === service)) continue;
       const why = plan.waiting.find((entry) => entry.target.service === service)?.reason;
-      return why && "forks" in why
-        ? `Rollout waits for ${why.forks.join(", ")}.`
-        : `Rollout holds this fork: ${why?.code.replaceAll("-", " ") ?? "not read"}.`;
+      return `Not now: ${waitWords(why)}.`;
     }
   }
 
@@ -317,9 +498,48 @@ export class PhaseRunner {
       await reconcileCards?.();
       return phases;
     });
-    if (!latest() || this.signal.aborted) return;
-    await this.cards.wakeWaiting(this.signal);
-    if (allowSend) await this.send(latest, reconciled);
+    this.refreshSending(latest());
+    if (!latest() || this.signal.aborted || this.quitting) return;
+    try {
+      await this.cards.wakeWaiting(this.signal);
+      if (allowSend) await this.send(latest, reconciled);
+    } finally {
+      this.refreshSending(latest());
+    }
+  }
+
+  private dispatch(
+    id: string,
+    { repo, service }: Phase["targets"][number],
+    intent: Extract<TemplateWriteBinding, { kind: "holds" }>["intent"],
+    now: () => number,
+  ) {
+    let done!: () => void;
+    const tracked = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    this.inFlight.add(tracked);
+    const task = (async () => {
+      const result = await dispatchSyncTemplate(this.exec, intent.argv, repo, now);
+      this.phases.recordResult(id, service, {
+        state:
+          result.kind === "accepted" ? "sent" : result.kind === "refused" ? "failed" : "unknown",
+        ...(result.receipt ? { receipt: result.receipt } : {}),
+        ...(result.kind === "accepted" ? {} : { outcome: { reason: result.reason } }),
+      });
+      if (result.kind === "refused") this.failed(id, service, result.reason);
+      if (this.quitting) {
+        const phase = this.phases.read(id);
+        if (phase) this.sendNotes(phase);
+      }
+      this.changed();
+    })();
+    const settled = () => {
+      this.inFlight.delete(tracked);
+      done();
+    };
+    void task.then(settled, settled);
+    return task;
   }
 
   private async send(latest: () => PhaseEvidence, reconciled: ReadonlySet<string>) {
@@ -327,7 +547,7 @@ export class PhaseRunner {
       if (!reconciled.has(id)) continue;
       for (;;) {
         const next = await withTemplateAdmission(this.cards, async () => {
-          if (this.signal.aborted) return;
+          if (this.signal.aborted || this.quitting) return;
           const evidence = latest();
           const phase = this.phases.read(id);
           if (!phase?.authorization || phase.kind !== "deliver" || phase.state !== "active") return;
@@ -365,8 +585,10 @@ export class PhaseRunner {
             exec,
             true,
           );
+          if (bound.kind === "unread") return;
           const observedMain = await readTemplateMain(exec);
           const current = latest();
+          if (this.phases.pauseIfAway()) this.changed();
           const still = this.phases.read(id);
           if (
             !current?.targetRead ||
@@ -375,6 +597,7 @@ export class PhaseRunner {
             observedMain !== main ||
             current.model?.target.sha !== phase.commit.sha ||
             signal.aborted ||
+            this.quitting ||
             still?.state !== "active" ||
             !this.plan(current, still).send.some(
               (entry) => entry.service === service && entry.repo === repo,
@@ -385,10 +608,15 @@ export class PhaseRunner {
           )
             return;
 
+          this.phases.note(
+            id,
+            "delivery-approved",
+            `Start delivery approved by you: ${plural(phase.targets.length, "fork")}.`,
+          );
           if (bound.kind !== "holds") {
             this.phases.failBinding(id, service, bound.reason);
             this.failed(id, service, bound.reason);
-            return { failed: true, retryPlan: bound.kind === "false" } as const;
+            return { failed: true } as const;
           }
           const now = () => +current.source.context.clock.now();
           this.phases.recordIntent(id, service, {
@@ -397,34 +625,14 @@ export class PhaseRunner {
             intentAt: now(),
             templateMain: observedMain,
           });
-          this.sending?.(true);
-          const dispatch = dispatchSyncTemplate(this.exec, bound.intent.argv, repo, now);
-          return { dispatch, service } as const;
+          return { dispatch: this.dispatch(id, target, bound.intent, now) };
         });
         if (!next) break;
         if ("failed" in next) {
           this.changed();
-          if (!next.retryPlan) break;
           continue;
         }
-        const { service } = next;
-        try {
-          const result = await next.dispatch;
-          this.phases.recordResult(id, service, {
-            state:
-              result.kind === "accepted"
-                ? "sent"
-                : result.kind === "refused"
-                  ? "failed"
-                  : "unknown",
-            ...(result.receipt ? { receipt: result.receipt } : {}),
-            ...(result.kind === "accepted" ? {} : { outcome: { reason: result.reason } }),
-          });
-          if (result.kind === "refused") this.failed(id, service, result.reason);
-          this.changed();
-        } finally {
-          this.sending?.(false);
-        }
+        await next.dispatch;
       }
       const phase = this.phases.read(id);
       if (phase?.kind === "deliver") this.sendNotes(phase);

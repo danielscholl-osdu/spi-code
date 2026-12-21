@@ -65,7 +65,12 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
 
 export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
 
-export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: number) {
+export function forkReadAfter(
+  evidence: PhaseEvidence,
+  repo: string,
+  sendEnded: number,
+  outcomeNotBefore = -Infinity,
+) {
   if (!evidence) return false;
   const { facts, reads } = evidence.source;
   const key = (reads.runs ?? []).find(
@@ -94,9 +99,14 @@ export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: 
   const scope = evidence.schedule.read;
   if (scope && prs.observedAt === scope.at) {
     const started = Date.parse(scope.at);
-    return scope.forks[key]?.readAt === scope.at && started > sendEnded && started <= +evidence.now;
+    return (
+      scope.forks[key]?.readAt === scope.at &&
+      started > sendEnded &&
+      started >= outcomeNotBefore &&
+      started <= +evidence.now
+    );
   }
-  return within(fork) && within(prs);
+  return start >= outcomeNotBefore && within(fork) && within(prs);
 }
 
 export function currentPhasePlan(

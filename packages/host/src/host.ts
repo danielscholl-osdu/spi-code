@@ -441,13 +441,13 @@ export function startHost(options: HostOptions) {
     managesPackages ? stopThreadRuntime : undefined,
     env.SPI_CODE_ROLLOUT_PHASES === "1"
       ? () => {
-          try {
-            threads.pauseRolloutForQuit();
-            parentPort.postMessage?.("rollout-paused-for-quit");
-          } catch (error) {
-            console.error("Could not pause the rollout for quit.", error);
-            parentPort.postMessage?.("rollout-pause-failed");
-          }
+          void threads.pauseRolloutForQuit().then(
+            () => parentPort.postMessage?.("rollout-paused-for-quit"),
+            (error) => {
+              console.error("Could not pause the rollout for quit.", error);
+              parentPort.postMessage?.("rollout-pause-failed");
+            },
+          );
         }
       : undefined,
   );
