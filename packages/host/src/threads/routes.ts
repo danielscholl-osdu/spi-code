@@ -95,7 +95,15 @@ export class ThreadRoutes {
   }
 
   afterScopedRead(): void {
-    void this.host?.reconcileRolloutPhases();
+    void this.host?.reconcileAll(undefined, undefined, true);
+  }
+
+  needsRolloutRead(): boolean {
+    return this.host?.needsRolloutRead() ?? false;
+  }
+
+  pauseRolloutForQuit(): void {
+    this.host?.pauseRolloutForQuit();
   }
 
   private ledger() {
@@ -257,7 +265,7 @@ export class ThreadRoutes {
     }
   };
 
-  readonly routes: HostRoutes = {
+  private readonly phaseRoutes: HostRoutes = {
     "thread.phase.read": (request, send) => {
       if (request.type !== "thread.phase.read") return;
       try {
@@ -281,6 +289,15 @@ export class ThreadRoutes {
     "thread.phase.hold": this.phaseAction,
     "thread.phase.end": this.phaseAction,
     "thread.phase.supersede": this.phaseAction,
+  };
+
+  get routes(): HostRoutes {
+    return this.options.env.SPI_CODE_ROLLOUT_PHASES === "1"
+      ? { ...this.phaseRoutes, ...this.baseRoutes }
+      : this.baseRoutes;
+  }
+
+  private readonly baseRoutes: HostRoutes = {
     "threads.active-count": (request, send) => {
       send({
         version: PROTOCOL_VERSION,

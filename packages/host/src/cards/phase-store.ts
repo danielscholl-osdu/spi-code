@@ -537,6 +537,52 @@ export class PhaseStore {
     this.db.prepare("UPDATE phases SET last_seen_at = ? WHERE state = 'active'").run(this.now());
   }
 
+  note(
+    id: string,
+    event: string | readonly string[],
+    text: string | ((fresh: readonly string[]) => string),
+    kind: "progress" | "stop" | "done" = "progress",
+    data?: object,
+  ): void {
+    if (!this.enabled || event.length === 0) return;
+    this.journal.transactCards((emit) => {
+      const card = this.get(id);
+      if (!card || !this.journal.hasThread(card.threadId)) return;
+      const insert = this.db.prepare(
+        "INSERT OR IGNORE INTO phase_receipts (phase_id, event, data) VALUES (?, ?, ?)",
+      );
+      const json = data ? JSON.stringify(this.safeValue(data)) : null;
+      const fresh = (typeof event === "string" ? [event] : event).filter(
+        (key) => insert.run(id, key, json).changes,
+      );
+      if (fresh.length)
+        emit({
+          type: "thread.note",
+          threadId: card.threadId,
+          kind,
+          text: typeof text === "string" ? text : text(fresh),
+        });
+    });
+  }
+
+  noteData(id: string, event: string): unknown {
+    const data = this.db
+      .prepare("SELECT data FROM phase_receipts WHERE phase_id = ? AND event = ?")
+      .get(id, event)?.data;
+    return typeof data === "string" ? JSON.parse(data) : undefined;
+  }
+
+  pauseSending(): void {
+    if (!this.enabled) return;
+    this.journal.transactCards((emit) => {
+      for (const row of this.rows()) {
+        if (row.state !== "active" || !this.threadMatches(row.thread_id, row.commit_sha)) continue;
+        this.setState(row.id, "paused");
+        this.emit(emit, this.card(row), "pause", "You");
+      }
+    });
+  }
+
   retireTargets(id: string, waiting: Retirements) {
     const state = this.row(id)?.state;
     if (state !== "active" && state !== "paused") return;
@@ -662,6 +708,35 @@ export class PhaseStore {
     });
   }
 
+  failBinding(id: string, service: string, reason: string): void {
+    this.requireEnabled();
+    this.journal.transactCards(() => {
+      if (!this.queued(id).some((target) => target.service === service))
+        throw new Error("This phase cannot fail a binding for this target.");
+      const outcome = CardOutcomeSchema.parse(this.safeValue({ reason }));
+      this.db
+        .prepare(
+          "UPDATE phase_targets SET state = 'failed', outcome_json = ? WHERE phase_id = ? AND service = ?",
+        )
+        .run(JSON.stringify(outcome), id, service);
+    });
+  }
+
+  deliveryCharges(covered: (repo: string, intent: PhaseIntent) => boolean): string[] {
+    return (
+      this.db
+        .prepare(`
+        SELECT t.* FROM phase_targets t JOIN phases p ON p.id = t.phase_id
+        WHERE json_extract(p.card_json, '$.kind') = 'deliver'
+          AND t.state IN ('sending', 'sent', 'unknown', 'applied') AND t.intent_json IS NOT NULL
+      `)
+        .all() as TargetRow[]
+    ).flatMap((row) => {
+      const intent = PhaseIntentSchema.parse(JSON.parse(row.intent_json ?? "null"));
+      return row.state === "applied" && covered(row.fork, intent) ? [] : [row.fork];
+    });
+  }
+
   unresolved() {
     return this.db
       .prepare(
@@ -677,8 +752,8 @@ export class PhaseStore {
     return (
       row && {
         state: row.state,
-        intent: row.intent_json && PhaseIntentSchema.parse(JSON.parse(row.intent_json)),
-        outcome: row.outcome_json && CardOutcomeSchema.parse(JSON.parse(row.outcome_json)),
+        intent: row.intent_json ? PhaseIntentSchema.parse(JSON.parse(row.intent_json)) : null,
+        outcome: row.outcome_json ? CardOutcomeSchema.parse(JSON.parse(row.outcome_json)) : null,
       }
     );
   }
@@ -698,7 +773,11 @@ export class PhaseStore {
         target.state === "applied" && intent.tool === "sync_template" && state === "failed";
       if (
         (!failedDelivery && !["sending", "unknown", "sent"].includes(target.state)) ||
-        (state === "sent" && (target.state !== "sending" || receipt?.exitCode !== 0))
+        (state === "sent" &&
+          (target.state !== "sending" ||
+            receipt?.exitCode !== 0 ||
+            (intent.tool === "sync_template" &&
+              (receipt.sendEndedAt === undefined || receipt.sendEndedAt < intent.intentAt))))
       )
         throw new Error("This phase target cannot record that result.");
       if (receipt && intent.receipt) throw new Error("This phase intent already has a receipt.");

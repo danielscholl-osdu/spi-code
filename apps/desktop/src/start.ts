@@ -16,11 +16,13 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   MessageChannelMain,
   type MessagePortMain,
   nativeTheme,
   powerMonitor,
+  powerSaveBlocker,
   shell,
   type UtilityProcess,
   utilityProcess,
@@ -88,6 +90,53 @@ export function createDesktop({
   /** A host started after the first stop would outlive quit unstopped. */
   let stopBegun = false;
   let stopping: Promise<void> | undefined;
+  const phasesEnabled = process.env.SPI_CODE_ROLLOUT_PHASES === "1";
+  let rolloutBlocker: number | undefined;
+  function rolloutSending(active: boolean) {
+    if (active && rolloutBlocker === undefined)
+      rolloutBlocker = powerSaveBlocker.start("prevent-app-suspension");
+    else if (!active && rolloutBlocker !== undefined) {
+      powerSaveBlocker.stop(rolloutBlocker);
+      rolloutBlocker = undefined;
+    }
+  }
+
+  async function confirmRolloutQuit() {
+    const host = child;
+    if (!host || rolloutBlocker === undefined) return true;
+    const answer = await dialog.showMessageBox({
+      type: "warning",
+      message: "A rollout is sending. Quitting pauses it.",
+      buttons: ["Cancel", "Pause and quit"],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (answer.response !== 1) return false;
+    if (child !== host) return false;
+    await new Promise<void>((resolve, reject) => {
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        host.off("message", receive);
+        host.off("exit", exit);
+        if (error) reject(error);
+        else resolve();
+      };
+      const receive = (message: unknown) => {
+        if (message === "rollout-paused-for-quit") finish();
+        else if (message === "rollout-pause-failed")
+          finish(new Error("Could not pause the rollout."));
+      };
+      const exit = () => finish(new Error("The rollout host stopped before confirming pause."));
+      const timer = setTimeout(
+        () => finish(new Error("The rollout host did not confirm pause.")),
+        2000,
+      );
+      host.on("message", receive);
+      host.once("exit", exit);
+      host.postMessage("pause-rollout-for-quit");
+    });
+    return true;
+  }
   function clearPackages(): void {
     if (managesPackages && storePath)
       clearStaleWindowsPackages(join(dirname(storePath), "thread-runtime"));
@@ -223,12 +272,27 @@ export function createDesktop({
       stdio: "pipe",
     });
     child = host;
+    if (phasesEnabled) {
+      host.on("message", (value: unknown) => {
+        if (
+          child === host &&
+          value &&
+          typeof value === "object" &&
+          "type" in value &&
+          value.type === "rollout-sending" &&
+          "active" in value &&
+          typeof value.active === "boolean"
+        )
+          rolloutSending(value.active);
+      });
+    }
     host.stderr?.on("data", (data: Buffer) => process.stderr.write(data));
     host.stdout?.on("data", (data: Buffer) => process.stdout.write(data));
     host.once("spawn", () => spawnedHosts.add(host));
     host.once("exit", () => {
       exitedHosts.add(host);
       if (child === host) {
+        rolloutSending(false);
         child = undefined;
         relay?.dispose();
         clearPackages();
@@ -239,6 +303,7 @@ export function createDesktop({
   }
 
   function dispose(): void {
+    rolloutSending(false);
     hostPorts?.dispose();
     relay?.dispose();
     wake?.dispose();
@@ -251,6 +316,7 @@ export function createDesktop({
   async function start() {
     let updates: ReturnType<typeof bindDesktopUpdates> | undefined;
     const lifecycle = createLifecycle(app, {
+      ...(phasesEnabled ? { confirmQuit: confirmRolloutQuit } : {}),
       onQuitStart: () => updates?.stop(),
       prepareInstall: () => updates?.prepareInstall(),
       onInstallError: (error) => console.warn(`Updates: ${installFailureReason(error)}`),

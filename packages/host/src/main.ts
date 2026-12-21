@@ -18,7 +18,10 @@ startHost({
   smoke,
   parentPort: (
     process as typeof process & {
-      parentPort?: { on(event: "message", listener: (event: HostConnection) => void): unknown };
+      parentPort?: {
+        on(event: "message", listener: (event: HostConnection) => void): unknown;
+        postMessage(message: unknown): void;
+      };
     }
   ).parentPort,
   env: process.env,

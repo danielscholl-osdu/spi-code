@@ -33,4 +33,6 @@ A phase's approval names the effective template target; each committed intent re
 
 Full-sweep GitHub read records mark request completion, so the phase host uses the saved sweep's start as a conservative lower bound. Scoped rollout reads carry their start directly. Until the fork read is proved newer than the send, an applied delivery still uses room in the plan without changing its ledger state.
 
+Deliver reconciles the committed read, lets waiting single-fork cards try in approval order, and then takes targets in planner order. The shared admission lock ends when the intent is committed, not when `gh` answers. Pause, End, Hold or a newer target can stop the next intent; the in-flight call still records its result and is never retried.
+
 An approved app-opened template PR can be `UNSTABLE` while `license/cla` stays queued, even after Validation passes. The phase planner uses the noise-free rollup, including the Validation Summary and checks without a workflow; the `merge_pr` binding still proves the branch rules and required checks on the live head and base before any write.

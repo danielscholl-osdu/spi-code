@@ -68,13 +68,17 @@ export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
 export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: number) {
   if (!evidence) return false;
   const { facts, reads } = evidence.source;
+  const key = (reads.runs ?? []).find(
+    (read) => read.object === "fork-runs" && read.source.toLowerCase() === repo.toLowerCase(),
+  )?.source;
+  if (!key) return false;
   const complete = (read: ReadRecord | undefined): read is ReadRecord =>
     !!read &&
     !read.inferred &&
     read.retainedFrom === undefined &&
     read.failure === undefined &&
     read.completeness.kind === "complete";
-  const prs = facts.github.data?.lists?.[repo]?.pullRequests.read;
+  const prs = facts.github.data?.lists?.[key]?.pullRequests.read;
   if (!complete(prs)) return false;
   // A scoped read omits dispatched runs, so only a full sweep after the send can show one.
   const start = Date.parse(facts.sweep?.at ?? "");
@@ -84,15 +88,13 @@ export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: 
     const observed = Date.parse(read.observedAt);
     return observed >= start && observed <= end && observed <= +evidence.now;
   };
-  const fork = reads.github?.find((r) => r.object === repo && r.source === "github");
-  const runs = reads.runs?.find((r) => r.source === repo && r.object === "fork-runs");
+  const fork = reads.github?.find((r) => r.object === key && r.source === "github");
+  const runs = reads.runs?.find((r) => r.source === key && r.object === "fork-runs");
   if (!(start > sendEnded) || !within(runs)) return false;
   const scope = evidence.schedule.read;
   if (scope && prs.observedAt === scope.at) {
     const started = Date.parse(scope.at);
-    return (
-      scope.forks[repo]?.readAt === scope.at && started > sendEnded && started <= +evidence.now
-    );
+    return scope.forks[key]?.readAt === scope.at && started > sendEnded && started <= +evidence.now;
   }
   return within(fork) && within(prs);
 }
@@ -101,6 +103,7 @@ export function currentPhasePlan(
   evidence: PhaseEvidence,
   phase: StartedRolloutPhase & { id: string },
   store: PhaseStore,
+  charges: readonly string[] = [],
 ) {
   const ledger = Object.assign(Object.create(null), phase.ledger) as Record<
     string,
@@ -183,8 +186,38 @@ export function currentPhasePlan(
         ? first
         : undefined,
   };
+  const model = evidence?.model;
+  const proof = model?.phaseEvidence;
+  const laneLoad = proof?.laneLoad;
+  const occupied = new Set(
+    [...(laneLoad?.inflight ?? []), ...(laneLoad?.claims ?? [])].map(({ repo }) =>
+      repo.toLowerCase(),
+    ),
+  );
+  const extra = (model?.forks ?? []).filter(
+    ({ repo }) => charges.includes(repo.toLowerCase()) && !occupied.has(repo.toLowerCase()),
+  );
   const input: PhasePlanInput = {
-    model: evidence?.model,
+    model:
+      model && proof && extra.length
+        ? {
+            ...model,
+            phaseEvidence: {
+              ...proof,
+              laneLoad: {
+                ...proof.laneLoad,
+                claims: [
+                  ...(proof.laneLoad.claims ?? []),
+                  ...extra.map(({ repo, service }) => ({
+                    repo,
+                    service,
+                    what: "committed to send",
+                  })),
+                ],
+              },
+            },
+          }
+        : model,
     now,
     targetRead: evidence?.targetRead ?? false,
     environment: evidence?.environment ?? "not-read",
@@ -192,8 +225,26 @@ export function currentPhasePlan(
     otherRollout: reservationsRead ? store.otherRollout(phase.commit.sha) : "not-read",
     phase: current,
   };
+  const plan = planRolloutPhase(input);
+  const newer =
+    phase.kind === "deliver" &&
+    (phase.state === "active" || phase.state === "paused") &&
+    plan.word === "done" &&
+    evidence?.targetRead &&
+    model?.phaseEvidence?.history.includes(phase.commit.sha) &&
+    model.target.sha !== phase.commit.sha
+      ? model.target.sha
+      : undefined;
   return {
-    plan: planRolloutPhase(input),
+    plan: newer
+      ? {
+          ...plan,
+          send: [],
+          finished: false,
+          word: "stopped" as const,
+          gate: { code: "newer-commit" as const, sha: newer },
+        }
+      : plan,
     stops: planRolloutPhase({ ...input, phase: { ...current, held: [] } }).stops,
   };
 }

@@ -15,6 +15,8 @@ export interface AdmissionOptions {
   lanes: () => AdmissionLanes;
   signal: AbortSignal;
   bindingTimeoutMs?: number;
+  hold?: (card: Card) => string | undefined;
+  phaseCharges?: () => string[];
 }
 
 export type TemplateBorrow = "borrows" | "no borrow" | "no run" | "unread";
@@ -39,6 +41,18 @@ function laneRoom({ load, observedAt }: AdmissionLanes, charges: string[]) {
   return { value: `${occupied.size} of ${load.cap} before dispatch`, limited: true };
 }
 
+export function withTemplateAdmission<T>(cards: AdmissionOptions["cards"], admit: () => T) {
+  const task = (admissions.get(cards) ?? Promise.resolve()).then(admit);
+  admissions.set(
+    cards,
+    task.then(
+      () => {},
+      () => {},
+    ),
+  );
+  return task;
+}
+
 /** Use for binding reads. The sender uses its ordinary exec after admission has finished. */
 export function bindingExec(exec: Exec, signal: AbortSignal): Exec {
   const options = (opts: ExecOptions = {}) => {
@@ -54,15 +68,28 @@ export function bindingExec(exec: Exec, signal: AbortSignal): Exec {
 
 /** The binding callback only reads. The lock ends at intent commit, before the caller can send. */
 export function admitTemplateWrite(
-  { cards, lanes, signal, bindingTimeoutMs = BINDING_TIMEOUT_MS }: AdmissionOptions,
+  {
+    cards,
+    lanes,
+    signal,
+    bindingTimeoutMs = BINDING_TIMEOUT_MS,
+    hold,
+    phaseCharges,
+  }: AdmissionOptions,
   card: Card,
   writes: IntentWriter,
   bind: (signal: AbortSignal) => Promise<TemplateWriteBinding>,
   wakeBorrow?: () => TemplateBorrow,
 ) {
-  const task = (admissions.get(cards) ?? Promise.resolve()).then(async () => {
+  return withTemplateAdmission(cards, async () => {
+    const charges = () => [...cards.laneCharges(), ...(phaseCharges?.() ?? [])];
+    const held = hold?.(card);
+    if (held) {
+      writes.wait(held);
+      return;
+    }
     if (card.state === "waiting" && borrowsLane(wakeBorrow?.() ?? "unread")) {
-      const room = laneRoom(lanes(), cards.laneCharges());
+      const room = laneRoom(lanes(), charges());
       if ("reason" in room) {
         writes.wait(room.reason);
         return;
@@ -99,10 +126,15 @@ export function admitTemplateWrite(
       else writes.bindingFailed(bound.reason);
       return;
     }
+    const stillHeld = hold?.(card);
+    if (stillHeld) {
+      writes.wait(stillHeld);
+      return;
+    }
     const { intent, borrow } = bound;
     const borrows = borrowsLane(borrow);
     const room = borrows
-      ? laneRoom(lanes(), cards.laneCharges())
+      ? laneRoom(lanes(), charges())
       : { value: "does not borrow", limited: false };
     if ("reason" in room) {
       writes.wait(room.reason);
@@ -122,12 +154,4 @@ export function admitTemplateWrite(
       borrows,
     );
   });
-  admissions.set(
-    cards,
-    task.then(
-      () => {},
-      () => {},
-    ),
-  );
-  return task;
 }

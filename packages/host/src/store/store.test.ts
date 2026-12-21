@@ -65,6 +65,7 @@ describe("file-backed run store", () => {
       { version: 9 },
       { version: 10 },
       { version: 11 },
+      { version: 12 },
     ]);
     expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     const schema = db.prepare("SELECT name, sql FROM sqlite_schema ORDER BY name").all();
@@ -244,8 +245,8 @@ describe("file-backed run store", () => {
     ).toBeUndefined();
     db.exec("DROP TABLE run_events");
     open().close();
-    db.exec("INSERT INTO schema_version VALUES (12)");
-    expect(() => openRunStore(path)).toThrow("Unsupported schema version: 12");
+    db.exec("INSERT INTO schema_version VALUES (13)");
+    expect(() => openRunStore(path)).toThrow("Unsupported schema version: 13");
     expect(db.prepare("SELECT version FROM schema_version ORDER BY version").all()).toEqual([
       { version: 1 },
       { version: 2 },
@@ -259,6 +260,7 @@ describe("file-backed run store", () => {
       { version: 10 },
       { version: 11 },
       { version: 12 },
+      { version: 13 },
     ]);
   });
 

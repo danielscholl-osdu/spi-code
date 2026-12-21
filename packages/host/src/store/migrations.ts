@@ -245,6 +245,14 @@ const migrations: Array<string | { sql: string; shrink: boolean }> = [
     ) STRICT;
     CREATE INDEX phase_target_fork ON phase_targets(fork);
   `,
+  `
+    CREATE TABLE phase_receipts (
+      phase_id TEXT NOT NULL REFERENCES phases(id),
+      event TEXT NOT NULL,
+      data TEXT CHECK (data IS NULL OR json_valid(data)),
+      PRIMARY KEY (phase_id, event)
+    ) STRICT, WITHOUT ROWID;
+  `,
 ];
 
 /** Reclaims the pages a migration freed; VACUUM cannot run inside the migration transaction. */

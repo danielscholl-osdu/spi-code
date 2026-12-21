@@ -61,6 +61,7 @@ export interface HostOptions {
   parentPort:
     | {
         on(event: "message", listener: (event: HostConnection) => void): unknown;
+        postMessage?(message: unknown): void;
       }
     | undefined;
   env: NodeJS.ProcessEnv;
@@ -196,6 +197,7 @@ export function startHost(options: HostOptions) {
         onStatus: (status) => watch.publishStatus(status),
         createSweeper: watch.sweeper(),
         dispatched: (facts, reads) => threads.dispatched(facts, reads),
+        needsRolloutRead: () => threads.needsRolloutRead(),
         onCommitted: (covered, coveredMerge) => threads.afterSweep(covered, coveredMerge),
         onScopedCommitted: () => threads.afterScopedRead(),
       }),
@@ -322,6 +324,7 @@ export function startHost(options: HostOptions) {
     exec,
     forgeCwd: join(appData, "forge"),
     onCardError: () => console.error("Could not reconcile write cards."),
+    onRolloutSending: (active) => parentPort.postMessage?.({ type: "rollout-sending", active }),
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) => {
       const runtime = new CopilotRuntime({
@@ -436,6 +439,17 @@ export function startHost(options: HostOptions) {
     },
     console.error,
     managesPackages ? stopThreadRuntime : undefined,
+    env.SPI_CODE_ROLLOUT_PHASES === "1"
+      ? () => {
+          try {
+            threads.pauseRolloutForQuit();
+            parentPort.postMessage?.("rollout-paused-for-quit");
+          } catch (error) {
+            console.error("Could not pause the rollout for quit.", error);
+            parentPort.postMessage?.("rollout-pause-failed");
+          }
+        }
+      : undefined,
   );
   lifecycle.once("exit", () => {
     if (managesPackages) clearStaleWindowsPackages(threadRuntime);

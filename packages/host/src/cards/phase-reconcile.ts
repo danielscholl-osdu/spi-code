@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  carriesTemplateTarget,
   type Exec,
   matchesTemplateDispatch,
+  type PhasePlan,
   readTemplateDispatchRun,
   templateDispatchRunId,
+  templatePosition,
 } from "@spi-code/core";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { currentPhasePlan, forkReadAfter, type PhaseEvidence } from "./phase-evidence.js";
@@ -16,11 +19,18 @@ export async function reconcilePhases(
   exec: Exec,
   latest: () => PhaseEvidence,
   signal: AbortSignal,
+  observe?: (
+    evidence: PhaseEvidence,
+    phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+    plan: PhasePlan,
+  ) => void,
 ) {
-  if (signal.aborted) return;
+  const reconciled = new Set<string>();
+  const broken = new Set<string>();
+  if (signal.aborted) return reconciled;
   if (store.enabled) store.markSeen();
   for (const { phaseId, service } of store.unresolved()) {
-    if (signal.aborted) return;
+    if (signal.aborted) return reconciled;
     try {
       const phase = store.get(phaseId);
       const target = phase?.targets.find((entry) => entry.service === service);
@@ -34,6 +44,7 @@ export async function reconcilePhases(
       }
       const runUrl = intent.receipt?.runUrl;
       const runId = runUrl && templateDispatchRunId(target.repo, runUrl);
+      let verifiedRun = false;
       if (runId) {
         const run = await readTemplateDispatchRun(exec, target.repo, runId).catch(() => {
           if (!signal.aborted)
@@ -44,43 +55,61 @@ export async function reconcilePhases(
           matchesTemplateDispatch(run, target.repo, intent.accountId) &&
           Date.parse(run.createdAt) >= Math.floor(intent.intentAt / 1000) * 1000
         ) {
-          if (!signal.aborted)
+          verifiedRun = true;
+          if (!store.enabled && !signal.aborted) {
             store.recordResult(phaseId, service, { state: "applied", outcome: { runUrl } });
-          continue;
+            continue;
+          }
         }
       }
       const evidence = latest();
-      if (
-        signal.aborted ||
-        !evidence?.targetRead ||
-        !forkReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt)
-      )
+      const after = intent.receipt?.sendEndedAt ?? intent.intentAt;
+      if (signal.aborted || !evidence?.targetRead || !forkReadAfter(evidence, target.repo, after))
         continue;
       const fork = evidence.model?.forks.find(
         ({ repo }) => repo.toLowerCase() === target.repo.toLowerCase(),
       )?.phaseEvidence;
       if (!fork?.prsRead || fork.sync !== "idle") continue;
-      const history = evidence.model?.phaseEvidence?.history ?? [];
-      const position = history.indexOf(phase.commit.sha);
-      const carries = (marker: string | undefined) =>
-        marker === phase.commit.sha ||
-        (marker !== undefined && position > 0 && history.slice(0, position).includes(marker));
-      const onMain = carries(fork.mainMarker);
-      const pr = fork.pr;
-      const onPr = pr && pr.state !== "CLOSED" && pr.state !== "MERGED" && carries(pr.headMarker);
+      const proof = evidence.model?.phaseEvidence;
+      if (!proof) continue;
+      const template = { ...proof, target: phase.commit };
+      const pr = fork.pr?.state === "OPEN" ? fork.pr : undefined;
+      const onMain = carriesTemplateTarget(template, fork.mainMarker);
+      const onPr = carriesTemplateTarget(template, pr?.headMarker);
       if (onMain || onPr) {
         store.recordResult(phaseId, service, {
           state: "applied",
-          outcome: onMain
-            ? { reason: "GitHub shows the fork on the rollout commit or a later commit." }
-            : { reason: "GitHub shows a pull request on the rollout commit or a later commit." },
+          outcome: {
+            ...(verifiedRun && runUrl ? { runUrl } : {}),
+            reason: onMain
+              ? "GitHub shows the fork on the rollout commit or a later commit."
+              : "GitHub shows a pull request on the rollout commit or a later commit.",
+          },
         });
+      } else if (
+        verifiedRun &&
+        templatePosition(template, fork.mainMarker) !== undefined &&
+        (!pr || templatePosition(template, pr.headMarker) !== undefined)
+      ) {
+        const completed = evidence.source.facts.runs.data?.[target.repo]?.template.find(
+          (run) => run.id === runId && run.status === "completed",
+        );
+        if (completed) {
+          store.recordResult(phaseId, service, {
+            state: "failed",
+            outcome: {
+              ...(runUrl ? { runUrl } : {}),
+              reason: `Sync Template ended${completed.conclusion ? ` (${completed.conclusion})` : ""} without a pull request or fork main on the rollout commit.`,
+            },
+          });
+        }
       }
     } catch (error) {
+      broken.add(phaseId);
       console.error(`Could not reconcile the committed rollout target in phase ${phaseId}.`, error);
     }
   }
-  if (!store.enabled || signal.aborted) return;
+  if (!store.enabled || signal.aborted) return reconciled;
   const evidence = latest();
   for (const { id } of store.livePhases()) {
     try {
@@ -92,11 +121,14 @@ export async function reconcilePhases(
         store,
       );
       store.updateStops(id, stops);
+      observe?.(evidence, phase, plan);
       if (!evidence?.targetRead) continue;
-      store.retireTargets(id, plan.waiting);
+      if (plan.gate?.code !== "newer-commit") store.retireTargets(id, plan.waiting);
       if (plan.word === "done" || plan.finished) store.finish(id, plan.word === "done");
+      if (!broken.has(id)) reconciled.add(id);
     } catch (error) {
       console.error(`Could not reconcile rollout phase ${id}.`, error);
     }
   }
+  return reconciled;
 }

@@ -1,10 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import {
   type Message,
   PhaseDecisionSchema,
@@ -14,12 +18,14 @@ import {
 } from "@spi-code/contracts";
 import {
   createContext,
+  type Exec,
   emptyFacts,
   forkBorrow,
   type PrFact,
   type ReadRecord,
   type RolloutFork,
   type RolloutModel,
+  TEMPLATE_REPO,
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -29,8 +35,10 @@ import { openStore } from "../store/open.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { currentPhasePlan, type PhaseEvidence } from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
+import { PhaseRunner } from "./phase-runner.js";
 import { type PhaseDraft, PhaseStore } from "./phase-store.js";
 import { CardStore } from "./store.js";
+import { syncTemplateSender } from "./sync-template-send.js";
 
 const commit = { sha: "a".repeat(40), label: "aaaaaaa", at: "2026-12-20T14:00:00.000Z" };
 const newer = { ...commit, sha: "b".repeat(40), label: "bbbbbbb" };
@@ -73,7 +81,7 @@ const clock = Date.parse(commit.at);
 const stamp = (ms: number) => new Date(ms).toISOString();
 const cell = { text: "", tone: "idle" } as const;
 function fork(
-  target: (typeof targets)[number] | typeof firstFork,
+  target: { repo: string; service: string },
   data: Partial<NonNullable<RolloutFork["phaseEvidence"]>> = {},
 ): RolloutFork {
   return {
@@ -143,7 +151,12 @@ function openPr(repo: string, number: number, headSha: string, headMarker = comm
     ],
   };
 }
-function evidence(forks: RolloutFork[], started: number, observed: number, target = commit) {
+function evidence(
+  forks: RolloutFork[],
+  started: number,
+  observed: number,
+  target = commit,
+): NonNullable<PhaseEvidence> & { model: RolloutModel } {
   const model = {
     phase: "ready",
     next: "start",
@@ -317,8 +330,672 @@ it("keeps the approved scope and pending ledger across restart without dispatchi
     ledger: { search: { state: "pending" }, storage: { state: "pending" } },
     authorization: { by: "You", at: expect.any(Number) },
   });
+
   expect(host.phases.queued(card.id)).toEqual(targets);
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("refuses a sent delivery receipt without the end of the dispatch", async () => {
+  const { phases, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  phases.recordIntent(card.id, "search", intent);
+  expect(() =>
+    phases.recordResult(card.id, "search", { state: "sent", receipt: { exitCode: 0 } }),
+  ).toThrow(/result/);
+  expect(phases.attempt(card.id, "search")?.state).toBe("sending");
+  phases.recordResult(card.id, "search", {
+    state: "sent",
+    receipt: { exitCode: 0, sendEndedAt: intent.intentAt + 1 },
+  });
+  expect(phases.attempt(card.id, "search")?.state).toBe("sent");
+});
+
+function deliverRead(): NonNullable<PhaseEvidence> & { model: RolloutModel } {
+  const found = evidence(
+    [structuredClone(firstGreen), fork(targets[0]), fork(targets[1])],
+    clock,
+    clock + 1,
+  );
+  return {
+    ...found,
+    model: { ...found.model, head: { sha: commit.sha } },
+    source: { ...found.source, context: createContext({ clock: { now: () => found.now } }) },
+  };
+}
+
+function deliverGh(
+  writes: string[],
+  main: () => string = () => commit.sha,
+  onDispatch?: (repo: string) => void,
+  repos: readonly string[] = targets.map(({ repo }) => repo),
+): Exec {
+  const signedIn = readFileSync(
+    new URL("../setup/fixtures/gh-status-ok.txt", import.meta.url),
+    "utf8",
+  );
+  return {
+    async runJSON<T>(cmd: string, args: string[]) {
+      expect(cmd).toBe("gh");
+      const path = args[1] === "--hostname" ? args[3] : args[1];
+      let data: unknown;
+      if (path === `repos/${TEMPLATE_REPO}/commits/main`) data = { sha: main() };
+      else if (path === "user") data = { id: 123 };
+      else if (path === "graphql")
+        data = {
+          data: {
+            repository: {
+              marker: { text: baseline },
+              pullRequests: { totalCount: 0, nodes: [] },
+            },
+          },
+        };
+      else if (path?.includes("/compare/")) data = { status: "ahead" };
+      else if (path?.includes("/actions/variables")) data = { total_count: 0, variables: [] };
+      else if (path?.includes("/actions/workflows/")) data = { total_count: 0, workflow_runs: [] };
+      else if (repos.some((repo) => path === `repos/${repo}`)) data = { default_branch: "main" };
+      else if (repos.some((repo) => path === `repos/${repo}/actions/runs/99`))
+        return { ok: false, code: 404, error: "Run not read by this fixture." };
+      else throw new Error(`Unexpected fixture request: ${path}`);
+      return { ok: true, data: data as T };
+    },
+    async runText(cmd, args) {
+      expect(cmd).toBe("gh");
+      if (args[0] === "auth") return { ok: true, data: signedIn, exitCode: 0 };
+      const repo = args[4];
+      expect(args).toEqual(["workflow", "run", "sync-template.yml", "-R", repo, "--ref", "main"]);
+      if (!repo) throw new Error("Missing repo in fixture dispatch");
+      writes.push(repo);
+      onDispatch?.(repo);
+      return { ok: true, exitCode: 0, data: `https://github.com/${repo}/actions/runs/99\n` };
+    },
+  };
+}
+
+it("sends only after that read has reconciled the phase", async () => {
+  const { phases, cards, engine } = await open();
+  ready(phases, thread(engine));
+  const writes: string[] = [];
+  vi.spyOn(phases, "retireTargets").mockImplementationOnce(() => {
+    throw new Error("The committed read could not reconcile.");
+  });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
+    await runner.afterRead(deliverRead);
+    expect(log).toHaveBeenCalledOnce();
+    expect(writes).toEqual([]);
+    await runner.afterRead(deliverRead);
+    expect(writes).toEqual(targets.map(({ repo }) => repo));
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("paces the named fleet one, five, then the rest, with search after storage and indexer", async () => {
+  const { phases, cards, engine } = await open();
+  const scope = [
+    "partition",
+    "entitlements",
+    "legal",
+    "schema",
+    "file",
+    "storage",
+    "indexer",
+    "search",
+  ].map((service) => ({ service, repo: `Azure/osdu-spi-${service}` }));
+  const id = thread(engine);
+  const draft = { kind: "deliver" as const, commit, targets: scope };
+  const card = phases.raise(id, draft);
+  phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "You");
+  const writes: string[] = [];
+  const exec = deliverGh(
+    writes,
+    () => commit.sha,
+    (repo) => {
+      const target = scope.find((entry) => entry.repo === repo);
+      if (!target) throw new Error("Dispatch is outside the approved fleet.");
+      expect(phases.attempt(card.id, target.service)?.state).toBe("sending");
+    },
+    scope.map(({ repo }) => repo),
+  );
+  const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
+
+  for (const [step, passed, sent] of [
+    [0, 0, 1],
+    [1, 1, 6],
+    [2, 6, 7],
+    [3, 7, 8],
+  ] as const) {
+    const at = clock + (step + 1) * 60_000;
+    const found = evidence(
+      [...scope, extraFork].map((target, i) =>
+        fork(target, i < passed ? { pr: openPr(target.repo, i + 30, newer.sha) } : {}),
+      ),
+      at,
+      at + 1,
+    );
+    found.now.setTime(at + 1);
+    found.source = { ...found.source, context: createContext({ clock: { now: () => found.now } }) };
+    found.model = {
+      ...found.model,
+      head: { sha: commit.sha },
+      lanes: { ...found.model.lanes, cap: 5 },
+      phaseEvidence: {
+        history: [newer.sha, commit.sha, baseline],
+        ahead: {},
+        laneLoad: { cap: 5, inflight: [] },
+      },
+      ordering: [{ service: "search", after: ["storage", "indexer"] }],
+    };
+    await runner.afterRead(() => found);
+    expect(writes).toEqual(scope.slice(0, sent).map(({ repo }) => repo));
+  }
+  const notes = engine.eventsSince(id, 0).filter((entry) => entry.type === "thread.note");
+  expect(notes).toContainEqual(
+    expect.objectContaining({ text: "5 pull requests opened and passed their checks." }),
+  );
+});
+
+it.each(["pause", "end", "hold", "new target", "last lane"] as const)(
+  "replans after the committed dispatch: %s",
+  async (interruption) => {
+    const { phases, cards, engine } = await open();
+    const { card, input } = ready(phases, thread(engine));
+    const found = deliverRead();
+    if (interruption === "last lane")
+      found.model = {
+        ...found.model,
+        lanes: { ...found.model.lanes, cap: 1 },
+      };
+    const writes: string[] = [];
+    const exec = deliverGh(writes, undefined, (repo) => {
+      const target = card.targets.find((entry) => entry.repo === repo);
+      expect(target && phases.attempt(card.id, target.service)).toMatchObject({
+        state: "sending",
+        intent: { templateMain: commit.sha },
+      });
+      if (interruption === "pause" || interruption === "end")
+        phases.operate(interruption, input, "You");
+      else if (interruption === "new target")
+        found.model.target = { ...found.model.target, ...newer };
+      else if (interruption === "hold") {
+        const hold = { ...stop, ...targets[1] };
+        phases.operate("hold", { ...input, stopId: hold.id }, "You", [hold]);
+      }
+    });
+    const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
+    await runner.afterRead(() => found);
+    expect(writes).toEqual([targets[0].repo]);
+    expect(phases.attempt(card.id, targets[0].service)).toMatchObject({
+      state: "sent",
+      intent: { receipt: { sendEndedAt: +found.now } },
+    });
+    if (interruption === "new target") {
+      await runner.afterRead(() => found);
+      expect(writes).toEqual([targets[0].repo]);
+      expect(phases.queued(card.id)).toEqual([targets[1]]);
+      expect(engine.eventsSince(card.threadId, 0)).toContainEqual(
+        expect.objectContaining({
+          type: "thread.note",
+          kind: "stop",
+          text: "bbbbbbb is on osdu-spi main. Paused: nothing more is sent.",
+        }),
+      );
+    }
+  },
+);
+
+it("waits for core to judge a moved main, then binds that main and the unchanged rollout commit", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const found = deliverRead();
+  const writes: string[] = [];
+  const exec = deliverGh(writes, () => newer.sha);
+  const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
+  await runner.afterRead(() => found);
+  expect(writes).toEqual([]);
+  expect(phases.queued(card.id)).toEqual(targets);
+  found.model.head = { sha: newer.sha };
+  await runner.afterRead(() => found);
+  expect(writes).toEqual(targets.map(({ repo }) => repo));
+  expect(phases.attempt(card.id, targets[0].service)?.intent).toMatchObject({
+    templateMain: newer.sha,
+    bindings: expect.arrayContaining([{ name: "templateTarget", value: commit.sha }]),
+  });
+});
+
+it("keeps a sent lane charged even when the minute read alone sees green checks", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const [search, storage] = targets;
+  const at = clock + 1_000;
+  const modelForks = [
+    firstGreen,
+    fork(search, { pr: openPr(search.repo, 40, newer.sha) }),
+    fork(storage),
+  ];
+  const scoped = {
+    ...evidence(modelForks, clock, clock + 1),
+    schedule: {
+      crons: [],
+      currentReadAt: stamp(at),
+      read: {
+        at: stamp(at),
+        templateMain: commit.sha,
+        forks: {
+          [search.repo]: {
+            repo: search.repo,
+            slot: null,
+            readAt: stamp(at),
+            scheduledRun: "not read" as const,
+            checksEnded: true,
+          },
+        },
+      },
+    },
+  };
+  const pullRequests = scoped.source.facts.github.data?.lists?.[search.repo]?.pullRequests;
+  if (!pullRequests) throw new Error("Missing pull request fixture.");
+  pullRequests.read = { ...pullRequests.read, observedAt: stamp(at) };
+  phases.recordIntent(card.id, search.service, intent);
+  phases.recordResult(card.id, search.service, {
+    state: "sent",
+    receipt: { exitCode: 0, sendEndedAt: clock + 2 },
+  });
+  const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+  await runner.afterRead(() => scoped);
+  expect(phases.attempt(card.id, search.service)?.state).toBe("sent");
+  expect(runner.charges(scoped)).toEqual([search.repo.toLowerCase()]);
+  const full = evidence(modelForks, at + 1, at + 2);
+  await runner.afterRead(() => full);
+  expect(phases.attempt(card.id, search.service)?.state).toBe("applied");
+  expect(runner.charges(full)).toEqual([]);
+});
+
+it("records a refused fork binding and continues with another fork the plan allows", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const writes: string[] = [];
+  const exec = deliverGh(writes);
+  const fixture: Exec = {
+    ...exec,
+    async runJSON<T>(cmd: string, args: string[]) {
+      if (args.at(-1)?.startsWith("repos/Azure/search/actions/variables"))
+        return {
+          ok: true,
+          data: { total_count: 1, variables: [{ name: "SYNC_MODE", value: "mirror" }] } as T,
+        };
+      return exec.runJSON<T>(cmd, args);
+    },
+  };
+  await new PhaseRunner(phases, cards, fixture, signal, () => {}).afterRead(deliverRead);
+  expect(writes).toEqual([targets[1].repo]);
+  expect(phases.attempt(card.id, "search")).toMatchObject({
+    state: "failed",
+    intent: null,
+    outcome: { reason: "SYNC_MODE changed to mirror" },
+  });
+});
+
+it("fails an ended dispatch only after a full read sees its run and no PR or fork main on the commit", async () => {
+  const { phases, cards, engine } = await open();
+  const target = targets[0];
+  const draft = { kind: "deliver" as const, commit, targets: [target] };
+  const card = phases.raise(thread(engine), draft);
+  phases.decide({ threadId: card.threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const url = `https://github.com/${target.repo}/actions/runs/99`;
+  const rawRun = {
+    id: 99,
+    path: ".github/workflows/sync-template.yml",
+    event: "workflow_dispatch",
+    status: "completed",
+    conclusion: "success",
+    created_at: stamp(clock),
+    html_url: url,
+    run_attempt: 1,
+    actor: { id: 123 },
+    repository: { full_name: target.repo },
+  };
+  const writes: string[] = [];
+  const exec = deliverGh(writes);
+  const forge: Exec = {
+    ...exec,
+    async runJSON<T>(cmd: string, args: string[]) {
+      if (args.at(-1) === `repos/${target.repo}/actions/runs/99`)
+        return { ok: true, data: rawRun as T };
+      return exec.runJSON<T>(cmd, args);
+    },
+  };
+  phases.recordIntent(card.id, target.service, intent);
+  phases.recordResult(card.id, target.service, {
+    state: "sent",
+    receipt: { exitCode: 0, runUrl: url, sendEndedAt: clock + 1 },
+  });
+  const runner = new PhaseRunner(phases, cards, forge, signal, () => {});
+  const old = evidence([fork(target)], clock, clock + 2);
+  const missingMarker = fork(target);
+  delete missingMarker.phaseEvidence?.mainMarker;
+  const unread = evidence([missingMarker], clock + 3, clock + 4);
+  const fresh = evidence([fork(target)], clock + 3, clock + 4);
+  const runs = {
+    main: [],
+    cascade: [],
+    sync: [],
+    template: [
+      {
+        id: rawRun.id,
+        path: rawRun.path,
+        name: "Sync Template",
+        event: rawRun.event,
+        status: rawRun.status,
+        conclusion: rawRun.conclusion,
+        createdAt: rawRun.created_at,
+        updatedAt: stamp(clock + 2),
+        attempt: 1,
+        title: "Sync Template",
+        url,
+        sha: baseline,
+      },
+    ],
+  };
+  for (const found of [old, unread, fresh]) found.source.facts.runs.data = { [target.repo]: runs };
+  for (const found of [old, unread]) {
+    await runner.afterRead(() => found);
+    expect(phases.attempt(card.id, target.service)?.state).toBe("sent");
+  }
+  await runner.afterRead(() => fresh);
+  expect(phases.attempt(card.id, target.service)).toMatchObject({
+    state: "failed",
+    outcome: {
+      reason:
+        "Sync Template ended (success) without a pull request or fork main on the rollout commit.",
+    },
+  });
+  expect(writes).toEqual([]);
+});
+it.each([
+  "waiting eligible",
+  "waiting on storage and indexer",
+  "approved during dispatch",
+] as const)("shares admission and the last lane with a single-fork card: %s", async (order) => {
+  const { phases, cards, engine } = await open();
+  const found = deliverRead();
+  const searching = targets[0];
+  const storage = targets[1];
+  const indexer = { repo: "Azure/indexer", service: "indexer" };
+  const cap = order === "approved during dispatch" ? 2 : 1;
+  found.model.lanes = { ...found.model.lanes, cap };
+  if (order === "waiting on storage and indexer") {
+    found.model.forks.push(fork(indexer));
+    found.model.ordering = [{ service: "search", after: ["storage", "indexer"] }];
+  }
+  let occupied = true;
+  const writes: string[] = [];
+  const id = thread(engine);
+  const legacy = cards.raise({
+    threadId: id,
+    tier: "change",
+    target: { repo: searching.repo, label: searching.service },
+    tool: "sync_template",
+    args: {},
+    bindings: [
+      { name: "templateMain", value: commit.sha },
+      { name: "templateTarget", value: commit.sha },
+      { name: "workflowRef", value: "main" },
+    ],
+  });
+  if (!legacy.raised) throw new Error("Missing fixture card.");
+  const approve = () => cards.decide({ threadId: id, cardId: legacy.card.id, decision: "approve" });
+  const exec = deliverGh(writes);
+  let reconciled = false;
+  const sharedExec: Exec = {
+    ...exec,
+    async runText(cmd, args, opts) {
+      if (args[0] === "workflow") {
+        expect(reconciled).toBe(true);
+        if (args[4] === storage.repo && order === "approved during dispatch") {
+          writes.push(storage.repo);
+          expect(await approve()).toMatchObject({ decided: true, card: { state: "executing" } });
+          return {
+            ok: true,
+            exitCode: 0,
+            data: `https://github.com/${storage.repo}/actions/runs/99`,
+          };
+        }
+      }
+      return exec.runText(cmd, args, opts);
+    },
+  };
+  const runner = new PhaseRunner(phases, cards, sharedExec, signal, () => {});
+  cards.register(
+    "sync_template",
+    syncTemplateSender({
+      cards,
+      signal,
+      exec: sharedExec,
+      reconcile: () => {},
+      lanes: () => ({
+        load: {
+          cap,
+          inflight: occupied ? [{ ...firstFork, what: "validation" }] : [],
+        },
+      }),
+      hold: (card) => runner.holdSingle(card, found),
+      phaseCharges: () => runner.charges(found),
+    }),
+  );
+  if (order !== "approved during dispatch")
+    expect(await approve()).toMatchObject({ decided: true, card: { state: "waiting" } });
+  const draft = { kind: "deliver" as const, commit, targets: [...targets] };
+  const phase = phases.raise(id, draft);
+  expect(phase.targets).toEqual([storage]);
+  phases.decide({ threadId: id, phaseId: phase.id, confirmation: "" }, draft, "You");
+  occupied = false;
+  await runner.afterRead(
+    () => found,
+    async () => {
+      reconciled = true;
+    },
+  );
+  expect(writes).toEqual(
+    order === "waiting eligible"
+      ? [searching.repo]
+      : order === "waiting on storage and indexer"
+        ? [storage.repo]
+        : [storage.repo, searching.repo],
+  );
+  if (order === "waiting on storage and indexer")
+    expect(cards.get(legacy.card.id)).toMatchObject({
+      state: "waiting",
+      outcome: { reason: expect.stringMatching(/storage.*indexer/) },
+    });
+});
+
+it.each([
+  "before intent",
+  "after intent",
+  "after dispatch",
+  "after receipt",
+  "after result",
+] as const)("does not repeat a dispatch after reopening at %s", async (cut) => {
+  // The fixture subprocess has the real wall clock, including in the shifted test pass.
+  now = Math.floor(performance.timeOrigin + performance.now());
+  let host = await open();
+  const { card } = ready(host.phases, thread(host.engine));
+  const written = targets[0];
+  const read = deliverRead();
+  await close?.();
+  close = undefined;
+  const input = join(dir, "phase-read.json");
+  const log = join(dir, "dispatch.log");
+  writeFileSync(input, JSON.stringify({ ...read, source: { ...read.source, context: undefined } }));
+  const child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL("./fixtures/phase-deliver-crash.mjs", import.meta.url)),
+      join(dir, "host.sqlite"),
+      input,
+      log,
+      cut,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const exit = once(child, "close");
+  const output = createInterface({ input: child.stdout });
+  let diagnostics = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    diagnostics += chunk;
+  });
+  try {
+    const [point] = await Promise.race([
+      once(output, "line"),
+      exit.then(() => {
+        throw new Error(`Crash fixture exited before ${cut}: ${diagnostics}`);
+      }),
+    ]);
+    expect(point).toBe(cut);
+  } finally {
+    output.close();
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exit;
+  }
+  const writes = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+  host = await open();
+  const exec = deliverGh(writes);
+  const runner = new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
+  await runner.afterRead(() => read);
+  expect(writes.filter((repo) => repo === written.repo)).toHaveLength(
+    cut === "after intent" ? 0 : 1,
+  );
+  if (cut === "after intent" || cut === "after dispatch" || cut === "after receipt")
+    expect(host.phases.attempt(card.id, written.service)?.state).toBe("unknown");
+});
+
+it("keeps phase progress read and journals a batch once across restart", async () => {
+  let host = await open();
+  const { card } = ready(host.phases, thread(host.engine));
+  const found = deliverRead();
+  const exec = deliverGh([]);
+  await new PhaseRunner(host.phases, host.cards, exec, signal, () => {}).afterRead(() => found);
+  host = await open();
+  await new PhaseRunner(host.phases, host.cards, exec, signal, () => {}).afterRead(() => found);
+  const notes = host.engine
+    .eventsSince(card.threadId, 0)
+    .filter((entry) => entry.type === "thread.note");
+  expect(notes).toEqual([
+    expect.objectContaining({
+      kind: "progress",
+      text: expect.stringContaining("Start delivery approved by you"),
+    }),
+  ]);
+  expect(host.engine.read(card.threadId).unread).not.toBe(true);
+});
+
+it("blocks from 30 minutes before scheduled sync until all named runs and checks are read ended", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const found = deliverRead();
+  const scheduledAt = "2026-12-21T08:00:00.000Z";
+  const slot = Date.parse(scheduledAt);
+  const [first, search, storage] = found.model.forks;
+  if (!first?.phaseEvidence || !search?.phaseEvidence || !storage?.phaseEvidence)
+    throw new Error("Missing scheduled-sync fixture forks.");
+  first.phaseEvidence = {
+    ...first.phaseEvidence,
+    pr: openPr(first.repo, 34, baseline),
+  };
+  for (const repo of Object.values(found.source.facts.github.data?.repos ?? {}))
+    repo.syncCrons = ["0 8 * * *"];
+  const writes: string[] = [];
+  const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
+  found.now.setTime(slot - 30 * 60_000);
+  await runner.afterRead(() => found);
+  expect(writes).toEqual([]);
+  found.now.setTime(slot + 10 * 60_000);
+  const at = found.now.toISOString();
+  const forks = Object.fromEntries(
+    found.model.forks.map(({ repo }) => [
+      repo,
+      {
+        repo,
+        slot: scheduledAt,
+        readAt: at,
+        scheduledRun: "ended" as const,
+        checksEnded: repo !== search.repo,
+      },
+    ]),
+  );
+  found.schedule = {
+    crons: ["0 8 * * *"],
+    currentReadAt: at,
+    read: { at, forks, templateMain: commit.sha },
+  };
+  await runner.afterRead(() => found);
+  expect(writes).toEqual([]);
+  const row = forks[search.repo];
+  if (!row) throw new Error("Missing schedule row.");
+  row.checksEnded = true;
+  first.phaseEvidence.pr = {
+    ...openPr(first.repo, 34, newer.sha),
+    updatedAt: at,
+    reviewDecision: "REVIEW_REQUIRED",
+  };
+  storage.phaseEvidence.pr = { ...openPr(storage.repo, 35, newer.sha), createdAt: at };
+  await runner.afterRead(() => found);
+  expect(writes).toEqual([search.repo]);
+  expect(engine.eventsSince(card.threadId, 0)).toContainEqual(
+    expect.objectContaining({
+      type: "thread.note",
+      kind: "progress",
+      text: expect.stringContaining(
+        "It opened 1 pull request (storage) and rebuilt 1, which dismissed 1 approval (first).",
+      ),
+    }),
+  );
+});
+
+it("does not start an unapproved, closed or disabled phase and pauses through a quit with its intent intact", async () => {
+  let host = await open();
+  const card = host.phases.raise(thread(host.engine), {
+    kind: "deliver",
+    commit,
+    targets: [...targets],
+  });
+  const found = deliverRead();
+  const writes: string[] = [];
+  const sending: boolean[] = [];
+  const exec = deliverGh(writes, undefined, () => host.phases.pauseSending());
+  const make = () =>
+    new PhaseRunner(
+      host.phases,
+      host.cards,
+      exec,
+      signal,
+      () => {},
+      (active) => sending.push(active),
+    );
+  await make().afterRead(() => found);
+  expect(writes).toEqual([]);
+  host.phases.decide(
+    { threadId: card.threadId, phaseId: card.id, confirmation: "" },
+    { kind: "deliver", commit, targets: [...targets] },
+    "You",
+  );
+  expect(make().needsRead(found)).toBe(true);
+  await make().afterRead(() => found);
+  expect(sending).toEqual([true, false]);
+  expect(make().needsRead(found)).toBe(false);
+  expect(host.phases.read(card.id)).toMatchObject({
+    state: "paused",
+    ledger: { search: { state: "sent" }, storage: { state: "pending" } },
+  });
+  host = await open(false);
+  expect(host.engine.settle(card.threadId)).toBe(true);
+  await make().afterRead(() => found);
+  host = await open();
+  await make().afterRead(() => found);
+  expect(writes).toEqual([targets[0].repo]);
+  expect(host.phases.read(card.id)?.state).toBe("ended");
 });
 
 it("holds one live phase per rollout and names the single card that excludes its fork", async () => {
@@ -580,7 +1257,10 @@ it("keeps an accepted or failed Deliver attempt out of the queue, with its recei
   const { card } = ready(phases, thread(engine));
   const runUrl = "https://github.com/Azure/search/actions/runs/12";
   phases.recordIntent(card.id, "search", intent);
-  phases.recordResult(card.id, "search", { state: "sent", receipt: { exitCode: 0, runUrl } });
+  phases.recordResult(card.id, "search", {
+    state: "sent",
+    receipt: { exitCode: 0, runUrl, sendEndedAt: intent.intentAt + 1 },
+  });
   expect(phases.queued(card.id)).toEqual([targets[1]]);
   phases.recordResult(card.id, "search", { state: "applied", outcome: { runUrl } });
   phases.recordResult(card.id, "search", {
@@ -793,7 +1473,7 @@ it("keeps a green delivery charged on a scoped read after an older full sweep", 
       observed,
     );
     read.model.lanes.cap = 1;
-    read.model.phaseEvidence.laneLoad.cap = 1;
+    if (read.model.phaseEvidence) read.model.phaseEvidence.laneLoad.cap = 1;
     return {
       ...read,
       schedule: {
@@ -1042,17 +1722,21 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
   };
   const runText = vi.fn(unavailable);
   const runJSON = vi.fn(unavailable);
+  const env = { SPI_CODE_ROLLOUT_PHASES: "0" };
   const routes = new ThreadRoutes({
     db,
     storePath: path,
     scopes: new ScopeRegistry([]),
     savedSweep: () => undefined,
-    env: { SPI_CODE_ROLLOUT_PHASES: "1" },
+    env,
     git: unavailable,
     runtime: unavailable,
     workspaces: unavailable,
     exec: { runText, runJSON },
   });
+  expect(Object.keys(routes.routes).some((route) => route.startsWith("thread.phase."))).toBe(false);
+  expect(routes.needsRolloutRead()).toBe(false);
+  env.SPI_CODE_ROLLOUT_PHASES = "1";
   const messages: Message[] = [];
   let receive: (event: { data: unknown }) => void = unavailable;
   const detach = attachHostPort(

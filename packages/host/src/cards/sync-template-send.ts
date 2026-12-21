@@ -36,7 +36,11 @@ interface Options extends AdmissionOptions {
   reconcile: (id: string) => void;
 }
 
-async function bind(card: Card, exec: Exec): Promise<TemplateWriteBinding> {
+export async function bindSyncTemplate(
+  card: Pick<Card, "target" | "bindings">,
+  exec: Exec,
+  phase = false,
+): Promise<TemplateWriteBinding> {
   const bindings = new Map(card.bindings.map(({ name, value }) => [name, value]));
   const main = commitSha.safeParse(bindings.get("templateMain"));
   const target = commitSha.safeParse(bindings.get("templateTarget"));
@@ -45,7 +49,7 @@ async function bind(card: Card, exec: Exec): Promise<TemplateWriteBinding> {
   const unread = (reason: string) => ({ kind: "unread" as const, reason });
   const fail = (reason: string) => ({ kind: "false" as const, reason });
   if (repo.split("/").some((part) => part === "." || part === "..")) return fail("fork not read");
-  if (!main.success || !target.success || typeof ref !== "string" || !ref)
+  if (!main.success || !target.success || (!phase && (typeof ref !== "string" || !ref)))
     return unread("Sync Template bindings not read");
 
   const status = await ghStatus(exec).catch(() => undefined);
@@ -62,10 +66,12 @@ async function bind(card: Card, exec: Exec): Promise<TemplateWriteBinding> {
   const accountId = await readDispatchAccount(exec).catch(() => undefined);
   if (!accountId) return unread("GitHub account id not read");
 
-  const observedMain = await readTemplateMain(exec);
-  if (!observedMain) return unread("template main not read");
-  if (observedMain !== main.data)
-    return fail(`template main moved ${main.data} to ${observedMain}`);
+  if (!phase) {
+    const observedMain = await readTemplateMain(exec);
+    if (!observedMain) return unread("template main not read");
+    if (observedMain !== main.data)
+      return fail(`template main moved ${main.data} to ${observedMain}`);
+  }
   const active = await readTemplateActiveRuns(exec, repo);
   if (!active.ok) return unread("runs not read");
   const run = active.runs[0];
@@ -77,15 +83,18 @@ async function bind(card: Card, exec: Exec): Promise<TemplateWriteBinding> {
   if (mode.mode === "mirror") return fail("SYNC_MODE changed to mirror");
   const observedRef = await readSyncTemplateRef(exec, repo, {});
   if (!observedRef) return unread("default branch not read");
-  if (observedRef !== ref) return fail(`default branch moved ${ref} to ${observedRef}`);
+  if (phase && observedRef.startsWith("-")) return fail("invalid default branch");
+  if (!phase && observedRef !== ref) return fail(`default branch moved ${ref} to ${observedRef}`);
   const currentness = await currentnessFailure(exec, repo, main.data, target.data);
   if (currentness) return currentness;
 
   return {
     kind: "holds",
     intent: {
-      argv: ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", repo, "--ref", ref],
-      bindings: card.bindings,
+      argv: ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", repo, "--ref", observedRef],
+      bindings: phase
+        ? [...card.bindings, { name: "workflowRef", value: observedRef }]
+        : card.bindings,
       accountId,
     },
     borrow: "borrows",
@@ -101,9 +110,13 @@ function receiptUrls(stdout: string, repo: string): string[] {
 }
 
 // https://github.com/cli/cli/blob/v2.103.3/pkg/cmd/workflow/run/run.go
-async function send(exec: Exec, argv: string[], repo: string, writes: IntentWriter) {
+export async function dispatchSyncTemplate(
+  exec: Exec,
+  argv: string[],
+  repo: string,
+  now?: () => number,
+) {
   try {
-    writes.executing();
     const output = { stdout: "", stderr: "" };
     const result = await exec.runText("gh", argv, {
       acceptNonZeroExit: true,
@@ -127,21 +140,35 @@ async function send(exec: Exec, argv: string[], repo: string, writes: IntentWrit
       : redact(result.error);
     const receipt = {
       exitCode,
+      ...(now ? { sendEndedAt: now() } : {}),
       ...(runUrl ? { runUrl } : {}),
       ...(diagnostic ? { output: diagnostic.slice(0, 4000) } : {}),
     };
     if (refusal && stderr) {
       const reason = stderr.split("\n", 1)[0]?.slice(0, 300) ?? "GitHub refused the dispatch";
-      writes.close({ state: "not applied", outcome: { reason } }, receipt);
-    } else {
-      writes.attachReceipt(receipt);
-      if (!runUrl)
-        writes.markUnknown({
-          reason:
-            exitCode === 0
-              ? "dispatch receipt has no run URL"
-              : "dispatch acceptance not confirmed",
-        });
+      return { kind: "refused" as const, reason, receipt };
+    }
+    if (runUrl) return { kind: "accepted" as const, receipt };
+    return {
+      kind: "unknown" as const,
+      receipt,
+      reason:
+        exitCode === 0 ? "dispatch receipt has no run URL" : "dispatch acceptance not confirmed",
+    };
+  } catch {
+    return { kind: "unknown" as const, reason: "dispatch acceptance not confirmed" };
+  }
+}
+
+async function send(exec: Exec, argv: string[], repo: string, writes: IntentWriter) {
+  try {
+    writes.executing();
+    const result = await dispatchSyncTemplate(exec, argv, repo);
+    if (result.kind === "refused")
+      writes.close({ state: "not applied", outcome: { reason: result.reason } }, result.receipt);
+    else {
+      if (result.receipt) writes.attachReceipt(result.receipt);
+      if (result.kind === "unknown") writes.markUnknown({ reason: result.reason });
     }
   } catch {
     writes.markUnknown({ reason: "dispatch acceptance not confirmed" });
@@ -151,7 +178,7 @@ async function send(exec: Exec, argv: string[], repo: string, writes: IntentWrit
 export function syncTemplateSender(options: Options): CardExecutor {
   return async (card, writes) => {
     const intent = await admitTemplateWrite(options, card, writes, (signal) =>
-      bind(card, bindingExec(options.exec, signal)),
+      bindSyncTemplate(card, bindingExec(options.exec, signal)),
     );
     if (!intent) return;
     await send(options.exec, intent.argv, card.target.repo, writes);

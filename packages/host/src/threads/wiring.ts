@@ -22,6 +22,7 @@ import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
 import { currentPhasePlan, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import { reconcilePhases } from "../cards/phase-reconcile.js";
+import { PhaseRunner } from "../cards/phase-runner.js";
 import { PhaseStore } from "../cards/phase-store.js";
 import { CardStore } from "../cards/store.js";
 import {
@@ -85,6 +86,7 @@ export interface ThreadHostOptions {
   /** The operator's name and email for a commit; undefined when they are not known. */
   identity?: () => Promise<CommitIdentity | undefined>;
   onThreadsChanged?: () => void;
+  onRolloutSending?: (active: boolean) => void;
 }
 
 const reason = (error: unknown, fallback: string) =>
@@ -332,6 +334,22 @@ export function openThreadHost(options: ThreadHostOptions) {
     );
     const reconciler = new SyncTemplateReconciler(cards, cardExec);
     const mergeReconciler = new MergePrReconciler(cards, cardExec);
+    const runner =
+      phasesEnabled && options.exec
+        ? new PhaseRunner(
+            phaseStore,
+            cards,
+            cardExec,
+            cardAbort.signal,
+            () => options.onThreadsChanged?.(),
+            options.onRolloutSending,
+          )
+        : undefined;
+    const phaseAdmission = runner && {
+      phaseCharges: () => runner.charges(latestPhase()),
+      hold: (card: Parameters<PhaseRunner["holdSingle"]>[0]) =>
+        runner.holdSingle(card, latestPhase()),
+    };
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
     };
@@ -339,18 +357,53 @@ export function openThreadHost(options: ThreadHostOptions) {
       mergeReconciler.reconcileCard(id).catch(reportCardError);
     let wake = Promise.resolve();
     let phaseReads = Promise.resolve();
-    const reconcileRolloutPhases = () => {
+    let rolloutReadGeneration = 0;
+    const reconcileRolloutPhases = (latest = latestPhase) => {
       if (cardAbort.signal.aborted || (!phasesEnabled && !phaseStore.hasCommittedReads())) return;
       phaseReads = phaseReads
         .then(async () => {
-          await reconcilePhases(phaseStore, cardExec, latestPhase, cardAbort.signal);
+          await reconcilePhases(
+            phaseStore,
+            cardExec,
+            latest,
+            cardAbort.signal,
+            (evidence, phase, plan) => runner?.observe(evidence, phase, plan),
+          );
           if (!cardAbort.signal.aborted) settleEndedPhases();
         })
         .catch(reportCardError);
       return phaseReads;
     };
-    const reconcileAll = (covered?: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage) => {
+    const reconcileAll = (
+      covered?: CommittedSweepCoverage,
+      coveredMerge?: MergeSweepCoverage,
+      scoped = false,
+    ) => {
       if (cardAbort.signal.aborted) return;
+      if (runner && (scoped || covered || coveredMerge)) {
+        const generation = ++rolloutReadGeneration;
+        const saved = options.savedSweep();
+        const latest = () =>
+          generation === rolloutReadGeneration ? phaseEvidence(saved) : undefined;
+        wake = wake
+          .then(async () => {
+            await phaseReads;
+            await runner.afterRead(
+              latest,
+              async () => {
+                await reconciler.reconcileAll(covered);
+                await mergeReconciler.reconcileAll();
+                if (coveredMerge && !cardAbort.signal.aborted)
+                  releaseCoveredMergeLanes(cards, coveredMerge);
+              },
+              options.env.SPI_CODE_SYNC_TEMPLATE !== "0",
+            );
+            if (!cardAbort.signal.aborted) settleEndedPhases();
+          })
+          .catch(reportCardError);
+        return wake;
+      }
+      if (scoped) return reconcileRolloutPhases();
       const reconciled = Promise.all([
         reconcileRolloutPhases(),
         reconciler.reconcileAll(covered).catch(reportCardError),
@@ -384,6 +437,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                   request,
                 ),
               execute: syncTemplateSender({
+                ...phaseAdmission,
                 cards,
                 exec: cardExec,
                 lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
@@ -403,6 +457,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                       fork: Parameters<typeof mergePrTool>[1],
                     ) => mergePrTool({ cards, latest: options.savedSweep }, fork, request),
                     execute: mergePrSender({
+                      ...phaseAdmission,
                       cards,
                       exec: cardExec,
                       lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
@@ -652,6 +707,11 @@ export function openThreadHost(options: ThreadHostOptions) {
         options.onThreadsChanged?.();
       },
       reconcileRolloutPhases,
+      needsRolloutRead: () => runner?.needsRead(latestPhase()) ?? false,
+      pauseRolloutForQuit() {
+        phaseStore.pauseSending();
+        options.onThreadsChanged?.();
+      },
       rollouts(threadId: string): ThreadRollouts {
         const thread = engine.list().find(({ id }) => id === threadId)?.thread;
         const empty = { threadId, boards: [], sync: false, merge: false };

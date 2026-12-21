@@ -165,7 +165,14 @@ export class ThreadEngine<Tool> {
 
   transactCards<T>(
     write: (
-      emit: (event: CardEvent | (PhaseEvent & { threadId: string }), note?: string) => void,
+      emit: (
+        event:
+          | CardEvent
+          | ((PhaseEvent | Extract<JournalEntry, { type: "thread.note" }>) & {
+              threadId: string;
+            }),
+        note?: string,
+      ) => void,
     ) => T,
   ): T {
     this.assertOpen();
@@ -174,7 +181,7 @@ export class ThreadEngine<Tool> {
     let result: T;
     try {
       result = write((entry, note) => {
-        const id = entry.type === "phase.changed" ? entry.threadId : entry.card.threadId;
+        const id = "threadId" in entry ? entry.threadId : entry.card.threadId;
         if (!this.hasThread(id)) return;
         if (entry.type === "phase.changed") {
           const { threadId: _, ...phase } = entry;
@@ -186,6 +193,10 @@ export class ThreadEngine<Tool> {
                 : [phase],
             ),
           );
+        } else if (entry.type === "thread.note") {
+          const text = this.redactor.text(entry.text).trim();
+          if (!text) throw new Error("Thread note text is required");
+          events.push(...this.journal.append(id, [{ type: entry.type, kind: entry.kind, text }]));
         } else events.push(...this.journal.append(id, [entry]));
       });
       this.db.exec("COMMIT");

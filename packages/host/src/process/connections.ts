@@ -17,11 +17,16 @@ export function attachHostConnections(
   connect: (port: TransferredPort) => void,
   log: (message: string) => void,
   stopThreadRuntime?: () => void,
+  pauseRollout?: () => void,
 ): void {
   let current: TransferredPort | undefined;
   parent.on("message", ({ data, ports }) => {
     if (stopThreadRuntime && ports.length === 0 && data === stopThreadRuntimeMessage) {
       stopThreadRuntime();
+      return;
+    }
+    if (pauseRollout && ports.length === 0 && data === "pause-rollout-for-quit") {
+      pauseRollout();
       return;
     }
     const parsed = parseMessage(data);

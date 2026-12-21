@@ -80,6 +80,7 @@ function harness() {
     app,
     BrowserWindow,
     clipboard: { writeText: vi.fn(async () => {}) },
+    dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) },
     ipcMain,
     Menu: {
       getApplicationMenu: () => ({ items: [{ submenu: { insert: vi.fn() } }] }),
@@ -88,6 +89,7 @@ function harness() {
     MenuItem: class {},
     nativeTheme: { shouldUseDarkColors: false },
     powerMonitor: new EventEmitter(),
+    powerSaveBlocker: { start: vi.fn(() => 23), stop: vi.fn() },
     shell: { openExternal: vi.fn(async () => {}) },
     utilityProcess: { fork: vi.fn(() => host) },
     loadFile,
@@ -122,6 +124,46 @@ afterEach(async () => {
   for (const module of smokeModules) vi.doUnmock(module);
   if (electron.current) await rm(electron.current.directory, { recursive: true, force: true });
 });
+
+it.each(["0", "1"])(
+  "gates the quit prompt and sleep blocker on a live phase dispatch, flag %s",
+  async (flag) => {
+    vi.stubEnv("SPI_CODE_ROLLOUT_PHASES", flag);
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron fixture.");
+    const { createDesktop } = await import("./start.js");
+    const onError = vi.fn();
+    const handles = await createDesktop({ smoke: false, proof: false, onError }).start();
+    if (!handles) throw new Error("Missing desktop fixture.");
+    handles.startHost();
+    const quit = () => current.app.emit("before-quit", { preventDefault: vi.fn() });
+    current.host.emit("message", { type: "rollout-sending", active: true });
+    if (flag === "0") {
+      quit();
+      await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+      expect(current.powerSaveBlocker.start).not.toHaveBeenCalled();
+      expect(current.dialog.showMessageBox).not.toHaveBeenCalled();
+    } else {
+      expect(current.powerSaveBlocker.start).toHaveBeenCalledWith("prevent-app-suspension");
+      current.host.emit("message", { type: "rollout-sending", active: false });
+      expect(current.powerSaveBlocker.stop).toHaveBeenCalledWith(23);
+      current.host.emit("message", { type: "rollout-sending", active: true });
+      quit();
+      await vi.waitFor(() => expect(current.dialog.showMessageBox).toHaveBeenCalledOnce());
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(current.host.kill).not.toHaveBeenCalled();
+      current.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
+      quit();
+      await vi.waitFor(() =>
+        expect(current.host.postMessage).toHaveBeenCalledWith("pause-rollout-for-quit"),
+      );
+      expect(current.host.kill).not.toHaveBeenCalled();
+      current.host.emit("message", "rollout-paused-for-quit");
+      await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+    }
+    expect(onError).not.toHaveBeenCalled();
+  },
+);
 
 it("keeps every renderer limit when the start function builds a fake BrowserWindow", async () => {
   const { createDesktop } = await import("./start.js");

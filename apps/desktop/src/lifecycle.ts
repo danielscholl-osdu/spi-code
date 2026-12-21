@@ -59,6 +59,7 @@ export function createLifecycle(
     stopHost(): Promise<void>;
     dispose(): void;
     onError(error: unknown): void;
+    confirmQuit?(): Promise<boolean>;
     onQuitStart?(): void;
     prepareInstall?(): InstallUpdate | undefined;
     onInstallError?(error: unknown): void;
@@ -79,6 +80,7 @@ export function createLifecycle(
   let sessionEndPending = false;
   let stopped = false;
   let shutdown: Promise<void> | undefined;
+  let confirming: Promise<void> | undefined;
   const noteAppUse = () => {
     sessionEndPending = false;
   };
@@ -147,21 +149,33 @@ export function createLifecycle(
   };
   app.on("second-instance", open);
   app.on("activate", open);
+  const requestQuit = (mode: "quit" | "restart", update?: InstallUpdate) => {
+    if (!options.confirmQuit || ending) return quit(mode, update);
+    confirming ??= options
+      .confirmQuit()
+      .then(async (confirmed) => {
+        if (confirmed && !ending) await quit(mode, update);
+      })
+      .finally(() => {
+        confirming = undefined;
+      });
+    return confirming;
+  };
   const quitForSession = () => void quit("session").catch(options.onError);
   app.on("before-quit", (event) => {
     if (stopped) return;
     event.preventDefault();
-    void quit(sessionEndPending ? "session" : "quit").catch(options.onError);
+    void (sessionEndPending ? quit("session") : requestQuit("quit")).catch(options.onError);
   });
   return {
     open,
-    quit: () => quit("quit"),
+    quit: () => requestQuit("quit"),
     ending: () => ending,
     markSessionEnd,
     noteAppUse,
     restart(install: InstallUpdate) {
       if (ending) return false;
-      void quit("restart", install).catch(options.onError);
+      void requestQuit("restart", install).catch(options.onError);
       return true;
     },
     setWindow(value: DesktopWindow) {
