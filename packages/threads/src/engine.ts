@@ -353,6 +353,17 @@ export class ThreadEngine<Tool> {
     });
   }
 
+  cancelHostTurns(): void {
+    for (const [id, running] of this.running) {
+      if (!running.host || running.turn.outcome !== "running") continue;
+      try {
+        this.finish(id, running, { outcome: "cancelled", reason: "host-interrupted" });
+      } finally {
+        this.abort(running, "host-interrupted");
+      }
+    }
+  }
+
   settle(id: string): boolean {
     this.assertOpen();
     const timeline = this.get(id);
@@ -765,7 +776,7 @@ export class ThreadEngine<Tool> {
     running.approvals.clear();
   }
 
-  private abort(running: RunningTurn, reason: "operator" | "shutdown"): void {
+  private abort(running: RunningTurn, reason: "operator" | "shutdown" | "host-interrupted"): void {
     this.releaseApprovals(running);
     running.controller.abort(reason);
   }

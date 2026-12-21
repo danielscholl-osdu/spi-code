@@ -14,6 +14,7 @@ type Snapshot = {
   stored?: PhaseReadResult["phase"];
   plan?: PhasePlan;
   mergeDisabled?: true;
+  blocked?: string;
 };
 
 type FailedStop = Extract<PhaseStop, { code: "main-failed" | "pr-failed" }>;
@@ -53,9 +54,10 @@ export function rolloutHostFacts(events: readonly ThreadEvent[]) {
     .map(({ text, kind }) => ({ text: text.slice(0, 400), kind }));
 }
 
-function stateWords({ view, stored }: Snapshot): string {
+function stateWords({ view, stored, blocked }: Snapshot): string {
   if (view?.status) return `${view.status.word} · ${view.status.text}`;
   if (view?.end) return view.end.words;
+  if (blocked) return blocked;
   if (stored?.state === "not-approved")
     return `${cardName(stored.card.kind)} is waiting for your approval. Nothing is sent.`;
   return view?.sidebar ?? "Rollout not read.";
@@ -102,6 +104,7 @@ export function rolloutToolOffers(
     (kind: PhaseStartCard["kind"]): Effect =>
     ({ threadId }, snapshot) => {
       const { view, stored, plan } = snapshot;
+      if (snapshot.blocked) return { text: stateWords(snapshot), reason: snapshot.blocked };
       if (kind === "merge" && snapshot.mergeDisabled)
         return {
           text: stateWords(snapshot),
@@ -140,6 +143,7 @@ export function rolloutToolOffers(
         return {
           text: stateWords(snapshot),
           view,
+          ...(snapshot.blocked ? { reason: snapshot.blocked } : {}),
           plan:
             plan && view?.count !== "not read"
               ? {
@@ -162,7 +166,8 @@ export function rolloutToolOffers(
       "read_run_log",
       "Read",
       "Read bounded diagnostics from failed jobs at the current stops.",
-      async ({ signal }, { view, plan }) => {
+      async ({ signal }, { blocked, view, plan }) => {
+        if (blocked) return `No failed-job log was read. ${blocked}`;
         const status = view?.status?.word;
         if (status === "Not read" || status === "Reconnecting")
           return "GitHub was not read. No failed-job log was read.";
@@ -219,6 +224,7 @@ export function rolloutToolOffers(
       "Pause an active phase on the operator's request; never sends or releases a send.",
       ({ threadId }, snapshot) => {
         const { view } = snapshot;
+        if (snapshot.blocked) return { text: stateWords(snapshot), reason: snapshot.blocked };
         if (!view?.phaseId || !view.status?.buttons.includes("pause"))
           return !snapshot.stored || snapshot.stored.state === "not-approved"
             ? "No active phase to pause."

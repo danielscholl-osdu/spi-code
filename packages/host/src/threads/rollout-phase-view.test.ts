@@ -5,10 +5,13 @@ import type { PhaseReadResult, PhaseStartCard } from "@spi-code/contracts";
 import { type JobDetail, type PhasePlan, RecordingExec, type RolloutFork } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
+import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
+import { phaseEvidence } from "../cards/phase-evidence.js";
 import { readRolloutJobLog, rolloutToolOffers } from "../tools/rollout-phases.js";
 import { SPI_RESULT_BYTE_BUDGET, spiToolProvider } from "../tools/spi-reads.js";
 import {
   type PhaseViewInput,
+  type PhaseViewSource,
   phaseViews,
   rolloutPhaseView,
   templateCommit,
@@ -1123,6 +1126,7 @@ describe("the phase source", () => {
   const source = (
     by: string,
     threads = [{ id: "th1", thread: { scope: "template", rollout: SHA } }],
+    overrides: Partial<PhaseViewSource> = {},
   ) =>
     phaseViews({
       savedSweep: () => undefined,
@@ -1133,7 +1137,8 @@ describe("the phase source", () => {
         blocksSettlement: () => true,
         otherRollout: () => false,
         readAfterReturn: () => true,
-        reopenedAt: () => undefined,
+        returning: () => false,
+        isQuitting: () => false,
         appPause: () => undefined,
       } as never,
       project: () => ({ plan: plan({ word: "paused" }), stops: [], crons: undefined }),
@@ -1155,12 +1160,70 @@ describe("the phase source", () => {
           },
         ] as never,
       threads: () => threads as never,
+      ...overrides,
     });
 
   it("reads who paused from the thread's own phase lines", () => {
     expect(source("dscholl").view("th1", SHA)?.sidebar).toBe("Paused · by you");
     expect(source("You").view("th1", SHA)?.sidebar).toBe("Paused · by you");
+    expect(source("Copilot").view("th1", SHA)?.sidebar).toBe("Paused · by Copilot");
     expect(source("SPI Code").view("th1", SHA)?.sidebar).toBe("Paused · was closed");
+  });
+
+  it("uses Deliver waits only after the return has been reconciled", () => {
+    const { sweep } = syncTemplateFixture();
+    const target = phaseEvidence(sweep)?.model?.target;
+    if (!target) throw new Error("Missing rollout target fixture.");
+    let returning = false;
+    let paused = false;
+    let waitsOn = [
+      { service: "legal", stage: true },
+      { service: "storage", stage: false },
+    ];
+    const store = {
+      latest: () => "p1",
+      read: () => ({ ...stored, commit: target, state: paused ? "paused" : "active" }),
+      blocksSettlement: () => true,
+      otherRollout: () => false,
+      readAfterReturn: () => true,
+      returning: () => returning,
+      isQuitting: () => false,
+      appPause: () => undefined,
+    } as never;
+    const views = source("Copilot", undefined, {
+      store,
+      savedSweep: () => sweep,
+      project: () => ({
+        plan: plan({ word: paused ? "paused" : "delivering", waitsOn }),
+        stops: [],
+        crons: undefined,
+      }),
+    });
+    const read = () => views.view("th1", target.sha);
+    expect(read()?.status).toMatchObject({
+      word: "Working",
+      text: expect.stringContaining("waiting on 1 more"),
+    });
+    returning = true;
+    expect(read()).toMatchObject({
+      count: "not read",
+      status: { word: "Reconnecting", working: false },
+    });
+    paused = true;
+    expect(read()?.status).toMatchObject({ word: "Paused", working: false, buttons: ["end"] });
+    expect(read()?.status?.text).not.toContain("still reading");
+    waitsOn = [{ service: "storage", stage: true }];
+    returning = false;
+    expect(read()?.status).toMatchObject({
+      word: "Paused",
+      text: "by Copilot · nothing more is sent · still reading 1 fork.",
+      buttons: ["resume", "end"],
+    });
+    paused = false;
+    expect(read()?.status).toMatchObject({
+      word: "Working",
+      text: "1 syncing or in checks · sends the next when they pass.",
+    });
   });
 
   it("gives the sidebar a row for each rollout thread only", () => {

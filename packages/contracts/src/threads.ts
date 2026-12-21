@@ -91,8 +91,8 @@ const message = z.strictObject({
   reasoningEffort: ReasoningEffortSchema.optional(),
 });
 const outcome = z.enum(["completed", "failed", "stopped", "cancelled"]);
-const interruption = z.enum(["restart", "shutdown"]);
-const cancellation = z.enum(["restart", "shutdown", "operator", "turn-ended", "refused-tool"]);
+const interruption = z.enum(["restart", "shutdown", "host-interrupted"]);
+const cancellation = interruption.or(z.enum(["operator", "turn-ended", "refused-tool"]));
 const unknown = z.literal("not known");
 const summaryFields = {
   id,
