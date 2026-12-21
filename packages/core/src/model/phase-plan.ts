@@ -838,6 +838,9 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     const decision = decisions.get(target.service);
     return decision?.reason && decision.alive && !held.has(target.service) ? [target.service] : [];
   })) : undefined;
+  if (displayWaits) for (const wait of waits)
+    if (named.has(wait.service) || wait.service === singleFirst?.service)
+      displayWaits.add(wait.service);
   if (displayWaits && singleFirst && watching(singleFirst.service)) {
     displayWaits.add(singleFirst.service);
   }

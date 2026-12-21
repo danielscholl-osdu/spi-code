@@ -3492,6 +3492,11 @@ function agreeFork(at: number, kind: AgreeKind, name = `svc${at}`): RolloutFork 
       return fork(target, { nextSync: "nothing" });
   }
 }
+function withActiveSync(value: RolloutFork): RolloutFork {
+  if (!value.phaseEvidence) throw new Error(`Missing phase evidence for ${value.service}`);
+  value.phaseEvidence = { ...value.phaseEvidence, sync: "active" };
+  return value;
+}
 function agreeRead(spec: AgreeCase) {
   const forks = spec.forks.map((f) => ({
     ...f,
@@ -4011,6 +4016,48 @@ it.each([
   }
   const view = ctx.host.rollouts(ctx.input.threadId).phase;
   expect(`${view?.status?.word} · ${view?.status?.text}`).toBe(words);
+});
+
+it("shows seed 92's active sync beside the send still waiting", async () => {
+  const storage = withActiveSync(agreeFork(1, "green", "storage"));
+  const { host, threadId, phaseId } = await agreeHost({
+    forks: [agreeFork(0, "needs", "search"), storage],
+    stage: "deliver",
+  });
+  if (!phaseId) throw new Error("Missing phase.");
+  host.phases.recordIntent(phaseId, "search", {
+    ...delivery(targets[0].repo),
+    intentAt: now,
+  });
+  host.phases.recordResult(phaseId, "search", {
+    state: "sent",
+    receipt: { exitCode: 0, sendEndedAt: now + 1 },
+  });
+  host.phases.recordIntent(phaseId, "storage", {
+    ...delivery(targets[1].repo),
+    intentAt: now,
+  });
+  host.phases.recordResult(phaseId, "storage", {
+    state: "applied",
+    receipt: { exitCode: 0, sendEndedAt: now + 1 },
+  });
+  const status = host.rollouts(threadId).phase?.status;
+  expect(`${status?.word} · ${status?.text}`).toBe(
+    "Working · 1 syncing or in checks · waiting on 1 more · sends the next when they pass.",
+  );
+});
+
+it("shows seed 86's merged active syncs instead of Waiting on GitHub", async () => {
+  const first = withActiveSync(agreeFork(0, "green", "svc0"));
+  const third = withActiveSync(agreeFork(2, "green", "svc2"));
+  const { host, threadId } = await agreeHost({
+    forks: [first, agreeFork(1, "needs", "svc1"), third, agreeFork(3, "approved", "svc3")],
+    stage: "deliver",
+  });
+  const status = host.rollouts(threadId).phase?.status;
+  expect(`${status?.word} · ${status?.text}`).toBe(
+    "Working · 2 syncing or in checks · sends the next when they pass.",
+  );
 });
 
 it("agrees with the host: Plan rollout after an ended rollout opens a new thread and sends nothing", async () => {
