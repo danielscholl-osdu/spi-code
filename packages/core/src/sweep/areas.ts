@@ -7,6 +7,7 @@ import { type FleetFileReader, type FleetFiles, type FleetView, fleetView, readF
 import { parseGithub } from "../collect/github-parse.js";
 import { CLOSED_ISSUE_PAGE, GITHUB_LIST_SOURCE, githubListKey, readGithub } from "../collect/github-read.js";
 import { jobsKey, settledJobReads, readJob, readLifecycle, readRunJobs } from "../collect/lifecycle.js";
+import { readMainRepair } from "../collect/main-repair.js";
 import { readRadar } from "../collect/radar.js";
 import { ReleaseReader } from "../collect/releases.js";
 import { readApprovals, readForkRuns } from "../collect/runs.js";
@@ -320,7 +321,11 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
     const result = await readForkRuns(gh, ctx);
     const retained = retain(result.data, facts.runs.data, result.reads, reads.runs ?? [], (r) => r.source);
     for (const [repo, entry] of Object.entries(retained.data)) {
-      if (retained.reads.some((r) => r.source === repo && r.failure)) continue;
+      const read = retained.reads.find((r) => r.source === repo && r.object === "fork-runs");
+      if (!read || read.failure) continue;
+      const repair = await readMainRepair(gh, ctx, repo, entry, read, facts.github, reads.github);
+      if (repair.proof) entry.mainRepair = repair.proof;
+      result.reads.push(...repair.reads);
       const cut = new Set<string>();
       const readJobs = async (run: typeof entry.main[number], listingOnly = false) => {
         const key = jobsKey(run);

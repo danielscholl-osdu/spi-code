@@ -28,6 +28,25 @@ export interface RawRun {
   run_attempt: number;
 }
 
+const mainPage = z.object({
+  total: z.int().nonnegative(),
+  runs: z.array(z.object({
+    id: z.int().positive(),
+    name: z.string(),
+    path: z.string(),
+    event: z.string(),
+    status: z.string(),
+    conclusion: z.string().nullable(),
+    created_at: z.iso.datetime(),
+    updated_at: z.iso.datetime(),
+    head_branch: z.string().nullable(),
+    head_sha: z.string().regex(/^[0-9a-f]{40}$/),
+    display_title: z.string(),
+    html_url: z.string(),
+    run_attempt: z.int().positive(),
+  })),
+});
+
 export function toRun(r: RawRun): RunFact {
   return {
     id: r.id, name: r.name, path: r.path, event: r.event, status: r.status,
@@ -65,15 +84,19 @@ function combine(parts: readonly ReadCompleteness[]): ReadCompleteness {
 
 // A recency window is complete when the API returned all it was asked for; a paged
 // read (`window` undefined) is complete only when every run was read.
-async function runs(gh: Gh, path: string, window?: number) {
+async function runs(gh: Gh, path: string, window?: number, strictMain = false) {
   const byId = new Map<number, RunFact>();
   let total = 0;
   let wanted = 0;
   for (let page = 1; ; page++) {
-    const result = await gh.rest<{ total: number; runs: RawRun[] }>(
+    const raw = await gh.rest<{ total: number; runs: RawRun[] }>(
       `${path}${page === 1 ? "" : `&page=${page}`}`,
       RUN_JQ,
     );
+    const result = strictMain ? mainPage.parse(raw) : raw;
+    if (strictMain && result.runs.length > Math.min(window ?? result.total, result.total)) {
+      throw new Error("Main run page exceeded its reported size");
+    }
     total = result.total;
     for (const r of result.runs) byId.set(r.id, toRun(r));
     wanted = window === undefined ? total : Math.min(window, total);
@@ -147,6 +170,13 @@ export async function readRolloutForkRuns(
   return output;
 }
 
+export const mainRunsPath = (repo: string) =>
+  `repos/${repo}/actions/workflows/validate.yml/runs?branch=main&event=push&per_page=5`;
+
+export function readMainRuns(gh: Gh, repo: string) {
+  return runs(gh, mainRunsPath(repo), 5, true);
+}
+
 export async function readTemplateRuns(
   gh: Gh, repo: string, ctx: CoreContext,
 ): Promise<Read<RunFact[]>> {
@@ -175,7 +205,7 @@ export async function readForkRuns(
         runs(gh, `${base}/workflows/sync.yml/runs?per_page=10`, 10),
         runs(gh, `${base}/workflows/${SYNC_TEMPLATE_WORKFLOW}/runs?per_page=5`, 5),
         runs(gh, `${base}/workflows/cascade.yml/runs?per_page=5`, 5),
-        runs(gh, `${base}/workflows/validate.yml/runs?branch=main&event=push&per_page=5`, 5),
+        runs(gh, mainRunsPath(f.repo), 5),
       ]);
       data[f.repo] = {
         sync: sync.data, template: template.data, cascade: cascade.data, main: main.data,

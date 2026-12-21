@@ -7,7 +7,6 @@ import type { ForkRuns, JobDetail, PastPrFact, RunFact, TemplateChange } from ".
 import { type Judgement, judgeRun, type OrderRule } from "../rollout.js";
 import { failedJobs, type RerunJudgement, rerunRule } from "./rerun-rule.js";
 import { names, stamp, timeClause } from "../util.js";
-import { classifyPr } from "./attribution.js";
 import { type ForkBorrow, forkBorrow, type ReleaseState } from "./borrow.js";
 import { latestChecks } from "./checks.js";
 import {
@@ -38,6 +37,7 @@ import {
   settleMerge,
 } from "./settled.js";
 import type { TemplateReviewPosition } from "./template-proof.js";
+import { latestTemplateMerge } from "./verified.js";
 
 export type RolloutPhase = "ready" | "rolling" | "stopped" | "done";
 // What the one primary button does next.
@@ -92,7 +92,7 @@ export interface RolloutFork {
   // Its open template-sync PR carries the target.
   carries: boolean;
   onTarget: boolean;
-  // The template-sync merge this fork's main runs on, and the main run it started.
+  // The template-sync merge and the main run that shows its outcome.
   merged?: { at: string; number: number; url: string };
   mainRun?: RunFact;
   // What the fork's latest merge in the campaign has proved: absent when it owes nothing.
@@ -211,12 +211,6 @@ const VALIDATION = "Validation";
 
 function cell(text: string, tone: CellTone, url?: string, note?: string): Cell {
   return { text, tone, ...(url ? { url } : {}), ...(note ? { note } : {}) };
-}
-
-function lastMerge(past: readonly PastPrFact[] | undefined): PastPrFact | undefined {
-  return (past ?? [])
-    .filter((p) => p.mergedAt && classifyPr(p) === "template")
-    .sort((a, b) => Date.parse(b.mergedAt as string) - Date.parse(a.mergedAt as string))[0];
 }
 
 function lastGoodBefore(runs: ForkRuns | undefined, at: string): RolloutFork["lastGood"] {
@@ -439,6 +433,7 @@ export function buildRollout(input: {
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
+  repairs?: Record<string, { head: string | undefined; read: boolean }>;
   // Whether each fork's past PRs came from a read that finished and returned every node.
   historyRead?: Record<string, boolean>;
   // The past PRs each fork's history read returned, in place of its line's when given.
@@ -486,7 +481,7 @@ export function buildRollout(input: {
       !row.prsIncomplete &&
       (!t.nextSyncProjection || prediction?.state === "nothing");
     const past = input.past && row.repo in input.past ? input.past[row.repo] : line?.past;
-    const merge = lastMerge(past);
+    const merge = latestTemplateMerge(past);
     const borrow = input.borrows?.[row.repo] ?? forkBorrow(undefined, undefined);
     const recent =
       !!merge?.mergedAt && now.getTime() - Date.parse(merge.mergedAt) <= STOP_WINDOW_MS;
@@ -500,12 +495,14 @@ export function buildRollout(input: {
             ...(merge.mergeSha ? { sha: merge.mergeSha } : {}),
           }
         : undefined;
+    const repair = input.repairs?.[row.repo];
     const judged = campaign
       ? settleMerge({
           merge: campaign,
           runs: forkRuns,
           runsRead: input.runsRead?.[row.repo] ?? forkRuns !== undefined,
           borrow,
+          ...(repair ? { repair: { ...repair, marker: row.marker } } : {}),
           now,
         })
       : undefined;
@@ -529,14 +526,14 @@ export function buildRollout(input: {
       : found;
     observedMerge.set(row.repo, merge?.mergedAt);
     const run = settle && "run" in settle ? settle.run : undefined;
-    const jobs = run ? forkRuns?.mainRunJobs?.[String(run.id)] : undefined;
+    const jobs = settle?.state === "red" ? forkRuns?.mainRunJobs?.[String(settle.run.id)] : undefined;
     const failed = failedJobs(jobs);
     const rerun =
-      run?.status === "completed" && run.conclusion === "failure" && failed.length > 0
+      settle?.state === "red" && settle.run.conclusion === "failure" && failed.length > 0
         ? rerunRule({
-            attempt: run.attempt,
+            attempt: settle.run.attempt,
             jobs,
-            complete: !forkRuns?.mainJobsCut?.includes(`${run.id}#${run.attempt}`),
+            complete: !forkRuns?.mainJobsCut?.includes(`${settle.run.id}#${settle.run.attempt}`),
             deployable: !input.held,
           })
         : undefined;
@@ -545,7 +542,7 @@ export function buildRollout(input: {
     const gates = heldGates(row);
     const complete = !!run && !forkRuns?.mainJobsCut?.includes(`${run.id}#${run.attempt}`);
     const mainFail: FailureEvidence | undefined =
-      recent && run?.status === "completed" && run.conclusion === "failure"
+      recent && settle?.state === "red" && run?.conclusion === "failure"
         ? mainEvidence({ run, jobs, rerun, complete })
         : run && run.status !== "completed" && run.attempt > 1
           ? { kind: "rerunning", runId: run.id }
@@ -573,8 +570,9 @@ export function buildRollout(input: {
           ? { ...mainFail.record, ...(row.marker ? { target: row.marker } : {}) }
           : undefined;
     const evidence = proved ? undefined : prFail ?? mainFail;
-    const settledAfter = (at: string) =>
-      settle?.state === "settled" && !!merge?.mergedAt && Date.parse(merge.mergedAt) > Date.parse(at);
+    const settledAfter = (stop: StopRecord) =>
+      settle?.state === "settled" && !(settle.repairedFrom && stop.where === "PR" && row.pr) &&
+      !!merge?.mergedAt && Date.parse(merge.mergedAt) > Date.parse(stop.at);
     // A red merge can have raised a stop even before the campaign start. Read its own settlement.
     const greenRerun =
       kept?.where === "main" &&
@@ -585,10 +583,15 @@ export function buildRollout(input: {
       pastCovers(past, Date.parse(campaign.at), input.historyRead?.[row.repo] ?? true) &&
       judged?.state === "settled" &&
       judged.how === "green" &&
+      !judged.repairedFrom &&
       judged.run?.id === kept.run &&
       judged.run.attempt > 1 &&
       Date.parse(judged.at) > Date.parse(kept.at);
-    const stopCleared = kept && (settledAfter(kept.at) || greenRerun);
+    const greenRepair =
+      kept?.where === "main" && !!kept.target && row.marker === kept.target &&
+      judged?.state === "settled" && judged.repairedFrom?.id === kept.run &&
+      Date.parse(judged.at) > Date.parse(kept.at);
+    const stopCleared = kept && (settledAfter(kept) || greenRerun || greenRepair);
     const greenFix =
       carries &&
       !!row.pr &&
@@ -823,13 +826,15 @@ export function buildRollout(input: {
             f.settle.state === "held"
               ? f.settle.reason
               : f.settle.state === "red"
-                ? unreadFailure.has(f.service) ? "failed jobs not read" : "main run red"
+                ? f.settle.repairUnread ? "later main repair proof not read" :
+                  unreadFailure.has(f.service) ? "failed jobs not read" : "main run red"
                 : f.settle.why === "running"
                   ? "main run running"
                   : f.settle.why === "filtered"
                     ? "path-filtered push inside the grace"
                     : "main run not started",
-          ...((f.settle.state === "held" && f.settle.atLeast) || unreadFailure.has(f.service)
+          ...((f.settle.state === "held" && f.settle.atLeast) ||
+            (f.settle.state === "red" && f.settle.repairUnread) || unreadFailure.has(f.service)
             ? { atLeast: true as const }
             : {}),
         }]
@@ -1055,7 +1060,7 @@ export function buildRollout(input: {
     released: forks.filter((f) => f.released).length,
     ...(forks.some((f) => f.release === "unread") ? { releasedAtLeast: true as const } : {}),
     rerunsUsed: forks
-      .filter((f) => f.onTarget && (f.mainRun?.attempt ?? 1) > 1)
+      .filter((f) => f.onTarget && ((f.settle?.state === "settled" ? f.settle.repairedFrom : undefined)?.attempt ?? f.mainRun?.attempt ?? 1) > 1)
       .map((f) => f.service),
     schedule: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
