@@ -7,7 +7,7 @@ import {
   RolloutProgressSchema,
   type ViewSnapshot,
 } from "@spi-code/contracts";
-import type { ThreadEngine } from "@spi-code/threads";
+import type { ThreadEngine, ThreadSummary } from "@spi-code/threads";
 
 export const ROLLOUT_SCOPE = "template";
 
@@ -15,14 +15,20 @@ export const rolloutTitle = (sha: string) => `Rollout ${sha.slice(0, 7)}`;
 
 type Engine = Pick<ThreadEngine<unknown>, "list" | "create">;
 
+/** Whether this is an open thread for the rollout commit. */
+export function isOpenRolloutThread(
+  { id, thread, status }: ThreadSummary,
+  sha: string,
+  excluding?: string,
+) {
+  return (
+    id !== excluding && thread.rollout === sha && status !== "Settled" && status !== "Can't be read"
+  );
+}
+
 /** The rollout's one open thread for a template commit; settled history stays filed. */
 export function rolloutThread(engine: Engine, sha: string): string {
-  const found = engine
-    .list()
-    .find(
-      ({ thread, status }) =>
-        thread.rollout === sha && status !== "Settled" && status !== "Can't be read",
-    );
+  const found = engine.list().find((thread) => isOpenRolloutThread(thread, sha));
   return (
     found?.id ?? engine.create({ scope: ROLLOUT_SCOPE, title: rolloutTitle(sha), rollout: sha })
   );
