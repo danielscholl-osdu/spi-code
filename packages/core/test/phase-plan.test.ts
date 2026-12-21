@@ -559,18 +559,27 @@ describe("B: dispositions", () => {
     expect(sends(value)).toEqual([]);
   });
 
-  test("B4 a newer PR is not open in the old rollout, but a newer main holds the old commit", () => {
+  test("B4 a PR built on a later commit no fork takes carries the rollout", () => {
+    const value = input([firstGreen(), mergeFork("a", { headMarker: "equivalent" })], "merge", [
+      "a",
+    ]);
+    value.model.head = { sha: "equivalent" };
+    expect(planRolloutPhase(value).counts.open).toBe(1);
+    expect(sends(value)).toEqual(["a"]);
+    const delivery = input([mergeFork("a", { headMarker: "equivalent" })]);
+    expect(reason(delivery, "a")).toEqual({ code: "already-open" });
+  });
+
+  test("B4 after a newer target lands, only a PR that has it leaves the old rollout", () => {
     const value = input(
       [
         fork("first", { ...firstGreen().phaseEvidence, mainMarker: newer.sha }),
         mergeFork("a", { headMarker: newer.sha }),
-        mergeFork("b"),
+        mergeFork("b", { headMarker: "equivalent" }),
       ],
       "merge",
       ["a", "b"],
     );
-    expect(planRolloutPhase(value).counts.open).toBe(1);
-    expect(reason(value, "a")).toEqual({ code: "other-commit", marker: newer.sha });
     value.model.target = newer;
     value.phase.newer = "finish-first";
     expect(planRolloutPhase(value).counts).toMatchObject({ green: 1, open: 1, taking: 2 });

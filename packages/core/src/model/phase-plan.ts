@@ -173,8 +173,10 @@ function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRollout
   const markerIndex = pr?.headMarker ? template.history.indexOf(pr.headMarker) : -1;
   const markerRank = markerIndex >= 0 ? markerIndex : pr?.headMarker
     ? template.ahead?.[pr.headMarker] : undefined;
-  const newerPr = markerRank !== undefined &&
-    markerRank < template.history.indexOf(phase.commit.sha);
+  // Commits past the phase's that no fork takes leave core's target alone; a PR built on one still carries it.
+  const nextTarget = template.history.indexOf(model.target.sha);
+  const newerPr = retargeted && markerRank !== undefined &&
+    (nextTarget < 0 ? markerRank < template.history.indexOf(phase.commit.sha) : markerRank <= nextTarget);
   const carries = !newerPr && carriesTemplateTarget(template, pr?.headMarker);
   const checks = pr && checksOf(pr);
   const merge = data?.latestMerge;
