@@ -10360,173 +10360,136 @@
             "todo": {
               "rows": [
                 {
-                  "kind": "fork",
-                  "name": "partition",
+                  "kind": "group",
+                  "name": "12 forks",
                   "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #220",
-                    "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:03:42Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "entitlements",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #123",
-                    "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:11:20Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "legal",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #66",
-                    "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:11:14Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "schema",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #81",
-                    "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:13:54Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "file",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #93",
-                    "url": "https://github.com/Azure/osdu-spi-file/pull/93",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:10:29Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "storage",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:08:35Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "indexer",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:07:07Z"
+                  "tone": "behind",
+                  "status": "checks passed · review not read · merges after partition settles · rollout not read · merge ordering not read",
+                  "since": "2026-11-06T08:03:42Z",
+                  "links": "12 PRs",
+                  "members": [
+                    {
+                      "service": "partition",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #220",
+                        "url": "https://github.com/Azure/osdu-spi-partition/pull/220",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "entitlements",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #123",
+                        "url": "https://github.com/Azure/osdu-spi-entitlements/pull/123",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "legal",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #66",
+                        "url": "https://github.com/Azure/osdu-spi-legal/pull/66",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "schema",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #81",
+                        "url": "https://github.com/Azure/osdu-spi-schema/pull/81",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "file",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #93",
+                        "url": "https://github.com/Azure/osdu-spi-file/pull/93",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "storage",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #61",
+                        "url": "https://github.com/Azure/osdu-spi-storage/pull/61",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "indexer",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #61",
+                        "url": "https://github.com/Azure/osdu-spi-indexer/pull/61",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "workflow",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #51",
+                        "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "indexer-queue",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #61",
+                        "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "unit",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #43",
+                        "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "crs-catalog",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #43",
+                        "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
+                        "kind": "pr"
+                      }
+                    },
+                    {
+                      "service": "crs-conversion",
+                      "version": "5398e93",
+                      "link": {
+                        "label": "PR #30",
+                        "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
+                        "kind": "pr"
+                      }
+                    }
+                  ]
                 },
                 {
                   "kind": "fork",
                   "name": "search",
                   "version": "5398e93",
-                  "tone": "not-read",
+                  "tone": "behind",
                   "link": {
                     "label": "PR #61",
                     "url": "https://github.com/Azure/osdu-spi-search/pull/61",
                     "kind": "pr"
                   },
-                  "status": "not read · merges after storage, indexer · merges after partition settles",
+                  "status": "checks passed · review not read · merges after storage, indexer · merges after partition settles · rollout not read · merge ordering not read",
                   "since": "2026-11-06T08:17:26Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "workflow",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #51",
-                    "url": "https://github.com/Azure/osdu-spi-workflow/pull/51",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:15:40Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "indexer-queue",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #61",
-                    "url": "https://github.com/Azure/osdu-spi-indexer-queue/pull/61",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:04:55Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "unit",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #43",
-                    "url": "https://github.com/Azure/osdu-spi-unit/pull/43",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:11:54Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "crs-catalog",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #43",
-                    "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/43",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:12:11Z"
-                },
-                {
-                  "kind": "fork",
-                  "name": "crs-conversion",
-                  "version": "5398e93",
-                  "tone": "not-read",
-                  "link": {
-                    "label": "PR #30",
-                    "url": "https://github.com/Azure/osdu-spi-crs-conversion/pull/30",
-                    "kind": "pr"
-                  },
-                  "status": "not read · merges after partition settles",
-                  "since": "2026-11-06T08:13:48Z"
                 },
                 {
                   "kind": "release",

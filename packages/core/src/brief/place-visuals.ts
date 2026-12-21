@@ -13,6 +13,7 @@ import type { Model } from "../model/index.js";
 import type { AlertGroup } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { verifiedForks } from "../model/verified.js";
+import { templateMergeRolloutReads } from "../model/template-merge.js";
 import { carriesTemplateTarget, templatePosition } from "../model/template.js";
 import type { SweepReads } from "../sweep/sweeper.js";
 import { horizonWaitServices } from "./horizon.js";
@@ -551,10 +552,12 @@ export function rolloutVisual({
         at: model.template.target.at,
       }
     : undefined;
+  const mergeReads = templateMergeRolloutReads(facts, context, reads);
   const drawn = templateTimeline({
     rollout: model.rollout,
     template: model.template,
     facts: facts.template.data,
+    mergeReads,
     current: new Set(
       forks.filter(({ stage }) => stage === "current" || stage === "verified").map(({ service }) => service),
     ),

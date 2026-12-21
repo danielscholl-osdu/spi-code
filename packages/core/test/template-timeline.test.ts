@@ -6,11 +6,20 @@ import { describe, expect, test } from "vitest";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
 import { headVersion } from "../src/brief/rollout.js";
 import { TIMELINE_NODES, templateTimeline } from "../src/brief/template-timeline.js";
+import { ROLLOUT_PATH } from "../src/collect/fleet.js";
 import { TEMPLATE_REPO } from "../src/config.js";
 import type { PrFact, RunFact, TemplateChange, TemplateFacts } from "../src/facts.js";
 import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
 import type { TemplateModel, TemplateRow } from "../src/model/template.js";
-import { capturedLiveFacts, liveModel, required } from "./live-template.js";
+import { templateMergeRolloutHolds } from "../src/model/template-merge.js";
+import {
+  capturedLiveFacts,
+  githubEvidence,
+  LIVE_NOW,
+  liveContext,
+  liveModel,
+  required,
+} from "./live-template.js";
 
 const sha = (name: string) => name.padEnd(40, "0");
 const SYNCED = { dirs: [".github/template-workflows"], files: [] };
@@ -157,7 +166,12 @@ function build(
     })),
     ...over.template,
   } as unknown as TemplateModel;
-  return templateTimeline({ rollout, template, facts: "facts" in over ? over.facts : history() });
+  return templateTimeline({
+    rollout,
+    template,
+    facts: "facts" in over ? over.facts : history(),
+    mergeReads: { model: true, order: true },
+  });
 }
 
 const shape = (built: ReturnType<typeof build>) =>
@@ -397,6 +411,7 @@ describe("the timeline", () => {
         ],
       } as unknown as TemplateModel,
       facts: history(),
+      mergeReads: { model: true, order: true },
       current: new Set(["one", "two", "gone"]),
     });
     expect(shape(built)).toEqual(["v2.0.0", sha("c").slice(0, 7), "latest current=2 forks"]);
@@ -572,9 +587,35 @@ describe("Next move", () => {
     entry.fork.mergeHolds = [{ reason, unread }];
     const row = build([entry.fork], { rows: [entry.row] }).todo.rows[0];
     expect(row?.verb).toBeUndefined();
+    expect(row?.tone).toBe("behind");
     expect(row?.status).toContain(reason);
-    expect(row?.status).not.toContain("mergeability not read");
-    if (unread) expect(row?.status).toContain("not read");
+    expect(row?.status).toContain("mergeability not read");
+    if (unread) expect(row?.status).not.toMatch(/^not read/);
+  });
+
+  test("an unread rollout hold keeps Review and the checks words on a read fork", () => {
+    const entry = open(
+      "one",
+      1,
+      ["checks running: Validation", "needs review", "mergeability not read"],
+      "2026-12-18T22:00:00Z",
+    );
+    entry.fork.mergeHolds = [{ reason: "merge ordering not read", unread: true }];
+    const row = build([entry.fork], { rows: [entry.row] }).todo.rows[0];
+    expect(row).toMatchObject({
+      tone: "behind",
+      status: "review required · checks running · merge ordering not read",
+      hover: "mergeability not read",
+    });
+    expect(row?.verb).toBe("Review");
+  });
+
+  test("a stopped unread fork has the shared rollout not read hold", () => {
+    const stopped = fork("one", "Stopped", "v2", { unread: true });
+    expect(templateMergeRolloutHolds(stopped, { model: true, order: true })).toContainEqual({
+      reason: "rollout not read",
+      unread: true,
+    });
   });
 
   test.each([{ gates: [] }, { gates: ["mergeability not read"] }])(
@@ -764,7 +805,29 @@ test("the live 10 December rollout projects a timeline and rows the contract acc
   const [docs, target, pin, ...older] = chain.changes;
   template.sinceRelease = [docs, target].map(required);
   template.releases = [{ tag: "v2.0.0", changes: [required(pin), ...older, marker] }];
-  const visual = required(rolloutVisual({ model: liveModel(facts), facts }));
+  facts.fleet = {
+    at: LIVE_NOW.toISOString(),
+    data: { rollout: null, vars: {} },
+  };
+  const reads = {
+    github: githubEvidence(facts),
+    fleet: [
+      {
+        source: TEMPLATE_REPO,
+        object: ROLLOUT_PATH,
+        observedAt: LIVE_NOW.toISOString(),
+        completeness: { kind: "complete" as const },
+      },
+    ],
+  };
+  const visual = required(
+    rolloutVisual({
+      model: liveModel(facts),
+      facts,
+      reads,
+      context: liveContext,
+    }),
+  );
   const projection = TemplateProjectionSchema.parse(visual.projection);
   expect(
     projection.timeline?.nodes.map(({ kind, label, groups }) => [

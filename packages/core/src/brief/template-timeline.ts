@@ -4,8 +4,11 @@
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { PrFact, TemplateChange, TemplateFacts } from "../facts.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
+import {
+  type TemplateMergeRolloutReads,
+  templateMergeRolloutHolds,
+} from "../model/template-merge.js";
 import { consequenceOf, type TemplateModel, type TemplateRow } from "../model/template.js";
-import { templateMergeRolloutHolds } from "../model/template-merge.js";
 import { plural, short } from "../util.js";
 import { VERIFY_WORDS, verifyWait } from "./rollout.js";
 
@@ -355,17 +358,16 @@ const UNASKED = "mergeability not read";
 interface PrRead {
   status: string;
   verb?: Verb;
-  notRead?: true;
   /** What the move's rows share: the move's own words and its checks word. */
   words?: string;
   /** Holds beyond the move's words. */
   holds?: string[];
 }
 
-function prRead(fork: RolloutFork): PrRead {
+function prRead(fork: RolloutFork, reads: TemplateMergeRolloutReads): PrRead {
   if (!fork.carries)
     return { status: fork.note?.startsWith("PR carries") ? fork.note : "PR carries an older template" };
-  const rolloutHolds = templateMergeRolloutHolds(fork);
+  const rolloutHolds = templateMergeRolloutHolds(fork, reads);
   const gates = fork.gates;
   const checks = CHECKS.find(([matches]) => gates.some(matches))?.[1] ?? "checks passed";
   const review = gates.find((gate) => REVIEW[gate]);
@@ -378,14 +380,7 @@ function prRead(fork: RolloutFork): PrRead {
     ...(fork.merge.text === "env" ? ["environment held"] : []),
   ];
   const reviewWords = review ? REVIEW[review] : "approved";
-  const visible = rest.filter((gate) => gate !== UNASKED);
-  const status = [checks, reviewWords, ...visible].join(" · ");
-  if (rolloutHolds.some(({ unread }) => unread))
-    return {
-      status: ["not read", ...new Set(visible)].join(" · "),
-      notRead: true,
-      holds: rest,
-    };
+  const status = [checks, reviewWords, ...rest].join(" · ");
   if (review === "needs review" && (checks === "checks passed" || checks === "checks running"))
     return { status, verb: "Review", words: `${reviewWords} · ${checks}`, holds: rest };
   if (!review && checks === "checks passed" && rest.every((gate) => gate === UNASKED))
@@ -397,7 +392,11 @@ function prRead(fork: RolloutFork): PrRead {
 const runLink = (url: string | undefined, label: string): Link | undefined =>
   url ? { kind: "run", label, url } : undefined;
 
-function forkRow(one: Standing, rollout: RolloutModel | undefined): TodoRow {
+function forkRow(
+  one: Standing,
+  rollout: RolloutModel | undefined,
+  reads: TemplateMergeRolloutReads,
+): TodoRow {
   const { fork, row, tone } = one;
   const version = one.marker === undefined ? undefined : short(one.marker);
   const base = { kind: "fork" as const, name: one.service, ...(version ? { version } : {}) };
@@ -436,15 +435,13 @@ function forkRow(one: Standing, rollout: RolloutModel | undefined): TodoRow {
     };
   }
   if (fork.pr) {
-    const read = prRead(fork);
-    const hover = read.holds?.filter((hold) => hold === UNASKED).join(" · ");
+    const read = prRead(fork, reads);
     return {
       ...base,
-      tone: read.notRead ? "not-read" : "behind",
+      tone: "behind",
       status: read.status,
       link: prLink(fork.pr),
       ...(row?.pr ? { since: row.pr.createdAt } : {}),
-      ...(hover ? { hover } : {}),
     };
   }
   const syncing = fork.validation.tone === "run";
@@ -510,7 +507,7 @@ function behindRow({ node, read, members }: Behind, first: TodoRow): TodoRow {
   const since = members.flatMap(({ row }) => (row.since ? [row.since] : [])).sort()[0];
   const version = node ?? first.version;
   const listed = members.map(({ row, holds }) => {
-    const note = verb ? noteOf(holds) : holds.filter((hold) => hold === UNASKED).join(" · ");
+    const note = verb ? noteOf(holds) : "";
     return {
       service: row.name,
       ...(row.version ? { version: row.version } : {}),
@@ -544,19 +541,20 @@ function todoOf(
   template: TemplateModel,
   standings: readonly Standing[],
   nodeOf: (service: string) => string | undefined,
+  reads: TemplateMergeRolloutReads,
 ): TemplateTodo {
   const rows: TodoRow[] = [];
   // Forks behind from one node of the line with the same move, or else the same words, are one row that opens.
   const behind = new Map<string, Behind>();
   for (const one of standings) {
     if (one.tone === "current") continue;
-    const row = forkRow(one, rollout);
+    const row = forkRow(one, rollout, reads);
     if (row.tone !== "behind") {
       rows.push(row);
       continue;
     }
     const node = nodeOf(one.service);
-    const read = one.fork?.pr ? prRead(one.fork) : undefined;
+    const read = one.fork?.pr ? prRead(one.fork, reads) : undefined;
     const said = read?.verb ? [read.verb, read.words] : [row.status, row.opens ?? ""];
     const key = [node ?? row.version, ...said, row.link?.kind ?? ""].join("\0");
     const group = behind.get(key) ?? { node, read, members: [] };
@@ -592,6 +590,7 @@ export function templateTimeline(input: {
   rollout: RolloutModel | undefined;
   template: TemplateModel;
   facts: TemplateFacts | undefined;
+  mergeReads: TemplateMergeRolloutReads;
   /** With no rollout under way, the forks a current read proved on the template. */
   current?: ReadonlySet<string>;
 }): { timeline?: TemplateTimeline; todo: TemplateTodo } {
@@ -611,5 +610,8 @@ export function templateTimeline(input: {
     timeline?.nodes.find(({ groups }) =>
       groups.some(({ forks }) => forks.some((fork) => fork.service === service)),
     )?.label;
-  return { ...(timeline ? { timeline } : {}), todo: todoOf(rollout, template, standings, nodeOf) };
+  return {
+    ...(timeline ? { timeline } : {}),
+    todo: todoOf(rollout, template, standings, nodeOf, input.mergeReads),
+  };
 }

@@ -79,27 +79,28 @@ const REVIEW = [
   "indexer",
   "search",
 ];
-const FORKS = [...REVIEW, ...UNREAD];
 
-it("names every fork held by unread rollout evidence without placing unread GitHub forks", async () => {
+it("names the 5 forks not read on the Template tab, each its own row and none of them placed", async () => {
   const place = await mount(unread, "#engineering-system");
-  expect(place.notRead).toEqual(FORKS);
-  expect(place.behind).toEqual([]);
+  expect(place.notRead).toEqual(UNREAD);
+  expect(place.behind).toEqual(REVIEW.filter((fork) => fork !== "search"));
   expect(place.current.filter((fork) => fork && UNREAD.includes(fork))).toEqual([]);
   if (place.timeline) expect(place.offLine).toEqual(UNREAD);
 });
 
-it("names unread rollout evidence even when every fork's GitHub reads are present", async () => {
+it("draws no fork as not read when every fork is read", async () => {
   const place = await mount(november6, "#engineering-system");
-  expect(place.notRead).toEqual(FORKS);
+  expect(place.notRead).toEqual([]);
   expect(place.offLine).toEqual([]);
-  expect(place.behind).toEqual([]);
+  expect(place.behind).toEqual([...REVIEW, ...UNREAD].filter((fork) => fork !== "search"));
 });
 
 it("keeps a fork on 7d269b5 whose main is red out of current, on a row of its own", async () => {
   const place = await mount(unverified, "#engineering-system");
   expect(place.failed).toEqual(["legal"]);
   expect(place.current).not.toContain("legal");
-  expect(place.behind).toEqual(FORKS.filter((fork) => !/^(partition|legal|search)$/.test(fork)));
+  expect(place.behind).toEqual(
+    [...REVIEW, ...UNREAD].filter((fork) => !/^(partition|legal|search)$/.test(fork)),
+  );
   expect(place.notRead).toEqual([]);
 });

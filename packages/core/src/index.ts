@@ -56,8 +56,11 @@ export * from "./model/template.js";
 export {
   evaluateTemplateMerge,
   projectTemplateMerges,
+  templateMergeRolloutHolds,
+  templateMergeRolloutReads,
   type TemplateMergeBinding,
   type TemplateMergeInput,
+  type TemplateMergeRolloutReads,
 } from "./model/template-merge.js";
 export {
   assessTemplateProofs,

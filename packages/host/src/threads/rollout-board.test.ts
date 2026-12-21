@@ -142,13 +142,15 @@ function fixture(projectionContext = context) {
         (item) => item.repo === repo,
       ),
     );
-  const tabRow = (service = "crs-catalog") => {
-    const model = buildModel(facts, now, { reads }, projectionContext);
+  const tabRow = (
+    service = "crs-catalog",
+    visualModel = buildModel(facts, now, { reads }, projectionContext),
+  ) => {
     const visual = placesOf({
       readings: [],
       items: [],
       areas: [],
-      source: { model, facts, reads, context: projectionContext },
+      source: { model: visualModel, facts, reads, context: projectionContext },
     }).find(({ place }) => place === "engineering")?.visual;
     if (visual?.kind !== "rollout") throw new Error("Template projection is incomplete");
     const projection = TemplateProjectionSchema.parse(visual.projection);
@@ -760,6 +762,7 @@ describe("thread rollout boards", () => {
     "retained template head",
   ] as const)("cannot merge with %s", (missing) => {
     const f = fixture();
+    const visualModel = buildModel(f.facts, now, { reads: f.reads }, context);
     const model =
       missing === "retained template head"
         ? buildModel(f.facts, now, { reads: f.reads }, context)
@@ -787,6 +790,13 @@ describe("thread rollout boards", () => {
       bindingHolds: [{ reason, unread: true }],
     });
     expectNotRead(f.row());
+    if (missing === "missing model") {
+      expect(() => f.tabRow("crs-catalog")).toThrow("Template projection is incomplete");
+    } else {
+      const tab = f.tabRow("crs-catalog", visualModel);
+      expect(tab.verb).toBeUndefined();
+      expect(tab.status).toContain(reason);
+    }
   });
 
   it.each([
@@ -804,6 +814,9 @@ describe("thread rollout boards", () => {
       bindingHolds: [{ reason: "merge ordering not read", unread: true }],
     });
     expectNotRead(f.row());
+    const tab = f.tabRow();
+    expect(tab.verb).toBeUndefined();
+    expect(tab.status).toContain("merge ordering not read");
   });
 
   it("uses the ordering source the sweep read when an unused local path is configured", () => {

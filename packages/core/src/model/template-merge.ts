@@ -56,12 +56,14 @@ function freshProofRead(reads: readonly ReadRecord[], object: string, now: numbe
   return freshObject(reads, TEMPLATE_REPO, object, now);
 }
 
+export interface TemplateMergeRolloutReads {
+  model: boolean;
+  order: boolean;
+}
+
 export function templateMergeRolloutHolds(
   fork: RolloutFork | undefined,
-  reads: { model: boolean; order: boolean } = {
-    model: !!fork && !fork.unread && fork.stage !== "Not read",
-    order: true,
-  },
+  reads: TemplateMergeRolloutReads,
 ): RolloutFork["mergeHolds"] {
   const holds = [...(fork?.mergeHolds ?? [])];
   if (!reads.model || !fork || fork.unread || fork.stage === "Not read")
@@ -400,6 +402,19 @@ function orderingRead(facts: Facts, context: CoreContext, reads: SweepReads, now
   );
 }
 
+export function templateMergeRolloutReads(
+  facts: Facts,
+  context: CoreContext,
+  reads: SweepReads,
+  now = context.clock.now().getTime(),
+): TemplateMergeRolloutReads {
+  return {
+    model: facts.github.error === undefined && facts.template.error === undefined &&
+      freshObject(reads.github ?? [], "github", TEMPLATE_REPO, now),
+    order: orderingRead(facts, context, reads, now),
+  };
+}
+
 export function projectTemplateMerges(
   facts: Facts,
   context: CoreContext,
@@ -410,9 +425,7 @@ export function projectTemplateMerges(
   const github = facts.github.data;
   const proofs = facts.template.error === undefined ? facts.template.data?.proofs : undefined;
   const proofReads = reads.template ?? [];
-  const orderRead = orderingRead(facts, context, reads, now);
-  const modelRead = facts.github.error === undefined && facts.template.error === undefined &&
-    freshObject(reads.github ?? [], "github", TEMPLATE_REPO, now);
+  const rolloutReads = templateMergeRolloutReads(facts, context, reads, now);
   const rolloutForks = new Map(model.rollout?.forks.map((fork) => [fork.repo, fork]));
   const forks = context.fleet.forks.map(({ repo, id: service }) => {
     const repository = github?.repos[repo];
@@ -466,10 +479,7 @@ export function projectTemplateMerges(
         ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
         : undefined;
       const rollout = rolloutForks.get(fork.repo);
-      const rolloutHolds = templateMergeRolloutHolds(rollout, {
-        model: modelRead,
-        order: orderRead,
-      });
+      const rolloutHolds = templateMergeRolloutHolds(rollout, rolloutReads);
       const evaluated = evaluateTemplateMerge({
         repo: fork.repo, pr, proof, proofReads, now,
         prRead: fork.listRead ? fork.prRead : undefined,
