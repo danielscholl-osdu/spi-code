@@ -737,7 +737,10 @@ it.each([
   expect(host.phases.attempt(card.id, "search")?.state).toBe(row.expected);
 });
 
-it("releases an unknown delivery when a scoped read proves a later sync PR and idle run lane", async () => {
+it.each([
+  { sweep: "after", expected: "applied" },
+  { sweep: "before", expected: "unknown" },
+])("counts a scoped read only with a full sweep $sweep the send", async ({ sweep, expected }) => {
   let host = await open();
   const { card } = ready(host.phases, thread(host.engine));
   host.phases.recordIntent(card.id, "search", intent);
@@ -746,7 +749,7 @@ it("releases an unknown delivery when a scoped read proves a later sync PR and i
   const started = clock + 1;
   const read = evidence(
     [fork(target, { pr: openPr(target.repo, 1, baseline, newer.sha) })],
-    clock - 10_000,
+    sweep === "after" ? started : clock - 10_000,
     started,
     newer,
   );
@@ -770,7 +773,7 @@ it("releases an unknown delivery when a scoped read proves a later sync PR and i
     },
   };
   await reconcilePhases(host.phases, readsNothing, () => scoped, signal);
-  expect(host.phases.attempt(card.id, "search")?.state).toBe("applied");
+  expect(host.phases.attempt(card.id, "search")?.state).toBe(expected);
 });
 
 it("reconciles past an unreadable intent", async () => {
@@ -819,6 +822,16 @@ it("refreshes the last-seen clock when the reconcile pass has no GitHub read", a
   now += 10 * 60_000;
   host = await open();
   expect(host.phases.read(card.id)?.state).toBe("active");
+});
+
+it("leaves the last-seen clock alone while the flag is off", async () => {
+  let host = await open();
+  const { card } = ready(host.phases, thread(host.engine));
+  host = await open(false);
+  now += 40 * 60_000;
+  await reconcilePhases(host.phases, readsNothing, () => undefined, signal);
+  host = await open();
+  expect(host.phases.read(card.id)?.state).toBe("paused");
 });
 
 it("cannot queue or commit a send once its thread is settled, even before restart", async () => {

@@ -76,6 +76,17 @@ export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: 
     read.completeness.kind === "complete";
   const prs = facts.github.data?.lists?.[repo]?.pullRequests.read;
   if (!complete(prs)) return false;
+  // A scoped read omits dispatched runs, so only a full sweep after the send can show one.
+  const start = Date.parse(facts.sweep?.at ?? "");
+  const end = start + (facts.sweep?.ms ?? 0);
+  const within = (read: Parameters<typeof complete>[0]) => {
+    if (!complete(read)) return false;
+    const observed = Date.parse(read.observedAt);
+    return observed >= start && observed <= end && observed <= +evidence.now;
+  };
+  const fork = reads.github?.find((r) => r.object === repo && r.source === "github");
+  const runs = reads.runs?.find((r) => r.source === repo && r.object === "fork-runs");
+  if (!(start > sendEnded) || !within(runs)) return false;
   const scope = evidence.schedule.read;
   if (scope && prs.observedAt === scope.at) {
     const started = Date.parse(scope.at);
@@ -83,19 +94,7 @@ export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: 
       scope.forks[repo]?.readAt === scope.at && started > sendEnded && started <= +evidence.now
     );
   }
-  // Full-sweep GitHub records timestamp completion, not the start of the request.
-  const start = Date.parse(facts.sweep?.at ?? "");
-  const end = start + (facts.sweep?.ms ?? 0);
-  const fork = reads.github?.find((r) => r.object === repo && r.source === "github");
-  const runs = reads.runs?.find((r) => r.source === repo && r.object === "fork-runs");
-  return (
-    start > sendEnded &&
-    [fork, prs, runs].every((r) => {
-      if (!complete(r)) return false;
-      const observed = Date.parse(r.observedAt);
-      return observed >= start && observed <= end && observed <= +evidence.now;
-    })
-  );
+  return within(fork) && within(prs);
 }
 
 export function currentPhasePlan(

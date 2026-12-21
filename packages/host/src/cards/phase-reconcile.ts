@@ -18,7 +18,7 @@ export async function reconcilePhases(
   signal: AbortSignal,
 ) {
   if (signal.aborted) return;
-  store.markSeen();
+  if (store.enabled) store.markSeen();
   for (const { phaseId, service } of store.unresolved()) {
     if (signal.aborted) return;
     try {
