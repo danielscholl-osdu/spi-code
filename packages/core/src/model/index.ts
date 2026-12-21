@@ -4,6 +4,7 @@
 export { workflowFailure } from "./workflow-failure.js";
 
 import { isStoppedFork } from "@spi-code/contracts";
+import { mainRepairRead } from "../collect/main-repair.js";
 import { LANE_DEPLOYMENT_PAGE, type ServiceDef, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { DeploymentFact, DeploymentRead, Facts } from "../facts.js";
@@ -258,6 +259,10 @@ export function buildModel(
     runsRead: Object.fromEntries(
       forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
     ),
+    repairs: Object.fromEntries(forks.map(({ repo }) => [repo, {
+      head: repos[repo]?.head?.sha,
+      read: facts.github.error === undefined && !!history[repo]?.read && mainRepairRead(opts.reads?.runs, repo, facts.sweep?.at),
+    }])),
     historyRead: Object.fromEntries(forks.map(({ repo }) => [repo, !!history[repo]?.read])),
     past: Object.fromEntries(forks.map(({ repo }) => [repo, history[repo]?.rows])),
     releases: Object.fromEntries(

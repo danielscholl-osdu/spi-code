@@ -265,6 +265,17 @@ export interface RunHistory {
   complete: boolean;
 }
 
+export interface MainRepair {
+  head: string;
+  marker: string;
+  mergeSha: string;
+  mergeRun: number;
+  mergeAttempt: number;
+  run: number;
+  attempt: number;
+  sha: string;
+}
+
 export interface ForkRuns {
   history?: { sync: RunHistory; template: RunHistory; main?: RunHistory };
   sync: RunFact[];
@@ -273,6 +284,7 @@ export interface ForkRuns {
   // A cut cascade list cannot establish that no run started.
   cascadeReadAt?: string | null;
   main: RunFact[];
+  mainRepair?: MainRepair;
   // Jobs of the completed main runs read, newest first, by run id.
   mainRunJobs?: Record<string, JobDetail[]>;
   // Run attempts ("id#attempt") whose job list was cut or failed to read.

@@ -1,0 +1,150 @@
+{
+  "merge": {
+    "number": 59,
+    "at": "2026-10-20T20:01:51Z",
+    "sha": "13ba9d3e6c8f16bc5b13a09478e694244daf0b11",
+    "url": "https://github.com/Azure/osdu-spi-file/pull/59"
+  },
+  "runs": {
+    "total": 2,
+    "runs": [
+      {
+        "id": 39494459962,
+        "name": "Validation",
+        "path": ".github/workflows/validate.yml",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "created_at": "2026-10-20T20:43:47Z",
+        "updated_at": "2026-10-20T21:01:57Z",
+        "head_branch": "main",
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "display_title": "Merge pull request #60 from Azure/release/upstream-20261020-200922",
+        "html_url": "https://github.com/Azure/osdu-spi-file/actions/runs/39494459962",
+        "run_attempt": 1
+      },
+      {
+        "id": 39488492320,
+        "name": "Validation",
+        "path": ".github/workflows/validate.yml",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "failure",
+        "created_at": "2026-10-20T20:01:54Z",
+        "updated_at": "2026-10-20T20:17:10Z",
+        "head_branch": "main",
+        "head_sha": "13ba9d3e6c8f16bc5b13a09478e694244daf0b11",
+        "display_title": "Merge pull request #59 from Azure/template-sync/20261020-194452",
+        "html_url": "https://github.com/Azure/osdu-spi-file/actions/runs/39488492320",
+        "run_attempt": 1
+      }
+    ]
+  },
+  "head": { "sha": "c3fef8439b9447574a7bb72a84369f93b577d54f" },
+  "comparison": {
+    "status": "ahead",
+    "ahead_by": 9,
+    "behind_by": 0,
+    "base_commit": { "sha": "13ba9d3e6c8f16bc5b13a09478e694244daf0b11" },
+    "merge_base_commit": { "sha": "13ba9d3e6c8f16bc5b13a09478e694244daf0b11" }
+  },
+  "marker": {
+    "encoding": "base64",
+    "content": "ODkzNTg2N2NjMjEyOWRjNmNiYzc0MTUzNzRmYzcxMmI5MTdiMjA2Mwo=\n"
+  },
+  "jobs": {
+    "total_count": 10,
+    "jobs": [
+      {
+        "id": 118875755324,
+        "name": "Check Initialization",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118875851271,
+        "name": "Check Paths",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118875851427,
+        "name": "Check Repository",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118875933411,
+        "name": "Java Build",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118878814828,
+        "name": "Docker Build",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118878814928,
+        "name": "Check Code Quality",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118881470767,
+        "name": "Docker Push",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118882487146,
+        "name": "Deploy Gate",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118882540511,
+        "name": "Deploy and Test",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 118884505870,
+        "name": "Validation Summary",
+        "run_id": 39494459962,
+        "run_attempt": 1,
+        "head_sha": "c3fef8439b9447574a7bb72a84369f93b577d54f",
+        "status": "completed",
+        "conclusion": "success"
+      }
+    ]
+  }
+}
