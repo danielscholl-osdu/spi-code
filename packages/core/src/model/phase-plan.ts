@@ -1,0 +1,595 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type { PrFact } from "../facts.js";
+import { FAILED_CONCLUSIONS, latestChecks, prVerdict } from "./checks.js";
+import { laneRoom } from "./lanes.js";
+import type { RolloutFork, RolloutModel } from "./rollout.js";
+import { currentValidation } from "./rollout-stop.js";
+import { firesBetween, toCrons } from "./schedule.js";
+import { pastCovers } from "./settled.js";
+import { carriesTemplateTarget, templatePosition } from "./template.js";
+
+export interface DeliveryTarget {
+  service: string;
+  repo: string;
+}
+
+export interface MergeTarget extends DeliveryTarget {
+  number: number;
+  headSha: string;
+}
+
+export type PhaseTarget = DeliveryTarget | MergeTarget;
+export type PhaseLedgerEntry =
+  | { state: "pending" | "sent" | "applied" | "failed" }
+  | { state: "left-out"; reason?: PhaseRetirement }
+  | { state: "unknown"; sentAt: string; url?: string };
+
+export type PhaseStop = DeliveryTarget & {
+  id: string;
+  at: string;
+  url?: string;
+} & (
+    | { code: "main-failed"; run: number }
+    | { code: "pr-failed"; run: number; number: number; headSha: string }
+    | { code: "step-limit"; step: "sync" | "checks" | "main"; number?: number }
+    | { code: "send-unknown" }
+  );
+
+export interface PhaseStepLimit extends DeliveryTarget {
+  id: string;
+  deadline: string;
+  step: "sync" | "checks" | "main";
+  number?: number;
+  url?: string;
+}
+
+export type StartedRolloutPhase = {
+  commit: { sha: string; at: string; label: string };
+  state: "not-approved" | "active" | "paused" | "finished" | "ended" | "superseded";
+  newer?: "finish-first";
+  ledger: Readonly<Record<string, PhaseLedgerEntry | undefined>>;
+  held?: readonly { service: string; stopId: string }[];
+  stops?: readonly PhaseStop[];
+  limits?: readonly PhaseStepLimit[];
+} & (
+  | { kind: "deliver"; targets: readonly DeliveryTarget[] }
+  | { kind: "merge"; targets: readonly MergeTarget[] }
+);
+
+// Structurally compatible with the scoped collector's RolloutReadFork.
+export interface ScheduledPhaseForkRead {
+  repo: string;
+  readAt: string | null;
+  scheduledRun: "ended" | "running" | "never started" | "not read";
+  checksEnded: boolean;
+}
+
+export interface PhasePlanInput {
+  model: RolloutModel | undefined;
+  phase: StartedRolloutPhase;
+  now: Date;
+  targetRead: boolean;
+  environment: "free" | "held" | "not-read";
+  otherRollout: false | { commit: string } | "not-read";
+  schedule: {
+    crons: readonly string[] | undefined;
+    currentReadAt?: string;
+    read?: { at: string; forks: Readonly<Record<string, ScheduledPhaseForkRead | undefined>> };
+  };
+}
+
+type NotRead = {
+  code: "not-read";
+  fact: "target" | "fleet" | "schedule" | "environment" | "other-rollout" |
+    "history" | "lanes" | "fork" | "ledger" | "prs" | "marker" | "checks" |
+    "review" | "mergeability" | "auto-merge";
+};
+
+type PhaseGate =
+  | NotRead
+  | { code: "inactive" | "paused" | "environment" }
+  | { code: "newer-commit"; sha: string }
+  | { code: "stopped"; stops: readonly PhaseStop[] }
+  | { code: "scheduled-sync"; at: string; forks: readonly string[] }
+  | { code: "other-rollout"; commit: string };
+
+export type PhaseRetirement =
+  | { code: "other-commit"; marker: string }
+  | { code: "new-head"; headSha: string }
+  | { code: "held"; forks: readonly string[] }
+  | { code: "closed" | "merged" | "on-commit" | "already-open" | "current" | "nothing-to-take" | "mirror" };
+
+type ForkReason =
+  | NotRead
+  | PhaseRetirement
+  | { code: "sent" | "applied" | "failed" | "left-out" | "unknown" }
+  | { code: "order" | "first" | "batch"; forks: readonly string[] }
+  | { code: "sync-active"; url?: string }
+  | { code: "sync-not-read" | "lane-busy" | "room" }
+  | { code: "needs-approval" | "approval-dismissed" | "changes-requested" | "auto-merge" | "draft" |
+      "conflicts" | "behind" | "merge-blocked" | "checks-running" | "checks-failed" };
+
+export type PhaseReason = PhaseGate | ForkReason;
+export type RolloutWord = "not-started" | "delivering" | "reviews" | "merging" |
+  "paused" | "stopped" | "held" | "done" | "ended" | "superseded";
+
+export interface PhasePlan {
+  send: PhaseTarget[];
+  waiting: {
+    target: PhaseTarget;
+    reason: PhaseReason;
+    retire?: PhaseRetirement;
+    pr?: { number: number; url: string };
+  }[];
+  word: RolloutWord;
+  gate?: PhaseGate;
+  stops: PhaseStop[];
+  finished: boolean;
+  counts: {
+    taking: number;
+    notRead: number;
+    green: number;
+    open: number;
+    approved: number;
+    toReview: number;
+    merged: number;
+    named: number;
+    namedOpen: number;
+    namedMerged: number;
+  };
+}
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const notRead = (fact: NotRead["fact"]): NotRead => ({ code: "not-read", fact });
+const hasHead = (target: PhaseTarget | undefined): target is MergeTarget =>
+  target !== undefined && "headSha" in target;
+type Verdict = ReturnType<typeof prVerdict> | "not-read";
+
+function checksOf(pr: PrFact): Verdict {
+  if (pr.checksCut) return "not-read";
+  const validation = currentValidation(pr);
+  const checks = validation
+    ? [...pr.checks.filter((c) => c.workflow !== "Validation"), ...validation.checks]
+    : pr.checks;
+  const jobs = latestChecks(checks).filter((c) => c.workflow);
+  if (jobs.some((c) => c.status === "COMPLETED" &&
+      !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? "") &&
+      !FAILED_CONCLUSIONS.has(c.conclusion ?? ""))) return "not-read";
+  return prVerdict({ ...pr, checks });
+}
+
+function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRolloutPhase) {
+  const data = fork.phaseEvidence;
+  const template = {
+    target: phase.commit,
+    history: model.phaseEvidence?.history ?? [],
+    ahead: model.phaseEvidence?.ahead,
+  };
+  const pos = templatePosition(template, data?.mainMarker);
+  const on = carriesTemplateTarget(template, data?.mainMarker);
+  const pr = data?.prsRead ? data.pr : undefined;
+  const prPos = templatePosition(template, pr?.headMarker);
+  const carries = carriesTemplateTarget(template, pr?.headMarker);
+  const checks = pr && checksOf(pr);
+  const merge = data?.latestMerge;
+  const since = Date.parse(phase.commit.at);
+  const campaign = merge && Date.parse(merge.at) >= since ? merge : undefined;
+  const historyRead = pastCovers(data?.past, since);
+  // The board may have moved on. Read core's result on the actual merge, not its new target's row.
+  const settlement = campaign && (
+    model.target.sha === phase.commit.sha ? fork.settle ?? data?.latestSettlement : data?.latestSettlement
+  );
+  const green = on && historyRead && settlement?.state === "settled";
+  const prediction = model.target.sha === phase.commit.sha ? data?.nextSync : undefined;
+  const mirror = fork.skip === "mirror";
+  const out = mirror ||
+    (data?.prsRead && (!pr || prPos !== undefined) && !carries && !campaign && historyRead &&
+      (prediction === "nothing" || (on && prediction === "stage")));
+  const member = out ? "out" : mirror || pos === undefined ? "not-read" :
+    campaign || carries || (data?.prsRead && prediction !== "unknown" && prediction !== "stale")
+      ? "in" : "not-read";
+  return {
+    fork, data, pos, on, pr, prPos, carries, checks, campaign, historyRead, settlement,
+    green, prediction, member,
+  } as const;
+}
+
+type Fork = ReturnType<typeof forkFacts>;
+
+function validationResult(pr: PrFact) {
+  if (pr.checksCut) return undefined;
+  const validation = currentValidation(pr);
+  if (!validation || validation.checks.some((c) => c.status !== "COMPLETED")) return undefined;
+  const failed = validation.checks.find((c) => FAILED_CONCLUSIONS.has(c.conclusion ?? ""));
+  return {
+    run: validation.runId,
+    failed,
+    passed: !failed && validation.checks.some((c) => c.conclusion === "SUCCESS") &&
+      validation.checks.every((c) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion ?? "")),
+  };
+}
+
+function stopsOf(
+  phase: StartedRolloutPhase,
+  forks: readonly Fork[],
+  named: ReadonlyMap<string, PhaseTarget>,
+  now: number,
+): PhaseStop[] {
+  const raised = new Map<string, PhaseStop>();
+  const add = (stop: PhaseStop) => {
+    const key = stop.code === "main-failed" ? `${stop.repo}:main:${stop.run}` :
+      stop.code === "pr-failed" ? `${stop.repo}:pr:${stop.number}:${stop.headSha}:${stop.run}` : stop.id;
+    const previous = raised.get(key);
+    if (!previous) raised.set(key, stop);
+    else if (Date.parse(stop.at) < Date.parse(previous.at)) raised.set(key, { ...previous, at: stop.at });
+  };
+  const byService = new Map(forks.map((f) => [f.fork.service, f]));
+  for (const stop of phase.stops ?? []) {
+    const fact = byService.get(stop.service);
+    if (stop.code === "main-failed" && fact?.green) continue;
+    if (stop.code === "pr-failed" && fact?.pr?.number === stop.number &&
+        fact.pr.headSha === stop.headSha && validationResult(fact.pr)?.passed) continue;
+    if (stop.code === "send-unknown" && phase.ledger[stop.service] &&
+        phase.ledger[stop.service]?.state !== "unknown") continue;
+    add(stop);
+  }
+  for (const f of forks) {
+    const { service, repo } = f.fork;
+    if (f.campaign && f.settlement?.state === "red") {
+      const { id: run, updatedAt: at, url } = f.settlement.run;
+      add({ service, repo, id: `${repo}:main:${run}`, code: "main-failed", at, run, url });
+    }
+    const target = named.get(service);
+    const pr = f.pr;
+    if (phase.state !== "active") continue;
+    if (!target || !pr || (hasHead(target)
+      ? target.number !== pr.number || target.headSha !== pr.headSha
+      : !f.carries)) continue;
+    const validation = validationResult(pr);
+    if (validation?.failed) {
+      const { run, failed } = validation;
+      add({
+        service, repo, id: `${repo}:pr:${pr.number}:${pr.headSha}:${run}`, code: "pr-failed",
+        at: failed.completedAt ?? pr.updatedAt, run, url: failed.url ?? pr.url,
+        number: pr.number, headSha: pr.headSha,
+      });
+    }
+  }
+  for (const { id, deadline, ...step } of phase.limits ?? []) {
+    if (now >= Date.parse(deadline)) add({ ...step, id, code: "step-limit", at: deadline });
+  }
+  for (const { service, repo } of named.values()) {
+    const entry = phase.ledger[service];
+    if (entry?.state === "unknown" && now - Date.parse(entry.sentAt) > 5 * MINUTE) {
+      add({
+        service, repo, id: `${repo}:unknown:${entry.sentAt}`, code: "send-unknown",
+        at: new Date(Date.parse(entry.sentAt) + 5 * MINUTE).toISOString(), url: entry.url,
+      });
+    }
+  }
+  return [...raised.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id));
+}
+
+function scheduledGate(input: PhasePlanInput, targets: readonly PhaseTarget[]): PhaseGate | undefined {
+  const { crons, read, currentReadAt } = input.schedule;
+  if (crons === undefined) return notRead("schedule");
+  if (crons.length === 0 || targets.length === 0) return undefined;
+  const parsed = toCrons(crons);
+  if (parsed.length !== crons.length) return notRead("schedule");
+  const slot = (now: number) => firesBetween(parsed, now - 9 * DAY, now + 30 * MINUTE + 1).at(-1);
+  const now = input.now.getTime();
+  const at = slot(now);
+  if (at === undefined) return notRead("schedule");
+  const readAt = Date.parse(read?.at ?? "");
+  const current = read && read.at === currentReadAt && at <= readAt && readAt <= now && slot(readAt) === at;
+  const waiting = targets.filter(({ repo }) => {
+    const row = current ? read.forks[repo] : undefined;
+    return !(row?.repo === repo && row.readAt === read?.at &&
+      row.scheduledRun === "ended" && row.checksEnded);
+  });
+  return waiting.length ? {
+    code: "scheduled-sync", at: new Date(at).toISOString(), forks: waiting.map((t) => t.service),
+  } : undefined;
+}
+
+function orderOf(model: RolloutModel | undefined, names: readonly string[]) {
+  const edges = new Map<string, Set<string>>();
+  for (const { service, after } of model?.ordering ?? []) {
+    const previous = edges.get(service) ?? new Set<string>();
+    for (const before of after) previous.add(before);
+    edges.set(service, previous);
+  }
+  return new Map(names.map((service) => {
+    const seen = new Set<string>();
+    const pending = [...edges.get(service) ?? []];
+    for (const before of pending) {
+      if (seen.has(before)) continue;
+      seen.add(before);
+      for (const next of edges.get(before) ?? []) pending.push(next);
+    }
+    return [service, [...seen]] as const;
+  }));
+}
+
+interface Admission {
+  reason?: PhaseReason;
+  alive?: boolean;
+  after?: readonly string[];
+  reserve?: boolean;
+  checkOrder?: boolean;
+  retire?: PhaseRetirement;
+}
+
+function retire(reason: PhaseRetirement, alive = false): Admission {
+  return { reason, retire: reason, alive };
+}
+
+function mergeHold(f: Fork, pr: PrFact): ForkReason | undefined {
+  if (pr.reviewDecision === "CHANGES_REQUESTED") return { code: "changes-requested" };
+  if (pr.reviewDecision === "REVIEW_REQUIRED") {
+    return { code: pr.reviewers?.latest.some((r) => r.state === "DISMISSED")
+      ? "approval-dismissed" : "needs-approval" };
+  }
+  if (f.data?.autoMerge === true) return { code: "auto-merge" };
+  if (pr.draft) return { code: "draft" };
+  if (pr.mergeState === "DIRTY") return { code: "conflicts" };
+  if (pr.mergeState === "BEHIND") return { code: "behind" };
+  if (f.checks === "red") return { code: "checks-failed" };
+  if (pr.mergeState && !["CLEAN", "UNKNOWN", "UNSTABLE"].includes(pr.mergeState))
+    return { code: "merge-blocked" };
+  if (f.checks === "pending") return { code: "checks-running" };
+  return undefined;
+}
+
+function localAdmission(
+  target: PhaseTarget,
+  f: Fork | undefined,
+  phase: StartedRolloutPhase,
+  heldBy: readonly string[],
+): Admission {
+  const entry = phase.ledger[target.service];
+  const watchingMain = !!f?.campaign && !f.green &&
+    f.settlement?.state !== "red" && f.settlement?.state !== "settled";
+  const watchingPr = !!f?.carries && f.checks !== "green" && f.checks !== "red";
+  if (heldBy.length) return retire({ code: "held", forks: heldBy });
+  if (entry?.state === "left-out" && entry.reason) return retire(entry.reason,
+    watchingMain || (entry.reason.code === "already-open" && (watchingPr || !f?.data?.prsRead)));
+  if (entry && entry.state !== "pending") {
+    const alive = entry.state === "unknown" || (
+      (entry.state === "sent" || entry.state === "applied") && !f?.green &&
+      (hasHead(target)
+        ? !f?.campaign || f.campaign.number !== target.number ||
+          f.settlement?.state === "pending" || f.settlement?.state === "held" || !f.settlement
+        : ((!f?.on && (f?.data?.sync !== "idle" || (!f.carries && entry.state === "sent"))) ||
+          (f?.carries && ["pending", "none", "not-read"].includes(f.checks ?? "none"))))
+    );
+    return { reason: { code: entry.state }, alive };
+  }
+  if (!f || f.fork.repo !== target.repo) return { reason: notRead("fork"), alive: true };
+  if (f.fork.skip === "mirror") return retire({ code: "mirror" });
+  const { data, pr } = f;
+  const past = data?.past?.find((p) => hasHead(target) && p.number === target.number);
+  if (hasHead(target) && pr?.number === target.number && pr.headSha !== target.headSha)
+    return retire({ code: "new-head", headSha: pr.headSha });
+  if (pr && (!hasHead(target) || pr.number === target.number) && f.prPos !== undefined &&
+      !f.carries && pr.headMarker) return retire({ code: "other-commit", marker: pr.headMarker });
+  if ((past?.closedAt && !past.mergedAt) || (hasHead(target) && pr?.number === target.number && pr.state === "CLOSED"))
+    return retire({ code: "closed" });
+  if ((hasHead(target) && ((past?.mergedAt && pr?.number !== target.number) ||
+      (pr?.number === target.number && pr.state === "MERGED"))) ||
+      (!hasHead(target) && f.campaign))
+    return retire({ code: "merged" }, watchingMain || (!f.campaign && !f.green));
+  if (!hasHead(target) && f.on && f.prediction === "stage" && f.member === "out")
+    return retire({ code: "current" });
+  if (f.on && data?.prsRead && (!hasHead(target) || (!f.carries && !pr) || f.green))
+    return retire({ code: "on-commit" }, watchingMain);
+  if (!hasHead(target) && f.carries) return retire({ code: "already-open" }, watchingPr);
+  if (f.member === "out") return retire({ code: "nothing-to-take" });
+
+  const knownHold = hasHead(target) && pr?.number === target.number ? mergeHold(f, pr) : undefined;
+  const unread = !entry ? notRead("ledger") :
+    !data?.prsRead || (hasHead(target) && pr?.number !== target.number) ? notRead("prs") :
+    f.pos === undefined || (pr && f.prPos === undefined) ? notRead("marker") :
+    f.fork.skip || f.prediction === "unknown" || f.prediction === "stale" ? notRead("fork") :
+    pr && (f.checks === "not-read" || f.checks === "none") ? notRead("checks") :
+    hasHead(target) && pr?.draftUnread ? notRead("prs") :
+    hasHead(target) && !["APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(pr?.reviewDecision ?? "")
+      ? notRead("review") :
+    hasHead(target) && data.autoMerge === undefined ? notRead("auto-merge") :
+    hasHead(target) && (!pr?.mergeState || ["UNKNOWN", "UNSTABLE"].includes(pr.mergeState))
+      ? notRead("mergeability") : undefined;
+  if (!hasHead(target) && data?.sync !== "idle") {
+    return { reason: unread ?? (data?.sync === "active"
+      ? { code: "sync-active", url: data.syncUrl } : { code: "sync-not-read" }), alive: true, checkOrder: !unread };
+  }
+  if (unread) return {
+    reason: unread,
+    alive: !knownHold || knownHold.code === "checks-running",
+    reserve: !knownHold,
+  };
+  return knownHold
+    ? { reason: knownHold, alive: knownHold.code === "checks-running", checkOrder: true }
+    : { checkOrder: true };
+}
+
+/** Plans one read of a phase; the host owns the ledger, stop acknowledgements and phase transitions. */
+export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
+  const { model, phase } = input;
+  const named = new Map(phase.targets.map((t) => [t.service, t]));
+  const facts = model?.forks.map((fork) => forkFacts(fork, model, phase)) ?? [];
+  const byName = new Map(facts.map((f) => [f.fork.service, f]));
+  const ordered = [...new Set([...byName.keys(), ...named.keys()])];
+  const order = orderOf(model, ordered);
+  const targets = ordered.flatMap((service) => {
+    const target = named.get(service);
+    return target ? [target] : [];
+  });
+  const held = new Set(phase.held?.map((h) => h.service));
+  const heldBy = (service: string) => [service, ...order.get(service) ?? []].filter((f) => held.has(f));
+  const ledger = (service: string) => phase.ledger[service]?.state;
+  const through = (service: string) => {
+    if (ledger(service) === "unknown") return false;
+    const f = byName.get(service);
+    return f && (f.member === "out" || (phase.kind === "merge"
+      ? f.green : f.on || (f.carries && f.checks === "green")));
+  };
+  const members = facts.filter((f) => f.member === "in");
+  const open = members.filter((f) => f.carries);
+  const merged = members.filter((f) => f.on && f.campaign && f.historyRead);
+  const counts = {
+    taking: members.length,
+    notRead: facts.filter((f) => f.member === "not-read").length,
+    green: members.filter((f) => f.green).length,
+    open: open.length,
+    approved: open.filter((f) => f.pr?.reviewDecision === "APPROVED").length,
+    toReview: open.filter((f) => ["REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(f.pr?.reviewDecision ?? "")).length,
+    merged: merged.length,
+    named: targets.length,
+    namedOpen: open.filter((f) => named.has(f.fork.service)).length,
+    namedMerged: merged.filter((f) => named.has(f.fork.service)).length,
+  };
+  const reached = model?.phaseEvidence?.history.includes(phase.commit.sha) === true;
+  const missing = targets.some((t) => byName.get(t.service)?.fork.repo !== t.repo);
+  const read = !!model && input.targetRead && reached &&
+    Number.isFinite(Date.parse(phase.commit.at)) && Number.isFinite(input.now.getTime());
+  const done = read && !missing && counts.taking > 0 && counts.notRead === 0 &&
+    counts.green === counts.taking;
+  const allStops = stopsOf(phase, facts, named, input.now.getTime());
+  const acknowledged = (stop: PhaseStop) =>
+    phase.held?.some((h) => h.service === stop.service && h.stopId === stop.id) === true;
+  const stops = allStops.filter((stop) => !acknowledged(stop));
+  const newer = read && model.target.sha !== phase.commit.sha
+    ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
+  const load = model?.phaseEvidence?.laneLoad;
+  const deploys = members.length === 0 || counts.notRead > 0 ||
+    members.some(({ fork: { borrow } }) =>
+      borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge);
+  const openPhase = phase.state === "active" || phase.state === "paused";
+  const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
+    ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
+  const unreadHistory = facts.some((f) => f.member !== "out" && (!f.historyRead ||
+    (f.campaign && (!f.settlement || f.settlement.state === "held"))));
+  const unreadFailure = targets.some((t) => {
+    const f = byName.get(t.service);
+    if (!f?.data?.prsRead) return true;
+    if (f.pr && (f.checks === "not-read" || f.checks === "none") &&
+        (!hasHead(t) || (f.pr.number === t.number && f.pr.headSha === t.headSha)))
+      return true;
+    return !hasHead(t) && !!f.pr && f.prPos === undefined && !!validationResult(f.pr)?.failed;
+  });
+  const gate: PhaseGate | undefined =
+    !openPhase || done ? { code: "inactive" } :
+    stopGate ??
+    (phase.state === "paused" ? { code: "paused" } :
+      !read ? notRead("target") :
+      missing || named.size !== phase.targets.length ? notRead("fleet") :
+      scheduledGate(input, targets) ??
+        (deploys && input.environment !== "free"
+          ? input.environment === "held" ? { code: "environment" } : notRead("environment")
+          : input.otherRollout === "not-read" ? notRead("other-rollout")
+          : input.otherRollout ? { code: "other-rollout", commit: input.otherRollout.commit }
+          : targets.some((t) => !phase.ledger[t.service]) ? notRead("ledger")
+          : unreadFailure ? notRead("checks")
+          : phase.kind === "deliver" && unreadHistory ? notRead("history")
+          : !load || (deploys && model?.lanes.cap !== null && load.unread) ? notRead("lanes") : undefined));
+  const running = new Set(load?.inflight.map((lane) => lane.service));
+  for (const claim of load?.claims ?? []) running.add(claim.service);
+  for (const f of facts) {
+    if (f.data?.sync !== "idle" || f.settlement?.state === "held" || f.settlement?.state === "pending")
+      running.add(f.fork.service);
+  }
+  const batch = new Set<string>();
+  for (const f of facts) {
+    const { service } = f.fork;
+    const settlement = f.settlement;
+    const target = named.get(service);
+    const sent = ledger(service) === "sent" || ledger(service) === "applied";
+    const press = f.data?.mergePress;
+    const unseen = (hasHead(target) && sent && f.campaign?.number !== target.number) ||
+      (!!press && !(f.campaign && Date.parse(f.campaign.at) >= Date.parse(press)));
+    if (unseen || ledger(service) === "unknown") running.add(service);
+    if (unseen || (f.member !== "out" && !f.historyRead) ||
+        (f.campaign && (!settlement || settlement.state === "pending" || settlement.state === "held")))
+      batch.add(service);
+  }
+  if (phase.kind === "deliver") {
+    for (const t of targets) if (ledger(t.service) === "sent" || ledger(t.service) === "unknown") {
+      if (!through(t.service)) running.add(t.service);
+    }
+  }
+  const first = deploys ? facts.find((f) => f.member !== "out" && !heldBy(f.fork.service).length)?.fork.service : undefined;
+  const busy = Math.max(load?.inflight.length ?? 0, model?.lanes.busy ?? 0);
+  const additional = Math.max(0, running.size - (load?.inflight.length ?? 0) - (load?.claims?.length ?? 0));
+  let room = !deploys || !load ? Infinity :
+    Math.max(0, laneRoom({ ...load, cap: model?.lanes.cap ?? null }) - (busy - load.inflight.length) - additional);
+  const send: PhaseTarget[] = [];
+  const admission = new Map(targets.map((target): [string, Admission] => {
+    const { service } = target;
+    const local = localAdmission(target, byName.get(service), phase, heldBy(service));
+    if (local.reason && !local.reserve && !local.checkOrder) return [service, local];
+    if (gate) return [service, { reason: local.reason ?? gate, alive: true }];
+    const blockers = (order.get(service) ?? []).filter((before) => !through(before));
+    const canWait = !local.reason || local.alive;
+    if (blockers.length) return [service, {
+      reason: local.reserve ? local.reason : { code: "order", forks: blockers },
+      after: canWait ? blockers : undefined,
+    }];
+    if (first && first !== service && !through(first))
+      return [service, {
+        reason: local.reserve ? local.reason : { code: "first", forks: [first] },
+        after: canWait ? [first] : undefined,
+      }];
+    if (local.reason && !local.reserve) return [service, local];
+    if (phase.kind === "merge" && batch.size)
+      return [service, { reason: local.reason ?? { code: "batch", forks: [...batch] }, alive: true }];
+    if (running.has(service)) return [service, { reason: local.reason ?? { code: "lane-busy" }, alive: true }];
+    if (room <= 0) return [service, { reason: local.reason ?? { code: "room" }, alive: true }];
+    room--;
+    if (local.reserve) return [service, local];
+    send.push(target);
+    return [service, { alive: true }];
+  }));
+  const alive = new Set([...admission].filter(([, a]) => a.alive).map(([service]) => service));
+  const watching = (service: string) => {
+    if (named.has(service)) return false;
+    const f = byName.get(service);
+    return !f || f.member === "not-read" || batch.has(service) ||
+      (phase.kind === "deliver" && (f.data?.sync !== "idle" || f.checks === "pending"));
+  };
+  // Least fixed point: waiting solely on a cycle is not work that can advance.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [service, a] of admission) {
+      if (!alive.has(service) && a.after?.length && a.after.every((before) =>
+        alive.has(before) || watching(before))) {
+        alive.add(service);
+        changed = true;
+      }
+    }
+  }
+  const finished = phase.state === "finished" ||
+    (openPhase && (done || (!stopGate && gate?.code !== "not-read" && alive.size === 0)));
+  const waiting = targets.flatMap((target) => {
+    const decision = admission.get(target.service);
+    const pr = byName.get(target.service)?.pr;
+    return decision?.reason ? [{
+      target, reason: decision.reason, ...(decision.retire ? { retire: decision.retire } : {}),
+      ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
+    }] : [];
+  });
+  const blockedByHeld = members.some((f) => held.has(f.fork.service) && !f.green) &&
+    members.every((f) => f.green || heldBy(f.fork.service).length > 0) && counts.notRead === 0;
+  const word: RolloutWord =
+    phase.state === "ended" || phase.state === "superseded" ? phase.state :
+    done ? "done" :
+    phase.state === "not-approved" ? "not-started" :
+    stopGate || (newer && finished) ? "stopped" :
+    phase.state === "paused" ? "paused" :
+    openPhase && !finished ? phase.kind === "merge" ? "merging" : "delivering" :
+    blockedByHeld ? "held" : "reviews";
+  return { send, waiting, word, gate, stops, finished, counts };
+}

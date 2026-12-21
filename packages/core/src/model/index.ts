@@ -31,6 +31,7 @@ import {
   type TemplateModel,
   templateMarkerRead,
 } from "./template.js";
+import { templateProofKey, templateReadCurrent } from "./template-proof.js";
 import { buildUpstream, type UpstreamModel } from "./upstream.js";
 import { latestTemplateMerge, verifiedForks } from "./verified.js";
 import { buildWork, type WorkModel } from "./work.js";
@@ -248,6 +249,13 @@ export function buildModel(
     ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),
     details,
     detailRead: detailsRead(opts.reads?.details),
+    autoMerge: (pr) => {
+      const proof = facts.template.data?.proofs?.[templateProofKey(pr.repo, pr.number)];
+      return proof?.headSha === pr.headSha &&
+        templateReadCurrent(opts.reads?.template, proof.reads.pull)
+        ? proof.autoMerge
+        : undefined;
+    },
     prsRead: Object.fromEntries(
       forks.map(({ repo }) => [
         repo,

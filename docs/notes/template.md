@@ -26,3 +26,5 @@ Single-PR approval re-reads the selected fork and uses the shared delta assessme
 The thread rollout board uses the saved sweep's rollout for fork order and main verification. Its Ready rows still require the current PR head and the action evaluator's bound merge evidence. A card receipt can report a merge before the sweep, and its main run is shown when the sweep ties the run to that merge.
 
 The rollout thread's table and the Template tab's Next move share their cells (`views/template/TodoCells.tsx`), but each keeps its own projection. The rollout's rows come from `projectRolloutBoards`, which computes their words and groups, and the Template's rows come from `templateTimeline`. Change a Next move word in core's `VERIFY_WORDS` and both surfaces follow.
+
+The phase planner reads markers against the approved commit, even after retargeting. The host persists the planner's `retire` dispositions and `finished` transition, and uses the returned stop IDs for exact Hold acknowledgements. A scheduled-sync release is bound to the current scoped read's timestamp as well as that night's slot; an earlier read of the same night is not a release.

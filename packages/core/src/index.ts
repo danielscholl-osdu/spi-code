@@ -42,6 +42,7 @@ export * from "./model/lines.js";
 export * from "./model/next.js";
 export * from "./model/next-sync.js";
 export * from "./model/noise.js";
+export * from "./model/phase-plan.js";
 export * from "./model/queue.js";
 export * from "./model/radar.js";
 export type { Verdict } from "./model/radar.js";
