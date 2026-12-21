@@ -729,20 +729,18 @@ describe("B: dispositions", () => {
     expect(planRolloutPhase(value).finished).toBe(true);
   });
 
-  test("Deliver publishes only unresolved sends and read stages as waits", () => {
+  test("Deliver publishes unresolved sends and read stages outside clock waits", () => {
     const value = input([fork("a"), fork("b")], "deliver", ["a", "b"]);
     value.phase.ledger = { ...value.phase.ledger, a: { state: "sent" } };
-    expect(planRolloutPhase(value).waits).toMatchObject([
-      { service: "a", step: "read", id: `${repo("a")}:read:plan` },
-    ]);
+    expect(planRolloutPhase(value).waits).toEqual([]);
+    expect(planRolloutPhase(value).waitsOn).toEqual([{ service: "a", stage: false }]);
 
     value.phase.ledger = {
       ...value.phase.ledger,
       a: { state: "unknown", sentAt: at(-2) },
     };
-    expect(planRolloutPhase(value).waits).toMatchObject([
-      { service: "a", step: "read", since: at(-2) },
-    ]);
+    expect(planRolloutPhase(value).waits).toEqual([]);
+    expect(planRolloutPhase(value).waitsOn).toEqual([{ service: "a", stage: false }]);
 
     value.phase.ledger = { ...value.phase.ledger, a: { state: "pending" } };
     patchFork(value, "a", {
@@ -751,27 +749,32 @@ describe("B: dispositions", () => {
     expect(planRolloutPhase(value).waits).toMatchObject([
       { service: "a", step: "checks", number: 31 },
     ]);
+    expect(planRolloutPhase(value).waitsOn).toEqual([{ service: "a", stage: true }]);
 
     patchFork(value, "a", {
       pr: pr("a", { checks: pr("a").checks.map((check) => ({ ...check, status: "UNKNOWN" })) }),
     });
-    expect(planRolloutPhase(value).waits).toMatchObject([{ service: "a", step: "read" }]);
+    expect(planRolloutPhase(value).waits).toMatchObject([{ service: "a", step: "checks" }]);
+    expect(planRolloutPhase(value).waitsOn).toEqual([{ service: "a", stage: false }]);
 
     value.phase.ledger = { ...value.phase.ledger, a: { state: "applied" } };
     patchFork(value, "a", { pr: pr("a") });
     expect(planRolloutPhase(value).waits.map(({ service }) => service)).not.toContain("a");
+    expect(planRolloutPhase(value).waitsOn).not.toContainEqual(
+      expect.objectContaining({ service: "a" }),
+    );
   });
 
   test("Deliver counts a single-first card until its read passes", () => {
     const value = input([fork("single"), fork("a")], "deliver", ["a"]);
     value.singleDeliveries = new Map([["single", { state: "sent" }]]);
-    expect(planRolloutPhase(value).waits).toMatchObject([
-      { service: "single", step: "read", id: `${repo("single")}:read:plan` },
-    ]);
+    expect(planRolloutPhase(value).waits).toEqual([]);
+    expect(planRolloutPhase(value).waitsOn).toEqual([{ service: "single", stage: false }]);
 
     patchFork(value, "single", { pr: pr("single") });
     value.singleDeliveries = new Map([["single", { state: "applied" }]]);
     expect(planRolloutPhase(value).waits.map(({ service }) => service)).not.toContain("single");
+    expect(planRolloutPhase(value).waitsOn).toEqual([]);
   });
 
   test("B8 Deliver leaves a current but staged fork out", () => {

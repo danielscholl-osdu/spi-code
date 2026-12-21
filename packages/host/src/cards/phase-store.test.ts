@@ -4387,3 +4387,123 @@ it.each<["merge" | "deliver", Step, string]>([
     expect(host.phaseRows()?.threads[threadId]?.words).toBe(view?.sidebar);
   },
 );
+
+const stopKeys = (view: ReturnType<PhaseRunner["view"]>) =>
+  view.plan.stops.map(
+    (stop) => `${stop.service}:${stop.code}${stop.code === "step-limit" ? `:${stop.step}` : ""}`,
+  );
+
+it.each([
+  ["B1", "sent", ["search:step-limit:sync"]],
+  ["B2", "unknown", ["search:send-unknown"]],
+] as const)(
+  "keeps %s at the origin/main stops through 121 minutes",
+  async (_name, result, stops) => {
+    const { phases, cards, engine } = await open();
+    const { card } = ready(phases, thread(engine));
+    const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+    const started = now;
+    const sweep = async () => {
+      const read = evidence([fork(targets[0]), fork(targets[1])], now, now);
+      await runner.afterRead(() => read, undefined, false);
+      return runner.view(read, storedPhase(phases, card.id));
+    };
+    await sweep();
+    phases.recordIntent(card.id, "search", { ...delivery(targets[0].repo), intentAt: now });
+    phases.recordResult(card.id, "search", {
+      state: result,
+      receipt: { exitCode: result === "sent" ? 0 : null, sendEndedAt: now + 1 },
+    });
+    for (const minute of [1, 6, 61, 121]) {
+      now = started + minute * 60_000;
+      const view = await sweep();
+      if (minute >= 61) expect(stopKeys(view)).toEqual(stops);
+    }
+  },
+);
+
+it("keeps B3 Merge's send-unknown stop through 121 minutes", async () => {
+  const { phases, cards, engine } = await open();
+  const [target] = merge;
+  if (!target) throw new Error("Missing merge target.");
+  const threadId = thread(engine);
+  const draft = { kind: "merge" as const, commit, targets: [target] };
+  const card = phases.raise(threadId, draft);
+  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+  const started = now;
+  const sweep = async () => {
+    const read = evidence(
+      [fork(target, { pr: openPr(target.repo, target.number, target.headSha) })],
+      now,
+      now,
+    );
+    await runner.afterRead(() => read, undefined, false);
+    return runner.view(read, storedPhase(phases, card.id));
+  };
+  await sweep();
+  phases.recordIntent(card.id, target.service, {
+    ...intent,
+    intentAt: now,
+    tool: "merge_pr",
+    mergePr: {
+      repo: target.repo,
+      number: target.number,
+      headSha: target.headSha,
+      baseSha: baseline,
+    },
+    argv: [
+      "pr",
+      "merge",
+      String(target.number),
+      "-R",
+      target.repo,
+      "--merge",
+      "--match-head-commit",
+      target.headSha,
+    ],
+  });
+  phases.recordResult(card.id, target.service, {
+    state: "unknown",
+    receipt: { exitCode: null, sendEndedAt: now + 1 },
+  });
+  for (const minute of [6, 61, 121]) {
+    now = started + minute * 60_000;
+    const view = await sweep();
+    expect(stopKeys(view)).toEqual(["search:send-unknown"]);
+  }
+});
+
+it.each([
+  ["B4", "sent and not yet read"],
+  ["B5", "covered with checks red"],
+] as const)("keeps %s free of read-limit stops through 121 minutes", async (_name, step) => {
+  const ctx = wiredFirstSingle();
+  ctx.host.decidePhase({ ...ctx.input, revision: ctx.words().revision });
+  await ctx.sendSingle();
+  const runner = ctx.runner();
+  const started = now;
+  const [search, storage] = targets;
+  const deploys = (item: RolloutFork): RolloutFork => ({
+    ...item,
+    borrow: { pr: true, merge: false, run: false, proved: { pr: true, merge: true, run: true } },
+  });
+  const pr = openPr(firstFork.repo, 99, baseline);
+  pr.checks = pr.checks.map((check) => ({ ...check, conclusion: "FAILURE" }));
+  for (const minute of [1, 61, 121]) {
+    now = started + minute * 60_000;
+    const first = step === "sent and not yet read" ? fork(firstFork) : fork(firstFork, { pr });
+    const read = evidence([first, fork(search), fork(storage)].map(deploys), now, now);
+    read.model.head = { sha: commit.sha };
+    wiredRead.value = {
+      ...read,
+      source: {
+        ...read.source,
+        context: createContext({ clock: { now: () => read.now } }),
+      },
+    };
+    await runner.afterRead(ctx.latest, undefined, false);
+    const view = runner.view(ctx.latest(), storedPhase(ctx.host.phases, ctx.input.phaseId));
+    expect(stopKeys(view)).toEqual([]);
+  }
+});

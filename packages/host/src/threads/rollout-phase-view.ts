@@ -301,13 +301,10 @@ type Status = NonNullable<RolloutPhaseView["status"]>;
 /** The forks the phase waits on, and how many have a running stage read from GitHub. */
 function inFlight(input: PhaseViewInput, plan: PhasePlan) {
   if (input.phase?.kind === "deliver") {
-    const waits = new Set(plan.waits.map(({ service }) => service));
-    const staged = new Set(
-      plan.waits
-        .filter(({ step }) => step === "sync" || step === "checks")
-        .map(({ service }) => service),
-    );
-    return { all: waits.size, read: staged.size };
+    return {
+      all: plan.waitsOn?.length ?? 0,
+      read: plan.waitsOn?.filter(({ stage }) => stage).length ?? 0,
+    };
   }
   const waits = new Set(plan.mergeBatch);
   const staged = (service: string) => {
