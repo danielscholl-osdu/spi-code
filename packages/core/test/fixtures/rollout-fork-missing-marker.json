@@ -1,0 +1,77 @@
+{
+  "data": {
+    "fork": {
+      "nameWithOwner": "example/fork0",
+      "url": "https://github.com/example/fork0",
+      "main": {
+        "target": {
+          "oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "committedDate": "2026-12-21T07:00:00Z"
+        }
+      },
+      "pullRequests": {
+        "totalCount": 3,
+        "nodes": [
+          {
+            "number": 15,
+            "title": "Sync Template",
+            "url": "https://github.com/example/fork0/pull/15",
+            "createdAt": "2026-12-21T08:01:00Z",
+            "updatedAt": "2026-12-21T08:02:00Z",
+            "isDraft": false,
+            "headRefName": "template-sync/rollout",
+            "baseRefName": "main",
+            "headRefOid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "state": "OPEN",
+            "mergeQueueEntry": null,
+            "headRef": {
+              "target": {
+                "file": { "object": { "text": "cccccccccccccccccccccccccccccccccccccccc\n" } }
+              }
+            }
+          },
+          {
+            "number": 12,
+            "title": "Release Main",
+            "url": "https://github.com/example/fork0/pull/12",
+            "createdAt": "2026-12-20T08:00:00Z",
+            "updatedAt": "2026-12-20T08:00:00Z",
+            "isDraft": false,
+            "headRefName": "release-please--branches--main",
+            "baseRefName": "main",
+            "headRefOid": "dddddddddddddddddddddddddddddddddddddddd",
+            "state": "OPEN",
+            "mergeQueueEntry": null,
+            "headRef": {
+              "target": {
+                "file": { "object": { "text": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n" } }
+              }
+            }
+          },
+          {
+            "number": 8,
+            "title": "Sync Upstream",
+            "url": "https://github.com/example/fork0/pull/8",
+            "createdAt": "2026-12-19T08:00:00Z",
+            "updatedAt": "2026-12-19T08:00:00Z",
+            "isDraft": false,
+            "headRefName": "sync/upstream-main",
+            "baseRefName": "fork_upstream",
+            "headRefOid": "ffffffffffffffffffffffffffffffffffffffff",
+            "state": "OPEN",
+            "mergeQueueEntry": null,
+            "headRef": { "target": { "file": null } }
+          }
+        ]
+      }
+    }
+  },
+  "errors": [
+    {
+      "path": ["fork", "pullRequests", "nodes", 2, "headRef", "target", "file"],
+      "locations": [{ "line": 16, "column": 38 }],
+      "type": "NOT_FOUND",
+      "message": "Could not resolve file for path '.github/.template-sync-commit'."
+    }
+  ]
+}

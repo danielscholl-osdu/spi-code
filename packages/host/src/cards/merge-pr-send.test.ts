@@ -23,6 +23,7 @@ import {
   createContext,
   type Exec,
   type ExecOptions,
+  emptyCache,
   fleetOf,
   Gh,
   type GithubLists,
@@ -34,12 +35,16 @@ import {
   type RepoFact,
   type RolloutFork,
   readGithub,
+  readRolloutScope,
   readTemplateMergeProof,
   TEMPLATE_REPO,
   templateProofKey,
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import rolloutCapture from "../../../core/test/fixtures/rollout-fork-missing-marker.json" with {
+  type: "json",
+};
 import { recordedInput, recordedRoot } from "../../test/watch/snapshot-fixture.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { HostExec } from "../exec/host-exec.js";
@@ -1012,6 +1017,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
   let stopAt = Infinity;
   let calls = 0;
   let intercept: ((command: string) => void | Promise<void>) | undefined;
+  let rolloutScope: "marker" | "mixed" | undefined;
   let liveMain = commit.sha;
   let observedMain = liveMain;
   let target = commit;
@@ -1275,7 +1281,88 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       }
       if (path === "user") return ok(account);
       if (path === `repos/${TEMPLATE_REPO}/commits/main`) return ok({ sha: liveMain });
+      if (path === "graphql" && query.includes("template: repository")) {
+        return ok({
+          data: { template: { nameWithOwner: TEMPLATE_REPO, main: { target: { oid: liveMain } } } },
+        });
+      }
+      if (rolloutScope && row && path?.includes("/actions/workflows/")) {
+        if (!path.includes("event=schedule")) return ok({ total: 0, runs: [] });
+        return ok({
+          total: 1,
+          runs: [
+            {
+              id: row.number,
+              name: "Sync Template",
+              path: ".github/workflows/sync-template.yml",
+              event: "schedule",
+              status: t >= deniedUntil ? "completed" : "in_progress",
+              conclusion: t >= deniedUntil ? "success" : null,
+              created_at: stamp(slot),
+              updated_at: stamp(deniedUntil),
+              head_branch: "main",
+              head_sha: baseSha,
+              display_title: "Sync Template",
+              html_url: `https://github.com/${row.repo}/actions/runs/${row.number}`,
+              run_attempt: 1,
+            },
+          ],
+        });
+      }
       if (row && path === "graphql") {
+        if (query.includes("fragment RolloutFork")) {
+          const capturedFork = rolloutCapture.data.fork;
+          const otherPulls = capturedFork.pullRequests.nodes.slice(1).map((pr) => ({
+            ...pr,
+            url: `https://github.com/${row.repo}/pull/${pr.number}`,
+          }));
+          const pull = structuredClone(row.fixture.pull);
+          const contexts = need(pull.commits.nodes[0]).commit.statusCheckRollup.contexts;
+          const validation = {
+            __typename: "CheckRun",
+            databaseId: 102,
+            name: "Java Build",
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+            checkSuite: {
+              workflowRun: { databaseId: row.number, workflow: { name: "Validation" } },
+            },
+          };
+          contexts.nodes.push(validation);
+          contexts.totalCount = contexts.nodes.length;
+          const pulls = row.mergedAt ? otherPulls : [pull, ...otherPulls];
+          const errors = rolloutCapture.errors.map((error) => ({
+            ...error,
+            path: error.path.map((part) => (part === 2 && row.mergedAt ? 1 : part)),
+          }));
+          return {
+            ...ok({
+              data: {
+                fork: {
+                  ...capturedFork,
+                  nameWithOwner: row.repo,
+                  url: `https://github.com/${row.repo}`,
+                  main: {
+                    target: { oid: row.mergedAt ? row.mergeSha : baseSha, committedDate: stamp(t) },
+                  },
+                  pullRequests: { totalCount: pulls.length, nodes: pulls },
+                },
+              },
+              errors:
+                rolloutScope === "mixed" && row === rows[0]
+                  ? [
+                      ...errors,
+                      {
+                        type: "INTERNAL",
+                        message: "checks unavailable",
+                        path: ["fork", "pullRequests"],
+                      },
+                    ]
+                  : errors,
+            }),
+            exitCode: 1,
+          };
+        }
         if (query.includes("pullRequest(number: $number)")) {
           return ok({
             data: {
@@ -1367,6 +1454,27 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       t += ms;
       read();
     },
+    async readScope(mixed = false) {
+      const projection = need(read());
+      const { source } = projection;
+      rolloutScope = mixed ? "mixed" : "marker";
+      try {
+        const result = await readRolloutScope({
+          ctx: source.context,
+          exec,
+          clock: source.context.clock,
+          force: false,
+          facts: source.facts,
+          reads: source.reads,
+          cache: emptyCache(),
+        });
+        const scope = need(source.facts.rolloutRead);
+        projection.schedule = { ...projection.schedule, read: scope, currentReadAt: scope.at };
+        return result;
+      } finally {
+        rolloutScope = undefined;
+      }
+    },
     drive: (allowed?: (kind: "deliver" | "merge") => boolean) =>
       runner.afterRead(() => latest, undefined, allowed),
     interrupt: (n: number, hook: NonNullable<typeof intercept>) => {
@@ -1404,6 +1512,45 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
     },
   };
 }
+
+it("releases the scheduled Merge gate on captured missing-marker answers and finishes the rollout", async () => {
+  const sim = mergeSimulation(await validSweep(), 9, true);
+  try {
+    for (const { repo, fixture } of sim.rows) {
+      Object.assign(fixture.routes, {
+        [`repos/${repo}/actions/workflows/validate.yml/runs?status=success&branch=main&event=push&per_page=10`]:
+          {
+            json: { total: 0, runs: [] },
+          },
+      });
+    }
+    sim.tick(16 * 60_000);
+    await expect(sim.readScope()).resolves.toEqual({ failed: false });
+    await sim.drive();
+    expect(sim.log).toEqual([]);
+
+    sim.tick(10 * 60_000);
+    await expect(sim.readScope(true)).resolves.toEqual({ failed: true });
+    await sim.drive();
+    expect(sim.log).toEqual([]);
+    expect(sim.plan.gate).toMatchObject({ code: "scheduled-sync", forks: ["first"] });
+
+    await expect(sim.readScope()).resolves.toEqual({ failed: false });
+    await sim.drive();
+    expect(sim.log).toEqual(["first"]);
+
+    for (let minute = 0; minute < 20; minute++) {
+      sim.tick();
+      await sim.readScope();
+      await sim.drive();
+    }
+    expect([...sim.log].sort()).toEqual(sim.rows.map(({ service }) => service).sort());
+    const { threadId, phaseId } = sim.input;
+    expect(sim.phases.readStored({ threadId, phaseId }).phase.state).toBe("done");
+  } finally {
+    await sim.close();
+  }
+});
 
 it.each([0, 70, 140])(
   "keeps Merge safe through 70 seeded fleets, starting at %d",

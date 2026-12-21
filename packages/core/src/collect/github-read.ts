@@ -150,8 +150,15 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
     } | null;
   }>(rolloutForkQuery(repo), 1, { resend: false });
   const fork = data.fork;
+  const failure = errors.find((error) => {
+    const [alias, field, , index] = error.path ?? [];
+    return !(
+      alias === "fork" && field === "pullRequests" && typeof index === "number" &&
+      missingMarker(error) && fork?.pullRequests?.nodes?.[index]?.headRef?.target?.file === null
+    );
+  });
   if (
-    errors.length ||
+    failure ||
     fork?.nameWithOwner?.toLowerCase() !== repo.toLowerCase() ||
     !fork.url ||
     !fork.main?.target?.oid ||
@@ -159,7 +166,7 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
     !Array.isArray(fork.pullRequests?.nodes)
   ) {
     throw new ForgeError(
-      errors[0]?.message ?? "GitHub returned an incomplete rollout fork read",
+      failure?.message ?? "GitHub returned an incomplete rollout fork read",
       null,
       "cut",
     );

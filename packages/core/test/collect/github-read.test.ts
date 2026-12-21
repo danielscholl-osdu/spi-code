@@ -10,6 +10,7 @@ import {
   GITHUB_READS_AT_ONCE,
   mergeReads,
   readGithub,
+  readRolloutFork,
   SPLIT_QUERIES_PER_SWEEP,
 } from "../../src/collect/github-read.js";
 import { fleetOf, MARKER_PATH, plannedRepo, STACK_REPO, TEMPLATE_REPO } from "../../src/config.js";
@@ -21,6 +22,7 @@ import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, Gh, type GqlError, GraphqlBudget } from "../../src/forge.js";
 import { buildModel } from "../../src/model/index.js";
 import { sweepReadProgress } from "../../src/sweep/sweeper.js";
+import rolloutCapture from "../fixtures/rollout-fork-missing-marker.json";
 
 const now = "2026-11-05T07:00:00.000Z";
 const resetAt = "2026-11-05T08:00:00Z";
@@ -72,6 +74,123 @@ const missingMarker = {
 };
 const headMarkerPath = ["pullRequests", "nodes", 0, "headRef", "target", "file"];
 const pastMarkerPath = ["pastPrs", "nodes", 0, "mergeCommit", "file"];
+
+describe("rollout fork partial answers", () => {
+  const raw = rolloutCapture.data.fork;
+  const repo = raw.nameWithOwner;
+  const [markerError] = rolloutCapture.errors;
+  const missingRow = raw.pullRequests.nodes[2];
+  if (!markerError || !missingRow) throw new Error("Missing the captured GraphQL error or PR");
+  const withNode = (node: unknown) => ({
+    ...raw,
+    pullRequests: { ...raw.pullRequests, nodes: [...raw.pullRequests.nodes.slice(0, 2), node] },
+  });
+
+  it("reads the same PRs, markers and head as a full sweep of the captured answer", async () => {
+    await replay(
+      [
+        response(base, 3, 97),
+        response({ r_fork0: { ...raw, defaultBranchRef: raw.main } }, 2, 95, [
+          { ...markerError, path: ["r_fork0", ...markerError.path.slice(1)] },
+        ]),
+        response({ fork: raw }, 2, 93, [markerError]),
+      ],
+      async (exec) => {
+        const gh = new Gh(exec, undefined, new GraphqlBudget(clock));
+        const sweep = await readGithub(gh, context(1), parseGithub);
+        const rollout = await readRolloutFork(gh, repo, clock.now());
+        expect(rollout.repo.prs.map(({ number, headMarker }) => [number, headMarker])).toEqual([
+          [15, "c".repeat(40)],
+          [12, "e".repeat(40)],
+          [8, undefined],
+        ]);
+        expect(rollout.repo).toMatchObject({
+          head: sweep.facts.repos[repo]?.head,
+          openPrs: 3,
+        });
+        expect(rollout.repo.prs).toEqual(sweep.facts.repos[repo]?.prs);
+        expect(rollout.pullRequests.read).toEqual(
+          sweep.records.find(({ object }) => object === rollout.pullRequests.read.object),
+        );
+        expect(rollout.pullRequests.read).not.toHaveProperty("failure");
+      },
+    );
+  });
+
+  it.each([
+    ["different error type", raw, [{ ...markerError, type: "FORBIDDEN" }]],
+    ["different field", raw, [{ ...markerError, path: markerError.path.slice(0, -2) }]],
+    ["different alias", raw, [{ ...markerError, path: ["other", ...markerError.path.slice(1)] }]],
+    [
+      "nonexistent node",
+      raw,
+      [{ ...markerError, path: ["fork", "pullRequests", "nodes", 3, "headRef", "target", "file"] }],
+    ],
+    [
+      "marker present at the pointed node",
+      raw,
+      [{ ...markerError, path: ["fork", ...headMarkerPath] }],
+    ],
+    [
+      "mixed errors",
+      raw,
+      [
+        markerError,
+        { type: "INTERNAL", message: "checks unavailable", path: ["fork", "pullRequests"] },
+      ],
+    ],
+    ["null PR", withNode(null), [markerError]],
+    ["null head ref", withNode({ ...missingRow, headRef: null }), [markerError]],
+    ["null target", withNode({ ...missingRow, headRef: { target: null } }), [markerError]],
+    ["missing file field", withNode({ ...missingRow, headRef: { target: {} } }), [markerError]],
+  ] as const)("leaves the fork unread for %s", async (_label, fork, errors) => {
+    await replay(
+      [
+        response(
+          { fork },
+          2,
+          95,
+          errors.map((error) => ({ ...error, path: [...error.path] })),
+        ),
+      ],
+      async (exec) => {
+        const gh = new Gh(exec, undefined, new GraphqlBudget(clock));
+        await expect(readRolloutFork(gh, repo, clock.now())).rejects.toMatchObject({ kind: "cut" });
+      },
+    );
+  });
+
+  it("keeps a short page cut and rejects a total below the returned count", async () => {
+    const anotherPull = raw.pullRequests.nodes[1];
+    const nodes = [
+      ...raw.pullRequests.nodes,
+      ...Array.from({ length: 37 }, (_, i) => ({ ...anotherPull, number: 16 + i })),
+    ];
+    const withTotal = (totalCount: number) => ({
+      fork: { ...raw, pullRequests: { totalCount, nodes } },
+    });
+    await replay(
+      [
+        response(withTotal(41), 2, 95, [markerError]),
+        response(withTotal(39), 2, 93, [markerError]),
+      ],
+      async (exec) => {
+        const gh = new Gh(exec, undefined, new GraphqlBudget(clock));
+        const rollout = await readRolloutFork(gh, repo, clock.now());
+        expect(rollout.repo).toMatchObject({ openPrs: 41, prsUnread: true });
+        expect(rollout.pullRequests.read.completeness).toEqual({
+          kind: "cut",
+          reason: "pullRequests",
+          read: 40,
+          total: 41,
+        });
+        await expect(readRolloutFork(gh, repo, clock.now())).rejects.toThrow(
+          "inconsistent rollout pull list",
+        );
+      },
+    );
+  });
+});
 
 async function replay(
   outputs: { stdout: string; stderr: string; exit: number }[],
