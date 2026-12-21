@@ -194,7 +194,7 @@ function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRollout
   const member = mirror ? "out" :
     !membershipRead ? "not-read" :
     carries || (on && campaign) ? "in" :
-    retargeted || (!on && prediction === "nothing") || (on && prediction === "stage")
+    retargeted || prediction === "nothing" || (on && prediction === "stage")
       ? "out" : "in";
   const unread = member !== "out" && (member === "not-read" ||
     (campaign && (!settlement || settlement.state === "held")) ||
@@ -463,7 +463,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     if (ledger(service) === "unknown") return false;
     const f = byName.get(service);
     if (!f || f.unread) return false;
-    if (f.member === "out" && !f.campaign) return true;
+    if (f.member === "out" && (!f.campaign || model?.target.sha === phase.commit.sha)) return true;
     return phase.kind === "merge" ? f.green : f.on || (f.carries && f.checks === "green");
   };
   const members = facts.filter((f) => f.member === "in");
@@ -500,9 +500,12 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const newer = read && model.target.sha !== phase.commit.sha
     ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
   const load = model?.phaseEvidence?.laneLoad;
-  const deploys = members.length === 0 || counts.notRead > 0 ||
+  const deploysRead = members.length === 0 ||
     members.some(({ fork: { borrow } }) =>
       borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge);
+  const deploys = deploysRead || counts.notRead > 0;
+  const awaitingRead = !deploysRead &&
+    facts.some((f) => f.member === "not-read" && !heldBy(f.fork.service).length);
   const openPhase = phase.state === "active" || phase.state === "paused";
   const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
@@ -580,7 +583,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     if (first && first !== service && !through(first))
       return [service, {
         reason: local.reserve ? local.reason : { code: "first", forks: [first] },
-        alive: local.reserve && local.alive,
+        alive: (local.reserve && local.alive) || (canWait && awaitingRead),
         after: canWait ? [first] : undefined,
       }];
     if (local.reason && !local.reserve) return [service, local];

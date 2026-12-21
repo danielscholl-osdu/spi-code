@@ -1079,10 +1079,63 @@ describe("E: green, counts and transitions", () => {
       "a",
       "b",
     ]);
+    patchFork(value, "a", { nextSync: "stage" });
     value.model.ordering = [{ service: "b", after: ["a"] }];
     expect(planRolloutPhase(value).counts.green).toBe(1);
     expect(reason(value, "b")).toEqual({ code: "order", forks: ["a"] });
   });
+
+  test.each([
+    { prsRead: false },
+    { mainMarker: undefined },
+    { past: undefined },
+    { nextSync: "stale" as const },
+    { nextSync: "unknown" as const },
+  ])("D3 a lost read outside the phase does not end one about to send: %o", (lost) => {
+    const undeployed = (f: RolloutFork) => ({ ...f, borrow: noBorrow });
+    for (const kind of ["deliver", "merge"] as const) {
+      const waiting =
+        kind === "merge"
+          ? mergeFork("a", { reviewDecision: "REVIEW_REQUIRED", mergeState: "BLOCKED" })
+          : fork("a", { pr: pr("a", { headMarker: "older" }) });
+      const take = (s: string) => (kind === "merge" ? mergeFork(s) : fork(s));
+      const value = input(
+        [waiting, take("b"), take("c"), fork("d", { nextSync: "nothing" })].map(undeployed),
+        kind,
+        ["a", "b", "c"],
+        5,
+      );
+      expect(sends(value)).toEqual(["b", "c"]);
+      patchFork(value, "d", lost);
+      expect(planRolloutPhase(value)).toMatchObject({ send: [], finished: false });
+    }
+  });
+
+  test("E4 a fork on the commit with nothing to take and no template merge takes no part", () => {
+    const current = () => fork("current", { mainMarker: commit.sha, nextSync: "nothing" });
+    const value = input([current(), mergeFork("b"), mergeFork("c")], "merge", ["b", "c"]);
+    expect(sends(value)).toEqual(["b"]);
+    const done = input([current(), merged("b"), merged("c")], "merge", ["b", "c"]);
+    done.phase.ledger = { b: { state: "sent" }, c: { state: "sent" } };
+    expect(planRolloutPhase(done).word).toBe("done");
+  });
+
+  test.each(["deliver", "merge"] as const)(
+    "C3 a fork with nothing to take that merged an older template does not block %s after it",
+    (kind) => {
+      const value = input(
+        [
+          firstGreen(),
+          merged("a", undefined, "older"),
+          kind === "deliver" ? fork("b") : mergeFork("b"),
+        ],
+        kind,
+        ["b"],
+      );
+      value.model.ordering = [{ service: "b", after: ["a"] }];
+      expect(sends(value)).toEqual(["b"]);
+    },
+  );
 
   test("E4 nothing to take and staged current do not count until a PR carries the commit", () => {
     const value = input([
