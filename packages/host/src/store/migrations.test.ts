@@ -15,6 +15,8 @@ import { createSnapshotStore } from "./snapshots.js";
 /** Takes a migrated database back to v5, where every sweep added a snapshot row. */
 function toV5(db: DatabaseSync): void {
   db.exec(`
+    DROP TABLE phase_targets;
+    DROP TABLE phases;
     DROP TABLE act_intents;
     DROP TABLE act_cards;
     DROP TABLE known_services;
@@ -89,6 +91,8 @@ describe("store migrations", () => {
         "known_services",
         "leases",
         "messages",
+        "phase_targets",
+        "phases",
         "run_events",
         "runs",
         "seen_baselines",
@@ -118,6 +122,7 @@ describe("store migrations", () => {
         { version: 8 },
         { version: 9 },
         { version: 10 },
+        { version: 11 },
       ]);
     },
   );
@@ -214,7 +219,7 @@ describe("store migrations", () => {
     db.exec("DROP TABLE facts_snapshots");
     migrate(db);
     expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(
-      10,
+      11,
     );
   });
 });
@@ -278,7 +283,7 @@ describe("the v6 snapshot migration", () => {
       expect(db.prepare("SELECT * FROM facts_snapshots ORDER BY cursor").all()).toEqual(latest);
       expect(db.prepare("SELECT COUNT(*) AS count FROM snapshots_shown").get()?.count).toBe(0);
       expect(db.prepare("SELECT MAX(version) AS version FROM schema_version").get()?.version).toBe(
-        10,
+        11,
       );
       expect(bytes()).toBeLessThan(before / 10);
       createLeaseStore(db).acquire("a", "sweeper", 100, 2000);

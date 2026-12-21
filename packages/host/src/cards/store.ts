@@ -16,6 +16,7 @@ import {
   IntentReceiptSchema,
 } from "@spi-code/contracts";
 import { type CardEvent, journalOutputRedactor, type ThreadEngine } from "@spi-code/threads";
+import { phaseReservation } from "./phase-store.js";
 
 type ThreadJournal = Pick<ThreadEngine<never>, "hasThread" | "read" | "transactCards">;
 type Emit = (event: CardEvent) => void;
@@ -54,6 +55,20 @@ const live = `(c.state IN ('pending', 'approved', 'waiting', 'executing', 'unkno
 const WAIT_MS = 2 * 60 * 60 * 1000;
 const EXPIRY_RETRY_MS = 1000;
 const forkKey = (repo: string) => repo.toLowerCase();
+
+function heldCards(db: DatabaseSync, fork: string): Row[] {
+  return db
+    .prepare(`${rows} WHERE c.fork = ? AND ${live} ORDER BY c.raised_order DESC`)
+    .all(fork) as Row[];
+}
+
+export function liveSingleCard(db: DatabaseSync, repo: string) {
+  const held = heldCards(db, forkKey(repo));
+  const newest = held[0];
+  if (!newest) return undefined;
+  const { id, state, thread_id: threadId } = newest;
+  return { id, state, threadId, count: held.length, tool: readCard(newest)?.tool };
+}
 
 function readJson(text: string): unknown {
   try {
@@ -95,6 +110,7 @@ export class CardStore {
     private readonly redact = journalOutputRedactor.value,
     private readonly changed?: () => void,
     private readonly applied?: (card: Card) => void,
+    private readonly phasesEnabled = false,
   ) {
     this.recover();
     this.scheduleExpiry();
@@ -127,17 +143,24 @@ export class CardStore {
   }
 
   private held(fork: string): Row[] {
-    return this.db
-      .prepare(`${rows} WHERE c.fork = ? AND ${live} ORDER BY c.raised_order DESC`)
-      .all(fork) as Row[];
+    return heldCards(this.db, fork);
   }
 
   liveCard(repo: string) {
-    const held = this.held(forkKey(repo));
-    const newest = held[0];
-    if (!newest) return undefined;
-    const { id, state, thread_id: threadId } = newest;
-    return { id, state, threadId, count: held.length };
+    const phase = phaseReservation(this.db, repo, this.phasesEnabled);
+    if (phase)
+      return {
+        id: phase.id,
+        threadId: phase.threadId,
+        count: 1,
+        state: "waiting" as const,
+        reason: `Rollout ${phase.commit.slice(0, 7)} holds this fork.`,
+      };
+    const single = liveSingleCard(this.db, repo);
+    if (single) {
+      const { tool: _, ...held } = single;
+      return held;
+    }
   }
 
   raise(draft: Draft) {
@@ -183,6 +206,8 @@ export class CardStore {
         return { reason: "Type the card's target name to approve." };
       const execute = this.executors.get(card.tool);
       if (!execute) return { reason: "This card's executor is unavailable." };
+      const phase = phaseReservation(this.db, card.target.repo, this.phasesEnabled);
+      if (phase) return { reason: `Rollout ${phase.commit.slice(0, 7)} holds this fork.` };
       if (this.held(row.fork).length !== 1)
         return { reason: "Another card still holds this fork." };
       this.db
@@ -209,7 +234,12 @@ export class CardStore {
       if (signal.aborted) return;
       const card = this.write((emit) => {
         const current = this.get(id);
-        if (current?.state === "waiting" && !this.expire(current, emit)) return current;
+        if (
+          current?.state === "waiting" &&
+          !this.expire(current, emit) &&
+          !phaseReservation(this.db, current.target.repo, this.phasesEnabled)
+        )
+          return current;
       });
       const execute = card && this.executors.get(card.tool);
       if (card && execute) await this.execute(card, execute);
@@ -313,6 +343,8 @@ export class CardStore {
     const recorded = this.write((emit) => {
       const { row, card } = this.requireCard(id);
       if (this.expire(card, emit)) return;
+      if (phaseReservation(this.db, card.target.repo, this.phasesEnabled))
+        throw new Error("A rollout phase holds this fork.");
       if (
         !this.journal.hasThread(card.threadId) ||
         (card.state !== "approved" && card.state !== "waiting") ||

@@ -5,7 +5,7 @@ import { type Message, PROTOCOL_VERSION, ThreadEventSchema } from "@spi-code/con
 import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
-import type { HostRoutes } from "../process/port.js";
+import type { HostRoute, HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
@@ -92,6 +92,10 @@ export class ThreadRoutes {
     this.host?.reconcileAll(covered, coveredMerge);
     this.refreshRollouts();
     this.recordRollout();
+  }
+
+  afterScopedRead(): void {
+    void this.host?.reconcileRolloutPhases();
   }
 
   private ledger() {
@@ -196,7 +200,73 @@ export class ThreadRoutes {
     else this.known.add(token);
   }
 
+  private readonly phaseAction: HostRoute = (request, send) => {
+    try {
+      const host = this.open();
+      let payload: Extract<Message, { type: "thread.phase.changed" }>["payload"];
+      switch (request.type) {
+        case "thread.phase.deliver":
+        case "thread.phase.merge": {
+          const card = host.raisePhase(
+            request.payload.threadId,
+            request.type === "thread.phase.deliver" ? "deliver" : "merge",
+          );
+          payload = { threadId: card.threadId, phaseId: card.id, card };
+          break;
+        }
+        case "thread.phase.decide": {
+          const card = host.decidePhase(request.payload);
+          payload = { threadId: card.threadId, phaseId: card.id, card };
+          break;
+        }
+        case "thread.phase.decline":
+        case "thread.phase.pause":
+        case "thread.phase.resume":
+        case "thread.phase.hold":
+        case "thread.phase.end":
+        case "thread.phase.supersede": {
+          const { type } = request;
+          const action =
+            type === "thread.phase.decline"
+              ? "declined"
+              : type === "thread.phase.pause"
+                ? "pause"
+                : type === "thread.phase.resume"
+                  ? "resume"
+                  : type === "thread.phase.hold"
+                    ? "hold"
+                    : type === "thread.phase.end"
+                      ? "end"
+                      : "supersede";
+          host.operatePhase(action, request.payload);
+          payload = { threadId: request.payload.threadId, phaseId: request.payload.phaseId };
+          break;
+        }
+        default:
+          return;
+      }
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.phase.changed",
+        payload,
+      });
+    } catch (error) {
+      this.failed(request, send, error, "phase_refused");
+    }
+  };
+
   readonly routes: HostRoutes = {
+    "thread.phase.deliver": this.phaseAction,
+    "thread.phase.merge": this.phaseAction,
+    "thread.phase.decide": this.phaseAction,
+    "thread.phase.decline": this.phaseAction,
+    "thread.phase.pause": this.phaseAction,
+    "thread.phase.resume": this.phaseAction,
+    "thread.phase.hold": this.phaseAction,
+    "thread.phase.end": this.phaseAction,
+    "thread.phase.supersede": this.phaseAction,
     "threads.active-count": (request, send) => {
       send({
         version: PROTOCOL_VERSION,
@@ -492,6 +562,7 @@ export class ThreadRoutes {
         .list()
         .find(({ id }) => id === request.payload.threadId);
       if (!this.engine().settle(request.payload.threadId)) {
+        const rolloutOpen = this.open().phases.blocksSettlement(request.payload.threadId);
         send({
           version: PROTOCOL_VERSION,
           id: request.id,
@@ -499,7 +570,9 @@ export class ThreadRoutes {
           type: "error",
           payload: {
             code: "thread_busy",
-            message: "A Working or Waiting on you thread cannot be settled.",
+            message: rolloutOpen
+              ? "An open rollout cannot be settled. End the rollout first."
+              : "A Working or Waiting on you thread cannot be settled.",
           },
         });
         return;

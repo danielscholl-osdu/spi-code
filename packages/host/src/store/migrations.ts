@@ -206,6 +206,45 @@ const migrations: Array<string | { sql: string; shrink: boolean }> = [
     CREATE INDEX act_cards_fork ON act_cards (fork, raised_order DESC);
     CREATE INDEX act_cards_thread ON act_cards (thread_id);
   `,
+  `
+    CREATE TABLE phases (
+      id TEXT PRIMARY KEY NOT NULL,
+      thread_id TEXT NOT NULL,
+      commit_sha TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN (
+        'not-approved', 'active', 'paused', 'finished', 'ended', 'superseded', 'done', 'void'
+      )),
+      card_json TEXT NOT NULL CHECK (json_valid(card_json)),
+      approved_by TEXT,
+      approved_at INTEGER,
+      newer TEXT CHECK (newer = 'finish-first'),
+      superseded_by TEXT,
+      held_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(held_json)),
+      stops_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(stops_json)),
+      last_seen_at INTEGER NOT NULL,
+      closing_receipt INTEGER NOT NULL DEFAULT 0 CHECK (closing_receipt IN (0, 1)),
+      CHECK ((approved_at IS NULL) = (approved_by IS NULL))
+    ) STRICT;
+    CREATE UNIQUE INDEX phase_rollout_live ON phases(commit_sha)
+      WHERE state IN ('not-approved', 'active', 'paused');
+    CREATE UNIQUE INDEX phase_sender ON phases((1)) WHERE state = 'active';
+    CREATE INDEX phase_thread ON phases(thread_id);
+    CREATE TABLE phase_targets (
+      phase_id TEXT NOT NULL REFERENCES phases(id),
+      service TEXT NOT NULL,
+      fork TEXT NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending' CHECK (state IN (
+        'pending', 'sending', 'sent', 'applied', 'unknown', 'failed', 'left-out'
+      )),
+      intent_json TEXT CHECK (intent_json IS NULL OR json_valid(intent_json)),
+      outcome_json TEXT CHECK (outcome_json IS NULL OR json_valid(outcome_json)),
+      retirement_json TEXT CHECK (retirement_json IS NULL OR json_valid(retirement_json)),
+      PRIMARY KEY (phase_id, service),
+      UNIQUE (phase_id, fork),
+      CHECK (state NOT IN ('sending', 'sent', 'applied', 'unknown') OR intent_json IS NOT NULL)
+    ) STRICT;
+    CREATE INDEX phase_target_fork ON phase_targets(fork);
+  `,
 ];
 
 /** Reclaims the pages a migration freed; VACUUM cannot run inside the migration transaction. */

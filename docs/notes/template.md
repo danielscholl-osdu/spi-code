@@ -29,4 +29,6 @@ The rollout thread's table and the Template tab's Next move share their cells (`
 
 The host builds the model with `rolloutPhaseEvidence` for the phase planner; the legacy board and cards use the default model. The planner reads markers against the approved commit, even after retargeting. The host persists its `retire` dispositions and `finished` transition, uses the returned stop IDs for exact Hold acknowledgements, and binds scheduled-sync evidence to the current scoped read's timestamp.
 
+A phase's approval names the effective template target; each committed intent records the raw main it bound separately. The ledger outlives the thread: merge lookup never releases an unchanged open head, and a Deliver lookup without a matching run receipt needs observed PR or fork evidence, not just an empty run list.
+
 An approved app-opened template PR can be `UNSTABLE` while `license/cla` stays queued, even after Validation passes. The phase planner uses the noise-free rollup, including the Validation Summary and checks without a workflow; the `merge_pr` binding still proves the branch rules and required checks on the live head and base before any write.

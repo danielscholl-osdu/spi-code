@@ -9,6 +9,9 @@ import type { Tool } from "@microsoft/copilot-sdk";
 import {
   type CardDecision,
   type CardDecisionResult,
+  type PhaseDecision,
+  type PhaseOperatorInput,
+  type PhaseStartCard,
   type RolloutBoard,
   rolloutCardTarget,
   type ThreadRollouts,
@@ -17,6 +20,9 @@ import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
+import { currentPhasePlan, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
+import { reconcilePhases } from "../cards/phase-reconcile.js";
+import { PhaseStore } from "../cards/phase-store.js";
 import { CardStore } from "../cards/store.js";
 import {
   type CommittedSweepCoverage,
@@ -206,6 +212,8 @@ export function openThreadHost(options: ThreadHostOptions) {
     ];
     const turnTools = spiToolProvider(tools, (thread) => offerCardTools(thread));
     let engine: ThreadEngine<Tool>;
+    let phases: PhaseStore | undefined;
+    const phasesEnabled = options.env.SPI_CODE_ROLLOUT_PHASES === "1";
     engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
       workspace: {
@@ -287,14 +295,41 @@ export function openThreadHost(options: ThreadHostOptions) {
           return "This rollout is already open in another thread.";
       },
       recoverDeletedThread: queueDeletion,
+      blocksSettlement: (id) => phases?.blocksSettlement(id) ?? false,
     });
-    cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged, (card) => {
-      if (card.tool === "sync_template" || card.tool === "merge_pr")
-        void options.requestSweep?.().catch(() => {
-          if (!cardAbort.signal.aborted)
-            console.error("Could not request a sweep after a template write.");
-        });
-    });
+    const phaseStore = new PhaseStore(db, engine, phasesEnabled, spiRedactor.value);
+    phases = phaseStore;
+    const latestPhase = () => phaseEvidence(options.savedSweep());
+    const phaseActor = options.env.LOGNAME ?? options.env.USERNAME ?? options.env.USER ?? "You";
+    const settleEndedPhases = () => {
+      for (const id of phaseStore.closingThreads()) {
+        const row = engine.list().find((thread) => thread.id === id);
+        if (!row || row.status === "Settled") {
+          phaseStore.closedThread(id);
+          continue;
+        }
+        if (row.status === "Can't be read" || !engine.settle(id)) continue;
+        phaseStore.closedThread(id);
+        void adapter
+          ?.then((session) => session.settle(id))
+          .catch((error) => console.error("Could not close the settled rollout session.", error));
+        options.onThreadsChanged?.();
+      }
+    };
+    cards = new CardStore(
+      db,
+      engine,
+      spiRedactor.value,
+      options.onThreadsChanged,
+      (card) => {
+        if (card.tool === "sync_template" || card.tool === "merge_pr")
+          void options.requestSweep?.().catch(() => {
+            if (!cardAbort.signal.aborted)
+              console.error("Could not request a sweep after a template write.");
+          });
+      },
+      phasesEnabled,
+    );
     const reconciler = new SyncTemplateReconciler(cards, cardExec);
     const mergeReconciler = new MergePrReconciler(cards, cardExec);
     const reportCardError = (error: unknown) => {
@@ -303,9 +338,21 @@ export function openThreadHost(options: ThreadHostOptions) {
     const reconcileMergeCard = (id: string) =>
       mergeReconciler.reconcileCard(id).catch(reportCardError);
     let wake = Promise.resolve();
+    let phaseReads = Promise.resolve();
+    const reconcileRolloutPhases = () => {
+      if (cardAbort.signal.aborted || (!phasesEnabled && !phaseStore.hasCommittedReads())) return;
+      phaseReads = phaseReads
+        .then(async () => {
+          await reconcilePhases(phaseStore, cardExec, latestPhase, cardAbort.signal);
+          if (!cardAbort.signal.aborted) settleEndedPhases();
+        })
+        .catch(reportCardError);
+      return phaseReads;
+    };
     const reconcileAll = (covered?: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage) => {
       if (cardAbort.signal.aborted) return;
       const reconciled = Promise.all([
+        reconcileRolloutPhases(),
         reconciler.reconcileAll(covered).catch(reportCardError),
         mergeReconciler
           .reconcileAll()
@@ -383,6 +430,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       () => {
         try {
           if (engine.autoSettle() > 0) options.onThreadsChanged?.();
+          settleEndedPhases();
         } catch (error) {
           console.error("Automatic thread settlement could not finish.", error);
         }
@@ -540,6 +588,67 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       engine,
       cards,
+      phases: phaseStore,
+      raisePhase(threadId: string, kind: PhaseStartCard["kind"]) {
+        if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        const computed = phaseDraft(
+          latestPhase(),
+          engine.read(threadId).thread.rollout,
+          kind,
+          phaseStore,
+        );
+        if (!computed) throw new Error("This rollout commit was not proved by the latest read.");
+        const card = phaseStore.raise(threadId, computed.draft, computed.stops);
+        options.onThreadsChanged?.();
+        return card;
+      },
+      decidePhase(input: PhaseDecision) {
+        if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        const card = phaseStore.get(input.phaseId);
+        const sha = engine.read(input.threadId).thread.rollout;
+        const draft =
+          card?.threadId === input.threadId
+            ? phaseDraft(latestPhase(), sha, card.kind, phaseStore)?.draft
+            : undefined;
+        try {
+          return phaseStore.decide(input, draft, phaseActor);
+        } finally {
+          options.onThreadsChanged?.();
+        }
+      },
+      operatePhase(action: Parameters<PhaseStore["operate"]>[0], input: PhaseOperatorInput) {
+        if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        const phase = phaseStore.read(input.phaseId);
+        const evidence = latestPhase();
+        const view = phase && currentPhasePlan(evidence, phase, phaseStore);
+        const newer = evidence?.targetRead ? evidence.model?.target.sha : undefined;
+        const stop =
+          action === "hold" &&
+          "stopId" in input &&
+          view?.stops.find(({ id }) => id === input.stopId);
+        const retirements =
+          phase && stop
+            ? currentPhasePlan(
+                evidence,
+                {
+                  ...phase,
+                  held: [...(phase.held ?? []), { service: stop.service, stopId: stop.id }],
+                },
+                phaseStore,
+              ).plan.waiting.filter(({ retire }) => retire?.code === "held")
+            : [];
+        phaseStore.operate(
+          action,
+          input,
+          phaseActor,
+          action === "hold" ? view?.stops : view?.plan.stops,
+          newer,
+          retirements,
+        );
+        settleEndedPhases();
+        options.onThreadsChanged?.();
+      },
+      reconcileRolloutPhases,
       rollouts(threadId: string): ThreadRollouts {
         const thread = engine.list().find(({ id }) => id === threadId)?.thread;
         const empty = { threadId, boards: [], sync: false, merge: false };
@@ -647,6 +756,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           return engine.delete(id, () => {
             const kept = activeWorkspaces.keepWorktree(db, id);
             cards.deleteThread(id);
+            phaseStore.deleteThread(id);
             queueDeletion(id);
             return kept;
           });
@@ -667,7 +777,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         stopping ??= Promise.resolve()
           .then(async () => {
             clearInterval(settlement);
-            const cardResults = await Promise.allSettled([...decisions, wake]);
+            const cardResults = await Promise.allSettled([...decisions, wake, phaseReads]);
             const results = await Promise.allSettled([
               engine.shutdown(),
               adapter?.then((instance) => instance.stop()),

@@ -44,6 +44,7 @@ import { admissionLanes } from "../sweep/template-dispatch.js";
 import type { SavedSweep } from "../threads/context/sweep.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { mergePrTool } from "../tools/merge-pr.js";
+import { phaseEvidence } from "./phase-evidence.js";
 import { readSyncMode } from "./sync-template-bindings.js";
 
 type Reply = {
@@ -526,7 +527,7 @@ async function validSweep(exec = fixtureExec()): Promise<SavedSweep> {
   };
 }
 
-function open(exec = fixtureExec()) {
+function open(exec = fixtureExec(), phases = false) {
   const database = join(directory, "store.sqlite");
   const db = openStore(database);
   const scopes = new ScopeRegistry(services);
@@ -542,7 +543,7 @@ function open(exec = fixtureExec()) {
     workspaces: stop,
     forgeCwd: forge,
     exec,
-    env: {},
+    env: phases ? { SPI_CODE_ROLLOUT_PHASES: "1" } : {},
   });
   dispose = async () => {
     await host.stop();
@@ -570,6 +571,27 @@ function cardId(offer: unknown): string {
   expect(offer, JSON.stringify(offer)).toMatchObject({ raised: true });
   return (offer as { id: string }).id;
 }
+
+it("recomputes the named merge heads from captured single-fork proofs at approval", async () => {
+  saved = await validSweep();
+  const { host } = open(fixtureExec(), true);
+  const sha = need(phaseEvidence(saved)?.model?.target.sha);
+  const id = host.engine.create({ scope: "template", rollout: sha });
+  const card = host.raisePhase(id, "merge");
+  expect(card.targets).toContainEqual({ repo, service: "legal", number, headSha });
+  const source = need(saved.actionEvidence);
+  const proof = need(source.facts.template.data?.proofs?.[templateProofKey(repo, number)]);
+  proof.reviews = need(proof.reviews).map((review) => ({ ...review, headSha: other }));
+  expect(() =>
+    host.decidePhase({
+      threadId: id,
+      phaseId: card.id,
+      confirmation: `merge ${card.targets.length}`,
+    }),
+  ).toThrow(/raise a new start card/i);
+  expect(host.phases.queued(card.id)).toEqual([]);
+  expect(commands().filter((args) => args[0] === "pr" || args[0] === "workflow")).toEqual([]);
+});
 
 it("keeps an approved card waiting when the newer sweep reads its merge order", async () => {
   const exec = fixtureExec();

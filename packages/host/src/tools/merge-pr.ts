@@ -86,7 +86,7 @@ export function mergePrTool(
         { name: "laneRoom", value: "checked on approval" },
       ],
     });
-    if (!raised.raised) return { ...raised, reason: "This fork already has a live card." };
+    if (!raised.raised) return { ...refused("This fork already has a live card."), ...raised };
     return { raised: true, id: raised.card.id, state: raised.card.state, reason: "waiting on you" };
   }
 

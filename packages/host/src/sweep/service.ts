@@ -105,6 +105,7 @@ export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | 
     covered: CommittedSweepCoverage,
     coveredMerge: MergeSweepCoverage,
   ) => void;
+  readonly onScopedCommitted?: () => void;
 }
 
 interface Holder {
@@ -665,15 +666,16 @@ export class SweepService {
               this.lose(holder, "save");
               throw error;
             }
-            if (kind !== "scoped") {
-              try {
+            try {
+              if (kind === "scoped") this.options.onScopedCommitted?.();
+              else {
                 this.options.onCommitted?.(
                   templateRunCoverage(state.facts, state.reads, context),
                   mergeRunCoverage(state.facts, state.reads, context),
                 );
-              } catch (error) {
-                this.options.onError(error);
               }
+            } catch (error) {
+              this.options.onError(error);
             }
           },
         },

@@ -1,0 +1,178 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import {
+  buildModel,
+  envelopeOf,
+  type PhasePlanInput,
+  planRolloutPhase,
+  projectTemplateMerges,
+  type StartedRolloutPhase,
+  SWEEP_MS,
+  TEMPLATE_REPO,
+} from "@spi-code/core";
+import type { SavedSweep } from "../threads/context/sweep.js";
+import type { PhaseDraft, PhaseStore } from "./phase-store.js";
+
+export function phaseEvidence(saved: SavedSweep | undefined) {
+  const source = saved?.actionEvidence;
+  if (!source) return;
+  const { facts, context, reads, modelReads } = source;
+  const now = context.clock.now();
+  const model = buildModel(
+    facts,
+    now,
+    { reads: modelReads ?? reads, rolloutPhaseEvidence: true },
+    context,
+  );
+  const scope = facts.rolloutRead;
+  const head = facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
+  const areaReads = (reads.github ?? []).filter(
+    ({ object, source }) => source === "github" && object === TEMPLATE_REPO,
+  );
+  const mainReadAt = Math.max(...areaReads.map(({ observedAt }) => Date.parse(observedAt)));
+  const scopedAt = Date.parse(scope?.at ?? "");
+  const currentScope = scope && scopedAt >= mainReadAt && scopedAt <= +now ? scope : undefined;
+  const targetRead =
+    head !== undefined &&
+    head === model.rollout?.head?.sha &&
+    facts.github.error === undefined &&
+    facts.template.error === undefined &&
+    areaReads.every(
+      (r) => !r.inferred && r.retainedFrom === undefined && Date.parse(r.observedAt) <= +now,
+    ) &&
+    envelopeOf(areaReads, { now: +now, intervalMs: SWEEP_MS }).state === "fresh" &&
+    (!currentScope || currentScope.templateMain === head);
+  const env = model.stack.deployable.state;
+  return {
+    model: model.rollout,
+    source,
+    now,
+    targetRead,
+    environment: env === "yes" ? "free" : env === "no" ? "held" : "not-read",
+    schedule: {
+      crons: facts.github.data?.repos[TEMPLATE_REPO]?.syncCrons,
+      ...(currentScope ? { currentReadAt: currentScope.at, read: currentScope } : {}),
+    },
+    merges: () => projectTemplateMerges(facts, context, reads, +now, model),
+  } satisfies Omit<PhasePlanInput, "phase" | "otherRollout"> & {
+    source: typeof source;
+    merges: () => unknown;
+  };
+}
+
+export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
+
+export function currentPhasePlan(
+  evidence: PhaseEvidence,
+  phase: StartedRolloutPhase,
+  store: PhaseStore,
+) {
+  const ledger = Object.assign(Object.create(null), phase.ledger) as Record<
+    string,
+    StartedRolloutPhase["ledger"][string]
+  >;
+  for (const { service, repo } of evidence?.model?.forks ?? []) {
+    const hold = store.reservation(repo);
+    if (hold?.state === "unknown" && ledger[service]?.state !== "unknown") {
+      const previous = store.get(hold.id);
+      const target = previous?.targets.find(
+        (entry) => entry.repo.toLowerCase() === repo.toLowerCase(),
+      );
+      const entry = target && store.read(hold.id)?.ledger[target.service];
+      if (entry?.state === "unknown") ledger[service] = entry;
+    }
+  }
+  const current = { ...phase, ledger };
+  const crons = phase.targets.map(
+    ({ repo }) => evidence?.source.facts.github.data?.repos[repo]?.syncCrons,
+  );
+  const first = crons[0];
+  const schedule = {
+    ...evidence?.schedule,
+    crons:
+      first && crons.every((entry) => JSON.stringify(entry) === JSON.stringify(first))
+        ? first
+        : undefined,
+  };
+  const input: PhasePlanInput = {
+    model: evidence?.model,
+    now: evidence?.now ?? new Date(),
+    targetRead: evidence?.targetRead ?? false,
+    environment: evidence?.environment ?? "not-read",
+    schedule,
+    otherRollout: store.otherRollout(phase.commit.sha),
+    phase: current,
+  };
+  return {
+    plan: planRolloutPhase(input),
+    stops: planRolloutPhase({ ...input, phase: { ...current, held: [] } }).stops,
+  };
+}
+
+export function phaseDraft(
+  evidence: PhaseEvidence,
+  commitSha: string | undefined,
+  kind: PhaseDraft["kind"],
+  store: PhaseStore,
+) {
+  const model = evidence?.model;
+  if (!evidence?.targetRead || !model || model.target.sha !== commitSha) return;
+  const { sha, label, at } = model.target;
+  const commit = { sha, label, at };
+  const priorId = store.latestForCommit(sha);
+  const previous = priorId ? store.read(priorId) : undefined;
+  const stops = previous ? currentPhasePlan(evidence, previous, store).stops : [];
+  const held = (previous?.held ?? []).filter((entry) =>
+    stops.some(({ id }) => id === entry.stopId),
+  );
+  const base = { commit, held, state: "not-approved" as const };
+  const ledger = Object.fromEntries(
+    model.forks.map(({ service }) => [service, { state: "pending" as const }]),
+  );
+  const proofs = kind === "merge" ? evidence.merges() : undefined;
+  const leftOut: NonNullable<PhaseDraft["leftOut"]> = [];
+  const targets = model.forks.map(({ repo, service }) => ({ repo, service }));
+  const mergeTargets = model.forks.flatMap(({ repo, service, phaseEvidence }) => {
+    const pr = phaseEvidence?.pr;
+    if (kind !== "merge" || !pr) return [];
+    const proof = proofs?.pullRequests.find((row) => row.repo === repo && row.number === pr.number);
+    if (
+      !proof ||
+      proofs?.forksNotRead.includes(repo) ||
+      proof.evidence.headSha !== pr.headSha ||
+      proof.evidence.approvalAtHead !== true ||
+      proof.bindingHolds.some((hold) => !proof.rolloutHolds.includes(hold))
+    ) {
+      leftOut.push({
+        repo,
+        service,
+        reason: proof?.heldReason ?? "Approval at this head was not proved.",
+      });
+      return [];
+    }
+    return [{ repo, service, number: pr.number, headSha: pr.headSha }];
+  });
+  const phase: StartedRolloutPhase =
+    kind === "deliver"
+      ? { ...base, kind, targets, ledger }
+      : { ...base, kind, targets: mergeTargets, ledger };
+  // Inactive planning exposes local eligibility without applying the order, batch or lane gates.
+  const plan = planRolloutPhase({ ...evidence, phase, otherRollout: false });
+  const excluded = new Set<string>();
+  for (const { target, reason, retire } of plan.waiting) {
+    if (!retire && ["inactive", "sync-active", "sync-not-read"].includes(reason.code)) continue;
+    excluded.add(target.service);
+    leftOut.push({
+      repo: target.repo,
+      service: target.service,
+      reason:
+        reason.code === "not-read" ? `${reason.fact} not read` : reason.code.replaceAll("-", " "),
+    });
+  }
+  const draft: PhaseDraft =
+    kind === "deliver"
+      ? { kind, commit, targets: targets.filter((t) => !excluded.has(t.service)), leftOut }
+      : { kind, commit, targets: mergeTargets.filter((t) => !excluded.has(t.service)), leftOut };
+  return { draft, stops };
+}

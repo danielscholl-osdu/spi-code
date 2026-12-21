@@ -197,6 +197,7 @@ export function startHost(options: HostOptions) {
         createSweeper: watch.sweeper(),
         dispatched: (facts, reads) => threads.dispatched(facts, reads),
         onCommitted: (covered, coveredMerge) => threads.afterSweep(covered, coveredMerge),
+        onScopedCommitted: () => threads.afterScopedRead(),
       }),
     onError: console.error,
   });

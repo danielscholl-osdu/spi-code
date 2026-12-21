@@ -90,8 +90,7 @@ type Observation =
 
 const unknown = (reason: string): Observation => ({ kind: "unknown", reason });
 
-async function observe(exec: Exec, intent: CardIntent, target: MergeTarget): Promise<Observation> {
-  const { repo, number, headSha } = target;
+async function readPullState(exec: Exec, { repo, number }: MergeTarget) {
   const [owner, name] = repo.split("/");
   const response = await read(
     exec,
@@ -113,7 +112,28 @@ async function observe(exec: Exec, intent: CardIntent, target: MergeTarget): Pro
   const repository = response?.data.repository;
   const pr = repository?.pullRequest;
   if (!repository || !pr || !sameRepo(repository.nameWithOwner, repo) || pr.number !== number)
-    return unknown("Pull request not read.");
+    return;
+  return pr;
+}
+
+export async function observePhaseMerge(exec: Exec, target: MergeTarget) {
+  const pr = await readPullState(exec, target);
+  if (!pr) return;
+  if (pr.state === "CLOSED" && !pr.mergeCommit)
+    return {
+      state: "failed" as const,
+      outcome: { reason: "Pull request closed without merging." },
+    };
+  if (pr.headRefOid !== target.headSha)
+    return { state: "failed" as const, outcome: { reason: "Pull request head changed." } };
+  if (pr.state === "MERGED" && pr.mergeCommit)
+    return { state: "applied" as const, outcome: { mergeSha: pr.mergeCommit.oid } };
+}
+
+async function observe(exec: Exec, intent: CardIntent, target: MergeTarget): Promise<Observation> {
+  const { repo, number, headSha } = target;
+  const pr = await readPullState(exec, target);
+  if (!pr) return unknown("Pull request not read.");
   if (pr.state === "CLOSED") {
     if (pr.mergeCommit) return unknown("Closed pull request reported a merge commit.");
     return { kind: "closed" };

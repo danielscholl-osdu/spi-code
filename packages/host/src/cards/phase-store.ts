@@ -1,0 +1,728 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import {
+  type CardOutcome,
+  CardOutcomeSchema,
+  type PhaseDecision,
+  PhaseDecisionSchema,
+  PhaseHoldSchema,
+  type PhaseIntent,
+  PhaseIntentSchema,
+  type PhaseOperatorInput,
+  PhaseOperatorSchema,
+  type PhaseStartCard,
+  PhaseStartCardSchema,
+  PhaseStopSchema,
+} from "@spi-code/contracts";
+import type {
+  PhaseLedgerEntry,
+  PhasePlan,
+  PhaseRetirement,
+  PhaseStop,
+  StartedRolloutPhase,
+} from "@spi-code/core";
+import {
+  journalOutputRedactor,
+  type ThreadEngine,
+  type ToolOutputRedactor,
+} from "@spi-code/threads";
+import { z } from "zod";
+import { liveSingleCard } from "./store.js";
+
+type Journal = Pick<ThreadEngine<never>, "hasThread" | "list" | "transactCards">;
+type Emit = Parameters<Parameters<Journal["transactCards"]>[0]>[0];
+type Action = Extract<Parameters<Emit>[0], { type: "phase.changed" }>["action"];
+type State = StartedRolloutPhase["state"] | "done" | "void";
+type LedgerState = PhaseLedgerEntry["state"] | "sending";
+type PhaseRow = {
+  id: string;
+  thread_id: string;
+  commit_sha: string;
+  state: State;
+  card_json: string;
+  approved_by: string | null;
+  approved_at: number | null;
+  newer: "finish-first" | null;
+  superseded_by: string | null;
+  held_json: string;
+  stops_json: string;
+  last_seen_at: number;
+};
+type TargetRow = {
+  phase_id: string;
+  service: string;
+  fork: string;
+  state: LedgerState;
+  intent_json: string | null;
+  outcome_json: string | null;
+  retirement_json: string | null;
+};
+type OfKind<K> = Extract<PhaseStartCard, { kind: K }>;
+type Draft<K> = Omit<OfKind<K>, "id" | "threadId" | "confirmation" | "leftOut"> & {
+  leftOut?: PhaseStartCard["leftOut"];
+};
+export type PhaseDraft = Draft<"deliver"> | Draft<"merge">;
+type OperatorAction = Extract<
+  Action,
+  "declined" | "pause" | "resume" | "hold" | "end" | "supersede"
+>;
+type Result = {
+  state: "sent" | "applied" | "unknown" | "failed";
+  outcome?: CardOutcome;
+  receipt?: PhaseIntent["receipt"];
+};
+type Retirements = readonly Pick<PhasePlan["waiting"][number], "target" | "retire">[];
+
+const holdList = z.array(z.strictObject({ service: z.string().min(1), stopId: z.string().min(1) }));
+const stopList = z.array(PhaseStopSchema);
+const live = "('not-approved', 'active', 'paused')";
+const awayLimit = 30 * 60_000;
+const retirement = z.union([
+  z.strictObject({ code: z.literal("held"), forks: z.array(z.string()) }),
+  z.strictObject({ code: z.literal("other-commit"), marker: z.string() }),
+  z.strictObject({ code: z.literal("new-head"), headSha: z.string() }),
+  z.strictObject({
+    code: z.enum([
+      "closed",
+      "merged",
+      "on-commit",
+      "already-open",
+      "current",
+      "nothing-to-take",
+      "mirror",
+    ]),
+  }),
+]) satisfies z.ZodType<PhaseRetirement>;
+
+function storedStops(json: string): PhaseStop[] {
+  return stopList.parse(JSON.parse(json)).map(({ url, ...stop }) => {
+    if (stop.code === "step-limit") {
+      const { number, ...limit } = stop;
+      return { ...limit, ...(number === undefined ? {} : { number }), ...(url ? { url } : {}) };
+    }
+    return { ...stop, ...(url ? { url } : {}) };
+  });
+}
+
+export function phaseReservation(db: DatabaseSync, repo: string, enabled: boolean, except = "") {
+  return db
+    .prepare(`
+    SELECT p.id, p.thread_id AS threadId, t.state, p.commit_sha AS "commit"
+    FROM phase_targets t JOIN phases p ON p.id = t.phase_id
+    WHERE t.fork = ? AND p.id != ? AND (
+      t.state IN ('sending', 'sent', 'unknown') OR (? AND t.state = 'pending' AND p.state IN ${live})
+    ) ORDER BY t.state = 'pending', p.rowid DESC LIMIT 1
+  `)
+    .get(repo.toLowerCase(), except, Number(enabled)) as
+    | { id: string; threadId: string; state: LedgerState; commit: string }
+    | undefined;
+}
+
+export class PhaseStore {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly journal: Journal,
+    readonly enabled: boolean,
+    private readonly redact: ToolOutputRedactor["value"] = journalOutputRedactor.value,
+    private readonly now = Date.now,
+  ) {
+    journal.transactCards((emit) => {
+      db.exec("UPDATE phase_targets SET state = 'unknown' WHERE state = 'sending'");
+      for (const row of this.rows()) {
+        if (!journal.hasThread(row.thread_id)) this.deleteThread(row.thread_id);
+        else if (enabled && row.state === "active" && now() - row.last_seen_at > awayLimit) {
+          this.setState(row.id, "paused");
+          this.emit(emit, this.card(row), "pause", "SPI Code");
+        }
+      }
+    });
+  }
+
+  private rows(): PhaseRow[] {
+    return this.db.prepare("SELECT * FROM phases ORDER BY rowid").all() as PhaseRow[];
+  }
+
+  private row(id: string): PhaseRow | undefined {
+    return this.db.prepare("SELECT * FROM phases WHERE id = ?").get(id) as PhaseRow | undefined;
+  }
+
+  private targets(id: string): TargetRow[] {
+    return this.db
+      .prepare("SELECT * FROM phase_targets WHERE phase_id = ? ORDER BY rowid")
+      .all(id) as TargetRow[];
+  }
+
+  private card(row: PhaseRow): PhaseStartCard {
+    const card = PhaseStartCardSchema.parse(JSON.parse(row.card_json));
+    if (card.id !== row.id || card.threadId !== row.thread_id || card.commit.sha !== row.commit_sha)
+      throw new Error("Rollout phase bindings do not match their stored card.");
+    return card;
+  }
+
+  get(id: string) {
+    const row = this.row(id);
+    return row && this.card(row);
+  }
+
+  latest(threadId: string) {
+    return this.db
+      .prepare(`
+      SELECT id FROM phases WHERE thread_id = ? AND state != 'void' ORDER BY rowid DESC LIMIT 1
+    `)
+      .get(threadId)?.id as string | undefined;
+  }
+
+  latestForCommit(sha: string) {
+    return this.rows()
+      .filter((row) => row.commit_sha === sha && row.state !== "void")
+      .at(-1)?.id;
+  }
+
+  livePhases() {
+    const rows = this.db
+      .prepare(`
+      SELECT p.id, p.thread_id FROM phases p
+      WHERE p.state IN ('not-approved', 'active', 'paused', 'finished') AND p.rowid = (
+        SELECT MAX(q.rowid) FROM phases q WHERE q.thread_id = p.thread_id AND q.state != 'void'
+      )
+    `)
+      .all() as Pick<PhaseRow, "id" | "thread_id">[];
+    return rows.filter(({ thread_id }) => this.journal.hasThread(thread_id));
+  }
+
+  otherRollout(commit: string): false | { commit: string } {
+    const row = this.sender(commit);
+    return row ? { commit: String(row.commit_sha) } : false;
+  }
+
+  read(id: string):
+    | (StartedRolloutPhase & {
+        authorization?: { by: string; at: number };
+        supersededBy?: string;
+      })
+    | undefined {
+    const row = this.row(id);
+    if (!row) return;
+    const card = this.card(row);
+    const ledger: Record<string, PhaseLedgerEntry> = Object.create(null);
+    const targets = this.targets(id);
+    if (
+      targets.length !== card.targets.length ||
+      card.targets.some(
+        (target, i) =>
+          target.service !== targets[i]?.service || target.repo.toLowerCase() !== targets[i]?.fork,
+      )
+    )
+      throw new Error("Rollout target ledger does not match its stored card.");
+    for (const target of targets) {
+      const { state, intent_json, service } = target;
+      if (state === "unknown" || state === "sending") {
+        const intent = PhaseIntentSchema.parse(JSON.parse(intent_json ?? "null"));
+        const url = intent.receipt?.runUrl;
+        ledger[service] = {
+          state: "unknown",
+          sentAt: new Date(intent.intentAt).toISOString(),
+          ...(url ? { url } : {}),
+        };
+      } else
+        ledger[service] =
+          state === "left-out" && target.retirement_json
+            ? { state, reason: retirement.parse(JSON.parse(target.retirement_json)) }
+            : { state };
+    }
+    return {
+      ...card,
+      ledger,
+      state: row.state === "done" ? "finished" : row.state === "void" ? "ended" : row.state,
+      ...(row.approved_at !== null && row.approved_by !== null
+        ? { authorization: { by: row.approved_by, at: row.approved_at } }
+        : {}),
+      ...(row.newer ? { newer: row.newer } : {}),
+      ...(row.superseded_by ? { supersededBy: row.superseded_by } : {}),
+      held: holdList.parse(JSON.parse(row.held_json)),
+      stops: storedStops(row.stops_json),
+    };
+  }
+
+  reservation(repo: string) {
+    return phaseReservation(this.db, repo, this.enabled);
+  }
+
+  private available(threadId: string, id: string, draft: PhaseDraft) {
+    const leftOut = [...(draft.leftOut ?? [])];
+    const targets = draft.targets.filter(({ repo, service }) => {
+      const single = liveSingleCard(this.db, repo);
+      const phase = phaseReservation(this.db, repo, this.enabled, id);
+      const holder = single ?? phase;
+      if (!holder) return true;
+      const cardName =
+        single?.tool === "sync_template"
+          ? "Sync Template"
+          : single?.tool === "merge_pr"
+            ? "Merge"
+            : "single-fork";
+      leftOut.push({
+        repo,
+        service,
+        cardId: holder.id,
+        reason: single
+          ? `A ${cardName} card is open in ${single.threadId === threadId ? "this" : "another"} thread.`
+          : "A rollout phase still holds this fork.",
+      });
+      return false;
+    });
+    if (!targets.length) return { leftOut };
+    const card = PhaseStartCardSchema.parse({
+      ...draft,
+      id,
+      threadId,
+      targets,
+      leftOut,
+      ...(draft.kind === "merge" ? { confirmation: `merge ${targets.length}` } : {}),
+    });
+    this.requireSafe(card);
+    return { card, leftOut };
+  }
+
+  raise(threadId: string, draft: PhaseDraft, stops?: readonly PhaseStop[]): PhaseStartCard {
+    this.requireEnabled();
+    return this.journal.transactCards((emit) => {
+      this.requireThread(threadId, draft.commit.sha);
+      const latest = this.rows().filter(({ commit_sha }) => commit_sha === draft.commit.sha);
+      if (
+        latest.some(
+          ({ state }) => state === "not-approved" || state === "active" || state === "paused",
+        )
+      )
+        throw new Error("This rollout already has a live phase.");
+      if (
+        latest.some(
+          (row) =>
+            row.thread_id === threadId && ["done", "ended", "superseded"].includes(row.state),
+        )
+      )
+        throw new Error("This rollout thread has already ended.");
+      const id = randomUUID();
+      const { card, leftOut } = this.available(threadId, id, draft);
+      if (!card)
+        throw new Error(
+          leftOut
+            .map(
+              (entry) =>
+                `${entry.service}: ${entry.reason}${entry.cardId ? ` (${entry.cardId})` : ""}`,
+            )
+            .join(" ") || "No proved targets for this phase.",
+        );
+      const previous = latest.filter(({ state }) => state !== "void").at(-1);
+      const held = previous ? holdList.parse(JSON.parse(previous.held_json)) : [];
+      const known = stops ?? (previous ? storedStops(previous.stops_json) : []);
+      this.db
+        .prepare(`
+        INSERT INTO phases (id, thread_id, commit_sha, state, card_json, held_json, stops_json, last_seen_at)
+        VALUES (?, ?, ?, 'not-approved', ?, ?, ?, ?)
+      `)
+        .run(
+          id,
+          threadId,
+          card.commit.sha,
+          JSON.stringify(card),
+          JSON.stringify(
+            held.filter((h) =>
+              known.some((stop) => stop.id === h.stopId && stop.service === h.service),
+            ),
+          ),
+          JSON.stringify(known.filter((stop) => stop.code !== "step-limit")),
+          this.now(),
+        );
+      const insert = this.db.prepare(
+        "INSERT INTO phase_targets (phase_id, service, fork) VALUES (?, ?, ?)",
+      );
+      for (const { service, repo } of card.targets) insert.run(id, service, repo.toLowerCase());
+      this.emit(emit, card, "raised", "SPI Code");
+      return card;
+    });
+  }
+
+  decide(raw: PhaseDecision, draft: PhaseDraft | undefined, by: string): PhaseStartCard {
+    this.requireEnabled();
+    const input = PhaseDecisionSchema.parse(raw);
+    const card = this.journal.transactCards((emit) => {
+      const row = this.owned(input);
+      const card = this.card(row);
+      if (row.state !== "not-approved")
+        throw new Error("This phase is no longer awaiting approval.");
+      const phrase = card.kind === "merge" ? card.confirmation : "";
+      if (input.confirmation !== phrase)
+        throw new Error(
+          phrase ? `Type ${phrase} to confirm.` : "Start delivery is approved by a click.",
+        );
+      const fresh = draft && this.available(card.threadId, card.id, draft).card;
+      if (!fresh || JSON.stringify(fresh) !== JSON.stringify(card)) {
+        this.setState(row.id, "void");
+        this.emit(emit, card, "invalidated", "SPI Code");
+        return;
+      }
+      this.requireSender(row);
+      const at = this.now();
+      this.db
+        .prepare(`
+        UPDATE phases SET state = 'active', approved_by = ?, approved_at = ?, last_seen_at = ? WHERE id = ?
+      `)
+        .run(by, at, at, row.id);
+      this.emit(emit, card, "approved", by);
+      return card;
+    });
+    if (!card) throw new Error("The rollout's targets changed. Raise a new start card.");
+    return card;
+  }
+
+  operate(
+    action: OperatorAction,
+    raw: PhaseOperatorInput,
+    by: string,
+    stops: readonly PhaseStop[] = [],
+    newer?: string,
+    retirements: Retirements = [],
+  ) {
+    this.requireEnabled();
+    const input = action === "hold" ? PhaseHoldSchema.parse(raw) : PhaseOperatorSchema.parse(raw);
+    this.journal.transactCards((emit) => {
+      const row = this.owned(input);
+      const card = this.card(row);
+      if (["void", "done", "ended", "superseded"].includes(row.state))
+        throw new Error("This rollout phase is closed.");
+      switch (action) {
+        case "declined":
+          if (row.state !== "not-approved") throw new Error("Only a start card can be declined.");
+          this.setState(row.id, "void");
+          break;
+        case "pause":
+          if (row.state !== "active") throw new Error("This phase is not sending.");
+          this.setState(row.id, "paused");
+          break;
+        case "resume":
+          if (row.state !== "paused") throw new Error("This phase is not paused.");
+          if (newer && row.commit_sha !== newer && row.newer !== "finish-first")
+            throw new Error(
+              "A newer template commit is waiting. Decide the newer commit card first.",
+            );
+          if (stops.length) throw new Error("The rollout still has a stop.");
+          this.requireSender(row);
+          this.setState(row.id, "active");
+          break;
+        case "hold": {
+          const stop = "stopId" in input && stops.find(({ id }) => id === input.stopId);
+          if (!stop || row.state === "not-approved")
+            throw new Error("This stop is no longer offered.");
+          const held = holdList.parse(JSON.parse(row.held_json));
+          if (held.some(({ stopId }) => stopId === stop.id))
+            throw new Error("This stop is already held.");
+          this.db
+            .prepare("UPDATE phases SET held_json = ? WHERE id = ?")
+            .run(JSON.stringify([...held, { service: stop.service, stopId: stop.id }]), row.id);
+          this.retireTargets(row.id, [
+            ...retirements,
+            {
+              target: { service: stop.service, repo: stop.repo },
+              retire: { code: "held", forks: [stop.service] },
+            },
+          ]);
+          break;
+        }
+        case "supersede":
+          if (!newer || newer === row.commit_sha)
+            throw new Error("A newer rollout has not been proved.");
+          this.db.prepare("UPDATE phases SET superseded_by = ? WHERE id = ?").run(newer, row.id);
+          this.setState(row.id, "superseded");
+          break;
+        case "end":
+          this.setState(row.id, "ended");
+          break;
+      }
+      this.emit(
+        emit,
+        card,
+        action,
+        by,
+        action === "end"
+          ? "Ended by you. Nothing more is sent. Open pull requests stay open on GitHub."
+          : action === "supersede"
+            ? `Superseded by ${newer?.slice(0, 7)}, chosen by you. Nothing more is sent.`
+            : undefined,
+      );
+    });
+  }
+
+  updateStops(id: string, stops: readonly PhaseStop[]) {
+    const row = this.row(id);
+    if (!row) throw new Error("Unknown rollout phase.");
+    const held = holdList.parse(JSON.parse(row.held_json));
+    const keep = held.filter((h) =>
+      stops.some((stop) => stop.id === h.stopId && stop.service === h.service),
+    );
+    this.db
+      .prepare("UPDATE phases SET stops_json = ?, held_json = ?, last_seen_at = ? WHERE id = ?")
+      .run(
+        JSON.stringify(stopList.parse(stops.filter((stop) => stop.code !== "step-limit"))),
+        JSON.stringify(keep),
+        this.now(),
+        id,
+      );
+  }
+
+  retireTargets(id: string, waiting: Retirements) {
+    const state = this.row(id)?.state;
+    if (state !== "active" && state !== "paused") return;
+    const retire = this.db.prepare(`
+      UPDATE phase_targets SET state = 'left-out', retirement_json = ?
+      WHERE phase_id = ? AND service = ? AND fork = ? AND state = 'pending'
+    `);
+    for (const { target, retire: reason } of waiting) {
+      if (reason)
+        retire.run(
+          JSON.stringify(retirement.parse(reason)),
+          id,
+          target.service,
+          target.repo.toLowerCase(),
+        );
+    }
+  }
+
+  finish(id: string, done: boolean): void {
+    this.journal.transactCards((emit) => {
+      const row = this.row(id);
+      if (
+        !row ||
+        row.state === "void" ||
+        row.state === "done" ||
+        row.state === "ended" ||
+        row.state === "superseded" ||
+        (!done && row.state === "finished")
+      )
+        return;
+      if (
+        !done &&
+        (row.state === "not-approved" || this.targets(id).some((t) => t.state === "sending"))
+      )
+        return;
+      this.setState(id, done ? "done" : "finished");
+      this.emit(
+        emit,
+        this.card(row),
+        done ? "done" : "finished",
+        "SPI Code",
+        done ? "Rollout done." : undefined,
+      );
+    });
+  }
+
+  blocksSettlement(threadId: string): boolean {
+    if (!this.enabled) return false;
+    const id = this.latest(threadId);
+    const row = id && this.row(id);
+    return !!row && ["not-approved", "active", "paused", "finished"].includes(row.state);
+  }
+
+  closingThreads(): string[] {
+    if (!this.enabled) return [];
+    return this.db
+      .prepare("SELECT DISTINCT thread_id FROM phases WHERE closing_receipt = 1")
+      .all()
+      .map(({ thread_id }) => String(thread_id))
+      .filter((id) => !this.blocksSettlement(id));
+  }
+
+  closedThread(threadId: string): void {
+    this.db.prepare("UPDATE phases SET closing_receipt = 0 WHERE thread_id = ?").run(threadId);
+  }
+
+  deleteThread(threadId: string): void {
+    if (!this.db.isTransaction) throw new Error("Thread deletion needs a transaction.");
+    for (const row of this.rows()) {
+      if (row.thread_id === threadId && ["not-approved", "active", "paused"].includes(row.state))
+        this.setState(row.id, "ended");
+    }
+    this.closedThread(threadId);
+  }
+
+  queued(id: string) {
+    if (!this.enabled) return [];
+    const phase = this.read(id);
+    if (phase?.state !== "active" || !this.journal.hasThread(this.get(id)?.threadId ?? ""))
+      return [];
+    return phase.targets.filter(({ service }) => phase.ledger[service]?.state === "pending");
+  }
+
+  recordIntent(id: string, service: string, input: PhaseIntent): void {
+    this.requireEnabled();
+    const intent = PhaseIntentSchema.parse(input);
+    this.requireSafe(intent);
+    this.journal.transactCards(() => {
+      const phase = this.read(id);
+      const card = this.get(id);
+      const target = card?.targets.find((entry) => entry.service === service);
+      const merge =
+        card?.kind === "merge" && card.targets.find((entry) => entry.service === service);
+      if (
+        !card ||
+        !target ||
+        !phase?.authorization ||
+        phase.state !== "active" ||
+        !this.journal.hasThread(card.threadId) ||
+        phase.ledger[service]?.state !== "pending" ||
+        phase.held?.some((h) => h.service === service) ||
+        phase.stops?.some(
+          (stop) => !phase.held?.some((h) => h.stopId === stop.id && h.service === stop.service),
+        ) ||
+        phaseReservation(this.db, target.repo, this.enabled, id) ||
+        liveSingleCard(this.db, target.repo) ||
+        intent.receipt ||
+        (merge
+          ? intent.tool !== "merge_pr" ||
+            intent.mergePr?.repo !== merge.repo ||
+            intent.mergePr.number !== merge.number ||
+            intent.mergePr.headSha !== merge.headSha
+          : intent.tool !== "sync_template" || !!intent.mergePr)
+      )
+        throw new Error("This phase cannot commit an intent for this target.");
+      this.db
+        .prepare(
+          "UPDATE phase_targets SET state = 'sending', intent_json = ? WHERE phase_id = ? AND service = ?",
+        )
+        .run(JSON.stringify(intent), id, service);
+    });
+  }
+
+  unresolved() {
+    const rows = this.db
+      .prepare("SELECT * FROM phase_targets WHERE state IN ('unknown', 'sent')")
+      .all() as TargetRow[];
+    return rows.map(({ phase_id, service, intent_json, state }) => ({
+      phaseId: phase_id,
+      service,
+      state,
+      intent: PhaseIntentSchema.parse(JSON.parse(intent_json ?? "null")),
+    }));
+  }
+
+  attempt(id: string, service: string) {
+    const row = this.targets(id).find((target) => target.service === service);
+    return (
+      row && {
+        state: row.state,
+        intent: row.intent_json && PhaseIntentSchema.parse(JSON.parse(row.intent_json)),
+        outcome: row.outcome_json && CardOutcomeSchema.parse(JSON.parse(row.outcome_json)),
+      }
+    );
+  }
+
+  hasCommittedReads(): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM phase_targets WHERE state IN ('unknown', 'sent') LIMIT 1")
+      .get();
+  }
+
+  recordResult(id: string, service: string, { state, outcome, receipt }: Result): void {
+    this.journal.transactCards(() => {
+      const target = this.targets(id).find((row) => row.service === service);
+      if (!target?.intent_json) throw new Error("This phase target has no committed intent.");
+      const intent = PhaseIntentSchema.parse(JSON.parse(target.intent_json));
+      const failedDelivery =
+        target.state === "applied" && intent.tool === "sync_template" && state === "failed";
+      if (
+        (!failedDelivery && !["sending", "unknown", "sent"].includes(target.state)) ||
+        (state === "sent" && (target.state !== "sending" || receipt?.exitCode !== 0))
+      )
+        throw new Error("This phase target cannot record that result.");
+      if (receipt && intent.receipt) throw new Error("This phase intent already has a receipt.");
+      if (state === "failed" && !outcome?.reason) throw new Error("A failed send needs a reason.");
+      const next = receipt
+        ? PhaseIntentSchema.parse({ ...intent, receipt: this.safeValue(receipt) })
+        : intent;
+      this.db
+        .prepare(`
+        UPDATE phase_targets SET state = ?, intent_json = ?, outcome_json = ?
+        WHERE phase_id = ? AND service = ?
+      `)
+        .run(
+          state,
+          JSON.stringify(next),
+          outcome ? JSON.stringify(CardOutcomeSchema.parse(this.safeValue(outcome))) : null,
+          id,
+          service,
+        );
+    });
+  }
+
+  private requireEnabled(): void {
+    if (!this.enabled) throw new Error("Rollout phases are disabled.");
+  }
+
+  private requireSafe(value: object): void {
+    if (JSON.stringify(value) !== JSON.stringify(this.safeValue(value)))
+      throw new Error("Rollout phase data contains credentials.");
+  }
+
+  private safeValue(value: object) {
+    return this.redact(JSON.parse(JSON.stringify(value)));
+  }
+
+  private requireThread(threadId: string, sha: string): void {
+    if (
+      !this.journal
+        .list()
+        .some(
+          ({ id, thread, status }) =>
+            id === threadId &&
+            thread.rollout === sha &&
+            status !== "Settled" &&
+            status !== "Can't be read",
+        )
+    )
+      throw new Error("No open rollout for this phase in this thread.");
+  }
+
+  private owned({ threadId, phaseId }: PhaseDecision): PhaseRow {
+    const row = this.row(phaseId);
+    if (!row || row.thread_id !== threadId || this.latest(threadId) !== phaseId)
+      throw new Error("Unknown phase in this thread.");
+    this.requireThread(threadId, row.commit_sha);
+    return row;
+  }
+
+  private requireSender(row: PhaseRow): void {
+    const other = this.sender(row.commit_sha, row.id);
+    if (other) throw new Error(`Rollout ${String(other.commit_sha).slice(0, 7)} is sending.`);
+  }
+
+  private sender(commit: string, except?: string) {
+    return this.db
+      .prepare(`
+      SELECT p.commit_sha FROM phases p WHERE
+        (CASE WHEN ? IS NULL THEN p.commit_sha != ? ELSE p.id != ? END)
+        AND (p.state = 'active' OR EXISTS (
+        SELECT 1 FROM phase_targets t WHERE t.phase_id = p.id AND t.state = 'sending'
+      )) LIMIT 1
+    `)
+      .get(except ?? null, commit, except ?? null);
+  }
+
+  private setState(id: string, state: State): void {
+    this.db
+      .prepare("UPDATE phases SET state = ?, last_seen_at = ?, closing_receipt = ? WHERE id = ?")
+      .run(state, this.now(), Number(["done", "ended", "superseded"].includes(state)), id);
+    if (state !== "paused" && state !== "active")
+      this.db
+        .prepare(
+          "UPDATE phase_targets SET state = 'left-out' WHERE phase_id = ? AND state = 'pending'",
+        )
+        .run(id);
+  }
+
+  private emit(emit: Emit, card: PhaseStartCard, action: Action, by: string, note?: string): void {
+    emit({ type: "phase.changed", phaseId: card.id, threadId: card.threadId, action, by }, note);
+  }
+}

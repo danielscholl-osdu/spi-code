@@ -11,6 +11,8 @@ import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HostExec } from "../exec/host-exec.js";
 import { openStore } from "../store/open.js";
+import { reconcilePhases } from "./phase-reconcile.js";
+import { PhaseStore } from "./phase-store.js";
 import { type CardExecutor, CardStore } from "./store.js";
 import { RECEIPT_VISIBILITY_MS, SyncTemplateReconciler } from "./sync-template-reconcile.js";
 
@@ -151,7 +153,7 @@ function open() {
     await engine.shutdown();
     db.close();
   };
-  return { db, cards, engine, reconciler };
+  return { db, cards, engine, exec, reconciler };
 }
 
 function raise(cards: CardStore, threadId: string) {
@@ -207,6 +209,52 @@ function expectHeld(cards: CardStore, threadId: string, cardId: string) {
   expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
   expect(cards.listIntents()[0]?.closedAs).toBeNull();
 }
+
+it.each(["matching", "another account", "missing"] as const)(
+  "releases an unknown phase Deliver only for its recorded run: %s",
+  async (evidence) => {
+    const { db, engine, exec } = open();
+    const commit = {
+      sha: "a".repeat(40),
+      label: "aaaaaaa",
+      at: new Date(beforeBoth).toISOString(),
+    };
+    const threadId = engine.create({ scope: "template", rollout: commit.sha });
+    const store = new PhaseStore(db, engine, true);
+    const draft = { kind: "deliver" as const, commit, targets: [{ repo, service: "search" }] };
+    const card = store.raise(threadId, draft);
+    const input = { threadId, phaseId: card.id, confirmation: "" as const };
+    store.decide(input, draft, "You");
+    store.recordIntent(card.id, "search", {
+      tool: "sync_template",
+      templateMain: "b".repeat(40),
+      argv: ["workflow", "run"],
+      accountId: String(accountId),
+      intentAt: beforeBoth,
+      bindings: [],
+    });
+    store.recordResult(card.id, "search", {
+      state: "unknown",
+      receipt: { runUrl, exitCode: null },
+    });
+    store.operate("end", input, "You");
+    route = () => ({
+      body:
+        evidence === "matching"
+          ? run
+          : evidence === "another account"
+            ? { ...run, actor: { id: accountId + 1 } }
+            : { ...run, repository: null },
+    });
+    const recovered = new PhaseStore(db, engine, false);
+    await reconcilePhases(recovered, exec, () => undefined, new AbortController().signal);
+    expect(recovered.attempt(card.id, "search")?.state).toBe(
+      evidence === "matching" ? "applied" : "unknown",
+    );
+    expect(!!recovered.reservation(repo)).toBe(evidence !== "matching");
+    expect(calls).toEqual([details]);
+  },
+);
 
 it("applies a matching receipt without reading the active account, releases the fork and awaits sweep proof for the lane", async () => {
   const { cards, threadId, cardId, reconciler } = await dispatched(receipt);

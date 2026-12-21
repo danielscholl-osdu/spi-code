@@ -19,6 +19,8 @@ import { SweepService } from "../sweep/service.js";
 import { mergeRunCoverage, releaseCoveredMergeLanes } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { MERGE_VISIBILITY_MS, MergePrReconciler } from "./merge-pr-reconcile.js";
+import { reconcilePhases } from "./phase-reconcile.js";
+import { PhaseStore } from "./phase-store.js";
 
 vi.mock("node:child_process", async (original) => {
   const childProcess = await original<typeof import("node:child_process")>();
@@ -205,6 +207,59 @@ function open(wired = false) {
   };
   return { db, exec, host, cards: host.cards, reconciler };
 }
+
+it.each(["open", "closed", "changed", "merged", "unread"] as const)(
+  "recovers a phase merge across End with GitHub reporting %s, without sending again",
+  async (observation) => {
+    const { host, db, exec } = open();
+    const commit = { sha: "a".repeat(40), label: "aaaaaaa", at: new Date().toISOString() };
+    const threadId = host.engine.create({ scope: "template", rollout: commit.sha });
+    const phaseStore = new PhaseStore(db, host.engine, true);
+    const draft = {
+      kind: "merge" as const,
+      commit,
+      targets: [{ repo, service: "partition", number, headSha }],
+    };
+    const phase = phaseStore.raise(threadId, draft);
+    const approval = { threadId, phaseId: phase.id, confirmation: "merge 1" };
+    phaseStore.decide(approval, draft, "You");
+    phaseStore.recordIntent(phase.id, "partition", {
+      tool: "merge_pr",
+      mergePr: target,
+      templateMain: commit.sha,
+      argv: mergeArgv,
+      bindings: [],
+      accountId: String(account.id),
+      intentAt: Date.now() - 10 * MERGE_VISIBILITY_MS,
+    });
+    phaseStore.operate("end", { ...approval, confirmation: "" }, "You");
+    const recovered = new PhaseStore(db, host.engine, false);
+    if (observation === "open") readOpen();
+    if (observation === "closed") readOpen({ state: "CLOSED" });
+    if (observation === "changed") readOpen({ headRefOid: otherHead });
+    if (observation === "unread")
+      replies.graphql = {
+        json: { data: { repository: null }, errors: [{ message: "incomplete" }] },
+      };
+    await reconcilePhases(recovered, exec, () => undefined, new AbortController().signal);
+    const state =
+      observation === "open" || observation === "unread"
+        ? "unknown"
+        : observation === "merged"
+          ? "applied"
+          : "failed";
+    expect(recovered.attempt(phase.id, "partition")).toMatchObject({
+      state,
+      ...(observation === "closed"
+        ? { outcome: { reason: "Pull request closed without merging." } }
+        : {}),
+      ...(observation === "changed" ? { outcome: { reason: "Pull request head changed." } } : {}),
+      ...(observation === "merged" ? { outcome: { mergeSha } } : {}),
+    });
+    expect(!!recovered.reservation(repo)).toBe(state === "unknown");
+    expect(calls).toEqual(["graphql"]);
+  },
+);
 
 async function recorded(
   attempt: IntentReceipt | null | ((intentAt: number) => IntentReceipt) = receipt(),
