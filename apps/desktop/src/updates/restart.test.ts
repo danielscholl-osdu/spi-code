@@ -1,11 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { createLifecycle } from "../lifecycle.js";
 import { createUpdateController, type UpdateAttempt, type UpdateResult } from "./controller.js";
 import { createRestartHandler } from "./restart.js";
 
@@ -116,15 +118,26 @@ it("releases the restart reservation when rollout quit is cancelled", async () =
   const app = fixture(0);
   await app.controller.check();
   const dialog = deferred<boolean>();
-  app.restart.mockReturnValueOnce(dialog.promise);
+  const confirmQuit = vi.fn().mockReturnValueOnce(dialog.promise).mockResolvedValueOnce(true);
+  const stopHost = vi.fn(async () => {});
+  const install = vi.fn(async (_restart: boolean) => false);
+  const lifecycle = createLifecycle(
+    Object.assign(new EventEmitter(), { requestSingleInstanceLock: () => true, quit: vi.fn() }),
+    { confirmQuit, stopHost, dispose: vi.fn(), onError: vi.fn() },
+  );
+  if (!lifecycle) throw new Error("Missing lifecycle.");
+  app.restart.mockImplementation(() => lifecycle.restart(install));
   const first = app.ask(confirm);
   const joined = app.ask(confirm);
   dialog.resolve(false);
   await expect(first).resolves.toEqual(refused);
   await expect(joined).resolves.toEqual(refused);
   expect(app.restart).toHaveBeenCalledOnce();
+  expect(confirmQuit).toHaveBeenCalledOnce();
+  expect(stopHost).not.toHaveBeenCalled();
   await expect(app.ask(confirm)).resolves.toEqual(restarting);
   expect(app.restart).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(install).toHaveBeenCalledWith(true, expect.any(Function)));
 });
 
 it("refuses restart from another sender, a subframe, or an invalid body and logs no content", async () => {

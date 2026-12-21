@@ -25,6 +25,7 @@ import {
   forkReadAfter,
   mergeFences,
   type PhaseEvidence,
+  phaseCrons,
   singleDeliveries,
 } from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
@@ -314,8 +315,7 @@ export class PhaseRunner {
   observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
     if (evidence?.targetRead) {
       this.observeReturn(evidence, phase);
-      if (!this.phases.reopenedAt(phase.id))
-        this.phases.rememberPullRequests(phase.id, this.pullRequests(evidence));
+      this.phases.rememberPullRequests(phase.id, this.pullRequests(evidence));
       const green = new Set(plan.mainSettled.map(({ service }) => service));
       for (const { service, stopId } of phase.held ?? []) {
         if (green.has(service))
@@ -850,10 +850,10 @@ export class PhaseRunner {
     const reopened = this.phases.reopenedAt(phase.id);
     if (!reopened) return;
     const { lastSeen, kind, inFlight } = reopened;
-    const crons = evidence.schedule.crons;
-    const parsed = crons && toCrons(crons);
-    if (phase.state === "active" && (!parsed || parsed.length !== crons?.length)) return;
-    const slot = parsed && nextFire(parsed, new Date(lastSeen));
+    const crons = phaseCrons(evidence, phase.targets);
+    const parsed = toCrons(crons);
+    const scheduleRead = parsed.length === crons?.length;
+    const slot = scheduleRead ? nextFire(parsed, new Date(lastSeen)) : undefined;
     const crossed = slot !== undefined && slot <= +evidence.now;
     const read = evidence.schedule.read;
     const evidencedSlot = phase.targets.map(({ repo }) => read?.forks[repo]?.slot)[0];
@@ -898,14 +898,16 @@ export class PhaseRunner {
         ? ended
           ? " The scheduled runs and their checks have ended."
           : " Not all scheduled runs and checks are confirmed ended."
-        : ""
+        : scheduleRead
+          ? ""
+          : " The scheduled sync could not be read."
     }`;
     this.phases.note(
       phase.id,
       `reopened:${lastSeen}`,
       `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was ${kind}.${inFlight ? ` ${plural(inFlight, "committed send")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}${detail}`,
     );
-    this.phases.completeReturn(phase.id, crossed);
+    this.phases.completeReturn(phase.id, crossed || !scheduleRead);
   }
 
   needsRead(evidence: PhaseEvidence) {

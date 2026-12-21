@@ -891,6 +891,42 @@ describe("the rollout thread's phase, line by line", () => {
     });
   });
 
+  it.each([
+    [
+      { reason: "quit" },
+      "SPI Code is quitting · nothing more is sent.",
+      "for quit",
+      ["resume", "end"],
+    ],
+    [
+      { reason: "closed", ms: 7_200_000 },
+      "SPI Code was closed for 2 h · nothing was sent while it was closed.",
+      "was closed",
+      ["resume", "end"],
+    ],
+    [
+      { reason: "closed", ms: 172_799_999 },
+      "SPI Code was closed for 47 h · nothing was sent while it was closed.",
+      "was closed",
+      ["resume", "end"],
+    ],
+    [
+      { reason: "closed", ms: 172_800_000 },
+      "SPI Code was closed for 2 days · nothing was sent while it was closed.",
+      "was closed",
+      ["resume", "end"],
+    ],
+  ] as const)("projects the app's pause %j", (appPause, text, sidebar, buttons) => {
+    const view = rolloutPhaseView(
+      input({
+        phase: { id: "p1", kind: "deliver", state: "paused" },
+        plan: plan({ word: "paused" }),
+        history: { pausedBy: "closed", appPause },
+      }),
+    );
+    expect(view.sidebar).toBe(`Paused · ${sidebar}`);
+    expect(view.status).toMatchObject({ text, buttons: [...buttons] });
+  });
   it("reads a stop as Paused with its cause, End rollout and no Resume", () => {
     const stop = { ...t("storage"), id: "s1", at: SYNC, code: "main-failed" as const, run: 7 };
     const view = rolloutPhaseView(

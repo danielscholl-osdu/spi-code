@@ -221,17 +221,23 @@ function evidence(
       observedAt: stamp(observed),
     }),
   );
+  const templateRead: ReadRecord = {
+    object: TEMPLATE_REPO,
+    source: "github",
+    completeness: { kind: "complete" },
+    observedAt: stamp(observed),
+  };
   return {
     model,
     now: new Date(Math.max(observed, clock + 10 * 60_000)),
     targetRead: true,
     environment: "free",
-    schedule: { crons: [] },
+    schedule: { crons: undefined },
     merges: () => ({ forksNotRead: [], pullRequests: [] }),
     source: {
       context: createContext(),
       reads: {
-        github: reads,
+        github: [templateRead, ...reads],
         runs: reads.map(({ object, ...read }) => ({
           ...read,
           source: object,
@@ -245,12 +251,14 @@ function evidence(
           data: {
             planned: {},
             repos: Object.fromEntries(
-              reads.map(({ object: repo }) => [
+              [templateRead, ...reads].map(({ object: repo }) => [
                 repo,
                 {
                   repo,
                   url: `https://github.com/${repo}`,
-                  syncCrons: [],
+                  ...(repo === TEMPLATE_REPO
+                    ? { head: { sha: target.sha, at: target.at } }
+                    : { syncCrons: [] }),
                   prs: [],
                   issues: [],
                   deployments: [],
@@ -685,7 +693,7 @@ it("keeps a sent lane charged even when the minute read alone sees green checks"
   const scoped = {
     ...evidence(modelForks, clock, clock + 1),
     schedule: {
-      crons: [],
+      crons: undefined,
       currentReadAt: stamp(at),
       read: {
         at: stamp(at),
@@ -1877,6 +1885,13 @@ it.each(["unchanged", "new PR"] as const)(
       new PhaseRunner(host.phases, host.cards, deliverGh(writes), signal, () => {});
     const read = (at: number, ended = false, applies = false) => {
       const base = deliverRead(at);
+      const first = base.model.forks[0]?.phaseEvidence;
+      if (!first) throw new Error("Missing first fork.");
+      first.pr = {
+        ...openPr(firstFork.repo, 179, applies ? newer.sha : baseline),
+        updatedAt: stamp(at),
+        reviewDecision: applies ? "REVIEW_REQUIRED" : "APPROVED",
+      };
       for (const { repo } of targets) {
         const fork = base.source.facts.github.data?.repos[repo];
         if (fork) fork.syncCrons = ["0 8 * * *"];
@@ -1885,7 +1900,7 @@ it.each(["unchanged", "new PR"] as const)(
         applies && change === "new PR"
           ? evidence(
               [
-                firstGreen,
+                base.model.forks[0] ?? firstGreen,
                 fork(targets[0], {
                   pr: {
                     ...openPr(targets[0].repo, 180, baseline),
@@ -1898,29 +1913,34 @@ it.each(["unchanged", "new PR"] as const)(
               at + 1,
             )
           : base;
+      const scope = {
+        at: stamp(at),
+        templateMain: commit.sha,
+        forks: Object.fromEntries(
+          targets.map(({ repo }) => [
+            repo,
+            {
+              repo,
+              slot: stamp(slot),
+              readAt: stamp(at),
+              scheduledRun: ended
+                ? ("ended" as const)
+                : at < slot
+                  ? ("never started" as const)
+                  : ("running" as const),
+              checksEnded: ended,
+            },
+          ]),
+        ),
+      };
       return {
         ...found,
         model: { ...found.model, head: { sha: commit.sha } },
-        source: base.source,
+        source: { ...base.source, facts: { ...base.source.facts, rolloutRead: scope } },
         schedule: {
-          crons: ["0 8 * * *"],
+          crons: undefined,
           currentReadAt: stamp(at),
-          read: {
-            at: stamp(at),
-            templateMain: commit.sha,
-            forks: Object.fromEntries(
-              targets.map(({ repo }) => [
-                repo,
-                {
-                  repo,
-                  slot: stamp(slot),
-                  readAt: stamp(at),
-                  scheduledRun: ended ? ("ended" as const) : ("running" as const),
-                  checksEnded: ended,
-                },
-              ]),
-            ),
-          },
+          read: scope,
         },
       };
     };
@@ -1933,6 +1953,19 @@ it.each(["unchanged", "new PR"] as const)(
     expect(writes).toEqual([]);
     await returned.afterRead(() => read(now, false, true));
     expect(host.phases.read(card.id)?.state).toBe("paused");
+    const notes = host.engine
+      .eventsSince(card.threadId, 0)
+      .flatMap((event) =>
+        event.type === "thread.note" && event.text.startsWith("SPI Code last saw")
+          ? [event.text]
+          : [],
+      );
+    expect(notes).toEqual([
+      expect.stringContaining(
+        "1 pull request rebuilt (first), 1 approval no longer held (first). Not all scheduled runs and checks are confirmed ended.",
+      ),
+    ]);
+    if (change === "new PR") expect(notes[0]).toContain("1 pull request opened (search)");
     expect(writes).toEqual([]);
     host.phases.operate("resume", input, "You");
     await returned.afterRead(() => read(now, false, true));
@@ -1945,6 +1978,65 @@ it.each(["unchanged", "new PR"] as const)(
     expect(new Set(writes).size).toBe(writes.length);
   },
 );
+
+it("writes one covering-read note for each separate absence", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+  for (let i = 0; i < 2; i++) {
+    phases.power(true);
+    now += 60_000;
+    phases.power(false);
+    for (let j = 0; j < 2; j++) await runner.afterRead(() => deliverRead(now), undefined, false);
+  }
+  expect(
+    engine
+      .eventsSince(card.threadId, 0)
+      .filter(
+        (event) => event.type === "thread.note" && event.text.startsWith("SPI Code last saw"),
+      ),
+  ).toHaveLength(2);
+});
+
+it.each(["stale after End", "covering before reconciliation"])(
+  "holds single-fork admission %s and retries after the return",
+  async (kind) => {
+    const ctx = await firstSingle();
+    const { phases, cards } = ctx.host;
+    const pending = cards.get(ctx.single.cardId);
+    if (pending?.state !== "waiting") throw new Error("Expected a waiting card.");
+    const stale = ctx.snapshot();
+    phases.power(true);
+    now += 5 * 60_000;
+    phases.power(false);
+    const covering = ctx.snapshot();
+    if (kind === "stale after End") phases.operate("end", ctx.input, "You");
+    expect(ctx.runner.holdSingle(pending, kind === "stale after End" ? stale : covering)).toEqual(
+      expect.stringMatching(/waiting for a GitHub read after SPI Code returned/),
+    );
+    ctx.allow();
+    await ctx.read(covering);
+    expect(ctx.writes).toEqual([firstFork.repo]);
+  },
+);
+
+it("does not undo a pending return when quit is cancelled", async () => {
+  const ctx = await firstSingle();
+  await ctx.runner.pauseForQuit();
+  ctx.host.phases.power(true);
+  now += 5 * 60_000;
+  ctx.host.phases.power(false);
+  const read = ctx.snapshot();
+  ctx.allow();
+  await ctx.runner.cancelQuit(() => read);
+  expect(ctx.state()).toBe("paused");
+  expect(ctx.host.phases.appPause(ctx.card.id)?.reason).toBe("asleep");
+  await ctx.read(read);
+  expect(ctx.writes).toEqual([]);
+  ctx.host.phases.operate("resume", ctx.input, "You");
+  await ctx.read(read);
+  expect(ctx.writes).toEqual([firstFork.repo]);
+});
 
 it("releases the provisional quit pause and retries an approved single-fork card", async () => {
   const ctx = await firstSingle();
@@ -2395,8 +2487,10 @@ it("blocks from 30 minutes before scheduled sync until all named runs and checks
     ...first.phaseEvidence,
     pr: openPr(first.repo, 34, baseline),
   };
-  for (const repo of Object.values(found.source.facts.github.data?.repos ?? {}))
-    repo.syncCrons = ["30 13 * * *"];
+  for (const { repo } of found.model.forks) {
+    const fact = found.source.facts.github.data?.repos[repo];
+    if (fact) fact.syncCrons = ["30 13 * * *"];
+  }
   const writes: string[] = [];
   const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
   found.now.setTime(slot - 30 * 60_000);
@@ -2423,7 +2517,7 @@ it("blocks from 30 minutes before scheduled sync until all named runs and checks
     ]),
   );
   found.schedule = {
-    crons: ["30 13 * * *"],
+    crons: undefined,
     currentReadAt: at,
     read: { at, forks, templateMain: commit.sha },
   };
@@ -2456,8 +2550,10 @@ it("does not journal a scheduled sync window that the rollout never saw before i
   const { card } = ready(phases, thread(engine));
   const found = deliverRead();
   const slot = "2026-12-21T08:00:00.000Z";
-  for (const repo of Object.values(found.source.facts.github.data?.repos ?? {}))
-    repo.syncCrons = ["0 8 * * *"];
+  for (const { repo } of found.model.forks) {
+    const fact = found.source.facts.github.data?.repos[repo];
+    if (fact) fact.syncCrons = ["0 8 * * *"];
+  }
   found.now.setTime(Date.parse(slot) + 60 * 60_000);
   const writes: string[] = [];
   const runner = new PhaseRunner(phases, cards, deliverGh(writes), signal, () => {});
@@ -2465,7 +2561,7 @@ it("does not journal a scheduled sync window that the rollout never saw before i
   expect(writes).toEqual([]);
   const at = found.now.toISOString();
   found.schedule = {
-    crons: ["0 8 * * *"],
+    crons: undefined,
     currentReadAt: at,
     read: {
       at,
