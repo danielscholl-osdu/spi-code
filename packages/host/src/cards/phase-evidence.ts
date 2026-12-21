@@ -53,16 +53,21 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
     (!currentScope || currentScope.templateMain === head);
   const env = model.stack.deployable.state;
   let merges: ReturnType<typeof projectTemplateMerges> | undefined;
+  const schedule: {
+    crons: undefined;
+    currentReadAt?: string;
+    read?: NonNullable<typeof scope>;
+  } = {
+    crons: undefined,
+    ...(currentScope ? { currentReadAt: currentScope.at, read: currentScope } : {}),
+  };
   return {
     model: model.rollout,
     source,
     now,
     targetRead,
     environment: env === "yes" ? "free" : env === "no" ? "held" : "not-read",
-    schedule: {
-      crons: facts.github.data?.repos[TEMPLATE_REPO]?.syncCrons,
-      ...(currentScope ? { currentReadAt: currentScope.at, read: currentScope } : {}),
-    },
+    schedule,
     merges: () => (merges ??= projectTemplateMerges(facts, context, reads, +now, model)),
   } satisfies Omit<PhasePlanInput, "phase" | "otherRollout"> & {
     source: typeof source;
@@ -71,6 +76,16 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
 }
 
 export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
+
+export function phaseCrons(evidence: PhaseEvidence, targets: readonly { repo: string }[]) {
+  const repos = evidence?.source.facts.github.data?.repos;
+  const [target] = targets;
+  const first = target && repos?.[target.repo]?.syncCrons;
+  return first &&
+    targets.every(({ repo }) => JSON.stringify(repos?.[repo]?.syncCrons) === JSON.stringify(first))
+    ? first
+    : undefined;
+}
 
 export function afterRolloutReturn(evidence: PhaseEvidence, store: PhaseStore): PhaseEvidence {
   const at = Date.parse(evidence?.schedule.currentReadAt ?? evidence?.source.facts.sweep?.at ?? "");
@@ -393,16 +408,9 @@ export function currentPhasePlan(
         }),
     ),
   };
-  const crons = phase.targets.map(
-    ({ repo }) => evidence?.source.facts.github.data?.repos[repo]?.syncCrons,
-  );
-  const first = crons[0];
   const schedule = {
     ...evidence?.schedule,
-    crons:
-      first && crons.every((entry) => JSON.stringify(entry) === JSON.stringify(first))
-        ? first
-        : undefined,
+    crons: phaseCrons(evidence, phase.targets),
   };
   const observed = evidence?.model;
   const model =

@@ -54,6 +54,7 @@ import { migrate } from "../store/migrations.js";
 import { openStore } from "../store/open.js";
 import { admissionLanes } from "../sweep/template-dispatch.js";
 import type { SavedSweep } from "../threads/context/sweep.js";
+import { phaseActions } from "../threads/rollout-phase-view.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { mergePrTool } from "../tools/merge-pr.js";
@@ -549,7 +550,7 @@ async function mergeReadySweep(exec: Exec) {
   const source = need(sweep.actionEvidence);
   const { facts, reads } = source;
   const repos = need(facts.github.data?.repos);
-  for (const fact of Object.values(repos)) fact.syncCrons = [];
+  for (const { repo } of services) need(repos[repo]).syncCrons = [];
   const read = `validation:${repo}:${baseSha}`;
   need(facts.template.data).borrow = {
     [repo]: {
@@ -575,6 +576,131 @@ async function mergeReadySweep(exec: Exec) {
   const proved = { ...reads, template: [...(reads.template ?? []), ruleRead] };
   return { ...sweep, reads: proved, actionEvidence: { ...source, reads: proved } };
 }
+
+it.each([
+  ["short sleep", 5, "active", undefined],
+  ["long sleep", 31, "paused", "asleep"],
+  ["wake only", 5, "active", undefined],
+  ["two short sleeps", 10, "active", undefined],
+  ["short crash", 3, "active", undefined],
+  ["away without power", 31, "paused", "away"],
+  ["finish first", 31, "active", undefined],
+  ["crossed sync", 5, "paused", "closed"],
+  ["unread schedule", 5, "paused", "asleep"],
+  ["different schedules", 5, "paused", "asleep"],
+  ["quit and relaunch", 120, "paused", "closed"],
+] as const)("covers a %s return on real host evidence", async (kind, minutes, state, reason) => {
+  const exec = fixtureExec();
+  const sweep = await mergeReadySweep(exec);
+  const source = need(sweep.actionEvidence);
+  const rawCron = (at: number) => {
+    const date = new Date(at);
+    return { text: `  - cron: '${date.getUTCMinutes()} ${date.getUTCHours()} * * *'` };
+  };
+  const covered = +source.context.clock.now();
+  const minute = 60_000;
+  const cron = rawCron(covered + (kind === "crossed sync" ? -2 : 120) * minute);
+  for (const [i, { alias, name, repository, pr }] of forks.entries()) {
+    const { graph } = fixtureFork(name, repository, pr);
+    const parsed = parseGithub(
+      {
+        [alias]: {
+          ...graph,
+          ...(i === 0 && kind === "unread schedule"
+            ? {}
+            : {
+                syncTemplate: i === 0 && kind === "different schedules" ? rawCron(covered) : cron,
+              }),
+        },
+      },
+      source.context,
+    );
+    const fact = need(source.facts.github.data?.repos[name]);
+    delete fact.syncCrons;
+    const { syncCrons } = need(parsed.repos[name]);
+    if (syncCrons) fact.syncCrons = syncCrons;
+  }
+  const read = need(phaseEvidence(sweep));
+  expect(source.facts.github.data?.repos[TEMPLATE_REPO]?.syncCrons).toBeUndefined();
+  expect(read.targetRead).toBe(true);
+  const { sha, label, at } = need(read.model?.target);
+  const commit = { sha, label, at };
+  let t = covered - minutes * minute;
+  const wall = vi.spyOn(Date, "now").mockImplementation(() => t);
+  try {
+    let { host } = open(exec, true);
+    const threadId = host.engine.create({ scope: "template", rollout: commit.sha });
+    const draft = {
+      kind: "merge" as const,
+      commit,
+      targets: forks.map(({ name, pr }, i) => ({
+        repo: name,
+        service: need(services[i]).id,
+        number: pr.number,
+        headSha: pr.headSha,
+      })),
+    };
+    const card = host.phases.raise(threadId, draft);
+    const input = { threadId, phaseId: card.id, confirmation: `merge ${draft.targets.length}` };
+    host.phases.decide(input, draft, "You");
+    const phase = () => need(host.phases.read(card.id));
+    if (kind === "short crash" || kind === "crossed sync" || kind === "quit and relaunch") {
+      if (kind === "quit and relaunch") await host.pauseRolloutForQuit();
+      await dispose?.();
+      t = covered;
+      ({ host } = open(exec, true));
+    } else {
+      if (kind !== "wake only" && kind !== "away without power") host.rolloutPower(true);
+      if (kind === "two short sleeps") {
+        t += 4 * minute;
+        host.rolloutPower(false);
+        host.rolloutPower(true);
+      }
+      t = covered;
+      if (kind === "away without power") host.phases.pauseIfAway();
+      else host.rolloutPower(false);
+    }
+    if (kind === "finish first") {
+      host.phases.operate(
+        "finish-first",
+        { ...input, confirmation: "" },
+        "You",
+        [],
+        "f".repeat(40),
+      );
+      expect(host.phases.appPause(card.id)).toBeNull();
+    }
+    expect(host.phases.reopenedAt(card.id)?.lastSeen).toBe(covered - minutes * minute);
+    if (phase().state === "paused")
+      expect(phaseActions(host.phases, threadId, phase(), undefined, undefined)).not.toContain(
+        "resume",
+      );
+    saved = sweep;
+    await host.reconcileRolloutPhases();
+    expect(host.phases.reopenedAt(card.id)).toBeUndefined();
+    expect(phase().state).toBe(state);
+    if (reason) {
+      expect(host.phases.appPause(card.id)).toEqual({ reason, ms: minutes * minute });
+      expect(phaseActions(host.phases, threadId, phase(), undefined, undefined)).toContain(
+        "resume",
+      );
+    }
+    const notes = host.engine
+      .eventsSince(threadId, 0)
+      .flatMap((event) =>
+        event.type === "thread.note" && event.text.startsWith("SPI Code last saw")
+          ? [event.text]
+          : [],
+      );
+    expect(notes).toHaveLength(1);
+    if (kind === "crossed sync") expect(notes[0]).toContain("scheduled runs and checks");
+    if (kind === "unread schedule" || kind === "different schedules")
+      expect(notes[0]).toContain("The scheduled sync could not be read.");
+    expect(sends()).toEqual([]);
+  } finally {
+    wall.mockRestore();
+  }
+});
 
 function open(exec = fixtureExec(), phases = false, mergeEnabled = true) {
   const database = join(directory, "store.sqlite");
@@ -688,7 +814,7 @@ it("reads a start card's words from the live plan and refuses a start once the r
     sync: "not-read",
   });
   const repos = need(need(saved.actionEvidence).facts.github.data?.repos);
-  for (const fact of Object.values(repos)) fact.syncCrons = ["0 2 * * 3"];
+  for (const { repo } of services) need(repos[repo]).syncCrons = ["0 2 * * 3"];
   expect(read()).toMatchObject({
     now: 0,
     wait: 2,
@@ -696,9 +822,9 @@ it("reads a start card's words from the live plan and refuses a start once the r
   });
   repos[repo] = { ...need(repos[repo]), syncCrons: ["0 1 * * 3"] };
   expect(read()?.sync).toBe("not-read");
-  for (const fact of Object.values(repos)) fact.syncCrons = ["not a cron"];
+  for (const { repo } of services) need(repos[repo]).syncCrons = ["not a cron"];
   expect(read()?.sync).toBe("not-read");
-  for (const fact of Object.values(repos)) fact.syncCrons = [];
+  for (const { repo } of services) need(repos[repo]).syncCrons = [];
   expect(read()?.sync).toBe("none");
   saved = undefined;
   expect(read()).toMatchObject({ order: "not-read", now: "not-read", sync: "not-read" });
@@ -717,7 +843,7 @@ it("refuses an approval while the words it agrees to are not read and keys them 
   const card = host.raisePhase(id, "merge");
   const words = () => need(host.readPhase({ threadId: id }).words);
   const repos = need(need(saved.actionEvidence).facts.github.data?.repos);
-  for (const fact of Object.values(repos)) fact.syncCrons = ["0 2 * * 3"];
+  for (const { repo } of services) need(repos[repo]).syncCrons = ["0 2 * * 3"];
   const drawn = words();
   expect(drawn.order).toBe("not-read");
   expect(() =>
@@ -730,7 +856,7 @@ it("refuses an approval while the words it agrees to are not read and keys them 
   ).toThrow("GitHub was not read. Try again after a read.");
   expect(host.readPhase({ threadId: id }).phase.state).toBe("not-approved");
   expect(words().revision).toBe(drawn.revision);
-  for (const fact of Object.values(repos)) fact.syncCrons = ["0 3 * * 3"];
+  for (const { repo } of services) need(repos[repo]).syncCrons = ["0 3 * * 3"];
   expect(words().revision).not.toBe(drawn.revision);
 });
 
@@ -1186,7 +1312,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       targetRead: true,
       environment: "free",
       schedule: {
-        crons: scheduled ? ["0 8 * * *"] : [],
+        crons: undefined,
         ...(scheduled ? { currentReadAt: stampAt, read: scope } : {}),
       },
       model: {

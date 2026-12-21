@@ -394,15 +394,18 @@ function status(
     const read = inFlight(input, plan).all;
     const pause = input.history.appPause;
     if (pause?.reason === "quit")
-      return line("Paused", "SPI Code paused for quit · nothing more is sent.", ["resume", "end"]);
+      return line("Paused", "SPI Code is quitting · nothing more is sent.", ["resume", "end"]);
     const away = pause?.reason ?? "closed";
     const minutes = Math.floor((pause?.ms ?? 0) / 60_000);
+    const hours = Math.floor(minutes / 60);
     const duration =
-      minutes >= 60
-        ? ` for ${Math.floor(minutes / 60)} h`
-        : minutes > 0
-          ? ` for ${minutes} min`
-          : "";
+      hours >= 48
+        ? ` for ${Math.floor(hours / 24)} days`
+        : hours > 0
+          ? ` for ${hours} h`
+          : minutes > 0
+            ? ` for ${minutes} min`
+            : "";
     return input.history.pausedBy === "closed"
       ? line("Paused", `SPI Code was ${away}${duration} · nothing was sent while it was ${away}.`, [
           "resume",

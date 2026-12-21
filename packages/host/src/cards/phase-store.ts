@@ -610,6 +610,7 @@ export class PhaseStore {
           this.requireSender(row);
           this.db.prepare("UPDATE phases SET newer = 'finish-first' WHERE id = ?").run(row.id);
           this.setState(row.id, "active");
+          this.writeData(row.id, "app-pause", null);
           note = `Finishing ${card.commit.label} first, chosen by you. Only the merges you started go on. Nothing more is delivered. ${newer.slice(0, 7)} waits.`;
           break;
         case "keep-waiting": {
@@ -801,7 +802,11 @@ export class PhaseStore {
             ["sending", "sent", "unknown"].includes(state),
           ).length,
         });
-        if (at - lastSeen > awayLimit) this.pauseForReturn(row.id, kind, emit);
+        if (
+          at - lastSeen > awayLimit ||
+          (kind === "closed" && this.appPause(row.id)?.reason === "quit")
+        )
+          this.pauseForReturn(row.id, kind, emit);
       }
       this.db
         .prepare(`UPDATE phases SET last_seen_at = ? WHERE state IN ${live} OR state = 'finished'`)
@@ -816,13 +821,20 @@ export class PhaseStore {
     emit: Emit,
   ) {
     const row = this.row(id);
-    if (row?.state !== "active") return;
-    this.setState(id, "paused");
+    if (!row) return;
+    const active = row.state === "active";
+    if (
+      !active &&
+      !(row.state === "paused" && reason !== "quit" && this.appPause(id)?.reason === "quit")
+    )
+      return;
+    if (active) this.setState(id, "paused");
     const reopened = this.reopenedAt(id);
     this.writeData(id, "app-pause", {
       reason,
       ...(reopened ? { ms: this.now() - reopened.lastSeen } : {}),
     });
+    if (!active) return;
     emit(
       {
         type: "phase.changed",
@@ -924,10 +936,17 @@ export class PhaseStore {
         if (
           !this.quitPaused.has(row.id) ||
           row.state !== "paused" ||
-          this.appPause(row.id)?.reason !== "quit" ||
-          this.reopenedAt(row.id)
+          this.appPause(row.id)?.reason !== "quit"
         )
           continue;
+        const reopened = this.reopenedAt(row.id);
+        if (reopened) {
+          this.writeData(row.id, "app-pause", {
+            reason: reopened.kind,
+            ms: this.now() - reopened.lastSeen,
+          });
+          continue;
+        }
         this.setState(row.id, "active");
         this.writeData(row.id, "app-pause", null);
         this.emit(
@@ -942,10 +961,10 @@ export class PhaseStore {
     this.quitPaused.clear();
   }
 
-  completeReturn(id: string, crossesSync: boolean) {
+  completeReturn(id: string, needsResume: boolean) {
     this.journal.transactCards((emit) => {
       const reopened = this.reopenedAt(id);
-      if (crossesSync && reopened) this.pauseForReturn(id, reopened.kind, emit);
+      if (needsResume && reopened) this.pauseForReturn(id, reopened.kind, emit);
       this.writeData(id, "return-pending", null);
     });
   }
