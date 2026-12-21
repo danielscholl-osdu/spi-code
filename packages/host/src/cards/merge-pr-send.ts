@@ -31,6 +31,10 @@ export const MERGE_SEND_TIMEOUT_MS = 30_000;
 const REFUSED_STATUS = /^GraphQL: HTTP (400|401|403|404|422|429)\b[^\r\n]* \(mergePullRequest\)$/u;
 const HEAD_REFUSAL =
   /^GraphQL: Head (?:sha|branch) was modified\.(?: Review and try the merge again\.)? \(mergePullRequest\)$/iu;
+const AUTH_REQUIRED =
+  /^(?:To get started with GitHub CLI, please run: {2}gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token\.|gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable\.)$/u;
+const BAD_FLAG = /^(?:unknown flag|flag needs an argument): --[\w-]+$/u;
+const BAD_ARGUMENT_COUNT = /^accepts at most 1 arg\(s\), received (?:[2-9]|[1-9]\d+)$/u;
 
 interface Options extends AdmissionOptions {
   cards: AdmissionOptions["cards"] & Pick<CardStore, "listCards">;
@@ -204,6 +208,26 @@ export async function sendMergePr(exec: Exec, argv: string[], now = Date.now) {
     (REFUSED_STATUS.test(diagnostic) || HEAD_REFUSAL.test(diagnostic))
   )
     return { receipt, refusal: journalOutputRedactor.text(diagnostic).slice(0, 300) };
+  if (
+    !result.ok &&
+    result.code === null &&
+    result.error === "spawn gh ENOENT" &&
+    sendEndedAt === undefined &&
+    !output
+  )
+    return { receipt, localRefusal: "gh executable not found" };
+  if (result.ok && !result.data.trim() && stderr.length <= 4000) {
+    const text = stripVTControlCharacters(stderr).trimEnd().replace(/\r\n/gu, "\n");
+    const first = text.split("\n", 1)[0] ?? "";
+    if (exitCode === 4 && AUTH_REQUIRED.test(text))
+      return { receipt, localRefusal: "gh is not signed in" };
+    if (
+      exitCode === 1 &&
+      ((BAD_FLAG.test(first) && text.includes("\n\nUsage:  gh pr merge ")) ||
+        BAD_ARGUMENT_COUNT.test(text))
+    )
+      return { receipt, localRefusal: `gh rejected its arguments: ${first}` };
+  }
   return { receipt };
 }
 

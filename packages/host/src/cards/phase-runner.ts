@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { isDeepStrictEqual } from "node:util";
 import type { Card } from "@spi-code/contracts";
 import {
   carriesTemplateTarget,
@@ -53,6 +54,52 @@ const clockAt = (at: number, evidence: NonNullable<PhaseEvidence>) =>
     timeZone: evidence.source.context.timeZone,
   }).format(at);
 
+function batchFacts({ source, targetRead, environment, schedule }: NonNullable<PhaseEvidence>) {
+  const { github, rolloutRead, ...facts } = source.facts;
+  const lists = github.data?.lists;
+  const githubFacts =
+    github.data && lists && rolloutRead
+      ? {
+          ...github,
+          data: {
+            ...github.data,
+            lists: Object.fromEntries(
+              Object.entries(lists).map(([repo, lists]) => {
+                const { read, ...pulls } = lists.pullRequests;
+                return [
+                  repo,
+                  {
+                    ...lists,
+                    pullRequests: {
+                      ...pulls,
+                      read: {
+                        ...read,
+                        observedAt: read.observedAt === rolloutRead.at ? null : read.observedAt,
+                      },
+                    },
+                  },
+                ];
+              }),
+            ),
+          },
+        }
+      : github;
+  const scope = rolloutRead && {
+    templateMain: rolloutRead.templateMain,
+    current: schedule.currentReadAt === rolloutRead.at,
+    forks: Object.fromEntries(
+      Object.entries(rolloutRead.forks).map(([repo, { readAt, ...row }]) => [
+        repo,
+        {
+          ...row,
+          readAt: readAt === rolloutRead.at ? true : readAt,
+        },
+      ]),
+    ),
+  };
+  return { facts, githubFacts, scope, targetRead, environment };
+}
+
 function stopWords(stop: PhasePlan["stops"][number]) {
   const { service } = stop;
   switch (stop.code) {
@@ -65,6 +112,8 @@ function stopWords(stop: PhasePlan["stops"][number]) {
     case "step-limit":
       if (stop.step === "read") return `${service} could not be read before its limit`;
       if (stop.step === "binding") return `${service} could not confirm its send before its limit`;
+      if (stop.id.includes(":sync:scheduled:"))
+        return `${service}'s scheduled sync wait ran past its limit`;
       return `${service} ${stop.step === "main" ? "CI on main" : stop.step === "sync" ? "Sync Template" : "checks"} ran past its limit`;
   }
 }
@@ -1059,8 +1108,10 @@ export class PhaseRunner {
           console.error("Could not confirm the rollout merge command.", error);
           response = { receipt: { exitCode: null } };
         }
-        const { receipt, refusal } = response;
-        const refused = refusal && `GitHub refused the merge: ${refusal.replace(/\.+$/u, "")}.`;
+        const { receipt, refusal, localRefusal } = response;
+        const refused = localRefusal
+          ? `${localRefusal}.`
+          : refusal && `GitHub refused the merge: ${refusal.replace(/\.+$/u, "")}.`;
         this.phases.recordResult(id, service, {
           receipt,
           state: refused ? "failed" : receipt.exitCode === 0 ? "sent" : "unknown",
@@ -1186,7 +1237,12 @@ export class PhaseRunner {
               (phase.kind !== "merge" || phase.newer !== "finish-first"))
           )
             return;
-          if (batch.size && !sameRead(batchRead, evidence)) return;
+          if (
+            batch.size &&
+            !sameRead(batchRead, evidence) &&
+            (!batchRead || !isDeepStrictEqual(batchFacts(batchRead), batchFacts(evidence)))
+          )
+            return;
           const plan = this.plan(evidence, phase, undefined, batch);
           const target = plan.send[0];
           if (

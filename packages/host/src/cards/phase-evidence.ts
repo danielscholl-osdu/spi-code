@@ -474,7 +474,8 @@ export function currentPhasePlan(
     const state = ledger[target.service]?.state;
     if (phase.kind === "deliver" && intent && state === "sent") {
       const observed = waits.findIndex(
-        ({ service, step }) => service === target.service && step === "sync",
+        ({ service, step, id }) =>
+          service === target.service && step === "sync" && !id.includes(":sync:scheduled:"),
       );
       if (observed >= 0) waits.splice(observed, 1);
       waits.push({

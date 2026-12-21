@@ -562,6 +562,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     facts.every((f) => !f.unread && !unsettledMerges(f.fork.service, f, true) && ledger(f.fork.service) !== "unknown") &&
     counts.green === counts.taking;
   const allStops = stopsOf(phase, facts, named, input.now.getTime(), singleFirst);
+  const failedMain = new Set(allStops.flatMap((stop) =>
+    stop.code === "main-failed" ? [stop.service] : []));
   const acknowledged = (stop: PhaseStop) =>
     phase.held?.some((h) => h.service === stop.service && h.stopId === stop.id) === true;
   const stops = allStops.filter((stop) => !acknowledged(stop));
@@ -572,6 +574,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     ? { code: "newer-commit" as const, sha: model.target.sha } : undefined;
   const load = model?.phaseEvidence?.laneLoad;
   const openPhase = phase.state === "active" || phase.state === "paused";
+  const scheduled = openPhase && !done ? scheduledGate(input, targets) : undefined;
   const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
   const unreadHistory = facts.some((f) => !held.has(f.fork.service) && (
@@ -592,7 +595,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     (phase.state === "paused" ? { code: "paused" } :
       !read || (moved && !newer) ? notRead("target") :
       missing || named.size !== phase.targets.length ? notRead("fleet") :
-      scheduledGate(input, targets) ??
+      scheduled ??
         (deploys && input.environment !== "free"
           ? input.environment === "held" ? { code: "environment" } : notRead("environment")
           : input.otherRollout === "not-read" ? notRead("other-rollout")
@@ -814,7 +817,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       observe(target, "binding", "plan", {
         fact: reason.code === "behind" ? "GitHub shows the pull request behind main." : "GitHub still blocks the merge.",
       });
-    if (campaign && settlement?.state === "pending") {
+    if (campaign && settlement?.state === "pending" && !failedMain.has(fork.service)) {
       const rerun = settlement.run && settlement.run.attempt > 1 ? settlement.run : undefined;
       observe(fork, "main", rerun ? `${rerun.id}#${rerun.attempt}` :
         hasHead(target) && campaign.number === target.number ? target.headSha :
@@ -829,10 +832,20 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     if (held.has(t.service)) continue;
     if (!byName.has(t.service))
       observe(t, "read", "fork", { fact: "The fork could not be read." });
-    if (hasHead(t) && unsettledMerges(t.service, byName.get(t.service), true) &&
+    if (hasHead(t) && !failedMain.has(t.service) && unsettledMerges(t.service, byName.get(t.service), true) &&
         !waits.some((wait) => wait.service === t.service && wait.step === "main") &&
         (ledger(t.service) === "sent" || ledger(t.service) === "applied"))
       observe(t, "main", t.headSha, { fact: "CI on main for the merge was not read." });
+  }
+  if (scheduled?.code === "scheduled-sync" && +input.now >= Date.parse(scheduled.at)) {
+    for (const service of scheduled.forks) {
+      const target = named.get(service);
+      if (target && !held.has(service))
+        observe(target, "sync", `scheduled:${scheduled.at}`, {
+          since: scheduled.at,
+          fact: "The scheduled run and its pull request checks were not read as ended.",
+        });
+    }
   }
   const displayWaits = phase.kind === "deliver" ? new Set(targets.flatMap((target) => {
     const decision = decisions.get(target.service);

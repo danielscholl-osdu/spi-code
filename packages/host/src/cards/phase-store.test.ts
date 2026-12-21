@@ -498,70 +498,97 @@ it("sends only after that read has reconciled the phase", async () => {
   }
 });
 
-it("paces the named fleet one, five, then the rest, with search after storage and indexer", async () => {
-  const { phases, cards, engine } = await open();
-  const scope = [
-    "partition",
-    "entitlements",
-    "legal",
-    "schema",
-    "file",
-    "storage",
-    "indexer",
-    "search",
-  ].map((service) => ({ service, repo: `Azure/osdu-spi-${service}` }));
-  const id = thread(engine);
-  const draft = { kind: "deliver" as const, commit, targets: scope };
-  const card = phases.raise(id, draft);
-  phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "You");
-  const writes: string[] = [];
-  const exec = deliverGh(
-    writes,
-    () => commit.sha,
-    (repo) => {
-      const target = scope.find((entry) => entry.repo === repo);
-      if (!target) throw new Error("Dispatch is outside the approved fleet.");
-      expect(phases.attempt(card.id, target.service)?.state).toBe("sending");
-    },
-    scope.map(({ repo }) => repo),
-  );
-  const runner = new PhaseRunner(phases, cards, exec, signal, () => {});
-
-  for (const [step, passed, sent] of [
-    [0, 0, 1],
-    [1, 1, 6],
-    [2, 6, 7],
-    [3, 7, 8],
-  ] as const) {
-    const at = clock + (step + 1) * 60_000;
-    const found = evidence(
-      [...scope, extraFork].map((target, i) =>
-        fork(target, i < passed ? { pr: openPr(target.repo, i + 30, newer.sha) } : {}),
-      ),
-      at,
-      at + 1,
-    );
-    found.now.setTime(at + 1);
-    found.source = { ...found.source, context: createContext({ clock: { now: () => found.now } }) };
-    found.model = {
-      ...found.model,
-      head: { sha: commit.sha },
-      lanes: { ...found.model.lanes, cap: 5 },
-      phaseEvidence: {
-        history: [newer.sha, commit.sha, baseline],
-        ahead: {},
-        laneLoad: { cap: 5, inflight: [] },
+it.each([78, 179, 280])(
+  "paces Deliver through in-batch reads and restart: seed %i",
+  async (seed) => {
+    let host = await open();
+    const scope = [
+      "partition",
+      "entitlements",
+      "legal",
+      "schema",
+      "file",
+      "storage",
+      "indexer",
+      "search",
+    ].map((service) => ({ service, repo: `Azure/osdu-spi-${service}` }));
+    const id = thread(host.engine);
+    const draft = { kind: "deliver" as const, commit, targets: scope };
+    const card = host.phases.raise(id, draft);
+    host.phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "You");
+    const writes: string[] = [];
+    let latest: ReturnType<typeof evidence>;
+    let word = seed;
+    let commits = 0;
+    const exec = deliverGh(
+      writes,
+      () => commit.sha,
+      (repo) => {
+        const target = scope.find((entry) => entry.repo === repo);
+        if (!target) throw new Error("Dispatch is outside the approved fleet.");
+        expect(host.phases.attempt(card.id, target.service)?.state).toBe("sending");
+        word = (Math.imul(word, 1664525) + 1013904223) >>> 0;
+        if (writes.length > 1 && (commits === 0 || word % 3 !== 0)) {
+          const found = latest;
+          const observed = new Date(+found.now + 1);
+          latest = {
+            ...found,
+            now: observed,
+            source: {
+              ...found.source,
+              facts: structuredClone(found.source.facts),
+              context: createContext({ clock: { now: () => observed } }),
+            },
+          };
+          commits++;
+        }
       },
-      ordering: [{ service: "search", after: ["storage", "indexer"] }],
-    };
-    await runner.afterRead(() => found);
-    expect(writes).toEqual(scope.slice(0, sent).map(({ repo }) => repo));
-  }
-  const notes = engine.eventsSince(id, 0).filter((entry) => entry.type === "thread.note");
-  expect(notes).toContainEqual(
-    expect.objectContaining({ text: "5 pull requests opened and passed their checks." }),
-  );
-});
+      scope.map(({ repo }) => repo),
+    );
+    for (const [step, passed, sent] of [
+      [0, 0, 1],
+      [1, 1, 6],
+      [2, 6, 7],
+      [3, 7, 8],
+    ] as const) {
+      if (step === 2) host = await open();
+      const runner = new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
+      const at = clock + (step + 1) * 60_000;
+      const found = evidence(
+        [...scope, extraFork].map((target, i) =>
+          fork(target, i < passed ? { pr: openPr(target.repo, i + 30, newer.sha) } : {}),
+        ),
+        at,
+        at + 1,
+      );
+      found.now.setTime(at + 1);
+      found.source = {
+        ...found.source,
+        context: createContext({ clock: { now: () => found.now } }),
+      };
+      found.model = {
+        ...found.model,
+        head: { sha: commit.sha },
+        lanes: { ...found.model.lanes, cap: 5 },
+        phaseEvidence: {
+          history: [newer.sha, commit.sha, baseline],
+          ahead: {},
+          laneLoad: { cap: 5, inflight: [] },
+        },
+        ordering: [{ service: "search", after: ["storage", "indexer"] }],
+      };
+      latest = found;
+      await runner.afterRead(() => latest);
+      expect(writes).toEqual(scope.slice(0, sent).map(({ repo }) => repo));
+    }
+    expect(commits).toBeGreaterThan(0);
+    expect(new Set(writes).size).toBe(scope.length);
+    const notes = host.engine.eventsSince(id, 0).filter((entry) => entry.type === "thread.note");
+    expect(notes).toContainEqual(
+      expect.objectContaining({ text: "5 pull requests opened and passed their checks." }),
+    );
+  },
+);
 
 it.each(["pause", "end", "hold", "new target", "last lane"] as const)(
   "replans after the committed dispatch: %s",
@@ -2544,6 +2571,150 @@ it("blocks from 30 minutes before scheduled sync until all named runs and checks
     }),
   );
 });
+
+it.each([
+  [72, "never started", "hold"],
+  [173, "running", "release"],
+  [274, "not read", "end"],
+  [375, "ended", "release"],
+] as const)(
+  "bounds only named scheduled Deliver waits across restart: seed %i (%s)",
+  async (seed, state, answer) => {
+    const minute = 60_000;
+    const slot = Date.parse("2026-12-21T15:00:00Z");
+    const crons = ["0 15 * * *"];
+    now = slot - 20 * minute;
+    let host = await open();
+    const { card, input } = ready(host.phases, thread(host.engine));
+    const [blocking, covered] = targets;
+    const writes: string[] = [];
+    const base = deliverGh(writes);
+    const capture = JSON.parse(
+      readFileSync(
+        new URL("../../../core/test/fixtures/file-main-repair.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const run = capture.runs.runs[0];
+    if (seed % 2 === 0) run.updated_at = stamp(Date.parse(run.created_at) + 3 * minute);
+    const wait = Math.max(
+      20 * minute,
+      2 * (Date.parse(run.updated_at) - Date.parse(run.created_at)),
+    );
+    const exec: Exec = {
+      ...base,
+      async runJSON<T>(cmd: string, args: string[]) {
+        if (
+          args.includes(
+            `repos/${blocking.repo}/actions/workflows/sync-template.yml/runs?status=success&per_page=10`,
+          )
+        )
+          return { ok: true, data: { total: 1, runs: [run] } as T };
+        return base.runJSON<T>(cmd, args);
+      },
+    };
+    const makeRunner = () => new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
+    let runner = makeRunner();
+    let released = false;
+    const drive = async (at: number) => {
+      while (now + 5 * minute < at) {
+        now += 5 * minute;
+        host.phases.markSeen();
+      }
+      now = at;
+      const observed = stamp(at);
+      const reads = [firstGreen, fork(blocking), fork(covered), fork(extraFork)];
+      const snapshot = evidence(reads, at, at);
+      const read = {
+        ...snapshot,
+        source: {
+          ...snapshot.source,
+          context: createContext({ clock: { now: () => snapshot.now } }),
+        },
+      };
+      read.now.setTime(at);
+      read.model.head = { sha: commit.sha };
+      for (const repo of Object.values(read.source.facts.github.data?.repos ?? {}))
+        repo.syncCrons = crons;
+      read.schedule = {
+        crons,
+        currentReadAt: observed,
+        read: {
+          at: observed,
+          templateMain: commit.sha,
+          forks: Object.fromEntries(
+            reads.map(({ repo }) => [
+              repo,
+              {
+                repo,
+                slot: stamp(slot),
+                readAt:
+                  repo === blocking.repo && state === "not read" && !released ? null : observed,
+                scheduledRun: repo === blocking.repo && !released ? state : "ended",
+                checksEnded: (repo === blocking.repo && released) || repo === covered.repo,
+              },
+            ]),
+          ),
+        },
+      };
+      await runner.afterRead(() => read);
+      return runner.view(read, storedPhase(host.phases, card.id));
+    };
+    const slotWaits = (view: Awaited<ReturnType<typeof drive>>) =>
+      view.waits.filter(({ id }) => id.includes(":scheduled:"));
+    expect(slotWaits(await drive(now))).toEqual([]);
+    expect(writes).toEqual([]);
+    const slightlyLate = await drive(slot + ((seed % 7) + 1) * minute);
+    expect(slotWaits(slightlyLate)).toMatchObject([
+      { ...blocking, step: "sync", since: stamp(slot) },
+    ]);
+    expect((await drive(slot + wait - 1)).plan.stops).toEqual([]);
+    const expired = await drive(slot + wait);
+    expect(expired.plan.stops).toMatchObject([{ ...blocking, step: "sync", code: "step-limit" }]);
+    expect(host.engine.eventsSince(input.threadId, 0)).toContainEqual(
+      expect.objectContaining({
+        type: "thread.note",
+        kind: "stop",
+        text: expect.stringContaining(blocking.service),
+      }),
+    );
+    const limit = expired.limits.find(({ id }) => id === expired.plan.stops[0]?.id);
+    if (!limit) throw new Error("Missing scheduled limit.");
+    host.phases.operate(
+      "keep-waiting",
+      { ...input, stopId: limit.id },
+      "You",
+      expired.plan.stops,
+      undefined,
+      [],
+      limit,
+    );
+    host = await open();
+    runner = makeRunner();
+    expect((await drive(slot + 2 * wait - 1)).plan.stops).toEqual([]);
+    const again = await drive(slot + 2 * wait);
+    expect(again.plan.stops).toMatchObject([{ ...blocking, code: "step-limit" }]);
+    expect(writes).toEqual([]);
+    const stopId = again.plan.stops[0]?.id;
+    if (!stopId) throw new Error("Missing scheduled stop.");
+    if (answer === "hold") {
+      host.phases.operate("hold", { ...input, stopId }, "You", again.plan.stops);
+      const held = await drive(now + minute);
+      expect(held.plan.gate).toMatchObject({ code: "scheduled-sync", forks: [blocking.service] });
+      expect(held.plan.stops).toEqual([]);
+      expect(writes).toEqual([]);
+    } else if (answer === "end") {
+      host.phases.operate("end", input, "You");
+    }
+    released = true;
+    await drive(now + minute);
+    await drive(now + minute);
+    expect(writes).toEqual(
+      answer === "end" ? [] : answer === "hold" ? [covered.repo] : targets.map(({ repo }) => repo),
+    );
+    expect(new Set(writes).size).toBe(writes.length);
+  },
+);
 
 it("does not journal a scheduled sync window that the rollout never saw before its slot", async () => {
   const { phases, cards, engine } = await open();

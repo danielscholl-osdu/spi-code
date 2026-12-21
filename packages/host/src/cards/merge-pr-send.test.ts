@@ -59,6 +59,7 @@ import { ThreadRoutes } from "../threads/routes.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { mergePrTool } from "../tools/merge-pr.js";
 import { rolloutHostFacts } from "../tools/rollout-phases.js";
+import { sendMergePr } from "./merge-pr-send.js";
 import { type PhaseEvidence, phaseEvidence } from "./phase-evidence.js";
 import { PhaseRunner } from "./phase-runner.js";
 import { PhaseStore } from "./phase-store.js";
@@ -1068,7 +1069,13 @@ it("does not send an active approved Merge reopened with SPI_CODE_ROLLOUT=0", as
   expect(reopened.phases.queued(card.id)).toEqual(card.targets);
 });
 
-function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, excluded = false) {
+function mergeSimulation(
+  saved: SavedSweep,
+  seed: number,
+  scheduled = false,
+  excluded = false,
+  wide = false,
+) {
   const baseline = need(phaseEvidence(saved));
   const model = need(baseline.model);
   const fork = need(model.forks.find((row) => row.repo === repo));
@@ -1083,14 +1090,21 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
   const deniedUntil = slot + 8 * 60_000;
   let word = seed;
   const random = () => (word = (Math.imul(word, 1664525) + 1013904223) >>> 0);
-  const cap = 1 + (random() % 3);
-  const names = ["first", "file", "legal", "storage", "last"];
+  const cap = wide ? 5 : 1 + (random() % 3);
+  const names = [
+    "first",
+    "file",
+    "legal",
+    "storage",
+    "last",
+    ...(wide ? ["unit", "indexer", "register"] : []),
+  ];
   if (random() % 2) [names[1], names[2]] = [need(names[2]), need(names[1])];
   const rows = names.map((service, i) => {
     const repo = `Test/osdu-spi-${service}`;
     const base = { ...primary.repository, repo };
     const number = i + 21;
-    const headSha = (i + 11).toString(16).repeat(40);
+    const headSha = (i + 11).toString(16).padStart(2, "0").repeat(20);
     const pr = {
       ...primary.pr,
       repo,
@@ -1117,6 +1131,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       visibleAt: 0,
       greenAt: 0,
       red: false,
+      run: number,
       filtered: false,
       unread: false,
       changedHead: false,
@@ -1125,6 +1140,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       otherCommit: false,
       failedSend: undefined as "open" | "closed" | "refused" | undefined,
       refusalDiagnostic: undefined as string | undefined,
+      refusalExit: 1,
     };
   });
   const db = new DatabaseSync(":memory:");
@@ -1167,6 +1183,8 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
   const log: string[] = [];
   const sendsAt: number[] = [];
   const activeStates: boolean[] = [];
+  let onSend: ((service: string) => void) | undefined;
+  let delayed: "never started" | "running" | undefined;
   const stamp = (at: number) => new Date(at).toISOString();
   const elapsed = () => ++t;
   const after = need(rows[1]).service;
@@ -1235,7 +1253,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
               ? {
                   state: "red",
                   run: {
-                    id: number,
+                    id: row.run,
                     name: "Validation",
                     path: ".github/workflows/validate.yml",
                     event: "push",
@@ -1309,14 +1327,16 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       at: stampAt,
       templateMain: observedMain,
       forks: Object.fromEntries(
-        rows.map(({ repo }) => [
+        rows.map(({ repo, service }) => [
           repo,
           {
             repo,
             slot: stamp(slot),
             readAt: stampAt,
-            scheduledRun: t < deniedUntil ? ("running" as const) : ("ended" as const),
-            checksEnded: t >= deniedUntil + 2 * 60_000,
+            scheduledRun:
+              (service === "last" && delayed) ||
+              (t < deniedUntil ? ("running" as const) : ("ended" as const)),
+            checksEnded: !(service === "last" && delayed) && t >= deniedUntil + 2 * 60_000,
           },
         ]),
       ),
@@ -1329,7 +1349,7 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       environment: "free",
       schedule: {
         crons: undefined,
-        ...(scheduled ? { currentReadAt: stampAt, read: scope } : {}),
+        ...(scheduled || wide ? { currentReadAt: stampAt, read: scope } : {}),
       },
       model: {
         ...model,
@@ -1356,6 +1376,28 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
         })),
       }),
     };
+    if (wide) latest.source.facts.rolloutRead = scope;
+    return latest;
+  }
+  function repeatRead(ms = 1) {
+    const previous = need(latest);
+    t += ms;
+    const at = stamp(t);
+    const facts = structuredClone(previous.source.facts);
+    const scope = need(facts.rolloutRead);
+    scope.at = at;
+    for (const row of Object.values(scope.forks)) row.readAt = at;
+    for (const lists of Object.values(need(facts.github.data?.lists)))
+      lists.pullRequests = {
+        ...lists.pullRequests,
+        read: { ...lists.pullRequests.read, observedAt: at },
+      };
+    latest = {
+      ...previous,
+      now: new Date(t),
+      source: { ...previous.source, facts },
+      schedule: { ...previous.schedule, read: scope, currentReadAt: at },
+    };
     return latest;
   }
   const exec: Exec = {
@@ -1381,6 +1423,8 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
       });
       if (sending && row) {
         const { repo, number, headSha, service } = row;
+        log.push(service);
+        sendsAt.push(calls);
         const first = need(rows[0]);
         const green = (other: (typeof rows)[number]) =>
           other.mergedAt > 0 &&
@@ -1406,9 +1450,10 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
         expect(unsettled.length).toBeLessThan(cap);
         if (service === dependent)
           expect(green(need(rows.find((item) => item.service === after)))).toBe(true);
-        if (scheduled) expect(t).toBeGreaterThanOrEqual(deniedUntil + 2 * 60_000);
-        log.push(service);
-        sendsAt.push(calls);
+        if (scheduled) {
+          expect(t).toBeGreaterThanOrEqual(deniedUntil + 2 * 60_000);
+          expect(delayed).toBeUndefined();
+        }
         if (row.failedSend) {
           if (row.failedSend === "refused")
             opts?.onOutput?.(
@@ -1417,16 +1462,18 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
                 "GraphQL: HTTP 422: Base branch was modified (mergePullRequest)\n",
             );
           opts?.onExit?.();
-          return { ok: true, data: "", exitCode: 1 };
+          return { ok: true, data: "", exitCode: row.refusalExit };
         }
         row.mergedAt = t;
         row.visibleAt = t + row.delays * 45_000;
         row.greenAt = t + row.delays * 60_000;
         opts?.onOutput?.("stderr", `✓ Merged pull request ${repo}#${number} (Sync Template)\n`);
         opts?.onExit?.();
+        onSend?.(service);
         return ok("");
       }
       if (path === "user") return ok(account);
+      if (path?.includes("/runs?status=success")) return ok({ total: 0, runs: [] });
       if (path === `repos/${TEMPLATE_REPO}/commits/main`) return ok({ sha: liveMain });
       if (path === "graphql" && query.includes("template: repository")) {
         return ok({
@@ -1582,6 +1629,14 @@ function mergeSimulation(saved: SavedSweep, seed: number, scheduled = false, exc
     activeStates,
     engine,
     read,
+    repeatRead,
+    onSend: (hook: typeof onSend) => {
+      onSend = hook;
+    },
+    delayScheduled: (state: typeof delayed) => {
+      delayed = state;
+    },
+    slot,
     get phases() {
       return phases;
     },
@@ -1749,6 +1804,235 @@ async function driveMerge(sim: ReturnType<typeof mergeSimulation>, minutes = 20)
     sim.tick();
   }
 }
+
+it.each([72, 173, 274])(
+  "keeps a five-wide Merge batch through equivalent read commits: seed %i",
+  async (seed) => {
+    const sim = mergeSimulation(await validSweep(), seed, false, false, true);
+    try {
+      sim.read();
+      await sim.drive();
+      expect(sim.log).toEqual(["first"]);
+      sim.tick(5 * 60_000);
+      let word = seed;
+      let readCommits = 0;
+      sim.onSend(() => {
+        word = (Math.imul(word, 1664525) + 1013904223) >>> 0;
+        if (readCommits === 0 || word % 3 !== 0) {
+          sim.repeatRead();
+          readCommits++;
+        }
+      });
+      await sim.drive();
+      expect(sim.log.slice(1)).toHaveLength(5);
+      sim.restart();
+      sim.tick(5 * 60_000);
+      await sim.drive();
+      expect(sim.log).toHaveLength(8);
+      expect(new Set(sim.log).size).toBe(8);
+      expect(readCommits).toBeGreaterThan(0);
+    } finally {
+      await sim.close();
+    }
+  },
+);
+
+it.each(["changed fact", "pause", "newer commit", "stop", "quiet time"] as const)(
+  "stops a Merge batch before the next write on a %s",
+  async (change) => {
+    const sim = mergeSimulation(await validSweep(), 72, change === "quiet time", false, true);
+    try {
+      if (change === "quiet time") sim.tick(25 * 60_000);
+      sim.read();
+      await sim.drive();
+      sim.tick(5 * 60_000);
+      if (change === "quiet time") {
+        const near = sim.slot + (24 * 60 - 30) * 60_000 - 1_000;
+        while (sim.t < near) {
+          sim.tick(Math.min(20 * 60_000, near - sim.t));
+          sim.phases.markSeen();
+        }
+      }
+      sim.onSend(() => {
+        if (change === "pause")
+          sim.phases.operate("pause", { ...sim.input, confirmation: "" }, "You");
+        else if (change === "newer commit") sim.moveMain(true);
+        else if (change === "quiet time") sim.repeatRead(2_000);
+        else if (change === "stop") {
+          const { service, repo, run } = need(sim.rows.at(-1));
+          sim.phases.updateStops(sim.phase.id, [
+            {
+              service,
+              repo,
+              id: `${repo}:main:${run}`,
+              code: "main-failed",
+              run,
+              at: new Date(sim.t).toISOString(),
+            },
+          ]);
+        } else {
+          const next = sim.repeatRead();
+          need(need(next.source.facts.github.data).repos[need(sim.rows.at(-1)).repo]).prsUnread =
+            true;
+        }
+      });
+      await sim.drive();
+      expect(sim.log).toHaveLength(2);
+    } finally {
+      await sim.close();
+    }
+  },
+);
+
+it.each([
+  [476, "never started"],
+  [577, "running"],
+] as const)(
+  "stops a Merge for an unended scheduled run across restart: seed %i (%s)",
+  async (seed, state) => {
+    const sim = mergeSimulation(await validSweep(), seed, true);
+    try {
+      sim.delayScheduled(state);
+      await driveMerge(sim, 74);
+      expect(sim.log).toEqual([]);
+      expect(sim.plan.stops).toEqual([]);
+      sim.restart();
+      await driveMerge(sim, 2);
+      expect(sim.plan.stops).toMatchObject([
+        {
+          code: "step-limit",
+          step: "sync",
+          service: "last",
+          at: new Date(sim.slot + 60 * 60_000).toISOString(),
+        },
+      ]);
+      await driveMerge(sim, 12);
+      expect(sim.plan.stops).toHaveLength(1);
+      expect(sim.log).toEqual([]);
+      if (state === "running") {
+        sim.delayScheduled(undefined);
+        await driveMerge(sim, 45);
+        expect(sim.plan.stops).toEqual([]);
+        expect(sim.log).toHaveLength(5);
+        expect(new Set(sim.log).size).toBe(5);
+      }
+    } finally {
+      await sim.close();
+    }
+  },
+);
+
+it("keeps one unanswered main failure, then raises a different failure on the same fork", async () => {
+  const sim = mergeSimulation(await validSweep(), 72);
+  try {
+    const first = need(sim.rows[0]);
+    first.red = true;
+    await driveMerge(sim, 6);
+    const failure = need(sim.plan.stops[0]);
+    expect(failure).toMatchObject({ code: "main-failed", run: first.run });
+    sim.restart();
+    await driveMerge(sim, 125);
+    expect(sim.plan.stops.map(({ id }) => id)).toEqual([failure.id]);
+    const notes = () =>
+      sim.engine
+        .eventsSince(sim.input.threadId, 0)
+        .filter((event) => event.type === "thread.note" && event.kind === "stop");
+    expect(notes()).toHaveLength(1);
+    first.red = false;
+    first.greenAt = sim.t + 65 * 60_000;
+    await driveMerge(sim, 62);
+    expect(sim.plan.stops.map(({ id }) => id)).toEqual([failure.id]);
+    first.greenAt = sim.t;
+    await sim.drive();
+    sim.read();
+    await sim.drive();
+    expect(sim.plan.stops).toEqual([]);
+    first.red = true;
+    first.run++;
+    sim.read();
+    await sim.drive();
+    expect(sim.plan.stops).toContainEqual(
+      expect.objectContaining({ code: "main-failed", run: first.run }),
+    );
+    expect(notes()).toHaveLength(2);
+    expect(sim.log.filter((service) => service === first.service)).toHaveLength(1);
+  } finally {
+    await sim.close();
+  }
+});
+
+const noGhAuth =
+  "To get started with GitHub CLI, please run:  gh auth login\n" +
+  "Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n";
+const ghUsage = "\nUsage:  gh pr merge [<number> | <url> | <branch>] [flags]\n\nFlags:\n";
+
+it.each([
+  [4, noGhAuth, "not signed in"],
+  [1, `unknown flag: --match-head-commit\n${ghUsage}`, "unknown flag: --match-head-commit"],
+  [
+    1,
+    `flag needs an argument: --match-head-commit\n${ghUsage}`,
+    "flag needs an argument: --match-head-commit",
+  ],
+  [1, "accepts at most 1 arg(s), received 2\n", "accepts at most 1 arg(s), received 2"],
+] as const)("names a proved local Merge refusal from exit %i: %s", async (exit, stderr, reason) => {
+  const sim = mergeSimulation(await validSweep(), 72);
+  try {
+    const first = need(sim.rows[0]);
+    Object.assign(first, { failedSend: "refused", refusalDiagnostic: stderr, refusalExit: exit });
+    await driveMerge(sim, 8);
+    expect(sim.phases.attempt(sim.phase.id, first.service)).toMatchObject({
+      state: "failed",
+      outcome: { reason: expect.stringContaining(reason) },
+    });
+    expect(sim.log).toEqual([first.service]);
+  } finally {
+    await sim.close();
+  }
+});
+
+it.each([
+  [1, noGhAuth],
+  [4, "HTTP 401: Bad credentials"],
+  [1, "unknown flag: --match-head-commit"],
+  [1, "error connecting to api.github.com"],
+  [97, ""],
+] as const)(
+  "does not mistake an unproved Merge error at exit %i for a local refusal",
+  async (exit, stderr) => {
+    replies[sendKey] = { exit, stderr };
+    expect(await sendMergePr(fixtureExec(), mergeArgv)).toEqual({ receipt: expect.anything() });
+  },
+);
+
+it("preserves the flag-off single-fork merge path for the same local diagnostic", async () => {
+  saved = await validSweep();
+  const { host, threadId, raise } = open();
+  const id = cardId(await raise());
+  replies[sendKey] = { exit: 4, stderr: noGhAuth };
+  expect(await sendMergePr(fixtureExec(), mergeArgv)).toMatchObject({
+    localRefusal: "gh is not signed in",
+  });
+  expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
+    card: { state: "executing" },
+  });
+  expect(host.cards.laneCharges()).toEqual([repo.toLowerCase()]);
+});
+
+it("reports a missing gh executable as a local Merge refusal", async () => {
+  const missing = join(directory, "empty-path");
+  mkdirSync(missing);
+  const exec = new HostExec({
+    appData: directory,
+    managedTools: [],
+    capturedPath: missing,
+    installer: { binDir: async () => undefined },
+    env: { PATH: missing },
+  });
+  expect(await sendMergePr(exec, ["pr", "merge", "--help"])).toMatchObject({
+    localRefusal: expect.stringMatching(/gh.*not found/i),
+  });
+});
 
 it.each(["BLOCKED", "BEHIND", "UNKNOWN", "pending check", "pending status", "missing check"])(
   "keeps the first merge queued without recording a bind wait: %s",
