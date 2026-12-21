@@ -40,7 +40,7 @@ export async function reconcilePhases(
       if (!phase || !target || !intent)
         throw new Error("Committed rollout intent has no matching target.");
       if (intent.mergePr) {
-        const result = await observePhaseMerge(exec, intent, intent.mergePr);
+        const result = await observePhaseMerge(exec, intent, intent.mergePr, store.now);
         if (!signal.aborted) store.recordResult(phaseId, service, result);
         continue;
       }

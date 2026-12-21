@@ -18,7 +18,7 @@ import { openStore } from "../store/open.js";
 import { SweepService } from "../sweep/service.js";
 import { mergeRunCoverage, releaseCoveredMergeLanes } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
-import { MERGE_VISIBILITY_MS, MergePrReconciler } from "./merge-pr-reconcile.js";
+import { MERGE_VISIBILITY_MS, MergePrReconciler, observePhaseMerge } from "./merge-pr-reconcile.js";
 import { reconcilePhases } from "./phase-reconcile.js";
 import { PhaseStore } from "./phase-store.js";
 
@@ -208,7 +208,14 @@ function open(wired = false) {
   return { db, exec, host, cards: host.cards, reconciler };
 }
 
-it.each(["open", "closed", "changed", "merged", "unread"] as const)(
+it.each([
+  "open",
+  "closed",
+  "changed",
+  "merged",
+  "unread",
+  "refused without acknowledgment",
+] as const)(
   "recovers a phase merge across End with GitHub reporting %s, without sending again",
   async (observation) => {
     const { host, db, exec } = open();
@@ -223,6 +230,7 @@ it.each(["open", "closed", "changed", "merged", "unread"] as const)(
     const phase = phaseStore.raise(threadId, draft);
     const approval = { threadId, phaseId: phase.id, confirmation: "merge 1" };
     phaseStore.decide(approval, draft, "You");
+    const intentAt = Date.now() - 10 * MERGE_VISIBILITY_MS;
     phaseStore.recordIntent(phase.id, "partition", {
       tool: "merge_pr",
       mergePr: target,
@@ -230,18 +238,31 @@ it.each(["open", "closed", "changed", "merged", "unread"] as const)(
       argv: mergeArgv,
       bindings: [],
       accountId: String(account.id),
-      intentAt: Date.now() - 10 * MERGE_VISIBILITY_MS,
+      intentAt,
     });
+    if (observation === "refused without acknowledgment")
+      phaseStore.recordResult(phase.id, "partition", {
+        state: "unknown",
+        receipt: { exitCode: 1, sendEndedAt: intentAt + 1 },
+      });
     phaseStore.operate("end", { ...approval, confirmation: "" }, "You");
-    const recovered = new PhaseStore(db, host.engine, false);
-    if (observation === "open") readOpen();
+    const recovered = new PhaseStore(
+      db,
+      host.engine,
+      false,
+      undefined,
+      () => intentAt + MERGE_VISIBILITY_MS + 2,
+    );
+    if (observation === "open" || observation === "refused without acknowledgment") readOpen();
     if (observation === "closed") readOpen({ state: "CLOSED" });
     if (observation === "changed") readOpen({ headRefOid: otherHead });
     if (observation === "unread")
       replies.graphql = {
         json: { data: { repository: null }, errors: [{ message: "incomplete" }] },
       };
-    await reconcilePhases(recovered, exec, () => undefined, new AbortController().signal);
+    const latest = vi.fn(() => undefined);
+    await reconcilePhases(recovered, exec, latest, new AbortController().signal);
+    expect(latest).not.toHaveBeenCalled();
     const state =
       observation === "open" || observation === "unread"
         ? "unknown"
@@ -255,12 +276,48 @@ it.each(["open", "closed", "changed", "merged", "unread"] as const)(
         : {}),
       ...(observation === "changed" ? { outcome: { reason: "Pull request head changed." } } : {}),
       ...(observation === "merged" ? { outcome: { mergeSha } } : {}),
+      ...(observation === "refused without acknowledgment"
+        ? { outcome: { reason: "Pull request still open at the bound head after the merge wait." } }
+        : {}),
     });
     expect(!!recovered.reservation(repo)).toBe(state === "unknown");
     expect(calls[0]).toBe("graphql");
     expect(calls.slice(1).sort()).toEqual(
       observation === "merged" ? [restPull, restCommit].sort() : [],
     );
+  },
+);
+
+it.each(["unacknowledged", "acknowledged"] as const)(
+  "requires a read begun past the merge visibility limit for an open %s send",
+  async (kind) => {
+    const { exec } = open();
+    readOpen();
+    const intentAt = Date.now();
+    const sendEndedAt = intentAt + 1;
+    const deadline = sendEndedAt + MERGE_VISIBILITY_MS;
+    const intent = {
+      tool: "merge_pr" as const,
+      mergePr: target,
+      templateMain: target.baseSha,
+      argv: mergeArgv,
+      bindings: [],
+      accountId: String(account.id),
+      intentAt,
+      receipt: kind === "acknowledged" ? receipt()(intentAt) : { exitCode: 1, sendEndedAt },
+    };
+    let readAt = deadline;
+    const actual = exec.runText.bind(exec);
+    vi.spyOn(exec, "runText").mockImplementation((...args) => {
+      readAt += 1;
+      return actual(...args);
+    });
+    expect(await observePhaseMerge(exec, intent, target, () => readAt)).toMatchObject({
+      state: "unknown",
+    });
+    expect(await observePhaseMerge(exec, intent, target, () => readAt)).toMatchObject({
+      state: kind === "acknowledged" ? "unknown" : "failed",
+    });
   },
 );
 

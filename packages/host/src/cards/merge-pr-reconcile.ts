@@ -116,7 +116,13 @@ async function readPullState(exec: Exec, { repo, number }: MergeTarget) {
   return pr;
 }
 
-export async function observePhaseMerge(exec: Exec, intent: PhaseIntent, target: MergeTarget) {
+export async function observePhaseMerge(
+  exec: Exec,
+  intent: PhaseIntent,
+  target: MergeTarget,
+  now = Date.now,
+) {
+  const readAt = now();
   const observation = await observe(exec, intent, target, true);
   if ("outcome" in observation) {
     const { outcome, kind } = observation;
@@ -127,14 +133,27 @@ export async function observePhaseMerge(exec: Exec, intent: PhaseIntent, target:
           outcome: { ...outcome, reason: outcome.reason ?? "Merge not applied." },
         };
   }
-  if (observation.kind === "closed" || (observation.kind === "open" && observation.moved))
+  const ended = intent.receipt?.sendEndedAt;
+  const stayedOpen =
+    observation.kind === "open" &&
+    ended !== undefined &&
+    ended >= intent.intentAt &&
+    readAt > ended + MERGE_VISIBILITY_MS &&
+    !reportsMerge(intent, target);
+  if (
+    observation.kind === "closed" ||
+    (observation.kind === "open" && observation.moved) ||
+    stayedOpen
+  )
     return {
       state: "failed" as const,
       outcome: {
         reason:
           observation.kind === "closed"
             ? "Pull request closed without merging."
-            : "Pull request head changed.",
+            : observation.kind === "open" && observation.moved
+              ? "Pull request head changed."
+              : "Pull request still open at the bound head after the merge wait.",
       },
     };
   return {
@@ -143,7 +162,9 @@ export async function observePhaseMerge(exec: Exec, intent: PhaseIntent, target:
       reason:
         observation.kind === "unknown"
           ? observation.reason
-          : "Pull request still reads open at the approved head. Merge not confirmed.",
+          : reportsMerge(intent, target)
+            ? "GitHub acknowledged the merge, but the pull request still reads open."
+            : "Pull request still reads open at the approved head. Merge not confirmed.",
     },
   };
 }

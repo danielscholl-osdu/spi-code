@@ -51,7 +51,7 @@ export async function bindMergePr(
   exec: Exec,
   evidence: () => { source: ActionEvidence; row: () => MergeRow | undefined } | undefined,
   approvedBefore?: number,
-): Promise<TemplateWriteBinding> {
+): Promise<TemplateWriteBinding & { merged?: true }> {
   const { repo, number, headSha, baseSha } = mergePr;
   const binding = bindings.find(({ name }) => name === "templateCommit");
   const source = evidence()?.source;
@@ -104,18 +104,28 @@ export async function bindMergePr(
   });
   const unread = (reason: string) => ({ kind: "unread" as const, reason });
   const fail = (reason: string) => ({ kind: "false" as const, reason });
-  if (approvedBefore !== undefined && live.pr.headSha && live.pr.headSha !== headSha)
-    return fail("Pull request head changed.");
+  const observedMarker = commitSha.safeParse(live.pr.headMarker);
+  const approvedMarker = commitSha.safeParse(binding?.value);
+  if (approvedBefore !== undefined) {
+    if (live.pr.state === "MERGED") return { ...fail("already merged on GitHub"), merged: true };
+    if (evaluated.phaseRefusals?.length)
+      return fail([...new Set(evaluated.phaseRefusals)].join("; "));
+    if (
+      observedMarker.success &&
+      approvedMarker.success &&
+      observedMarker.data !== approvedMarker.data
+    )
+      return fail(`on ${observedMarker.data.slice(0, 7)}, not ${approvedMarker.data.slice(0, 7)}`);
+    if (!evaluated.eligible) return unread(evaluated.heldReason ?? "Merge bindings not proved.");
+  }
   if (!evaluated.eligible) {
     const disproved = evaluated.bindingHolds.filter(
-      (hold) => !hold.unread && (approvedBefore !== undefined || !row?.rolloutHolds.includes(hold)),
+      (hold) => !hold.unread && !row?.rolloutHolds.includes(hold),
     );
     if (disproved.length)
       return fail([...new Set(disproved.map(({ reason }) => reason))].join(". "));
     return unread(evaluated.heldReason ?? "Merge bindings not proved.");
   }
-  const observedMarker = commitSha.safeParse(live.pr.headMarker);
-  const approvedMarker = commitSha.safeParse(binding?.value);
   if (!observedMarker.success || !approvedMarker.success)
     return unread("Template commit moved or is not read.");
   if (observedMarker.data !== approvedMarker.data)

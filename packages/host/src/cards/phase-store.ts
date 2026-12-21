@@ -162,7 +162,7 @@ export class PhaseStore {
     private readonly journal: Journal,
     readonly enabled: boolean,
     private readonly redact: ToolOutputRedactor["value"] = journalOutputRedactor.value,
-    private readonly now = Date.now,
+    readonly now = Date.now,
   ) {
     journal.transactCards((emit) => {
       db.exec("UPDATE phase_targets SET state = 'unknown' WHERE state = 'sending'");
@@ -483,6 +483,13 @@ export class PhaseStore {
       `)
         .run(by, at, at, row.id);
       this.emit(emit, card, "approved", by);
+      if (card.kind === "merge")
+        emit({
+          type: "thread.note",
+          threadId: card.threadId,
+          kind: "progress",
+          text: `Start merging approved by you: ${card.targets.length} pull request${card.targets.length === 1 ? "" : "s"}.`,
+        });
       return card;
     });
     if (!card)

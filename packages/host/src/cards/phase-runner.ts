@@ -417,6 +417,14 @@ export class PhaseRunner {
     );
   }
 
+  private mergedOnGitHub(id: string, service: string, number: number, by?: string) {
+    this.phases.note(
+      id,
+      `merged:${service}`,
+      `${service} #${number} was merged on GitHub${by ? ` by @${by}` : ""}.`,
+    );
+  }
+
   private mergeSendNotes(phase: Extract<Phase, { kind: "merge" }>) {
     const batches = new Map<
       string,
@@ -429,13 +437,7 @@ export class PhaseRunner {
       const source = outcome?.merge?.source;
       if (source !== "receipt") {
         const by = outcome?.merge?.mergedBy.login;
-        this.phases.note(
-          phase.id,
-          `merged:${service}`,
-          source === "outside" && by
-            ? `${service} #${number} was merged on GitHub by @${by}.`
-            : `${service} #${number} was read as merged on GitHub.`,
-        );
+        this.mergedOnGitHub(phase.id, service, number, by);
         continue;
       }
       const read = intent.bindings.find(({ name }) => name === "rolloutRead")?.value;
@@ -501,6 +503,18 @@ export class PhaseRunner {
         retire ??
         (plan.finished && phase.ledger[target.service]?.state === "pending" ? reason : undefined);
       if (!why || phase.ledger[target.service]?.state === "left-out") continue;
+      if (why.code === "merged" && "number" in target) {
+        this.mergedOnGitHub(id, target.service, target.number);
+        continue;
+      }
+      if (why.code === "first") {
+        this.phases.note(
+          id,
+          "first-left-out",
+          `${why.forks[0]} was left out. Nothing after it was merged.`,
+        );
+        continue;
+      }
       const text =
         why.code === "new-head"
           ? `pull request head changed to ${why.headSha.slice(0, 7)}`
@@ -508,9 +522,11 @@ export class PhaseRunner {
             ? `on ${why.marker.slice(0, 7)}, not ${phase.commit.sha.slice(0, 7)}`
             : why.code === "closed"
               ? "pull request closed without merging"
-              : why.code === "merged"
-                ? "already merged on GitHub"
-                : waitWords(why);
+              : why.code === "checks-failed"
+                ? "checks failed"
+                : why.code === "checks-running"
+                  ? "checks running"
+                  : waitWords(why);
       this.mergeLeftOut(id, target.service, text);
     }
     const settled = plan.mainSettled.filter(
@@ -849,12 +865,12 @@ export class PhaseRunner {
         this.phases.recordResult(id, service, {
           receipt,
           state: refusal ? "failed" : receipt.exitCode === 0 ? "sent" : "unknown",
-          ...(refusal ? { outcome: { reason: refusal } } : {}),
+          ...(refusal ? { outcome: { reason: "GitHub refused the merge." } } : {}),
         });
         this.inFlight.delete(tracked);
         done();
         if (refusal) {
-          this.mergeLeftOut(id, service, refusal);
+          this.mergeLeftOut(id, service, "GitHub refused the merge.");
           this.changed();
           return false;
         }
@@ -863,7 +879,7 @@ export class PhaseRunner {
           this.changed();
           return false;
         }
-        const result = await observePhaseMerge(this.exec, stored, intent.mergePr);
+        const result = await observePhaseMerge(this.exec, stored, intent.mergePr, now);
         if (this.signal.aborted) return false;
         if (
           this.phases.attempt(id, service)?.state === "sent" ||
@@ -903,7 +919,7 @@ export class PhaseRunner {
     exec: Exec,
     read: string,
     alone: boolean,
-  ): Promise<TemplateWriteBinding> {
+  ): ReturnType<typeof bindMergePr> {
     const { repo } = target;
     if (!phase.authorization || !("number" in target))
       throw new Error("Merge target has no approved head.");
@@ -981,7 +997,7 @@ export class PhaseRunner {
             evidence.schedule.currentReadAt ??
             evidence.source.facts.sweep?.at ??
             evidence.now.toISOString();
-          let bound: TemplateWriteBinding;
+          let bound: Awaited<ReturnType<typeof bindMergePr>>;
           let observedMain: string | undefined;
           try {
             bound =
@@ -1042,7 +1058,7 @@ export class PhaseRunner {
             current.model?.head?.sha !== observedMain ||
             !observedMain ||
             observedMain !== main ||
-            (phase.kind === "merge" && !sameRead(evidence, current)) ||
+            (phase.kind === "merge" && (!allowed("merge") || !sameRead(evidence, current))) ||
             (current.model?.target.sha !== phase.commit.sha &&
               (phase.kind !== "merge" || still?.newer !== "finish-first")) ||
             signal.aborted ||
@@ -1057,14 +1073,18 @@ export class PhaseRunner {
           )
             return;
 
-          this.phases.note(
-            id,
-            phase.kind === "merge" ? "merge-approved" : "delivery-approved",
-            phase.kind === "merge"
-              ? `Start merging approved by you: ${plural(phase.targets.length, "pull request")}.`
-              : `Start delivery approved by you: ${plural(phase.targets.length, "fork")}.`,
-          );
+          if (phase.kind === "deliver")
+            this.phases.note(
+              id,
+              "delivery-approved",
+              `Start delivery approved by you: ${plural(phase.targets.length, "fork")}.`,
+            );
           if (bound.kind !== "holds") {
+            if (bound.merged && "number" in target) {
+              this.phases.retireTargets(id, [{ target, retire: { code: "merged" } }]);
+              this.mergedOnGitHub(id, service, target.number);
+              return { failed: true } as const;
+            }
             this.phases.failBinding(id, service, bound.reason);
             if (phase.kind === "merge") this.mergeLeftOut(id, service, bound.reason);
             else this.failed(id, service, bound.reason);

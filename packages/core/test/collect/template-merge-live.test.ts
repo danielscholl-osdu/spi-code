@@ -10,7 +10,7 @@ import { SWEEP_MS } from "../../src/config.js";
 import { RecordingExec } from "../../src/exec/index.js";
 import { Gh } from "../../src/forge.js";
 import { heldGates } from "../../src/model/template.js";
-import { evaluateTemplateMerge } from "../../src/model/template-merge.js";
+import { evaluateTemplateMerge, type TemplateMergeInput } from "../../src/model/template-merge.js";
 import { required } from "../live-template.js";
 
 // Read-only captures from Azure/osdu-spi-crs-catalog #94 and #92 and
@@ -71,6 +71,11 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
     observedAt: at,
     completeness: { kind: "complete" as const },
   };
+  const held: NonNullable<TemplateMergeInput["held"]> = {
+    headSha: pr.headSha,
+    baseSha,
+    assessment: { gates: [], reasons: {} },
+  };
   return {
     repo,
     pr,
@@ -79,7 +84,7 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
     prRead,
     binding: { headSha: pr.headSha, baseSha },
     forkHead: baseSha,
-    held: { headSha: pr.headSha, baseSha, assessment: { gates: [], reasons: {} } },
+    held,
     rolloutHolds: [],
     syncVariables: {},
     syncVariablesRead: prRead,
@@ -106,6 +111,190 @@ function changeRun(
 }
 
 describe("captured template merge checks", () => {
+  it("only refuses a phase bind for a proved R32 cause", async () => {
+    const captured = await collect();
+    const start = +now + 5_000;
+    type Input = typeof captured;
+    const cases: [string, (input: Input) => void, string?][] = [
+      [
+        "changed head",
+        (i) => {
+          i.binding.headSha = "a".repeat(40);
+        },
+        "pull request head changed",
+      ],
+      [
+        "changed base",
+        (i) => {
+          i.binding.baseSha = "a".repeat(40);
+        },
+      ],
+      [
+        "fork main moved",
+        (i) => {
+          i.forkHead = "a".repeat(40);
+        },
+      ],
+      [
+        "closed",
+        (i) => {
+          i.pr.state = "CLOSED";
+        },
+        "pull request closed without merging",
+      ],
+      [
+        "REST closed without a confirming GraphQL state",
+        (i) => {
+          i.proof.pullState = "CLOSED";
+        },
+      ],
+      [
+        "merged",
+        (i) => {
+          i.pr.state = "MERGED";
+        },
+        "already merged on GitHub",
+      ],
+      [
+        "draft",
+        (i) => {
+          i.pr.draft = true;
+        },
+        "draft pull request",
+      ],
+      [
+        "changes requested",
+        (i) => {
+          i.pr.reviewDecision = "CHANGES_REQUESTED";
+        },
+        "changes requested",
+      ],
+      [
+        "review required",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+        },
+        "approval no longer holds",
+      ],
+      [
+        "no bound approval",
+        (i) => {
+          i.proof.reviews = [];
+        },
+        "approval no longer holds",
+      ],
+      [
+        "approval not read",
+        (i) => {
+          i.proof.reviews = undefined;
+        },
+      ],
+      [
+        "status red",
+        (i) => {
+          required(i.proof.checks).statuses.push({ state: "ERROR", context: "build" });
+        },
+        "checks failed",
+      ],
+      [
+        "status pending",
+        (i) => {
+          required(i.proof.checks).statuses.push({ state: "PENDING", context: "build" });
+        },
+      ],
+      [
+        "conflicts",
+        (i) => {
+          i.pr.mergeState = "DIRTY";
+        },
+        "conflicts with main",
+      ],
+      [
+        "blocked",
+        (i) => {
+          i.pr.mergeState = "BLOCKED";
+        },
+      ],
+      [
+        "behind",
+        (i) => {
+          i.pr.mergeState = "BEHIND";
+        },
+      ],
+      [
+        "unknown",
+        (i) => {
+          i.pr.mergeState = "UNKNOWN";
+        },
+      ],
+      [
+        "auto-merge",
+        (i) => {
+          i.proof.autoMerge = true;
+        },
+        "auto-merge is on",
+      ],
+      [
+        "queued",
+        (i) => {
+          i.pr.queueEntry = "queue";
+        },
+        "pull request is in the merge queue",
+      ],
+      [
+        "queue required",
+        (i) => {
+          required(i.proof.rules).mergeQueueRequired = true;
+        },
+        "base requires a merge queue",
+      ],
+      [
+        "queue not read",
+        (i) => {
+          i.pr.queueEntry = undefined;
+        },
+      ],
+      [
+        "rules not read",
+        (i) => {
+          i.proof.rules = undefined;
+        },
+      ],
+      [
+        "changed rules",
+        (i) => {
+          required(i.proof.rules).lastPushApproval = false;
+        },
+      ],
+      [
+        "sync mode",
+        (i) => {
+          Object.assign(i.syncVariables, { syncMode: "mirror" });
+        },
+      ],
+      [
+        "delta not read",
+        (i) => {
+          i.proof.delta = undefined;
+        },
+      ],
+      [
+        "hold not classed",
+        (i) => {
+          i.held.assessment.gates.push("not read");
+        },
+      ],
+    ];
+    for (const [name, adjust, refusal] of cases) {
+      const input = structuredClone(captured);
+      adjust(input);
+      const actual = evaluateTemplateMerge({ ...input, approvedBefore: start });
+      expect(actual.eligible, name).toBe(false);
+      expect(actual.phaseRefusals, name).toEqual(refusal ? [refusal] : []);
+      expect(evaluateTemplateMerge(input), name).not.toHaveProperty("phaseRefusals");
+    }
+  });
+
   it("accepts #94 with two CodeQL apps and only the external, unrequired CLA queued", async () => {
     const capture = structuredClone(captures["crs-catalog-94"]);
     const { cliCla } = capture;

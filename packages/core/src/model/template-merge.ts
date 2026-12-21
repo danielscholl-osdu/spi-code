@@ -8,6 +8,7 @@ import type { ReadRecord } from "../evidence/index.js";
 import type { Facts, PrFact, TemplateProofFact, TemplateRequiredCheck } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
 import { clip } from "../util.js";
+import { latestChecks } from "./checks.js";
 import { buildModel, type Model } from "./index.js";
 import type { RolloutFork } from "./rollout.js";
 import { heldGates, type TemplateRow } from "./template.js";
@@ -26,6 +27,9 @@ const unreadCoreGate = (gate: string) =>
   gate === "review not read" || gate === "mergeability not read";
 const ACTIONS_APP_ID = 15368;
 const PASSING_CONCLUSIONS: ReadonlySet<string> = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
+const RED_CONCLUSIONS: ReadonlySet<string> = new Set([
+  "FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED", "STALE",
+]);
 const IN_FLIGHT_CHECKS: ReadonlySet<string> = new Set([
   "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "PENDING",
 ]);
@@ -175,9 +179,20 @@ function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head
   if (atHead.some(({ authorAssociation }) => authorAssociation === undefined)) return NOT_READ;
   const approvals = standing.filter(({ state }) => state === "APPROVED");
   if (before === undefined) return approvals.length > 0;
-  const times = approvals.map(({ submittedAt }) => Date.parse(submittedAt ?? ""));
+  const active = new Map<number | undefined, typeof decisive>();
+  for (const review of decisive) {
+    const { reviewer, headSha, state } = review;
+    if (headSha !== head || state !== "APPROVED") active.delete(reviewer);
+    else active.set(reviewer, [...(active.get(reviewer) ?? []), review]);
+  }
+  const earlier = approvals.flatMap(({ reviewer }) => active.get(reviewer) ?? []);
+  const times = earlier
+    .filter(({ authorAssociation }) => authorAssociation !== undefined &&
+      REVIEW_STANDING.has(authorAssociation))
+    .map(({ submittedAt }) => Date.parse(submittedAt ?? ""));
   return times.some((at) => at < Math.floor(before / 1000) * 1000)
-    ? true : times.some((at) => !Number.isFinite(at)) ? NOT_READ : false;
+    ? true : times.some((at) => !Number.isFinite(at)) ||
+      earlier.some(({ authorAssociation }) => authorAssociation === undefined) ? NOT_READ : false;
 }
 
 function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRecord[], pr: PrFact) {
@@ -255,7 +270,7 @@ export function evaluateTemplateMerge({
       )
     : NOT_READ;
   const mergeState = (read && pr.mergeState) || NOT_READ;
-  const unstable = mergeState === "UNSTABLE" && rules && checks
+  const unstable = (mergeState === "UNSTABLE" || approvedBefore !== undefined) && rules && checks
     ? unstableChecks(rules.requiredChecks, checks)
     : undefined;
   const autoMerge = bound ? (proof?.autoMerge ?? NOT_READ) : NOT_READ;
@@ -271,15 +286,16 @@ export function evaluateTemplateMerge({
   const pinnedGreen = new Set(requiredChecks === NOT_READ ? [] : requiredChecks
     .filter((check) => check.integrationId !== undefined && check.state === "green")
     .map(({ context }) => context));
+  const corePr = {
+    ...pr,
+    // The exact-head app read resolves same-name rollup checks for a pinned rule.
+    checks: pr.checks.map((check) => pinnedGreen.has(check.name)
+      ? { ...check, status: "COMPLETED", conclusion: "SUCCESS" }
+      : check),
+  };
   const coreHeldGates = read && groupProof
     ? heldGates({
-        pr: {
-          ...pr,
-          // The exact-head app read resolves same-name rollup checks for a pinned rule.
-          checks: pr.checks.map((check) => pinnedGreen.has(check.name)
-            ? { ...check, status: "COMPLETED", conclusion: "SUCCESS" }
-            : check),
-        },
+        pr: corePr,
         failures: [],
         proof: groupProof,
       }).filter((gate) => mergeState !== "UNSTABLE" || gate !== "mergeability not read")
@@ -345,11 +361,11 @@ export function evaluateTemplateMerge({
   }
   if (mergeState === "UNSTABLE") {
     if (!checks) hold("checks not read", true);
-    for (const { reason, unread } of unstable?.holds ?? []) hold(reason, unread);
   } else if (mergeState !== "CLEAN") hold(
     mergeState === NOT_READ ? "merge state not read" : `merge state ${mergeState}`,
     mergeState === NOT_READ || mergeState === "UNKNOWN",
   );
+  for (const { reason, unread } of unstable?.holds ?? []) hold(reason, unread);
   if (autoMerge !== false) hold(autoMerge === true ? "auto-merge is on" : "auto-merge not read", autoMerge === NOT_READ);
   if (queueRequired !== false) hold(
     queueRequired === true ? "base requires a merge queue" : "merge queue requirement not read",
@@ -372,10 +388,36 @@ export function evaluateTemplateMerge({
   if (!rolloutHolds) hold("rollout not read", true);
   else bindingHolds.push(...rolloutHolds);
 
+  const phaseRefusals: string[] = [];
+  if (approvedBefore !== undefined) {
+    if (read && binding && headSha !== NOT_READ && headSha !== binding.headSha)
+      phaseRefusals.push("pull request head changed");
+    if (read && pr.state === "MERGED") phaseRefusals.push("already merged on GitHub");
+    else if (read && pr.state === "CLOSED")
+      phaseRefusals.push("pull request closed without merging");
+    if (draft === true) phaseRefusals.push("draft pull request");
+    if (reviewDecision === "CHANGES_REQUESTED" || approval === "changes requested")
+      phaseRefusals.push("changes requested");
+    else if (reviewDecision === "REVIEW_REQUIRED" || (reviewDecision === "APPROVED" && approval === false))
+      phaseRefusals.push("approval no longer holds");
+    if (checks?.runs.some(({ status, conclusion }) =>
+      status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? "")) ||
+      checks?.statuses.some(({ state }) => state === "FAILURE" || state === "ERROR") ||
+      (read && !pr.checksCut && latestChecks(corePr.checks).some(({ status, conclusion }) =>
+        status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? ""))))
+      phaseRefusals.push("checks failed");
+    if (mergeState === "DIRTY") phaseRefusals.push("conflicts with main");
+    if (autoMerge === true) phaseRefusals.push("auto-merge is on");
+    if (queueRequired === true) phaseRefusals.push("base requires a merge queue");
+    if (queueEntry !== null && queueEntry !== NOT_READ)
+      phaseRefusals.push("pull request is in the merge queue");
+  }
+
   const reasons = bindingHolds.map(({ reason }) => reason);
   return {
-    eligible: reasons.length === 0,
+    eligible: reasons.length === 0 && phaseRefusals.length === 0,
     bindingHolds,
+    ...(approvedBefore !== undefined ? { phaseRefusals } : {}),
     ...(!read ? { heldReason: "pull request not read" }
       : reasons.length ? { heldReason: [...new Set(reasons)].join(". ") } : {}),
     evidence: {
