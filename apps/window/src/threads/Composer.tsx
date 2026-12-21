@@ -1,10 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/icons/Icon.js";
 import { ModelPicker, modelChipLabel } from "./ModelPicker.js";
-import { CHIP_ONLY_PROMPT } from "./store.js";
+import { CHIP_ONLY_PROMPT, putBack } from "./store.js";
 import type { ComposerProps, PlaceOption } from "./types.js";
 
 /** The most context chips one message carries. */
@@ -54,6 +54,36 @@ export function Composer(props: ComposerProps) {
   useEffect(() => {
     if (props.draft) input.current?.focus();
   }, [props.draft]);
+  const restored = useRef("");
+  const took = useRef<object | undefined>(undefined);
+  const selection = useRef<[number, number] | null>(null);
+  const { returned, onReturned } = props;
+  useEffect(() => {
+    if (!returned || took.current === returned) return;
+    took.current = returned;
+    const field = input.current;
+    const typed = returned.typed ?? "";
+    let next = typed + (field?.value ?? "");
+    let [start, end] = field
+      ? [field.selectionStart + typed.length, field.selectionEnd + typed.length]
+      : [next.length, next.length];
+    for (const words of returned.words) {
+      const back = putBack(next, restored.current, words);
+      next = back.text;
+      restored.current = back.restored;
+      if (start >= back.at) start += back.length;
+      if (end >= back.at) end += back.length;
+    }
+    selection.current = [start, end];
+    setText(next);
+    setCaret(end);
+    onReturned?.();
+  }, [returned, onReturned]);
+  useLayoutEffect(() => {
+    if (!selection.current) return;
+    input.current?.setSelectionRange(...selection.current);
+    selection.current = null;
+  });
 
   const addPlace = (place: PlaceOption) => {
     if (!mention) return;
@@ -82,6 +112,7 @@ export function Composer(props: ComposerProps) {
       places: added,
     });
     if (props.draft) return;
+    restored.current = "";
     setText("");
     setCaret(0);
     setAdded([]);
@@ -160,6 +191,7 @@ export function Composer(props: ComposerProps) {
           setText(value);
           setCaret(at);
           setHighlight(0);
+          props.onType?.(value);
           if (mentionKey(mentionAt(value, at)) !== dismissed) setDismissed(null);
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}

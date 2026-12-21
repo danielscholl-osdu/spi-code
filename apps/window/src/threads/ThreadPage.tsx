@@ -65,14 +65,14 @@ export function catalogModels(catalog: ModelCatalogResult | null): {
   };
 }
 
-function draftChips(draft: Draft): ContextChip[] {
+function draftChips(draft: Pick<Draft, "chip" | "subject">): ContextChip[] {
   const { chip, subject } = draft;
   if (!subject || chip?.state !== "done" || !chip.ok) return [];
   const label = chip.trimmed ? `${subject.label} · trimmed` : subject.label;
   return [{ id: chip.id, label, preview: chip.attachment.content }];
 }
 
-function draftNotice(draft: Draft): string | undefined {
+function draftNotice(draft: Pick<Draft, "chip" | "failure">): string | undefined {
   if (draft.failure) return draft.failure.reason;
   if (draft.chip?.state === "packing") return "Packing what you were looking at…";
   return draft.chip?.state === "done" && !draft.chip.ok ? draft.chip.reason : undefined;
@@ -216,6 +216,7 @@ export function ThreadPage({ id }: { id: string }) {
             context={[]}
             onRemoveContext={() => {}}
             onSend={() => {}}
+            onType={state.typeWhileStarting}
             onStop={state.stopDraft}
           />
         ) : (
@@ -267,6 +268,7 @@ export function ThreadPage({ id }: { id: string }) {
   }
 
   const scope = summary?.thread.scope;
+  const held = state.chips[id];
   return (
     <>
       <PaneTitle
@@ -298,13 +300,17 @@ export function ThreadPage({ id }: { id: string }) {
         running={(running || activity !== undefined) && summary !== undefined}
         stopping={stopping}
         scope={scope ? { id: scope, label: scopeLabel(scope) } : { id: "", label: NOT_KNOWN }}
-        context={[]}
-        onRemoveContext={() => {}}
+        context={held ? draftChips(held) : []}
+        onRemoveContext={() => state.removeChip(id)}
+        canSend={held?.chip.state !== "packing"}
         notice={
           state.failures[id] ??
+          (held && draftNotice(held)) ??
           (state.threads && !summary ? "The host does not know this thread." : undefined)
         }
-        onSend={({ text }) => state.send(id, text)}
+        returned={state.unsent[id]}
+        onReturned={() => state.takeUnsent(id)}
+        onSend={({ text, words }) => state.send(id, text, words)}
         onStop={() => state.stop(id)}
         onApprovalDecision={(approval, approved) =>
           state.decideApproval(id, approval.turnId, approval.approvalId, approved)

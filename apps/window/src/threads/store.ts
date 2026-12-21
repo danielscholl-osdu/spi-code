@@ -68,11 +68,14 @@ export interface Draft {
   subject?: { id: string; label: string };
   origin?: string;
   chip?: { state: "packing" } | ({ state: "done" } & ChipResult);
-  /** The message on its way while the host starts the thread, and the words the operator typed. */
-  sending?: { words: string; message: PendingSend; stopping?: true };
+  /** The message on its way while the host starts the thread, the words sent and those typed since. */
+  sending?: { words: string; message: PendingSend; stopping?: true; typed?: string };
   /** Why the last send started no thread, and the words to put back in the composer. */
   failure?: { reason: string; words?: string };
 }
+
+/** A packed chip and what it was packed from. */
+export type HeldChip = Required<Pick<Draft, "subject" | "chip">>;
 
 type ThreadsState = {
   /** null until the host lists its threads. */
@@ -83,6 +86,10 @@ type ThreadsState = {
   failures: Readonly<Record<string, string>>;
   /** Messages sent from this window whose turn has not ended. */
   pending: Readonly<Record<string, PendingSend>>;
+  /** Words the host refused unrecorded, in the order sent, and those typed while their thread started, until its composer takes them. */
+  unsent: Readonly<Record<string, { words: readonly string[]; typed?: string }>>;
+  /** The chip of a first message the host refused unrecorded, which its thread's next message carries. */
+  chips: Readonly<Record<string, HeldChip>>;
   /** Threads whose Stop was pressed and whose turn has not ended. */
   stopping: Readonly<Record<string, true>>;
   /** Threads the host deleted, which a list or event it sent earlier must not bring back. */
@@ -129,7 +136,12 @@ type ThreadsState = {
     send: { words: string; chipOnly: boolean },
     onStarted: (threadId: string) => void,
   ): void;
-  send(threadId: string, text: string): void;
+  /** Sends a thread's message; the words as typed go back to its composer if the host refuses it. */
+  send(threadId: string, text: string, words?: string): void;
+  takeUnsent(threadId: string): void;
+  removeChip(threadId: string): void;
+  /** What the operator typed while the host starts the draft's thread. */
+  typeWhileStarting(words: string): void;
   decideApproval(threadId: string, turnId: string, approvalId: string, approved: boolean): void;
   decideCard(threadId: string, cardId: string, decision: "approve" | "decline"): void;
   stop(threadId: string): void;
@@ -188,12 +200,26 @@ export const CHIP_ONLY_PROMPT =
 export const findingOf = (parent: string) => `finding:${parent}`;
 const landsInScope = (scope: string) => PLACE_SCOPES.some(({ id }) => id === scope);
 
+/**
+ * Puts refused words in the box after those `before` put back, if the box still starts with them,
+ * and ahead of the rest as typed. `at` and `length` say where they went, to move the selection.
+ */
+export function putBack(text: string, before: string, words: string) {
+  const at = before && text.startsWith(before) ? before.length : 0;
+  const rest = text.slice(at);
+  const inserted = `${at ? "\n" : ""}${words}${rest && !(at && rest.startsWith("\n")) ? "\n" : ""}`;
+  const restored = `${text.slice(0, at)}${at ? "\n" : ""}${words}`;
+  return { text: text.slice(0, at) + inserted + rest, restored, at, length: inserted.length };
+}
+
 const withoutSending = ({ sending: _, ...draft }: Draft): Draft => draft;
 /** The draft as it was before a send that started no thread, its words put back. */
-const failDraft = (draft: Draft, reason: string): Draft => ({
-  ...withoutSending(draft),
-  failure: { reason, ...(draft.sending?.words ? { words: draft.sending.words } : {}) },
-});
+const failDraft = (draft: Draft, reason: string): Draft => {
+  const sent = draft.sending?.words ?? "";
+  const typed = draft.sending?.typed ?? "";
+  const words = sent.trim() ? putBack(typed, "", sent).text : typed;
+  return { ...withoutSending(draft), failure: { reason, ...(words ? { words } : {}) } };
+};
 const without = <T>(record: Readonly<Record<string, T>>, key: string) => {
   const { [key]: _, ...rest } = record;
   return rest;
@@ -348,6 +374,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         failures: without(state.failures, threadId),
         choices: without(state.choices, threadId),
         pending: without(state.pending, threadId),
+        unsent: without(state.unsent, threadId),
+        chips: without(state.chips, threadId),
         stopping: without(state.stopping, threadId),
         started: without(state.started, threadId),
         cardDecisions: without(state.cardDecisions, threadId),
@@ -376,6 +404,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       threadId: string,
       payload: ReturnType<typeof message>,
       at: number = Date.now(),
+      words = "",
+      chip?: HeldChip,
     ) => {
       const echo: PendingSend = {
         prompt: payload.prompt,
@@ -393,19 +423,46 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       // The host answers when the turn ends, so the journal, not this reply, usually ends the echo.
       request("thread.send", { threadId, message: payload }, (reply) => {
         const reason = failed(reply);
-        set(({ failures, pending }) => ({
+        // Only a refusal the host says it did not record gives anything back; any other is not known.
+        const refused = reply.type === "error" && reply.payload.recorded === false;
+        const stale = refused && reply.payload.code === STALE_PREVIEW;
+        set(({ failures, pending, unsent, chips }) => ({
           pending: pending[threadId] === echo ? without(pending, threadId) : pending,
           ...(reason ? { failures: { ...failures, [threadId]: reason } } : {}),
+          ...(refused && words.trim()
+            ? {
+                unsent: {
+                  ...unsent,
+                  [threadId]: {
+                    ...unsent[threadId],
+                    words: [...(unsent[threadId]?.words ?? []), words],
+                  },
+                },
+              }
+            : {}),
+          ...(refused && chip
+            ? {
+                chips: {
+                  ...chips,
+                  [threadId]: stale ? { ...chip, chip: { state: "packing" } as const } : chip,
+                },
+              }
+            : {}),
         }));
+        if (stale && chip) pack(chip.subject.id, threadId);
         showThreads();
         list();
       });
     };
-    const pack = (subject: string) => {
-      const serial = ++packSerial;
+    /** Packs the draft's chip, or the chip a thread holds when a thread is named. */
+    const pack = (subject: string, threadId?: string) => {
+      const serial = threadId ? packSerial : ++packSerial;
       request("thread.chip", { id: subject }, (reply) => {
-        const { draft } = get();
-        if (serial !== packSerial || draft?.subject?.id !== subject) return;
+        const { draft, chips } = get();
+        const held = threadId === undefined ? undefined : chips[threadId];
+        if (threadId === undefined) {
+          if (serial !== packSerial || draft?.subject?.id !== subject) return;
+        } else if (held?.subject.id !== subject) return;
         const chip =
           reply.type === "thread.chip.result"
             ? ({ state: "done", ...reply.payload } as const)
@@ -415,7 +472,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
                 id: subject,
                 reason: failed(reply) ?? "The host did not pack it.",
               } as const);
-        set({ draft: { ...draft, chip } });
+        if (threadId !== undefined && held)
+          set({ chips: { ...get().chips, [threadId]: { ...held, chip } } });
+        else if (draft) set({ draft: { ...draft, chip } });
       });
     };
 
@@ -472,6 +531,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       rollouts: {},
       failures: {},
       pending: {},
+      unsent: {},
+      chips: {},
       stopping: {},
       deleted: {},
       listed: null,
@@ -609,11 +670,17 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           if (choice) set(({ choices }) => ({ choices: { ...choices, [threadId]: choice } }));
           const payload = message(threadId, text, chip?.attachment);
           if (current) {
+            const typed = current.sending?.typed ?? "";
             onStarted(threadId);
-            set({ draft: null, events: { ...get().events, [threadId]: [] } });
+            set(({ events, unsent }) => ({
+              draft: null,
+              events: { ...events, [threadId]: [] },
+              ...(typed ? { unsent: { ...unsent, [threadId]: { words: [], typed } } } : {}),
+            }));
             subscribe(threadId);
           }
-          sendMessage(threadId, payload, sending.message.at);
+          const held = chip && draft.subject && { subject: draft.subject, chip };
+          sendMessage(threadId, payload, sending.message.at, words, held || undefined);
           if (stopNow) get().stop(threadId);
         };
         request("thread.start", definition, onReply, serial);
@@ -624,7 +691,19 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         stopAsked.add(draftSerial);
         set({ draft: { ...draft, sending: { ...draft.sending, stopping: true } } });
       },
-      send: (threadId, text) => sendMessage(threadId, message(threadId, text)),
+      send(threadId, text, words) {
+        const held = get().chips[threadId];
+        const chip = held?.chip.state === "done" && held.chip.ok ? held.chip : undefined;
+        if (held) get().removeChip(threadId);
+        const payload = message(threadId, text, chip?.attachment);
+        sendMessage(threadId, payload, Date.now(), words, held && chip && { ...held, chip });
+      },
+      takeUnsent: (threadId) => set(({ unsent }) => ({ unsent: without(unsent, threadId) })),
+      removeChip: (threadId) => set(({ chips }) => ({ chips: without(chips, threadId) })),
+      typeWhileStarting(typed) {
+        const { draft } = get();
+        if (draft?.sending) set({ draft: { ...draft, sending: { ...draft.sending, typed } } });
+      },
       decideApproval: (threadId, turnId, approvalId, approved) =>
         request("thread.approval", { threadId, turnId, approvalId, approved }, (reply) => {
           if (reply.type !== "thread.approval.result" || reply.payload.decided) return;

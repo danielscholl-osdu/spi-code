@@ -99,7 +99,12 @@ export const MessageSchema = z.discriminatedUnion("type", [
     ...envelope,
     kind: z.literal("response"),
     type: z.literal("error"),
-    payload: z.strictObject({ code: identifier, message: identifier }),
+    payload: z.strictObject({
+      code: identifier,
+      message: identifier,
+      // An additive optional extension: whether a refused thread.send was journalled; absent is not known.
+      recorded: z.boolean().optional(),
+    }),
   }),
   ...WatchMessageSchema.options,
   ...ThreadMessageSchema.options,

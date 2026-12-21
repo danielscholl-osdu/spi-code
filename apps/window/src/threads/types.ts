@@ -184,6 +184,10 @@ export interface ComposerProps {
   draft: boolean;
   /** Why the message cannot go yet, or why the last send failed. A draft keeps its words on send. */
   notice?: string | undefined;
+  /** Words the host refused unrecorded, in the order sent, which the box puts ahead of the text typed since. */
+  returned?: { words: readonly string[]; typed?: string } | undefined;
+  onReturned?(): void;
+  onType?(words: string): void;
   /** False holds send, as while a chip is packing or no scope can start. */
   canSend?: boolean;
   /** The text to send, and the words as typed with whether the send asks only about the chips. */
