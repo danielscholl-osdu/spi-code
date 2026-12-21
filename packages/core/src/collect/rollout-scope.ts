@@ -177,12 +177,13 @@ export async function readRolloutScope(
       }, input.reads.github?.find(
         (record) => record.source === "github" && record.object === fork.repo,
       ), true);
+      const githubAtWrite = facts.github.data ?? github;
       facts.github = {
         ...facts.github,
         data: {
-          ...github,
+          ...githubAtWrite,
           lists: {
-            ...github.lists,
+            ...githubAtWrite.lists,
             [fork.repo]: {
               ...previousLists,
               pullRequests: { ...previousLists.pullRequests, read: listRecord },
@@ -195,12 +196,13 @@ export async function readRolloutScope(
 
     if (pullRead) {
       const { prsUnread: _oldPrsUnread, ...retained } = previous;
+      const githubAtWrite = facts.github.data ?? github;
       facts.github = {
         ...facts.github,
         data: {
-          ...github,
+          ...githubAtWrite,
           repos: {
-            ...github.repos,
+            ...githubAtWrite.repos,
             [fork.repo]: {
               ...retained,
               ...pullRead.repo,
@@ -209,7 +211,7 @@ export async function readRolloutScope(
             },
           },
           lists: {
-            ...github.lists,
+            ...githubAtWrite.lists,
             [fork.repo]: {
               ...previousLists,
               pullRequests: pullRead.pullRequests,

@@ -429,6 +429,264 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
   });
 });
 
+it("keeps out-of-order fork evidence and each fork's retained failure", async () => {
+  const forkRepos = [
+    "Azure/osdu-spi-read-one",
+    "Azure/osdu-spi-read-two",
+    "Azure/osdu-spi-read-three",
+    "Azure/osdu-spi-read-four",
+  ];
+  const failedRepo = forkRepos[1] as string;
+  const oldAt = "2026-12-20T01:59:00.000Z";
+  const completed: string[] = [];
+  const runGates = forkRepos.map(() => {
+    let release = () => {};
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { ready, release };
+  });
+  let runRequests = 0;
+  let finishStarting = () => {};
+  const allRunsStarted = new Promise<void>((resolve) => {
+    finishStarting = resolve;
+  });
+  const pulls = Object.fromEntries(
+    forkRepos.map((forkRepo, index) => {
+      const next = structuredClone(pr);
+      next.number += index;
+      return [forkRepo, next];
+    }),
+  );
+  const reader: Exec = {
+    runJSON: async <T>(_cmd: string, args: string[]) => {
+      const endpoint = args[1] ?? "";
+      const forkRepo = forkRepos.find((candidate) => endpoint.includes(`repos/${candidate}/`));
+      if (!forkRepo) throw new Error(`Unexpected run request: ${endpoint}`);
+      if (++runRequests === forkRepos.length * 3) finishStarting();
+      await runGates[forkRepos.indexOf(forkRepo)]?.ready;
+      if (forkRepo === failedRepo && endpoint.includes("/sync.yml/")) {
+        return { ok: false, code: 1, error: `${forkRepo} sync offline` };
+      }
+      const index = forkRepos.indexOf(forkRepo);
+      const run = rawRun();
+      run.id += index + 1;
+      return {
+        ok: true,
+        data: {
+          total: endpoint.includes("/sync.yml/") || endpoint.includes("event=schedule") ? 1 : 0,
+          runs: endpoint.includes("/sync.yml/")
+            ? [run]
+            : endpoint.includes("event=schedule")
+              ? [{ ...run, id: run.id + 100, event: "schedule" }]
+              : [],
+        } as T,
+      };
+    },
+    runText: async (_cmd, args) => {
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      if (query.includes("template: repository")) {
+        return {
+          ok: true,
+          data: JSON.stringify({
+            data: {
+              template: {
+                nameWithOwner: TEMPLATE_REPO,
+                main: { target: { oid: "template-main" } },
+              },
+              [BUDGET_KEY]: {
+                cost: 1,
+                remaining: 500,
+                resetAt: "2026-12-20T03:00:00Z",
+              },
+            },
+          }),
+          stderr: "",
+        };
+      }
+      const forkRepo = forkRepos.find((candidate) =>
+        query.includes(`name: ${JSON.stringify(candidate.split("/")[1])}`),
+      );
+      if (!forkRepo) throw new Error("Unexpected rollout fork query");
+      completed.push(forkRepo);
+      if (forkRepo === failedRepo) {
+        return { ok: false, code: 1, error: `${forkRepo} pulls offline` };
+      }
+      return {
+        ok: true,
+        data: JSON.stringify({
+          data: {
+            fork: {
+              nameWithOwner: forkRepo,
+              url: `https://github.com/${forkRepo}`,
+              main: {
+                target: {
+                  oid: pulls[forkRepo]?.baseRefOid ?? pr.baseRefOid,
+                  committedDate: "2026-12-20T01:00:00Z",
+                },
+              },
+              pullRequests: {
+                totalCount: 1,
+                nodes: [pulls[forkRepo]],
+              },
+            },
+            [BUDGET_KEY]: {
+              cost: 1,
+              remaining: 500,
+              resetAt: "2026-12-20T03:00:00Z",
+            },
+          },
+        }),
+        stderr: "",
+      };
+    },
+  };
+  const state = input(reader);
+  state.ctx = createContext({
+    fleet: fleetOf(
+      forkRepos.map((forkRepo, index) => ({
+        id: `read-${index + 1}`,
+        repo: forkRepo,
+        upstream: `osdu/platform/system/read-${index + 1}`,
+      })),
+    ),
+    clock: { now: () => now },
+  });
+  state.clock = state.ctx.clock;
+  const oldRepo = structuredClone(required(state.facts.github.data?.repos[repo]));
+  const oldLists = structuredClone(required(state.facts.github.data?.lists?.[repo]));
+  required(state.facts.github.data).repos = Object.fromEntries(
+    forkRepos.map((forkRepo) => [
+      forkRepo,
+      { ...oldRepo, repo: forkRepo, url: `https://github.com/${forkRepo}` },
+    ]),
+  );
+  required(state.facts.github.data).lists = Object.fromEntries(
+    forkRepos.map((forkRepo) => [
+      forkRepo,
+      structuredClone({
+        ...oldLists,
+        pullRequests: {
+          ...oldLists.pullRequests,
+          read: {
+            ...oldLists.pullRequests.read,
+            object: githubListKey(forkRepo, "pullRequests"),
+          },
+        },
+        issues: {
+          ...oldLists.issues,
+          read: { ...oldLists.issues.read, object: githubListKey(forkRepo, "issues") },
+        },
+        pastPrs: {
+          ...oldLists.pastPrs,
+          read: { ...oldLists.pastPrs.read, object: githubListKey(forkRepo, "pastPrs") },
+        },
+        closedIssues: {
+          ...oldLists.closedIssues,
+          read: {
+            ...oldLists.closedIssues.read,
+            object: githubListKey(forkRepo, "closedIssues"),
+          },
+        },
+      }),
+    ]),
+  );
+  state.facts.runs = {
+    data: Object.fromEntries(
+      forkRepos.map((forkRepo) => [forkRepo, { sync: [], template: [], cascade: [], main: [] }]),
+    ),
+  };
+  state.reads.github = forkRepos.map((forkRepo) => ({
+    source: "github",
+    object: forkRepo,
+    observedAt: oldAt,
+    completeness: complete,
+  }));
+  state.reads.runs = forkRepos.map((forkRepo) => ({
+    source: forkRepo,
+    object: "fork-runs",
+    observedAt: oldAt,
+    completeness: complete,
+  }));
+
+  const reading = readRolloutScope(state);
+  await allRunsStarted;
+  for (const forkRepo of [...forkRepos].reverse()) {
+    runGates[forkRepos.indexOf(forkRepo)]?.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  await expect(reading).resolves.toEqual({ failed: true });
+
+  expect(completed).toEqual([...forkRepos].reverse());
+  for (const [index, forkRepo] of forkRepos.entries()) {
+    const repoFact = required(state.facts.github.data?.repos[forkRepo]);
+    const lists = required(state.facts.github.data?.lists?.[forkRepo]);
+    if (forkRepo === failedRepo) {
+      expect(repoFact).toEqual({
+        ...oldRepo,
+        repo: forkRepo,
+        url: `https://github.com/${forkRepo}`,
+      });
+      expect(lists.pullRequests.read).toMatchObject({
+        object: githubListKey(forkRepo, "pullRequests"),
+        observedAt: now.toISOString(),
+        failure: expect.stringContaining(`${forkRepo} pulls offline`),
+        retainedFrom: oldAt,
+      });
+      expect(lists.issues.data).toEqual(oldLists.issues.data);
+      expect(lists.pastPrs.data).toEqual(oldLists.pastPrs.data);
+      expect(lists.closedIssues.data).toEqual(oldLists.closedIssues.data);
+      expect(state.facts.runs.data?.[forkRepo]?.sync).toEqual([]);
+      expect(state.facts.rolloutRead?.forks[forkRepo]).toMatchObject({
+        readAt: null,
+        scheduledRun: "ended",
+      });
+      continue;
+    }
+    expect(repoFact).toMatchObject({
+      repo: forkRepo,
+      prs: [{ number: pulls[forkRepo]?.number }],
+      openPrs: 1,
+    });
+    expect(lists.pullRequests).toMatchObject({
+      read: {
+        object: githubListKey(forkRepo, "pullRequests"),
+        observedAt: now.toISOString(),
+        completeness: complete,
+      },
+      data: { rows: [{ number: pulls[forkRepo]?.number }], total: 1 },
+    });
+    expect(state.facts.runs.data?.[forkRepo]?.sync).toEqual([
+      expect.objectContaining({ id: rawRun().id + index + 1 }),
+    ]);
+    expect(state.facts.rolloutRead?.forks[forkRepo]).toMatchObject({
+      readAt: now.toISOString(),
+      scheduledRun: "ended",
+    });
+  }
+  expect(Object.keys(required(state.facts.github.data).repos).sort()).toEqual(
+    [...forkRepos].sort(),
+  );
+  expect(Object.keys(required(state.facts.github.data).lists ?? {}).sort()).toEqual(
+    [...forkRepos].sort(),
+  );
+  expect(state.reads.github).toHaveLength(forkRepos.length);
+  expect(state.reads.github?.find((record) => record.object === failedRepo)).toMatchObject({
+    observedAt: now.toISOString(),
+    failure: expect.stringContaining(`${failedRepo} pulls offline`),
+    retainedFrom: oldAt,
+  });
+  expect(state.reads.runs).toHaveLength(forkRepos.length);
+  expect(state.reads.runs?.find((record) => record.source === failedRepo)).toMatchObject({
+    observedAt: now.toISOString(),
+    failure: expect.stringContaining(`${failedRepo} sync offline`),
+    retainedFrom: oldAt,
+  });
+  expect(state.cache.budget.deferred).toEqual([
+    { area: "rollout", reason: "rollout read incomplete" },
+  ]);
+});
+
 it("waits for the scheduled run list before reading the rewritten PR head", async () => {
   const rewritten = structuredClone(pr);
   rewritten.headRefOid = "f".repeat(40);
