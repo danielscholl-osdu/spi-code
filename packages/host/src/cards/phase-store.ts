@@ -143,6 +143,16 @@ export function phaseBlocksSettlement(db: DatabaseSync, threadId: string, enable
   return !!phase && settlementBlockingStates.includes(phase.state);
 }
 
+/** A refusal whose code tells the window what became of the card. */
+export class PhaseRefused extends Error {
+  constructor(
+    readonly code: "phase_void" | "phase_changed",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export class PhaseStore {
   constructor(
     private readonly db: DatabaseSync,
@@ -417,7 +427,12 @@ export class PhaseStore {
     });
   }
 
-  decide(raw: PhaseDecision, draft: PhaseDraft | null | undefined, by: string): PhaseStartCard {
+  decide(
+    raw: PhaseDecision,
+    draft: PhaseDraft | null | undefined,
+    by: string,
+    revision?: string | null,
+  ): PhaseStartCard {
     this.requireEnabled();
     const input = PhaseDecisionSchema.parse(raw);
     const card = this.journal.transactCards((emit) => {
@@ -437,6 +452,12 @@ export class PhaseStore {
         this.emit(emit, card, "invalidated", "SPI Code");
         return;
       }
+      if (revision === null) throw new Error("GitHub was not read. Try again after a read.");
+      if (revision !== undefined && input.revision !== revision)
+        throw new PhaseRefused(
+          "phase_changed",
+          "Not approved. What this card covers changed since it was drawn.",
+        );
       this.requireSender(row);
       const at = this.now();
       this.db
@@ -447,7 +468,11 @@ export class PhaseStore {
       this.emit(emit, card, "approved", by);
       return card;
     });
-    if (!card) throw new Error("The rollout's targets changed. Raise a new start card.");
+    if (!card)
+      throw new PhaseRefused(
+        "phase_void",
+        "The rollout's targets changed. Raise a new start card.",
+      );
     return card;
   }
 

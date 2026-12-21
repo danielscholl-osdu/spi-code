@@ -143,6 +143,11 @@ export function ThreadPage({ id }: { id: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [summary, status, settled, settle]);
+  const rollout = isDraft ? undefined : summary?.thread.rollout;
+  const { readPhase } = state;
+  useEffect(() => {
+    if (rollout) readPhase(id);
+  }, [id, rollout, readPhase]);
 
   const rollouts = isDraft ? undefined : state.rollouts[id];
   const pending = isDraft ? draft?.sending?.message : state.pending[id];
@@ -332,7 +337,9 @@ export function ThreadPage({ id }: { id: string }) {
               view={state.phases[id]}
               raised={state.phaseCards[id] ?? []}
               asks={state.phaseAsks}
-              onDecide={(decision, confirmation) => state.decidePhase(id, decision, confirmation)}
+              onDecide={(phaseId, decision, confirmation) =>
+                state.decidePhase(id, phaseId, decision, confirmation)
+              }
               onWay={(card, way) => state.takePhaseWay(id, card, way)}
               onOpenLink={shared.onOpenLink}
             />

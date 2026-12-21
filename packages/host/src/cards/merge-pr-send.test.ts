@@ -611,7 +611,12 @@ it("recomputes the named merge heads from captured single-fork proofs at approva
       phaseId: card.id,
       confirmation: `merge ${card.targets.length}`,
     }),
-  ).toThrow(/raise a new start card/i);
+  ).toThrow(
+    expect.objectContaining({
+      code: "phase_void",
+      message: expect.stringMatching(/raise a new start card/i),
+    }),
+  );
   expect(host.phases.queued(card.id)).toEqual([]);
   expect(commands().filter((args) => args[0] === "pr" || args[0] === "workflow")).toEqual([]);
 });
@@ -622,12 +627,12 @@ it("reads a start card's words from the live plan and refuses a start once the r
   const sha = need(phaseEvidence(saved)?.model?.target.sha);
   const id = host.engine.create({ scope: "template", rollout: sha });
   const card = host.raisePhase(id, "merge");
-  const read = () => host.readPhase({ threadId: id, phaseId: card.id }).words;
+  const read = () => host.readPhase({ threadId: id }).words;
+  expect(host.readPhase({ threadId: id }).phaseId).toBe(card.id);
   expect(read()).toMatchObject({
-    order: { deploys: true, first: "legal", cap: 1, after: [] },
+    order: "not-read",
     now: "not-read",
     wait: "not-read",
-    takes: "not-read",
     sync: "not-read",
   });
   const repos = need(need(saved.actionEvidence).facts.github.data?.repos);
@@ -635,11 +640,14 @@ it("reads a start card's words from the live plan and refuses a start once the r
   expect(read()).toMatchObject({
     now: 0,
     wait: 2,
-    takes: "not-read",
     sync: { at: "2026-11-11T02:00:00.000Z", quietFrom: "2026-11-11T01:30:00.000Z" },
   });
-  repos[repo] = { ...need(repos[repo]), syncCrons: ["not a cron"] };
+  repos[repo] = { ...need(repos[repo]), syncCrons: ["0 1 * * 3"] };
   expect(read()?.sync).toBe("not-read");
+  for (const fact of Object.values(repos)) fact.syncCrons = ["not a cron"];
+  expect(read()?.sync).toBe("not-read");
+  for (const fact of Object.values(repos)) fact.syncCrons = [];
+  expect(read()?.sync).toBe("none");
   saved = undefined;
   expect(read()).toMatchObject({ order: "not-read", now: "not-read", sync: "not-read" });
   host.operatePhase("end", { threadId: id, phaseId: card.id, confirmation: "" });
@@ -647,6 +655,31 @@ it("reads a start card's words from the live plan and refuses a start once the r
   expect(() => host.raisePhase(id, "merge")).toThrow(
     "This rollout was ended. Nothing more is sent from this thread. Plan rollout › on the Template tab opens a new thread that plans only what is left.",
   );
+});
+
+it("refuses an approval while the words it agrees to are not read and keys them by order and sync", async () => {
+  saved = await validSweep();
+  const { host } = open(fixtureExec(), true);
+  const sha = need(phaseEvidence(saved)?.model?.target.sha);
+  const id = host.engine.create({ scope: "template", rollout: sha });
+  const card = host.raisePhase(id, "merge");
+  const words = () => need(host.readPhase({ threadId: id }).words);
+  const repos = need(need(saved.actionEvidence).facts.github.data?.repos);
+  for (const fact of Object.values(repos)) fact.syncCrons = ["0 2 * * 3"];
+  const drawn = words();
+  expect(drawn.order).toBe("not-read");
+  expect(() =>
+    host.decidePhase({
+      threadId: id,
+      phaseId: card.id,
+      confirmation: `merge ${card.targets.length}`,
+      revision: drawn.revision,
+    }),
+  ).toThrow("GitHub was not read. Try again after a read.");
+  expect(host.readPhase({ threadId: id }).phase.state).toBe("not-approved");
+  expect(words().revision).toBe(drawn.revision);
+  for (const fact of Object.values(repos)) fact.syncCrons = ["0 3 * * 3"];
+  expect(words().revision).not.toBe(drawn.revision);
 });
 
 it("keeps an approved card waiting when the newer sweep reads its merge order", async () => {

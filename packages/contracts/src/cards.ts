@@ -175,7 +175,11 @@ export const PhaseOperatorSchema = PhaseReadSchema.extend({
   confirmation: z.literal(""),
 });
 export const PhaseHoldSchema = PhaseOperatorSchema.extend({ stopId: id });
-export const PhaseDecisionSchema = PhaseOperatorSchema.extend({ confirmation: z.string() });
+export const PhaseDecisionSchema = PhaseOperatorSchema.extend({
+  confirmation: z.string(),
+  revision: id.optional(),
+});
+export const PhaseLookupSchema = z.strictObject({ threadId: id, phaseId: id.optional() });
 export const PhaseReplySchema = z.strictObject({
   threadId: id,
   phaseId: id,
@@ -199,6 +203,7 @@ export const PhaseRetirementSchema = z.union([
   }),
 ]);
 const notRead = z.literal("not-read");
+const phaseEdge = z.strictObject({ service: id, after: z.array(id).min(1) });
 /** What a start card says from the live plan: worked out by the host, never by the window. */
 export const PhaseWordsSchema = z.strictObject({
   order: z.union([
@@ -207,18 +212,19 @@ export const PhaseWordsSchema = z.strictObject({
       deploys: z.boolean(),
       first: id.optional(),
       cap: z.int().positive().nullable(),
-      after: z.array(z.strictObject({ service: id, after: z.array(id).min(1) })),
+      after: z.array(phaseEdge),
+      outside: z.array(phaseEdge),
     }),
   ]),
   now: z.union([z.int().nonnegative(), notRead]),
   wait: z.union([z.int().nonnegative(), notRead]),
-  takes: z.union([notRead, z.strictObject({ minutes: z.int().positive() })]),
   sync: z.union([
     notRead,
     z.literal("none"),
     z.strictObject({ at: z.iso.datetime(), quietFrom: z.iso.datetime() }),
   ]),
   leftOut: z.array(z.strictObject({ service: id, reason: id })),
+  revision: id,
 });
 export const PhaseReadResultSchema = PhaseReadSchema.extend({
   phase: z.strictObject({

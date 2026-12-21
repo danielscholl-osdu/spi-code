@@ -163,7 +163,7 @@
 .thread-card-actions button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .phase-card .thread-card-line { margin-top: 6px; }
 .phase-card .phase-left-out { margin-top: 4px; }
-.phase-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 8px 0 0; font-size: var(--text-sm); }
+.phase-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0 auto 0 0; font-size: var(--text-sm); }
 .phase-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0 0; font-size: var(--text-sm); }
 .phase-confirm input { width: 12ch; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
 .phase-confirm input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

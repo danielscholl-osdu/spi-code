@@ -127,12 +127,13 @@ export interface PhasePlan {
   stops: PhaseStop[];
   finished: boolean;
   singleFirst?: string;
-  /** The order the plan applies: the first fork alone and the cap only when the change deploys. */
-  order: {
+  /** What the order still holds back, or not read when whether the change deploys is unproved. */
+  order: "not-read" | {
     deploys: boolean;
     first?: string;
     cap: number | null;
     after: { service: string; after: string[] }[];
+    outside: { service: string; after: string[] }[];
   };
   counts: {
     taking: number;
@@ -676,13 +677,31 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     phase.state === "paused" ? "paused" :
     openPhase && !finished ? phase.kind === "merge" ? "merging" : "delivering" :
     blockedByHeld ? "held" : "reviews";
-  const applies = {
+  const provedDeploys = facts.some(({ fork: { service, borrow }, member }) =>
+    (held.has(service) || member === "in") &&
+    ((borrow.pr && borrow.proved.pr) || (borrow.merge && borrow.proved.merge)));
+  const holding = (service: string) => {
+    const blockers = (order.get(service) ?? []).filter((before) => !through(before));
+    if (first && first !== service && !through(first) && !named.has(first)) blockers.push(first);
+    return [...new Set(blockers)];
+  };
+  const edges = targets.flatMap(({ service }) => {
+    if (heldBy(service).length || through(service)) return [];
+    const blockers = holding(service);
+    const direct = blockers.filter((b) => !blockers.some((c) => c !== b && order.get(c)?.includes(b)));
+    return direct.length ? [{ service, direct }] : [];
+  });
+  const applies: PhasePlan["order"] = deploys && !provedDeploys ? "not-read" : {
     deploys,
-    ...(first ? { first } : {}),
+    ...(first && named.has(first) && !through(first) ? { first } : {}),
     cap: deploys ? model?.lanes.cap ?? null : null,
-    after: (model?.ordering ?? []).flatMap(({ service, after }) => {
-      const before = after.filter((name) => named.has(name));
-      return named.has(service) && before.length ? [{ service, after: before }] : [];
+    after: edges.flatMap(({ service, direct }) => {
+      const after = direct.filter((b) => named.has(b));
+      return after.length ? [{ service, after }] : [];
+    }),
+    outside: edges.flatMap(({ service, direct }) => {
+      const after = direct.filter((b) => !named.has(b));
+      return after.length ? [{ service, after }] : [];
     }),
   };
   return { send, waiting, word, gate, stops, finished, order: applies, counts, ...(singleFirst ? { singleFirst: singleFirst.service } : {}) };

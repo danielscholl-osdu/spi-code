@@ -11,13 +11,20 @@ import {
 } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { Shell } from "../app/Shell.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { dayClock } from "../time.js";
-import type { NewerCard, RaisedPhaseCard, StopCard } from "./phases.js";
+import { orderLine } from "./PhaseCards.js";
+import {
+  type NewerCard,
+  type PhaseState,
+  phaseActions,
+  type RaisedPhaseCard,
+  type StopCard,
+} from "./phases.js";
 import { createThreadStore, type ThreadSummary, threadStore } from "./store.js";
 
 type Request = Extract<Message, { kind: "request" }>;
@@ -54,10 +61,10 @@ const words: PhaseWords = {
     first: "partition",
     cap: 5,
     after: [{ service: "search", after: ["storage", "indexer"] }],
+    outside: [],
   },
   now: 1,
   wait: 3,
-  takes: "not-read",
   sync,
   leftOut: [
     {
@@ -66,6 +73,7 @@ const words: PhaseWords = {
         "its main is already on 3fa9c21, and Sync Template refuses a current fork even when the next sync would stage it",
     },
   ],
+  revision: "r1",
 };
 const mergeWords: PhaseWords = {
   ...words,
@@ -75,9 +83,9 @@ const unread: PhaseWords = {
   order: "not-read",
   now: "not-read",
   wait: "not-read",
-  takes: "not-read",
   sync: "not-read",
   leftOut: [],
+  revision: "r0",
 };
 const phase = (card: PhaseStartCard, state: Phase["state"] = "not-approved"): Phase => ({
   card,
@@ -139,7 +147,9 @@ function phaseHost() {
   let deliverTo: (message: unknown) => void = () => {};
   let subscription = "";
   const posted: Request[] = [];
-  const answers: Partial<Record<Request["type"], (request: Request) => [string, unknown]>> = {};
+  const answers: Partial<
+    Record<Request["type"], (request: Request) => [string, unknown] | undefined>
+  > = {};
   const held: (() => void)[] = [];
   let later = false;
   const send = (type: string, id: string, payload: unknown, kind = "response") =>
@@ -162,9 +172,12 @@ function phaseHost() {
   return {
     posted,
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
-    on(type: Request["type"], answer: (request: Request) => [string, unknown]) {
+    on(type: Request["type"], answer: (request: Request) => [string, unknown] | undefined) {
       answers[type] = answer;
     },
+    /** Answers a request whose reply the test held back. */
+    reply: (request: Request | undefined, [type, payload]: [string, unknown]) =>
+      act(async () => send(type, request?.id ?? "", payload)),
     /** Hold each reply but a read until flush, as a host that answers later. */
     later() {
       later = true;
@@ -184,7 +197,9 @@ function phaseHost() {
       posted.push(request);
       const custom = answers[request.type];
       if (custom) {
-        const [type, payload] = custom(request);
+        const answer = custom(request);
+        if (!answer) return;
+        const [type, payload] = answer;
         if (later && request.type !== "thread.phase.read") {
           held.push(() => send(type, request.id, payload));
           return;
@@ -205,10 +220,43 @@ function phaseHost() {
     },
   };
 }
-const refuse = (message: string): [string, unknown] => [
+const refuse = (message: string, code = "phase_refused"): [string, unknown] => [
   "error",
-  { code: "phase_refused", message },
+  { code, message },
 ];
+
+/** Phases as the real host keeps them: a read without an id answers the latest phase that is not void. */
+function phaseBook(first: PhaseStartCard, firstWords: PhaseWords = words) {
+  const kept: { card: PhaseStartCard; state: Phase["state"]; words: PhaseWords }[] = [
+    { card: first, state: "not-approved", words: firstWords },
+  ];
+  const latest = () => kept.filter(({ state }) => state !== "void").at(-1);
+  const find = (request: Request) =>
+    kept.find(({ card }) => card.id === (request.payload as { phaseId: string }).phaseId);
+  return {
+    kept,
+    latest,
+    read(request: Request): [string, unknown] {
+      if ((request.payload as { phaseId?: string }).phaseId) throw new Error("Read by id");
+      const at = latest();
+      if (!at) return refuse("No rollout phase in this thread.");
+      const live = ["not-approved", "active", "paused"].includes(at.state);
+      return [
+        "thread.phase.read-result",
+        result(phase(at.card, at.state), live ? at.words : undefined),
+      ];
+    },
+    find,
+    void(request: Request) {
+      const at = find(request);
+      if (at) at.state = "void";
+    },
+    raise(card: PhaseStartCard, w: PhaseWords = words): [string, unknown] {
+      kept.push({ card, state: "not-approved", words: w });
+      return ["thread.phase.changed", { threadId: "t1", phaseId: card.id, card }];
+    },
+  };
+}
 
 const loadFixture = fixtureLoader(readFixture);
 const initialThreads = threadStore.getState();
@@ -283,114 +331,189 @@ const type = (input: HTMLInputElement, value: string) =>
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-it("learns the phase from the journal and reads it again after a reload and a host restart", () => {
+/** A thread store on a port the test can drop, answering nothing until told. */
+function storeOnPort() {
   const posted: Request[] = [];
-  const replies = new Map<string, PhaseReadResult>();
-  let store = createThreadStore((message) => {
+  let connected = true;
+  const store = createThreadStore((message) => {
+    if (!connected) throw new Error("No port");
     posted.push(message as Request);
   });
-  const answerReads = () => {
-    for (const request of posted.filter(({ type }) => type === "thread.phase.read")) {
-      if (replies.has(request.id)) continue;
-      const value = result(phase(deliver, posted.length > 3 ? "active" : "not-approved"));
-      replies.set(request.id, value);
-      store.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: request.id,
+  const receive = (message: Omit<Message, "version">) =>
+    store.getState().receive({ ...message, version: PROTOCOL_VERSION } as Message);
+  return {
+    posted,
+    store,
+    receive,
+    connect: (on: boolean) => {
+      connected = on;
+    },
+    reads: () => posted.filter(({ type }) => type === "thread.phase.read"),
+    answer: (request: Request | undefined, payload: PhaseReadResult) =>
+      receive({
+        id: request?.id ?? "",
         kind: "response",
         type: "thread.phase.read-result",
-        payload: value,
-      });
-    }
+        payload,
+      } as Omit<Message, "version">),
+    events: (events: ThreadWireEvent[]) =>
+      receive({
+        id: "sub",
+        kind: "event",
+        type: "thread.events",
+        payload: { threadId: "t1", events },
+      } as Omit<Message, "version">),
+    hello: () =>
+      receive({ id: "h", kind: "event", type: "host.hello", payload: { pid: 2 } } as Omit<
+        Message,
+        "version"
+      >),
   };
-  const journal = {
-    version: PROTOCOL_VERSION,
-    id: "sub",
-    kind: "event",
-    type: "thread.events",
-    payload: {
-      threadId: "t1",
-      events: [changed(1, "p0"), changed(2, "p0", "invalidated"), changed(3, "p1")],
-    },
-  };
-  store.getState().receive(journal);
-  const reads = () =>
-    posted.filter(({ type }) => type === "thread.phase.read").map(({ payload }) => payload);
-  expect(reads()).toEqual([{ threadId: "t1", phaseId: "p1" }]);
-  answerReads();
-  expect(store.getState().phases.t1?.read?.phase.state).toBe("not-approved");
+}
 
-  posted.length = 0;
-  store = createThreadStore((message) => {
-    posted.push(message as Request);
-  });
-  store.getState().receive(journal);
-  expect(reads()).toEqual([{ threadId: "t1", phaseId: "p1" }]);
-
-  store.getState().receive({
-    version: PROTOCOL_VERSION,
-    id: "h",
-    kind: "event",
-    type: "host.hello",
-    payload: { pid: 2 },
-  });
-  expect(reads()).toEqual([
-    { threadId: "t1", phaseId: "p1" },
-    { threadId: "t1", phaseId: "p1" },
-  ]);
-  store.getState().receive({
-    version: PROTOCOL_VERSION,
+it("asks the host for the thread's latest phase on entering, on hello, on any phase change and on a sweep", () => {
+  const port = storeOnPort();
+  port.store.getState().readPhase("t1");
+  port.events([changed(1, "p0"), changed(2, "p0", "invalidated")]);
+  port.hello();
+  port.receive({
     id: "r",
     kind: "event",
     type: "thread.rollouts",
     payload: { threadId: "t1", merge: false, sync: false, boards: [] },
-  });
-  expect(reads()).toHaveLength(3);
+  } as Omit<Message, "version">);
+  expect(port.reads().map(({ payload }) => payload)).toEqual([
+    { threadId: "t1" },
+    { threadId: "t1" },
+    { threadId: "t1" },
+    { threadId: "t1" },
+  ]);
+  port.answer(port.reads().at(-1), result(phase(deliver)));
+  expect(port.store.getState().phases.t1?.read?.phaseId).toBe("p1");
+
+  const other = storeOnPort();
+  other.receive({
+    id: "r",
+    kind: "event",
+    type: "thread.rollouts",
+    payload: { threadId: "t1", merge: false, sync: false, boards: [] },
+  } as Omit<Message, "version">);
+  other.hello();
+  expect(other.reads()).toEqual([]);
 });
 
-it("keeps a read of an older phase from drawing over the newer one", () => {
-  const posted: Request[] = [];
-  const store = createThreadStore((message) => {
-    posted.push(message as Request);
-  });
-  const events = (events: ThreadWireEvent[]) =>
-    store.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: "sub",
-      kind: "event",
-      type: "thread.events",
-      payload: { threadId: "t1", events },
-    });
-  events([changed(1, "p1")]);
-  const first = posted.at(-1);
-  events([changed(2, "p1", "invalidated"), changed(3, "p3")]);
-  store.getState().receive({
-    version: PROTOCOL_VERSION,
-    id: first?.id,
+it("never lets an older read draw over a newer one, even of the same phase", () => {
+  const port = storeOnPort();
+  port.store.getState().readPhase("t1");
+  port.events([changed(1, "p1")]);
+  const [first, second] = port.reads();
+  port.answer(second, result(phase(deliver, "active")));
+  port.answer(first, result(phase(deliver)));
+  expect(port.store.getState().phases.t1?.read?.phase.state).toBe("active");
+
+  port.events([changed(2, "p1", "invalidated")]);
+  port.answer(port.reads().at(-1), result(phase({ ...merge, id: "p3" })));
+  port.answer(second, result(phase(deliver)));
+  expect(port.store.getState().phases.t1?.read?.phaseId).toBe("p3");
+});
+
+it("drops a decision a lost port could not post, and gives the control back after the next read", () => {
+  const port = storeOnPort();
+  port.store.getState().readPhase("t1");
+  port.answer(port.reads()[0], result(phase(deliver)));
+  port.connect(false);
+  port.store.getState().decidePhase("t1", "p1", "approve");
+  expect(port.store.getState().phases.t1?.sending).toBeDefined();
+  port.connect(true);
+  port.hello();
+  expect(port.posted.filter(({ type }) => type.startsWith("thread.phase.d"))).toEqual([]);
+  expect(port.store.getState().phases.t1?.sending).toBeDefined();
+  port.answer(port.reads().at(-1), result(phase(deliver)));
+  expect(port.store.getState().phases.t1?.sending).toBeUndefined();
+  expect(port.posted.filter(({ type }) => type.startsWith("thread.phase.d"))).toEqual([]);
+});
+
+it("gives the control back when the host is unavailable, without sending anything", () => {
+  const port = storeOnPort();
+  port.store.getState().readPhase("t1");
+  port.answer(port.reads()[0], result(phase(deliver)));
+  port.store.getState().decidePhase("t1", "p1", "approve");
+  expect(port.store.getState().phases.t1?.sending).toBeDefined();
+  port.receive({
+    id: "lost",
     kind: "response",
-    type: "thread.phase.read-result",
-    payload: result(phase(deliver)),
-  });
-  expect(store.getState().phases.t1).toEqual({ phaseId: "p3" });
+    type: "error",
+    payload: { code: "host_unavailable", message: "The host stopped." },
+  } as Omit<Message, "version">);
+  expect(port.store.getState().phases.t1?.sending).toBeUndefined();
+  expect(port.posted.filter(({ type }) => type === "thread.phase.decide")).toHaveLength(1);
 });
 
-it("draws Start delivery from the host's words and approves it with one click", async () => {
+it("lands a decision's reply only on the decision that is still in flight", () => {
+  const calls: { type: string; then?: ((message: Message) => void) | undefined; id?: string }[] =
+    [];
+  let state = {
+    phases: { t1: { read: result(phase(deliver)) } },
+    phaseCards: {},
+    phaseAsks: {},
+  } as unknown as PhaseState;
+  const phases = phaseActions(
+    () => state,
+    (change) => {
+      state = { ...state, ...change(state) };
+    },
+    (type, _payload, then, _serial, id) => {
+      calls.push({ type, then, ...(id ? { id } : {}) });
+    },
+  );
+  const reply = (call: (typeof calls)[number] | undefined, type: string, payload: unknown) =>
+    call?.then?.({
+      version: PROTOCOL_VERSION,
+      id: call.id ?? "read",
+      kind: "response",
+      type,
+      payload,
+    } as Message);
+  phases.actions.decidePhase("t1", "p1", "approve");
+  const first = calls[0];
+  phases.hello();
+  reply(calls.at(-1), "thread.phase.read-result", result(phase(deliver)));
+  expect(state.phases.t1?.sending).toBeUndefined();
+  phases.actions.decidePhase("t1", "p1", "approve");
+  const second = state.phases.t1?.sending;
+  expect(second).toBe(calls.at(-1)?.id);
+  expect(second).not.toBe(first?.id);
+  reply(first, "error", { code: "phase_void", message: "The rollout's targets changed." });
+  reply(first, "thread.phase.changed", { threadId: "t1", phaseId: "p1" });
+  expect(calls.map(({ type }) => type)).toEqual([
+    "thread.phase.decide",
+    "thread.phase.read",
+    "thread.phase.decide",
+  ]);
+  expect(state.phases.t1).toEqual({ read: result(phase(deliver)), sending: second });
+});
+
+it("draws Start delivery from the host's words and approves it with one click, sending the words it showed", async () => {
+  const book = phaseBook(deliver);
   await mount((h) => {
-    h.on("thread.phase.read", () => ["thread.phase.read-result", result(phase(deliver))]);
-    h.on("thread.phase.decide", ({ payload }) => [
-      "thread.phase.changed",
-      { threadId: "t1", phaseId: (payload as { phaseId: string }).phaseId, card: deliver },
-    ]);
+    h.on("thread.phase.read", book.read);
+    h.on("thread.phase.decide", (request) => {
+      const at = book.find(request);
+      if (at) at.state = "active";
+      return ["thread.phase.changed", { threadId: "t1", phaseId: "p1" }];
+    });
   });
-  await act(async () => host.events([changed(1, "p1")]));
+  expect(host.sent("thread.phase.read").map(({ payload }) => payload)).toContainEqual({
+    threadId: "t1",
+  });
   expect(lines(strip())).toEqual([
     "Start delivery of 3fa9c21",
     "Open a pull request on 4 forks with Sync Template. partition first, alone. Then up to 5 at a time, search after storage and indexer.",
     "partition, storage, indexer, search.",
-    "Left out: unit, its main is already on 3fa9c21, and Sync Template refuses a current fork even when the next sync would stage it",
+    "Left out: unit, its main is already on 3fa9c21, and Sync Template refuses a current fork even when the next sync would stage it.",
     "1 now, 3 wait their turn.",
     "Each send first checks that osdu-spi main is still 3fa9c21. Opens them in batches. Does not merge. Skips a fork that already has a pull request on 3fa9c21. Stops at a failure or a newer commit.",
-    `How long it takes was not read. The scheduled sync runs ${dayClock(sync.at)}. Nothing is sent from ${dayClock(sync.quietFrom).slice(-5)} until its runs have ended, and a fork without a pull request by then gets one from the sync. Runs while SPI Code is open and awake.`,
+    `The scheduled sync runs ${dayClock(sync.at)}. Nothing is sent from ${dayClock(sync.quietFrom).slice(-5)} until its runs have ended, and a fork without a pull request by then gets one from the sync. Runs while SPI Code is open and awake.`,
   ]);
   const approve = button("Approve Start delivery of 3fa9c21");
   expect(approve?.getAttribute("aria-disabled")).toBe("false");
@@ -399,38 +522,50 @@ it("draws Start delivery from the host's words and approves it with one click", 
   expect(approve?.getAttribute("aria-disabled")).toBe("true");
   await host.flush();
   expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
-    { threadId: "t1", phaseId: "p1", confirmation: "" },
+    { threadId: "t1", phaseId: "p1", confirmation: "", revision: "r1" },
   ]);
+  expect(strip()?.querySelector("[data-phase-card=ledger]")).not.toBeNull();
+  expect(strip()?.querySelector('.visually-hidden[role="status"]')?.textContent).toBe(
+    "Start delivery of 3fa9c21 is approved.",
+  );
+});
+
+it("keeps a click from sending while its decision is in flight", async () => {
+  const book = phaseBook(deliver);
+  await mount((h) => h.on("thread.phase.read", book.read));
+  const decide = vi.fn();
+  await act(async () =>
+    threadStore.setState(({ phases }) => ({
+      decidePhase: decide,
+      phases: { t1: { ...phases.t1, sending: "in-flight" } },
+    })),
+  );
+  await click(button("Approve Start delivery of 3fa9c21"));
+  expect(decide).not.toHaveBeenCalled();
 });
 
 it("reads unread facts as not read, never as zero", async () => {
-  await mount((h) =>
-    h.on("thread.phase.read", () => ["thread.phase.read-result", result(phase(deliver), unread)]),
-  );
-  await act(async () => host.events([changed(1, "p1")]));
+  await mount((h) => h.on("thread.phase.read", phaseBook(deliver, unread).read));
   const text = lines(strip());
   expect(text[1]).toBe(
     "Open a pull request on 4 forks with Sync Template. The order was not read.",
   );
   expect(text).toContain("How many go now was not read.");
   expect(text).toContain(
-    "How long it takes was not read. When the scheduled sync runs was not read. Runs while SPI Code is open and awake.",
+    "When the scheduled sync runs was not read. Runs while SPI Code is open and awake.",
   );
-  expect(strip()?.textContent).not.toMatch(/\b0 now\b/);
+  expect(strip()?.textContent).not.toMatch(/\b0 now\b|How long/);
 });
 
-it("starts merging only on the exact phrase, typed into a field that starts empty", async () => {
-  await mount((h) =>
-    h.on("thread.phase.read", () => ["thread.phase.read-result", result(phase(merge), mergeWords)]),
-  );
-  await act(async () => host.events([changed(1, "p2")]));
+it("starts merging only on the exact phrase, by click or Enter, typed into a field that starts empty", async () => {
+  await mount((h) => h.on("thread.phase.read", phaseBook(merge, mergeWords).read));
   expect(lines(strip())).toEqual([
     "Start merging 3fa9c21",
     "Merge 2 pull requests. partition #274 first, alone. Then up to 5 at a time, search after storage and indexer.",
     "partition #274, storage #118.",
-    "Left out: legal, review required",
+    "Left out: legal, review required.",
     "Each is merged only at the head that was approved, with its checks passed. Each batch waits for the one before it to pass CI on main. Stops at a failure. Never approves. A pull request approved later is not in this merge.",
-    `How long it takes was not read. The scheduled sync runs ${dayClock(sync.at)}. Nothing is merged from ${dayClock(sync.quietFrom).slice(-5)} until its runs have ended, and a pull request it rebuilds leaves this merge. Runs while SPI Code is open and awake.`,
+    `The scheduled sync runs ${dayClock(sync.at)}. Nothing is merged from ${dayClock(sync.quietFrom).slice(-5)} until its runs have ended, and a pull request it rebuilds leaves this merge. Runs while SPI Code is open and awake.`,
     "Type merge 2 to confirm",
   ]);
   const field = container.querySelector<HTMLInputElement>(".phase-confirm input");
@@ -438,19 +573,24 @@ it("starts merging only on the exact phrase, typed into a field that starts empt
   expect(field.value).toBe("");
   const approve = button("Approve Start merging 3fa9c21");
   const label = container.querySelector(".phase-confirm label");
+  const enter = () =>
+    act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
   for (const text of ["", "Merge 2", "merge  2", " merge 2", "merge 2 ", "merge 3", "merge"]) {
     await type(field, text);
     expect(approve?.getAttribute("aria-disabled")).toBe("true");
     expect(approve?.getAttribute("aria-describedby")).toBe(label?.id);
     await click(approve);
+    await enter();
   }
   expect(host.sent("thread.phase.decide")).toEqual([]);
   await type(field, "merge 2");
   expect(approve?.getAttribute("aria-disabled")).toBe("false");
   expect(approve?.hasAttribute("aria-describedby")).toBe(false);
-  await click(approve);
+  await enter();
   expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
-    { threadId: "t1", phaseId: "p2", confirmation: "merge 2" },
+    { threadId: "t1", phaseId: "p2", confirmation: "merge 2", revision: "r1" },
   ]);
 
   const focusable = all("input, button", strip() ?? container).map(
@@ -464,70 +604,254 @@ it("starts merging only on the exact phrase, typed into a field that starts empt
   expect(field.labels?.[0]?.textContent).toBe("Type merge 2 to confirm");
 });
 
-it("draws a changed card again with the refusal, and keeps a card GitHub could not decide", async () => {
-  let state: Phase["state"] = "not-approved";
-  let raised = 0;
+it("starts a new merge card's field empty, and focuses it when the old one goes", async () => {
+  const book = phaseBook(merge, mergeWords);
+  await mount((h) => h.on("thread.phase.read", book.read));
+  const field = container.querySelector<HTMLInputElement>(".phase-confirm input");
+  if (!field) throw new Error("No field");
+  await act(async () => field.focus());
+  await type(field, "merge 2");
+  book.kept.push({ card: { ...merge, id: "p4" }, state: "not-approved", words: mergeWords });
+  await act(async () => host.events([changed(1, "p4")]));
+  const again = container.querySelector<HTMLInputElement>(".phase-confirm input");
+  expect(again).not.toBe(field);
+  expect(again?.value).toBe("");
+  expect(document.activeElement).toBe(again);
+});
+
+it("sends nothing for a card that is no longer the current one, and says it changed", async () => {
+  const book = phaseBook(deliver);
+  const replacement = { ...deliver, id: "p3", targets: deliver.targets.slice(1) };
+  await mount((h) => h.on("thread.phase.read", book.read));
+  book.kept[0] = { ...book.kept[0], state: "void" } as (typeof book.kept)[number];
+  book.kept.push({ card: replacement, state: "not-approved", words: { ...words, revision: "r3" } });
+  for (const name of ["Approve", "Decline"]) {
+    await act(async () =>
+      threadStore.setState(({ phases }) => ({
+        phases: { t1: { ...phases.t1, read: result(phase(deliver)) } },
+      })),
+    );
+    const drawn = button(`${name} Start delivery of 3fa9c21`);
+    await act(async () => {
+      threadStore.setState(({ phases }) => ({
+        phases: { t1: { ...phases.t1, read: result(phase(replacement)) } },
+      }));
+      expect(drawn?.closest("[data-phase-card]")?.textContent).toContain("partition, storage");
+      drawn?.click();
+    });
+    expect(host.sent("thread.phase.decide")).toEqual([]);
+    expect(host.sent("thread.phase.decline")).toEqual([]);
+    expect(strip()?.querySelector(".phase-notice")?.textContent).toBe(
+      `Not ${name === "Approve" ? "approved" : "declined"}. What this card covers changed since it was drawn.`,
+    );
+    expect(threadStore.getState().phases.t1?.read?.phaseId).toBe("p3");
+    expect(strip()?.textContent).not.toContain("partition, storage");
+  }
+});
+
+it("refuses an approval on words that changed, keeps the card and draws it again", async () => {
+  const book = phaseBook(deliver);
   await mount((h) => {
-    h.on("thread.phase.read", ({ payload }) => {
-      const id = (payload as { phaseId: string }).phaseId;
-      const card = id === "p1" ? deliver : { ...deliver, id };
-      return [
-        "thread.phase.read-result",
-        result(phase(card, id === "p1" ? state : "not-approved")),
-      ];
-    });
-    h.on("thread.phase.decide", () => {
-      state = "void";
-      return refuse("The rollout's targets changed. Raise a new start card.");
-    });
-    h.on("thread.phase.deliver", () => {
-      raised += 1;
-      return [
-        "thread.phase.changed",
-        { threadId: "t1", phaseId: "p3", card: { ...deliver, id: "p3" } },
-      ];
+    h.on("thread.phase.read", book.read);
+    h.on("thread.phase.decide", (request) => {
+      const at = book.find(request);
+      const shown = (request.payload as { revision?: string }).revision;
+      if (at && shown === at.words.revision) {
+        at.state = "active";
+        return ["thread.phase.changed", { threadId: "t1", phaseId: "p1" }];
+      }
+      return refuse(
+        "Not approved. What this card covers changed since it was drawn.",
+        "phase_changed",
+      );
     });
   });
-  await act(async () => host.events([changed(1, "p1")]));
+  const [first] = book.kept;
+  if (!first) throw new Error("No phase");
+  first.words = {
+    ...words,
+    order: { ...(words.order as object), cap: 2 } as PhaseWords["order"],
+    revision: "r2",
+  };
   await click(button("Approve Start delivery of 3fa9c21"));
-  expect(raised).toBe(1);
+  expect(host.sent("thread.phase.decide").map(({ payload }) => payload)).toEqual([
+    { threadId: "t1", phaseId: "p1", confirmation: "", revision: "r1" },
+  ]);
+  expect(strip()?.querySelector(".phase-notice")?.textContent).toBe(
+    "Not approved. What this card covers changed since it was drawn. It is drawn again below.",
+  );
+  expect(lines(strip())[1]).toContain("Then up to 2 at a time");
+  expect(button("Approve Start delivery of 3fa9c21")?.getAttribute("aria-disabled")).toBe("false");
+  await click(button("Approve Start delivery of 3fa9c21"));
+  expect(host.sent("thread.phase.decide").at(-1)?.payload).toMatchObject({ revision: "r2" });
+  expect(strip()?.querySelector("[data-phase-card=ledger]")).not.toBeNull();
+});
+
+it("takes a void card away at once and draws the one raised in its place, as the host refuses them", async () => {
+  const book = phaseBook(deliver);
+  await mount((h) => {
+    h.on("thread.phase.read", book.read);
+    h.on("thread.phase.decide", (request) => {
+      book.void(request);
+      return refuse("The rollout's targets changed. Raise a new start card.", "phase_void");
+    });
+    h.on("thread.phase.deliver", () => undefined);
+  });
+  const approve = button("Approve Start delivery of 3fa9c21");
+  await act(async () => approve?.focus());
+  await click(approve);
+  expect(container.querySelector(".phase-card")).toBeNull();
   expect(host.sent("thread.phase.deliver").map(({ payload }) => payload)).toEqual([
     { threadId: "t1" },
   ]);
-  const notice = strip()?.querySelector('.phase-notice[role="status"]');
-  expect(notice?.textContent).toBe(
+  await host.reply(host.sent("thread.phase.deliver")[0], book.raise({ ...deliver, id: "p3" }));
+  expect(
+    host.sent("thread.phase.read").every(({ payload }) => !("phaseId" in (payload as object))),
+  ).toBe(true);
+  expect(strip()?.querySelector(".phase-notice")?.textContent).toBe(
     "Not approved. What this card covers changed since it was drawn. It is drawn again below.",
   );
-  expect(threadStore.getState().phases.t1?.phaseId).toBe("p3");
+  expect(threadStore.getState().phases.t1?.read?.phaseId).toBe("p3");
+  expect(document.activeElement?.textContent).toBe("Start delivery of 3fa9c21");
   expect(button("Approve Start delivery of 3fa9c21")?.getAttribute("aria-disabled")).toBe("false");
 
   host.on("thread.phase.decide", () => refuse("GitHub was not read. Try again after a read."));
   await click(button("Approve Start delivery of 3fa9c21"));
-  expect(raised).toBe(1);
+  expect(host.sent("thread.phase.deliver")).toHaveLength(1);
   expect(
     strip()?.querySelector('.thread-card-refusal[role="status"]:not(.phase-notice)')?.textContent,
   ).toBe("GitHub was not read. Try again after a read.");
   expect(button("Approve Start delivery of 3fa9c21")).toBeDefined();
 });
 
+it("takes a declined card away at once, says so and gives focus to the composer", async () => {
+  const book = phaseBook(deliver);
+  await mount((h) => {
+    h.on("thread.phase.read", book.read);
+    h.on("thread.phase.decline", (request) => {
+      book.void(request);
+      host.on("thread.phase.read", () => undefined);
+      return ["thread.phase.changed", { threadId: "t1", phaseId: "p1" }];
+    });
+  });
+  const decline = button("Decline Start delivery of 3fa9c21");
+  await act(async () => decline?.focus());
+  host.later();
+  await click(decline);
+  await host.flush();
+  expect(container.querySelector(".phase-card")).toBeNull();
+  const last = host.sent("thread.phase.read").at(-1);
+  if (!last) throw new Error("No read");
+  await host.reply(last, book.read(last));
+  expect(host.sent("thread.phase.decline").map(({ payload }) => payload)).toEqual([
+    { threadId: "t1", phaseId: "p1", confirmation: "" },
+  ]);
+  expect(button("Approve Start delivery of 3fa9c21")).toBeUndefined();
+  expect(strip()?.querySelector('[role="status"]')?.textContent).toBe(
+    "Start delivery of 3fa9c21 is declined.",
+  );
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Message Copilot");
+});
+
 it("says a start was refused because the rollout ended, and what to do", async () => {
   const ended =
     "This rollout was ended. Nothing more is sent from this thread. Plan rollout › on the Template tab opens a new thread that plans only what is left.";
-  let state: Phase["state"] = "not-approved";
+  const book = phaseBook(deliver);
   await mount((h) => {
-    h.on("thread.phase.read", () => ["thread.phase.read-result", result(phase(deliver, state))]);
-    h.on("thread.phase.decide", () => {
-      state = "void";
-      return refuse("The rollout's targets changed. Raise a new start card.");
+    h.on("thread.phase.read", book.read);
+    h.on("thread.phase.decide", (request) => {
+      book.void(request);
+      return refuse("The rollout's targets changed. Raise a new start card.", "phase_void");
     });
     h.on("thread.phase.deliver", () => refuse(ended));
   });
-  await act(async () => host.events([changed(1, "p1")]));
   await click(button("Approve Start delivery of 3fa9c21"));
   expect(strip()?.querySelector('[role="status"]')?.textContent).toBe(
     `Not approved. What this card covers changed since it was drawn. ${ended}`,
   );
   expect(button("Approve Start delivery of 3fa9c21")).toBeUndefined();
+});
+
+it("takes the card away when the host says phases are off or the thread has none", async () => {
+  let enabled = true;
+  const book = phaseBook(deliver);
+  await mount((h) =>
+    h.on("thread.phase.read", (request) =>
+      enabled ? book.read(request) : refuse("Rollout phases are disabled."),
+    ),
+  );
+  expect(button("Approve Start delivery of 3fa9c21")).toBeDefined();
+  enabled = false;
+  await hello();
+  expect(strip()).toBeNull();
+  enabled = true;
+  await hello();
+  expect(button("Approve Start delivery of 3fa9c21")).toBeDefined();
+  book.kept.length = 0;
+  await act(async () => host.events([changed(1, "p1", "invalidated")]));
+  expect(strip()).toBeNull();
+});
+
+it("words a single fork and a wait outside the card in the singular", async () => {
+  const one: PhaseStartCard = {
+    ...merge,
+    targets: merge.targets.slice(0, 1),
+    confirmation: "merge 1",
+  };
+  const late = {
+    at: new Date(2026, 11, 23, 0, 10).toISOString(),
+    quietFrom: new Date(2026, 11, 22, 23, 40).toISOString(),
+  };
+  await mount((h) =>
+    h.on(
+      "thread.phase.read",
+      phaseBook(one, {
+        ...mergeWords,
+        order: {
+          deploys: true,
+          cap: 5,
+          after: [],
+          outside: [{ service: "partition", after: ["storage"] }],
+        },
+        sync: late,
+      }).read,
+    ),
+  );
+  const text = lines(strip());
+  expect(text[1]).toBe(
+    "Merge 1 pull request. partition #274 waits for storage, which is not in this merge.",
+  );
+  expect(text[5]).toBe(
+    `The scheduled sync runs ${dayClock(late.at)}. Nothing is merged from ${dayClock(late.quietFrom)} until its runs have ended, and a pull request it rebuilds leaves this merge. Runs while SPI Code is open and awake.`,
+  );
+  expect(dayClock(late.quietFrom).slice(0, 3)).not.toBe(dayClock(late.at).slice(0, 3));
+});
+
+it("counts none waiting for a delivery to one fork", async () => {
+  const one = { ...deliver, leftOut: [], targets: deliver.targets.slice(0, 1) };
+  await mount((h) =>
+    h.on("thread.phase.read", phaseBook(one, { ...words, now: 1, wait: 0, leftOut: [] }).read),
+  );
+  expect(lines(strip()).slice(1, 4)).toEqual([
+    "Open a pull request on 1 fork with Sync Template.",
+    "partition.",
+    "1 now, none wait.",
+  ]);
+});
+
+it("says when every fork waits for one outside the delivery", () => {
+  const two = { ...deliver, targets: deliver.targets.slice(0, 2) };
+  expect(
+    orderLine(two, {
+      deploys: false,
+      cap: null,
+      after: [],
+      outside: [
+        { service: "partition", after: ["unit"] },
+        { service: "storage", after: ["unit"] },
+      ],
+    }),
+  ).toBe("All at once. Each waits for unit, which is not in this delivery.");
 });
 
 it("redraws an approved phase with its ledger from the read, with nothing to decide", async () => {
@@ -536,12 +860,9 @@ it("redraws an approved phase with its ledger from the read, with nothing to dec
     i === 0 ? { ...target, state: "applied" } : i === 1 ? { ...target, state: "unknown" } : target,
   );
   await mount((h) => h.on("thread.phase.read", () => ["thread.phase.read-result", result(active)]));
-  await act(async () =>
-    host.events([changed(1, "p1"), changed(2, "p1", "approved"), changed(3, "p1", "pause")]),
-  );
   expect(strip()?.querySelector(".thread-card-state")?.textContent).toBe("Paused");
   expect(all(".phase-ledger li").map((li) => li.textContent)).toEqual([
-    "partition: done",
+    "partition: sent, seen on GitHub",
     "storage: sent, result not read",
     "indexer: waiting its turn",
     "search: waiting its turn",
@@ -559,7 +880,6 @@ it("draws the stop and newer commit cards and sends each way once, even on a dou
       h.on(type, () => ["thread.phase.changed", { threadId: "t1", phaseId: "p2" }]);
   });
   await act(async () => {
-    host.events([changed(1, "p2")]);
     threadStore.setState({ phaseCards: { t1: raisedCards } });
   });
   const stop = strip()?.querySelector<HTMLElement>('[data-phase-card="stop"]');
@@ -574,7 +894,7 @@ it("draws the stop and newer commit cards and sends each way once, even on a dou
     "Hold storage, carry onThe other 7 are merged in their turn. search is not merged, because it waits for storage. storage stays red until it is green on 3fa9c21 or a newer commit takes over.",
     "End rolloutNothing more is sent. Open pull requests stay open on GitHub. To undo storage, use Revert on GitHub.",
   ]);
-  expect(all(".thread-card-link", stop).map((b) => b.textContent)).toEqual([
+  expect(all(".thread-card-head .thread-card-link", stop).map((b) => b.textContent)).toEqual([
     "CI run ↗",
     "Re-run on GitHub ↗",
     "Revert on GitHub ↗",
@@ -629,7 +949,6 @@ it("announces a refused way and leaves its card in place", async () => {
     h.on("thread.phase.hold", () => refuse("This stop is no longer current."));
   });
   await act(async () => {
-    host.events([changed(1, "p2")]);
     threadStore.setState({ phaseCards: { t1: [{ card: stopCard }] } });
   });
   const stop = strip()?.querySelector<HTMLElement>('[data-phase-card="stop"]');
@@ -650,7 +969,6 @@ it("puts a live Approve, Decline or way only in the rollout thread's strip", asy
     h.on("thread.phase.read", () => ["thread.phase.read-result", result(phase(deliver))]),
   );
   await act(async () => {
-    host.events([changed(1, "p1")]);
     threadStore.setState({ phaseCards: { t1: raisedCards } });
   });
   const found = all("button").filter((b) =>
@@ -698,8 +1016,10 @@ it("leaves the window unchanged with the flag off, single-fork cards included", 
       },
     ]),
   );
-  expect(host.sent("thread.phase.read")).toEqual([]);
+  expect(host.sent("thread.phase.read").map(({ payload }) => payload)).toContainEqual({
+    threadId: "t1",
+  });
   expect(strip()).toBeNull();
   expect(button("Approve sync_template on partition")).toBeDefined();
-  expect(threadStore.getState().phases).toEqual({});
+  expect(threadStore.getState().phases.t1?.read).toBeUndefined();
 });

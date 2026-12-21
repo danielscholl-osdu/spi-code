@@ -4,6 +4,7 @@
 import { type Message, PROTOCOL_VERSION, ThreadEventSchema } from "@spi-code/contracts";
 import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
+import { PhaseRefused } from "../cards/phase-store.js";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
 import type { HostRoute, HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
@@ -261,7 +262,12 @@ export class ThreadRoutes {
         payload,
       });
     } catch (error) {
-      this.failed(request, send, error, "phase_refused");
+      this.failed(
+        request,
+        send,
+        error,
+        error instanceof PhaseRefused ? error.code : "phase_refused",
+      );
     }
   };
 

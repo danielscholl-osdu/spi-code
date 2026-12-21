@@ -14,11 +14,12 @@ type Send = (
 
 /** The thread's latest rollout phase as the host last read it, and what this window asked of it. */
 export interface PhaseView {
-  phaseId: string;
   read?: PhaseReadResult;
   sending?: string;
   refused?: string;
   notice?: string;
+  /** The last decision's outcome, said to a screen reader. */
+  said?: string;
 }
 export type PhaseCardAsk =
   | { state: "deciding"; request: string }
@@ -53,7 +54,13 @@ export interface PhaseState {
   /** The stop and newer commit cards the host raises in a thread. */
   phaseCards: Readonly<Record<string, readonly RaisedPhaseCard[]>>;
   phaseAsks: Readonly<Record<string, PhaseCardAsk>>;
-  decidePhase(threadId: string, decision: "approve" | "decline", confirmation?: string): void;
+  readPhase(threadId: string): void;
+  decidePhase(
+    threadId: string,
+    phaseId: string,
+    decision: "approve" | "decline",
+    confirmation?: string,
+  ): void;
   takePhaseWay(threadId: string, card: StopCard | NewerCard, way: PhaseWay): void;
 }
 
@@ -71,52 +78,93 @@ export function phaseActions(
         if (patch[key] === undefined) delete view[key];
       return { phases: { ...phases, [threadId]: view } };
     });
-  const read = (threadId: string, phaseId: string, then?: (result: PhaseReadResult) => void) =>
-    request("thread.phase.read", { threadId, phaseId }, (reply) => {
-      if (reply.type !== "thread.phase.read-result") return;
-      if (get().phases[threadId]?.phaseId === phaseId) put(threadId, { read: reply.payload });
-      then?.(reply.payload);
+  let sequence = 0;
+  const latest = new Map<string, number>();
+  const watched = new Set<string>();
+  const read = (threadId: string, then?: () => void) => {
+    const mine = ++sequence;
+    latest.set(threadId, mine);
+    request("thread.phase.read", { threadId }, (reply) => {
+      if (latest.get(threadId) === mine) {
+        if (reply.type === "thread.phase.read-result") {
+          const before = get().phases[threadId]?.read?.phaseId;
+          put(threadId, {
+            read: reply.payload,
+            ...(before === reply.payload.phaseId ? {} : { refused: undefined }),
+          });
+        } else if (reply.type === "error") put(threadId, { read: undefined, refused: undefined });
+      }
+      then?.();
     });
-  const learn = (threadId: string, phaseId: string) => {
-    if (get().phases[threadId]?.phaseId !== phaseId) put(threadId, { phaseId, read: undefined });
-    read(threadId, phaseId);
   };
 
-  const actions: Pick<PhaseState, "decidePhase" | "takePhaseWay"> = {
-    decidePhase(threadId, decision, confirmation = "") {
+  const actions: Pick<PhaseState, "readPhase" | "decidePhase" | "takePhaseWay"> = {
+    readPhase(threadId) {
+      watched.add(threadId);
+      read(threadId);
+    },
+    decidePhase(threadId, phaseId, decision, confirmation = "") {
       const view = get().phases[threadId];
       if (!view?.read || view.sending) return;
-      const { phaseId } = view;
+      const approve = decision === "approve";
+      if (view.read.phaseId !== phaseId) {
+        put(threadId, {
+          refused: undefined,
+          said: undefined,
+          notice: `${approve ? "Not approved" : "Not declined"}. What this card covers changed since it was drawn.`,
+        });
+        read(threadId);
+        return;
+      }
+      const { card } = view.read.phase;
+      const title = `${card.kind === "merge" ? "Start merging" : "Start delivery of"} ${card.commit.label}`;
       const id = crypto.randomUUID();
       const mine = () => get().phases[threadId]?.sending === id;
-      put(threadId, { sending: id, refused: undefined, notice: undefined });
-      const reRaise = (kind: "deliver" | "merge") =>
-        request(`thread.phase.${kind}`, { threadId }, (raised) => {
-          if (!mine()) return;
-          const again = refusal(raised);
-          put(threadId, {
-            sending: undefined,
-            notice: again ? `${CHANGED} ${again}` : `${CHANGED} It is drawn again below.`,
-          });
-          if (raised.type === "thread.phase.changed") learn(threadId, raised.payload.phaseId);
+      const settle = (patch: Parameters<typeof put>[1] = {}) =>
+        read(threadId, () => {
+          if (mine()) put(threadId, { sending: undefined, ...patch });
         });
+      put(threadId, { sending: id, refused: undefined, notice: undefined, said: undefined });
       const onReply = (reply: Message) => {
         if (!mine()) return;
-        const reason = refusal(reply);
-        if (!reason) {
-          put(threadId, { sending: undefined });
-          read(threadId, phaseId);
+        if (reply.type !== "error") {
+          put(threadId, {
+            said: `${title} is ${approve ? "approved" : "declined"}.`,
+            ...(approve ? {} : { read: undefined }),
+          });
+          settle();
           return;
         }
-        read(threadId, phaseId, (result) => {
-          if (!mine()) return;
-          if (result.phase.state === "void" && decision === "approve")
-            reRaise(result.phase.card.kind);
-          else put(threadId, { sending: undefined, refused: reason });
-        });
+        const { code, message } = reply.payload;
+        if (approve && code === "phase_void") {
+          put(threadId, { read: undefined });
+          request(`thread.phase.${card.kind}`, { threadId }, (raised) => {
+            if (!mine()) return;
+            const again = refusal(raised);
+            settle({
+              notice: `${CHANGED} ${again ?? "It is drawn again below."}`,
+              said: undefined,
+            });
+          });
+          return;
+        }
+        if (approve && code === "phase_changed")
+          settle({ notice: `${CHANGED} It is drawn again below.` });
+        else settle({ refused: message });
       };
-      if (decision === "approve")
-        request("thread.phase.decide", { threadId, phaseId, confirmation }, onReply, undefined, id);
+      if (approve)
+        request(
+          "thread.phase.decide",
+          {
+            threadId,
+            phaseId,
+            confirmation,
+            ...(view.read.words ? { revision: view.read.words.revision } : {}),
+          },
+          onReply,
+          undefined,
+          id,
+        );
       else
         request(
           "thread.phase.decline",
@@ -128,7 +176,7 @@ export function phaseActions(
     },
     takePhaseWay(threadId, card, way) {
       const route = WAY_ROUTES[way];
-      const phaseId = get().phases[threadId]?.phaseId;
+      const phaseId = get().phases[threadId]?.read?.phaseId;
       if (!route || !phaseId || get().phaseAsks[card.id]?.state === "deciding") return;
       const id = crypto.randomUUID();
       const ask = (next?: PhaseCardAsk) =>
@@ -148,7 +196,7 @@ export function phaseActions(
           if (current?.state !== "deciding" || current.request !== id) return;
           const reason = refusal(reply);
           ask(reason ? { state: "refused", reason } : undefined);
-          read(threadId, phaseId);
+          read(threadId);
         },
         undefined,
         id,
@@ -156,35 +204,32 @@ export function phaseActions(
     },
   };
 
+  const settleAll = () =>
+    set(({ phases }) => ({
+      phases: Object.fromEntries(
+        Object.entries(phases).map(([id, { sending: _, ...view }]) => [id, view]),
+      ),
+      phaseAsks: {},
+    }));
+
   return {
     actions,
-    /** A phase.changed in the journal names the thread's latest phase: replayed on subscribe, live after. */
-    events(threadId: string, fresh: readonly { type: string; phaseId?: string }[]) {
-      const phaseId = fresh.filter(({ type }) => type === "phase.changed").at(-1)?.phaseId;
-      if (phaseId) learn(threadId, phaseId);
+    /** A phase.changed in the journal only says to ask the host again which phase is current. */
+    events(threadId: string, fresh: readonly { type: string }[]) {
+      if (fresh.some(({ type }) => type === "phase.changed")) read(threadId);
     },
     /** A sweep may change what a waiting card says. */
     swept(threadId: string) {
-      const view = get().phases[threadId];
-      if (view) read(threadId, view.phaseId);
+      if (watched.has(threadId)) read(threadId);
     },
-    /** The host restarted: what was in flight is gone, and each phase is read again. */
+    /** The host restarted: what was in flight is gone, and a control comes back once its thread is read again. */
     hello() {
-      set(({ phases }) => ({
-        phases: Object.fromEntries(
-          Object.entries(phases).map(([id, { sending: _, ...view }]) => [id, view]),
-        ),
-        phaseAsks: {},
-      }));
-      for (const [threadId, { phaseId }] of Object.entries(get().phases)) read(threadId, phaseId);
+      set(() => ({ phaseAsks: {} }));
+      const busy = Object.keys(get().phases).filter((id) => get().phases[id]?.sending);
+      for (const threadId of new Set([...watched, ...busy]))
+        read(threadId, () => put(threadId, { sending: undefined }));
     },
-    unavailable() {
-      set(({ phases }) => ({
-        phases: Object.fromEntries(
-          Object.entries(phases).map(([id, { sending: _, ...view }]) => [id, view]),
-        ),
-        phaseAsks: {},
-      }));
-    },
+    unavailable: () => settleAll(),
+    forget: (threadId: string) => watched.delete(threadId),
   };
 }

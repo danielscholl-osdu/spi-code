@@ -61,7 +61,7 @@ import { threadContext } from "./context/provider.js";
 import { redactSpiText, type SpiRedactor } from "./context/redaction.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { operatorIdentity } from "./identity.js";
-import { endedRefusal, phaseWords } from "./phase-words.js";
+import { endedRefusal, phaseWords, targetReason } from "./phase-words.js";
 import {
   observePublication,
   preparePublication,
@@ -301,6 +301,25 @@ export function openThreadHost(options: ThreadHostOptions) {
     });
     const phaseStore = new PhaseStore(db, engine, phasesEnabled, spiRedactor.value);
     const latestPhase = () => phaseEvidence(options.savedSweep());
+    const marker = (evidence: ReturnType<typeof latestPhase>, service: string) =>
+      evidence?.model?.forks.find((fork) => fork.service === service)?.phaseEvidence?.pr
+        ?.headMarker;
+    const liveWords = (
+      phase: NonNullable<ReturnType<PhaseStore["read"]>>,
+      card: PhaseStartCard,
+      evidence: ReturnType<typeof latestPhase>,
+    ) => {
+      const live = { ...phase, state: "active" as const };
+      const { plan, crons } = currentPhasePlan(evidence, live, phaseStore);
+      return phaseWords({
+        card,
+        plan,
+        modelRead: !!evidence?.model,
+        crons,
+        now: evidence?.now ?? new Date(),
+        marker: (service) => marker(evidence, service),
+      });
+    };
     const phaseActor = options.env.LOGNAME ?? options.env.USERNAME ?? options.env.USER ?? "You";
     const settleEndedPhases = () => {
       for (const id of phaseStore.closingThreads()) {
@@ -686,8 +705,15 @@ export function openThreadHost(options: ThreadHostOptions) {
               ? phaseDraft(evidence, sha, card.kind, phaseStore, projectPhase)?.draft
               : null
             : undefined;
+        const phase =
+          card?.threadId === input.threadId ? phaseStore.read(input.phaseId) : undefined;
+        const words = card && phase && liveWords(phase, card, evidence);
+        const revision =
+          words && (words.order === "not-read" || words.sync === "not-read")
+            ? null
+            : words?.revision;
         try {
-          return phaseStore.decide(input, draft, phaseActor);
+          return phaseStore.decide(input, draft, phaseActor, revision);
         } finally {
           refreshPhaseSending();
           options.onThreadsChanged?.();
@@ -722,28 +748,35 @@ export function openThreadHost(options: ThreadHostOptions) {
         refreshPhaseSending();
         options.onThreadsChanged?.();
       },
-      readPhase(input: Parameters<PhaseStore["readStored"]>[0]) {
-        const result = phaseStore.readStored(input);
-        const phase = phaseStore.read(input.phaseId);
+      readPhase(input: { threadId: string; phaseId?: string | undefined }) {
+        if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        const phaseId = input.phaseId ?? phaseStore.latest(input.threadId);
+        if (!phaseId) throw new Error("No rollout phase in this thread.");
+        const stored = phaseStore.readStored({ threadId: input.threadId, phaseId });
+        const evidence = latestPhase();
+        const { card } = stored.phase;
+        const result = {
+          ...stored,
+          phase: {
+            ...stored.phase,
+            targets: stored.phase.targets.map((target) =>
+              target.reason === undefined
+                ? target
+                : {
+                    ...target,
+                    reason: targetReason(
+                      target.reason,
+                      card.commit.label,
+                      marker(evidence, target.service),
+                    ),
+                  },
+            ),
+          },
+        };
+        const phase = phaseStore.read(phaseId);
         if (!phase || !["not-approved", "active", "paused"].includes(result.phase.state))
           return result;
-        const evidence = latestPhase();
-        const { card } = result.phase;
-        const { plan } = currentPhasePlan(evidence, { ...phase, state: "active" }, phaseStore);
-        const repos = evidence?.source.facts.github.data?.repos;
-        const forks = evidence?.model?.forks;
-        return {
-          ...result,
-          words: phaseWords({
-            card,
-            plan,
-            modelRead: !!evidence?.model,
-            crons: card.targets.map(({ repo }) => repos?.[repo]?.syncCrons),
-            now: evidence?.now ?? new Date(),
-            marker: (service) =>
-              forks?.find((fork) => fork.service === service)?.phaseEvidence?.pr?.headMarker,
-          }),
-        };
+        return { ...result, words: liveWords(phase, card, evidence) };
       },
       reconcileRolloutPhases,
       needsRolloutRead: () => runner?.needsRead(latestPhase()) ?? false,

@@ -389,6 +389,7 @@ export function currentPhasePlan(
         }
       : plan,
     stops: planRolloutPhase({ ...input, phase: { ...current, held: [] } }).stops,
+    crons: schedule.crons,
   };
 }
 

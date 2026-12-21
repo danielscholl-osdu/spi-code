@@ -1773,20 +1773,72 @@ describe("E: green, counts and transitions", () => {
 });
 
 describe("order the start card names", () => {
-  test("names the first fork, the cap and order among the targets only when the change deploys", () => {
-    const value = input([fork("a"), fork("b"), fork("c")], "deliver", ["a", "b", "c"], 3);
-    value.model.ordering = [
-      { service: "c", after: ["a", "b", "outside"] },
-      { service: "outside", after: ["a"] },
-    ];
+  const deploysBorrow = { ...noBorrow, pr: true } as const;
+  const ordered = (
+    forks: RolloutFork[],
+    services: string[],
+    ordering: RolloutModel["ordering"],
+  ) => {
+    const value = input(forks, "deliver", services, 3);
+    value.model.ordering = ordering;
+    return value;
+  };
+
+  test("names the first fork, the cap and only the edges that still hold a covered fork back", () => {
+    const forks = ["a", "b", "c"].map((s) => fork(s, {}, deploysBorrow));
+    const value = ordered(
+      forks,
+      ["a", "b", "c"],
+      [
+        { service: "c", after: ["b", "outside"] },
+        { service: "b", after: ["a"] },
+      ],
+    );
     expect(planRolloutPhase(value).order).toEqual({
       deploys: true,
       first: "a",
       cap: 3,
-      after: [{ service: "c", after: ["a", "b"] }],
+      after: [
+        { service: "b", after: ["a"] },
+        { service: "c", after: ["b"] },
+      ],
+      outside: [{ service: "c", after: ["outside"] }],
     });
-    value.model.forks = value.model.forks.map((f) => ({ ...f, borrow: noBorrow }));
-    expect(planRolloutPhase(value).order).toMatchObject({ deploys: false, cap: null });
-    expect(planRolloutPhase(value).order.first).toBeUndefined();
+    value.model.forks = [merged("a"), ...forks.slice(1)];
+    expect(planRolloutPhase(value).order).toMatchObject({
+      after: [{ service: "c", after: ["b"] }],
+    });
+    expect(planRolloutPhase(value).order).not.toHaveProperty("first");
+  });
+
+  test("names a first fork outside the card only as what each covered fork waits for", () => {
+    const forks = ["a", "b", "c"].map((s) => fork(s, {}, deploysBorrow));
+    expect(planRolloutPhase(ordered(forks, ["b", "c"], [])).order).toEqual({
+      deploys: true,
+      cap: 3,
+      after: [],
+      outside: [
+        { service: "b", after: ["a"] },
+        { service: "c", after: ["a"] },
+      ],
+    });
+  });
+
+  test("keeps order edges but no first fork or cap when the change is proved not to deploy", () => {
+    const forks = ["a", "b", "c"].map((s) => fork(s, {}, noBorrow));
+    const value = ordered(forks, ["a", "b", "c"], [{ service: "c", after: ["a"] }]);
+    expect(planRolloutPhase(value).order).toEqual({
+      deploys: false,
+      cap: null,
+      after: [{ service: "c", after: ["a"] }],
+      outside: [],
+    });
+  });
+
+  test("reads the order as not read while whether the change deploys is unproved", () => {
+    const value = ordered([fork("a"), fork("b", {}, noBorrow)], ["a", "b"], []);
+    expect(planRolloutPhase(value).order).toBe("not-read");
+    value.model.forks = [fork("a", {}, deploysBorrow), fork("b")];
+    expect(planRolloutPhase(value).order).toMatchObject({ deploys: true, first: "a" });
   });
 });

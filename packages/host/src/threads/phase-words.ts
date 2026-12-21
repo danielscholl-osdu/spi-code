@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PhaseStartCard, PhaseWords } from "@spi-code/contracts";
+import { createHash } from "node:crypto";
+import type { PhaseReadResult, PhaseStartCard, PhaseWords } from "@spi-code/contracts";
 import { nextFire, type PhasePlan, toCrons } from "@spi-code/core";
 
 const QUIET_MS = 30 * 60_000;
@@ -45,7 +46,10 @@ export function leftOutSentence(reason: string, commit: string, marker?: string)
     case "mirror":
       return "it is a mirror, which never runs Sync Template";
     case "other commit":
-      return marker ? `on ${marker.slice(0, 7)}, not ${commit}` : pr(`is not on ${commit}`);
+      if (!marker) return pr(`is not on ${commit}`);
+      return marker.startsWith(commit)
+        ? pr(`was not on ${commit} when this card was drawn`)
+        : `on ${marker.slice(0, 7)}, not ${commit}`;
     case "new head":
       return pr("has a new head");
     case "closed":
@@ -82,29 +86,36 @@ export function leftOutSentence(reason: string, commit: string, marker?: string)
   return plain(reason);
 }
 
-function nextSync(
-  crons: readonly (readonly string[] | undefined)[],
-  now: Date,
-): PhaseWords["sync"] {
-  if (crons.length === 0 || crons.some((entry) => entry === undefined)) return "not-read";
-  const parsed = crons.map((entry) => toCrons(entry ?? []));
-  if (parsed.some((entry, i) => entry.length !== crons[i]?.length)) return "not-read";
-  if (parsed.every((entry) => entry.length === 0)) return "none";
-  const fires = parsed.flatMap((entry) => nextFire(entry, now) ?? []);
-  if (fires.length === 0) return "not-read";
-  const at = Math.min(...fires);
+/** A ledger target's stored reason or retirement as the sentence the window prints. */
+export function targetReason(
+  reason: NonNullable<PhaseReadResult["phase"]["targets"][number]["reason"]>,
+  commit: string,
+  marker?: string,
+): string {
+  if (typeof reason === "string") return leftOutSentence(reason, commit, marker);
+  if (reason.code === "other-commit") return leftOutSentence("other commit", commit, reason.marker);
+  return leftOutSentence(reason.code.replaceAll("-", " "), commit);
+}
+
+/** The next run of the one schedule the planner gates on; schedules that disagree are not read. */
+function nextSync(crons: readonly string[] | undefined, now: Date): PhaseWords["sync"] {
+  if (crons === undefined) return "not-read";
+  if (crons.length === 0) return "none";
+  const parsed = toCrons(crons);
+  const at = parsed.length === crons.length ? nextFire(parsed, now) : undefined;
+  if (at === undefined) return "not-read";
   return { at: new Date(at).toISOString(), quietFrom: new Date(at - QUIET_MS).toISOString() };
 }
 
 /**
  * A start card's words from core's live plan of it as if approved now. Anything the plan
- * could not read stays not read, and how long it takes has no estimate yet.
+ * could not read stays not read. The revision covers what approving agrees to, not the counts.
  */
 export function phaseWords(input: {
   card: PhaseStartCard;
   plan: PhasePlan | undefined;
   modelRead: boolean;
-  crons: readonly (readonly string[] | undefined)[];
+  crons: readonly string[] | undefined;
   now: Date;
   marker: (service: string) => string | undefined;
 }): PhaseWords {
@@ -112,16 +123,21 @@ export function phaseWords(input: {
   const commit = card.commit.label;
   const planned = input.modelRead && plan;
   const now = planned && plan.gate?.code !== "not-read" ? plan.send.length : "not-read";
+  const order = planned ? plan.order : "not-read";
+  const sync = nextSync(input.crons, input.now);
   return {
-    order: planned ? plan.order : "not-read",
+    order,
     now,
     wait: now === "not-read" ? now : Math.max(0, card.targets.length - now),
-    takes: "not-read",
-    sync: nextSync(input.crons, input.now),
+    sync,
     leftOut: card.leftOut.map(({ service, reason }) => ({
       service,
       reason: leftOutSentence(reason, commit, input.marker(service)),
     })),
+    revision: createHash("sha256")
+      .update(JSON.stringify({ order, sync }))
+      .digest("hex")
+      .slice(0, 16),
   };
 }
 

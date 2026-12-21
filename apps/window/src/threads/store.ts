@@ -108,6 +108,7 @@ type ThreadsState = {
   phases: PhaseState["phases"];
   phaseCards: PhaseState["phaseCards"];
   phaseAsks: PhaseState["phaseAsks"];
+  readPhase: PhaseState["readPhase"];
   decidePhase: PhaseState["decidePhase"];
   takePhaseWay: PhaseState["takePhaseWay"];
   setTarget(target: AskTarget | null): void;
@@ -211,6 +212,19 @@ const REDONE_AT_HELLO = new Set<Request["type"]>([
   "threads.list",
   "thread.subscribe",
   "thread.chip",
+  "thread.phase.read",
+]);
+/** Phase decisions a lost port drops: each is made again on the card the next read draws. */
+const NEVER_REPLAYED = new Set<Request["type"]>([
+  "thread.phase.decide",
+  "thread.phase.decline",
+  "thread.phase.deliver",
+  "thread.phase.merge",
+  "thread.phase.pause",
+  "thread.phase.resume",
+  "thread.phase.hold",
+  "thread.phase.end",
+  "thread.phase.supersede",
 ]);
 /** The thread.start refusal that means the chip's preview is no longer what Copilot would get. */
 const STALE_PREVIEW = "stale_preview";
@@ -239,6 +253,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       post(message);
     } catch {
       waiting.delete(message.id);
+      if (NEVER_REPLAYED.has(message.type as Request["type"])) return;
       held.push({
         message,
         ...(then ? { then } : {}),
@@ -325,6 +340,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       request("thread.subscribe", { threadId, fromSequence });
     };
     const forget = (threadId: string) => {
+      phase.forget(threadId);
       set((state) => ({
         deleted: { ...state.deleted, [threadId]: true },
         events: without(state.events, threadId),

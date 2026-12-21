@@ -37,7 +37,7 @@ import { openThreadHost } from "../threads/wiring.js";
 import { currentPhasePlan, type PhaseEvidence } from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
 import { PhaseRunner } from "./phase-runner.js";
-import { type PhaseDraft, PhaseStore, phaseBlocksSettlement } from "./phase-store.js";
+import { type PhaseDraft, PhaseRefused, PhaseStore, phaseBlocksSettlement } from "./phase-store.js";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
@@ -2461,6 +2461,57 @@ it("names the rollout that holds a fork", async () => {
   ).toThrow(/Rollout aaaaaaa holds this fork/);
 });
 
+function refusal(act: () => unknown) {
+  try {
+    act();
+  } catch (error) {
+    return { code: (error as { code?: string }).code, message: (error as Error).message };
+  }
+  throw new Error("Expected a refusal.");
+}
+
+it("refuses a stale or unread approval without voiding the card and codes a void one", async () => {
+  const { engine, phases } = await open();
+  const threadId = thread(engine);
+  const draft = { kind: "deliver" as const, commit, targets: [...targets] };
+  const gone = phases.raise(threadId, draft);
+  expect(
+    refusal(() =>
+      phases.decide(
+        { threadId, phaseId: gone.id, confirmation: "" },
+        { ...draft, targets: [targets[0]] },
+        "You",
+      ),
+    ),
+  ).toEqual({
+    code: "phase_void",
+    message: "The rollout's targets changed. Raise a new start card.",
+  });
+  expect(() => phases.readStored({ threadId, phaseId: gone.id })).toThrow(
+    "Unknown phase in this thread.",
+  );
+  const card = phases.raise(threadId, draft);
+  const input = { threadId, phaseId: card.id, confirmation: "" };
+  const changed = {
+    code: "phase_changed",
+    message: "Not approved. What this card covers changed since it was drawn.",
+  };
+  expect(
+    refusal(() => phases.decide({ ...input, revision: "drawn" }, draft, "You", "current")),
+  ).toEqual(changed);
+  expect(refusal(() => phases.decide(input, draft, "You", "current"))).toEqual(changed);
+  expect(
+    refusal(() => phases.decide({ ...input, revision: "current" }, draft, "You", null)),
+  ).toEqual({
+    code: undefined,
+    message: "GitHub was not read. Try again after a read.",
+  });
+  expect(phases.read(card.id)?.state).toBe("not-approved");
+  expect(phases.latest(threadId)).toBe(card.id);
+  phases.decide({ ...input, revision: "current" }, draft, "You", "current");
+  expect(phases.read(card.id)?.state).toBe("active");
+});
+
 it("reads stored receipts, holds and supersession after a settled thread reloads", async () => {
   let host = await open();
   const { card, input } = ready(host.phases, thread(host.engine));
@@ -2547,6 +2598,17 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
   );
   const stored = db.prepare("SELECT * FROM phases WHERE id = ?");
   const before = stored.get(input.phaseId);
+  send("thread.phase.read", { threadId: "another-thread" });
+  await vi.waitFor(() =>
+    expect(messages.at(-1)).toMatchObject({
+      type: "error",
+      payload: { code: "phase_refused", message: "No rollout phase in this thread." },
+    }),
+  );
+  send("thread.phase.read", { threadId: input.threadId });
+  await vi.waitFor(() =>
+    expect(messages.at(-1)).toMatchObject({ type: "thread.phase.read-result", payload: selector }),
+  );
   send("thread.phase.read", selector);
   await vi.waitFor(() =>
     expect(messages.at(-1)).toMatchObject({
@@ -2599,6 +2661,16 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
       "active",
     ),
   );
+  for (const code of ["phase_void", "phase_changed"] as const) {
+    const decide = vi.spyOn(PhaseStore.prototype, "decide").mockImplementation(() => {
+      throw new PhaseRefused(code, "Refused.");
+    });
+    send("thread.phase.decide", input);
+    await vi.waitFor(() =>
+      expect(messages.at(-1)).toMatchObject({ type: "error", payload: { code } }),
+    );
+    decide.mockRestore();
+  }
   expect(runText).not.toHaveBeenCalled();
   expect(runJSON).not.toHaveBeenCalled();
 });
