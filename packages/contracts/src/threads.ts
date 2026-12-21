@@ -146,7 +146,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     ...event,
     type: z.literal("thread.note"),
     kind: ThreadNoteKindSchema,
-    text: z.string().min(1),
+    text: z.string().trim().min(1),
   }),
   z.strictObject({
     ...event,

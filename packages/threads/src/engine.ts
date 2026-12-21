@@ -454,8 +454,9 @@ export class ThreadEngine<Tool> {
     this.get(id);
     if (!["progress", "stop", "done", "receipt"].includes(kind))
       throw new Error("Invalid thread note kind");
-    if (!text) throw new Error("Thread note text is required");
-    this.record(id, [{ type: "thread.note", text: this.redactor.text(text), kind }]);
+    const note = this.redactor.text(text).trim();
+    if (!note) throw new Error("Thread note text is required");
+    this.record(id, [{ type: "thread.note", text: note, kind }]);
   }
 
   /** Cancel accepted work, then let the runtime finish aborting before the caller closes SQLite. */

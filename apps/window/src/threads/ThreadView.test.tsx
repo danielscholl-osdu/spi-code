@@ -237,6 +237,7 @@ it("draws a timed SPI Code note between Copilot replies", () => {
   expect(lines).toHaveLength(1);
   expect(lines[0]?.getAttribute("data-kind")).toBe("progress");
   expect(lines[0]?.querySelector("time")?.textContent).toMatch(/\d{2}:\d{2}/);
+  expect(lines[0]?.querySelector("time")?.dateTime).toBe(new Date(at).toISOString());
   expect(lines[0]?.textContent).toContain("SPI Code");
   expect(lines[0]?.textContent).toContain("Merged partition #274, alone.");
   expect(

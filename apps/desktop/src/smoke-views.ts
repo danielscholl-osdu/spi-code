@@ -218,7 +218,7 @@ async function captureThreadHostNotes(
       {
         threadId,
         sequence: 6,
-        at: at("16:36"),
+        at: Date.parse("2026-11-05T16:36:00.000Z"),
         type: "thread.note",
         kind: "progress",
         text: "5 pull requests opened and passed their checks. Sent the next 3: search, secret, register.",
@@ -292,6 +292,16 @@ async function captureThreadHostNotes(
     join(output, `thread-host-notes-${appearance}.png`),
     (await window.webContents.capturePage()).toPNG(),
   );
+  const [width, height] = window.getContentSize();
+  assert(width && height, "Smoke window has no content size");
+  window.setContentSize(740, height);
+  await rendered(window, "innerWidth === 740");
+  writeFileSync(
+    join(output, `thread-host-notes-740-${appearance}.png`),
+    (await window.webContents.capturePage()).toPNG(),
+  );
+  window.setContentSize(width, height);
+  await rendered(window, `innerWidth === ${width}`);
 }
 
 function templateFigure(body: ViewSnapshot) {
@@ -2200,7 +2210,14 @@ ${VIEW_WIDTHS.map(
       .map(
         ([file, label]) =>
           `<li>${label} ${["light", "dark"]
-            .map((mode) => `<a href="${file}-${mode}.png">${mode}</a>`)
+            .flatMap((mode) =>
+              file === "thread-host-notes"
+                ? [
+                    `<a href="${file}-${mode}.png">${mode}</a>`,
+                    `<a href="${file}-740-${mode}.png">${mode} 740 px</a>`,
+                  ]
+                : [`<a href="${file}-${mode}.png">${mode}</a>`],
+            )
             .join(" · ")}</li>`,
       )
       .join("")}</ul>

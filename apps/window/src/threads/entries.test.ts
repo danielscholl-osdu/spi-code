@@ -4,6 +4,7 @@
 import type { ThreadWireEvent } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import { elapsed, threadEntries } from "./entries.js";
+import { timelineRows } from "./rows.js";
 import type { ModelOption } from "./types.js";
 
 const models: ModelOption[] = [
@@ -293,6 +294,79 @@ it("keeps host notes in timeline order and distinct from Copilot", () => {
     noteKind: "progress",
     text: "Merged partition #274, alone.",
   });
+});
+
+it("keeps a host note outside one running reply and joins deltas around it", () => {
+  const note = "The pull request is open.";
+  const { entries, running } = threadEntries(
+    [
+      created,
+      sent("m1", { prompt: "Open the PR." }),
+      { ...turn("u1"), type: "turn.started", messageId: "m1" },
+      { ...turn("u1"), type: "assistant.delta", text: "```sh\ngh pr list" },
+      {
+        threadId,
+        sequence: ++sequence,
+        at,
+        type: "thread.note",
+        kind: "progress",
+        text: note,
+      },
+      { ...turn("u1"), type: "assistant.delta", text: "\n```\nThe first batch\u2026" },
+    ],
+    models,
+  );
+
+  expect(running).toBe(true);
+  expect(entries).toEqual([
+    { kind: "user", id: "m1", text: "Open the PR." },
+    expect.objectContaining({
+      kind: "assistant",
+      text: "```sh\ngh pr list\n```\nThe first batch\u2026",
+      streaming: true,
+    }),
+    expect.objectContaining({ kind: "host", text: note }),
+  ]);
+});
+
+it("keeps two tool calls in one running work group before a host note", () => {
+  const { entries, running } = threadEntries(
+    [
+      created,
+      sent("m1", { prompt: "Check both." }),
+      { ...turn("u1"), type: "turn.started", messageId: "m1" },
+      {
+        ...turn("u1"),
+        type: "tool.started",
+        callId: "c1",
+        name: "first",
+        kind: "tool",
+        arguments: {},
+      },
+      {
+        threadId,
+        sequence: ++sequence,
+        at,
+        type: "thread.note",
+        kind: "receipt",
+        text: "The first fork is green.",
+      },
+      {
+        ...turn("u1"),
+        type: "tool.started",
+        callId: "c2",
+        name: "second",
+        kind: "tool",
+        arguments: {},
+      },
+    ],
+    models,
+  );
+
+  expect(running).toBe(true);
+  expect(timelineRows(entries).map((entry) => entry.kind)).toEqual(["user", "work", "host"]);
+  const work = timelineRows(entries).find((entry) => entry.kind === "work");
+  expect(work?.kind === "work" ? work.calls.map(({ id }) => id) : []).toEqual(["c1", "c2"]);
 });
 
 const event = (turnId: string, body: Record<string, unknown>) =>
