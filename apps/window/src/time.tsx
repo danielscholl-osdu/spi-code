@@ -169,14 +169,15 @@ export function Time({
   className,
   hint,
 }: {
-  at: string;
+  at: string | number | Date;
   now?: number | undefined;
   className?: string | undefined;
   hint?: boolean | undefined;
 }) {
   const tick = useNow();
+  const dateTime = typeof at === "string" ? at : new Date(at).toISOString();
   return (
-    <time className={className} dateTime={at}>
+    <time className={className} dateTime={dateTime}>
       {clockTime(at, { now: now ?? tick, ...(hint === false ? { hint } : {}) })}
     </time>
   );
