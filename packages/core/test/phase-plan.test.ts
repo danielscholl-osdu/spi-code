@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, test } from "vitest";
 import type { PrFact, RunFact } from "../src/facts.js";
 import { forkBorrow } from "../src/model/borrow.js";
@@ -1393,6 +1394,14 @@ describe("E: green, counts and transitions", () => {
 
   type Loss = readonly [string, (value: Scenario) => void];
 
+  function copy<T>(value: T): T {
+    if (Array.isArray(value)) return value.map(copy) as T;
+    if (value === null || typeof value !== "object" || value instanceof Date) return value;
+    const result = {} as T;
+    for (const key in value) result[key] = copy(value[key]);
+    return result;
+  }
+
   function losses(value: Scenario): Loss[] {
     const fleet: Loss[] = [
       [
@@ -1568,9 +1577,11 @@ describe("E: green, counts and transitions", () => {
       for (const [index, original] of generated.entries()) {
         const base = planRolloutPhase(original);
         const initial = new Set(base.send.map((t) => t.service));
-        const mutations = losses(original).map(([label, lose]) => {
-          const one = structuredClone(original);
+        const mutations = losses(original).flatMap(([label, lose]) => {
+          const one = copy(original);
           lose(one);
+          // A loss that changes nothing here pairs into a single loss, checked on its own.
+          if (isDeepStrictEqual(one, original)) return [];
           const plan = planRolloutPhase(one);
           const remaining = plan.send.map((t) => t.service);
           if (remaining.some((s) => !initial.has(s)))
@@ -1585,13 +1596,13 @@ describe("E: green, counts and transitions", () => {
             )
           )
             throw new Error(`scenario ${index}, ${label}: read loss finished an open phase`);
-          return { label, lose, one, allowed: new Set(remaining) };
+          return [{ label, lose, one, allowed: new Set(remaining) }];
         });
         for (const [i, { label, one, allowed }] of mutations.entries()) {
           for (const { label: otherLabel, lose: other, allowed: allowedReverse } of mutations.slice(
             i + 1,
           )) {
-            const two = structuredClone(one);
+            const two = copy(one);
             other(two);
             const result = sends(two);
             if (result.some((s) => !allowed.has(s)))
