@@ -354,17 +354,17 @@ function localAdmission(
   const watchingMain = !!f?.campaign && !f.green &&
     f.settlement?.state !== "red" && f.settlement?.state !== "settled";
   const watchingPr = !!f?.carries && f.checks !== "green" && f.checks !== "red";
+  const watchingDelivery = !hasHead(target) && (watchingPr || f?.data?.sync !== "idle");
   if (heldBy.length) return retire({ code: "held", forks: heldBy });
   if (entry?.state === "left-out" && entry.reason) return retire(entry.reason,
-    watchingMain || (entry.reason.code === "already-open" && (watchingPr || !f?.data?.prsRead)));
+    watchingMain || (entry.reason.code === "already-open" && (watchingDelivery || !f?.data?.prsRead)));
   if (entry && entry.state !== "pending") {
     const alive = entry.state === "unknown" || (
       (entry.state === "sent" || entry.state === "applied") && !f?.green &&
       (hasHead(target)
         ? !f?.campaign || f.campaign.number !== target.number ||
           f.settlement?.state === "pending" || f.settlement?.state === "held" || !f.settlement
-        : ((!f?.on && (f?.data?.sync !== "idle" || (!f.carries && entry.state === "sent"))) ||
-          (f?.carries && ["pending", "none", "not-read"].includes(f.checks ?? "none"))))
+        : watchingDelivery || (!f?.on && !f?.carries && entry.state === "sent"))
     );
     return { reason: { code: entry.state }, alive };
   }
@@ -385,8 +385,8 @@ function localAdmission(
   if (!hasHead(target) && f.on && f.prediction === "stage" && f.member === "out")
     return retire({ code: "current" });
   if (f.on && data?.prsRead && (!hasHead(target) || (!f.carries && !pr) || f.green))
-    return retire({ code: "on-commit" }, watchingMain);
-  if (!hasHead(target) && f.carries) return retire({ code: "already-open" }, watchingPr);
+    return retire({ code: "on-commit" }, watchingMain || watchingDelivery);
+  if (!hasHead(target) && f.carries) return retire({ code: "already-open" }, watchingDelivery);
   if (f.member === "out") return retire({ code: "nothing-to-take" });
 
   const knownHold = hasHead(target) && pr?.number === target.number ? mergeHold(f, pr) : undefined;

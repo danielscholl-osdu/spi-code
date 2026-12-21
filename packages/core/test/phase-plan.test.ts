@@ -558,6 +558,10 @@ describe("B: dispositions", () => {
       pr: pr("a", { checks: pr("a").checks.map((c) => ({ ...c, status: "IN_PROGRESS" })) }),
     });
     expect(planRolloutPhase(value).finished).toBe(false);
+    patchFork(value, "a", { sync: "active", pr: pr("a") });
+    expect(planRolloutPhase(value).finished).toBe(false);
+    patchFork(value, "a", { sync: "idle" });
+    expect(planRolloutPhase(value).finished).toBe(true);
   });
 
   test("B8 Deliver leaves a current but staged fork out", () => {
