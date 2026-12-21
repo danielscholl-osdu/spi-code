@@ -505,9 +505,9 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const deploysRead = members.length === 0 ||
     members.some(({ fork: { borrow } }) =>
       borrow.pr || borrow.merge || !borrow.proved.pr || !borrow.proved.merge);
-  const deploys = deploysRead || counts.notRead > 0;
-  const awaitingRead = !deploysRead &&
-    facts.some((f) => f.member === "not-read" && !heldBy(f.fork.service).length);
+  const unreadMember = facts.some((f) => f.member === "not-read" && !heldBy(f.fork.service).length);
+  const deploys = deploysRead || unreadMember;
+  const awaitingRead = !deploysRead && unreadMember;
   const openPhase = phase.state === "active" || phase.state === "paused";
   const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;

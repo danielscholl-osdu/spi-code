@@ -1120,6 +1120,28 @@ describe("E: green, counts and transitions", () => {
     }
   });
 
+  test.each([{ past: undefined }, { prsRead: false }])(
+    "D3 a held fork's lost read does not make a proved change deploy: %o",
+    (lost) => {
+      const waiting = { reviewDecision: "REVIEW_REQUIRED", mergeState: "BLOCKED" } as const;
+      const value = input(
+        [red("held"), mergeFork("first", waiting), mergeFork("next")].map((f) => ({
+          ...f,
+          borrow: noBorrow,
+        })),
+        "merge",
+        ["first", "next"],
+      );
+      const stop = planRolloutPhase(value).stops[0];
+      if (!stop) throw new Error("expected a main stop");
+      value.phase.held = [{ service: "held", stopId: stop.id }];
+      expect(sends(value)).toEqual(["next"]);
+      patchFork(value, "held", lost);
+      expect(planRolloutPhase(value)).toMatchObject({ finished: false });
+      expect(sends(value)).toEqual(["next"]);
+    },
+  );
+
   test("E4 a fork on the commit with nothing to take and no template merge takes no part", () => {
     const current = () => fork("current", { mainMarker: commit.sha, nextSync: "nothing" });
     const value = input([current(), mergeFork("b"), mergeFork("c")], "merge", ["b", "c"]);
