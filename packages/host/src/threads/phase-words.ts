@@ -7,6 +7,9 @@ import { nextFire, type PhasePlan, toCrons } from "@spi-code/core";
 
 const QUIET_MS = 30 * 60_000;
 
+export const allApproved = ({ open, approved, notRead }: PhasePlan["counts"]) =>
+  open > 0 && approved === open && !notRead;
+
 const unread: Record<string, string> = {
   target: "osdu-spi main was not read",
   fleet: "the fleet was not read",
