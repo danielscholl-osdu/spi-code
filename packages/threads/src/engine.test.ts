@@ -1330,6 +1330,11 @@ it.each([
     payload: () => JSON.stringify({ type: "thread.sandbox", message: "Notice", report: "refused" }),
   },
   {
+    name: "unknown host note kind",
+    payload: () =>
+      JSON.stringify({ type: "thread.note", text: "Rollout stopped.", kind: "mystery" }),
+  },
+  {
     name: "malformed landed target",
     payload: () =>
       JSON.stringify({
@@ -1379,6 +1384,54 @@ it("journals a confined sandbox report beside a refusal and reads both back", ()
   ]);
   const reopened = harness(database).engine;
   expect(reopened.list().find((thread) => thread.id === id)?.status).not.toBe("Can't be read");
+  database.close();
+});
+
+it("journals host notes in order with no turn and during a turn, and remembers their unread mark", async () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine, turn } = harness(database);
+  const id = engine.create({ scope: "program", rollout: "a".repeat(40) });
+  engine.seen(id, engine.read(id).sequence);
+
+  engine.note(id, "Delivery started on partition, alone.", "progress");
+  expect(engine.activeTurnCount()).toBe(0);
+  expect(engine.read(id).unread).toBe(true);
+
+  const sent = engine.send(id, { prompt: "Where are we?" });
+  const running = await turn();
+  engine.note(id, "partition #274 opened and passed its checks.", "receipt");
+  expect(engine.activeTurnCount()).toBe(1);
+  running.finish();
+  await sent;
+
+  const events = engine.eventsSince(id, 0);
+  expect(events.map((event) => event.type)).toEqual([
+    "thread.created",
+    "thread.seen",
+    "thread.note",
+    "message.sent",
+    "turn.started",
+    "thread.note",
+    "turn.finished",
+  ]);
+  expect(events.filter((event) => event.type === "thread.note")).toEqual([
+    expect.objectContaining({
+      type: "thread.note",
+      kind: "progress",
+      text: "Delivery started on partition, alone.",
+    }),
+    expect.objectContaining({
+      type: "thread.note",
+      kind: "receipt",
+      text: "partition #274 opened and passed its checks.",
+    }),
+  ]);
+
+  const reopened = harness(database).engine;
+  expect(reopened.read(id).unread).toBe(true);
+  reopened.seen(id, reopened.read(id).sequence);
+  expect(reopened.read(id).unread).toBe(false);
+  expect(harness(database).engine.read(id).unread).toBe(false);
   database.close();
 });
 

@@ -199,6 +199,14 @@ function journalEntry(payload: string): JournalEntry {
       )
         throw new Error("Invalid sandbox notice");
       break;
+    case "thread.note":
+      strictKeys(entry, ["type", "text", "kind"]);
+      if (
+        !nonemptyString(entry.text) ||
+        !["progress", "stop", "done", "receipt"].includes(String(entry.kind))
+      )
+        throw new Error("Invalid thread note");
+      break;
     case "thread.landed":
       strictKeys(entry, ["type", "landsIn"], ["request"]);
       if (

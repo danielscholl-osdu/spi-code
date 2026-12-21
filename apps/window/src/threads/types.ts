@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Card } from "@spi-code/contracts";
+import type { Card, ThreadWireEvent } from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import type { IconName } from "../components/icons/Icon.js";
 import type { LandsInChipProps } from "./LandsInChip.js";
@@ -96,6 +96,16 @@ export interface ModelSwitch {
   to: string;
 }
 
+type ThreadNoteKind = Extract<ThreadWireEvent, { type: "thread.note" }>["kind"];
+
+export interface HostNote {
+  kind: "host";
+  id: string;
+  noteKind: ThreadNoteKind;
+  at: number;
+  text: string;
+}
+
 export type TimelineEntry =
   | UserMessage
   | AssistantMessage
@@ -107,6 +117,7 @@ export type TimelineEntry =
   | CardResult
   | { kind: "rollout"; id: string; target: string }
   | ModelSwitch
+  | HostNote
   | { kind: "sandbox"; id: string; message: string; report?: "confined" };
 
 export interface ContextChip {

@@ -144,6 +144,156 @@ function fixture(window: BrowserWindow, type: string, payload: unknown, id = "sm
   window.webContents.send("smoke:fixture", parsed.message);
 }
 
+async function captureThreadHostNotes(
+  window: BrowserWindow,
+  output: string,
+  appearance: "light" | "dark",
+): Promise<void> {
+  const threadId = "smoke-host-notes";
+  const at = (time: string) => Date.parse(`2026-11-06T${time}:00.000Z`);
+  fixture(window, "threads.result", {
+    threads: [
+      {
+        id: threadId,
+        thread: {
+          scope: "template",
+          title: "Rollout 3fa9c21",
+          rollout: "3fa9c21".repeat(40).slice(0, 40),
+          landsIn: { target: "asking" },
+        },
+        status: "Open",
+        sequence: 11,
+        updatedAt: at("17:06"),
+        activeAt: at("17:06"),
+        settledAt: null,
+        unread: true,
+      },
+    ],
+  });
+  await window.webContents.executeJavaScript(
+    `location.hash = ${JSON.stringify(`#thread/${threadId}`)}`,
+  );
+  fixture(window, "thread.events", {
+    threadId,
+    events: [
+      {
+        threadId,
+        sequence: 1,
+        at: at("16:30"),
+        type: "thread.created",
+        thread: { scope: "template", title: "Rollout 3fa9c21" },
+      },
+      {
+        threadId,
+        sequence: 2,
+        at: at("16:35"),
+        type: "message.sent",
+        messageId: "first",
+        message: { prompt: "Where are we?" },
+      },
+      {
+        threadId,
+        sequence: 3,
+        at: at("16:35"),
+        type: "turn.started",
+        turnId: "u1",
+        messageId: "first",
+      },
+      {
+        threadId,
+        sequence: 4,
+        at: at("16:35"),
+        type: "assistant.delta",
+        turnId: "u1",
+        text: "The first batch is green. I am checking what can merge next.",
+      },
+      {
+        threadId,
+        sequence: 5,
+        at: at("16:36"),
+        type: "turn.finished",
+        turnId: "u1",
+        outcome: "completed",
+      },
+      {
+        threadId,
+        sequence: 6,
+        at: at("16:36"),
+        type: "thread.note",
+        kind: "progress",
+        text: "5 pull requests opened and passed their checks. Sent the next 3: search, secret, register.",
+      },
+      {
+        threadId,
+        sequence: 7,
+        at: at("17:04"),
+        type: "thread.note",
+        kind: "receipt",
+        text: "3 pull requests opened and passed their checks. Delivery is done.",
+      },
+      {
+        threadId,
+        sequence: 8,
+        at: at("17:06"),
+        type: "thread.note",
+        kind: "done",
+        text: "All 14 pull requests carry 3fa9c21. 12 are approved on GitHub.",
+      },
+      {
+        threadId,
+        sequence: 9,
+        at: at("17:07"),
+        type: "message.sent",
+        messageId: "next",
+        message: { prompt: "Prepare the merge." },
+      },
+      {
+        threadId,
+        sequence: 10,
+        at: at("17:07"),
+        type: "turn.started",
+        turnId: "u2",
+        messageId: "next",
+      },
+      {
+        threadId,
+        sequence: 11,
+        at: at("17:08"),
+        type: "assistant.delta",
+        turnId: "u2",
+        text: "I will use the approved pull requests only.",
+      },
+      {
+        threadId,
+        sequence: 12,
+        at: at("17:08"),
+        type: "turn.finished",
+        turnId: "u2",
+        outcome: "completed",
+      },
+    ],
+  });
+  await rendered(
+    window,
+    `document.querySelectorAll(".thread-host-note").length === 3 &&
+      document.querySelectorAll(".thread-assistant").length === 2`,
+  );
+  const labels = await window.webContents.executeJavaScript(
+    `[...document.querySelectorAll(".thread-row > article, .thread-row > .thread-host-note")].map(row => row.className)`,
+  );
+  assert.deepEqual(labels, [
+    "thread-assistant",
+    "thread-host-note",
+    "thread-host-note",
+    "thread-host-note",
+    "thread-assistant",
+  ]);
+  writeFileSync(
+    join(output, `thread-host-notes-${appearance}.png`),
+    (await window.webContents.capturePage()).toPNG(),
+  );
+}
+
 function templateFigure(body: ViewSnapshot) {
   const door = body.briefing.today?.fleet?.doors.find(({ id }) => id === "template");
   assert(door, "Status captures need the Template door");
@@ -1752,6 +1902,8 @@ export async function captureSmokeViews(
             (condition) => rendered(window, condition),
             (body) => fixture(window, "view.snapshot", body),
           );
+          await captureThreadHostNotes(window, output, appearance);
+          section(`thread host notes ${appearance}`);
           section(`template states ${appearance}`);
           fixture(window, "sweep.progress", progress.committed);
           await captureStatusStates(
@@ -2039,6 +2191,7 @@ ${VIEW_WIDTHS.map(
 <p><a href="forks.html">Today Forks, folded, unfolded and scrolled</a></p>
 <ul>${[
       ["service-pulls-retained", "PRs and issues kept from an older read"],
+      ["thread-host-notes", "Thread with timed SPI Code lines between Copilot replies"],
       ["service-doors-incomplete", "Incomplete service doors"],
       ["service-sync-halted", "Sync halted"],
       ["today-port", "Today's port row"],
