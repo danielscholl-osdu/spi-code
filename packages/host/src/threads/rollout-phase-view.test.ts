@@ -1115,6 +1115,263 @@ describe("the rollout thread's phase, line by line", () => {
   });
 });
 
+describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit, 13 open, CI on main ignores the change", () => {
+  const R = "77e1a05".padEnd(40, "0");
+  const HAVE = ["partition", "entitlements", "crs-catalog", "crs-conversion"];
+  const OPEN = [
+    "legal",
+    "schema",
+    "file",
+    "storage",
+    "indexer",
+    "search",
+    "workflow",
+    "indexer-queue",
+    "unit",
+    "dataset",
+    "secret",
+    "register",
+    "notification",
+  ];
+  const number = (service: string) => 100 + OPEN.indexOf(service);
+  const approved = (service: string) =>
+    pr({
+      number: number(service),
+      headMarker: R,
+      headSha: `h${number(service)}`,
+      state: "OPEN",
+      reviewDecision: "APPROVED",
+      reviewers: { latest: [{ login: "approver", state: "APPROVED" }] },
+    });
+  const forks = (merged: readonly string[] = []) => [
+    ...[...HAVE, ...merged].map((service) =>
+      fork(service, { mainMarker: R, latestMerge: { at: SYNC, number: 1, url: "", sha: R } }),
+    ),
+    ...OPEN.filter((s) => !merged.includes(s)).map((s) => fork(s, { pr: approved(s) })),
+  ];
+  const settled = (merged: readonly string[]) => [
+    ...HAVE.map((service) => ({ service, how: "green" as const })),
+    ...merged.map((service) => ({ service, how: "unvalidated" as const })),
+  ];
+  const at = (merged: readonly string[], over: Partial<PhasePlan> = {}) =>
+    plan({
+      word: "merging",
+      counts: counts({
+        taking: 17,
+        green: 4 + merged.length,
+        open: 13 - merged.length,
+        approved: 13 - merged.length,
+        merged: 4 + merged.length,
+        named: 13,
+      }),
+      mainSettled: settled(merged),
+      ...over,
+    });
+  const mergePhase = (over: Record<string, unknown> = {}) =>
+    ({
+      id: "m1",
+      kind: "merge",
+      state: "active",
+      targets: OPEN.map((service) => ({ ...t(service), number: number(service) })),
+      ...over,
+    }) as PhaseViewInput["phase"];
+  const shape = (over: Partial<PhaseViewInput> = {}) =>
+    input({
+      commit: { sha: R, label: "77e1a05", at: SYNC },
+      template: { history: [R] },
+      forks: forks(),
+      plan: at([]),
+      ...over,
+    });
+  const FIRST = ["legal", "schema", "file", "storage", "indexer"];
+  const sendNext = (services: readonly string[]) => services.map((service) => t(service));
+
+  it("plans before any phase: the forks it takes, the ones that have it, and no unread sync", () => {
+    const view = rolloutPhaseView(
+      shape({
+        phase: undefined,
+        plan: at([], { word: "reviews" }),
+        draft: { targets: 0, leftOut: 17, current: 0 },
+        sync: "not-read",
+      }),
+    );
+    expect(view.plan?.takes).toBe("17 forks, 4 already have 77e1a05");
+    expect(view.plan).not.toHaveProperty("sync");
+  });
+
+  it("counts no fork green whose merge ran no CI on main", () => {
+    const view = rolloutPhaseView(
+      shape({ phase: mergePhase(), plan: at(FIRST), forks: forks(FIRST) }),
+    );
+    expect(view.count).toEqual({ green: 9, taking: 17, notRead: 0, noRun: 5 });
+  });
+
+  it("ends Done with every fork on the commit and where CI on main did not run", () => {
+    const view = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ state: "finished" }),
+        plan: at(OPEN, { word: "done" }),
+        forks: forks(OPEN),
+        history: {
+          started: Date.parse("2026-11-17T10:00:00Z"),
+          finished: Date.parse("2026-11-17T10:30:00Z"),
+        },
+      }),
+    );
+    expect(view.end?.words).toBe(
+      "All 17 forks have 77e1a05. CI on main did not run for this change on 13. Started 10:00, finished 10:30.",
+    );
+  });
+
+  it("ends Ended and Superseded without calling a fork with no run green", () => {
+    const ended = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ state: "ended" }),
+        plan: at(FIRST, { word: "ended" }),
+        forks: forks(FIRST),
+        history: { finished: Date.parse("2026-11-17T10:47:00Z") },
+      }),
+    );
+    expect(ended.end?.words).toBe(
+      "Ended at 10:47. 9 of 17 done on 77e1a05. CI on main did not run for this change on 5. Open pull requests stay open on GitHub. Plan rollout › on the Template tab plans what is left in a new thread.",
+    );
+    const superseded = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ state: "superseded", supersededBy: NEWER }),
+        plan: at(FIRST, { word: "superseded" }),
+        forks: forks(FIRST),
+      }),
+    );
+    expect(superseded.end?.words).toBe(
+      "Superseded by 8be41d0. 9 of 17 done on 77e1a05. CI on main did not run for this change on 5. The table shows what was left.",
+    );
+  });
+
+  it("drops the Merge a just-merged pull request offers until GitHub's read catches up", () => {
+    const view = rolloutPhaseView(
+      shape({
+        phase: mergePhase({
+          ledger: {
+            legal: { state: "applied" },
+            schema: { state: "sent" },
+            file: { state: "pending" },
+          },
+        }),
+        plan: at([], { mergeBatch: ["legal", "schema"] }),
+      }),
+    );
+    expect(view.rows.legal).toMatchObject({ status: "merged · not read yet", sent: true });
+    expect(view.rows.schema).toMatchObject({ status: "merge sent · not read yet", sent: true });
+    expect(view.rows.file?.sent).toBeUndefined();
+    const read = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ ledger: { legal: { state: "applied" } } }),
+        plan: at(["legal"]),
+        forks: forks(["legal"]),
+      }),
+    );
+    expect(read.rows.legal?.sent).toBeUndefined();
+  });
+
+  it("says during a stop that nothing is sent, and names storage only where a fork waits for it", () => {
+    const stop = {
+      id: "s1",
+      code: "main-failed",
+      service: "storage",
+      repo: t("storage").repo,
+      run: 1,
+      at: 1,
+    } as unknown as PhasePlan["stops"][number];
+    const view = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ state: "paused" }),
+        plan: at(["legal", "schema", "file", "indexer"], {
+          word: "stopped",
+          gate: { code: "stopped", stops: [stop] },
+          stops: [stop],
+          waiting: [{ target: t("search"), reason: { code: "held", forks: ["storage"] } }],
+        }),
+        forks: forks(["legal", "schema", "file", "storage", "indexer"]),
+      }),
+    );
+    expect(view.rows.search?.status).toBe("waits for storage");
+    for (const service of ["workflow", "secret", "notification"])
+      expect(view.rows[service]?.status).toBe(
+        "approved by @approver · not merged · nothing is sent while paused",
+      );
+  });
+
+  it("after Hold, says the held fork is held, what waits for it, and what merges next", () => {
+    const merged = ["legal", "schema", "file", "indexer"];
+    const view = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ held: [{ service: "storage", stopId: "s1" }] }),
+        plan: at(merged, {
+          send: sendNext(["workflow", "indexer-queue", "unit", "dataset", "secret"]),
+          waiting: [
+            { target: t("storage"), reason: { code: "held", forks: ["storage"] } },
+            { target: t("search"), reason: { code: "held", forks: ["storage"] } },
+            { target: t("register"), reason: { code: "room" } },
+          ],
+        }),
+        forks: forks([...merged, "storage"]),
+      }),
+    );
+    expect(view.rows.storage?.status).toBeUndefined();
+    expect(view.rows.storage?.note).toBe("held by you");
+    expect(view.rows.search?.status).toBe("waits for storage");
+    expect(view.rows.workflow?.status).toBe("approved by @approver · merges next");
+    expect(view.rows.register?.status).toBe("waits for lane room");
+  });
+
+  it("after End, promises no merge on any open pull request", () => {
+    const view = rolloutPhaseView(
+      shape({
+        phase: mergePhase({ state: "ended" }),
+        plan: at(FIRST, { word: "ended" }),
+        forks: forks(FIRST),
+      }),
+    );
+    for (const service of ["search", "workflow", "notification"])
+      expect(view.rows[service]?.status).toBe(
+        "approved by @approver · not merged · nothing more is sent from this thread",
+      );
+    expect(view.rows.legal?.status).toBeUndefined();
+  });
+
+  it("names the switch that is off on the status line", () => {
+    const view = rolloutPhaseView(
+      shape({
+        phase: undefined,
+        plan: at([], { word: "reviews" }),
+        can: new Set(),
+        off: ["SPI_CODE_ROLLOUT"],
+      }),
+    );
+    expect(view.status?.text).toBe(
+      "nothing can start until GitHub shows more · SPI_CODE_ROLLOUT=0 turns merging off.",
+    );
+    const both = rolloutPhaseView(
+      shape({
+        phase: undefined,
+        can: new Set(),
+        off: ["SPI_CODE_SYNC_TEMPLATE", "SPI_CODE_ROLLOUT"],
+      }),
+    );
+    expect(both.status?.text).toMatch(
+      / · SPI_CODE_SYNC_TEMPLATE=0 turns delivery off · SPI_CODE_ROLLOUT=0 turns merging off\.$/u,
+    );
+  });
+
+  it("is rolled out only when every fork has the commit", () => {
+    const model = (rows: RolloutFork[]) =>
+      ({ target: { sha: R }, forks: rows, phaseEvidence: { history: [R] } }) as never;
+    expect(templateCommit(model(forks()), undefined).rolledOut).toBe(false);
+    expect(templateCommit(model(forks()), "active").rolledOut).toBe(false);
+    expect(templateCommit(model(forks(OPEN)), "finished").rolledOut).toBe(true);
+  });
+});
+
 describe("the phase source", () => {
   const stored = {
     id: "p1",
@@ -1239,7 +1496,7 @@ describe("the phase source", () => {
 describe("the Template tab's commit", () => {
   const model = (forks: RolloutFork[]) =>
     ({ target: { sha: SHA }, forks, phaseEvidence: { history: [SHA] } }) as never;
-  it("is not rolled out until a phase was sent or GitHub shows a fork on it", () => {
+  it("is sent once a phase was approved, and rolled out only once every fork's main has the commit", () => {
     expect(templateCommit(model([fork("legal")]), undefined)).toEqual({
       sha: SHA,
       sent: false,
@@ -1251,23 +1508,18 @@ describe("the Template tab's commit", () => {
     });
     expect(templateCommit(model([fork("legal")]), "paused")).toMatchObject({
       sent: true,
-      rolledOut: true,
+      rolledOut: false,
     });
-  });
-  it("counts what the scheduled sync carried as rolled out, but not as sent", () => {
-    expect(templateCommit(model([fork("legal", { pr: pr() })]), undefined)).toEqual({
+    expect(templateCommit(model([fork("legal", { pr: pr() })]), undefined)).toMatchObject({
+      rolledOut: false,
+    });
+    expect(templateCommit(model([fork("legal", { mainMarker: SHA })]), undefined)).toEqual({
       sha: SHA,
       sent: false,
       rolledOut: true,
     });
-    expect(templateCommit(model([fork("legal", { mainMarker: SHA })]), undefined)).toMatchObject({
-      rolledOut: true,
-    });
     expect(
       templateCommit(model([fork("legal", { mainMarker: "3fa9c21" })]), undefined),
-    ).toMatchObject({ rolledOut: false });
-    expect(
-      templateCommit(model([fork("legal", { pr: pr({ headMarker: NEWER }) })]), undefined),
     ).toMatchObject({ rolledOut: false });
   });
 });

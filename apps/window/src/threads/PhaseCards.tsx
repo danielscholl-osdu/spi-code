@@ -17,6 +17,11 @@ import {
 
 type Phase = PhaseReadResult["phase"];
 const NOT_READ = "not-read";
+const CI_WAIT = {
+  all: "Each batch waits for the one before it to pass CI on main.",
+  some: "Each batch waits for the one before it to pass CI on main, or about 10 minutes where CI does not run for this change.",
+  none: "CI on main does not run for this change, so each batch waits about 10 minutes after the one before it.",
+};
 
 const and = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -163,7 +168,7 @@ function StartCard({
       {!merge && <p className="thread-card-line">{countLine(words)}</p>}
       <p className="thread-card-line">
         {merge
-          ? "Each is merged only at the head that was approved, with its checks passed. Each batch waits for the one before it to pass CI on main. Stops at a failure. Never approves. A pull request approved later is not in this merge."
+          ? `Each is merged only at the head that was approved, with its checks passed. ${CI_WAIT[words?.ci ?? "all"]} Stops at a failure. Never approves. A pull request approved later is not in this merge.`
           : `Each send first checks that osdu-spi main is still ${c}. Opens them in batches. Does not merge. Skips a fork that already has a pull request on ${c}. Stops at a failure or a newer commit.`}
       </p>
       <p className="thread-card-line">{timeLine(card, words)}</p>

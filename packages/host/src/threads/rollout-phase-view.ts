@@ -22,12 +22,13 @@ import type { ThreadEvent, ThreadSummary } from "@spi-code/threads";
 import { afterRolloutReturn, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import type { PhaseDraft, PhaseStore } from "../cards/phase-store.js";
 import type { LatestSweep } from "./context/sweep.js";
-import { allApproved, nextSync } from "./phase-words.js";
+import { allApproved, nextSync, noRun } from "./phase-words.js";
 
 type Phase = Pick<StartedRolloutPhase, "kind" | "state" | "stops" | "held" | "newer"> & {
   id: string;
   supersededBy?: string;
-  targets?: readonly { service: string }[];
+  targets?: readonly { service: string; number?: number }[];
+  ledger?: StartedRolloutPhase["ledger"];
 };
 
 export interface PhaseViewInput {
@@ -67,6 +68,8 @@ export interface PhaseViewInput {
     finished?: number;
   };
   clock(at: number): string;
+  /** The rollout switches set to 0. */
+  off?: readonly string[];
 }
 
 const CHIP: Record<PhasePlan["word"], PhaseChip> = {
@@ -212,22 +215,54 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
   for (const { target, reason, retire } of input.plan?.waiting ?? []) {
     const why = retire ?? reason;
     if (why.code === "held" && why.forks.every((fork) => green.has(fork))) continue;
-    const status = forkWords(why, commit, byService.get(target.service));
+    const forks = why.code === "held" ? why.forks.filter((f) => f !== target.service) : [];
+    if (why.code === "held" && !forks.length) continue;
+    const status = forkWords(
+      why.code === "held" ? { ...why, forks } : why,
+      commit,
+      byService.get(target.service),
+    );
     if (status) add(target.service, { status });
   }
   const groups = new Map<string, RolloutFork[]>();
-  const named = new Set(input.phase?.targets?.map(({ service }) => service));
+  const { phase } = input;
+  const named = new Set(phase?.targets?.map(({ service }) => service));
   const since = Date.parse(input.commit.at ?? "");
+  const ended = phase?.state === "ended" || phase?.state === "superseded";
+  const paused = !ended && (phase?.state === "paused" || !!stopCause(input));
+  const next = new Set(input.plan?.send.map(({ service }) => service));
+  const merging = phase?.kind === "merge";
+  const tail = (service: string) =>
+    ended
+      ? "not merged · nothing more is sent from this thread"
+      : merging && named.has(service)
+        ? paused
+          ? "not merged · nothing is sent while paused"
+          : next.has(service)
+            ? "merges next"
+            : undefined
+        : undefined;
   for (const fork of input.forks) {
     const data = fork.phaseEvidence;
     const pr = data?.prsRead ? data.pr : undefined;
     const run =
       data?.latestSettlement?.state === "red" ? data.latestSettlement.run?.url : undefined;
     if (run) add(fork.service, { run });
+    const target = phase?.targets?.find(({ service }) => service === fork.service);
+    const own = target && phase?.ledger?.[fork.service]?.state;
+    const open = pr && (pr.state ?? "OPEN") === "OPEN" && carries(input, pr.headMarker);
+    if (merging && open && pr.number === target?.number && (own === "sent" || own === "applied"))
+      add(fork.service, {
+        status: own === "applied" ? "merged · not read yet" : "merge sent · not read yet",
+        sent: true,
+      });
+    const after = open && !rows[fork.service]?.status ? tail(fork.service) : undefined;
     if (pr?.reviewDecision === "APPROVED" && !rows[fork.service]?.status) {
       const who = pr.reviewers?.latest.find((review) => review.state === "APPROVED")?.login;
-      if (who) add(fork.service, { lead: `approved by @${who}` });
-    }
+      const lead = who && `approved by @${who}`;
+      if (after) add(fork.service, { status: [lead, after].filter(Boolean).join(" · ") });
+      else if (lead) add(fork.service, { lead });
+    } else if (after) add(fork.service, { status: after });
     const merge = data?.latestMerge;
     const marker = data?.mainMarker;
     const reverted = marker && input.template && !carries(input, marker);
@@ -240,10 +275,10 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
       carries(input, pr.headMarker)
     )
       add(fork.service, { note: "not in this merge" });
-    const own = fork.gateReasons?.["own diff"];
-    if (own) add(fork.service, { note: `its own diff: ${own}` });
+    const diff = fork.gateReasons?.["own diff"];
+    if (diff) add(fork.service, { note: `its own diff: ${diff}` });
     if (!pr || fork.gateReasons?.["not read"] || !fork.position) continue;
-    const key = own ? `own:${fork.service}` : `${fork.position.marker}:${pr.headMarker ?? ""}`;
+    const key = diff ? `own:${fork.service}` : `${fork.position.marker}:${pr.headMarker ?? ""}`;
     groups.set(key, [...(groups.get(key) ?? []), fork]);
   }
   for (const [group, members] of groups) {
@@ -258,7 +293,7 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
         });
     }
   }
-  for (const { service } of input.phase?.held ?? []) add(service, { note: "held by you" });
+  for (const { service } of phase?.held ?? []) add(service, { note: "held by you" });
   return rows;
 }
 
@@ -279,10 +314,18 @@ const orderWords = (order: PhasePlan["order"], taking: number) => {
 
 function planBlock(input: PhaseViewInput & { draft: NonNullable<PhaseViewInput["draft"]> }) {
   const { plan, draft, commit } = input;
-  const other = draft.leftOut - draft.current;
+  const counted = input.modelRead && plan && input.forks.length > 0;
+  const taking = counted ? plan.counts.taking : draft.targets;
+  const have = counted
+    ? input.forks.filter(({ phaseEvidence: data }) => carries(input, data?.mainMarker)).length
+    : 0;
+  const other = counted
+    ? input.forks.length - taking - plan.counts.notRead
+    : draft.leftOut - draft.current;
   const takes = [
-    plural(draft.targets, "fork"),
-    draft.current
+    plural(taking, "fork"),
+    have ? `${have} already ${have === 1 ? "has" : "have"} ${commit.label}` : undefined,
+    !counted && draft.current
       ? `${draft.current} more ${draft.current === 1 ? "has" : "have"} nothing to take and ${draft.current === 1 ? "is" : "are"} not in this rollout`
       : undefined,
     other ? `${other} more ${other === 1 ? "is" : "are"} not in this rollout` : undefined,
@@ -300,8 +343,9 @@ function planBlock(input: PhaseViewInput & { draft: NonNullable<PhaseViewInput["
     takes,
     deploys,
     order: input.modelRead && plan ? orderWords(plan.order, plan.counts.taking) : "not read",
-    sync:
-      typeof input.sync === "object" ? input.sync.at : input.sync === "none" ? "none" : "not read",
+    ...(input.sync === "not-read"
+      ? {}
+      : { sync: typeof input.sync === "object" ? input.sync.at : "none" }),
   };
 }
 
@@ -542,15 +586,22 @@ function sidebar(chip: PhaseChip, status: Status | undefined, input: PhaseViewIn
 
 function endWords(input: PhaseViewInput, chip: PhaseChip, count: RolloutPhaseView["count"]) {
   const { history, clock, commit, phase } = input;
+  const none =
+    typeof count === "object" && count.noRun
+      ? ` CI on main did not run for this change on ${count.noRun}.`
+      : "";
   const green =
     typeof count === "object"
-      ? `${count.green} of ${count.taking} green on ${commit.label}.`
+      ? `${count.green} of ${count.taking} ${none ? "done" : "green"} on ${commit.label}.${none}`
       : `Not read on ${commit.label}.`;
   if (chip === "Done") {
+    const one = typeof count === "object" && count.taking === 1;
     const all =
-      typeof count === "object"
-        ? `All ${plural(count.taking, "fork")} ${count.taking === 1 ? "is" : "are"} green on ${commit.label}.`
-        : green;
+      typeof count !== "object"
+        ? green
+        : none
+          ? `All ${plural(count.taking, "fork")} ${one ? "has" : "have"} ${commit.label}.${none}`
+          : `All ${plural(count.taking, "fork")} ${one ? "is" : "are"} green on ${commit.label}.`;
     const times = [
       history.started ? `Started ${clock(history.started)}` : undefined,
       history.finished ? `finished ${clock(history.finished)}` : undefined,
@@ -575,9 +626,21 @@ export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
   const closed = chip === "Ended" || chip === "Superseded";
   const count: RolloutPhaseView["count"] =
     plan && input.modelRead && plan.gate?.code !== "not-read"
-      ? { green: plan.counts.green, taking: plan.counts.taking, notRead: plan.counts.notRead }
+      ? {
+          green: plan.counts.green,
+          taking: plan.counts.taking,
+          notRead: plan.counts.notRead,
+          ...(noRun(plan) ? { noRun: noRun(plan) } : {}),
+        }
       : "not read";
-  const line = closed ? undefined : status(input, chip, reviewLink(input));
+  const shown = closed ? undefined : status(input, chip, reviewLink(input));
+  const switched = input.off?.map(
+    (name) => `${name}=0 turns ${name === "SPI_CODE_ROLLOUT" ? "merging" : "delivery"} off`,
+  );
+  const line =
+    shown && switched?.length
+      ? { ...shown, text: `${[shown.text.replace(/\.$/u, ""), ...switched].join(" · ")}.` }
+      : shown;
   const syncAt = typeof input.sync === "object" ? input.sync.at : undefined;
   const syncChanges = !!plan && plan.counts.taking > plan.counts.merged;
   const end = endWords(input, chip, count);
@@ -615,12 +678,11 @@ export function templateCommit(
     ...(ahead ? { ahead } : {}),
   };
   const sent = !!state && state !== "not-approved" && state !== "ended";
-  const carried = model.forks.some(
-    ({ phaseEvidence: fork }) =>
-      carriesTemplateTarget(template, fork?.mainMarker) ||
-      (fork?.prsRead && carriesTemplateTarget(template, fork.pr?.headMarker)),
-  );
-  return { sha: model.target.sha, sent, rolledOut: sent || carried };
+  const forks = model.forks.filter(({ skip }) => skip !== "mirror");
+  const rolledOut =
+    forks.length > 0 &&
+    forks.every(({ phaseEvidence: fork }) => carriesTemplateTarget(template, fork?.mainMarker));
+  return { sha: model.target.sha, sent, rolledOut };
 }
 
 type Evidence = ReturnType<typeof phaseEvidence>;
@@ -643,6 +705,7 @@ export interface PhaseViewSource {
   events(threadId: string): readonly ThreadEvent[];
   threads(): readonly ThreadSummary[];
   clock?(at: number): string;
+  off?(): readonly string[];
 }
 
 /** What the store's operate accepts for this phase now. */
@@ -818,11 +881,12 @@ export function phaseViews(source: PhaseViewSource) {
       pending: phase?.state === "not-approved" || source.pendingCard(threadId),
       quitting,
       returning,
-      sync: nextSync(crons, read?.now ?? new Date()),
+      sync: nextSync(crons, new Date(Math.max(read?.now?.getTime() ?? 0, Date.now()))),
       ...(readAt ? { readAt } : {}),
       fast: !quitting && (!!read || returning) && source.needsRead(read),
       history: history(threadId, phase?.id),
       clock: source.clock ?? hhmm,
+      ...(source.off?.().length ? { off: source.off() } : {}),
     });
     const result = { view: shown, ...(plan ? { plan } : {}) };
     if (key && !blocked) closed.set(key, result);

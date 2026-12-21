@@ -579,6 +579,26 @@ it("reads unread facts as not read, never as zero", async () => {
   expect(strip()?.textContent).not.toMatch(/\b0 now\b|How long/);
 });
 
+it.each([
+  [
+    "none",
+    "CI on main does not run for this change, so each batch waits about 10 minutes after the one before it.",
+  ],
+  [
+    "some",
+    "Each batch waits for the one before it to pass CI on main, or about 10 minutes where CI does not run for this change.",
+  ],
+] as const)(
+  "says how a batch waits when the host proved CI on main does not run: %s",
+  async (ci, said) => {
+    await mount((h) => h.on("thread.phase.read", phaseBook(merge, { ...mergeWords, ci }).read));
+    const line = lines(strip()).find((text) => text.startsWith("Each is merged only"));
+    expect(line).toBe(
+      `Each is merged only at the head that was approved, with its checks passed. ${said} Stops at a failure. Never approves. A pull request approved later is not in this merge.`,
+    );
+  },
+);
+
 it("starts merging only on the exact phrase, by click or Enter, typed into a field that starts empty", async () => {
   await mount((h) => h.on("thread.phase.read", phaseBook(merge, mergeWords).read));
   expect(lines(strip())).toEqual([

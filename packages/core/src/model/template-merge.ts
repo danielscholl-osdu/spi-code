@@ -399,7 +399,9 @@ export function evaluateTemplateMerge({
     if (reviewDecision === "CHANGES_REQUESTED" || approval === "changes requested")
       phaseRefusals.push("changes requested");
     else if (reviewDecision === "REVIEW_REQUIRED" || (reviewDecision === "APPROVED" && approval === false))
-      phaseRefusals.push("approval no longer holds");
+      phaseRefusals.push(reviewDecision === "REVIEW_REQUIRED" && reviews &&
+        !reviews.some(({ state }) => state === "APPROVED" || state === "DISMISSED")
+        ? "not approved yet" : "approval no longer holds");
     if (checks?.runs.some(({ status, conclusion }) =>
       status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? "")) ||
       checks?.statuses.some(({ state }) => state === "FAILURE" || state === "ERROR") ||

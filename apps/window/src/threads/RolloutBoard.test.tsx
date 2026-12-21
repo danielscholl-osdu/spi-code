@@ -254,6 +254,12 @@ it("heads a rollout thread with the host's chip, the plan's count and the read c
   const unread = await draw({ phase: phase({ count: "not read", read: { each: "5 min" } }) });
   expect(unread.querySelector(".rollout-count")?.textContent).toBe("Not read");
   expect(unread.querySelector("header")?.textContent).toContain("not read · every 5 min");
+  const quiet = await draw({
+    phase: phase({ count: { green: 9, taking: 17, notRead: 0, noRun: 5 } }),
+  });
+  expect(quiet.querySelector(".rollout-count")?.textContent).toBe(
+    "9 of 17 done on 77e1a05 · CI on main did not run on 5",
+  );
 });
 
 it("draws the plan before a start, fact by fact", async () => {
@@ -280,6 +286,28 @@ it("draws the plan before a start, fact by fact", async () => {
   expect(plan?.textContent).toContain("14 forks. 2 do not: legal is current, unit is not read");
   expect(plan?.textContent).toContain("none scheduled");
   expect((await draw({ phase: phase() })).querySelector('[aria-label="Plan"]')).toBeNull();
+  const { sync: _, ...unread } = {
+    change: "77e1a05",
+    takes: "17 forks, 4 already have 77e1a05",
+    deploys: "not read",
+    order: "not read",
+    sync: "none" as const,
+  };
+  const blank = await draw({ phase: phase({ chip: "Not started", plan: unread }) });
+  expect([...blank.querySelectorAll('[aria-label="Plan"] dt')].map((dt) => dt.textContent)).toEqual(
+    ["Change", "Takes it", "Deploys", "Order"],
+  );
+});
+
+it("offers no Merge on a pull request the app just merged, until GitHub's read says so", async () => {
+  const container = await draw({
+    phase: phase({ rows: { partition: { status: "merged · not read yet", sent: true } } }),
+  });
+  expect(container.textContent).toContain("merged · not read yet");
+  expect(container.querySelector('[aria-label^="Merge partition"]')).toBeNull();
+  expect([...container.querySelectorAll("button")].map((b) => b.textContent)).not.toContain(
+    "Merge",
+  );
 });
 
 it("adds what the phase reads to each row and keeps the board's own words", async () => {

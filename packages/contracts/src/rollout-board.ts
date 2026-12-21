@@ -97,7 +97,7 @@ export const RolloutPhaseViewSchema = z.strictObject({
   chip: PhaseChipSchema,
   count: z.union([
     z.literal("not read"),
-    z.strictObject({ green: count, taking: count, notRead: count }),
+    z.strictObject({ green: count, taking: count, notRead: count, noRun: count.optional() }),
   ]),
   read: z.strictObject({
     at: z.iso.datetime().optional(),
@@ -122,7 +122,7 @@ export const RolloutPhaseViewSchema = z.strictObject({
       takes: z.string(),
       deploys: z.string(),
       order: z.string(),
-      sync: nextSync,
+      sync: nextSync.optional(),
     })
     .optional(),
   /** What GitHub shows on a fork's row beyond the board's words, and the proved diff it shares. */
@@ -135,6 +135,7 @@ export const RolloutPhaseViewSchema = z.strictObject({
       group: z.string().optional(),
       same: z.string().optional(),
       run: url.optional(),
+      sent: z.literal(true).optional(),
     }),
   ),
   end: z.strictObject({ words: z.string(), supersededBy: sha.optional() }).optional(),

@@ -817,6 +817,21 @@ it("recomputes the named merge heads from captured single-fork proofs at approva
   expect(commands().filter((args) => args[0] === "pr" || args[0] === "workflow")).toEqual([]);
 });
 
+it("names a next sync still to come in the plan, though the sweep was read before it", async () => {
+  saved = await validSweep();
+  const { host } = open(fixtureExec(), true);
+  const sha = need(phaseEvidence(saved)?.model?.target.sha);
+  const id = host.engine.create({ scope: "template", rollout: sha });
+  const repos = need(need(saved.actionEvidence).facts.github.data?.repos);
+  for (const fact of Object.values(repos)) fact.syncCrons = ["0 2 * * 3"];
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-20T12:00:00Z") });
+  try {
+    expect(host.rollouts(id).phase?.plan?.sync).toBe("2026-11-25T02:00:00.000Z");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reads a start card's words from the live plan and refuses a start once the rollout ended", async () => {
   saved = await validSweep();
   const { host } = open(fixtureExec(), true);
@@ -3022,6 +3037,58 @@ it("names the held fork and what waits for it when nothing more can merge", asyn
     await sim.close();
   }
 });
+
+it("never calls a fork green whose merge ran no CI on main", async () => {
+  const notesOf = (sim: ReturnType<typeof mergeSimulation>) =>
+    sim.engine
+      .eventsSince(sim.input.threadId, 0)
+      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+  const done = mergeSimulation(await validSweep(), 9);
+  try {
+    for (const row of done.rows) row.filtered = true;
+    await driveMerge(done, 50);
+    await driveMerge(done, 2);
+    expect(notesOf(done).filter((line) => line.startsWith("Rollout done."))).toEqual([
+      `Rollout done. All 5 forks have ${done.draft.commit.sha.slice(0, 7)}. CI on main did not run for this change on 5.`,
+    ]);
+  } finally {
+    await done.close();
+  }
+  const partial = mergeSimulation(await validSweep(), 9);
+  try {
+    for (const row of partial.rows) row.filtered = true;
+    need(partial.rows.at(-1)).changedHead = true;
+    await driveMerge(partial, 50);
+    await driveMerge(partial, 2);
+    expect(notesOf(partial).filter((line) => line.startsWith("Merge phase ended."))).toEqual([
+      "Merge phase ended. 4 pull requests are merged. CI on main did not run for this change on 4. 0 left to review. 1 approved pull request is still open.",
+    ]);
+  } finally {
+    await partial.close();
+  }
+  const held = mergeSimulation(await validSweep(), 9);
+  try {
+    for (const row of held.rows) row.filtered = true;
+    need(held.rows.find((row) => row.service === "legal")).red = true;
+    await driveMerge(held, 50);
+    const { threadId, phaseId } = held.input;
+    const stops = held.phases.read(phaseId)?.stops ?? [];
+    const stop = need(stops.find((one) => one.service === "legal"));
+    held.phases.operate(
+      "hold",
+      { threadId, phaseId, confirmation: "", stopId: stop.id },
+      "You",
+      stops,
+    );
+    await driveMerge(held, 50);
+    await driveMerge(held, 2);
+    expect(notesOf(held).filter((line) => line.startsWith("Nothing more can be merged"))).toEqual([
+      `Nothing more can be merged. 3 of 5 done on ${held.draft.commit.sha.slice(0, 7)}. CI on main did not run for this change on 3. legal is held and storage waits for it.`,
+    ]);
+  } finally {
+    await held.close();
+  }
+}, 60_000);
 
 it("names a red main and stops before the next batch", async () => {
   const sim = mergeSimulation(await validSweep(), 9);

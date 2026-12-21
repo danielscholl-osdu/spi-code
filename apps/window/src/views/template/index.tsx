@@ -71,7 +71,8 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
     ? { ...recorded, content: { ...recorded.content, folded: null } }
     : recorded;
   const projection = snapshot && rolloutProjection(snapshot);
-  const unsent = useRollout(snapshot)?.rollout.rolledOut === false;
+  const commit = useRollout(snapshot)?.rollout;
+  const unsent = commit?.sent === false && commit.rolledOut === false;
   const repository = snapshot?.briefing.repositories.rows.find(
     ({ name }) => name === TEMPLATE_REPOSITORY,
   );

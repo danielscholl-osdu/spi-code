@@ -51,6 +51,7 @@ export function RolloutStatusLine({
           aria-hidden
         />
         <strong>{status.word}</strong>
+        <span aria-hidden>·</span>
         <span>
           {status.sync ? (
             <>

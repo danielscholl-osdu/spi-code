@@ -177,6 +177,14 @@ describe("captured template merge checks", () => {
         "approval no longer holds",
       ],
       [
+        "never approved",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = [];
+        },
+        "not approved yet",
+      ],
+      [
         "no bound approval",
         (i) => {
           i.proof.reviews = [];

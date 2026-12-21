@@ -147,3 +147,9 @@ it("ends with the next sync's clock time", async () => {
   expect(container.textContent).toContain("words · next sync 02:00.");
   expect(container.querySelector(".rollout-status-sync")?.textContent).toBe("next sync 02:00");
 });
+
+it("sets the line's word apart from its words with a dot", async () => {
+  const { container } = await draw({ phase: phase(line("Waiting on you", ["merge", "end"])) });
+  const parts = [...(container.querySelector(".rollout-status-words")?.children ?? [])];
+  expect(parts.map((part) => part.textContent)).toEqual(["", "Waiting on you", "·", "words."]);
+});

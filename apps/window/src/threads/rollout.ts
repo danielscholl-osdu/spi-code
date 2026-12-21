@@ -89,7 +89,7 @@ export interface Rollout {
   done: boolean;
   /** The rollout thread's phase, which the host projects behind the rollout phases flag. */
   phase?: PhaseChip;
-  /** Whether a phase was sent for the commit, and whether any fork carries it yet. */
+  /** Whether a phase was sent for the commit, and whether every fork has it on main. */
   sent?: boolean;
   rolledOut?: boolean;
 }

@@ -248,6 +248,7 @@ export const PhaseWordsSchema = z.strictObject({
     z.strictObject({ at: z.iso.datetime(), quietFrom: z.iso.datetime() }),
   ]),
   leftOut: z.array(z.strictObject({ service: id, reason: id })),
+  ci: z.enum(["none", "some"]).optional(),
   revision: id,
 });
 export const PhaseReadResultSchema = PhaseReadSchema.extend({

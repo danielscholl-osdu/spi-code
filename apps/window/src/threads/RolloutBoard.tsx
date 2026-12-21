@@ -46,8 +46,9 @@ const CHIP_TONE: Record<PhaseChip, string> = {
 
 function phaseCount(phase: RolloutPhaseView, sha: string | undefined) {
   if (phase.count === "not read") return "Not read";
-  const { green, taking, notRead } = phase.count;
-  return `${green} of ${taking} green on ${sha}${notRead ? ` · ${notRead} not read` : ""}`;
+  const { green, taking, notRead, noRun } = phase.count;
+  const quiet = noRun ? ` · CI on main did not run on ${noRun}` : "";
+  return `${green} of ${taking} ${noRun ? "done" : "green"} on ${sha}${quiet}${notRead ? ` · ${notRead} not read` : ""}`;
 }
 
 function nextSyncWords(sync: string) {
@@ -61,6 +62,10 @@ function nextSyncWords(sync: string) {
 function withPhase(row: RolloutBoardRow, phase: RolloutPhaseView): RolloutBoardRow {
   const words = phase.rows[row.service];
   if (!words) return row;
+  if (words.sent) {
+    const { action: _, ...rest } = row;
+    return { ...rest, ...(words.status ? { status: words.status } : {}) };
+  }
   const status =
     words.status ??
     (words.lead && row.lead && row.status?.startsWith(row.lead)
@@ -79,15 +84,16 @@ function PlanBlock({ plan }: { plan: NonNullable<RolloutPhaseView["plan"]> }) {
     ["Takes it", plan.takes],
     ["Deploys", plan.deploys],
     ["Order", plan.order],
-    [
+  ];
+  if (plan.sync)
+    facts.push([
       "Next sync",
       plan.sync === "none"
         ? "none scheduled"
         : plan.sync === "not read"
           ? "not read"
           : nextSyncWords(plan.sync),
-    ],
-  ];
+    ]);
   return (
     <dl className="rollout-plan" aria-label="Plan">
       {facts.map(([label, words]) => (

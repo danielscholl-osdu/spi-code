@@ -259,6 +259,9 @@ it("offers Plan rollout and says Not rolled out while the host reads no phase se
     await act(async () => threadStore.setState({ phaseRows: carried }));
     expect(tab.text(".template-next .template-thread-link")).toEqual(["Plan rollout ›"]);
     expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
+    const sending = { ...unsent, commit: { sha: SHA, sent: true, rolledOut: false } };
+    await act(async () => threadStore.setState({ phaseRows: sending }));
+    expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
     const sent = { ...unsent, commit: { sha: SHA, sent: true, rolledOut: true } };
     await act(async () => threadStore.setState({ phaseRows: sent }));
     expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);

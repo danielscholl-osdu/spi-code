@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { RolloutFork } from "@spi-code/core";
 import { expect, it } from "vitest";
-import { endedRefusal, leftOutSentence, targetReason } from "./phase-words.js";
+import { endedRefusal, leftOutSentence, phaseWords, targetReason } from "./phase-words.js";
 
 it("names each left-out fork with the design's sentence and the commit it names", () => {
   const say = (reason: string, marker?: string) => leftOutSentence(reason, "3fa9c21", marker);
@@ -50,4 +51,45 @@ it("words a ledger target's stored reason or retirement in the same place as a l
   );
   expect(say({ code: "nothing-to-take" })).toBe("it has nothing to take from 3fa9c21");
   expect(say({ code: "on-commit" })).toBe("its main is already on 3fa9c21");
+});
+
+it("says CI on main does not run only where the host proved the push ignored at the card's head", () => {
+  const sha = "77e1a05".padEnd(40, "0");
+  const head = (n: number) => String(n).padEnd(40, "a");
+  const target = (service: string, n: number) => ({
+    service,
+    repo: `Azure/osdu-spi-${service}`,
+    number: n,
+    headSha: head(n),
+  });
+  const fork = (service: string, n: number, run: boolean, proved = true) =>
+    ({
+      service,
+      repo: `Azure/osdu-spi-${service}`,
+      borrow: { pr: false, merge: false, run, proved: { pr: true, merge: true, run: proved } },
+      phaseEvidence: { pr: { number: n, headSha: head(n) } },
+    }) as unknown as RolloutFork;
+  const ci = (forks: RolloutFork[] | undefined) =>
+    phaseWords({
+      card: {
+        id: "c1",
+        threadId: "t1",
+        kind: "merge",
+        commit: { sha, at: "2026-12-19T04:15:29Z", label: "77e1a05" },
+        targets: [target("legal", 1), target("schema", 2)],
+        leftOut: [],
+        confirmation: "merge 2",
+      },
+      plan: undefined,
+      modelRead: true,
+      crons: undefined,
+      now: new Date(),
+      marker: () => undefined,
+      ...(forks ? { forks } : {}),
+    }).ci;
+  expect(ci([fork("legal", 1, false), fork("schema", 2, false)])).toBe("none");
+  expect(ci([fork("legal", 1, false), fork("schema", 2, true)])).toBe("some");
+  expect(ci([fork("legal", 1, false, false), fork("schema", 2, false, false)])).toBeUndefined();
+  expect(ci([fork("legal", 9, false), fork("schema", 2, true)])).toBeUndefined();
+  expect(ci(undefined)).toBeUndefined();
 });

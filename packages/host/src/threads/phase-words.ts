@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type { PhaseReadResult, PhaseStartCard, PhaseWords } from "@spi-code/contracts";
-import { nextFire, type PhasePlan, toCrons } from "@spi-code/core";
+import { nextFire, type PhasePlan, type RolloutFork, toCrons } from "@spi-code/core";
 
 const QUIET_MS = 30 * 60_000;
 
@@ -121,6 +121,7 @@ export function phaseWords(input: {
   crons: readonly string[] | undefined;
   now: Date;
   marker: (service: string) => string | undefined;
+  forks?: readonly RolloutFork[];
 }): PhaseWords {
   const { card, plan } = input;
   const commit = card.commit.label;
@@ -128,6 +129,17 @@ export function phaseWords(input: {
   const now = planned && plan.gate?.code !== "not-read" ? plan.send.length : "not-read";
   const order = planned ? plan.order : "not-read";
   const sync = nextSync(input.crons, input.now);
+  const quiet =
+    card.kind === "merge"
+      ? card.targets.filter(({ repo, headSha }) => {
+          const fork = input.forks?.find((f) => f.repo === repo);
+          return (
+            fork?.borrow.proved.run &&
+            !fork.borrow.run &&
+            fork.phaseEvidence?.pr?.headSha === headSha
+          );
+        }).length
+      : 0;
   return {
     order,
     now,
@@ -137,12 +149,16 @@ export function phaseWords(input: {
       service,
       reason: leftOutSentence(reason, commit, input.marker(service)),
     })),
+    ...(quiet ? { ci: quiet === card.targets.length ? "none" : "some" } : {}),
     revision: createHash("sha256")
       .update(JSON.stringify({ order, sync }))
       .digest("hex")
       .slice(0, 16),
   };
 }
+
+export const noRun = (plan: Pick<PhasePlan, "mainSettled">) =>
+  plan.mainSettled.filter(({ how }) => how === "unvalidated").length;
 
 /** Why a start is refused in a thread whose rollout closed, and what to do instead. */
 export function endedRefusal(state: string, supersededBy?: string): string | undefined {

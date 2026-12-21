@@ -409,9 +409,12 @@ export function currentPhasePlan(
         }),
     ),
   };
+  const repos = phase.targets.length
+    ? phase.targets
+    : (evidence?.model?.forks.filter(({ skip }) => skip !== "mirror") ?? []);
   const schedule = {
     ...evidence?.schedule,
-    crons: phaseCrons(evidence, phase.targets),
+    crons: phaseCrons(evidence, repos),
   };
   const observed = evidence?.model;
   const model =

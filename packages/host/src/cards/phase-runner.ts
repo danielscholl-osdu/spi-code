@@ -19,7 +19,7 @@ import {
   toCrons,
 } from "@spi-code/core";
 import { z } from "zod";
-import { allApproved, leftOutSentence } from "../threads/phase-words.js";
+import { allApproved, leftOutSentence, noRun } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
 import {
@@ -842,6 +842,7 @@ export class PhaseRunner {
     }
     if (!plan.finished && plan.word !== "done") return;
     const { green, taking, toReview, merged, approved } = plan.counts;
+    const quiet = (n: number) => (n ? ` CI on main did not run for this change on ${n}.` : "");
     if (plan.word === "done") {
       const sha = phase.commit.sha.slice(0, 7);
       const stops = this.phases.notedStops(id);
@@ -851,19 +852,22 @@ export class PhaseRunner {
       this.phases.note(
         id,
         "merge-done",
-        `Rollout done. ${green === 1 ? "1 fork is" : `All ${green} forks are`} ${merged === green ? "merged and " : ""}green on ${sha}${after}.`,
+        noRun(plan)
+          ? `Rollout done. ${green === 1 ? "1 fork has" : `All ${green} forks have`} ${sha}${after}.${quiet(noRun(plan))}`
+          : `Rollout done. ${green === 1 ? "1 fork is" : `All ${green} forks are`} ${merged === green ? "merged and " : ""}green on ${sha}${after}.`,
         "done",
         {},
       );
     } else if (plan.word === "reviews") {
       const merged = settled.length;
+      const none = settled.filter(({ how }) => how === "unvalidated").length;
       const open = approved
         ? ` ${plural(approved, "approved pull request")} ${approved === 1 ? "is" : "are"} still open.`
         : "";
       this.phases.note(
         id,
         "merge-finished",
-        `Merge phase ended. ${plural(merged, "pull request")} ${merged === 1 ? "is" : "are"} merged and green. ${toReview} left to review.${open}`,
+        `Merge phase ended. ${plural(merged, "pull request")} ${merged === 1 ? "is" : "are"} merged${none ? "." : " and green."}${quiet(none)} ${toReview} left to review.${open}`,
         "done",
       );
     } else if (plan.word === "held") {
@@ -877,7 +881,7 @@ export class PhaseRunner {
       this.phases.note(
         id,
         "merge-held",
-        `Nothing more can be merged. ${green} of ${taking} green on ${phase.commit.sha.slice(0, 7)}.${who}`,
+        `Nothing more can be merged. ${green} of ${taking} ${noRun(plan) ? "done" : "green"} on ${phase.commit.sha.slice(0, 7)}.${quiet(noRun(plan))}${who}`,
         "done",
       );
     }

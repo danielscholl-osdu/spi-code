@@ -446,6 +446,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         crons,
         now: evidence?.now ?? new Date(),
         marker: (service) => marker(evidence, service),
+        ...(evidence?.model ? { forks: evidence.model.forks } : {}),
       });
     };
     const phaseInterruption = (id: string) =>
@@ -510,6 +511,8 @@ export function openThreadHost(options: ThreadHostOptions) {
         !!cards?.listCards().some(({ threadId, state }) => threadId === id && state === "pending"),
       events: (id) => engine.eventsSince(id, 0),
       threads: () => engine.list(),
+      off: () =>
+        ["SPI_CODE_SYNC_TEMPLATE", "SPI_CODE_ROLLOUT"].filter((name) => options.env[name] === "0"),
     });
     const refreshPhaseSending = () => {
       if (runner) runner.refreshSending(latestPhase());
