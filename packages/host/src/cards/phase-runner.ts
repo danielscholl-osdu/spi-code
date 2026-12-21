@@ -138,7 +138,6 @@ function waitWords(reason: PhasePlan["waiting"][number]["reason"] | undefined): 
 export class PhaseRunner {
   private readonly inFlight = new Set<Promise<void>>();
   private readonly dispatchRepos = new Set<string>();
-  private quitting = false;
   private active = false;
 
   constructor(
@@ -268,7 +267,7 @@ export class PhaseRunner {
     if (!this.sending) return;
     const active =
       this.phases.enabled &&
-      !this.quitting &&
+      !this.phases.isQuitting() &&
       !this.signal.aborted &&
       this.phases.livePhases().some(({ id }) => {
         const phase = this.phases.read(id);
@@ -284,7 +283,6 @@ export class PhaseRunner {
 
   async pauseForQuit() {
     this.phases.pauseSending();
-    this.quitting = true;
     this.refreshSending(undefined);
     this.changed();
     if (!this.inFlight.size) return;
@@ -305,7 +303,6 @@ export class PhaseRunner {
   }
 
   cancelQuit(latest: () => PhaseEvidence) {
-    this.quitting = false;
     this.phases.cancelQuit();
     this.refreshSending(latest());
     this.changed();
@@ -927,7 +924,7 @@ export class PhaseRunner {
   }
 
   holdSingle(card: Card, evidence: PhaseEvidence) {
-    if (this.quitting) return "Not now: SPI Code is quitting.";
+    if (this.phases.isQuitting()) return "Not now: SPI Code is quitting.";
     if (this.phases.pauseIfAway()) {
       this.refreshSending(evidence);
       this.changed();
@@ -1026,7 +1023,7 @@ export class PhaseRunner {
       return phases;
     });
     this.refreshSending(latest());
-    if (!latest() || this.signal.aborted || this.quitting) return;
+    if (!latest() || this.signal.aborted || this.phases.isQuitting()) return;
     try {
       await this.cards.wakeWaiting(this.signal);
       if (allowSend)
@@ -1077,7 +1074,7 @@ export class PhaseRunner {
           return false;
         }
         const stored = this.phases.attempt(id, service)?.intent;
-        if (!stored || this.signal.aborted || this.quitting) {
+        if (!stored || this.signal.aborted || this.phases.isQuitting()) {
           this.changed();
           return false;
         }
@@ -1099,7 +1096,7 @@ export class PhaseRunner {
         ...(result.kind === "accepted" ? {} : { outcome: { reason: result.reason } }),
       });
       if (result.kind === "refused") this.failed(id, service, result.reason);
-      if (this.quitting) {
+      if (this.phases.isQuitting()) {
         const phase = this.phases.read(id);
         if (phase) this.sendNotes(phase);
       }
@@ -1170,7 +1167,7 @@ export class PhaseRunner {
         a?.schedule.currentReadAt === b?.schedule.currentReadAt;
       for (;;) {
         const next = await withTemplateAdmission(this.cards, async () => {
-          if (this.signal.aborted || this.quitting) return;
+          if (this.signal.aborted || this.phases.isQuitting()) return;
           const evidence = latest();
           const phase = this.phases.read(id);
           if (
@@ -1239,14 +1236,14 @@ export class PhaseRunner {
             bound = { kind: "unread", reason: "GitHub did not finish reading the send checks" };
           }
           if (this.phases.pauseIfAway()) this.changed();
-          if (!latest() || this.quitting) return;
+          if (!latest() || this.phases.isQuitting()) return;
           if (bound.kind === "unread") {
             const existing = this.phases.bindingFact(id, `${repo}:binding:live`);
             const ms = existing ? 60 * 60_000 : await this.waitLength(repo, "binding");
             if (
               !this.signal.aborted &&
               latest() &&
-              !this.quitting &&
+              !this.phases.isQuitting() &&
               this.phases.read(id)?.ledger[service]?.state === "pending"
             )
               this.phases.bindingWait(id, target, {
@@ -1289,7 +1286,7 @@ export class PhaseRunner {
             (current.model?.target.sha !== phase.commit.sha &&
               (phase.kind !== "merge" || still?.newer !== "finish-first")) ||
             signal.aborted ||
-            this.quitting ||
+            this.phases.isQuitting() ||
             still?.state !== "active" ||
             !this.plan(admitted, still, undefined, batch).send.some(
               (entry) => entry.service === service && entry.repo === repo,

@@ -56,6 +56,7 @@ export interface PhaseViewInput {
   pending: boolean;
   sync: PhaseWords["sync"];
   readAt?: string;
+  quitting?: boolean;
   fast: boolean;
   /** From the thread's own phase lines: who paused it, and when the rollout started and ended. */
   history: {
@@ -341,6 +342,38 @@ function status(
       ...(review && shown.includes("review") ? { review } : {}),
     };
   };
+  if (input.quitting && phase?.state !== "paused")
+    return line("Paused", "SPI Code is quitting · nothing more is sent.", []);
+  const cause = input.modelRead && stopCause(input);
+  if (phase?.state === "paused" && !cause) {
+    const read = plan && input.modelRead ? inFlight(input, plan).all : 0;
+    const pause = input.history.appPause;
+    const buttons: PhaseButton[] = input.modelRead ? ["resume", "end"] : ["end"];
+    if (pause?.reason === "quit")
+      return line("Paused", "SPI Code is quitting · nothing more is sent.", buttons);
+    const away = pause?.reason ?? "closed";
+    const minutes = Math.floor((pause?.ms ?? 0) / 60_000);
+    const hours = Math.floor(minutes / 60);
+    const duration =
+      hours >= 48
+        ? ` for ${Math.floor(hours / 24)} days`
+        : hours > 0
+          ? ` for ${hours} h`
+          : minutes > 0
+            ? ` for ${minutes} min`
+            : "";
+    return input.history.pausedBy === "closed"
+      ? line(
+          "Paused",
+          `SPI Code was ${away}${duration} · nothing was sent while it was ${away}.`,
+          buttons,
+        )
+      : line(
+          "Paused",
+          `by ${input.history.pausedBy === "copilot" ? "Copilot" : "you"} · nothing more is sent${read ? ` · still reading ${plural(read, "fork")}` : ""}.`,
+          buttons,
+        );
+  }
   if (!plan || !input.modelRead) {
     if (!phase) return line("Not read", "the rollout was not read · nothing is sent.", []);
     return line(
@@ -383,40 +416,12 @@ function status(
     if (can.has("merge")) return approved();
     return line("Waiting on GitHub", "nothing can start until GitHub shows more.", ["review"]);
   }
-  const cause = stopCause(input);
   if (cause)
     return line(
       "Paused",
       `${"newer" in cause ? `newer commit ${short(cause.newer)}` : stopWords(cause.stop)} · nothing more is sent.`,
       ["end"],
     );
-  if (phase.state === "paused") {
-    const read = inFlight(input, plan).all;
-    const pause = input.history.appPause;
-    if (pause?.reason === "quit")
-      return line("Paused", "SPI Code is quitting · nothing more is sent.", ["resume", "end"]);
-    const away = pause?.reason ?? "closed";
-    const minutes = Math.floor((pause?.ms ?? 0) / 60_000);
-    const hours = Math.floor(minutes / 60);
-    const duration =
-      hours >= 48
-        ? ` for ${Math.floor(hours / 24)} days`
-        : hours > 0
-          ? ` for ${hours} h`
-          : minutes > 0
-            ? ` for ${minutes} min`
-            : "";
-    return input.history.pausedBy === "closed"
-      ? line("Paused", `SPI Code was ${away}${duration} · nothing was sent while it was ${away}.`, [
-          "resume",
-          "end",
-        ])
-      : line(
-          "Paused",
-          `by ${input.history.pausedBy === "copilot" ? "Copilot" : "you"} · nothing more is sent${read ? ` · still reading ${plural(read, "fork")}` : ""}.`,
-          ["resume", "end"],
-        );
-  }
   const held = [...new Set(phase.held?.map(({ service }) => service))];
   const green = new Set(plan.mainSettled.map(({ service }) => service));
   if (held.length && held.every((service) => green.has(service)) && can.has("merge"))
@@ -511,7 +516,7 @@ function sidebar(chip: PhaseChip, status: Status | undefined, input: PhaseViewIn
             ? "Reviews · all approved"
             : `Reviews · ${counts.approved} of ${counts.open} approved`;
     case "Paused": {
-      const cause = stopCause(input);
+      const cause = input.modelRead && stopCause(input);
       if (cause) return `Paused · ${"newer" in cause ? "newer commit" : stopWords(cause.stop)}`;
       return input.history.appPause?.reason === "quit"
         ? "Paused · for quit"
@@ -647,7 +652,8 @@ export function phaseActions(
   if (phase.state === "active") can.add("pause");
   if (
     phase.state === "paused" &&
-    !store.reopenedAt(phase.id) &&
+    !store.returning(phase.id) &&
+    !store.isQuitting() &&
     !plan?.stops.length &&
     (!newer || newer === phase.commit.sha || phase.newer === "finish-first") &&
     store.otherRollout(phase.commit.sha) === false
@@ -728,7 +734,10 @@ export function phaseViews(source: PhaseViewSource) {
     const key = phase && !open ? `${phase.id}:${phase.state}` : undefined;
     const kept = key && closed.get(key);
     if (kept) return kept;
-    const read = evidence();
+    const quitting = source.store.isQuitting();
+    const returning = source.store.returning(id);
+    const blocked = quitting || returning;
+    const read = blocked ? undefined : evidence();
     const model = read?.model;
     let plan: PhasePlan | undefined;
     let crons: readonly string[] | undefined;
@@ -736,7 +745,7 @@ export function phaseViews(source: PhaseViewSource) {
     let can = new Set<PhaseButton>();
     let merges: PhaseDraft | undefined;
     if (phase) {
-      ({ plan, crons } = source.project(read, phase));
+      if (!blocked) ({ plan, crons } = source.project(read, phase));
       const newer = read?.targetRead ? model?.target.sha : undefined;
       can = phaseActions(source.store, threadId, phase, plan, newer);
     } else {
@@ -799,14 +808,15 @@ export function phaseViews(source: PhaseViewSource) {
       ...(single && ["sent", "applied", "unknown"].includes(single) ? { single } : {}),
       scheduled: !!read && scheduledOnly(read, model?.forks ?? []),
       pending: phase?.state === "not-approved" || source.pendingCard(threadId),
+      quitting,
       sync: nextSync(crons, read?.now ?? new Date()),
       ...(readAt ? { readAt } : {}),
-      fast: !!read && source.needsRead(read),
+      fast: !quitting && (!!read || returning) && source.needsRead(read),
       history: history(threadId, phase?.id),
       clock: source.clock ?? hhmm,
     });
     const result = { view: shown, ...(plan ? { plan } : {}) };
-    if (key) closed.set(key, result);
+    if (key && !blocked) closed.set(key, result);
     return result;
   };
   const view = (threadId: string, sha: string) => snapshot(threadId, sha)?.view;

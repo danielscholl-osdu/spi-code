@@ -334,6 +334,8 @@ export function openThreadHost(options: ThreadHostOptions) {
         options.env.SPI_CODE_ROLLOUT_PHASES === "1" &&
         options.env.SPI_CODE_ROLLOUT_WAKE !== "0" &&
         !cardAbort.signal.aborted &&
+        !phaseStore.isQuitting() &&
+        !phaseStore.returning(phaseStore.latest(id)) &&
         options.copilotReady?.() === true &&
         engine.read(id).thread.scope === "template" &&
         phaseStore.threadMatches(id, commit),
@@ -446,12 +448,20 @@ export function openThreadHost(options: ThreadHostOptions) {
         marker: (service) => marker(evidence, service),
       });
     };
+    const phaseInterruption = (id: string) =>
+      phaseStore.isQuitting()
+        ? "SPI Code is quitting. Nothing more is sent."
+        : phaseStore.returning(phaseStore.latest(id))
+          ? "Read GitHub before continuing the rollout."
+          : undefined;
     const phaseOffer = (
       threadId: string,
       kind: PhaseStartCard["kind"],
       evidence: ReturnType<typeof latestPhase>,
     ) => {
       if (!phasesEnabled) return { refusal: "Rollout phases are disabled." } as const;
+      const blocked = phaseInterruption(threadId);
+      if (blocked) return { refusal: blocked } as const;
       if (kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
         return { refusal: "Rollout merges are disabled." } as const;
       if (kind === "deliver" && options.env.SPI_CODE_SYNC_TEMPLATE === "0")
@@ -519,9 +529,11 @@ export function openThreadHost(options: ThreadHostOptions) {
         const shown = views.snapshot(id, commit);
         const phaseId = shown?.view.phaseId ?? phaseStore.latest(id);
         const stored = phaseId ? phaseStore.readStored({ threadId: id, phaseId }).phase : undefined;
+        const blocked = phaseInterruption(id);
         return {
           ...shown,
           ...(stored ? { stored } : {}),
+          ...(blocked ? { blocked } : {}),
           ...(options.env.SPI_CODE_ROLLOUT === "0" ? { mergeDisabled: true as const } : {}),
         };
       },
@@ -990,8 +1002,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       reconcileRolloutPhases,
       needsRolloutRead: () => runner?.needsRead(latestPhase()) ?? false,
       async pauseRolloutForQuit() {
-        if (runner) return runner.pauseForQuit();
-        phaseStore.pauseSending();
+        const paused = runner?.pauseForQuit();
+        if (!paused) phaseStore.pauseSending();
+        if (phasesEnabled) engine.cancelHostTurns();
+        if (paused) return paused;
         options.onThreadsChanged?.();
       },
       cancelRolloutQuit() {
@@ -1001,6 +1015,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       rolloutPower(asleep: boolean) {
         phaseStore.power(asleep);
+        if (asleep && phasesEnabled) engine.cancelHostTurns();
         refreshPhaseSending();
         options.onThreadsChanged?.();
         if (!asleep) void options.requestSweep?.().catch(reportCardError);

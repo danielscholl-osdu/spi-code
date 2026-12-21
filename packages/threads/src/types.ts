@@ -207,7 +207,7 @@ export interface ThreadEngineOptions<Tool> {
   recoverDeletedThread?(id: string): void;
 }
 
-type InterruptionReason = "restart" | "shutdown";
+type InterruptionReason = "restart" | "shutdown" | "host-interrupted";
 type StopReason = "operator" | RuntimeStop["reason"];
 type CancelReason = InterruptionReason | StopReason | "turn-ended";
 

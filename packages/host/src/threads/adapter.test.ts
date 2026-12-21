@@ -2451,6 +2451,107 @@ it.each([
   }
 });
 
+it.each(["sleep", "quit"] as const)(
+  "cancels a running rollout report on %s without starting another",
+  async (interruption) => {
+    const { runtime, sessions } = recordedRuntime("wake", "operator");
+    const [wake, operator] = sessions;
+    if (!wake || !operator) throw new Error("Missing session fixture.");
+    const host = openThreadHost(rolloutAdapterOptions(runtime, { SPI_CODE_ROLLOUT_PHASES: "1" }));
+    try {
+      const id = host.engine.create({ scope: "template", rollout: phaseCommit.sha });
+      const draft = { ...phaseDraft, targets: [...phaseDraft.targets] };
+      const card = host.phases.raise(id, draft);
+      host.phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "You");
+      host.phases.note(card.id, "stop:first", "First stop.", "stop");
+      await wake.waitForSend();
+      const other = host.engine.create({ scope: "program" });
+      const sent = host.engine.send(other, { prompt: "Operator work." });
+      await operator.waitForSend();
+      operator.begin("operator");
+
+      if (interruption === "sleep") host.rolloutPower(true);
+      else await host.pauseRolloutForQuit();
+      expect(host.engine.eventsSince(id, 0)).toContainEqual(
+        expect.objectContaining({
+          type: "turn.finished",
+          outcome: "cancelled",
+          reason: "host-interrupted",
+        }),
+      );
+      await wake.waitForRelease();
+      await vi.waitFor(() => expect(host.engine.activeTurnCount()).toBe(1));
+      host.phases.note(card.id, "stop:interrupted", "Recorded while interrupted.", "stop");
+      if (interruption === "sleep") {
+        host.rolloutPower(false);
+        expect(host.phases.reopenedAt(card.id)).toBeDefined();
+        host.phases.note(card.id, "stop:returning", "Recorded while returning.", "stop");
+      }
+      expect(host.engine.eventsSince(id, 0).filter((e) => e.type === "turn.started")).toHaveLength(
+        1,
+      );
+      operator.finish("operator");
+      await expect(sent).resolves.toBe("completed");
+    } finally {
+      await host.stop();
+    }
+  },
+);
+
+it.each([
+  ["pending", "Reconnecting", "active"],
+  ["quitting", "SPI Code is quitting", "paused"],
+  ["quitting-with-card", "SPI Code is quitting", "not-approved"],
+  ["app-paused", "SPI Code was asleep", "paused"],
+] as const)("keeps rollout tools read-only while %s", async (situation, words, state) => {
+  const { runtime, sessions, open } = recordedRuntime("rollout");
+  const [session] = sessions;
+  if (!session) throw new Error("Missing session fixture.");
+  const minute = 60_000;
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const host = openThreadHost(rolloutAdapterOptions(runtime, { SPI_CODE_ROLLOUT_PHASES: "1" }));
+  try {
+    const id = host.engine.create({ scope: "template", rollout: phaseCommit.sha });
+    const draft = { ...phaseDraft, targets: [...phaseDraft.targets] };
+    const card = host.phases.raise(id, draft);
+    if (situation !== "quitting-with-card")
+      host.phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "You");
+    const sent = host.engine.send(id, { prompt: "What is the rollout doing?" });
+    await session.waitForSend();
+    session.begin("rollout");
+    if (situation === "quitting" || situation === "quitting-with-card")
+      await host.pauseRolloutForQuit();
+    else {
+      host.rolloutPower(true);
+      now += (situation === "app-paused" ? 31 : 5) * minute;
+      host.rolloutPower(false);
+      if (situation === "app-paused") host.phases.completeReturn(card.id, false);
+    }
+
+    for (const name of ["rollout_status", "start_delivery", "start_merge", "pause_rollout"]) {
+      const tool = open.mock.calls[0]?.[1].tools?.find((item) => item.name === name);
+      if (!tool?.handler) throw new Error(`Missing ${name}.`);
+      const result = await tool.handler(
+        {},
+        { sessionId: session.id, toolName: name, toolCallId: name, arguments: {} },
+      );
+      const answer = JSON.parse(String(result));
+      if (name === "pause_rollout" && situation === "app-paused") expect(answer).toContain(words);
+      else expect(answer).toMatchObject({ text: expect.stringContaining(words) });
+      if (name === "rollout_status") expect(answer).toMatchObject({ plan: "not read" });
+      expect(answer).not.toHaveProperty("card");
+    }
+    expect(host.phases.latest(id)).toBe(card.id);
+    expect(host.phases.read(card.id)?.state).toBe(state);
+    session.finish("rollout");
+    await expect(sent).resolves.toBe("completed");
+  } finally {
+    clock.mockRestore();
+    await host.stop();
+  }
+});
+
 it.each([
   { event: "delivery-all-approved", prefix: "the rollout reached a handover" },
   { event: "merge-finished", prefix: "the rollout reached a handover" },

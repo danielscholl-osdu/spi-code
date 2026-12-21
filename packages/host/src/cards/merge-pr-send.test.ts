@@ -58,6 +58,7 @@ import { phaseActions } from "../threads/rollout-phase-view.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { mergePrTool } from "../tools/merge-pr.js";
+import { rolloutHostFacts } from "../tools/rollout-phases.js";
 import { type PhaseEvidence, phaseEvidence } from "./phase-evidence.js";
 import { PhaseRunner } from "./phase-runner.js";
 import { PhaseStore } from "./phase-store.js";
@@ -580,6 +581,8 @@ async function mergeReadySweep(exec: Exec) {
 it.each([
   ["short sleep", 5, "active", undefined],
   ["long sleep", 31, "paused", "asleep"],
+  ["Copilot pause", 31, "paused", undefined],
+  ["operator pause", 31, "paused", undefined],
   ["wake only", 5, "active", undefined],
   ["two short sleeps", 10, "active", undefined],
   ["short crash", 3, "active", undefined],
@@ -644,6 +647,12 @@ it.each([
     const input = { threadId, phaseId: card.id, confirmation: `merge ${draft.targets.length}` };
     host.phases.decide(input, draft, "You");
     const phase = () => need(host.phases.read(card.id));
+    const actor =
+      kind === "Copilot pause" ? "Copilot" : kind === "operator pause" ? "You" : undefined;
+    if (actor) host.phases.operate("pause", { ...input, confirmation: "" }, actor);
+    const sidebar = () => host.rollouts(threadId).phase?.sidebar;
+    const attribution = actor === "Copilot" ? "Paused · by Copilot" : "Paused · by you";
+    if (actor) expect(sidebar()).toBe(attribution);
     if (kind === "short crash" || kind === "crossed sync" || kind === "quit and relaunch") {
       if (kind === "quit and relaunch") await host.pauseRolloutForQuit();
       await dispose?.();
@@ -675,24 +684,31 @@ it.each([
       expect(phaseActions(host.phases, threadId, phase(), undefined, undefined)).not.toContain(
         "resume",
       );
+    if (actor) expect(sidebar()).toBe(attribution);
     saved = sweep;
     await host.reconcileRolloutPhases();
     expect(host.phases.reopenedAt(card.id)).toBeUndefined();
     expect(phase().state).toBe(state);
+    if (actor) {
+      expect(sidebar()).toBe(attribution);
+      expect(host.phases.appPause(card.id)).toBeNull();
+    }
     if (reason) {
       expect(host.phases.appPause(card.id)).toEqual({ reason, ms: minutes * minute });
       expect(phaseActions(host.phases, threadId, phase(), undefined, undefined)).toContain(
         "resume",
       );
     }
-    const notes = host.engine
-      .eventsSince(threadId, 0)
-      .flatMap((event) =>
-        event.type === "thread.note" && event.text.startsWith("SPI Code last saw")
-          ? [event.text]
-          : [],
-      );
+    await host.reconcileRolloutPhases();
+    const notes = rolloutHostFacts(host.engine.eventsSince(threadId, 0))
+      .filter(({ text }) => text.startsWith("SPI Code last saw"))
+      .map(({ text }) => text);
     expect(notes).toHaveLength(1);
+    if (actor)
+      expect(rolloutHostFacts(host.engine.eventsSince(threadId, 0))).toContainEqual({
+        kind: "receipt",
+        text: `Paused by ${actor === "Copilot" ? "Copilot" : "you"}. Nothing more is sent.`,
+      });
     if (kind === "crossed sync") expect(notes[0]).toContain("scheduled runs and checks");
     if (kind === "unread schedule" || kind === "different schedules")
       expect(notes[0]).toContain("The scheduled sync could not be read.");

@@ -188,6 +188,7 @@ export class PhaseRefused extends Error {
 export class PhaseStore {
   private readFloor = -Infinity;
   private suspendedAt: number | undefined;
+  private quitting = false;
   private readonly quitPaused = new Set<string>();
 
   constructor(
@@ -779,6 +780,14 @@ export class PhaseStore {
     return this.suspendedAt === undefined && readAt >= this.readFloor;
   }
 
+  isQuitting() {
+    return this.quitting;
+  }
+
+  returning(id: string | undefined) {
+    return this.suspendedAt !== undefined || (id !== undefined && !!this.reopenedAt(id));
+  }
+
   private returned(
     kind: z.infer<typeof absenceRecord>["kind"],
     at: number,
@@ -921,6 +930,7 @@ export class PhaseStore {
 
   pauseSending(): void {
     if (!this.enabled) return;
+    this.quitting = true;
     this.journal.transactCards((emit) => {
       for (const row of this.rows()) {
         if (row.state !== "active" || !this.threadMatches(row.thread_id, row.commit_sha)) continue;
@@ -959,6 +969,7 @@ export class PhaseStore {
       }
     });
     this.quitPaused.clear();
+    this.quitting = false;
   }
 
   completeReturn(id: string, needsResume: boolean) {
