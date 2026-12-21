@@ -9,6 +9,7 @@ import {
   emptyFacts,
   type Facts,
   type FleetFacts,
+  factsSchema,
   fleetOf,
   type GithubFacts,
   parseRollout,
@@ -194,7 +195,17 @@ function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = captured.
   const lists = required(f.github.lists?.[repo]);
   lists.pastPrs = {
     read: { ...lists.pullRequests.read, object: `repos/${repo}/pulls?state=closed` },
-    data: { rows: [{ ...pr, mergedAt, mergeSha: sha }], total: 1 },
+    data: {
+      rows: [
+        {
+          ...pr,
+          mergedAt,
+          mergeSha: sha,
+          ...(pr.headMarker ? { templateCommit: pr.headMarker } : {}),
+        },
+      ],
+      total: 1,
+    },
   };
 }
 
@@ -823,10 +834,8 @@ describe("thread rollout boards", () => {
     past.read = { ...past.read, observedAt: old };
     const [, afterHistoryExpires] = f.project(first, context.fleet.forks, true);
     expect(afterHistoryExpires?.rows.find(({ repo }) => repo === conversion)).toMatchObject({
-      group: "Done",
-      verify: { text: "CI passed" },
-      merged: sha,
-      pr: { number: 85 },
+      group: "Not read",
+      verify: { text: "not read" },
     });
   });
 
@@ -858,6 +867,52 @@ describe("thread rollout boards", () => {
     expect(board?.onTarget).toBe(2);
   });
 
+  it("ties an old board to the template commit carried by its merge", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    const next = moveTarget(f);
+    const mergeA = "a1".padEnd(40, "5");
+    const mergeB = "b2".padEnd(40, "6");
+    const pastAt = "2026-01-01T00:00:00Z";
+    recordMerge(f, catalog, mergeA, pastAt);
+    const past = required(f.github.lists?.[catalog]?.pastPrs.data);
+    const firstMerge = required(past.rows[0]);
+    delete firstMerge.mergeSha;
+    past.rows.unshift({
+      ...firstMerge,
+      number: 4242,
+      mergedAt: captured.sweptAt,
+      mergeSha: mergeB,
+      templateCommit: next,
+    });
+    past.total = past.rows.length;
+    recordMain(f, catalog, mergeB, "completed", "success");
+    const [boardA] = f.project(first, context.fleet.forks, true, target);
+    expect(boardA?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Not read",
+      reason: "can't read CI",
+    });
+
+    required(f.github.repos[catalog]).marker = next;
+    const [boardB] = f.project(first, context.fleet.forks, true, next);
+    expect(boardB?.rows.find(({ repo }) => repo === catalog)).toMatchObject({ group: "Done" });
+  });
+
+  it("draws Not read when the merge's template commit was not read", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "completed", "success");
+    const past = required(f.github.lists?.[catalog]?.pastPrs.data);
+    delete required(past.rows[0]).templateCommit;
+    moveTarget(f);
+    const [board] = f.project(first, context.fleet.forks, true, target);
+    expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Not read",
+      reason: "can't read CI",
+    });
+  });
+
   it("draws Not read when the rollout's merge has no merge commit, never an earlier run", () => {
     const f = fixture();
     f.cards.length = 0;
@@ -873,6 +928,39 @@ describe("thread rollout boards", () => {
     const row = required(board?.rows.find(({ repo }) => repo === catalog));
     expect(row).toMatchObject({ group: "Not read", reason: "can't read CI" });
     expect(row.verify?.text).not.toBe("green");
+  });
+
+  it("restores an old sweep without a merge template commit and draws Not read", () => {
+    const f = fixture();
+    f.cards.length = 0;
+    recordMerge(f, catalog, mergeSha);
+    recordMain(f, catalog, mergeSha, "completed", "success");
+    const past = required(f.github.lists?.[catalog]?.pastPrs.data);
+    delete required(past.rows[0]).templateCommit;
+    const lists = required(f.github.lists?.[catalog]);
+    const restored = factsSchema.parse({
+      ...emptyFacts(),
+      github: {
+        data: {
+          lists: {
+            [catalog]: {
+              ...lists,
+              issues: { read: lists.pullRequests.read },
+              closedIssues: { read: lists.pullRequests.read },
+            },
+          },
+          repos: {},
+          planned: {},
+        },
+      },
+    });
+    lists.pastPrs = required(restored.github.data?.lists?.[catalog]?.pastPrs);
+    moveTarget(f);
+    const [board] = f.project(first, context.fleet.forks, true, target);
+    expect(board?.rows.find(({ repo }) => repo === catalog)).toMatchObject({
+      group: "Not read",
+      reason: "can't read CI",
+    });
   });
 
   it("draws a rollout thread's own commit after the target moves, never the current board", () => {

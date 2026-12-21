@@ -1,0 +1,22 @@
+{
+  "number": 94,
+  "title": "chore(template-sync): sync template updates (updated 2026-12-19)",
+  "url": "https://github.com/Azure/osdu-spi-crs-catalog/pull/94",
+  "createdAt": "2026-12-19T04:58:09Z",
+  "updatedAt": "2026-12-19T22:54:29Z",
+  "mergedAt": "2026-12-19T22:54:21Z",
+  "closedAt": "2026-12-19T22:54:21Z",
+  "headRefName": "template-sync/20261219-045805",
+  "baseRefName": "main",
+  "author": {
+    "login": "osdu-spi-automation"
+  },
+  "mergeCommit": {
+    "oid": "706dcda84944ea2b25fda5d88bea5b827d7715ad",
+    "file": {
+      "object": {
+        "text": "77e1a059ac7e9e433bc0d97409e54cfb040c0c65\n"
+      }
+    }
+  }
+}

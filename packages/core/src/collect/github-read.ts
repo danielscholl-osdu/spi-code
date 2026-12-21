@@ -44,7 +44,8 @@ const ISSUES = `issues(states: OPEN, first: 50, orderBy: {field: CREATED_AT, dir
 } }`;
 
 const PAST_PULLS = `pastPrs: pullRequests(states: [MERGED, CLOSED], first: ${PAST_PR_PAGE}, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
-  number title url createdAt updatedAt mergedAt closedAt headRefName baseRefName author { login } mergeCommit { oid }
+  number title url createdAt updatedAt mergedAt closedAt headRefName baseRefName author { login }
+  mergeCommit { oid file(path: "${MARKER_PATH}") { object { ... on Blob { text } } } }
 } }`;
 
 export const CLOSED_ISSUE_PAGE = 20;
@@ -328,6 +329,17 @@ function missingMarker(error: GqlError): boolean {
   if (error.type !== "NOT_FOUND" || !error.path) return false;
   const [, field, nodes, index, ref, target, file] = error.path;
   if (error.path.length === 2 && field === "marker") return true;
+  if (
+    error.path.length === 6 &&
+    field === "pastPrs" &&
+    nodes === "nodes" &&
+    typeof index === "number" &&
+    Number.isSafeInteger(index) &&
+    index >= 0 &&
+    ref === "mergeCommit" &&
+    target === "file"
+  )
+    return true;
   return error.path.length === 7 &&
     field === "pullRequests" && nodes === "nodes" &&
     typeof index === "number" && Number.isSafeInteger(index) && index >= 0 &&

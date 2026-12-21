@@ -102,6 +102,7 @@ const pastPrFact = z.object({
   closedAt: z.string().optional(),
   author: z.string().optional(),
   mergeSha: z.string().optional(),
+  templateCommit: z.string().optional(),
 });
 
 const pastIssueFact = z.object({

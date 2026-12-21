@@ -13,11 +13,25 @@ import {
 import { fleetOf, STACK_REPO } from "../../src/config";
 import { createContext } from "../../src/context";
 import { buildWork } from "../../src/model/work";
+import pastMerge from "../fixtures/github-past-merge-1220.json";
 import services from "../fixtures/rib-59d6895/services.json";
 
 const context = createContext({ fleet: fleetOf(services) });
 
 describe("GraphQL query", () => {
+  test("a captured merged template PR reads the marker at its merge commit", () => {
+    const repo = parseRepo({
+      nameWithOwner: "Azure/osdu-spi-crs-catalog",
+      url: "https://github.com/Azure/osdu-spi-crs-catalog",
+      pastPrs: { nodes: [pastMerge] },
+    });
+    expect(repo.pastPrs?.[0]).toMatchObject({
+      number: 94,
+      mergeSha: "706dcda84944ea2b25fda5d88bea5b827d7715ad",
+      templateCommit: "77e1a059ac7e9e433bc0d97409e54cfb040c0c65",
+    });
+  });
+
   test("the template's merged PRs keep their author and a fork reads its Sync Template schedule", () => {
     const facts = parseGithub(
       {
@@ -82,7 +96,10 @@ describe("GraphQL query", () => {
                 closedAt: "2026-09-30T01:33:00Z",
                 headRefName: "sync/upstream-20260930",
                 baseRefName: "fork_upstream",
-                mergeCommit: { oid: "a".repeat(40) },
+                mergeCommit: {
+                  oid: "a".repeat(40),
+                  file: { object: { text: `${"b".repeat(40)}\n` } },
+                },
               },
               {
                 number: 22,
@@ -119,8 +136,10 @@ describe("GraphQL query", () => {
       number: 21,
       head: "sync/upstream-20260930",
       mergeSha: "a".repeat(40),
+      templateCommit: "b".repeat(40),
     });
     expect(legal?.pastPrs?.[1]).not.toHaveProperty("mergeSha");
+    expect(legal?.pastPrs?.[1]).not.toHaveProperty("templateCommit");
     expect(legal?.pastIssues?.[0]).toMatchObject({ number: 9, labels: ["conflict"] });
     expect(legal?.releases).toBeUndefined();
   });

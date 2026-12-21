@@ -71,6 +71,7 @@ const missingMarker = {
   message: `Could not resolve file for path '${MARKER_PATH}'.`,
 };
 const headMarkerPath = ["pullRequests", "nodes", 0, "headRef", "target", "file"];
+const pastMarkerPath = ["pastPrs", "nodes", 0, "mergeCommit", "file"];
 
 async function replay(
   outputs: { stdout: string; stderr: string; exit: number }[],
@@ -107,7 +108,8 @@ describe("GraphQL query", () => {
       "main:.github/.template-sync-commit",
       "main:ops/environments/shared.yaml",
       "pastPrs: pullRequests(states: [MERGED, CLOSED]",
-      "author { login } mergeCommit { oid }",
+      "author { login }",
+      `mergeCommit { oid file(path: "${MARKER_PATH}") { object { ... on Blob { text } } } }`,
       "isMergeQueueEnabled mergeQueueEntry { id }",
       'labels: ["sync-failed","conflict","cascade-blocked","cascade-failed"]',
       'wf_refresh: object(expression: "main:.github/workflows/env-refresh.yml")',
@@ -207,6 +209,19 @@ it("keeps missing PR-head and main markers absent and the GitHub area fresh", as
           r_fork0: {
             nameWithOwner: "example/fork0",
             marker: null,
+            pastPrs: {
+              nodes: [
+                {
+                  number: 9,
+                  title: "Human change",
+                  url: "https://github.com/example/fork0/pull/9",
+                  createdAt: now,
+                  headRefName: "feature/change",
+                  baseRefName: "main",
+                  mergeCommit: { oid: "merge-sha", file: null },
+                },
+              ],
+            },
             pullRequests: {
               totalCount: 2,
               nodes: [
@@ -225,6 +240,7 @@ it("keeps missing PR-head and main markers absent and the GitHub area fresh", as
         [
           { ...missingMarker, path: ["r_fork0", "marker"] },
           { ...missingMarker, path: ["r_fork0", ...headMarkerPath] },
+          { ...missingMarker, path: ["r_fork0", ...pastMarkerPath] },
         ],
       ),
     ],
@@ -233,6 +249,7 @@ it("keeps missing PR-head and main markers absent and the GitHub area fresh", as
       const { facts, records } = await readGithub(gh, context(1), parseGithub);
       expect(facts.repos[TEMPLATE_REPO]?.prs[0]?.headMarker).toBeUndefined();
       expect(facts.repos["example/fork0"]?.marker).toBeUndefined();
+      expect(facts.repos["example/fork0"]?.pastPrs?.[0]).not.toHaveProperty("templateCommit");
       expect(facts.repos["example/fork0"]?.prs).toMatchObject([
         { number: 7, title: pr.title, headMarker: undefined },
         { number: 8, headMarker: "adopted" },

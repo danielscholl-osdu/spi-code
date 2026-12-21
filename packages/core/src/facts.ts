@@ -90,6 +90,7 @@ export interface PastPrFact {
   author?: string;
   // The merge commit a merged PR left on its base; the one a main run is matched to.
   mergeSha?: string;
+  templateCommit?: string;
 }
 
 export interface ClosedIssueFact extends IssueFact {

@@ -252,10 +252,20 @@ function binding(card: Card | undefined, name: string) {
   return card?.bindings.find((entry) => entry.name === name)?.value;
 }
 
-/** The template-sync PR a fork merged last; without its merge commit no earlier merge stands in. */
-function latestTemplateMerge(past: readonly PastPrFact[] | undefined) {
+function latestTemplateMerge(
+  past: readonly PastPrFact[] | undefined,
+  target: string,
+  history: string[],
+  main?: string,
+) {
   return past
-    ?.filter(({ head, mergedAt }) => head.startsWith("template-sync/") && mergedAt)
+    ?.filter(
+      ({ head, mergedAt, templateCommit }) =>
+        head.startsWith("template-sync/") &&
+        mergedAt &&
+        templateCommit &&
+        positionFor(target, templateCommit, history, main) === 0,
+    )
     .sort((a, b) => Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""))[0];
 }
 
@@ -493,6 +503,10 @@ export function projectRolloutBoards({
         const receipt = mergeCard?.state === "applied" ? mergeCard.outcome?.mergeSha : undefined;
         const pastList = github?.lists?.[repo]?.pastPrs;
         const past = pastList && fresh([pastList.read], now) ? pastList.data?.rows : undefined;
+        const mergePosition = (commit: string | undefined) =>
+          commit
+            ? positionFor(target, commit, history, typeof main === "string" ? main : undefined)
+            : undefined;
         const recorded =
           fork?.merged &&
           past?.find(
@@ -501,9 +515,13 @@ export function projectRolloutBoards({
         const confirmedReceipt =
           receipt &&
           past?.find((pr) => pr.number === number && pr.mergeSha === receipt && !!pr.mergedAt);
+        const receiptForTarget =
+          confirmedReceipt && mergePosition(confirmedReceipt.templateCommit) === 0
+            ? confirmedReceipt
+            : undefined;
         const confirms = primary
-          ? !!confirmedReceipt && recorded === confirmedReceipt
-          : !!confirmedReceipt;
+          ? !!receiptForTarget && recorded === receiptForTarget
+          : !!receiptForTarget;
         const repositoryRead = fresh(
           (sweep?.reads.github ?? []).filter(
             ({ source, object }) => source === "github" && object === repo,
@@ -520,10 +538,15 @@ export function projectRolloutBoards({
         const proof =
           onMarker && target !== current
             ? mainProof(
-                receipt ??
-                  (templateRow?.marker === target
-                    ? latestTemplateMerge(past)?.mergeSha
-                    : undefined),
+                templateRow?.marker === target
+                  ? (receiptForTarget?.mergeSha ??
+                      latestTemplateMerge(
+                        past,
+                        target,
+                        history,
+                        typeof main === "string" ? main : undefined,
+                      )?.mergeSha)
+                  : undefined,
                 sweep,
                 repo,
                 now,
