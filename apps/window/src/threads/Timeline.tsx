@@ -3,7 +3,7 @@
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/icons/Icon.js";
-import { clockTime } from "../time.js";
+import { Time } from "../time.js";
 import { CardResultRow, CardTimelineRow } from "./CardRows.js";
 import { elapsed } from "./entries.js";
 import { Markdown } from "./Markdown.js";
@@ -189,9 +189,7 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision, renderRollout 
     case "host":
       return (
         <p className="thread-host-note" data-kind={row.noteKind}>
-          <time dateTime={new Date(row.at).toISOString()}>
-            {clockTime(row.at, { hint: false })}
-          </time>
+          <Time at={row.at} hint={false} />
           <span className="thread-host-note-who">SPI Code</span>
           <span className="thread-host-note-text">{row.text}</span>
         </p>

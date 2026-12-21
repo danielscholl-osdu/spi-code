@@ -110,8 +110,7 @@ export function ThreadPage({ id }: { id: string }) {
     if (
       !isDraft &&
       summary?.status !== "Can't be read" &&
-      (entered ||
-        ((statusChanged || seen.current.id !== id) && sequence > seen.current.sequence))
+      (entered || ((statusChanged || seen.current.id !== id) && sequence > seen.current.sequence))
     ) {
       open(id, entered);
       seen.current = { id, sequence };
