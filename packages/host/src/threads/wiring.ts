@@ -429,7 +429,10 @@ export function openThreadHost(options: ThreadHostOptions) {
                 if (coveredMerge && !cardAbort.signal.aborted)
                   releaseCoveredMergeLanes(cards, coveredMerge);
               },
-              options.env.SPI_CODE_SYNC_TEMPLATE !== "0",
+              (kind) =>
+                kind === "merge"
+                  ? options.env.SPI_CODE_ROLLOUT !== "0"
+                  : options.env.SPI_CODE_SYNC_TEMPLATE !== "0",
             );
             if (!cardAbort.signal.aborted) settleEndedPhases();
           })
@@ -680,6 +683,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       phases: phaseStore,
       raisePhase(threadId: string, kind: PhaseStartCard["kind"]) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
+        if (kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
+          throw new Error("Rollout merges are disabled.");
         const last = phaseStore.latest(threadId);
         const closed = last && phaseStore.readStored({ threadId, phaseId: last }).phase;
         if (closed) {
@@ -701,6 +706,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       decidePhase(input: PhaseDecision) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
         const card = phaseStore.get(input.phaseId);
+        if (card?.kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
+          throw new Error("Rollout merges are disabled.");
         const sha = engine.read(input.threadId).thread.rollout;
         const evidence = latestPhase();
         const draft =

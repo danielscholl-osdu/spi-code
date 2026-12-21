@@ -411,6 +411,7 @@ const templateFacts = z.object({
           state: z.string(),
           reviewer: z.number().optional(),
           authorAssociation: z.string().optional(),
+          submittedAt: z.string().optional(),
         }))
         .optional(),
       checks: z

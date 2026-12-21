@@ -85,6 +85,7 @@ const proofReviewsSchema = z.array(z.object({
   headSha: z.string(),
   state: z.string(),
   reviewer: z.int().positive().optional(),
+  submittedAt: z.string().optional(),
   authorAssociation: z.string().optional(),
 }));
 const proofRunSchema = z.object({
@@ -858,14 +859,16 @@ async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: strin
           state: z.string(),
           user: z.object({ id: z.int().positive() }).nullish(),
           author_association: z.string().nullish(),
+          submitted_at: z.string().nullish(),
         }),
       ).parse(await gh.rest(`repos/${repo}/pulls/${pr.number}/reviews?per_page=100&page=1`));
       return {
-        value: raw.map(({ commit_id, state, user, author_association }) => ({
+        value: raw.map(({ commit_id, state, user, author_association, submitted_at }) => ({
           headSha: commit_id,
           state,
           ...(user ? { reviewer: user.id } : {}),
           ...(author_association ? { authorAssociation: author_association } : {}),
+          ...(submitted_at ? { submittedAt: submitted_at } : {}),
         })),
         ...(raw.length >= 100
           ? {

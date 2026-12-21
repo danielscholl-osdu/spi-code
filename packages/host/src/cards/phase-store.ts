@@ -34,6 +34,7 @@ import {
   type ToolOutputRedactor,
 } from "@spi-code/threads";
 import { z } from "zod";
+import { mergeArgv } from "./merge-pr-send.js";
 import { liveSingleCard } from "./store.js";
 
 type Journal = Pick<ThreadEngine<never>, "hasThread" | "list" | "transactCards">;
@@ -154,6 +155,8 @@ export class PhaseRefused extends Error {
 }
 
 export class PhaseStore {
+  private readonly reopened = new Map<string, { lastSeen: number; inFlight: number }>();
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly journal: Journal,
@@ -170,6 +173,20 @@ export class PhaseStore {
           .map(({ id }) => id),
       );
       for (const row of this.rows()) {
+        if (
+          enabled &&
+          row.approved_at !== null &&
+          (row.state === "active" || row.state === "paused") &&
+          this.card(row).kind === "merge" &&
+          journal.hasThread(row.thread_id)
+        ) {
+          this.reopened.set(row.id, {
+            lastSeen: row.last_seen_at,
+            inFlight: this.targets(row.id).filter(
+              ({ state }) => state === "sent" || state === "unknown",
+            ).length,
+          });
+        }
         if (!journal.hasThread(row.thread_id)) this.deleteThread(row.thread_id);
         else if (
           enabled &&
@@ -628,6 +645,20 @@ export class PhaseStore {
     return typeof data === "string" ? JSON.parse(data) : undefined;
   }
 
+  notedStops(id: string): string[] {
+    return this.db
+      .prepare(`
+      SELECT json_extract(data, '$.service') AS service FROM phase_receipts
+      WHERE phase_id = ? AND event GLOB 'stop:*' ORDER BY json_extract(data, '$.at'), event
+    `)
+      .all(id)
+      .flatMap(({ service }) => (typeof service === "string" ? [service] : []));
+  }
+
+  reopenedAt(id: string) {
+    return this.reopened.get(id);
+  }
+
   pauseSending(): void {
     if (!this.enabled) return;
     this.journal.transactCards((emit) => {
@@ -680,7 +711,9 @@ export class PhaseStore {
         this.card(row),
         done ? "done" : "finished",
         "SPI Code",
-        done ? "Rollout done." : undefined,
+        done && (this.card(row).kind !== "merge" || this.noteData(id, "merge-done") === undefined)
+          ? "Rollout done."
+          : undefined,
       );
     });
   }
@@ -747,7 +780,8 @@ export class PhaseStore {
           ? intent.tool !== "merge_pr" ||
             intent.mergePr?.repo !== merge.repo ||
             intent.mergePr.number !== merge.number ||
-            intent.mergePr.headSha !== merge.headSha
+            intent.mergePr.headSha !== merge.headSha ||
+            JSON.stringify(intent.argv) !== JSON.stringify(mergeArgv(intent.mergePr))
           : intent.tool !== "sync_template" ||
             !!intent.mergePr ||
             !deliverBoundTo(intent, target.repo))
@@ -764,7 +798,15 @@ export class PhaseStore {
   failBinding(id: string, service: string, reason: string): void {
     this.requireEnabled();
     this.journal.transactCards(() => {
-      if (!this.queued(id).some((target) => target.service === service))
+      const phase = this.read(id);
+      const card = this.get(id);
+      if (
+        !phase ||
+        !card ||
+        !this.threadMatches(card.threadId, phase.commit.sha) ||
+        (phase.state !== "active" && !(phase.kind === "merge" && phase.state === "paused")) ||
+        phase.ledger[service]?.state !== "pending"
+      )
         throw new Error("This phase cannot fail a binding for this target.");
       const outcome = CardOutcomeSchema.parse(this.safeValue({ reason }));
       this.db
@@ -788,6 +830,24 @@ export class PhaseStore {
       const intent = PhaseIntentSchema.parse(JSON.parse(row.intent_json ?? "null"));
       return row.state === "applied" && covered(row.fork, intent) ? [] : [row.fork];
     });
+  }
+
+  mergeAttempts(commit?: string) {
+    const rows = this.db
+      .prepare(`
+      SELECT t.* FROM phase_targets t JOIN phases p ON p.id = t.phase_id
+      WHERE json_extract(p.card_json, '$.kind') = 'merge'
+        AND (? IS NULL OR p.commit_sha = ? OR t.state IN ('sending', 'sent', 'unknown'))
+        AND t.state IN ('sending', 'sent', 'unknown', 'applied') AND t.intent_json IS NOT NULL
+    `)
+      .all(commit ?? null, commit ?? null) as TargetRow[];
+    return rows.map(({ phase_id: id, service, state, intent_json, outcome_json }) => ({
+      id,
+      service,
+      state,
+      intent: PhaseIntentSchema.parse(JSON.parse(intent_json ?? "null")),
+      outcome: outcome_json ? CardOutcomeSchema.parse(JSON.parse(outcome_json)) : undefined,
+    }));
   }
 
   unresolved() {
@@ -924,6 +984,13 @@ export class PhaseStore {
   }
 
   private emit(emit: Emit, card: PhaseStartCard, action: Action, by: string, note?: string): void {
+    if (card.kind === "merge" && action === "pause") {
+      const committed = this.targets(card.id).filter((row) =>
+        ["sending", "sent", "unknown"].includes(row.state),
+      ).length;
+      note = `${by === "SPI Code" ? "Paused after time away" : "Paused by you"}. Nothing more is sent.${committed ? ` ${committed} committed ${committed === 1 ? "merge is" : "merges are"} still read.` : ""}`;
+    }
+    if (card.kind === "merge" && action === "resume") note = "Resumed by you.";
     emit({ type: "phase.changed", phaseId: card.id, threadId: card.threadId, action, by }, note);
   }
 }

@@ -40,8 +40,8 @@ export async function reconcilePhases(
       if (!phase || !target || !intent)
         throw new Error("Committed rollout intent has no matching target.");
       if (intent.mergePr) {
-        const result = await observePhaseMerge(exec, intent.mergePr);
-        if (result && !signal.aborted) store.recordResult(phaseId, service, result);
+        const result = await observePhaseMerge(exec, intent, intent.mergePr);
+        if (!signal.aborted) store.recordResult(phaseId, service, result);
         continue;
       }
       const runUrl = intent.receipt?.runUrl;
@@ -120,9 +120,31 @@ export async function reconcilePhases(
     try {
       const phase = store.read(id);
       if (!phase) continue;
-      const { plan, stops } = project(evidence?.targetRead ? evidence : undefined, phase);
+      if (
+        evidence?.targetRead &&
+        phase.kind === "merge" &&
+        (phase.state === "active" || phase.state === "paused")
+      ) {
+        for (const { repo, service, number, headSha } of phase.targets) {
+          if (phase.ledger[service]?.state !== "pending") continue;
+          const fork = evidence.model?.forks.find((fork) => fork.repo === repo)?.phaseEvidence;
+          const pr = fork?.prsRead && fork.pr;
+          if (!pr || pr.number !== number || pr.headSha !== headSha) continue;
+          const reason =
+            fork.autoMerge === true
+              ? "auto-merge is on"
+              : pr.reviewDecision === "REVIEW_REQUIRED"
+                ? "approval no longer holds"
+                : pr.reviewDecision === "CHANGES_REQUESTED"
+                  ? "changes requested"
+                  : undefined;
+          if (reason) store.failBinding(id, service, reason);
+        }
+      }
+      const current = store.read(id) ?? phase;
+      const { plan, stops } = project(evidence?.targetRead ? evidence : undefined, current);
       store.updateStops(id, stops);
-      observe?.(evidence, phase, plan);
+      observe?.(evidence, current, plan);
       if (!evidence?.targetRead) continue;
       if (plan.gate?.code !== "newer-commit") store.retireTargets(id, plan.waiting);
       if (plan.word === "done" || plan.finished) store.finish(id, plan.word === "done");

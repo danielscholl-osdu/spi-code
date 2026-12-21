@@ -17,6 +17,7 @@ import {
   templateDispatchRunId,
   templatePosition,
 } from "@spi-code/core";
+import { pressedTemplateMerges } from "../sweep/template-dispatch.js";
 import type { SavedSweep } from "../threads/context/sweep.js";
 import type { PhaseDraft, PhaseStore } from "./phase-store.js";
 import type { CardStore } from "./store.js";
@@ -51,6 +52,7 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
     envelopeOf(areaReads, { now: +now, intervalMs: SWEEP_MS }).state === "fresh" &&
     (!currentScope || currentScope.templateMain === head);
   const env = model.stack.deployable.state;
+  let merges: ReturnType<typeof projectTemplateMerges> | undefined;
   return {
     model: model.rollout,
     source,
@@ -61,7 +63,7 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
       crons: facts.github.data?.repos[TEMPLATE_REPO]?.syncCrons,
       ...(currentScope ? { currentReadAt: currentScope.at, read: currentScope } : {}),
     },
-    merges: () => projectTemplateMerges(facts, context, reads, +now, model),
+    merges: () => (merges ??= projectTemplateMerges(facts, context, reads, +now, model)),
   } satisfies Omit<PhasePlanInput, "phase" | "otherRollout"> & {
     source: typeof source;
     merges: () => unknown;
@@ -69,6 +71,73 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
 }
 
 export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
+
+export function mergeFences(
+  evidence: PhaseEvidence,
+  store: PhaseStore,
+  cards: CardStore,
+  phase: Pick<StartedRolloutPhase, "commit"> & { id: string },
+  batch?: ReadonlySet<string>,
+  except?: string,
+) {
+  const forks = evidence?.model?.forks ?? [];
+  const pressed = pressedTemplateMerges(cards.listCards(), evidence?.source.facts.sweep?.at);
+  const phaseAttempts = store.mergeAttempts(phase.commit.sha).flatMap(({ id, intent, state }) => {
+    const target = intent.mergePr;
+    const fork = forks.find(({ repo }) => repo === target?.repo);
+    if (!target || !fork) return [];
+    return [
+      {
+        ...target,
+        service: fork.service,
+        covered:
+          state === "applied" &&
+          forkReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
+        inBatch: state === "applied" && id === phase.id && batch?.has(fork.service) === true,
+      },
+    ];
+  });
+  const singleAttempts = cards.listIntents().flatMap(({ card, intent, closedAs }) => {
+    const target = intent.mergePr;
+    const fork = forks.find(({ repo }) => repo === target?.repo);
+    if (
+      !fork ||
+      !target ||
+      card.id === except ||
+      card.tool !== "merge_pr" ||
+      closedAs === "not applied"
+    )
+      return [];
+    return [
+      {
+        ...target,
+        service: fork.service,
+        covered:
+          closedAs === "applied" &&
+          forkReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
+      },
+    ];
+  });
+  // Old single-fork merges are covered by history even when they predate this rollout.
+  return {
+    pressed,
+    mergeAttempts: [
+      ...phaseAttempts,
+      ...singleAttempts.filter(
+        ({ repo, number, covered }) =>
+          !covered ||
+          forks
+            .find((fork) => fork.repo === repo)
+            ?.phaseEvidence?.past?.some(
+              (pr) =>
+                pr.number === number &&
+                Date.parse(pr.mergedAt ?? "") >= Date.parse(phase.commit.at),
+            ) ||
+          pressed[repo] !== undefined,
+      ),
+    ],
+  };
+}
 
 export function forkReadAfter(
   evidence: PhaseEvidence,
@@ -229,6 +298,7 @@ export function currentPhasePlan(
   store: PhaseStore,
   charges: readonly string[] = [],
   singles?: ReadonlyMap<string, SingleDelivery>,
+  fences?: ReturnType<typeof mergeFences>,
 ) {
   const ledger = Object.assign(Object.create(null), phase.ledger) as Record<
     string,
@@ -328,7 +398,19 @@ export function currentPhasePlan(
         ? first
         : undefined,
   };
-  const model = evidence?.model;
+  const observed = evidence?.model;
+  const model =
+    observed && fences
+      ? {
+          ...observed,
+          forks: observed.forks.map((fork) => {
+            const mergePress = fences.pressed[fork.repo];
+            return mergePress && fork.phaseEvidence
+              ? { ...fork, phaseEvidence: { ...fork.phaseEvidence, mergePress } }
+              : fork;
+          }),
+        }
+      : observed;
   const proof = model?.phaseEvidence;
   const laneLoad = proof?.laneLoad;
   const occupied = new Set(
@@ -366,6 +448,7 @@ export function currentPhasePlan(
     schedule,
     otherRollout: reservationsRead ? store.otherRollout(phase.commit.sha) : "not-read",
     ...(singles ? { singleDeliveries: singles } : {}),
+    ...(fences ? { mergeAttempts: fences.mergeAttempts } : {}),
     phase: current,
   };
   const plan = planRolloutPhase(input);

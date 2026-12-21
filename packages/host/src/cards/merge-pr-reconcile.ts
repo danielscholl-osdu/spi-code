@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { stripVTControlCharacters } from "node:util";
-import type { CardIntent, CardOutcome } from "@spi-code/contracts";
+import type { CardIntent, CardOutcome, PhaseIntent } from "@spi-code/contracts";
 import type { Exec } from "@spi-code/core";
 import { z } from "zod";
 import type { CardStore } from "./store.js";
@@ -68,7 +68,7 @@ async function read<T>(exec: Exec, args: string[], schema: z.ZodType<T>): Promis
   }
 }
 
-function reportsMerge(intent: CardIntent, target: MergeTarget): boolean {
+function reportsMerge(intent: Pick<CardIntent, "receipt">, target: MergeTarget): boolean {
   const { receipt } = intent;
   if (receipt?.exitCode !== 0 || !receipt.output) return false;
   const prefix = `✓ merged pull request ${target.repo.toLowerCase()}#${target.number} (`;
@@ -116,24 +116,49 @@ async function readPullState(exec: Exec, { repo, number }: MergeTarget) {
   return pr;
 }
 
-export async function observePhaseMerge(exec: Exec, target: MergeTarget) {
-  const pr = await readPullState(exec, target);
-  if (!pr) return;
-  if (pr.state === "CLOSED" && !pr.mergeCommit)
+export async function observePhaseMerge(exec: Exec, intent: PhaseIntent, target: MergeTarget) {
+  const observation = await observe(exec, intent, target, true);
+  if ("outcome" in observation) {
+    const { outcome, kind } = observation;
+    return kind === "applied"
+      ? { state: "applied" as const, outcome }
+      : {
+          state: "failed" as const,
+          outcome: { ...outcome, reason: outcome.reason ?? "Merge not applied." },
+        };
+  }
+  if (observation.kind === "closed" || (observation.kind === "open" && observation.moved))
     return {
       state: "failed" as const,
-      outcome: { reason: "Pull request closed without merging." },
+      outcome: {
+        reason:
+          observation.kind === "closed"
+            ? "Pull request closed without merging."
+            : "Pull request head changed.",
+      },
     };
-  if (pr.headRefOid !== target.headSha)
-    return { state: "failed" as const, outcome: { reason: "Pull request head changed." } };
-  if (pr.state === "MERGED" && pr.mergeCommit)
-    return { state: "applied" as const, outcome: { mergeSha: pr.mergeCommit.oid } };
+  return {
+    state: "unknown" as const,
+    outcome: {
+      reason:
+        observation.kind === "unknown"
+          ? observation.reason
+          : "Pull request still reads open at the approved head. Merge not confirmed.",
+    },
+  };
 }
 
-async function observe(exec: Exec, intent: CardIntent, target: MergeTarget): Promise<Observation> {
+async function observe(
+  exec: Exec,
+  intent: Pick<CardIntent, "accountId" | "receipt">,
+  target: MergeTarget,
+  phase = false,
+): Promise<Observation> {
   const { repo, number, headSha } = target;
   const pr = await readPullState(exec, target);
   if (!pr) return unknown("Pull request not read.");
+  if (phase && pr.mergeQueueEntry) return unknown("Pull request is in the merge queue.");
+  if (phase && pr.autoMergeRequest) return unknown("Pull request has auto-merge enabled.");
   if (pr.state === "CLOSED") {
     if (pr.mergeCommit) return unknown("Closed pull request reported a merge commit.");
     return { kind: "closed" };

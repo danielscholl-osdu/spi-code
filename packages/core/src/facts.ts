@@ -405,7 +405,7 @@ export interface TemplateProofFact {
     strict: boolean;
     requiredChecks: TemplateRequiredCheck[];
   };
-  reviews?: { headSha: string; state: string; reviewer?: number; authorAssociation?: string }[];
+  reviews?: { headSha: string; state: string; reviewer?: number; authorAssociation?: string; submittedAt?: string }[];
   checks?: {
     runs: {
       context: string;

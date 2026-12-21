@@ -257,7 +257,10 @@ it.each(["open", "closed", "changed", "merged", "unread"] as const)(
       ...(observation === "merged" ? { outcome: { mergeSha } } : {}),
     });
     expect(!!recovered.reservation(repo)).toBe(state === "unknown");
-    expect(calls).toEqual(["graphql"]);
+    expect(calls[0]).toBe("graphql");
+    expect(calls.slice(1).sort()).toEqual(
+      observation === "merged" ? [restPull, restCommit].sort() : [],
+    );
   },
 );
 

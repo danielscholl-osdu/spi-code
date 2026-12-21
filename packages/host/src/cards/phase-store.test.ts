@@ -2255,6 +2255,7 @@ it("keeps the merge batch waiting after an applied merge not yet seen by the rea
     ...intent,
     tool: "merge_pr",
     mergePr: { repo: targets[0].repo, number: 1, headSha: baseline, baseSha: baseline },
+    argv: ["pr", "merge", "1", "-R", targets[0].repo, "--merge", "--match-head-commit", baseline],
   });
   phases.recordResult(card.id, "search", { state: "applied" });
   const old = evidence(
@@ -2276,6 +2277,86 @@ it("keeps the merge batch waiting after an applied merge not yet seen by the rea
   );
   expect(plan.finished).toBe(false);
 });
+
+it.each(["sent", "applied", "unknown", "single-fork"] as const)(
+  "fences a new Merge phase on a %s merge outside its named targets",
+  async (state) => {
+    const { engine, phases, cards } = await open();
+    const threadId = thread(engine);
+    const [first, second] = merge;
+    if (!first || !second) throw new Error("Missing merge targets.");
+    const mergePr = { repo: targets[0].repo, number: 1, headSha: baseline, baseSha: baseline };
+    const argv = [
+      "pr",
+      "merge",
+      "1",
+      "-R",
+      mergePr.repo,
+      "--merge",
+      "--match-head-commit",
+      baseline,
+    ];
+    if (state === "single-fork") {
+      const card = cards.raise({
+        threadId: engine.create({ scope: "program" }),
+        tool: "merge_pr",
+        tier: "change",
+        target: { repo: mergePr.repo, label: "search" },
+        args: { number: 1 },
+        bindings: [],
+      });
+      if (!card.raised) throw new Error("Missing single-fork card.");
+      cards.register("merge_pr", (_, writes) => {
+        writes.record({ argv, bindings: [], mergePr, accountId: "123" });
+        writes.executing();
+        writes.close({
+          state: "applied",
+          outcome: {
+            mergeSha: "d".repeat(40),
+            mergedAt: stamp(Date.now()),
+          },
+        });
+      });
+      await cards.decide({
+        threadId: card.card.threadId,
+        cardId: card.card.id,
+        decision: "approve",
+      });
+    } else {
+      const draft = { kind: "merge" as const, commit, targets: [first] };
+      const phase = phases.raise(threadId, draft);
+      phases.decide({ threadId, phaseId: phase.id, confirmation: "merge 1" }, draft, "You");
+      phases.recordIntent(phase.id, "search", {
+        ...intent,
+        intentAt: now,
+        tool: "merge_pr",
+        mergePr,
+        argv,
+      });
+      phases.recordResult(phase.id, "search", {
+        state,
+        ...(state === "sent" ? { receipt: { exitCode: 0, sendEndedAt: now } } : {}),
+      });
+      phases.finish(phase.id, false);
+    }
+    const draft = { kind: "merge" as const, commit, targets: [second] };
+    const phase = phases.raise(threadId, draft);
+    phases.decide({ threadId, phaseId: phase.id, confirmation: "merge 1" }, draft, "You");
+    const older = evidence(
+      [
+        firstGreen,
+        fork(targets[0]),
+        fork(targets[1], { pr: openPr(targets[1].repo, 2, "1".repeat(40)) }),
+      ],
+      now - 60_000,
+      now - 59_000,
+    );
+    const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+    expect(runner.view(older, storedPhase(phases, phase.id)).plan.waiting).toContainEqual(
+      expect.objectContaining({ target: merge[1], reason: { code: "batch", forks: ["search"] } }),
+    );
+  },
+);
 
 it.each([commit, newer])(
   "raises the original stop and clears its unnamed hold in rollout $label",

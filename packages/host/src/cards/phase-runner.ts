@@ -4,16 +4,19 @@
 import type { Card } from "@spi-code/contracts";
 import { carriesTemplateTarget, type Exec, type PhasePlan, prVerdict } from "@spi-code/core";
 import { z } from "zod";
+import { observePhaseMerge } from "./merge-pr-reconcile.js";
+import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
 import {
   currentPhasePlan,
   forkReadAfter,
+  mergeFences,
   type PhaseEvidence,
   singleDeliveries,
 } from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
 import type { PhaseStore } from "./phase-store.js";
 import type { CardStore } from "./store.js";
-import { readTemplateMain } from "./sync-template-bindings.js";
+import { commitSha, readTemplateMain } from "./sync-template-bindings.js";
 import { bindSyncTemplate, dispatchSyncTemplate, SEND_TIMEOUT_MS } from "./sync-template-send.js";
 import {
   bindingExec,
@@ -130,12 +133,29 @@ export class PhaseRunner {
   ) {}
 
   charges(evidence: PhaseEvidence) {
-    return this.phases.deliveryCharges((repo, intent) =>
+    const deliveries = this.phases.deliveryCharges((repo, intent) =>
       forkReadAfter(evidence, repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
     );
+    return [
+      ...deliveries,
+      ...this.phases.mergeAttempts().flatMap(({ intent, state }) => {
+        const repo = intent.mergePr?.repo;
+        return repo &&
+          (state !== "applied" ||
+            !forkReadAfter(evidence, repo, intent.receipt?.sendEndedAt ?? intent.intentAt))
+          ? [repo.toLowerCase()]
+          : [];
+      }),
+    ];
   }
 
-  view(evidence: PhaseEvidence, phase: Phase, charges: readonly string[] = [], except?: string) {
+  view(
+    evidence: PhaseEvidence,
+    phase: Phase,
+    charges: readonly string[] = [],
+    except?: string,
+    batch?: ReadonlySet<string>,
+  ) {
     const singles = singleDeliveries(
       evidence,
       phase,
@@ -143,15 +163,30 @@ export class PhaseRunner {
       this.cards,
       except,
     );
-    return currentPhasePlan(evidence, phase, this.phases, charges, singles);
+    return currentPhasePlan(
+      evidence,
+      phase,
+      this.phases,
+      charges,
+      singles,
+      phase.kind === "merge"
+        ? mergeFences(evidence, this.phases, this.cards, phase, batch, except)
+        : undefined,
+    );
   }
 
-  private plan(evidence: PhaseEvidence, phase: Phase, except?: string) {
+  private plan(
+    evidence: PhaseEvidence,
+    phase: Phase,
+    except?: string,
+    batch?: ReadonlySet<string>,
+  ) {
     return this.view(
       evidence,
       phase,
       [...this.cards.laneCharges(), ...this.charges(evidence)],
       except,
+      batch,
     ).plan;
   }
 
@@ -167,9 +202,9 @@ export class PhaseRunner {
       !this.signal.aborted &&
       this.phases.livePhases().some(({ id }) => {
         const phase = this.phases.read(id);
-        if (!phase?.authorization || phase.kind !== "deliver" || phase.state !== "active")
-          return false;
-        return this.plan(evidence, phase).word === "delivering";
+        if (!phase?.authorization || phase.state !== "active") return false;
+        const { word } = this.plan(evidence, phase);
+        return word === "delivering" || word === "merging";
       });
     if (active === this.active) return;
     this.active = active;
@@ -188,9 +223,9 @@ export class PhaseRunner {
         Promise.allSettled(this.inFlight),
         new Promise<void>((resolve) => {
           timer = setTimeout(() => {
-            console.warn("Quitting before Sync Template confirmed its result.");
+            console.warn("Quitting before the rollout send confirmed its result.");
             resolve();
-          }, SEND_TIMEOUT_MS + 1_000);
+          }, Math.max(SEND_TIMEOUT_MS, MERGE_SEND_TIMEOUT_MS) + 1_000);
         }),
       ]);
     } finally {
@@ -199,8 +234,12 @@ export class PhaseRunner {
   }
 
   observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
-    if (!phase.authorization || phase.kind !== "deliver") return;
+    if (!phase.authorization) return;
     this.sendNotes(phase);
+    if (phase.kind === "merge") {
+      this.observeMerge(evidence, phase, plan);
+      return;
+    }
     const failed: string[] = [];
     let singleFailure: string | undefined;
     for (const { service } of phase.targets) {
@@ -331,6 +370,10 @@ export class PhaseRunner {
   }
 
   private sendNotes(phase: Phase) {
+    if (phase.kind === "merge") {
+      this.mergeSendNotes(phase);
+      return;
+    }
     const batches = new Map<string, { first: number; forks: string[] }>();
     for (const { service } of phase.targets) {
       const attempt = this.phases.attempt(phase.id, service);
@@ -362,6 +405,213 @@ export class PhaseRunner {
             ? `Sent Sync Template to ${names[0]}${i === 0 && forks.length === 1 ? ", alone" : ""}.`
             : `Sent the next ${names.length}: ${names.join(", ")}.`;
         },
+      );
+    }
+  }
+
+  private mergeLeftOut(id: string, service: string, reason: string) {
+    this.phases.note(
+      id,
+      `left-out:${service}`,
+      `${service} left out: ${reason.replace(/\.+$/u, "")}.`,
+    );
+  }
+
+  private mergeSendNotes(phase: Extract<Phase, { kind: "merge" }>) {
+    const batches = new Map<
+      string,
+      { first: number; forks: Map<string, string>; alone: boolean }
+    >();
+    for (const { service, number } of phase.targets) {
+      const attempt = this.phases.attempt(phase.id, service);
+      if (attempt?.state !== "applied" || !attempt.intent) continue;
+      const { intent, outcome } = attempt;
+      const source = outcome?.merge?.source;
+      if (source !== "receipt") {
+        const by = outcome?.merge?.mergedBy.login;
+        this.phases.note(
+          phase.id,
+          `merged:${service}`,
+          source === "outside" && by
+            ? `${service} #${number} was merged on GitHub by @${by}.`
+            : `${service} #${number} was read as merged on GitHub.`,
+        );
+        continue;
+      }
+      const read = intent.bindings.find(({ name }) => name === "rolloutRead")?.value;
+      if (typeof read !== "string") continue;
+      const batch = batches.get(read) ?? {
+        first: intent.intentAt,
+        forks: new Map<string, string>(),
+        alone: intent.bindings.some(({ name, value }) => name === "rolloutFirst" && value === true),
+      };
+      batch.forks.set(`merged:${service}`, `${service} #${number}`);
+      batch.first = Math.min(batch.first, intent.intentAt);
+      batches.set(read, batch);
+    }
+    for (const { forks, alone } of [...batches.values()].sort((a, b) => a.first - b.first)) {
+      this.phases.note(phase.id, [...forks.keys()], (fresh) => {
+        const labels = fresh.flatMap((key) => forks.get(key) ?? []);
+        return labels.length === 1
+          ? `Merged ${labels[0]}${alone ? ", alone" : ""}.`
+          : `Merged the next ${labels.length}: ${labels.join(", ")}.`;
+      });
+    }
+  }
+
+  private observeMerge(
+    evidence: PhaseEvidence,
+    phase: Extract<Phase, { kind: "merge" }>,
+    plan: PhasePlan,
+  ) {
+    if (!evidence?.targetRead) return;
+    const { id } = phase;
+    if (
+      plan.counts.open > 0 &&
+      plan.counts.open === plan.counts.named &&
+      plan.counts.notRead === 0 &&
+      plan.counts.approved === plan.counts.open &&
+      phase.targets.every(({ service }) => phase.ledger[service]?.state === "pending")
+    ) {
+      const { open } = plan.counts;
+      this.phases.note(
+        id,
+        "all-approved",
+        open === 1
+          ? "The pull request is approved on GitHub."
+          : `All ${open} pull requests are approved on GitHub.`,
+      );
+    }
+    const reopened = this.phases.reopenedAt(id);
+    if (reopened && +evidence.now > reopened.lastSeen) {
+      const { lastSeen, inFlight } = reopened;
+      this.phases.note(
+        id,
+        `reopened:${lastSeen}`,
+        `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was closed.${inFlight ? ` ${plural(inFlight, "committed merge")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}`,
+      );
+    }
+    for (const target of phase.targets) {
+      const attempt = this.phases.attempt(id, target.service);
+      if (attempt?.state === "failed" && attempt.outcome?.reason)
+        this.mergeLeftOut(id, target.service, attempt.outcome.reason);
+    }
+    for (const { target, retire, reason } of plan.waiting) {
+      const why =
+        retire ??
+        (plan.finished && phase.ledger[target.service]?.state === "pending" ? reason : undefined);
+      if (!why || phase.ledger[target.service]?.state === "left-out") continue;
+      const text =
+        why.code === "new-head"
+          ? `pull request head changed to ${why.headSha.slice(0, 7)}`
+          : why.code === "other-commit"
+            ? `on ${why.marker.slice(0, 7)}, not ${phase.commit.sha.slice(0, 7)}`
+            : why.code === "closed"
+              ? "pull request closed without merging"
+              : why.code === "merged"
+                ? "already merged on GitHub"
+                : waitWords(why);
+      this.mergeLeftOut(id, target.service, text);
+    }
+    const settled = plan.mainSettled.filter(
+      ({ service }) =>
+        phase.targets.some((target) => target.service === service) &&
+        phase.ledger[service]?.state === "applied",
+    );
+    for (const stop of phase.stops ?? []) {
+      if (stop.code !== "main-failed" || plan.stops.some(({ id }) => id === stop.id)) continue;
+      const onMain = evidence.model?.forks.find(({ repo }) => repo === stop.repo)?.settle;
+      if (onMain?.state === "settled" && onMain.how === "green" && onMain.run?.id === stop.run)
+        this.phases.note(
+          id,
+          [`cleared:${stop.id}`, `main:${stop.service}`],
+          `${stop.service}'s re-run of its merge commit passed CI on main. The stop is cleared.`,
+        );
+    }
+    for (const how of ["green", "unvalidated"] as const) {
+      const services = settled.filter((row) => row.how === how).map(({ service }) => service);
+      this.phases.note(
+        id,
+        services.map((name) => `main:${name}`),
+        (fresh) => {
+          const named = fresh.map((key) => key.slice("main:".length)).join(", ");
+          return how === "green"
+            ? `${named} passed CI on main.`
+            : `${named} settled on main without a CI run; the change did not match its workflow paths.`;
+        },
+      );
+    }
+    this.scheduleNotes(evidence, phase, plan);
+    if (plan.gate?.code === "newer-commit") {
+      const { sha } = plan.gate;
+      this.phases.note(
+        id,
+        `newer:${sha}`,
+        `${sha.slice(0, 7)} is on osdu-spi main. Paused: nothing more is sent.`,
+        "stop",
+      );
+      return;
+    }
+    if (plan.gate?.code === "stopped") {
+      const waiting = phase.targets.filter(({ service, repo, number, headSha }) => {
+        const fork = evidence.model?.forks.find((row) => row.repo === repo)?.phaseEvidence;
+        return (
+          phase.ledger[service]?.state === "pending" &&
+          fork?.prsRead &&
+          fork.pr?.number === number &&
+          fork.pr.headSha === headSha &&
+          fork.pr.reviewDecision === "APPROVED" &&
+          fork.autoMerge === false
+        );
+      }).length;
+      for (const stop of plan.gate.stops) {
+        const word =
+          stop.code === "main-failed" ? `${stopWords(stop)} after its merge` : stopWords(stop);
+        const rest = waiting
+          ? ` ${plural(waiting, "approved pull request")} ${waiting === 1 ? "waits" : "wait"}.`
+          : "";
+        this.phases.note(
+          id,
+          `stop:${stop.id}`,
+          `${word}. Paused: nothing more is sent.${rest}`,
+          "stop",
+          { service: stop.service, at: stop.at },
+        );
+      }
+      return;
+    }
+    if (!plan.finished && plan.word !== "done") return;
+    const { green, taking, toReview, merged, approved } = plan.counts;
+    if (plan.word === "done") {
+      const sha = phase.commit.sha.slice(0, 7);
+      const stops = this.phases.notedStops(id);
+      const after = stops.length
+        ? `, after ${plural(stops.length, "stop")} on ${[...new Set(stops)].join(", ")}`
+        : "";
+      this.phases.note(
+        id,
+        "merge-done",
+        `Rollout done. ${green === 1 ? "1 fork is" : `All ${green} forks are`} ${merged === green ? "merged and " : ""}green on ${sha}${after}.`,
+        "done",
+        {},
+      );
+    } else if (plan.word === "reviews") {
+      const merged = settled.length;
+      const open = approved
+        ? ` ${plural(approved, "approved pull request")} ${approved === 1 ? "is" : "are"} still open.`
+        : "";
+      this.phases.note(
+        id,
+        "merge-finished",
+        `Merge phase ended. ${plural(merged, "pull request")} ${merged === 1 ? "is" : "are"} merged and green. ${toReview} left to review.${open}`,
+        "done",
+      );
+    } else if (plan.word === "held") {
+      this.phases.note(
+        id,
+        "merge-held",
+        `Nothing more can be merged. ${green} of ${taking} green on ${phase.commit.sha.slice(0, 7)}.`,
+        "done",
       );
     }
   }
@@ -462,7 +712,7 @@ export class PhaseRunner {
     if (!this.phases.enabled) return false;
     return this.phases.livePhases().some(({ id }) => {
       const phase = this.phases.read(id);
-      if (!phase?.authorization || phase.kind !== "deliver") return false;
+      if (!phase?.authorization) return false;
       const { word, gate } = this.plan(evidence, phase);
       return (
         word === "reviews" ||
@@ -481,34 +731,58 @@ export class PhaseRunner {
     }
     for (const { id } of this.phases.livePhases()) {
       const phase = this.phases.read(id);
-      if (
-        !phase?.authorization ||
-        phase.kind !== "deliver" ||
-        (phase.state !== "active" && phase.state !== "paused")
-      )
-        continue;
-      const gate = this.plan(evidence, phase, card.id).gate;
+      if (!phase?.authorization || (phase.state !== "active" && phase.state !== "paused")) continue;
+      const control = this.plan(evidence, phase, card.id);
+      const { gate } = control;
       if (gate && gate.code !== "inactive") return `Not now: ${waitWords(gate)}.`;
       if (phase.state === "paused") return "Not now: the rollout is paused.";
-      if (card.tool !== "sync_template") continue;
+      if (card.tool !== "merge_pr" && card.tool !== "sync_template") continue;
       const fork = evidence?.model?.forks.find(({ repo }) => repo === card.target.repo);
       if (!fork) return "Not now: SPI Code couldn't read this fork.";
       const { service, repo } = fork;
+      const binding = card.tool === "merge_pr" ? mergeBinding(card) : undefined;
+      if (card.tool === "merge_pr" && !binding)
+        return "Not now: SPI Code couldn't read this pull request's bindings.";
+      if (phase.kind === "merge" && !binding) {
+        if (control.firstPending && service !== control.firstPending)
+          return `Not now: ${control.firstPending} must go first.`;
+        if (control.mergeBatch.length)
+          return `Not now: the rollout is waiting for ${control.mergeBatch.join(", ")}.`;
+      }
+      const ledger = {
+        ...Object.fromEntries(
+          Object.entries(phase.ledger).map(([name, entry]) => [
+            name,
+            entry?.state === "pending" ? { state: "left-out" as const } : entry,
+          ]),
+        ),
+        [service]: { state: "pending" as const },
+      };
       const plan = this.plan(
         evidence,
-        {
-          ...phase,
-          targets: [...phase.targets.filter((t) => t.service !== service), { service, repo }],
-          ledger: {
-            ...Object.fromEntries(
-              Object.entries(phase.ledger).map(([name, entry]) => [
-                name,
-                entry?.state === "pending" ? { state: "left-out" } : entry,
-              ]),
-            ),
-            [service]: { state: "pending" },
-          },
-        },
+        binding
+          ? {
+              ...phase,
+              ledger,
+              kind: "merge",
+              targets: [
+                ...(phase.kind === "merge"
+                  ? phase.targets.filter((t) => t.service !== service)
+                  : []),
+                { service, ...binding },
+              ],
+            }
+          : {
+              ...phase,
+              ledger,
+              kind: "deliver",
+              targets: [
+                ...(phase.kind === "deliver"
+                  ? phase.targets.filter((t) => t.service !== service)
+                  : []),
+                { service, repo },
+              ],
+            },
         card.id,
       );
       if (plan.send.some((target) => target.service === service)) continue;
@@ -520,7 +794,7 @@ export class PhaseRunner {
   async afterRead(
     latest: () => PhaseEvidence,
     reconcileCards?: () => Promise<void>,
-    allowSend = true,
+    allowSend: boolean | ((kind: Phase["kind"]) => boolean) = true,
   ) {
     if (!this.phases.enabled || this.signal.aborted) return;
     const reconciled = await withTemplateAdmission(this.cards, async () => {
@@ -539,24 +813,66 @@ export class PhaseRunner {
     if (!latest() || this.signal.aborted || this.quitting) return;
     try {
       await this.cards.wakeWaiting(this.signal);
-      if (allowSend) await this.send(latest, reconciled);
+      if (allowSend)
+        await this.send(
+          latest,
+          reconciled,
+          typeof allowSend === "function" ? allowSend : () => true,
+        );
     } finally {
       this.refreshSending(latest());
     }
   }
 
   private dispatch(
-    id: string,
+    phase: Phase,
     { repo, service }: Phase["targets"][number],
     intent: Extract<TemplateWriteBinding, { kind: "holds" }>["intent"],
     now: () => number,
   ) {
+    const { id } = phase;
     let done!: () => void;
     const tracked = new Promise<void>((resolve) => {
       done = resolve;
     });
     this.inFlight.add(tracked);
     const task = (async () => {
+      if (phase.kind === "merge" && intent.mergePr) {
+        let response: Awaited<ReturnType<typeof sendMergePr>>;
+        try {
+          response = await sendMergePr(this.exec, intent.argv, now);
+        } catch (error) {
+          console.error("Could not confirm the rollout merge command.", error);
+          response = { receipt: { exitCode: null } };
+        }
+        const { receipt, refusal } = response;
+        this.phases.recordResult(id, service, {
+          receipt,
+          state: refusal ? "failed" : receipt.exitCode === 0 ? "sent" : "unknown",
+          ...(refusal ? { outcome: { reason: refusal } } : {}),
+        });
+        this.inFlight.delete(tracked);
+        done();
+        if (refusal) {
+          this.mergeLeftOut(id, service, refusal);
+          this.changed();
+          return false;
+        }
+        const stored = this.phases.attempt(id, service)?.intent;
+        if (!stored || this.signal.aborted || this.quitting) {
+          this.changed();
+          return false;
+        }
+        const result = await observePhaseMerge(this.exec, stored, intent.mergePr);
+        if (this.signal.aborted) return false;
+        if (
+          this.phases.attempt(id, service)?.state === "sent" ||
+          this.phases.attempt(id, service)?.state === "unknown"
+        )
+          this.phases.recordResult(id, service, result);
+        this.changed();
+        return result.state === "applied";
+      }
       const result = await dispatchSyncTemplate(this.exec, intent.argv, repo, now);
       this.phases.recordResult(id, service, {
         state:
@@ -570,6 +886,7 @@ export class PhaseRunner {
         if (phase) this.sendNotes(phase);
       }
       this.changed();
+      return false;
     })();
     const settled = () => {
       this.inFlight.delete(tracked);
@@ -579,20 +896,77 @@ export class PhaseRunner {
     return task;
   }
 
-  private async send(latest: () => PhaseEvidence, reconciled: ReadonlySet<string>) {
+  private bindMerge(
+    phase: Phase,
+    target: Phase["targets"][number],
+    evidence: NonNullable<PhaseEvidence>,
+    exec: Exec,
+    read: string,
+    alone: boolean,
+  ): Promise<TemplateWriteBinding> {
+    const { repo } = target;
+    if (!phase.authorization || !("number" in target))
+      throw new Error("Merge target has no approved head.");
+    const proof = evidence.merges();
+    const row = proof.pullRequests.find((row) => row.repo === repo && row.number === target.number);
+    const base = commitSha.safeParse(row?.evidence.baseSha);
+    const marker = commitSha.safeParse(row?.templateCommit);
+    if (proof.forksNotRead.includes(repo) || !row || !base.success || !marker.success)
+      return Promise.resolve({ kind: "unread", reason: "Merge bindings not read." });
+    const fork = evidence.model?.forks.find((fork) => fork.repo === repo)?.phaseEvidence;
+    if (
+      !fork?.prsRead ||
+      fork.pr?.number !== target.number ||
+      fork.pr.headMarker !== marker.data ||
+      row.evidence.headSha !== target.headSha
+    )
+      return Promise.resolve({ kind: "unread", reason: "Merge head or template marker not read." });
+    return bindMergePr(
+      { repo, number: target.number, headSha: target.headSha, baseSha: base.data },
+      [
+        { name: "headSha", value: target.headSha },
+        { name: "baseSha", value: base.data },
+        { name: "templateCommit", value: marker.data },
+        { name: "templateTarget", value: phase.commit.sha },
+        { name: "rolloutRead", value: read },
+        ...(alone ? [{ name: "rolloutFirst", value: true }] : []),
+      ],
+      exec,
+      () => ({ source: evidence.source, row: () => row }),
+      phase.authorization.at,
+    );
+  }
+
+  private async send(
+    latest: () => PhaseEvidence,
+    reconciled: ReadonlySet<string>,
+    allowed: (kind: Phase["kind"]) => boolean,
+  ) {
     for (const { id } of this.phases.livePhases()) {
       if (!reconciled.has(id)) continue;
+      const batch = new Set<string>();
+      let batchRead: PhaseEvidence;
+      const sameRead = (a: PhaseEvidence, b: PhaseEvidence) =>
+        a?.source.facts === b?.source.facts &&
+        a?.schedule.currentReadAt === b?.schedule.currentReadAt;
       for (;;) {
         const next = await withTemplateAdmission(this.cards, async () => {
           if (this.signal.aborted || this.quitting) return;
           const evidence = latest();
           const phase = this.phases.read(id);
-          if (!phase?.authorization || phase.kind !== "deliver" || phase.state !== "active") return;
+          if (!phase?.authorization || !allowed(phase.kind) || phase.state !== "active") return;
           if (!evidence?.targetRead) return;
           const model = evidence.model;
           const main = model?.head?.sha;
-          if (!main || model.target.sha !== phase.commit.sha) return;
-          const target = this.plan(evidence, phase).send[0];
+          if (
+            !main ||
+            (model.target.sha !== phase.commit.sha &&
+              (phase.kind !== "merge" || phase.newer !== "finish-first"))
+          )
+            return;
+          if (batch.size && !sameRead(batchRead, evidence)) return;
+          const plan = this.plan(evidence, phase, undefined, batch);
+          const target = plan.send[0];
           if (
             !target ||
             !this.phases
@@ -603,28 +977,64 @@ export class PhaseRunner {
           const { repo, service } = target;
           const signal = AbortSignal.any([this.signal, AbortSignal.timeout(60_000)]);
           const exec = bindingExec(this.exec, signal);
-          const bound = await bindSyncTemplate(
-            {
-              target: { repo, label: service },
-              bindings: [
-                { name: "repo", value: repo },
-                { name: "templateMain", value: main },
-                { name: "templateTarget", value: phase.commit.sha },
-                {
-                  name: "rolloutRead",
-                  value:
-                    evidence.schedule.currentReadAt ??
-                    evidence.source.facts.sweep?.at ??
-                    evidence.now.toISOString(),
-                },
-              ],
-            },
-            exec,
-            true,
-          );
-          if (bound.kind === "unread") return;
-          const observedMain = await readTemplateMain(exec);
+          const read =
+            evidence.schedule.currentReadAt ??
+            evidence.source.facts.sweep?.at ??
+            evidence.now.toISOString();
+          let bound: TemplateWriteBinding;
+          let observedMain: string | undefined;
+          try {
+            bound =
+              phase.kind === "merge"
+                ? await this.bindMerge(
+                    phase,
+                    target,
+                    evidence,
+                    exec,
+                    read,
+                    plan.firstAlone === service,
+                  )
+                : await bindSyncTemplate(
+                    {
+                      target: { repo, label: service },
+                      bindings: [
+                        { name: "repo", value: repo },
+                        { name: "templateMain", value: main },
+                        { name: "templateTarget", value: phase.commit.sha },
+                        { name: "rolloutRead", value: read },
+                      ],
+                    },
+                    exec,
+                    true,
+                  );
+            if (bound.kind === "unread") return;
+            observedMain = await readTemplateMain(exec);
+          } catch (error) {
+            if (signal.aborted) return;
+            throw error;
+          }
           const current = latest();
+          const liveBorrow =
+            phase.kind === "merge" &&
+            bound.kind === "holds" &&
+            (bound.borrow === "borrows" || bound.borrow === "unread");
+          const paceChanged =
+            liveBorrow &&
+            current?.model?.forks.find((fork) => fork.repo === repo)?.borrow.merge === false;
+          const admitted =
+            paceChanged && current?.model
+              ? {
+                  ...current,
+                  model: {
+                    ...current.model,
+                    forks: current.model.forks.map((fork) =>
+                      fork.repo === repo
+                        ? { ...fork, borrow: { ...fork.borrow, merge: true } }
+                        : fork,
+                    ),
+                  },
+                }
+              : current;
           if (this.phases.pauseIfAway()) this.changed();
           const still = this.phases.read(id);
           if (
@@ -632,11 +1042,13 @@ export class PhaseRunner {
             current.model?.head?.sha !== observedMain ||
             !observedMain ||
             observedMain !== main ||
-            current.model?.target.sha !== phase.commit.sha ||
+            (phase.kind === "merge" && !sameRead(evidence, current)) ||
+            (current.model?.target.sha !== phase.commit.sha &&
+              (phase.kind !== "merge" || still?.newer !== "finish-first")) ||
             signal.aborted ||
             this.quitting ||
             still?.state !== "active" ||
-            !this.plan(current, still).send.some(
+            !this.plan(admitted, still, undefined, batch).send.some(
               (entry) => entry.service === service && entry.repo === repo,
             ) ||
             !this.phases
@@ -647,32 +1059,46 @@ export class PhaseRunner {
 
           this.phases.note(
             id,
-            "delivery-approved",
-            `Start delivery approved by you: ${plural(phase.targets.length, "fork")}.`,
+            phase.kind === "merge" ? "merge-approved" : "delivery-approved",
+            phase.kind === "merge"
+              ? `Start merging approved by you: ${plural(phase.targets.length, "pull request")}.`
+              : `Start delivery approved by you: ${plural(phase.targets.length, "fork")}.`,
           );
           if (bound.kind !== "holds") {
             this.phases.failBinding(id, service, bound.reason);
-            this.failed(id, service, bound.reason);
+            if (phase.kind === "merge") this.mergeLeftOut(id, service, bound.reason);
+            else this.failed(id, service, bound.reason);
             return { failed: true } as const;
           }
           const now = () => +current.source.context.clock.now();
           this.phases.recordIntent(id, service, {
             ...bound.intent,
-            tool: "sync_template",
+            tool: phase.kind === "merge" ? "merge_pr" : "sync_template",
             intentAt: now(),
             templateMain: observedMain,
           });
-          return { dispatch: this.dispatch(id, target, bound.intent, now) };
+          return {
+            dispatch: this.dispatch(phase, target, bound.intent, now),
+            service,
+            evidence,
+            kind: phase.kind,
+            paceChanged,
+          };
         });
         if (!next) break;
         if ("failed" in next) {
           this.changed();
           continue;
         }
-        await next.dispatch;
+        const confirmed = await next.dispatch;
+        if (next.kind === "merge") {
+          if (!confirmed || next.paceChanged) break;
+          batchRead = next.evidence;
+          batch.add(next.service);
+        }
       }
       const phase = this.phases.read(id);
-      if (phase?.kind === "deliver") this.sendNotes(phase);
+      if (phase) this.sendNotes(phase);
     }
   }
 }

@@ -160,7 +160,7 @@ function unstableChecks(rules: readonly TemplateRequiredCheck[], checks: Checks)
 
 const REVIEW_STANDING: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head: string) {
+function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head: string, before?: number) {
   const decisive = reviews.filter(({ state }) =>
     state === "APPROVED" || state === "CHANGES_REQUESTED" || state === "DISMISSED",
   );
@@ -173,7 +173,11 @@ function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head
   );
   if (standing.some(({ state }) => state === "CHANGES_REQUESTED")) return "changes requested";
   if (atHead.some(({ authorAssociation }) => authorAssociation === undefined)) return NOT_READ;
-  return standing.some(({ state }) => state === "APPROVED");
+  const approvals = standing.filter(({ state }) => state === "APPROVED");
+  if (before === undefined) return approvals.length > 0;
+  const times = approvals.map(({ submittedAt }) => Date.parse(submittedAt ?? ""));
+  return times.some((at) => at < Math.floor(before / 1000) * 1000)
+    ? true : times.some((at) => !Number.isFinite(at)) ? NOT_READ : false;
 }
 
 function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRecord[], pr: PrFact) {
@@ -209,13 +213,14 @@ export interface TemplateMergeInput {
   held?: TemplateMergeBinding & { assessment: TemplateProofAssessment };
   rolloutHolds?: readonly RolloutFork["mergeHolds"][number][];
   binding?: TemplateMergeBinding;
+  approvedBefore?: number;
   now: number;
 }
 
 /** The same evidence and binding requirements apply to a sweep and to an approval-time read. */
 export function evaluateTemplateMerge({
   repo, pr, prRead, forkHead, proof, proofReads, syncVariables, syncVariablesRead,
-  held, rolloutHolds, binding, now,
+  held, rolloutHolds, binding, approvedBefore, now,
 }: TemplateMergeInput) {
   const read = freshRead(prRead, now);
   const headSha = (read && pr.headSha) || NOT_READ;
@@ -243,7 +248,7 @@ export function evaluateTemplateMerge({
   const base = (read && pr.base) || NOT_READ;
   const draft = read && !pr.draftUnread ? pr.draft : NOT_READ;
   const reviewDecision = (read && pr.reviewDecision) || NOT_READ;
-  const approval = reviews ? approvalAtHead(reviews, headSha) : NOT_READ;
+  const approval = reviews ? approvalAtHead(reviews, headSha, approvedBefore) : NOT_READ;
   const requiredChecks = rules
     ? rules.requiredChecks.map((required) =>
         checks ? checkResult(required, checks) : { ...required, state: NOT_READ },
