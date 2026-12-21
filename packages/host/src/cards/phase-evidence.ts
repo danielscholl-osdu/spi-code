@@ -74,7 +74,7 @@ export function forkReadAfter(
   evidence: PhaseEvidence,
   repo: string,
   sendEnded: number,
-  outcomeNotBefore = -Infinity,
+  runEnded = -Infinity,
 ) {
   if (!evidence) return false;
   const { facts, reads } = evidence.source;
@@ -101,6 +101,7 @@ export function forkReadAfter(
   const fork = reads.github?.find((r) => r.object === key && r.source === "github");
   const runs = reads.runs?.find((r) => r.source === key && r.object === "fork-runs");
   if (!(start > sendEnded) || !within(runs)) return false;
+  const outcomeNotBefore = runEnded + 2 * 60_000;
   const scope = evidence.schedule.read;
   if (scope && prs.observedAt === scope.at) {
     const started = Date.parse(scope.at);
@@ -151,7 +152,8 @@ export function singleDeliveries(
       });
       continue;
     }
-    if (deliveries.get(service)?.state === "unknown") continue;
+    const previous = deliveries.get(service)?.state;
+    if (previous === "unknown") continue;
     if (
       !card.bindings.some(
         ({ name, value }) => name === "templateTarget" && value === phase.commit.sha,
@@ -165,7 +167,8 @@ export function singleDeliveries(
     switch (card.state) {
       case "waiting":
       case "approved":
-        deliveries.set(service, { state: intent ? "sent" : "waiting" });
+        if (intent || (previous !== "sent" && previous !== "applied"))
+          deliveries.set(service, { state: intent ? "sent" : "waiting" });
         break;
       case "executing":
         deliveries.set(service, { state: "sent" });

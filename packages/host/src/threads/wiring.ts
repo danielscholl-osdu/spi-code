@@ -23,7 +23,7 @@ import { mergePrSender } from "../cards/merge-pr-send.js";
 import { currentPhasePlan, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import { reconcilePhases } from "../cards/phase-reconcile.js";
 import { PhaseRunner } from "../cards/phase-runner.js";
-import { PhaseStore } from "../cards/phase-store.js";
+import { PhaseStore, phaseBlocksSettlement } from "../cards/phase-store.js";
 import { CardStore } from "../cards/store.js";
 import {
   type CommittedSweepCoverage,
@@ -214,7 +214,6 @@ export function openThreadHost(options: ThreadHostOptions) {
     ];
     const turnTools = spiToolProvider(tools, (thread) => offerCardTools(thread));
     let engine: ThreadEngine<Tool>;
-    let phases: PhaseStore | undefined;
     const phasesEnabled = options.env.SPI_CODE_ROLLOUT_PHASES === "1";
     engine = new ThreadEngine<Tool>(db, {
       runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
@@ -297,10 +296,9 @@ export function openThreadHost(options: ThreadHostOptions) {
           return "This rollout is already open in another thread.";
       },
       recoverDeletedThread: queueDeletion,
-      blocksSettlement: (id) => phases?.blocksSettlement(id) ?? false,
+      blocksSettlement: (id) => phaseBlocksSettlement(db, id, phasesEnabled),
     });
     const phaseStore = new PhaseStore(db, engine, phasesEnabled, spiRedactor.value);
-    phases = phaseStore;
     const latestPhase = () => phaseEvidence(options.savedSweep());
     const phaseActor = options.env.LOGNAME ?? options.env.USERNAME ?? options.env.USER ?? "You";
     const settleEndedPhases = () => {

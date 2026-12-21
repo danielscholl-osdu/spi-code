@@ -83,6 +83,7 @@ type Retirements = readonly Pick<PhasePlan["waiting"][number], "target" | "retir
 const holdList = z.array(z.strictObject({ service: z.string().min(1), stopId: z.string().min(1) }));
 const stopList = z.array(PhaseStopSchema);
 const live = "('not-approved', 'active', 'paused')";
+const settlementBlockingStates: readonly State[] = ["not-approved", "active", "paused", "finished"];
 const awayLimit = 30 * 60_000;
 function deliverBoundTo({ argv, bindings }: PhaseIntent, repo: string) {
   const [command, verb, workflow, repoFlag, destination, refFlag, ref] = argv;
@@ -128,6 +129,20 @@ export function phaseReservation(db: DatabaseSync, repo: string, enabled: boolea
     | undefined;
 }
 
+function latestPhase(db: DatabaseSync, threadId: string) {
+  return db
+    .prepare(`
+    SELECT id, state FROM phases WHERE thread_id = ? AND state != 'void' ORDER BY rowid DESC LIMIT 1
+  `)
+    .get(threadId) as Pick<PhaseRow, "id" | "state"> | undefined;
+}
+
+export function phaseBlocksSettlement(db: DatabaseSync, threadId: string, enabled: boolean) {
+  if (!enabled) return false;
+  const phase = latestPhase(db, threadId);
+  return !!phase && settlementBlockingStates.includes(phase.state);
+}
+
 export class PhaseStore {
   constructor(
     private readonly db: DatabaseSync,
@@ -149,7 +164,7 @@ export class PhaseStore {
         else if (
           enabled &&
           settled.has(row.thread_id) &&
-          ["not-approved", "active", "paused", "finished"].includes(row.state)
+          settlementBlockingStates.includes(row.state)
         ) {
           this.setState(row.id, "ended");
           this.emit(emit, this.card(row), "end", "SPI Code");
@@ -188,11 +203,7 @@ export class PhaseStore {
   }
 
   latest(threadId: string) {
-    return this.db
-      .prepare(`
-      SELECT id FROM phases WHERE thread_id = ? AND state != 'void' ORDER BY rowid DESC LIMIT 1
-    `)
-      .get(threadId)?.id as string | undefined;
+    return latestPhase(this.db, threadId)?.id;
   }
 
   latestForCommit(sha: string) {
@@ -650,10 +661,7 @@ export class PhaseStore {
   }
 
   blocksSettlement(threadId: string): boolean {
-    if (!this.enabled) return false;
-    const id = this.latest(threadId);
-    const row = id && this.row(id);
-    return !!row && ["not-approved", "active", "paused", "finished"].includes(row.state);
+    return phaseBlocksSettlement(this.db, threadId, this.enabled);
   }
 
   closingThreads(): string[] {

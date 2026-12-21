@@ -33,10 +33,11 @@ import { attachHostPort } from "../process/port.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { ThreadRoutes } from "../threads/routes.js";
+import { openThreadHost } from "../threads/wiring.js";
 import { currentPhasePlan, type PhaseEvidence } from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
 import { PhaseRunner } from "./phase-runner.js";
-import { type PhaseDraft, PhaseStore } from "./phase-store.js";
+import { type PhaseDraft, PhaseStore, phaseBlocksSettlement } from "./phase-store.js";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
@@ -284,7 +285,8 @@ async function open(enabled = true) {
     workspace: { resolve: () => ({ cwd: "." }) },
     context: { prepare: () => ({ instructions: "", attachments: [] }) },
     tools: { offer: () => [] },
-    blocksSettlement: (id) => phases?.blocksSettlement(id) ?? false,
+    blocksSettlement: (id) =>
+      phases?.blocksSettlement(id) ?? phaseBlocksSettlement(db, id, enabled),
   });
   close = async () => {
     await engine.shutdown();
@@ -333,6 +335,46 @@ it("keeps the approved scope and pending ledger across restart without dispatchi
 
   expect(host.phases.queued(card.id)).toEqual(targets);
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("reopens an eight-day-old rollout thread with its phase still paused", async () => {
+  const { engine, phases } = await open();
+  const { card, input } = ready(phases, thread(engine));
+  phases.operate("pause", input, "You");
+  await close?.();
+  close = undefined;
+
+  const storePath = join(dir, "host.sqlite");
+  const db = openStore(storePath);
+  close = async () => db.close();
+  const unavailable = () => {
+    throw new Error("No external calls are needed to reopen a paused phase.");
+  };
+  const date = vi.spyOn(Date, "now").mockReturnValue(now + 8 * 86400_000);
+  try {
+    const host = openThreadHost({
+      db,
+      storePath,
+      scopes: new ScopeRegistry([]),
+      savedSweep: () => undefined,
+      env: { SPI_CODE_ROLLOUT_PHASES: "1" },
+      git: unavailable,
+      runtime: unavailable,
+      workspaces: unavailable,
+      exec: { runText: unavailable, runJSON: unavailable },
+    });
+    close = async () => {
+      await host.stop();
+      db.close();
+    };
+    expect(host.phases.read(card.id)).toMatchObject({
+      state: "paused",
+      ledger: { search: { state: "pending" }, storage: { state: "pending" } },
+    });
+    expect(host.engine.read(input.threadId).status).not.toBe("Settled");
+  } finally {
+    date.mockRestore();
+  }
 });
 
 it("refuses a sent delivery receipt without the end of the dispatch", async () => {
@@ -564,7 +606,7 @@ it("waits for core to judge a moved main, then binds that main and the unchanged
   });
 });
 
-it.each(["pause", "end", "hold", "newer commit", "moved main"] as const)(
+it.each(["pause", "end", "hold", "newer commit", "moved main", "scheduled sync"] as const)(
   "does not dispatch when %s arrives during the binding read",
   async (cut) => {
     const { phases, cards, engine } = await open();
@@ -585,6 +627,13 @@ it.each(["pause", "end", "hold", "newer commit", "moved main"] as const)(
             phases.operate("hold", { ...input, stopId: stop.id }, "You", [stop], undefined, [
               { target: targets[0], retire: { code: "held", forks: ["search"] } },
             ]);
+          } else if (cut === "scheduled sync") {
+            found = evidence(
+              [firstGreen, fork(targets[0], { sync: "active" }), fork(targets[1])],
+              clock + 2,
+              clock + 3,
+            );
+            found.model.head = { sha: main };
           } else {
             main = newer.sha;
             if (cut === "newer commit") {
@@ -933,6 +982,39 @@ it("keeps delivery open until the single first fork is through, then sends only 
   expect(ctx.host.phases.read(ctx.card.id)?.targets).toEqual(targets);
 });
 
+it("sends the named forks when the single first fork is through despite a later waiting card", async () => {
+  const ctx = await firstSingle();
+  ctx.allow();
+  await ctx.read();
+  const sent = ctx.receipt()?.receipt;
+  if (sent?.sendEndedAt === undefined) throw new Error("Missing the send receipt.");
+  ctx.applied();
+  const pr = openPr(firstFork.repo, 99, baseline);
+  const pending = {
+    ...pr,
+    checks: pr.checks.map((check) => ({ ...check, status: "IN_PROGRESS" as const })),
+  };
+  await ctx.read(ctx.snapshot(fork(firstFork, { pr: pending }), sent.sendEndedAt + 1));
+  const { cards } = ctx.host;
+  const first = cards.get(ctx.single.cardId);
+  if (!first) throw new Error("Missing first-fork card.");
+  const again = cards.raise({
+    threadId: first.threadId,
+    tier: first.tier,
+    target: first.target,
+    tool: first.tool,
+    args: first.args,
+    bindings: first.bindings,
+  });
+  if (!again.raised) throw new Error("Missing second first-fork card.");
+  await cards.decide({ threadId: first.threadId, cardId: again.card.id, decision: "approve" });
+  expect(cards.get(again.card.id)?.state).toBe("waiting");
+  expect(ctx.writes).toEqual([firstFork.repo]);
+  await ctx.read(ctx.snapshot(fork(firstFork, { pr }), sent.sendEndedAt + 2));
+  expect(cards.get(again.card.id)?.state).toBe("waiting");
+  expect(ctx.writes).toEqual([firstFork.repo, targets[0].repo]);
+});
+
 it.each(["refused", "no pull request"] as const)(
   "ends delivery with the first single-fork card's failure in its closing line: %s",
   async (failure) => {
@@ -971,9 +1053,9 @@ it.each(["refused", "no pull request"] as const)(
         };
         return found;
       };
-      await ctx.read(readWithRun(ended - 1));
+      await ctx.read(readWithRun(ended + 119_999));
       expect(ctx.state()).toBe("active");
-      await ctx.read(readWithRun(ended));
+      await ctx.read(readWithRun(ended + 120_000));
     } else {
       expect(ctx.singleState()).toBe("not applied");
       await ctx.read();
@@ -1163,16 +1245,19 @@ it("fails an ended dispatch only after a full read sees its run and no PR or for
     receipt: { exitCode: 0, runUrl: url, sendEndedAt: clock + 1 },
   });
   const runner = new PhaseRunner(phases, cards, forge, signal, () => {});
+  const ended = clock + 3;
+  const failureReadAt = ended + 120_000;
   const old = evidence([fork(target)], clock, clock + 2);
   const missingMarker = fork(target);
   delete missingMarker.phaseEvidence?.mainMarker;
-  const unread = evidence([missingMarker], clock + 3, clock + 4);
+  const unread = evidence([missingMarker], failureReadAt, failureReadAt + 1);
   const racing = evidence([fork(target)], clock + 2, clock + 5);
   const unreadList = fork(target);
   if (!unreadList.phaseEvidence) throw new Error("Missing fork fixture.");
   unreadList.phaseEvidence.prsRead = false;
-  const noList = evidence([unreadList], clock + 5, clock + 6);
-  const fresh = evidence([fork(target)], clock + 3, clock + 4);
+  const noList = evidence([unreadList], failureReadAt, failureReadAt + 1);
+  const skew = evidence([fork(target)], failureReadAt - 1, failureReadAt + 1);
+  const fresh = evidence([fork(target)], failureReadAt, failureReadAt + 1);
   const runs = {
     main: [],
     cascade: [],
@@ -1186,7 +1271,7 @@ it("fails an ended dispatch only after a full read sees its run and no PR or for
         status: rawRun.status,
         conclusion: rawRun.conclusion,
         createdAt: rawRun.created_at,
-        updatedAt: stamp(clock + 3),
+        updatedAt: stamp(ended),
         attempt: 1,
         title: "Sync Template",
         url,
@@ -1194,9 +1279,9 @@ it("fails an ended dispatch only after a full read sees its run and no PR or for
       },
     ],
   };
-  for (const found of [old, unread, racing, noList, fresh])
+  for (const found of [old, unread, racing, noList, skew, fresh])
     found.source.facts.runs.data = { [target.repo]: runs };
-  for (const found of [old, unread, noList, racing]) {
+  for (const found of [old, racing, skew, unread, noList]) {
     await runner.afterRead(() => found);
     expect(phases.attempt(card.id, target.service)?.state).toBe("sent");
   }
