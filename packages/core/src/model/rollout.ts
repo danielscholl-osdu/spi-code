@@ -826,7 +826,8 @@ export function buildRollout(input: {
             f.settle.state === "held"
               ? f.settle.reason
               : f.settle.state === "red"
-                ? f.settle.repairUnread ? "later main repair proof not read" :
+                ? f.settle.newerMainRunning ? "newer main run running" :
+                  f.settle.repairUnread ? "later main repair proof not read" :
                   unreadFailure.has(f.service) ? "failed jobs not read" : "main run red"
                 : f.settle.why === "running"
                   ? "main run running"

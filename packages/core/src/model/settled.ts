@@ -22,7 +22,7 @@ export interface CampaignMerge {
 export type Settlement =
   | { state: "settled"; how: "green" | "unvalidated"; at: string; run?: RunFact; repairedFrom?: RunFact }
   | { state: "pending"; why: "running" | "awaiting" | "filtered"; run?: RunFact }
-  | { state: "red"; run: RunFact; repairUnread?: true }
+  | { state: "red"; run: RunFact; repairUnread?: true; newerMainRunning?: true }
   | { state: "held"; reason: string; atLeast?: true };
 
 const held = (reason: string, atLeast = false): Settlement => ({
@@ -46,22 +46,29 @@ function isMainValidation(run: RunFact): boolean {
     run.path === ".github/workflows/validate.yml" && Number.isFinite(Date.parse(run.createdAt));
 }
 
+function latestLaterMainRun(runs: ForkRuns, merge: CampaignMerge, red: RunFact): RunFact | undefined {
+  if (red.status !== "completed" || !red.conclusion || red.conclusion === "success" || !isMainValidation(red)) return;
+  if (!Number.isFinite(Date.parse(merge.at))) return;
+  if (!runs.main.every(isMainValidation) || new Set(runs.main.map((run) => run.id)).size !== runs.main.length) return;
+  // The newest-first window covers the merge if it contains the red run without a created-time tie.
+  const redAt = Date.parse(red.createdAt);
+  if (!runs.main.some((run) => run.id === red.id) ||
+      runs.main.some((run) => run.id !== red.id && Date.parse(run.createdAt) === redAt)) return;
+  const later = runs.main.filter((run) => Date.parse(run.createdAt) > redAt);
+  const latest = newest(later);
+  if (!latest || latest.sha === merge.sha ||
+      later.some((run) => run.id !== latest.id && Date.parse(run.createdAt) === Date.parse(latest.createdAt))) return;
+  return latest;
+}
+
+function greenRepair(run: RunFact | undefined, red: RunFact): RunFact | undefined {
+  return run?.status === "completed" && run.conclusion === "success" &&
+    Date.parse(run.updatedAt) > Date.parse(red.updatedAt) ? run : undefined;
+}
+
 /** Time only selects which run to inspect. Neither time nor run order proves ancestry. */
 export function repairCandidate(runs: ForkRuns, merge: CampaignMerge, red: RunFact): RunFact | undefined {
-  if (red.status !== "completed" || !red.conclusion || red.conclusion === "success" || !isMainValidation(red)) return;
-  const history = runs.history?.main;
-  const mergedAt = Date.parse(merge.at);
-  if (!Number.isFinite(mergedAt) || (!history?.complete && !(history?.from && Date.parse(history.from) < mergedAt))) return;
-  if (!runs.main.every(isMainValidation) || new Set(runs.main.map((run) => run.id)).size !== runs.main.length) return;
-  const later = runs.main.filter((run) => run.id !== red.id && Date.parse(run.createdAt) >= Date.parse(red.createdAt));
-  const candidate = newest(later);
-  if (
-    !candidate || candidate.sha === merge.sha || candidate.status !== "completed" || candidate.conclusion !== "success" ||
-    Date.parse(candidate.createdAt) <= Date.parse(red.createdAt) ||
-    !(Date.parse(candidate.updatedAt) > Date.parse(red.updatedAt)) ||
-    later.some((run) => run.id !== candidate.id && Date.parse(run.createdAt) === Date.parse(candidate.createdAt))
-  ) return;
-  return candidate;
+  return greenRepair(latestLaterMainRun(runs, merge, red), red);
 }
 
 // Every run created after the merge is in the list when the list is whole, or reaches back past the merge.
@@ -140,7 +147,8 @@ export function settleMerge(input: {
   if (run) {
     if (run.status !== "completed") return { state: "pending", why: "running", run };
     if (run.conclusion === "success") return { state: "settled", how: "green", at: run.updatedAt, run };
-    const candidate = input.repair && repairCandidate(runs, merge, run);
+    const later = input.repair && latestLaterMainRun(runs, merge, run);
+    const candidate = greenRepair(later, run);
     const proof = runs.mainRepair;
     if (
       candidate && proof && input.repair?.read &&
@@ -150,7 +158,12 @@ export function settleMerge(input: {
     ) {
       return { state: "settled", how: "green", at: candidate.updatedAt, run: candidate, repairedFrom: run };
     }
-    return { state: "red", run, ...(candidate ? { repairUnread: true } : {}) };
+    return {
+      state: "red",
+      run,
+      ...(candidate ? { repairUnread: true } : {}),
+      ...(later?.status === "in_progress" ? { newerMainRunning: true } : {}),
+    };
   }
   const push = input.borrow?.push;
   const filtered = push?.sha === merge.sha && push.proved.run && !push.run;

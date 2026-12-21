@@ -216,6 +216,119 @@ describe("later main repair (Azure/osdu-spi-file, replayed as of 2026-10-20)", (
     expect(result.records.slice(1)).toHaveLength(6);
   });
 
+  test.each([
+    ["capped before the merge", 40, [4, 3, 2, 1], "failure", "held"],
+    ["capped with a run before the merge", 40, [2, 1, 0, -1], "failure", "settled"],
+    ["capped at the merge", 40, [3, 2, 1, 0], "failure", "settled"],
+    ["whole through the merge", 5, [3, 2, 1, 0], "failure", "settled"],
+    ["capped at the merge after several green pushes", 40, [3, 2, 1, 0], "success", "settled"],
+    ["capped with a tie at the merge", 40, [2, 1, 0, "tie"], "failure", "red"],
+  ] as const)(
+    "reads coverage from the run window: %s",
+    async (_which, total, offsets, conclusion, state) => {
+      const runs = [
+        REPAIR_RUN,
+        ...offsets.map((n, i) =>
+          n === 0
+            ? RED_RUN
+            : {
+                ...RED_RUN,
+                id: RED_RUN.id + i + 1,
+                head_sha: OTHER_SHA,
+                conclusion,
+                created_at: new Date(
+                  Date.parse(RED_RUN.created_at) + (n === "tie" ? 0 : n) * 60_000,
+                ).toISOString(),
+              },
+        ),
+      ];
+      const result = await collectRepair(fileFacts(), { initial: { total, runs } });
+      expect(result.settle.state).toBe(state);
+      if (state === "held")
+        expect(result.settle).toMatchObject({ reason: "main run history capped", atLeast: true });
+      else
+        expect(result.settle).toMatchObject({
+          run: { id: state === "settled" ? REPAIR_RUN.id : RED_RUN.id },
+        });
+      expect(result.records).toHaveLength(state === "settled" ? 7 : 1);
+    },
+  );
+
+  test.each([
+    "head",
+    "marker",
+    "mergeSha",
+    "mergeRun",
+    "mergeAttempt",
+    "run",
+    "attempt",
+    "sha",
+    "read",
+  ] as const)("keeps the merge red when its repair proof no longer binds %s", async (field) => {
+    const { runs, proof } = await collectRepair(fileFacts());
+    const input = {
+      merge: fileRepair.merge,
+      runs,
+      runsRead: true,
+      now: FILE_AT,
+      repair: { head: FILE_REPAIR, marker: FILE_MARKER, read: true },
+    };
+    expect(settleMerge(input)).toMatchObject({
+      state: "settled",
+      repairedFrom: { id: RED_RUN.id },
+    });
+    if (field === "head" || field === "marker") input.repair[field] = OTHER_SHA;
+    else if (field === "read") input.repair.read = false;
+    else if (field === "mergeAttempt" || field === "attempt") {
+      const id = field === "mergeAttempt" ? RED_RUN.id : REPAIR_RUN.id;
+      required(runs.main.find((run) => run.id === id)).attempt++;
+    } else {
+      const moved = {
+        mergeSha: OTHER_SHA,
+        mergeRun: RED_RUN.id + 1,
+        run: REPAIR_RUN.id + 1,
+        sha: OTHER_SHA,
+      };
+      runs.mainRepair = { ...required(proof), [field]: moved[field] };
+    }
+    expect(settleMerge(input)).toMatchObject({
+      state: "red",
+      run: { id: RED_RUN.id },
+      repairUnread: true,
+    });
+  });
+
+  test.each(["newer running push", "newer green push", "failed repair retry"] as const)(
+    "keeps red with an earlier repair proof and a %s",
+    async (which) => {
+      const { runs } = await collectRepair(fileFacts());
+      const repair = required(runs.main[0]);
+      if (which === "failed repair retry") {
+        repair.attempt++;
+        repair.conclusion = "failure";
+      } else {
+        runs.main.unshift({
+          ...repair,
+          id: repair.id + 1,
+          sha: OTHER_SHA,
+          createdAt: FILE_AT.toISOString(),
+          updatedAt: FILE_AT.toISOString(),
+          ...(which === "newer running push"
+            ? { status: "in_progress", conclusion: undefined }
+            : {}),
+        });
+      }
+      const settlement = settleMerge({
+        merge: fileRepair.merge,
+        runs,
+        runsRead: true,
+        now: FILE_AT,
+        repair: { head: FILE_REPAIR, marker: FILE_MARKER, read: true },
+      });
+      expect(settlement).toMatchObject({ state: "red", run: { id: RED_RUN.id } });
+    },
+  );
+
   test("no extra reads on an ordinary fork", async () => {
     const initial = { total: 1, runs: [{ ...RED_RUN, conclusion: "success" }] };
     const result = await collectRepair(fileFacts(), { initial });
@@ -306,38 +419,19 @@ describe("later main repair (Azure/osdu-spi-file, replayed as of 2026-10-20)", (
     },
   );
 
-  test.each(["capped", "short", "failed", "retained"])(
-    "does not use a %s run list",
-    async (which) => {
-      const initial =
-        which === "capped"
-          ? {
-              total: 6,
-              runs: [
-                ...fileRepair.runs.runs,
-                ...[1, 2, 3].map((n) => ({
-                  ...RED_RUN,
-                  id: RED_RUN.id - n,
-                  created_at: fileRepair.merge.at,
-                  head_sha: OTHER_SHA,
-                })),
-              ],
-            }
-          : undefined;
-      const result = await collectRepair(fileFacts(), {
-        initial,
-        later: which === "short" ? { ...fileRepair.runs, total: 6 } : undefined,
-        runRead:
-          which === "failed"
-            ? { failure: "HTTP 502" }
-            : which === "retained"
-              ? { retainedFrom: FILE_AT.toISOString() }
-              : undefined,
-      });
-      expect(result.settle.state).toBe(which === "failed" ? "held" : "red");
-      if (which !== "short") expect(result.records).toHaveLength(1);
-    },
-  );
+  test.each(["short", "failed", "retained"])("does not use a %s run list", async (which) => {
+    const result = await collectRepair(fileFacts(), {
+      later: which === "short" ? { ...fileRepair.runs, total: 6 } : undefined,
+      runRead:
+        which === "failed"
+          ? { failure: "HTTP 502" }
+          : which === "retained"
+            ? { retainedFrom: FILE_AT.toISOString() }
+            : undefined,
+    });
+    expect(result.settle.state).toBe(which === "failed" ? "held" : "red");
+    if (which !== "short") expect(result.records).toHaveLength(1);
+  });
 
   test.each(["merge", "repair", "null marker", "current main", "no main descent", "main moved"])(
     "requires the original marker and current main proof: %s",
@@ -2055,9 +2149,71 @@ describe("a stopped rollout recovers forward", () => {
     expect(mergeHolds(before)).toContainEqual({ reason: "merges after file", unread: false });
     expect(mergeHolds(after).some(({ reason }) => reason.includes("file"))).toBe(false);
 
-    const next = await resweep({ facts: after.facts, reads: after.reads, cache: emptyCache() });
-    expect(next.saved.facts.rolloutStops).toBeUndefined();
-    expect(next.rollout.forks.find(({ service }) => service === "file")?.stage).toBe("Current");
+    const at = new Date(NOW.getTime() + 5 * 60_000);
+    for (const failedJobsRead of [true, false]) {
+      const facts = structuredClone(after.facts);
+      if (!failedJobsRead) delete required(facts.runs.data?.[FILE]).mainRunJobs;
+      const next = await resweep(
+        { facts, reads: after.reads, cache: emptyCache() },
+        { at, rollout },
+      );
+      expect(next.saved.facts.sweep).toMatchObject({ at: at.toISOString(), calls: 0 });
+      expect(next.saved.facts.rolloutStops).toBeUndefined();
+      expect(next.rollout.forks.find(({ service }) => service === "file")).toMatchObject({
+        stage: "Current",
+        settle: { state: "settled", run: { id: REPAIR_RUN.id } },
+      });
+      expect(services(next.rollout.mergeNext)).toEqual(services(after.rollout.mergeNext));
+    }
+  });
+
+  test("a later main repair does not clear a stop on a different main run", async () => {
+    const { setup, options } = await fileRepairSweep();
+    const before = await sweep((facts) => setup(facts, false), undefined, options);
+    const stop = { ...required(before.kept?.[FILE]), run: RED_RUN.id - 1 };
+    const after = await sweep((facts) => setup(facts, true), { [FILE]: stop }, options);
+    expect(after.at("file").settle).toMatchObject({
+      state: "settled",
+      repairedFrom: { id: RED_RUN.id },
+    });
+    expect(after.kept?.[FILE]).toEqual(stop);
+  });
+
+  test("a newer running push holds a repaired fork without restoring an unread stop", async () => {
+    const { setup, options } = await fileRepairSweep();
+    const repaired = await sweep((facts) => setup(facts, true), undefined, options);
+    expect(repaired.at("file").settle?.state).toBe("settled");
+
+    const next = await sweep(
+      (facts) => {
+        setup(facts, true);
+        const runs = required(facts.runs.data?.[FILE]);
+        runs.main.unshift({
+          ...required(runs.main[0]),
+          id: REPAIR_RUN.id + 1,
+          sha: OTHER_SHA,
+          createdAt: "2026-12-10T13:00:00Z",
+          status: "in_progress",
+          conclusion: undefined,
+        });
+        delete runs.mainRepair;
+        delete runs.mainRunJobs;
+      },
+      repaired.kept,
+      {
+        ...options,
+        runs: options.runs.filter(({ object }) => object === "fork-runs"),
+      },
+    );
+    expect(next.at("file").settle).toMatchObject({ state: "red", run: { id: RED_RUN.id } });
+    expect(next.kept).toBeUndefined();
+    expect(next.rollout.hold).toContainEqual(
+      expect.objectContaining({
+        service: "file",
+        reason: "newer main run running",
+      }),
+    );
+    expect(next.rollout.mergeNext).toEqual([]);
   });
 
   test("a later main repair leaves an open PR stop on that same fork in place", async () => {
@@ -2087,11 +2243,18 @@ describe("a stopped rollout recovers forward", () => {
   });
 
   // One offline sweep by the real Sweeper from saved state, returning its model and what it saved.
-  async function resweep(state: SweepState<ReturnType<typeof emptyCache>>) {
+  async function resweep(
+    state: SweepState<ReturnType<typeof emptyCache>>,
+    { at = NOW, rollout }: Pick<Sweep, "at" | "rollout"> = {},
+  ) {
     let saved: SweepState<ReturnType<typeof emptyCache>> | undefined;
     const sweeper = new Sweeper({
-      ctx: createContext({ fleet: fleetOf(liveServices), clock: { now: () => NOW } }),
-      clock: { now: () => NOW },
+      ctx: createContext({
+        fleet: fleetOf(liveServices),
+        clock: { now: () => at },
+        ...(rollout ? { rollout } : {}),
+      }),
+      clock: { now: () => at },
       exec: {
         runJSON: async () => ({ ok: false, error: "offline", code: null }),
         runText: async () => ({ ok: false, error: "offline", code: null }),

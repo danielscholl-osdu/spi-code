@@ -35,14 +35,13 @@ const object = (path: string) => `main-repair:${path}`;
 const headPath = (repo: string) => `repos/${repo}/commits/main?per_page=1`;
 const fresh = (read: ReadRecord) => read.failure === undefined && read.retainedFrom === undefined;
 
-export function mainRepairRead(reads: readonly ReadRecord[] | undefined, repo: string, since?: string): boolean {
+export function mainRepairRead(reads: readonly ReadRecord[] | undefined, repo: string): boolean {
   const fork = reads?.find((read) => read.source === repo && read.object === "fork-runs");
   const proof = reads?.filter((read) => read.source === "github" && read.object.startsWith(`main-repair:repos/${repo}/`));
   return !!fork && fresh(fork) &&
     !!proof?.some((read) => read.object === object(mainRunsPath(repo))) &&
     proof.some((read) => read.object === object(headPath(repo))) &&
-    proof.every((read) => fresh(read) && read.completeness.kind === "complete" &&
-      (since === undefined || Date.parse(read.observedAt) >= Date.parse(since)));
+    proof.every((read) => fresh(read) && read.completeness.kind === "complete");
 }
 
 /** Uncached and bounded: only a fork with an observed red merge and a possible repair gets these reads. */
