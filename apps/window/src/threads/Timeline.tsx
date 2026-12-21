@@ -3,6 +3,7 @@
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { Icon } from "../components/icons/Icon.js";
+import { clockTime } from "../time.js";
 import { CardResultRow, CardTimelineRow } from "./CardRows.js";
 import { elapsed } from "./entries.js";
 import { Markdown } from "./Markdown.js";
@@ -185,6 +186,14 @@ function Row({ row, open, toggle, onOpenLink, onApprovalDecision, renderRollout 
       );
     case "model-switch":
       return <p className="thread-turn-end">Switched to {row.to}</p>;
+    case "host":
+      return (
+        <p className="thread-host-note" data-kind={row.noteKind}>
+          <time>{clockTime(row.at, { hint: false })}</time>
+          <span className="thread-host-note-who">SPI Code</span>
+          <span className="thread-host-note-text">{row.text}</span>
+        </p>
+      );
     case "sandbox":
       return (
         <p className="thread-turn-end" role="status" data-report={row.report}>
@@ -250,6 +259,7 @@ const ESTIMATES: Record<Item["kind"], number> = {
   setup: 40,
   "turn-end": 40,
   "model-switch": 40,
+  host: 40,
   sandbox: 56,
   approval: 144,
   card: 64,

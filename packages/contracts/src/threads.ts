@@ -72,6 +72,7 @@ const definition = z.strictObject({
   pushedHead: sha.optional(),
 });
 export const ReasoningEffortSchema = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export const ThreadNoteKindSchema = z.enum(["progress", "stop", "done", "receipt"]);
 const message = z.strictObject({
   prompt: z.string().trim().min(1),
   attachments: z.array(z.strictObject({ name: id, content: z.string() })).optional(),
@@ -140,6 +141,12 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     type: z.literal("thread.sandbox"),
     message: z.string(),
     report: z.literal("confined").optional(),
+  }),
+  z.strictObject({
+    ...event,
+    type: z.literal("thread.note"),
+    kind: ThreadNoteKindSchema,
+    text: z.string().min(1),
   }),
   z.strictObject({
     ...event,

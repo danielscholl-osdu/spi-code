@@ -238,6 +238,8 @@ export type TurnEnd =
   | { outcome: "cancelled"; reason: InterruptionReason };
 export type TurnOutcome = TurnEnd["outcome"];
 
+export type ThreadNoteKind = "progress" | "stop" | "done" | "receipt";
+
 export interface ThreadCard {
   id: string;
   threadId: string;
@@ -290,6 +292,7 @@ export type JournalEntry =
   | { type: "thread.unsettled"; reason: "operator"; restore?: true }
   | { type: "thread.seen"; seenSequence: number }
   | { type: "thread.sandbox"; message: string; report?: "confined" }
+  | { type: "thread.note"; text: string; kind: ThreadNoteKind }
   | { type: "thread.landed"; landsIn: ThreadLanding; request?: ThreadRequest }
   | { type: "thread.pushed"; head: string; request?: ThreadRequest }
   | { type: "thread.deleted" }

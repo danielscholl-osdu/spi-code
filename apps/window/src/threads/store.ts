@@ -156,6 +156,7 @@ const STATUS_EVENTS = new Set([
   "thread.settled",
   "thread.unsettled",
   "thread.seen",
+  "thread.note",
   "card.raised",
   "card.state",
 ]);

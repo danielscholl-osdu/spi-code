@@ -162,6 +162,15 @@ export function threadEntries(
           ...(event.report ? { report: event.report } : {}),
         });
         break;
+      case "thread.note":
+        entries.push({
+          kind: "host",
+          id: `host:${event.sequence}`,
+          noteKind: event.kind,
+          at: event.at,
+          text: event.text,
+        });
+        break;
       case "message.sent": {
         const { model, reasoningEffort: effort } = event.message;
         if (previous && (previous.model !== model || previous.effort !== effort))

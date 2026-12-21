@@ -1240,6 +1240,31 @@ it("reports the largest thread sequence already observed by the window", () => {
   expect(host.sent("thread.seen").at(-1)?.payload).toEqual({ threadId: "t1", sequence: 6 });
 });
 
+it("clears a host note when opened and refreshes unread state when another note arrives", async () => {
+  host.addThread("rollout", { scope: "program", title: "Rollout 3fa9c21" }, "Open", {
+    sequence: 7,
+    unread: true,
+  });
+  await act(async () => host.relist());
+  threadStore.getState().open("rollout");
+  expect(host.sent("thread.seen").at(-1)?.payload).toEqual({ threadId: "rollout", sequence: 7 });
+
+  const lists = host.sent("threads.list").length;
+  await act(async () =>
+    host.events("rollout", [
+      {
+        threadId: "rollout",
+        sequence: 8,
+        at: 1,
+        type: "thread.note",
+        kind: "done",
+        text: "All 14 forks are green on 3fa9c21.",
+      },
+    ]),
+  );
+  expect(host.sent("threads.list")).toHaveLength(lists + 1);
+});
+
 it("keeps an unreadable thread muted in place and does not open it", async () => {
   const thread: ThreadSummary = {
     id: "damaged",

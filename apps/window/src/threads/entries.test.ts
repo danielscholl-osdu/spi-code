@@ -270,6 +270,31 @@ it("keeps a confined report distinct from a refusal", () => {
   });
 });
 
+it("keeps host notes in timeline order and distinct from Copilot", () => {
+  const { entries } = threadEntries(
+    [
+      created,
+      { ...turn("u1"), type: "assistant.delta", text: "Copilot's first reply." },
+      {
+        threadId,
+        at: Date.parse("2026-12-20T17:10:00Z"),
+        type: "thread.note",
+        sequence: ++sequence,
+        kind: "progress",
+        text: "Merged partition #274, alone.",
+      },
+      { ...turn("u2"), type: "assistant.delta", text: "Copilot's next reply." },
+    ],
+    models,
+  );
+  expect(entries.map((entry) => entry.kind)).toEqual(["assistant", "host", "assistant"]);
+  expect(entries[1]).toMatchObject({
+    kind: "host",
+    noteKind: "progress",
+    text: "Merged partition #274, alone.",
+  });
+});
+
 const event = (turnId: string, body: Record<string, unknown>) =>
   ({ ...turn(turnId), ...body }) as ThreadWireEvent;
 const tool = (callId: string, name: string, kind: "command" | "tool", args: unknown) =>

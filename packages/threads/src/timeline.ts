@@ -35,6 +35,7 @@ export class Timeline {
   private handUnsettled = false;
   private settledFromHold = false;
   private seenSequence: number | null = null;
+  private lastUnreadSequence = 0;
   private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
   constructor(readonly created: EventOf<"thread.created">) {
@@ -75,9 +76,7 @@ export class Timeline {
       settledAt: this.settledAt,
       ...(this.settledBy === "operator" ? { markedDone: true } : {}),
       ...(this.lastTurnEnd === null ? {} : { lastOutcome: this.lastTurnEnd.outcome }),
-      unread:
-        this.lastTurnEnd !== null &&
-        this.lastTurnEnd.sequence > (this.seenSequence ?? this.created.sequence),
+      unread: this.lastUnreadSequence > (this.seenSequence ?? this.created.sequence),
     };
   }
 
@@ -174,6 +173,9 @@ export class Timeline {
       case "thread.deleted":
       case "thread.sandbox":
         return;
+      case "thread.note":
+        this.lastUnreadSequence = event.sequence;
+        return;
       case "card.raised":
       case "card.state":
         this.cards.set(event.card.id, { card: event.card, sequence: event.sequence });
@@ -245,6 +247,7 @@ export class Timeline {
       case "turn.finished":
         turn.outcome = event.outcome;
         this.lastTurnEnd = { sequence: event.sequence, outcome: event.outcome };
+        this.lastUnreadSequence = event.sequence;
         this.activeAt = event.at;
         if (event.outcome === "failed" && event.failure !== undefined) turn.failure = event.failure;
         if (event.outcome === "stopped") turn.stopReason = event.reason;

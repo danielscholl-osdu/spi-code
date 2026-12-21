@@ -16,6 +16,7 @@ import type {
   ThreadEvent,
   ThreadLanding,
   ThreadMessage,
+  ThreadNoteKind,
   ThreadSummary,
   ThreadTimeline,
   ThreadTransport,
@@ -446,6 +447,15 @@ export class ThreadEngine<Tool> {
           ...(report ? { report } : {}),
         },
       ]);
+  }
+
+  note(id: string, text: string, kind: ThreadNoteKind = "progress"): void {
+    this.assertOpen();
+    this.get(id);
+    if (!["progress", "stop", "done", "receipt"].includes(kind))
+      throw new Error("Invalid thread note kind");
+    if (!text) throw new Error("Thread note text is required");
+    this.record(id, [{ type: "thread.note", text: this.redactor.text(text), kind }]);
   }
 
   /** Cancel accepted work, then let the runtime finish aborting before the caller closes SQLite. */

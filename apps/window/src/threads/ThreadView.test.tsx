@@ -215,6 +215,35 @@ it("words a confined report as information on the same status line as a refusal"
   ]);
 });
 
+it("draws a timed SPI Code note between Copilot replies", () => {
+  const at = Date.parse("2026-12-20T17:10:00Z");
+  render(
+    fixtureThread({
+      entries: [
+        { kind: "assistant", id: "a1", text: "The first batch is in." },
+        {
+          kind: "host",
+          id: "host-2",
+          noteKind: "progress",
+          at,
+          text: "Merged partition #274, alone.",
+        },
+        { kind: "assistant", id: "a2", text: "I am reading the next run." },
+      ],
+      running: false,
+    }),
+  );
+  const lines = all(".thread-host-note");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]?.getAttribute("data-kind")).toBe("progress");
+  expect(lines[0]?.querySelector("time")?.textContent).toMatch(/\d{2}:\d{2}/);
+  expect(lines[0]?.textContent).toContain("SPI Code");
+  expect(lines[0]?.textContent).toContain("Merged partition #274, alone.");
+  expect(
+    all(".thread-row article, .thread-row .thread-host-note").map((row) => row.className),
+  ).toEqual(["thread-assistant", "thread-host-note", "thread-assistant"]);
+});
+
 it("mounts a 2,000-row thread and an open 2,000-call group under the row budget, at its end", () => {
   render(fixtureThread({ entries: longThread(2000), running: false }));
   const rows = all(".thread-row");
