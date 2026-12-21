@@ -176,10 +176,13 @@ A write to GitHub is a typed tool Copilot calls. The tool raises a card in the t
 - What each tool binds and how its outcome is looked up after an interruption are in the PRD's appendix A. A merge is never sent twice: its outcome comes from the lookup.
 - A card for several forks is one Consequential card per wave, confirmed by typing its name. Merges come first, then syncs. [Template](spi-code-template.md#cards-from-a-thread) owns how a wave card and its ledger read.
 - The single-fork cards come first; `roll_out` and `sync_all_forks` follow them in build order, and their design stands (S16).
+- On 2026-12-20 [rollout phases](spi-code-rollout-phases.md) superseded the two bullets above for the template rollout (spicode-svy.49, P16). With its flag on, the rollout's thread is offered `rollout_status`, `read_run_log`, `start_delivery`, `start_merge` and `pause_rollout`, besides the single-fork `sync_template` and `merge_pr`. A phase is started by one Start delivery or Start merging card the host raises, and no template wave card is raised. That page owns the four cards and what Copilot may do there.
 
 ## The rollout board
 
 A rollout is drawn as the Template tab's Next move table (Template T22, T23), by the same renderer. Each surface keeps its own rows: the Template tab draws Next move's own, read-only. The rollout's thread draws one row for each of the rollout's forks, with an Action column and each fork's evidence. A Template chat that is not the rollout's thread draws a short card. The host rebuilds the rollout from the saved sweep and the cards across threads after restart. Settled 2026-12-20 in [the rollout table canvas](https://claude.ai/artifact/YL8DxJrbgn2vBbr3VwWXrs) (spicode-cews).
+
+With rollout phases on, [rollout phases](spi-code-rollout-phases.md#where-each-fact-lives) wins over this section for the rollout's thread. The header's chip is the phase word (Not started, Delivering, Reviews, Merging, Paused, Held, Done, Ended, Superseded), and its count is forks green on the commit. A status line above the composer says whose move it is, with Start delivery…, Review next ›, Start merging…, Pause, Resume and End rollout. Settle is not offered while the rollout is open. The table, its columns, order, folds and evidence below stay as they are.
 
 **Header.** `Rollout 77e1a05`, then one state chip:
 - Rolling out, in amber.

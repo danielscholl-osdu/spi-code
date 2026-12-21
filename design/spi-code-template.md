@@ -1,6 +1,6 @@
 # Template
 
-This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10. On 2026-12-15 the maintainer settled a redesign of the tab, [The tab by template commit](#the-tab-by-template-commit) below, with rulings 4 to 6; its mock is the Rethink board of [this canvas](https://claude.ai/artifact/2NjDBtKYhMtdCNb1z46Xyf#play-Rethink), and where it disagrees with T1 to T18 or the older mock it wins. On 2026-12-18 the maintainer ruled where the rollout's cards are decided: in a thread, as [Cards from a thread](#cards-from-a-thread) says, with ruling 7.
+This page owns what Today's Template tab shows: where the template rollout stands, its next move, and osdu-spi's own pull requests, issues, runs and alerts. Its mock is [spi-code-template.html](spi-code-template.html), with buttons for each state the rollout can be in. For what Template shows, this page wins over [Today's tabs](spi-code-today-tabs.md), [Today](spi-code-today.md), the window layout, the window design and the visual design. The maintainer approved it, with its three rulings, on 2026-12-10. On 2026-12-15 the maintainer settled a redesign of the tab, [The tab by template commit](#the-tab-by-template-commit) below, with rulings 4 to 6; its mock is the Rethink board of [this canvas](https://claude.ai/artifact/2NjDBtKYhMtdCNb1z46Xyf#play-Rethink), and where it disagrees with T1 to T18 or the older mock it wins. On 2026-12-18 the maintainer ruled where the rollout's cards are decided: in a thread, as [Cards from a thread](#cards-from-a-thread) says, with ruling 7. On 2026-12-20 the maintainer approved [rollout phases](spi-code-rollout-phases.md), with rulings P1 to P19 (spicode-svy.49): the rollout runs in its thread as two phases the operator starts, Deliver and Merge, in place of the wave cards (T26 to T29, ruling 8). For the rollout thread, and for the tab's link to it and its Not rolled out chip, that page wins over this one.
 
 ## The tab
 
@@ -16,7 +16,7 @@ The release version does not matter to the template system. What matters is whic
 
 `osdu-spi` opens the repository menu, then a pill with the template's version: the newest release, plus `+` and main's short SHA when main is past it, as `v2.0.0+dd100f6`. It does not say `main`. A fork's version reads the same way: the newest release it has all of, plus its own commit when it has more.
 
-The state sits at the right end of the line and is one of two words: Rolling out in amber or Current in green (Not read when the rollout was not read). It never says Stopped, Held or Ready; a failure shows as a red group and a red row (ruling 6). Its hover and focus card says `Started` with the local day and time and how long ago, or `Finished` with the day and time. The clock starts when the rollout's target landed and ends when the last fork is green on main; it is the same through ready, held and stopped. A newer target that lands mid-rollout keeps the earlier start while a merge made since is unsettled or a stop stands.
+The state sits at the right end of the line and is one of two words: Rolling out in amber or Current in green (Not read when the rollout was not read). With rollout phases on, a third word comes first: Not rolled out, while no phase has started for the target and no fork carries it or has a PR on it ([rollout phases](spi-code-rollout-phases.md#the-template-tab)). It never says Stopped, Held or Ready; a failure shows as a red group and a red row (ruling 6). Its hover and focus card says `Started` with the local day and time and how long ago, or `Finished` with the day and time. The clock starts when the rollout's target landed and ends when the last fork is green on main; it is the same through ready, held and stopped. A newer target that lands mid-rollout keeps the earlier start while a merge made since is unsettled or a stop stands.
 
 ### T20. The Timeline
 
@@ -45,7 +45,7 @@ A fork that merged and whose main run is red or unsettled is never green. A fork
 
 ### T22. Next move is one table
 
-Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, then Ask about this. A rollout's thread draws this table with the same renderer, for its own forks, with an Action column and evidence ([threads](spi-code-threads.md#the-rollout-board)); this tab stays read-only. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
+Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, then Ask about this. With rollout phases on, the header's link to the rollout reads `Plan rollout ›` while nothing has been sent for the target, then `Rollout <short SHA> ›`. Either opens the rollout's thread and sends nothing ([rollout phases](spi-code-rollout-phases.md#the-template-tab)). A rollout's thread draws this table with the same renderer, for its own forks, with an Action column and evidence ([threads](spi-code-threads.md#the-rollout-board)); this tab stays read-only. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
 
 | Row | Version | Link | Status |
 |---|---|---|---|
@@ -88,6 +88,8 @@ A link out is the app's link pill and nothing else: a PR in the accent colour wi
 ## Cards from a thread
 
 Ruling 4 stands: the tab raises and decides nothing. The rollout's cards come from a thread. In an All services thread the operator asks which template PRs still need their approval, then asks Copilot to merge or sync; Copilot raises a card, and the operator decides it in that thread's composer strip (AU-10). A service thread raises the single-fork cards for its own fork ([threads](spi-code-threads.md#cards-a-thread-raises)). Reviews are given on GitHub (T12): no tool submits one, and `approve_and_merge_template_prs` (T11) is not offered. Decided on 2026-12-18 (spicode-svy.12, S1 to S16); the wave cards come after the single-fork cards in build order (S16).
+
+On 2026-12-20 the wave cards were superseded (spicode-svy.49, P16). T25 stands. T26 to T29 no longer carry the template rollout: its thread runs it as two phases the operator starts, with the four cards [rollout phases](spi-code-rollout-phases.md#the-cards) defines. T26 to T29 stay below as the record of what was settled.
 
 ### T25. One template PR is one `merge_pr` card
 
@@ -340,3 +342,7 @@ Answered by the maintainer on 2026-12-15, with the redesign.
 Answered by the maintainer on 2026-12-18, with the template rollout slice of M4 (spicode-svy.12).
 
 7. **The rollout's cards are decided in a thread.** A card Copilot raises, one `merge_pr` or a wave's `roll_out` or `sync_all_forks`, is decided in that thread's composer strip (T25 to T29). Ruling 4 stands: the tab draws no card and no button, and no card is decided on a move card as ruling 3 had it.
+
+Answered by the maintainer on 2026-12-20, with rollout phases (spicode-svy.49, P1 to P19).
+
+8. **One start per phase.** The template rollout runs in its thread as two phases, Deliver and Merge, each started by one card the operator approves and carried out by the app. This replaces ruling 2's press per wave and the wave cards of T26 to T29. osdu-spi is not changed for it. Ruling 4 stands: the tab only links to the rollout's thread. [Rollout phases](spi-code-rollout-phases.md) owns the rest.
