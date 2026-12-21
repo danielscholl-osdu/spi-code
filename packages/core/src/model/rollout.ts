@@ -573,9 +573,22 @@ export function buildRollout(input: {
           ? { ...mainFail.record, ...(row.marker ? { target: row.marker } : {}) }
           : undefined;
     const evidence = proved ? undefined : prFail ?? mainFail;
-    // A stop clears only on proof: a green PR that replaced the failed head, or a settled merge after it.
     const settledAfter = (at: string) =>
       settle?.state === "settled" && !!merge?.mergedAt && Date.parse(merge.mergedAt) > Date.parse(at);
+    // A red merge can have raised a stop even before the campaign start. Read its own settlement.
+    const greenRerun =
+      kept?.where === "main" &&
+      !!kept.target &&
+      row.marker === kept.target &&
+      row.behind !== undefined &&
+      !!campaign &&
+      pastCovers(past, Date.parse(campaign.at), input.historyRead?.[row.repo] ?? true) &&
+      judged?.state === "settled" &&
+      judged.how === "green" &&
+      judged.run?.id === kept.run &&
+      judged.run.attempt > 1 &&
+      Date.parse(judged.at) > Date.parse(kept.at);
+    const stopCleared = kept && (settledAfter(kept.at) || greenRerun);
     const greenFix =
       carries &&
       !!row.pr &&
@@ -584,10 +597,10 @@ export function buildRollout(input: {
       !gates.includes("checks not read");
     const begun = { from: kept?.from ?? new Date(from).toISOString() };
     const record: StopRecord | undefined = proved
-      ? kept && !kept.recovering && !settledAfter(kept.at) && Date.parse(kept.at) < Date.parse(proved.at)
+      ? kept && !kept.recovering && !stopCleared && Date.parse(kept.at) < Date.parse(proved.at)
         ? { ...proved, at: kept.at, ...begun }
         : { ...proved, ...begun }
-      : kept && !settledAfter(kept.at)
+      : kept && !stopCleared
         ? kept.recovering
           ? kept
           : kept.where === "PR" && greenFix && row.pr?.headSha !== kept.head
