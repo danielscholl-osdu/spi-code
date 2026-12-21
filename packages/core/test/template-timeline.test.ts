@@ -95,6 +95,7 @@ function fork(
     stage,
     gates: [],
     heldBy: [],
+    mergeHolds: [],
     released: false,
     unread: false,
     validation: { text: "·", tone: "idle" },
@@ -558,6 +559,63 @@ describe("Next move", () => {
     expect(built.todo.rows[0]?.members?.map(({ service, note }) => [service, note])).toEqual([
       ["a0", "mergeability not read"],
       ["a1", "mergeability not read"],
+    ]);
+  });
+
+  test.each([
+    ["merge order", "merges after storage, indexer", false],
+    ["an unsettled earlier merge", "merges after storage settles", true],
+    ["a stop elsewhere in the fleet", "merges paused: legal stopped on main", false],
+    ["rollout evidence not read", "storage: failed jobs not read", true],
+  ])("an approved PR held by %s has no Merge move", (_name, reason, unread) => {
+    const entry = open("one", 1, ["mergeability not read"], "2026-12-18T22:00:00Z");
+    entry.fork.mergeHolds = [{ reason, unread }];
+    const row = build([entry.fork], { rows: [entry.row] }).todo.rows[0];
+    expect(row?.verb).toBeUndefined();
+    expect(row?.status).toContain(reason);
+    expect(row?.status).not.toContain("mergeability not read");
+    if (unread) expect(row?.status).toContain("not read");
+  });
+
+  test.each([{ gates: [] }, { gates: ["mergeability not read"] }])(
+    "an approved PR with gates $gates still has the Merge move",
+    ({ gates }) => {
+      const entry = open("one", 1, gates, "2026-12-18T22:00:00Z");
+      expect(build([entry.fork], { rows: [entry.row] }).todo.rows[0]?.verb).toBe("Merge");
+    },
+  );
+
+  test("a rollout hold on some approved forks stays on their lines and out of the Merge count", () => {
+    const entries = [
+      open("one", 1, [], "2026-12-18T22:00:00Z"),
+      open("two", 2, [], "2026-12-18T22:00:00Z"),
+      open("held", 3, [], "2026-12-18T22:00:00Z"),
+    ];
+    entries[2]?.fork.mergeHolds.push({
+      reason: "merges after storage, indexer",
+      unread: false,
+    });
+    const built = build(
+      entries.map(({ fork: entry }) => entry),
+      { rows: entries.map(({ row }) => row) },
+    );
+    expect(
+      built.todo.rows.map(({ kind, verb, name, status, members }) => [
+        kind,
+        verb,
+        name,
+        status,
+        members?.map(({ service }) => service),
+      ]),
+    ).toEqual([
+      ["group", "Merge", "2 forks", "approved · checks passed", ["one", "two"]],
+      [
+        "fork",
+        undefined,
+        "held",
+        "checks passed · approved · merges after storage, indexer",
+        undefined,
+      ],
     ]);
   });
 

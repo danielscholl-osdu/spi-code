@@ -56,6 +56,20 @@ function freshProofRead(reads: readonly ReadRecord[], object: string, now: numbe
   return freshObject(reads, TEMPLATE_REPO, object, now);
 }
 
+export function templateMergeRolloutHolds(
+  fork: RolloutFork | undefined,
+  reads: { model: boolean; order: boolean } = {
+    model: !!fork && !fork.unread && fork.stage !== "Not read",
+    order: true,
+  },
+): RolloutFork["mergeHolds"] {
+  const holds = [...(fork?.mergeHolds ?? [])];
+  if (!reads.model || !fork || fork.unread || fork.stage === "Not read")
+    holds.push({ reason: "rollout not read", unread: true });
+  if (!reads.order) holds.push({ reason: "merge ordering not read", unread: true });
+  return holds;
+}
+
 function isAutomationAuthor(author: string | undefined, bot: boolean | undefined): boolean {
   return bot === true &&
     [AUTOMATION_APP, `app/${AUTOMATION_APP}`, `${AUTOMATION_APP}[bot]`].includes(author ?? "");
@@ -452,10 +466,10 @@ export function projectTemplateMerges(
         ? { headSha: proof.headSha, baseSha: proof.baseSha, assessment }
         : undefined;
       const rollout = rolloutForks.get(fork.repo);
-      const rolloutHolds = [...(rollout?.mergeHolds ?? [])];
-      if (!modelRead || !rollout || rollout.unread || rollout.stage === "Not read")
-        rolloutHolds.push({ reason: "rollout not read", unread: true });
-      if (!orderRead) rolloutHolds.push({ reason: "merge ordering not read", unread: true });
+      const rolloutHolds = templateMergeRolloutHolds(rollout, {
+        model: modelRead,
+        order: orderRead,
+      });
       const evaluated = evaluateTemplateMerge({
         repo: fork.repo, pr, proof, proofReads, now,
         prRead: fork.listRead ? fork.prRead : undefined,

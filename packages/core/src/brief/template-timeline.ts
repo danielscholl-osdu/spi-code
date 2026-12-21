@@ -5,6 +5,7 @@ import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { PrFact, TemplateChange, TemplateFacts } from "../facts.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
 import { consequenceOf, type TemplateModel, type TemplateRow } from "../model/template.js";
+import { templateMergeRolloutHolds } from "../model/template-merge.js";
 import { plural, short } from "../util.js";
 import { VERIFY_WORDS, verifyWait } from "./rollout.js";
 
@@ -354,6 +355,7 @@ const UNASKED = "mergeability not read";
 interface PrRead {
   status: string;
   verb?: Verb;
+  notRead?: true;
   /** What the move's rows share: the move's own words and its checks word. */
   words?: string;
   /** Holds beyond the move's words. */
@@ -363,6 +365,7 @@ interface PrRead {
 function prRead(fork: RolloutFork): PrRead {
   if (!fork.carries)
     return { status: fork.note?.startsWith("PR carries") ? fork.note : "PR carries an older template" };
+  const rolloutHolds = templateMergeRolloutHolds(fork);
   const gates = fork.gates;
   const checks = CHECKS.find(([matches]) => gates.some(matches))?.[1] ?? "checks passed";
   const review = gates.find((gate) => REVIEW[gate]);
@@ -371,10 +374,18 @@ function prRead(fork: RolloutFork): PrRead {
       (gate) =>
         gate !== review && !OWN_PROOF.includes(gate) && !CHECKS.some(([matches]) => matches(gate)),
     ),
+    ...rolloutHolds.map(({ reason }) => reason),
     ...(fork.merge.text === "env" ? ["environment held"] : []),
   ];
   const reviewWords = review ? REVIEW[review] : "approved";
-  const status = [checks, reviewWords, ...rest].join(" · ");
+  const visible = rest.filter((gate) => gate !== UNASKED);
+  const status = [checks, reviewWords, ...visible].join(" · ");
+  if (rolloutHolds.some(({ unread }) => unread))
+    return {
+      status: ["not read", ...new Set(visible)].join(" · "),
+      notRead: true,
+      holds: rest,
+    };
   if (review === "needs review" && (checks === "checks passed" || checks === "checks running"))
     return { status, verb: "Review", words: `${reviewWords} · ${checks}`, holds: rest };
   if (!review && checks === "checks passed" && rest.every((gate) => gate === UNASKED))
@@ -426,12 +437,14 @@ function forkRow(one: Standing, rollout: RolloutModel | undefined): TodoRow {
   }
   if (fork.pr) {
     const read = prRead(fork);
+    const hover = read.holds?.filter((hold) => hold === UNASKED).join(" · ");
     return {
       ...base,
-      tone: "behind",
+      tone: read.notRead ? "not-read" : "behind",
       status: read.status,
       link: prLink(fork.pr),
       ...(row?.pr ? { since: row.pr.createdAt } : {}),
+      ...(hover ? { hover } : {}),
     };
   }
   const syncing = fork.validation.tone === "run";
@@ -497,7 +510,7 @@ function behindRow({ node, read, members }: Behind, first: TodoRow): TodoRow {
   const since = members.flatMap(({ row }) => (row.since ? [row.since] : [])).sort()[0];
   const version = node ?? first.version;
   const listed = members.map(({ row, holds }) => {
-    const note = verb ? noteOf(holds) : "";
+    const note = verb ? noteOf(holds) : holds.filter((hold) => hold === UNASKED).join(" · ");
     return {
       service: row.name,
       ...(row.version ? { version: row.version } : {}),

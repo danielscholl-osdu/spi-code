@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import { type Card, CardSchema, RolloutBoardSchema } from "@spi-code/contracts";
+import {
+  type Card,
+  CardSchema,
+  RolloutBoardSchema,
+  TemplateProjectionSchema,
+} from "@spi-code/contracts";
 import {
   buildModel,
   createContext,
@@ -13,6 +18,7 @@ import {
   fleetOf,
   type GithubFacts,
   parseRollout,
+  placesOf,
   projectTemplateMerges,
   type ReadRecord,
   type RunFact,
@@ -136,6 +142,22 @@ function fixture(projectionContext = context) {
         (item) => item.repo === repo,
       ),
     );
+  const tabRow = (service = "crs-catalog") => {
+    const model = buildModel(facts, now, { reads }, projectionContext);
+    const visual = placesOf({
+      readings: [],
+      items: [],
+      areas: [],
+      source: { model, facts, reads, context: projectionContext },
+    }).find(({ place }) => place === "engineering")?.visual;
+    if (visual?.kind !== "rollout") throw new Error("Template projection is incomplete");
+    const projection = TemplateProjectionSchema.parse(visual.projection);
+    return required(
+      projection.todo?.rows.find(
+        (row) => row.name === service || row.members?.some((member) => member.service === service),
+      ),
+    );
+  };
   const pull = (repo = catalog) => required(github.lists?.[repo]?.pullRequests.data);
   const pullFor = (repo = catalog) =>
     required(pull(repo).rows.find(({ head }) => head.startsWith("template-sync/")));
@@ -155,6 +177,7 @@ function fixture(projectionContext = context) {
     pullFor,
     reads,
     row,
+    tabRow,
     template,
   };
 }
@@ -572,12 +595,15 @@ describe("thread rollout boards", () => {
     });
     expect(f.row().action).toBeUndefined();
     expect(f.row().reason).toBeUndefined();
+    expect(f.tabRow().verb).toBeUndefined();
+    expect(f.tabRow().status).toContain("merges after storage, indexer");
     expect(f.row("crs-conversion")).toMatchObject({ group: "Ready to merge", action: "merge" });
     for (const service of ["storage", "indexer"]) {
       const { repo } = required(captured.services.find(({ id }) => id === service));
       recordMerge(f, repo, mergeSha);
     }
     expect(f.row().after).toEqual(["storage", "indexer"]);
+    expect(f.tabRow().status).toContain("merges after storage, indexer settle");
     const storage = required(captured.services.find(({ id }) => id === "storage")).repo;
     recordMain(f, storage, mergeSha, "completed", "success");
     expect(f.row().after).toEqual(["indexer"]);
@@ -599,6 +625,8 @@ describe("thread rollout boards", () => {
         bindingHolds: [{ reason: "crs-conversion: failed jobs not read", unread: true }],
       });
       expectNotRead(f.row());
+      expect(f.tabRow().verb).toBeUndefined();
+      expect(f.tabRow().status).toContain("crs-conversion: failed jobs not read");
       if (hasRunId) {
         f.facts.details = {
           at: captured.sweptAt,
@@ -652,6 +680,8 @@ describe("thread rollout boards", () => {
             : undefined,
     );
     expect(f.row().action).toBeUndefined();
+    expect(f.tabRow().verb).toBeUndefined();
+    expect(f.tabRow().status).toContain(reason);
   });
 
   it("preserves verification and holds other ready rows on an applied merge before a sweep", () => {
@@ -676,6 +706,8 @@ describe("thread rollout boards", () => {
     const reason = "merges after storage settles";
     expect(f.mergeCheck().bindingHolds).toContainEqual({ reason, unread: true });
     expectNotRead(f.row());
+    expect(f.tabRow().verb).toBeUndefined();
+    expect(f.tabRow().status).toContain(reason);
     recordMain(f, storage, mergeSha, "in_progress");
     expect(f.mergeCheck()).toMatchObject({
       eligible: false,
@@ -683,6 +715,8 @@ describe("thread rollout boards", () => {
     });
     expect(f.row()).toMatchObject({ group: "Held", reason });
     expect(f.row().action).toBeUndefined();
+    expect(f.tabRow().verb).toBeUndefined();
+    expect(f.tabRow().status).toContain(reason);
     recordMain(f, storage, mergeSha, "completed", "success");
     expect(f.mergeCheck().eligible).toBe(true);
     expect(f.row()).toMatchObject({ group: "Ready to merge", action: "merge" });
