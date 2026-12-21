@@ -261,7 +261,7 @@ export function buildModel(
     ),
     repairs: Object.fromEntries(forks.map(({ repo }) => [repo, {
       head: repos[repo]?.head?.sha,
-      read: facts.github.error === undefined && !!history[repo]?.read && mainRepairRead(opts.reads?.runs, repo, facts.sweep?.at),
+      read: facts.github.error === undefined && !!history[repo]?.read && mainRepairRead(opts.reads?.runs, repo),
     }])),
     historyRead: Object.fromEntries(forks.map(({ repo }) => [repo, !!history[repo]?.read])),
     past: Object.fromEntries(forks.map(({ repo }) => [repo, history[repo]?.rows])),
