@@ -2471,110 +2471,121 @@ describe("a stopped rollout recovers forward", () => {
       expect(Date.parse(required(stop.from))).toBeGreaterThan(MERGED_MS);
     }
 
-    const later = await sweep((facts) => {
-      const run = failed(facts);
-      const runs = required(facts.runs.data?.[repoName]);
-      const repo = required(facts.github.data?.repos[repoName]);
-      const green = {
-        ...run,
-        attempt: 2,
-        conclusion: "success",
-        updatedAt: "2026-12-10T10:20:00.000Z",
-      };
-      runs.main[0] = green;
-      switch (evidence) {
-        case "the same run goes green": {
-          repo.head = { sha: OTHER_SHA, at: green.updatedAt };
-          runs.main.unshift({ ...green, id: run.id + 1, sha: OTHER_SHA, createdAt: green.updatedAt });
-          break;
+    const later = await sweep(
+      (facts) => {
+        const run = failed(facts);
+        const runs = required(facts.runs.data?.[repoName]);
+        const repo = required(facts.github.data?.repos[repoName]);
+        const green = {
+          ...run,
+          attempt: 2,
+          conclusion: "success",
+          updatedAt: "2026-12-10T10:20:00.000Z",
+        };
+        runs.main[0] = green;
+        switch (evidence) {
+          case "the same run goes green": {
+            repo.head = { sha: OTHER_SHA, at: green.updatedAt };
+            runs.main.unshift({
+              ...green,
+              id: run.id + 1,
+              sha: OTHER_SHA,
+              createdAt: green.updatedAt,
+            });
+            break;
+          }
+          case "the same run goes green after a newer target was published":
+          case "the green rerun was retained from an earlier read":
+            break;
+          case "the rerun is running":
+          case "the rerun is queued":
+            runs.main[0] = {
+              ...green,
+              status: evidence === "the rerun is running" ? "in_progress" : "queued",
+              conclusion: undefined,
+            };
+            break;
+          case "main runs were not read":
+            delete facts.runs.data?.[repoName];
+            break;
+          case "main history is capped before the failed merge":
+            runs.main = runs.main.filter(({ sha }) => sha !== run.sha);
+            required(runs.history).main = { complete: false, from: green.updatedAt };
+            break;
+          case "merge history is capped before the campaign start": {
+            const merge = required(repo.pastPrs?.[0]);
+            repo.pastPrs = [
+              { ...merge, updatedAt: MERGED_AT },
+              ...Array.from({ length: PAST_PR_PAGE - 1 }, (_, i) => ({
+                ...merge,
+                number: merge.number + 1 + i,
+                head: "other",
+                mergedAt: green.updatedAt,
+                updatedAt: green.updatedAt,
+              })),
+            ];
+            break;
+          }
+          case "an older attempt was green but the latest is red":
+            runs.main.unshift({
+              ...run,
+              attempt: 3,
+              updatedAt: "2026-12-10T10:30:00.000Z",
+            });
+            break;
+          case "the green attempt predates the stop":
+            green.updatedAt = "2026-12-10T10:05:00.000Z";
+            break;
+          case "a newer merge is still running":
+          case "a newer merge settles green": {
+            const prior = required(repo.pastPrs?.[0]);
+            const newer = mergedAt(
+              facts,
+              SERVICE,
+              evidence === "a newer merge settles green" ? "success" : "running",
+              { at: FIX_MERGED_AT },
+            );
+            Object.assign(newer, { id: run.id + 1, sha: OTHER_SHA });
+            required(repo.head).sha = newer.sha;
+            Object.assign(required(repo.pastPrs?.[0]), {
+              number: prior.number + 1,
+              mergeSha: newer.sha,
+            });
+            repo.pastPrs?.push(prior);
+            runs.main.splice(1, 0, green);
+            break;
+          }
+          case "the failed merge was reverted":
+            repo.marker = required(capturedLiveFacts().github.data?.repos[repoName]).marker;
+            repo.head = { sha: OTHER_SHA, at: green.updatedAt };
+            break;
+          case "an unrelated main run goes green":
+            green.sha = OTHER_SHA;
+            break;
+          case "a different run on the same SHA goes green":
+            green.id += 1;
+            break;
+          case "the failed SHA is missing":
+            delete required(repo.pastPrs?.[0]).mergeSha;
+            break;
         }
-        case "the same run goes green after a newer target was published":
-        case "the green rerun was retained from an earlier read":
-          break;
-        case "the rerun is running":
-        case "the rerun is queued":
-          runs.main[0] = {
-            ...green,
-            status: evidence === "the rerun is running" ? "in_progress" : "queued",
-            conclusion: undefined,
-          };
-          break;
-        case "main runs were not read":
-          delete facts.runs.data?.[repoName];
-          break;
-        case "main history is capped before the failed merge":
-          runs.main = runs.main.filter(({ sha }) => sha !== run.sha);
-          required(runs.history).main = { complete: false, from: green.updatedAt };
-          break;
-        case "merge history is capped before the campaign start": {
-          const merge = required(repo.pastPrs?.[0]);
-          repo.pastPrs = [
-            { ...merge, updatedAt: MERGED_AT },
-            ...Array.from({ length: PAST_PR_PAGE - 1 }, (_, i) => ({
-              ...merge,
-              number: merge.number + 1 + i,
-              head: "other",
-              mergedAt: green.updatedAt,
-              updatedAt: green.updatedAt,
-            })),
-          ];
-          break;
-        }
-        case "an older attempt was green but the latest is red":
-          runs.main.unshift({
-            ...run,
-            attempt: 3,
-            updatedAt: "2026-12-10T10:30:00.000Z",
-          });
-          break;
-        case "the green attempt predates the stop":
-          green.updatedAt = "2026-12-10T10:05:00.000Z";
-          break;
-        case "a newer merge is still running":
-        case "a newer merge settles green": {
-          const prior = required(repo.pastPrs?.[0]);
-          const newer = mergedAt(
-            facts,
-            SERVICE,
-            evidence === "a newer merge settles green" ? "success" : "running",
-            { at: FIX_MERGED_AT },
-          );
-          Object.assign(newer, { id: run.id + 1, sha: OTHER_SHA });
-          required(repo.head).sha = newer.sha;
-          Object.assign(required(repo.pastPrs?.[0]), {
-            number: prior.number + 1,
-            mergeSha: newer.sha,
-          });
-          repo.pastPrs?.push(prior);
-          runs.main.splice(1, 0, green);
-          break;
-        }
-        case "the failed merge was reverted":
-          repo.marker = required(capturedLiveFacts().github.data?.repos[repoName]).marker;
-          repo.head = { sha: OTHER_SHA, at: green.updatedAt };
-          break;
-        case "an unrelated main run goes green":
-          green.sha = OTHER_SHA;
-          break;
-        case "a different run on the same SHA goes green":
-          green.id += 1;
-          break;
-        case "the failed SHA is missing":
-          delete required(repo.pastPrs?.[0]).mergeSha;
-          break;
-      }
-    }, first.kept, evidence === "the green rerun was retained from an earlier read"
-      ? {
-          runs: [{
-            source: repoName,
-            object: "fork-runs",
-            observedAt: NOW.toISOString(),
-            completeness: { kind: "complete" },
-            failure: "offline",
-            retainedFrom: RED_AT,
-          }],
-        }
-      : {});
+      },
+      first.kept,
+      evidence === "the green rerun was retained from an earlier read"
+        ? {
+            runs: [
+              {
+                source: repoName,
+                object: "fork-runs",
+                observedAt: NOW.toISOString(),
+                completeness: { kind: "complete" },
+                failure: "offline",
+                retainedFrom: RED_AT,
+              },
+            ],
+          }
+        : {},
+    );
     expect(later.at(SERVICE).stage === "Stopped").toBe(!clears);
     expect(later.kept?.[repoName]).toEqual(clears ? undefined : stop);
   });
