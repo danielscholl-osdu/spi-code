@@ -228,10 +228,10 @@ it.each(["matching", "another account", "missing"] as const)(
     store.recordIntent(card.id, "search", {
       tool: "sync_template",
       templateMain: "b".repeat(40),
-      argv: ["workflow", "run"],
+      argv: ["workflow", "run", "sync-template.yml", "-R", repo, "--ref", "main"],
       accountId: String(accountId),
       intentAt: beforeBoth,
-      bindings: [],
+      bindings: [{ name: "repo", value: repo }],
     });
     store.recordResult(card.id, "search", {
       state: "unknown",

@@ -13,16 +13,20 @@ import {
   PhaseIntentSchema,
   type PhaseOperatorInput,
   PhaseOperatorSchema,
+  PhaseReadResultSchema,
+  PhaseReadSchema,
+  PhaseRetirementSchema,
   type PhaseStartCard,
   PhaseStartCardSchema,
   PhaseStopSchema,
 } from "@spi-code/contracts";
-import type {
-  PhaseLedgerEntry,
-  PhasePlan,
-  PhaseRetirement,
-  PhaseStop,
-  StartedRolloutPhase,
+import {
+  githubUrl,
+  type PhaseLedgerEntry,
+  type PhasePlan,
+  type PhaseStop,
+  type StartedRolloutPhase,
+  SYNC_TEMPLATE_WORKFLOW,
 } from "@spi-code/core";
 import {
   journalOutputRedactor,
@@ -80,22 +84,25 @@ const holdList = z.array(z.strictObject({ service: z.string().min(1), stopId: z.
 const stopList = z.array(PhaseStopSchema);
 const live = "('not-approved', 'active', 'paused')";
 const awayLimit = 30 * 60_000;
-const retirement = z.union([
-  z.strictObject({ code: z.literal("held"), forks: z.array(z.string()) }),
-  z.strictObject({ code: z.literal("other-commit"), marker: z.string() }),
-  z.strictObject({ code: z.literal("new-head"), headSha: z.string() }),
-  z.strictObject({
-    code: z.enum([
-      "closed",
-      "merged",
-      "on-commit",
-      "already-open",
-      "current",
-      "nothing-to-take",
-      "mirror",
-    ]),
-  }),
-]) satisfies z.ZodType<PhaseRetirement>;
+function deliverBoundTo({ argv, bindings }: PhaseIntent, repo: string) {
+  const [command, verb, workflow, repoFlag, destination, refFlag, ref] = argv;
+  const bound = bindings.filter(({ name }) => name === "repo");
+  const value = bound[0]?.value;
+  return (
+    argv.length === 7 &&
+    command === "workflow" &&
+    verb === "run" &&
+    workflow === SYNC_TEMPLATE_WORKFLOW &&
+    (repoFlag === "-R" || repoFlag === "--repo") &&
+    destination?.toLowerCase() === repo.toLowerCase() &&
+    refFlag === "--ref" &&
+    !!ref &&
+    !ref.startsWith("-") &&
+    bound.length === 1 &&
+    typeof value === "string" &&
+    value.toLowerCase() === repo.toLowerCase()
+  );
+}
 
 function storedStops(json: string): PhaseStop[] {
   return stopList.parse(JSON.parse(json)).map(({ url, ...stop }) => {
@@ -131,9 +138,22 @@ export class PhaseStore {
   ) {
     journal.transactCards((emit) => {
       db.exec("UPDATE phase_targets SET state = 'unknown' WHERE state = 'sending'");
+      const settled = new Set(
+        journal
+          .list()
+          .filter(({ status }) => status === "Settled")
+          .map(({ id }) => id),
+      );
       for (const row of this.rows()) {
         if (!journal.hasThread(row.thread_id)) this.deleteThread(row.thread_id);
-        else if (enabled && row.state === "active" && now() - row.last_seen_at > awayLimit) {
+        else if (
+          enabled &&
+          settled.has(row.thread_id) &&
+          ["not-approved", "active", "paused", "finished"].includes(row.state)
+        ) {
+          this.setState(row.id, "ended");
+          this.emit(emit, this.card(row), "end", "SPI Code");
+        } else if (enabled && row.state === "active" && now() - row.last_seen_at > awayLimit) {
           this.setState(row.id, "paused");
           this.emit(emit, this.card(row), "pause", "SPI Code");
         }
@@ -200,6 +220,7 @@ export class PhaseStore {
 
   read(id: string):
     | (StartedRolloutPhase & {
+        id: string;
         authorization?: { by: string; at: number };
         supersededBy?: string;
       })
@@ -230,7 +251,7 @@ export class PhaseStore {
       } else
         ledger[service] =
           state === "left-out" && target.retirement_json
-            ? { state, reason: retirement.parse(JSON.parse(target.retirement_json)) }
+            ? { state, reason: PhaseRetirementSchema.parse(JSON.parse(target.retirement_json)) }
             : { state };
     }
     return {
@@ -251,6 +272,44 @@ export class PhaseStore {
     return phaseReservation(this.db, repo, this.enabled);
   }
 
+  readStored(raw: z.infer<typeof PhaseReadSchema>) {
+    this.requireEnabled();
+    const input = PhaseReadSchema.parse(raw);
+    const row = this.owned(input, true);
+    const view = this.read(row.id);
+    if (!view) throw new Error("Unknown phase in this thread.");
+    const card = this.card(row);
+    return PhaseReadResultSchema.parse({
+      ...input,
+      phase: {
+        card,
+        state: row.state,
+        authorization: view.authorization,
+        targets: card.targets.map((target) => {
+          const { repo, service } = target;
+          const entry = this.attempt(row.id, service);
+          if (!entry) throw new Error("Rollout target ledger does not match its stored card.");
+          const outcome = entry.outcome || undefined;
+          const intent = entry.intent || undefined;
+          const ledger = view.ledger[service];
+          return {
+            repo,
+            service,
+            state: entry.state,
+            reason: outcome?.reason ?? (ledger?.state === "left-out" ? ledger.reason : undefined),
+            url:
+              outcome?.runUrl ??
+              intent?.receipt?.runUrl ??
+              ("number" in target ? githubUrl(repo, `/pull/${target.number}`) : undefined),
+          };
+        }),
+        held: view.held,
+        stops: view.stops,
+        supersededBy: view.supersededBy,
+      },
+    });
+  }
+
   private available(threadId: string, id: string, draft: PhaseDraft) {
     const leftOut = [...(draft.leftOut ?? [])];
     const targets = draft.targets.filter(({ repo, service }) => {
@@ -268,9 +327,10 @@ export class PhaseStore {
         repo,
         service,
         cardId: holder.id,
-        reason: single
-          ? `A ${cardName} card is open in ${single.threadId === threadId ? "this" : "another"} thread.`
-          : "A rollout phase still holds this fork.",
+        reason:
+          "commit" in holder
+            ? `Rollout ${holder.commit.slice(0, 7)} holds this fork.`
+            : `A ${cardName} card is open in ${holder.threadId === threadId ? "this" : "another"} thread.`,
       });
       return false;
     });
@@ -346,7 +406,7 @@ export class PhaseStore {
     });
   }
 
-  decide(raw: PhaseDecision, draft: PhaseDraft | undefined, by: string): PhaseStartCard {
+  decide(raw: PhaseDecision, draft: PhaseDraft | null | undefined, by: string): PhaseStartCard {
     this.requireEnabled();
     const input = PhaseDecisionSchema.parse(raw);
     const card = this.journal.transactCards((emit) => {
@@ -359,6 +419,7 @@ export class PhaseStore {
         throw new Error(
           phrase ? `Type ${phrase} to confirm.` : "Start delivery is approved by a click.",
         );
+      if (draft === undefined) throw new Error("GitHub was not read. Try again after a read.");
       const fresh = draft && this.available(card.threadId, card.id, draft).card;
       if (!fresh || JSON.stringify(fresh) !== JSON.stringify(card)) {
         this.setState(row.id, "void");
@@ -464,13 +525,16 @@ export class PhaseStore {
       stops.some((stop) => stop.id === h.stopId && stop.service === h.service),
     );
     this.db
-      .prepare("UPDATE phases SET stops_json = ?, held_json = ?, last_seen_at = ? WHERE id = ?")
+      .prepare("UPDATE phases SET stops_json = ?, held_json = ? WHERE id = ?")
       .run(
         JSON.stringify(stopList.parse(stops.filter((stop) => stop.code !== "step-limit"))),
         JSON.stringify(keep),
-        this.now(),
         id,
       );
+  }
+
+  markSeen(): void {
+    this.db.prepare("UPDATE phases SET last_seen_at = ? WHERE state = 'active'").run(this.now());
   }
 
   retireTargets(id: string, waiting: Retirements) {
@@ -483,7 +547,7 @@ export class PhaseStore {
     for (const { target, retire: reason } of waiting) {
       if (reason)
         retire.run(
-          JSON.stringify(retirement.parse(reason)),
+          JSON.stringify(PhaseRetirementSchema.parse(reason)),
           id,
           target.service,
           target.repo.toLowerCase(),
@@ -550,10 +614,10 @@ export class PhaseStore {
 
   queued(id: string) {
     if (!this.enabled) return [];
+    const row = this.row(id);
+    if (row?.state !== "active" || !this.threadMatches(row.thread_id, row.commit_sha)) return [];
     const phase = this.read(id);
-    if (phase?.state !== "active" || !this.journal.hasThread(this.get(id)?.threadId ?? ""))
-      return [];
-    return phase.targets.filter(({ service }) => phase.ledger[service]?.state === "pending");
+    return phase?.targets.filter(({ service }) => phase.ledger[service]?.state === "pending") ?? [];
   }
 
   recordIntent(id: string, service: string, input: PhaseIntent): void {
@@ -571,7 +635,7 @@ export class PhaseStore {
         !target ||
         !phase?.authorization ||
         phase.state !== "active" ||
-        !this.journal.hasThread(card.threadId) ||
+        !this.threadMatches(card.threadId, card.commit.sha) ||
         phase.ledger[service]?.state !== "pending" ||
         phase.held?.some((h) => h.service === service) ||
         phase.stops?.some(
@@ -585,7 +649,9 @@ export class PhaseStore {
             intent.mergePr?.repo !== merge.repo ||
             intent.mergePr.number !== merge.number ||
             intent.mergePr.headSha !== merge.headSha
-          : intent.tool !== "sync_template" || !!intent.mergePr)
+          : intent.tool !== "sync_template" ||
+            !!intent.mergePr ||
+            !deliverBoundTo(intent, target.repo))
       )
         throw new Error("This phase cannot commit an intent for this target.");
       this.db
@@ -597,19 +663,17 @@ export class PhaseStore {
   }
 
   unresolved() {
-    const rows = this.db
-      .prepare("SELECT * FROM phase_targets WHERE state IN ('unknown', 'sent')")
-      .all() as TargetRow[];
-    return rows.map(({ phase_id, service, intent_json, state }) => ({
-      phaseId: phase_id,
-      service,
-      state,
-      intent: PhaseIntentSchema.parse(JSON.parse(intent_json ?? "null")),
-    }));
+    return this.db
+      .prepare(
+        "SELECT phase_id AS phaseId, service FROM phase_targets WHERE state IN ('unknown', 'sent')",
+      )
+      .all() as { phaseId: string; service: string }[];
   }
 
   attempt(id: string, service: string) {
-    const row = this.targets(id).find((target) => target.service === service);
+    const row = this.db
+      .prepare("SELECT * FROM phase_targets WHERE phase_id = ? AND service = ?")
+      .get(id, service) as TargetRow | undefined;
     return (
       row && {
         state: row.state,
@@ -670,26 +734,31 @@ export class PhaseStore {
     return this.redact(JSON.parse(JSON.stringify(value)));
   }
 
-  private requireThread(threadId: string, sha: string): void {
-    if (
-      !this.journal
-        .list()
-        .some(
-          ({ id, thread, status }) =>
-            id === threadId &&
-            thread.rollout === sha &&
-            status !== "Settled" &&
-            status !== "Can't be read",
-        )
-    )
+  private threadMatches(threadId: string, sha: string, allowSettled = false): boolean {
+    return this.journal
+      .list()
+      .some(
+        ({ id, thread, status }) =>
+          id === threadId &&
+          thread.rollout === sha &&
+          (allowSettled || status !== "Settled") &&
+          status !== "Can't be read",
+      );
+  }
+
+  private requireThread(threadId: string, sha: string, allowSettled = false): void {
+    if (!this.threadMatches(threadId, sha, allowSettled))
       throw new Error("No open rollout for this phase in this thread.");
   }
 
-  private owned({ threadId, phaseId }: PhaseDecision): PhaseRow {
+  private owned(
+    { threadId, phaseId }: z.infer<typeof PhaseReadSchema>,
+    allowSettled = false,
+  ): PhaseRow {
     const row = this.row(phaseId);
     if (!row || row.thread_id !== threadId || this.latest(threadId) !== phaseId)
       throw new Error("Unknown phase in this thread.");
-    this.requireThread(threadId, row.commit_sha);
+    this.requireThread(threadId, row.commit_sha, allowSettled);
     return row;
   }
 

@@ -5,8 +5,10 @@ import {
   buildModel,
   envelopeOf,
   type PhasePlanInput,
+  type PhaseStop,
   planRolloutPhase,
   projectTemplateMerges,
+  type ReadRecord,
   type StartedRolloutPhase,
   SWEEP_MS,
   TEMPLATE_REPO,
@@ -63,27 +65,114 @@ export function phaseEvidence(saved: SavedSweep | undefined) {
 
 export type PhaseEvidence = ReturnType<typeof phaseEvidence>;
 
+export function forkReadAfter(evidence: PhaseEvidence, repo: string, sendEnded: number) {
+  if (!evidence) return false;
+  const { facts, reads } = evidence.source;
+  const complete = (read: ReadRecord | undefined): read is ReadRecord =>
+    !!read &&
+    !read.inferred &&
+    read.retainedFrom === undefined &&
+    read.failure === undefined &&
+    read.completeness.kind === "complete";
+  const prs = facts.github.data?.lists?.[repo]?.pullRequests.read;
+  if (!complete(prs)) return false;
+  const scope = evidence.schedule.read;
+  if (scope && prs.observedAt === scope.at) {
+    const started = Date.parse(scope.at);
+    return (
+      scope.forks[repo]?.readAt === scope.at && started > sendEnded && started <= +evidence.now
+    );
+  }
+  // Full-sweep GitHub records timestamp completion, not the start of the request.
+  const start = Date.parse(facts.sweep?.at ?? "");
+  const end = start + (facts.sweep?.ms ?? 0);
+  const fork = reads.github?.find((r) => r.object === repo && r.source === "github");
+  const runs = reads.runs?.find((r) => r.source === repo && r.object === "fork-runs");
+  return (
+    start > sendEnded &&
+    [fork, prs, runs].every((r) => {
+      if (!complete(r)) return false;
+      const observed = Date.parse(r.observedAt);
+      return observed >= start && observed <= end && observed <= +evidence.now;
+    })
+  );
+}
+
 export function currentPhasePlan(
   evidence: PhaseEvidence,
-  phase: StartedRolloutPhase,
+  phase: StartedRolloutPhase & { id: string },
   store: PhaseStore,
 ) {
   const ledger = Object.assign(Object.create(null), phase.ledger) as Record<
     string,
     StartedRolloutPhase["ledger"][string]
   >;
-  for (const { service, repo } of evidence?.model?.forks ?? []) {
+  if (phase.kind === "deliver") {
+    for (const { service, repo } of phase.targets) {
+      if (ledger[service]?.state !== "applied") continue;
+      const intent = store.attempt(phase.id, service)?.intent;
+      if (intent && !forkReadAfter(evidence, repo, intent.receipt?.sendEndedAt ?? intent.intentAt))
+        ledger[service] = { state: "sent" };
+    }
+  }
+  const unknown = new Map<string, PhaseStop>();
+  const candidates = new Map(
+    [...(phase.stops ?? []), ...(evidence?.model?.forks ?? [])].map((fork) => [
+      fork.repo.toLowerCase(),
+      fork,
+    ]),
+  );
+  const now = evidence?.now ?? new Date();
+  let reservationsRead = true;
+  for (const { service, repo } of candidates.values()) {
     const hold = store.reservation(repo);
-    if (hold?.state === "unknown" && ledger[service]?.state !== "unknown") {
+    if (hold?.state !== "unknown") continue;
+    try {
       const previous = store.get(hold.id);
       const target = previous?.targets.find(
         (entry) => entry.repo.toLowerCase() === repo.toLowerCase(),
       );
-      const entry = target && store.read(hold.id)?.ledger[target.service];
-      if (entry?.state === "unknown") ledger[service] = entry;
+      const intent = target && store.attempt(hold.id, target.service)?.intent;
+      if (!intent || !target) throw new Error("Rollout reservation has no matching intent.");
+      const sentAt = new Date(intent.intentAt).toISOString();
+      const url = intent.receipt?.runUrl;
+      ledger[service] = { state: "unknown", sentAt, ...(url ? { url } : {}) };
+      const deadline = intent.intentAt + 5 * 60_000;
+      const id = `${target.repo}:unknown:${sentAt}`;
+      if (+now > deadline) {
+        unknown.set(id, {
+          code: "send-unknown",
+          id,
+          service,
+          repo: target.repo,
+          at: new Date(deadline).toISOString(),
+          ...(url ? { url } : {}),
+        });
+      }
+    } catch (error) {
+      reservationsRead = false;
+      for (const stop of phase.stops ?? []) {
+        if (stop.code === "send-unknown" && stop.repo.toLowerCase() === repo.toLowerCase())
+          unknown.set(stop.id, stop);
+      }
+      console.error(`Could not read the rollout reservation in phase ${hold.id}.`, error);
     }
   }
-  const current = { ...phase, ledger };
+  const stops = [
+    ...(phase.stops ?? []).filter(({ code }) => code !== "send-unknown"),
+    ...unknown.values(),
+  ];
+  const current = {
+    ...phase,
+    ledger,
+    stops,
+    held: (phase.held ?? []).filter(
+      (hold) =>
+        (phase.stops ?? []).every(
+          (stop) => stop.id !== hold.stopId || stop.code !== "send-unknown",
+        ) || unknown.has(hold.stopId),
+    ),
+  };
   const crons = phase.targets.map(
     ({ repo }) => evidence?.source.facts.github.data?.repos[repo]?.syncCrons,
   );
@@ -97,11 +186,11 @@ export function currentPhasePlan(
   };
   const input: PhasePlanInput = {
     model: evidence?.model,
-    now: evidence?.now ?? new Date(),
+    now,
     targetRead: evidence?.targetRead ?? false,
     environment: evidence?.environment ?? "not-read",
     schedule,
-    otherRollout: store.otherRollout(phase.commit.sha),
+    otherRollout: reservationsRead ? store.otherRollout(phase.commit.sha) : "not-read",
     phase: current,
   };
   return {

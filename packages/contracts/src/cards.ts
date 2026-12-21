@@ -170,9 +170,8 @@ export const PhaseActionSchema = z.enum([
   "finished",
   "done",
 ]);
-export const PhaseOperatorSchema = z.strictObject({
-  threadId: id,
-  phaseId: id,
+export const PhaseReadSchema = z.strictObject({ threadId: id, phaseId: id });
+export const PhaseOperatorSchema = PhaseReadSchema.extend({
   confirmation: z.literal(""),
 });
 export const PhaseHoldSchema = PhaseOperatorSchema.extend({ stopId: id });
@@ -181,6 +180,49 @@ export const PhaseReplySchema = z.strictObject({
   threadId: id,
   phaseId: id,
   card: PhaseCardSchema.optional(),
+});
+
+export const PhaseRetirementSchema = z.union([
+  z.strictObject({ code: z.literal("held"), forks: z.array(id) }),
+  z.strictObject({ code: z.literal("other-commit"), marker: id }),
+  z.strictObject({ code: z.literal("new-head"), headSha: id }),
+  z.strictObject({
+    code: z.enum([
+      "closed",
+      "merged",
+      "on-commit",
+      "already-open",
+      "current",
+      "nothing-to-take",
+      "mirror",
+    ]),
+  }),
+]);
+export const PhaseReadResultSchema = PhaseReadSchema.extend({
+  phase: z.strictObject({
+    card: PhaseStartCardSchema,
+    state: z.enum([
+      "not-approved",
+      "active",
+      "paused",
+      "finished",
+      "ended",
+      "superseded",
+      "done",
+      "void",
+    ]),
+    authorization: z.strictObject({ by: id, at: z.int().nonnegative() }).optional(),
+    targets: z.array(
+      phaseTarget.extend({
+        state: z.enum(["pending", "sending", "sent", "applied", "unknown", "failed", "left-out"]),
+        reason: z.union([id, PhaseRetirementSchema]).optional(),
+        url: https.optional(),
+      }),
+    ),
+    held: z.array(z.strictObject({ service: id, stopId: id })),
+    stops: z.array(PhaseStopSchema),
+    supersededBy: commitSha.optional(),
+  }),
 });
 
 export type PhaseStartCard = z.infer<typeof PhaseStartCardSchema>;

@@ -258,6 +258,20 @@ export class ThreadRoutes {
   };
 
   readonly routes: HostRoutes = {
+    "thread.phase.read": (request, send) => {
+      if (request.type !== "thread.phase.read") return;
+      try {
+        send({
+          version: PROTOCOL_VERSION,
+          id: request.id,
+          kind: "response",
+          type: "thread.phase.read-result",
+          payload: this.open().phases.readStored(request.payload),
+        });
+      } catch (error) {
+        this.failed(request, send, error, "phase_refused");
+      }
+    },
     "thread.phase.deliver": this.phaseAction,
     "thread.phase.merge": this.phaseAction,
     "thread.phase.decide": this.phaseAction,

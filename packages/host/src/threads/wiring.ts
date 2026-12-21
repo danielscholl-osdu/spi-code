@@ -606,9 +606,12 @@ export function openThreadHost(options: ThreadHostOptions) {
         if (!phasesEnabled) throw new Error("Rollout phases are disabled.");
         const card = phaseStore.get(input.phaseId);
         const sha = engine.read(input.threadId).thread.rollout;
+        const evidence = latestPhase();
         const draft =
-          card?.threadId === input.threadId
-            ? phaseDraft(latestPhase(), sha, card.kind, phaseStore)?.draft
+          card?.threadId === input.threadId && evidence?.targetRead
+            ? evidence.model?.target.sha === sha
+              ? phaseDraft(evidence, sha, card.kind, phaseStore)?.draft
+              : null
             : undefined;
         try {
           return phaseStore.decide(input, draft, phaseActor);

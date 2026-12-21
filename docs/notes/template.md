@@ -31,4 +31,6 @@ The host builds the model with `rolloutPhaseEvidence` for the phase planner; the
 
 A phase's approval names the effective template target; each committed intent records the raw main it bound separately. The ledger outlives the thread: merge lookup never releases an unchanged open head, and a Deliver lookup without a matching run receipt needs observed PR or fork evidence, not just an empty run list.
 
+Full-sweep GitHub read records mark request completion, so the phase host uses the saved sweep's start as a conservative lower bound. Scoped rollout reads carry their start directly. Until the fork read is proved newer than the send, an applied delivery still uses room in the plan without changing its ledger state.
+
 An approved app-opened template PR can be `UNSTABLE` while `license/cla` stays queued, even after Validation passes. The phase planner uses the noise-free rollup, including the Validation Summary and checks without a workflow; the `merge_pr` binding still proves the branch rules and required checks on the live head and base before any write.

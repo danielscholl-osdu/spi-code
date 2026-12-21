@@ -10,6 +10,8 @@ import {
   PhaseDecisionSchema,
   PhaseHoldSchema,
   PhaseOperatorSchema,
+  PhaseReadResultSchema,
+  PhaseReadSchema,
   PhaseReplySchema,
 } from "./cards.js";
 import { ThreadRolloutsSchema } from "./rollout-board.js";
@@ -418,6 +420,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("thread.phase.hold", "request", PhaseHoldSchema),
   envelope("thread.phase.end", "request", PhaseOperatorSchema),
   envelope("thread.phase.supersede", "request", PhaseOperatorSchema),
+  envelope("thread.phase.read", "request", PhaseReadSchema),
+  envelope("thread.phase.read-result", "response", PhaseReadResultSchema),
   envelope("thread.phase.changed", "response", PhaseReplySchema),
   envelope(
     "thread.approval",

@@ -259,7 +259,7 @@ export function syncTemplateTool(
         { name: "laneRoom", value: "checked on approval" },
       ],
     });
-    if (!result.raised) return { ...refused(liveCardReason), ...result };
+    if (!result.raised) return "reason" in result ? result : { ...result, reason: liveCardReason };
     return { raised: true, id: result.card.id, state: result.card.state, reason: "waiting on you" };
   }
 

@@ -572,6 +572,29 @@ function cardId(offer: unknown): string {
   return (offer as { id: string }).id;
 }
 
+it("keeps the flag-off refusal key order if another card wins the raise", async () => {
+  const exec = fixtureExec();
+  saved = await validSweep(exec);
+  const { host, raise } = open(exec);
+  vi.spyOn(host.cards, "raise").mockReturnValueOnce({
+    raised: false,
+    id: "other-card",
+    state: "pending",
+    threadId: "other-thread",
+    count: 1,
+  });
+  const refusal = await raise();
+  expect(refusal).toMatchObject({ raised: false, id: "other-card" });
+  expect(Object.keys(refusal as object)).toEqual([
+    "raised",
+    "id",
+    "state",
+    "threadId",
+    "count",
+    "reason",
+  ]);
+});
+
 it("recomputes the named merge heads from captured single-fork proofs at approval", async () => {
   saved = await validSweep();
   const { host } = open(fixtureExec(), true);

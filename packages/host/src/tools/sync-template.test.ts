@@ -384,13 +384,22 @@ it("returns the newest live card and the live count when recovery left several c
       count: 2,
     }),
   };
-  await expect(offer(sweep, fakeGh(), cards).call()).resolves.toMatchObject({
+  const refusal = await offer(sweep, fakeGh(), cards).call();
+  expect(refusal).toMatchObject({
     raised: false,
     id: "newest",
     state: "unknown",
     threadId: "previous-thread",
     count: 2,
   });
+  expect(Object.keys(refusal as object)).toEqual([
+    "raised",
+    "id",
+    "state",
+    "threadId",
+    "count",
+    "reason",
+  ]);
 });
 
 it("raises once on SDK redelivery, even if the original card has since been decided", async () => {
