@@ -143,6 +143,13 @@ function merged(
   };
 }
 
+function activeSyncMerge(s: string): RolloutFork {
+  const value = merged(s);
+  if (!value.phaseEvidence) throw new Error(`Missing phase evidence for ${s}`);
+  value.phaseEvidence = { ...value.phaseEvidence, sync: "active" };
+  return value;
+}
+
 function model(forks: RolloutFork[], cap: number | null = 2): RolloutModel {
   return {
     phase: "ready",
@@ -763,6 +770,32 @@ describe("B: dispositions", () => {
     expect(planRolloutPhase(value).waitsOn).not.toContainEqual(
       expect.objectContaining({ service: "a" }),
     );
+  });
+
+  test("seed 92 counts a merged fork's active sync beside a sent fork", () => {
+    const second = activeSyncMerge("b");
+    const value = input([fork("a"), second], "deliver", ["a", "b"]);
+    value.phase.ledger = {
+      a: { state: "sent" },
+      b: { state: "applied" },
+    };
+    expect(planRolloutPhase(value)).toMatchObject({
+      waits: [{ service: "b", step: "sync" }],
+      waitsOn: [
+        { service: "a", stage: false },
+        { service: "b", stage: true },
+      ],
+    });
+  });
+
+  test("seed 86 counts both active syncs after green merges", () => {
+    const first = activeSyncMerge("a");
+    const third = activeSyncMerge("c");
+    const value = input([first, fork("b"), third, fork("d", { pr: pr("d") })]);
+    expect(planRolloutPhase(value).waitsOn).toEqual([
+      { service: "a", stage: true },
+      { service: "c", stage: true },
+    ]);
   });
 
   test("Deliver counts a single-first card until its read passes", () => {
