@@ -134,6 +134,50 @@ const words = ({ chip, value, age, unread, parts }: ForkCell) =>
     .join(" ");
 
 const PR = { number: 3, url: "https://example.test/3" };
+/** The PR's open row, opened 45 minutes before the sweep. */
+const openedBefore: Change = ({ body, work }) => {
+  const sweptAt = Date.parse(body.briefing.sweptAt ?? "");
+  work.pulls.rows.push({
+    ...PR,
+    title: "Integrate upstream",
+    head: "release/upstream",
+    base: "main",
+    createdAt: new Date(sweptAt - 45 * 60_000).toISOString(),
+    state: "open",
+    draft: false,
+    labels: [],
+    checks: { state: "failing", passed: 0, failed: ["deploy"] },
+  });
+};
+/** The overview row a stopped cascade names: its failed run and the issue it opened. */
+const failedRun: Change = ({ home }) => {
+  home.overview.push({
+    id: "gate2:legal",
+    section: "blocked",
+    headline: "Cascade Integration failed",
+    cause: "The cascade run failed.",
+    steps: ["Open the failed run."],
+    links: [
+      { kind: "run", label: "Run 42329186322", url: "https://example.test/runs/42329186322" },
+      { kind: "issue", label: "Issue #71", url: "https://example.test/issues/71" },
+    ],
+    age: "2h",
+  } as never);
+  Object.assign(home.stations.find(({ id }) => id === "integration") ?? {}, { row: "gate2:legal" });
+};
+/** Open issues held from a snapshot stored before the sync count, which counted them in other. */
+const legacyIssues =
+  (labels: string[][], split: { human: number; other: number }): Change =>
+  ({ work }) => {
+    work.issues.rows = labels.map((names, at) => ({
+      number: 80 + at,
+      url: `https://example.test/issues/${80 + at}`,
+      title: "Issue",
+      state: "open",
+      labels: names,
+    }));
+    work.issues.split = { ...split, unclassified: 0 };
+  };
 const templateAt =
   (sha: string, behind: number, template: ServiceHome["template"] = "behind"): Change =>
   ({ home }) => {
@@ -200,6 +244,30 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     "integration",
     [station("integration", { state: "stopped", pr: PR })],
     "! Failing (warn)",
+  ],
+  [
+    "a red PR, aged from when it opened",
+    "integration",
+    [station("integration", { state: "stopped", pr: PR }), openedBefore],
+    "! Failing (warn) · 45m",
+  ],
+  [
+    "a stopped cascade, aged from its failed run",
+    "integration",
+    [station("integration", { state: "stopped" }), failedRun],
+    "✕ Blocked (bad) · 2h",
+  ],
+  [
+    "an older snapshot's upstream-sync issue",
+    "backlog",
+    [legacyIssues([["upstream-sync", "validated"], ["bug"]], { human: 0, other: 2 })],
+    "sync 1 issue 1",
+  ],
+  [
+    "an older snapshot's human-required upstream-sync issue",
+    "backlog",
+    [legacyIssues([["upstream-sync", "human-required"]], { human: 1, other: 0 })],
+    "human 1",
   ],
   ["blocked", "integration", [row("integration", "failing", "blocked")], "✕ Blocked (bad) · 21h"],
   [

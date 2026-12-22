@@ -25,7 +25,7 @@ import { type CardGroup, type CardLine, RowCard } from "./Card.js";
 import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
 import { figure } from "./Lower.js";
 import { GapMark } from "./marks.js";
-import { ageInOneUnit, ForkName } from "./parts.js";
+import { ageInOneUnit, ForkName, relative } from "./parts.js";
 import "./forks.css";
 
 const DOORS = {
@@ -142,11 +142,19 @@ export function forkIssues(work: ServiceWork | undefined): ForkIssues {
   const partial = issues.partial || split.unclassified > 0;
   const figure = (n: number): IssueFigure =>
     partial ? (n > 0 ? { n, atLeast: true } : null) : { n, atLeast: false };
+  // A snapshot from before the sync count holds its upstream-sync issues in other.
+  const sync =
+    split.sync ??
+    Math.min(
+      split.other,
+      issues.rows.filter(({ state, labels }) => state === "open" && issueKind(labels) === "sync")
+        .length,
+    );
   return {
     source: issues.read ? "read" : "retained",
     human: figure(split.human),
-    sync: figure(split.sync ?? 0),
-    other: figure(split.other),
+    sync: figure(sync),
+    other: figure(split.sync === undefined ? split.other - sync : split.other),
     partial,
     ...(issues.at ? { at: issues.at } : {}),
   };
@@ -540,6 +548,12 @@ function BacklogWords({ parts }: { parts: readonly BacklogPart[] }) {
   );
 }
 
+/** A cell as words, for the name of the card it opens. */
+function cellWords({ chip, value, parts, age }: ForkCell): string {
+  const words = chip ? chip.text : parts ? parts.map(partWords).join(", ") : (value ?? "");
+  return age ? `${words} · ${age}` : words;
+}
+
 function Cell({
   column,
   fork,
@@ -590,7 +604,7 @@ function Cell({
     words = (
       <RowCard
         trigger={words}
-        name={`${fork} · ${CARD_WORDS[column] ?? column}`}
+        name={`${fork} · ${CARD_WORDS[column] ?? column}: ${cellWords(cell)}`}
         groups={groups}
         services={services}
         above={above}
@@ -635,6 +649,65 @@ const END_COLUMNS: ReadonlySet<Column> = new Set(["backlog"]);
 
 const DOOR_COLUMNS = ["release", "dependabot", "other"] as const;
 
+/**
+ * Integration's card: the station's open PR and its age, then the run or issue its stop names,
+ * then any other integration move Today lists.
+ */
+function integrationLines(
+  snapshot: Pick<ViewSnapshot, "briefing">,
+  home: ServiceHome | undefined,
+  work: ServiceWork | undefined,
+  members: ReturnType<typeof todayMembers>,
+): Pull[] {
+  const station = home?.stations.find(({ id }) => id === "integration");
+  const integration = members.filter(({ member }) => member.station === "integration");
+  const lines: Pull[] = [];
+  const shown = new Set<string>();
+  const pr = station?.pr;
+  if (pr) {
+    const row = work?.pulls.rows.find(({ url }) => url === pr.url);
+    const today = integration.find(({ member }) => member.primary?.url === pr.url);
+    const sweptAt = snapshot.briefing.sweptAt;
+    const opened =
+      row?.createdAt && sweptAt
+        ? relative(row.createdAt, Date.parse(sweptAt)).replace(/ ago$/, "")
+        : undefined;
+    lines.push({
+      key: pr.url,
+      links: [{ kind: "pr", label: `PR #${pr.number}`, url: pr.url }],
+      what: today
+        ? plainTitle(today.member.steps[0] ?? today.line.steps[0] ?? today.line.headline)
+        : row
+          ? plainTitle(row.title)
+          : undefined,
+      note: opened ?? ageInOneUnit(today?.member.age),
+    });
+    shown.add(pr.url);
+  }
+  const stop = station?.row ? home?.overview.find(({ id }) => id === station.row) : undefined;
+  const evidence = stop?.links.filter(({ url }) => !shown.has(url)) ?? [];
+  if (stop && evidence.length) {
+    lines.push({
+      key: stop.id,
+      links: evidence,
+      what: plainTitle(stop.steps[0] ?? stop.headline),
+      note: ageInOneUnit(stop.age),
+    });
+    for (const { url } of evidence) shown.add(url);
+  }
+  for (const { line, member } of integration)
+    if (member.primary && !shown.has(member.primary.url)) {
+      lines.push({
+        key: member.id,
+        links: [member.primary],
+        what: plainTitle(member.steps[0] ?? line.steps[0] ?? line.headline),
+        note: ageInOneUnit(member.age),
+      });
+      shown.add(member.primary.url);
+    }
+  return lines;
+}
+
 /** A fork's PRs by column, as its cards list them: each PR, what it is and its age. */
 export function forkPulls(
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
@@ -644,7 +717,10 @@ export function forkPulls(
     ({ member }) => member.fork === fork && member.primary,
   );
   const pulls: Partial<Record<PullColumn, Pull[]>> = {};
-  for (const station of ["sync", "integration"] as const) {
+  const { home, work } = snapshot.services?.find(({ service }) => service === fork) ?? {};
+  const integration = integrationLines(snapshot, home, work, members);
+  if (integration.length) pulls.integration = integration;
+  for (const station of ["sync"] as const) {
     const lines = members.flatMap(({ line, member }) =>
       member.station === station && member.primary
         ? [
@@ -673,7 +749,6 @@ export function forkPulls(
         },
       });
   }
-  const home = snapshot.services?.find(({ service }) => service === fork)?.home;
   for (const column of DOOR_COLUMNS) {
     const lines: Pull[] = [];
     for (const pr of home?.doors.find(({ id }) => id === column)?.prs ?? []) {

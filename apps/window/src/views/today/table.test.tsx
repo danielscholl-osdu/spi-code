@@ -2793,6 +2793,30 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(Object.keys(quiet ?? {}).map(release)).toEqual(Object.values(quiet ?? {}));
   });
 
+  it("ages an Integration PR from when it opened and lists the run its stop names", async () => {
+    await render(whole(), "#today/forks");
+    const legal = fork("legal")?.querySelector('[data-column="integration"]');
+    expect(words(legal)).toMatch(/ · 57m$/);
+    expect(cardLinks("legal", "integration")).toEqual([
+      "https://github.com/Azure/osdu-spi-legal/pull/90",
+      expect.stringMatching(/\/43985202145\/job\/133716436041$/),
+    ]);
+    const partition = fork("partition")?.querySelector('[data-column="integration"]');
+    expect(words(partition)).toMatch(/ · 45m$/);
+    expect(cardLinks("partition", "integration")[0]).toBe(
+      "https://github.com/Azure/osdu-spi-partition/pull/248",
+    );
+  });
+
+  it("names Backlog's counts on its trigger and counts an older snapshot's sync issue as sync", async () => {
+    await render(whole(), "#today/forks");
+    const cell = fork("partition")?.querySelector('[data-column="backlog"]');
+    expect(cell?.querySelector(".forks-part")?.getAttribute("data-kind")).toBe("sync");
+    expect(cell?.querySelector(".row-card-trigger")?.getAttribute("aria-label")).toBe(
+      "partition · backlog: 1 upstream sync issue",
+    );
+  });
+
   it("draws no chevron and no cell that navigates; a PR cell opens its card in place", async () => {
     await render(whole(), "#today/forks");
     const rows = [...(section("forks")?.querySelectorAll<HTMLElement>("tr[data-fork]") ?? [])];
@@ -2813,7 +2837,7 @@ describe("Forks on the 16 Nov sweep", () => {
     for (const trigger of triggers) {
       const name = trigger.closest<HTMLElement>("tr")?.dataset.fork;
       expect(trigger.getAttribute("aria-label")).toMatch(
-        new RegExp(`^${name} · (sync PR|integration PR|release PR|backlog)$`),
+        new RegExp(`^${name} · (sync PR|integration PR|release PR|backlog): \\S`),
       );
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
     }
