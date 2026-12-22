@@ -182,7 +182,13 @@ export async function captureForks(
   assert(fleet, "The 16 Nov snapshot must carry the fleet");
   const unread = new Set(fleet.stations.flatMap(({ notRead }) => notRead));
   const all = [...fleet.forks.yours, ...fleet.forks.rest.forks];
-  const quiet = fleet.forks.rest.forks.filter((fork) => !unread.has(fork));
+  const issued = new Set(
+    (snapshot.services ?? []).flatMap(({ service, work }) => {
+      const split = work?.issues.split;
+      return split && split.human + (split.sync ?? 0) + split.other > 0 ? [service] : [];
+    }),
+  );
+  const quiet = fleet.forks.rest.forks.filter((fork) => !unread.has(fork) && !issued.has(fork));
   assert(quiet.length > 0, "Forks capture needs a quiet fork");
 
   const sheet = 'document.querySelector(".forks-scroll")';
@@ -241,10 +247,10 @@ export async function captureForks(
     assert.equal(spans, true, "at 1440 the Forks sheet spans the centre");
     assert.deepEqual(
       await window.webContents.executeJavaScript(
-        `[...document.querySelectorAll('.forks-scroll thead [data-column="issues"]')].map(cell => cell.textContent)`,
+        `[...document.querySelectorAll('.forks-scroll thead th:last-child')].map(cell => cell.textContent)`,
       ),
-      ["Issueshuman · other"],
-      "the Forks sheet ends with each fork's issues",
+      ["Backlog"],
+      "the Forks sheet ends with each fork's backlog",
     );
     const file = `forks-${theme}.png`;
     const path = join(output, file);

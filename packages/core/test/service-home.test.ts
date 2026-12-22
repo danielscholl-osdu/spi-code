@@ -271,6 +271,10 @@ test("Template follows its rollout slot, and an unread source only replaces an e
     }).get(service);
   };
   expect(home.repo).toBe(repo);
+  const row = model.template.rows.find((r) => r.service === service);
+  expect(row?.marker).toBeTruthy();
+  expect(row?.behind).toBeDefined();
+  expect(home.templateAt).toMatchObject({ sha: row?.marker, behind: row?.behind });
   const unknown = structuredClone(facts);
   const unknownRepo = unknown.github.data?.repos[repo];
   if (unknownRepo) delete unknownRepo.marker;
@@ -279,6 +283,7 @@ test("Template follows its rollout slot, and an unread source only replaces an e
   absent.github = {};
   expect(quiet(absent)?.template).toBe("unknown");
   expect(quiet(absent)?.mark).toEqual({ kind: "unread" });
+  expect(quiet(absent)).not.toHaveProperty("templateAt");
 });
 
 test.each([
@@ -558,7 +563,7 @@ test("service work splits the open issues held by the human-required label", () 
   const { facts, github } = handBuilt();
   const work = () =>
     serviceWork(buildModel(facts, sweep, {}, context), facts, {}, new Map()).get(service)?.issues;
-  expect(work()?.split).toEqual({ human: 0, other: 0, unclassified: 0 });
+  expect(work()?.split).toEqual({ human: 0, sync: 0, other: 0, unclassified: 0 });
   const full = Array.from({ length: 15 }, (_, index) => `label-${index}`);
   github.issues = [
     issue({ number: 1, url: `${url}/issues/1` }),
@@ -585,11 +590,13 @@ test("service work splits the open issues held by the human-required label", () 
         })),
       },
     }).issues,
+    issue({ number: 9, url: `${url}/issues/9`, labels: ["upstream-sync"] }),
+    issue({ number: 10, url: `${url}/issues/10`, labels: ["upstream-sync", "human-required"] }),
   ];
-  github.openIssues = 9;
+  github.openIssues = 11;
   expect(work()).toMatchObject({
     partial: true,
-    split: { human: 3, other: 3, unclassified: 2 },
+    split: { human: 4, sync: 1, other: 3, unclassified: 2 },
   });
   github.issuesUnread = true;
   expect(work()).not.toHaveProperty("split");
@@ -628,7 +635,7 @@ describe("a failed GitHub read of a fork", () => {
     expect(result?.pulls.rows.map(({ number }) => number)).toEqual([73, 75, 70]);
     expect(result?.issues).toMatchObject({ count: 1, read: false, at: readAt });
     expect(result?.issues.rows.map(({ number }) => number)).toEqual([33]);
-    expect(result?.issues.split).toEqual({ human: 0, other: 1, unclassified: 0 });
+    expect(result?.issues.split).toEqual({ human: 0, sync: 0, other: 1, unclassified: 0 });
   });
 
   test("keeps retained rows with no time unread and timeless", () => {

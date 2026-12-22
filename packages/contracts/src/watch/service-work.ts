@@ -66,6 +66,8 @@ export const ServiceWorkSchema = z.strictObject({
     split: z
       .strictObject({
         human: z.int().nonnegative(),
+        /** Upstream-sync issues without the human-required label; absent on older snapshots, which count them in other. */
+        sync: z.int().nonnegative().optional(),
         other: z.int().nonnegative(),
         unclassified: z.int().nonnegative(),
       })

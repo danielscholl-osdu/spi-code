@@ -10,7 +10,7 @@ In a few seconds: is anything broken, what is mine to do now, what is running or
 
 ## Colour
 
-Red means blocked, failing or stopped. Amber means attention is needed: to do, not read or maintenance. Blue means running now. Green means a complete read came back empty or good. Grey means nothing to act on now. Teal means a link, the selected tab or a new dot.
+Red means blocked, failing or stopped. Amber means attention is needed: to do, not read or maintenance. On the Forks sheet an outline is a step below its fill: an amber outline is a routine step, and a light red outline marks a human-required issue. Blue means running now. Green means a complete read came back empty or good. Grey means nothing to act on now. Teal means a link, the selected tab or a new dot.
 
 Use the existing tokens only. Text in a tone sits on that tone's surface or passes AA on the page's surface.
 
@@ -144,13 +144,25 @@ Activity lists only what ran. Its heading carries a grey clock and the read wind
 
 ## Forks
 
-The sheet takes the full centre width, with no cap. Forks that hold something come first. Forks proven to hold nothing, or nothing but a release PR and issues no person is asked for, come last under a heavier rule, each on its own row. No row opens and there is no fold.
+The sheet takes the full centre width, with no cap. Its columns are Fork, Upstream, Sync PR, Integration and Main, then, past a 2px line, Template, Release and Backlog. Forks that hold something come first, a fork with anything in Backlog among them. Forks proven to hold nothing but a release PR come last, with no rule between. No row opens and there is no fold. The sheet is the “Forks tab, compact” board of the [Overview canvas](https://claude.ai/artifact/M81VUwqREfkUGRvywBZbh2), settled 2026-12-22.
 
-Upstream and Main show state: “0 behind” and “✓ Passing”. The other columns show an open count or a coloured word: “To dispatch”, “To upgrade”, “To review”, “To approve”, “Didn’t start”, “! Failing” or “✕ Stopped”. Release reads “1 · 11d”. A not-read cell reads “⚠ ?”.
+Upstream and Main show state: “0 behind” and “✓ Passing”, or a red “✕ Failing” for Main. Sync PR and Integration show an open count or a word, in three weights:
 
-A Sync PR, Release, Dependabot or Other PRs cell with open PRs opens a card on hover, focus or click, the same card Overview uses. It is headed “`<fork>` · sync PR” (or release PR, Dependabot, other PRs) and lists each PR as a link pill with what it is and its age; the sync PR line names its next step, and a release PR line its title, or “Release PR” when the sweep has none. A pull request a thread opened that no sweep has read yet is a dashed line on the Other PRs card, its thread's title and “pending, not yet in a sweep”; a cell with nothing else shows a dashed count that opens the card. Cards on the right-hand columns align to the cell's end, and cards in the lower half open upward. A link that names one fork's PR marks that fork's row and focuses the card that holds it.
+| Weight | Words | Means |
+|---|---|---|
+| Solid red | “✕ Blocked” | Nothing moves until someone acts: a stopped Upstream, a stopped cascade with no integration PR, or a row in Overview's Blocked |
+| Filled amber | “! Failing”, “Didn’t start” | Something to fix: a red integration PR, or a cascade that never started |
+| Amber outline | “Dispatch”, “Upgrade”, “Review”, “Approve” | A routine step that waits on you; the word drops Overview's “to” |
 
-The fork name opens its [service page](spi-code-service-views.md). Fork names never break at a hyphen. The sheet is on the [Overview canvas](https://claude.ai/artifact/M81VUwqREfkUGRvywBZbh2), board Forks.
+An Integration cell with an integration PR or a failed run opens a card like Sync PR's, and the cell shows its age, as “Approve · 3d”. The Forks tab's badge counts the forks with a red cell, as “2 blocked”, and names them on hover.
+
+Template, headed with the layers icon, reads “✓ Latest”, or the short osdu-spi commit the fork is on, in amber; hover says how many commits it is behind the target. A rollout's step or a running sync shows its word instead. Release, headed with the tag icon, reads the version its open release PR would cut and the PR's age, as “2.0.1 · 4d”, from the proposed version or else the PR's title, or “Open” when neither names one, and a grey 0 with no release PR. A not-read cell reads “⚠ ?”.
+
+Backlog, headed with the inbox icon and no key, is as wide as its widest cell. It shows each kind with its icon and count: Dependabot PRs and other PRs, a thin divider, then the issues: a human-required issue as a light red outline with the person icon and its count, upstream sync issues with the Upstream icon, then any other issue. An issue labelled both human-required and upstream-sync counts once, as human-required. A kind with none is left out; a cell with none reads a grey 0. Its accessible name spells each count out, as “3 Dependabot PRs, 1 upstream sync issue”.
+
+A Sync PR, Integration, Release or Backlog cell with something open opens a card on hover, focus or click, the same card Overview uses. Sync PR's is headed “`<fork>` · sync PR” (or integration PR, release PR) and lists each PR as a link pill with what it is and its age; the sync PR line names its next step, and a release PR line its title, or “Release PR” when the sweep has none. Backlog's card lists its Dependabot PRs, its other PRs and its issues under those headings, each issue with its kind's icon. A pull request a thread opened that no sweep has read yet is a dashed line under Other PRs, its thread's title and “pending, not yet in a sweep”, and a dashed count in the cell. Backlog's card aligns to the cell's end, and cards in the lower half open upward. A link that names one fork's PR marks that fork's row and focuses the card that holds it.
+
+The fork name opens its [service page](spi-code-service-views.md). Fork names never break at a hyphen.
 
 ## Sidebar
 

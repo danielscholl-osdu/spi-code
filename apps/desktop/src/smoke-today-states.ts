@@ -902,7 +902,7 @@ export async function captureTodayLower(
         await context.window.webContents.executeJavaScript(
           'document.querySelector(".today [data-today-tab=forks] .today-tab-count")?.innerText',
         ),
-        "4 stopped",
+        "3 blocked",
       );
     if (capture.id === "empty-partly-read-full")
       assert.equal(

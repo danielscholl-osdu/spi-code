@@ -32,7 +32,7 @@ The header has no release PR, next version or template mark. The Release and Tem
 
 ## Flow
 
-Today's flow for one fork: the same nine cells in the same places. A value is the word Today's Forks tab shows for that fork and cell, and Environment's is the word on Today's flow. Upstream, Sync PR, Integration, Main and Environment have a second line that says which or when, left out when that fact was not read. Nothing filters, so no cell is pressed.
+Today's flow for one fork: the same nine cells in the same places. A value is the word Today's Forks tab showed for that fork and cell before the compact sheet of 2026-12-22, and Environment's is the word on Today's flow: the page keeps Overview's “To review”, says “Stopped” where Forks says Blocked, and keeps its own Template, Release, Dependabot and Other PRs cells. Upstream, Sync PR, Integration, Main and Environment have a second line that says which or when, left out when that fact was not read. Nothing filters, so no cell is pressed.
 
 | Cell | Value | Second line |
 |---|---|---|

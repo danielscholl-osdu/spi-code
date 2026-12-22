@@ -83,6 +83,10 @@ export const ServiceHomeSchema = z.strictObject({
     title: z.string().optional(),
   }).optional(),
   template: z.enum(["current", "behind", "unknown"]),
+  /** The osdu-spi commit the fork's template marker names, and how far it is behind the rollout's target. */
+  templateAt: z
+    .strictObject({ sha: z.string(), behind: z.int().nonnegative(), target: z.string().optional() })
+    .optional(),
   stations: z.array(StationSchema),
   doors: z.array(DoorSchema),
   openPrTotal: z.int().nonnegative().optional(),

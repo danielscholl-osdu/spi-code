@@ -19,7 +19,7 @@ import { scopeOfRoute } from "../../threads/scopes.js";
 import { openCause } from "./CanWait.js";
 import { countText, countWords, tabCounts, yoursCounts } from "./counts.js";
 import { FleetFlow } from "./FleetFlow.js";
-import { Forks } from "./Forks.js";
+import { blockedForks, Forks } from "./Forks.js";
 import { doorScope, FILTER_NAMES, filterFigure, fleetCells } from "./fleet.js";
 import { TodayTable } from "./Table.js";
 
@@ -121,7 +121,7 @@ export function TodayHome({
       cause: openCause,
       go: navigate,
     });
-  const stopped = fleet?.forks.stopped ?? [];
+  const stopped = fleet ? blockedForks(snapshot, fleet) : [];
   const stoppedText = countText({
     n: stopped.length,
     atLeast: !!fleet?.stations.some(({ notRead }) => notRead.length > 0),
@@ -149,7 +149,7 @@ export function TodayHome({
           if (id === "forks" && stopped.length > 0)
             return (
               <span className="today-tab-count" data-tone="bad" title={stopped.join(", ")}>
-                {stoppedText} stopped
+                {stoppedText} blocked
               </span>
             );
           if (id === "forks") return null;

@@ -31,11 +31,14 @@ function quiet(): State {
     read: true,
     partial: false,
     rows: [],
-    split: { human: 0, other: 0, unclassified: 0 },
+    split: { human: 0, sync: 0, other: 0, unclassified: 0 },
   };
   body.briefing.lines = [];
   home.mark = { kind: "check" };
+  home.template = "current";
+  delete home.templateAt;
   delete home.releasePr;
+  delete home.next;
   for (const door of home.doors) Object.assign(door, { count: 0, prs: [], red: 0 });
   home.stations = (["upstream", "sync", "integration", "main"] as const).map((id) => ({
     id,
@@ -78,9 +81,14 @@ const row =
     } as TodayLine);
   };
 const releasePr =
-  (age: string | undefined): Change =>
+  (age: string | undefined, title = "Release the fork"): Change =>
   ({ home }) => {
-    home.releasePr = { number: 9, url: "https://example.test/9", ...(age ? { age } : {}) } as never;
+    home.releasePr = {
+      number: 9,
+      url: "https://example.test/9",
+      title,
+      ...(age ? { age } : {}),
+    } as never;
   };
 /** Legal's open issues as core split them, read whole this sweep unless the read says otherwise. */
 const issues =
@@ -90,7 +98,7 @@ const issues =
   ): Change =>
   ({ work }) => {
     Object.assign(work.issues, read);
-    work.issues.split = { human: 0, other: 0, unclassified: 0, ...split };
+    work.issues.split = { human: 0, sync: 0, other: 0, unclassified: 0, ...split };
   };
 const AT = "2026-11-06T08:15:00.000Z";
 const capped = { partial: true };
@@ -112,16 +120,32 @@ const noHome: Change = ({ body }) => {
 };
 
 /** A cell as drawn: ⚠ for its triangle, then its glyph and words, its tone in brackets. */
-const words = ({ chip, value, age, unread }: ForkCell) =>
+const words = ({ chip, value, age, unread, parts }: ForkCell) =>
   [
     unread ? "⚠" : "",
-    chip ? `${chip.glyph ? `${chip.glyph} ` : ""}${chip.text} (${chip.tone})` : value,
+    chip
+      ? `${chip.glyph ? `${chip.glyph} ` : ""}${chip.text} (${chip.tone})`
+      : parts
+        ? parts.map(({ kind, text }) => `${kind} ${text}`).join(" ")
+        : value,
     age ? `· ${age}` : "",
   ]
     .filter(Boolean)
     .join(" ");
 
 const PR = { number: 3, url: "https://example.test/3" };
+const templateAt =
+  (sha: string, behind: number, template: ServiceHome["template"] = "behind"): Change =>
+  ({ home }) => {
+    home.template = template;
+    home.templateAt = { sha, behind, target: "77e1a05cafe" };
+  };
+const nextVersion =
+  (next: string): Change =>
+  ({ home }) => {
+    home.next = next;
+    home.bump = "patch";
+  };
 
 it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
   ["current", "upstream", [], "0 behind"],
@@ -135,7 +159,7 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     "stopped",
     "upstream",
     [station("upstream", { state: "stopped", word: "Halted" })],
-    "✕ Stopped (bad)",
+    "✕ Blocked (bad)",
   ],
   [
     "syncing",
@@ -149,23 +173,35 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     "stopped, the rest not read",
     "upstream",
     [station("upstream", { state: "stopped" }), notRead("upstream")],
-    "⚠ ✕ Stopped (bad)",
+    "⚠ ✕ Blocked (bad)",
   ],
   ["no home", "upstream", [noHome], "⚠ ?"],
   ["none", "sync", [], "0"],
   ["open", "sync", [station("sync", { state: "waiting-on-person", pr: PR })], "1"],
   ["open, not read", "sync", [station("sync", { pr: PR }), notRead("sync")], "⚠ 1+"],
   ["not read", "sync", [notRead("sync")], "⚠ ?"],
-  ["to upgrade", "sync", [row("sync", "to upgrade")], "To upgrade (warn)"],
-  ["to review", "integration", [row("integration", "to review")], "To review (warn)"],
-  ["failing", "integration", [row("integration", "failing")], "! Failing (warn)"],
+  ["to upgrade", "sync", [row("sync", "to upgrade")], "Upgrade (line)"],
+  ["to review", "integration", [row("integration", "to review")], "Review (line) · 21h"],
   [
-    "stopped without a row",
+    "didn't start",
+    "integration",
+    [row("integration", "didn't start")],
+    "Didn't start (warn) · 21h",
+  ],
+  ["failing", "integration", [row("integration", "failing")], "! Failing (warn) · 21h"],
+  [
+    "a stopped cascade with no PR",
     "integration",
     [station("integration", { state: "stopped" })],
+    "✕ Blocked (bad)",
+  ],
+  [
+    "a stopped cascade with its PR",
+    "integration",
+    [station("integration", { state: "stopped", pr: PR })],
     "! Failing (warn)",
   ],
-  ["blocked", "integration", [row("integration", "failing", "blocked")], "✕ Failing (bad)"],
+  ["blocked", "integration", [row("integration", "failing", "blocked")], "✕ Blocked (bad) · 21h"],
   [
     "checks running",
     "integration",
@@ -185,17 +221,46 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
   ["building", "main", [station("main", { state: "in-progress" })], "◐ Running (work)"],
   ["not read", "main", [notRead("main")], "⚠ ?"],
   ["not read, with a human-required issue", "main", [notRead("main"), issues({ human: 1 })], "⚠ ?"],
-  ["none", "template", [], "0"],
-  ["to approve", "template", [row("template", "to approve")], "To approve (warn)"],
-  ["open", "template", [door("template", { count: 1, prs: [PR] })], "1"],
+  ["verified on the target", "template", [], "✓ Latest (ok)"],
+  ["on the target, not yet verified", "template", [templateAt("77e1a05", 0)], "✓ Latest (ok)"],
+  ["on an older commit", "template", [templateAt("1abbfc6cafe", 3)], "1abbfc6"],
+  [
+    "behind with no marker read",
+    "template",
+    [templateAt("1abbfc6", 3), ({ home }) => delete home.templateAt],
+    "⚠ ?",
+  ],
+  ["position not read", "template", [templateAt("1abbfc6", 3, "unknown")], "⚠ ?"],
+  ["to approve", "template", [row("template", "to approve")], "Approve (line)"],
   ["not read", "template", [notRead("template")], "⚠ ?"],
-  ["null count", "template", [door("template", { count: null })], "⚠ ?"],
   ["none", "release", [], "0"],
   [
-    "one with its age",
+    "its version and age",
+    "release",
+    [door("release", { count: 1, prs: [PR] }), releasePr("11d 2h"), nextVersion("2.0.1")],
+    "2.0.1 · 11d",
+  ],
+  [
+    "no version read",
     "release",
     [door("release", { count: 1, prs: [PR] }), releasePr("11d 2h")],
-    "1 · 11d",
+    "Open · 11d",
+  ],
+  [
+    "the version its title names",
+    "release",
+    [door("release", { count: 1, prs: [PR] }), releasePr("11d 2h", "chore: release 2.1.0")],
+    "2.1.0 · 11d",
+  ],
+  [
+    "the version core proposes over its title",
+    "release",
+    [
+      door("release", { count: 1, prs: [PR] }),
+      releasePr("11d 2h", "chore: release 2.1.0"),
+      nextVersion("2.0.1"),
+    ],
+    "2.0.1 · 11d",
   ],
   [
     "age not read",
@@ -205,36 +270,48 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
   ],
   ["a release PR its count missed", "release", [releasePr(undefined)], "⚠ ?"],
   ["not read", "release", [notRead("release")], "⚠ ?"],
-  ["none", "dependabot", [], "0"],
-  ["three", "dependabot", [door("dependabot", { count: 3 })], "3"],
+  ["none", "backlog", [], "0"],
+  ["three Dependabot PRs", "backlog", [door("dependabot", { count: 3 })], "dependabot 3"],
   [
-    "some held, not read",
-    "dependabot",
+    "Dependabot held, not read",
+    "backlog",
     [door("dependabot", { count: 3 }), notRead("dependabot")],
-    "⚠ 3+",
+    "⚠ dependabot 3+",
   ],
-  ["null count", "dependabot", [door("dependabot", { count: null, prs: [] })], "⚠ ?"],
-  ["not read", "other", [notRead("other")], "⚠ ?"],
-  ["no home", "other", [noHome], "⚠ ?"],
-  ["none", "issues", [], "0"],
-  ["human and other", "issues", [issues({ human: 2, other: 1 })], "2 · 1"],
-  ["other alone", "issues", [issues({ other: 3 })], "0 · 3"],
-  ["capped, human seen", "issues", [issues({ human: 2 }, capped)], "⚠ 2+ · ?"],
-  ["capped, no human seen", "issues", [issues({ other: 3 }, capped)], "⚠ ? · 3+"],
-  ["one unclassified", "issues", [issues({ other: 2, unclassified: 1 })], "⚠ ? · 2+"],
-  ["retained", "issues", [issues({ human: 1, other: 2 }, retained)], "⚠ 1 · 2"],
+  [
+    "a null Dependabot count",
+    "backlog",
+    [door("dependabot", { count: null, prs: [] })],
+    "⚠ dependabot ?",
+  ],
+  ["other PRs not read", "backlog", [notRead("other")], "⚠ other ?"],
+  [
+    "PRs, then issues by kind",
+    "backlog",
+    [
+      door("dependabot", { count: 2 }),
+      door("other", { count: 1, prs: [PR] }),
+      issues({ human: 1, sync: 1, other: 1 }),
+    ],
+    "dependabot 2 other 1 human 1 sync 1 issue 1",
+  ],
+  ["human and other", "backlog", [issues({ human: 2, other: 1 })], "human 2 issue 1"],
+  ["other alone", "backlog", [issues({ other: 3 })], "issue 3"],
+  ["an upstream sync issue", "backlog", [issues({ sync: 1 })], "sync 1"],
+  ["capped, human seen", "backlog", [issues({ human: 2 }, capped)], "⚠ human 2+"],
+  ["capped, no human seen", "backlog", [issues({ other: 3 }, capped)], "⚠ issue 3+"],
+  ["one unclassified", "backlog", [issues({ other: 2, unclassified: 1 })], "⚠ issue 2+"],
+  ["retained", "backlog", [issues({ human: 1, other: 2 }, retained)], "⚠ human 1 issue 2"],
   [
     "retained from a capped read",
-    "issues",
+    "backlog",
     [issues({ human: 1 }, { ...retained, ...capped })],
-    "⚠ 1+ · ?",
+    "⚠ human 1+",
   ],
-  ["retained, no human", "issues", [issues({ other: 3 }, retained)], "⚠ ? · 3"],
-  ["retained, no other", "issues", [issues({ human: 2 }, retained)], "⚠ 2 · ?"],
-  ["retained, none", "issues", [issues({}, retained)], "⚠ ?"],
-  ["not read", "issues", [issuesNotRead], "⚠ ?"],
-  ["an old snapshot's", "issues", [oldSnapshot], "⚠ ?"],
-  ["no work", "issues", [noWork], "⚠ ?"],
+  ["retained, none", "backlog", [issues({}, retained)], "⚠ issue ?"],
+  ["issues not read", "backlog", [issuesNotRead], "⚠ issue ?"],
+  ["an old snapshot's", "backlog", [oldSnapshot], "⚠ issue ?"],
+  ["no work", "backlog", [noWork], "⚠ issue ?"],
 ])("%s: the %s cell", (_case, column, changes, expected) => {
   const state = quiet();
   for (const change of changes) change(state);
@@ -270,10 +347,11 @@ it.each<[string, Change[], string]>([
   [
     "an other issue and a release PR",
     [issues({ other: 1 }), door("release", { count: 1, prs: [PR] }), releasePr("2d")],
-    "quiet",
+    "holding",
   ],
+  ["an upstream sync issue", [issues({ sync: 1 })], "holding"],
   ["a human-required issue under a cap", [issues({ human: 1 }, capped)], "holding"],
-  ["capped issues with no human one seen", [issues({ other: 2 }, capped)], "unread"],
+  ["capped issues with no human one seen", [issues({ other: 2 }, capped)], "holding"],
   ["an issue whose labels were cut", [issues({ unclassified: 1 })], "unread"],
   ["a retained human-required issue", [issues({ human: 1 }, retained)], "unread"],
   [

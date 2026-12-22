@@ -31,6 +31,7 @@ import { threadStore } from "../../threads/store.js";
 import { dayClock } from "../../time.js";
 import { OwnWork } from "../template/Own.js";
 import { CALM, CalmContext } from "./calm.js";
+import { blockedForks } from "./Forks.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
@@ -721,7 +722,7 @@ it("has six tabs, and Overview holds every section in order", async () => {
     [...container.querySelectorAll<HTMLElement>("[data-today-tab]")].map((t) => t.textContent),
   ).toEqual([
     "Overview3 blocked22 to do",
-    "Forks8 stopped",
+    "Forks1 blocked",
     "Template7 to do",
     "Stack",
     "Releases",
@@ -1157,18 +1158,27 @@ it.each([
   ).not.toBeNull();
 });
 
-it("names what the Forks chip counts, and draws none when no fork is stopped", async () => {
+it("names the forks with a red cell on the Forks chip, and draws none when none has one", async () => {
   const body = whole();
   const fleet = body.briefing.today?.fleet;
   if (!fleet) throw new Error("16 Nov has its fleet");
+  const blocked = blockedForks(body, fleet);
+  expect(blocked.length).toBeGreaterThan(0);
   await render(body);
   const chip = tab("forks")?.querySelector(".today-tab-count");
-  expect(chip?.textContent).toBe(`${fleet.forks.stopped.length} stopped`);
-  expect(chip?.getAttribute("title")).toBe(fleet.forks.stopped.join(", "));
+  expect(chip?.textContent).toBe(`${blocked.length} blocked`);
+  expect(chip?.getAttribute("title")).toBe(blocked.join(", "));
+  const red = [...container.querySelectorAll('[data-section="forks"] tr[data-fork]')]
+    .filter((row) => row.querySelector('.forks-chip[data-tone="bad"]'))
+    .map((row) => row.getAttribute("data-fork"));
+  expect(red.length === 0 || red.sort().join() === [...blocked].sort().join()).toBe(true);
   await unmount();
   container.remove();
 
-  fleet.forks.stopped = [];
+  for (const service of body.services ?? [])
+    for (const station of service.home?.stations ?? [])
+      if (station.state === "stopped") station.state = "ready";
+  body.briefing.lines = (body.briefing.lines ?? []).filter(({ section }) => section !== "blocked");
   await render(body);
   expect(tab("forks")?.querySelector(".today-tab-count")).toBeNull();
 });
@@ -2095,12 +2105,24 @@ describe("Forks on the 16 Nov sweep", () => {
     for (const body of copy?.querySelectorAll(".row-card-body") ?? []) body.remove();
     return copy?.textContent;
   };
+  /** Dependabot and other PRs are groups of the Backlog cell's card. */
+  const BACKLOG: Readonly<Record<string, string>> = {
+    dependabot: "Dependabot",
+    other: "Other PRs",
+  };
   const card = (name: string, column: string) =>
-    fork(name)?.querySelector(`[data-column="${column}"] .row-card`);
-  const cardLinks = (name: string, column: string) =>
-    [
-      ...(card(name, column)?.querySelectorAll<HTMLAnchorElement>(".row-card-line a[href]") ?? []),
-    ].map((link) => link.getAttribute("href"));
+    fork(name)?.querySelector(`[data-column="${BACKLOG[column] ? "backlog" : column}"] .row-card`);
+  const cardLinks = (name: string, column: string) => {
+    const label = BACKLOG[column];
+    const scope = label
+      ? [...(card(name, column)?.querySelectorAll(".row-card-group") ?? [])].find(
+          (group) => group.querySelector(".row-card-label")?.textContent === label,
+        )
+      : card(name, column);
+    return [...(scope?.querySelectorAll<HTMLAnchorElement>(".row-card-line a[href]") ?? [])].map(
+      (link) => link.getAttribute("href"),
+    );
+  };
 
   it("uses a review move's word on Overview and in the Forks Template column", async () => {
     const body = loadFixture("snapshot-busy.json");
@@ -2114,7 +2136,7 @@ describe("Forks on the 16 Nov sweep", () => {
     await act(async () => navigate({ kind: "today", tab: "forks" }));
     expect(
       fork(rollout.forks[0] ?? "")?.querySelector('[data-column="template"]')?.textContent,
-    ).toBe("To review");
+    ).toBe("Review");
   });
 
   it("uses a waiting move's gate without changing the rollout count", async () => {
@@ -2161,7 +2183,7 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(rowNames()).toEqual([...busy, ...rest]);
     expect(group("quiet")).toEqual(rest);
     expect(section("forks")?.querySelector(".forks-fold, .forks-toggle")).toBeNull();
-    expect(words(fork("file")?.querySelector('[data-column="release"]'))).toBe("1 · 8h");
+    expect(words(fork("file")?.querySelector('[data-column="release"]'))).toBe("1.2.2 · 8h");
   });
 
   it("lists a rest fork whose service mark counts work above the quiet forks with no Yours member", async () => {
@@ -2210,7 +2232,7 @@ describe("Forks on the 16 Nov sweep", () => {
       await render(body, "#today/forks");
       const cell = fork("file")?.querySelector('[data-column="integration"]');
       expect([
-        cell?.textContent,
+        words(cell?.querySelector(".row-card-trigger") ?? cell)?.replace(/ · \d+[mhd]$/, ""),
         cell?.querySelector<HTMLElement>(".forks-chip")?.dataset.tone,
         cell?.querySelector(".today-gap") !== null,
       ]).toEqual(read);
@@ -2220,7 +2242,7 @@ describe("Forks on the 16 Nov sweep", () => {
   it("rounds the Release PR age to the nearest day", async () => {
     await render(loadFixture("snapshot-1106.json"), "#today/forks");
     const cell = fork("storage")?.querySelector('[data-column="release"]');
-    expect(words(cell)).toBe("1 · 2d");
+    expect(words(cell)).toBe("1.4.2 · 2d");
     expect(cell?.querySelector("button:not(.row-card-trigger)")).toBeNull();
   });
 
@@ -2244,7 +2266,9 @@ describe("Forks on the 16 Nov sweep", () => {
         if (door.id !== "template" && door.count && door.prs.length)
           for (const { url } of door.prs) expect(cardLinks(service, door.id)).toContain(url);
     const pr89 = "https://github.com/Azure/osdu-spi-entitlements/pull/89";
-    expect(words(fork("entitlements")?.querySelector('[data-column="release"]'))).toBe("1 · 16d");
+    expect(words(fork("entitlements")?.querySelector('[data-column="release"]'))).toBe(
+      "1.2.2 · 16d",
+    );
     expect(cardLinks("entitlements", "release")).toEqual([pr89]);
     const line = card("entitlements", "release")?.querySelector(".row-card-line");
     expect(line?.querySelector(".row-card-what")?.textContent).toBe(
@@ -2502,25 +2526,18 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(route()).toEqual({ kind: "today" });
   });
 
-  const FILE = [
-    "0 behind",
-    "0 open",
-    "0 open",
-    "✓ Passing",
-    "0 open",
-    "1 · 8h",
-    "0 open",
-    "0 open",
-    "0 open",
-  ];
+  const FILE = ["0 behind", "0 open", "0 open", "✓ Passing", "✓ Latest", "1.2.2 · 8h", "0 open"];
   const but = (changes: Record<number, string>) => FILE.map((text, at) => changes[at] ?? text);
   it.each([
     { gap: "Main and the service mark", cells: but({ 3: "?" }) },
-    { gap: "doors", cells: but({ 4: "1", 6: "?", 7: "1+" }) },
+    { gap: "doors", cells: but({ 6: "? Dependabot PRs, 1+ other PRs?1+" }) },
     { gap: "the release age", cells: but({ 5: "1" }) },
     { gap: "the age of a Release PR outside the door count", cells: but({ 5: "?" }) },
     { gap: "the service mark alone", cells: FILE },
-    { gap: "the home", cells: FILE.map((text, at) => (at < 8 ? "?" : text)) },
+    {
+      gap: "the home",
+      cells: [...FILE.slice(0, 6).map(() => "?"), "? Dependabot PRs, ? other PRs??"],
+    },
   ])("keeps the fork visible and marks each cell missing $gap", async ({ gap, cells }) => {
     const body = whole();
     const fleet = body.briefing.today?.fleet;
@@ -2559,7 +2576,7 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(row?.closest('tbody[data-fork-group="unread"]')).not.toBeNull();
     expect(columns.map(words)).toEqual(cells);
     expect(columns.map((cell) => cell.querySelector(".today-gap") !== null)).toEqual(
-      cells.map((text, at) => text !== FILE[at] && !(gap === "doors" && at === 4)),
+      cells.map((text, at) => text !== FILE[at]),
     );
     expect(row?.querySelector("th .today-gap") !== null).toBe(gap === "the service mark alone");
     const gaps = [...(row?.querySelectorAll(".today-gap") ?? [])];
@@ -2592,7 +2609,7 @@ describe("Forks on the 16 Nov sweep", () => {
     });
     await render(body, "#today/forks");
     const file = fork("file");
-    expect(words(file?.querySelector('[data-column="template"]'))).toBe("To dispatch");
+    expect(words(file?.querySelector('[data-column="template"]'))).toBe("Dispatch");
     expect(file?.closest("tbody")?.dataset.forkGroup).toBe("holding");
     expect(group("quiet")).not.toContain("file");
   });
@@ -2634,7 +2651,7 @@ describe("Forks on the 16 Nov sweep", () => {
     group?: string;
     quiet?: Record<string, string>;
   }>([
-    { case: "a release PR only", edit: () => {}, quiet: { file: "1 · 8h" } },
+    { case: "a release PR only", edit: () => {}, quiet: { file: "1.2.2 · 8h" } },
     {
       case: "nothing at all",
       edit: (body) => {
@@ -2650,12 +2667,12 @@ describe("Forks on the 16 Nov sweep", () => {
     {
       case: "release-only forks, naming the oldest",
       edit: (body) => addQuiet(body, "alpha", "12d 3h"),
-      quiet: { file: "1 · 8h", alpha: "1 · 12d" },
+      quiet: { file: "1.2.2 · 8h", alpha: "1.2.2 · 12d" },
     },
     {
       case: "release-only forks aged in hours and minutes",
       edit: (body) => addQuiet(body, "alpha", "25m"),
-      quiet: { file: "1 · 8h", alpha: "1 · 25m" },
+      quiet: { file: "1.2.2 · 8h", alpha: "1.2.2 · 25m" },
     },
     {
       case: "release-only forks aged in seconds and minutes",
@@ -2665,12 +2682,12 @@ describe("Forks on the 16 Nov sweep", () => {
         pr.age = "40s";
         addQuiet(body, "alpha", "25m");
       },
-      quiet: { file: "1 · 40s", alpha: "1 · 25m" },
+      quiet: { file: "1.2.2 · 40s", alpha: "1.2.2 · 25m" },
     },
     {
       case: "a release-only fork beside an empty one",
       edit: (body) => addQuiet(body, "alpha"),
-      quiet: { file: "1 · 8h", alpha: "0 open" },
+      quiet: { file: "1.2.2 · 8h", alpha: "0 open" },
     },
     {
       case: "a Dependabot PR",
@@ -2764,7 +2781,7 @@ describe("Forks on the 16 Nov sweep", () => {
     if (name === "Yours rows core left in the rest") {
       expect(fork("partition")?.closest("tbody")?.dataset.forkGroup).toBe("holding");
       expect(group("quiet")).toEqual(["file", "alpha"]);
-      expect(release("alpha")).toBe("1 · 2d");
+      expect(release("alpha")).toBe("1.2.2 · 2d");
       return;
     }
     if (held) {
@@ -2796,7 +2813,7 @@ describe("Forks on the 16 Nov sweep", () => {
     for (const trigger of triggers) {
       const name = trigger.closest<HTMLElement>("tr")?.dataset.fork;
       expect(trigger.getAttribute("aria-label")).toMatch(
-        new RegExp(`^${name} · (sync PR|release PR|Dependabot|other PRs)$`),
+        new RegExp(`^${name} · (sync PR|integration PR|release PR|backlog)$`),
       );
       expect(trigger.getAttribute("aria-expanded")).toBe("false");
     }

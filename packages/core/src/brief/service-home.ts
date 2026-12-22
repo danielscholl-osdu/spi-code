@@ -364,10 +364,15 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
       : evidence.forksRead ? "check" : "unread";
     const slot = slots.find((candidate) => candidate.service === id);
     const template = !slot || slot.state === "unknown" ? "unknown" : slot.state === "done" ? "current" : "behind";
+    const templateRow = template === "unknown" ? undefined : model.template.rows.find((row) => row.service === id);
+    const templateTarget = model.rollout?.target.sha ?? model.template.target?.sha ?? model.template.head?.sha;
     const version = versions.find(({ service }) => service === id);
     const bump = versionBump(version?.released, version?.proposed);
     return [[id, {
       repo, template,
+      ...(templateRow?.marker && templateRow.behind !== undefined
+        ? { templateAt: { sha: templateRow.marker, behind: templateRow.behind, ...(templateTarget ? { target: templateTarget } : {}) } }
+        : {}),
       ...(version?.released ? { released: version.released } : {}),
       ...(bump && version?.proposed ? { next: version.proposed, bump } : {}),
       ...(line.releasePr ? { releasePr: { ...pull(line.releasePr.pr), title: line.releasePr.pr.title, age: age(line.releasePr.pr.createdAt, input.now) } } : {}),

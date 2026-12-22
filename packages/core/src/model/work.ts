@@ -33,6 +33,7 @@ const AUTOMATION_LABELS = Object.freeze([
 
 // The template's label for an issue that waits on a person's action or approval.
 export const HUMAN_LABEL = "human-required";
+export const SYNC_LABEL = "upstream-sync";
 
 export function needsHuman(issue: Pick<IssueFact, "labels">): boolean {
   return issue.labels.includes(HUMAN_LABEL);

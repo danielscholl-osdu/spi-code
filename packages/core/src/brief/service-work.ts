@@ -6,7 +6,7 @@ import type { ServiceIssue, ServicePull, ServiceWork } from "@spi-code/contracts
 import { ISSUE_LABEL_PAGE } from "../config.js";
 import type { Facts, GithubList, GithubLists, IssueFact, PrFact } from "../facts.js";
 import type { Model } from "../model/index.js";
-import { needsHuman } from "../model/work.js";
+import { needsHuman, SYNC_LABEL } from "../model/work.js";
 import { plainText } from "../readings/index.js";
 import type { SweepReads } from "../sweep/index.js";
 import { gateOf } from "./pr-gate.js";
@@ -30,12 +30,16 @@ function issueRow(issue: IssueFact & { closedAt?: string }, state: ServiceIssue[
     ...(issue.halt ? { halt: plainText(issue.halt) } : {}) };
 }
 
-/** Open issues by the human-required label; one without it on a possibly cut label list is unclassified. */
+/**
+ * Open issues by label: human-required first, then upstream-sync. One with neither on a possibly cut
+ * label list is unclassified.
+ */
 export function issueSplit(issues: readonly Pick<IssueFact, "labels" | "labelsCut">[]) {
-  const split = { human: 0, other: 0, unclassified: 0 };
+  const split = { human: 0, sync: 0, other: 0, unclassified: 0 };
   for (const issue of issues) {
     if (needsHuman(issue)) split.human++;
     else if (issue.labelsCut || issue.labels.length >= ISSUE_LABEL_PAGE) split.unclassified++;
+    else if (issue.labels.includes(SYNC_LABEL)) split.sync++;
     else split.other++;
   }
   return split;

@@ -87,10 +87,6 @@ const COLUMNS = [
   "sync",
   "integration",
   "main",
-  "template",
-  "release",
-  "dependabot",
-  "other",
 ] as const satisfies readonly ServiceCellId[];
 
 describe("a service page's flow says what Today's Forks says", () => {
@@ -109,9 +105,15 @@ describe("a service page's flow says what Today's Forks says", () => {
       .flatMap(({ service, view }) => {
         const forks = forkCells(body, fleet, service);
         return COLUMNS.flatMap((id) => {
-          const word = forks[id].chip?.text ?? forks[id].value;
-          const value = view?.cells.find((cell) => cell.id === id)?.value;
-          return word === value ? [] : [`${service} ${id}: Forks ${word}, page ${value}`];
+          const { chip, value: plain } = forks[id];
+          const word = chip?.text ?? plain;
+          const cell = view?.cells.find((entry) => entry.id === id);
+          // Forks drops a to-do verb's "to", and calls every red station Blocked.
+          const same =
+            word === cell?.value ||
+            (chip?.tone === "line" && cell?.value === `To ${word?.toLowerCase()}`) ||
+            (chip?.text === "Blocked" && cell?.tone === "bad");
+          return same ? [] : [`${service} ${id}: Forks ${word}, page ${cell?.value}`];
         });
       });
     expect(differ).toEqual([]);

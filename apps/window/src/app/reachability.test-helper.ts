@@ -17,7 +17,7 @@ import {
   templateTabCases,
 } from "../views/template/reachability.test-helper.js";
 import { causeNotRead, causeRow } from "../views/today/CanWait.js";
-import { sortForks } from "../views/today/Forks.js";
+import { blockedForks, sortForks } from "../views/today/Forks.js";
 import { ageInOneUnit } from "../views/today/parts.js";
 import {
   lensFields,
@@ -1771,11 +1771,26 @@ function forkCases(today: Summary, snapshot: ViewSnapshot, add: Add) {
     add(pointer, fork, where, `[data-fork-group=${group}] tr[data-fork=${quote(fork)}] th button`);
   for (const [index, fork] of yours.entries())
     forkCase(`${FLEET}/forks/yours/${index}`, fork, "yours", FORKS);
+  const blocked = blockedForks(snapshot, fleet);
   for (const [index, fork] of stopped.entries())
-    add(`${FLEET}/forks/stopped/${index}`, fork, FORKS, "[data-today-tab=forks] .today-tab-count", {
-      attribute: "title",
-      contains: true,
-    });
+    if (blocked.includes(fork))
+      add(
+        `${FLEET}/forks/stopped/${index}`,
+        fork,
+        FORKS,
+        "[data-today-tab=forks] .today-tab-count",
+        {
+          attribute: "title",
+          contains: true,
+        },
+      );
+    else
+      add(
+        `${FLEET}/forks/stopped/${index}`,
+        fork,
+        FORKS,
+        `[data-fork-group] tr[data-fork=${quote(fork)}] th button`,
+      );
   for (const [index, fork] of rest.forks.entries()) {
     const group = sorted.holding.includes(fork)
       ? "holding"

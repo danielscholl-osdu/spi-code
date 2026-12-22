@@ -16,11 +16,12 @@ import {
 import { type FocusEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { useOpenSelection } from "../../app/navigation.js";
 import { gapNames } from "../../components/evidence/today-gaps.js";
+import { Icon, type IconName } from "../../components/icons/Icon.js";
 import { plainTitle } from "../../text.js";
 import { usePendingRequests } from "../../threads/PendingRequests.js";
 import { onFork, type PendingRequest } from "../../threads/request-ownership.js";
 import { dayClock } from "../../time.js";
-import { type CardLine, RowCard } from "./Card.js";
+import { type CardGroup, type CardLine, RowCard } from "./Card.js";
 import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
 import { figure } from "./Lower.js";
 import { GapMark } from "./marks.js";
@@ -33,9 +34,19 @@ const DOORS = {
   dependabot: "Dependabot",
   other: "Other PRs",
 } as const;
-const COLUMNS = { ...STATION_LABELS, ...DOORS, issues: "Issues" } as const;
+const COLUMNS = {
+  ...STATION_LABELS,
+  template: DOORS.template,
+  release: DOORS.release,
+  backlog: "Backlog",
+} as const;
 type Column = keyof typeof COLUMNS;
 type Door = keyof typeof DOORS;
+const HEAD_ICONS: Partial<Record<Column, IconName>> = {
+  template: "layers",
+  release: "tag",
+  backlog: "inbox",
+};
 
 function stationUnread(station: ServiceHomeStation | undefined, notRead: boolean) {
   const word = station?.word.trim();
@@ -117,6 +128,7 @@ type IssueFigure = { n: number; atLeast: boolean } | null;
 export type ForkIssues = {
   source: "read" | "retained" | "unread";
   human: IssueFigure;
+  sync: IssueFigure;
   other: IssueFigure;
   partial: boolean;
   at?: string;
@@ -126,13 +138,14 @@ export function forkIssues(work: ServiceWork | undefined): ForkIssues {
   const issues = work?.issues;
   const split = issues?.split;
   if (!issues || issues.read === undefined || !split)
-    return { source: "unread", human: null, other: null, partial: true };
+    return { source: "unread", human: null, sync: null, other: null, partial: true };
   const partial = issues.partial || split.unclassified > 0;
   const figure = (n: number): IssueFigure =>
     partial ? (n > 0 ? { n, atLeast: true } : null) : { n, atLeast: false };
   return {
     source: issues.read ? "read" : "retained",
     human: figure(split.human),
+    sync: figure(split.sync ?? 0),
     other: figure(split.other),
     partial,
     ...(issues.at ? { at: issues.at } : {}),
@@ -142,9 +155,13 @@ export function forkIssues(work: ServiceWork | undefined): ForkIssues {
 /** A human-required issue seen on this sweep's read holds the fork. */
 const issuesHold = ({ source, human }: ForkIssues) => source === "read" && (human?.n ?? 0) > 0;
 
-/** Only this sweep's whole read, with no human-required issue, lets a fork go quiet. */
-const issuesQuiet = ({ source, partial, human }: ForkIssues) =>
-  source === "read" && !partial && human?.n === 0;
+/** Any issue seen on this sweep's read sorts the fork with the forks that hold something. */
+const issuesHeld = ({ source, human, sync, other }: ForkIssues) =>
+  source === "read" && (human?.n ?? 0) + (sync?.n ?? 0) + (other?.n ?? 0) > 0;
+
+/** Only this sweep's whole read, with no open issue, lets a fork go quiet. */
+const issuesQuiet = ({ source, partial, human, sync, other }: ForkIssues) =>
+  source === "read" && !partial && human?.n === 0 && sync?.n === 0 && other?.n === 0;
 
 const QUIET = new Set<ServiceHomeStation["state"]>(["green", "ready"]);
 
@@ -160,8 +177,8 @@ function holdsWork(home: ServiceHome) {
 }
 
 /**
- * The sheet's forks in order. Only a fork proven to hold nothing, or nothing but release PRs and
- * issues no person is asked for, is quiet and goes last; one not read, or with no home, is not.
+ * The sheet's forks in order. Only a fork proven to hold nothing but its release PR is quiet and
+ * goes last; one not read, or with no home, is not.
  */
 export function sortForks(
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
@@ -185,23 +202,34 @@ export function sortForks(
     const issues = forkIssues(works.get(fork));
     if (issuesHold(issues)) holding.push(fork);
     else if (!home || readings.get(fork)?.unread) unread.push(fork);
-    else if (members.has(fork) || holdsWork(home)) holding.push(fork);
+    else if (members.has(fork) || holdsWork(home) || issuesHeld(issues)) holding.push(fork);
     else if (!issuesQuiet(issues)) unread.push(fork);
     else quiet.push(fork);
   }
   return { homes, readings, yours, holding, unread, quiet };
 }
 
-type Chip = { tone?: "ok" | "warn" | "bad" | "work" | undefined; glyph?: string; text: string };
+type Chip = {
+  /** line is an outlined amber chip: a routine step a step below a filled amber one. */
+  tone?: "ok" | "warn" | "line" | "bad" | "work" | undefined;
+  glyph?: string;
+  text: string;
+};
 
 const RUNNING: Chip = { tone: "work", glyph: "◐", text: "Running" };
-const STOPPED: Chip = { tone: "bad", glyph: "✕", text: "Stopped" };
+const BLOCKED: Chip = { tone: "bad", glyph: "✕", text: "Blocked" };
+const FAILING: Chip = { tone: "warn", glyph: "!", text: "Failing" };
+const MAIN_FAILING: Chip = { tone: "bad", glyph: "✕", text: "Failing" };
+const LATEST: Chip = { tone: "ok", glyph: "✓", text: "Latest" };
 const MISSED = wordChip("didn't start", false);
 
+/** A Today row's word as a Forks cell: a blocked row is Blocked; a to-do verb drops its "to". */
 function wordChip(word: string, blocked: boolean): Chip {
-  const text = word.charAt(0).toUpperCase() + word.slice(1);
-  if (blocked) return { tone: "bad", glyph: "✕", text };
-  return { tone: "warn", ...(word === "failing" ? { glyph: "!" } : {}), text };
+  if (blocked) return BLOCKED;
+  if (word === "failing") return FAILING;
+  const verb = /^to\s+/i.test(word);
+  const plain = verb ? word.replace(/^to\s+/i, "") : word;
+  return { tone: verb ? "line" : "warn", text: plain.charAt(0).toUpperCase() + plain.slice(1) };
 }
 
 /** Each fork's action per column, in the words of its row on Yours; the first row wins. */
@@ -215,13 +243,47 @@ function actionWords(lines: readonly TodayLine[]) {
       : line.members.flatMap(({ fork, station }) => (station ? [`${fork}/${station}`] : []));
     for (const cell of cells) {
       if (words.has(cell)) continue;
-      const chip = wordChip(word, blocked);
+      const chip = { ...wordChip(word, blocked) };
       if (word === "waiting" || word === "held") chip.tone = undefined;
       words.set(cell, chip);
     }
   }
   return words;
 }
+
+/** One kind a Backlog cell counts: Dependabot PRs, other PRs, then its issues by label. */
+export type BacklogPart = {
+  kind: "dependabot" | "other" | "human" | "sync" | "issue";
+  text: string;
+  pending?: boolean;
+};
+
+const PART_ICONS: Readonly<Record<BacklogPart["kind"], IconName>> = {
+  dependabot: "bot",
+  other: "pr",
+  human: "user",
+  sync: "upstream",
+  issue: "circleDot",
+};
+const PART_WORDS: Readonly<Record<BacklogPart["kind"], [string, string]>> = {
+  dependabot: ["Dependabot PR", "Dependabot PRs"],
+  other: ["other PR", "other PRs"],
+  human: ["human-required issue", "human-required issues"],
+  sync: ["upstream sync issue", "upstream sync issues"],
+  issue: ["other issue", "other issues"],
+};
+const ISSUE_KINDS: ReadonlySet<BacklogPart["kind"]> = new Set(["human", "sync", "issue"]);
+const BACKLOG_ORDER: readonly BacklogPart["kind"][] = [
+  "dependabot",
+  "other",
+  "human",
+  "sync",
+  "issue",
+];
+
+/** A Backlog part in words, as "3 Dependabot PRs" or "1 human-required issue". */
+export const partWords = ({ kind, text, pending }: BacklogPart) =>
+  `${text} ${PART_WORDS[kind][text === "1" ? 0 : 1]}${pending ? ", pending, not yet in a sweep" : ""}`;
 
 export type ForkCell = {
   /** A state or an action, coloured. */
@@ -234,8 +296,14 @@ export type ForkCell = {
   title?: string | undefined;
   /** What was not read, where the column's own source does not say. */
   gap?: string;
+  /** The flow figure a gap names and selects, where it is not the column's own. */
+  gapFigure?: "dependabot" | "other";
   /** Requests threads opened that no sweep has read yet. */
   pending?: boolean;
+  /** The osdu-spi commit a fork not on the latest template is on. */
+  sha?: boolean;
+  /** Backlog's kinds, each with its count. */
+  parts?: readonly BacklogPart[];
 };
 
 function stationCell(
@@ -248,13 +316,13 @@ function stationCell(
 ): ForkCell {
   const chip = (held: Chip): ForkCell => ({ chip: held, unread });
   const stopped = station?.state === "stopped";
-  if (id === "upstream" && stopped) return chip(STOPPED);
-  if (id === "main" && stopped) return chip(wordChip("failing", true));
+  if (id === "upstream" && stopped) return chip(BLOCKED);
+  if (id === "main" && stopped) return chip(MAIN_FAILING);
   if (id !== "upstream" && id !== "main") {
     if (action?.text === MISSED.text && flow?.unread) return { value: "?", unread: true };
     if (!action && flow?.value === MISSED.text) return chip(MISSED);
     if (action) return chip(action);
-    if (stopped) return chip(wordChip("failing", false));
+    if (stopped) return chip(station?.pr ? FAILING : BLOCKED);
   }
   if (!unread && station?.state === "in-progress") return chip(RUNNING);
   if (unread || !station) return { value: station?.pr ? "1+" : "?", unread: true };
@@ -273,59 +341,119 @@ function stationCell(
   return waiting ? { value: "Waiting", quiet: true, unread } : { value: "0", quiet: true, unread };
 }
 
-function doorCell(
-  id: Door,
-  home: ServiceHome | undefined,
-  unread: boolean,
-  action: Chip | undefined,
-  running: boolean,
-): ForkCell {
+function doorCell(id: Door, home: ServiceHome | undefined, unread: boolean): ForkCell {
   const door = home?.doors.find((entry) => entry.id === id);
   const count = door?.count ?? door?.prs.length ?? 0;
   const partial = unread || doorUnread(id, home);
-  if (id === "template" && action) return { chip: action, unread: partial };
-  if (id === "template" && running && !partial) return { chip: RUNNING, unread: false };
   if (partial) {
     const exact = !unread && door?.count != null && count > 0;
     return { value: String(exact ? count : figure(count, true)), unread: true };
   }
   if (!count) return { value: "0", quiet: true, unread: false };
-  const pr = door?.prs[0];
-  const age = id === "release" ? ageInOneUnit(home?.releasePr?.age) : undefined;
   return {
     value: String(count),
     unread: false,
-    ...(id === "release"
-      ? {
-          age,
-          title: `${pr ? `Release PR #${pr.number}` : "Release PR"}${age ? ` open ${age}` : ""}`,
-        }
-      : door?.red
-        ? { title: `${door.red} failed` }
-        : {}),
+    ...(door?.red ? { title: `${door.red} failed` } : {}),
   };
 }
 
-function issuesCell(fork: string, issues: ForkIssues): ForkCell {
-  if (issues.source === "unread") return { value: "?", unread: true, gap: `${fork}'s issues` };
-  const retained = issues.source === "retained";
-  const text = (figure: IssueFigure) =>
-    figure && (figure.n || !retained) ? `${figure.n}${figure.atLeast ? "+" : ""}` : "?";
-  const none = !issues.partial && !issues.human?.n && !issues.other?.n;
-  if (none)
-    return retained
-      ? { value: "?", unread: true, gap: `${fork}'s issues this sweep` }
-      : { value: "0", quiet: true, unread: false };
+/** The forks with a red cell, Blocked or a failing Main, as the Forks tab's badge counts them. */
+export function blockedForks(
+  snapshot: Pick<ViewSnapshot, "briefing" | "services">,
+  fleet: TodayFleet,
+) {
+  return [...fleet.forks.yours, ...fleet.forks.rest.forks].filter((fork) =>
+    Object.values(forkCells(snapshot, fleet, fork)).some(({ chip }) => chip?.tone === "bad"),
+  );
+}
+
+/** Template: the rollout's step or a sync when there is one, else ✓ Latest or the commit it is on. */
+function templateCell(
+  fork: string,
+  home: ServiceHome | undefined,
+  unread: boolean,
+  action: Chip | undefined,
+  running: boolean,
+): ForkCell {
+  const partial = unread || !home || home.template === "unknown";
+  if (action) return { chip: action, unread: partial };
+  if (running && !partial) return { chip: RUNNING, unread: false };
+  if (partial || !home) return { value: "?", unread: true, gap: `${fork}'s template position` };
+  const at = home.templateAt;
+  const target = at?.target ? ` ${at.target.slice(0, 7)}` : "";
+  if (at ? at.behind === 0 : home.template === "current")
+    return { chip: LATEST, unread: false, title: `On osdu-spi${target}, the latest template` };
+  if (!at) return { value: "?", unread: true, gap: `${fork}'s template position` };
+  const sha = at.sha.slice(0, 7);
   return {
-    value: `${text(issues.human)} · ${text(issues.other)}`,
-    unread: retained || issues.partial,
-    ...(retained
-      ? {
-          gap: `${fork}'s issues this sweep; shown as read ${issues.at ? dayClock(issues.at) : "before"}`,
-        }
-      : issues.partial
-        ? { gap: `all of ${fork}'s issues` }
-        : {}),
+    value: sha,
+    sha: true,
+    unread: false,
+    title: `On osdu-spi ${sha}, ${at.behind} ${at.behind === 1 ? "commit" : "commits"} behind${target}`,
+  };
+}
+
+/** Release: the version its open release PR would cut, and how long it has been open. */
+function releaseCell(home: ServiceHome | undefined, unread: boolean): ForkCell {
+  const cell = doorCell("release", home, unread);
+  if (cell.unread || cell.quiet) return cell;
+  const pr = home?.doors.find(({ id }) => id === "release")?.prs[0];
+  const age = ageInOneUnit(home?.releasePr?.age);
+  const titled = home?.releasePr?.title?.match(/\brelease\s+v?(\d+\.\d+\.\d+[\w.-]*)/iu)?.[1];
+  const version = home?.releasePr ? (home.next ?? titled ?? "Open") : "Open";
+  return {
+    value: version,
+    unread: false,
+    age,
+    title: `${pr ? `Release PR #${pr.number}` : "Release PR"}${age ? ` open ${age}` : ""}`,
+  };
+}
+
+/** Issue parts in the order Backlog draws them: human-required, upstream sync, then the rest. */
+function issueParts(fork: string, issues: ForkIssues): Pick<ForkCell, "unread" | "gap" | "parts"> {
+  if (issues.source === "unread")
+    return { unread: true, gap: `${fork}'s issues`, parts: [{ kind: "issue", text: "?" }] };
+  const text = ({ n, atLeast }: { n: number; atLeast: boolean }) => `${n}${atLeast ? "+" : ""}`;
+  const parts = (
+    [
+      ["human", issues.human],
+      ["sync", issues.sync],
+      ["issue", issues.other],
+    ] as const
+  ).flatMap(([kind, count]) => (count?.n ? [{ kind, text: text(count) }] : []));
+  if (issues.source === "retained")
+    return {
+      unread: true,
+      gap: `${fork}'s issues this sweep; shown as read ${issues.at ? dayClock(issues.at) : "before"}`,
+      parts: parts.length ? parts : [{ kind: "issue", text: "?" }],
+    };
+  return issues.partial
+    ? { unread: true, gap: `all of ${fork}'s issues`, parts }
+    : { unread: false, parts };
+}
+
+/** Backlog: the Dependabot and other PRs, then the issues, each kind with its count. */
+function backlogCell(
+  fork: string,
+  home: ServiceHome | undefined,
+  notRead: (id: "dependabot" | "other") => boolean,
+  issues: ForkIssues,
+): ForkCell {
+  const pulls = (["dependabot", "other"] as const).map((id) => ({
+    id,
+    cell: doorCell(id, home, notRead(id)),
+  }));
+  const parts: BacklogPart[] = pulls.flatMap(({ id, cell }) =>
+    cell.quiet ? [] : [{ kind: id, text: cell.value ?? "?" }],
+  );
+  const listed = issueParts(fork, issues);
+  parts.push(...(listed.parts ?? []));
+  const missed = pulls.find(({ cell }) => cell.unread);
+  const unread = !!missed || listed.unread;
+  return {
+    ...(parts.length ? { parts } : { value: "0", quiet: true }),
+    unread,
+    ...(missed ? { gapFigure: missed.id } : listed.gap ? { gap: listed.gap } : {}),
   };
 }
 
@@ -350,46 +478,29 @@ export function forkCells(
       id === "integration" && waiting,
       view?.cells.find((cell) => cell.id === id),
     );
-  const door = (id: Door) =>
-    doorCell(
-      id,
-      home,
-      !!fleet.doors.find((figure) => figure.id === id)?.notRead.includes(fork),
-      actions.get(`${fork}/${id}`),
-      running,
-    );
+  const notRead = (id: Door) =>
+    !!fleet.doors.find((figure) => figure.id === id)?.notRead.includes(fork);
+  const integration = station("integration");
+  const age = integration.chip && forkPulls(snapshot, fork).integration?.[0]?.note;
   return {
     upstream: station("upstream"),
     sync: station("sync"),
-    integration: station("integration"),
+    integration: typeof age === "string" ? { ...integration, age } : integration,
     main: station("main"),
-    template: door("template"),
-    release: door("release"),
-    dependabot: door("dependabot"),
-    other: door("other"),
-    issues: issuesCell(fork, forkIssues(work)),
+    template: templateCell(
+      fork,
+      home,
+      notRead("template"),
+      actions.get(`${fork}/template`),
+      running,
+    ),
+    release: releaseCell(home, notRead("release")),
+    backlog: backlogCell(fork, home, notRead, forkIssues(work)),
   };
 }
 
-function Cell({
-  column,
-  fork,
-  fleet,
-  cell,
-  pulls,
-  services,
-  above,
-}: {
-  column: Column;
-  fork: string;
-  fleet: TodayFleet;
-  cell: ForkCell;
-  pulls: readonly Pull[] | undefined;
-  services: ReadonlySet<string>;
-  above: boolean;
-}) {
-  const { chip, value, quiet, age, unread, title, gap } = cell;
-  let words: ReactNode = chip ? (
+function ChipWords({ chip }: { chip: Chip }) {
+  return (
     <span className="forks-chip" data-tone={chip.tone}>
       {chip.glyph && (
         <span className="forks-glyph" aria-hidden="true">
@@ -398,10 +509,69 @@ function Cell({
       )}
       {chip.text}
     </span>
+  );
+}
+
+/** Backlog's kinds: the PRs, a divider, then the issues; each names itself in words. */
+function BacklogWords({ parts }: { parts: readonly BacklogPart[] }) {
+  const spoken = parts.map(partWords).join(", ");
+  const part = (entry: BacklogPart) => (
+    <span
+      key={entry.kind}
+      className="forks-part"
+      data-kind={entry.kind}
+      data-pending={entry.pending || undefined}
+      title={partWords(entry)}
+      aria-hidden="true"
+    >
+      <Icon name={PART_ICONS[entry.kind]} size={14} stroke={2} />
+      {entry.text}
+    </span>
+  );
+  const prs = parts.filter(({ kind }) => !ISSUE_KINDS.has(kind));
+  const issues = parts.filter(({ kind }) => ISSUE_KINDS.has(kind));
+  return (
+    <span className="forks-backlog">
+      <span className="visually-hidden">{spoken}</span>
+      {prs.map(part)}
+      {prs.length > 0 && issues.length > 0 && <span className="forks-divider" aria-hidden="true" />}
+      {issues.map(part)}
+    </span>
+  );
+}
+
+function Cell({
+  column,
+  fork,
+  fleet,
+  cell,
+  groups,
+  services,
+  above,
+}: {
+  column: Column;
+  fork: string;
+  fleet: TodayFleet;
+  cell: ForkCell;
+  groups: readonly CardGroup[] | undefined;
+  services: ReadonlySet<string>;
+  above: boolean;
+}) {
+  const { chip, value, quiet, age, unread, title, gap } = cell;
+  let words: ReactNode = chip ? (
+    <ChipWords chip={chip} />
+  ) : cell.parts ? (
+    <BacklogWords parts={cell.parts} />
   ) : (
     <span
       className={
-        quiet ? "forks-quiet" : !unread && /[1-9]/.test(value ?? "") ? "forks-count" : undefined
+        quiet
+          ? "forks-quiet"
+          : cell.sha
+            ? "forks-sha"
+            : !unread && /[1-9]/.test(value ?? "")
+              ? "forks-count"
+              : undefined
       }
       title={title}
     >
@@ -409,25 +579,19 @@ function Cell({
       {value === "0" && <span className="visually-hidden"> open</span>}
     </span>
   );
-  if (cell.pending)
+  if (age && !unread && !quiet)
     words = (
-      <span className="forks-pending" title="Opened by a thread, not yet in a sweep">
-        {value}
-      </span>
-    );
-  if (column === "release" && age && !chip && !unread && !quiet)
-    words = (
-      <span className="forks-count" title={title}>
-        {value}
+      <span className="forks-aged" title={chip ? undefined : title}>
+        {words}
         <span className="forks-quiet"> · {age}</span>
       </span>
     );
-  if (pulls?.length)
+  if (groups?.length)
     words = (
       <RowCard
         trigger={words}
-        name={`${fork} · ${PULL_WORDS[column as PullColumn]}${cell.pending ? `, ${value} pending, not yet in a sweep` : ""}`}
-        groups={[{ label: `${fork} · ${PULL_WORDS[column as PullColumn]}`, lines: pulls }]}
+        name={`${fork} · ${CARD_WORDS[column] ?? column}`}
+        groups={groups}
         services={services}
         above={above}
         end={END_COLUMNS.has(column)}
@@ -435,31 +599,39 @@ function Cell({
       />
     );
   if (!unread) return words;
+  const figureId = cell.gapFigure ?? (column === "backlog" ? undefined : column);
   return (
     <span className="forks-unread">
-      {column === "issues" ? (
-        <GapMark what={gap ?? `${fork}'s issues`} />
-      ) : (
+      {figureId ? (
         <GapMark
-          what={gap ?? gapNames(column, [fork])}
-          selection={gapSelection(fleet, column, [fork])}
+          what={gap ?? gapNames(figureId, [fork])}
+          selection={gapSelection(fleet, figureId, [fork])}
         />
+      ) : (
+        <GapMark what={gap ?? `${fork}'s issues`} />
       )}
       {words}
     </span>
   );
 }
 
-type PullColumn = "sync" | "release" | "dependabot" | "other";
+type PullColumn = "sync" | "integration" | "release" | "dependabot" | "other";
 type Pull = CardLine;
 
 const PULL_WORDS: Readonly<Record<PullColumn, string>> = {
   sync: "sync PR",
+  integration: "integration PR",
   release: "release PR",
   dependabot: "Dependabot",
   other: "other PRs",
 };
-const END_COLUMNS: ReadonlySet<Column> = new Set(["dependabot", "other", "issues"]);
+const CARD_WORDS: Partial<Record<Column, string>> = {
+  sync: PULL_WORDS.sync,
+  integration: PULL_WORDS.integration,
+  release: PULL_WORDS.release,
+  backlog: "backlog",
+};
+const END_COLUMNS: ReadonlySet<Column> = new Set(["backlog"]);
 
 const DOOR_COLUMNS = ["release", "dependabot", "other"] as const;
 
@@ -471,19 +643,22 @@ export function forkPulls(
   const members = todayMembers(snapshot.briefing).filter(
     ({ member }) => member.fork === fork && member.primary,
   );
-  const sync = members.flatMap(({ line, member }) =>
-    member.station === "sync" && member.primary
-      ? [
-          {
-            key: member.id,
-            links: [member.primary],
-            what: plainTitle(member.steps[0] ?? line.steps[0] ?? line.headline),
-            note: ageInOneUnit(member.age),
-          },
-        ]
-      : [],
-  );
-  const pulls: Partial<Record<PullColumn, Pull[]>> = sync.length ? { sync } : {};
+  const pulls: Partial<Record<PullColumn, Pull[]>> = {};
+  for (const station of ["sync", "integration"] as const) {
+    const lines = members.flatMap(({ line, member }) =>
+      member.station === station && member.primary
+        ? [
+            {
+              key: member.id,
+              links: [member.primary],
+              what: plainTitle(member.steps[0] ?? line.steps[0] ?? line.headline),
+              note: ageInOneUnit(member.age),
+            },
+          ]
+        : [],
+    );
+    if (lines.length) pulls[station] = lines;
+  }
   const held = new Map<string, { kind: PullColumn; pull: Pull }>();
   for (const cause of snapshot.briefing.today?.causes?.rows ?? []) {
     if (cause.repository || cause.kind === "issue" || cause.kind === "alert") continue;
@@ -539,6 +714,54 @@ export function forkPulls(
     if (lines.length) pulls[column] = lines;
   }
   return pulls;
+}
+
+/** An open issue's kind, as Backlog counts it. */
+function issueKind(labels: readonly string[]): BacklogPart["kind"] {
+  if (labels.includes("human-required")) return "human";
+  return labels.includes("upstream-sync") ? "sync" : "issue";
+}
+
+/** The cards a fork's cells open, each a list of groups. */
+function cellGroups(
+  snapshot: Pick<ViewSnapshot, "briefing" | "services">,
+  fork: string,
+  pulls: Partial<Record<PullColumn, Pull[]>>,
+): Partial<Record<Column, CardGroup[]>> {
+  const one = (column: PullColumn) => {
+    const lines = pulls[column];
+    return lines?.length ? [{ label: `${fork} · ${PULL_WORDS[column]}`, lines }] : undefined;
+  };
+  const work = snapshot.services?.find(({ service }) => service === fork)?.work;
+  const order: BacklogPart["kind"][] = ["human", "sync", "issue"];
+  const issues = (work?.issues.rows ?? [])
+    .filter(({ state }) => state === "open")
+    .map((row) => ({ row, kind: issueKind(row.labels) }))
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+    .map(
+      ({ row, kind }): Pull => ({
+        key: row.url,
+        links: [{ kind: "issue", label: `#${row.number}`, url: row.url }],
+        what: (
+          <span className="forks-issue" data-kind={kind}>
+            <Icon name={PART_ICONS[kind]} size={13} stroke={2} />
+            {plainTitle(row.title)}
+          </span>
+        ),
+      }),
+    );
+  const backlog = [
+    ...(pulls.dependabot?.length ? [{ label: "Dependabot", lines: pulls.dependabot }] : []),
+    ...(pulls.other?.length ? [{ label: "Other PRs", lines: pulls.other }] : []),
+    ...(issues.length ? [{ label: "Issues", lines: issues }] : []),
+  ];
+  const groups: Partial<Record<Column, CardGroup[]>> = {};
+  for (const column of ["sync", "integration", "release"] as const) {
+    const held = one(column);
+    if (held) groups[column] = held;
+  }
+  if (backlog.length) groups.backlog = backlog;
+  return groups;
 }
 
 /** The control last focused on the sheet, focused again when a sweep moves its fork's row. */
@@ -690,12 +913,25 @@ export function Forks({
     const { unread } = reading;
     const pending = pendingLines(snapshot, fork, requested);
     const counted = forkCells(snapshot, fleet, fork);
+    const parts = counted.backlog.parts ?? [];
     const cells =
-      pending.length && counted.other.quiet
-        ? { ...counted, other: { value: String(pending.length), unread: false, pending: true } }
+      pending.length && !parts.some(({ kind }) => kind === "other")
+        ? {
+            ...counted,
+            backlog: {
+              unread: counted.backlog.unread,
+              ...(counted.backlog.gap ? { gap: counted.backlog.gap } : {}),
+              ...(counted.backlog.gapFigure ? { gapFigure: counted.backlog.gapFigure } : {}),
+              parts: [
+                ...parts,
+                { kind: "other" as const, text: String(pending.length), pending: true },
+              ].sort((x, y) => BACKLOG_ORDER.indexOf(x.kind) - BACKLOG_ORDER.indexOf(y.kind)),
+            },
+          }
         : counted;
     const pulls = forkPulls(snapshot, fork);
     if (pending.length) pulls.other = [...(pulls.other ?? []), ...pending];
+    const groups = cellGroups(snapshot, fork, pulls);
     const marked = Object.values(cells).some((cell) => cell.unread);
     const above = order.indexOf(fork) >= order.length / 2;
     return (
@@ -713,7 +949,7 @@ export function Forks({
               fork={fork}
               fleet={fleet}
               cell={cells[column]}
-              pulls={column in PULL_WORDS ? pulls[column as PullColumn] : undefined}
+              groups={groups[column]}
               services={services}
               above={above}
             />
@@ -743,8 +979,15 @@ export function Forks({
               </th>
               {Object.entries(COLUMNS).map(([column, label]) => (
                 <th key={column} scope="col" {...props(column as Column)}>
+                  {HEAD_ICONS[column as Column] && (
+                    <Icon
+                      name={HEAD_ICONS[column as Column] as IconName}
+                      size={13}
+                      stroke={2}
+                      className="forks-head-icon"
+                    />
+                  )}
                   {label}
-                  {column === "issues" && <small className="forks-col-sub">human · other</small>}
                 </th>
               ))}
             </tr>
