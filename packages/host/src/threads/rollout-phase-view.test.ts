@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import type { PhaseReadResult, PhaseStartCard } from "@spi-code/contracts";
-import { type JobDetail, type PhasePlan, RecordingExec, type RolloutFork } from "@spi-code/core";
+import {
+  evaluateTemplateMerge,
+  type JobDetail,
+  type PhasePlan,
+  RecordingExec,
+  type RolloutFork,
+} from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -10,8 +16,10 @@ import {
   legalMergedUnread,
   mergedWithoutRun,
   readAt,
+  required,
   rollout77e,
   rolloutHarness,
+  target,
 } from "../../test/rollout-1219.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
@@ -1247,6 +1255,74 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       f.facts.sweep = { at: new Date(minutes(2)).toISOString(), ms: 90_000, calls: 1, errors: 0 };
       expect(h.view().count).toEqual({ green: 5, taking: 17, notRead: 0, noRun: 5 });
     }));
+
+  it("says legal's approval no longer holds only when one that counted stood before Start", () => {
+    const legal = "Azure/osdu-spi-legal";
+    const start = minutes(10);
+    const before = new Date(minutes(20)).toISOString();
+    const refusal = (review: Record<string, string>) => {
+      const f = rollout77e();
+      const pr = f.pullFor(legal);
+      const proof = f.proof(legal);
+      pr.reviewDecision = "REVIEW_REQUIRED";
+      const approval = { headSha: pr.headSha, state: "APPROVED", authorAssociation: "MEMBER" };
+      proof.reviews = [...(proof.reviews ?? []), { ...approval, reviewer: 26447046, ...review }];
+      return evaluateTemplateMerge({
+        repo: legal,
+        pr,
+        prRead: required(f.github.lists?.[legal]).pullRequests.read,
+        proof,
+        proofReads: f.reads.template,
+        binding: { headSha: pr.headSha, baseSha: proof.baseSha ?? "" },
+        approvedBefore: start,
+        rolloutHolds: [],
+        now: +readAt,
+      }).phaseRefusals;
+    };
+    expect(
+      refusal({ headSha: "9039b6f8cbc071eb221e1ae1004337b9b1fd1c81", submittedAt: before }),
+    ).toEqual(["not approved yet"]);
+    expect(refusal({ authorAssociation: "CONTRIBUTOR", submittedAt: before })).toEqual([
+      "not approved yet",
+    ]);
+    expect(refusal({ state: "DISMISSED", submittedAt: before })).toEqual(["not approved yet"]);
+    expect(refusal({ submittedAt: before })).toEqual(["approval no longer holds"]);
+    expect(refusal({})).toEqual(["review required · earlier approval not read"]);
+  });
+
+  it("leaves search out of Start merging with its refusal and no promise to merge after", () =>
+    rollout((h) => {
+      const { words } = h.raiseMerge();
+      expect(words.order).toBe("not-read");
+      expect(words.leftOut).toContainEqual({
+        service: "search",
+        reason: "review required, merge state BLOCKED",
+      });
+      expect(JSON.stringify(words.leftOut)).not.toMatch(/merges after|waits for/u);
+    }));
+
+  it("keeps Waiting on you and names Delivery off after it when Start merging is offered", () =>
+    rollout((h, f) => {
+      for (const row of Object.values(f.facts.rolloutRead?.forks ?? {}))
+        row.slot = new Date(minutes(30)).toISOString();
+      h.setOff(["SPI_CODE_SYNC_TEMPLATE"]);
+      expect(h.view().status).toMatchObject({
+        word: "Waiting on you",
+        text: "12 to review on GitHub · 1 approved · Delivery is off · SPI_CODE_SYNC_TEMPLATE=0.",
+        buttons: ["review", "merge"],
+      });
+    }));
+
+  it("keeps the commit Rolling out after its approved phase ended and a new card is raised or declined", () =>
+    rollout((h) => {
+      const phaseId = h.startMerge();
+      h.store.operate("end", { threadId: h.threadId, phaseId, confirmation: "" }, "You");
+      const rest = h.engine.create({ scope: "template", rollout: target });
+      const { card } = h.raiseMerge(rest);
+      expect(h.rows().commit).toMatchObject({ started: true, sent: false });
+      h.store.operate("declined", { threadId: rest, phaseId: card.id, confirmation: "" }, "You");
+      expect(h.rows().commit).toMatchObject({ started: true, sent: false });
+    }));
 });
 
 describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit with no run, 13 open, CI on main ignores the change", () => {
@@ -1475,6 +1551,7 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit with no run, 
         plan: at([], { word: "reviews" }),
         can: new Set(),
         off: ["SPI_CODE_ROLLOUT"],
+        stopping: ["SPI_CODE_ROLLOUT"],
       }),
     );
     expect(view.status).toMatchObject({
@@ -1486,6 +1563,7 @@ describe("the 77e1a05 rehearsal's shape: 17 forks, 4 on the commit with no run, 
         phase: undefined,
         can: new Set(),
         off: ["SPI_CODE_SYNC_TEMPLATE", "SPI_CODE_ROLLOUT"],
+        stopping: ["SPI_CODE_SYNC_TEMPLATE", "SPI_CODE_ROLLOUT"],
       }),
     );
     expect(both.status).toMatchObject({

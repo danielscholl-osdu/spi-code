@@ -68,8 +68,9 @@ export interface PhaseViewInput {
     finished?: number;
   };
   clock(at: number): string;
-  /** The rollout switches set to 0. */
+  /** The rollout switches set to 0, and those without which this read would offer their start. */
   off?: readonly string[];
+  stopping?: readonly string[];
 }
 
 const CHIP: Record<PhasePlan["word"], PhaseChip> = {
@@ -680,19 +681,18 @@ function endWords(input: PhaseViewInput, chip: PhaseChip, count: RolloutPhaseVie
     };
 }
 
-/** A switch that is off leads the line; a wait on GitHub or on you is not why nothing starts. */
-function switchedOff(shown: Status, off: readonly string[]): Status {
-  const [lead, ...rest] = off.map(
+/** A switch that is off leads the line only when it is why the start this read would offer is not. */
+function switchedOff(shown: Status, input: PhaseViewInput): Status {
+  const stopping = input.can.has("deliver") || input.can.has("merge") ? [] : (input.stopping ?? []);
+  const [lead, ...rest] = [...new Set([...stopping, ...(input.off ?? [])])].map(
     (name) =>
       [`${name === "SPI_CODE_ROLLOUT" ? "Merging" : "Delivery"} is off`, `${name}=0`] as const,
   );
   if (!lead) return shown;
+  const own = shown.text.replace(/\.$/u, "");
+  if (!stopping.length) return { ...shown, text: `${[own, ...lead, ...rest.flat()].join(" · ")}.` };
   const keep = shown.word !== "Waiting on GitHub" && shown.word !== "Waiting on you";
-  const text = [
-    lead[1],
-    ...rest.flat(),
-    ...(keep ? [shown.word, shown.text.replace(/\.$/u, "")] : []),
-  ].join(" · ");
+  const text = [lead[1], ...rest.flat(), ...(keep ? [shown.word, own] : [])].join(" · ");
   return { ...shown, word: lead[0], text: `${text}.`, working: keep && shown.working };
 }
 
@@ -713,7 +713,7 @@ export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
         }
       : "not read";
   const shown = closed ? undefined : status(input, chip, reviewLink(input));
-  const line = shown && switchedOff(shown, input.off ?? []);
+  const line = shown && switchedOff(shown, input);
   const syncAt = typeof input.sync === "object" ? input.sync.at : undefined;
   const syncChanges = !!plan && plan.counts.taking > plan.counts.merged;
   const end = endWords(input, chip, count);
@@ -743,6 +743,7 @@ export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
 export function templateCommit(
   model: Pick<RolloutModel, "target" | "forks" | "phaseEvidence">,
   state: StartedRolloutPhase["state"] | undefined,
+  started = !!state && state !== "not-approved",
 ): NonNullable<PhaseRows["commit"]> {
   const ahead = model.phaseEvidence?.ahead;
   const template = {
@@ -750,8 +751,7 @@ export function templateCommit(
     history: model.phaseEvidence?.history ?? [],
     ...(ahead ? { ahead } : {}),
   };
-  const started = !!state && state !== "not-approved";
-  const sent = started && state !== "ended";
+  const sent = !!state && state !== "not-approved" && state !== "ended";
   const forks = model.forks.filter(({ skip }) => skip !== "mirror");
   const rolledOut =
     forks.length > 0 &&
@@ -771,7 +771,7 @@ export interface PhaseViewSource {
     phase: StoredPhase,
   ): { plan: PhasePlan; stops: PhaseStop[]; crons: string[] | undefined };
   /** The host's own answer to a start: a refusal, or the draft it would raise. */
-  offer(threadId: string, kind: PhaseDraft["kind"], evidence: Evidence): Offer;
+  offer(threadId: string, kind: PhaseDraft["kind"], evidence: Evidence, switches?: boolean): Offer;
   singles(evidence: Evidence, phase: StoredPhase): ReadonlyMap<string, { state: string }>;
   needsRead(evidence: Evidence): boolean;
   reservation(repo: string): string | undefined;
@@ -868,8 +868,8 @@ export function phaseViews(source: PhaseViewSource) {
       ...(finished ? { finished } : {}),
     };
   };
-  const offered = (threadId: string, kind: PhaseDraft["kind"], read: Evidence) => {
-    const offer = source.offer(threadId, kind, read);
+  const offered = (threadId: string, kind: PhaseDraft["kind"], read: Evidence, switches = true) => {
+    const offer = source.offer(threadId, kind, read, switches);
     return "refusal" in offer || !offer.free.length ? undefined : offer.draft;
   };
   const snapshot = (threadId: string, sha: string) => {
@@ -961,6 +961,9 @@ export function phaseViews(source: PhaseViewSource) {
       history: history(threadId, phase?.id),
       clock: source.clock ?? hhmm,
       ...(source.off?.().length ? { off: source.off() } : {}),
+      stopping: (source.off?.() ?? []).filter((name) =>
+        offered(threadId, name === "SPI_CODE_ROLLOUT" ? "merge" : "deliver", read, false),
+      ),
     });
     const result = { view: shown, ...(plan ? { plan } : {}) };
     if (key && !blocked) closed.set(key, result);
@@ -984,7 +987,11 @@ export function phaseViews(source: PhaseViewSource) {
     const latest = source.store.latestForCommit(model.target.sha);
     return {
       threads,
-      commit: templateCommit(model, latest ? source.store.read(latest)?.state : undefined),
+      commit: templateCommit(
+        model,
+        latest ? source.store.read(latest)?.state : undefined,
+        source.store.approvedForCommit(model.target.sha),
+      ),
     };
   };
   return { view, rows, snapshot };

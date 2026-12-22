@@ -459,13 +459,14 @@ export function openThreadHost(options: ThreadHostOptions) {
       threadId: string,
       kind: PhaseStartCard["kind"],
       evidence: ReturnType<typeof latestPhase>,
+      switches = true,
     ) => {
       if (!phasesEnabled) return { refusal: "Rollout phases are disabled." } as const;
       const blocked = phaseInterruption(threadId);
       if (blocked) return { refusal: blocked } as const;
-      if (kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
+      if (switches && kind === "merge" && options.env.SPI_CODE_ROLLOUT === "0")
         return { refusal: "Rollout merges are disabled." } as const;
-      if (kind === "deliver" && options.env.SPI_CODE_SYNC_TEMPLATE === "0")
+      if (switches && kind === "deliver" && options.env.SPI_CODE_SYNC_TEMPLATE === "0")
         return { refusal: "Rollout delivery is disabled." } as const;
       const last = phaseStore.latest(threadId);
       const closed = last && phaseStore.readStored({ threadId, phaseId: last }).phase;

@@ -581,7 +581,11 @@ export function phaseDraft(
       leftOut.push({
         repo,
         service,
-        reason: proof?.heldReason ?? "Approval at this head was not proved.",
+        reason:
+          proof?.heldReason
+            ?.split(". ")
+            .filter((part) => !proof.rolloutHolds.some(({ reason }) => reason === part))
+            .join(". ") || "Approval at this head was not proved.",
       });
       return [];
     }

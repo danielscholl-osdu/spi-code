@@ -170,11 +170,19 @@ describe("captured template merge checks", () => {
         "changes requested",
       ],
       [
-        "review required",
+        "review required after an approval that counted before Start",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = i.proof.reviews?.map((r) => ({ ...r, submittedAt: at }));
+        },
+        "approval no longer holds",
+      ],
+      [
+        "review required, the approval's time not read",
         (i) => {
           i.pr.reviewDecision = "REVIEW_REQUIRED";
         },
-        "approval no longer holds",
+        "review required · earlier approval not read",
       ],
       [
         "never approved",
@@ -183,6 +191,44 @@ describe("captured template merge checks", () => {
           i.proof.reviews = [];
         },
         "not approved yet",
+      ],
+      [
+        "only an approval at another head",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = i.proof.reviews?.map((r) => ({ ...r, headSha: "a".repeat(40) }));
+        },
+        "not approved yet",
+      ],
+      [
+        "only a contributor's approval",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = i.proof.reviews?.map((r) => ({
+            ...r,
+            authorAssociation: "CONTRIBUTOR",
+          }));
+        },
+        "not approved yet",
+      ],
+      [
+        "a bare dismissal",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = i.proof.reviews?.map((r) => ({ ...r, state: "DISMISSED" }));
+        },
+        "not approved yet",
+      ],
+      [
+        "an approval whose standing is not read",
+        (i) => {
+          i.pr.reviewDecision = "REVIEW_REQUIRED";
+          i.proof.reviews = i.proof.reviews?.map(({ authorAssociation: _, ...r }) => ({
+            ...r,
+            submittedAt: at,
+          }));
+        },
+        "review required · earlier approval not read",
       ],
       [
         "review required, review history not read",

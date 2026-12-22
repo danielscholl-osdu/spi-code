@@ -93,3 +93,40 @@ it("says CI on main does not run only where the host proved the push ignored at 
   expect(ci([fork("legal", 9, false), fork("schema", 2, true)])).toBeUndefined();
   expect(ci(undefined)).toBeUndefined();
 });
+
+it("says a left-out fork waits for others only when the order is proved", () => {
+  const sha = "77e1a05".padEnd(40, "0");
+  const leftOut = (order: unknown) =>
+    phaseWords({
+      card: {
+        id: "c1",
+        threadId: "t1",
+        kind: "merge",
+        commit: { sha, at: "2026-12-19T04:15:29Z", label: "77e1a05" },
+        targets: [{ service: "legal", repo: "Azure/osdu-spi-legal", number: 1, headSha: sha }],
+        leftOut: [
+          {
+            service: "search",
+            repo: "Azure/osdu-spi-search",
+            reason: "review required. merge state BLOCKED",
+          },
+        ],
+        confirmation: "merge 1",
+      },
+      plan: { order, send: [] } as never,
+      modelRead: true,
+      crons: undefined,
+      now: new Date(),
+      marker: () => undefined,
+      forks: [{ service: "search", heldBy: ["storage", "indexer"] }] as never,
+    }).leftOut;
+  expect(leftOut("not-read")).toEqual([
+    { service: "search", reason: "review required, merge state BLOCKED" },
+  ]);
+  expect(leftOut({ deploys: true, cap: 1, after: [], outside: [] })).toEqual([
+    {
+      service: "search",
+      reason: "review required, merge state BLOCKED, waits for storage and indexer",
+    },
+  ]);
+});

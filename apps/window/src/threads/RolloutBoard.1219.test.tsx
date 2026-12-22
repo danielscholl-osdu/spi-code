@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // @vitest-environment node
 
+import { fileURLToPath } from "node:url";
 // The rollout board drawn from the host's real projection of the 19 December read. The host's
 // store needs node:sqlite, which the window's browser environment cannot load, so this file runs
 // in node and draws into a happy-dom window of its own.
@@ -13,7 +14,8 @@ type Fixture = { readonly brand: unique symbol };
 type Harness = {
   startMerge(): string;
   merged(phaseId: string, service: string, sendEndedAt: number): void;
-  store: { pauseSending(): void };
+  threadId: string;
+  store: { operate(action: "pause", input: object, by: string): void };
   board(): Board;
   view(): RolloutPhaseView;
   close(): Promise<void>;
@@ -48,7 +50,9 @@ const shut: (() => void)[] = [];
 beforeAll(async () => {
   for (const [key, value] of Object.entries(globals))
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  const harness = "../../../../packages/host/test/rollout-1219.ts";
+  const harness = fileURLToPath(
+    new URL("../../../../packages/host/test/rollout-1219.ts", import.meta.url),
+  );
   r = (await import(/* @vite-ignore */ harness)) as Read1219;
   const [{ act, createElement }, { createRoot }, { RolloutBoard }] = await Promise.all([
     import("react"),
@@ -97,9 +101,10 @@ it("promises no merge on any row while a legal-only merge is paused", async () =
   for (const service of ["legal", "schema", "storage", "indexer", "search"]) r.approve(f, service);
   const h = r.rolloutHarness(f);
   try {
-    h.merged(h.startMerge(), "legal", +r.readAt - 6 * 60_000);
+    const phaseId = h.startMerge();
+    h.merged(phaseId, "legal", +r.readAt - 6 * 60_000);
     r.mergedWithoutRun(f, "legal", 5);
-    h.store.pauseSending();
+    h.store.operate("pause", { threadId: h.threadId, phaseId, confirmation: "" }, "You");
     expect(h.board().rows.some(({ reason }) => reason?.startsWith("merges after"))).toBe(true);
     const container = await draw(h);
     expect(container.textContent).not.toContain("merges after");

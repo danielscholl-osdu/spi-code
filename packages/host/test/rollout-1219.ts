@@ -478,7 +478,15 @@ export function rolloutHarness(f: Fixture) {
   });
   const project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
     runner.view(evidence, phase);
-  const offer = (threadId: string, kind: PhaseDraft["kind"], evidence: PhaseEvidence) => {
+  let off: string[] = [];
+  const offer = (
+    threadId: string,
+    kind: PhaseDraft["kind"],
+    evidence: PhaseEvidence,
+    switches = true,
+  ) => {
+    if (switches && off.includes(kind === "merge" ? "SPI_CODE_ROLLOUT" : "SPI_CODE_SYNC_TEMPLATE"))
+      return { refusal: "Switched off." };
     const last = store.latest(threadId);
     const closed = last ? store.read(last) : undefined;
     const ended = closed && endedRefusal(closed.state, closed.supersededBy);
@@ -491,7 +499,6 @@ export function rolloutHarness(f: Fixture) {
     const computed = phaseDraft(evidence, target, kind, store, project);
     return computed ? { ...computed, free: computed.draft.targets } : { refusal: "Not proved." };
   };
-  let off: string[] = [];
   const views = phaseViews({
     savedSweep: saved,
     store,
@@ -525,10 +532,10 @@ export function rolloutHarness(f: Fixture) {
     });
   };
   /** Raises the Merge card on this read, as Start merging does, and returns it with its words. */
-  const raiseMerge = () => {
+  const raiseMerge = (thread = threadId) => {
     const evidence = phaseEvidence(saved());
     const drawn = required(phaseDraft(evidence, target, "merge", store, project));
-    const card = store.raise(threadId, drawn.draft, drawn.stops);
+    const card = store.raise(thread, drawn.draft, drawn.stops);
     return { card, draft: drawn.draft, words: words(card) };
   };
   const startMerge = () => {

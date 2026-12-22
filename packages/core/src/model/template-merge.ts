@@ -396,13 +396,15 @@ export function evaluateTemplateMerge({
     else if (read && pr.state === "CLOSED")
       phaseRefusals.push("pull request closed without merging");
     if (draft === true) phaseRefusals.push("draft pull request");
+    const earlier = reviews?.filter(({ state, headSha: at, authorAssociation: by }) => state === "APPROVED" &&
+      at === (binding?.headSha ?? headSha) && (!by || REVIEW_STANDING.has(by)))
+      .map(({ authorAssociation, submittedAt }) => authorAssociation ? Date.parse(submittedAt ?? "") : NaN);
     if (reviewDecision === "CHANGES_REQUESTED" || approval === "changes requested")
       phaseRefusals.push("changes requested");
     else if (reviewDecision === "REVIEW_REQUIRED" || (reviewDecision === "APPROVED" && approval === false))
-      phaseRefusals.push(reviewDecision !== "REVIEW_REQUIRED" ? "approval no longer holds"
-        : !reviews ? "review required · earlier approval not read"
-        : reviews.some(({ state }) => state === "APPROVED" || state === "DISMISSED")
-        ? "approval no longer holds" : "not approved yet");
+      phaseRefusals.push(reviewDecision !== "REVIEW_REQUIRED" ||
+        earlier?.some((at) => at < Math.floor(approvedBefore / 1000) * 1000) ? "approval no longer holds"
+        : earlier?.every(Number.isFinite) ? "not approved yet" : "review required · earlier approval not read");
     if (checks?.runs.some(({ status, conclusion }) =>
       status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? "")) ||
       checks?.statuses.some(({ state }) => state === "FAILURE" || state === "ERROR") ||

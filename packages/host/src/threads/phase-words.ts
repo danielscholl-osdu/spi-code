@@ -145,10 +145,12 @@ export function phaseWords(input: {
     now,
     wait: now === "not-read" ? now : Math.max(0, card.targets.length - now),
     sync,
-    leftOut: card.leftOut.map(({ service, reason }) => ({
-      service,
-      reason: leftOutSentence(reason, commit, input.marker(service)),
-    })),
+    leftOut: card.leftOut.map(({ service, reason }) => {
+      const after = order !== "not-read" && input.forks?.find((f) => f.service === service)?.heldBy;
+      const waits = after && after.join(", ").replace(/, ([^,]+)$/u, " and $1");
+      const sentence = leftOutSentence(reason, commit, input.marker(service));
+      return { service, reason: waits ? `${sentence}, waits for ${waits}` : sentence };
+    }),
     ...(quiet ? { ci: quiet === card.targets.length ? "none" : "some" } : {}),
     revision: createHash("sha256")
       .update(JSON.stringify({ order, sync }))

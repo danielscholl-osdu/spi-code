@@ -258,6 +258,10 @@ export class PhaseStore {
       .at(-1)?.id;
   }
 
+  approvedForCommit(sha: string) {
+    return this.rows().some((row) => row.commit_sha === sha && row.approved_at !== null);
+  }
+
   livePhases() {
     const rows = this.db
       .prepare(`

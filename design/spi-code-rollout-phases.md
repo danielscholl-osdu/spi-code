@@ -132,6 +132,8 @@ Type merge 14 to confirm [          ]
 
 - The field starts empty. Approve stays off until the text typed is exactly `merge 14`, and the host checks the phrase too.
 - A pull request left out is named with its reason: `review required`, `review required · earlier approval not read` when its review history was not read, `approval dismissed`, `changes requested`, `auto-merge is on`, `checks running`, `on 8be41d0, not 3fa9c21`.
+- A left-out line states the refusal only, for example `Left out: search, review required, merge state BLOCKED`. It never promises a merge after another fork. It adds `waits for storage and indexer` only when the order was read.
+- When GitHub asks for review again after Start, the pull request reads `approval no longer holds` only when the app read an approval that counted before Start: one at the bound head, from a reviewer whose approval counts. With the whole review list read and no such approval in it, it reads `not approved yet`. An approval at another head, a contributor's approval or a bare dismissal is no such approval. With less read, it reads `review required · earlier approval not read`.
 
 ### The stop card
 
@@ -191,7 +193,7 @@ Each fact is shown once.
 
 While the next scheduled sync would change something in the rollout (a fork with no pull request, or an open one), the status line ends with `next sync 02:00`. End rollout is on the status line in Reviews, Paused and Held, and on every stop card. While Delivering or Merging the status line holds Pause, and End follows from Paused. Resume is offered only for a pause with no stop behind it: the operator's own Pause, or the app having been closed.
 
-A switch that is off leads the status line: `Merging is off · SPI_CODE_ROLLOUT=0.` or `Delivery is off · SPI_CODE_SYNC_TEMPLATE=0.` Its line drops a wait on GitHub or on the operator, since neither turns the switch on.
+A switch that is off leads the status line only when it is why a start the read would offer is not: `Merging is off · SPI_CODE_ROLLOUT=0.` or `Delivery is off · SPI_CODE_SYNC_TEMPLATE=0.` That line drops a wait on GitHub or on the operator, since neither turns the switch on. While the other start is still offered, the line keeps its own words and buttons and names the switch after them: `Waiting on you · 12 to review on GitHub · 1 approved · Delivery is off · SPI_CODE_SYNC_TEMPLATE=0.`
 
 ### Sidebar row words
 
@@ -207,7 +209,7 @@ A switch that is off leads the status line: `Merging is off · SPI_CODE_ROLLOUT=
 
 ### The Template tab
 
-Next move's header reads `Next sync Wed 02:00`, then `Plan rollout ›` while nothing has been sent for the commit, then `Rollout 3fa9c21 ›` once delivery has started. Either link opens the rollout's thread and sends nothing. The tab's state chip (Template T19) gains one word: Not rolled out, while no phase has started for the commit and not every fork has it on main. Then Rolling out once a phase has started, including after End, then Current, as T19 has them. The link stays on the commit's node in the Timeline after the rollout is Done, Held or Ended. The tab stays read-only and draws no card and no button that changes anything.
+Next move's header reads `Next sync Wed 02:00`, then `Plan rollout ›` while nothing has been sent for the commit, then `Rollout 3fa9c21 ›` once delivery has started. Either link opens the rollout's thread and sends nothing. The tab's state chip (Template T19) gains one word: Not rolled out, while no phase has started for the commit and not every fork has it on main. Then Rolling out once any phase for the commit was approved, including after End and while a later start card waits or after it is declined, then Current, as T19 has them. The link stays on the commit's node in the Timeline after the rollout is Done, Held or Ended. The tab stays read-only and draws no card and no button that changes anything.
 
 ## Reading GitHub
 
