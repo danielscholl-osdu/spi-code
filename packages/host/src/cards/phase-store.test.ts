@@ -501,6 +501,7 @@ it("sends only after that read has reconciled the phase", async () => {
 it.each([78, 179, 280])(
   "paces Deliver through in-batch reads and restart: seed %i",
   async (seed) => {
+    now = clock;
     let host = await open();
     const scope = [
       "partition",
@@ -551,9 +552,10 @@ it.each([78, 179, 280])(
       [2, 6, 7],
       [3, 7, 8],
     ] as const) {
+      const at = clock + (step + 1) * 60_000;
+      now = at;
       if (step === 2) host = await open();
       const runner = new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
-      const at = clock + (step + 1) * 60_000;
       const found = evidence(
         [...scope, extraFork].map((target, i) =>
           fork(target, i < passed ? { pr: openPr(target.repo, i + 30, newer.sha) } : {}),
@@ -2634,7 +2636,7 @@ it.each([
       for (const repo of Object.values(read.source.facts.github.data?.repos ?? {}))
         repo.syncCrons = crons;
       read.schedule = {
-        crons,
+        crons: undefined,
         ...(current ? { currentReadAt: observed } : {}),
         read: {
           at: observed,

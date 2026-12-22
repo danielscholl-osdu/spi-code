@@ -69,20 +69,31 @@ function batchFacts(
     const { at: _at, ...sample } = facts[area];
     Object.assign(facts, { [area]: sample });
   }
+  if (facts.runs.data && ownMerges.size) {
+    facts.runs = {
+      ...facts.runs,
+      data: Object.fromEntries(
+        Object.entries(facts.runs.data).map(([repo, row]) => {
+          const merge = ownMerges.get(repo);
+          return [
+            repo,
+            merge ? { ...row, main: row.main.filter(({ sha }) => sha !== merge.mergeSha) } : row,
+          ];
+        }),
+      ),
+    };
+  }
   const sweepStart = Date.parse(sweep?.at ?? "");
   const { data, at: _at, ...githubRead } = github;
   const { repos, lists, rate: _rate, ...other } = data ?? {};
   const withoutMerge = (repo: string, prs: PrFact[], total?: number) => {
     const merge = ownMerges.get(repo);
-    if (
-      !merge ||
-      next?.source.facts.github.data?.repos[repo]?.head?.sha !== merge.mergeSha ||
-      repos?.[repo]?.head?.sha === merge.mergeSha
-    )
-      return { prs, total };
-    const left = prs.filter((pr) => pr.number !== merge.number || pr.headSha !== merge.headSha);
+    if (!merge) return { prs, total };
+    const left = next
+      ? prs.filter((pr) => pr.number !== merge.number || pr.headSha !== merge.headSha)
+      : prs;
     return {
-      prs: left,
+      prs: left.map(({ mergeState: _mergeState, ...pr }) => pr),
       total: total === undefined ? undefined : total - (prs.length - left.length),
     };
   };
@@ -978,6 +989,7 @@ export class PhaseRunner {
     const ended =
       crossed &&
       read &&
+      read.at === evidence.schedule.currentReadAt &&
       phase.targets.length > 0 &&
       phase.targets.every(({ repo }) => {
         const row = read?.forks[repo];
@@ -1309,7 +1321,17 @@ export class PhaseRunner {
         a?.schedule.currentReadAt === b?.schedule.currentReadAt;
       const compatible = (a: NonNullable<PhaseEvidence>, b: NonNullable<PhaseEvidence>) => {
         if (sameRead(a, b)) return true;
-        const merges = new Map([...batch.values()].map(({ repo, merge }) => [repo, merge]));
+        const before = a.source.facts.github.data?.repos;
+        const after = b.source.facts.github.data?.repos;
+        const merges = new Map(
+          [...batch.values()]
+            .filter(
+              ({ repo, merge }) =>
+                after?.[repo]?.head?.sha === merge.mergeSha &&
+                before?.[repo]?.head?.sha !== merge.mergeSha,
+            )
+            .map(({ repo, merge }) => [repo, merge]),
+        );
         return isDeepStrictEqual(batchFacts(a, merges, b), batchFacts(b, merges));
       };
       for (;;) {
@@ -1390,13 +1412,13 @@ export class PhaseRunner {
             bound = { kind: "unread", reason: "GitHub did not finish reading the send checks" };
           }
           if (this.phases.pauseIfAway()) this.changed();
-          if (!latest() || this.phases.isQuitting()) return;
+          if (!currentRead() || this.phases.isQuitting()) return;
           if (bound.kind === "unread") {
             const existing = this.phases.bindingFact(id, `${repo}:binding:live`);
             const ms = existing ? 60 * 60_000 : await this.waitLength(repo, "binding");
             if (
               !this.signal.aborted &&
-              latest() &&
+              currentRead() &&
               !this.phases.isQuitting() &&
               this.phases.read(id)?.ledger[service]?.state === "pending"
             )

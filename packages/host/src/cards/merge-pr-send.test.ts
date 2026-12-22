@@ -1982,9 +1982,34 @@ it.each([72, 173, 274])(
   },
 );
 
-it.each(["scoped", "sweep", "own merge", "changed sent fork", "environment"] as const)(
-  "checks read equivalence during the next Merge binding: %s",
-  async (change) => {
+it.each([
+  { change: "scoped", sends: 5 },
+  { change: "sweep", sends: 5 },
+  { change: "own merge", sends: 5, ownMerge: true },
+  { change: "sibling PR behind", sends: 5, ownMerge: true, behind: true },
+  { change: "push run at merge SHA", sends: 5, ownMerge: true, push: true },
+  {
+    change: "sibling PR behind and push run at merge SHA",
+    sends: 5,
+    ownMerge: true,
+    behind: true,
+    push: true,
+  },
+  { change: "sibling PR head moved", sends: 2, ownMerge: true, behind: true, push: true },
+  { change: "push run at another SHA", sends: 2, ownMerge: true, behind: true, push: true },
+  {
+    change: "another fork's sibling PR behind",
+    sends: 2,
+    ownMerge: true,
+    behind: true,
+    push: true,
+  },
+  { change: "sibling PR lost approval", sends: 2, ownMerge: true, behind: true, push: true },
+  { change: "changed sent fork", sends: 1 },
+  { change: "environment", sends: 1 },
+])(
+  "checks read equivalence during the next Merge binding: $change",
+  async ({ change, sends, ownMerge, behind, push }) => {
     const sim = mergeSimulation(await validSweep(), 72, true, false, true);
     try {
       sim.tick(29 * 60_000);
@@ -1993,6 +2018,69 @@ it.each(["scoped", "sweep", "own merge", "changed sent fork", "environment"] as 
       expect(sim.log).toEqual(["first"]);
       sim.tick(5 * 60_000);
       let fired = false;
+      let changedAgain = false;
+      const pullRequests = (evidence: NonNullable<PhaseEvidence>, repo: string, prs: PrFact[]) => {
+        const github = need(evidence.source.facts.github.data);
+        const row = need(github.repos[repo]);
+        row.prs = prs;
+        row.openPrs = prs.length;
+        need(github.lists?.[repo]).pullRequests.data = { rows: prs, total: prs.length };
+      };
+      const mainRun = (
+        evidence: NonNullable<PhaseEvidence>,
+        row: (typeof sim.rows)[number],
+        sha: string,
+      ) => {
+        const runs = need(evidence.source.facts.runs.data?.[row.repo]).main;
+        const at = new Date(sim.t).toISOString();
+        runs.unshift({
+          id: 990 + runs.length,
+          name: "Validation",
+          path: ".github/workflows/validate.yml",
+          event: "push",
+          status: "in_progress",
+          createdAt: at,
+          updatedAt: at,
+          sha,
+          title: `Merge pull request #${row.number}`,
+          url: `${row.pr.url}/checks`,
+          attempt: 1,
+        });
+      };
+      const alterSibling = (
+        evidence: NonNullable<PhaseEvidence>,
+        repo: string,
+        change: Partial<PrFact>,
+      ) => {
+        const prs = need(evidence.source.facts.github.data?.repos[repo]).prs;
+        pullRequests(
+          evidence,
+          repo,
+          prs.map((pr) => (pr.number === 900 ? { ...pr, ...change } : pr)),
+        );
+      };
+      const showMerge = (evidence: NonNullable<PhaseEvidence>, row: (typeof sim.rows)[number]) => {
+        const { repo, mergeSha, number } = row;
+        const github = need(evidence.source.facts.github.data?.repos[repo]);
+        github.head = { sha: mergeSha, at: new Date(sim.t).toISOString() };
+        pullRequests(
+          evidence,
+          repo,
+          github.prs.filter((pr) => pr.number !== number),
+        );
+        if (behind) alterSibling(evidence, repo, { mergeState: "BEHIND" });
+        if (push) mainRun(evidence, row, mergeSha);
+        const facts = need(evidence.model?.forks.find((fork) => fork.repo === repo)?.phaseEvidence);
+        delete facts.pr;
+        facts.mainMarker = sim.draft.commit.sha;
+        facts.latestMerge = {
+          sha: mergeSha,
+          number,
+          at: new Date(row.mergedAt).toISOString(),
+          url: row.pr.url,
+        };
+        facts.latestSettlement = { state: "pending", why: "awaiting" };
+      };
       const arm = () =>
         sim.interrupt(sim.calls + 1, (kind) => {
           const last = sim.rows.find(({ service }) => service === sim.log.at(-1));
@@ -2007,35 +2095,60 @@ it.each(["scoped", "sweep", "own merge", "changed sent fork", "environment"] as 
             if (change === "sweep") sim.fullSweep();
             else {
               const refreshed = sim.repeatRead();
-              const repo = need(need(refreshed.source.facts.github.data).repos[last.repo]);
-              if (change === "own merge") {
-                repo.head = { sha: last.mergeSha, at: new Date(sim.t).toISOString() };
-                repo.prs = [];
-                repo.openPrs = 0;
-                need(refreshed.source.facts.github.data?.lists?.[last.repo]).pullRequests.data = {
-                  rows: [],
-                  total: 0,
-                };
-                const fork = need(refreshed.model?.forks.find(({ repo }) => repo === last.repo));
-                const facts = need(fork.phaseEvidence);
-                const at = new Date(last.mergedAt).toISOString();
-                delete facts.pr;
-                facts.mainMarker = sim.draft.commit.sha;
-                facts.latestMerge = {
-                  sha: last.mergeSha,
-                  number: last.number,
-                  at,
-                  url: last.pr.url,
-                };
-                facts.latestSettlement = { state: "pending", why: "awaiting" };
-              } else if (change === "changed sent fork") repo.prsUnread = true;
+              if (ownMerge) showMerge(refreshed, last);
+              else if (change === "changed sent fork")
+                need(refreshed.source.facts.github.data?.repos[last.repo]).prsUnread = true;
               else if (change === "environment") refreshed.environment = "held";
             }
+          } else if (
+            fired &&
+            sends === 2 &&
+            !changedAgain &&
+            kind === "read" &&
+            sim.log.length >= 3 &&
+            last &&
+            sim.phases.attempt(sim.phase.id, last.service)?.state === "applied"
+          ) {
+            changedAgain = true;
+            const refreshed = sim.repeatRead();
+            showMerge(refreshed, last);
+            if (change === "sibling PR head moved")
+              alterSibling(refreshed, last.repo, { headSha: "8".repeat(40) });
+            else if (change === "push run at another SHA") mainRun(refreshed, last, "a".repeat(40));
+            else if (change === "another fork's sibling PR behind") {
+              const unsent = need(sim.rows.find(({ service }) => !sim.log.includes(service)));
+              alterSibling(refreshed, unsent.repo, { mergeState: "BEHIND" });
+            } else if (change === "sibling PR lost approval")
+              alterSibling(refreshed, last.repo, { reviewDecision: "REVIEW_REQUIRED" });
           }
           arm();
         });
       arm();
       const committed = sim.read();
+      if (ownMerge) {
+        committed.source.facts.runs.data ??= {};
+        const runs = committed.source.facts.runs.data;
+        for (const { repo, pr } of sim.rows) {
+          runs[repo] = { sync: [], template: [], cascade: [], main: [] };
+          const { headMarker: _headMarker, ...sibling } = pr;
+          pullRequests(committed, repo, [
+            pr,
+            {
+              ...sibling,
+              number: 900,
+              title: "chore: refresh notices",
+              head: "chore/notice-refresh/main",
+              headSha: "9".repeat(40),
+              url: `https://github.com/${repo}/pull/900`,
+              draft: change !== "sibling PR lost approval",
+              mergeState: "BLOCKED",
+              reviewDecision:
+                change === "sibling PR lost approval" ? "APPROVED" : "REVIEW_REQUIRED",
+              labels: [],
+            },
+          ]);
+        }
+      }
       if (change === "scoped") {
         const model = need(committed.model);
         model.lanes.cap = 7;
@@ -2058,9 +2171,8 @@ it.each(["scoped", "sweep", "own merge", "changed sent fork", "environment"] as 
       }
       await sim.drive(undefined, () => (change === "sweep" && fired ? undefined : committed));
       expect(fired).toBe(true);
-      expect(sim.log.slice(1)).toHaveLength(
-        change === "changed sent fork" || change === "environment" ? 1 : 5,
-      );
+      expect(sim.log.slice(1)).toHaveLength(sends);
+      if (sends === 2) expect(changedAgain).toBe(true);
     } finally {
       await sim.close();
     }
