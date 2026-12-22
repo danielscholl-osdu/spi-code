@@ -95,6 +95,52 @@ describe("modelTracker", () => {
     expect(later.beads["demo-cor.3"]?.quiet).toBe(true);
   });
 
+  it("shows a claimed ask as in flight", () => {
+    const issues = parseExport(exported).map((issue) =>
+      issue.id === "demo-fmt" ? { ...issue, status: "in_progress" } : issue,
+    );
+    const claimed = modelTracker({ ...tracker(), issues });
+    expect(claimed.flight).toContain("demo-fmt");
+    expect(claimed.needsYou).not.toContain("demo-fmt");
+  });
+
+  it("keeps every relationship bd recorded, from both ends", () => {
+    const link = (type: string) => [{ type, depends_on_id: "demo-odd" }];
+    const { beads } = modelTracker({
+      ...tracker(),
+      issues: parseExport(exported).map((issue) =>
+        issue.id === "demo-idx"
+          ? { ...issue, dependencies: link("supersedes") }
+          : issue.id === "demo-fmt"
+            ? { ...issue, dependencies: link("related") }
+            : issue,
+      ),
+    });
+    expect(beads["demo-idx"]?.links).toEqual([{ title: "Replaced by", ids: ["demo-odd"] }]);
+    expect(beads["demo-odd"]?.links).toEqual(
+      expect.arrayContaining([
+        { title: "Replaces", ids: ["demo-idx"] },
+        { title: "Related", ids: ["demo-fmt"] },
+      ]),
+    );
+    expect(beads["demo-cor.1.1"]?.links).toContainEqual({ title: "Part of", ids: ["demo-cor.1"] });
+    expect(beads["demo-cor.1"]?.links).toContainEqual({
+      title: "Its own beads",
+      ids: ["demo-cor.1.1"],
+    });
+  });
+
+  it("carries an epic's labels, so Find can match them", () => {
+    expect(model.epics.find((epic) => epic.id === "demo-cor")?.labels).toContain(
+      "breakdown:approved",
+    );
+  });
+
+  it("counts from the week the first bead opened, on the boundary too", () => {
+    const one = modelTracker({ readAt, issues: [{ id: "demo-1", created_at: readAt }], ready: [] });
+    expect(one.insights.weeks.map((week) => week.opened)).toEqual([...Array(7).fill(null), 1]);
+  });
+
   it("counts broken main only while its bead is open", () => {
     expect(model.mainBroken).toEqual([]);
     const issues = parseExport(exported).map((issue) =>
@@ -158,8 +204,13 @@ describe("reviewOf", () => {
     "Review blocked, GPT-6.2 Sol (openai), round 1",
     "Codex GPT-6.2 Sol read 1 at 1234567: BLOCK (1): a failing release",
     "Council round 1: Muse CONFIRMED. Fable CONFIRMED-WITH-CHANGES: one should",
-    "Fix round pushed: head 2345678",
+    "Review verdict: NOT PASS at 1234567.",
+    "Review not passed, gpt-6.2-sol, round 1.",
+    "Review changes-requested, claude-fable-5-2, round 1. 1 blocker.",
+    "Review (GPT-6.2 Sol) on 1234567: fix, three blockers",
+    "Council pass recorded: original council findings fixed and confirmed by a recheck",
     "Review pass, claude-opus-5-5, round 2 recheck, head 2345678",
+    "Review pass, gpt-6.2-sol, round 5. Rounds 1 to 4 failed.",
   ])("reads %j as sent back, whatever passed after it", (opening) => {
     expect(review(opening, "Review pass, round 2: PASS.")).toBe("back");
   });
@@ -169,11 +220,24 @@ describe("reviewOf", () => {
     "Review pass, claude-opus-5-5, round 1: each mutation fails its test, then restored.",
     "Review, round 1: no changes requested; approved.",
     "Synthesis: both seats pass with no blocker. No fix round.",
+    "Synthesis, 2026-12-01. Claude Opus 5.5: PASS, 3 nits.",
   ])("reads %j as a first pass", (opening) => {
     expect(review(opening)).toBe("first");
   });
 
+  it("counts a fix round only after a review, and a rebase as no fix", () => {
+    const pass = "Review pass, gpt-6.2-sol, round 1: no findings.";
+    expect(review("Fix round pushed: head 2345678", pass)).toBe("first");
+    expect(review("Review round 1: one finding.", "Fix round pushed: head 2345678", pass)).toBe(
+      "back",
+    );
+    expect(review(pass, "Review pass, gpt-6.2-sol, round 2 (rebase): head 2345678")).toBe("first");
+  });
+
   it("leaves a bead with no readable verdict out", () => {
+    expect(review("Builder handoff: ready for review. Quick checks passed.")).toBe("unread");
+    expect(review("Ready for review, and the quick checks passed.")).toBe("unread");
+    expect(review("From demo-2's review: NO PASS until the label is read.")).toBe("unread");
     expect(review()).toBe("unread");
     expect(review("Dispatched to the builder; it passed the smoke.")).toBe("unread");
     expect(reviewOf({ id: "demo-1", labels: ["review:exempt"] }, true)).toBe("none");
@@ -199,7 +263,7 @@ describe("readTracker", () => {
       if (answer === undefined || answer instanceof Error) throw answer;
       return answer;
     };
-  const worktree = "worktree /work/main\nHEAD 1\n\nworktree /work/bead\nHEAD 2\n";
+  const worktree = "worktree /work/main \0HEAD 1\0\0worktree /work/bead\0HEAD 2\0\0";
 
   it("reads the main checkout from a worktree, and only ever read-only", async () => {
     const calls: string[][] = [];
@@ -211,7 +275,7 @@ describe("readTracker", () => {
     const bd = calls.filter((call) => call[1] === "bd");
     expect(bd).toHaveLength(2);
     for (const call of bd) {
-      expect(call.slice(0, 4)).toEqual(["/work/main", "bd", "--readonly", "--sandbox"]);
+      expect(call.slice(0, 4)).toEqual(["/work/main ", "bd", "--readonly", "--sandbox"]);
     }
   });
 
@@ -220,6 +284,11 @@ describe("readTracker", () => {
     ["a cut-off export", { export: exported.slice(0, -40) }],
     ["an empty export", { export: "" }],
     ["a row with no id", { export: "{}\n" }],
+    ["a status that is not text", { export: '{"id":"demo-1","status":42}' }],
+    ["a priority that is not a number", { export: '{"id":"demo-1","priority":"urgent"}' }],
+    ["a time that is not a time", { export: '{"id":"demo-1","closed_at":"soon"}' }],
+    ["labels that are not a list", { export: '{"id":"demo-1","labels":"human"}' }],
+    ["a comment that is not a record", { export: '{"id":"demo-1","comments":["pass"]}' }],
     ["a ready answer that is not a list", { ready: "null" }],
   ])("refuses %s", async (_, wrong) => {
     const answers = { worktree, export: exported, ready: readyList, ...wrong };
@@ -256,6 +325,7 @@ describe("serve", () => {
     expect((await fetch(`${url}model.ts`)).status).toBe(404);
     expect(await status(url, { host: "factory.example" })).toBe(403);
     expect(await status(url, { origin: "http://factory.example" })).toBe(403);
+    expect(await status(url, { origin: "" })).toBe(403);
   });
 
   it("reads again on refresh, and keeps the last read when that fails", async () => {

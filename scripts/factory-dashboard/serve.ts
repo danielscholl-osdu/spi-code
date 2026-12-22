@@ -39,7 +39,7 @@ export async function serve(first: Model, load: () => Promise<Model>) {
       response.end(body);
     };
     const from = request.headers.origin;
-    if (`http://${request.headers.host}` !== origin || (from && from !== origin)) {
+    if (`http://${request.headers.host}` !== origin || (from !== undefined && from !== origin)) {
       return send(403, "text/plain", "Forbidden");
     }
     const path = (request.url ?? "").split("?")[0] ?? "";

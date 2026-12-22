@@ -55,13 +55,53 @@ function parse(text: string, what: string): unknown {
   }
 }
 
+const optional = (test: (value: unknown) => boolean) => (value: unknown) =>
+  value == null || test(value);
+const isText = optional((value) => typeof value === "string");
+const isTime = optional((value) => typeof value === "string" && !Number.isNaN(Date.parse(value)));
+const isObject = (value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const listOf = (shape: Record<string, (value: unknown) => boolean>) =>
+  optional(
+    (value) =>
+      Array.isArray(value) &&
+      value.every(
+        (item) => isObject(item) && Object.entries(shape).every(([key, test]) => test(item[key])),
+      ),
+  );
+const FIELDS: { [Key in Exclude<keyof Issue, "id">]-?: (value: unknown) => boolean } = {
+  title: isText,
+  description: isText,
+  acceptance_criteria: isText,
+  design: isText,
+  notes: isText,
+  status: isText,
+  priority: optional(Number.isInteger),
+  issue_type: isText,
+  assignee: isText,
+  labels: optional(
+    (value) => Array.isArray(value) && value.every((label) => typeof label === "string"),
+  ),
+  metadata: optional((value) => typeof value === "string" || isObject(value)),
+  created_at: isTime,
+  updated_at: isTime,
+  started_at: isTime,
+  closed_at: isTime,
+  close_reason: isText,
+  dependencies: listOf({ depends_on_id: isText, type: isText }),
+  comments: listOf({ author: isText, created_at: isTime, text: isText }),
+};
+
 export function parseExport(text: string): Issue[] {
   const issues: Issue[] = [];
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
-    const row = parse(line, "bd export") as { _type?: string; id?: unknown } | null;
+    const row = parse(line, "bd export") as Record<string, unknown> | null;
     if (typeof row?.id !== "string") throw new Error("bd export returned a row with no id");
-    if ((row._type ?? "issue") === "issue") issues.push(row as Issue);
+    if ((row._type ?? "issue") !== "issue") continue;
+    const wrong = Object.entries(FIELDS).find(([key, test]) => !test(row[key]));
+    if (wrong) throw new Error(`bd export returned ${row.id} with a ${wrong[0]} it cannot read`);
+    issues.push(row as unknown as Issue);
   }
   if (!issues.length) throw new Error("bd export returned no beads");
   return issues;
@@ -89,8 +129,8 @@ export async function readTracker(from: string, runner: Run = run): Promise<Trac
       throw new Error(`${file} ${args.filter((arg) => !BD.includes(arg)).join(" ")}: ${why}`);
     }
   };
-  const trees = await call("git", ["worktree", "list", "--porcelain"], from);
-  const main = /^worktree (.+)$/m.exec(trees)?.[1]?.trim();
+  const trees = await call("git", ["worktree", "list", "--porcelain", "-z"], from);
+  const main = /^worktree ([^\0]+)\0/.exec(trees)?.[1];
   if (!main) throw new Error("git listed no worktrees");
   const readAt = new Date().toISOString();
   const [exported, ready] = await Promise.all([

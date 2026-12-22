@@ -48,6 +48,8 @@ export interface Bead {
   holds: string[];
   holdsEpics: string[];
   foundFrom: string[];
+  /** Every other relationship bd recorded, under the heading it reads as. */
+  links: { title: string; ids: string[] }[];
   description: string;
   acceptance: string;
   design: string;
@@ -60,6 +62,7 @@ export interface Epic {
   id: string;
   code: string;
   title: string;
+  labels: string[];
   state: "building" | "allclosed" | "unplanned" | "closed";
   beads: string[];
   counts: Partial<Record<State, number>>;
@@ -128,27 +131,62 @@ const VENDORS: [RegExp, string][] = [
 export const vendorOf = (model: string): string | null =>
   VENDORS.find(([prefix]) => prefix.test(model))?.[1] ?? null;
 
+const ELSEWHERE = /^\W*(?:from|candidate)\b/i;
+const REVIEW =
+  /(?<!\bfor )\breview|\bcouncil\b|\bseats?\b|\bsynthesis\b|\bverdict\b|\bread \d|\brecheck\b/i;
 const SENT_BACK = [
-  /\bno[- ]pass\b|\bnot a pass\b|\brefuted\b|\brework\b/i,
-  /(?<!\bno )\bchanges (?:required|requested)\b|\brequest(?:s|ed)? changes\b|\bfix required\b/i,
+  /\bno[- ]pass\b|\bnot (?:a )?pass(?:ed)?\b|\brefuted\b|\brework\b|\breview held\b/i,
+  /(?<!\bno )\bchanges[- ](?:required|requested)\b|\brequest(?:s|ed)? changes\b/i,
+  /\bfix required\b|(?:[:,]|\bverdict) fix\b/i,
   /\bconfirmed-with-changes\b|\breview (?:fail|blocked)\b|[:,] ?\**fail\b/i,
-  /^(?:review|round|synthesis)\b[^\n]{0,160}[:,.] blocked\b|\bblocked [0-9a-f]{8}\b/i,
+  /^(?:review|round|synthesis)\b[^\n]{0,160}[:,.] blocked\b/i,
   /\bBLOCK(?:ED)?\b/,
-  /^\W*fix[- ]round\b|\bfix[- ]round\b[^.\n]{0,20}(?:pushed|:)/i,
-  /(?<!\bno )\bone fix round\b|\bafter the risk:std fix round\b/i,
-  /\brecheck (?:at|by|round)\b|\bround \d+,? \(?recheck\b|\bafter round 1\b/i,
 ];
-const VERDICT = /\breview|\bcouncil\b|\bseats?\b|\bsynthesis\b|\bverdict\b/i;
-const PASSED = /\bpass(?:ed|es)?\b|\bconfirmed\b|\bapproved?\b|\bno blockers?\b/i;
+const BLOCKED_HEAD = /\bblocked [0-9a-f]{8}\b/i;
+const AFTER_REVIEW = [
+  /^\W*fix[- ]round\b|\bfix[- ]round\b[^.\n]{0,20}(?:pushed|:)/i,
+  /(?<!\bno )\bone fix round\b|\brisk:std fix rounds?\b|\bfindings fixed\b/i,
+  /\brecheck ?(?:at|by|round|\d)|\bround \d+,? \(?recheck\b|\bafter round 1\b/i,
+];
+const LATER_ROUND = /\bround [2-9]\b(?!\W*rebase)/i;
+const PASS = String.raw`(?:\bpass(?:ed|es)?\b|\bconfirmed\b|\bapproved?\b|\bno blockers?\b)`;
+const PASSED = [
+  new RegExp(String.raw`^\W*(?:review(?! dispatched)|synthesis|council)\b[^\n]*?${PASS}`, "i"),
+  new RegExp(
+    String.raw`(?:(?<!\bfor )\breview(?:ed)?|\bcouncil|\bseats?|\bsynthesis|\bverdict)\b(?:(?!\. )[^\n])*?${PASS}`,
+    "i",
+  ),
+  /^pass recorded\b/i,
+];
 
 /** Verdicts are written in prose, so this reads how each comment opens. A bead with none is unread. */
 export function reviewOf(issue: Issue, landed: boolean): Review {
   if (!landed || issue.labels?.includes("review:exempt")) return "none";
-  const openings = (issue.comments ?? []).map((comment) => text(comment?.text).slice(0, 300));
-  if (openings.some((opening) => SENT_BACK.some((words) => words.test(opening)))) return "back";
-  if (openings.some((opening) => VERDICT.test(opening) && PASSED.test(opening))) return "first";
-  return "unread";
+  let reviewed = false;
+  let passed = false;
+  for (const comment of issue.comments ?? []) {
+    const opening = text(comment?.text).slice(0, 300);
+    if (ELSEWHERE.test(opening)) continue;
+    const says = (words: RegExp[]) => words.some((word) => word.test(opening));
+    if (BLOCKED_HEAD.test(opening)) return "back";
+    const review = REVIEW.test(opening);
+    if (review && says(SENT_BACK)) return "back";
+    if ((review || reviewed) && says(AFTER_REVIEW)) return "back";
+    if (review && !passed && LATER_ROUND.test(opening)) return "back";
+    reviewed ||= review;
+    passed ||= says(PASSED);
+  }
+  return passed ? "first" : "unread";
 }
+
+/** How each link reads from the bead that records it, and from the bead it names. */
+const LINKS: Record<string, [string | null, string | null]> = {
+  blocks: [null, null],
+  "discovered-from": [null, "Found while working on this"],
+  "parent-child": ["Part of", "Its own beads"],
+  supersedes: ["Replaced by", "Replaces"],
+  related: ["Related", "Related"],
+};
 
 function epicTitle(title: string): string {
   return title
@@ -191,6 +229,27 @@ export function modelTracker(tracker: Tracker) {
     }
     return null;
   };
+  const links = new Map<string, Map<string, Set<string>>>();
+  const link = (id: string, title: string, other: string) => {
+    const own = links.get(id) ?? new Map<string, Set<string>>();
+    links.set(id, own.set(title, (own.get(title) ?? new Set()).add(other)));
+  };
+  for (const issue of issues.values()) {
+    for (const type of new Set(issue.dependencies?.map((dependency) => text(dependency.type)))) {
+      const [out, back] = LINKS[type] ?? [type, `${type}, from`];
+      for (const other of linked(issue, type)) {
+        if (out) link(issue.id, out, other);
+        if (back) link(other, back, issue.id);
+      }
+    }
+  }
+  const linksOf = (id: string, epic: string | null) =>
+    [...(links.get(id) ?? [])]
+      .map(([title, ids]) => ({
+        title,
+        ids: [...ids].filter((other) => title !== "Part of" || other !== epic),
+      }))
+      .filter(({ ids }) => ids.length);
   const heldBy = (id: string) => {
     const seen = new Set([id]);
     const queue = [id];
@@ -212,8 +271,8 @@ export function modelTracker(tracker: Tracker) {
     if (issue.status === "closed") return "closed";
     const waits = linked(issue, "blocks").some((id) => !issues.has(id) || isOpen(id));
     const asks = issue.issue_type === "decision" || issue.labels?.includes("human");
-    if (asks && !waits && issue.status !== "deferred") return "you";
     if (issue.status === "in_progress") return "flight";
+    if (asks && !waits && issue.status !== "deferred") return "you";
     if (issue.status === "blocked" || issue.status === "deferred") return "held";
     if (waits) return "waiting";
     if (!approved(epic)) return "plan";
@@ -269,6 +328,7 @@ export function modelTracker(tracker: Tracker) {
       holds: held.filter((id) => !isEpic(id)),
       holdsEpics: held.filter(isEpic),
       foundFrom: linked(issue, "discovered-from"),
+      links: linksOf(issue.id, epic),
       description: text(issue.description),
       acceptance: text(issue.acceptance_criteria),
       design: text(issue.design),
@@ -306,6 +366,7 @@ export function modelTracker(tracker: Tracker) {
         id: issue.id,
         code: /^M\d+/.exec(text(issue.title))?.[0] ?? shortId(issue.id),
         title: epicTitle(text(issue.title)),
+        labels: issue.labels ?? [],
         state:
           issue.status === "closed"
             ? ("closed" as const)
@@ -380,13 +441,13 @@ function insightsOf(all: Bead[], now: number) {
     };
     const opened = all.filter((bead) => inside(bead.created));
     const measured = measure(landed.filter((bead) => inside(bead.closed)));
-    const tracked = from + WEEK > first;
+    const tracked = from + WEEK >= first;
     return {
       from: new Date(from).toISOString(),
       ...measured,
       landed: tracked ? measured.landed : null,
       opened: tracked ? opened.length : null,
-      foundWhileWorking: opened.filter((bead) => bead.foundFrom.length).length,
+      foundWhileWorking: tracked ? opened.filter((bead) => bead.foundFrom.length).length : null,
       closed: tracked ? all.filter((bead) => inside(bead.closed)).length : null,
     };
   });

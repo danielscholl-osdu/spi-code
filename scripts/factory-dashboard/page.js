@@ -790,6 +790,7 @@ function openBead(id) {
       related("Waits on", item.waitsOn),
       related("Others wait on this", item.blocks),
       related("Found while working on", item.foundFrom),
+      item.links.map(({ title, ids }) => related(title, ids)),
       [
         ["Description", item.description],
         ["Acceptance", item.acceptance],
@@ -864,7 +865,7 @@ function search() {
 }
 find.addEventListener("input", search);
 find.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") hits.querySelector("button")?.click();
+  if (event.key === "Enter" && !hits.hidden) hits.querySelector("button")?.click();
   if (event.key === "Escape") hits.hidden = true;
 });
 document.addEventListener("pointerdown", (event) => {
