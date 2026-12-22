@@ -132,6 +132,8 @@ export const vendorOf = (model: string): string | null =>
   VENDORS.find(([prefix]) => prefix.test(model))?.[1] ?? null;
 
 const ELSEWHERE = /^\W*(?:from|candidate)\b/i;
+const ASKED =
+  /\breviews? (?:is |was )?(?:dispatched|requested(?! changes)|pending|sent|starts?|started)\b|\b(?:ready|sent|out|waiting|dispatched) (?:for|to) (?:\w+ )?review\b/i;
 const REVIEW =
   /(?<!\bfor )\breview|\bcouncil\b|\bseats?\b|\bsynthesis\b|\bverdict\b|\bread \d|\brecheck\b/i;
 const SENT_BACK = [
@@ -143,6 +145,7 @@ const SENT_BACK = [
   /\bBLOCK(?:ED)?\b/,
 ];
 const BLOCKED_HEAD = /\bblocked [0-9a-f]{8}\b/i;
+const FOUND = /\bfindings?\b|\bblockers?\b|\bshoulds?\b|\bverdict\b|\breviewed\b|\bround \d/i;
 const AFTER_REVIEW = [
   /^\W*fix[- ]round\b|\bfix[- ]round\b[^.\n]{0,20}(?:pushed|:)/i,
   /(?<!\bno )\bone fix round\b|\brisk:std fix rounds?\b|\bfindings fixed\b/i,
@@ -151,7 +154,7 @@ const AFTER_REVIEW = [
 const LATER_ROUND = /\bround [2-9]\b(?!\W*rebase)/i;
 const PASS = String.raw`(?:\bpass(?:ed|es)?\b|\bconfirmed\b|\bapproved?\b|\bno blockers?\b)`;
 const PASSED = [
-  new RegExp(String.raw`^\W*(?:review(?! dispatched)|synthesis|council)\b[^\n]*?${PASS}`, "i"),
+  new RegExp(String.raw`^\W*(?:review|synthesis|council)\b[^\n]*?${PASS}`, "i"),
   new RegExp(
     String.raw`(?:(?<!\bfor )\breview(?:ed)?|\bcouncil|\bseats?|\bsynthesis|\bverdict)\b(?:(?!\. )[^\n])*?${PASS}`,
     "i",
@@ -166,15 +169,15 @@ export function reviewOf(issue: Issue, landed: boolean): Review {
   let passed = false;
   for (const comment of issue.comments ?? []) {
     const opening = text(comment?.text).slice(0, 300);
-    if (ELSEWHERE.test(opening)) continue;
+    if (ELSEWHERE.test(opening) || ASKED.test(opening)) continue;
     const says = (words: RegExp[]) => words.some((word) => word.test(opening));
     if (BLOCKED_HEAD.test(opening)) return "back";
     const review = REVIEW.test(opening);
     if (review && says(SENT_BACK)) return "back";
     if ((review || reviewed) && says(AFTER_REVIEW)) return "back";
     if (review && !passed && LATER_ROUND.test(opening)) return "back";
-    reviewed ||= review;
     passed ||= says(PASSED);
+    reviewed ||= passed || (review && FOUND.test(opening));
   }
   return passed ? "first" : "unread";
 }

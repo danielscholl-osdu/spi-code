@@ -228,6 +228,13 @@ describe("reviewOf", () => {
   it("counts a fix round only after a review, and a rebase as no fix", () => {
     const pass = "Review pass, gpt-6.2-sol, round 1: no findings.";
     expect(review("Fix round pushed: head 2345678", pass)).toBe("first");
+    for (const asked of [
+      "Review dispatched at 1234567: one seat, round 1.",
+      "Builder handoff: review requested.",
+      "Orchestrator: the Opus seat still reviews this.",
+    ]) {
+      expect(review(asked, "Fix round pushed: head 2345678", pass)).toBe("first");
+    }
     expect(review("Review round 1: one finding.", "Fix round pushed: head 2345678", pass)).toBe(
       "back",
     );
@@ -236,6 +243,8 @@ describe("reviewOf", () => {
 
   it("leaves a bead with no readable verdict out", () => {
     expect(review("Builder handoff: ready for review. Quick checks passed.")).toBe("unread");
+    expect(review("Builder handoff: review requested, quick checks passed.")).toBe("unread");
+    expect(review("Review dispatched at 1234567; the smoke passed.")).toBe("unread");
     expect(review("Ready for review, and the quick checks passed.")).toBe("unread");
     expect(review("From demo-2's review: NO PASS until the label is read.")).toBe("unread");
     expect(review()).toBe("unread");
