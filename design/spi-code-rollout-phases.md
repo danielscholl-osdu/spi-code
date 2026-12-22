@@ -209,7 +209,7 @@ A switch that is off leads the status line only when it is why a start the read 
 
 ### The Template tab
 
-Next move's header reads `Next sync Wed 02:00`, then `Plan rollout ›` while nothing has been sent for the commit, then `Rollout 3fa9c21 ›` once delivery has started. Either link opens the rollout's thread and sends nothing. The tab's state chip (Template T19) gains one word: Not rolled out, while no phase has started for the commit and not every fork has it on main. Then Rolling out once any phase for the commit was approved, including after End and while a later start card waits or after it is declined, then Current, as T19 has them. The link stays on the commit's node in the Timeline after the rollout is Done, Held or Ended. The tab stays read-only and draws no card and no button that changes anything.
+Next move's header reads `Plan rollout ›` while nothing has been sent for the commit, then `Rollout 3fa9c21 ›` once delivery has started, then Ask about this at the right. Either link opens the rollout's thread and sends nothing. The tab's state chip (Template T19) gains one word: Not rolled out, while no phase has started for the commit and not every fork has it on main. Then Rolling out once any phase for the commit was approved, including after End and while a later start card waits or after it is declined, then Current, as T19 has them. The link stays while the rollout is Held or Ended and goes once every fork is Current. ⌘K still opens the thread. The tab stays read-only and draws no card and no button that changes anything.
 
 ## Reading GitHub
 

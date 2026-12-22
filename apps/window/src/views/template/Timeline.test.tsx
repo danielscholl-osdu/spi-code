@@ -162,12 +162,13 @@ it("counts forks not read off the line, with each one's reason", async () => {
 });
 
 it("keys the legend to what the line holds", async () => {
-  await draw("after");
-  expect(text(".tl-legend li")).toEqual(["commit", "latest", "release", "behind"]);
+  await draw("today");
+  expect(text(".tl-legend li")).toEqual(["commit", "release", "behind"]);
+  await draw("released");
+  expect(text(".tl-legend li")).toEqual(["commit", "release"]);
   await draw("broke");
   expect(text(".tl-legend li")).toEqual([
     "commit",
-    "latest",
     "release",
     "behind",
     "verifying",

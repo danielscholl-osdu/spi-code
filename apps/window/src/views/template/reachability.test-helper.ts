@@ -98,29 +98,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
             "spicode-btoz: main past its tag adds its commit to the version, not a count of commits",
         });
     }
-    if (nextSync) {
-      const chip = ".template-next .template-sync";
-      const shown = !!nextSync.at && !!todo && (todo.rows.length > 0 || !!todo.idle);
-      const hidden = {
-        exempt: "spicode-btoz: the Next sync chip sits on Next move, and only with a time to show",
-      };
-      add(`${p}/nextSync/reason`, nextSync.reason, shown ? chip : "", {
-        ...(shown ? { attribute: "title" } : hidden),
-      });
-      if (shown && nextSync.hot) add(`${p}/nextSync/hot`, "true", chip, { attribute: "data-hot" });
-      else
-        add(`${p}/nextSync/hot`, nextSync.hot, "", {
-          exempt: "spicode-btoz: only a hot next sync marks its chip",
-        });
-      if (nextSync.at)
-        add(`${p}/nextSync/at`, nextSync.at, "", {
-          exempt: "spicode-btoz: the next sync draws as its day and clock",
-        });
-      const later =
-        "spicode-btoz: the chip names when and why; which forks it opens shows on their rows";
-      add(`${p}/nextSync/opens`, nextSync.opens, "", { exempt: later });
-      exemptAll(`${p}/nextSync/forks`, nextSync.forks, later);
-    }
+    exemptAll(`${p}/nextSync`, nextSync, "spicode-0opl: Template draws no Next sync chip");
     timeline?.nodes.forEach((node, at) => {
       const pointer = `${p}/timeline/nodes/${at}`;
       const li = `.tl-node[data-at="${at}"]`;

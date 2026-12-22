@@ -144,11 +144,6 @@
 .todo-count.todo-group {
   font-weight: 400;
 }
-.template-sync {
-  padding: 1px 10px;
-  border-radius: 999px;
-  cursor: default;
-}
 .template-not-read {
   display: flex;
   gap: 10px;
@@ -163,7 +158,7 @@
 .template-not-read a:hover {
   text-decoration: underline;
 }
-.template :is(.template-state-word, .tl-dot, .tl-group, .todo-group, .todo-rollout, .template-thread-link, .template-sync, .template-not-read a):focus-visible {
+.template :is(.template-state-word, .tl-dot, .tl-group, .todo-group, .todo-rollout, .template-thread-link, .template-not-read a):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
@@ -192,13 +187,6 @@
   height: 10px;
   border-radius: 50%;
   background: var(--accent);
-}
-.tl-key[data-key="latest"] {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--accent);
-  border-radius: 50%;
-  background: radial-gradient(circle, var(--accent) 0 2px, var(--surface) 2.5px);
 }
 .tl-key[data-key="group"] {
   width: 18px;

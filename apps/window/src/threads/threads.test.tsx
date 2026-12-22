@@ -822,16 +822,15 @@ it("opens a rollout's thread from the sweep alone, from its row, the Template ta
   await phase("current");
   expect(sub()).toBe("Not read · 2 of 13 merged");
 
-  // Done: the row leaves, and the Template tab and ⌘K still open the thread.
+  // Done: the row leaves, the Template tab drops its link, and ⌘K still opens the thread.
   await phase("current", progress(13, { done: true }));
   expect(row()).toBeNull();
   expect(container.querySelector('#app-sidebar [data-thread-row="r3"]')).not.toBeNull();
   await go("#today/template");
-  await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
-  expect(window.location.hash).toBe("#thread/r3");
+  expect(container.querySelector(".template-thread-link")).toBeNull();
   await goTo("Rollout 7d269b5");
   expect(window.location.hash).toBe("#thread/r3");
-  expect(opened()).toHaveLength(6);
+  expect(opened()).toHaveLength(5);
 
   // The target moves on and the done rollout's thread is deleted: ⌘K still opens it by commit.
   const done = threadStore.getState().threads?.find(({ id }) => id === "r3");

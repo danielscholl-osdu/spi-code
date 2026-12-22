@@ -163,16 +163,16 @@ it("says what is left when no row is open, with its one link", async () => {
 });
 
 it("keeps the rollout's link when core holds no row, and draws no card with nothing to say", async () => {
-  await tab.inState("released", (projection) => {
+  await tab.inState("later", (projection) => {
     projection.todo = { rows: [] };
   });
   expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
   expect(card()?.querySelector("table")).toBeNull();
-  await tab.inState("released", (projection) => {
+  await tab.inState("later", (projection) => {
     Reflect.deleteProperty(projection, "todo");
   });
   expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
-  await tab.inState("released", (projection) => {
+  await tab.inState("later", (projection) => {
     projection.todo = { rows: [] };
     delete projection.target;
   });
@@ -180,21 +180,24 @@ it("keeps the rollout's link when core holds no row, and draws no card with noth
   expect(tab.container.querySelector(".template-timeline")).not.toBeNull();
 });
 
-it("reads the next sync as a chip, amber while it would undo work, with its reason on hover", async () => {
-  await tab.inState("today");
-  const hot = card()?.querySelector<HTMLElement>(".template-sync");
-  expect(hot?.textContent).toBe(`Next sync ${dayClock("2026-12-16T08:00:00.000Z")}`);
-  expect(hot?.classList.contains("kit-chip--warn")).toBe(true);
-  expect(hot?.title).toBe(stateProjection("today").nextSync?.reason);
-  expect(hot?.tabIndex).toBe(0);
-  await tab.inState("after");
-  const calm = card()?.querySelector<HTMLElement>(".template-sync");
-  expect(calm?.textContent).toBe(`Next sync ${dayClock("2026-12-16T08:00:00.000Z")}`);
-  expect(calm?.classList.contains("kit-chip--warn")).toBe(false);
-  await tab.inState("today", (projection) => {
-    if (projection.nextSync) delete projection.nextSync.at;
+it("drops the rollout's link once every fork is current, and the card with it when nothing is left", async () => {
+  await tab.inState("released");
+  expect(tab.text(".template-next .template-thread-link")).toEqual([]);
+  await tab.inState("released", (projection) => {
+    projection.todo = { rows: [] };
   });
+  expect(card()).toBeNull();
+});
+
+it("draws no Next sync chip, and puts Ask about this last in the header", async () => {
+  await tab.inState("today");
   expect(card()?.querySelector(".template-sync")).toBeNull();
+  expect(card()?.textContent).not.toContain("Next sync");
+  const acts = [...(card()?.querySelector(".template-card-acts")?.children ?? [])];
+  expect(acts.map((element) => element.className)).toEqual([
+    "template-thread-link",
+    expect.stringContaining("ask-about"),
+  ]);
 });
 
 it.each(["today", "after", "released", "later", "broke"] as const)(
@@ -203,7 +206,10 @@ it.each(["today", "after", "released", "later", "broke"] as const)(
     await tab.inState(name);
     const buttons = tab.all("button", card() ?? tab.container);
     expect(card()?.querySelectorAll(".template-card-acts .ask-about")).toHaveLength(1);
-    expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
+    const current = name === "after" || name === "released";
+    expect(tab.text(".template-next .template-thread-link")).toEqual(
+      current ? [] : ["Rollout 7d269b5 ›"],
+    );
     expect(
       buttons.every((button) =>
         button.matches(".ask-about, .template-thread-link, .todo-rollout, .todo-group"),

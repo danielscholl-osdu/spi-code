@@ -9,9 +9,8 @@ import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
 import { openRollout, type Rollout, useRollout } from "../../threads/rollout.js";
-import { dayClock } from "../../time.js";
 import { GapMark } from "../today/marks.js";
-import type { Projection, Todo } from "./projection.js";
+import { rolloutProjection, type Todo } from "./projection.js";
 import { Mark, Name, StatusWords } from "./TodoCells.js";
 
 type TodoRow = Todo["rows"][number];
@@ -113,25 +112,6 @@ function Row({ row, at, rollout }: { row: TodoRow; at: number; rollout: Rollout 
   );
 }
 
-/** When the nightly sync runs next; amber while it would undo work on an open template PR. */
-function NextSync({ sync }: { sync: NonNullable<Projection["nextSync"]> }) {
-  if (!sync.at) return null;
-  const words = `Next sync ${dayClock(sync.at)}`;
-  return (
-    <span
-      className={sync.hot ? "kit-chip kit-chip--warn template-sync" : "kit-chip template-sync"}
-      role="note"
-      data-hot={sync.hot || undefined}
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: the chip's reason shows on focus as on hover
-      tabIndex={0}
-      title={sync.reason}
-      aria-label={`${words}. ${sync.reason}`}
-    >
-      {words}
-    </span>
-  );
-}
-
 const NEXT_MOVE_TARGET = {
   subject: "place:engineering-system",
   label: "Next move",
@@ -141,11 +121,9 @@ const NEXT_MOVE_TARGET = {
 /** Every fork not yet green on latest and the release PR, most urgent first; links only. */
 export function NextMove({
   todo,
-  nextSync,
   snapshot,
 }: {
   todo: Todo | undefined;
-  nextSync: Projection["nextSync"] | undefined;
   snapshot: Pick<ViewSnapshot, "briefing">;
 }) {
   const marked = useOpenSelection();
@@ -156,7 +134,8 @@ export function NextMove({
   }, [selected]);
   const rows = todo?.rows ?? [];
   const idle = todo?.idle;
-  const rollout = useRollout(snapshot)?.rollout;
+  const linked = useRollout(snapshot)?.rollout;
+  const rollout = rolloutProjection(snapshot)?.status?.state === "current" ? undefined : linked;
   const ask = useAskAbout(NEXT_MOVE_TARGET);
   if (rows.length === 0 && !idle && !rollout) return null;
   return (
@@ -170,9 +149,8 @@ export function NextMove({
       <header className="template-card-head">
         <h2 className="template-label">Next move</h2>
         <span className="template-card-acts">
-          {nextSync && <NextSync sync={nextSync} />}
-          {ask && <AskAboutThis ask={ask} />}
           {rollout && <RolloutLink rollout={rollout} />}
+          {ask && <AskAboutThis ask={ask} />}
         </span>
       </header>
       {rows.length > 0 ? (

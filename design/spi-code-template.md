@@ -26,6 +26,7 @@ One line of nodes, oldest on the left, SHAs and tags as angled labels.
 - **Latest:** the newest commit that reaches forks and everything after it (T3's effective target). When a release falls inside it, it reads `latest · v2.1.0` and carries a small tag.
 - **Where it starts:** the older of the oldest fork's commit and the newest release that latest does not hold. So while latest is itself a release the line still starts at the release before it, and it moves on only when one commit that reaches forks lands past the new tag.
 - **Hovers:** a commit lists its PR as a link pill and its title. A release lists every PR since the release before it, the release PR first. Latest lists what it holds, newest first. A card stays open while the pointer is on it and opens on keyboard focus.
+- **Key:** `commit` and `release` always, then `behind`, `verifying`, `failed` and `not read`, each only while a fork group on the line is in it. Latest has no entry: its node is labelled.
 - **Width:** the line never scrolls sideways. Past eight nodes, a run of commits no fork sits on folds into one `···` node whose hover lists them. A node a fork sits on, a release and latest are always drawn.
 
 Core reads the three newest releases and the first-parent changes between them and past the newest one. A fork older than that still starts the line, from its own compare. When the history was not read the card says Not read and Next move still lists every fork.
@@ -45,7 +46,7 @@ A fork that merged and whose main run is red or unsettled is never green. A fork
 
 ### T22. Next move is one table
 
-Header `NEXT MOVE`, then the Next sync chip (T9) reading `Next sync Wed 02:00`, then Ask about this. With rollout phases on, the header's link to the rollout reads `Plan rollout ›` while nothing has been sent for the target, then `Rollout <short SHA> ›`. Either opens the rollout's thread and sends nothing ([rollout phases](spi-code-rollout-phases.md#the-template-tab)). A rollout's thread draws this table with the same renderer, for its own forks, with an Action column and evidence ([threads](spi-code-threads.md#the-rollout-board)); this tab stays read-only. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
+Header `NEXT MOVE`, then the link to the rollout, then Ask about this at the right. The header has no Next sync chip. The link reads `Plan rollout ›` while nothing has been sent for the target, then `Rollout <short SHA> ›`, and is gone once every fork is Current. Either opens the rollout's thread and sends nothing ([rollout phases](spi-code-rollout-phases.md#the-template-tab)). A rollout's thread draws this table with the same renderer, for its own forks, with an Action column and evidence ([threads](spi-code-threads.md#the-rollout-board)); this tab stays read-only. One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release PR. Most urgent first: failed, not read, behind, verifying, the release PR.
 
 | Row | Version | Link | Status |
 |---|---|---|---|

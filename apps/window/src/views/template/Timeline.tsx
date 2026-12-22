@@ -132,14 +132,10 @@ function Legend({ timeline }: { timeline: TimelineData }) {
         commit
       </li>
       <li>
-        <i className="tl-key" data-key="latest" aria-hidden="true" />
-        latest
-      </li>
-      <li>
         <Icon name="tag" size={12} stroke={2.2} />
         release
       </li>
-      {SWATCHES.filter(({ tone }) => tone === "behind" || tones.has(tone)).map(({ tone, word }) => (
+      {SWATCHES.filter(({ tone }) => tones.has(tone)).map(({ tone, word }) => (
         <li key={tone}>
           <i className="tl-key" data-key="group" data-tone={tone} aria-hidden="true" />
           {word}
