@@ -1,0 +1,37 @@
+<!doctype html>
+<!-- Copyright 2026, Daniel Scholl -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SPI Code Factory</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<div class="shell">
+  <header>
+    <span class="logo" aria-hidden="true"><i></i><i></i><i></i></span>
+    <h1>SPI Code Factory</h1>
+    <span id="read" class="muted"></span>
+    <button id="refresh" type="button" class="button">Refresh</button>
+  </header>
+  <p id="error" role="alert" hidden></p>
+  <div class="bar">
+    <nav aria-label="Views">
+      <a href="#work">Work</a>
+      <a href="#backlog">Backlog</a>
+      <a href="#insights">Insights</a>
+    </nav>
+    <div class="find">
+      <input id="find" type="search" placeholder="Find a bead or epic" aria-label="Find a bead or epic by id, title or label" autocomplete="off">
+      <ul id="hits" hidden></ul>
+    </div>
+  </div>
+  <main id="view"><p class="muted">Reading beads…</p></main>
+</div>
+<dialog id="drawer" aria-labelledby="drawer-title"></dialog>
+<script src="page.js" type="module"></script>
+</body>
+</html>

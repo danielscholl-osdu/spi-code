@@ -43,6 +43,7 @@ Work is tracked in beads (`bd`, prefix `spicode`), built in parallel worktrees, 
 | `.agents/skills/bead-review/SKILL.md` | Review a bead from another provider and record the verdict |
 | `.agents/skills/bead-land/SKILL.md` | Land a reviewed bead on `main` |
 | `.agents/skills/stop-the-line/SKILL.md` | Fix a broken `main` |
+| `.agents/skills/factory-dashboard/SKILL.md` | Open the factory dashboard over the beads, or report from its numbers |
 | `.agents/orchestration/README.md` | Orchestrate an epic: seats, stages, briefs and limits |
 
 Every agent follows `.agents/orchestration/rules.md`. `scripts/check --quick` is the pass to run while building or reviewing; CI runs the full `scripts/check` and the packaged smoke on macOS and Windows, and `scripts/land` lands only a commit CI passed. What a builder learned about the product is in `docs/notes/`. The beads database (`.beads/`) is git-ignored; every worktree finds it through git's common directory. Each machine holds its own copy, and `bd sync` shares it through a private Dolt remote: "Beads" in `.agents/orchestration/rules.md` says when.
