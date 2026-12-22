@@ -170,7 +170,7 @@ function askKind(item) {
   const title = named ? capital(item.title.slice(named[0].length)) : item.title;
   const decide = named
     ? named[1].toLowerCase() !== "checkpoint"
-    : /\?\s*$|\bopen questions?\b/i.test(item.title);
+    : /^decid(e|ing)\b|\?\s*$|\bopen questions?\b/i.test(item.title);
   return [decide ? "decide" : "check", title];
 }
 const ICONS = {
@@ -604,6 +604,11 @@ function stoppedOn(items) {
         { class: "stop" },
         epicHead(item, `${progress(item)} · ${idleNote(item)}`),
         askList(epicAsks(item), item.id),
+        box(
+          "left",
+          "Claimed, no activity",
+          data.flight.filter((id) => bead(id).epic === item.id).map(flightRow),
+        ),
       ),
     ),
   );
@@ -648,7 +653,7 @@ function nearlyDone(items) {
     ),
   );
 }
-function looseEnds(shown, rest, asked) {
+function looseEnds(shown, rest, asked, openAsks) {
   const left = data.flight.filter((id) => bead(id).quiet && !shown.has(bead(id).epic));
   const elsewhere = data.flight.filter((id) => !bead(id).quiet && !shown.has(bead(id).epic));
   const blocking = asked.filter((id) => holding(bead(id)));
@@ -657,10 +662,10 @@ function looseEnds(shown, rest, asked) {
     (item) => !item.epic && !["landed", "closed"].includes(item.state),
   );
   const ready = loose.filter((item) => item.state === "ready").length;
-  const part = (name, note, body) =>
+  const part = (name, note, body, open = false) =>
     h(
       "details",
-      {},
+      { open },
       h("summary", {}, name, h("small", {}, note)),
       h("div", { class: "box" }, body),
     );
@@ -670,7 +675,12 @@ function looseEnds(shown, rest, asked) {
     { id: "loose", class: "well" },
     h("h2", {}, "Loose ends"),
     blocking.length > 0 &&
-      part("Waiting on you, outside these epics", asks(blocking.length), askList(blocking)),
+      part(
+        "Waiting on you, outside these epics",
+        asks(blocking.length),
+        askList(blocking),
+        openAsks,
+      ),
     elsewhere.length > 0 &&
       part(
         "In progress outside these epics",
@@ -684,7 +694,12 @@ function looseEnds(shown, rest, asked) {
         left.map(flightRow),
       ),
     idle.length > 0 &&
-      part("Other checks and decisions", `${asks(idle.length)} that block nothing`, askList(idle)),
+      part(
+        "Other checks and decisions",
+        `${asks(idle.length)} that block nothing`,
+        askList(idle),
+        openAsks && !blocking.length,
+      ),
     rest.length > 0 &&
       part(
         "Other idle epics",
@@ -764,15 +779,15 @@ function work() {
   const shown = new Set([...going, ...stopped].map((item) => item.id));
   const inBoxes = new Set([...going, ...stopped].flatMap(epicAsks));
   const asked = data.needsYou.filter((id) => !inBoxes.has(id));
-  const waiting = inBoxes.size + asked.filter((id) => holding(bead(id))).length;
+  const waiting = data.needsYou.length;
+  const firstAsks = going.some((item) => epicAsks(item).length)
+    ? "moving"
+    : stopped.length
+      ? "stopped"
+      : "loose";
   const merged = data.insights.weeks.at(-1).landed ?? 0;
   const jump = [
-    [
-      waiting,
-      "waiting on you",
-      going.some((item) => epicAsks(item).length) ? "moving" : "stopped",
-      "you",
-    ],
+    [waiting, "waiting on you", firstAsks, "you"],
     [going.length, "moving", "moving"],
     [near.length, "nearly done", "nearly"],
     [merged, "merged this week", "landed"],
@@ -819,7 +834,7 @@ function work() {
           )
         : h("p", { class: "muted" }, "Nothing has landed yet."),
     ),
-    looseEnds(shown, rest, asked),
+    looseEnds(shown, rest, asked, firstAsks === "loose"),
   ];
 }
 
