@@ -361,13 +361,15 @@ export function modelTracker(tracker: Tracker) {
         const day = new Date(new Date(at).setHours(0, 0, 0, 0)).toISOString();
         landings[day] = (landings[day] ?? 0) + 1;
       }
-      const lastEvent = latest(
-        own.flatMap((bead) => [
+      const lastEvent = latest([
+        issue.created_at,
+        ...own.flatMap((bead) => [
+          bead.created,
           bead.started,
           bead.closed,
           ...bead.comments.map((comment) => comment.at),
         ]),
-      );
+      ]);
       const open = own.some((bead) => isOpen(bead.id));
       const landedThisWeek = own.filter((bead) => {
         const at = bead.state === "landed" ? time(bead.closed) : null;
@@ -415,7 +417,11 @@ export function modelTracker(tracker: Tracker) {
     needsYou: needsYou.map((bead) => bead.id),
     flight: all
       .filter((bead) => bead.state === "flight")
-      .sort((a, b) => (time(b.lastEvent) ?? 0) - (time(a.lastEvent) ?? 0))
+      .sort(
+        (a, b) =>
+          Number(b.quiet) - Number(a.quiet) ||
+          ((time(a.lastEvent) ?? 0) - (time(b.lastEvent) ?? 0)) * (a.quiet ? 1 : -1),
+      )
       .map((bead) => bead.id),
     mainBroken: all
       .filter((bead) => bead.labels.includes("main-broken") && isOpen(bead.id))

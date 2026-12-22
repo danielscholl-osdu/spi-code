@@ -17,7 +17,7 @@ node scripts/factory-dashboard.ts
 
 It serves until stopped, so run it as a background command. It opens the browser and prints the address; give the maintainer the address and say how to stop it. **Refresh** on the page reads the beads again. Stop the command when they are done.
 
-- **Work:** a line and four counts (asks holding work, quiet claims, ready beads, landed in 7 days), then the asks by what they hold up beside the claims in flight, the epics that moved this week (the most active one in full), what landed lately, and folded at the foot the epics not moving and those not broken down. A claim with nothing recorded for a day reads quiet. Needs you is the one full list of asks; elsewhere a Held by link opens them in the drawer.
+- **Work:** organised by epic. A line leads: how many checks and decisions wait on you, how many epics moved this week, how many are nearly done, and how many beads merged this week. Then the epics that moved this week, each with its own Waiting on you box (the asks that block it and its own), what sits claimed with no activity, and the most merged one in full with its ready beads; Stopped on you, idle epics where nothing else can move until you answer; Nearly done, idle epics with one or two ready or claimed beads left; Merged lately; and folded under Loose ends, every ask no epic box shows, claims outside those epics, other idle epics, and the beads in no epic. An ask is to check or to decide by its title. A claim with nothing recorded for a day reads idle.
 - **Backlog:** every open bead that is not in flight, by state, epic, priority and age.
 - **Insights:** eight weeks of landings, claim to landing, the share review sent back, beads opened against closed, each model's record, and gaps in the beads to tidy.
 
@@ -30,7 +30,7 @@ node scripts/factory-dashboard.ts --insights
 The same numbers as JSON. Lead with what needs someone:
 
 1. `mainBroken`: anything here comes first (`.agents/skills/stop-the-line/SKILL.md`).
-2. `needsYou` entries with `holdsBeads` or `holdsEpics`, then `inFlight` entries with `quiet: true`. Read the bead with `bd show` before you call a claim abandoned. An open epic's `heldBy` lists its own asks and the asks elsewhere that hold it up.
+2. `needsYou` entries with `holdsBeads` or `holdsEpics`, then `inFlight` entries with `quiet: true`. Read the bead with `bd show` before you call a claim abandoned. An open epic's `heldBy` lists the asks, in it or elsewhere, that hold it or one of its beads up; the page also counts an epic's own asks that hold nothing.
 3. `weeks`, `models`, `risk` and `backlog`, when asked how the factory is working.
 4. `recordsToCleanUp`: propose the fix; don't change a bead unless asked.
 

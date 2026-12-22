@@ -136,6 +136,16 @@ describe("modelTracker", () => {
     expect(week(edge)["demo-cor"]).toBe(2);
   });
 
+  it("dates an epic's last activity from when it and its beads were created", () => {
+    const fresh = "2026-12-20T14:00:00.000Z";
+    const issues = parseExport(exported).map((issue) =>
+      issue.id === "demo-shr" ? { ...issue, created_at: fresh } : issue,
+    );
+    const epic = modelTracker({ ...tracker(), issues }).epics.find((one) => one.id === "demo-shr");
+    expect(epic?.lastEvent).toBe(fresh);
+    expect(epic?.moving).toBe(true);
+  });
+
   it("calls a claim quiet only once a day has passed since its last event", () => {
     expect(model.beads["demo-cor.3"]).toMatchObject({ stage: "review", quiet: false });
     const later = modelTracker(tracker("2026-12-21T13:00:01Z"));
