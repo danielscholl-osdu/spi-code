@@ -72,8 +72,10 @@ export interface Epic {
   moving: boolean;
   /** Beads landed on each day that had one, keyed by the start of that day. */
   landings: Record<string, number>;
-  /** Open asks in this epic, and open asks elsewhere that hold up it or one of its beads. */
+  /** Open asks, wherever they sit, that hold up this epic or one of its open beads. */
   heldBy: string[];
+  /** Beads landed in the seven days before the read, by their own close time. */
+  landedThisWeek: number;
 }
 
 const time = (value: string | null | undefined): number | null => {
@@ -367,6 +369,10 @@ export function modelTracker(tracker: Tracker) {
         ]),
       );
       const open = own.some((bead) => isOpen(bead.id));
+      const landedThisWeek = own.filter((bead) => {
+        const at = bead.state === "landed" ? time(bead.closed) : null;
+        return at !== null && at > now - WEEK && at <= now;
+      }).length;
       return {
         id: issue.id,
         code: /^M\d+/.exec(text(issue.title))?.[0] ?? shortId(issue.id),
@@ -388,6 +394,7 @@ export function modelTracker(tracker: Tracker) {
         moving: now - (time(lastEvent) ?? 0) <= WEEK,
         landings,
         heldBy: [] as string[],
+        landedThisWeek,
       };
     })
     .sort((a, b) => (time(b.lastEvent) ?? 0) - (time(a.lastEvent) ?? 0));
@@ -398,7 +405,7 @@ export function modelTracker(tracker: Tracker) {
   const needsYou = all.filter((bead) => bead.state === "you").sort(byHolds);
   const byId = new Map(epics.map((epic) => [epic.id, epic]));
   for (const ask of needsYou) {
-    const held = new Set([ask.epic, ...ask.holds.map((id) => beads[id]?.epic), ...ask.holdsEpics]);
+    const held = new Set([...ask.holds.map((id) => beads[id]?.epic), ...ask.holdsEpics]);
     for (const id of held) if (id) byId.get(id)?.heldBy.push(ask.id);
   }
   return {

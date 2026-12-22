@@ -334,11 +334,11 @@ function countsLine(item, states) {
     )
     .join(" · ");
 }
-const landedSince = (item, from) =>
-  Object.entries(item.landings).reduce(
-    (sum, [at, count]) => sum + (Date.parse(at) >= from ? count : 0),
-    0,
-  );
+/** The epic's own asks that hold nothing up, which Held by leaves out. */
+function ownAsks(item) {
+  const own = data.needsYou.filter((id) => bead(id).epic === item.id && !item.heldBy.includes(id));
+  return heldByLink(own, item.code, `${own.length} need${own.length === 1 ? "s" : ""} you ›`);
+}
 function openReady(epicId) {
   filter.state = "ready";
   filter.epic = epicId;
@@ -379,6 +379,7 @@ function bandCard(item) {
         "p",
         { class: "line" },
         heldByLink(item.heldBy, item.code),
+        ownAsks(item),
         h(
           "span",
           {},
@@ -450,6 +451,7 @@ function epicCard(item) {
         "p",
         { class: "line" },
         heldByLink(item.heldBy, item.code),
+        ownAsks(item),
         h("span", {}, countsLine(item, ["flight", "ready", "waiting", "unlisted", "held", "plan"])),
       ),
     ),
@@ -457,10 +459,9 @@ function epicCard(item) {
 }
 function moving(items) {
   if (!items.length) return [];
-  const week = now - 7 * DAY;
   const [first, ...others] = [...items].sort(
     (a, b) =>
-      landedSince(b, week) - landedSince(a, week) ||
+      b.landedThisWeek - a.landedThisWeek ||
       Date.parse(b.lastEvent ?? 0) - Date.parse(a.lastEvent ?? 0),
   );
   return h(
@@ -569,6 +570,7 @@ function stillLine(item) {
       "td",
       {},
       heldByLink(item.heldBy, item.code, `${plural(item.heldBy.length, "ask")} ›`) ??
+        ownAsks(item) ??
         h("span", { class: "none" }, "nothing"),
     ),
   );
@@ -816,6 +818,7 @@ function work() {
                     ),
                   ),
                   heldByLink(item.heldBy, item.code),
+                  ownAsks(item),
                 ),
               ),
             ),
@@ -1458,11 +1461,23 @@ function draw() {
     else link.removeAttribute("aria-current");
   }
 }
+/** The summary's tiles link to sections of Work, which scroll rather than redraw. */
+const SECTIONS = ["needs-you", "claims", "landed"];
+const section = () => {
+  const route = decodeURIComponent(location.hash.slice(1));
+  return SECTIONS.includes(route) ? route : null;
+};
 addEventListener("hashchange", () => {
   if (!data) return;
   drawer.close();
+  const target = section();
+  if (target && document.getElementById(target)) {
+    document.getElementById(target).scrollIntoView();
+    return;
+  }
   draw();
-  scrollTo(0, 0);
+  if (target) document.getElementById(target)?.scrollIntoView();
+  else scrollTo(0, 0);
 });
 
 const refresh = $("#refresh");
@@ -1474,6 +1489,7 @@ async function read(path, options) {
   now = Date.parse(data.readAt);
   $("#read").textContent = `Read ${stamp(data.readAt)}`;
   draw();
+  if (section()) document.getElementById(section())?.scrollIntoView();
 }
 async function attempt(path, options) {
   refresh.disabled = true;

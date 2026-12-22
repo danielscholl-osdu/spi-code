@@ -89,7 +89,7 @@ describe("modelTracker", () => {
     expect(model.beads["demo-cor.4"]?.holds).toEqual(["demo-cor.5"]);
   });
 
-  it("names on each epic its own asks and the asks elsewhere that hold it up", () => {
+  it("names on each epic the asks that hold it up, wherever the ask sits", () => {
     const heldBy = (from: Model) =>
       Object.fromEntries(from.epics.map((epic) => [epic.id, epic.heldBy]));
     expect(heldBy(model)).toEqual({ "demo-cor": ["demo-cor.4"], "demo-lst": [], "demo-shr": [] });
@@ -122,7 +122,18 @@ describe("modelTracker", () => {
       ),
     });
     expect(unheld.beads["demo-cor.4"]?.holds).toEqual([]);
-    expect(heldBy(unheld)["demo-cor"]).toEqual(["demo-cor.4"]);
+    expect(heldBy(unheld)["demo-cor"]).toEqual([]);
+  });
+
+  it("counts an epic's landings in the last seven days by each bead's close time", () => {
+    const week = (from: Model) =>
+      Object.fromEntries(from.epics.map((epic) => [epic.id, epic.landedThisWeek]));
+    expect(week(model)).toEqual({ "demo-cor": 1, "demo-lst": 1, "demo-shr": 0 });
+    // demo-cor.1 closed late on Dec 10: a day bucket starting at midnight would drop it.
+    const closed = Date.parse(model.beads["demo-cor.1"]?.closed ?? "");
+    const edge = modelTracker(tracker(new Date(closed + 7 * 864e5 - 6e4).toISOString()));
+    expect(new Date(closed).getUTCHours()).toBeGreaterThan(0);
+    expect(week(edge)["demo-cor"]).toBe(2);
   });
 
   it("calls a claim quiet only once a day has passed since its last event", () => {
