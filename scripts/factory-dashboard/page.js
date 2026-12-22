@@ -62,7 +62,7 @@ const STATES = {
 };
 function tally(count, state) {
   if (state === "you") return `${count} need${count === 1 ? "s" : ""} you`;
-  if (state === "plan") return `${count} epic${count === 1 ? "" : "s"} not broken down`;
+  if (state === "plan") return `${count} drafted`;
   return `${count} ${STATES[state].toLowerCase()}`;
 }
 const STAGES = { build: "Building", review: "In review", fix: "Fixing", ready: "Waiting to land" };
@@ -138,91 +138,440 @@ function shown(items, limit, draw) {
 }
 
 // ---------- work
+const OLD = 14 * DAY;
 function holdsText(item) {
   const held = item.holds.length ? plural(item.holds.length, "bead") : null;
   const gates = item.holdsEpics.map((id) => epic(id)?.code ?? id).join(", ");
   if (!held && !gates) return null;
   return `Holds up ${[held, gates && `epic ${gates}`].filter(Boolean).join(" and ")}`;
 }
+const holding = (item) => item.holds.length + item.holdsEpics.length > 0;
+/** "holds 3 · M4, M2" and "holds epic M5": what an ask holds, by epic code. */
+function holdsShort(item) {
+  const codes = [...new Set(item.holds.map((id) => epic(bead(id)?.epic)?.code ?? "no epic"))];
+  const gates = item.holdsEpics.map((id) => epic(id)?.code ?? id);
+  return [
+    item.holds.length && `holds ${item.holds.length} · ${codes.join(", ")}`,
+    gates.length && `holds epic ${gates.join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+const shortSpan = (ms) =>
+  ms < 36e5
+    ? `${Math.max(1, Math.round(ms / 6e4))}m`
+    : ms < DAY
+      ? `${Math.round(ms / 36e5)}h`
+      : `${Math.round(ms / DAY)}d`;
+const age = (value) => (value ? now - Date.parse(value) : 0);
+const KINDS = /^(checkpoint|decide|decision)\s*:\s*/i;
+const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
+function askKind(item) {
+  const named = KINDS.exec(item.title);
+  if (named) return [capital(named[1].toLowerCase()), capital(item.title.slice(named[0].length))];
+  return [item.type === "decision" ? "Decision" : "Checkpoint", item.title];
+}
 function askRow(id) {
   const item = bead(id);
-  return beadRow(id, [elsewhere(item)?.title, holdsText(item)], since(item.created));
+  const [kind, title] = askKind(item);
+  const old = age(item.created) >= OLD;
+  return h(
+    "div",
+    { class: "row ask" },
+    h("span", { class: "code" }, item.code),
+    h("span", { class: "grow" }, h("small", { class: "kind" }, kind), beadLink(id, title)),
+    h(
+      "span",
+      { class: "end held" },
+      holding(item) && h("b", {}, holdsShort(item)),
+      h("span", { class: old ? "old" : "" }, `open ${shortSpan(age(item.created))}`),
+    ),
+  );
 }
-function asks(ids) {
+function asks(ids, limit = Infinity) {
   if (!ids.length) return [];
-  const holding = ids.filter((id) => holdsText(bead(id)));
-  const rest = ids.filter((id) => !holdsText(bead(id)));
-  return [
+  const working = ids.filter((id) => holding(bead(id)));
+  const rest = ids.filter((id) => !holding(bead(id)));
+  const fold = (summary, rows, tone) =>
+    rows.length > 0 &&
     h(
-      "h2",
-      {},
-      "Needs you",
-      h("small", {}, "open decisions and checkpoints, by what they hold up"),
+      "details",
+      { class: tone, open: !working.length && tone === "idle" },
+      h("summary", {}, summary),
+      rows.map(askRow),
+    );
+  return h(
+    "div",
+    { class: "asks" },
+    working.slice(0, limit).map(askRow),
+    fold(`${working.length - limit} more holding up work`, working.slice(limit), "more"),
+    fold(
+      `${rest.length} with nothing waiting on ${rest.length === 1 ? "it" : "them"}`,
+      rest,
+      "idle",
     ),
-    h(
-      "div",
-      { class: "asks" },
-      holding.map(askRow),
-      rest.length > 0 &&
-        h(
-          "details",
-          { open: !holding.length },
-          h(
-            "summary",
-            {},
-            `${rest.length} more, with no bead waiting on ${rest.length === 1 ? "it" : "them"}`,
-          ),
-          rest.map(askRow),
-        ),
-    ),
-  ];
+  );
+}
+const askList = (ids) => h("div", { class: "asks" }, ids.map(askRow));
+/** One ask opens in the drawer; more open there as a list. */
+function heldByLink(ids, label, words = `Held by ${plural(ids.length, "ask")} ›`) {
+  if (!ids.length) return null;
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "heldby",
+      onclick: (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (ids.length === 1) openBead(ids[0]);
+        else openList({ title: `Asks holding up ${label}`, ids });
+      },
+    },
+    words,
+  );
 }
 function flightRow(id) {
   const item = bead(id);
-  const details = [
-    elsewhere(item)?.code,
-    item.builders.length > 0 && modelNames(item.builders),
-    `last event ${ago(item.lastEvent)}`,
-  ];
-  return beadRow(
-    id,
-    details,
-    item.quiet ? `Quiet · ${stateText(item)}` : stateText(item),
-    item.quiet ? "warn" : "go",
+  return h(
+    "div",
+    { class: "row" },
+    h("span", { class: "code" }, item.code),
+    h(
+      "span",
+      { class: "grow" },
+      beadLink(id),
+      h(
+        "small",
+        { class: "meta" },
+        item.quiet
+          ? h(
+              "span",
+              { class: "quiet" },
+              `Quiet ${plural(Math.max(1, Math.round(age(item.lastEvent) / DAY)), "day")}`,
+            )
+          : h("span", { class: "go" }, stateText(item)),
+        [
+          item.quiet && (STAGES[item.stage] ?? "Stage not recorded"),
+          elsewhere(item)?.code,
+          item.builders.length > 0 && modelNames(item.builders),
+          !item.quiet && `last event ${ago(item.lastEvent)}`,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    ),
+  );
+}
+function flight() {
+  const ids = data.flight;
+  const quiet = ids.filter((id) => bead(id).quiet).map((id) => age(bead(id).lastEvent) / DAY);
+  const days = quiet.map(Math.round);
+  const note =
+    ids.length && quiet.length === ids.length
+      ? `${plural(ids.length, "claim")}, none moved in ${Math.min(...days) === Math.max(...days) ? plural(days[0], "day") : `${Math.min(...days)} to ${Math.max(...days)} days`}`
+      : null;
+  return h(
+    "section",
+    { id: "claims", class: "claims" },
+    h("h2", {}, "In flight", note && h("small", { class: "quiet-note" }, note)),
+    ids.length ? ids.map(flightRow) : h("p", { class: "muted" }, "No bead is claimed."),
+  );
+}
+
+// The order squares and bars read in, and the words of the one legend.
+const KEY = ["landed", "closed", "flight", "you", "ready", "waiting", "unlisted", "plan", "held"];
+const KEYS = {
+  landed: "Landed",
+  closed: "Closed, no code",
+  flight: "In flight",
+  you: "Needs you",
+  ready: "Ready",
+  waiting: "Waiting",
+  held: "Blocked or deferred",
+};
+const keyState = (state) => (state === "unlisted" || state === "plan" ? "waiting" : state);
+const keyLegend = () =>
+  h(
+    "span",
+    { class: "legend key" },
+    Object.entries(KEYS).map(([state, name]) =>
+      h("span", {}, h("i", { class: `s-${state}` }), name),
+    ),
+  );
+const SQUARES = 80;
+function squares(item) {
+  const own = item.beads
+    .map(bead)
+    .sort(
+      (a, b) =>
+        KEY.indexOf(a.state) - KEY.indexOf(b.state) ||
+        Date.parse(a.closed ?? 0) - Date.parse(b.closed ?? 0),
+    );
+  if (own.length > SQUARES) return h("div", { class: "parts tall" }, parts(item.counts).childNodes);
+  return h(
+    "div",
+    { class: "strip" },
+    own.map((one) =>
+      h("button", {
+        type: "button",
+        class: `sq s-${keyState(one.state)}`,
+        title: `${one.title} · ${stateText(one)}`,
+        "aria-label": `${one.title}, ${stateText(one)}`,
+        onclick: () => openBead(one.id),
+      }),
+    ),
+  );
+}
+const closedOf = (item) => (item.counts.landed ?? 0) + (item.counts.closed ?? 0);
+function countsLine(item, states) {
+  return states
+    .filter((state) => item.counts[state])
+    .map((state) =>
+      state === "closed"
+        ? `${item.counts.closed} closed without code`
+        : tally(item.counts[state], state),
+    )
+    .join(" · ");
+}
+const landedSince = (item, from) =>
+  Object.entries(item.landings).reduce(
+    (sum, [at, count]) => sum + (Date.parse(at) >= from ? count : 0),
+    0,
+  );
+function openReady(epicId) {
+  filter.state = "ready";
+  filter.epic = epicId;
+  location.hash = "backlog";
+}
+function bandCard(item) {
+  const ready = item.beads
+    .map(bead)
+    .filter((one) => one.state === "ready")
+    .sort((a, b) => b.holds.length - a.holds.length || (a.priority ?? 9) - (b.priority ?? 9));
+  return h(
+    "article",
+    { class: "card band" },
+    h(
+      "div",
+      { class: "band-top" },
+      h("div", { class: "tagblock" }, h("b", {}, item.code), h("span", {}, "Most active")),
+      h(
+        "div",
+        { class: "band-name" },
+        h("a", { href: `#epic=${item.id}`, class: "name" }, item.title),
+        h("a", { href: `#epic=${item.id}`, class: "details" }, "Details ›"),
+      ),
+    ),
+    h(
+      "div",
+      { class: "band-body" },
+      h(
+        "div",
+        { class: "count" },
+        h("b", {}, closedOf(item)),
+        h("span", {}, ` of ${plural(item.beads.length, "bead")} closed`),
+        h("span", { class: "grow" }),
+        item.lastEvent && h("small", { class: "muted" }, `last event ${ago(item.lastEvent)}`),
+      ),
+      squares(item),
+      h(
+        "p",
+        { class: "line" },
+        heldByLink(item.heldBy, item.code),
+        h(
+          "span",
+          {},
+          countsLine(item, [
+            "landed",
+            "closed",
+            "flight",
+            "ready",
+            "waiting",
+            "unlisted",
+            "held",
+            "plan",
+          ]),
+        ),
+      ),
+      ready.length > 0 &&
+        h(
+          "div",
+          { class: "ready" },
+          h("h3", {}, "Ready to start"),
+          ready
+            .slice(0, 2)
+            .map((one) =>
+              h(
+                "div",
+                { class: "row" },
+                h("span", { class: "code" }, one.code),
+                h(
+                  "span",
+                  { class: "grow" },
+                  beadLink(one.id),
+                  one.holds.length > 0 &&
+                    h("small", {}, `Unblocks ${plural(one.holds.length, "bead")}`),
+                ),
+              ),
+            ),
+          ready.length > 2 &&
+            h(
+              "button",
+              { type: "button", class: "more", onclick: () => openReady(item.id) },
+              `${ready.length - 2} more ready in Backlog ›`,
+            ),
+        ),
+    ),
   );
 }
 function epicCard(item) {
   const total = item.beads.length;
-  const done = (item.counts.landed ?? 0) + (item.counts.closed ?? 0);
   return h(
-    "a",
-    { class: "epic", href: `#epic=${item.id}` },
-    h("span", { class: "tag" }, item.code),
+    "article",
+    { class: "card small" },
     h(
-      "span",
-      { class: "top" },
-      h("span", { class: "name" }, item.title),
-      h("span", { class: "muted small" }, total ? `${done} of ${total} closed` : "No beads yet"),
+      "a",
+      { class: "tagblock", href: `#epic=${item.id}` },
+      h("b", {}, item.code),
+      h("span", {}, total ? `${closedOf(item)} / ${total}` : "no beads"),
     ),
-    total > 0 && parts(item.counts),
     h(
-      "small",
-      { class: "muted" },
-      [
-        ...["flight", "you", "ready", "waiting", "held", "plan", "unlisted"]
-          .filter((state) => item.counts[state])
-          .map((state) => tally(item.counts[state], state)),
-        item.state === "allclosed" && "every bead is closed, the epic is still open",
-        item.lastEvent && `last event ${ago(item.lastEvent)}`,
-      ]
-        .filter(Boolean)
-        .join(" · "),
+      "div",
+      { class: "card-body" },
+      h(
+        "div",
+        { class: "card-top" },
+        h("a", { class: "name", href: `#epic=${item.id}` }, item.title),
+        item.lastEvent && h("small", { class: "muted" }, ago(item.lastEvent)),
+      ),
+      total > 0 && parts(item.counts),
+      h(
+        "p",
+        { class: "line" },
+        heldByLink(item.heldBy, item.code),
+        h("span", {}, countsLine(item, ["flight", "ready", "waiting", "unlisted", "held", "plan"])),
+      ),
     ),
   );
 }
-function epicGroup(title, note, items) {
+function moving(items) {
   if (!items.length) return [];
-  return [h("h2", {}, title, note && h("small", {}, note)), h("div", {}, items.map(epicCard))];
+  const week = now - 7 * DAY;
+  const [first, ...others] = [...items].sort(
+    (a, b) =>
+      landedSince(b, week) - landedSince(a, week) ||
+      Date.parse(b.lastEvent ?? 0) - Date.parse(a.lastEvent ?? 0),
+  );
+  return h(
+    "section",
+    {},
+    h(
+      "div",
+      { class: "headline" },
+      h(
+        "h2",
+        {},
+        "Moving this week",
+        h("small", {}, `${plural(items.length, "epic")} with an event in the last 7 days`),
+      ),
+      keyLegend(),
+    ),
+    bandCard(first),
+    others.map(epicCard),
+  );
+}
+function toClose(items) {
+  return items.map((item) =>
+    h(
+      "p",
+      { class: "toclose" },
+      h("b", {}, "Ready to close: "),
+      h("a", { class: "code", href: `#epic=${item.id}` }, item.code),
+      ` ${item.title} has every bead closed and the epic still open.`,
+    ),
+  );
+}
+function table(head, rows, widths) {
+  return h(
+    "table",
+    { class: "t" },
+    h(
+      "thead",
+      {},
+      h(
+        "tr",
+        {},
+        head.map((name, index) =>
+          h(
+            "th",
+            {
+              scope: "col",
+              class: widths[index]?.num ? "num" : null,
+              style: `width:${widths[index]?.w}`,
+            },
+            name,
+          ),
+        ),
+      ),
+    ),
+    h("tbody", {}, rows),
+  );
+}
+function shownTable(items, limit, head, widths, draw) {
+  let count = 0;
+  const body = table(head, [], widths);
+  const tbody = body.querySelector("tbody");
+  const more = h("button", { type: "button", class: "more", onclick: () => add(limit * 2) });
+  function add(size) {
+    tbody.append(...items.slice(count, count + size).map(draw));
+    count = Math.min(items.length, count + size);
+    more.hidden = count === items.length;
+    more.textContent = `Show ${Math.min(limit * 2, items.length - count)} more`;
+  }
+  add(limit);
+  return [body, more];
+}
+function landedLine(id) {
+  const item = bead(id);
+  const took =
+    item.started && item.closed ? Date.parse(item.closed) - Date.parse(item.started) : null;
+  return h(
+    "tr",
+    {},
+    h("td", { class: "code" }, item.code),
+    h("td", { class: "clip", title: item.title }, beadLink(id)),
+    h("td", { class: "code" }, epic(item.epic)?.code ?? "none"),
+    h(
+      "td",
+      { class: "clip" },
+      modelNames(item.builders) || "—",
+      item.review === "back" && h("span", { class: "chip back" }, "sent back"),
+    ),
+    h("td", { class: "num" }, took > 0 ? span(took) : "—"),
+    h("td", { class: "num muted" }, ago(item.closed)),
+  );
+}
+function stillLine(item) {
+  return h(
+    "tr",
+    {},
+    h("td", { class: "code" }, item.code),
+    h(
+      "td",
+      { class: "clip", title: item.title },
+      h("a", { class: "title", href: `#epic=${item.id}` }, item.title),
+    ),
+    h("td", {}, item.beads.length > 0 && parts(item.counts)),
+    h("td", { class: "num" }, item.beads.length ? `${closedOf(item)} / ${item.beads.length}` : "—"),
+    h("td", { class: "num muted" }, item.lastEvent ? shortSpan(age(item.lastEvent)) : "—"),
+    h(
+      "td",
+      {},
+      heldByLink(item.heldBy, item.code, `${plural(item.heldBy.length, "ask")} ›`) ??
+        h("span", { class: "none" }, "nothing"),
+    ),
+  );
 }
 const newestClosed = (items) =>
   items
@@ -243,10 +592,114 @@ function landedRow(id) {
     ago(item.closed),
   );
 }
+function summary() {
+  const asked = data.needsYou.map(bead);
+  const working = asked.filter(holding);
+  const held = new Set(working.flatMap((item) => item.holds));
+  const heldEpics = new Set(working.flatMap((item) => item.holdsEpics));
+  const quiet = data.flight.map(bead).filter((item) => item.quiet);
+  const quietDays = quiet.map((item) => Math.round(age(item.lastEvent) / DAY));
+  const oldest = (items) => Math.max(0, ...items.map((item) => age(item.created)));
+  const { weeks, backlog: totals } = data.insights;
+  const last = weeks.at(-1);
+  const readyBeads = Object.values(data.beads).filter((item) => item.state === "ready");
+  const readyEpics = new Set(readyBeads.map((item) => item.epic).filter(Boolean));
+  const outside = readyBeads.filter((item) => !item.epic).length;
+  const holdsWords = [
+    held.size && plural(held.size, "bead"),
+    heldEpics.size && plural(heldEpics.size, "epic"),
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  const tile = (href, tone, big, name, note, onclick) =>
+    h(
+      "a",
+      { class: `tile${tone ? ` tone-${tone}` : ""}`, href, onclick },
+      h("b", {}, big),
+      h("span", {}, name),
+      h("small", {}, note),
+    );
+  return [
+    h(
+      "p",
+      { class: "lede" },
+      data.mainBroken.length
+        ? h("strong", { class: "bad" }, "Main is broken, landings are paused. ")
+        : "Main is green. ",
+      working.length
+        ? [
+            h(
+              "strong",
+              { class: "you" },
+              `${plural(working.length, "ask")} ${working.length === 1 ? "holds" : "hold"} up ${holdsWords}`,
+            ),
+            `, the oldest for ${plural(Math.round(oldest(working) / DAY), "day")}. `,
+          ]
+        : "No ask holds up work. ",
+      quiet.length
+        ? h(
+            "strong",
+            { class: "bad" },
+            `${plural(quiet.length, "claim")} ${quiet.length === 1 ? "has" : "have"} gone quiet. `,
+          )
+        : data.flight.length
+          ? `${plural(data.flight.length, "claim")} in flight, all moving. `
+          : "No bead is claimed. ",
+      `${plural(totals.ready, "bead")} ${totals.ready === 1 ? "is" : "are"} ready to claim.`,
+    ),
+    h(
+      "div",
+      { class: "tiles" },
+      tile(
+        "#needs-you",
+        working.length ? "you" : "",
+        working.length,
+        "Asks holding up work",
+        `${asked.length} open in all${asked.length ? ` · oldest ${shortSpan(oldest(asked))}` : ""}`,
+      ),
+      tile(
+        "#claims",
+        quiet.length ? "bad" : "",
+        quiet.length,
+        "Quiet claims",
+        quiet.length
+          ? `of ${data.flight.length} in flight · ${Math.min(...quietDays) === Math.max(...quietDays) ? plural(quietDays[0], "day") : `${Math.min(...quietDays)} to ${Math.max(...quietDays)} days`}`
+          : `of ${data.flight.length} in flight`,
+      ),
+      tile(
+        "#backlog",
+        "go",
+        totals.ready,
+        "Ready to claim",
+        [
+          readyEpics.size > 0 && `in ${plural(readyEpics.size, "epic")}`,
+          outside > 0 && `${outside} outside any epic`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || "nothing to claim",
+        () => {
+          filter.state = "ready";
+          filter.epic = "";
+        },
+      ),
+      tile(
+        "#landed",
+        "",
+        last.landed ?? 0,
+        "Landed in 7 days",
+        last.medianHours === null
+          ? "none timed"
+          : `median ${hours(last.medianHours)} from claim · ${plural(last.timed, "bead")}`,
+      ),
+    ),
+  ];
+}
 function work() {
   const open = data.epics.filter((item) => item.state !== "closed");
-  const planned = open.filter((item) => item.state !== "unplanned");
+  const planned = open.filter((item) => item.state === "building");
   const landed = Object.values(data.beads).filter((item) => item.state === "landed");
+  const still = planned.filter((item) => !item.moving);
+  const unplanned = open.filter((item) => item.state === "unplanned");
   return [
     data.mainBroken.map((id) =>
       h(
@@ -255,28 +708,124 @@ function work() {
         `Main is broken, landings are paused: ${bead(id).title}`,
       ),
     ),
-    asks(data.needsYou),
-    h("h2", {}, "In flight"),
-    data.flight.length
-      ? h("div", {}, data.flight.map(flightRow))
-      : h("p", { class: "muted" }, "No bead is claimed."),
-    epicGroup(
-      "Open epics",
-      "with an event in the last week",
-      planned.filter((item) => item.moving),
+    summary(),
+    h(
+      "div",
+      { class: "pair" },
+      h(
+        "section",
+        { id: "needs-you", class: "needs" },
+        h("h2", { class: "you" }, "Needs you", h("small", {}, "by how much each holds up")),
+        data.needsYou.length
+          ? asks(data.needsYou, 5)
+          : h("p", { class: "muted" }, "Nothing waits on you."),
+      ),
+      flight(),
     ),
-    epicGroup(
-      "Open epics, not moving",
-      "no event for over a week",
-      planned.filter((item) => !item.moving),
+    moving(planned.filter((item) => item.moving)),
+    toClose(open.filter((item) => item.state === "allclosed")),
+    h(
+      "section",
+      { id: "landed" },
+      h("h2", {}, "Landed lately"),
+      landed.length
+        ? shownTable(
+            newestClosed(landed),
+            5,
+            ["Bead", "Title", "Epic", "Built by", "Claim to land", "Landed"],
+            [
+              { w: "9%" },
+              { w: "41%" },
+              { w: "8%" },
+              { w: "22%" },
+              { w: "10%", num: true },
+              { w: "10%", num: true },
+            ],
+            landedLine,
+          )
+        : h("p", { class: "muted" }, "Nothing has landed yet."),
     ),
-    epicGroup(
-      "Not broken down yet",
-      null,
-      open.filter((item) => item.state === "unplanned"),
-    ),
-    h("h2", {}, "Landed lately"),
-    shown(newestClosed(landed), 8, landedRow),
+    (still.length > 0 || unplanned.length > 0) &&
+      h(
+        "div",
+        { class: "well" },
+        still.length > 0 &&
+          h(
+            "details",
+            { open: true },
+            h(
+              "summary",
+              {},
+              "Not moving",
+              h("small", {}, `${plural(still.length, "open epic")} with no event for over a week`),
+            ),
+            h(
+              "div",
+              { class: "box" },
+              table(
+                ["Epic", "Title", "Progress", "Closed", "Quiet for", "Held by"],
+                still.map(stillLine),
+                [
+                  { w: "8%" },
+                  { w: "44%" },
+                  { w: "18%" },
+                  { w: "9%", num: true },
+                  { w: "9%", num: true },
+                  { w: "12%" },
+                ],
+              ),
+            ),
+          ),
+        unplanned.length > 0 &&
+          h(
+            "details",
+            {},
+            h(
+              "summary",
+              {},
+              "Not broken down yet",
+              h(
+                "small",
+                {},
+                unplanned.map((item, index) => [
+                  index > 0 && ", ",
+                  item.code,
+                  item.heldBy.length > 0 &&
+                    h("b", { class: "you" }, ` (${plural(item.heldBy.length, "ask")})`),
+                ]),
+              ),
+            ),
+            h(
+              "div",
+              { class: "box" },
+              unplanned.map((item) =>
+                h(
+                  "div",
+                  { class: "row" },
+                  h("span", { class: "code" }, item.code),
+                  h(
+                    "span",
+                    { class: "grow" },
+                    h("a", { class: "title", href: `#epic=${item.id}` }, item.title),
+                    h(
+                      "small",
+                      {},
+                      item.beads.length
+                        ? `${plural(item.beads.length, "bead")} drafted`
+                        : "No beads yet",
+                    ),
+                  ),
+                  heldByLink(item.heldBy, item.code),
+                ),
+              ),
+            ),
+          ),
+        h(
+          "p",
+          { class: "muted small foot" },
+          "Read from this machine's beads. Run bd sync first if the other machine moved work.",
+        ),
+      ),
   ];
 }
 
@@ -654,7 +1203,12 @@ function epicPage(id) {
         ),
     ),
     legend(item.counts),
-    asks(data.needsYou.filter((ask) => bead(ask).epic === id)),
+    (() => {
+      const held = data.needsYou.filter(
+        (ask) => bead(ask).epic === id || item.heldBy.includes(ask),
+      );
+      return held.length > 0 && [h("h2", { class: "you" }, "Needs you"), askList(held)];
+    })(),
     having("flight").length > 0 && [
       h("h2", {}, "In flight"),
       data.flight.filter((one) => bead(one).epic === id).map(flightRow),
@@ -736,6 +1290,44 @@ function story(item) {
     }),
   );
 }
+function back() {
+  return (
+    trail.length > 1 &&
+    h(
+      "button",
+      {
+        type: "button",
+        class: "button",
+        onclick: () => {
+          trail.pop();
+          const previous = trail.pop();
+          if (typeof previous === "string") openBead(previous);
+          else openList(previous);
+        },
+      },
+      "‹ Back",
+    )
+  );
+}
+function show(children) {
+  drawer.replaceChildren(...children.flat(Infinity).filter(Boolean));
+  drawer.scrollTop = 0;
+  if (!drawer.open) drawer.showModal();
+}
+function openList(list) {
+  trail.push(list);
+  show([
+    h(
+      "div",
+      { class: "head" },
+      back(),
+      h("span", { class: "grow" }),
+      h("button", { type: "button", class: "button", onclick: () => drawer.close() }, "Close"),
+    ),
+    h("h2", { id: "drawer-title" }, list.title),
+    askList(list.ids),
+  ]);
+}
 function openBead(id) {
   const item = bead(id);
   trail.push(id);
@@ -752,61 +1344,43 @@ function openBead(id) {
         h("span", { class: "code" }, value),
       ]),
   ].filter(([, value]) => value);
-  drawer.replaceChildren(
-    ...[
+  show([
+    h(
+      "div",
+      { class: "head" },
+      back(),
+      h("span", { class: "code grow" }, item.id),
+      h("button", { type: "button", class: "button", onclick: () => drawer.close() }, "Close"),
+    ),
+    h("h2", { id: "drawer-title" }, item.title),
+    h(
+      "div",
+      { class: "pills" },
+      [stateText(item), item.priority !== null && `P${item.priority}`, item.type, ...item.labels]
+        .filter(Boolean)
+        .map((label) => h("span", {}, label)),
+    ),
+    facts.length > 0 &&
       h(
-        "div",
-        { class: "head" },
-        trail.length > 1 &&
-          h(
-            "button",
-            {
-              type: "button",
-              class: "button",
-              onclick: () => {
-                trail.pop();
-                openBead(trail.pop());
-              },
-            },
-            "‹ Back",
-          ),
-        h("span", { class: "code grow" }, item.id),
-        h("button", { type: "button", class: "button", onclick: () => drawer.close() }, "Close"),
+        "dl",
+        { class: "facts" },
+        facts.map(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]),
       ),
-      h("h2", { id: "drawer-title" }, item.title),
-      h(
-        "div",
-        { class: "pills" },
-        [stateText(item), item.priority !== null && `P${item.priority}`, item.type, ...item.labels]
-          .filter(Boolean)
-          .map((label) => h("span", {}, label)),
-      ),
-      facts.length > 0 &&
-        h(
-          "dl",
-          { class: "facts" },
-          facts.map(([key, value]) => [h("dt", {}, key), h("dd", {}, value)]),
-        ),
-      related("Waits on", item.waitsOn),
-      related("Others wait on this", item.blocks),
-      related("Found while working on", item.foundFrom),
-      item.links.map(({ title, ids }) => related(title, ids)),
-      [
-        ["Description", item.description],
-        ["Acceptance", item.acceptance],
-        ["Design", item.design],
-        ["Notes", item.notes],
-      ]
-        .filter(([, value]) => value)
-        .map(([title, value]) => [h("h3", {}, title), h("div", { class: "text" }, value)]),
-      h("h3", {}, "Story"),
-      story(item),
+    related("Waits on", item.waitsOn),
+    related("Others wait on this", item.blocks),
+    related("Found while working on", item.foundFrom),
+    item.links.map(({ title, ids }) => related(title, ids)),
+    [
+      ["Description", item.description],
+      ["Acceptance", item.acceptance],
+      ["Design", item.design],
+      ["Notes", item.notes],
     ]
-      .flat(Infinity)
-      .filter(Boolean),
-  );
-  drawer.scrollTop = 0;
-  if (!drawer.open) drawer.showModal();
+      .filter(([, value]) => value)
+      .map(([title, value]) => [h("h3", {}, title), h("div", { class: "text" }, value)]),
+    h("h3", {}, "Story"),
+    story(item),
+  ]);
 }
 drawer.addEventListener("close", () => {
   trail.length = 0;

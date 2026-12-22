@@ -72,6 +72,8 @@ export interface Epic {
   moving: boolean;
   /** Beads landed on each day that had one, keyed by the start of that day. */
   landings: Record<string, number>;
+  /** Open asks in this epic, and open asks elsewhere that hold up it or one of its beads. */
+  heldBy: string[];
 }
 
 const time = (value: string | null | undefined): number | null => {
@@ -385,6 +387,7 @@ export function modelTracker(tracker: Tracker) {
         lastEvent,
         moving: now - (time(lastEvent) ?? 0) <= WEEK,
         landings,
+        heldBy: [] as string[],
       };
     })
     .sort((a, b) => (time(b.lastEvent) ?? 0) - (time(a.lastEvent) ?? 0));
@@ -392,14 +395,17 @@ export function modelTracker(tracker: Tracker) {
   const byHolds = (a: Bead, b: Bead) =>
     b.holds.length + b.holdsEpics.length - (a.holds.length + a.holdsEpics.length) ||
     (time(a.created) ?? 0) - (time(b.created) ?? 0);
+  const needsYou = all.filter((bead) => bead.state === "you").sort(byHolds);
+  const byId = new Map(epics.map((epic) => [epic.id, epic]));
+  for (const ask of needsYou) {
+    const held = new Set([ask.epic, ...ask.holds.map((id) => beads[id]?.epic), ...ask.holdsEpics]);
+    for (const id of held) if (id) byId.get(id)?.heldBy.push(ask.id);
+  }
   return {
     readAt: tracker.readAt,
     beads,
     epics,
-    needsYou: all
-      .filter((bead) => bead.state === "you")
-      .sort(byHolds)
-      .map((bead) => bead.id),
+    needsYou: needsYou.map((bead) => bead.id),
     flight: all
       .filter((bead) => bead.state === "flight")
       .sort((a, b) => (time(b.lastEvent) ?? 0) - (time(a.lastEvent) ?? 0))
@@ -548,13 +554,14 @@ export function report(model: Model) {
     inFlight: model.flight.map(name),
     openEpics: model.epics
       .filter((epic) => epic.state !== "closed")
-      .map(({ id, code, title, state, counts, lastEvent }) => ({
+      .map(({ id, code, title, state, counts, lastEvent, heldBy }) => ({
         id,
         code,
         title,
         state,
         counts,
         lastEvent,
+        heldBy,
       })),
     ...model.insights,
     recordsToCleanUp: model.records,

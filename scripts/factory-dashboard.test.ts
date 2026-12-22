@@ -89,6 +89,42 @@ describe("modelTracker", () => {
     expect(model.beads["demo-cor.4"]?.holds).toEqual(["demo-cor.5"]);
   });
 
+  it("names on each epic its own asks and the asks elsewhere that hold it up", () => {
+    const heldBy = (from: Model) =>
+      Object.fromEntries(from.epics.map((epic) => [epic.id, epic.heldBy]));
+    expect(heldBy(model)).toEqual({ "demo-cor": ["demo-cor.4"], "demo-lst": [], "demo-shr": [] });
+    const blocks = (id: string) => [{ type: "blocks", depends_on_id: id }];
+    const crossing = modelTracker({
+      ...tracker(),
+      issues: parseExport(exported).map((issue) =>
+        issue.id === "demo-shr"
+          ? { ...issue, dependencies: blocks("demo-fmt") }
+          : issue.id === "demo-cor.6"
+            ? { ...issue, dependencies: [...(issue.dependencies ?? []), ...blocks("demo-fmt")] }
+            : issue,
+      ),
+    });
+    expect(crossing.beads["demo-fmt"]).toMatchObject({ epic: null, holdsEpics: ["demo-shr"] });
+    expect(heldBy(crossing)).toEqual({
+      "demo-cor": ["demo-fmt", "demo-cor.4"],
+      "demo-lst": [],
+      "demo-shr": ["demo-fmt"],
+    });
+    const unheld = modelTracker({
+      ...tracker(),
+      issues: parseExport(exported).map((issue) =>
+        issue.id === "demo-cor.5"
+          ? {
+              ...issue,
+              dependencies: (issue.dependencies ?? []).filter((link) => link.type !== "blocks"),
+            }
+          : issue,
+      ),
+    });
+    expect(unheld.beads["demo-cor.4"]?.holds).toEqual([]);
+    expect(heldBy(unheld)["demo-cor"]).toEqual(["demo-cor.4"]);
+  });
+
   it("calls a claim quiet only once a day has passed since its last event", () => {
     expect(model.beads["demo-cor.3"]).toMatchObject({ stage: "review", quiet: false });
     const later = modelTracker(tracker("2026-12-21T13:00:01Z"));

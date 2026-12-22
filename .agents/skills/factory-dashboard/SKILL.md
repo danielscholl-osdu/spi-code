@@ -17,7 +17,7 @@ node scripts/factory-dashboard.ts
 
 It serves until stopped, so run it as a background command. It opens the browser and prints the address; give the maintainer the address and say how to stop it. **Refresh** on the page reads the beads again. Stop the command when they are done.
 
-- **Work:** open decisions and checkpoints by what they hold up, beads in flight with their stage, open epics, what landed lately. A claim with nothing recorded for a day reads quiet.
+- **Work:** a line and four counts (asks holding work, quiet claims, ready beads, landed in 7 days), then the asks by what they hold up beside the claims in flight, the epics that moved this week (the most active one in full), what landed lately, and folded at the foot the epics not moving and those not broken down. A claim with nothing recorded for a day reads quiet. Needs you is the one full list of asks; elsewhere a Held by link opens them in the drawer.
 - **Backlog:** every open bead that is not in flight, by state, epic, priority and age.
 - **Insights:** eight weeks of landings, claim to landing, the share review sent back, beads opened against closed, each model's record, and gaps in the beads to tidy.
 
@@ -30,7 +30,7 @@ node scripts/factory-dashboard.ts --insights
 The same numbers as JSON. Lead with what needs someone:
 
 1. `mainBroken`: anything here comes first (`.agents/skills/stop-the-line/SKILL.md`).
-2. `needsYou` entries with `holdsBeads` or `holdsEpics`, then `inFlight` entries with `quiet: true`. Read the bead with `bd show` before you call a claim abandoned.
+2. `needsYou` entries with `holdsBeads` or `holdsEpics`, then `inFlight` entries with `quiet: true`. Read the bead with `bd show` before you call a claim abandoned. An open epic's `heldBy` lists its own asks and the asks elsewhere that hold it up.
 3. `weeks`, `models`, `risk` and `backlog`, when asked how the factory is working.
 4. `recordsToCleanUp`: propose the fix; don't change a bead unless asked.
 
