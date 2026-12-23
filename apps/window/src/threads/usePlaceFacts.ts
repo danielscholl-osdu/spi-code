@@ -77,7 +77,7 @@ export const placeScope = (scope: string): PlaceFacts["scope"] =>
 
 const clock = (at: string | number) => clockTime(at, { hint: false });
 
-/** Reads the branch and where it goes when the thread opens, when it lands and when a turn ends. */
+/** Reads the branch and where it goes when the thread opens, when it lands, when a turn ends and when a push did. */
 function useBranchReads(id: string, summary: ThreadSummary | undefined, running: boolean) {
   const branch = branchOf(summary?.thread.landsIn)?.branch;
   const last = useRef<{ id: string; branch: string | undefined; running: boolean }>(undefined);
@@ -93,6 +93,15 @@ function useBranchReads(id: string, summary: ThreadSummary | undefined, running:
     changesStore.getState().refresh(id);
     publicationStore.getState().read(id);
   }, [id, branch, running]);
+  const publishing = useStore(
+    publicationStore,
+    (state) => state.outcomes[id]?.outcome === "publishing",
+  );
+  const pushing = useRef<string>(undefined);
+  useEffect(() => {
+    if (!publishing && pushing.current === id) changesStore.getState().refresh(id);
+    pushing.current = publishing ? id : undefined;
+  }, [id, publishing]);
 }
 
 /** Everything the card, the bar and the rail draw a thread's place from. */

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { filesWords } from "@spi-code/contracts";
-import { elapsed } from "./entries.js";
+import { elapsed, inTree } from "./entries.js";
 import type { AssistantMessage, Notice, TimelineEntry, ToolCall, TurnMark } from "./types.js";
 
 export type TurnRow = TurnMark & {
@@ -37,12 +37,37 @@ function noted(group: readonly TimelineEntry[], at: number): boolean {
   return false;
 }
 
-/** A failure no later call of the same tool made good, so the answer went without it. */
-const unrecovered = (group: readonly TimelineEntry[], call: ToolCall, at: number) =>
-  call.status === "failed" &&
-  !group
+/** What a call acted on: its command, its file, or else everything it was given. */
+function targetOf({ args }: ToolCall): string | undefined {
+  if (args === undefined) return undefined;
+  let given: unknown;
+  try {
+    given = JSON.parse(args);
+  } catch {
+    return args;
+  }
+  if (!given || typeof given !== "object" || Array.isArray(given)) return args;
+  const { command, path, filePath = path, pattern } = given as Record<string, unknown>;
+  if (typeof command === "string") return command.trim();
+  if (typeof filePath === "string" && pattern === undefined) return inTree(filePath);
+  return JSON.stringify(Object.entries(given).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+/** A failure no later call of the same tool on the same target made good. */
+const unrecovered = (group: readonly TimelineEntry[], call: ToolCall, at: number) => {
+  if (call.status !== "failed") return false;
+  const target = targetOf(call);
+  return !group
     .slice(at + 1)
-    .some((later) => later.kind === "call" && later.name === call.name && later.status === "done");
+    .some(
+      (later) =>
+        later.kind === "call" &&
+        later.name === call.name &&
+        later.status === "done" &&
+        target !== undefined &&
+        targetOf(later) === target,
+    );
+};
 
 /**
  * The entries as rows: a turn's work under its line while it runs or waits, folded to that line once

@@ -30,3 +30,27 @@ it("tells two forks' same number apart by the fork named nearest before it, and 
   expect(at("Merge ")).toBeUndefined();
   expect(at("Merge ", "9")).toBe(pull("search", 9));
 });
+
+it("matches a fork by its whole name, and leaves a number another fork is named for as text", () => {
+  const links = requestLinks([
+    read([
+      pull("indexer", 61),
+      pull("indexer-queue", 61),
+      pull("search", 61),
+      pull("partition", 271),
+      pull("indexer", 88),
+    ]),
+  ]);
+  const at = (before: string, number = "61") =>
+    resolveRequest(links, "#", number, before, undefined, ["storage", "crs-catalog"]);
+  expect(at("indexer-queue ")).toBe(pull("indexer-queue", 61));
+  expect(at("the Indexer Queue ")).toBe(pull("indexer-queue", 61));
+  expect(at("Azure/osdu-spi-indexer-queue")).toBe(pull("indexer-queue", 61));
+  expect(at("indexer's ")).toBe(pull("indexer", 61));
+  expect(at("Research ")).toBeUndefined();
+  expect(at("search is done, then storage ")).toBeUndefined();
+  expect(at("storage ", "271")).toBeUndefined();
+  expect(at("indexer-queue ", "88")).toBeUndefined();
+  expect(at("partition ", "271")).toBe(pull("partition", 271));
+  expect(at(`research ${"x".repeat(72)} `)).toBeUndefined();
+});

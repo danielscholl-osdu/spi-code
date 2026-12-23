@@ -73,7 +73,7 @@ const json = (value: unknown) => (typeof value === "string" ? value : JSON.strin
 const chipLabels = (names: readonly string[]) =>
   names.map((name) => (name.startsWith(CHIP_PREFIX) ? name.slice(CHIP_PREFIX.length) : name));
 /** A path inside the thread's worktree or its shared clone, without the folders above it. */
-const inTree = (path: string) =>
+export const inTree = (path: string) =>
   path.replace(
     /^.*[\\/](?:worktrees[\\/][^\\/]+|repos[\\/][^\\/]+[\\/][^\\/]+[\\/]checkout)[\\/]/u,
     "",
@@ -236,7 +236,6 @@ export function threadEntries(
   let preparing = false;
   let last: ThreadWireEvent["type"] | undefined;
   let notCopied: Notice | undefined;
-  let edits: { ids: string[]; receipt: Receipt } | undefined;
   const open = new Map<string, string>();
   const held = new Set<string>();
   const files = new Set<string>();
@@ -274,16 +273,7 @@ export function threadEntries(
   };
   const editReceipt = (approval: Approval, words: "approved" | "declined", when: number) => {
     const name = approval.path ? fileOf(approval.path) : approval.detail;
-    if (words === "approved" && edits) {
-      edits.ids.push(name);
-      const more = edits.ids.length - 1;
-      edits.receipt = patch(edits.receipt, {
-        text: `You approved the edits to ${edits.ids[0]} and ${more} more`,
-        at: when,
-      });
-      return;
-    }
-    const receipt: Receipt = {
+    put({
       kind: "receipt",
       id: `approval:${approval.id}`,
       turnId: approval.turnId,
@@ -293,9 +283,7 @@ export function threadEntries(
           ? `You approved the edit to ${name}`
           : `You declined the edit to ${name}`,
       at: when,
-    };
-    put(receipt);
-    if (words === "approved") edits = { ids: [name], receipt };
+    });
   };
 
   for (const event of events) {
@@ -388,7 +376,6 @@ export function threadEntries(
         held.clear();
         files.clear();
         turnAgents.clear();
-        edits = undefined;
         const user = waiting.get(event.messageId);
         if (user) bubble(user, undefined);
         else message = undefined;

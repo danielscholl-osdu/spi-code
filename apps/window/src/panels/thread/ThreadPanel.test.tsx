@@ -415,6 +415,50 @@ describe("Changes and the changes bar", () => {
     url: "https://github.com/Azure/osdu-spi-partition/pull/42",
   };
 
+  it("reads the worktree again once a push took it, and stops offering that push", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    await answer(shell, "thread.publication", "thread.publication.result", ready());
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    await press1(shell, "Create draft PR…");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    const next = "e".repeat(40);
+    const reads = () => shell.posted().filter(({ type }) => type === "thread.changes").length;
+    const before = reads();
+    const pushed = { ...LANDED.thread, pushedHead: next, request: REQUEST };
+    await act(async () => threadStore.setState({ threads: [{ ...summary(pushed), sequence: 2 }] }));
+    await answer(shell, "thread.publish", "thread.published", {
+      publication: { outcome: "published", head: next, request: REQUEST },
+    });
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ opens: "none", request: REQUEST, observedHead: next }),
+    );
+    expect(reads()).toBe(before + 1);
+    await answer(shell, "thread.changes", "thread.changes.result", {
+      changes: { ...read(false, ONE), ahead: 1, head: next },
+    });
+    expect(bar(shell)?.textContent).toContain("Pushed · up to date");
+    expect(bar(shell)?.textContent).not.toContain("Push to PR #42");
+  });
+
+  it("names what an Upstream thread's changes are against only once its branch was read", async () => {
+    showSide("changes");
+    const landsIn = { ...LANDED.thread.landsIn, target: "upstream", baseRef: "refs/spi/upstream" };
+    const thread = { ...LANDED.thread, landsIn } as ThreadSummary["thread"];
+    const shell = await mountShell("#thread/t1", [summary(thread)]);
+    const head = () => shell.$(".thread-changes-head h3")?.textContent;
+    expect(head()).toBe("Changes against upstream");
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ remote: "upstream", base: "master", opens: "merge-request" }),
+    );
+    expect(head()).toBe("Changes against master");
+  });
+
   it("says an Asking thread has no worktree, and offers nothing to push", async () => {
     showSide("changes");
     const shell = await mountShell("#thread/t1", [summary({ scope: "program" })]);

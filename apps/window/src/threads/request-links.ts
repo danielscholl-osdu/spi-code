@@ -46,12 +46,37 @@ const repositoryOf = (url: string) =>
   /github\.com\/([\w.-]+\/[\w.-]+)\/pull/u.exec(url)?.[1] ??
   /^https:\/\/[\w.-]+\/(.+?)\/-\/merge_requests/u.exec(url)?.[1] ??
   "";
-const nameOf = (url: string) =>
-  (repositoryOf(url).split("/").at(-1) ?? "").replace(/^osdu-spi-/u, "").toLowerCase();
+const serviceOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/^osdu-spi-/u, "")
+    .replace(/-service$/u, "");
+const nameOf = (url: string) => serviceOf(repositoryOf(url).split("/").at(-1) ?? "");
+
+/** The fork named last in the words just before a number, by its whole name. */
+function namedBefore(before: string, names: Iterable<string>): string | undefined {
+  const known = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length);
+  if (known.length === 0) return undefined;
+  const words = known.map((name) =>
+    name
+      .split("-")
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+      .join("[- ]"),
+  );
+  const whole = new RegExp(
+    `(?<![\\w-])(?:osdu-spi-)?(${words.join("|")})(?:-service)?(?![\\w-])`,
+    "gu",
+  );
+  const last = [...before.toLowerCase().matchAll(whole)]
+    .filter(({ index }) => index >= before.length - NEARBY)
+    .at(-1);
+  return last?.[1]?.replaceAll(" ", "-");
+}
 
 /**
- * The one request a number means where it stands: the thread's own repository, else the only one
- * read, else the one whose fork the words just before it name. Anything less stays plain text.
+ * The one request a number means where it stands: the thread's own repository, else the one
+ * whose fork the words just before it name, else the only one read. Anything less stays plain text.
+ * `services` are the other forks those words may name.
  */
 export function resolveRequest(
   links: RequestLinks,
@@ -59,15 +84,16 @@ export function resolveRequest(
   number: string,
   before: string,
   home?: readonly string[],
+  services: readonly string[] = [],
 ): string | undefined {
   const urls = links.get(`${mark}${number}`) ?? [];
   const own = urls.filter((url) => home?.includes(repositoryOf(url)));
   if (home) return own.length === 1 ? own[0] : undefined;
-  if (urls.length === 1) return urls[0];
-  const near = before.slice(-NEARBY).toLowerCase();
-  const named = urls
-    .map((url) => ({ url, at: nameOf(url) ? near.lastIndexOf(nameOf(url)) : -1 }))
-    .filter(({ at }) => at >= 0)
-    .sort((a, b) => b.at - a.at);
-  return named[0]?.url;
+  if (urls.length === 0) return undefined;
+  const name = namedBefore(before, [
+    ...services.map(serviceOf),
+    ...[...links.values()].flat().map(nameOf),
+  ]);
+  const meant = name === undefined ? urls : urls.filter((url) => nameOf(url) === name);
+  return meant.length === 1 ? meant[0] : undefined;
 }

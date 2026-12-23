@@ -245,19 +245,26 @@ it.each([
   expect(approvals[0]?.path).toBe(shown);
 });
 
-it("leaves one receipt for a run of approved edits, and one for each declined", () => {
+it("leaves a receipt for each edit the operator decided, at the time they decided it", () => {
   const events = [
     ...editing(),
     asks("a1", "/repo/A.java"),
-    answers("a1", true),
+    { ...answers("a1", true), at: 7001 },
     asks("a2", "/repo/B.java"),
-    answers("a2", true),
+    { ...answers("a2", true), at: 9001 },
     asks("a3", "/repo/C.java"),
     answers("a3", false),
   ];
   expect(receipts(events)).toEqual([
-    "You approved the edits to A.java and 1 more",
+    "You approved the edit to A.java",
+    "You approved the edit to B.java",
     "You declined the edit to C.java",
+  ]);
+  const kept = threadEntries(events, models).entries.filter(({ kind }) => kind === "receipt");
+  expect(kept).toMatchObject([
+    { id: "approval:a1", at: 7001 },
+    { id: "approval:a2", at: 9001 },
+    { id: "approval:a3" },
   ]);
   expect(threadEntries(events, models).approvals).toEqual([]);
 });
@@ -725,3 +732,48 @@ it("keeps the steps open while a finished turn's card waits, and leaves a receip
     "You declined merging partition and sent a note",
   );
 });
+
+it.each([
+  ["another file", "view", { path: "README.md" }, "view", { path: "package.json" }, true],
+  ["the same file", "view", { path: "README.md" }, "view", { path: "README.md" }, false],
+  [
+    "the same file by its full path",
+    "view",
+    { path: "/data/worktrees/thread-1/README.md" },
+    "view",
+    { path: "README.md", view_range: [1, 9] },
+    false,
+  ],
+  ["the same file with another tool", "view", { path: "a.ts" }, "edit", { path: "a.ts" }, true],
+  [
+    "another search there",
+    "grep",
+    { pattern: "x", path: "." },
+    "grep",
+    { pattern: "y", path: "." },
+    true,
+  ],
+  [
+    "the same command, described anew",
+    "bash",
+    { command: "mvn -q test", description: "Run the tests" },
+    "bash",
+    { command: "mvn -q test", description: "Run them again" },
+    false,
+  ],
+  ["the same read", "spi_brief", { a: 1, b: 2 }, "spi_brief", { b: 2, a: 1 }, false],
+])(
+  "keeps a failed step beside the fold unless the same step later worked: %s",
+  (_, name, args, next, then, stays) => {
+    const events = [
+      ...work().slice(0, -1),
+      tool("a", name, "tool", args),
+      failed("a"),
+      tool("b", next, "tool", then),
+      done("b"),
+      event("u1", { type: "assistant.delta", text: "Read what I could." }),
+      finish(),
+    ];
+    expect(rowsOf(events).filter((row) => row === "call")).toHaveLength(stays ? 1 : 0);
+  },
+);

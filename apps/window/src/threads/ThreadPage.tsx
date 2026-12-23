@@ -13,6 +13,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { navigate, type Route, replaceRoute, routeHash } from "../app/navigation.js";
+import { treeServices } from "../app/queue.js";
 import { useRegistry } from "../app/routes.js";
 import { matchesShiftShortcut } from "../app/shortcuts.js";
 import { PaneTitle } from "../app/title-row.js";
@@ -339,6 +340,7 @@ function Conversation({ id }: { id: string }) {
     [body],
   );
   const links = useMemo(() => requestLinks(events ?? [], known), [events, known]);
+  const services = useMemo(() => treeServices(body?.tree), [body]);
   const fork = facts?.fork?.repository;
   const upstream = facts?.upstream?.project;
   const home = useMemo(
@@ -375,7 +377,7 @@ function Conversation({ id }: { id: string }) {
   const { send, fill, cancelMessage, decideApproval, decideCard } = state;
   const rows: RowActions = {
     onOpenLink: openLink,
-    resolve: (mark, number, before) => resolveRequest(links, mark, number, before, home),
+    resolve: (mark, number, before) => resolveRequest(links, mark, number, before, home, services),
     onFill: (words) => fill(id, words),
     onRetry: (words) => send(id, words),
     onCancel: (messageId, words) => cancelMessage(id, messageId, words),
