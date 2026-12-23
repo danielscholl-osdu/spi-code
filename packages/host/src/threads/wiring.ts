@@ -73,7 +73,7 @@ import {
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
 import { chipFromSweep } from "./context/draft.js";
 import { FINDING_PREFIX, packFinding } from "./context/finding.js";
-import { threadContext } from "./context/provider.js";
+import { chipAttachments, threadContext } from "./context/provider.js";
 import { redactSpiText, type SpiRedactor } from "./context/redaction.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { rerunEvents } from "./events.js";
@@ -364,7 +364,14 @@ export function openThreadHost(options: ThreadHostOptions) {
     engine = new ThreadEngine<Tool>(db, {
       runtime: {
         run: async (input, told) => {
-          const events = rerunEvents(told);
+          const events = rerunEvents({
+            ...told,
+            takeSteering: () =>
+              (told.takeSteering?.() ?? []).map((message) => ({
+                ...message,
+                attachments: chipAttachments(message.attachments, chipRedactor),
+              })),
+          });
           const runtime = await getAdapter();
           try {
             const stopped = await runtime.run(input, events);

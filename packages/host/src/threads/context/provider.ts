@@ -21,6 +21,16 @@ export interface ThreadContextOptions {
   readonly hostFacts?: (thread: TurnRequest["thread"], threadId: string) => string | undefined;
 }
 
+/** A message's chips as Copilot may read them, whether they start a turn or steer one. */
+export const chipAttachments = (
+  attachments: TurnRequest["message"]["attachments"],
+  redactor: ThreadContextOptions["redactor"],
+) =>
+  (attachments ?? []).map(({ name, content }) => ({
+    name: redactor.text(name),
+    content: redactor.text(content),
+  }));
+
 /** The engine's context seam: scope instructions, and the chips the message snapshotted when sent. */
 export function threadContext({
   scopes,
@@ -57,10 +67,7 @@ export function threadContext({
             : []),
         ].join("\n\n"),
         attachments: [
-          ...(message.attachments ?? []).map(({ name, content }) => ({
-            name: redactor.text(name),
-            content: redactor.text(content),
-          })),
+          ...chipAttachments(message.attachments, redactor),
           ...(facts
             ? [
                 {

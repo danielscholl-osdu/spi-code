@@ -4616,14 +4616,19 @@ it("steers the running turn after a tool finishes and returns unread messages on
   session?.begin("one");
   port.dispatch("thread.send", {
     threadId,
-    message: { prompt: "Only the release branch" },
+    message: {
+      prompt: "Only the release branch",
+      attachments: [{ name: "context:releases", content: '{"token":"fake-short"}' }],
+    },
     mode: "steer",
   });
   await port.waitForEvent((event) => event.type === "message.sent" && event.steer === true);
   session?.event("tool.execution_start", { toolCallId: "a", toolName: "view", turnId: "one" });
   expect(session?.steer).not.toHaveBeenCalled();
   session?.event("tool.execution_complete", { toolCallId: "a", success: true, turnId: "one" });
-  expect(session?.steer).toHaveBeenCalledExactlyOnceWith("Only the release branch");
+  expect(session?.steer).toHaveBeenCalledExactlyOnceWith(
+    'context:releases\n{"token":"[redacted]"}\n\nOnly the release branch',
+  );
   await port.waitForEvent(({ type }) => type === "message.steered");
   for (const [messageId, content] of [
     ["reply", "Done."],
