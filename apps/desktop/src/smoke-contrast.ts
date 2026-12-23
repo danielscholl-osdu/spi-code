@@ -25,6 +25,7 @@ import {
   SMOKE_TIME_ZONE,
   smokeEnvironment,
 } from "./smoke-environment.js";
+import { CHOOSE_MODELS, MODELS } from "./smoke-models.js";
 import { RED_MAIN, withRedMain } from "./smoke-red-main.js";
 import { securitySnapshots } from "./smoke-security.js";
 import { RUNS_FAILURE, RUNS_ROUTE, withSmokeServiceRuns } from "./smoke-service-runs.js";
@@ -781,7 +782,7 @@ function fixture(
   const parsed = parseMessage({
     version: PROTOCOL_VERSION,
     id,
-    kind: type === "inspect.result" ? "response" : "event",
+    kind: type === "inspect.result" || type === "models.result" ? "response" : "event",
     type,
     payload,
   });
@@ -1386,6 +1387,7 @@ export async function assertRenderedContrast(
       window.dispatchEvent(new StorageEvent("storage", { key: ${JSON.stringify(PINS_KEY)} }));
     }`);
     fixture(window, "setup.state", notReady);
+    await js(CHOOSE_MODELS);
     await js(`{
       const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
       window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: mac, ctrlKey: !mac, bubbles: true }));
@@ -1414,8 +1416,12 @@ export async function assertRenderedContrast(
         written.get(`${palette}/${theme}`),
         `Shading ${palette}/${theme} in place must write what Settings > Appearance writes`,
       );
-      for (const name of ["appearance", "readiness", "sweep"] as const) {
+      for (const name of ["appearance", "readiness", "models", "sweep"] as const) {
         if (name !== "appearance") await section(name);
+        if (name === "models") {
+          fixture(window, "models.result", MODELS);
+          await rendered(window, 'document.querySelector(".models-group [role=switch]")');
+        }
         for (const state of STATES)
           await hovered(state, () =>
             sample({ view: `settings-${name}`, palette, theme, state }, "[role=dialog].settings"),

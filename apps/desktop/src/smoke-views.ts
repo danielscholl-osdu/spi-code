@@ -39,6 +39,7 @@ import {
 } from "./smoke-environment.js";
 import { captureForks } from "./smoke-forks.js";
 import { assertSmokeGeometry, type SmokeGeometry, viewportNear } from "./smoke-geometry.js";
+import { CHOOSE_MODELS, MODELS } from "./smoke-models.js";
 import {
   DRAWN_MEMBERS,
   lineMembersText,
@@ -137,7 +138,9 @@ function fixture(window: BrowserWindow, type: string, payload: unknown, id = "sm
   const parsed = parseMessage({
     version: PROTOCOL_VERSION,
     id,
-    kind: type === "inspect.result" || type === "threads.result" ? "response" : "event",
+    kind: ["inspect.result", "threads.result", "models.result"].includes(type)
+      ? "response"
+      : "event",
     type,
     payload,
   });
@@ -824,7 +827,7 @@ async function captureSweepRulings(
 
 async function settingsSection(
   window: BrowserWindow,
-  section: "readiness" | "appearance" | "sweep",
+  section: "readiness" | "models" | "appearance" | "sweep",
 ): Promise<void> {
   await window.webContents.executeJavaScript(`{
     const picker = document.querySelector(".settings-picker select");
@@ -1571,8 +1574,14 @@ export async function captureSmokeViews(
                 ? "sweep"
                 : surface.id === "settings-appearance"
                   ? "appearance"
-                  : "readiness",
+                  : surface.id === "settings-models"
+                    ? "models"
+                    : "readiness",
             );
+            if (surface.id === "settings-models") {
+              await window.webContents.executeJavaScript(CHOOSE_MODELS);
+              fixture(window, "models.result", MODELS);
+            }
             if (surface.id === "settings-sweep-not-ready")
               fixture(window, "setup.state", {
                 ...ready,

@@ -220,6 +220,15 @@ export const VIEW_SURFACES = [
     qualified: false,
   },
   {
+    id: "settings-models",
+    name: "Settings / Models",
+    route: "today",
+    place: "Today",
+    selector: "[role=dialog] [data-settings-section=models] .models-group [role=switch]",
+    designSection: "Settings / Models",
+    qualified: false,
+  },
+  {
     id: "strip-20",
     name: "Sidebar / 20 pinned services",
     route: "today",
