@@ -79,7 +79,7 @@ These rules hold across every feature. The [PRD](spi-code-prd.md) states each as
 - **Bindings are checked twice.** A write runs only if the facts it was approved against still hold when the target's lock is taken.
 - **Evidence carries its age.** Fresh, stale, incomplete, failed or unread, shown wherever a value is drawn. Inferred values say so.
 - **A write is never re-sent blind.** After an interruption, the host looks up the outcome first.
-- **Code runs without credentials.** Copilot's shell and file tools run in the Copilot SDK's sandbox with no tokens, keychain, SSH agent or kube config, and each edit or command waits for approval. SPI Code pushes and opens requests when the operator presses them.
+- **Code runs without credentials.** Copilot's shell and file tools run in the Copilot SDK's sandbox with no tokens, keychain, SSH agent or kube config, and each command waits for approval, as does each edit when the operator turns Supervised on. SPI Code pushes and opens requests when the operator presses them.
 
 ## Built from
 

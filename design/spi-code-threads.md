@@ -149,7 +149,7 @@ One thing at a time asks for the operator's decision, in this order.
 
 It holds any context chips, the text, + for context, the Lands in chip, the [model picker](#the-model-picker) (CP-09), and send. @ completes places, and + lists the scope's page and its rows that need the operator. One message takes one page or row this way.
 
-The composer names no access mode. Edits on a started branch pass without asking (ruling T5). Supervised is the last row of the + menu, on or off, with what it does: "Off · edits on the branch don't ask", "On · Copilot asks before each edit". It belongs to the thread, it holds from the next edit, in a running turn too, and an edit already waiting still waits. Turning it on or off leaves one line in the timeline. An All services thread has no branch, so its menu has no such row.
+The composer names no access mode. Edits on a started branch pass without asking (ruling T5). Supervised is the last row of the + menu, on or off, with what it does: "Off · edits on the branch don't ask", "On · Copilot asks before each edit". It belongs to the thread and holds in a running turn too. An edit the sandbox has not yet confirmed asks, and an edit already waiting still waits. Tab moves through the menu; Enter or a click turns the row on or off. Turning it on or off leaves one line in the timeline. An All services thread has no branch, so its menu has no such row.
 
 While a turn runs, Stop sits beside send. ↵ steers the turn: Copilot reads the message at its next step. ⌥↵ holds it for the next turn, and ⇧↵ is a new line. A message Copilot had not read when the turn ended starts the next one. Stop keeps the answer so far, marks the turn Stopped, puts unread messages back in the composer, and never cancels a GitHub write already approved.
 
@@ -208,7 +208,7 @@ The choice belongs to the thread. A new thread starts on Settings' New threads s
 
 ## Authority
 
-Copilot has its own file tools in a thread, and every one of them runs inside the Copilot SDK's sandbox, set through the session's `permissions.sandbox`: view, glob and grep once the thread has a clone, and create, edit and apply_patch once it has a worktree, each offered only after the host's sandbox preflight passes. The SDK's shell runs that preflight and is never offered to Copilot. The engine sets the policy; the operator's approval decides whether a call runs at all.
+Copilot has its own file tools in a thread, and every one of them runs inside the Copilot SDK's sandbox, set through the session's `permissions.sandbox`: view, glob and grep once the thread has a clone, and create, edit and apply_patch once it has a worktree, each offered only after the host's sandbox preflight passes. The SDK's shell runs that preflight and is never offered to Copilot. The engine sets the policy. An edit in the worktree then passes, or waits for the operator with Supervised on.
 
 Commands are not offered until they run as a host-run tool (spicode-7ay).
 
