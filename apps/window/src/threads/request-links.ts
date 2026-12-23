@@ -51,7 +51,8 @@ const serviceOf = (name: string) =>
     .toLowerCase()
     .replace(/^osdu-spi-/u, "")
     .replace(/-service$/u, "");
-const nameOf = (url: string) => serviceOf(repositoryOf(url).split("/").at(-1) ?? "");
+const nameIn = (repository: string) => serviceOf(repository.split("/").at(-1) ?? "");
+const nameOf = (url: string) => nameIn(repositoryOf(url));
 
 /** The fork named last in the words just before a number, by its whole name. */
 function namedBefore(before: string, names: Iterable<string>): string | undefined {
@@ -74,8 +75,9 @@ function namedBefore(before: string, names: Iterable<string>): string | undefine
 }
 
 /**
- * The one request a number means where it stands: the thread's own repository, else the one
- * whose fork the words just before it name, else the only one read. Anything less stays plain text.
+ * The one request a number means where it stands: the one in the thread's own repositories unless
+ * the words just before it name another fork. A thread with none takes the fork those words name,
+ * else the only one read. Anything less stays plain text.
  * `services` are the other forks those words may name.
  */
 export function resolveRequest(
@@ -87,13 +89,14 @@ export function resolveRequest(
   services: readonly string[] = [],
 ): string | undefined {
   const urls = links.get(`${mark}${number}`) ?? [];
-  const own = urls.filter((url) => home?.includes(repositoryOf(url)));
-  if (home) return own.length === 1 ? own[0] : undefined;
   if (urls.length === 0) return undefined;
   const name = namedBefore(before, [
     ...services.map(serviceOf),
     ...[...links.values()].flat().map(nameOf),
   ]);
-  const meant = name === undefined ? urls : urls.filter((url) => nameOf(url) === name);
+  const own = name === undefined || home?.some((repository) => nameIn(repository) === name);
+  const meant = urls.filter((url) =>
+    home ? own && home.includes(repositoryOf(url)) : own || nameOf(url) === name,
+  );
   return meant.length === 1 ? meant[0] : undefined;
 }

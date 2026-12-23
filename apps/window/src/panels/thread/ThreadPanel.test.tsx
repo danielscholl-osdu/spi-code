@@ -698,3 +698,26 @@ describe("Changes and the changes bar", () => {
     expect(shell.$(".thread-changes-bar")).not.toBeNull();
   });
 });
+
+it.each([
+  ["program", "indexer-queue PR #61", "indexer-queue"],
+  ["indexer", "indexer-queue PR #61", undefined],
+  ["indexer", "PR #61", "indexer"],
+  ["indexer-queue", "indexer-queue PR #61", "indexer-queue"],
+])(
+  "links a request in the %s thread's answer %s only in the service it names",
+  async (scope, text, fork) => {
+    const at = { threadId: "t1", at: 1 };
+    const shell = await mountShell("#thread/t1", [summary({ scope, title: "Requests" })], fixture, [
+      { ...at, sequence: 1, type: "thread.created", thread: { scope, title: "Requests" } },
+      { ...at, sequence: 2, type: "message.sent", messageId: "m1", message: { prompt: "Which?" } },
+      { ...at, sequence: 3, type: "turn.started", turnId: "u1", messageId: "m1" },
+      { ...at, sequence: 4, type: "assistant.delta", turnId: "u1", text },
+      { ...at, sequence: 5, type: "turn.finished", turnId: "u1", outcome: "completed" },
+    ]);
+    expect(document.body.textContent).toContain("#61");
+    expect(shell.$("a.thread-pill")?.getAttribute("href")).toBe(
+      fork && `https://github.com/Azure/osdu-spi-${fork}/pull/61`,
+    );
+  },
+);

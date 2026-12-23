@@ -54,3 +54,22 @@ it("matches a fork by its whole name, and leaves a number another fork is named 
   expect(at("partition ", "271")).toBe(pull("partition", 271));
   expect(at(`research ${"x".repeat(72)} `)).toBeUndefined();
 });
+
+it("leaves a number as text in a service thread when another service is named before it", () => {
+  const mr = "https://community.opengroup.org/osdu/platform/data-flow/ingestion/ingestion-workflow";
+  const links = requestLinks([
+    read([pull("indexer", 61), pull("indexer-queue", 61), `${mr}/-/merge_requests/5`]),
+  ]);
+  const services = ["indexer", "indexer-queue", "storage", "workflow"];
+  const at = (home: readonly string[], before: string, mark = "#", number = "61") =>
+    resolveRequest(links, mark, number, before, home, services);
+  const indexer = ["Azure/osdu-spi-indexer", "osdu/platform/system/indexer-service"];
+  expect(at(indexer, "indexer-queue ")).toBeUndefined();
+  expect(at(indexer, "storage ")).toBeUndefined();
+  expect(at(indexer, "")).toBe(pull("indexer", 61));
+  expect(at(indexer, "indexer-queue waits for indexer ")).toBe(pull("indexer", 61));
+  expect(at(["Azure/osdu-spi-indexer-queue"], "indexer-queue ")).toBe(pull("indexer-queue", 61));
+  const workflow = ["Azure/osdu-spi-workflow", new URL(mr).pathname.slice(1)];
+  expect(at(workflow, "workflow ", "!", "5")).toBe(`${mr}/-/merge_requests/5`);
+  expect(at(workflow, "indexer ", "!", "5")).toBeUndefined();
+});
