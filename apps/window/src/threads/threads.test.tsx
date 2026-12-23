@@ -2710,12 +2710,6 @@ it("turns Supervised on and off in a thread from the keyboard, and says when the
   host.addThread("t1", { scope: "partition", title: "Why is it red?" }, "Open");
   await act(async () => host.relist());
   await go("#thread/t1");
-  const press = (key: string) =>
-    act(async () => {
-      container
-        .querySelector("textarea")
-        ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-    });
   const toggle = async () => {
     await click(buttonNamed("Add context"));
     await press("ArrowUp");
@@ -2741,6 +2735,86 @@ it("turns Supervised on and off in a thread from the keyboard, and says when the
   expect(notice()).toBe("Supervised did not change. Host request failed");
   await click(buttonNamed("Add context"));
   expect(supervised()).toEqual(OFF);
+});
+
+async function press(key: string) {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  await act(async () => {
+    container.querySelector("textarea")?.dispatchEvent(event);
+  });
+  return event;
+}
+
+it("moves focus and changes nothing on Tab in the + menu, on a page or on Supervised", async () => {
+  host.addThread(
+    "t1",
+    { scope: "partition", title: "Why is it red?", accessMode: "supervised" },
+    "Open",
+  );
+  await act(async () => host.relist());
+  await go("#thread/t1");
+  await click(buttonNamed("Add context"));
+  expect((await press("Tab")).defaultPrevented).toBe(false);
+  await press("ArrowUp");
+  expect(container.querySelector(".thread-supervised [data-on]")).not.toBeNull();
+  expect((await press("Tab")).defaultPrevented).toBe(false);
+  expect(supervised()).toEqual(ON);
+  expect(host.sent("thread.access")).toEqual([]);
+  expect(host.sent("thread.chip")).toEqual([]);
+  expect(chipLabels()).toEqual([]);
+
+  const row = container.querySelector<HTMLElement>(".thread-supervised button");
+  row?.focus();
+  await act(async () => {
+    row?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+  expect(supervised()).toBeNull();
+  expect(document.activeElement).toBe(container.querySelector("textarea"));
+});
+
+it.each(["@", "@tod", "@zzzz", "text"])(
+  "offers Supervised and every page from + after typing %s, and keeps the words",
+  async (words) => {
+    await go("#service/partition");
+    await click(buttonNamed("New thread in partition"));
+    await click(buttonNamed("Add context"));
+    const every = pages();
+    await click(buttonNamed("Add context"));
+    await type(words);
+    await click(buttonNamed("Add context"));
+    expect(buttonNamed("Add context").getAttribute("aria-expanded")).toBe("true");
+    expect(supervised()).toEqual(OFF);
+    expect(pages()).toEqual(every);
+    await click(buttonNamed("Add context"));
+    expect(container.querySelector(".thread-menu")).toBeNull();
+    expect(container.querySelector("textarea")?.value).toBe(words);
+  },
+);
+
+it("keeps the open + menu whole when the caret moves into an @mention", async () => {
+  await go("#service/partition");
+  await click(buttonNamed("New thread in partition"));
+  await type("@tod then stop");
+  await click(buttonNamed("Add context"));
+  const every = pages();
+  const area = container.querySelector("textarea");
+  await act(async () => {
+    area?.setSelectionRange(4, 4);
+    area?.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+  });
+  expect(pages()).toEqual(every);
+  expect(supervised()).toEqual(OFF);
+});
+
+it("still completes a place with Tab from an @mention", async () => {
+  await go("#service/partition");
+  await click(buttonNamed("New thread in partition"));
+  await type("@tod");
+  expect((await press("Tab")).defaultPrevented).toBe(true);
+  expect(host.sent("thread.chip")).toHaveLength(1);
+  expect(container.querySelector("textarea")?.value).toBe("");
 });
 
 it("offers no Supervised in an All services draft, which never has a branch", async () => {

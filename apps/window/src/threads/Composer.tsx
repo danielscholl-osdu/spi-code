@@ -42,7 +42,7 @@ export function Composer(props: ComposerProps) {
 
   const mention = mentionAt(text, caret);
   const taken = new Set(context.map(({ id }) => id));
-  const mentioned = mention !== null && mentionKey(mention) !== dismissed;
+  const mentioned = !adding && mention !== null && mentionKey(mention) !== dismissed;
   const choices =
     mentioned || adding
       ? props.places.filter(
@@ -51,7 +51,7 @@ export function Composer(props: ComposerProps) {
             (!mentioned || place.label.toLowerCase().includes(mention.query)),
         )
       : [];
-  const offers = adding && !mentioned && supervised !== undefined;
+  const offers = adding && supervised !== undefined;
   const options = choices.length + (offers ? 1 : 0);
   const at = Math.min(highlight, options - 1);
 
@@ -60,8 +60,19 @@ export function Composer(props: ComposerProps) {
     const close = (event: MouseEvent) => {
       if (!box.current?.contains(event.target as Node)) setAdding(false);
     };
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (!box.current?.contains(event.target as Node)) return;
+      event.preventDefault();
+      setAdding(false);
+      input.current?.focus();
+    };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", leave);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", leave);
+    };
   }, [adding]);
   useEffect(() => {
     if (props.draft) input.current?.focus();
@@ -201,7 +212,7 @@ export function Composer(props: ComposerProps) {
               setHighlight((at + step + options) % options);
               return;
             }
-            if (event.key === "Enter" || event.key === "Tab") {
+            if (event.key === "Enter" || (event.key === "Tab" && mentioned)) {
               event.preventDefault();
               const place = choices[at];
               if (place) addPlace(place);
@@ -271,6 +282,7 @@ export function Composer(props: ComposerProps) {
           disabled={props.places.length === 0 && !supervised}
           onClick={() => {
             setAdding(!adding);
+            setDismissed(mentionKey(mention));
             setHighlight(0);
             input.current?.focus();
           }}
