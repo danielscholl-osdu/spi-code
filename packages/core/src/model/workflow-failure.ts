@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { RunFact } from "../facts.js";
+import type { ForkRuns, PastPrFact, PrFact, RunFact } from "../facts.js";
+import { failedChecks } from "./checks.js";
 
 const FAILURES: ReadonlySet<string> = new Set(["failure", "timed_out", "startup_failure"]);
 
@@ -13,6 +14,33 @@ type WorkflowAttempt = Pick<RunFact, "createdAt" | "attempt" | "status" | "concl
   id?: number;
   startedAt?: string | undefined;
 };
+
+/** The job and the commit status that build a sync PR's tree. */
+const SYNC_BUILD = "Sync Build";
+const CASCADE_GUARD = "Check for active cascades";
+
+/**
+ * Whether a failed Sync Upstream run is the sync's own failure. It is not when the run stopped at
+ * its guard because a cascade is active, nor when only the build of the PR it brought failed and
+ * that PR says so or has merged since. Unread jobs leave it a failure.
+ */
+export function syncItselfFailed(
+  runs: ForkRuns | undefined,
+  run: Pick<RunFact, "id" | "attempt" | "createdAt">,
+  open: PrFact | undefined,
+  past: readonly PastPrFact[] | undefined,
+): boolean {
+  const failed = (runs?.syncRunJobs?.[`${run.id}#${run.attempt}`] ?? []).filter(({ conclusion }) =>
+    FAILURES.has(conclusion ?? ""),
+  );
+  if (!failed.length) return true;
+  if (failed.every(({ failedStep }) => failedStep === CASCADE_GUARD)) return false;
+  if (!failed.every(({ name }) => name === SYNC_BUILD)) return true;
+  return open
+    ? !failedChecks(open).some(({ name, posted, runId }) => posted && name === SYNC_BUILD && runId === run.id)
+    : !past?.some(({ base, mergedAt }) =>
+        base === "fork_upstream" && mergedAt && Date.parse(mergedAt) > Date.parse(run.createdAt));
+}
 
 /** When a completed run reached its result. */
 export function runFailedAt(run: Pick<RunFact, "updatedAt">): string {

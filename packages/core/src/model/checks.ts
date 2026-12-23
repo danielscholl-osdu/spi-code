@@ -44,10 +44,12 @@ export function failedChecks(pr: PrFact): CheckFact[] {
   return real.length > 0 ? real : failed;
 }
 
+const fromActions = (check: CheckFact) => !!check.workflow || !!check.posted;
+
 // External apps (a CLA bot) can sit queued forever, so only Actions checks
 // count as pending.
 export function pendingChecks(pr: PrFact): CheckFact[] {
-  return latestChecks(pr.checks).filter((c) => c.workflow && c.status !== "COMPLETED");
+  return latestChecks(pr.checks).filter((c) => fromActions(c) && c.status !== "COMPLETED");
 }
 
 export type PrVerdict = "red" | "pending" | "green" | "none";
@@ -55,7 +57,7 @@ export type PrVerdict = "red" | "pending" | "green" | "none";
 export function prVerdict(pr: PrFact): PrVerdict {
   if (failedChecks(pr).length > 0) return "red";
   if (pendingChecks(pr).length > 0) return "pending";
-  return latestChecks(pr.checks).some((c) => c.workflow) ? "green" : "none";
+  return latestChecks(pr.checks).some(fromActions) ? "green" : "none";
 }
 
 function needsReview(pr: PrFact): boolean {

@@ -41,6 +41,8 @@ export interface Verdict {
     updatedAt: string;
   };
   commit?: { sha: string; title: string; url: string };
+  // Later queued commits that say the same, such as the merge of the first.
+  again?: string[];
   // Other forks whose filters lack this entry too.
   elsewhere?: string[];
 }
@@ -269,6 +271,8 @@ function gather(
       const known = out.get(key);
       if (known) {
         if (!known.paths.includes(v.path)) known.paths.push(v.path);
+        if (commit && commit.sha !== known.commit?.sha && !known.again?.includes(commit.sha))
+          known.again = [...(known.again ?? []), commit.sha];
         continue;
       }
       out.set(key, {

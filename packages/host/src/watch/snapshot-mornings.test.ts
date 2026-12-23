@@ -102,7 +102,7 @@ describe("Today morning sweep inputs", () => {
     const items = itemsOf(view);
     expect(
       items.filter((i) => i.id.startsWith("radar:") && i.attention === "surface"),
-    ).toHaveLength(7);
+    ).toHaveLength(4);
     expect(items.find((i) => i.id === "labels:schema")?.attention).toBe("surface");
     const model = buildModel(input.facts, input.context.clock.now(), {}, input.context);
     const themes = model.lines.flatMap(

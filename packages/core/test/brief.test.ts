@@ -247,7 +247,7 @@ describe("other days", () => {
   });
 
   test("a toolchain incident gives no sync time for a follower its open sync PR holds", () => {
-    const followed = (holds: number) => {
+    const followed = (heldBy?: number) => {
       const m = withQueue([
         item({
           id: "gate1:legal",
@@ -263,16 +263,13 @@ describe("other days", () => {
           cls: "TOOLCHAIN",
           text: "sync PR #9 carries Java 25 · 2 commits in sync PR #9",
           cause: [{ label: "value", value: "Java 25" }],
+          ...(heldBy ? { heldBy } : {}),
         }),
       ]);
-      const fork = m.upstream.forks.find((f) => f.service === "partition");
-      if (!fork) throw new Error("fixture has partition");
-      fork.behind = 2;
-      fork.syncPr = { number: 9, url: "", headSha: "", verdict: "green", holds };
       return buildBriefing(m, CLEAR, FIXTURE_NOW, fixtureContext).headline;
     };
-    expect(followed(2)).toBe("Move legal to Java 25 before partition follows.");
-    expect(followed(1)).toBe("Move legal to Java 25 before partition follows at 00:00.");
+    expect(followed(9)).toBe("Move legal to Java 25 before partition follows.");
+    expect(followed()).toBe("Move legal to Java 25 before partition follows at 00:00.");
   });
 
   test("an item carries its age and a blocks chip only when open work provably waits on it", () => {

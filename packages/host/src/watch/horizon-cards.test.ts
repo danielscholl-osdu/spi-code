@@ -75,7 +75,7 @@ function tiered(input: WatchInput) {
 describe("horizon cards on snapshot-busy", () => {
   const view = projectWatch(busyInput());
 
-  it("names the three forks holding os-core-common 8.5.0 with their sync PRs and Absorb", () => {
+  it("names the three forks holding os-core-common 8.5.0 with their sync PRs, which only wait for review", () => {
     const absorb = card(view, "os-core-common 8.5.0");
     expect(stages(view, "os-core-common 8.5.0")).toEqual([
       "indexer held #58",
@@ -89,19 +89,11 @@ describe("horizon cards on snapshot-busy", () => {
     ]);
     expect(absorb).toMatchObject({
       kind: "toolchain",
-      needsYou: true,
-      mark: "needs-person",
-      verb: "Absorb",
-      itemIds: [
-        "radar:indexer",
-        "radar:workflow",
-        "radar:unit",
-        "gate1:indexer",
-        "gate1:workflow",
-        "gate1:unit",
-      ],
+      needsYou: false,
+      itemIds: ["gate1:indexer", "gate1:workflow", "gate1:unit"],
     });
-    expect(absorb.text).toMatch(/Absorb it before merging\.$/);
+    expect(absorb.verb).toBeUndefined();
+    expect(absorb.text).toBe("os-core-common 8.5.0: in sync PRs on indexer, workflow and unit.");
   });
 
   it("builds the halt card and the Java card from the same stages", () => {
@@ -120,19 +112,19 @@ describe("horizon cards on snapshot-busy", () => {
     );
   });
 
-  it("counts seven Surface items in four cards, and the Upstream reading counts the same items", () => {
+  it("counts four Surface items in four cards, and the Upstream reading counts the same items", () => {
     const surface = new Set(
       itemsOf(view).flatMap((i) => (i.attention === "surface" ? [i.id] : [])),
     );
     expect(cardsOf(view)).toHaveLength(4);
-    expect(cardsOf(view).flatMap((c) => c.itemIds.filter((id) => surface.has(id)))).toHaveLength(7);
+    expect(cardsOf(view).flatMap((c) => c.itemIds.filter((id) => surface.has(id)))).toHaveLength(4);
     expect(view.briefing.horizon.counts).toEqual({
-      needYouCards: 4,
-      toWatchCards: 0,
-      surfaceItems: 7,
-      text: "4 need you before they land",
+      needYouCards: 3,
+      toWatchCards: 1,
+      surfaceItems: 4,
+      text: "3 need you before they land · 1 to watch",
     });
-    expect(upstreamReading(view).headline).toMatch(/ Seven need you first\.$/);
+    expect(upstreamReading(view).headline).toMatch(/ Four need you first\.$/);
   });
 
   it("counts the sync PRs holding 8.5.0 on its card once they surface", () => {
@@ -146,10 +138,12 @@ describe("horizon cards on snapshot-busy", () => {
     expect(surfaced.briefing.horizon.counts).toEqual({
       needYouCards: 5,
       toWatchCards: 0,
-      surfaceItems: 11,
+      surfaceItems: 8,
       text: "5 need you before they land",
     });
-    expect(upstreamReading(surfaced).headline).toMatch(/ 11 need you first\.$/);
+    expect(upstreamReading(surfaced).headline).toMatch(/ 8 need you first\.$/);
+    expect(absorb).toMatchObject({ needsYou: true, verb: "Review" });
+    expect(absorb.text).toMatch(/ Review the sync PRs\.$/);
   });
 
   it("marks a held card that only its sync PR surfaces", () => {
@@ -165,7 +159,7 @@ describe("horizon cards on snapshot-busy", () => {
     expect(cards.find((c) => c.token === "os-core-common 8.5.0")).toMatchObject({
       needsYou: true,
       mark: "needs-person",
-      verb: "Absorb",
+      verb: "Review",
     });
     expect(counts.surfaceItems).toBe(1);
   });
@@ -285,26 +279,19 @@ describe("ruling R1 across Today", () => {
       ...input,
       attention: {
         ...(input.attention ?? { leadTimeMs: 0, previous: [] }),
-        cards: new Set(["radar:indexer"]),
+        cards: new Set(["radar:storage"]),
       },
     });
-    expect(itemsOf(view).find((i) => i.id === "radar:indexer")?.attention).toBe("interrupt");
-    expect(card(view, "os-core-common 8.5.0")).toMatchObject({
+    expect(itemsOf(view).find((i) => i.id === "radar:storage")?.attention).toBe("interrupt");
+    expect(card(view, "Java 25")).toMatchObject({
       needsYou: true,
       mark: "stopped",
-      itemIds: [
-        "radar:indexer",
-        "radar:workflow",
-        "radar:unit",
-        "gate1:indexer",
-        "gate1:workflow",
-        "gate1:unit",
-      ],
+      itemIds: ["radar:storage", "radar:crs-conversion"],
     });
-    expect(view.briefing.horizon.counts?.surfaceItems).toBe(6);
-    expect(upstreamReading(view).headline).toMatch(/ Six need you first\.$/);
+    expect(view.briefing.horizon.counts?.surfaceItems).toBe(3);
+    expect(upstreamReading(view).headline).toMatch(/ Three need you first\.$/);
     expect(view.briefing.decisions?.groups.flatMap((g) => g.itemIds)).not.toContain(
-      "radar:indexer",
+      "radar:storage",
     );
   });
 
@@ -318,7 +305,7 @@ describe("ruling R1 across Today", () => {
       },
     });
     expect(card(view, "os-core-common 8.5.0").mark).toBe("stopped");
-    expect(view.briefing.horizon.counts?.surfaceItems).toBe(7);
+    expect(view.briefing.horizon.counts?.surfaceItems).toBe(4);
   });
 
   it("groups system Surface items by core theme and leaves upstream ones to the cards", () => {

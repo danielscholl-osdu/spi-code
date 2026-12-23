@@ -33,7 +33,7 @@ const PULL_FIELDS = `
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 80) { totalCount nodes {
     __typename
     ... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl checkSuite { workflowRun { databaseId workflow { name } } } }
-    ... on StatusContext { context state targetUrl }
+    ... on StatusContext { context state targetUrl description }
   } } } } } }
 `;
 const PULLS = `pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount nodes {${PULL_FIELDS}} }`;

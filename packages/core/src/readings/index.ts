@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { defaultContext, type CoreContext } from "../context.js";
-import { heldRadar } from "../attention.js";
+import { dueAtSync } from "../attention.js";
 import type { Fleet } from "../config.js";
 import type { ReadRecord } from "../evidence/index.js";
 import { campaignItemText } from "../model/campaigns.js";
@@ -210,7 +210,7 @@ export function campaignTitle(campaign: ReadingCampaign): string {
   return campaignItemText(campaign);
 }
 
-// One item for a campaign, built on its members' radar items so it keeps their shape. It carries
+// One item for a campaign, built on its members' items so it keeps their shape. It carries
 // no action: tracking a campaign is not offered yet.
 function campaignItem<T extends ReadingItem>(campaign: ReadingCampaign, members: readonly T[]): T {
   const [base] = members;
@@ -284,6 +284,14 @@ export function upstreamReading<T extends ReadingItem>(
   const wontLand = stages.wontLand.reduce((sum, f) => sum + f.count, 0);
   const held = up.held.map((f) => f.service);
   const radarItem = (service: string) => items.find((i) => i.id === `radar:${service}`);
+  const onCards = new Set(cards?.flatMap((c) => c.itemIds) ?? []);
+  // A bump the fork's sync PR holds has no item of its own; the PR stands for the fork.
+  const bringing = (service: string, fact: string) => {
+    const pr = up.forks.find((f) => f.service === service)?.syncPr;
+    const gate = pr?.brings?.includes(fact) &&
+      model.queue.items.find((q) => q.kind === "gate1" && q.scope === service && q.url === pr.url);
+    return gate && onCards.has(gate.id) ? items.find((i) => i.id === gate.id) : undefined;
+  };
   const before = [
     ...items.filter((i) => i.id.startsWith("halt:")),
     ...held.map(radarItem).filter((i): i is T => !!i),
@@ -305,7 +313,7 @@ export function upstreamReading<T extends ReadingItem>(
     );
   for (const campaign of toolchains) {
     const forks = campaign.forks.filter((s) => !held.includes(s));
-    const members = forks.map(radarItem).filter((i): i is T => !!i);
+    const members = forks.map((s) => radarItem(s) ?? bringing(s, campaign.fact)).filter((i): i is T => !!i);
     if (members.length === 0) continue;
     for (const s of forks) covered.add(s);
     const row = campaignItem(campaign, members);
@@ -324,7 +332,6 @@ export function upstreamReading<T extends ReadingItem>(
       !toolchain.includes(i) &&
       !covered.has(i.id.slice("radar:".length)),
   );
-  const onCards = new Set(cards?.flatMap((c) => c.itemIds) ?? []);
   const shown = new Set([...before, ...detected, ...toolchain, ...others].flatMap((i) => i.ids));
   const joined = model.queue.items.filter((q) => q.kind === "gate1" && onCards.has(q.id)).map((q) => ({
     id: q.id,
@@ -333,7 +340,7 @@ export function upstreamReading<T extends ReadingItem>(
         member.id === id && member.scope === q.scope)),
   }));
   const alone = joined
-    .filter((j) => !j.fork || !shown.has(j.fork))
+    .filter((j) => !shown.has(j.id) && (!j.fork || !shown.has(j.fork)))
     .flatMap((j) => items.filter((i) => i.id === j.id));
   const withPr = (item: T): T => {
     const prs = joined.filter((j) => j.fork && item.ids.includes(j.fork) && !item.ids.includes(j.id));
@@ -614,7 +621,7 @@ export function serviceReading<T extends ReadingItem>(
   const queued = (i: Item): boolean => {
     if (!i.id.startsWith("radar:")) return false;
     const q = model.queue.items.find((q) => q.id === i.id);
-    return q === undefined || !heldRadar(q, model);
+    return q === undefined || dueAtSync(q, model);
   };
   const bite = (i: Item): string | undefined => i.due?.at ?? (queued(i) ? next : undefined);
   const groupOf = (i: Item): string => {

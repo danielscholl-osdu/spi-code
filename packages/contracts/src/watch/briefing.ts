@@ -958,6 +958,7 @@ export const TodayMemberSchema = z.strictObject({
     attributed: z.enum(["item", "sweep"]),
     notRead: z.array(z.string()),
   }),
+  brings: z.string().optional(),
   gate: ProgramPrGateSchema.optional(),
 });
 export const TodayStatusSchema = z.strictObject({

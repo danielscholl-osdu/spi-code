@@ -40,8 +40,8 @@ import {
   viewRun,
 } from "./stack.js";
 import { predates, type TemplateModel } from "./template.js";
-import { syncSplit, type UpFork } from "./upstream.js";
-import { workflowFailure, workflowRunFailed } from "./workflow-failure.js";
+import { heldInPr, syncSplit, type UpFork } from "./upstream.js";
+import { syncItselfFailed, workflowFailure, workflowRunFailed } from "./workflow-failure.js";
 import type { RerunJudgement } from "./rerun-rule.js";
 
 export type Rung = 0 | 1 | 2;
@@ -150,6 +150,8 @@ export interface QueueItem {
   rerun?: RerunJudgement;
   // Under the app's words, a stopped stack item's step and the cause its opened row reads.
   words?: { step: string; cause: string };
+  // The open sync PR proved to hold every bump the item asks for.
+  heldBy?: number;
   // A row folded into this one on proof of the same repository, run id and attempt.
   folded?: { kind: "lane-deploy"; at: string; attempt: number; url: string };
   // Inputs the item's words do not show, such as PR heads, for its fingerprint.
@@ -500,7 +502,7 @@ function gateText(p: LinePr): string {
 function syncFailureItem(line: LineModel, runs: ForkRuns | undefined): QueueItem | undefined {
   const sync = line.syncPr?.pr;
   const run = sync && workflowFailure(runs?.sync ?? []);
-  if (!sync || !run) return undefined;
+  if (!sync || !run || !syncItselfFailed(runs, run, sync, line.past)) return undefined;
   const jobs = runs?.syncRunJobs?.[`${run.id}#${run.attempt}`];
   const failed = jobs?.filter((job) => job.conclusion === "failure" || job.conclusion === "timed_out") ?? [];
   const job = failed.find((job) => job.failedStep) ?? failed[0];
@@ -638,7 +640,10 @@ function lineItems(line: LineModel, runs: ForkRuns | undefined, stack: StackMode
       incident: true,
       blocks: lag ?? 1,
     });
-  } else if (line.repoRead && line.syncRun?.conclusion === "failure" && !line.syncPr) {
+  } else if (
+    line.repoRead && line.syncRun?.conclusion === "failure" && !line.syncPr &&
+    syncItselfFailed(runs, line.syncRun, undefined, line.past)
+  ) {
     const issue = line.syncFailedIssue;
     items.push({
       id: `sync-run:${svc}`,
@@ -1517,26 +1522,26 @@ function radarItems(
     const r = radar?.services[svc];
     if (!r || (r.state !== "will-halt" && r.state !== "toolchain-queued")) continue;
     const halts = r.certain.filter((v) => v.bucket === "Halt" && v.entry);
-    const tools = r.certain.filter((v) => v.bucket === "Toolchain" && v.value);
+    const fork = forks.find((f) => f.service === svc);
+    const folded = new Set(fork?.syncPr?.brings);
+    const tools = r.certain.filter((v) => v.bucket === "Toolchain" && v.value && !folded.has(v.value));
     const lead = r.state === "will-halt" ? halts[0] : tools[0];
     if (!lead) continue;
     const queued = plural(r.queued, "commit");
     const entries = halts.map((v) => v.entry as string);
     const codes = [...new Set(halts.map((v) => v.code))];
-    const fork = forks.find((f) => f.service === svc);
     const split = fork ? syncSplit(fork) : undefined;
     const held = split?.pr !== undefined ? split : undefined;
-    const carrier = !held
-      ? "next sync carries"
-      : held.next > 0
-        ? `sync PR #${held.pr} and the next sync carry`
-        : `sync PR #${held.pr} carries`;
-    const count = held
+    const heldBy = r.state === "toolchain-queued" && tools.every((v) => heldInPr(v, line.upstream, fork?.syncPr))
+      ? held?.pr
+      : undefined;
+    const carrier = heldBy === undefined ? "next sync carries" : `sync PR #${heldBy} carries`;
+    const count = held && (heldBy !== undefined || r.state === "will-halt")
       ? [
           `${plural(held.held, "commit")} in sync PR #${held.pr}`,
           ...(held.next > 0 ? [`${held.next} more at the next sync`] : []),
         ].join(" · ")
-      : `${queued} queued`;
+      : `${plural(split?.next || r.queued, "commit")} queued`;
     const text =
       r.state === "will-halt"
         ? `next sync will halt on ${names(entries)} (${codes.join(", ")}) · ${count}`
@@ -1604,6 +1609,7 @@ function radarItems(
     };
     // A sync PR taking the commits quiets the item, so it must not resurface a dismissal.
     item.fingerprint = fingerprintOf(item);
+    if (heldBy !== undefined) item.heldBy = heldBy;
     if (held) {
       const wait = (n: number) => (n === 1 ? "waits" : "wait");
       const inPr = `${plural(held.held, "commit")} ${wait(held.held)} in sync PR #${held.pr}`;

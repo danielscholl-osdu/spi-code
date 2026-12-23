@@ -27,7 +27,7 @@ import {
 } from "./attribution.js";
 import { javaBuilt, provingRun, prVerdict } from "./checks.js";
 import { failedJobs, type RerunJudgement, rerunRule, SUMMARY_JOB } from "./rerun-rule.js";
-import { runFailedAt } from "./workflow-failure.js";
+import { runFailedAt, syncItselfFailed } from "./workflow-failure.js";
 import { type LineHistory, lineHistory, windowDays } from "./history.js";
 import { certainText, type Prediction, type Verdict } from "./radar.js";
 import type { StackModel } from "./stack.js";
@@ -368,7 +368,8 @@ export function buildLine(input: {
     stations.push({ id: "sync", state: "stopped", text: `PR #${syncPr.pr.number} red` });
   else if (syncPr)
     stations.push({ id: "sync", state: "waiting", text: `PR #${syncPr.pr.number}` });
-  else if (syncRun && syncRun.conclusion === "failure")
+  else if (syncRun && syncRun.conclusion === "failure" &&
+    syncItselfFailed(runs, syncRun, undefined, repo?.pastPrs))
     stations.push({ id: "sync", state: "stopped", text: "Sync Upstream failed" });
   else stations.push({ id: "sync", state: "idle", text: "clean" });
   // cascade

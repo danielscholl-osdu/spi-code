@@ -31,7 +31,7 @@ import { threadStore } from "../../threads/store.js";
 import { dayClock } from "../../time.js";
 import { OwnWork } from "../template/Own.js";
 import { CALM, CalmContext } from "./calm.js";
-import { blockedForks } from "./Forks.js";
+import { blockedForks, forkPulls } from "./Forks.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
@@ -208,6 +208,28 @@ it("a group's pill card leads with its step and lists each member's fork, PR and
   );
 });
 
+it("says what a sync PR brings on its card line, its own row and the Forks tab's card", async () => {
+  const snapshot = loadFixture("snapshot-1106.json");
+  const group = snapshot.briefing.lines?.find(({ id }) => id === "waiting:sync-review");
+  const member = group?.members.find(({ fork }) => fork === "storage");
+  if (!group || !member) throw new Error("6 Nov has storage's sync PR");
+  const brings = "brings os-core-common 8.5.0";
+  expect(member.brings).toBe(brings);
+  await render(snapshot);
+  const line = (fork: string) =>
+    row(group.id).querySelector(`.row-card-line[data-fork="${fork}"]`)?.textContent;
+  expect(line("storage")).toContain(brings);
+  expect(line("indexer-queue")).not.toContain("brings");
+
+  await render(snapshot, "#today/yours/sync");
+  const own = container.querySelector(`.yours-row[data-item-id="${member.id}"]`);
+  expect(own?.querySelector(".yours-what")?.textContent).toContain(brings);
+
+  expect(forkPulls(snapshot, "storage").sync?.map(({ what }) => what)).toEqual([
+    `${member.steps[0] ?? group.steps[0]} · ${brings}`,
+  ]);
+});
+
 it("a fork's name opens its service page and opens no row; a subject that is no fork is words", async () => {
   await render();
   const halt = row("blocked:halt:crs-conversion");
@@ -232,7 +254,7 @@ it("keeps the 6 Nov unread rollout PRs on Yours without counting them as to do",
   const group = lines.find(({ rollout }) => rollout);
   if (!group) throw new Error("6 Nov has template sync PRs");
   await render(snapshot);
-  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 14+ to do"]);
+  expect(chips("yours")).toEqual(["bad 1 blocked", "warn 15+ to do"]);
   const status = row(group.id).querySelector(".yours-status");
   expect(status?.textContent).toBe("?not read");
   expect(status?.querySelector(".today-gap")).toBeNull();

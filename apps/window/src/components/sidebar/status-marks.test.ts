@@ -146,9 +146,13 @@ const dispatch = (n: number) => template({ owed: { dispatch: n, review: 0 } });
 const partial = template({ notRead: ["file"] });
 
 const today: [string, Change[], StatusMark | undefined][] = [
-  ["a blocked row and six to do", [rows("blocked:", "waiting:toolchain", "waiting:radar")], red(9)],
-  ["to do alone", [rows("waiting:toolchain")], amber(7)],
-  ["a count before a triangle", [rows("waiting:toolchain"), failed("radar")], amber(7, true)],
+  [
+    "a blocked row and what is to do",
+    [rows("blocked:", "waiting:toolchain", "waiting:radar")],
+    red(10),
+  ],
+  ["to do alone", [rows("waiting:toolchain")], amber(8)],
+  ["a count before a triangle", [rows("waiting:toolchain"), failed("radar")], amber(8, true)],
   [
     "a blocked section an unread source can hide behind a proven to do",
     [rows("waiting:port"), failed("runs")],

@@ -390,9 +390,10 @@ function moving(input: Input): TodayMoving[] {
     names: model.rollout?.forks.filter((f) => !f.onTarget && !f.pr).map((f) => f.service) ?? [],
     noun: "Template sync", station: "template" });
   const next = model.upstream.schedule.upstream;
+  const tried = model.upstream.forks.filter(({ syncBlocked }) => !syncBlocked).map(({ service }) => service);
   if (next && Date.parse(next) > now.getTime()) rows.push({ id: "sync", label: "Upstream sync", place: "upstream",
-    time: stamp(next, now, context) ?? next, at: next, count: model.upstream.schedule.opens.length,
-    names: [...model.upstream.schedule.opens], noun: "Upstream sync", station: "upstream" });
+    time: stamp(next, now, context) ?? next, at: next, count: tried.length,
+    names: tried, noun: "Upstream sync", station: "upstream" });
   const inFlight = rows.filter((row) => !row.at);
   const scheduled = rows.filter((row) => row.at)
     .sort((a, b) => Date.parse(a.at as string) - Date.parse(b.at as string))

@@ -37,6 +37,8 @@ export interface RawCheck {
   detailsUrl?: string | null;
   state?: string | null;
   context?: string | null;
+  targetUrl?: string | null;
+  description?: string | null;
   checkSuite?: { workflowRun?: { databaseId?: number; workflow?: { name?: string } } | null };
 }
 
@@ -176,9 +178,34 @@ interface RawRepo {
   [workflow: `wf_${string}`]: { text?: string } | null | undefined;
 }
 
-function parseChecks(nodes: (RawCheck | null)[] | undefined): CheckFact[] {
+const STATUS_ENDED: Readonly<Record<string, string>> = Object.freeze({
+  SUCCESS: "SUCCESS",
+  FAILURE: "FAILURE",
+  ERROR: "FAILURE",
+});
+
+/** A commit status as a check, when one of the repository's own Actions runs posted it. */
+function parseStatus(repo: string, { context, state, targetUrl, description }: RawCheck): CheckFact | undefined {
+  const [, owner, run] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)/.exec(targetUrl ?? "") ?? [];
+  if (!context || !state || !run || owner?.toLowerCase() !== repo.toLowerCase()) return undefined;
+  const conclusion = STATUS_ENDED[state];
+  return {
+    id: Number(run),
+    name: context,
+    posted: true,
+    runId: Number(run),
+    status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+    ...(conclusion ? { conclusion } : {}),
+    url: targetUrl ?? undefined,
+    ...(description ? { description } : {}),
+  };
+}
+
+function parseChecks(repo: string, nodes: (RawCheck | null)[] | undefined): CheckFact[] {
   const out: CheckFact[] = [];
   for (const n of nodes ?? []) {
+    const status = n?.__typename === "StatusContext" ? parseStatus(repo, n) : undefined;
+    if (status) out.push(status);
     if (n?.__typename !== "CheckRun" || n.databaseId === undefined || !n.name) continue;
     const run = n.checkSuite?.workflowRun ?? undefined;
     out.push({
@@ -251,7 +278,7 @@ export function parsePr(repo: string, p: RawPr): PrFact {
     association: p.authorAssociation ?? undefined,
     labels: (p.labels?.nodes ?? []).flatMap((label) => label ? [label.name] : []),
     ...(cut(p.labels) ? { labelsCut: true as const } : {}),
-    checks: parseChecks(last?.statusCheckRollup?.contexts?.nodes),
+    checks: parseChecks(p.baseRepository?.nameWithOwner ?? repo, last?.statusCheckRollup?.contexts?.nodes),
     ...(cut(last?.statusCheckRollup?.contexts) ? { checksCut: true as const } : {}),
     reviewers: parseReviewers(p),
   };

@@ -124,8 +124,8 @@ it.each([
     "busy",
     "search",
     "gate1:search",
-    ["Sync PR", "10 commits", "1to upgrade", "PR #77↗", "6d ago"],
-    "os-core-common 10.0.0→ Upgrade os-core-common 10.0.0 on the fork before merging sync PR #77.",
+    ["Sync PR", "10 commits", "1to review", "PR #77↗", "6d ago"],
+    "brings os-core-common 10.0.1",
   ],
   [
     "busy",
@@ -196,11 +196,6 @@ it("opens a sync PR on what it needs, then its own facts", async () => {
       [...line.children].slice(0, 2).map((part) => words(part)),
     ),
   ).toEqual([
-    [
-      "To upgrade",
-      "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)os-core-common 10.0.0",
-    ],
-    ["Then", "Review the sync PR on GitHub and merge it."],
     ["Author", "osdu-spi-automation"],
     ["Branch", "sync/upstream-20261111-000733 into the upstream branch"],
     ["Reviewers", "not read"],
@@ -208,10 +203,9 @@ it("opens a sync PR on what it needs, then its own facts", async () => {
     ["Labels", "upstream-sync, human-required"],
     ["Issue #78 ↗", "Tracking issue"],
   ]);
-  expect(text(".opened-body-sources")).toBe("Commit 3e8b537↗Checks↗Files↗Upstream ›Ask");
+  expect(text(".opened-body-sources")).toBe("Checks↗Files↗Upstream ›Ask");
 });
 
-const COMMIT = "https://community.opengroup.org/osdu/platform/system/search-service/-/commit";
 it("starts a thread from the fork, with every link the opened row draws", async () => {
   const { threadStore } = await import("../../threads/store.js");
   await mount(stateOf("busy"), "search", { row: "gate1:search" });
@@ -221,14 +215,10 @@ it("starts a thread from the fork, with every link the opened row draws", async 
     scope: "search",
     origin: "Started from search › 10 commits",
   });
-  const drawn = [...container.querySelectorAll<HTMLElement>(".upstream-item [title*='/commit/']")];
-  expect(drawn).toHaveLength(1);
   expect(target?.urls).toEqual([
     "https://github.com/Azure/osdu-spi-search/pull/77",
-    `${COMMIT}/3e8b5376576b6e1404af0f8724a40ee437a58397`,
     "https://github.com/Azure/osdu-spi-search/pull/77/checks",
     "https://github.com/Azure/osdu-spi-search/pull/77/files",
-    `${COMMIT}/a6d57bff9a6db7d4d6e81354c73619e47b403875`,
   ]);
 });
 

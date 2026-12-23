@@ -182,13 +182,13 @@ it("draws Today and Upstream with no grip and no pin control, and no row with an
 it("counts core line members independently of focus, rest, tier and acknowledgement", async () => {
   const { store } = await render(undefined, undefined, currentBody);
   const pip = () => row("today")?.querySelector(".sidebar-mark");
-  expect(pip()?.textContent).toBe("15+");
-  expect(pip()?.getAttribute("aria-label")).toBe("1 blocked, 14+ to do.");
+  expect(pip()?.textContent).toBe("16+");
+  expect(pip()?.getAttribute("aria-label")).toBe("1 blocked, 15+ to do.");
   const body = structuredClone(currentBody);
   body.briefing.focus = [];
   body.briefing.rest = [];
   await act(async () => store.setState({ snapshot: { cursor: body.cursor, body } }));
-  expect(pip()?.textContent).toBe("15+");
+  expect(pip()?.textContent).toBe("16+");
   for (const lines of [[], undefined]) {
     const next = structuredClone(body);
     next.briefing.lines = lines;
@@ -726,7 +726,7 @@ it("draws each status mark on its own row, Today's and Upstream's above the rule
     storePins(["entitlements", "schema"]);
     await render(undefined, undefined, currentBody);
     expect(marks()).toEqual([
-      ["today", "count", "error", "15+"],
+      ["today", "count", "error", "16+"],
       ["upstream", "count", "warning", "3+"],
       ["service/entitlements", "count", "error", "2+"],
       ["service/schema", "count", "warning", "1+"],
@@ -750,11 +750,11 @@ it("keeps Today's count once the Interrupt is acknowledged", () =>
     unacknowledged.seen = { cursor: null, since: [interrupt.id] };
     const { store } = await render(undefined, undefined, unacknowledged);
     const pip = () => row("today")?.querySelector(".sidebar-mark")?.textContent;
-    expect(pip()).toBe("15+");
+    expect(pip()).toBe("16+");
     const acknowledged = ViewSnapshotSchema.parse(JSON.parse(acknowledgedText));
     expect(acknowledged.seen).toMatchObject({ cursor: currentBody.cursor, since: [] });
     await act(async () =>
       store.setState({ snapshot: { cursor: acknowledged.cursor, body: acknowledged } }),
     );
-    expect(pip()).toBe("15+");
+    expect(pip()).toBe("16+");
   }));

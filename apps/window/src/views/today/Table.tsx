@@ -269,6 +269,7 @@ function forkLines(line: TodayLine, pointer: string, items: readonly FocusItem[]
       key: member.id,
       fork: member.fork,
       links: member.primary ? [member.primary] : [],
+      what: member.brings,
       note: <Age age={member.age} since={member.since} />,
       data: {
         "data-pointer": `${pointer}/members/${line.members.indexOf(member)}`,
@@ -359,10 +360,12 @@ function LineRow({
   const what = row.sub
     ? singular(plainTitle(line.what ?? line.headline))
     : plainTitle(line.what ?? line.headline);
+  const brings = member?.brings && <span key="brings">{member.brings}</span>;
   const detail: ReactNode[] = row.sub
-    ? []
+    ? [brings].filter(Boolean)
     : [
         (line.detail ?? line.proved) && <span key="detail">{line.detail ?? line.proved}</span>,
+        brings,
         port && <span key="port">counted on Upstream</span>,
         paired && <span key="waits">{waits.text}</span>,
       ].filter(Boolean);

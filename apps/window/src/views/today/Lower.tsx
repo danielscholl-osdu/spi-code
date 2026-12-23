@@ -217,13 +217,13 @@ function ScheduledRow({ row, snapshot }: { row: Moving; snapshot: Today }) {
     : proof && !templatePartial
       ? undefined
       : (proof?.coverage.reason ?? "next sync not read");
+  const all = fleet && fleet.forks.yours.length + fleet.forks.rest.forks.length;
+  const forks = sync ? row.count : all;
   return (
     <Row
       data={{ "data-row": row.id }}
       icon={sync ? "upstream" : "layers"}
-      where={
-        fleet ? forksWord(fleet.forks.yours.length + fleet.forks.rest.forks.length) : "All forks"
-      }
+      where={forks === undefined ? "All forks" : forksWord(forks)}
       what={row.noun ?? row.label}
       detail={row.detail}
       status={

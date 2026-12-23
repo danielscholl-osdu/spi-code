@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from "vitest";
 import { linkKind } from "../src/brief/move";
+import { movingToJava } from "./java-moves";
 import { sweep1116Facts, sweep1116Items, sweep1116Model } from "./sweep-1116";
 
 const RED = ["indexer-queue", "legal", "entitlements", "schema", "indexer"].map(
@@ -13,7 +14,7 @@ describe("the 16 Nov sweep", () => {
   const items = sweep1116Items();
   const byId = new Map(items.map((i) => [i.id, i]));
 
-  test("core reads the 26 items on the 16 Nov sweep, in order", () => {
+  test("core reads the 22 items on the 16 Nov sweep, in order", () => {
     expect(items.map((i) => [i.id, i.verb])).toEqual([
       ["halt:crs-conversion", "Classify entry"],
       ["sync-run:search", "Investigate"],
@@ -22,10 +23,6 @@ describe("the 16 Nov sweep", () => {
       ["stack:lanes", "Re-run lanes"],
       ["gate2:storage", "Investigate"],
       ["lane-deploy:partition", "Investigate"],
-      ["radar:workflow", "Absorb toolchain"],
-      ["radar:search", "Absorb toolchain"],
-      ["radar:unit", "Absorb toolchain"],
-      ["radar:crs-catalog", "Absorb toolchain"],
       ["gate1:workflow", "Review on GitHub"],
       ["gate1:crs-conversion", "Review on GitHub"],
       ["gate1:search", "Review on GitHub"],
@@ -67,19 +64,17 @@ describe("the 16 Nov sweep", () => {
     expect(actor("start", false, 0)).toBe("system");
   });
 
-  test("a toolchain move and the sync PR that carries it share one subject; no other items do", () => {
+  test("a Java move and the sync PR that holds it share one subject; no other items do", () => {
     const shared = new Map<string, string[]>();
-    for (const i of items) {
+    const moving = sweep1116Items(
+      sweep1116Model(movingToJava(sweep1116Facts(), ["search", "unit"])),
+    );
+    for (const i of moving) {
       if (i.subject) shared.set(i.subject, [...(shared.get(i.subject) ?? []), i.id]);
     }
     expect([...shared].filter(([, ids]) => ids.length > 1)).toEqual([
-      ["https://github.com/Azure/osdu-spi-workflow/pull/60", ["radar:workflow", "gate1:workflow"]],
       ["https://github.com/Azure/osdu-spi-search/pull/77", ["radar:search", "gate1:search"]],
       ["https://github.com/Azure/osdu-spi-unit/pull/50", ["radar:unit", "gate1:unit"]],
-      [
-        "https://github.com/Azure/osdu-spi-crs-catalog/pull/54",
-        ["radar:crs-catalog", "gate1:crs-catalog"],
-      ],
     ]);
   });
 

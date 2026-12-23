@@ -727,7 +727,9 @@ export function forkPulls(
             {
               key: member.id,
               links: [member.primary],
-              what: plainTitle(member.steps[0] ?? line.steps[0] ?? line.headline),
+              what: [plainTitle(member.steps[0] ?? line.steps[0] ?? line.headline), member.brings]
+                .filter(Boolean)
+                .join(" · "),
               note: ageInOneUnit(member.age),
             },
           ]

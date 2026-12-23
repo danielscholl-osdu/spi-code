@@ -100,7 +100,7 @@ function partOfToday({ briefing }: ViewSnapshot, fork: string) {
 
 describe.each(ZONES)("a fork's mark, chips, rows and part of Today agree in TZ=%s", (tz) => {
   it.each([
-    ["6 Nov", () => recordedSnapshot(tz), [1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1], 1],
+    ["6 Nov", () => recordedSnapshot(tz), [1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 0, 1], 1],
     ["16 Nov", () => page("search").snapshot, [1, 1, 1, 1, 0, 1, 3, 4, 2, 1, 1, 1, 2], 3],
   ] as const)("%s", (_, load, counts, blocked) => {
     process.env.TZ = tz;
@@ -209,7 +209,7 @@ it.each<
     "search",
     undefined,
     "sync",
-    { value: "To upgrade", tone: "warn", sub: PR77 },
+    { value: "To review", tone: "warn", sub: PR77 },
   ],
   [
     "none open, and when the last merged",
@@ -235,7 +235,7 @@ it.each<
     "search",
     keptLists,
     "sync",
-    { value: "To upgrade", sub: PR77, gap: held },
+    { value: "To review", sub: PR77, gap: held },
   ],
   [
     "a held member's word and no colour",
@@ -429,7 +429,7 @@ it.each([
 );
 
 it.each([
-  ["search", "10 commits", undefined, ["commit 3e8b5376"]],
+  ["search", "10 commits", undefined, []],
   ["crs-conversion", "7 commits", "13 upstream commits wait on this PR.", []],
 ])("a Sync PR says what its What and group do not: %s", (fork, what, rest, commits) => {
   const row = rowsOf(page(fork).view).find(({ id }) => id === `gate1:${fork}`);
@@ -669,7 +669,7 @@ describe("what a page claims stands on its own reads", () => {
       {
         cells: [
           "upstream · Stopped · bad · ",
-          "sync · To upgrade · warn · ",
+          "sync · To review · warn · ",
           "integration · To approve · warn · ",
           "template · To dispatch · warn · ",
           "main · Passing · ok · ",
@@ -814,7 +814,7 @@ describe("what a page claims stands on its own reads", () => {
       ["sync", "integration", "release", "dependabot", "other"],
       {
         cells: [
-          "sync · To upgrade · warn · ",
+          "sync · To review · warn · ",
           "integration · To approve · warn · ",
           "release · 1 ·  · ",
           "dependabot · 2 ·  · ",
@@ -833,7 +833,7 @@ describe("what a page claims stands on its own reads", () => {
       ["sync", "integration", "dependabot"],
       {
         cells: [
-          "sync · To upgrade ·  · search's pull requests",
+          "sync · To review ·  · search's pull requests",
           "integration · To approve ·  · search's pull requests",
           "dependabot · 2+ ·  · search's pull requests",
         ],
@@ -856,7 +856,7 @@ describe("what a page claims stands on its own reads", () => {
       ["sync", "integration", "dependabot"],
       {
         cells: [
-          "sync · To upgrade · warn · search's merged pull requests",
+          "sync · To review · warn · search's merged pull requests",
           "integration · To approve · warn · search's merged pull requests",
           "dependabot · 2 ·  · search's merged pull requests",
         ],
@@ -877,7 +877,7 @@ describe("what a page claims stands on its own reads", () => {
       ["sync", "integration"],
       {
         cells: [
-          "sync · To upgrade ·  · search's issues",
+          "sync · To review ·  · search's issues",
           "integration · To approve · warn · search's issues",
         ],
         rows: [

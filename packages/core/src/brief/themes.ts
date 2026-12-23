@@ -115,8 +115,8 @@ function stageOf(stages: HorizonStages, model: Model, service: string): HorizonC
   return { service, stage: "unknown" };
 }
 
-function verbOf(kind: HorizonCard["kind"], token: string): string {
-  return kind === "sync" ? "Review" : kind === "halt" ? "Pre-classify" : token.startsWith("Java ") ? "Move pin" : "Absorb";
+function verbOf(kind: HorizonCard["kind"], token: string, review: boolean): string {
+  return review ? "Review" : kind === "halt" ? "Pre-classify" : token.startsWith("Java ") ? "Move pin" : "Absorb";
 }
 
 const STAGE_WORDS: Readonly<Record<HorizonStage, string>> = Object.freeze({
@@ -133,6 +133,7 @@ function cardText(
   services: readonly HorizonCardService[],
   needsYou: boolean,
   missing: readonly string[],
+  review: boolean,
 ): string {
   const parts = (Object.keys(STAGE_WORDS) as HorizonStage[]).flatMap((stage) => {
     const forks = services.filter((s) => s.stage === stage).map((s) => s.service);
@@ -141,9 +142,10 @@ function cardText(
   const where = `${card.token}: ${parts.join("; ") || "no fork named"}.`;
   const unread = missing.length > 0 ? ` Not fully read on ${names(missing)}.` : "";
   if (!needsYou) return `${where}${unread}`;
+  const prs = services.flatMap(({ pr }) => pr ?? []);
   const act =
-    card.kind === "sync"
-      ? `Review${services[0]?.pr ? ` PR #${services[0].pr.number}` : " the sync PR"}.`
+    review
+      ? `Review ${prs.length > 1 ? "the sync PRs" : prs[0] ? `PR #${prs[0].number}` : "the sync PR"}.`
       : card.kind === "halt"
       ? `Add it to ${card.map ?? "the filter"} first.`
       : card.token.startsWith("Java ")
@@ -261,6 +263,8 @@ export function horizonCards(input: HorizonCardsInput): {
     surfaceItems += surface;
     const interrupt = tiers.includes("interrupt");
     const needsYou = interrupt || surface > 0;
+    // Only sync PRs: what they hold is part of their own review.
+    const review = card.itemIds.length > 0 && !card.itemIds.some((id) => scopeOf.has(id));
     const missing = card.services
       .filter((s) => unread.has(s.service))
       .map((s) => s.service);
@@ -269,8 +273,8 @@ export function horizonCards(input: HorizonCardsInput): {
       ...card,
       needsYou,
       ...(interrupt ? { mark: "stopped" } : surface > 0 ? { mark: "needs-person" } : {}),
-      ...(needsYou ? { verb: verbOf(card.kind, card.token) } : {}),
-      text: cardText({ kind: card.kind, token: card.token, map }, card.services, needsYou, missing),
+      ...(needsYou ? { verb: verbOf(card.kind, card.token, review) } : {}),
+      text: cardText({ kind: card.kind, token: card.token, map }, card.services, needsYou, missing, review),
     };
   });
   const ordered = [...cards.filter((c) => c.needsYou), ...cards.filter((c) => !c.needsYou)];

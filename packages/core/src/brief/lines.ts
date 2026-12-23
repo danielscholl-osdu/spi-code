@@ -52,6 +52,8 @@ export interface TodayMember {
   blockedBy?: string;
   deadline?: TodayDeadline;
   evidence: ItemEvidence;
+  /** The library bump its sync PR holds, as "brings os-core-common 10.1.0". */
+  brings?: string;
   gate?: ProgramPrGate;
 }
 
@@ -198,6 +200,9 @@ function objectMove(
   const behind = !blocker && queued?.kind === "gate2" &&
     model.lines.find((line) => line.fork.id === fork)?.cascadePr?.pr.mergeState === "BEHIND" &&
     item.cls === "GATE";
+  const brings = queued?.kind === "gate1"
+    ? model.upstream.forks.find(({ service }) => service === item.scope)?.syncPr?.brings?.at(-1)
+    : undefined;
   const member: TodayMember = {
     id: item.id,
     ids,
@@ -214,6 +219,7 @@ function objectMove(
     ...(blocker ? { blockedBy: blocker.id } : {}),
     ...(deadline ? { deadline } : {}),
     evidence: itemEvidence(model, ids),
+    ...(brings ? { brings: `brings ${brings}` } : {}),
     ...(queued?.gate ? { gate: queued.gate } : {}),
   };
   return {

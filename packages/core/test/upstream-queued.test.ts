@@ -238,8 +238,8 @@ describe("Queued on 16 Nov", () => {
         "sync-run:search",
         "search",
         "10 commits",
-        "10 in PR #77 · os-core-common",
-        "1 failed, 1 to upgrade",
+        "10 in PR #77",
+        "1 failed, 1 to review",
         "run Sync Upstream",
         undefined,
       ],
@@ -258,8 +258,8 @@ describe("Queued on 16 Nov", () => {
         "gate1:unit",
         "unit",
         "9 commits",
-        "os-core-common",
-        "1 to upgrade",
+        "brings os-core-common 10.0.0",
+        "1 to review",
         "PR #50",
         undefined,
       ],
@@ -268,8 +268,8 @@ describe("Queued on 16 Nov", () => {
         "gate1:workflow",
         "workflow",
         "18 commits",
-        "os-core-common",
-        "1 to upgrade",
+        "brings os-core-common 10.0.0",
+        "1 to review",
         "PR #60",
         undefined,
       ],
@@ -278,8 +278,8 @@ describe("Queued on 16 Nov", () => {
         "gate1:crs-catalog",
         "crs-catalog",
         "9 commits",
-        "os-core-common",
-        "1 to upgrade",
+        "brings os-core-common 10.0.0",
+        "1 to review",
         "PR #54",
         undefined,
       ],
@@ -298,7 +298,6 @@ describe("Queued on 16 Nov", () => {
       "upstream:queued:search",
       "upstream:search",
       "gate1:search",
-      "radar:search",
     ]);
     expect(rowOf(stage, "crs-conversion").also?.map(({ label }) => label)).toEqual(["PR #41"]);
   });
@@ -329,7 +328,7 @@ describe("Queued on 16 Nov", () => {
   });
 
   const PRS = `${forkOf("search").repo}@pullRequests`;
-  const BOTH = ["sync-run:search", "1 failed, 1 to upgrade"] as const;
+  const BOTH = ["sync-run:search", "1 failed, 1 to review"] as const;
 
   it.each([
     [
@@ -381,7 +380,7 @@ describe("Queued on 16 Nov", () => {
       "59 commits · 5 forks",
       "2+ blocked, 5 to do",
       "gate1:search",
-      "1 to upgrade",
+      "1 to review",
       "10 commits",
       "search's runs, search's commit parents",
     ],
@@ -408,7 +407,7 @@ describe("Queued on 16 Nov", () => {
       "59 commits · 5 forks",
       "2+ blocked, 5 to do",
       "gate1:search",
-      "1 to upgrade",
+      "1 to review",
       "10 commits",
       "search's runs, search's commit parents",
     ],
@@ -450,7 +449,7 @@ describe("Queued on 16 Nov", () => {
       const row = rowOf(stage, "search");
       expect([row.id, pairs(row), what(row), marks(row)]).toEqual([id, status, commits, gaps]);
       expect([row.id, ...(row.ids ?? [])]).toEqual(
-        expect.arrayContaining(["sync-run:search", "gate1:search", "radar:search"]),
+        expect.arrayContaining(["sync-run:search", "gate1:search"]),
       );
       expect(drawn(stage, "moving")).toEqual(["moving | 7 forks | Upstream sync | 0 behind"]);
     },

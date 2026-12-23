@@ -30,6 +30,8 @@ const checkFact = z.object({
   id: z.number(),
   name: z.string(),
   workflow: z.string().optional(),
+  posted: z.literal(true).optional(),
+  description: z.string().optional(),
   runId: z.number().optional(),
   status: z.string(),
   conclusion: z.string().optional(),

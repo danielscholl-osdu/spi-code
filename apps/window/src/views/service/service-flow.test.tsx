@@ -138,7 +138,7 @@ it.each([
   const cell = (id: string) =>
     ["label", "value", "sub"].map((part) => text(`[data-station="${id}"] .fleet-${part}`));
   expect(cell("upstream")).toEqual(["Upstream", "Stopped", "retry in 22h"]);
-  expect(cell("sync")).toEqual(["Sync PR", "To upgrade", "PR #77"]);
+  expect(cell("sync")).toEqual(["Sync PR", "To review", "PR #77"]);
   expect(cell("integration")).toEqual(["Integration", "Didn't start", due]);
   expect(cell("main")).toEqual(["Main", "Passing", "PR #70 · 7d"]);
   expect(cell("environment")).toEqual(["Environment", "Ready", "v0.35.5 · 2 busy"]);

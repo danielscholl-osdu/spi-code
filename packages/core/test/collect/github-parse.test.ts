@@ -303,6 +303,75 @@ describe("open work", () => {
     expect(read("a".repeat(40))?.headAt).toBe("2026-10-08T00:05:00Z");
     expect(read("b".repeat(40))).not.toHaveProperty("headAt");
   });
+  test("a commit status is a check only when one of the repository's own runs posted it", () => {
+    const run = "https://github.com/Azure/osdu-spi-legal/actions/runs/51204224973";
+    const status = (state: string, targetUrl: string | null, description?: string) => ({
+      __typename: "StatusContext",
+      context: "Sync Build",
+      state,
+      targetUrl,
+      ...(description ? { description } : {}),
+    });
+    const checks = (...nodes: ReturnType<typeof status>[]) =>
+      parseRepo({
+        nameWithOwner: "Azure/osdu-spi-legal",
+        url: "https://github.com/Azure/osdu-spi-legal",
+        pullRequests: {
+          totalCount: 1,
+          nodes: [
+            {
+              number: 126,
+              title: "⬆️ Sync with upstream",
+              url: "https://github.com/Azure/osdu-spi-legal/pull/126",
+              createdAt: "2026-12-23T00:05:00Z",
+              updatedAt: "2026-12-23T00:09:00Z",
+              isDraft: false,
+              headRefName: "sync/upstream-20261223",
+              headRefOid: "a".repeat(40),
+              baseRefName: "fork_upstream",
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: "a".repeat(40),
+                      statusCheckRollup: { contexts: { totalCount: nodes.length, nodes } },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }).prs[0]?.checks;
+    const posted = {
+      id: 51204224973,
+      runId: 51204224973,
+      name: "Sync Build",
+      posted: true,
+      url: run,
+    };
+    expect(checks(status("FAILURE", run, "Generated upstream tree failed to build"))).toEqual([
+      {
+        ...posted,
+        status: "COMPLETED",
+        conclusion: "FAILURE",
+        description: "Generated upstream tree failed to build",
+      },
+    ]);
+    expect(checks(status("SUCCESS", run))).toEqual([
+      { ...posted, status: "COMPLETED", conclusion: "SUCCESS" },
+    ]);
+    expect(checks(status("ERROR", run))).toMatchObject([{ conclusion: "FAILURE" }]);
+    expect(checks(status("PENDING", run))).toEqual([{ ...posted, status: "IN_PROGRESS" }]);
+    expect(
+      checks(
+        status("FAILURE", null),
+        status("FAILURE", "https://ci.example.test/actions/runs/1"),
+        status("FAILURE", run.replace("osdu-spi-legal", "osdu-spi-file")),
+      ),
+    ).toEqual([]);
+  });
+
   test("a past pull request carries its update time when the read returned one", () => {
     const past = (updatedAt?: string) =>
       parseRepo({

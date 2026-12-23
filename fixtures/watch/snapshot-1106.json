@@ -8,7 +8,7 @@
       "state": "clear",
       "problems": []
     },
-    "headline": "Resolve the entitlements conflict. Unblock entitlements. 11 more causes below.",
+    "headline": "Resolve the entitlements conflict. Unblock entitlements. 10 more causes below.",
     "summary": "Entitlements has been stopped for 16 days. The environment is ready. 12 PRs are ready for review.",
     "lines": [
       {
@@ -138,17 +138,26 @@
       {
         "id": "waiting:toolchain:os-core-common",
         "section": "waiting",
-        "subject": "7 forks",
+        "subject": "8 forks",
         "headline": "Upstream changes need a toolchain upgrade",
         "what": "Upstream sync",
         "detail": "os-core-common",
         "status": [
           {
-            "n": 7,
+            "n": 8,
             "word": "to upgrade"
           }
         ],
-        "forks": ["legal", "file", "search", "schema", "crs-conversion", "unit", "workflow"],
+        "forks": [
+          "legal",
+          "file",
+          "search",
+          "indexer",
+          "schema",
+          "crs-conversion",
+          "unit",
+          "workflow"
+        ],
         "cause": "Queued upstream commits move the root pom to os-core-common 8.4.1-boot4-SNAPSHOT, os-core-common trusted-fix-java17-spring-boot-4-SNAPSHOT and os-core-common 8.5.0.",
         "effect": "17 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
         "steps": [],
@@ -254,6 +263,45 @@
             "effect": "6 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
             "steps": [
               "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
+            ],
+            "deadline": {
+              "at": "2026-11-07T00:00:00.000Z",
+              "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+            },
+            "evidence": {
+              "areas": [
+                "github",
+                "runs",
+                "approvals",
+                "lifecycle",
+                "details",
+                "upstream",
+                "radar",
+                "template",
+                "security"
+              ],
+              "attributed": "sweep",
+              "notRead": []
+            }
+          },
+          {
+            "id": "radar:indexer",
+            "ids": ["radar:indexer"],
+            "fork": "indexer",
+            "station": "upstream",
+            "home": "upstream",
+            "subject": "https://github.com/Azure/osdu-spi-indexer/blob/main/.github/upstream-filter.yml",
+            "primary": {
+              "label": "commit f9643b16",
+              "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
+              "kind": "commit"
+            },
+            "since": "2026-09-16T13:31:38.000+00:00",
+            "age": "51d",
+            "cause": "Queued upstream commits move the root pom to os-core-common 10.0.0.",
+            "effect": "2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+            "steps": [
+              "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it."
             ],
             "deadline": {
               "at": "2026-11-07T00:00:00.000Z",
@@ -410,107 +458,6 @@
             "effect": "7 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
             "steps": [
               "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it."
-            ],
-            "deadline": {
-              "at": "2026-11-07T00:00:00.000Z",
-              "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
-            },
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          }
-        ]
-      },
-      {
-        "id": "waiting:upgrade:os-core-common",
-        "section": "waiting",
-        "subject": "2 forks",
-        "headline": "Sync PR needs os-core-common upgraded on the fork first",
-        "what": "Sync PRs",
-        "detail": "os-core-common",
-        "status": [
-          {
-            "n": 2,
-            "word": "to upgrade"
-          }
-        ],
-        "forks": ["storage", "indexer"],
-        "cause": "The sync PRs carry upstream changes that require os-core-common on the fork.",
-        "effect": "The sync PRs wait for the fork's dependency upgrade.",
-        "steps": ["Upgrade os-core-common in the fork's pom.xml.", "Review and merge the sync PR."],
-        "deadline": {
-          "at": "2026-11-07T00:00:00.000Z",
-          "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
-        },
-        "age": "1d 13h",
-        "members": [
-          {
-            "id": "gate1:storage",
-            "ids": ["radar:storage", "gate1:storage"],
-            "fork": "storage",
-            "station": "sync",
-            "home": "line",
-            "subject": "https://github.com/Azure/osdu-spi-storage/pull/58",
-            "primary": {
-              "label": "PR #58",
-              "url": "https://github.com/Azure/osdu-spi-storage/pull/58",
-              "kind": "pr"
-            },
-            "since": "2026-11-05T00:29:19Z",
-            "age": "1d 13h",
-            "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0.",
-            "effect": "11 upstream commits wait on this PR.",
-            "steps": [
-              "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
-              "Review the sync PR on GitHub and merge it."
-            ],
-            "evidence": {
-              "areas": [
-                "github",
-                "runs",
-                "approvals",
-                "lifecycle",
-                "details",
-                "upstream",
-                "radar",
-                "template",
-                "security"
-              ],
-              "attributed": "sweep",
-              "notRead": []
-            }
-          },
-          {
-            "id": "gate1:indexer",
-            "ids": ["radar:indexer", "gate1:indexer"],
-            "fork": "indexer",
-            "station": "sync",
-            "home": "line",
-            "subject": "https://github.com/Azure/osdu-spi-indexer/pull/58",
-            "primary": {
-              "label": "PR #58",
-              "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
-              "kind": "pr"
-            },
-            "since": "2026-11-05T00:33:17Z",
-            "age": "1d 13h",
-            "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0.",
-            "effect": "25 upstream commits wait on this PR.",
-            "steps": [
-              "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
-              "Review the sync PR on GitHub and merge it."
             ],
             "deadline": {
               "at": "2026-11-07T00:00:00.000Z",
@@ -710,19 +657,19 @@
       {
         "id": "waiting:sync-review",
         "section": "waiting",
-        "subject": "indexer-queue",
+        "subject": "3 forks",
         "headline": "Sync PR to review",
-        "what": "Sync PR",
+        "what": "Sync PRs",
         "status": [
           {
-            "n": 1,
+            "n": 3,
             "word": "to review"
           }
         ],
-        "forks": ["indexer-queue"],
+        "forks": ["indexer-queue", "storage", "indexer"],
         "cause": "Sync PR #58 waits for review.",
         "effect": "3 upstream commits wait on this PR.",
-        "steps": ["Review the sync PR on GitHub and merge it."],
+        "steps": [],
         "age": "1d 13h",
         "members": [
           {
@@ -747,6 +694,54 @@
               "attributed": "item",
               "notRead": []
             }
+          },
+          {
+            "id": "gate1:storage",
+            "ids": ["gate1:storage"],
+            "fork": "storage",
+            "station": "sync",
+            "home": "line",
+            "subject": "https://github.com/Azure/osdu-spi-storage/pull/58",
+            "primary": {
+              "label": "PR #58",
+              "url": "https://github.com/Azure/osdu-spi-storage/pull/58",
+              "kind": "pr"
+            },
+            "since": "2026-11-05T00:29:19Z",
+            "age": "1d 13h",
+            "cause": "Sync PR #58 waits for review.",
+            "effect": "11 upstream commits wait on this PR.",
+            "steps": ["Review the sync PR on GitHub and merge it."],
+            "evidence": {
+              "areas": ["github", "upstream"],
+              "attributed": "item",
+              "notRead": []
+            },
+            "brings": "brings os-core-common 8.5.0"
+          },
+          {
+            "id": "gate1:indexer",
+            "ids": ["gate1:indexer"],
+            "fork": "indexer",
+            "station": "sync",
+            "home": "line",
+            "subject": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+            "primary": {
+              "label": "PR #58",
+              "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+              "kind": "pr"
+            },
+            "since": "2026-11-05T00:33:17Z",
+            "age": "1d 13h",
+            "cause": "Sync PR #58 waits for review.",
+            "effect": "25 upstream commits wait on this PR.",
+            "steps": ["Review the sync PR on GitHub and merge it."],
+            "evidence": {
+              "areas": ["github", "upstream"],
+              "attributed": "item",
+              "notRead": []
+            },
+            "brings": "brings os-core-common 8.5.0"
           }
         ]
       },
@@ -1938,8 +1933,22 @@
           "place": "upstream",
           "time": "2026-11-07T00:00:00.000Z",
           "at": "2026-11-07T00:00:00.000Z",
-          "count": 7,
-          "names": ["legal", "schema", "file", "search", "workflow", "unit", "crs-conversion"],
+          "count": 13,
+          "names": [
+            "partition",
+            "entitlements",
+            "legal",
+            "schema",
+            "file",
+            "storage",
+            "indexer",
+            "search",
+            "workflow",
+            "indexer-queue",
+            "unit",
+            "crs-catalog",
+            "crs-conversion"
+          ],
           "noun": "Upstream sync",
           "station": "upstream"
         },
@@ -2141,27 +2150,22 @@
         "rung": 1,
         "cls": "TOOLCHAIN",
         "scope": "indexer",
-        "title": "Sync PR #58 and the next sync carry os-core-common 8.5.0",
-        "sub": "23 commits in sync PR #58 · 2 more at 2026-11-07T00:00:00.000Z",
-        "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0.",
-        "effect": "23 commits wait in sync PR #58; 2 more reach the fork at the 2026-11-07T00:00:00.000Z sync.",
-        "next": "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
+        "title": "Next sync carries os-core-common 10.0.0",
+        "sub": "2 commits queued · syncs at 2026-11-07T00:00:00.000Z",
+        "cause": "Queued upstream commits move the root pom to os-core-common 10.0.0.",
+        "effect": "2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+        "next": "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
         "verb": "Absorb toolchain",
         "evidence": [
           {
-            "label": "commit 7749dc4b",
-            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
-            "kind": "commit"
-          },
-          {
-            "label": "run",
+            "label": "commit f9643b16",
             "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
             "kind": "commit"
           }
         ],
         "age": "51d",
         "actor": "operator",
-        "subject": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+        "subject": "https://github.com/Azure/osdu-spi-indexer/blob/main/.github/upstream-filter.yml",
         "attention": "surface",
         "due": {
           "at": "2026-11-07T00:00:00.000Z",
@@ -2244,32 +2248,6 @@
           "at": "2026-11-07T00:00:00.000Z",
           "before": "next sync"
         },
-        "owned": false
-      },
-      {
-        "id": "radar:storage",
-        "ids": ["radar:storage"],
-        "origin": "upstream",
-        "rung": 1,
-        "cls": "TOOLCHAIN",
-        "scope": "storage",
-        "title": "Sync PR #58 carries os-core-common 8.5.0",
-        "sub": "11 commits in sync PR #58",
-        "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0.",
-        "effect": "11 commits wait in sync PR #58 and reach the fork when it merges.",
-        "next": "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
-        "verb": "Absorb toolchain",
-        "evidence": [
-          {
-            "label": "commit 9acda5e5",
-            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
-            "kind": "commit"
-          }
-        ],
-        "age": "41d",
-        "actor": "operator",
-        "subject": "https://github.com/Azure/osdu-spi-storage/pull/58",
-        "attention": "surface",
         "owned": false
       },
       {
@@ -2613,7 +2591,7 @@
         "id": "toolchain:os-core-common 8.5.0",
         "kind": "toolchain",
         "title": "os-core-common 8.5.0",
-        "sub": "held: partition and legal · queued: schema, file, storage, indexer, search, workflow, unit and crs-conversion",
+        "sub": "held: partition and legal · queued: schema, file, search, workflow, unit and crs-conversion · in sync PRs: storage and indexer",
         "certain": [
           {
             "fork": "partition",
@@ -2637,13 +2615,13 @@
           },
           {
             "fork": "storage",
-            "state": "queued · syncs at 2026-11-07T00:00:00.000Z",
-            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d"
+            "state": "in sync PR #58",
+            "url": "https://github.com/Azure/osdu-spi-storage/pull/58"
           },
           {
             "fork": "indexer",
-            "state": "queued · syncs at 2026-11-07T00:00:00.000Z",
-            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918"
+            "state": "in sync PR #58",
+            "url": "https://github.com/Azure/osdu-spi-indexer/pull/58"
           },
           {
             "fork": "search",
@@ -3081,9 +3059,7 @@
           "mark": "needs-person",
           "verb": "Absorb",
           "itemIds": [
-            "radar:indexer",
             "radar:schema",
-            "radar:storage",
             "radar:unit",
             "radar:workflow",
             "radar:search",
@@ -3092,6 +3068,64 @@
             "gate1:storage"
           ],
           "text": "os-core-common 8.5.0: in sync PRs on storage; at the next sync on legal, schema, file, search, workflow, unit and crs-conversion; won't land on partition; stage not proven on indexer. Absorb it on the fork first. Not fully read on partition, schema, file, storage, search, unit and crs-conversion."
+        },
+        {
+          "id": "toolchain:os-core-common 10.0.0",
+          "kind": "toolchain",
+          "token": "os-core-common 10.0.0",
+          "services": [
+            {
+              "service": "schema",
+              "stage": "queued",
+              "at": "2026-11-07T00:00:00.000Z"
+            },
+            {
+              "service": "indexer",
+              "stage": "unknown"
+            },
+            {
+              "service": "unit",
+              "stage": "queued",
+              "at": "2026-11-07T00:00:00.000Z"
+            },
+            {
+              "service": "partition",
+              "stage": "upstream"
+            },
+            {
+              "service": "legal",
+              "stage": "upstream"
+            },
+            {
+              "service": "file",
+              "stage": "upstream"
+            },
+            {
+              "service": "storage",
+              "stage": "upstream"
+            },
+            {
+              "service": "search",
+              "stage": "upstream"
+            },
+            {
+              "service": "workflow",
+              "stage": "upstream"
+            },
+            {
+              "service": "crs-catalog",
+              "stage": "upstream"
+            },
+            {
+              "service": "crs-conversion",
+              "stage": "upstream"
+            }
+          ],
+          "needsYou": true,
+          "mark": "needs-person",
+          "verb": "Absorb",
+          "itemIds": ["radar:indexer"],
+          "text": "os-core-common 10.0.0: at the next sync on schema and unit; in open upstream MRs for partition, legal, file, storage, search, workflow, crs-catalog and crs-conversion; stage not proven on indexer. Absorb it on the fork first. Not fully read on schema, unit, partition, file, storage, search, crs-catalog and crs-conversion."
         },
         {
           "id": "toolchain:os-core-common 8.4.1-boot4-SNAPSHOT",
@@ -3191,62 +3225,6 @@
           "text": "os-core-common 9.4.0: won't land on partition. Not fully read on partition."
         },
         {
-          "id": "toolchain:os-core-common 10.0.0",
-          "kind": "toolchain",
-          "token": "os-core-common 10.0.0",
-          "services": [
-            {
-              "service": "schema",
-              "stage": "queued",
-              "at": "2026-11-07T00:00:00.000Z"
-            },
-            {
-              "service": "indexer",
-              "stage": "unknown"
-            },
-            {
-              "service": "unit",
-              "stage": "queued",
-              "at": "2026-11-07T00:00:00.000Z"
-            },
-            {
-              "service": "partition",
-              "stage": "upstream"
-            },
-            {
-              "service": "legal",
-              "stage": "upstream"
-            },
-            {
-              "service": "file",
-              "stage": "upstream"
-            },
-            {
-              "service": "storage",
-              "stage": "upstream"
-            },
-            {
-              "service": "search",
-              "stage": "upstream"
-            },
-            {
-              "service": "workflow",
-              "stage": "upstream"
-            },
-            {
-              "service": "crs-catalog",
-              "stage": "upstream"
-            },
-            {
-              "service": "crs-conversion",
-              "stage": "upstream"
-            }
-          ],
-          "needsYou": false,
-          "itemIds": [],
-          "text": "os-core-common 10.0.0: at the next sync on schema and unit; in open upstream MRs for partition, legal, file, storage, search, workflow, crs-catalog and crs-conversion; stage not proven on indexer. Not fully read on schema, unit, partition, file, storage, search, crs-catalog and crs-conversion."
-        },
-        {
           "id": "toolchain:os-core-common trusted-fix-java17-spring-boot-4-SNAPSHOT",
           "kind": "toolchain",
           "token": "os-core-common trusted-fix-java17-spring-boot-4-SNAPSHOT",
@@ -3263,10 +3241,10 @@
         }
       ],
       "counts": {
-        "needYouCards": 5,
-        "toWatchCards": 3,
-        "surfaceItems": 13,
-        "text": "5 need you before they land · 3 to watch"
+        "needYouCards": 6,
+        "toWatchCards": 2,
+        "surfaceItems": 12,
+        "text": "6 need you before they land · 2 to watch"
       },
       "owed": {
         "itemIds": ["port:unit"],
@@ -9584,7 +9562,7 @@
       "first": "repo:osdu-spi"
     },
     "verdict": {
-      "text": "1 thing needs you; 1 fork is stopped; 5 upstream changes need you before they land. Run approvals, the upstream radar and security alerts weren't read this sweep.",
+      "text": "1 thing needs you; 1 fork is stopped; 6 upstream changes need you before they land. Run approvals, the upstream radar and security alerts weren't read this sweep.",
       "mark": "stopped"
     },
     "since": {
@@ -10903,7 +10881,7 @@
         "kind": "upstream"
       },
       "content": {
-        "headline": "At 2026-11-07T00:00:00.000Z, 65 commits reach 8 forks. 13 need you first.",
+        "headline": "At 2026-11-07T00:00:00.000Z, 65 commits reach 8 forks. 12 need you first.",
         "qualifier": "GitLab truncated the upstream diffs for 6 services and the reads failed for 3 services, so a toolchain move could be missing.",
         "tiles": [
           {
@@ -11057,10 +11035,9 @@
               "radar:indexer",
               "radar:schema",
               "radar:search",
-              "radar:storage",
+              "gate1:storage",
               "radar:unit",
-              "radar:workflow",
-              "gate1:storage"
+              "radar:workflow"
             ],
             "origin": "upstream",
             "rung": 2,
@@ -11084,12 +11061,7 @@
                 "kind": "commit"
               },
               {
-                "label": "commit 7749dc4b",
-                "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
-                "kind": "commit"
-              },
-              {
-                "label": "run",
+                "label": "commit f9643b16",
                 "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
                 "kind": "commit"
               },
@@ -11109,9 +11081,9 @@
                 "kind": "commit"
               },
               {
-                "label": "commit 9acda5e5",
-                "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
-                "kind": "commit"
+                "label": "PR #58",
+                "url": "https://github.com/Azure/osdu-spi-storage/pull/58",
+                "kind": "pr"
               },
               {
                 "label": "commit 3a69766c",
@@ -11792,33 +11764,6 @@
         ],
         "items": [
           {
-            "id": "radar:storage",
-            "ids": ["radar:storage"],
-            "origin": "upstream",
-            "rung": 1,
-            "cls": "TOOLCHAIN",
-            "scope": "storage",
-            "title": "Sync PR #58 carries os-core-common 8.5.0",
-            "sub": "11 commits in sync PR #58",
-            "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0.",
-            "effect": "11 commits wait in sync PR #58 and reach the fork when it merges.",
-            "next": "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
-            "verb": "Absorb toolchain",
-            "evidence": [
-              {
-                "label": "commit 9acda5e5",
-                "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
-                "kind": "commit"
-              }
-            ],
-            "age": "41d",
-            "actor": "operator",
-            "subject": "https://github.com/Azure/osdu-spi-storage/pull/58",
-            "attention": "surface",
-            "owned": false,
-            "group": "Needs a decision"
-          },
-          {
             "id": "gate1:storage",
             "ids": ["gate1:storage"],
             "origin": "upstream",
@@ -11899,27 +11844,22 @@
             "rung": 1,
             "cls": "TOOLCHAIN",
             "scope": "indexer",
-            "title": "Sync PR #58 and the next sync carry os-core-common 8.5.0",
-            "sub": "23 commits in sync PR #58 · 2 more at 2026-11-07T00:00:00.000Z",
-            "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0.",
-            "effect": "23 commits wait in sync PR #58; 2 more reach the fork at the 2026-11-07T00:00:00.000Z sync.",
-            "next": "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
+            "title": "Next sync carries os-core-common 10.0.0",
+            "sub": "2 commits queued · syncs at 2026-11-07T00:00:00.000Z",
+            "cause": "Queued upstream commits move the root pom to os-core-common 10.0.0.",
+            "effect": "2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+            "next": "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
             "verb": "Absorb toolchain",
             "evidence": [
               {
-                "label": "commit 7749dc4b",
-                "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
-                "kind": "commit"
-              },
-              {
-                "label": "run",
+                "label": "commit f9643b16",
                 "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
                 "kind": "commit"
               }
             ],
             "age": "51d",
             "actor": "operator",
-            "subject": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+            "subject": "https://github.com/Azure/osdu-spi-indexer/blob/main/.github/upstream-filter.yml",
             "attention": "surface",
             "due": {
               "at": "2026-11-07T00:00:00.000Z",
@@ -29499,28 +29439,20 @@
           {
             "id": "gate1:storage",
             "section": "waiting",
-            "headline": "Sync PR needs os-core-common upgraded on the fork first",
-            "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0.",
+            "headline": "Sync PR to review",
+            "cause": "Sync PR #58 waits for review.",
             "effect": "11 upstream commits wait on this PR.",
-            "steps": [
-              "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
-              "Review the sync PR on GitHub and merge it."
-            ],
+            "steps": ["Review the sync PR on GitHub and merge it."],
             "links": [
               {
                 "label": "PR #58",
                 "url": "https://github.com/Azure/osdu-spi-storage/pull/58",
                 "kind": "pr"
-              },
-              {
-                "label": "commit 9acda5e5",
-                "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
-                "kind": "commit"
               }
             ],
             "since": "2026-11-05T00:29:19Z",
             "age": "1d 13h",
-            "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58. Review the sync PR on GitHub and merge it."
+            "next": "Review the sync PR on GitHub and merge it."
           },
           {
             "id": "rollout:storage",
@@ -29584,7 +29516,7 @@
           },
           {
             "id": "sync",
-            "value": "To upgrade",
+            "value": "To review",
             "tone": "warn",
             "sub": [
               {
@@ -29710,7 +29642,7 @@
                         "n": 1,
                         "atLeast": false
                       },
-                      "word": "to upgrade"
+                      "word": "to review"
                     }
                   ],
                   "link": {
@@ -29720,48 +29652,13 @@
                   },
                   "at": "2026-11-05T00:29:19Z",
                   "age": "1d 13h",
-                  "groups": [
-                    {
-                      "id": "needs",
-                      "label": "Needs action",
-                      "tone": "warn",
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "items": [
-                        {
-                          "id": "radar:storage",
-                          "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 9acda5e5",
-                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
-                            "kind": "commit"
-                          },
-                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerability fixes",
-                          "detail": "os-core-common 8.5.0"
-                        }
-                      ]
-                    },
-                    {
-                      "id": "then",
-                      "items": [
-                        {
-                          "id": "then",
-                          "lead": "Then",
-                          "title": "Review the sync PR on GitHub and merge it."
-                        }
-                      ]
-                    }
-                  ],
                   "part": "Sync PR",
                   "what": "11 commits",
                   "notes": [
                     {
-                      "text": "os-core-common 8.5.0"
+                      "text": "brings os-core-common 8.5.0"
                     }
                   ],
-                  "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
                   "item": "gate1:storage",
                   "tabs": ["upstream"]
                 },
@@ -29983,7 +29880,7 @@
                         "n": 1,
                         "atLeast": false
                       },
-                      "word": "to upgrade"
+                      "word": "to review"
                     }
                   ],
                   "link": {
@@ -29993,45 +29890,11 @@
                   },
                   "at": "2026-11-05T00:29:19Z",
                   "age": "1d 13h",
-                  "groups": [
-                    {
-                      "id": "needs",
-                      "label": "Needs action",
-                      "tone": "warn",
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "items": [
-                        {
-                          "id": "radar:storage",
-                          "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 9acda5e5",
-                            "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d",
-                            "kind": "commit"
-                          },
-                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerability fixes",
-                          "detail": "os-core-common 8.5.0"
-                        }
-                      ]
-                    },
-                    {
-                      "id": "then",
-                      "items": [
-                        {
-                          "id": "then",
-                          "lead": "Then",
-                          "title": "Review the sync PR on GitHub and merge it."
-                        }
-                      ]
-                    }
-                  ],
                   "part": "Sync PR",
                   "what": "Sync with upstream 21ac469f (Updated)",
                   "notes": [
                     {
-                      "text": "os-core-common 8.5.0"
+                      "text": "brings os-core-common 8.5.0"
                     }
                   ],
                   "item": "gate1:storage",
@@ -31237,7 +31100,6 @@
               "rows": [
                 {
                   "id": "gate1:storage",
-                  "ids": ["radar:storage"],
                   "icon": "syncPr",
                   "tone": "warn",
                   "status": [
@@ -31246,7 +31108,7 @@
                         "n": 1,
                         "atLeast": false
                       },
-                      "word": "to upgrade"
+                      "word": "to review"
                     }
                   ],
                   "gaps": [
@@ -31262,29 +31124,16 @@
                   },
                   "at": "2026-11-05T00:29:19Z",
                   "age": "1d 13h",
-                  "groups": [
-                    {
-                      "id": "then",
-                      "items": [
-                        {
-                          "id": "then",
-                          "lead": "Then",
-                          "title": "Review the sync PR on GitHub and merge it."
-                        }
-                      ]
-                    }
-                  ],
                   "part": "Sync PR",
                   "what": "Sync with upstream 21ac469f (Updated)",
                   "notes": [
                     {
-                      "text": "os-core-common 8.5.0"
+                      "text": "brings os-core-common 8.5.0"
                     },
                     {
                       "text": "commits not read"
                     }
                   ],
-                  "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
                   "item": "gate1:storage"
                 }
               ]
@@ -32227,7 +32076,7 @@
                 "skipped": 2,
                 "failed": []
               },
-              "gate": "Sync PR needs os-core-common upgraded on the fork first",
+              "gate": "Sync PR to review",
               "waiting": true,
               "carries": "11 commits"
             },
@@ -33065,7 +32914,8 @@
             "state": "waiting-on-clock",
             "word": "25 behind",
             "line": "next sync Sat 00:00",
-            "nextAt": "2026-11-07T00:00:00.000Z"
+            "nextAt": "2026-11-07T00:00:00.000Z",
+            "row": "radar:indexer"
           },
           {
             "id": "sync",
@@ -33132,35 +32982,42 @@
         "openPrTotal": 3,
         "overview": [
           {
+            "id": "radar:indexer",
+            "section": "waiting",
+            "headline": "Upstream changes need a toolchain upgrade",
+            "cause": "Queued upstream commits move the root pom to os-core-common 10.0.0.",
+            "effect": "2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+            "steps": [
+              "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it."
+            ],
+            "links": [
+              {
+                "label": "commit f9643b16",
+                "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
+                "kind": "commit"
+              }
+            ],
+            "since": "2026-09-16T13:31:38.000+00:00",
+            "age": "51d",
+            "next": "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it."
+          },
+          {
             "id": "gate1:indexer",
             "section": "waiting",
-            "headline": "Sync PR needs os-core-common upgraded on the fork first",
-            "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0.",
+            "headline": "Sync PR to review",
+            "cause": "Sync PR #58 waits for review.",
             "effect": "25 upstream commits wait on this PR.",
-            "steps": [
-              "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
-              "Review the sync PR on GitHub and merge it."
-            ],
+            "steps": ["Review the sync PR on GitHub and merge it."],
             "links": [
               {
                 "label": "PR #58",
                 "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
                 "kind": "pr"
-              },
-              {
-                "label": "commit 7749dc4b",
-                "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
-                "kind": "commit"
-              },
-              {
-                "label": "run",
-                "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
-                "kind": "commit"
               }
             ],
             "since": "2026-11-05T00:33:17Z",
             "age": "1d 13h",
-            "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58. Review the sync PR on GitHub and merge it."
+            "next": "Review the sync PR on GitHub and merge it."
           },
           {
             "id": "rollout:indexer",
@@ -33232,7 +33089,7 @@
         ],
         "mark": {
           "kind": "count",
-          "count": 1,
+          "count": 2,
           "tone": "warning"
         }
       },
@@ -33242,6 +33099,7 @@
           {
             "id": "upstream",
             "value": "25 behind",
+            "tone": "warn",
             "sub": [
               {
                 "text": "sync",
@@ -33250,13 +33108,13 @@
               }
             ],
             "target": {
-              "kind": "tab",
-              "id": "upstream"
+              "kind": "row",
+              "id": "radar:indexer"
             }
           },
           {
             "id": "sync",
-            "value": "To upgrade",
+            "value": "To review",
             "tone": "warn",
             "sub": [
               {
@@ -33352,7 +33210,7 @@
             "atLeast": false
           },
           "todo": {
-            "n": 1,
+            "n": 2,
             "atLeast": true
           }
         },
@@ -33373,8 +33231,8 @@
               "label": "To do",
               "rows": [
                 {
-                  "id": "gate1:indexer",
-                  "icon": "syncPr",
+                  "id": "radar:indexer",
+                  "icon": "upstream",
                   "tone": "warn",
                   "status": [
                     {
@@ -33386,12 +33244,12 @@
                     }
                   ],
                   "link": {
-                    "label": "PR #58",
-                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
-                    "kind": "pr"
+                    "label": "commit f9643b16",
+                    "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
+                    "kind": "commit"
                   },
-                  "at": "2026-11-05T00:33:17Z",
-                  "age": "1d 13h",
+                  "at": "2026-09-16T13:31:38.000+00:00",
+                  "age": "51d",
                   "deadline": {
                     "at": "2026-11-07T00:00:00.000Z",
                     "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
@@ -33409,43 +33267,52 @@
                         {
                           "id": "radar:indexer",
                           "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 7749dc4b",
-                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
-                            "kind": "commit"
-                          },
-                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
-                          "detail": "os-core-common 8.5.0"
-                        }
-                      ]
-                    },
-                    {
-                      "id": "then",
-                      "items": [
-                        {
-                          "id": "then",
-                          "lead": "Then",
-                          "title": "Review the sync PR on GitHub and merge it."
+                          "title": "M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation)",
+                          "detail": "os-core-common 10.0.0"
                         }
                       ]
                     }
                   ],
+                  "rest": "Queued upstream commits move the root pom to os-core-common 10.0.0. 2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 10.0.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:indexer",
+                  "tabs": ["upstream"]
+                },
+                {
+                  "id": "gate1:indexer",
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
+                    }
+                  ],
+                  "link": {
+                    "label": "PR #58",
+                    "url": "https://github.com/Azure/osdu-spi-indexer/pull/58",
+                    "kind": "pr"
+                  },
+                  "at": "2026-11-05T00:33:17Z",
+                  "age": "1d 13h",
                   "rest": "25 upstream commits wait on this PR.",
-                  "also": [
-                    {
-                      "label": "commit f9643b16",
-                      "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
-                      "kind": "commit"
-                    }
-                  ],
                   "part": "Sync PR",
                   "what": "23 commits",
                   "notes": [
                     {
-                      "text": "os-core-common 8.5.0"
+                      "text": "brings os-core-common 8.5.0"
                     }
                   ],
-                  "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
                   "item": "gate1:indexer",
                   "tabs": ["upstream"]
                 },
@@ -33710,7 +33577,7 @@
                         "n": 1,
                         "atLeast": false
                       },
-                      "word": "to upgrade"
+                      "word": "to review"
                     }
                   ],
                   "link": {
@@ -33720,57 +33587,12 @@
                   },
                   "at": "2026-11-05T00:33:17Z",
                   "age": "1d 13h",
-                  "deadline": {
-                    "at": "2026-11-07T00:00:00.000Z",
-                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
-                  },
-                  "groups": [
-                    {
-                      "id": "needs",
-                      "label": "Needs action",
-                      "tone": "warn",
-                      "count": {
-                        "n": 1,
-                        "atLeast": false
-                      },
-                      "items": [
-                        {
-                          "id": "radar:indexer",
-                          "lead": "To upgrade",
-                          "link": {
-                            "label": "commit 7749dc4b",
-                            "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918",
-                            "kind": "commit"
-                          },
-                          "title": "Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities",
-                          "detail": "os-core-common 8.5.0"
-                        }
-                      ]
-                    },
-                    {
-                      "id": "then",
-                      "items": [
-                        {
-                          "id": "then",
-                          "lead": "Then",
-                          "title": "Review the sync PR on GitHub and merge it."
-                        }
-                      ]
-                    }
-                  ],
                   "rest": "25 upstream commits wait on this PR.",
-                  "also": [
-                    {
-                      "label": "commit f9643b16",
-                      "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
-                      "kind": "commit"
-                    }
-                  ],
                   "part": "Sync PR",
                   "what": "Sync with upstream f3342aa8",
                   "notes": [
                     {
-                      "text": "os-core-common 8.5.0"
+                      "text": "brings os-core-common 8.5.0"
                     }
                   ],
                   "item": "gate1:indexer",
@@ -34917,7 +34739,7 @@
               "atLeast": false
             },
             "todo": {
-              "n": 1,
+              "n": 2,
               "atLeast": true
             },
             "queued": {
@@ -34931,9 +34753,8 @@
               "label": "To do",
               "rows": [
                 {
-                  "id": "gate1:indexer",
-                  "ids": ["radar:indexer"],
-                  "icon": "syncPr",
+                  "id": "radar:indexer",
+                  "icon": "upstream",
                   "tone": "warn",
                   "status": [
                     {
@@ -34942,6 +34763,41 @@
                         "atLeast": false
                       },
                       "word": "to upgrade"
+                    }
+                  ],
+                  "link": {
+                    "label": "commit f9643b16",
+                    "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
+                    "kind": "commit"
+                  },
+                  "at": "2026-09-16T13:31:38.000+00:00",
+                  "age": "51d",
+                  "deadline": {
+                    "at": "2026-11-07T00:00:00.000Z",
+                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
+                  },
+                  "rest": "Queued upstream commits move the root pom to os-core-common 10.0.0. 2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+                  "part": "Upstream sync",
+                  "what": "Upstream changes need a toolchain upgrade",
+                  "notes": [
+                    {
+                      "text": "os-core-common 10.0.0"
+                    }
+                  ],
+                  "next": "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
+                  "item": "radar:indexer"
+                },
+                {
+                  "id": "gate1:indexer",
+                  "icon": "syncPr",
+                  "tone": "warn",
+                  "status": [
+                    {
+                      "count": {
+                        "n": 1,
+                        "atLeast": false
+                      },
+                      "word": "to review"
                     }
                   ],
                   "gaps": [
@@ -34957,41 +34813,17 @@
                   },
                   "at": "2026-11-05T00:33:17Z",
                   "age": "1d 13h",
-                  "deadline": {
-                    "at": "2026-11-07T00:00:00.000Z",
-                    "reason": "Before the next upstream sync, 2026-11-07T00:00:00.000Z"
-                  },
-                  "groups": [
-                    {
-                      "id": "then",
-                      "items": [
-                        {
-                          "id": "then",
-                          "lead": "Then",
-                          "title": "Review the sync PR on GitHub and merge it."
-                        }
-                      ]
-                    }
-                  ],
                   "rest": "25 upstream commits wait on this PR.",
-                  "also": [
-                    {
-                      "label": "commit f9643b16",
-                      "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/f9643b164cf5eb0994df18a6d30ddcd37738d245",
-                      "kind": "commit"
-                    }
-                  ],
                   "part": "Sync PR",
                   "what": "Sync with upstream f3342aa8",
                   "notes": [
                     {
-                      "text": "os-core-common 8.5.0"
+                      "text": "brings os-core-common 8.5.0"
                     },
                     {
                       "text": "commits not read"
                     }
                   ],
-                  "next": "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.",
                   "item": "gate1:indexer"
                 }
               ]
@@ -35778,7 +35610,7 @@
                 "skipped": 2,
                 "failed": []
               },
-              "gate": "Sync PR needs os-core-common upgraded on the fork first",
+              "gate": "Sync PR to review",
               "waiting": true,
               "carries": "23 commits"
             },
@@ -56617,9 +56449,8 @@
                     "radar:schema",
                     "radar:file",
                     "gate1:storage",
-                    "radar:storage",
-                    "gate1:indexer",
                     "radar:indexer",
+                    "gate1:indexer",
                     "radar:search",
                     "radar:workflow",
                     "gate1:indexer-queue",
@@ -56981,9 +56812,8 @@
                     "radar:schema",
                     "radar:file",
                     "gate1:storage",
-                    "radar:storage",
-                    "gate1:indexer",
                     "radar:indexer",
+                    "gate1:indexer",
                     "radar:search",
                     "radar:workflow",
                     "gate1:indexer-queue",
@@ -63091,18 +62921,8 @@
     },
     {
       "path": "/briefing/rest/7",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
+      "areas": ["github", "upstream"],
+      "attributed": "item"
     },
     {
       "path": "/briefing/rest/8",
@@ -63116,11 +62936,6 @@
     },
     {
       "path": "/briefing/rest/10",
-      "areas": ["github", "upstream"],
-      "attributed": "item"
-    },
-    {
-      "path": "/briefing/rest/11",
       "areas": [
         "github",
         "runs",
@@ -63135,7 +62950,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/rest/12",
+      "path": "/briefing/rest/11",
       "areas": [
         "github",
         "runs",
@@ -63330,6 +63145,21 @@
       "attributed": "sweep"
     },
     {
+      "path": "/briefing/lines/2/members/7",
+      "areas": [
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
+    },
+    {
       "path": "/briefing/lines/3",
       "areas": [
         "github",
@@ -63346,21 +63176,6 @@
     },
     {
       "path": "/briefing/lines/3/members/0",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/3/members/1",
       "areas": [
         "github",
         "runs",
@@ -63436,46 +63251,41 @@
     },
     {
       "path": "/briefing/lines/6",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
+      "areas": ["github", "upstream"],
+      "attributed": "item"
     },
     {
       "path": "/briefing/lines/6/members/0",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
+      "areas": ["github", "upstream"],
+      "attributed": "item"
+    },
+    {
+      "path": "/briefing/lines/6/members/1",
+      "areas": ["github", "upstream"],
+      "attributed": "item"
+    },
+    {
+      "path": "/briefing/lines/6/members/2",
+      "areas": ["github", "upstream"],
+      "attributed": "item"
     },
     {
       "path": "/briefing/lines/7",
-      "areas": ["github", "upstream"],
-      "attributed": "item"
+      "areas": [
+        "github",
+        "runs",
+        "approvals",
+        "lifecycle",
+        "details",
+        "upstream",
+        "radar",
+        "template",
+        "security"
+      ],
+      "attributed": "sweep"
     },
     {
       "path": "/briefing/lines/7/members/0",
-      "areas": ["github", "upstream"],
-      "attributed": "item"
-    },
-    {
-      "path": "/briefing/lines/8",
       "areas": [
         "github",
         "runs",
@@ -63490,7 +63300,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/0",
+      "path": "/briefing/lines/7/members/1",
       "areas": [
         "github",
         "runs",
@@ -63505,7 +63315,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/1",
+      "path": "/briefing/lines/7/members/2",
       "areas": [
         "github",
         "runs",
@@ -63520,7 +63330,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/2",
+      "path": "/briefing/lines/7/members/3",
       "areas": [
         "github",
         "runs",
@@ -63535,7 +63345,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/3",
+      "path": "/briefing/lines/7/members/4",
       "areas": [
         "github",
         "runs",
@@ -63550,7 +63360,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/4",
+      "path": "/briefing/lines/7/members/5",
       "areas": [
         "github",
         "runs",
@@ -63565,7 +63375,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/5",
+      "path": "/briefing/lines/7/members/6",
       "areas": [
         "github",
         "runs",
@@ -63580,7 +63390,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/6",
+      "path": "/briefing/lines/7/members/7",
       "areas": [
         "github",
         "runs",
@@ -63595,7 +63405,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/7",
+      "path": "/briefing/lines/7/members/8",
       "areas": [
         "github",
         "runs",
@@ -63610,7 +63420,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/8",
+      "path": "/briefing/lines/7/members/9",
       "areas": [
         "github",
         "runs",
@@ -63625,7 +63435,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/9",
+      "path": "/briefing/lines/7/members/10",
       "areas": [
         "github",
         "runs",
@@ -63640,7 +63450,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/10",
+      "path": "/briefing/lines/7/members/11",
       "areas": [
         "github",
         "runs",
@@ -63655,22 +63465,7 @@
       "attributed": "sweep"
     },
     {
-      "path": "/briefing/lines/8/members/11",
-      "areas": [
-        "github",
-        "runs",
-        "approvals",
-        "lifecycle",
-        "details",
-        "upstream",
-        "radar",
-        "template",
-        "security"
-      ],
-      "attributed": "sweep"
-    },
-    {
-      "path": "/briefing/lines/8/members/12",
+      "path": "/briefing/lines/7/members/12",
       "areas": [
         "github",
         "runs",

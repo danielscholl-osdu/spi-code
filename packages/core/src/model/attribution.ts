@@ -104,7 +104,8 @@ export function attributeCheck(
   check: CheckFact,
   detail: JobDetail | undefined,
 ): Failure {
-  const reason = summarizeReason(detail?.reason);
+  const said = detail?.reason ?? check.description;
+  const reason = summarizeReason(said);
   const step = detail?.failedStep;
   const base = {
     repo: pr.repo,
@@ -114,12 +115,12 @@ export function attributeCheck(
     check: check.name,
     step,
     reason,
-    raw: detail?.reason,
+    raw: said,
     at: check.completedAt ?? pr.updatedAt,
     url: check.url,
     hidden: false,
   };
-  const cls = classOf(check.name, prClass, step, detail);
+  const cls = check.posted ? "BUILD" : classOf(check.name, prClass, step, detail);
   return { ...base, cls, hidden: cls === "POLICY" && prClass === "dependabot" };
 }
 

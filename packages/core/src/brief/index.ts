@@ -32,7 +32,7 @@ import type { Facts, LifecycleRun } from "../facts.js";
 import type { CoreContext } from "../context.js";
 import type { Model } from "../model/index.js";
 import type { LineModel } from "../model/lines.js";
-import { heldRadar } from "../attention.js";
+import { dueAtSync } from "../attention.js";
 import { type SyncSplit, syncSplit } from "../model/upstream.js";
 import { type Actor, type ItemClass, itemClass, nextActor, nextText, verbOf } from "../model/next.js";
 import { programPrRow, type QueueItem, type Rung } from "../model/queue.js";
@@ -360,7 +360,7 @@ function headlineOf(
       if (model.rollout?.phase === "ready" && at) tail = ` before the ${at} template sync`;
       shortTail = tail;
     } else if (lead.kind === "radar") {
-      if (!heldRadar(lead, model)) {
+      if (dueAtSync(lead, model)) {
         tail = next ? ` before the ${next} sync` : " before the next sync";
       }
       shortTail = tail;
@@ -371,7 +371,7 @@ function headlineOf(
         const scopes = follow.map((f) => f.scope);
         const verb = lead.kind === "halt" ? "halts" : "follows";
         const agree = scopes.length === 1 ? verb : verb.slice(0, -1);
-        const queued = follow.some((f) => !heldRadar(f, model));
+        const queued = follow.some((f) => dueAtSync(f, model));
         const at = next && queued ? ` at ${next}` : "";
         tail = ` before ${list(scopes)} ${agree}${at}`;
         shortTail = ` before ${firstAndMore(scopes)} ${agree}${at}`;
@@ -603,14 +603,16 @@ function causeOf(item: QueueItem): string {
   return sentence(reason ?? item.text);
 }
 
-// How much of a radar item's queued lag its fork's open sync PR already holds. A will-halt item's
-// commits all meet the next sync, which rebuilds that PR and can halt again.
+// How much of a radar item's queued lag its fork's open sync PR already holds: none when the PR is not
+// proved to hold a toolchain move. A will-halt item's commits all meet the next sync, which rebuilds that
+// PR and can halt again.
 function splitOf(model: Model, item: QueueItem): SyncSplit | undefined {
   if (item.kind !== "radar") return undefined;
   const fork = model.upstream.forks.find((f) => f.service === item.scope);
   if (!fork) return undefined;
   const split = syncSplit(fork);
-  return split.next > 0 || heldRadar(item, model) ? split : { held: 0, next: split.held };
+  if (item.cls === "TOOLCHAIN" ? item.heldBy !== undefined : split.next > 0) return split;
+  return { held: 0, next: split.next || split.held };
 }
 
 function radarNext(
@@ -1071,7 +1073,7 @@ function haltThemes(model: Model, now: Date, next: string | undefined): Theme[] 
 }
 
 function toolchainThemes(model: Model, now: Date, next: string | undefined): Theme[] {
-  const byValue = new Map<string, Theme & { blockedAt?: string }>();
+  const byValue = new Map<string, Theme & { blockedAt?: string; owed?: boolean }>();
   const theme = (value: string) => {
     let t = byValue.get(value);
     if (!t) {
@@ -1093,6 +1095,7 @@ function toolchainThemes(model: Model, now: Date, next: string | undefined): The
   for (const scope of toolchainScopes(model.radar)) {
     const t = theme(scope.value);
     for (const { fork, verdict: v } of scope.certain) {
+      const bringing = model.upstream.forks.find((f) => f.service === fork && f.syncPr?.brings?.includes(scope.value));
       const line = model.lines.find((l) => l.fork.id === fork);
       const red = line?.pill.kind === "blocked" ? line.syncPr : undefined;
       if (red) {
@@ -1105,9 +1108,12 @@ function toolchainThemes(model: Model, now: Date, next: string | undefined): The
           ? `blocked · PR #${red.pr.number}`
           : line?.halt || model.upstream.held.some((held) => held.service === fork) || model.stoppedForks.includes(fork)
             ? "held · sync cannot carry it"
-            : `queued${next ? ` · syncs at ${next}` : ""}`,
-        url: red?.pr.url ?? v.commit?.url,
+            : bringing?.syncPr
+              ? `in sync PR #${bringing.syncPr.number}`
+              : `queued${next ? ` · syncs at ${next}` : ""}`,
+        url: red?.pr.url ?? bringing?.syncPr?.url ?? v.commit?.url,
       });
+      if (!bringing) t.owed = true;
     }
     for (const { fork, verdict } of scope.possible) addFork(t.possible, mrFork(fork, verdict));
   }
@@ -1118,7 +1124,10 @@ function toolchainThemes(model: Model, now: Date, next: string | undefined): The
     const blocked = t.certain.filter((f) => f.state.startsWith("blocked")).map((f) => f.fork);
     const queued = t.certain.filter((f) => f.state.startsWith("queued")).map((f) => f.fork);
     const held = t.certain.filter((f) => f.state.startsWith("held")).map((f) => f.fork);
-    const action = t.title.startsWith("Java ")
+    const inPrs = t.certain.filter((f) => f.state.startsWith("in sync PR")).map((f) => f.fork);
+    const action = t.certain.length > 0 && !t.owed
+      ? `Review the sync PRs that hold ${t.title}`
+      : t.title.startsWith("Java ")
       ? `Move one fork's Java pin to ${t.title.replace(/^Java /, "")} and repeat it for the others`
       : `Absorb ${t.title} on the forks`;
     t.next = `${action}${queued.length > 0 ? " before the next sync carries it" : ""}.`;
@@ -1126,13 +1135,14 @@ function toolchainThemes(model: Model, now: Date, next: string | undefined): The
       blocked.length > 0 ? `blocked: ${list(blocked)}` : undefined,
       held.length > 0 ? `held: ${list(held)}` : undefined,
       queued.length > 0 ? `queued: ${list(queued)}` : undefined,
+      inPrs.length > 0 ? `in sync PRs: ${list(inPrs)}` : undefined,
       t.possible.length > 0 ? `open MRs: ${list(t.possible.map((f) => f.fork))}` : undefined,
     ]
       .filter(Boolean)
       .join(" · ");
     const when = queued.length > 0 && next ? `at ${next}` : t.blockedAt ? age(t.blockedAt, now) : undefined;
     if (when) t.when = when;
-    const { blockedAt: _, ...theme } = t;
+    const { blockedAt: _, owed: _owed, ...theme } = t;
     out.push(theme);
   }
   return out;

@@ -36,9 +36,9 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
       items.filter((item) => item.attention === "interrupt").map((item) => item.origin),
     ).toEqual(["system"]);
     const heading = view.briefing.horizon.counts?.text ?? "";
-    expect(heading).toMatch(/^4 need you before they land/);
+    expect(heading).toMatch(/^3 need you before they land/);
     expect(view.briefing.verdict).toEqual({
-      text: "1 thing needs you; 2 forks are stopped; 4 upstream changes need you before they land.",
+      text: "1 thing needs you; 2 forks are stopped; 3 upstream changes need you before they land.",
       mark: "stopped",
     });
     const count = (text: string) =>
@@ -55,7 +55,7 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
 
   it("a recorded morning with unread areas never takes the calm mark", () => {
     expect(verdictOf(recordedInput())).toEqual({
-      text: "1 thing needs you; 1 fork is stopped; 5 upstream changes need you before they land. Run approvals, the upstream radar and security alerts weren't read this sweep.",
+      text: "1 thing needs you; 1 fork is stopped; 6 upstream changes need you before they land. Run approvals, the upstream radar and security alerts weren't read this sweep.",
       mark: "stopped",
     });
   });
@@ -154,7 +154,7 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
         ["sync-run:storage", "stack:99000001"],
       );
       expect(view.briefing.verdict).toEqual({
-        text: "The environment has been in maintenance for 6\u00a0h, and nothing is running to clear it. 1 other thing needs you; 2 forks are stopped; 4 upstream changes need you before they land.",
+        text: "The environment has been in maintenance for 6\u00a0h, and nothing is running to clear it. 1 other thing needs you; 2 forks are stopped; 3 upstream changes need you before they land.",
         mark: "stopped",
       });
       expect(projectWatch(held(calmInput(), "failed")).briefing.verdict).toEqual({

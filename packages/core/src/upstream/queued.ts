@@ -177,7 +177,8 @@ function memberRow(queue: Queue, input: UpstreamInput): UpstreamRow | undefined 
       ? `${split.held} in PR #${split.pr}`
       : undefined;
   const detail =
-    line.detail ?? [inPr, ...new Set(others.flatMap((held) => held.line.detail ?? []))].filter(Boolean).join(" · ");
+    [line.detail ?? inPr, member.brings, ...(line.detail ? [] : new Set(others.flatMap((held) => held.line.detail ?? [])))]
+      .filter(Boolean).join(" · ");
   const deadline = queue.held
     .flatMap((held) => held.member.deadline ?? [])
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];

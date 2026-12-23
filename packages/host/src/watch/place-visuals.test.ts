@@ -106,7 +106,7 @@ describe("Today place micro-visuals (PS-03, PS-09)", () => {
     expect(pips?.kind === "pips" && pips.slots[0]?.state).toBe("broken");
   });
 
-  it("matches the need-you horizon cards' item forks on every morning, including Interrupt halts", () => {
+  it("matches the horizon cards' forks that need you or whose sync PR waits on you, on every morning", () => {
     for (const input of [
       calmInput(),
       busyInput(),
@@ -127,6 +127,16 @@ describe("Today place micro-visuals (PS-03, PS-09)", () => {
       const forks = new Set(
         model.queue.items.filter((item) => ids.has(item.id)).map((item) => item.scope),
       );
+      const carded = new Set(snapshot.briefing.horizon.cards?.flatMap((card) => card.itemIds));
+      for (const line of model.lines) {
+        const sync = line.stations.find(({ id }) => id === "sync");
+        if (
+          sync &&
+          carded.has(`gate1:${line.fork.id}`) &&
+          stationSubstateOf(sync, line, input.facts) === "waiting-on-person"
+        )
+          forks.add(line.fork.id);
+      }
       expect(
         horizonWaitServices(
           model,
@@ -175,6 +185,8 @@ describe("Today place micro-visuals (PS-03, PS-09)", () => {
         .map((q) => q.scope),
     );
     expect(cardForks).toEqual(services);
+    // Reviews already seen are Ambient, and still wait on a person.
+    for (const fork of ["indexer", "workflow", "unit"]) services.add(fork);
     const withoutJoin = placesOf({
       readings: snapshot.readings,
       areas: snapshot.areas,

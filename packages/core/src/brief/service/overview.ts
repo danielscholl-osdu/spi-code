@@ -71,7 +71,7 @@ function prWords(input: ViewInput, pr: PrFact, queued: QueueItem | undefined, en
   const ids = entry.member?.ids ?? [];
   const groups = upgradeGroup(queue, ids, "radar");
   const value = queue.find((item) => ids.includes(item.id) && item.cls === "TOOLCHAIN")
-    ?.cause.find(({ label }) => label === "value")?.value;
+    ?.cause.find(({ label }) => label === "value")?.value ?? entry.member?.brings;
   const failed = failedChecks(pr).map(({ name }) => name).filter((name) => name !== SUMMARY_JOB);
   const holds = queued?.kind === "gate1" && upFork.syncPr?.number === pr.number ? upFork.syncPr.holds : undefined;
   const carries = queued?.kind === "gate2" ? home.stations.find(({ id }) => id === "integration")?.line : undefined;

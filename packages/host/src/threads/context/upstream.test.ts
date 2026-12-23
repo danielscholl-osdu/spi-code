@@ -820,6 +820,7 @@ it("keeps the 6 Nov commit links on every retained Blocked and To do row", async
     ["radar:file", 107],
     ["radar:search", 117],
     ["radar:partition", 112],
+    ["radar:indexer", 118],
     ["radar:schema", 117],
     ["radar:crs-conversion", 135],
     ["radar:unit", 125],
@@ -828,7 +829,7 @@ it("keeps the 6 Nov commit links on every retained Blocked and To do row", async
   const payload = await outputs(saved(view, input.reads));
   for (const [content, n] of [
     [payload.chip, 5],
-    [payload.tool, 8],
+    [payload.tool, 9],
   ] as const) {
     const { blocked, waiting, leftOut } = JSON.parse(content).reading;
     if (n === 5) expect(leftOut.waiting).toBeGreaterThanOrEqual(3);
@@ -1978,7 +1979,7 @@ it("keeps a retained Today alias distinct from its queue row and does not send i
     kind: "fork",
     row: {
       id,
-      ids: ["upstream:search", "sync-run:search", "gate1:search", "radar:search"],
+      ids: ["upstream:search", "sync-run:search", "gate1:search"],
       also: [{ label: "PR #77" }],
     },
   });

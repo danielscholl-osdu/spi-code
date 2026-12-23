@@ -24,9 +24,11 @@ import { emptyFacts, type Facts } from "../src/facts";
 import { itemEvidence } from "../src/inspect/item-evidence";
 import { CLASS_VERB } from "../src/model/next";
 import sweep1106 from "./fixtures/upstream-1106.json";
+import { movingToJava } from "./java-moves";
 import {
   sweep1116Context as context,
   SWEEP_1116_NOW as now,
+  sweep1116Facts,
   sweep1116Items,
   sweep1116Model,
 } from "./sweep-1116";
@@ -34,6 +36,9 @@ import {
 const model = sweep1116Model();
 const items = sweep1116Items(model);
 const lines = todayLines(model, items, now, context);
+const pinned = sweep1116Model(movingToJava(sweep1116Facts(), ["unit", "workflow", "search"]));
+const pinnedItems = sweep1116Items(pinned);
+const pinnedLines = todayLines(pinned, pinnedItems, now, context);
 const lineWith = (id: string) => lines.find((line) => line.members.some((m) => m.id === id));
 const stations = ["upstream", "sync", "integration", "template"] as const;
 const expectedHoming: Readonly<Record<string, TodayMemberStation>> = {
@@ -66,8 +71,8 @@ function snapshotAt(path: string) {
 }
 
 describe("Today's situation lines", () => {
-  test("16 Nov has 13 lines and 20 members, and all mornings put the same members in fork homes", () => {
-    expect(lines).toHaveLength(13);
+  test("16 Nov has 12 lines and 20 members, and all mornings put the same members in fork homes", () => {
+    expect(lines).toHaveLength(12);
     expect(lines.flatMap((line) => line.members)).toHaveLength(20);
     expect(
       lines.filter((line) => line.section === "blocked").flatMap((l) => l.members),
@@ -158,8 +163,7 @@ describe("Today's situation lines", () => {
       ["gate2:storage", "Integration PR", "failing", "Validation Summary"],
       ["lane-deploy:partition", "Environment lane", "failed", undefined],
       ["gate2:indexer-queue", "Integration PRs", "failing", "deploy lane"],
-      ["gate1:unit", "Sync PRs", "to upgrade", "os-core-common"],
-      ["gate1:crs-conversion", "Sync PR", "to review", undefined],
+      ["gate1:unit", "Sync PRs", "to review", undefined],
       ["gate2:search", "Integration PR", "to approve", undefined],
       ["rollout", "Template sync", "to dispatch", undefined],
     ] as const;
@@ -521,14 +525,31 @@ describe("Today's situation lines", () => {
     expect(lines.flatMap((l) => l.members).some((m) => m.id === "stack:lanes")).toBe(false);
   });
 
-  test("four sync PR objects each hold upgrade then review, dated by the PR", () => {
+  test("sync PRs that hold a library bump are reviewed together, each naming what it brings", () => {
     const line = lineWith("gate1:unit");
-    expect(line?.members.map((m) => m.fork)).toEqual(["unit", "workflow", "crs-catalog", "search"]);
     expect(line).toMatchObject({
-      subject: "4 forks",
-      headline: "Sync PR needs os-core-common upgraded on the fork first",
+      id: "waiting:sync-review",
+      status: [{ n: 5, word: "to review" }],
+      headline: "Sync PR to review",
+    });
+    expect(line?.members.map((m) => [m.fork, m.ids, m.brings])).toEqual([
+      ["unit", ["gate1:unit"], "brings os-core-common 10.0.0"],
+      ["crs-conversion", ["gate1:crs-conversion"], "brings os-core-common 8.5.0"],
+      ["workflow", ["gate1:workflow"], "brings os-core-common 10.0.0"],
+      ["crs-catalog", ["gate1:crs-catalog"], "brings os-core-common 10.0.0"],
+      ["search", ["gate1:search"], "brings os-core-common 10.0.1"],
+    ]);
+    expect(JSON.stringify(line)).not.toMatch(/upgrade/i);
+  });
+
+  test("sync PRs that hold a Java move each hold upgrade then review, dated by the PR", () => {
+    const line = pinnedLines.find(({ members }) => members.some(({ id }) => id === "gate1:unit"));
+    expect(line?.members.map((m) => m.fork)).toEqual(["unit", "workflow", "search"]);
+    expect(line).toMatchObject({
+      subject: "3 forks",
+      headline: "Sync PR needs Java upgraded on the fork first",
       age: "10d",
-      steps: ["Upgrade os-core-common in the fork's pom.xml.", "Review and merge the sync PR."],
+      steps: ["Upgrade Java in the fork's pom.xml.", "Review and merge the sync PR."],
     });
     expect(line?.members[0]).toMatchObject({
       home: "line",
@@ -538,7 +559,7 @@ describe("Today's situation lines", () => {
       primary: { kind: "pr", url: "https://github.com/Azure/osdu-spi-unit/pull/50" },
     });
     expect(line?.members[0]?.steps[0]).toBe(
-      "Upgrade os-core-common 8.5.0 on the fork before merging sync PR #50.",
+      "Move the fork's Java pin to 25 before merging sync PR #50.",
     );
   });
 
@@ -556,7 +577,9 @@ describe("Today's situation lines", () => {
     expect(steps).toContain(
       "Add schemathesis-tests to top_level in .github/upstream-filter.yml before the next Sync Upstream.",
     );
-    expect(steps).toContain("Upgrade os-core-common 8.5.0 on the fork before merging sync PR #58.");
+    expect(steps).toContain(
+      "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
+    );
   });
 
   test.each(["snapshot-busy.json", "snapshot-bad.json"])(
@@ -641,13 +664,13 @@ describe("Today's situation lines", () => {
   });
 
   test("radar-only toolchain objects group by dependency without claiming a sync PR", () => {
-    const withoutPrs = items.filter(
+    const withoutPrs = pinnedItems.filter(
       (i) => !["gate1:unit", "gate1:workflow", "gate1:search"].includes(i.id),
     );
-    const result = todayLines(model, withoutPrs, now, context);
+    const result = todayLines(pinned, withoutPrs, now, context);
     const group = result.find((line) => line.members.some((m) => m.id === "radar:unit"));
     expect(group).toMatchObject({
-      id: "waiting:toolchain:os-core-common",
+      id: "waiting:toolchain:Java",
       subject: "3 forks",
       headline: "Upstream changes need a toolchain upgrade",
       steps: [],
@@ -659,12 +682,12 @@ describe("Today's situation lines", () => {
     ]);
     expect(group?.headline).not.toContain("sync PR");
     expect(group?.members.every((member) => member.home === "upstream")).toBe(true);
-    const changed = structuredClone(model);
+    const changed = structuredClone(pinned);
     const value = changed.queue.items
       .find((q) => q.id === "radar:search")
       ?.cause.find((f) => f.label === "value");
     if (!value) throw new Error("search has a toolchain dependency");
-    value.value = value.value.replace("os-core-common", "another-dependency");
+    value.value = value.value.replace("Java", "another-dependency");
     const separate = todayLines(
       changed,
       withoutPrs.filter((i) => i.cls === "TOOLCHAIN"),
@@ -672,8 +695,8 @@ describe("Today's situation lines", () => {
       context,
     );
     expect(separate.map((line) => line.id).sort()).toEqual([
+      "waiting:toolchain:Java",
       "waiting:toolchain:another-dependency",
-      "waiting:toolchain:os-core-common",
     ]);
   });
 
@@ -1121,7 +1144,7 @@ describe("Today's situation lines", () => {
     if (!fixture) throw new Error("Missing the unverified watch fixture");
     const { briefing, services } = snapshotAt(fixture.path);
     const yours = todayMembers(briefing);
-    expect(yours).toHaveLength(17);
+    expect(yours).toHaveLength(18);
     const blocked = yours.filter(({ line }) => line.section === "blocked");
     expect(blocked).toHaveLength(3);
     const stop = briefing.focus.find(({ id }) => id === "rollout");

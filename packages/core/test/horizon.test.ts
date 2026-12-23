@@ -12,6 +12,7 @@ import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel, type Model } from "../src/model/index.js";
 import { upstreamReading } from "../src/readings/index.js";
 import sweep from "./fixtures/upstream-1106.json";
+import { movingToJava } from "./java-moves.js";
 
 const context = createContext({
   fleet: fleetOf(
@@ -20,7 +21,7 @@ const context = createContext({
 });
 const facts: Facts = { ...emptyFacts(), ...(structuredClone(sweep) as unknown as Partial<Facts>) };
 const now = new Date(facts.sweep?.at ?? "");
-const model = () => buildModel(structuredClone(facts), now, {}, context);
+const model = (from = facts) => buildModel(structuredClone(from), now, {}, context);
 const brief = (m: Model) => buildBriefing(m, { state: "clear", problems: [] }, now, context);
 const fork = (m: Model, service: string) => {
   const found = m.upstream.forks.find((f) => f.service === service);
@@ -39,8 +40,6 @@ describe("upstream horizon", () => {
       services: ["storage"],
       prs: [{ service: "storage", pr: { number: 58, inspect: "gate1:storage" } }],
     });
-    const q = m.queue.items.find((q) => q.id === "radar:storage");
-    expect(q && radarSyncPr(m, q)?.id).toBe("gate1:storage");
   });
 
   it("supplies compact counts for held commits, distinct sync PRs and current forks", () => {
@@ -109,9 +108,10 @@ describe("upstream horizon", () => {
   );
 
   it("joins only the same fork's Gate-1 item and never calls a will-halt item held", () => {
-    const m = model();
+    const m = model(movingToJava(facts, ["storage"]));
     const q = m.queue.items.find((q) => q.id === "radar:storage");
     if (!q) throw new Error("No storage radar item");
+    expect(radarSyncPr(m, q)?.id).toBe("gate1:storage");
     expect(
       radarSyncPr(m, { ...q, halt: { fork: "storage", code: "HALT", entries: ["pom.xml"] } }),
     ).toBeUndefined();

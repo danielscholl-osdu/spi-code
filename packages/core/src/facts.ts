@@ -12,6 +12,10 @@ export interface CheckFact {
   id: number;
   name: string;
   workflow?: string;
+  // A commit status one of the repository's own runs posted; its id is that run's and it has no job.
+  posted?: true;
+  // What the run said of a posted status.
+  description?: string;
   runId?: number;
   status: string;
   conclusion?: string;

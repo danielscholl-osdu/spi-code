@@ -8,7 +8,7 @@ import { type DetectedCampaign, toolchainCampaigns } from "./campaigns.js";
 import { latestChecks, prVerdict } from "./checks.js";
 import { type LaneLoad, laneRoom } from "./lanes.js";
 import type { LineModel } from "./lines.js";
-import type { RadarModel } from "./radar.js";
+import type { RadarModel, Verdict } from "./radar.js";
 import type { Cell, CellTone } from "./rollout.js";
 import { nextFire, toCrons } from "./schedule.js";
 import { RESETS_UNREAD } from "./stack.js";
@@ -66,7 +66,15 @@ export interface UpFork {
   // 1-based, for a fork in a wave.
   wave?: number;
   // holds: queued commits up to the upstream sha the PR names; undefined when it names none of them.
-  syncPr?: { number: number; url: string; headSha: string; verdict: string; holds?: number };
+  syncPr?: {
+    number: number;
+    url: string;
+    headSha: string;
+    verdict: string;
+    holds?: number;
+    // Library bumps the PR is proved to hold, which its own review or fix covers; the last is what it merges.
+    brings?: string[];
+  };
   tracking?: { number: number; url: string; labels: string[] };
   syncMerged?: { number: number; url: string; at: string };
   cascadeRun?: RunFact;
@@ -326,9 +334,27 @@ function holdsOf(pr: PrFact, upstream: UpstreamFact | undefined): number | undef
   const times = commits.map((c) => Date.parse(c.at));
   const t = times[at] ?? Number.NaN;
   if (!Number.isFinite(t)) return undefined;
-  const ordered = times.every((time, i) => (i < at ? time < t : i > at ? time > t : true));
+  // A commit and its merge can share a second, and the compare lists them in order.
+  const ordered = times.every((time, i) => (i < at ? time <= t : i > at ? time >= t : true));
   return ordered ? at + 1 : undefined;
 }
+
+/** Whether an open sync PR is proved to hold every queued commit that says a verdict. */
+export function heldInPr(
+  verdict: Verdict,
+  upstream: UpstreamFact | undefined,
+  syncPr: Pick<NonNullable<UpFork["syncPr"]>, "holds"> | undefined,
+): boolean {
+  if (!verdict.commit || !upstream || !syncPr?.holds) return false;
+  const held = new Set(upstream.commits.slice(0, syncPr.holds).map(({ sha }) => sha));
+  return [verdict.commit.sha, ...(verdict.again ?? [])].every((sha) => held.has(sha));
+}
+
+/**
+ * The library bumps an open sync PR brings. The sync builds the PR's tree with them and the PR
+ * merges into fork_upstream, so nothing on the fork's main moves first; a Java pin does.
+ */
+const FOLDS = /^os-core-common /;
 
 export interface SyncSplit {
   // Queued commits the fork's open sync PR already holds, and the PR when it holds any.
@@ -344,11 +370,6 @@ export function syncSplit(f: Pick<UpFork, "behind" | "syncPr">): SyncSplit {
   return held > 0 && f.syncPr
     ? { held, pr: f.syncPr.number, next: behind - held }
     : { held: 0, next: behind };
-}
-
-// The open sync PR that holds every queued commit, so the next sync brings the fork none of them.
-export function holdingPr(split: SyncSplit | undefined): number | undefined {
-  return split?.pr !== undefined && split.next === 0 ? split.pr : undefined;
 }
 
 function forkOf(
@@ -387,6 +408,12 @@ function forkOf(
       : undefined;
   const sync = line.syncPr?.pr;
   const holds = sync ? holdsOf(sync, line.upstream) : undefined;
+  const order = (line.upstream?.commits ?? []).map(({ sha }) => sha);
+  const at = (v: Verdict) => Math.max(...[v.commit?.sha ?? "", ...(v.again ?? [])].map((sha) => order.indexOf(sha)));
+  const brings = (svc?.certain ?? [])
+    .filter((v) => v.bucket === "Toolchain" && FOLDS.test(v.value ?? "") && heldInPr(v, line.upstream, { holds }))
+    .sort((a, b) => at(a) - at(b))
+    .map((v) => v.value as string);
   const toMain = toMainOf(line);
   const synced = lastMerged(line.past?.filter((pr) => pr.base === "fork_upstream"), "sync/upstream-");
   const mergedPr = lastMerged(line.past, "release/upstream-");
@@ -409,6 +436,7 @@ function forkOf(
             headSha: sync.headSha,
             verdict: prVerdict(sync),
             ...(holds !== undefined ? { holds } : {}),
+            ...(brings.length ? { brings } : {}),
           },
         }
       : {}),

@@ -39,7 +39,7 @@ export interface Horizon {
 
 // Only the fork's own open Gate-1 item can carry a held radar item's decision.
 export function radarSyncPr(model: Model, item: QueueItem): QueueItem | undefined {
-  if (!heldRadar(item, model)) return undefined;
+  if (!heldRadar(item)) return undefined;
   const fork = model.upstream.forks.find((f) => f.service === item.scope);
   return model.queue.items.find(
     (q) => q.kind === "gate1" && q.scope === item.scope && q.url === fork?.syncPr?.url,

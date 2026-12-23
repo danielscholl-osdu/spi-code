@@ -28,6 +28,7 @@ import {
 } from "../src/readings/index.js";
 import sweep from "./fixtures/upstream-1106.json";
 import sweepReads from "./fixtures/upstream-1106-reads.json";
+import { movingToJava } from "./java-moves.js";
 
 const previous = process.env.TZ;
 process.env.TZ = "America/Chicago";
@@ -49,6 +50,13 @@ const items: FocusItem[] = [...briefing.focus, ...briefing.rest];
 const radar = sweepReads.radar as unknown as ReadRecord[];
 // The next sync as an instant; the window reads it in its own zone (18:00 in Chicago).
 const SYNC = "2026-11-07T00:00:00.000Z";
+
+// Storage's queued commits move Java, which waits for the fork's own pin even inside its sync PR.
+const pinned = (() => {
+  const m = buildModel(movingToJava(facts, ["storage"]), now, {}, context);
+  const b = buildBriefing(m, { state: "clear", problems: [] }, now, context);
+  return { model: m, items: [...b.focus, ...b.rest] };
+})();
 
 // Storage's open sync PR named for an upstream sha that isn't among its queued commits.
 const unaimed = (() => {
@@ -172,20 +180,21 @@ describe("Upstream reading on the recorded 6 Nov sweep", () => {
     expect(fork?.syncPr?.holds).toBeUndefined();
   });
 
-  it("names the open sync PR for the commits it holds and the next sync for the rest", () => {
+  it("names the open sync PR for a move it holds and the next sync for one it does not", () => {
     const radarItem = (service: string, from = items) =>
       from.find((item) => item.id === `radar:${service}`);
-    expect(radarItem("indexer")).toMatchObject({
-      title: "Sync PR #58 and the next sync carry os-core-common 8.5.0",
-      sub: `23 commits in sync PR #58 · 2 more at ${SYNC}`,
-      effect: "23 commits wait in sync PR #58; 2 more reach the fork at the 18:00 sync.",
-      next: "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
-    });
-    expect(radarItem("storage")).toMatchObject({
-      title: "Sync PR #58 carries os-core-common 8.5.0",
+    expect(radarItem("storage")).toBeUndefined();
+    expect(radarItem("storage", pinned.items)).toMatchObject({
+      title: "Sync PR #58 carries Java 25",
       sub: "11 commits in sync PR #58",
       effect: "11 commits wait in sync PR #58 and reach the fork when it merges.",
-      next: "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
+      next: "Move the fork's Java pin to 25 before merging sync PR #58.",
+    });
+    expect(radarItem("indexer")).toMatchObject({
+      title: "Next sync carries os-core-common 10.0.0",
+      sub: `2 commits queued · syncs at ${SYNC}`,
+      effect: "2 commits reach the fork at the 18:00 sync.",
+      next: "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
     });
     expect(radarItem("schema")).toMatchObject({
       title: "Next sync carries os-core-common 8.5.0",
@@ -245,7 +254,7 @@ describe("Upstream reading on the recorded 6 Nov sweep", () => {
   it("folds the rest into one line and shows no internal names", () => {
     const reading = upstream();
     expect(reading.items).toHaveLength(5);
-    expect(reading.folded).toContain("5 more forks move to os-core-common 8.5.0");
+    expect(reading.folded).toContain("4 more forks move to os-core-common 8.5.0");
     expect(clean(reading)).toEqual([]);
   });
 });
@@ -288,8 +297,8 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
   });
 
   it("keeps a held item at Surface with no due time while a queued fork's item escalates", () => {
-    expect(tier("storage", model, now)).toEqual({ attention: "surface", owned: false });
-    expect(tier("storage")).toEqual({ attention: "surface", owned: false });
+    expect(tier("storage", pinned.model, now)).toEqual({ attention: "surface", owned: false });
+    expect(tier("storage", pinned.model)).toEqual({ attention: "surface", owned: false });
     expect(tier("schema", model, now)).toEqual({ attention: "surface", owned: false, due });
     expect(tier("schema")).toEqual(escalated);
     expect(tier("indexer")).toEqual(escalated);
@@ -317,12 +326,11 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
   it("names the sync PR in a held fork's queue text", () => {
     const text = (service: string, from = model) =>
       from.queue.items.find((q) => q.id === `radar:${service}`)?.text;
-    expect(text("storage")).toBe(
-      "sync PR #58 carries os-core-common 8.5.0 · 11 commits in sync PR #58",
+    expect(text("storage")).toBeUndefined();
+    expect(text("storage", pinned.model)).toBe(
+      "sync PR #58 carries Java 25 · 11 commits in sync PR #58",
     );
-    expect(text("indexer")).toBe(
-      "sync PR #58 and the next sync carry os-core-common 8.5.0 · 23 commits in sync PR #58 · 2 more at the next sync",
-    );
+    expect(text("indexer")).toBe("next sync carries os-core-common 10.0.0 · 2 commits queued");
     expect(text("schema")).toBe("next sync carries os-core-common 8.5.0 · 16 commits queued");
     expect(text("storage", unaimed.model)).toBe(
       "next sync carries os-core-common 8.5.0 · 11 commits queued",
@@ -341,7 +349,7 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
       serviceReading({ ...from, service, reads: radar, now })?.items.find(
         (i) => i.id === `radar:${service}`,
       )?.group;
-    expect(group("storage", { model, items })).toBe("Needs a decision");
+    expect(group("storage", pinned)).toBe("Needs a decision");
     expect(group("indexer", { model, items })).toBe("Before 18:00");
     expect(group("schema", { model, items })).toBe("Before 18:00");
     expect(group("storage", unaimed)).toBe("Before 18:00");
@@ -352,7 +360,7 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
       from.queue.items
         .find((q) => q.id === `radar:${service}`)
         ?.cause.find((f) => f.label === "queued")?.value;
-    expect(waits("storage")).toBe("11 commits wait in sync PR #58");
+    expect(waits("storage", pinned.model)).toBe("11 commits wait in sync PR #58");
     expect(waits("indexer")).toBe(
       "23 commits wait in sync PR #58; 2 more wait for the next Sync Upstream at 00:00Z",
     );
@@ -363,10 +371,16 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
   });
 
   it("keeps a dismissed item dismissed when its fork's sync PR comes to hold its commits", () => {
-    const queued = unaimed.model.queue.items.find((q) => q.id === "radar:storage");
+    const moving = movingToJava(facts, ["storage"]);
+    const early = structuredClone(moving);
+    const pr = early.github.data?.repos["Azure/osdu-spi-storage"]?.prs.find((p) => p.number === 58);
+    if (pr) pr.title = "⬆️ Sync with upstream 0badc0de";
+    const queued = buildModel(early, now, {}, context).queue.items.find(
+      (q) => q.id === "radar:storage",
+    );
     if (!queued?.fingerprint) throw new Error("storage's radar item is missing");
     const entry = { id: queued.id, fingerprint: queued.fingerprint };
-    const held = buildModel(facts, now, { dismissed: [entry] }, context);
+    const held = buildModel(moving, now, { dismissed: [entry] }, context);
     expect(held.queue.dismissed.map((d) => d.item.id)).toEqual(["radar:storage"]);
     expect(held.queue.items.some((q) => q.id === "radar:storage")).toBe(false);
   });
@@ -377,7 +391,7 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
       m.queue.items = m.queue.items.filter((q) => q.id === `radar:${service}`);
       return buildBriefing(m, { state: "clear", problems: [] }, now, context).headline;
     };
-    expect(headline("storage")).toBe("Absorb the toolchain move on storage.");
+    expect(headline("storage", pinned.model)).toBe("Move storage to Java 25.");
     expect(headline("indexer")).toBe("Absorb the toolchain move on indexer before the 18:00 sync.");
     expect(headline("storage", unaimed.model)).toBe(
       "Absorb the toolchain move on storage before the 18:00 sync.",
@@ -396,6 +410,8 @@ describe("Upstream reading with detected toolchain campaigns", () => {
     "unit",
     "workflow",
   ];
+  // Storage's sync PR holds its bump, so no item of its own waits on it.
+  const waiting = eight.filter((s) => s !== "storage");
   const campaign = (fact: string, forks: string[]): ReadingCampaign => ({
     id: `campaign:toolchain:${encodeURIComponent(fact)}`,
     kind: "toolchain",
@@ -417,7 +433,7 @@ describe("Upstream reading with detected toolchain campaigns", () => {
       verb: "",
       next: "",
     });
-    expect(detected?.ids).toEqual(expect.arrayContaining(eight.map((s) => `radar:${s}`)));
+    expect(detected?.ids).toEqual(expect.arrayContaining(waiting.map((s) => `radar:${s}`)));
     const shown = reading.items.flatMap((item) => [item.scope, item.title, item.sub]);
     expect(shown.join(" ")).not.toMatch(/\bindexer\b|\bschema\b|\bstorage\b/);
     expect(reading.folded ?? "").not.toMatch(/os-core-common 8\.5\.0/);
@@ -474,7 +490,7 @@ describe("Upstream reading with detected toolchain campaigns", () => {
     for (const order of [campaigns, [...campaigns].reverse()]) {
       const rows = upstream(order).items.filter((item) => item.id.startsWith("campaign:"));
       expect(rows.map((row) => row.id)).toEqual([campaigns[0]?.id]);
-      expect(rows[0]?.ids).toEqual(expect.arrayContaining(eight.map((s) => `radar:${s}`)));
+      expect(rows[0]?.ids).toEqual(expect.arrayContaining(waiting.map((s) => `radar:${s}`)));
       expect(rows[0]?.scope).toBe("8 forks");
     }
   });

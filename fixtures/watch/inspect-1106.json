@@ -477,10 +477,10 @@
     "id": "radar:indexer",
     "title": "indexer · next sync predicted",
     "class": "TOOLCHAIN",
-    "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0 and os-core-common 10.0.0.",
-    "effect": "23 commits wait in sync PR #58; 2 more reach the fork at the 2026-11-07T00:00:00.000Z sync.",
-    "next": "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
-    "why": "Commit: 7749dc4b · Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerabilities; Filter: .github/upstream-filter.yml on main; Queued: 23 commits wait in sync PR #58; 2 more wait for the next Sync Upstream at 2026-11-07T00:00:00.000Z",
+    "cause": "Queued upstream commits move the root pom to os-core-common 10.0.0.",
+    "effect": "2 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
+    "next": "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
+    "why": "Commit: f9643b16 · M28: Spring Boot 4 / Spring 7 on Java 25 (vulnerability remediation); Filter: .github/upstream-filter.yml on main; Queued: 23 commits wait in sync PR #58; 2 more wait for the next Sync Upstream at 2026-11-07T00:00:00.000Z",
     "evidence": [],
     "notRead": [],
     "related": [],
@@ -797,164 +797,6 @@
     "effect": "16 commits reach the fork at the 2026-11-07T00:00:00.000Z sync.",
     "next": "Absorb os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
     "why": "Commit: 28d5a930 · Migrate Schema to Spring Boot 4 / Spring 7 on Java 17; Filter: .github/upstream-filter.yml on main; Queued: 16 commits wait for the next Sync Upstream at 2026-11-07T00:00:00.000Z",
-    "evidence": [],
-    "notRead": [],
-    "related": [],
-    "approval": null,
-    "actions": [],
-    "areas": [
-      {
-        "area": "fleet",
-        "envelope": {
-          "source": "fleet",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:03.561Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "github",
-        "envelope": {
-          "source": "github",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:10.929Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "runs",
-        "envelope": {
-          "source": "runs",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:14.914Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "approvals",
-        "envelope": {
-          "source": "approvals",
-          "state": "unread"
-        }
-      },
-      {
-        "area": "lifecycle",
-        "envelope": {
-          "source": "lifecycle",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:21.056Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "details",
-        "envelope": {
-          "source": "details",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:21.115Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "upstream",
-        "envelope": {
-          "source": "upstream",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:22.923Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "radar",
-        "envelope": {
-          "source": "radar",
-          "state": "failed",
-          "observedAt": "2026-11-06T13:31:37.502Z",
-          "completeness": {
-            "kind": "cut",
-            "reason": "12 reads cut in entitlements, file, partition, schema-service, search-service, storage: GitLab omitted oversized or collapsed classification hunks",
-            "read": 1353,
-            "total": 1433
-          },
-          "inferred": false
-        }
-      },
-      {
-        "area": "template",
-        "envelope": {
-          "source": "template",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:21.084Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "auth",
-        "envelope": {
-          "source": "auth",
-          "state": "fresh",
-          "observedAt": "2026-11-06T14:02:01.332Z",
-          "completeness": {
-            "kind": "complete"
-          },
-          "inferred": true
-        }
-      },
-      {
-        "area": "security",
-        "envelope": {
-          "source": "security",
-          "state": "unread"
-        }
-      }
-    ],
-    "provenance": [
-      {
-        "path": "",
-        "areas": [
-          "github",
-          "runs",
-          "approvals",
-          "lifecycle",
-          "details",
-          "upstream",
-          "radar",
-          "template",
-          "security"
-        ],
-        "attributed": "sweep"
-      }
-    ]
-  },
-  {
-    "id": "radar:storage",
-    "title": "storage · next sync predicted",
-    "class": "TOOLCHAIN",
-    "cause": "Queued upstream commits move the root pom to os-core-common 8.5.0.",
-    "effect": "11 commits wait in sync PR #58 and reach the fork when it merges.",
-    "next": "Absorb os-core-common 8.5.0 on the fork before merging sync PR #58.",
-    "why": "Commit: 9acda5e5 · Upgrade to Spring Boot 4 / Spring Framework 7 on Java 17 for M27 vulnerability fixes; Filter: .github/upstream-filter.yml on main",
     "evidence": [],
     "notRead": [],
     "related": [],
@@ -3120,7 +2962,7 @@
     "title": "os-core-common 8.5.0",
     "class": "TOOLCHAIN",
     "cause": "os-core-common 8.5.0",
-    "effect": "held: partition and legal · queued: schema, file, storage, indexer, search, workflow, unit and crs-conversion",
+    "effect": "held: partition and legal · queued: schema, file, search, workflow, unit and crs-conversion · in sync PRs: storage and indexer",
     "next": "Absorb os-core-common 8.5.0 on the forks before the next sync carries it.",
     "why": "at 2026-11-07T00:00:00.000Z",
     "evidence": [],
@@ -3147,13 +2989,13 @@
       },
       {
         "text": "storage",
-        "state": "certain · queued · syncs at 2026-11-07T00:00:00.000Z",
-        "url": "https://community.opengroup.org/osdu/platform/system/storage/-/commit/9acda5e50312d03e4e8b891c6923d01ec90dfd7d"
+        "state": "certain · in sync PR #58",
+        "url": "https://github.com/Azure/osdu-spi-storage/pull/58"
       },
       {
         "text": "indexer",
-        "state": "certain · queued · syncs at 2026-11-07T00:00:00.000Z",
-        "url": "https://community.opengroup.org/osdu/platform/system/indexer-service/-/commit/7749dc4b7b5865f3030b6b089068f8de80729918"
+        "state": "certain · in sync PR #58",
+        "url": "https://github.com/Azure/osdu-spi-indexer/pull/58"
       },
       {
         "text": "search",

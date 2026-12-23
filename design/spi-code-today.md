@@ -97,6 +97,27 @@ The What, Status, Open and When headings sit on the first section's heading line
 - Pending requests are not members.
 - A red Main becomes one Blocked row, “2 forks · Main · 2 failing”, and is counted on Today.
 
+### An open sync PR
+
+A fork with an open upstream sync PR has one move, the PR's own: review it or fix it.
+
+- An os-core-common bump the PR is proved to hold is part of that move. It raises no Upgrade row and no step to upgrade the fork first. The PR's row, or its fork's line on the row's card, says “brings os-core-common 10.1.0”. The Forks tab's Sync PR card says it after the next step.
+- The app asks this of each bump, from the bump's own commits. A bump the PR is not proved to hold is its own Upgrade row, and one the PR holds never hides it.
+- A Java bump always keeps its Upgrade step, because the fork pins its own Java version.
+- When the sync run opened or updated the PR and only its Sync Build failed, the PR is Failing with “fails Sync Build” and links the PR. No Sync failed row is raised for that run. When the PR or the failed job was not read, the run's own row stays.
+- A sync run that stopped at “Check for active cascades” raises no row. The cascade in flight already says what the fork waits for.
+- While a cascade is active on a fork, the next sync skips it, so none of its rows is due then.
+
+Queued commits that share a second are placed by the order GitHub's compare returns them. Commits whose times contradict that order prove nothing.
+
+| The sync PR | Its checks | What Today says |
+|---|---|---|
+| None open, or not read | | Upgrade, due at the next sync unless a cascade is active |
+| Holds the bump | Passing | Its Review, with what it brings |
+| Holds the bump | Failing | Its Failing with the cause, and what it brings |
+| Holds the bump | Running | Its own wait, with what it brings |
+| Not proved to hold the bump | Any | Upgrade, and the PR's own move apart |
+
 ### Rows
 
 - No row on Today opens in place, and there are no chevrons or folds. A group's Where is an “n forks” pill, amber in To do and red in Blocked. Hover, focus or a click on it shows a card: the row's next step, one line per fork with its PR and age, then Ask about this. A click pins the card; Escape or a click elsewhere puts it away. A rollout's card adds the forks with no open sync PR.
@@ -116,6 +137,8 @@ The What, Status, Open and When headings sit on the first section's heading line
 ### Automation
 
 Automation lists every job the flow shows as running, then scheduled work. Running and scheduled rows use the flow's own words, such as “0 behind” and “0 to dispatch”, and are ordered by time.
+
+The scheduled Upstream sync row counts the forks the next run will try, which leaves out a fork with an active cascade.
 
 ### Backlog
 

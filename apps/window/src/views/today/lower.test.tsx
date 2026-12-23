@@ -476,6 +476,18 @@ it.each([
   expect(gaps).toContain("Not read: next sync not read");
 });
 
+it("the scheduled Upstream sync names the forks it will try, and Template sync the whole fleet", async () => {
+  const body = recorded();
+  scheduled(body, complete());
+  const sync = todayOf(body).moving.find(({ id }) => id === "sync");
+  if (!sync) throw new Error("6 Nov has a scheduled Upstream sync");
+  sync.count = 11;
+  const { cells } = await drawn(automationRows(body, new Set()).rows);
+  const where = (noun: string) => cells.find(([, what]) => what?.startsWith(noun))?.[0];
+  expect(where("Upstream sync")).toBe("11 forks");
+  expect(where("Template sync")).toBe("13 forks");
+});
+
 it.each([
   ["S12", "Sync schedule not read"],
   ["S13", "Sync Template is manual-only"],

@@ -2085,6 +2085,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       "/briefing/lines/#/cause",
       "/briefing/lines/#/deadline/at",
       "/briefing/lines/#/effect",
+      "/briefing/lines/#/members/#/brings",
       "/briefing/lines/#/members/#/cause",
       "/briefing/lines/#/members/#/deadline/at",
       "/briefing/lines/#/members/#/deadline/reason",
