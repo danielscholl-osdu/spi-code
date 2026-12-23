@@ -1,15 +1,15 @@
 # Settings
 
-This page owns the Settings dialog: its shell, Readiness, Sweep, Appearance and About, and how it folds below 760 px. It was drawn on the [Settings canvas](https://claude.ai/artifact/1aKZ3TB4HWPzRvyUZuDeDa) (draft 4) on 2026-12-13 after three council rounds, and built as epic spicode-aals. For the Settings dialog, this page wins over the window layout, the window design and the visual design. What the host sends (setup state, sweep status, update status) stays with the PRD rows that define it.
+This page owns the Settings dialog: its shell, Readiness, Models, Sweep, Appearance and About, and how it folds below 760 px. It was drawn on the [Settings canvas](https://claude.ai/artifact/1aKZ3TB4HWPzRvyUZuDeDa) (draft 4) on 2026-12-13 after three council rounds, and built as epic spicode-aals. Models was drawn on board 3 of the chat canvas, approved 2026-12-23, and built as spicode-qld3. For the Settings dialog, this page wins over the window layout, the window design and the visual design. What the host sends (setup state, sweep status, update status) stays with the PRD rows that define it.
 
 The rule for every section: a word when a thing is fine and one line when it is not. No paragraph explains the app, no state is said twice, and a fact that only matters when asked (a read time, a duration, a host reason) sits in the hover and in the accessible name.
 
 ## The shell
 
 - The dialog is 860 × 600 px, within 24 px of the window's edges.
-- The nav is 200 px wide. It starts with the title "Settings", then one item per section with its icon: Readiness (a shield with a check), Sweep (refresh), Appearance (palette), About (info). There are no group labels and no version in the nav's foot.
+- The nav is 200 px wide. It starts with the title "Settings", then one item per section with its icon: Readiness (a shield with a check), Models (a robot), Sweep (refresh), Appearance (palette), About (info). There are no group labels and no version in the nav's foot.
 - The Readiness item carries a count pill, an alert icon and the number of tools that need the operator. It is amber, and red when one has failed. It shows whichever section is open, so a problem is never hidden behind another section. Ready and checking rows are not counted.
-- The header holds the section's name as its heading and Close. Each section's own action sits in the section (Check all, Sweep now, Check for updates), never in the header.
+- The header holds the section's name as its heading and Close. Models adds its counts before Close. Each section's own action sits in the section (Check all, Sweep now, Check for updates), never in the header.
 - Below 760 px the nav becomes the labelled select picker ("Readiness ▾"). While another section is chosen, the Readiness count shows beside the picker as a button, "Readiness ⚠ 2", that opens Readiness.
 
 ## Readiness
@@ -40,6 +40,19 @@ A row that is not ready has one line in amber, or red when it failed, and one ac
 glab signs in with a token, inline under its row: the line "Signed out · Upstream GitLab and radar not read", a password field labelled "GitLab token" with no placeholder, Sign in, then "Needs api or read_api" and Create token ↗, which opens community.opengroup.org's token page. A rejected token shows the host's reason under the field ("GitLab did not accept that token.").
 
 A banner shows only while Watch is not ready. It names what Watch still needs in `watchNeeds`' words ("Watch needs gh"), or the host's `disabledReason` when no row holds the reason. On first launch, once Watch turns ready, the banner turns green: "Watch is ready" with Go to Today. Readiness does not link to the GitHub budget; the budget is in Sweep.
+
+## Models
+
+Settings decides which of Copilot's models the thread's [model picker](spi-code-threads.md#the-model-picker) lists. A star or a switch here changes the picker, and a star there changes this list.
+
+- **The counts** in the header read "12 shown · 10 hidden". They count only models the account can use, and are absent until the list is read.
+- **New threads start on** is a select of Auto and the shown models. It opens on Auto. A new thread starts on the chosen model at that model's default level; a thread that has sent a message keeps its own. If the account can no longer use the chosen model, new threads start on Auto.
+- **Shown models** come first, each with its star, its name and a switch that is on. Makers keep the order Copilot first lists them, and each maker's families and versions run newest first.
+- **Hidden** follows, muted, each with a switch that is off and no star. Hiding a model takes its star, and moves New threads start on to Auto if it was that model. A new model shows until it is hidden. A thread already using a hidden model keeps it.
+- **Not enabled for this account** is kept apart from Hidden: the operator did not hide these and cannot switch them on here. It has no switch and no star, and one link, GitHub settings ↗. A model Copilot sends no policy for is enabled. A policy the app does not recognise puts the model under **Not known whether enabled**.
+- Opening the section reads the list again. Before a first read it says "Copilot's models are not read yet". A read that fails says "Couldn't read Copilot's models" with Try again and the host's reason on hover; when an earlier list is still shown it says "Couldn't read Copilot's models again".
+
+The choices are kept on this machine, by model id.
 
 ## Sweep
 

@@ -115,7 +115,7 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 ## The thread view
 
 - The timeline holds messages, a grouped work log whose rows open to a call's arguments and result, clone and setup rows, and approval rows.
-- The composer holds any context chips, the model picker (CP-09), the access mode, and send or stop. The Lands in chip sits with it. @ completes places.
+- The composer holds any context chips, the [model picker](#the-model-picker) (CP-09), the access mode, and send or stop. The Lands in chip sits with it. @ completes places.
 - The right panel exists only in a thread (PS-11). Its tabs are Thread, Changes, Reading and Evidence. Thread holds the scope and its remotes, Lands in with its branch and what it opens, the worktree path, lineage, Commit, one Push / Open request button, and the request. Changes lists files against the base with added and removed counts, the owner tag and a unified diff per file. Reading and Evidence are the scope's place and its sweep evidence, one tab away.
 - Push / Open request reads "Push / Open draft PR" or "Push / Open draft MR" for a thread that has no request yet: it pushes the commit the tab shows and opens a draft request. A thread on an existing request, or one whose request is already open, pushes to that request's branch and opens nothing; the button then reads Push. The tab shows the commit, the branch and the remote's head as the thread last read it. When the remote moved since, the push is refused and an Update button reads the remote again.
 - A push whose range changes a file under `.github/` asks for a value typed beside the button before it is sent: the request's number for a thread on an existing request, or, for a new request, which has no number yet, the target branch's name. The tab says which and why. A push that changes nothing under `.github/` asks for nothing.
@@ -123,6 +123,21 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 - A program thread's Thread tab says it changes no code; its answer offers the scopes involved, and choosing one starts a child thread there carrying the finding, shown as lineage.
 
 Not built in the threads epic, each to come later as its own work: plan mode, the terminal drawer, the diff panel over the timeline, Open in editor, file and image attachments, @ for files, $ for playbooks and / for thread commands. The mock's "@ a file", "/ a command" and Open in editor show these and are not part of the first build.
+
+### The model picker
+
+The composer's model control names the thread's model and level, "Claude Opus 5.6 High ▾". It opens the picker above or below, whichever has more room. The picker has two columns, Search models… with the list, and Reasoning.
+
+- **Auto is first**, then the starred models in the order they were starred, then a rule and the rest in [Settings' order](spi-code-settings.md#models). Every model but Auto has a star that can be pressed here. A model hidden in Settings is not listed, unless the thread is on it.
+- **⌘1 to ⌘9** (Ctrl on Windows) choose Auto and the starred models. The numbers follow what the list shows, so a search renumbers them, and they work only while the picker is open.
+- **A row's premium multiplier** ("3×") shows when Copilot reports `billing.multiplier`. An account billed by token gets none, and the row then shows nothing.
+- **Models the account can't use** come last, greyed, with "not enabled for this account" and one GitHub settings ↗ link. A model with no policy is enabled.
+- **Reasoning** lists the chosen model's own levels and marks its default. Auto reads "Copilot picks the model and its reasoning." A model without levels reads "Copilot lists no levels for this model."
+- Choosing a model starts it on its default level and leaves the picker open for another. Choosing a level, a model without levels or Auto, or using a shortcut, closes it. Escape and a click outside close it too, and focus returns to the control.
+- A search that finds nothing reads "No model matches. Hidden models are in Settings."
+- The foot holds Choose models…, which opens [Settings on Models](spi-code-settings.md#models), and "10% of premium requests used", or "Usage unavailable" when Copilot reports no quota. The Copilot account is in its hover. Opening the picker reads the models again, so there is no refresh button.
+
+The choice belongs to the thread. A new thread starts on Settings' New threads start on.
 
 ## Authority
 
