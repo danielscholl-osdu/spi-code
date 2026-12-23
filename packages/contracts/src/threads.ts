@@ -82,7 +82,7 @@ const definition = z.strictObject({
   request: threadRequest.optional(),
   pushedHead: sha.optional(),
 });
-export const ReasoningEffortSchema = z.enum(["low", "medium", "high", "xhigh", "max"]);
+export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
 export const ThreadNoteKindSchema = z.enum(["progress", "stop", "done", "receipt"]);
 const message = z.strictObject({
   prompt: z.string().trim().min(1),

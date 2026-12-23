@@ -36,8 +36,9 @@ export function projectCatalog({ catalog, login, premium }: RuntimeCatalog): Mod
                 levels: known(reasoningFields.levels, model.supportedReasoningEfforts),
                 defaultLevel: known(reasoningFields.defaultLevel, model.defaultReasoningEffort),
               },
+              // Copilot sends a policy only for a model that has terms to accept.
               policy: {
-                state: known(policyFields.state, model.policy?.state),
+                state: model.policy ? known(policyFields.state, model.policy.state) : "enabled",
                 reason: known(policyFields.reason, model.policy?.terms),
               },
             },

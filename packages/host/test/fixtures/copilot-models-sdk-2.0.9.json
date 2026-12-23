@@ -1,0 +1,362 @@
+{
+  "models": [
+    {
+      "id": "auto",
+      "name": "Auto",
+      "capabilities": {},
+      "billing": {
+        "discountPercent": 10
+      }
+    },
+    {
+      "id": "claude-sonnet-5.5",
+      "name": "Claude Sonnet 5.5",
+      "capabilities": {
+        "family": "claude-sonnet-5.5",
+        "limits": {
+          "max_context_window_tokens": 1000000,
+          "max_non_streaming_output_tokens": 16000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 936000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 5,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif",
+              "application/pdf"
+            ]
+          }
+        },
+        "object": "model_capabilities",
+        "supports": {
+          "adaptive_thinking": "adaptive_only",
+          "parallel_tool_calls": true,
+          "reasoning_effort": ["low", "medium", "high", "xhigh", "max"],
+          "streaming": true,
+          "structured_outputs": true,
+          "vision": true,
+          "toolCalls": true,
+          "reasoningEffort": true
+        },
+        "tokenizer": "o200k_base",
+        "type": "chat"
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": "Enable access to the latest Claude model from Anthropic. [Learn more about how GitHub Copilot serves Claude](https://gh.io/copilot-claude-opus)."
+      },
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+      "billing": {
+        "tokenPrices": {
+          "inputPrice": 200,
+          "outputPrice": 1000,
+          "cacheReadPrice": 10,
+          "cacheWritePrice": 250,
+          "cacheWrite1hPrice": 400,
+          "maxPromptTokens": 200000,
+          "batchSize": 1000000,
+          "longContext": {
+            "inputPrice": 200,
+            "outputPrice": 1000,
+            "cacheReadPrice": 10,
+            "cacheWritePrice": 250,
+            "cacheWrite1hPrice": 400,
+            "maxPromptTokens": 936000
+          }
+        }
+      },
+      "vendor": "Anthropic",
+      "modelPickerCategory": "versatile",
+      "modelPickerPriceCategory": "medium"
+    },
+    {
+      "id": "claude-haiku-4.5",
+      "name": "Claude Haiku 4.5",
+      "capabilities": {
+        "family": "claude-haiku-4.5",
+        "limits": {
+          "max_context_window_tokens": 200000,
+          "max_non_streaming_output_tokens": 16000,
+          "max_output_tokens": 64000,
+          "max_prompt_tokens": 136000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 5,
+            "supported_media_types": ["image/jpeg", "image/png", "image/webp", "application/pdf"]
+          }
+        },
+        "object": "model_capabilities",
+        "supports": {
+          "max_thinking_budget": 32000,
+          "min_thinking_budget": 1024,
+          "parallel_tool_calls": true,
+          "streaming": true,
+          "adaptive_thinking": "unsupported",
+          "vision": true,
+          "toolCalls": true,
+          "reasoningEffort": false
+        },
+        "tokenizer": "o200k_base",
+        "type": "chat"
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": "Enable access to the latest Claude Haiku 4.5 model from Anthropic. [Learn more about how GitHub Copilot serves Claude Haiku 4.5](https://gh.io/copilot-anthropic)."
+      },
+      "billing": {
+        "tokenPrices": {
+          "inputPrice": 100,
+          "outputPrice": 500,
+          "cacheReadPrice": 10,
+          "cacheWritePrice": 125,
+          "batchSize": 1000000
+        }
+      },
+      "vendor": "Anthropic",
+      "modelPickerCategory": "lightweight",
+      "modelPickerPriceCategory": "low",
+      "infoMessages": [
+        {
+          "code": "model_pending_deprecation",
+          "message": "Claude Haiku 4.5 has a planned deprecation date of 2026-12-14."
+        }
+      ]
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "capabilities": {
+        "family": "gpt-6.2-sol",
+        "limits": {
+          "max_context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 1050000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 1,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif",
+              "application/pdf"
+            ]
+          }
+        },
+        "object": "model_capabilities",
+        "supports": {
+          "reasoning_effort": ["low", "medium", "high", "xhigh", "max"],
+          "streaming": true,
+          "structured_outputs": true,
+          "adaptive_thinking": "unsupported",
+          "vision": true,
+          "toolCalls": true,
+          "reasoningEffort": true
+        },
+        "tokenizer": "o200k_base",
+        "type": "chat"
+      },
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+      "billing": {
+        "tokenPrices": {
+          "inputPrice": 200,
+          "outputPrice": 1000,
+          "cacheReadPrice": 10,
+          "cacheWritePrice": 250,
+          "maxPromptTokens": 272000,
+          "batchSize": 1000000,
+          "longContext": {
+            "inputPrice": 400,
+            "outputPrice": 1500,
+            "cacheReadPrice": 20,
+            "cacheWritePrice": 500,
+            "maxPromptTokens": 1050000
+          }
+        }
+      },
+      "vendor": "OpenAI",
+      "modelPickerCategory": "powerful",
+      "modelPickerPriceCategory": "medium"
+    },
+    {
+      "id": "gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "capabilities": {
+        "family": "gpt-6-luna",
+        "limits": {
+          "max_context_window_tokens": 1000000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 872000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 1,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif",
+              "application/pdf"
+            ]
+          }
+        },
+        "object": "model_capabilities",
+        "supports": {
+          "parallel_tool_calls": true,
+          "reasoning_effort": ["none", "low", "medium", "high", "xhigh", "max"],
+          "streaming": true,
+          "structured_outputs": true,
+          "adaptive_thinking": "unsupported",
+          "vision": true,
+          "toolCalls": true,
+          "reasoningEffort": true
+        },
+        "tokenizer": "o200k_base",
+        "type": "chat"
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": "Enable access to the latest GPT-6 Luna model from OpenAI. [Learn more about how GitHub Copilot serves GPT-6 Luna](https://gh.io/copilot-openai)."
+      },
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": ["none", "low", "medium", "high", "xhigh", "max"],
+      "billing": {
+        "tokenPrices": {
+          "inputPrice": 10,
+          "outputPrice": 50,
+          "cacheReadPrice": 1,
+          "cacheWritePrice": 12.5,
+          "maxPromptTokens": 272000,
+          "batchSize": 1000000,
+          "longContext": {
+            "inputPrice": 20,
+            "outputPrice": 75,
+            "cacheReadPrice": 2,
+            "cacheWritePrice": 25,
+            "maxPromptTokens": 872000
+          }
+        }
+      },
+      "vendor": "OpenAI",
+      "modelPickerCategory": "lightweight",
+      "modelPickerPriceCategory": "low"
+    },
+    {
+      "id": "mai-code-2",
+      "name": "MAI Code 2",
+      "capabilities": {
+        "family": "vscModelF",
+        "limits": {
+          "max_context_window_tokens": 1050000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 922000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 1,
+            "supported_media_types": [
+              "image/jpeg",
+              "image/png",
+              "image/webp",
+              "image/gif",
+              "application/pdf"
+            ]
+          }
+        },
+        "object": "model_capabilities",
+        "supports": {
+          "parallel_tool_calls": true,
+          "reasoning_effort": ["low", "medium", "high", "xhigh", "max"],
+          "streaming": true,
+          "structured_outputs": true,
+          "adaptive_thinking": "unsupported",
+          "vision": true,
+          "toolCalls": true,
+          "reasoningEffort": true
+        },
+        "tokenizer": "o200k_base",
+        "type": "chat"
+      },
+      "policy": {
+        "state": "enabled",
+        "terms": ""
+      },
+      "defaultReasoningEffort": "medium",
+      "supportedReasoningEfforts": ["low", "medium", "high", "xhigh", "max"],
+      "billing": {
+        "promo": {
+          "id": "mai_code_2_s20261117_e20270518",
+          "discountPercent": 50,
+          "endsAt": "2027-05-18T00:00:00Z",
+          "message": "Enjoy 50% off MAI Code 2.",
+          "showBanner": true
+        },
+        "tokenPrices": {
+          "inputPrice": 100,
+          "outputPrice": 500,
+          "cacheReadPrice": 5,
+          "cacheWritePrice": 0,
+          "batchSize": 1000000
+        }
+      },
+      "vendor": "Microsoft",
+      "modelPickerCategory": "powerful",
+      "modelPickerPriceCategory": "low"
+    },
+    {
+      "id": "grok-4.7",
+      "name": "Grok 4.7",
+      "capabilities": {
+        "family": "grok-4.7",
+        "limits": {
+          "max_context_window_tokens": 500000,
+          "max_output_tokens": 128000,
+          "max_prompt_tokens": 372000,
+          "vision": {
+            "max_prompt_image_size": 3145728,
+            "max_prompt_images": 1,
+            "supported_media_types": ["image/jpeg", "image/png"]
+          }
+        },
+        "object": "model_capabilities",
+        "supports": {
+          "parallel_tool_calls": true,
+          "reasoning_effort": ["low", "medium", "high", "xhigh"],
+          "streaming": true,
+          "structured_outputs": true,
+          "adaptive_thinking": "unsupported",
+          "vision": true,
+          "toolCalls": true,
+          "reasoningEffort": true
+        },
+        "tokenizer": "o200k_base",
+        "type": "chat"
+      },
+      "defaultReasoningEffort": "high",
+      "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"],
+      "billing": {
+        "tokenPrices": {
+          "inputPrice": 200,
+          "outputPrice": 600,
+          "cacheReadPrice": 50,
+          "cacheWritePrice": 0,
+          "maxPromptTokens": 200000,
+          "batchSize": 1000000,
+          "longContext": {
+            "inputPrice": 400,
+            "outputPrice": 1200,
+            "cacheReadPrice": 100,
+            "cacheWritePrice": 0,
+            "maxPromptTokens": 500000
+          }
+        }
+      },
+      "vendor": "xAI",
+      "modelPickerCategory": "versatile",
+      "modelPickerPriceCategory": "medium"
+    }
+  ]
+}

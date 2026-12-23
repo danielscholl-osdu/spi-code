@@ -3,6 +3,10 @@
 
 import { type Message, PROTOCOL_VERSION, parseMessage } from "@spi-code/contracts";
 import { expect, it, vi } from "vitest";
+import recordedModels from "../../test/fixtures/copilot-models-sdk-2.0.9.json" with {
+  type: "json",
+};
+import { projectCatalog } from "../threads/catalog.js";
 import { APPENDIX_A_TOOLS } from "../tools/tool-names.js";
 import {
   type ConversationBackend,
@@ -188,7 +192,6 @@ it("rejects a stub state that claims gh authentication", () => {
 });
 
 it("returns the recorded Copilot picker fields over the model list contract", async () => {
-  const { projectCatalog } = await import("../threads/catalog.js");
   const backend = fakeBackend();
   const capabilities = {
     supports: { reasoningEffort: true },
@@ -266,7 +269,7 @@ it("returns the recorded Copilot picker fields over the model list contract", as
             name: "Unreported",
             multiplier: "not known",
             reasoning: { supported: "not known", levels: "not known", defaultLevel: "not known" },
-            policy: { state: "not known", reason: "not known" },
+            policy: { state: "enabled", reason: "not known" },
           },
         ],
         account: { login: "recorded-account" },
@@ -274,4 +277,25 @@ it("returns the recorded Copilot picker fields over the model list contract", as
       },
     },
   });
+});
+
+it("reads every recorded model as enabled, those Copilot sends no policy for included", async () => {
+  const backend = fakeBackend();
+  backend.models = async () =>
+    projectCatalog({
+      catalog: recordedModels as Parameters<typeof projectCatalog>[0]["catalog"],
+      login: undefined,
+      premium: undefined as never,
+    });
+  const messages: Message[] = [];
+  await conversationHandler(backend, (message) => messages.push(message))(list);
+  const reply = messages.find((message) => message.type === "models.result");
+  const parsed = parseMessage(reply);
+  if (!parsed.ok || parsed.message.type !== "models.result") throw new Error("No model list");
+  expect(recordedModels.models.filter((model) => !("policy" in model)).map(({ id }) => id)).toEqual(
+    ["auto", "gpt-6.2-sol", "grok-4.7"],
+  );
+  expect(parsed.message.payload.models.map(({ policy }) => policy?.state)).toEqual(
+    recordedModels.models.map(() => "enabled"),
+  );
 });
