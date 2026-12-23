@@ -453,7 +453,7 @@ describe("the sync PR and the queue", () => {
       Blocked
         halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream · 6 queued | 1 halted | [Queued holds 7 commits, Same rule missing 2, Needs action 2, Arrives 1, Merge commits 3]
       To do
-        gate1:crs-conversion | 7 commits | brings os-core-common 8.5.0 | 1 to review | [Needs action 1, Arrives 4, Merge commits 2]
+        gate1:crs-conversion | 7 commits | 1 to review | [Needs action 1, Arrives 4, Merge commits 2]
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 13 behind
     `,
@@ -626,7 +626,7 @@ describe("the sync PR and the queue", () => {
       Blocked
         halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream | 1 halted
       To do
-        gate1:crs-conversion | Sync with upstream 13bf47ed | brings os-core-common 8.5.0 · commits not read | 1 to review | △ crs-conversion's sync PR commits
+        gate1:crs-conversion | Sync with upstream 13bf47ed | commits not read | 1 to review | △ crs-conversion's sync PR commits
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | ? behind | △ crs-conversion's upstream
         ~ Upstream queue not read 00:20
@@ -857,7 +857,7 @@ describe("the sync PR and the queue", () => {
         ~ Issues not read 00:20
         ~ halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream | 1 halted
       To do
-        gate1:crs-conversion | 7 commits | brings os-core-common 8.5.0 | 1 to review | [Not read 7] | △ crs-conversion's commit parents
+        gate1:crs-conversion | 7 commits | 1 to review | [Not read 7] | △ crs-conversion's commit parents
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 6 queued | 13 behind | [Queued holds 7 commits, Not read 6] | △ crs-conversion's commit parents
     `,
@@ -876,7 +876,7 @@ describe("the sync PR and the queue", () => {
         sync-run:search | Sync failed | Sync Upstream · retries | 1 failed | [Queued holds all 10 commits]
       To do
         gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
-        gate1:search | 10 commits | brings os-core-common 10.0.1 | 1 to review | [Not read 10] | △ search's commit diffs △ search's commit parents
+        gate1:search | 10 commits | 1 to review | [Not read 10] | △ search's commit diffs △ search's commit parents
     `,
     ],
   ])("%s", checks(ACTS));

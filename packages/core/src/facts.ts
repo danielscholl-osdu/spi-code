@@ -314,6 +314,8 @@ export interface UpstreamCommit {
   at: string;
   url: string;
   merge?: boolean;
+  // First parent first; undefined on a commit kept from before they were read.
+  parents?: string[];
 }
 
 export interface SyncRange {

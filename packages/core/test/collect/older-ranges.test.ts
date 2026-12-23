@@ -150,6 +150,7 @@ const commit = {
   at: raw.created_at,
   url: raw.web_url,
   merge: false,
+  parents: raw.parent_ids,
 };
 const key = {
   pr: 20,
@@ -289,7 +290,7 @@ const table: Row[] = [
   },
   {
     what: "that compare from before parents were read",
-    compares: { [cacheKey]: { commits: [{ ...commit, merge: undefined }] } },
+    compares: { [cacheKey]: { commits: [{ ...commit, parents: undefined }] } },
     answer: { commits: [raw] },
     range: good,
     calls: 1,

@@ -286,10 +286,14 @@ export function upstreamReading<T extends ReadingItem>(
   const radarItem = (service: string) => items.find((i) => i.id === `radar:${service}`);
   const onCards = new Set(cards?.flatMap((c) => c.itemIds) ?? []);
   // A bump the fork's sync PR holds has no item of its own; the PR stands for the fork.
-  const bringing = (service: string, fact: string) => {
+  const holding = (service: string, fact: string) => {
     const pr = up.forks.find((f) => f.service === service)?.syncPr;
-    const gate = pr?.brings?.includes(fact) &&
-      model.queue.items.find((q) => q.kind === "gate1" && q.scope === service && q.url === pr.url);
+    return pr?.folds?.includes(fact) ? pr : undefined;
+  };
+  const moveItem = (service: string, fact: string) => {
+    const pr = holding(service, fact);
+    if (!pr) return radarItem(service);
+    const gate = model.queue.items.find((q) => q.kind === "gate1" && q.scope === service && q.url === pr.url);
     return gate && onCards.has(gate.id) ? items.find((i) => i.id === gate.id) : undefined;
   };
   const before = [
@@ -313,9 +317,10 @@ export function upstreamReading<T extends ReadingItem>(
     );
   for (const campaign of toolchains) {
     const forks = campaign.forks.filter((s) => !held.includes(s));
-    const members = forks.map((s) => radarItem(s) ?? bringing(s, campaign.fact)).filter((i): i is T => !!i);
+    const members = forks.map((s) => moveItem(s, campaign.fact)).filter((i): i is T => !!i);
     if (members.length === 0) continue;
-    for (const s of forks) covered.add(s);
+    // An item left on a fork whose PR holds this move is about another one.
+    for (const s of forks) if (!holding(s, campaign.fact)) covered.add(s);
     const row = campaignItem(campaign, members);
     const ids = row.ids.filter((id) => !claimed.has(id));
     if (ids.length === 0) continue;

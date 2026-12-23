@@ -1,12 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { dueOf } from "../src/attention";
 import { todayLines } from "../src/brief/lines";
 import { sinceOf } from "../src/brief/since";
 import { todaySummary } from "../src/brief/today-summary";
-import type { CheckFact, Facts, RunFact } from "../src/facts";
+import { type CheckFact, emptyFacts, type Facts, type RunFact } from "../src/facts";
+import { buildModel } from "../src/model/index";
 import { movingToJava } from "./java-moves";
 import {
   sweep1116Context as context,
@@ -46,6 +48,7 @@ function said(change: (parts: Parts) => void = () => {}, from = sweep1116Facts()
       .map((member) => ({
         ids: member.ids,
         word: line.status?.[0]?.word,
+        detail: line.detail,
         proved: line.proved,
         step: member.steps[0],
         cause: member.cause,
@@ -117,6 +120,7 @@ describe("an os-core-common bump on a fork", () => {
   ] as const)("is part of a %s sync PR's own move", (_case, change, word, cause) => {
     const { members, kinds, due } = said(change);
     expect(members).toMatchObject([{ ids: ["gate1:unit"], word, brings: BRINGS }]);
+    expect(members[0]?.detail).toBe(word === "failing" ? "Java Build" : undefined);
     expect(members[0]?.cause).toMatch(cause);
     expect(JSON.stringify(members)).not.toMatch(/upgrade|absorb/i);
     expect([kinds, due]).toEqual([["gate1"], []]);
@@ -127,7 +131,7 @@ describe("an os-core-common bump on a fork", () => {
     expect(upgrades).toEqual([]);
     expect(syncPr).toMatchObject({
       verdict: "pending",
-      brings: expect.arrayContaining(["os-core-common 10.0.0"]),
+      brings: "os-core-common 10.0.0",
     });
   });
 
@@ -178,7 +182,7 @@ describe("an os-core-common bump on a fork", () => {
     });
     expect(syncPr).toMatchObject({
       holds: 9,
-      brings: expect.arrayContaining(["os-core-common 10.0.0"]),
+      brings: "os-core-common 10.0.0",
     });
     expect(kinds).toEqual(["gate1"]);
   });
@@ -188,6 +192,92 @@ describe("an os-core-common bump on a fork", () => {
     expect(syncPr?.holds).toBe(9);
     expect(syncPr?.brings).toBeUndefined();
     expect(members).toMatchObject([{ ids: ["radar:unit", "gate1:unit"], word: "to upgrade" }]);
+  });
+});
+
+describe("the version a sync PR brings", () => {
+  const facts1106 = (): Facts => ({
+    ...emptyFacts(),
+    ...JSON.parse(readFileSync(new URL("./fixtures/upstream-1106.json", import.meta.url), "utf8")),
+  });
+
+  it.each([
+    ["storage", ["os-core-common 8.5.0"], []],
+    ["indexer", ["os-core-common 8.5.0"], ["os-core-common 10.0.0"]],
+  ] as const)(
+    "is not the one a side branch said when %s's root pom.xml kept a later one",
+    (fork, folds, upgrades) => {
+      const model = buildModel(facts1106(), new Date("2026-11-06T17:23:00Z"), {}, context);
+      const syncPr = model.upstream.forks.find(({ service }) => service === fork)?.syncPr;
+      expect(syncPr?.folds).toEqual(folds);
+      expect(syncPr?.brings).toBeUndefined();
+      const radar = model.queue.items.filter(({ id }) => id === `radar:${fork}`);
+      expect(radar.map(({ cause }) => cause.find(({ label }) => label === "value")?.value)).toEqual(
+        upgrades,
+      );
+    },
+  );
+
+  // Unit's target is a commit after the merge that moved the library.
+  const MERGE = "fc0252af";
+  const diffOf = ({ radar }: Parts, sha: string) => {
+    const diff = radar.queued.find((commit) => commit.sha.startsWith(sha));
+    if (!diff) throw new Error(`the sweep has ${sha}`);
+    return diff;
+  };
+  const pomOf = (parts: Parts, lines: string[]) => {
+    diffOf(parts, MERGE).hunks = { "pom.xml": lines };
+  };
+
+  it("is read along the target's first parents", () => {
+    expect(said().syncPr?.brings).toBe("os-core-common 10.0.0");
+    expect(said(targets("e78da94e")).syncPr?.brings).toBe("os-core-common 8.5.0");
+    const released = said(targets("44d1d900")).syncPr;
+    expect(released?.folds).toEqual(["os-core-common 8.5.0"]);
+    expect(released?.brings).toBeUndefined();
+  });
+
+  it.each([
+    [
+      "the commits' parents were not read",
+      ({ upstream }: Parts) => {
+        for (const commit of upstream.commits) delete commit.parents;
+      },
+    ],
+    [
+      "the merge's diff was not read",
+      (parts: Parts) => {
+        delete diffOf(parts, MERGE).paths;
+      },
+    ],
+    [
+      "the merge's diff was cut",
+      (parts: Parts) => {
+        diffOf(parts, MERGE).cut = true;
+      },
+    ],
+    [
+      "the merge takes the version out",
+      (parts: Parts) => pomOf(parts, ["-<os-core-common.version>8.6.0</os-core-common.version>"]),
+    ],
+  ] as const)("is not said when %s, and the bump stays the PR's", (_case, change) => {
+    const { syncPr, members, upgrades } = said(change);
+    expect(syncPr?.brings).toBeUndefined();
+    expect(members).toMatchObject([{ word: "to review", brings: undefined }]);
+    expect(upgrades).toEqual([]);
+  });
+
+  it("is the target's own when its diff says it, though no parents were read", () => {
+    const { syncPr } = said((parts) => {
+      for (const commit of parts.upstream.commits) delete commit.parents;
+      const target = parts.radar.queued.at(-1);
+      if (!target) throw new Error("the sweep has unit's target");
+      target.paths = ["pom.xml"];
+      target.hunks = {
+        "pom.xml": ["+<os-core-common.version>10.0.0</os-core-common.version>"],
+      };
+    });
+    expect(syncPr?.brings).toBe("os-core-common 10.0.0");
   });
 });
 
@@ -256,7 +346,7 @@ describe("a failed Sync Upstream run", () => {
     const { members, kinds } = said(all(buildFailed, status(RUN)));
     expect(kinds).toEqual(["gate1"]);
     expect(members).toMatchObject([{ ids: ["gate1:unit"], word: "failing", brings: BRINGS }]);
-    expect(members[0]?.proved).toBe("fails Sync Build");
+    expect(members[0]).toMatchObject({ detail: "fails Sync Build", proved: "fails Sync Build" });
   });
 
   it.each([

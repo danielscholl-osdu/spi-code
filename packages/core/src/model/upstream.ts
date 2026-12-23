@@ -2,13 +2,22 @@
 // SPDX-License-Identifier: MIT
 
 import { githubUrl, REFERENCE_FORK, SYNC_UPSTREAM_CRON } from "../config.js";
-import type { ForkRuns, JobDetail, PastPrFact, PrFact, RunFact, UpstreamFact } from "../facts.js";
+import type {
+  DiffFact,
+  ForkRuns,
+  JobDetail,
+  PastPrFact,
+  PrFact,
+  RunFact,
+  UpstreamCommit,
+  UpstreamFact,
+} from "../facts.js";
 import type { OrderRule } from "../rollout.js";
 import { type DetectedCampaign, toolchainCampaigns } from "./campaigns.js";
 import { latestChecks, prVerdict } from "./checks.js";
 import { type LaneLoad, laneRoom } from "./lanes.js";
 import type { LineModel } from "./lines.js";
-import type { RadarModel, Verdict } from "./radar.js";
+import { type RadarModel, toolchainValues, type Verdict } from "./radar.js";
 import type { Cell, CellTone } from "./rollout.js";
 import { nextFire, toCrons } from "./schedule.js";
 import { RESETS_UNREAD } from "./stack.js";
@@ -72,8 +81,10 @@ export interface UpFork {
     headSha: string;
     verdict: string;
     holds?: number;
-    // Library bumps the PR is proved to hold, which its own review or fix covers; the last is what it merges.
-    brings?: string[];
+    // Library bumps whose every queued commit the PR holds, so its own review or fix covers them.
+    folds?: string[];
+    // The one of them the PR's tree is proved to end on.
+    brings?: string;
   };
   tracking?: { number: number; url: string; labels: string[] };
   syncMerged?: { number: number; url: string; at: string };
@@ -351,10 +362,29 @@ export function heldInPr(
 }
 
 /**
- * The library bumps an open sync PR brings. The sync builds the PR's tree with them and the PR
+ * The library bumps an open sync PR covers. The sync builds the PR's tree with them and the PR
  * merges into fork_upstream, so nothing on the fork's main moves first; a Java pin does.
  */
 const FOLDS = /^os-core-common /;
+
+/**
+ * The library version a sync PR's tree ends on: the newest change of it along the target's first
+ * parents, where a merge's diff is what it changed. A side branch can say a version its merge drops.
+ */
+function broughtBy(held: readonly UpstreamCommit[], diffs: readonly DiffFact[]): string | undefined {
+  const commits = new Map(held.map((commit) => [commit.sha, commit]));
+  for (let commit = held.at(-1); commit; commit = commits.get(commit.parents?.[0] ?? "")) {
+    const { sha } = commit;
+    const diff = diffs.find((one) => one.sha === sha);
+    const pom = diff?.hunks?.["pom.xml"];
+    if (!diff?.paths || diff.cut || (diff.paths.includes("pom.xml") && !pom)) return undefined;
+    if (pom?.some((line) => line.includes("<os-core-common.version>"))) {
+      const values = toolchainValues(pom).filter((value) => FOLDS.test(value));
+      return values.length === 1 ? values[0] : undefined;
+    }
+  }
+  return undefined;
+}
 
 export interface SyncSplit {
   // Queued commits the fork's open sync PR already holds, and the PR when it holds any.
@@ -376,6 +406,7 @@ function forkOf(
   line: LineModel,
   radar: RadarModel | undefined,
   runs: ForkRuns | undefined,
+  diffs: readonly DiffFact[],
   now: Date,
 ): UpFork {
   const svc = radar?.services[line.fork.id];
@@ -408,12 +439,11 @@ function forkOf(
       : undefined;
   const sync = line.syncPr?.pr;
   const holds = sync ? holdsOf(sync, line.upstream) : undefined;
-  const order = (line.upstream?.commits ?? []).map(({ sha }) => sha);
-  const at = (v: Verdict) => Math.max(...[v.commit?.sha ?? "", ...(v.again ?? [])].map((sha) => order.indexOf(sha)));
-  const brings = (svc?.certain ?? [])
+  const folds = (svc?.certain ?? [])
     .filter((v) => v.bucket === "Toolchain" && FOLDS.test(v.value ?? "") && heldInPr(v, line.upstream, { holds }))
-    .sort((a, b) => at(a) - at(b))
     .map((v) => v.value as string);
+  const ends = holds ? broughtBy(line.upstream?.commits.slice(0, holds) ?? [], diffs) : undefined;
+  const brings = folds.find((value) => value === ends);
   const toMain = toMainOf(line);
   const synced = lastMerged(line.past?.filter((pr) => pr.base === "fork_upstream"), "sync/upstream-");
   const mergedPr = lastMerged(line.past, "release/upstream-");
@@ -436,7 +466,8 @@ function forkOf(
             headSha: sync.headSha,
             verdict: prVerdict(sync),
             ...(holds !== undefined ? { holds } : {}),
-            ...(brings.length ? { brings } : {}),
+            ...(folds.length ? { folds } : {}),
+            ...(brings ? { brings } : {}),
           },
         }
       : {}),
@@ -529,13 +560,15 @@ export function buildUpstream(input: {
   lines: readonly LineModel[];
   radar?: RadarModel;
   runs: Record<string, ForkRuns> | undefined;
+  // Each fork's queued commits with what they change.
+  queued?: Readonly<Record<string, { queued: readonly DiffFact[] }>>;
   lanes: LaneLoad;
   ordering?: readonly OrderRule[];
   held?: string;
   now: Date;
 }): UpstreamModel {
   const { lines, radar, runs, lanes, now } = input;
-  const forks = lines.map((l) => forkOf(l, radar, runs?.[l.fork.repo], now));
+  const forks = lines.map((l) => forkOf(l, radar, runs?.[l.fork.repo], input.queued?.[l.fork.id]?.queued ?? [], now));
   const byId = new Map(forks.map((f) => [f.service, f]));
   const ordering = (input.ordering ?? []).filter((r) => byId.has(r.service));
   const reference = REFERENCE_FORK;

@@ -201,7 +201,7 @@ function objectMove(
     model.lines.find((line) => line.fork.id === fork)?.cascadePr?.pr.mergeState === "BEHIND" &&
     item.cls === "GATE";
   const brings = queued?.kind === "gate1"
-    ? model.upstream.forks.find(({ service }) => service === item.scope)?.syncPr?.brings?.at(-1)
+    ? model.upstream.forks.find(({ service }) => service === item.scope)?.syncPr?.brings
     : undefined;
   const member: TodayMember = {
     id: item.id,
@@ -378,19 +378,18 @@ function describe(
     }
     case "cascade-missed":
       return { ...base, ...words("Cascade", "didn't start"), headline: queued.text };
-    case "gate1":
+    case "gate1": {
+      const pr = model.lines.find(({ fork }) => fork.id === item.scope)?.syncPr;
+      const check = pr?.failures.find(({ hidden }) => !hidden)?.check;
+      const posted = pr?.pr.checks.some(({ name, posted }) => posted && name === check);
       return {
         ...base,
         ...(item.cls === "GATE"
           ? syncPr("to review")
-          : syncPr(
-              "failing",
-              model.lines
-                .find(({ fork }) => fork.id === item.scope)
-                ?.syncPr?.failures.find(({ hidden }) => !hidden)?.check,
-            )),
+          : syncPr("failing", posted ? `fails ${check}` : check)),
         headline: item.cls === "GATE" ? "sync PR to review" : "sync PR has a failed check",
       };
+    }
     case "gate2": {
       if (
         moves.every((m) => {

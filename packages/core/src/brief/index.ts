@@ -1095,7 +1095,7 @@ function toolchainThemes(model: Model, now: Date, next: string | undefined): The
   for (const scope of toolchainScopes(model.radar)) {
     const t = theme(scope.value);
     for (const { fork, verdict: v } of scope.certain) {
-      const bringing = model.upstream.forks.find((f) => f.service === fork && f.syncPr?.brings?.includes(scope.value));
+      const holding = model.upstream.forks.find((f) => f.service === fork && f.syncPr?.folds?.includes(scope.value));
       const line = model.lines.find((l) => l.fork.id === fork);
       const red = line?.pill.kind === "blocked" ? line.syncPr : undefined;
       if (red) {
@@ -1108,12 +1108,12 @@ function toolchainThemes(model: Model, now: Date, next: string | undefined): The
           ? `blocked · PR #${red.pr.number}`
           : line?.halt || model.upstream.held.some((held) => held.service === fork) || model.stoppedForks.includes(fork)
             ? "held · sync cannot carry it"
-            : bringing?.syncPr
-              ? `in sync PR #${bringing.syncPr.number}`
+            : holding?.syncPr
+              ? `in sync PR #${holding.syncPr.number}`
               : `queued${next ? ` · syncs at ${next}` : ""}`,
-        url: red?.pr.url ?? bringing?.syncPr?.url ?? v.commit?.url,
+        url: red?.pr.url ?? holding?.syncPr?.url ?? v.commit?.url,
       });
-      if (!bringing) t.owed = true;
+      if (!holding) t.owed = true;
     }
     for (const { fork, verdict } of scope.possible) addFork(t.possible, mrFork(fork, verdict));
   }

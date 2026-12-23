@@ -29,7 +29,7 @@ import { FIXTURE_NOW, fixtureFacts, laneFacts, proveTemplateFacts } from "../har
 // (spicode-6ko4.4).
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
-  models: "13e973e42501658e8d04367339053f6da9767addb75951585c975c0a2c878858",
+  models: "b7953d8b489fa602dae302dc75251dfd3532a4583dfb137a9b2996860614e465",
   inspections: "66920d78da60d02b8be8e1e7daec6e06cb41896e5644669535d27854bea7dcf5",
   actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",

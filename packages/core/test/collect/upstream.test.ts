@@ -31,7 +31,11 @@ const recordedFact = fixture.upstream.data.partition;
 const expected = {
   ...recordedFact,
   branch: "master",
-  commits: recordedFact.commits.map((commit, index) => ({ ...commit, merge: index === 1 })),
+  commits: recordedFact.commits.map((commit, index) => ({
+    ...commit,
+    merge: index === 1,
+    parents: index === 1 ? ["first", "second"] : ["first"],
+  })),
 };
 const repos = fixture.github.data.repos;
 
@@ -64,7 +68,7 @@ function recording(timeout = false, failCompare = false, malformed = false) {
               ...(malformed ? {} : { title: c.title }),
               created_at: c.at,
               web_url: c.url,
-              parent_ids: c.merge ? ["first", "second"] : ["first"],
+              parent_ids: c.parents,
             })),
             compare_timeout: timeout,
           }

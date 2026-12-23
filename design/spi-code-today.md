@@ -101,14 +101,15 @@ The What, Status, Open and When headings sit on the first section's heading line
 
 A fork with an open upstream sync PR has one move, the PR's own: review it or fix it.
 
-- An os-core-common bump the PR is proved to hold is part of that move. It raises no Upgrade row and no step to upgrade the fork first. The PR's row, or its fork's line on the row's card, says “brings os-core-common 10.1.0”. The Forks tab's Sync PR card says it after the next step.
+- An os-core-common bump the PR is proved to hold is part of that move. It raises no Upgrade row and no step to upgrade the fork first.
+- The PR's row, or its fork's line on the row's card, says the version the PR's tree ends on, as “brings os-core-common 10.1.0”. The Forks tab's Sync PR card says it after the next step. The version comes from the upstream commit the PR syncs to and that commit's first parents. A release branch can name a version its merge into upstream's main drops, so a version only such a branch names is not said. Nothing is said when a commit on that path was not read whole.
 - The app asks this of each bump, from the bump's own commits. A bump the PR is not proved to hold is its own Upgrade row, and one the PR holds never hides it.
 - A Java bump always keeps its Upgrade step, because the fork pins its own Java version.
 - When the sync run opened or updated the PR and only its Sync Build failed, the PR is Failing with “fails Sync Build” and links the PR. No Sync failed row is raised for that run. When the PR or the failed job was not read, the run's own row stays.
 - A sync run that stopped at “Check for active cascades” raises no row. The cascade in flight already says what the fork waits for.
 - While a cascade is active on a fork, the next sync skips it, so none of its rows is due then.
 
-Queued commits that share a second are placed by the order GitHub's compare returns them. Commits whose times contradict that order prove nothing.
+Queued commits that share a second are placed by the order GitLab's compare returns them. Commits whose times contradict that order prove nothing.
 
 | The sync PR | Its checks | What Today says |
 |---|---|---|

@@ -1523,7 +1523,7 @@ function radarItems(
     if (!r || (r.state !== "will-halt" && r.state !== "toolchain-queued")) continue;
     const halts = r.certain.filter((v) => v.bucket === "Halt" && v.entry);
     const fork = forks.find((f) => f.service === svc);
-    const folded = new Set(fork?.syncPr?.brings);
+    const folded = new Set(fork?.syncPr?.folds);
     const tools = r.certain.filter((v) => v.bucket === "Toolchain" && v.value && !folded.has(v.value));
     const lead = r.state === "will-halt" ? halts[0] : tools[0];
     if (!lead) continue;

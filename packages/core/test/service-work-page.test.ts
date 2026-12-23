@@ -234,7 +234,7 @@ describe("each open request is counted once, where its member or nothing puts it
       [
         "0 blocked, 1+ to do, 3 open",
         "To do",
-        "  gate1:storage | brings os-core-common 8.5.0 | 1 to review",
+        "  gate1:storage | 1 to review",
         "  rollout:storage | 0+ not read",
         "Backlog",
         "  pulls:57 | Review required | 1 open",
@@ -247,7 +247,7 @@ describe("each open request is counted once, where its member or nothing puts it
       [
         "0 blocked, 1+ to do, 3 open",
         "To do",
-        "  gate1:indexer | brings os-core-common 8.5.0 | 1 to review",
+        "  gate1:indexer | 1 to review",
         "  rollout:indexer | 0+ not read",
         "Backlog",
         "  pulls:33 | Review required | 1 open",

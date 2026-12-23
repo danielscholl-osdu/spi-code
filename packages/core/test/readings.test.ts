@@ -410,8 +410,8 @@ describe("Upstream reading with detected toolchain campaigns", () => {
     "unit",
     "workflow",
   ];
-  // Storage's sync PR holds its bump, so no item of its own waits on it.
-  const waiting = eight.filter((s) => s !== "storage");
+  // The sync PRs of storage and indexer hold 8.5.0; indexer's own item waits on 10.0.0.
+  const waiting = eight.filter((s) => s !== "storage" && s !== "indexer");
   const campaign = (fact: string, forks: string[]): ReadingCampaign => ({
     id: `campaign:toolchain:${encodeURIComponent(fact)}`,
     kind: "toolchain",
@@ -425,6 +425,7 @@ describe("Upstream reading with detected toolchain campaigns", () => {
       ["radar:partition", `Before ${SYNC}`],
       ["radar:legal", `Before ${SYNC}`],
       ["campaign:toolchain:os-core-common%208.5.0", "Toolchain"],
+      ["radar:indexer", "Toolchain"],
     ]);
     const detected = reading.items[2];
     expect(detected).toMatchObject({
@@ -434,7 +435,8 @@ describe("Upstream reading with detected toolchain campaigns", () => {
       next: "",
     });
     expect(detected?.ids).toEqual(expect.arrayContaining(waiting.map((s) => `radar:${s}`)));
-    const shown = reading.items.flatMap((item) => [item.scope, item.title, item.sub]);
+    expect(reading.items[3]?.title).toContain("os-core-common 10.0.0");
+    const shown = reading.items.slice(0, 3).flatMap((item) => [item.scope, item.title, item.sub]);
     expect(shown.join(" ")).not.toMatch(/\bindexer\b|\bschema\b|\bstorage\b/);
     expect(reading.folded ?? "").not.toMatch(/os-core-common 8\.5\.0/);
     expect(reading.tiles[1]).toEqual({
@@ -477,15 +479,14 @@ describe("Upstream reading with detected toolchain campaigns", () => {
     const ids = reading.items.flatMap((item) => item.ids);
     expect(ids.filter((id) => id === "radar:indexer")).toHaveLength(1);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(reading.items.find((i) => i.ids.includes("radar:indexer"))?.id).toBe(
-      "campaign:toolchain:os-core-common%208.5.0",
-    );
+    const homeOf = (id: string) => reading.items.find((i) => i.ids.includes(id))?.id;
+    expect(homeOf("radar:indexer")).toBe("campaign:toolchain:os-core-common%2010.0.0");
   });
 
   it("drops a campaign row when an earlier campaign claims every record", () => {
     const campaigns = [
       campaign("os-core-common 8.5.0", eight),
-      campaign("os-core-common 10.0.0", ["indexer", "unit"]),
+      campaign("os-core-common 10.0.0", ["schema", "unit"]),
     ];
     for (const order of [campaigns, [...campaigns].reverse()]) {
       const rows = upstream(order).items.filter((item) => item.id.startsWith("campaign:"));
@@ -508,8 +509,7 @@ describe("Upstream reading with detected toolchain campaigns", () => {
     ]);
     const reading = upstream(recorded);
     const titles = reading.items.map((item) => item.title);
-    expect(titles).not.toContain(campaignItemText(recorded[0] as ReadingCampaign));
-    for (const campaign of recorded.filter((c) => c.fact === "os-core-common 8.5.0")) {
+    for (const campaign of recorded) {
       const title = campaignItemText(campaign);
       expect(titles.filter((t) => t === title)).toHaveLength(1);
       expect(readingText(reading).filter((line) => line.includes(title))).toHaveLength(1);

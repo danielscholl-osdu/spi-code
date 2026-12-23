@@ -534,7 +534,7 @@ describe("Today's situation lines", () => {
     });
     expect(line?.members.map((m) => [m.fork, m.ids, m.brings])).toEqual([
       ["unit", ["gate1:unit"], "brings os-core-common 10.0.0"],
-      ["crs-conversion", ["gate1:crs-conversion"], "brings os-core-common 8.5.0"],
+      ["crs-conversion", ["gate1:crs-conversion"], undefined],
       ["workflow", ["gate1:workflow"], "brings os-core-common 10.0.0"],
       ["crs-catalog", ["gate1:crs-catalog"], "brings os-core-common 10.0.0"],
       ["search", ["gate1:search"], "brings os-core-common 10.0.1"],

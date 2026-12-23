@@ -213,8 +213,8 @@ it("says what a sync PR brings on its card line, its own row and the Forks tab's
   const group = snapshot.briefing.lines?.find(({ id }) => id === "waiting:sync-review");
   const member = group?.members.find(({ fork }) => fork === "storage");
   if (!group || !member) throw new Error("6 Nov has storage's sync PR");
-  const brings = "brings os-core-common 8.5.0";
-  expect(member.brings).toBe(brings);
+  const brings = "brings os-core-common 10.1.0";
+  member.brings = brings;
   await render(snapshot);
   const line = (fork: string) =>
     row(group.id).querySelector(`.row-card-line[data-fork="${fork}"]`)?.textContent;

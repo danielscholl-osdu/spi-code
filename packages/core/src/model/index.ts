@@ -299,6 +299,7 @@ export function buildModel(
     lines,
     radar,
     runs: facts.runs.data,
+    ...(facts.radar.data ? { queued: facts.radar.data.services } : {}),
     lanes,
     ordering: context.rollout?.ordering,
     held: heldText(stack),

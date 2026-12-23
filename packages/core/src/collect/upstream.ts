@@ -172,13 +172,13 @@ async function readCompare(glab: Glab, path: string): Promise<UpstreamCommit[] |
   };
   const commits = commitsSchema.safeParse(result.commits.map((commit) => ({
     sha: commit.id, title: commit.title, at: commit.created_at, url: commit.web_url,
-    ...(Array.isArray(commit.parent_ids) ? { merge: commit.parent_ids.length > 1 } : {}),
+    ...(Array.isArray(commit.parent_ids) ? { merge: commit.parent_ids.length > 1, parents: commit.parent_ids } : {}),
   })));
   if (!commits.success) throw new Error("compare response has a commit without its fields");
   return commits.data;
 }
 
-const whole = (commits: readonly UpstreamCommit[] | undefined) => commits?.every(({ merge }) => merge !== undefined) ?? false;
+const whole = (commits: readonly UpstreamCommit[] | undefined) => commits?.every(({ parents }) => parents !== undefined) ?? false;
 export const rangePath = (project: string, { fromSha, toSha }: SyncRangeKey) =>
   `projects/${project}/repository/compare?from=${fromSha}&to=${toSha}`;
 const compareKey = (project: string, { fromSha, toSha }: SyncRangeKey) => `${project}:${fromSha}...${toSha}`;

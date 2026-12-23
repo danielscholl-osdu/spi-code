@@ -284,6 +284,7 @@ export const upstreamCommit = z.object({
   at: z.string(),
   url: z.string(),
   merge: z.boolean().optional(),
+  parents: z.array(z.string()).optional(),
 });
 
 const syncRange = z.object({
