@@ -1,6 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { branchOf } from "@spi-code/contracts";
+import type { ThreadDefinition } from "@spi-code/threads";
 import type { Scope } from "../../scopes/registry.js";
 import { START_BRANCH, type ToolTier } from "../../tools/tool-names.js";
 import { guidesFor, programRules, SPI_GUIDE } from "./knowledge.js";
@@ -20,6 +22,13 @@ const LANDS_IN: Record<Scope["kind"], string> = {
     "Lands in: Asking (read only), or main (a spi/ branch from origin/main, a draft pull request into main). Every fork adopts the template's workflows from here.",
   environment:
     "Lands in: Asking (read only), or main (a spi/ branch from origin/main, a draft pull request into main).",
+};
+
+const LANDED: Record<NonNullable<ReturnType<typeof branchOf>>["target"], string> = {
+  "fork-main": "main",
+  "fork-integration": "fork_integration",
+  upstream: "Upstream",
+  request: "the branch of a request that is already open",
 };
 
 function remotes(scope: Scope, fleet: readonly Scope[]): string {
@@ -42,7 +51,9 @@ export function scopeInstructions(
   fleet: readonly Scope[],
   tools: readonly OfferedTool[],
   host?: true,
+  landsIn?: ThreadDefinition["landsIn"],
 ): string {
+  const branch = branchOf(landsIn);
   const forks = fleet.flatMap((entry) =>
     entry.kind === "service" && entry.canStart ? [entry.origin.repo] : [],
   );
@@ -57,11 +68,15 @@ export function scopeInstructions(
     ? "This is a read-only report. You do not edit files or run commands."
     : scope.kind === "program"
       ? "You write only through the cards offered and the operator decides each card. You have no file, write or shell tools."
-      : `While the thread is Asking, you read the clone and do not edit files or run commands. ${
-          tools.some(({ name }) => name === START_BRANCH)
-            ? `When the operator asks for a change to files here, that is consent to a branch: call ${START_BRANCH}, then end your turn; SPI Code continues you in the new worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the Lands in chip; say so instead.`
-            : ""
-        } Once it lands in a worktree, you edit files and run commands there only as the operator approves them. You do not commit, push or open a request; the operator does that from the changes bar above the composer.`;
+      : `${
+          branch
+            ? "This thread is on its own branch, and your folder is its worktree. When the operator asks for a change, edit the files here; SPI Code asks the operator first when they chose to approve each edit."
+            : `This thread is Asking: you read the clone and do not edit files.${
+                tools.some(({ name }) => name === START_BRANCH)
+                  ? ` When the operator asks for a change to files here, that is consent to a branch: call ${START_BRANCH}, then end your turn; SPI Code continues you in the new worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the Lands in chip; say so instead.`
+                  : ""
+              }`
+        } You have no command tool: say which command the operator should run. You do not commit, push or open a request; the operator does that from the changes bar above the composer.`;
   const programOperations = host
     ? "Do not request or take any action."
     : changes.length
@@ -90,7 +105,9 @@ export function scopeInstructions(
     `You are SPI Code's Copilot in a thread on the Azure OSDU SPI program. Each service is one line from its upstream GitLab project, through its GitHub fork (${forks.join(", ")}), to the shared stack environment${stack?.kind === "environment" ? ` that ${stack.origin.repo} runs` : ""}.${template?.kind === "template" ? ` The template ${template.origin.repo} supplies every fork's workflows.` : ""}`,
     `This thread's scope is ${scope.title}. ${remotes(scope, fleet)}`,
     "Branch model: a fork's upstream branch mirrors the GitLab project; the cascade merges main and upstream into fork_integration and builds core and Azure; a green cascade opens a Sync to Main pull request into main.",
-    host ? "Lands in: Asking only." : LANDS_IN[scope.kind],
+    host
+      ? "Lands in: Asking only."
+      : `${LANDS_IN[scope.kind]}${branch ? ` This one lands in ${LANDED[branch.target]}.` : ""}`,
     ...(scope.kind === "service"
       ? [
           "File ownership follows .github/upstream-filter.yml: fork_owned roots, provider/devops and strip/fork entries are fork; keep/inject entries and service interfaces are upstream; unlisted entries are unknown. Unknown paths get no ownership claim. Propose the smallest split that lands each known file in its owner's thread.",

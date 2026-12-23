@@ -59,6 +59,7 @@ export function threadContext({
             scopes.list(),
             typeof tools === "function" ? tools(thread, host) : tools,
             host,
+            thread.landsIn,
           ),
           ...(failure
             ? [

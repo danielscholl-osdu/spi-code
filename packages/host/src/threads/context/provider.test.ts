@@ -44,7 +44,31 @@ describe("scope instructions", () => {
     expect(program).toContain("changes no code");
     expect(program).toContain("You write only through the cards offered");
     expect(program).toContain("no file, write or shell tools");
-    expect(service).toContain("Once it lands in a worktree, you edit files and run commands");
+    expect(service).toContain("This thread is Asking: you read the clone and do not edit files.");
+  });
+
+  it.each([
+    ["fork-main", "This one lands in main."],
+    ["fork-integration", "This one lands in fork_integration."],
+    ["upstream", "This one lands in Upstream."],
+  ] as const)("tells a thread on a %s branch that it is there, and edits here", (target, lands) => {
+    const { instructions } = threadContext({ scopes, tools, redactor: plain }).prepare({
+      thread: {
+        scope: "legal",
+        landsIn: {
+          target,
+          branch: "spi/work",
+          baseRef: "refs/remotes/origin/main",
+          worktree: "/worktree",
+          head: "a".repeat(40),
+        },
+      },
+      message: { prompt: "Question" },
+    });
+    expect(instructions).toContain(lands);
+    expect(instructions).toContain("your folder is its worktree");
+    expect(instructions).toContain("You have no command tool");
+    expect(instructions).not.toContain("This thread is Asking");
   });
 
   it("list exactly the SPI tools offered, and the fleet they are given", () => {
