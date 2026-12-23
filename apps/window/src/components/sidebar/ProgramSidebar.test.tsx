@@ -727,7 +727,7 @@ it("draws each status mark on its own row, Today's and Upstream's above the rule
     await render(undefined, undefined, currentBody);
     expect(marks()).toEqual([
       ["today", "count", "error", "16+"],
-      ["upstream", "count", "warning", "3+"],
+      ["upstream", "clock", "sync", ""],
       ["service/entitlements", "count", "error", "2+"],
       ["service/schema", "count", "warning", "1+"],
     ]);
@@ -738,7 +738,7 @@ it("puts Upstream's status sentence in its row's hover and description", () =>
     await render(undefined, undefined, currentBody);
     const element = row("upstream");
     const named = element?.querySelector(".sidebar-mark")?.getAttribute("aria-label");
-    expect(named).toBe("3+ rows on Upstream.");
+    expect(named).toMatch(/^Next upstream sync 18:00 \(in 1\sh\s30\smin\)\.$/);
     expect(element?.getAttribute("title")).toBe(named);
   }));
 

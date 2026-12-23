@@ -10,7 +10,7 @@ import type { SweepReads } from "../sweep/index.js";
 import type { UpstreamSectionResult } from "./cells.js";
 import { count, distinct, forks as forksFigure, gapOf, newestFirst, titleKey, type UpstreamInput, type UpstreamMember } from "./classify.js";
 import type { UpstreamCell, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamPair, UpstreamRow, UpstreamSection } from "./contract.js";
-import { alsoOf, type Held, heldOf, todayStatus } from "./queued.js";
+import { alsoOf, type Held, heldOf } from "./queued-moves.js";
 import { type SourceRead, sourceRead } from "./source-read.js";
 import { branchObject, upstreamBranch } from "./branch.js";
 
@@ -145,6 +145,20 @@ export function syncedMembers(forks: readonly SyncFork[]): SyncedMember[] {
 
 const rowId = (id: string) => `upstream:synced:${id}`;
 const github = (fork: SyncFork) => missing([fork], SOURCES);
+
+/** One pair per Today word in Today's order, Blocked first; a row draws two and, past two, names all on hover. */
+function todayStatus(held: readonly Held[]) {
+  const words = new Map<string, UpstreamPair>();
+  for (const { section, status, headline } of held.map(({ line }) => line)) {
+    const word = status?.[0]?.word ?? headline;
+    const pair: UpstreamPair = words.get(`${section}:${word}`) ?? { count: count(0), word, section };
+    words.set(`${section}:${word}`, { ...pair, count: count(pair.count.n + 1) });
+  }
+  const pairs = [...words.values()];
+  const names = pairs.map(({ count: { n }, word }) => `${n} ${word}`).join(" · ");
+  const members = held.map(({ member }) => member.id);
+  return { pairs, members, status: pairs.slice(0, 2), ...(pairs.length > 2 ? { split: names } : {}) };
+}
 
 /** Today's Integration members, one row per fork in its more urgent section. */
 function todayRow(fork: SyncFork): UpstreamRow[] {

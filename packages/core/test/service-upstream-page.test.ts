@@ -441,7 +441,7 @@ describe("the sync PR and the queue", () => {
         sync-run:search | Sync failed | Sync Upstream · retries | 1 failed | [Queued holds all 10 commits]
       To do
         gate2:search | Upstream Integration to Main 8d9886f6 | carries sync #72 · branch is behind main | 1 to approve | [carries Sync #77]
-        gate1:search | 10 commits | brings os-core-common 10.0.1 | 1 to review | [Needs action 2, Arrives 4, Merge commits 4]
+        gate1:search | 10 commits | brings os-core-common 10.0.1 | 1 to review | [Check in review 2, Arrives 4, Merge commits 4]
     `,
     ],
     [
@@ -453,7 +453,7 @@ describe("the sync PR and the queue", () => {
       Blocked
         halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream · 6 queued | 1 halted | [Queued holds 7 commits, Same rule missing 2, Needs action 2, Arrives 1, Merge commits 3]
       To do
-        gate1:crs-conversion | 7 commits | 1 to review | [Needs action 1, Arrives 4, Merge commits 2]
+        gate1:crs-conversion | 7 commits | 1 to review | [Check in review 1, Arrives 4, Merge commits 2]
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 13 behind
     `,
@@ -1636,7 +1636,7 @@ const every = ({ sections }: ReturnType<typeof page>): ServiceRow[] =>
 const parts = (row: ServiceRow) => [row, ...(row.fold ?? []).flatMap(({ rows }) => rows)];
 const acts = ({ sections }: Pick<ReturnType<typeof page>, "sections">) =>
   sections.filter(({ id }) => id === "blocked" || id === "waiting");
-const PARTS = new Set(["Needs action", "Arrives", "Dropped", "Merge commits"]);
+const PARTS = new Set(["Needs action", "Check in review", "Arrives", "Dropped", "Merge commits"]);
 /** The queued commits a row opens to: the shown ones' ids, and how many with its merge commits. */
 const commits = ({ groups = [] }: ServiceRow) => {
   const own = groups.filter(({ label }) => PARTS.has(label ?? ""));
@@ -1700,7 +1700,7 @@ describe("against the place and Overview, by id", () => {
     );
   });
   test.each<[Sweep, number, number, number[]]>([
-    ["16 Nov", 3, 8, [3, 8]],
+    ["16 Nov", 3, 8, [3, 6]],
     ["6 Nov", 1, 12, [0, 0]],
   ])(
     "%s: Blocked and To do are Overview's rows at the sync's stations",

@@ -191,3 +191,31 @@ it("narrows a shown card again when the window narrows", async () => {
     if (width) Object.defineProperty(Element.prototype, "clientWidth", width);
   }
 });
+
+it.each([
+  ["below", 100, false, "432px"],
+  ["above", 500, true, "464px"],
+] as const)(
+  "opens %s when that side has more room, and scrolls its lines within it",
+  async (_side, top, above, room) => {
+    await act(async () =>
+      root.render(
+        <RowCard
+          pill
+          trigger="14 forks"
+          name="14 forks"
+          above="room"
+          groups={[{ lines: [{ key: "a", name: "legal", links: [] }] }]}
+          services={new Set()}
+        />,
+      ),
+    );
+    const card = box();
+    if (!card) throw new Error("No card drawn");
+    window.innerHeight = 588;
+    card.getBoundingClientRect = () => new DOMRect(0, top, 60, 20);
+    await act(async () => trigger()?.click());
+    expect(card.hasAttribute("data-above")).toBe(above);
+    expect(card.querySelector<HTMLElement>(".row-card-scroll")?.style.maxHeight).toBe(room);
+  },
+);

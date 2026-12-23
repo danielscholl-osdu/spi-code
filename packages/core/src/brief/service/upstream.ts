@@ -53,7 +53,7 @@ function pullRow(input: ViewInput, { groups = [], gaps = [], notes = [], ...row 
   const { fork, waits: { inPr } } = input;
   const unread = row.held ? [] : [{ ...gapOf(fork, "queue"), text: `${fork}'s sync PR commits` }];
   const carried = inPr ? commitGroups(input, inPr) : [];
-  const acts = carried.findIndex(({ id }) => id === `${fork}:action`) + 1;
+  const acts = Math.max(0, ...carried.map(({ id }, at) => (id === `${fork}:action` || id === `${fork}:review` ? at + 1 : 0)));
   const then = groups.filter(({ id }) => id === "then");
   return {
     ...row, what: inPr ? plural(inPr.length, "commit") : title,

@@ -1191,7 +1191,7 @@ it("names the forks with a red cell on the Forks chip, and draws none when none 
   expect(chip?.textContent).toBe(`${blocked.length} blocked`);
   expect(chip?.getAttribute("title")).toBe(blocked.join(", "));
   const red = [...container.querySelectorAll('[data-section="forks"] tr[data-fork]')]
-    .filter((row) => row.querySelector('.forks-chip[data-tone="bad"]'))
+    .filter((row) => row.querySelector('.yours-chip[data-tone="bad"]'))
     .map((row) => row.getAttribute("data-fork"));
   expect(red.length === 0 || red.sort().join() === [...blocked].sort().join()).toBe(true);
   await unmount();
@@ -2189,7 +2189,7 @@ describe("Forks on the 16 Nov sweep", () => {
     for (const fork of forks) {
       const cell = section("forks")
         ?.querySelector(`tr[data-fork="${fork}"]`)
-        ?.querySelector('[data-column="template"] .forks-chip');
+        ?.querySelector('[data-column="template"] .yours-chip');
       expect(cell?.textContent).toBe("Waiting");
       expect(cell?.getAttribute("data-tone")).toBeNull();
     }
@@ -2255,7 +2255,7 @@ describe("Forks on the 16 Nov sweep", () => {
       const cell = fork("file")?.querySelector('[data-column="integration"]');
       expect([
         words(cell?.querySelector(".row-card-trigger") ?? cell)?.replace(/ · \d+[mhd]$/, ""),
-        cell?.querySelector<HTMLElement>(".forks-chip")?.dataset.tone,
+        cell?.querySelector<HTMLElement>(".yours-chip")?.dataset.tone,
         cell?.querySelector(".today-gap") !== null,
       ]).toEqual(read);
     },

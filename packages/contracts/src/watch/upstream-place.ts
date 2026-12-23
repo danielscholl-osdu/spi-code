@@ -25,6 +25,8 @@ export const UpstreamPairSchema = UpstreamFigureSchema.extend({
   tone: z.enum(["ok", "bad"]).optional(),
   title: z.string().optional(),
   section: z.enum(["blocked", "waiting"]).optional(),
+  /** Drawn as one word in this weight, with no count: "Review" outlined, "Failing" filled. */
+  chip: z.enum(["bad", "warn", "line", "work", "quiet"]).optional(),
   /** In snapshots saved before rows named their `members`. */
   member: IdentifierSchema.optional(),
 });
@@ -47,19 +49,49 @@ export const UpstreamGroupSchema = z.strictObject({
   items: z.array(UpstreamItemSchema),
 });
 
+/** The forks a count pill stands for, one line each. */
+export const UpstreamCardSchema = z.strictObject({
+  tone: z.enum(["ok", "warn", "work"]),
+  lines: z.array(
+    z.strictObject({
+      fork: z.string(),
+      /** What of it was not read. */
+      notRead: z.string().optional(),
+      /** When its last sync PR merged; absent when the sweep does not hold it. */
+      syncedAt: ObservedAtSchema.optional(),
+      /** Its run, and when that started or ended. */
+      run: LinkSchema.optional(),
+      at: ObservedAtSchema.optional(),
+    }),
+  ),
+});
+
 /** One row of any section in either lens. */
 export const UpstreamRowSchema = z.strictObject({
   /** Today's member id when the row is one, so its selection resolves here. */
   id: IdentifierSchema,
   /** Every other id that resolves to this row. */
   ids: z.array(IdentifierSchema).optional(),
-  icon: z.enum(["pr", "upstream", "syncPr", "merge", "branch", "clock", "refresh", "server"]),
+  icon: z.enum([
+    "pr",
+    "upstream",
+    "syncPr",
+    "merge",
+    "branch",
+    "clock",
+    "refresh",
+    "server",
+    "tick",
+    "alert",
+  ]),
   tone: z.enum(["ok", "warn", "bad", "work"]).optional(),
   where: z.union([
     z.strictObject({ fork: z.string() }),
     z.strictObject({ figure: UpstreamFigureSchema }),
     z.strictObject({ text: z.string() }),
   ]),
+  /** Where is a count pill that opens to this card. */
+  card: UpstreamCardSchema.optional(),
   what: z.union([z.string(), UpstreamFigureSchema]),
   /** What's hover. */
   split: z.string().optional(),
@@ -81,8 +113,20 @@ export const UpstreamRowSchema = z.strictObject({
 });
 
 export const UpstreamSectionSchema = z.strictObject({
-  id: z.enum(["near", "review", "blocked", "waiting", "moving", "backlog", "history"]),
+  id: z.enum([
+    "near",
+    "review",
+    "blocked",
+    "waiting",
+    "moving",
+    "progress",
+    "next",
+    "backlog",
+    "history",
+  ]),
   label: z.string(),
+  /** When what the section holds is due, said once at the right of its heading. */
+  at: ObservedAtSchema.optional(),
   /** The span the section covers: "24h" or "14d". */
   window: z.enum(["24h", "14d"]).optional(),
   rows: z.array(UpstreamRowSchema),
@@ -136,6 +180,7 @@ export type UpstreamGap = z.infer<typeof UpstreamGapSchema>;
 export type UpstreamPair = z.infer<typeof UpstreamPairSchema>;
 export type UpstreamItem = z.infer<typeof UpstreamItemSchema>;
 export type UpstreamGroup = z.infer<typeof UpstreamGroupSchema>;
+export type UpstreamCard = z.infer<typeof UpstreamCardSchema>;
 export type UpstreamRow = z.infer<typeof UpstreamRowSchema>;
 export type UpstreamSection = z.infer<typeof UpstreamSectionSchema>;
 export type UpstreamLens = z.infer<typeof UpstreamLensSchema>;

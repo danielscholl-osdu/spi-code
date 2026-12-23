@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { span } from "./components/evidence/words.js";
 import { about, duration } from "./components/sweep/words.js";
-import { clockTime, dayDateClock, Time, TimedText } from "./time.js";
+import { clockTime, dayDateClock, monthDay, Time, TimedText } from "./time.js";
 
 // 2026-11-06 09:04 in Chicago (UTC-6), 2026-11-07 00:04 in Tokyo (UTC+9).
 const now = Date.parse("2026-11-06T15:04:00Z");
@@ -146,4 +146,14 @@ it("reads a standalone instant beside punctuation, brackets and the sentence's e
   const local = clockTime(at);
   expect(container.textContent).toBe(`since ${local}. (${local}), "${local}"; ${local}`);
   await act(async () => root.unmount());
+});
+
+it("reads a day alone as today or its date", () => {
+  const now = new Date(2026, 11, 22, 18, 0).getTime();
+  const at = (month: number, day: number) => new Date(2026, month, day, 1, 0).toISOString();
+  expect([at(11, 22), at(11, 21), at(10, 24)].map((day) => monthDay(day, now))).toEqual([
+    "today",
+    "21 Dec",
+    "24 Nov",
+  ]);
 });

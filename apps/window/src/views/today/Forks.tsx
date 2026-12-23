@@ -25,7 +25,7 @@ import { type CardGroup, type CardLine, RowCard } from "./Card.js";
 import { forksWord, gapSelection, STATION_LABELS, templateRunning } from "./fleet.js";
 import { figure } from "./Lower.js";
 import { GapMark } from "./marks.js";
-import { ageInOneUnit, ForkName, relative } from "./parts.js";
+import { ageInOneUnit, ForkName, relative, StateChip } from "./parts.js";
 import "./forks.css";
 
 const DOORS = {
@@ -509,14 +509,14 @@ export function forkCells(
 
 function ChipWords({ chip }: { chip: Chip }) {
   return (
-    <span className="forks-chip" data-tone={chip.tone}>
+    <StateChip tone={chip.tone}>
       {chip.glyph && (
         <span className="forks-glyph" aria-hidden="true">
           {chip.glyph}{" "}
         </span>
       )}
       {chip.text}
-    </span>
+    </StateChip>
   );
 }
 

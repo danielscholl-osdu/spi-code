@@ -4,6 +4,8 @@
 import type {
   Link,
   TodayMember,
+  UpstreamCard,
+  UpstreamGap,
   UpstreamGroup,
   UpstreamLens,
   UpstreamRow,
@@ -12,13 +14,16 @@ import type {
 import { useEffect, useId, useRef } from "react";
 import type { OpenSelection } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
+import { useNow } from "../../components/evidence/useNow.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
 import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
 import { type AskTarget, threadStore } from "../../threads/store.js";
-import { clockTime } from "../../time.js";
+import { clockTime, dayClock, monthDay } from "../../time.js";
+import { type CardLine, RowCard } from "../today/Card.js";
 import { CALM, CALM_PARTIAL, Calm } from "../today/calm.js";
 import { isNew } from "../today/fresh.js";
+import { GapMark } from "../today/marks.js";
 import {
   Ago,
   Due,
@@ -27,7 +32,9 @@ import {
   NewDot,
   Relative,
   Row,
+  relative,
   Section,
+  StateChip,
   Status,
 } from "../today/parts.js";
 import { upstreamAskTarget } from "./ask.js";
@@ -49,6 +56,82 @@ export function Window({ length, words }: { length: string; words: string }) {
       <Icon name="clock" size={13} />
       {length}
     </span>
+  );
+}
+
+/** When the next sync runs, or when it was due while it has not run yet. */
+function NextSync({ at }: { at: string }) {
+  const now = useNow(60_000);
+  return (
+    <time dateTime={at} title={dayClock(at)}>
+      <Icon name="clock" size={13} />
+      {Date.parse(at) > now ? relative(at, now) : `due ${clockTime(at, { now, hint: false })}`}
+    </time>
+  );
+}
+
+const HEADS: Readonly<Record<UpstreamCard["tone"], Pick<CardLine, "what" | "note">>> = {
+  ok: { what: "Last synced", note: "Last run" },
+  warn: { what: "Not read", note: "Last run" },
+  work: { note: "Run" },
+};
+
+/** The forks a count stands for, by name, under the pill that counts them. */
+function ForksCard({
+  card: { tone, lines },
+  count,
+  name,
+  services,
+}: {
+  card: UpstreamCard;
+  count: string;
+  name: string;
+  services: ReadonlySet<string>;
+}) {
+  const now = useNow(60_000);
+  const head = { key: "head", name: "Fork", links: [], ...HEADS[tone], data: { "data-head": "" } };
+  const forks = lines.map(({ fork, notRead, syncedAt, run, at }) => ({
+    key: fork,
+    fork,
+    links: [],
+    what: notRead ?? (syncedAt && monthDay(syncedAt, now)),
+    note: run && <ItemLink link={run} text={`${at ? relative(at, now) : linkPillText(run)} ↗`} />,
+  }));
+  return (
+    <RowCard
+      trigger={count}
+      name={name}
+      pill
+      tone={tone}
+      above="room"
+      services={services}
+      groups={[{ lines: [head, ...forks] }]}
+    />
+  );
+}
+
+const Gaps = ({ gaps }: { gaps: readonly UpstreamGap[] | undefined }) =>
+  gaps?.length ? <GapMark what={gapText(gaps)} selection={gapSelection(gaps) ?? null} /> : null;
+
+/** A row's state as one weighted word, or its counted pairs, with its not-read mark after the first. */
+function RowStatus({ status, gaps }: Pick<UpstreamRow, "status" | "gaps">) {
+  const [first] = status;
+  return first?.chip ? (
+    <>
+      <StateChip tone={first.chip}>{first.word}</StateChip>
+      <Gaps gaps={gaps} />
+    </>
+  ) : (
+    <Status
+      pairs={status.map(({ count, word, tone, title }) => ({
+        n: shown(count),
+        word,
+        tone,
+        title,
+      }))}
+      gap={gaps?.length ? gapText(gaps) : undefined}
+      selection={gapSelection(gaps)}
+    />
   );
 }
 
@@ -176,7 +259,7 @@ function StageRow({
   expanded: boolean;
   onToggle(): void;
 }) {
-  const { where, status, gaps, link } = row;
+  const { where, card, status, gaps, link } = row;
   const opened = useId();
   const what = typeof row.what === "string" ? row.what : figureText(row.what);
   const name =
@@ -187,10 +270,19 @@ function StageRow({
     <Row
       data={{ "data-upstream-row": row.id, "data-open": expanded ? "" : undefined }}
       icon={row.icon}
+      mark={row.icon === "alert" && gaps?.length ? <Gaps gaps={gaps} /> : undefined}
       tone={row.tone}
       fresh={fresh && <NewDot words={`New since ${clockTime(newFrom ?? "", { hint: false })}`} />}
       strong={"fork" in where}
-      where={"fork" in where ? <ForkName fork={where.fork} services={services} /> : name}
+      where={
+        card ? (
+          <ForksCard card={card} count={name} name={`${name}, ${what}`} services={services} />
+        ) : "fork" in where ? (
+          <ForkName fork={where.fork} services={services} />
+        ) : (
+          name
+        )
+      }
       what={
         opens(row) ? (
           <button
@@ -212,18 +304,7 @@ function StageRow({
         )
       }
       detail={row.detail ?? (row.names && <Names names={row.names} />)}
-      status={
-        <Status
-          pairs={status.map(({ count, word, tone, title }) => ({
-            n: shown(count),
-            word,
-            tone,
-            title,
-          }))}
-          gap={gaps?.length ? gapText(gaps) : undefined}
-          selection={gapSelection(gaps)}
-        />
-      }
+      status={<RowStatus status={status} gaps={gaps} />}
       open={link && <LinkPill link={link} title={`${linkPillText(link)}\n${link.url}`} />}
       when={<When row={row} />}
     />
@@ -273,7 +354,13 @@ export function Lens({
     snapshot.briefing.lines?.flatMap((line) => line.members.map((member) => [member.id, member])),
   );
   return (
-    <div className="today-table" ref={table}>
+    <div
+      className="today-table"
+      data-chips={
+        lens.sections.some(({ rows }) => rows.some(({ status }) => status[0]?.chip)) || undefined
+      }
+      ref={table}
+    >
       {lens.calm === "partial" && (
         <Calm line={{ text: CALM_PARTIAL, aside: "partial read", mark: "alert" }} />
       )}
@@ -291,7 +378,7 @@ export function Lens({
           {note}
         </p>
       ))}
-      {lens.sections.map(({ id, label, window, rows }, at) => (
+      {lens.sections.map(({ id, label, window, at: due, rows }, at) => (
         <Section
           key={id}
           id={id}
@@ -299,6 +386,7 @@ export function Lens({
           head={at === 0}
           live={rows.some(({ tone }) => tone === "work")}
           aside={window && <Window length={window} words={WINDOWS[window]} />}
+          end={due && <NextSync at={due} />}
         >
           {rows.map((row) => (
             <StageRow

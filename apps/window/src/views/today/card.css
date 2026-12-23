@@ -39,6 +39,16 @@
   background: var(--warning-surface);
   color: var(--warning-text);
 }
+.row-card-pill[data-tone="ok"] {
+  border-color: var(--success);
+  background: var(--success-surface);
+  color: var(--success-text);
+}
+.row-card-pill[data-tone="work"] {
+  border-color: var(--work);
+  background: var(--work-surface);
+  color: var(--work);
+}
 .row-card-pill[data-tone="bad"] {
   border-color: var(--error);
   background: var(--error-surface);
@@ -98,6 +108,14 @@
 }
 .row-card[data-shown] .row-card-body {
   display: grid;
+}
+.row-card-scroll {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  row-gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .row-card-lead,
 .row-card-foot {

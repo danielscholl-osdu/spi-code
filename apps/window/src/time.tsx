@@ -112,6 +112,16 @@ export function dayClock(at: string | number | Date, options: Pick<ClockOptions,
   return format.format(new Date(at));
 }
 
+let monthDays: Intl.DateTimeFormat | undefined;
+
+/** The day alone, as a card's line reads it: `today`, else `24 Nov`. */
+export function monthDay(at: string, now: number) {
+  const day = (when: string | number) => fields(new Date(when), undefined).day;
+  if (day(at) === day(now)) return "today";
+  monthDays ??= new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+  return monthDays.format(new Date(at));
+}
+
 const dayDates = new Map<string, Intl.DateTimeFormat>();
 
 /** A weekday, a date and a clock time, as a past moment reads on hover: `Wed 9 Dec, 09:20`. */

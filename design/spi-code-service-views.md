@@ -114,7 +114,7 @@ The Upstream place for this fork, classified once, by the place. The sections ar
 
 - **Blocked and To do** are Overview's rows for the sync, the sync PR and the integration PR.
 - **The Upstream sync row** opens to the commits in a pull request and the commits queued, with links. Commits already on the Sync PR row are one link to it.
-- **A sync PR** opens to Needs action, Arrives, Dropped with its reasons, and Merge commits.
+- **A sync PR** opens to Needs action, Check in review, Arrives, Dropped with its reasons, and Merge commits.
 - **Open upstream** has readiness and effect: near merge, in review, in conflict, not read, newest first within each, then drafts and quiet as one row each.
 - **Synced** has one row per sync PR merged in the last 14 days: “2 commits”, “1 synced”, with the commits between sync targets opened under it, or “range not read”, whose opened row says “not asked for”, “failed” or “cut”. An older sync's commits are read last and once, and only in a sweep that put off no other read and met no throttle. It never says “on main”. Its integration, waiting or running, is in Automation.
 

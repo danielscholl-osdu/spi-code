@@ -143,41 +143,30 @@ function templateRow(cell: FlowCell | undefined, open: readonly string[]): Statu
     : { status: "template", classification: "pending" };
 }
 
+/** Queued's chips, the red one before the amber, then the next sync's clock. */
 function upstreamRow(
   snapshot: ViewSnapshot | undefined,
   nextSync: string | undefined,
   now: number,
 ): StatusRow {
   if (!snapshot) return { status: "next-sync", classification: "unread" };
-  const figure = snapshot.briefing.today?.fleet?.stations.find(({ id }) => id === "upstream");
-  const stopped = figure?.stopped ?? [];
-  if (stopped.length) {
-    const atLeast = (figure?.notRead.length ?? 0) > 0;
+  const queued = snapshot.upstreamPlace?.stages.queued;
+  const marks = [
+    { section: "blocked", count: queued?.chips.blocked, word: "blocked", tone: "error" },
+    { section: "waiting", count: queued?.chips.todo, word: "to do", tone: "warning" },
+  ] as const;
+  for (const { section, count, word, tone } of marks) {
+    if (!count?.n) continue;
+    const rows = queued?.fork.sections.find(({ id }) => id === section)?.rows ?? [];
+    const forks = rows.flatMap(({ where }) => ("fork" in where ? [where.fork] : []));
     return {
       status: "upstream",
-      classification: "stopped",
-      sentence: `${countText({ n: stopped.length, atLeast })} stopped: ${stopped.join(", ")}.`,
-      mark: {
-        kind: "count",
-        tone: "error",
-        count: stopped.length,
-        ...(atLeast ? { atLeast } : {}),
-      },
+      classification: tone === "error" ? "stopped" : "pending",
+      sentence: `${countText(count)} ${word} on Upstream${forks.length ? `: ${forks.join(", ")}` : ""}.`,
+      mark: { kind: "count", tone, count: count.n, ...(count.atLeast ? { atLeast: true } : {}) },
     };
   }
-  const rows =
-    snapshot.briefing.lines?.filter(({ members }) =>
-      members.some(({ home }) => home === "upstream"),
-    ).length ?? 0;
-  if (!rows) return syncRow(nextSync, now);
-  const held = yoursCounts(snapshot, "upstream");
-  const atLeast = held.blocked.atLeast || held.todo.atLeast;
-  return {
-    status: "upstream",
-    classification: "pending",
-    sentence: `${countText({ n: rows, atLeast })} ${rows === 1 && !atLeast ? "row" : "rows"} on Upstream.`,
-    mark: { kind: "count", tone: "warning", count: rows, ...(atLeast ? { atLeast } : {}) },
-  };
+  return syncRow(nextSync, now);
 }
 
 function syncRow(nextSync: string | undefined, now: number): StatusRow {

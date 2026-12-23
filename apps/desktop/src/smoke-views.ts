@@ -335,9 +335,12 @@ function mergeTemplate(body: ViewSnapshot) {
   });
 }
 
-function clearUpstreamMark(body: ViewSnapshot) {
-  for (const line of body.briefing.lines ?? [])
-    for (const member of line.members) if (member.home === "upstream") delete member.home;
+function upstreamMark(body: ViewSnapshot, todo: number) {
+  if (body.upstreamPlace)
+    body.upstreamPlace.stages.queued.chips = {
+      blocked: { n: 0, atLeast: false },
+      todo: { n: todo, atLeast: false },
+    };
 }
 
 async function captureStatusStates(
@@ -356,7 +359,7 @@ async function captureStatusStates(
     body.cursor = cursor++;
     delete body.briefing.nextSyncAt;
     mergeTemplate(body);
-    if (scene !== "upstream-work") clearUpstreamMark(body);
+    upstreamMark(body, scene === "upstream-work" ? 2 : 0);
     if (scene === "sync") body.briefing.nextSyncAt = new Date(now + 6_000_000).toISOString();
     fixture(window, "view.snapshot", ViewSnapshotSchema.parse(body));
     const pin = (status: string, classification: string) =>
@@ -440,7 +443,7 @@ async function captureSweepStates(
     if (hidden) {
       for (const item of [...body.briefing.focus, ...body.briefing.rest])
         item.attention = "ambient";
-      clearUpstreamMark(body);
+      upstreamMark(body, 0);
       mergeTemplate(body);
     }
     fixture(window, "view.snapshot", ViewSnapshotSchema.parse(body));

@@ -150,7 +150,7 @@ it.each([
     nextSync: "2026-11-07T00:00:00.000Z",
     values: [
       [exact(93), "open"],
-      [unknown, "behind"],
+      [exact(13), "not read"],
       [unknown, "synced"],
     ],
     gaps: [
@@ -181,7 +181,7 @@ it.each([
     nextSync: "2026-11-18T00:00:00.000Z",
     values: [
       [exact(87), "open"],
-      [exact(1), "to rule"],
+      [{ n: 1, atLeast: true, text: "at least 1" }, "to rule"],
       [unknown, "synced"],
     ],
     gaps: [
@@ -211,7 +211,7 @@ it.each([
     nextSync: "2026-11-18T00:00:00.000Z",
     values: [
       [unknown, "open"],
-      [unknown, "behind"],
+      [exact(13), "not read"],
       [unknown, "synced"],
     ],
     gaps: [
@@ -277,8 +277,8 @@ it("keeps exact counts beside gaps and only sends nonzero chips outside Open ups
     expect(stage(content, "open")).not.toHaveProperty("chips");
     expect(stage(content, "queued")).toMatchObject({
       sub: [
-        { count: exact(59), word: "commits" },
-        { count: exact(5), word: "forks" },
+        { count: exact(4), word: "queued" },
+        { count: exact(8), word: "not read" },
       ],
     });
     expect(stage(content, "queued").chips).toEqual({
@@ -290,7 +290,7 @@ it("keeps exact counts beside gaps and only sends nonzero chips outside Open ups
   for (const content of Object.values(glLost)) {
     expect(stage(content, "queued").chips).toEqual({
       blocked: exact(3),
-      todo: { n: 5, atLeast: true, text: "at least 5" },
+      todo: { n: 3, atLeast: true, text: "at least 3" },
     });
   }
 });
@@ -545,10 +545,10 @@ const priority = [
   ["queued", "blocked", "blocked"],
   ["synced", "waiting", "waiting"],
   ["open", "near", "open.near"],
-  ["queued", "moving", "queued.moving"],
+  ["queued", "progress", "queued.progress"],
+  ["queued", "next", "queued.next"],
   ["open", "review", "open.review"],
   ["open", "near", "byChange"],
-  ["queued", "history", "queued.history"],
   ["synced", "history", "synced.history"],
   ["open", "backlog", "open.backlog"],
 ] as const satisfies readonly (readonly [UpstreamStageId, UpstreamSection["id"], string])[];
@@ -587,7 +587,7 @@ it.each(
     expect(Buffer.byteLength(content)).toBeLessThanOrEqual(cap);
     const { reading } = JSON.parse(content);
     expect(reading.stages[1].value).toEqual({ count: exact(3), word: "stopped" });
-    expect(reading.stages[1].chips).toEqual({ blocked: exact(3), todo: exact(5) });
+    expect(reading.stages[1].chips).toEqual({ blocked: exact(3), todo: exact(3) });
     const first = reading[higher[2]];
     const second = reading[lower[2]];
     expect(first.length).toBeGreaterThan(0);
@@ -1579,7 +1579,7 @@ it("cuts into 40 Blocked rows only after all three To do and two Near merge rows
       Array.from({ length: kept }, (_, i) => `Row ${i}`),
     );
     expect(reading.stages[1]).toMatchObject({
-      chips: { blocked: exact(3), todo: exact(5) },
+      chips: { blocked: exact(3), todo: exact(3) },
       value: { count: exact(3), word: "stopped" },
     });
   }
@@ -1608,28 +1608,24 @@ it.each([
     sweep: () => projection(),
     chipCut: {
       waiting: 1,
-      "queued.moving": 1,
       "open.review": 7,
       byChange: 16,
-      "queued.history": 1,
       "synced.history": 9,
       "open.backlog": 2,
     },
-    toolCut: { byChange: 2, "queued.history": 1, "synced.history": 9, "open.backlog": 2 },
+    toolCut: { byChange: 2, "synced.history": 9, "open.backlog": 2 },
     toolChanges: 14,
   },
   {
     name: "16 Nov with upstream failed",
     sweep: () => projection("upstream"),
     chipCut: {
-      "queued.moving": 6,
       "open.review": 7,
       byChange: 9,
-      "queued.history": 1,
       "synced.history": 9,
       "open.backlog": 2,
     },
-    toolCut: { "synced.history": 9, "open.backlog": 2 },
+    toolCut: { "synced.history": 4, "open.backlog": 2 },
     toolChanges: 9,
   },
 ])(
@@ -1710,18 +1706,13 @@ const synced16 = forksOf(
   "synced",
   "crs-catalog entitlements file indexer indexer-queue legal schema unit",
 );
-const queuedShut = forksOf(
-  "queued",
-  "entitlements file indexer-queue legal partition schema storage",
-);
 const gated = ["gate1:crs-catalog", "gate1:unit", "gate1:workflow"];
-const halted = ["halt:crs-conversion", "sync-run:search"];
-const shutMembers = ["gate2:search", "gate2:storage", "lane-deploy:partition", "sync-run:indexer"];
+const halted = ["halt:crs-conversion", "sync-run:indexer", "sync-run:search"];
+const shutMembers = ["gate2:search", "gate2:storage", "lane-deploy:partition"];
 const githubUnread = {
   mrOpen: mr16,
   forkOpen: [...open16, ...forksOf("queued", "crs-catalog crs-conversion search unit workflow")],
-  forkShut: [...queuedShut, "upstream:queued:indexer"],
-  refused: [...changes16, "upstream:synced:unread"],
+  refused: [...changes16, "upstream:queued:unread", "upstream:synced:unread"],
 };
 
 function realSweep(input = projected([]), ctx = context) {
@@ -1768,7 +1759,6 @@ storage!1248`),
           `halt:schemathesis-tests
 library:os-core-common 10.0.0`,
         ),
-        "upstream:queued:activity",
         "upstream:queued:unread",
         "upstream:synced:unread",
       ],
@@ -1783,12 +1773,7 @@ library:os-core-common 10.0.0`,
       mrOpen: mr16,
       forkOpen: open16,
       forkShut: synced16,
-      refused: [
-        ...changes16,
-        "upstream:queued:activity",
-        "upstream:queued:current",
-        "upstream:synced:none",
-      ],
+      refused: [...changes16, "upstream:queued:current", "upstream:synced:none"],
     },
   },
   {
@@ -1805,10 +1790,10 @@ library:os-core-common 10.0.0`,
     name: "16 Nov, GitLab lost",
     sweep: () => realSweep(projected(["upstream", "radar"])),
     table: {
-      todayOpen: halted,
-      todayShut: [...gated, ...shutMembers],
-      forkShut: [...queuedShut, ...synced16],
-      refused: ["upstream:open:unread", "upstream:queued:activity", "upstream:synced:none"],
+      todayOpen: [...gated, ...halted],
+      todayShut: shutMembers,
+      forkShut: synced16,
+      refused: ["upstream:open:unread", "upstream:queued:unread", "upstream:synced:none"],
     },
   },
   {
@@ -1991,7 +1976,7 @@ it("keeps a retained Today alias distinct from its queue row and does not send i
     expect(result).toMatchObject({
       notRead: expect.arrayContaining(["pull requests: 13 forks", "runs: 13 forks"]),
       reading: {
-        status: [{ count: { n: 10, atLeast: false }, word: "behind" }],
+        status: [{ count: exact(1), word: "Queued" }],
         gaps: ["pull requests", "issues", "runs", "commit parents"],
       },
     });
@@ -2189,7 +2174,7 @@ it("fits the recorded queue with GitHub lost by cutting tail changes from the ch
   expect(bytes).toBeLessThanOrEqual(6000);
   const common = {
     stage: "queued",
-    status: [{ count: exact(18), word: "behind" }],
+    status: [{ count: exact(1), word: "Queued" }],
     gaps: ["pull requests", "issues", "runs", "commit parents"],
     groups: [{ label: "Not read", count: exact(18) }],
   };

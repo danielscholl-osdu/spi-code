@@ -103,6 +103,10 @@ export const gapOf = (fork: string, source: keyof typeof GAP_WORDS): UpstreamGap
   text: `${fork}'s ${GAP_WORDS[source]}`,
 });
 
+/** What of a fork was not read, for a line that already names the fork: "upstream queue, runs". */
+export const unreadOf = (fork: string, gaps: readonly UpstreamGap[]) =>
+  [...new Set(gaps.map(({ text }) => text.replace(`${fork}'s `, "")))].join(", ");
+
 export const newestFirst = (a: { at: string; id: string }, b: { at: string; id: string }) =>
   Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id);
 

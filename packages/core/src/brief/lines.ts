@@ -117,6 +117,11 @@ function clock(at: string, context: CoreContext): string {
   return `${day} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+export const beforeSync = (at: string, context: CoreContext): TodayDeadline => ({
+  at,
+  reason: `Before the next upstream sync, ${clock(at, context)}`,
+});
+
 function deadlineOf(
   model: Model,
   ids: string[],
@@ -125,8 +130,7 @@ function deadlineOf(
 ): TodayDeadline | undefined {
   const queued = model.queue.items.filter((q) => ids.includes(q.id));
   const due = dueOf(queued, model, now);
-  if (due)
-    return { at: due.at, reason: `Before the next upstream sync, ${clock(due.at, context)}` };
+  if (due) return beforeSync(due.at, context);
   const rollout = model.rollout;
   const at = rollout?.schedule.template;
   if (queued.some((q) => q.kind === "rollout") && at && rollout.schedule.templateOpens > 0) {

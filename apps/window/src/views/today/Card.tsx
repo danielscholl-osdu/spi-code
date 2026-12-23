@@ -38,7 +38,7 @@ export function RowCard({
   foot,
   ask,
   services,
-  above = false,
+  above: asked = false,
   end = false,
   pullRequests = false,
 }: {
@@ -46,14 +46,14 @@ export function RowCard({
   name: string;
   /** The trigger is a count pill, as "12 forks", rather than the row's own words. */
   pill?: boolean;
-  tone?: "bad" | "warn" | undefined;
+  tone?: "ok" | "bad" | "warn" | "work" | undefined;
   lead?: ReactNode;
   groups: readonly CardGroup[];
   foot?: ReactNode;
   ask?: Ask | null | undefined;
   services: ReadonlySet<string>;
-  /** Opens upward, for rows low on the page. */
-  above?: boolean;
+  /** Opens upward, for rows low on the page; "room" picks the side with more, and scrolls past it. */
+  above?: boolean | "room";
   /** Lines up with the trigger's right edge, for a trigger near the table's right. */
   end?: boolean;
   /** Its links are pull requests a thread may own. */
@@ -66,6 +66,8 @@ export function RowCard({
   // pointer or focus enters again.
   const [dismissed, setDismissed] = useState(false);
   const open = pinned || (!dismissed && (hovered || focused));
+  const [upward, setUpward] = useState(false);
+  const above = asked === "room" ? upward : asked;
   const box = useRef<HTMLSpanElement>(null);
   const returning = useRef(false);
   const id = useId();
@@ -102,8 +104,10 @@ export function RowCard({
       body.style.removeProperty("max-width");
       body.style.removeProperty("translate");
     };
+    const list = asked === "room" ? body.querySelector<HTMLElement>(".row-card-scroll") : null;
     const fit = () => {
       clear();
+      if (list && box.current) setUpward(fitRoom(box.current, list));
       fitInside(body);
     };
     fit();
@@ -116,7 +120,7 @@ export function RowCard({
       window.removeEventListener("resize", fit);
       clear();
     };
-  }, [open]);
+  }, [open, asked]);
   const inside = (node: EventTarget | null) =>
     node instanceof Node && (box.current?.contains(node) ?? false);
   return (
@@ -159,31 +163,33 @@ export function RowCard({
       {/* biome-ignore lint/a11y/useSemanticElements: a card of links, not form controls a fieldset would group */}
       <span className="row-card-body" id={id} role="group" aria-label={name}>
         {lead && <span className="row-card-lead">{lead}</span>}
-        {groups.map((group, at) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a group is its place in core's order
-          <span className="row-card-group" key={at}>
-            {group.label && <span className="row-card-label">{group.label}</span>}
-            {group.lines.map((line) => (
-              <span className="row-card-line" key={line.key} data-fork={line.fork} {...line.data}>
-                <span className="row-card-name">
-                  {line.name ?? (line.fork && <ForkName fork={line.fork} services={services} />)}
+        <Scrolled when={asked === "room"}>
+          {groups.map((group, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a group is its place in core's order
+            <span className="row-card-group" key={at}>
+              {group.label && <span className="row-card-label">{group.label}</span>}
+              {group.lines.map((line) => (
+                <span className="row-card-line" key={line.key} data-fork={line.fork} {...line.data}>
+                  <span className="row-card-name">
+                    {line.name ?? (line.fork && <ForkName fork={line.fork} services={services} />)}
+                  </span>
+                  <span className="row-card-links">
+                    {line.links.map((link) => (
+                      <span className="row-card-link" key={link.url}>
+                        <LinkPill link={link} />
+                        {pullRequests && line.data?.["data-state"] !== "pending" && (
+                          <RequestOwner url={link.url} compact />
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                  <span className="row-card-what">{line.what}</span>
+                  <span className="row-card-note">{line.note}</span>
                 </span>
-                <span className="row-card-links">
-                  {line.links.map((link) => (
-                    <span className="row-card-link" key={link.url}>
-                      <LinkPill link={link} />
-                      {pullRequests && line.data?.["data-state"] !== "pending" && (
-                        <RequestOwner url={link.url} compact />
-                      )}
-                    </span>
-                  ))}
-                </span>
-                <span className="row-card-what">{line.what}</span>
-                <span className="row-card-note">{line.note}</span>
-              </span>
-            ))}
-          </span>
-        ))}
+              ))}
+            </span>
+          ))}
+        </Scrolled>
         {(foot || ask) && (
           <span className="row-card-foot">
             <span>{foot}</span>
@@ -195,7 +201,22 @@ export function RowCard({
   );
 }
 
+const Scrolled = ({ when, children }: { when: boolean; children: ReactNode }) =>
+  when ? <span className="row-card-scroll">{children}</span> : children;
+
 const MARGIN = 8;
+/** What stands between a card's lines and its trigger: the gap, its border and its padding. */
+const FRAME = 28;
+
+/** Whether more room is above the trigger than below; the lines scroll in the room on that side. */
+function fitRoom(trigger: HTMLElement, list: HTMLElement): boolean {
+  const pane = clipping(trigger)?.getBoundingClientRect();
+  const { top, bottom } = trigger.getBoundingClientRect();
+  const over = top - Math.max(0, pane?.top ?? 0);
+  const under = Math.min(window.innerHeight, pane?.bottom ?? window.innerHeight) - bottom;
+  list.style.maxHeight = `${Math.max(120, Math.max(over, under) - FRAME - MARGIN)}px`;
+  return over > under;
+}
 
 /** A card's nearest ancestor that clips and has a width, if any. */
 function clipping(from: HTMLElement) {

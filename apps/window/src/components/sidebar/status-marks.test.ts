@@ -32,6 +32,7 @@ function base(): ViewSnapshot {
   const body = recorded();
   delete body.briefing.nextSyncAt;
   body.briefing.lines = [];
+  queued({})(body);
   for (const { envelope } of body.areas) {
     envelope.state = "fresh";
     envelope.completeness = { kind: "complete" };
@@ -54,13 +55,33 @@ const template =
     Object.assign(door, change);
   };
 
-const upstream =
-  (change: Partial<ReturnType<typeof fleetOf>["stations"][number]>): Change =>
+type Chips = NonNullable<ViewSnapshot["upstreamPlace"]>["stages"]["queued"]["chips"];
+/** Queued's chips, each over the forks its section names. */
+const queued =
+  (chips: Partial<Chips>, forks: Partial<Record<"blocked" | "waiting", string[]>> = {}): Change =>
   (body) => {
-    const station = fleetOf(body).stations.find(({ id }) => id === "upstream");
-    if (!station) throw new Error("Fixture needs an Upstream station");
-    Object.assign(station, change);
+    const stage = body.upstreamPlace?.stages.queued;
+    if (!stage) throw new Error("Fixture needs an Upstream place");
+    stage.chips = { blocked: n(0), todo: n(0), ...chips };
+    stage.fork.sections = (["blocked", "waiting"] as const).flatMap((id) =>
+      forks[id]
+        ? [
+            {
+              id,
+              label: id,
+              rows: forks[id].map((fork) => ({
+                id: `queued:${fork}`,
+                icon: "upstream" as const,
+                where: { fork },
+                what: "7 commits",
+                status: [],
+              })),
+            },
+          ]
+        : [],
+    );
   };
+const n = (count: number, atLeast = false) => ({ n: count, atLeast });
 
 const environment =
   (change: Partial<ReturnType<typeof fleetOf>["environment"]>): Change =>
@@ -259,24 +280,30 @@ const places: [string, Change[], StatusPin, StatusMark | undefined][] = [
   ["every fork on the target", [], "place:engineering-system", CHECK],
 
   [
-    "stopped forks before the rows and the clock",
-    [upstream({ stopped: ["legal", "file"] }), rows("waiting:port"), sync(HOUR)],
+    "blocked forks before the forks to do and the clock",
+    [queued({ blocked: n(2), todo: n(3) }), sync(HOUR)],
     "place:upstream",
     red(2),
   ],
   [
-    "stopped forks with one not read",
-    [upstream({ stopped: ["legal"], notRead: ["file"] })],
+    "blocked forks a source can hide more of",
+    [queued({ blocked: n(1, true) })],
     "place:upstream",
     red(1, true),
   ],
-  ["a row before the sync clock", [rows("waiting:port"), sync(HOUR)], "place:upstream", amber(1)],
   [
-    "a row beside a source that can hide another",
-    [rows("waiting:port"), failed("radar")],
+    "forks to do before the sync clock",
+    [queued({ todo: n(3) }), sync(HOUR)],
+    "place:upstream",
+    amber(3),
+  ],
+  [
+    "forks to do beside a source that can hide a blocked one",
+    [queued({ blocked: n(0, true), todo: n(1, true) })],
     "place:upstream",
     amber(1, true),
   ],
+  ["a port, which another tab counts", [rows("waiting:port"), sync(HOUR)], "place:upstream", CLOCK],
   ["sync exactly 2 h away", [sync(2 * HOUR)], "place:upstream", CLOCK],
   ["sync inside 2 h", [sync(HOUR)], "place:upstream", CLOCK],
   ["sync just past 2 h", [sync(2 * HOUR + 1)], "place:upstream", undefined],
@@ -354,13 +381,18 @@ it("says what each mark stands on", () => {
       dispatch(7),
       partial,
       environment({ lanes: 2 }),
+      queued({ blocked: n(2), todo: n(1) }, { blocked: ["search", "legal"], waiting: ["schema"] }),
     ),
   ).toEqual([
     "1+ blocked, 1+ to do.",
     "Environment: Ready, v0.35.3 · 2 busy.",
     "Template: 7+ to dispatch. Not read: file's template PRs.",
-    "1+ rows on Upstream.",
+    "2 blocked on Upstream: search, legal.",
   ]);
+  expect(
+    sentences(queued({ todo: n(2, true) }, { waiting: ["schema", "search"] }), sync(HOUR))[3],
+  ).toBe("2+ to do on Upstream: schema, search.");
+  expect(sentences(queued({ todo: n(3) }))[3]).toBe("3 to do on Upstream.");
 });
 
 const error: StatusMark = { kind: "count", tone: "error", count: 1 };

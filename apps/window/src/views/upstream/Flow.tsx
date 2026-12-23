@@ -21,9 +21,9 @@ const subText = (sub: UpstreamCell["sub"], now: number) =>
     .map((part) =>
       "text" in part
         ? [part.text, part.at && relative(part.at, now)].filter(Boolean).join(" ")
-        : figureText(part),
+        : figureText(part).replaceAll(" ", "\u00a0"),
     )
-    .join(" · ");
+    .join("\u00a0· ");
 
 function boxOf(
   id: UpstreamStageId,

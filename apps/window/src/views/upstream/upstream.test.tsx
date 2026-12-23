@@ -162,6 +162,115 @@ it("draws a row's counts, pairs and mark through Today's row", async () => {
   );
 });
 
+it("draws a queued row's one state as a weighted chip, with its not-read mark after it", async () => {
+  const chip = (tone: "bad" | "warn" | "line" | "work" | "quiet", word: string) =>
+    row({ id: word, status: [{ count: { n: 1, atLeast: false }, word, chip: tone }] });
+  const body = queued();
+  if (!body.upstreamPlace) throw new Error("The fixture has no Upstream place");
+  body.upstreamPlace.stages.queued.fork.sections = [
+    {
+      id: "waiting",
+      label: "To do",
+      rows: [
+        chip("bad", "Failing"),
+        chip("warn", "Upgrade"),
+        { ...chip("line", "Review"), gaps: [{ id: "g", text: "search's runs" }] },
+        chip("work", "Syncing"),
+        chip("quiet", "Queued"),
+      ],
+    },
+  ];
+  await render(body);
+  expect(
+    [...host.querySelectorAll<HTMLElement>(".yours-status .yours-chip")].map((node) => [
+      node.dataset.tone,
+      node.textContent,
+    ]),
+  ).toEqual([
+    ["bad", "Failing"],
+    ["warn", "Upgrade"],
+    ["line", "Review"],
+    ["work", "Syncing"],
+    ["quiet", "Queued"],
+  ]);
+  expect(host.querySelectorAll(".yours-n1, .yours-n2")).toHaveLength(0);
+  expect(
+    host
+      .querySelector('[data-upstream-row="Review"] .yours-chip + .today-gap')
+      ?.getAttribute("data-tip"),
+  ).toBe("Not read: search's runs");
+});
+
+it.each([
+  ["2026-11-06T16:30:00.000Z", /^in \d/],
+  ["2026-11-06T14:00:00.000Z", /^due \d\d:\d\d$/],
+])("says once, in the section's heading, when the next sync of %s runs", async (at, words) => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-06T15:00:00.000Z"));
+  const body = queued();
+  if (!body.upstreamPlace) throw new Error("The fixture has no Upstream place");
+  body.upstreamPlace.stages.queued.fork.sections = [
+    { id: "next", label: "Next sync", at, rows: [row({})] },
+  ];
+  await render(body);
+  expect(text(".yours-head time")).toEqual([expect.stringMatching(words)]);
+  vi.restoreAllMocks();
+});
+
+it("counts forks alike in one pill whose card names each with its last sync and run", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-06T15:00:00.000Z"));
+  const run = {
+    kind: "run" as const,
+    label: "Run 7",
+    url: "https://github.com/o/legal/actions/runs/7",
+  };
+  await render(
+    queued({
+      icon: "tick",
+      where: { figure: { count: { n: 2, atLeast: false }, word: "forks" } },
+      what: "Up to date",
+      status: [],
+      card: {
+        tone: "ok",
+        lines: [
+          {
+            fork: "legal",
+            syncedAt: "2026-11-04T12:00:00.000Z",
+            run,
+            at: "2026-11-06T12:00:00.000Z",
+          },
+          { fork: "search" },
+        ],
+      },
+    }),
+  );
+  const pill = host.querySelector<HTMLButtonElement>(".row-card-pill");
+  expect([pill?.textContent, pill?.dataset.tone, pill?.getAttribute("aria-label")]).toEqual([
+    "2 forks",
+    "ok",
+    "2 forks, Up to date",
+  ]);
+  await act(async () => pill?.click());
+  expect(pill?.getAttribute("aria-expanded")).toBe("true");
+  expect(text(".row-card-line .row-card-name")).toEqual(["Fork", "legal", "search"]);
+  expect(text(".row-card-line .row-card-what")).toEqual(["Last synced", "4 Nov", ""]);
+  expect(text(".row-card-line .row-card-note")).toEqual(["Last run", "3h ago ↗", ""]);
+  await click(".row-card-note a");
+  expect(window.spi.openExternal).toHaveBeenCalledWith(run.url);
+  vi.restoreAllMocks();
+});
+
+it("puts the not-read mark in the icon's place on a row of forks no source answered for", async () => {
+  await render(
+    queued({
+      icon: "alert",
+      status: [],
+      gaps: [{ id: "g", text: "search's upstream queue" }],
+    }),
+  );
+  expect(host.querySelectorAll("[data-upstream-row] .today-gap")).toHaveLength(1);
+  expect(host.querySelector(".yours-status .today-gap")).toBeNull();
+});
+
 it("opens one row at a time, and only a row with something under it", async () => {
   const item = {
     id: "mr",

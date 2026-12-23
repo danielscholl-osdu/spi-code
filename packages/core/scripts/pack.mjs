@@ -88,7 +88,7 @@ try {
     },
     {
       bindings: [
-        "export type { UpstreamCell, UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamItem, UpstreamLens, UpstreamPair, UpstreamPlace, UpstreamRow, UpstreamSection, UpstreamStage, UpstreamStageId }",
+        "export type { UpstreamCard, UpstreamCell, UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamItem, UpstreamLens, UpstreamPair, UpstreamPlace, UpstreamRow, UpstreamSection, UpstreamStage, UpstreamStageId }",
       ],
       source: "watch/upstream-place",
       module: "upstream-place",

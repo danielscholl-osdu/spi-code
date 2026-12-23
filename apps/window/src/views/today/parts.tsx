@@ -17,6 +17,7 @@ export function Section({
   id,
   label,
   aside,
+  end,
   head = false,
   live = false,
   children,
@@ -25,6 +26,8 @@ export function Section({
   /** Absent on the pending box, whose name is only spoken. */
   label?: ReactNode;
   aside?: ReactNode;
+  /** At the right of the heading, in place of When's own name. */
+  end?: ReactNode;
   head?: boolean;
   /** Something in the section runs now. */
   live?: boolean;
@@ -54,9 +57,10 @@ export function Section({
               <span>What</span>
               <span className="yours-cols-status">Status</span>
               <span>Open</span>
-              <span>When</span>
+              <span>{end ? null : "When"}</span>
             </span>
           )}
+          {end && <span className="yours-aside">{end}</span>}
         </div>
       )}
       <div className="yours-box">{children}</div>
@@ -115,6 +119,15 @@ export function GateStatus({ gate }: { gate: ProgramPrGate }) {
 
 function Word({ pair }: { pair: StatusPair }) {
   return pair.tone ? <span className={`yours-word-${pair.tone}`}>{pair.word}</span> : pair.word;
+}
+
+/** A state in one word: solid red, filled amber, amber outline, blue, green, or plain grey. */
+export function StateChip({ tone, children }: { tone: string | undefined; children: ReactNode }) {
+  return (
+    <span className="yours-chip" data-tone={tone}>
+      {children}
+    </span>
+  );
 }
 
 /** "7 to dispatch", its number right-aligned, then any second pair and the row's own not-read mark. */
@@ -215,6 +228,8 @@ export type RowGap = {
 
 export type RowProps = {
   icon: IconName;
+  /** Takes the icon's place: a row's own not-read mark. */
+  mark?: ReactNode;
   tone?: Tone | undefined;
   where: ReactNode;
   strong?: boolean;
@@ -245,12 +260,25 @@ export function NewDot({ words }: { words: string }) {
 
 /** One row under the six columns: icon, Where, What, Status, Open, When. */
 export function Row(props: RowProps) {
-  const { icon, tone, where, strong, fresh, what, detail, status, open, when, gap, className } =
-    props;
+  const {
+    icon,
+    mark,
+    tone,
+    where,
+    strong,
+    fresh,
+    what,
+    detail,
+    status,
+    open,
+    when,
+    gap,
+    className,
+  } = props;
   return (
     <div className={className ? `yours-row ${className}` : "yours-row"} {...props.data}>
       {fresh}
-      <Tile icon={icon} tone={tone} />
+      {mark ? <span className="yours-mark">{mark}</span> : <Tile icon={icon} tone={tone} />}
       <span className={strong ? "yours-where yours-where--one" : "yours-where"}>{where}</span>
       <span className="yours-what">
         {what}

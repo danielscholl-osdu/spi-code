@@ -1,0 +1,58 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Upstream, Queued</title><style>
+:root{--fg:var(--foreground,#27272a);--mu:var(--muted-foreground,#52525b);--bd:var(--border,#d4d4d8);--wa:var(--warning,#94560a);--waf:var(--warning-foreground,#94560a);--ok:var(--success,#15803d);--okf:var(--success-foreground,#157c3b);--er:var(--destructive,#b42318);--erf:var(--destructive-foreground,#b42318);--in:var(--info,#0369a1);--inf:var(--info-foreground,#0369a1);--pr:var(--primary,#1d7a6c);--po:var(--popover,#fff)}
+*{box-sizing:border-box}body{margin:0;font:14px/21px var(--font-sans,-apple-system,"Segoe UI",sans-serif);color:var(--fg)}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:left;cursor:pointer}button:focus-visible{outline:2px solid var(--pr);outline-offset:2px;border-radius:4px}
+.m{color:var(--mu)}.w{color:var(--waf)}.r{color:var(--erf)}.b{color:var(--inf)}.g{color:var(--okf)}b{font-weight:600}
+nav{display:flex;flex-wrap:wrap;gap:4px 14px;margin-bottom:16px;font-size:13px;color:var(--mu)}nav button[aria-pressed=true]{color:var(--fg);font-weight:600;text-decoration:underline;text-underline-offset:5px}
+.flow{display:grid;grid-template-columns:1fr 22px 1.15fr 22px 1fr;align-items:center}
+.cell{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;height:100%}.cell.on{border:2px solid var(--fg)}
+.cell div:first-child,.cell div:last-child{color:var(--mu);font-size:13px}.arr{text-align:center;color:var(--mu)}
+.tabs{display:flex;gap:22px;margin:20px 0 0;border-bottom:1px solid var(--bd);color:var(--mu)}.tabs>span{padding-bottom:7px}.tabs>span:first-child{color:var(--fg);font-weight:600;border-bottom:2px solid var(--fg)}
+.n{margin-left:6px;padding:1px 8px;border-radius:99px;font-size:12px}.n.w{background:color-mix(in srgb,var(--wa) 14%,transparent)}.n.r{background:color-mix(in srgb,var(--er) 12%,transparent)}
+h2{display:flex;align-items:center;gap:8px;margin:18px 0 7px;font-size:14px;font-weight:600}h2 i{width:7px;height:7px;border-radius:50%;background:var(--mu)}
+h2 .t{margin-left:auto;display:flex;align-items:center;gap:5px;font-weight:400;font-size:13px;color:var(--mu)}h2 .t svg,.due svg{width:13px;height:13px}
+.box{border:1px solid var(--bd);border-radius:10px}
+.row{display:grid;grid-template-columns:18px 96px minmax(0,1fr) 84px 132px 72px;gap:12px;padding:9px 12px;align-items:start}.row+.row{border-top:1px solid var(--bd)}.row>svg{margin-top:2px}
+.row>:last-child{justify-self:end;white-space:nowrap}.what svg{width:12px;height:12px;margin:0 3px -1px -15px}.what{padding-left:15px}
+.chip{justify-self:start;border-radius:5px;padding:0 7px;white-space:nowrap}.chip.line{box-shadow:inset 0 0 0 1px var(--wa);color:var(--waf)}.chip.warn{background:color-mix(in srgb,var(--wa) 16%,transparent);color:var(--waf)}.chip.bad{background:color-mix(in srgb,var(--er) 14%,transparent);color:var(--erf)}.chip.work{background:color-mix(in srgb,var(--in) 13%,transparent);color:var(--inf)}.chip.quiet{padding:0;color:var(--mu)}
+.pill{justify-self:start;border:1px solid var(--pr);border-radius:99px;padding:0 9px;font-size:13px;white-space:nowrap}
+.due{display:inline-flex;align-items:center;gap:4px;border-radius:99px;padding:0 8px;font-size:13px;background:color-mix(in srgb,var(--wa) 14%,transparent);color:var(--waf)}
+.due.bad{background:color-mix(in srgb,var(--er) 12%,transparent);color:var(--erf)}.gp.i{border-color:var(--in);background:color-mix(in srgb,var(--in) 12%,transparent);color:var(--inf)}
+.hc{position:relative;justify-self:start}.gp{font:600 13px/21px inherit;font-weight:600;font-size:13px;padding:0 9px;border:1px solid var(--ok);border-radius:99px;background:color-mix(in srgb,var(--ok) 13%,transparent);color:var(--okf);white-space:nowrap}.gp.a{border-color:var(--wa);background:color-mix(in srgb,var(--wa) 13%,transparent);color:var(--waf)}
+.gp:focus-visible{border-radius:99px}
+.card{display:none;position:absolute;z-index:5;left:0;bottom:calc(100% + 6px);grid-template-columns:repeat(3,max-content);gap:3px 18px;max-height:340px;overflow:auto;padding:10px 14px;border:1px solid var(--bd);border-radius:10px;background:var(--po);box-shadow:0 8px 24px rgb(0 0 0/.16);font-size:13px}
+.card::after{content:"";position:absolute;inset:100% 0 auto;height:8px}.hc:hover .card,.hc:focus-within .card,.open .card{display:grid}
+.down .card{bottom:auto;top:calc(100% + 6px)}.down .card::after{inset:auto 0 100%}
+.calm{display:flex;gap:8px;align-items:center;margin:18px 0 0}
+@media(max-width:600px){.cell{padding:7px 8px}.flow{grid-template-columns:1fr 14px 1.15fr 14px 1fr}.row{grid-template-columns:18px minmax(0,1fr) auto}.row>:nth-child(3){grid-area:2/2/3/3}.row>:nth-child(4){grid-area:1/3}.row>:nth-child(4){justify-self:end}.row>:nth-child(5){grid-area:3/2}.row>:nth-child(6){grid-area:2/3}.row>:empty{display:none}.card{left:-30px;gap:3px 9px;font-size:12px}}
+</style></head><body><nav id="nav" aria-label="Mock state"></nav><main id="m"></main><script>
+const I={sync:"M8 3L4 7l4 4 M4 7h16 M16 21l4-4-4-4 M20 17H4",up:"M12 17V3 M6 11l6 6 6-6 M19 21H5",tick:"M20 6L9 17l-5-5",clock:"M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0 M12 6v6l4 2",chev:"M9 18l6-6-6-6",alert:"M12 3L2 20h20z M12 10v4 M12 17h.01"};
+const ic=(n,c="")=>`<svg class="${c}" viewBox="0 0 24 24" aria-hidden="true"><path d="${I[n]}"/></svg>`;
+const L={"crs-catalog":"24 Nov","crs-conversion":"today",dataset:"today",entitlements:"today",file:"19 Nov",indexer:"today","indexer-queue":"27 Nov",legal:"today",notification:"today",partition:"16 Nov",register:"today",schema:"26 Nov",search:"27 Nov",secret:"today",storage:"today",unit:"24 Nov",workflow:"today"};
+// row: fork, icon, tone, commits, detail, [chip kind, word], open, when, due
+const R=(f,i,t,n,d,c,o,w,due)=>({f,i,t,n,d,c,o,w,due});
+const legal=R("legal","up","m",2,"fix(deps): update security dependency updates",["quiet","Arriving"]);
+const schema=R("schema","sync","w",13,"brings os-core-common 10.1.0",["line","Review"],"PR #123","21d ago"),search=R("search","sync","w",6,"",["line","Review"],"PR #121","21d ago");
+const A=(f,n,d,w="Arriving",g)=>({...R(f,"up","m",n,d,["quiet",w]),g});
+const S={
+now:{l:"Now",v:["w","2 to review"],s:"1 arriving · 14 up to date",todo:[schema,search],next:[legal],t:"in 21m"},
+tonight:{l:"After tonight's sync",v:["w","1 failing"],s:"2 more to do · 14 up to date",todo:[schema,search,R("legal","sync","w",2,"fails Sync Build",["warn","Failing"],"PR #126","3m ago")],next:[],t:"in 24h"},
+early:{l:"Before schema's PR",v:["w","1 to rule"],s:"1 more to do · 1 arriving · 14 up to date",todo:[R("search","up","w",8,"no filter rule for renovate.json · PR #121 to review",["line","Rule"],"Commit b9a16f2","",1),R("schema","up","w",13,"os-core-common 10.1.0",["line","Upgrade"],"Commit 9876c7b","",1)],next:[legal],t:"in 21m"},
+busy:{l:"Busy",v:["r","2 stopped"],s:"3 to do · 1 in progress · 1 arriving · 2 queued · 8 up to date",blocked:[R("file","up","r",4,"no filter rule for schemathesis-tests · PR #119 to review",["bad","Halted"],"Issue #131","",2),R("unit","up","r",3,"",["bad","Failed"],"Run","9h ago")],todo:[R("schema","sync","w",16,"brings os-core-common 10.1.0 · 3 more queued",["line","Review"],"PR #123","21d ago"),search,R("storage","sync","w",5,"os-core-common 10.1.0 does not resolve",["warn","Failing"],"PR #131","1d ago")],prog:[R("dataset","sync","b",2,"",["work","Checking"],"PR #52","4m ago")],next:[legal,A("crs-catalog",3,"a cascade is active on the fork","Queued"),A("register",1,"all dropped by the filter","Queued")],t:"in 14h"},
+nightly:{l:"Nightly run",v:["w","2 to review"],s:"15 in progress",todo:[schema,search],run:1,t:""},
+clear:{l:"All clear",v:["g","17 up to date"],s:"no commits waiting",next:[],t:"in 4h",calm:1},
+partial:{l:"Partly read",v:["w","2+ to review"],plus:"+",s:"1+ arriving · 1 queued · 2 not read · 11 up to date",todo:[schema,search],next:[legal,A("storage",2,"Bump jackson to 2.21.3","Queued",1)],un:["file","unit"],t:"in 21m"}};
+const row=r=>`<div class="row">${ic(r.i,r.t)}<b>${r.f}</b><div class="what"><button aria-expanded="false">${ic("chev")}${r.n} commit${r.n>1?"s":""}</button>${r.d?`<br><span class="m">${r.d}</span>`:""}</div><span class="chip ${r.c[0]}">${r.c[1]}${r.g?` <span class="w" title="commit diffs not read">⚠</span>`:""}</span>${r.o?`<span class="pill">${r.o} ↗</span>`:"<span></span>"}${r.due?`<span class="due${r.due>1?" bad":""}" title="Before the next upstream sync">${ic("clock")}${r.due>1?"in 14h":"in 21m"}</span>`:`<span class="m">${r.w||""}</span>`}</div>`;
+const sec=(n,c,rows,t="")=>rows?`<h2><i style="background:var(--${c})"></i>${n}${t?`<span class="t">${ic("clock")}${t}</span>`:""}</h2><div class="box">${rows}</div>`:"";
+const pill=(forks,cls,word,i,tone,card)=>`<div class="row">${ic(i,tone)}<span class="hc"><button class="gp ${cls}">${forks.length} fork${forks.length>1?"s":""}</button><span class="card">${card}</span></span><div class="what">${word}</div><span></span><span></span><span></span></div>`;
+function draw(k){const s=S[k];const used=["blocked","todo","prog","next"].flatMap(x=>(s[x]||[]).map(r=>r.f)).concat(s.un||[]);const ok=Object.keys(L).filter(f=>!used.includes(f));
+const card='<span class="m">Fork</span><span class="m">Last synced</span><span class="m">Last run</span>'+ok.map(f=>`<b>${f}</b><span class="m">${s.run?"":L[f]}</span><span>${s.run?"1m":"9h"} ago ↗</span>`).join("");
+const J=a=>(a||[]).map(row).join("");const bl=(s.blocked||[]).length,td=(s.todo||[]).length;
+document.getElementById("nav").innerHTML=Object.entries(S).map(([i,x])=>`<button aria-pressed="${i===k}" onclick="draw('${i}')">${x.l}</button>`).join("");
+document.getElementById("m").innerHTML=`<div class="flow"><div class="cell"><div>Open upstream</div><div><b>102</b> · 9 near merge</div><div>16 forks</div></div><div class="arr">→</div><div class="cell on"><div>Queued ${s.un?`<span class="w" title="3 forks have something not read">⚠</span>`:""}</div><div class="${s.v[0]}"><b>${s.v[1]}</b></div><div>${s.s}</div></div><div class="arr">→</div><div class="cell"><div>Synced</div><div class="w"><b>1 failing</b></div><div>10 synced · last 14d</div></div></div>
+<div class="tabs"><span>By fork${bl?`<span class="n r">${bl} blocked</span>`:""}${td?`<span class="n w">${td}${s.plus||""} to do</span>`:""}</span><span>By change</span></div>
+${s.calm?`<p class="calm">${ic("tick","g")}No action needed</p>`:""}${sec("Blocked","er",J(s.blocked))}${sec("To do","wa",J(s.todo))}${sec("In progress","in",J(s.prog)+(s.run?pill(ok,"i","Running","up","b",card.replace("Last synced","")):""))}${s.run?"":sec("Next sync","mu",J(s.next)+(s.un?pill(s.un,"a","Not read","alert","w",s.un.map(f=>`<b>${f}</b><span class="m">upstream queue</span><span></span>`).join("")):"")+pill(ok,"","Up to date","tick","g",card),s.t)}`;}
+document.addEventListener("mouseover",e=>{const h=e.target.closest(".hc");if(h)h.classList.toggle("down",h.getBoundingClientRect().top<innerHeight/2)});document.addEventListener("focusin",e=>{const h=e.target.closest(".hc");if(h)h.classList.toggle("down",h.getBoundingClientRect().top<innerHeight/2)});
+const go=()=>{const k=location.hash.slice(1);draw(S[k]?k:"now")};addEventListener("hashchange",go);go();
+</script></body></html>

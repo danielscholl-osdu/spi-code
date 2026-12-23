@@ -849,7 +849,7 @@ const UPSTREAM_STAGES = [
 ] as const;
 const FORKS_QUIET = [
   { selector: "span.forks-quiet", text: "0" },
-  { selector: "span.forks-chip[data-tone=ok]", text: "Passing" },
+  { selector: "span.yours-chip[data-tone=ok]", text: "Passing" },
 ];
 const FORKS: Required = { rest: FORKS_QUIET, hover: FORKS_QUIET };
 const FIND_UNPINNED = "partition";
@@ -923,6 +923,7 @@ export async function assertRenderedContrast(
   const checkedAt = "2026-11-06T15:04:00.000Z";
   const nov6 = withRedMain(withSmokeServiceRuns(read(fixturePath)), PINNED_STOPPED);
   nov6.briefing.nextSyncAt = new Date(Date.parse(checkedAt) + 100 * 60_000).toISOString();
+  if (nov6.upstreamPlace) nov6.upstreamPlace.stages.queued.chips.todo = { n: 3, atLeast: true };
   const mornings = Object.entries(morningPaths).map(
     ([morning, path]) => [morning, read(path)] as const,
   );

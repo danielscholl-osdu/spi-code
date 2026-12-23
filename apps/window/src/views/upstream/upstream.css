@@ -37,6 +37,27 @@
   left: auto;
 }
 
+.upstream-pane [data-chips] .yours-cols-status {
+  padding-left: 0;
+}
+.yours-mark {
+  display: inline-flex;
+  align-items: center;
+  height: 23px;
+}
+.yours-aside time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.upstream-pane .row-card-line[data-head] {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+.upstream-pane .yours-section[data-section="progress"] .yours-head i {
+  background: var(--work);
+}
+
 .upstream-pane .yours-row[data-open] {
   background: var(--surface-raised);
 }

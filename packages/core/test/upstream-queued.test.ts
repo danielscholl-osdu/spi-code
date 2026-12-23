@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { nextSyncAt } from "../src/attention";
 import { todayLines } from "../src/brief/lines";
 import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, RunFact } from "../src/facts";
@@ -43,18 +44,18 @@ const forkOf = (id: string) => {
 };
 const at1116 = (): Sweep => ({ facts: sweep1116Facts(), reads: structuredClone(recorded) });
 
-function queued({ facts, reads }: Sweep, today = true): UpstreamStage {
+function queued({ facts, reads }: Sweep, today = true, now = SWEEP_1116_NOW): UpstreamStage {
   const model = sweep1116Model(facts);
   const items = today ? sweep1116Items(model) : [];
-  const lines = todayLines(model, items, SWEEP_1116_NOW, sweep1116Context, { facts, reads });
+  const lines = todayLines(model, items, now, sweep1116Context, { facts, reads });
   return upstreamPlace({
     model,
     facts,
     reads,
     context: sweep1116Context,
-    now: SWEEP_1116_NOW,
+    now,
     lines,
-    nextSyncAt: NEXT,
+    nextSyncAt: nextSyncAt(now),
   }).stages.queued;
 }
 
@@ -181,316 +182,217 @@ function behind(commits: Commit[] = COMMITS): Sweep {
 const text = ({ n, atLeast }: UpstreamCount) =>
   atLeast && n === 0 ? "?" : `${n}${atLeast ? "+" : ""}`;
 const figure = ({ count, word }: { count: UpstreamCount; word: string }) =>
-  `${text(count)} ${word}`;
-const pairs = (row: UpstreamRow) => row.status.map(figure).join(", ");
+  [text(count), word].filter(Boolean).join(" ");
+const chip = (row: UpstreamRow) => row.status.map(({ word }) => word).join(", ");
 const where = ({ where: at }: UpstreamRow) =>
   "fork" in at ? at.fork : "figure" in at ? figure(at.figure) : at.text;
 const what = (row: UpstreamRow) => (typeof row.what === "string" ? row.what : figure(row.what));
 const marks = (row: UpstreamRow) => row.gaps?.map((gap) => gap.text).join(", ");
-const sections = (stage: UpstreamStage, ...ids: string[]) =>
-  stage.fork.sections
-    .filter(({ id }) => ids.includes(id))
-    .flatMap(({ id, rows }) => rows.map((row) => ({ id, row })));
-const drawn = (stage: UpstreamStage, ...ids: string[]) =>
-  sections(stage, ...ids).map(({ id, row }) => [id, where(row), what(row), pairs(row)].join(" | "));
-const cell = ({ cell: { value, sub, tone, gaps }, chips }: UpstreamStage) => ({
+const rowsOf = (stage: UpstreamStage) =>
+  stage.fork.sections.flatMap(({ label, rows }) => rows.map((row) => ({ label, row })));
+/** "To do | search | 6 commits | Review | brings x | PR #1": every row, in order. */
+const drawn = (stage: UpstreamStage) =>
+  rowsOf(stage).map(({ label, row }) =>
+    [label, where(row), what(row), chip(row), row.detail, row.link?.label]
+      .filter(Boolean)
+      .join(" | "),
+  );
+const cell = ({ cell: { value, sub, tone, title }, chips }: UpstreamStage) => ({
   value: figure(value),
-  sub: sub.map((part) => ("text" in part ? `${part.text} ${part.at}` : figure(part))).join(" · "),
+  sub: sub.map((part) => ("text" in part ? part.text : figure(part))).join(" · "),
   tone,
-  gaps: gaps.map((gap) => gap.text),
+  title,
   chips: `${text(chips.blocked)} blocked, ${text(chips.todo)} to do`,
 });
 const rowOf = (stage: UpstreamStage, fork: string) => {
-  const row = sections(stage, "blocked", "waiting", "moving").find(
-    ({ row }) => where(row) === fork,
-  );
-  if (!row) throw new Error(`No row for ${fork}`);
-  return row.row;
+  const found = rowsOf(stage).find(({ row }) => where(row) === fork);
+  if (!found) throw new Error(`No row for ${fork}`);
+  return found.row;
 };
+/** The forks each row stands for, so no fork is in two rows or in none. */
+const counted = (stage: UpstreamStage) =>
+  rowsOf(stage)
+    .flatMap(({ row }) => row.card?.lines.map(({ fork }) => fork) ?? [where(row)])
+    .sort();
+const fleet = sweep1116Context.fleet.forks.map(({ id }) => id).sort();
+const sums = ({ cell: { value, sub } }: UpstreamStage) =>
+  [value, ...sub.flatMap((part) => ("count" in part ? [part] : []))].reduce(
+    (n, { count }) => n + count.n,
+    0,
+  );
 
 describe("Queued on 16 Nov", () => {
-  it("has one row per fork, each Today member with its own id and Status", () => {
+  it("counts every fork once, under the one state that says most", () => {
     const stage = queued(at1116());
-    expect(
-      sections(stage, "blocked", "waiting").map(({ id, row }) => [
-        id,
-        row.id,
-        where(row),
-        what(row),
-        row.detail,
-        pairs(row),
-        row.link?.label,
-        row.deadline?.at,
-      ]),
-    ).toEqual([
-      [
-        "blocked",
-        "halt:crs-conversion",
-        "crs-conversion",
-        "13 commits",
-        "no filter rule for schemathesis-tests",
-        "1 halted, 1 to review",
-        "issue #44",
-        NEXT,
-      ],
-      [
-        "blocked",
-        "sync-run:search",
-        "search",
-        "10 commits",
-        "10 in PR #77",
-        "1 failed, 1 to review",
-        "run Sync Upstream",
-        undefined,
-      ],
-      [
-        "blocked",
-        "sync-run:indexer",
-        "indexer",
-        "Upstream sync",
-        "halt issue #72",
-        "1 failed",
-        "issue #72",
-        undefined,
-      ],
-      [
-        "waiting",
-        "gate1:unit",
-        "unit",
-        "9 commits",
-        "brings os-core-common 10.0.0",
-        "1 to review",
-        "PR #50",
-        undefined,
-      ],
-      [
-        "waiting",
-        "gate1:workflow",
-        "workflow",
-        "18 commits",
-        "brings os-core-common 10.0.0",
-        "1 to review",
-        "PR #60",
-        undefined,
-      ],
-      [
-        "waiting",
-        "gate1:crs-catalog",
-        "crs-catalog",
-        "9 commits",
-        "brings os-core-common 10.0.0",
-        "1 to review",
-        "PR #54",
-        undefined,
-      ],
-    ]);
-    expect(drawn(stage, "moving", "backlog")).toEqual([
-      "moving | 7 forks | Upstream sync | 0 behind",
+    expect(drawn(stage)).toEqual([
+      "Blocked | crs-conversion | 13 commits | Halted | no filter rule for schemathesis-tests · PR #41 to review | issue #44",
+      "Blocked | search | 10 commits | Failed | PR #77 to review | run Sync Upstream",
+      "Blocked | indexer | Upstream sync | Failed | halt issue #72 | Sync Upstream",
+      "To do | unit | 9 commits | Review | brings os-core-common 10.0.0 | PR #50",
+      "To do | workflow | 18 commits | Review | brings os-core-common 10.0.0 | PR #60",
+      "To do | crs-catalog | 9 commits | Review | brings os-core-common 10.0.0 | PR #54",
+      "Next sync | 7 forks | Up to date",
     ]);
     expect(cell(stage)).toEqual({
       value: "3 stopped",
-      sub: "59 commits · 5 forks",
+      sub: "3 to do · 7 up to date",
       tone: "bad",
-      gaps: [],
-      chips: "3 blocked, 5 to do",
+      title: "59 commits on 5 forks",
+      chips: "3 blocked, 3 to do",
     });
-    expect(rowOf(stage, "search").ids).toEqual([
-      "upstream:queued:search",
-      "upstream:search",
-      "gate1:search",
-    ]);
-    expect(rowOf(stage, "crs-conversion").also?.map(({ label }) => label)).toEqual(["PR #41"]);
+    expect(counted(stage)).toEqual(fleet);
+    expect(sums(stage)).toBe(fleet.length);
   });
 
-  it("gives the last day's runs, the failed ones first and every outcome opened", () => {
-    const [history] = sections(queued(at1116()), "history");
-    expect(drawn(queued(at1116()), "history")).toEqual([
-      "history | 13 forks | Upstream sync | 3 failed, 5 unchanged",
-    ]);
-    expect(history?.row.split).toBe("3 failed · 1 new · 5 unchanged · 4 unclear");
-    expect(
-      history?.row.groups?.[0]?.items.map(({ title, detail }) => `${title} ${detail}`),
-    ).toEqual([
-      "indexer failed",
-      "search failed",
-      "crs-conversion failed",
-      "schema new",
-      "partition unchanged",
-      "legal unchanged",
-      "file unchanged",
-      "storage unchanged",
-      "indexer-queue unchanged",
-      "entitlements unclear",
-      "workflow unclear",
-      "unit unclear",
-      "crs-catalog unclear",
-    ]);
+  it("keeps Today's ids, deadline and pills on a row that names a second move", () => {
+    const stage = queued(at1116());
+    const row = rowOf(stage, "crs-conversion");
+    expect([row.id, row.deadline?.at]).toEqual(["halt:crs-conversion", NEXT]);
+    expect(row.ids).toEqual(
+      expect.arrayContaining(["upstream:queued:crs-conversion", "gate1:crs-conversion"]),
+    );
+    expect(row.also?.map(({ label }) => label)).toEqual(["PR #41", "Sync Upstream"]);
+    expect(rowOf(stage, "indexer").also?.map(({ label }) => label)).toEqual(["issue #72"]);
   });
 
-  const PRS = `${forkOf("search").repo}@pullRequests`;
-  const BOTH = ["sync-run:search", "1 failed, 1 to review"] as const;
+  const search = forkOf("search");
+  const PRS = `${search.repo}@pullRequests`;
 
   it.each([
     [
-      "search's compare failed",
+      "compare failed",
       "upstream",
       SEARCH_COMPARE,
-      forkOf("search").upstream,
+      search.upstream,
       FAILED,
       "3 stopped",
-      "49+ commits · 4+ forks",
-      "3 blocked, 5+ to do",
-      ...BOTH,
+      "Failed",
       "Upstream sync",
-      "search's upstream queue",
     ],
     [
-      "search's compare kept from an earlier sweep",
+      "compare was cut",
       "upstream",
       SEARCH_COMPARE,
-      forkOf("search").upstream,
-      RETAINED,
-      "3 stopped",
-      "49+ commits · 4+ forks",
-      "3 blocked, 5+ to do",
-      ...BOTH,
-      "Upstream sync",
-      "search's upstream queue",
-    ],
-    [
-      "search's compare cut",
-      "upstream",
-      SEARCH_COMPARE,
-      forkOf("search").upstream,
+      search.upstream,
       cut("page limit"),
       "3 stopped",
-      "59+ commits · 5 forks",
-      "3 blocked, 5+ to do",
-      ...BOTH,
+      "Failed",
       "10+ commits",
-      "search's upstream queue, search's commit parents",
     ],
+    ["runs failed", "runs", "fork-runs", search.repo, FAILED, "2+ stopped", "Review", "10 commits"],
     [
-      "search's runs failed",
+      "runs were kept",
       "runs",
       "fork-runs",
-      forkOf("search").repo,
-      FAILED,
-      "2+ stopped",
-      "59 commits · 5 forks",
-      "2+ blocked, 5 to do",
-      "gate1:search",
-      "1 to review",
-      "10 commits",
-      "search's runs, search's commit parents",
-    ],
-    [
-      "search's filter failed",
-      "radar",
-      FILTER,
-      forkOf("search").repo,
-      FAILED,
-      "3 stopped",
-      "59 commits · 5 forks",
-      "3 blocked, 5+ to do",
-      ...BOTH,
-      "10 commits",
-      "search's filter, search's commit parents",
-    ],
-    [
-      "search's runs kept from an earlier sweep",
-      "runs",
-      "fork-runs",
-      forkOf("search").repo,
+      search.repo,
       RETAINED,
       "2+ stopped",
-      "59 commits · 5 forks",
-      "2+ blocked, 5 to do",
-      "gate1:search",
-      "1 to review",
+      "Review",
       "10 commits",
-      "search's runs, search's commit parents",
     ],
     [
-      "search's runs cut",
+      "runs were cut",
       "runs",
       "fork-runs",
-      forkOf("search").repo,
+      search.repo,
       cut("sync.yml"),
-      "3+ stopped",
-      "59 commits · 5 forks",
-      "3+ blocked, 5 to do",
-      ...BOTH,
+      "3 stopped",
+      "Failed",
       "10 commits",
-      "search's runs, search's commit parents",
     ],
     [
-      "search's pull requests failed",
+      "pull requests failed",
       "github",
       PRS,
       "github-list",
       FAILED,
-      "3+ stopped",
-      "59 commits · 5 forks",
-      "3+ blocked, 4+ to do",
-      "sync-run:search",
-      "1 failed",
+      "3 stopped",
+      "Failed",
       "10 commits",
-      "search's pull requests, search's commit parents",
     ],
   ] as const)(
-    "counts Today's members that were read when %s",
-    (_, area, object, source, change, value, sub, chips, id, status, commits, gaps) => {
+    "keeps what search's own sources prove when its %s",
+    (_, area, object, source, change, value, state, commits) => {
       const sweep = at1116();
-      listed(sweep, forkOf("search").repo, "pullRequests");
+      listed(sweep, search.repo, "pullRequests");
       reading(sweep, area, object, source, change);
       const stage = queued(sweep);
-      expect(cell(stage)).toMatchObject({ value, sub, chips, tone: "bad" });
       const row = rowOf(stage, "search");
-      expect([row.id, pairs(row), what(row), marks(row)]).toEqual([id, status, commits, gaps]);
+      expect([cell(stage).value, chip(row), what(row)]).toEqual([value, state, commits]);
+      expect(marks(row)).toContain("search's");
       expect([row.id, ...(row.ids ?? [])]).toEqual(
         expect.arrayContaining(["sync-run:search", "gate1:search"]),
       );
-      expect(drawn(stage, "moving")).toEqual(["moving | 7 forks | Upstream sync | 0 behind"]);
+      expect([counted(stage), sums(stage)]).toEqual([fleet, fleet.length]);
     },
   );
 
-  it("shows two of a fork's three Today words, and names all of them on hover", () => {
+  it("leads with the most urgent of a fork's three moves and names the rest", () => {
     const sweep = at1116();
     without(sweep, "crs-conversion", "issues");
-    const stage = queued(sweep);
-    const row = rowOf(stage, "crs-conversion");
-    expect([pairs(row), row.members, row.split]).toEqual([
-      "1 failed, 1 to rule",
+    const row = rowOf(queued(sweep), "crs-conversion");
+    expect([chip(row), row.detail, row.members]).toEqual([
+      "Failed",
+      "no filter rule for schemathesis-tests · PR #41 to review",
       ["sync-run:crs-conversion", "radar:crs-conversion", "gate1:crs-conversion"],
-      "1 failed · 1 to rule · 1 to review\n13 not read · oldest 60d",
     ]);
-    expect(cell(stage)).toMatchObject({
-      value: "3 stopped",
-      chips: "3 blocked, 6 to do",
-    });
+  });
+
+  it("says what upstream holds past the commits its pull request does", () => {
+    const sweep = at1116();
+    const { upstream } = forkOf("unit");
+    const queue = sweep.facts.upstream.data?.unit;
+    const last = queue?.commits.at(-1);
+    const radar = sweep.facts.radar.data?.services.unit;
+    if (!queue || !last || !radar) throw new Error("No unit queue");
+    const more = {
+      ...last,
+      sha: "f".repeat(40),
+      title: "Later",
+      at: "2026-11-16T23:00:00Z",
+      merge: false,
+    };
+    queue.commits.push(more);
+    queue.lag = queue.commits.length;
+    radar.queued.push({ ...more, paths: ["README.md"], hunks: {} });
+    const read: ReadRecord = {
+      source: upstream,
+      object: `repository/commits/${more.sha}/diff`,
+      observedAt: "2026-11-17T01:00:00.000Z",
+      completeness: { kind: "complete" },
+    };
+    sweep.reads.radar = [...(sweep.reads.radar ?? []), read];
+    expect(rowOf(queued(sweep), "unit").detail).toBe(
+      "brings os-core-common 10.0.0 · 1 more queued",
+    );
   });
 
   it.each([
-    ["kept from an earlier sweep", RETAINED, "1 running", "work"],
-    ["read", {}, "1 to review", "warn"],
-  ] as const)("runs beside a pull request that was %s", (_, change, status, tone) => {
+    ["red", "Review", "warn"],
+    ["pending", "Checking", "work"],
+    ["green", "Open", undefined],
+  ] as const)("draws a %s sync pull request Today has no move for", (verdict, state, tone) => {
     const sweep = at1116();
-    const { repo } = forkOf("crs-conversion");
-    without(sweep, "crs-conversion", "issues");
-    const runs = sweep.facts.runs.data?.[repo];
-    const queue = sweep.facts.upstream.data?.["crs-conversion"];
-    const [last] = runs?.sync ?? [];
-    if (!runs || !last || !queue) throw new Error("No crs-conversion run");
-    Object.assign(queue, { synced: queue.head?.sha, lag: 0, commits: [] });
-    const radar = sweep.facts.radar.data?.services["crs-conversion"];
-    if (radar) radar.queued = [];
-    runs.sync = [{ ...last, id: 1, status: "in_progress", conclusion: undefined }];
-    listed(sweep, repo, "pullRequests");
-    reading(sweep, "github", `${repo}@pullRequests`, "github-list", change);
-    const row = rowOf(queued(sweep), "crs-conversion");
-    expect([pairs(row), row.tone]).toEqual([status, tone]);
-    expect([row.id, ...(row.ids ?? [])]).toContain("gate1:crs-conversion");
+    const pr = sweep.facts.github.data?.repos[forkOf("unit").repo]?.prs.find(
+      ({ number }) => number === 50,
+    );
+    if (!pr) throw new Error("No PR #50");
+    const [check] = pr.checks;
+    if (!check) throw new Error("PR #50 has no check");
+    pr.checks = [
+      {
+        ...check,
+        status: verdict === "pending" ? "IN_PROGRESS" : "COMPLETED",
+        conclusion: verdict === "pending" ? "" : "SUCCESS",
+      },
+    ];
+    const row = rowOf(queued(sweep, verdict === "red"), "unit");
+    expect([chip(row), row.tone, row.detail, row.link?.label]).toEqual([
+      state,
+      tone,
+      "brings os-core-common 10.0.0",
+      "PR #50",
+    ]);
   });
 });
 
@@ -504,184 +406,237 @@ describe("a fork Today says nothing of", () => {
   const rule = `repository/commits/${"4".repeat(40)}/diff`;
   const { repo, upstream } = forkOf("storage");
 
-  it("is green at zero only when every source was read", () => {
+  it("is green only when every fork is up to date and every source was read", () => {
     const stage = queued(clean());
-    expect(drawn(stage, "blocked", "waiting", "moving")).toEqual([
-      "moving | 13 forks | Upstream sync | 0 behind",
-    ]);
+    expect(drawn(stage)).toEqual(["Next sync | 13 forks | Up to date"]);
     expect(cell(stage)).toEqual({
-      value: "0 behind",
-      sub: `sync ${NEXT}`,
+      value: "13 up to date",
+      sub: "no commits waiting",
       tone: "ok",
-      gaps: [],
+      title: undefined,
       chips: "0 blocked, 0 to do",
     });
-    expect(stage.fork.calm).toBe("clear");
+    expect([stage.fork.calm, stage.fork.sections[0]?.at]).toEqual(["clear", NEXT]);
+    const [{ row } = { row: undefined }] = rowsOf(stage);
+    expect(row?.card?.tone).toBe("ok");
+    expect(row?.card?.lines.map(({ fork }) => fork)).toEqual(fleet);
+    expect(row?.card?.lines.find(({ fork }) => fork === "file")).toMatchObject({
+      run: { kind: "run", label: "Sync Upstream" },
+      at: expect.any(String),
+    });
+  });
+
+  it("dates a fork by its last merged sync pull request and leaves an unheld one blank", () => {
+    const sweep = clean();
+    const past = sweep1116Facts().github.data?.repos[forkOf("search").repo]?.pastPrs ?? [];
+    const model = sweep1116Model(sweep.facts);
+    const held = model.upstream.forks
+      .filter(({ syncMerged }) => syncMerged)
+      .map(({ service }) => service);
+    const lines = rowsOf(queued(sweep))[0]?.row.card?.lines ?? [];
+    expect(past.length).toBeGreaterThan(0);
+    expect(lines.filter(({ syncedAt }) => syncedAt).map(({ fork }) => fork)).toEqual(held.sort());
+  });
+
+  it.each([
+    ["queue failed", "upstream", branch, upstream, FAILED, "upstream queue"],
+    ["queue was retained", "upstream", branch, upstream, RETAINED, "upstream queue"],
+    ["queue was cut", "upstream", branch, upstream, cut("page limit"), "upstream queue"],
+    ["repository failed", "github", repo, "github", FAILED, "pull requests, issues"],
+    ["issues were cut", "github", repo, "github", cut("issues"), "issues"],
+    ["runs failed", "runs", "fork-runs", repo, FAILED, "runs"],
+    ["runs were cut", "runs", "fork-runs", repo, cut("sync.yml"), "runs"],
+  ] as const)("is Not read, by name, when its %s", (_, area, object, source, change, unread) => {
+    const sweep = clean();
+    reading(sweep, area, object, source, change);
+    const stage = queued(sweep);
+    const run = unread === "runs" && change === FAILED ? "" : " | Sync Upstream";
+    expect(drawn(stage)).toEqual([
+      `Next sync | storage | Not read | ${unread}${run}`,
+      "Next sync | 12 forks | Up to date",
+    ]);
+    expect(rowOf(stage, "storage").gaps).toHaveLength(unread.split(", ").length);
+    expect(cell(stage)).toMatchObject({
+      value: "1 not read",
+      sub: "12 up to date",
+      tone: undefined,
+    });
+    expect(stage.fork.calm).toBe("partial");
+  });
+
+  it("puts two forks that were not read behind one count, each with what was not", () => {
+    const sweep = clean();
+    reading(sweep, "upstream", branch, upstream, FAILED);
+    reading(sweep, "runs", "fork-runs", forkOf("legal").repo, FAILED);
+    const stage = queued(sweep);
+    expect(drawn(stage)).toEqual([
+      "Next sync | 2 forks | Not read",
+      "Next sync | 11 forks | Up to date",
+    ]);
+    const [{ row } = { row: undefined }] = rowsOf(stage);
+    expect(row?.card).toMatchObject({
+      tone: "warn",
+      lines: [
+        { fork: "legal", notRead: "runs" },
+        { fork: "storage", notRead: "upstream queue", run: { label: "Sync Upstream" } },
+      ],
+    });
+    expect(row?.card?.lines[0]?.run).toBeUndefined();
+    expect(row && marks(row)).toBe("legal's runs, storage's upstream queue");
+    expect(counted(stage)).toEqual(fleet);
+  });
+
+  /** storage's last run before the 17 Nov sync, or one started when asked. */
+  const ran = (sweep: Sweep, createdAt = "2026-11-16T00:17:00Z") => {
+    const runs = sweep.facts.runs.data?.[repo];
+    const [last] = runs?.sync ?? [];
+    if (!runs || !last) throw new Error("No storage run");
+    runs.sync = [{ ...last, createdAt, updatedAt: createdAt }];
+    return sweep;
+  };
+
+  const NEWEST = "Check access before download";
+
+  it("arrives when everything the next sync checks was read and a change passes the filter", () => {
+    const stage = queued(behind());
+    expect(drawn(stage)).toEqual([
+      `Next sync | storage | 4 commits | Arriving | ${NEWEST}`,
+      "Next sync | 12 forks | Up to date",
+    ]);
+    const row = rowOf(stage, "storage");
+    expect([row.at, row.deadline, row.gaps]).toEqual([undefined, undefined, undefined]);
+    expect(cell(stage)).toMatchObject({
+      value: "1 arriving",
+      sub: "12 up to date",
+      title: "4 commits on 1 fork",
+      tone: undefined,
+    });
   });
 
   it.each([
     [
-      "its queue failed",
-      "upstream",
-      branch,
-      upstream,
-      FAILED,
-      "? behind",
-      "? behind",
-      "storage's upstream queue",
-    ],
-    [
-      "its queue was retained",
-      "upstream",
-      branch,
-      upstream,
-      RETAINED,
-      "? behind",
-      "? behind",
-      "storage's upstream queue",
-    ],
-    [
-      "its queue was cut",
-      "upstream",
-      branch,
-      upstream,
-      cut("page limit"),
-      "? behind",
-      "? behind",
-      "storage's upstream queue",
-    ],
-    [
-      "GitHub failed",
-      "github",
-      repo,
-      "github",
-      FAILED,
-      "0 behind",
-      "0 behind",
-      "storage's pull requests, storage's issues",
-    ],
-    [
-      "its issues were cut",
-      "github",
-      repo,
-      "github",
-      cut("issues"),
-      "0 behind",
-      "0 behind",
-      "storage's issues",
-    ],
-    [
-      "its runs failed",
-      "runs",
-      "fork-runs",
-      repo,
-      FAILED,
-      "0 behind",
-      "0 behind",
-      "storage's runs",
-    ],
-    [
-      "its runs were cut",
-      "runs",
-      "fork-runs",
-      repo,
-      cut("sync.yml"),
-      "0 behind",
-      "0 behind",
-      "storage's runs",
-    ],
-  ] as const)(
-    "is drawn apart and never green at zero when %s",
-    (_, area, object, source, change, value, status, gaps) => {
-      const sweep = clean();
-      reading(sweep, area, object, source, change);
-      const stage = queued(sweep);
-      expect(drawn(stage, "blocked", "waiting", "moving")).toEqual([
-        `moving | storage | Upstream sync | ${status}`,
-        "moving | 12 forks | Upstream sync | 0 behind",
-      ]);
-      expect(marks(rowOf(stage, "storage"))).toBe(gaps);
-      expect(cell(stage)).toMatchObject({ value, tone: undefined, gaps: gaps.split(", ") });
-      expect(stage.fork.calm).toBe("partial");
-    },
-  );
-
-  it.each([
-    ["everything was read", undefined, "1 waiting", "4 commits", undefined, "4 behind"],
-    [
-      "its compare failed",
-      ["upstream", compare(), upstream, FAILED],
-      "? behind",
-      "Upstream sync",
-      "storage's upstream queue",
-      "? behind",
-    ],
-    [
       "its compare was cut",
       ["upstream", compare(), upstream, cut("page limit")],
-      "4+ behind",
       "4+ commits",
-      "storage's upstream queue",
-      "4+ behind",
+      "upstream queue",
     ],
     [
       "its pull requests were cut",
       ["github", repo, "github", cut("pullRequests.nodes")],
-      "4 behind",
       "4 commits",
-      "storage's pull requests",
-      "4 behind",
+      "pull requests",
     ],
-    [
-      "its issues were cut",
-      ["github", repo, "github", cut("issues")],
-      "4 behind",
-      "4 commits",
-      "storage's issues",
-      "4 behind",
-    ],
-    [
-      "its older pull requests were cut",
-      ["github", repo, "github", cut("pastPrs")],
-      "1 waiting",
-      "4 commits",
-      undefined,
-      "4 behind",
-    ],
-    [
-      "its runs failed",
-      ["runs", "fork-runs", repo, FAILED],
-      "4 behind",
-      "4 commits",
-      "storage's runs",
-      "4 behind",
-    ],
-    [
-      "its filter failed",
-      ["radar", FILTER, repo, FAILED],
-      "4 behind",
-      "4 commits",
-      "storage's filter",
-      "4 behind",
-    ],
-    [
-      "a commit's diff failed",
-      ["radar", diff, upstream, FAILED],
-      "4 behind",
-      "4 commits",
-      "storage's commit diffs",
-      "4 behind",
-    ],
-  ] as const)("reads waiting only when %s", (_, change, status, commits, gaps, value) => {
-    const sweep = behind();
-    if (change) {
-      const [area, object, at, to] = change;
+    ["its issues were cut", ["github", repo, "github", cut("issues")], "4 commits", "issues"],
+    ["its runs failed", ["runs", "fork-runs", repo, FAILED], "4 commits", "runs"],
+    ["its filter failed", ["radar", FILTER, repo, FAILED], "4 commits", "filter"],
+    ["a commit's diff failed", ["radar", diff, upstream, FAILED], "4 commits", "commit diffs"],
+  ] as const)(
+    "is only Queued, with its mark, when %s",
+    (_, [area, object, at, to], commits, unread) => {
+      const sweep = behind();
       reading(sweep, area, object, at, to);
+      const stage = queued(sweep);
+      const row = rowOf(stage, "storage");
+      expect([chip(row), what(row), row.detail, marks(row)]).toEqual([
+        "Queued",
+        commits,
+        NEWEST,
+        `storage's ${unread}`,
+      ]);
+      expect(cell(stage)).toMatchObject({ value: "1 queued", sub: "12 up to date" });
+    },
+  );
+
+  it("still arrives when only older pull requests were cut", () => {
+    const sweep = behind();
+    reading(sweep, "github", repo, "github", cut("pastPrs"));
+    expect(chip(rowOf(queued(sweep), "storage"))).toBe("Arriving");
+  });
+
+  it("says at least how many arrive while a fork that might was not read", () => {
+    const sweep = behind();
+    reading(sweep, "upstream", branch, forkOf("legal").upstream, FAILED);
+    expect(cell(queued(sweep))).toMatchObject({
+      value: "1+ arriving",
+      sub: "1 not read · 11 up to date",
+      chips: "0 blocked, ? to do",
+    });
+  });
+
+  const DROPPED = COMMITS.filter(({ paths }) => paths.length > 0);
+  it.each([
+    [
+      "a commit whose parents were not read",
+      [{ ...COMMITS[0], merge: undefined } as Commit],
+      "Queued",
+      "Fix ACL hash-collision bypass",
+    ],
+    [
+      "only merges",
+      COMMITS.filter(({ merge }) => merge),
+      "Queued",
+      "Merge branch 'one' into 'master'",
+    ],
+    ["only what the filter drops", DROPPED, "Queued", "all dropped by the filter"],
+    [
+      "a drop beside a change that passes",
+      [...DROPPED, COMMITS[0] as Commit],
+      "Arriving",
+      "Fix ACL hash-collision bypass",
+    ],
+  ])("reads %s", (_, commits, state, detail) => {
+    const row = rowOf(queued(behind(commits)), "storage");
+    expect([chip(row), row.detail]).toEqual([state, detail]);
+  });
+
+  it("holds the time of a sync just due while a fork still arrives, for 90 minutes", () => {
+    const heading = (sweep: Sweep, at: string) => {
+      const stage = queued(sweep, true, new Date(at));
+      return stage.fork.sections.find(({ id }) => id === "next")?.at;
+    };
+    const DUE = "2026-11-17T00:00:00.000Z";
+    expect(heading(ran(behind()), "2026-11-17T00:00:00Z")).toBe(DUE);
+    expect(heading(ran(behind()), "2026-11-17T01:29:59Z")).toBe(DUE);
+    expect(heading(ran(behind()), "2026-11-17T01:30:00Z")).toBe(NEXT);
+    expect(heading(ran(clean()), "2026-11-17T00:10:00Z")).toBe(NEXT);
+
+    expect(heading(ran(behind(), "2026-11-17T00:17:00Z"), "2026-11-17T01:00:00Z")).toBe(NEXT);
+  });
+
+  it("gives a deadline the heading's time while the sync is only due", () => {
+    const sweep = ran(behind());
+    const legal = behind([RULE]);
+    for (const area of ["upstream", "radar"] as const) {
+      const from = legal.facts[area].data as Record<string, unknown>;
+      const to = sweep.facts[area].data as Record<string, unknown>;
+      if (area === "upstream") to.legal = { ...(from.storage as object) };
+      else
+        (to.services as Record<string, object>).legal = {
+          ...(to.services as Record<string, object>).legal,
+          queued: (from.services as Record<string, { queued: object[] }>).storage?.queued ?? [],
+        };
     }
-    const stage = queued(sweep);
-    const row = rowOf(stage, "storage");
-    expect([pairs(row), what(row), marks(row), row.at]).toEqual([status, commits, gaps, NEXT]);
-    expect(cell(stage)).toMatchObject({ value, tone: undefined });
+    const own = forkOf("legal").upstream;
+    const at = (records: readonly ReadRecord[] | undefined) =>
+      (records ?? [])
+        .filter(({ source }) => source === upstream)
+        .map((one) => ({ ...one, source: own }));
+    sweep.reads.upstream = [
+      ...(sweep.reads.upstream ?? []).filter(({ source }) => source !== own),
+      ...at(legal.reads.upstream),
+    ];
+    sweep.reads.radar = [...(sweep.reads.radar ?? []), ...at(legal.reads.radar)];
+    const stage = queued(sweep, true, new Date("2026-11-17T00:10:00Z"));
+    expect(drawn(stage).slice(0, 2)).toEqual([
+      expect.stringContaining(
+        "To do | legal | 1 commit | Rule | no filter rule for contract-tests",
+      ),
+      `Next sync | storage | 4 commits | Arriving | ${NEWEST}`,
+    ]);
+    expect(rowOf(stage, "legal").deadline).toEqual({
+      at: "2026-11-17T00:00:00.000Z",
+      reason: "Before the next upstream sync, Tue 00:00",
+    });
   });
 
   it.each([
@@ -737,8 +692,8 @@ describe("a fork Today says nothing of", () => {
   it("needs a rule when a commit brings a path no rule covers", () => {
     const stage = queued(behind([...COMMITS, RULE]));
     const row = rowOf(stage, "storage");
-    expect([pairs(row), row.detail, row.split]).toEqual([
-      "1 to rule",
+    expect([chip(row), row.detail, row.split]).toEqual([
+      "Rule",
       "no filter rule for contract-tests",
       "1 needs action · 2 arrive · 1 dropped · 1 merge · oldest 6h",
     ]);
@@ -892,26 +847,53 @@ describe("a fork Today says nothing of", () => {
     ).toEqual(lines);
   });
 
-  it("runs while its sync does, and not when its runs were kept from an earlier sweep", () => {
+  it("runs while its sync does, and is Not read when its runs were kept from an earlier sweep", () => {
     const sweep = clean();
     const run = sweep.facts.runs.data?.[forkOf("legal").repo]?.sync[0];
     Object.assign(run ?? {}, { status: "in_progress", conclusion: undefined });
     const stage = queued(sweep);
-    expect(drawn(stage, "moving")).toEqual([
-      "moving | legal | Upstream sync | 1 running",
-      "moving | 12 forks | Upstream sync | 0 behind",
+    expect(drawn(stage)).toEqual([
+      "In progress | legal | Upstream sync | Running | Sync Upstream",
+      "Next sync | 12 forks | Up to date",
     ]);
-    expect(cell(stage)).toMatchObject({ value: "1 running", sub: "0 behind", tone: "work" });
+    expect([rowOf(stage, "legal").at, rowOf(stage, "legal").tone]).toEqual([
+      run?.createdAt,
+      "work",
+    ]);
+    expect(cell(stage)).toMatchObject({
+      value: "1 in progress",
+      sub: "12 up to date",
+      tone: "work",
+    });
 
     reading(sweep, "runs", "fork-runs", forkOf("legal").repo, RETAINED);
-    expect(drawn(queued(sweep), "moving")[0]).toBe("moving | legal | Upstream sync | 0 behind");
+    expect(drawn(queued(sweep))[0]).toBe("Next sync | legal | Not read | runs");
+  });
+
+  it("puts the nightly run's forks behind one count, each with its own run", () => {
+    const sweep = clean();
+    for (const { repo: each } of sweep1116Context.fleet.forks) {
+      const [run] = sweep.facts.runs.data?.[each]?.sync ?? [];
+      Object.assign(run ?? {}, { status: "in_progress", conclusion: undefined });
+    }
+    const stage = queued(sweep);
+    expect(drawn(stage)).toEqual(["In progress | 13 forks | Running"]);
+    const [{ row } = { row: undefined }] = rowsOf(stage);
+    const run = sweep.facts.runs.data?.[repo]?.sync[0];
+    expect(row?.card?.tone).toBe("work");
+    expect(row?.card?.lines.find(({ fork }) => fork === "storage")).toEqual({
+      fork: "storage",
+      run: { kind: "run", label: "Sync Upstream", url: run?.url },
+      at: run?.createdAt,
+    });
+    expect([counted(stage), sums(stage)]).toEqual([fleet, fleet.length]);
   });
 
   it.each([
     [
       "a compare failed",
       ["upstream", compare(), upstream, FAILED],
-      "1 to review",
+      "1+ to review",
       "0 blocked, 1+ to do",
     ],
     [
@@ -945,89 +927,157 @@ describe("a fork Today says nothing of", () => {
   );
 
   it.each([
-    ["its filter was kept from an earlier sweep", FILTER, repo, FAILED, "5 behind", "? to do"],
-    ["its diff was kept", rule, upstream, RETAINED, "5 behind", "? to do"],
-    ["its diff was cut", rule, upstream, cut("diff"), "1 to rule", "1+ to do"],
-    ["another commit's diff failed", diff, upstream, FAILED, "1 to rule", "1+ to do"],
-  ] as const)("counts Today's rule to add when %s", (_, object, at, change, status, todo) => {
+    ["its filter failed", FILTER, repo, FAILED, "Queued", "? to do"],
+    ["its diff was kept", rule, upstream, RETAINED, "Queued", "? to do"],
+    ["its diff was cut", rule, upstream, cut("diff"), "Rule", "1 to do"],
+    ["another commit's diff failed", diff, upstream, FAILED, "Rule", "1 to do"],
+  ] as const)("counts Today's rule to add when %s", (_, object, at, change, state, todo) => {
     const sweep = behind([...COMMITS, RULE]);
     reading(sweep, "radar", object, at, change);
     const stage = queued(sweep);
     const row = rowOf(stage, "storage");
-    expect([pairs(row), cell(stage).chips]).toEqual([status, `0 blocked, ${todo}`]);
+    expect([chip(row), cell(stage).chips]).toEqual([state, `0 blocked, ${todo}`]);
     expect([row.id, ...(row.ids ?? [])]).toContain("radar:storage");
   });
 
-  it.each<[string, Partial<RunFact>, string, boolean]>([
-    [
-      "leaves the last result beside a run in progress",
-      { status: "in_progress" },
-      "unchanged",
-      false,
-    ],
-    ["takes the later run of two that ended together", { conclusion: "failure" }, "failed", true],
-    [
-      "leaves out a run that ended after the window",
-      { conclusion: "failure", updatedAt: "2026-11-17T01:06:20Z" },
-      "unchanged",
-      false,
-    ],
-  ])("gives one completed run's outcome, link and time: %s", (_, change, outcome, latest) => {
-    const sweep = clean();
-    const runs = sweep.facts.runs.data?.[forkOf("legal").repo];
+  it.each<[string, Partial<RunFact>, "last" | "new"]>([
+    ["leaves the last result beside a run in progress", { status: "in_progress" }, "last"],
+    ["takes the later run of two that ended together", { conclusion: "failure" }, "new"],
+  ])("links a fork's last completed run: %s", (_, change, which) => {
+    const sweep = behind();
+    const runs = sweep.facts.runs.data?.[repo];
     const [last] = runs?.sync ?? [];
-    if (!runs || !last) throw new Error("No legal run");
+    if (!runs || !last) throw new Error("No storage run");
     const run = { ...last, id: last.id + 1, url: "https://github.example/run", ...change };
-    runs.sync = latest ? [...runs.sync, run] : [run, ...runs.sync];
-    const [history] = sections(queued(sweep), "history");
-    const items = history?.row.groups?.[0]?.items ?? [];
-    expect([items.length, history && where(history.row)]).toEqual([13, "13 forks"]);
-    const item = items.find(({ title }) => title === "legal");
-    const { url, updatedAt } = latest ? run : last;
-    expect([item?.detail, item?.link?.url, item?.at]).toEqual([outcome, url, updatedAt]);
+    runs.sync = [run, ...runs.sync];
+    expect(rowOf(queued(sweep, false), "storage").also?.map(({ url }) => url)).toEqual([
+      which === "new" ? run.url : last.url,
+    ]);
   });
 
-  it("waits with no time while a cascade is active on the fork", () => {
-    const sweep = behind();
+  /** An open Upstream Sync issue that says a cascade is active on storage. */
+  const cascading = (sweep: Sweep) => {
     const github = sweep.facts.github.data?.repos[repo];
     const issue = sweep1116Facts().github.data?.repos[repo]?.issues[0];
     if (!github || !issue) throw new Error("No storage issue");
     const labels = ["upstream-sync", "cascade-active"];
-    Object.assign(github, {
-      issues: [{ ...issue, title: "Upstream Sync", labels }],
-      openIssues: 1,
-    });
-    const row = rowOf(queued(sweep), "storage");
-    expect([pairs(row), row.detail, row.at]).toEqual([
-      "1 waiting",
+    const issues = [{ ...issue, title: "Upstream Sync", labels }];
+    Object.assign(github, { issues, openIssues: 1 });
+    return sweep;
+  };
+
+  it("is Queued with no time while a cascade is active on the fork", () => {
+    const stage = queued(cascading(behind()));
+    const row = rowOf(stage, "storage");
+    expect([chip(row), row.detail, row.at]).toEqual([
+      "Queued",
       "a cascade is active on the fork",
       undefined,
     ]);
+    expect(cell(stage).value).toBe("1 queued");
+  });
+
+  it("asks for a rule with no deadline while a cascade holds the next sync off", () => {
+    const row = rowOf(queued(cascading(behind([...COMMITS, RULE]))), "storage");
+    expect([chip(row), row.deadline]).toEqual(["Rule", undefined]);
+  });
+
+  const upgrade = (line: string) => action("Bump it", "22", ["pom.xml"], line);
+  it.each([
+    [
+      "a library",
+      "+<os-core-common.version>10.1.0</os-core-common.version>",
+      "os-core-common 10.1.0",
+    ],
+    ["Java", "+<java.version>25</java.version>", "Java 25"],
+  ])(
+    "asks for %s bump no pull request holds, by its version and its commit",
+    (_, line, version) => {
+      const stage = queued(behind([...COMMITS, upgrade(line)]));
+      const row = rowOf(stage, "storage");
+      expect([chip(row), row.detail, row.link?.kind, row.deadline?.at]).toEqual([
+        "Upgrade",
+        version,
+        "commit",
+        NEXT,
+      ]);
+      expect(row.link?.url).toBe("https://gitlab.example/storage/-/commit/4");
+      expect(cell(stage)).toMatchObject({ value: "1 to upgrade", sub: "12 up to date" });
+    },
+  );
+
+  /** storage's queue, all of it in an open sync pull request. */
+  const inPull = (sweep: Sweep) => {
+    const github = sweep.facts.github.data?.repos[repo];
+    const pr = sweep1116Facts().github.data?.repos[forkOf("unit").repo]?.prs.find(
+      ({ number }) => number === 50,
+    );
+    const commits = sweep.facts.upstream.data?.storage?.commits ?? [];
+    const target = commits.at(-1)?.sha;
+    if (!github || !pr || !target) throw new Error("No storage pull request");
+    const url = `https://github.com/${repo}/pull/50`;
+    const title = pr.title.replace(/upstream [0-9a-f]+/i, `upstream ${target.slice(0, 7)}`);
+    Object.assign(github, { prs: [{ ...pr, url, title }], openPrs: 1 });
+    return sweep;
+  };
+
+  it("keeps a Java bump its own move while a pull request holds it, with no deadline", () => {
+    const row = rowOf(
+      queued(inPull(behind([COMMITS[0] as Commit, upgrade("+<java.version>25</java.version>")]))),
+      "storage",
+    );
+    expect([chip(row), row.detail, row.link?.kind, row.deadline]).toEqual([
+      "Upgrade",
+      "Java 25 · PR #50 to review",
+      "commit",
+      undefined,
+    ]);
+    expect(row.also?.map(({ label }) => label)).toContain("PR #50");
+  });
+
+  it("checks a library bump its pull request holds in that review", () => {
+    const line = "+<os-core-common.version>10.1.0</os-core-common.version>";
+    const row = rowOf(queued(inPull(behind([COMMITS[0] as Commit, upgrade(line)]))), "storage");
+    expect([chip(row), row.detail, row.link?.label, row.split]).toEqual([
+      "Review",
+      "brings os-core-common 10.1.0",
+      "PR #50",
+      "1 to check in review · 1 arrives · oldest 6h",
+    ]);
+    expect(row.groups?.[0]).toMatchObject({
+      label: "Check in review",
+      tone: "warn",
+      items: [{ title: "Bump it", detail: "os-core-common 10.1.0" }],
+    });
   });
 
   it("follows core's own state where Today holds no member", () => {
     const stage = queued(at1116(), false);
-    expect(drawn(stage, "blocked", "waiting", "moving")).toEqual([
-      "blocked | crs-conversion | 13 commits | 1 halted",
-      "moving | search | 10 commits | 1 prepared",
-      "moving | workflow | 18 commits | 1 prepared",
-      "moving | unit | 9 commits | 1 prepared",
-      "moving | crs-catalog | 9 commits | 1 prepared",
-      "moving | 8 forks | Upstream sync | 0 behind",
+    expect(drawn(stage)).toEqual([
+      "Blocked | crs-conversion | 13 commits | Halted | no filter rule for schemathesis-tests | issue #44",
+      "In progress | search | 10 commits | Open | brings os-core-common 10.0.1 | PR #77",
+      "In progress | workflow | 18 commits | Open | brings os-core-common 10.0.0 | PR #60",
+      "In progress | unit | 9 commits | Open | brings os-core-common 10.0.0 | PR #50",
+      "In progress | crs-catalog | 9 commits | Open | brings os-core-common 10.0.0 | PR #54",
+      "Next sync | 8 forks | Up to date",
     ]);
     expect(cell(stage)).toMatchObject({ value: "1 stopped", chips: "1 blocked, 0 to do" });
 
     const sweep = at1116();
     reading(sweep, "github", forkOf("search").repo, "github", FAILED);
-    expect(pairs(rowOf(queued(sweep, false), "search"))).toBe("10 behind");
+    expect(chip(rowOf(queued(sweep, false), "search"))).toBe("Queued");
   });
 
   it("shares one row when no queue was read", () => {
     const sweep = clean();
     sweep.reads.upstream = [];
     const stage = queued(sweep);
-    expect(drawn(stage, "moving")).toEqual(["moving | 13 forks | Upstream sync | ? behind"]);
-    expect(cell(stage)).toMatchObject({ value: "? behind", chips: "0 blocked, ? to do" });
+    expect(drawn(stage)).toEqual(["Next sync | 13 forks | Not read"]);
+    expect(cell(stage)).toMatchObject({
+      value: "13 not read",
+      sub: "",
+      chips: "0 blocked, ? to do",
+    });
   });
 });
 

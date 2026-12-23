@@ -14,20 +14,25 @@ const LEADS: Readonly<Partial<Record<UpstreamMember["effect"], string>>> = Objec
 });
 const ORDER = Object.freeze(Object.keys(LEADS));
 
-type Part = "action" | "arrives" | "dropped" | "merge" | "not read";
+type Part = "action" | "review" | "arrives" | "dropped" | "merge" | "not read";
+
+/** The library bumps the fork's open sync PR covers, so its review is where they are checked. */
+const foldsOf = (fork: string, { model }: UpstreamInput): ReadonlySet<string> =>
+  new Set(model.upstream.forks.find(({ service }) => service === fork)?.syncPr?.folds);
 
 /** A merge commit has no effect of its own, and one whose parents were not read may be a merge. */
-function partOf({ effect, merge }: UpstreamMember): Part {
+function partOf({ effect, merge, key }: UpstreamMember, folds: ReadonlySet<string>): Part {
   if (merge) return "merge";
   if (merge === undefined || effect === "not read") return "not read";
+  if (effect === "to upgrade" && key.kind === "library" && folds.has(key.value)) return "review";
   if (LEADS[effect]) return "action";
   return effect === "dropped" ? "dropped" : "arrives";
 }
 
-const partsOf = (members: readonly UpstreamMember[]) => {
+const partsOf = (members: readonly UpstreamMember[], folds: ReadonlySet<string>) => {
   const of = (part: Part) =>
-    members.filter((member) => partOf(member) === part).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return { action: of("action"), arrives: of("arrives"), dropped: of("dropped"), merges: of("merge"), unread: of("not read") };
+    members.filter((member) => partOf(member, folds) === part).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  return { action: of("action"), review: of("review"), arrives: of("arrives"), dropped: of("dropped"), merges: of("merge"), unread: of("not read") };
 };
 
 function oldestOf(members: readonly UpstreamMember[], now: Date): string[] {
@@ -38,16 +43,17 @@ function oldestOf(members: readonly UpstreamMember[], now: Date): string[] {
 }
 
 /** "3 need action · 4 arrive · 6 merges · oldest 60d": every queued commit in one part. */
-export function queuedSplit(members: readonly UpstreamMember[], behind: UpstreamCount, now: Date): string {
-  const { action, arrives, dropped, merges, unread } = partsOf(members);
+export function queuedSplit(fork: string, members: readonly UpstreamMember[], behind: UpstreamCount, input: UpstreamInput): string {
+  const { action, review, arrives, dropped, merges, unread } = partsOf(members, foldsOf(fork, input));
   const missing = unread.length + Math.max(0, behind.n - members.length);
   return [
     ...(action.length ? [`${action.length} ${action.length === 1 ? "needs" : "need"} action`] : []),
+    ...(review.length ? [`${review.length} to check in review`] : []),
     ...(arrives.length ? [`${arrives.length} ${arrives.length === 1 ? "arrives" : "arrive"}`] : []),
     ...(dropped.length ? [`${dropped.length} dropped`] : []),
     ...(merges.length ? [plural(merges.length, "merge")] : []),
     ...(missing ? [`${missing} not read`] : []),
-    ...oldestOf(members, now),
+    ...oldestOf(members, input.now),
   ].join(" · ");
 }
 
@@ -97,7 +103,7 @@ export function queuedGroups(
   input: UpstreamInput,
 ): UpstreamGroup[] {
   const cut = !!behind && (behind.atLeast || behind.n > members.length);
-  const { action, arrives, dropped, merges, unread } = partsOf(members);
+  const { action, review, arrives, dropped, merges, unread } = partsOf(members, foldsOf(fork, input));
   const item = ({ id, link, title, at }: UpstreamMember): UpstreamItem => ({ id, link, title, at });
   const group = (id: string, label: string, n: number, more: boolean, items: UpstreamItem[], tone?: "warn"): UpstreamGroup[] =>
     n ? [{ id: `${fork}:${id}`, label, ...(tone ? { tone } : {}), count: count(n, cut || more), items }] : [];
@@ -112,6 +118,14 @@ export function queuedGroups(
         ...item(member),
         lead: LEADS[member.effect] ?? "",
       })),
+      "warn",
+    ),
+    ...group(
+      "review",
+      "Check in review",
+      review.length,
+      false,
+      review.map((member) => ({ ...item(member), detail: member.key.value })),
       "warn",
     ),
     ...group("arrives", "Arrives", arrives.length, couldJoin(members, (effect) => effect === "arrives"), arrives.map(item)),

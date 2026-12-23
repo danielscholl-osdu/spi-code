@@ -204,7 +204,7 @@ There is no mark on a first read. Every mark has its sentence on hover and in it
 
 Today's check appears exactly when the page says “No action needed”. Environment and Template use the same mark precedence. Template is green once every fork has merged the target: every fork is read, nothing remains to dispatch or review, nothing is checking and there is no open template PR. Verification stays on the Template page and does not hold the check.
 
-Upstream keeps its count, red when any forks are stopped. Without that count it shows the near-sync clock; otherwise it shows no mark. Template's count is the flow's count.
+Upstream's mark is [Queued's](spi-code-upstream.md#queued) blocked count in red, else its to-do count in amber, else the near-sync clock, else nothing. Template's count is the flow's count.
 
 ## Narrowest centre
 

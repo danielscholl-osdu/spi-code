@@ -28,10 +28,10 @@ const LISTS = [
   "blocked",
   "waiting",
   "open.near",
-  "queued.moving",
+  "queued.progress",
+  "queued.next",
   "open.review",
   "byChange",
-  "queued.history",
   "synced.history",
   "open.backlog",
 ] as const;
@@ -132,6 +132,7 @@ function forkRow(row: UpstreamRow, today: ReadonlySet<string>, forks: ReadonlySe
     what,
     detail,
     names: rowNames,
+    card,
     split,
     status,
     gaps,
@@ -151,7 +152,7 @@ function forkRow(row: UpstreamRow, today: ReadonlySet<string>, forks: ReadonlySe
           : { text: words(where.text) },
     what: typeof what === "string" ? title(what, label) : itemFigure(what),
     detail: detail === undefined ? undefined : words(detail),
-    names: rowNames?.filter(isShortTitle),
+    names: (rowNames ?? card?.lines.map(({ fork }) => fork))?.filter(isShortTitle),
     split: split === undefined ? undefined : words(split),
     status: status.map(itemFigure),
     gaps: gaps?.length
@@ -249,7 +250,12 @@ function stageReading(
     notes: notes?.map(words),
     calm: fork.calm,
     changeCalm: change.calm,
-    sections: fork.sections.map(({ id, label, window }) => ({ id, label: words(label), window })),
+    sections: fork.sections.map(({ id, label, window, at }) => ({
+      id,
+      label: words(label),
+      window,
+      at,
+    })),
   };
 }
 
