@@ -57,7 +57,7 @@ Lands in replaces T3 Code's branch toolbar. Its options are the only destination
 
 - A service offers all four. Template and Environment offer Asking and their repository's main. Program offers Asking only.
 - A thread starts on Asking unless where it starts names a branch. A thread started from an existing pull request or merge request works on that request's own branch and opens no new request.
-- It is a chip in the composer. Before a branch exists it reads "Lands in Asking ▾" and offers the scope's choices. A Program thread's chip has no ▾. The draft carries the choice, and its first message starts in it.
+- It is a chip in the composer. Before a branch exists it reads "Lands in Asking ▾" and offers the scope's choices. A Program thread's chip has no ▾. The draft carries the choice, and its first message starts in it. When that place cannot start, the thread opens on Asking with the message unsent in the composer and says why.
 - An Asking thread moves into a worktree later through the same chip, with its history kept, so the operator need not decide before the question is answered.
 - When the operator asks an Asking thread for a change, Copilot starts the branch itself, on Fork · main in a service and on main in Template and Environment. Asking for a change is the consent. No second question is put, and the turn goes on in the worktree.
 - Once the branch exists the chip names its destination and is fixed. Its tooltip says the destination was set when the branch started, and that another destination is a new thread.

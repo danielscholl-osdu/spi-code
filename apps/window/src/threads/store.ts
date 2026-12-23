@@ -13,7 +13,7 @@ import {
 import { createStore } from "zustand/vanilla";
 import type { Route } from "../app/navigation.js";
 import type { PendingSend } from "./entries.js";
-import { type LandsInChoice, landsInChoices } from "./lands-in.js";
+import { LANDS_IN_LABELS, type LandsInChoice, landsInChoices } from "./lands-in.js";
 import { AUTO, type ModelPrefs, readModelPrefs } from "./model-prefs.js";
 import { startChoice } from "./models.js";
 import { type PhaseState, phaseActions } from "./phases.js";
@@ -730,7 +730,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             if (stale) pack(stale.id);
             return;
           }
-          const { threadId, thread } = reply.payload;
+          const { threadId, thread, landsIn, notice } = reply.payload;
+          const wanted = definition.landsIn?.target;
+          const notLanded = wanted !== undefined && landsIn.target === "asking";
           set(({ started }) => ({ started: { ...started, [threadId]: thread } }));
           if (choice) set(({ choices }) => ({ choices: { ...choices, [threadId]: choice } }));
           const payload = message(threadId, text, chip?.attachment);
@@ -745,6 +747,17 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             subscribe(threadId);
           }
           const held = chip && draft.subject && { subject: draft.subject, chip };
+          if (notLanded) {
+            const why = `Not sent. ${LANDS_IN_LABELS[wanted]} did not start${notice ? `: ${notice}` : "."}`;
+            set(({ failures, unsent, chips }) => ({
+              failures: { ...failures, [threadId]: why },
+              ...(words.trim() ? { unsent: withWords(unsent, threadId, [words]) } : {}),
+              ...(held ? { chips: { ...chips, [threadId]: held } } : {}),
+            }));
+            showThreads();
+            list();
+            return;
+          }
           sendMessage(threadId, payload, sending.message.at, words, held || undefined);
           if (stopNow) get().stop(threadId);
         };

@@ -85,6 +85,7 @@ function fakeHost() {
   /** No port yet: the preload throws, as it does before the host port arrives. */
   let offline = false;
   let refuseStart: { code: string; message: string } | undefined;
+  let notLanded: string | undefined;
   /** What a refusal adds to its code and message, as whether the host recorded a send. */
   let refusal: Record<string, unknown> = {};
   const send = (type: string, id: string, payload: unknown, kind = "response") =>
@@ -131,12 +132,23 @@ function fakeHost() {
       case "thread.start": {
         if (refuseStart) return send("error", request.id, refuseStart);
         const id = `t${started.length + 1}`;
-        const { landsIn: _, ...identity } = request.payload;
-        started.push({ id, thread: { ...identity, landsIn: { target: "asking" } } });
+        const { landsIn: asked, ...identity } = request.payload;
+        const landsIn =
+          asked && asked.target !== "asking" && !notLanded
+            ? {
+                target: asked.target,
+                branch: "spi/work",
+                baseRef: "refs/remotes/origin/main",
+                worktree: "/w",
+                head: "a".repeat(40),
+              }
+            : { target: "asking" as const };
+        started.push({ id, thread: { ...identity, landsIn } as ThreadSummary["thread"] });
         return send("thread.started", request.id, {
           threadId: id,
-          landsIn: { target: "asking" },
+          landsIn,
           thread: summaries().find((summary) => summary.id === id),
+          ...(notLanded ? { notice: notLanded } : {}),
         });
       }
       case "thread.rollout.search":
@@ -232,6 +244,10 @@ function fakeHost() {
     },
     refuseStart: (refused?: { code: string; message: string }) => {
       refuseStart = refused;
+    },
+    /** A destination the host could not start, so the thread is left on Asking. */
+    failLanding: (why: string) => {
+      notLanded = why;
     },
     refuseWith: (extra: Record<string, unknown>) => {
       refusal = extra;
@@ -1913,6 +1929,32 @@ describe("a send the host refuses", () => {
     expect(box()).toBe("Why is the sync halted?\nAlso the lag.");
     expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
     expect(notice()).toBe("Host request failed");
+  });
+});
+
+it("keeps the first message and its chip unsent when the chosen destination did not start", async () => {
+  host.chips.set(PACKED.id, PACKED);
+  host.failLanding("Upstream could not be fetched.");
+  await act(async () => {
+    threadStore.getState().startDraft("partition", null, undefined, undefined, "upstream");
+    threadStore.getState().attachDraftChip({ subject: PACKED.id, label: halted.title });
+  });
+  await act(async () => {
+    threadStore.getState().sendDraft({ words: "Change README.md", chipOnly: false }, (id) => {
+      window.location.hash = `#thread/${id}`;
+    });
+  });
+  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
+    landsIn: { target: "upstream" },
+  });
+  expect(host.sent("thread.send")).toEqual([]);
+  expect(container.querySelector(".thread-notice")?.textContent).toBe(
+    "Not sent. Upstream did not start: Upstream could not be fetched.",
+  );
+  expect(container.querySelector("textarea")?.value).toBe("Change README.md");
+  expect(threadStore.getState().chips.t1).toMatchObject({
+    subject: { id: PACKED.id },
+    chip: { state: "done", ok: true },
   });
 });
 
