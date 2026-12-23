@@ -158,6 +158,8 @@ A group never crosses stages. In Open upstream it sits in the section of its rea
 
 In Open upstream each listed change in one fork has its own row, every open merge request is in exactly one row, and the members sum to the cell. In Queued and Synced, changes in one fork share one “Single changes” row, and the rows need not sum: a fork whose sync failed may have no row here. By fork is the complete list.
 
+When a stage has no change to show, By change draws By fork's rows that need nothing, as By fork draws them.
+
 ## Opened rows
 
 - **Open upstream** lists the fork's merge requests with readiness and effect, then its drafts and quiet ones as counts. A single merge request does not repeat its title.

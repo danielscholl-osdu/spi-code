@@ -144,13 +144,12 @@ const action = (title: string, hour: string, paths: string[], line?: string): Co
   ...(line ? { hunks: { "pom.xml": [line] } } : {}),
 });
 
-/** storage behind by these commits, each with its own diff. */
-function behind(commits: Commit[] = COMMITS): Sweep {
-  const sweep = clean();
-  const { upstream, id } = forkOf("storage");
+/** One fork behind by these commits, each with its own diff. */
+function behind(commits: Commit[] = COMMITS, fork = "storage", sweep = clean()): Sweep {
+  const { upstream, id } = forkOf(fork);
   const queue = sweep.facts.upstream.data?.[id];
   const radar = sweep.facts.radar.data?.services[id];
-  if (!queue?.head || !radar) throw new Error("No storage facts");
+  if (!queue?.head || !radar) throw new Error(`No ${fork} facts`);
   queue.synced = "a".repeat(40);
   queue.lag = commits.length;
   const read = (object: string): ReadRecord => ({
@@ -162,7 +161,7 @@ function behind(commits: Commit[] = COMMITS): Sweep {
   queue.commits = commits.map(({ paths: _, hunks: __, ...commit }, n) => ({
     ...commit,
     sha: String(n).repeat(40),
-    url: `https://gitlab.example/storage/-/commit/${n}`,
+    url: `https://gitlab.example/${fork}/-/commit/${n}`,
   }));
   radar.queued = queue.commits.map((commit, n) => ({
     ...commit,
@@ -225,7 +224,7 @@ describe("Queued on 16 Nov", () => {
   it("counts every fork once, under the one state that says most", () => {
     const stage = queued(at1116());
     expect(drawn(stage)).toEqual([
-      "Blocked | crs-conversion | 13 commits | Halted | no filter rule for schemathesis-tests · PR #41 to review | issue #44",
+      "Blocked | crs-conversion | 13 commits | Halted | no filter rule for schemathesis-tests · PR #41 to review · 6 more queued | issue #44",
       "Blocked | search | 10 commits | Failed | PR #77 to review | run Sync Upstream",
       "Blocked | indexer | Upstream sync | Failed | halt issue #72 | Sync Upstream",
       "To do | unit | 9 commits | Review | brings os-core-common 10.0.0 | PR #50",
@@ -333,7 +332,7 @@ describe("Queued on 16 Nov", () => {
     const row = rowOf(queued(sweep), "crs-conversion");
     expect([chip(row), row.detail, row.members]).toEqual([
       "Failed",
-      "no filter rule for schemathesis-tests · PR #41 to review",
+      "no filter rule for schemathesis-tests · PR #41 to review · 6 more queued",
       ["sync-run:crs-conversion", "radar:crs-conversion", "gate1:crs-conversion"],
     ]);
   });
@@ -560,6 +559,14 @@ describe("a fork Today says nothing of", () => {
       value: "1+ arriving",
       sub: "1 not read · 11 up to date",
       chips: "0 blocked, ? to do",
+    });
+  });
+
+  it("says at least how many arrive while a fork's only commit may be a merge", () => {
+    const sweep = behind([{ ...COMMITS[0], merge: undefined } as Commit], "legal", behind());
+    expect(cell(queued(sweep))).toMatchObject({
+      value: "1+ arriving",
+      sub: "1 queued · 11 up to date",
     });
   });
 

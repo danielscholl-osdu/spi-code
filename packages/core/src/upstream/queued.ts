@@ -126,7 +126,7 @@ function beyond({ up, read, behind }: Queue): string | undefined {
 
 function detailOf({ queue, moves: [lead, ...others], state }: Fork, version: string | undefined): string {
   const { up, members } = queue;
-  const pull = state === "pr" || state === "open";
+  const pull = state === "open" || [lead, ...others].some((move) => move?.state === "pr");
   const parts = lead
     ? [...causeOf(lead, queue, version), ...others.map((move) => besides(move, queue, version))]
     : state === "open"
@@ -277,7 +277,8 @@ function cellOf(forks: readonly Fork[]) {
   const arriving = count(
     of("arriving").length,
     could(of("unread"), ["queue"]) ||
-      could(queued.filter(({ queue: { up } }) => !up.syncBlocked), ["queue", "judged", ...FORGE]),
+      could(queued.filter(({ queue: { up } }) => !up.syncBlocked), ["queue", "judged", ...FORGE]) ||
+      queued.some(({ queue: { up, members } }) => !up.syncBlocked && members.some(({ merge }) => merge === undefined)),
   );
   const words = at("waiting").map((fork) => TO_DO[chipOf(fork)?.word ?? ""] ?? "to review");
   const word = Object.values(TO_DO).find((one) => words.includes(one)) ?? "to review";

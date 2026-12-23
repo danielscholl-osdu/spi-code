@@ -188,7 +188,27 @@ export type UpstreamCell = z.infer<typeof UpstreamCellSchema>;
 export type UpstreamStage = z.infer<typeof UpstreamStageSchema>;
 export type UpstreamPlace = z.infer<typeof UpstreamPlaceSchema>;
 
-/** The one-fork subject of an exact pane row. Aliases and nested items do not claim subjects. */
+/** One fork of a row that counts several, as the row it would have alone. */
+function cardRow(row: UpstreamRow, stage: UpstreamStageId, id: string): UpstreamRow | undefined {
+  const line = row.card?.lines.find(({ fork }) => id === `upstream:${stage}:${fork}`);
+  if (!line) return undefined;
+  const { fork, notRead, run, at } = line;
+  const gaps = row.gaps?.filter((gap) => gap.id.startsWith(`upstream:${fork}:`));
+  return {
+    id,
+    icon: row.icon,
+    ...(row.tone ? { tone: row.tone } : {}),
+    where: { fork },
+    what: row.what,
+    status: row.status,
+    ...(notRead ? { detail: notRead } : {}),
+    ...(gaps?.length ? { gaps } : {}),
+    ...(run ? { link: run } : {}),
+    ...(at ? { at } : {}),
+  };
+}
+
+/** The one-fork subject of an exact pane row, or of one fork in a row's card. Aliases and nested items do not claim subjects. */
 export function upstreamRowSubject(
   place: UpstreamPlace | undefined,
   lines: readonly TodayLine[] | undefined,
@@ -197,7 +217,10 @@ export function upstreamRowSubject(
   if (!place) return undefined;
   for (const stage of Object.values(place.stages)) {
     for (const lens of [stage.fork, stage.change]) {
-      const row = lens.sections.flatMap(({ rows }) => rows).find((row) => row.id === id);
+      const rows = lens.sections.flatMap(({ rows }) => rows);
+      const row =
+        rows.find((row) => row.id === id) ??
+        rows.flatMap((row) => cardRow(row, stage.id, id) ?? [])[0];
       if (!row || !("fork" in row.where)) continue;
       const fork = row.where.fork;
       const line = lines?.find(({ members }) => members.some((member) => member.id === id));

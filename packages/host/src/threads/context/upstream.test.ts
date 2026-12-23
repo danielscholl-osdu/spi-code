@@ -1984,6 +1984,43 @@ it("keeps a retained Today alias distinct from its queue row and does not send i
   }
 });
 
+it("answers for each fork a count pill stands for, with that fork's own run and gaps", async () => {
+  const input = structuredClone({ facts, reads });
+  const runs = ["legal", "schema"].map((fork, at) => {
+    const sync = Object.entries(input.facts.runs.data ?? {}).find(([repo]) =>
+      repo.endsWith(`-${fork}`),
+    )?.[1].sync;
+    const last = sync?.[0];
+    if (!sync || !last) throw new Error(`No recorded sync of ${fork}`);
+    const url = `${last.url}${at}`;
+    sync.unshift({
+      ...last,
+      id: last.id + 1000 + at,
+      status: "in_progress",
+      url,
+    });
+    return [fork, url] as const;
+  });
+  const snap = realSweep({
+    ...input,
+    view: projectWatch({ ...base, context, ...input }),
+    releases: base.releases,
+  });
+  for (const [fork, url] of runs)
+    expect(await rowOutputs(snap, `upstream:queued:${fork}`)).toMatchObject({
+      tool: { reading: { stage: "queued", where: { fork }, what: "Running", link: { url } } },
+    });
+  const unread = realSweep(projected(["github", "runs"]));
+  const { tool } = await rowOutputs(unread, "upstream:queued:legal");
+  expect(tool.reading).toMatchObject({
+    where: { fork: "legal" },
+    what: "Not read",
+    detail: "pull requests, issues, runs",
+    gaps: ["pull requests", "issues", "runs"],
+  });
+  expect(readPlace(snap.view, "upstream:queued:nobody")).toBeUndefined();
+});
+
 it("does not follow a pane id that disappeared or promote an alias when lines are missing", async () => {
   const member = "gate1:workflow";
   const snap = realSweep();
