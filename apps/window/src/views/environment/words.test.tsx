@@ -89,6 +89,13 @@ function branchedSnapshot(): ViewSnapshot {
   const counted = { ...plain, id: `${plain.id}0`, url: `${plain.url}0` };
   section.lines.push(counted);
   count.urls = [...(count.urls ?? []), counted.url];
+  // The recorded week predates the title group, the Borrows row and Upgrade's pending words.
+  if (!env.words) throw new Error("The recorded week needs the place's words");
+  env.words.borrowsRow = "Borrows";
+  env.up = { text: "Up 98%", title: "Out of maintenance 98% of the last 21 d" };
+  env.lastReset = { text: "Last reset 9 d", title: "Reset green", tone: "late" };
+  const upgrade = env.lanes.find(({ id }) => id === "upgrade");
+  if (upgrade && !upgrade.next) upgrade.pending = "no release waiting";
   const markers = new Map<string, string>();
   briefing.environment = marked(env, markers);
   briefing.lines = marked(briefing.lines, markers);
@@ -135,7 +142,7 @@ function branchOf(body: ViewSnapshot, key: string): string {
  * in the repository menu, only its facts block, not the menu's links.
  */
 const OWN =
-  "h1[data-place], .env-version, .env-status, .env-line, .env-day, .env-repository-name, .env-repository, .popover";
+  "h1[data-place], .env-version, .env-status-group, .env-day, .env-repository-name, .env-repository, .popover";
 const SHARED = [
   ".section-evidence",
   ".repository-counts",
@@ -188,11 +195,6 @@ it("draws no word of its own: every word on the place is core's, apart from leng
     const page = container.querySelector<HTMLElement>(".environment");
     if (!page) throw new Error("Missing Environment place");
     texts.push(...drawnText(page));
-    const more = page.querySelector<HTMLButtonElement>(".env-more");
-    if (more) {
-      await act(async () => more.click());
-      texts.push(...drawnText(page));
-    }
     // One popover of each branch: runs, a hold, each activity mark, a borrow and lines.
     const openers = new Map<string, HTMLElement>();
     for (const opener of page.querySelectorAll<HTMLElement>("[data-opens]")) {
@@ -238,8 +240,6 @@ it("draws no word of its own: every word on the place is core's, apart from leng
   expect([...branches].sort()).toEqual(
     [
       "activity borrowed",
-      "activity estimated",
-      "activity overlap",
       "borrow",
       "hold",
       "repository",

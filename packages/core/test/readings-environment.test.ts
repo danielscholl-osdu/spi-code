@@ -4,13 +4,13 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { environmentOwnEmpty } from "../src/brief/environment.js";
+import { environmentOwnOpen } from "../src/brief/environment.js";
 import { buildBriefing, type FocusItem } from "../src/brief/index.js";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../src/collect/github-read.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import type { ReadRecord } from "../src/evidence/index.js";
-import { emptyFacts, type Facts } from "../src/facts.js";
+import { emptyFacts, type Facts, type IssueFact } from "../src/facts.js";
 import { buildModel, type Model } from "../src/model/index.js";
 import { environmentReading } from "../src/readings/environment.js";
 import { internalNames, NOT_READ, readingText, wordCount } from "../src/readings/index.js";
@@ -239,7 +239,25 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
         evidence ? { facts: proved, reads } : undefined,
       );
     expect(briefingOf().environment.ownEmpty).toBe(true);
+    expect(briefingOf().environment).not.toHaveProperty("ownIssues");
     expect(briefingOf(false).environment).not.toHaveProperty("ownEmpty");
+
+    const issue: IssueFact = {
+      repo: stackRepo,
+      number: 552,
+      title: "[feat] Upgrade Elasticsearch to 9.x and the ECK operator to 3.x",
+      url: `https://github.com/${stackRepo}/issues/552`,
+      createdAt: at,
+      updatedAt: at,
+      labels: ["enhancement"],
+      comments: 0,
+    };
+    Object.assign(provedRepo(), { issues: [issue], openIssues: 1 });
+    expect(briefingOf().environment).toMatchObject({ ownIssues: 1 });
+    expect(briefingOf().environment).not.toHaveProperty("ownEmpty");
+    provedRepo().openIssues = 2;
+    expect(briefingOf().environment).not.toHaveProperty("ownIssues");
+    Object.assign(provedRepo(), { issues: [], openIssues: 0 });
 
     for (const change of [
       () => {
@@ -326,11 +344,11 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     };
     const reads = structuredClone(recorded1116);
 
-    expect(environmentOwnEmpty(empty, proved, reads, stack)).toBe(true);
+    expect(environmentOwnOpen(empty, proved, reads, stack)).toBe(0);
     const member = recordedModel.queue.items[0];
     if (!member) throw new Error("The recorded 16 Nov sweep has queue membership");
     expect(
-      environmentOwnEmpty(
+      environmentOwnOpen(
         {
           ...empty,
           queue: { ...empty.queue, items: [{ ...member, scope: "Environment" }] },
@@ -343,7 +361,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
 
     const failedArea = structuredClone(proved);
     failedArea.security.error = "GitHub did not read security work";
-    expect(environmentOwnEmpty(empty, failedArea, reads, stack)).toBeUndefined();
+    expect(environmentOwnOpen(empty, failedArea, reads, stack)).toBeUndefined();
 
     const staleSecurity = structuredClone(proved);
     const staleReads = structuredClone(reads);
@@ -353,7 +371,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       ...read,
       observedAt: securityAt,
     }));
-    expect(environmentOwnEmpty(empty, staleSecurity, staleReads, stack)).toBeUndefined();
+    expect(environmentOwnOpen(empty, staleSecurity, staleReads, stack)).toBeUndefined();
 
     for (const extra of [
       { failure: "GitHub did not read lifecycle work" },
@@ -365,7 +383,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       spoiled.lifecycle = spoiled.lifecycle?.map((read, index) =>
         index === 0 ? { ...read, ...extra } : read,
       );
-      expect(environmentOwnEmpty(empty, proved, spoiled, stack)).toBeUndefined();
+      expect(environmentOwnOpen(empty, proved, spoiled, stack)).toBeUndefined();
     }
   });
 

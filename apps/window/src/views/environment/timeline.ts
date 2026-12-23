@@ -80,16 +80,16 @@ function stamp(iso: string, now: Date): string {
 
 // Ported from the rib's src/util.ts; use the track's clock, not the renderer wall clock.
 export function span(ms: number): string | undefined {
-  const hour = 3_600_000;
-  const day = 24 * hour;
   if (!Number.isFinite(ms) || ms < 0) return undefined;
-  if (ms < hour) return timeUnit(Math.max(1, Math.round(ms / 60_000)), "min");
-  if (ms < 2 * day) {
-    const m = Math.round((ms % hour) / 60_000);
-    return `${timeUnit(Math.floor(ms / hour), "h")}${m > 0 ? ` ${timeUnit(m, "min")}` : ""}`;
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes < 60) return timeUnit(minutes, "min");
+  if (minutes < 48 * 60) {
+    const m = minutes % 60;
+    return `${timeUnit(Math.floor(minutes / 60), "h")}${m > 0 ? ` ${timeUnit(m, "min")}` : ""}`;
   }
-  const h = Math.floor((ms % day) / hour);
-  return `${timeUnit(Math.floor(ms / day), "d")}${h > 0 ? ` ${timeUnit(h, "h")}` : ""}`;
+  const hours = Math.floor(minutes / 60);
+  const h = hours % 24;
+  return `${timeUnit(Math.floor(hours / 24), "d")}${h > 0 ? ` ${timeUnit(h, "h")}` : ""}`;
 }
 
 type Words = Pick<EnvWords, "to" | "now"> | undefined;

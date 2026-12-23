@@ -128,6 +128,9 @@ export interface DeploymentFact {
   sha?: string;
   state?: string;
   statusAt?: string;
+  // An INACTIVE deployment's last success or failure status before a newer one replaced it.
+  endState?: string;
+  endedAt?: string;
 }
 
 export interface Declaration {

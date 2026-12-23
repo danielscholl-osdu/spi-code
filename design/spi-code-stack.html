@@ -1,0 +1,173 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+  .app{--surface:#fbf9f3;--raised:#f2ede1;--border:#dcd3bf;--soft:#e8e1d0;--text:#23211c;--strong:#15130f;--muted:#665f4f;
+    --accent:#1d7a6c;--accent-s:#d9ece7;--err:#bb4a2b;--err-s:#f4dfd6;--warn:#a07b3a;--warn-t:#80622e;--warn-s:#f3e8cf;
+    --ok:#3a7633;--work:#2f62b8;
+    background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius,10px);
+    padding:16px 18px 18px 30px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;position:relative}
+  .tabs{display:flex;gap:12px;white-space:nowrap;border-bottom:1px solid var(--soft);padding-bottom:8px;margin-bottom:14px;font-size:13px;color:var(--muted)}
+  .tabs .on{color:var(--strong);font-weight:600;box-shadow:0 10px 0 -8px var(--accent)}
+  .chip{white-space:nowrap;font-size:11px;padding:1px 6px;border-radius:9px;margin-left:4px;background:var(--warn-s);color:var(--warn-t)}
+  .chip.r{background:var(--err-s);color:var(--err)}
+  .title{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+  .title .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .title b{font-size:14px;color:var(--strong)} .title .v{color:var(--muted)}
+  .state{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:11px;background:var(--raised);font-size:12.5px}
+  .state i{width:7px;height:7px;border-radius:50%;background:#8a8170;display:inline-block}
+  .state.use i{background:var(--work)} .state.use{background:#e2eaf6}
+  .state.mnt{background:repeating-linear-gradient(135deg,#efe8d8 0 4px,#e6dcc6 4px 8px)} .state.mnt i{background:var(--warn)}
+  .state.unk i{background:transparent;border:1.5px solid var(--warn);width:5px;height:5px}
+  .up{color:var(--muted);font-size:12.5px;border-bottom:1px dotted #bdb3a0;cursor:help}
+  .sep{color:#bdb3a0}
+  .up.late{color:#80622e;border-bottom-color:#a07b3a}
+  .state u{text-decoration:underline dotted;text-underline-offset:2px}
+  .sec{font-weight:600;font-size:12.5px;margin:6px 0 4px;display:flex;align-items:center;gap:6px}
+  .sec:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--warn)}
+  .sec.bk:before{background:#8a8170}
+  .cols{display:grid;grid-template-columns:1fr 110px 90px 70px;font-size:11.5px;color:var(--muted);padding:0 10px}
+  .row{display:grid;grid-template-columns:1fr 110px 90px 70px;align-items:start;border:1px solid var(--border);border-radius:8px;padding:7px 10px;margin-bottom:8px}
+  .row small{display:block;color:var(--muted)}
+  .pill{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:10px;padding:0 7px;font-size:11.5px}
+  .r-right{text-align:right;color:var(--muted)}
+  .tl-head{display:flex;justify-content:space-between;align-items:center;margin:16px 0 4px}
+  .tl-head b{font-size:13.5px}
+  .seg{display:flex;border:1px solid var(--border);border-radius:7px;font-size:12px;overflow:hidden}
+  .seg span{padding:2px 9px;color:var(--muted)} .seg .on{background:var(--raised);color:var(--strong);font-weight:600}
+  .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11.5px;color:var(--muted);margin-bottom:8px}
+  .legend span{display:inline-flex;align-items:center;gap:5px} .legend b{color:var(--text);font-weight:500}
+  .sw{width:12px;height:5px;border-radius:3px;display:inline-block}
+  .grid{position:relative}
+  .lr{display:grid;grid-template-columns:132px 1fr;border-top:1px solid var(--soft);min-height:24px}
+  .lr .lab{font-weight:600;font-size:12px;padding:4px 0}
+  .lr .lab small{display:block;font-weight:400;color:var(--muted);font-size:10.5px;line-height:1.2}
+  .trk{position:relative;border-left:1px solid var(--soft)}
+  .bar{position:absolute;height:6px;border-radius:3px;top:10px}
+  .g{background:var(--ok)} .f{background:var(--err)} .b{background:var(--work)}
+  .hatch{position:absolute;top:5px;height:14px;background:repeating-linear-gradient(135deg,#ddd5c3 0 2px,transparent 2px 5px)}
+  .lbl{position:absolute;top:4px;font-size:11px;color:var(--muted);white-space:nowrap;background:var(--surface);padding:0 3px}
+  .last{position:absolute;left:4px;top:5px;font-size:11px;color:var(--muted);white-space:nowrap}
+  .last .ok{color:var(--ok);font-weight:700} .last .x{color:var(--err);font-weight:700}
+  .nextp{position:absolute;right:4px;top:3px}
+  .axis{display:grid;grid-template-columns:132px 1fr;font-size:10.5px;color:var(--muted)}
+  .axis .trk{height:16px;border:0}
+  .axis .trk span{position:absolute;transform:translateX(-50%)}
+  .vl{position:absolute;top:0;bottom:0;border-left:1px solid var(--soft);pointer-events:none}
+  .now{position:absolute;top:0;bottom:0;right:0;border-right:2px solid var(--accent)}
+  .forksh{font-size:10.5px;letter-spacing:.06em;color:var(--muted);font-weight:600;padding:6px 0 2px}
+  .lr.fork .lab{font-size:12px}
+  .cal{position:absolute;width:18px;height:18px;border-radius:50%;background:#c2410c;color:#fff;font:700 11px/18px system-ui;text-align:center;box-shadow:0 0 0 2px #fff}
+  .note-list{margin:14px 2px 0;padding:0;list-style:none;display:grid;gap:8px}
+  .note-list li{display:grid;grid-template-columns:22px 1fr;gap:6px;line-height:1.45}
+  .note-list .n{width:18px;height:18px;border-radius:50%;background:#c2410c;color:#fff;font:700 11px/18px system-ui;text-align:center;margin-top:1px}
+  .states{display:grid;grid-template-columns:1fr;gap:2px 12px;align-items:center;margin-top:10px;font-size:12.5px}
+  .cmp{width:100%;border-collapse:collapse;margin-top:8px;font-size:12.5px}
+  .cmp td,.cmp th{border-top:1px solid var(--border);padding:6px 6px;text-align:left;vertical-align:top}
+  .cmp th{color:var(--muted-foreground);font-weight:500}
+  .cmp code{font-family:var(--font-mono);font-size:11.5px}
+  h3{font-size:14px;margin:22px 0 4px}
+  p.m{color:var(--muted-foreground);margin:2px 0 0}
+.dayh{display:grid;grid-template-columns:132px 1fr;font-size:11.5px;font-weight:600}
+  .dayh .trk{height:18px;border:0}
+  .dayh span{position:absolute;top:0;padding-left:4px;white-space:nowrap}
+  .cnt{position:absolute;top:3px;transform:translateX(-50%);display:inline-flex;gap:4px;align-items:center;font-size:11px;border:1px solid var(--border);border-radius:9px;padding:0 6px;background:var(--surface);white-space:nowrap}
+  .cnt .x{color:var(--err)}
+  .dot{position:absolute;top:8px;width:9px;height:9px;border-radius:50%;transform:translateX(-50%)}
+  .hand{position:absolute;top:-1px;font-size:9px;transform:translateX(-50%)}
+
+  .cap{font-size:13px;font-weight:600;margin:22px 0 6px}
+  .cap small{font-weight:400;color:var(--muted-foreground);margin-left:6px}
+  .lst{margin:6px 0 0 18px;padding:0;line-height:1.5}
+  .lst li{margin-bottom:3px}
+  .run{background:#a07b3a}
+.st2>span:nth-child(even){color:var(--muted);font-size:11.5px;margin:0 0 8px 4px}</style></head><body>
+
+<div class="cap">24 h<small>the morning's chart, at the step where bump PR #555 waits</small></div>
+<div class="app">
+  <div class="tabs"><span>Overview<span class="chip">6 to do</span></span><span>Forks</span><span>Template<span class="chip">1 to do</span></span><span class="on">Stack<span class="chip">1 to do</span></span><span>Releases</span><span>Security<span class="chip">1 to do</span></span></div>
+  <div class="title"><b>osdu-spi-stack ⌄</b><span class="v">v2.5.0</span><span class="right"><span class="state"><i></i>Idle 16 h 11 min</span><span class="up">Up 98%</span><span class="sep">·</span><span class="up">Last reset 4 d</span></span></div>
+  <div class="sec">To do</div>
+  <div class="cols"><span></span><span>Status</span><span>Open</span><span class="r-right">When</span></div>
+  <div class="row"><span><u>Upgrade to v2.6.0</u><small>chore(env): bump shared stackVersion to v2.6.0 · merge to start Upgrade</small></span><span style="color:#3a7633">✓ checks</span><span><span class="pill">PR #555 ↗</span></span><span class="r-right">3m ago</span></div>
+  <div class="sec bk">Backlog</div>
+  <div class="row"><span>Dependabot PR<small>gh-actions group</small></span><span>? Gate not read</span><span><span class="pill">#549 ↗</span></span><span class="r-right">⚠ 2d ago</span></div>
+  <div class="tl-head"><b>Last 24 hours</b><div class="seg"><span class="on">24 h</span><span>7 days</span></div></div>
+  <div class="grid" id="g24"></div>
+  <div class="legend" style="margin:8px 0 0"><span><i class="sw b"></i>borrowed</span><span><i class="sw" style="background:repeating-linear-gradient(135deg,#bdb3a0 0 2px,transparent 2px 4px);height:9px"></i>maintenance</span><span><i class="sw g"></i>green</span><span><i class="sw f"></i>failed</span><span>⊢ end estimated</span></div>
+</div>
+
+<div class="cap">7 days</div>
+<div class="app">
+  <div class="tl-head" style="margin-top:0"><b>Last 7 days</b><div class="seg"><span>24 h</span><span class="on">7 days</span></div></div>
+  <div class="grid" id="g7"></div>
+  <div class="legend" style="margin:8px 0 0"><span><i class="sw b"></i>borrowed</span><span><i class="sw" style="background:repeating-linear-gradient(135deg,#bdb3a0 0 2px,transparent 2px 4px);height:9px"></i>maintenance</span><span><i class="sw g"></i>green</span><span><i class="sw f"></i>failed</span><span>◆ manual</span></div>
+</div>
+
+<div class="cap">The top line in each state</div>
+<div class="app" style="padding:12px 14px">
+  <div class="states st2">
+    <span><span class="state"><i></i>Idle 16 h 11 min</span> <span class="up">Up 98%</span><span class="sep"> · </span><span class="up">Last reset 4 d</span></span><span>Hover: Up gives the holds over 21 days; the reset gives its date and result.</span>
+    <span><span class="state use"><i></i>In use 1 h 21 min · <u>legal</u>, <u>search</u></span> <span class="up">Up 98%</span><span class="sep"> · </span><span class="up">Last reset 4 d</span></span><span>Each fork opens its live borrow.</span>
+    <span><span class="state mnt"><i></i>In maintenance 2 min · Upgrade v2.6.0 at provision</span> <span class="up">Up 98%</span><span class="sep"> · </span><span class="up">Last reset 4 d</span></span><span>A run in flight: the chip names it and its step.</span>
+    <span><span class="state mnt"><i></i>In maintenance 1 d 4 h</span> <span class="up">Up 91%</span><span class="sep"> · </span><span class="up">Last reset 4 d</span></span><span>Held by a failed run: the Blocked row below says what failed and what to do.</span>
+    <span><span class="state unk"><i></i>Usage unknown · legal, file not read</span> <span class="up">Up 98%</span><span class="sep"> · </span><span class="up">Last reset 4 d</span></span><span>Same words as now, on one line.</span>
+    <span><span class="state"><i></i>Idle 2 h 5 min</span> <span class="up">Up ⚠</span><span class="sep"> · </span><span class="up late">Last reset 9 d</span></span><span>A day of holds not read: no figure. Past 7 days the reset turns amber. A failed last reset reads "Last reset failed 4 d" in red.</span>
+  </div>
+</div>
+
+<div class="cap">One version, release to running</div>
+<table class="cmp">
+  <tr><th>Step</th><th>Upgrade lane</th><th>Table and top line</th></tr>
+  <tr><td>Release PR open</td><td>v2.6.0 waits on PR #554</td><td>To do: Release 2.6.0 · Upgrade to v2.6.0 waits on it</td></tr>
+  <tr><td>Bump PR open <i>(new)</i></td><td>v2.6.0 waits on PR #555</td><td>To do: Upgrade to v2.6.0 · merge to start Upgrade</td></tr>
+  <tr><td>Upgrade running</td><td>running bar at now</td><td>In maintenance 2 min · Upgrade v2.6.0 at provision</td></tr>
+  <tr><td>Upgrade green</td><td>✓ v2.6.0</td><td>v2.6.0 beside the name; chip back to Idle</td></tr>
+  <tr><td>Upgrade failed</td><td>red bar</td><td>Blocked row: what failed, then the step</td></tr>
+</table>
+
+<div class="cap">What changes</div>
+<ul class="lst">
+  <li>The status lines become one group at the right of the title line: state chip, Up %, Last reset.</li>
+  <li>The To do and Backlog table moves above the timeline. Its repeated heading goes, and so does the duplicate P1 row. With nothing open it says "Nothing open: no pull requests or issues."</li>
+  <li>The summary line goes. The key stays under the chart and loses fork overlap; Activity stops drawing overlaps taller.</li>
+  <li>Lanes show only their range: the ‹ last-run labels go, as do "by hand, weekly" and "on version bump". Refresh and Smoke keep their times.</li>
+  <li>The Smoke bar shows its run time, "✓ 1 h 4 min", in place of "✓ smoke".</li>
+  <li>7 days: the fork rows become one Borrows row (borrows, failed in red; hover lists the forks, click opens the day). Day headings lose their counts. "All 17 forks" goes.</li>
+  <li>"by hand" becomes "manual" in the key and in a run's popover.</li>
+  <li>A stackVersion bump PR (branch env-bump/shared) pairs with Upgrade, as a release PR does, and sits under To do.</li>
+  <li>Fix: a length never reads "60 min", so "10 h 60 min" reads "11 h".</li>
+</ul>
+
+<script>
+const bar=(P,a,b,c,extra='')=>`<span class="bar ${c}" style="left:${P(a)}%;width:${Math.max(.6,P(b)-P(a))}%;${extra}"></span>`;
+function mk(id,lw){const g=document.getElementById(id);return (lab,sub,html,cls='',h=26)=>{const r=document.createElement('div');r.className='lr '+cls;r.innerHTML=`<div class="lab">${lab}${sub?`<small>${sub}</small>`:''}</div><div class="trk" style="height:${h}px">${html}</div>`;g.appendChild(r);};}
+// 24 h
+{const S=8+53/60,P=t=>((t-S)/24*100),H=(h,m=0)=>h+m/60,N=(h,m=0)=>24+h+m/60,g=document.getElementById('g24'),row=mk('g24');
+const ax=document.createElement('div');ax.className='axis';ax.innerHTML='<div></div><div class="trk">'+[10,12,14,16,18,20,22,24,26,28,30,32].map(t=>`<span style="left:${P(t)}%">${String(t%24).padStart(2,'0')}:00</span>`).join('')+'</div>';g.appendChild(ax);
+const B=(a,b,c,x)=>bar(P,a,b,c,x);
+row('Activity','',[B(H(9),H(9,4),'b'),B(H(9,8),H(9,11),'b'),B(H(9,15),H(9,18),'b'),B(H(11),H(12,5),'b'),B(H(12,20),H(12,23),'b'),B(H(13),H(13,3),'b'),B(H(13,40),H(14),'b'),B(H(15),H(15,40),'b'),B(H(16,40),H(16,43),'b'),`<span class="lbl" style="left:${P(H(18,30))}%">idle 5 h 24 min</span>`,`<span class="hatch" style="left:${P(H(22))}%;width:${P(H(22,14))-P(H(22))}%"></span>`,`<span class="lbl" style="left:${P(H(22,20))}%">14 min</span>`,`<span class="lbl" style="left:${P(N(1))}%">idle 10 h 33 min</span>`].join(''));
+row('Refresh','Sun–Thu 22:00',B(H(22),H(22,10),'g')+`<span class="lbl" style="left:${P(H(22,20))}%">✓ v2.5.0</span>`,'',30);
+row('Reset','','');
+row('Upgrade','',`<span class="nextp"><span class="pill">⇅ v2.6.0 waits on PR #555 ↗</span></span>`);
+row('Smoke','nightly 02:00',B(N(2,15),N(3,19),'g')+`<span class="lbl" style="left:${P(N(3,25))}%">✓ 1 h 4 min</span>`,'',30);
+const fh=document.createElement('div');fh.className='forksh';fh.textContent='FORKS';g.appendChild(fh);
+const est=a=>`<span class="lbl" style="left:${P(a)-.6}%;background:none;top:2px">⊢</span>`;
+const F=[['legal',[[H(15,10),'g'],[H(16,40),'g']]],['crs-conversion',[[H(13,50),'g'],[H(15,10),'g']]],['workflow',[[H(13,50),'e'],[H(15,10),'g']]],['storage',[[H(13,50),'e'],[H(15,10),'g',H(15,50)]]],['entitlements',[[H(13,50),'g'],[H(15),'g']]],['register',[[H(9,30),'g'],[H(12,15),'f'],[H(12,55),'g'],[H(13,30),'g'],[H(13,35),'g',null,1]],32],['indexer',[[H(11),'f',H(12,5)]]],['dataset',[[H(9),'g'],[H(9,10),'g']]],['notification',[[H(9,5),'g']]],['secret',[[H(9,5),'g']]]];
+for(const [n,ev,h] of F) row(n,'',ev.map(([a,c,b,t])=>c==='e'?est(a):B(a,b||a+.15,c,t?'top:20px':'')).join(''),'fork',h||24);
+const v=document.createElement('div');v.style.cssText='position:absolute;left:132px;right:0;top:16px;bottom:0;pointer-events:none';v.innerHTML=[10,12,14,16,18,20,22,24,26,28,30,32].map(t=>`<span class="vl" style="left:${P(t)}%"></span>`).join('')+'<span class="now"></span>';g.appendChild(v);}
+// 7 days
+{const T=6*24+9+16/60,P=(d,h=0,m=0)=>((d*24+h+m/60)/T*100),g=document.getElementById('g7'),row=mk('g7');
+const days=['Thu 17','Fri 18','Sat 19','Sun 20','Mon 21','Tue 22','Wed 23'];
+const dh=document.createElement('div');dh.className='dayh';dh.innerHTML='<div></div><div class="trk">'+days.map((d,i)=>i==6?`<span style="right:2px">${d}</span>`:`<span style="left:${P(i)}%">${d}</span>`).join('')+'</div>';g.appendChild(dh);
+const br=(d,h,m,len,c,x='')=>`<span class="bar ${c}" style="left:${P(d,h,m)}%;width:${Math.max(.35,P(0,0,len))}%;${x}"></span>`;
+const hatch=(d,h,m,len)=>`<span class="hatch" style="left:${P(d,h,m)}%;width:${Math.max(.3,P(0,0,len))}%"></span>`;
+const lbl=(d,h,t)=>`<span class="lbl" style="left:${P(d,h)}%">${t}</span>`;
+const dot=(d,h,m,c,hand)=>`<span class="dot ${c}" style="left:${P(d,h,m)}%"></span>`+(hand?`<span class="hand" style="left:${P(d,h,m)}%">◆</span>`:'');
+const B=[[0,14,23,20],[0,18,5,25],[0,18,49,40],[0,19,30,35],[0,20,40,30],[1,2,8,40],[1,7,59,20],[1,8,21,60],[1,14,32,25],[1,15,32,30],[1,16,40,25],[1,17,13,60],[1,21,22,25],[5,8,9,20],[5,8,31,55],[5,9,20,30],[5,11,5,40],[5,12,21,25],[5,12,58,60],[5,14,59,25],[5,16,36,20]];
+row('Activity','',B.map(b=>br(...b,'b')).join('')+hatch(0,22,0,14)+hatch(1,9,47,195)+hatch(3,22,0,14)+hatch(4,22,0,14)+hatch(5,22,0,14)+lbl(2,8,'idle 2 d')+lbl(4,1,'idle 23 h 52 min'));
+const cnt=(d,n,x,tip)=>`<span class="cnt" title="${tip}" style="left:${P(d,12)}%">${n}${x?` <span class="x">${x} ✕</span>`:''}</span>`;
+row('Borrows','',cnt(0,16,2,'15 forks · failed: workflow, register')+cnt(1,39,5,'16 forks · failed: partition, indexer ×2, indexer-queue ×2')+cnt(5,23,2,'11 forks · failed: indexer, register'),'',28);
+row('Refresh','Sun–Thu 22:00',dot(0,22,0,'g')+dot(1,17,12,'g',1)+dot(3,22,0,'g')+dot(4,22,0,'g')+dot(5,22,0,'g'),'',30);
+row('Reset','',dot(1,11,56,'g'));
+row('Upgrade','',dot(1,9,47,'f'));
+row('Smoke','nightly 02:00',dot(0,2,0,'g')+dot(1,2,0,'g')+dot(2,2,0,'f')+br(3,1,50,150,'f','height:9px;top:8px')+dot(4,2,0,'g')+dot(5,2,0,'g')+dot(6,2,0,'g'),'',30);
+const v=document.createElement('div');v.style.cssText='position:absolute;left:132px;right:0;top:18px;bottom:0;pointer-events:none';v.innerHTML=[1,2,3,4,5,6].map(d=>`<span class="vl" style="left:${P(d)}%"></span>`).join('')+'<span class="now"></span>';g.appendChild(v);}
+</script></body></html>

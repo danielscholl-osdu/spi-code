@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { EnvBorrow, Environment } from "@spi-code/contracts";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { timedText } from "../../time.js";
 import { type Day, dayNames } from "./range.js";
 import { fixed, LABEL_PX, pctOf, TRACK_MIN_PX } from "./timeline.js";
@@ -38,7 +38,6 @@ function ForksHeading({ env }: { env: Environment }) {
   );
 }
 
-const SHOWN_FORKS = 5;
 const PILL_PX = 64;
 
 /** A day's column on the 7-day track; one too narrow for `px` at the narrowest track keeps its content inside the now line. */
@@ -68,8 +67,15 @@ export function DayCell({
   );
 }
 
-/** 7 days: one pill per fork per day that opens it, the five most recent forks until all are asked for. */
-export function ForkDays({
+/** "indexer ×2": each fork once, with how many times when more than once. */
+function forkNames(borrows: readonly EnvBorrow[]): string {
+  const counts = new Map<string, number>();
+  for (const { fork } of borrows) counts.set(fork, (counts.get(fork) ?? 0) + 1);
+  return [...counts].map(([fork, n]) => (n > 1 ? `${fork} \u00d7${n}` : fork)).join(", ");
+}
+
+/** 7 days: one row, each day's borrows and how many failed, opening that day. */
+export function BorrowDays({
   env,
   days,
   from,
@@ -82,69 +88,61 @@ export function ForkDays({
   to: number;
   onOpen: (day: Day) => void;
 }) {
-  const [all, setAll] = useState(false);
-  const rows = forkRows(env, from, to);
+  const borrows = (env.borrows ?? []).filter((borrow) => borrowInRange(borrow, from, to));
   const words = env.activity?.words;
   const states = env.words?.states;
-  if (!rows.length && !env.forksNote) return null;
+  if (!borrows.length && !env.forksNote) return null;
+  const label = env.words?.borrowsRow ?? "Borrows";
   return (
-    <section className="env-borrows" aria-label={env.words?.forks}>
-      <ForksHeading env={env} />
-      {rows.slice(0, all ? undefined : SHOWN_FORKS).map(([fork, entries]) => (
-        <div className="env-row" key={fork} data-fork={fork}>
-          <div className="env-lane-label env-fork-label">{fork}</div>
-          <div className="env-track">
-            {days.map((day) => {
-              const own = entries.filter(({ start }) => {
-                const at = Date.parse(start);
-                return at >= day.start && at < day.end;
-              });
-              if (!own.length) return null;
-              const failed = own.filter(({ result }) => result === "failed").length;
-              const running = own.some(({ result }) => result === "running");
-              const count = words
-                ? `${own.length} ${own.length === 1 ? words.borrow : words.borrows}`
-                : String(own.length);
-              const label = [
-                `${fork}, ${dayNames(day).long}: ${count}`,
-                failed ? [failed, states?.failed].filter(Boolean).join(" ") : "",
-                running ? (states?.running ?? "") : "",
-              ]
-                .filter(Boolean)
-                .join(", ");
-              return (
-                <DayCell key={day.key} day={day} from={from} to={to} px={PILL_PX}>
-                  <button
-                    type="button"
-                    className="env-pill"
-                    data-day={day.key}
-                    aria-label={label}
-                    title={label}
-                    onClick={() => onOpen(day)}
-                  >
-                    {own.length}
-                    {failed > 0 && <small>{` · ${failed}\u2715`}</small>}
-                    {running && <i className="env-pill-running" aria-hidden="true" />}
-                  </button>
-                </DayCell>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      {rows.length > SHOWN_FORKS && (
-        <button
-          type="button"
-          className="env-more"
-          aria-expanded={all}
-          onClick={() => setAll((shown) => !shown)}
-        >
-          {all
-            ? env.words?.fewerForks
-            : [env.words?.allForks, rows.length, env.words?.forksCount].filter(Boolean).join(" ")}
-        </button>
-      )}
-    </section>
+    <div className="env-row env-borrow-days">
+      <div className="env-lane-label">{label}</div>
+      <div className="env-track">
+        {env.forksNote && <p className="env-forks-note">{env.forksNote}</p>}
+        {days.map((day) => {
+          const own = borrows.filter(({ start }) => {
+            const at = Date.parse(start);
+            return at >= day.start && at < day.end;
+          });
+          if (!own.length) return null;
+          const failed = own.filter(({ result }) => result === "failed");
+          const running = own.some(({ result }) => result === "running");
+          const forks = new Set(own.map(({ fork }) => fork)).size;
+          const forksWord = env.words?.forksCount ?? "forks";
+          const title = [
+            `${forks} ${forksWord}`,
+            failed.length ? `${states?.failed ?? "failed"}: ${forkNames(failed)}` : "",
+          ]
+            .filter(Boolean)
+            .join(" \u00b7 ");
+          const count = words
+            ? `${own.length} ${own.length === 1 ? words.borrow : words.borrows}`
+            : String(own.length);
+          const name = [
+            `${dayNames(day).long}: ${count}`,
+            failed.length ? [failed.length, states?.failed].filter(Boolean).join(" ") : "",
+            running ? (states?.running ?? "") : "",
+          ]
+            .filter(Boolean)
+            .join(", ");
+          return (
+            <DayCell key={day.key} day={day} from={from} to={to} px={PILL_PX}>
+              <button
+                type="button"
+                className="env-pill"
+                data-day={day.key}
+                aria-label={name}
+                title={title}
+                onClick={() => onOpen(day)}
+              >
+                {own.length}
+                {failed.length > 0 && <small>{`${failed.length} \u2715`}</small>}
+                {running && <i className="env-pill-running" aria-hidden="true" />}
+              </button>
+            </DayCell>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -193,8 +191,6 @@ export function BorrowRows({
                     className="env-borrow"
                     data-borrow={borrow.id}
                     data-result={borrow.result}
-                    data-estimated={borrow.estimated}
-                    data-tick={!borrow.end && borrow.result !== "running" ? "" : undefined}
                     aria-label={label}
                     title={label}
                     style={{

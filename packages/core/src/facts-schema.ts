@@ -127,6 +127,8 @@ const deploymentFact = z.object({
   sha: z.string().optional(),
   state: z.string().optional(),
   statusAt: z.string().optional(),
+  endState: z.string().optional(),
+  endedAt: z.string().optional(),
 });
 
 const declaration = z.object({

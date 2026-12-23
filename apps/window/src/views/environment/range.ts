@@ -42,14 +42,6 @@ export const routeOf = (range: Range): EnvironmentRoute => ({
   ...(range.week ? { range: WEEK } : range.day ? { range: range.day.key } : {}),
 });
 
-/** A lane's last run for the range, as core sent it: the 24-hour one, or the one for 7 days or its day. */
-export function lastOf(lane: EnvLane, range: Range) {
-  if (!range.week && !range.day) return lane.last;
-  return lane.lasts?.find(
-    (last) => Date.parse(last.from) === range.from && Date.parse(last.to) === range.to,
-  );
-}
-
 type Span = Pick<Range, "from" | "to">;
 
 /** The range holds [start, end); an open end runs to `to`, and a range ending at `to` is live. */

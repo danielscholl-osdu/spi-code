@@ -6,10 +6,10 @@ import { ICONS } from "../components/icons/Icon.js";
 import { restatesHeadline } from "../components/opened-body/content.js";
 import { plainTitle } from "../text.js";
 import { clockTime, instantsIn, timedText, whenText } from "../time.js";
-import { activityView } from "../views/environment/activity.js";
+import { activityView, IDLE_LABEL_SHARE } from "../views/environment/activity.js";
 import { borrowDetail, borrowInRange } from "../views/environment/borrows.js";
 import { environmentOpening, runName } from "../views/environment/opening.js";
-import { daysOf, lastOf, rangeOf, WEEK, within } from "../views/environment/range.js";
+import { daysOf, rangeOf, WEEK, within } from "../views/environment/range.js";
 import { eventSpan, eventText, eventWhen, stateWord } from "../views/environment/timeline.js";
 import { releaseSectionCases } from "../views/releases/reachability.test-helper.js";
 import {
@@ -81,7 +81,7 @@ type Repo = ViewSnapshot["briefing"]["repositories"]["rows"][number];
 /** The Activity row as each range draws it: 24 h, 7 days, and each of its days. */
 const activitiesOf = (env: Leaves["briefing"]["environment"]) =>
   [rangeOf(env), rangeOf(env, WEEK), ...daysOf(env).map(({ key }) => rangeOf(env, key))].map(
-    (range) => activityView(env, range.from, range.to, range.week),
+    (range) => activityView(env, range.from, range.to),
   );
 
 const at = (pointer: string) => `[data-pointer="${pointer}"]`;
@@ -385,39 +385,63 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     });
   };
   if (status) {
-    add(`${base}/status/state`, status.state, environmentHome, ".env-status", {
+    const chip = ".place-tab-actions .env-state";
+    add(`${base}/status/state`, status.state, environmentHome, chip, {
       attribute: "data-state",
     });
-    add(`${base}/status/label`, status.label, environmentHome, ".env-status-label");
+    add(`${base}/status/label`, status.label, environmentHome, `${chip} .env-state-label`);
     if (status.length)
-      add(
-        `${base}/status/length`,
-        status.length,
-        environmentHome,
-        ".env-status h2 > span:nth-child(2)",
-      );
+      add(`${base}/status/length`, status.length, environmentHome, `${chip} .env-state-length`);
     if (status.reason)
       add(
         `${base}/status/reason`,
         whenText(plainTitle(status.reason), to),
         environmentHome,
-        ".env-why",
+        `${chip} .env-state-why`,
+        { contains: true },
       );
     if (status.reasonParts)
-      addParts(`${base}/status/reasonParts`, status.reasonParts, environmentHome, ".env-why");
+      addParts(
+        `${base}/status/reasonParts`,
+        status.reasonParts,
+        environmentHome,
+        `${chip} .env-state-why`,
+      );
     status.live?.forEach(({ id, fork }, index) => {
       add(
         `${base}/status/live/${index}/fork`,
         fork,
         environmentHome,
-        `.env-status [data-opens=${quote(`borrow~${id}`)}]`,
+        `${chip} [data-opens=${quote(`borrow~${id}`)}]`,
       );
     });
   }
-  if (environment.line)
-    add(`${base}/line`, whenText(plainTitle(environment.line), to), environmentHome, ".env-line");
-  if (environment.lineParts)
-    addParts(`${base}/lineParts`, environment.lineParts, environmentHome, ".env-line");
+  if (environment.up) {
+    const up = ".place-tab-actions .env-up";
+    add(`${base}/up/text`, environment.up.text, environmentHome, up);
+    if (environment.up.title)
+      add(`${base}/up/title`, whenText(environment.up.title, to), environmentHome, up, {
+        attribute: "title",
+      });
+    if (environment.up.notRead)
+      add(`${base}/up/notRead`, "true", environmentHome, up, { attribute: "data-not-read" });
+  }
+  if (environment.lastReset) {
+    const reset = ".place-tab-actions .env-last-reset";
+    add(`${base}/lastReset/text`, environment.lastReset.text, environmentHome, reset);
+    if (environment.lastReset.title)
+      add(
+        `${base}/lastReset/title`,
+        whenText(environment.lastReset.title, to),
+        environmentHome,
+        reset,
+        { attribute: "title" },
+      );
+    if (environment.lastReset.tone)
+      add(`${base}/lastReset/tone`, environment.lastReset.tone, environmentHome, reset, {
+        attribute: "data-tone",
+      });
+  }
   if (environment.version)
     add(`${base}/version`, environment.version, environmentHome, ".env-version");
   if (environment.forksNote)
@@ -468,18 +492,49 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     const week = home("Environment, 7 days", STARTS.environmentWeek);
     if (words) {
       add(`${base}/words/week`, words.week, week, ".env-day h3");
-      const forks = new Set(
-        environment.borrows
-          ?.filter((borrow) => borrowInRange(borrow, Date.parse(environment.from), to))
-          .map(({ fork }) => fork),
-      );
-      if (forks.size > 0) add(`${base}/words/forks`, words.forks, week, ".env-borrows h4");
-      if (forks.size > 5) {
-        const more = { contains: true };
-        add(`${base}/words/allForks`, words.allForks, week, ".env-more", more);
-        add(`${base}/words/forksCount`, words.forksCount, week, ".env-more", more);
-        const all = home("Environment, 7 days, all forks", STARTS.environmentWeek, ".env-more");
-        add(`${base}/words/fewerForks`, words.fewerForks, all, ".env-more");
+      const weekFrom = Date.parse(environment.from);
+      const weekBorrows =
+        environment.borrows?.filter((borrow) => borrowInRange(borrow, weekFrom, to)) ?? [];
+      if (weekBorrows.length > 0 || environment.forksNote) {
+        const row = ".env-borrow-days";
+        if (words.borrowsRow)
+          add(`${base}/words/borrowsRow`, words.borrowsRow, week, `${row} .env-lane-label`);
+        if (weekBorrows.length > 0) {
+          const pill = `${row} .env-pill`;
+          add(`${base}/words/forksCount`, words.forksCount, week, pill, {
+            attribute: "title",
+            contains: true,
+          });
+          const activityWords = environment.activity.words;
+          const perDay = days.map(
+            ({ start, end }) =>
+              weekBorrows.filter((borrow) => {
+                const at = Date.parse(borrow.start);
+                return at >= start && at < end;
+              }).length,
+          );
+          for (const [word, n] of [
+            ["borrows", perDay.find((count) => count > 1)],
+            ["borrow", perDay.find((count) => count === 1)],
+          ] as const) {
+            if (n === undefined) continue;
+            const one = (root: ParentNode) =>
+              [...root.querySelectorAll(pill)].find(
+                (element) => element.firstChild?.textContent === String(n),
+              );
+            add(`${base}/activity/words/${word}`, activityWords[word], week, one, {
+              attribute: "aria-label",
+              contains: true,
+            });
+          }
+          const failed = (root: ParentNode) =>
+            [...root.querySelectorAll(pill)].find((element) => element.querySelector("small"));
+          if (weekBorrows.some(({ result }) => result === "failed"))
+            add(`${base}/words/states/failed`, words.states.failed, week, failed, {
+              attribute: "title",
+              contains: true,
+            });
+        }
       }
       if (days.length > 0) {
         const day = home("Environment, a day", STARTS.environmentDay(days[0]?.key ?? ""));
@@ -502,21 +557,19 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
       ...home(`${rangeStart.name} · ${what}`, rangeStart, step),
       clock: to,
     });
-    const activity = activityView(environment, range.from, range.to, range.week);
+    const activity = activityView(environment, range.from, range.to);
     if (activity && environment.activity) {
       const pointer = `${base}/activity`;
       if (first("activity-label"))
         add(`${pointer}/label`, activity.label, place, ".env-activity .env-lane-label");
-      activity.summary.forEach(({ part }) => {
-        if (!first(`summary:${part}`)) return;
-        add(
-          `${pointer}/words/${part}`,
-          activity.words[part],
-          place,
-          `.env-activity-summary [data-part=${quote(part)}]`,
-          { contains: true },
-        );
-      });
+      const idle = activity.segments.some(
+        ({ segment, start, end }) =>
+          segment.kind === "idle" && end - start > (range.to - range.from) * IDLE_LABEL_SHARE,
+      );
+      if (idle && first("activity-idle"))
+        add(`${pointer}/words/idle`, activity.words.idle, place, ".env-activity .env-idle-label", {
+          contains: true,
+        });
       activity.legend.forEach(([mark, label]) => {
         if (!first(`legend:${mark}`)) return;
         const state =
@@ -533,7 +586,8 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         const part = `${pointer}/segments/${index}`;
         const bar = `[data-opens=${quote(`activity~${segment.start}`)}]`;
         const where = opened(`activity ${segment.start}`, bar);
-        add(`${part}/kind`, segment.kind, place, bar, { attribute: "data-mark" });
+        if (segment.kind === "borrowed")
+          add(`${part}/kind`, segment.kind, place, bar, { attribute: "data-mark" });
         add(`${part}/title`, segment.title, where, `${popover} h3`);
         add(`${part}/start`, eventWhen(segment, now, words), where, `${popover} > p`);
         add(`${part}/end`, eventWhen(segment, now, words), where, `${popover} > p`);
@@ -546,6 +600,13 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
           );
       });
     }
+    if (
+      words &&
+      !range.week &&
+      environment.borrows?.some((borrow) => borrowInRange(borrow, range.from, range.to)) &&
+      first("words:forks")
+    )
+      add(`${base}/words/forks`, words.forks, place, ".env-borrows h4");
     environment.borrows?.forEach((borrow, index) => {
       if (range.week || !borrowInRange(borrow, range.from, range.to)) return;
       if (!first(`borrow:${borrow.id}`)) return;
@@ -569,8 +630,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         );
       if (borrow.homeLabel)
         add(`${pointer}/homeLabel`, borrow.homeLabel, where, ".popover .popover-rows a");
-      if (borrow.estimated)
-        add(`${pointer}/estimated`, "true", place, bar, { attribute: "data-estimated" });
       if (borrow.overlap)
         add(`${pointer}/overlap`, borrow.overlap, where, `${popover} .opened-body-effect`);
       borrow.links.forEach(({ label, kind, url }, link) => {
@@ -589,23 +648,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         add(`${pointer}/label`, lane.label, place, `${row} .env-lane-label`, { contains: true });
         if (lane.cadence) add(`${pointer}/cadence`, lane.cadence, place, `${row} .env-cadence`);
       }
-      const last = lastOf(lane, range);
-      const none = range.week || range.day ? "none" : "noneDay";
-      if (words && !lane.events.length && !last && first(`words:${none}`))
-        add(`${base}/words/${none}`, words[none], place, `${row} .env-none`);
-      const lastPointer =
-        last && last === lane.last
-          ? `${pointer}/last`
-          : `${pointer}/lasts/${lane.lasts?.indexOf(last as NonNullable<Lane["lasts"]>[number])}`;
-      if (last && first(lastPointer)) {
-        add(`${lastPointer}/text`, last.text, place, `${row} .env-last`, { contains: true });
-        if (last.parts) addParts(`${lastPointer}/parts`, last.parts, place, `${row} .env-last`);
-        if (last.note) add(`${lastPointer}/note`, last.note, place, `${row} .env-last-note`);
-        if (last.late)
-          add(`${lastPointer}/late`, "true", place, `${row} .env-last-note`, {
-            attribute: "data-late",
-          });
-      }
       if (lane.next && !range.day && first(`next:${pointer}`)) {
         const next = `${row} .env-next`;
         add(`${pointer}/next/text`, lane.next.text, place, next, { contains: true });
@@ -615,6 +657,8 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         });
         add(`${pointer}/next/pr/url`, lane.next.pr.url, place, `${next} a`, { attribute: "href" });
       }
+      if (!lane.next && lane.pending && !range.day && first(`pending:${pointer}`))
+        add(`${pointer}/pending`, lane.pending, place, `${row} .env-pending`);
       lane.missed?.forEach((slot, index) => {
         if (!within(range, slot, slot, to) || !first(`missed:${pointer}:${slot}`)) return;
         add(`${pointer}/missed/${index}`, slot, place, `${row} [data-missed=${quote(slot)}]`, {
@@ -2206,19 +2250,59 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     reason: "The 24-hour timeline's right edge and reference clock",
   },
   "environment-activity-words": {
-    patterns: ["borrow", "unknown", "missed", "byHand"].map(
+    patterns: ["borrow", "missed", "byHand"].map(
       (field) => `/briefing/environment/activity/words/${field}`,
     ),
-    reason:
-      "No range of the recorded week has a single borrow, an unknown end, a missed nightly or a manual run.",
+    reason: "No day of the recorded week has a single borrow, a missed nightly or a manual run.",
     when: (_value, { pointer, snapshot }) => {
+      const env = snapshot.briefing.environment;
       const word = pointer.split("/").at(-1);
-      return activitiesOf(snapshot.briefing.environment).every(
-        (activity) =>
-          !activity?.summary.some(({ part }) => part === word) &&
-          !activity?.legend.some(([mark]) => mark === word),
+      if (word === "borrow") {
+        const counts = daysOf(env).map(
+          ({ start, end }) =>
+            env.borrows?.filter((borrow) => {
+              const at = Date.parse(borrow.start);
+              return at >= start && at < end;
+            }).length ?? 0,
+        );
+        return !counts.includes(1);
+      }
+      return activitiesOf(env).every(
+        (activity) => !activity?.legend.some(([mark]) => mark === word),
       );
     },
+  },
+  "environment-retired-stack-words": {
+    patterns: [
+      "/briefing/environment/line",
+      "/briefing/environment/lineParts/#",
+      "/briefing/environment/lineParts/#/text",
+      "/briefing/environment/lineParts/#/tone",
+      "/briefing/environment/words/allForks",
+      "/briefing/environment/words/fewerForks",
+      "/briefing/environment/words/none",
+      "/briefing/environment/words/noneDay",
+      "/briefing/environment/activity/words/overlap",
+      "/briefing/environment/activity/words/estimated",
+      "/briefing/environment/activity/words/estimatedNote",
+      "/briefing/environment/activity/words/unknown",
+      "/briefing/environment/borrows/#/estimated",
+      ...["text", "parts/#", "parts/#/text", "parts/#/tone", "note", "late"].flatMap((leaf) => [
+        `/briefing/environment/lanes/#/last/${leaf}`,
+        `/briefing/environment/lanes/#/lasts/#/${leaf}`,
+      ]),
+      "/briefing/environment/lanes/#/lasts/#/from",
+      "/briefing/environment/lanes/#/lasts/#/to",
+    ],
+    reason:
+      "spicode-ab2m: Stack's title line, Up and Last reset replace the facts line and each lane's last run; an empty lane draws only its label, the 7-day view one Borrows row, and the Activity row no summary or overlap and estimated marks",
+    pending: true,
+  },
+  "environment-old-borrow-kinds": {
+    patterns: ["/briefing/environment/activity/segments/#/kind"],
+    reason: "spicode-ab2m: an older snapshot's overlap and estimated segments draw as borrowed",
+    when: (value) => value === "overlap" || value === "estimated",
+    pending: true,
   },
   "environment-unseen-words": {
     patterns: ["/briefing/environment/words/run"],
@@ -2252,7 +2336,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       (field) => `/briefing/environment/activity/segments/#/${field}`,
     ),
     reason:
-      "The partition measures maintenance and idle time in the summary. The row labels the whole hold and long idle gaps.",
+      "The partition places maintenance and idle time. The row labels the whole hold and long idle gaps.",
     when: (_value, { pointer, snapshot }) => {
       const index = Number(/segments\/(\d+)/.exec(pointer)?.[1]);
       const kind = snapshot.briefing.environment.activity?.segments[index]?.kind;
@@ -2271,10 +2355,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       const index = Number(/lanes\/(\d+)/.exec(pointer)?.[1]);
       return !!env.activity && env.lanes[index]?.id === "holds";
     },
-  },
-  "environment-last-range": {
-    patterns: ["from", "to"].map((field) => `/briefing/environment/lanes/#/lasts/#/${field}`),
-    reason: "Transport: the range a lane's last run stands for, matched against the drawn range",
   },
   "environment-live-selection": {
     patterns: ["/briefing/environment/status/live/#/id"],

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { inRange, timeUnit } from "@spi-code/contracts";
+import { timeUnit } from "@spi-code/contracts";
 import { when } from "@spi-code/contracts";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
 import { HISTORY_DAYS, type LifecycleKind, SECURITY_EVERY_MS, shortRepo } from "../config.js";
@@ -10,8 +10,8 @@ import { envelopeOf, type ReadRecord } from "../evidence/index.js";
 import { AREAS, type DeploymentFact, type Facts, type LifecycleRun } from "../facts.js";
 import { MISSED_AFTER_MS, median } from "../model/history.js";
 import type { ForkDeployments, Model } from "../model/index.js";
-import { cadence, firesBetween, wallClock } from "../model/schedule.js";
-import { replayHolds, type RunView, runResult, runWhere, semverCmp, viewRun } from "../model/stack.js";
+import { cadence, firesBetween } from "../model/schedule.js";
+import { replayHolds, type RunView, runResult, semverCmp, viewRun } from "../model/stack.js";
 import { aboutStack } from "../readings/environment.js";
 import { due, type SweepReads } from "../sweep/index.js";
 import { span, stamp } from "../util.js";
@@ -61,13 +61,13 @@ function readFresh(read: ReadRecord, sweptAt: string): boolean {
   return readComplete(read) && Date.parse(read.observedAt) >= Date.parse(sweptAt);
 }
 
-function listEmpty(
+function listOpen(
   facts: Facts,
   reads: SweepReads,
   stackRepo: string,
   list: "pullRequests" | "issues",
   sweptAt: string,
-): boolean {
+): number | undefined {
   const key = githubListKey(stackRepo, list);
   const repo = facts.github.data?.repos[stackRepo];
   const stored = facts.github.data?.programReads?.[stackRepo]?.[list];
@@ -81,10 +81,12 @@ function listEmpty(
     !readFresh(record, sweptAt) ||
     !repo
   )
-    return false;
-  return list === "pullRequests"
-    ? repo.openPrs === 0 && repo.prs.length === 0 && repo.prsUnread === undefined
-    : repo.openIssues === 0 && repo.issues.length === 0 && repo.issuesUnread === undefined;
+    return undefined;
+  const [open, read, unread] =
+    list === "pullRequests"
+      ? [repo.openPrs, repo.prs.length, repo.prsUnread]
+      : [repo.openIssues, repo.issues.length, repo.issuesUnread];
+  return open === read && unread === undefined ? open : undefined;
 }
 
 function workAreaFresh(
@@ -106,12 +108,16 @@ function workAreaFresh(
 }
 
 /** Positive evidence that this sweep read both stack lists and the environment's work whole and empty. */
-export function environmentOwnEmpty(
+/**
+ * How many of osdu-spi-stack's open issues the table leaves undrawn when it is otherwise empty:
+ * 0 is positive proof of no own work; undefined when any list or work area does not prove it.
+ */
+export function environmentOwnOpen(
   model: Model,
   facts: Facts,
   reads: SweepReads,
   stackRepo: string,
-): true | undefined {
+): number | undefined {
   const sweptAt = facts.sweep?.at;
   const githubAt = Date.parse(facts.github.at ?? "");
   const lifecycleAt = Date.parse(facts.lifecycle.at ?? "");
@@ -125,10 +131,11 @@ export function environmentOwnEmpty(
     !Number.isFinite(sweptTime) ||
     githubAt < sweptTime ||
     lifecycleAt < sweptTime ||
-    !listEmpty(facts, reads, stackRepo, "pullRequests", sweptAt) ||
-    !listEmpty(facts, reads, stackRepo, "issues", sweptAt)
+    listOpen(facts, reads, stackRepo, "pullRequests", sweptAt) !== 0
   )
     return undefined;
+  const issues = listOpen(facts, reads, stackRepo, "issues", sweptAt);
+  if (issues === undefined) return undefined;
   const scopes = new Set(["Environment", shortRepo(stackRepo)]);
   const members = [
     ...model.queue.items,
@@ -144,31 +151,7 @@ export function environmentOwnEmpty(
     const records = (reads[area] ?? []).filter((read) => aboutStack(read, stackRepo));
     if (records.length > 0 && !workAreaFresh(area, records, facts, sweptAt)) return undefined;
   }
-  return true;
-}
-
-function resultPart(word: string): EnvTextPart {
-  return {
-    text: word,
-    tone:
-      word === "green" ? "ok"
-        : word === "failed" || word === "timed out" ? "bad"
-          : word === "running" ? "run"
-            : "neutral",
-  };
-}
-
-function composed(...parts: EnvTextPart[]): { text: string; parts: EnvTextParts } {
-  const clean = parts.filter((part) => typeof part !== "string" || part.length > 0);
-  const first = clean[0];
-  const last = clean.at(-1);
-  if (typeof first === "string") clean[0] = first.trimStart();
-  if (typeof last === "string") clean[clean.length - 1] = last.trimEnd();
-  const nonempty = clean.filter((part) => typeof part !== "string" || part.length > 0);
-  return {
-    text: nonempty.map((part) => typeof part === "string" ? part : part.text).join(""),
-    parts: nonempty,
-  };
+  return issues;
 }
 
 function dateKeyIn(context: CoreContext) {
@@ -221,9 +204,17 @@ function result(state: DeploymentFact["state"]): EnvBorrow["result"] {
   return state === "IN_PROGRESS" ? "running" : "unknown";
 }
 
+/** An INACTIVE deployment reads as the success or failure it ended with, when its statuses were read. */
+function outcomeOf(deploy: DeploymentFact): { state?: string; at?: string } {
+  return deploy.state === "INACTIVE" && deploy.endState
+    ? { state: deploy.endState, at: deploy.endedAt }
+    : { state: deploy.state, at: deploy.statusAt };
+}
+
 function borrowEnd(deploy: DeploymentFact, to: number): number | undefined {
-  const state = result(deploy.state);
-  const end = Date.parse(deploy.statusAt ?? "");
+  const outcome = outcomeOf(deploy);
+  const state = result(outcome.state);
+  const end = Date.parse(outcome.at ?? "");
   return (state === "green" || state === "failed") && end >= Date.parse(deploy.createdAt) && end <= to
     ? end : undefined;
 }
@@ -241,20 +232,21 @@ function borrowList(histories: readonly ForkDeployments[], now: Date, context: C
     return ordered.map((deploy, index): EnvBorrow => {
       const start = Date.parse(deploy.createdAt);
       const next = ordered[index + 1];
-      const estimate = deploy.state === "INACTIVE" && typical !== undefined
+      const estimate = deploy.state === "INACTIVE" && !deploy.endState && typical !== undefined
         ? Math.min(start + typical, next ? Date.parse(next.createdAt) : to)
         : undefined;
       const end = borrowEnd(deploy, to) ?? estimate;
       const startAt = new Date(start).toISOString();
       const endAt = end === undefined ? undefined : new Date(end).toISOString();
-      const outcome = result(deploy.state);
-      const estimated = estimate !== undefined;
+      const outcome = result(outcomeOf(deploy).state);
+      const estimated = estimate !== undefined && borrowEnd(deploy, to) === undefined;
       const since = environmentAt(startAt, now, context);
-      const until = endAt
-        ? `${estimated ? "≈\u00a0" : ""}${environmentAt(endAt, now, context)}`
-        : outcome === "running" ? "now" : undefined;
-      const time = until === undefined ? since
-        : `${since} to ${until} · ${estimated ? "≈" : ""}${span((end ?? to) - start)}`;
+      const until = estimated ? undefined
+        : endAt ? environmentAt(endAt, now, context)
+          : outcome === "running" ? "now" : undefined;
+      const time = estimated ? `${since}, end not recorded`
+        : until === undefined ? since
+          : `${since} to ${until} · ${span((end ?? to) - start)}`;
       return {
         id: `${fork}:${deploy.id ?? `${deploy.createdAt}:${deploy.sha ?? ""}:${index}`}`,
         fork,
@@ -333,13 +325,6 @@ function environmentAt(iso: string, now: Date, context: CoreContext): string {
     : when(iso, { now: now.getTime(), timeZone: context.timeZone ?? "UTC" });
 }
 
-/** ", at <job>" for a run that ended other than green, when its jobs name where. */
-function failedJob(model: Model, run: LifecycleRun): string {
-  if (run.status !== "completed" || run.conclusion === "success") return "";
-  const where = runWhere(model.stack.attempts.find((view) => view.run.id === run.id) ?? viewRun(run));
-  return where ? `, at ${where}` : "";
-}
-
 function liveState({ status }: LifecycleRun): string {
   if (status === "in_progress") return "running";
   return status === "waiting" ? "waiting" : "queued";
@@ -347,10 +332,9 @@ function liveState({ status }: LifecycleRun): string {
 
 function statusOf(
   model: Model, lanes: readonly EnvLane[], borrows: readonly EnvBorrow[],
-  note: string | undefined, now: Date, context: CoreContext,
+  note: string | undefined, now: Date,
 ): EnvStatus {
   const to = now.getTime();
-  const at = (iso: string) => environmentAt(iso, now, context);
   const hold = lanes.find(({ id }) => id === "holds")?.events.find(({ end }) => !end);
   if (hold) {
     const live = model.stack.inflight;
@@ -358,24 +342,13 @@ function statusOf(
     const what = run?.kind === "upgrade" ? "Upgrade" : run?.kind === "reset" ? "Reset" : "Refresh";
     const target = run?.target ? ` ${run.target}` : "";
     const liveResult = live ? liveState(live.run) : undefined;
-    const why = live && run
-      ? composed(
-        `${what}${target} `,
-        liveResult === "running" ? resultPart(liveResult) : (liveResult ?? ""),
-        ` since ${at(run.createdAt)}${live.current ? `, at ${live.current}` : ""}`,
-      )
-      : run
-        ? composed(
-          `${what}${target} `,
-          resultPart(runResult(run)),
-          ` ${at(run.updatedAt)}${failedJob(model, run)}`,
-        )
-        : undefined;
+    const step = liveResult === "running" ? (live?.current ? `at ${live.current}` : liveResult) : liveResult;
+    const why = live && run ? `${what}${target} ${step}` : undefined;
     return {
       state: "maintenance",
       label: "In maintenance",
       length: usageLength(to - Date.parse(hold.start)),
-      ...(why ? { reason: why.text.trim(), reasonParts: why.parts } : {}),
+      ...(why ? { reason: why } : {}),
     };
   }
   const live = borrows.filter(({ result }) => result === "running");
@@ -410,44 +383,38 @@ function statusOf(
         (start < latestBeforeEnd || Date.parse(deploy.statusAt ?? "") <= last.end));
     });
   });
-  const reason = last && !unresolved && last.borrow.end
-    ? composed(`last: ${last.borrow.fork}, `, resultPart(last.borrow.result), ` ${at(last.borrow.end)}`)
-    : undefined;
+  const known = last && !unresolved && last.borrow.end;
   return {
     state: "idle",
     label: "Idle",
-    ...(reason && last
-      ? { length: usageLength(to - last.end), reason: reason.text, reasonParts: reason.parts }
-      : { reason: "last borrow unknown" }),
+    ...(known ? { length: usageLength(to - last.end) } : {}),
   };
 }
 
-function factsLine(
-  model: Model,
-  now: Date,
-  context: CoreContext,
-): { text: string; parts: EnvTextParts } | undefined {
+/** "Up 98%": how much of the history window the environment was out of maintenance. */
+function upOf(model: Model, now: Date, context: CoreContext): Environment["up"] {
+  const { figure, sub } = deployableWords(model, now, context);
+  return figure
+    ? { text: `Up ${figure}`, title: `Out of maintenance ${figure} of the last ${timeUnit(HISTORY_DAYS, "d")} · ${sub}` }
+    : { text: "Up", title: sub, notRead: true };
+}
+
+/** "Last reset 4 d": the newest finished reset's age; absent while resets were not read. */
+function lastResetOf(model: Model, now: Date, context: CoreContext): Environment["lastReset"] {
   const { stack } = model;
-  const ready = deployableWords(model, now, context).figure;
-  const latest = stack.lifecycle.smoke.runs.at(-1);
-  const at = (run: NonNullable<typeof latest>) => environmentAt(run.updatedAt, now, context);
-  const previous = stack.lifecycle.smoke.runs.at(-2);
-  const rerun = latest?.status === "in_progress" && previous?.status === "completed" && runResult(previous) === "failed";
-  const readyWords = ready ? [`ready ${ready} of ${timeUnit(HISTORY_DAYS, "d")}`] : [];
-  const smokeWords = rerun
-    ? ["smoke ", resultPart("failed"), ` ${at(previous)}, rerunning`]
-    : latest
-      ? [
-        "smoke ",
-        resultPart(runResult(latest)),
-        latest.status === "completed" ? ` ${at(latest)}` : "",
-      ]
-      : [];
-  const parts = [
-    ...(readyWords.length && smokeWords.length ? [...readyWords, " · "] : readyWords),
-    ...smokeWords,
-  ];
-  return parts.length ? composed(...parts) : undefined;
+  if (stack.unread.includes("reset") || stack.resetsUnread) return undefined;
+  const run = stack.lifecycle.reset.runs.filter(({ status }) => status === "completed").at(-1);
+  const end = run && runEnd(viewRun(run));
+  if (!run || !end) return undefined;
+  const days = Math.floor((now.getTime() - Date.parse(end)) / DAY);
+  const age = days >= 1 ? timeUnit(days, "d") : "today";
+  const result = runResult(run);
+  const failed = result === "failed";
+  return {
+    text: failed ? `Last reset failed ${age}` : `Last reset ${age}`,
+    title: `Reset ${environmentAt(run.createdAt, now, context)} · ${result}`,
+    ...(failed ? { tone: "bad" as const } : days > RESET_DUE_DAYS ? { tone: "late" as const } : {}),
+  };
 }
 
 const ACTIVITY_WORDS = Object.freeze({
@@ -462,7 +429,7 @@ const ACTIVITY_WORDS = Object.freeze({
   estimatedNote: "End estimated.",
   unknown: "end unknown",
   missed: "missed nightly",
-  byHand: "by hand",
+  byHand: "manual",
 });
 
 const ENVIRONMENT_WORDS = Object.freeze({
@@ -485,6 +452,7 @@ const ENVIRONMENT_WORDS = Object.freeze({
   none: "none",
   noneDay: "none in the last day",
   upstream: "upstream",
+  borrowsRow: "Borrows",
   states: Object.freeze({
     ok: "green",
     failed: "failed",
@@ -497,7 +465,7 @@ export type EnvWords = typeof ENVIRONMENT_WORDS;
 
 const TRIGGERS: Readonly<Record<string, string>> = Object.freeze({
   schedule: "scheduled",
-  workflow_dispatch: "by hand",
+  workflow_dispatch: "manual",
   push: "on push",
 });
 
@@ -576,21 +544,19 @@ function activityOf(borrows: readonly EnvBorrow[], lanes: readonly EnvLane[], fr
     previous = end;
     const held = holds.some((hold) => hold.start <= start && hold.end > start);
     const active = held ? [] : windows.filter((win) => win.start <= start && win.end > start);
-    const measuredForks = distinct(active.filter(({ borrow }) => !borrow.estimated).map(({ borrow }) => borrow.fork));
-    const kind = held ? "maintenance" : measuredForks.length > 1 ? "overlap"
-      : measuredForks.length ? "borrowed" : active.length ? "estimated" : "idle";
-    const forks = (measuredForks.length ? measuredForks : distinct(active.map(({ borrow }) => borrow.fork))).sort();
+    const kind = held ? "maintenance" : active.length ? "borrowed" : "idle";
+    const forks = distinct(active.map(({ borrow }) => borrow.fork)).sort();
     const last = parts.at(-1);
-    if (last?.kind === kind && (kind === "overlap" || last.forks.join() === forks.join())) {
+    if (last?.kind === kind) {
       last.end = end;
-      if (kind === "overlap") last.forks = distinct([...last.forks, ...forks]).sort();
+      last.forks = distinct([...last.forks, ...forks]).sort();
     } else parts.push({ start, end, kind, forks });
   }
   const segments = parts.map(({ start, end, kind, forks }) => ({
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
     kind,
-    ...(forks.length ? { title: forks.join(kind === "overlap" ? " × " : ", ") } : {}),
+    ...(forks.length ? { title: forks.join(", ") } : {}),
   }));
   return { label: "Activity", words: ACTIVITY_WORDS, segments };
 }
@@ -618,27 +584,24 @@ export function environmentUsage(
   const to = now.getTime();
   const all = borrowList(model.forkDeployments, now, context);
   const forksNote = incompleteNote(model.forkDeployments, from);
-  const status = statusOf(model, lanes, all, forksNote, now, context);
+  const status = statusOf(model, lanes, all, forksNote, now);
   const borrows = all.filter((borrow) =>
     (borrow.result === "running" ? to : Date.parse(borrow.end ?? borrow.start)) >= from,
   ).map((borrow) => {
     const overlap = overlapOf(borrow, all, to);
     return overlap ? { ...borrow, overlap } : borrow;
   });
-  const line = status.state === "maintenance" ? undefined : factsLine(model, now, context);
   const activity = activityOf(borrows, lanes, from, to);
+  const lastReset = lastResetOf(model, now, context);
   return {
     words: ENVIRONMENT_WORDS, status, borrows, activity,
     ...(model.stack.running ? { version: model.stack.running.version } : {}),
+    up: upOf(model, now, context),
+    ...(lastReset ? { lastReset } : {}),
     ...(forksNote ? { forksNote } : {}),
-    ...(line ? { line: line.text, lineParts: line.parts } : {}),
   };
 }
 
-const UNSCHEDULED: Readonly<Partial<Record<LifecycleKind, string>>> = Object.freeze({
-  upgrade: "on version bump",
-  reset: "by hand, weekly",
-});
 const RESET_DUE_DAYS = 7;
 
 /** Where a finished run's bar ends: its last finished stage, else its last update. */
@@ -648,61 +611,21 @@ export function runEnd(view: RunView): string | undefined {
   return ends.at(-1) ?? view.run.updatedAt;
 }
 
-type LastRun = { text: string; parts?: EnvTextParts; note?: string; late?: true };
-type LaneLast = LastRun & { from: string; to: string };
-
 /**
- * A lane's newest run before `before` when none falls in [before, to). At now, Reset adds
- * its age and Upgrade the release not yet adopted; a past day adds neither.
- */
-export function lastRun(
-  model: Model, kind: LifecycleKind, before: number, to: number, atNow: boolean, context: CoreContext,
-): LastRun | undefined {
-  const { stack } = model;
-  const runs = stack.lifecycle[kind].runs;
-  const endOf = (run: (typeof runs)[number]) => {
-    const end = runEnd(viewRun(run));
-    return end ? Date.parse(end) : to;
-  };
-  if (runs.some((run) => inRange(Date.parse(run.createdAt), endOf(run), before, to, atNow))) return undefined;
-  const run = runs.filter((item) => Date.parse(item.createdAt) < before).at(-1);
-  if (!run) return undefined;
-  const date = wallClock(Date.parse(run.createdAt), context.timeZone ?? "UTC").date;
-  const result = runResult(run);
-  const prefix = [run.target, date].filter(Boolean).join(" \u00b7 ");
-  const last: LastRun = {
-    ...composed(prefix ? `${prefix} \u00b7 ` : "", resultPart(result)),
-  };
-  if (!atNow) return last;
-  const age = Math.floor((to - endOf(run)) / DAY);
-  const current = stack.declared ?? stack.running?.version;
-  if (kind === "reset") {
-    last.note = age === 0 ? "today" : `${age} ${age === 1 ? "day" : "days"} ago`;
-    if (age > RESET_DUE_DAYS) last.late = true;
-  } else if (kind === "upgrade" && stack.latest && current && semverCmp(stack.latest, current) > 0) {
-    last.note = `${stack.latest} not adopted`;
-  }
-  return last;
-}
-
-/**
- * A lane's cadence, its last run when the 24-hour range has none, the same for 7 days and each of
- * its days, and the nightly slots missed.
+ * A scheduled lane's cadence, the nightly slots missed, and for Upgrade at now with no PR paired, a
+ * released version the environment has not adopted.
  */
 export function laneRhythm(
   model: Model, kind: LifecycleKind, from: number, now: Date, context: CoreContext,
-): { cadence?: string; last?: LastRun; lasts?: LaneLast[]; missed?: string[] } {
+): { cadence?: string; missed?: string[]; pending?: string } {
   const { stack } = model;
   const to = now.getTime();
   const crons = stack.schedules?.[kind];
-  const rhythm = crons && (crons.length ? cadence(crons, now, context.timeZone ?? "UTC") : UNSCHEDULED[kind]);
-  const last = lastRun(model, kind, to - DAY, to, true, context);
-  const days = localDays(from, to, context).map(({ start }) => start);
-  const ranges: [number, number][] = [[from, to], ...days.map((start, index): [number, number] => [start, days[index + 1] ?? to])];
-  const lasts = ranges.flatMap(([start, end]) => {
-    const found = lastRun(model, kind, start, end, end === to, context);
-    return found ? [{ from: new Date(start).toISOString(), to: new Date(end).toISOString(), ...found }] : [];
-  });
+  const rhythm = crons?.length ? cadence(crons, now, context.timeZone ?? "UTC") : undefined;
+  const current = stack.declared ?? stack.running?.version;
+  const pending = kind === "upgrade" && !stack.next && stack.latest && current && semverCmp(stack.latest, current) > 0
+    ? `${stack.latest} not adopted`
+    : undefined;
   const smoke = kind === "smoke" && !stack.unread.includes("smoke") && crons;
   const kept = stack.retainedFrom?.smoke;
   const listed = kept === undefined ? to : kept === null ? from : Math.min(to, Date.parse(kept));
@@ -715,8 +638,7 @@ export function laneRhythm(
     : [];
   return {
     ...(rhythm ? { cadence: rhythm } : {}),
-    ...(last ? { last } : {}),
-    ...(lasts.length ? { lasts } : {}),
     ...(missed.length ? { missed } : {}),
+    ...(pending ? { pending } : {}),
   };
 }

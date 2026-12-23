@@ -160,10 +160,11 @@ export function errorText(err: unknown): string {
 // "34 min", "5 h 12 min", "4 d 17 h": a duration in the two largest units.
 export function span(ms: number | undefined): string | undefined {
   if (ms === undefined || !Number.isFinite(ms) || ms < 0) return undefined;
-  if (ms < HOUR) return timeUnit(Math.max(1, Math.round(ms / MINUTE)), "min");
+  const minutes = Math.round(ms / MINUTE);
+  if (minutes < 60) return timeUnit(Math.max(1, minutes), "min");
   if (ms < 2 * DAY) {
-    const m = Math.round((ms % HOUR) / MINUTE);
-    return `${timeUnit(Math.floor(ms / HOUR), "h")}${m > 0 ? ` ${timeUnit(m, "min")}` : ""}`;
+    const m = minutes % 60;
+    return `${timeUnit(Math.floor(minutes / 60), "h")}${m > 0 ? ` ${timeUnit(m, "min")}` : ""}`;
   }
   const h = Math.floor((ms % DAY) / HOUR);
   return `${timeUnit(Math.floor(ms / DAY), "d")}${h > 0 ? ` ${timeUnit(h, "h")}` : ""}`;

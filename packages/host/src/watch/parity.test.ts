@@ -108,7 +108,7 @@ describe("Detail answers on the recorded 6 Nov sweep equal its briefing", () => 
           lane.events
             .filter((e) => overlaps(event, e))
             .map((e) => ({
-              text: `${lane.label} ${e.label}`,
+              text: lane.id === "smoke" ? lane.label : `${lane.label} ${e.label}`,
               state: e.detail,
               inspect: e.inspect ?? `run:${e.id}`,
             })),

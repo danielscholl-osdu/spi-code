@@ -51,12 +51,6 @@
 .environment .env-event[aria-expanded="true"] .env-event-label {
   font-weight: 600; text-decoration: underline 2px var(--accent); text-underline-offset: 3px;
 }
-.environment .env-none { color: var(--text-muted); font-size: var(--text-sm); }
-.environment .env-none { position: sticky; left: var(--env-after-label); display: inline-block; margin: 7px 0 0 6px; }
-.environment .env-last { padding: 0 4px; border-radius: 3px; background: var(--surface); }
-.environment .env-last-note[data-late] {
-  padding: 0 3px; border-radius: 3px; color: var(--warning-text); background: var(--warning-surface);
-}
 .environment .env-cadence {
   display: block; color: var(--text-muted); font-size: var(--text-xs); font-weight: 400;
   white-space: nowrap;
@@ -64,22 +58,13 @@
 .environment .env-by-hand {
   position: absolute; right: 0; bottom: 100%; font-size: 8px; line-height: 9px; color: var(--text);
 }
-.environment .env-activity-summary, .environment .env-legend {
-  color: var(--text-muted); font-size: var(--text-sm);
-}
-.environment .env-activity-summary { margin: 4px 0 0; }
+.environment .env-legend { color: var(--text-muted); font-size: var(--text-sm); }
 .environment .env-activity .env-track { min-height: 32px; }
 .environment .env-activity button {
   position: absolute; top: 50%; transform: translateY(-50%); min-width: 3px; height: 10px;
   padding: 0; border: 0; border-radius: 3px; cursor: pointer; font: inherit;
 }
-.environment .env-activity-mark[data-mark="borrowed"], .environment .env-activity-mark[data-mark="overlap"] {
-  background: var(--work);
-}
-.environment .env-activity-mark[data-mark="overlap"] { height: 18px; }
-.environment .env-activity-mark[data-mark="estimated"] {
-  background: color-mix(in srgb, var(--work) 35%, transparent);
-}
+.environment .env-activity-mark[data-mark="borrowed"] { background: var(--work); }
 .environment .env-activity-mark[data-mark="maintenance"] {
   background: repeating-linear-gradient(135deg, var(--border) 0 3px, transparent 3px 6px);
   box-shadow: inset 0 0 0 1px var(--border);
@@ -102,16 +87,9 @@
 .environment .env-legend i {
   display: inline-block; box-sizing: border-box; width: 13px; height: 8px; border-radius: 3px;
 }
-.environment .env-legend i[data-mark="overlap"] { height: 12px; }
-.environment .env-legend i[data-mark="estimated"] {
-  border-radius: 0;
-  background: linear-gradient(var(--work), var(--work)) left / 2px 100% no-repeat,
-    repeating-linear-gradient(90deg, var(--work) 0 3px, transparent 3px 6px) center / 100% 2px no-repeat;
-}
 .environment .env-legend i[data-mark="missed"] { border: 1px dashed var(--text-muted); }
 .environment .env-legend i[data-mark="byHand"] { width: 6px; height: 6px; border-radius: 0; transform: rotate(45deg); }
-.environment .env-legend i:is([data-mark="byHand"], [data-mark="cancelled"], [data-mark="unknown"]) { background: var(--text-muted); }
-.environment .env-legend i[data-mark="unknown"] { width: 2px; border-radius: 0; }
+.environment .env-legend i:is([data-mark="byHand"], [data-mark="cancelled"]) { background: var(--text-muted); }
 .environment .env-legend i[data-mark="ok"] { background: var(--success); }
 .environment .env-legend i[data-mark="failed"] { background: var(--error); }
 .environment .env-legend i[data-mark="running"] { background: var(--warning); }
@@ -143,31 +121,40 @@
 .env-repository [data-tone="ok"] { color: var(--success-text); }
 .environment [data-selection-id]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-.environment .env-status h2 {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
-  margin: 0; color: var(--text-strong); font-size: var(--text-xl); font-weight: 600;
-}
-.environment .env-why { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 0; }
 .environment .env-version { color: var(--text-muted); font-size: var(--text-md); }
-.environment .env-status { --state: var(--text-muted); }
-.environment .env-status[data-state="in-use"] { --state: var(--work); }
-.environment .env-status:is([data-state="maintenance"], [data-state="unknown"]) { --state: var(--warning-text); }
-.environment .env-status-label { display: inline-flex; align-items: center; gap: 7px; color: var(--state); }
-.environment .env-status-label i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
-.environment .env-why, .environment .env-status button, .environment .env-line, .environment .env-status-length {
-  color: var(--text-muted); font-size: var(--text-md); font-weight: 400;
+.environment .env-status-group {
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: auto;
+  color: var(--text-muted); font-size: var(--text-sm);
 }
-.environment .env-status button {
-  padding: 0; border: 0; background: transparent; text-decoration: underline; cursor: pointer;
+.environment .env-state {
+  --state: var(--text-muted);
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 6px;
+  padding: 2px 10px; border-radius: 12px; background: var(--surface-raised); color: var(--text);
 }
-.environment .env-line { margin: 4px 0 14px; }
-.environment .today-table-own { margin-top: 24px; }
-.environment .today-table-own > h2 {
-  margin: 0 0 8px;
-  color: var(--text-strong);
-  font-size: var(--text-md);
-  font-weight: 600;
+.environment .env-state i { width: 7px; height: 7px; border-radius: 50%; background: var(--state); }
+.environment .env-state[data-state="in-use"] {
+  --state: var(--work); background: color-mix(in srgb, var(--work) 14%, var(--surface));
 }
+.environment .env-state[data-state="maintenance"] {
+  --state: var(--warning);
+  background: var(--warning-surface);
+}
+.environment .env-state[data-state="unknown"] i {
+  box-sizing: border-box; background: transparent; border: 1.5px solid var(--warning);
+}
+.environment .env-state-why { color: var(--text-muted); }
+.environment .env-state button {
+  padding: 0; border: 0; background: transparent; color: inherit; font: inherit;
+  text-decoration: underline; cursor: pointer;
+}
+.environment :is(.env-up, .env-last-reset)[title] {
+  text-decoration: underline dotted; text-underline-offset: 3px; cursor: help;
+}
+.environment .env-up { display: inline-flex; align-items: center; gap: 3px; }
+.environment .env-up[data-not-read] svg { color: var(--warning-text); }
+.environment .env-last-reset[data-tone="late"] { color: var(--warning-text); }
+.environment .env-last-reset[data-tone="bad"] { color: var(--error-text); }
+.environment .env-sep { color: var(--border); }
 .environment .env-result-word[data-tone="bad"] { color: var(--error-text); }
 .environment .env-result-word[data-tone="ok"] { color: var(--success-text); }
 .environment .env-result-word[data-tone="neutral"] { color: var(--text-muted); }
@@ -185,26 +172,17 @@
 .environment .env-borrow[data-result="green"] { --borrow-ink: var(--success); }
 .environment .env-borrow[data-result="failed"] { --borrow-ink: var(--error); }
 .environment .env-borrow[data-result="running"] { --borrow-ink: var(--warning); }
-.environment :is(.env-borrow[data-estimated], .env-borrow[data-tick]) { background: transparent; }
-.environment :is(.env-borrow[data-estimated], .env-borrow[data-tick])::before {
-  content: ""; position: absolute; inset: 0 auto 0 0; border-left: 2px solid var(--borrow-ink);
-}
-.environment .env-borrow[data-estimated]::after {
-  content: ""; position: absolute; inset: 4px 0 auto 2px; border-top: 2px dashed var(--borrow-ink);
-}
 .environment .env-borrow:is(:focus-visible, [aria-expanded="true"]) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.environment .env-range-title { display: flex; align-items: baseline; }
 .environment .env-range-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .environment .env-range { display: inline-flex; margin: 0; padding: 2px; border: 1px solid var(--border); border-radius: 6px; }
-.environment .env-range button, .environment .env-back, .environment .env-more {
+.environment .env-range button, .environment .env-back {
   padding: 2px 10px; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted);
   font: inherit; font-size: var(--text-sm); cursor: pointer;
 }
 .environment .env-range button[aria-pressed="true"] { background: var(--surface-raised); color: var(--text-strong); font-weight: 600; }
-.environment .env-back { padding: 0 6px 0 0; color: var(--text); }
-.environment .env-more {
-  position: sticky; left: var(--env-after-label); margin: 6px 0 0 6px; padding: 0; color: var(--text); text-decoration: underline;
-}
-.environment :is(.env-range button, .env-back, .env-more, .env-day-heading, .env-pill):focus-visible {
+.environment .env-back { padding: 0 8px 0 0; color: var(--text); font-weight: 400; }
+.environment :is(.env-range button, .env-back, .env-day-heading, .env-pill):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 .environment .env-day-cell {
@@ -218,16 +196,16 @@
   padding: 0 2px; border: 0; background: var(--surface); color: var(--text-strong);
   font: inherit; font-size: var(--text-sm); font-weight: 600; white-space: nowrap; cursor: pointer;
 }
-.environment .env-day-heading small { margin-left: 4px; color: var(--text-muted); font-weight: 400; }
 .environment .env-pill {
   display: inline-flex; align-items: center; gap: 3px; padding: 0 8px; height: 18px;
   border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
   color: var(--text); font: inherit; font-size: var(--text-sm); white-space: nowrap; cursor: pointer;
 }
-.environment .env-pill small { color: var(--error-text); font-size: var(--text-sm); }
+.environment .env-pill small { margin-left: 3px; color: var(--error-text); font-size: var(--text-sm); }
 .environment .env-pill-running { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
 .environment .env-now { position: absolute; top: 20px; bottom: 0; right: 0; border-right: 2px solid var(--accent); }
 .environment .env-day-cell[data-narrow] { padding-right: 3px; box-sizing: border-box; }
+.environment .env-pending { color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; }
 .environment .env-next {
   position: absolute;
   right: 6px;

@@ -42,7 +42,7 @@ export function holdResult(
           return start <= to && end >= from;
         })
         .map((e) => ({
-          text: `${lane.label} ${e.label}`,
+          text: lane.id === "smoke" ? lane.label : `${lane.label} ${e.label}`,
           state: e.detail,
           inspect: e.inspect ?? `${RUN_PREFIX}${e.id}`,
         })),

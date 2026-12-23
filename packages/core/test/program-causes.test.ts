@@ -1142,3 +1142,38 @@ describe("a program repository's finished PRs", () => {
     expect(project(facts()).causes.finished).toBeUndefined();
   });
 });
+
+describe("a Stack version bump PR", () => {
+  const bump = (number: number, version: string) => ({
+    ...release309(),
+    repo: STACK_REPO,
+    number,
+    url: pull(`${STACK_REPO}/pull/${number}`),
+    head: "env-bump/shared",
+    title: `chore(env): bump shared stackVersion to ${version}`,
+    labels: [],
+  });
+
+  test("is a Stack To do row named for the upgrade, held once, and pairs with Upgrade", () => {
+    const pr = bump(777, "v0.35.6");
+    const { lines, causes, model } = project(facts1208([pr]));
+    const line = holding(lines, pr.url);
+    expect(line?.section).toBe("waiting");
+    expect(line?.headline).toBe("Upgrade to v0.35.6");
+    expect(line?.members[0]?.home).toBe("environment");
+    expect((causes?.rows ?? []).flatMap(objects)).not.toContain(pr.url);
+    expect(model.stack.declared).toBe("v0.35.5");
+    expect(model.stack.next).toMatchObject({
+      version: "0.35.6",
+      kind: "bump",
+      pr: { number: 777 },
+    });
+  });
+
+  test.each([
+    ["two bump PRs", [bump(777, "v0.35.6"), bump(778, "v0.35.7")]],
+    ["a bump to the declared version", [bump(777, "v0.35.5")]],
+  ])("%s pair nothing with Upgrade", (_case, prs) => {
+    expect(project(facts1208(prs)).model.stack.next).toBeUndefined();
+  });
+});

@@ -28,6 +28,7 @@ import {
   ENVIRONMENT_OVERLAP,
   ENVIRONMENT_REPOSITORY,
   ENVIRONMENT_RUN,
+  ENVIRONMENT_STATE,
   ENVIRONMENT_UPGRADE_NEXT,
   ENVIRONMENT_WEEK,
   ENVIRONMENT_YESTERDAY,
@@ -1834,13 +1835,13 @@ export async function captureSmokeViews(
             );
             assert(
               upgrade === true,
-              `Environment yesterday at ${viewportWidth}: Upgrade reads ${JSON.stringify(upgrade)}, not core's last run for that day`,
+              `Environment yesterday at ${viewportWidth}: Upgrade reads ${JSON.stringify(upgrade)}, with words past its runs on a day before today`,
             );
             await window.webContents.executeJavaScript('location.hash = "#today/stack"');
             fixture(window, "view.snapshot", { ...recordedEnvironment, cursor: scheduledCursor++ });
             await captureSettled(
               window,
-              `document.querySelector('.environment .env-status[data-state="idle"]') &&
+              `document.querySelector(${JSON.stringify(`${ENVIRONMENT_STATE}[data-state="idle"]`)}) &&
               !document.querySelector(${JSON.stringify(ENVIRONMENT_BACK)})`,
               join(output, `environment-1106-${viewportWidth}-${appearance}.png`),
             );

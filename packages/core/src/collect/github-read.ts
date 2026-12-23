@@ -84,7 +84,7 @@ fragment Fork on Repository {
   marker: object(expression: "main:${MARKER_PATH}") { ... on Blob { text } }
   upstreamLog: ref(qualifiedName: "refs/heads/fork_upstream") { target { ... on Commit { history(first: 10) { nodes { oid message committedDate } } } } }
   deployments(environments: ["${LANE_ENVIRONMENT}"], first: ${LANE_DEPLOYMENT_PAGE}, orderBy: {field: CREATED_AT, direction: DESC}) {
-    nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } }
+    nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } statuses(first: 4) { nodes { state createdAt } } }
     pageInfo { hasNextPage }
   }
   ${pastPulls(true)}

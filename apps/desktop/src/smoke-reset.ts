@@ -58,12 +58,11 @@ const PLACE = [
   },
 ] as const;
 
-/** Stack while a failed Refresh holds the environment: the status, then its Blocked row. */
+/** Stack while a failed Refresh holds the environment: a bare chip, then its Blocked row naming the failure. */
 const HELD = `(() => {
-  const why = document.querySelector(".environment .env-status .env-why")?.textContent ?? "";
   const row = document.querySelector('${TABLE} [data-section=blocked] .yours-row${ROW_ID}');
-  return document.querySelector(".environment .env-status h2")?.textContent.startsWith("In maintenance") &&
-    /^Refresh v\\S+ failed \\d\\d:\\d\\d, at Wait for Flux/.test(why) &&
+  return document.querySelector(".environment .env-state-label")?.textContent === "In maintenance" &&
+    !document.querySelector(".environment .env-state-why") &&
     document.querySelector(".place-tab-actions .env-version")?.textContent === "v0.35.3" &&
     !document.querySelector(".environment :is(.repository-facts-line, .place-item, .scope-threads)") &&
     (row?.querySelector(".yours-what > .row-card > .row-card-trigger") ?? row?.querySelector(".yours-what > :not(small)"))?.textContent === "Refresh v0.35.3 failed and holds the environment in maintenance" &&
@@ -109,7 +108,7 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
   for (const { name, shot, drawn } of PLACE) {
     await showToday(context, read(name), "#today", "light", 1440);
     await window.webContents.executeJavaScript('location.hash = "#today/stack"');
-    const place = `/Reset running since .*, at teardown/.test(document.querySelector(".environment .env-status")?.textContent ?? "") && ${drawn}`;
+    const place = `document.querySelector(".environment .env-state-why")?.textContent === " \u00b7 Reset at teardown" && ${drawn}`;
     await rendered(place);
     await window.webContents.executeJavaScript(
       `document.querySelector('${ITEM}')?.scrollIntoView({ block: "end" })`,

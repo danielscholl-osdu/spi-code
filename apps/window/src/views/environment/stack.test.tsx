@@ -148,7 +148,7 @@ it.each([
   ["the menu renders", true],
   ["the menu is plain text on a sweep saved before repo", false],
 ])(
-  "Stack's first line is the repository's name and its running version, and no counts line, when %s",
+  "Stack's first line is the repository's name, its running version and the status group, and no counts line, when %s",
   async (_, menu) => {
     const body = recorded();
     const repository = body.briefing.repositories.rows.find(
@@ -161,9 +161,11 @@ it.each([
     const version = body.briefing.environment.version;
     expect(version).toBe("v0.35.3");
     const actions = container.querySelector(".place-tab-actions");
-    expect(actions?.textContent?.trim()).toBe(`osdu-spi-stack${version}`);
+    const group = actions?.querySelector(".env-status-group");
+    expect(actions?.textContent?.trim()).toBe(`osdu-spi-stack${version}${group?.textContent}`);
+    expect(group?.textContent).not.toContain(version);
     expect(actions?.querySelector(".env-version")?.textContent).toBe(version);
-    expect(container.querySelector(".env-line")?.textContent).not.toContain(version);
+    expect(container.querySelector(".env-line")).toBeNull();
     expect(container.querySelector(".repository-facts-line")).toBeNull();
     expect(container.querySelector(".place-tab-actions [aria-haspopup='menu']") !== null).toBe(
       menu,
@@ -253,7 +255,9 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Stack's Backlog once, and no
   ).toEqual([pull(522), pull(521)]);
   expect(release529()).toHaveLength(1);
   expect(
-    container.querySelector(".place-in-tab")?.nextElementSibling?.matches(".today-table-own"),
+    container
+      .querySelector(".place-in-tab .place-reading")
+      ?.firstElementChild?.matches(".today-table--own"),
   ).toBe(true);
 
   window.location.hash = "#today";
@@ -394,6 +398,7 @@ const IN_FLIGHT = "stack:38181620856";
 const ENV_LINE = "Waiting work not read on Environment.";
 const STACK_LINE = "Pull requests not read on osdu-spi-stack.";
 const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
+const ONLY_ISSUE = "Nothing needs you: no pull requests, 1 open issue.";
 
 it.each([
   ["an environment item on no line only", "item", "none", [IN_FLIGHT], []],
@@ -541,12 +546,13 @@ it.each([
   ],
   [
     "N7",
-    "an ordinary open issue is omitted from Backlog",
+    "an ordinary open issue is omitted from Backlog and counted",
     (body: ViewSnapshot) => {
       delete body.briefing.environment.ownEmpty;
+      body.briefing.environment.ownIssues = 1;
       return body;
     },
-    "empty",
+    "issues",
   ],
   [
     "N8",
@@ -625,9 +631,11 @@ it.each([
 ] as const)("Stack claim %s: %s", async (_, _state, arrange, drawn) => {
   await render(arrange(ownEmpty()));
   const line = container.querySelector(".today-calm");
-  expect(line?.textContent?.trim() ?? null).toBe(drawn === "calm" ? NOTHING_OPEN : null);
-  if (drawn === "calm") {
-    expect(container.querySelector(".today-table-own > h2")?.textContent).toBe("osdu-spi-stack");
+  expect(line?.textContent?.trim() ?? null).toBe(
+    drawn === "calm" ? NOTHING_OPEN : drawn === "issues" ? ONLY_ISSUE : null,
+  );
+  if (drawn === "calm" || drawn === "issues") {
+    expect(line?.closest(".place-reading > .today-table--own:first-child")).not.toBeNull();
     expect(line?.querySelector(".today-tile")).toBeNull();
   }
   if (drawn === "row") expect(container.querySelector(`${OWN} .yours-row`)).not.toBeNull();
@@ -728,7 +736,7 @@ it.each([
   ["today", 12 * MINUTE, /^\d\d:\d\d$/],
   ["yesterday", DAY, /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d:\d\d$/],
   ["8 days ago", 8 * DAY, /^\d{1,2} (Oct|Nov)$/],
-])("the status's why reads a cause from %s on the one clock", async (_, before, shape) => {
+])("the state chip's reason reads a cause from %s on the one clock", async (_, before, shape) => {
   const body = held();
   const status = body.briefing.environment.status;
   if (!status) throw new Error("A held environment has a status");
@@ -739,11 +747,11 @@ it.each([
   status.reason = `Refresh v2.2.1 failed ${at}, at Refresh fork-sourced canonicals`;
   delete status.reasonParts;
   await render(body);
-  expect(container.querySelector(".env-status h2")?.textContent).toBe("In maintenance12\u00a0min");
-  expect(container.querySelector(".env-status .env-why")?.textContent).toBe(
-    `Refresh v2.2.1 failed ${clock}, at Refresh fork-sourced canonicals`,
+  const chip = container.querySelector(".env-state[data-state='maintenance']");
+  expect(chip?.textContent).toBe(
+    `In maintenance12\u00a0min · Refresh v2.2.1 failed ${clock}, at Refresh fork-sourced canonicals`,
   );
-  expect(container.querySelector(".env-status .env-why time")?.getAttribute("datetime")).toBe(at);
+  expect(chip?.querySelector(".env-state-why time")?.getAttribute("datetime")).toBe(at);
 });
 
 it("a request a thread opened on osdu-spi-stack draws dashed here until its row holds it, then the row carries its marker", async () => {

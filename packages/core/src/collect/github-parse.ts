@@ -141,6 +141,7 @@ interface RawRepo {
       commitOid?: string;
       ref?: { name?: string } | null;
       latestStatus?: { state?: string; createdAt?: string; logUrl?: string | null } | null;
+      statuses?: { nodes?: ({ state?: string; createdAt?: string } | null)[] | null } | null;
     } | null)[];
   };
   declaration?: { text?: string } | null;
@@ -347,6 +348,8 @@ function deploymentRead(raw: RawRepo["deployments"]): DeploymentRead {
   return "complete";
 }
 
+const ENDED: ReadonlySet<string> = new Set(["SUCCESS", "FAILURE", "ERROR"]);
+
 function parseDeployments(repo: string, raw: RawRepo["deployments"]): DeploymentFact[] {
   const runs = `https://github.com/${repo}/actions/runs/`;
   return (raw?.nodes ?? []).flatMap((d) => {
@@ -357,6 +360,9 @@ function parseDeployments(repo: string, raw: RawRepo["deployments"]): Deployment
       : undefined;
     const run = match?.[1];
     const job = Number(match?.[2]);
+    const ended = d.latestStatus?.state === "INACTIVE"
+      ? d.statuses?.nodes?.find((status) => status && ENDED.has(status.state ?? "") && status.createdAt)
+      : undefined;
     return [{
       ...(d.id ? { id: d.id } : {}),
       ...(run ? { runUrl: runs + run } : {}),
@@ -369,6 +375,7 @@ function parseDeployments(repo: string, raw: RawRepo["deployments"]): Deployment
       sha: d.commitOid ?? undefined,
       state: d.latestStatus?.state ?? undefined,
       statusAt: d.latestStatus?.createdAt ?? undefined,
+      ...(ended?.state && ended.createdAt ? { endState: ended.state, endedAt: ended.createdAt } : {}),
     }];
   });
 }

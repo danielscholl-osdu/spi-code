@@ -24,6 +24,7 @@ import {
 } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
+import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { Place, type PlaceProps } from "../../components/place/Place.js";
 import { Popover } from "../../components/popover/Popover.js";
@@ -31,11 +32,11 @@ import { RepositoryMenu, RepositoryMenuLine } from "../../components/repository/
 import { repositoryLinePointer } from "../../panels/selection-rows.js";
 import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
-import { WhenText } from "../../time.js";
-import { ActivityLegend, ActivityRow, ActivitySummary, activityView } from "./activity.js";
-import { BorrowRows, DayCell, ForkDays } from "./borrows.js";
+import { WhenText, whenText } from "../../time.js";
+import { ActivityLegend, ActivityRow, activityView } from "./activity.js";
+import { BorrowDays, BorrowRows, DayCell } from "./borrows.js";
 import { environmentOpening, STACK } from "./opening.js";
-import { type Day, dayNames, daysOf, lastOf, missedIn, rangeOf, WEEK, within } from "./range.js";
+import { type Day, dayNames, daysOf, missedIn, rangeOf, WEEK, within } from "./range.js";
 import {
   eventKey,
   eventText,
@@ -50,7 +51,7 @@ import {
   TRACK_MIN_PX,
 } from "./timeline.js";
 import "./environment.css";
-import { StackTable, stackRowOf } from "./stack-work.js";
+import { StackTable, stackRowIds, stackRowOf } from "./stack-work.js";
 
 function LineReading({ line, upstream }: { line: RepoLine; upstream: string | undefined }) {
   return (
@@ -190,7 +191,7 @@ export default function Environment({
     (env && body?.readings.find(({ anchor }) => anchor.kind === "environment")) || NO_READING;
   const { from, to } = range ?? { from: 0, to: 0 };
   const words = env?.words;
-  const activity = env && activityView(env, from, to, range?.week);
+  const activity = env && activityView(env, from, to);
   const lanes =
     env?.lanes.flatMap((lane, index) =>
       activity && lane.id === "holds"
@@ -283,10 +284,73 @@ export default function Environment({
       )}
     </RepositoryMenu>
   );
+  const status = env?.status;
+  const statusGroup = env && (status || env.up || env.lastReset) && (
+    <span className="env-status-group">
+      {status && (
+        <span className="env-state" data-state={status.state}>
+          <i aria-hidden="true" />
+          <span className="env-state-label">{status.label}</span>
+          {status.length && <span className="env-state-length">{status.length}</span>}
+          {(status.reason || status.live?.length) && (
+            <span className="env-state-why">
+              {" \u00b7 "}
+              {status.reason && (
+                <WhenText text={status.reason} parts={status.reasonParts} now={now.getTime()} />
+              )}
+              {status.live?.map(({ id, fork }, index) => {
+                const open = opener({ kind: "borrow", id });
+                return (
+                  <span key={fork}>
+                    {index > 0 && ", "}
+                    <button
+                      type="button"
+                      {...open}
+                      onClick={(event) => {
+                        if (range?.week || range?.day) navigate({ kind: "environment" });
+                        open.onClick(event);
+                      }}
+                    >
+                      {fork}
+                    </button>
+                  </span>
+                );
+              })}
+            </span>
+          )}
+        </span>
+      )}
+      {env.up && (
+        <span
+          className="env-up"
+          title={env.up.title && whenText(env.up.title, now.getTime())}
+          data-not-read={env.up.notRead}
+        >
+          {env.up.text}
+          {env.up.notRead && <Icon name="alert" size={13} stroke={2} />}
+        </span>
+      )}
+      {env.up && env.lastReset && (
+        <span className="env-sep" aria-hidden="true">
+          {"\u00b7"}
+        </span>
+      )}
+      {env.lastReset && (
+        <span
+          className="env-last-reset"
+          title={env.lastReset.title && whenText(env.lastReset.title, now.getTime())}
+          data-tone={env.lastReset.tone}
+        >
+          {env.lastReset.text}
+        </span>
+      )}
+    </span>
+  );
   const title = (
     <>
       {repositoryMenu}
       {env?.version && <span className="env-version">{env.version}</span>}
+      {statusGroup}
     </>
   );
   const placeOf = (
@@ -295,6 +359,7 @@ export default function Environment({
     <Place
       {...extra}
       groups={[]}
+      freshShown={body ? stackRowIds(body, reading) : undefined}
       name={words?.place ?? routeLabel({ kind: "environment" })}
       reading={
         reading.content ? { ...reading, content: { ...reading.content, folded: null } } : reading
@@ -321,9 +386,16 @@ export default function Environment({
   const timeline = (activity || env.lanes.length > 0 || env.forksNote || env.borrows?.length) && (
     <section className="env-day" aria-labelledby={dayHeading}>
       <div className="env-range-head">
-        <h3 className="env-section-label" id={dayHeading} tabIndex={-1}>
-          {range.label}
-        </h3>
+        <div className="env-range-title">
+          {range.day && (
+            <button type="button" className="env-back" onClick={back}>
+              {`\u2039 ${words?.weekSwitch ?? ""}`}
+            </button>
+          )}
+          <h3 className="env-section-label" id={dayHeading} tabIndex={-1}>
+            {range.label}
+          </h3>
+        </div>
         <fieldset className="env-range" aria-label={words?.range}>
           <button
             type="button"
@@ -341,15 +413,6 @@ export default function Environment({
           </button>
         </fieldset>
       </div>
-      {(activity || range.day) && (
-        <ActivitySummary view={activity}>
-          {range.day && (
-            <button type="button" className="env-back" onClick={back}>
-              {`\u2039 ${words?.weekSwitch ?? ""}`}
-            </button>
-          )}
-        </ActivitySummary>
-      )}
       <SectionEvidence evidence={body} prefixes={["/briefing/environment/lanes"]} />
       <div className="env-scroll">
         <div
@@ -376,28 +439,20 @@ export default function Environment({
             <div />
             <div className="env-track">
               {range.week
-                ? days.map((day) => {
-                    const count =
-                      env.borrows?.filter(({ start }) => {
-                        const at = Date.parse(start);
-                        return at >= day.start && at < day.end;
-                      }).length ?? 0;
-                    return (
-                      <DayCell key={day.key} day={day} from={from} to={to} px={HEADING_PX}>
-                        <button
-                          type="button"
-                          className="env-day-heading"
-                          data-day={day.key}
-                          data-from={env.days?.find(({ day: key }) => key === day.key)?.from}
-                          aria-label={dayNames(day).long}
-                          onClick={() => openDay(day)}
-                        >
-                          {dayNames(day).short}
-                          {count > 0 && <small>{count}</small>}
-                        </button>
-                      </DayCell>
-                    );
-                  })
+                ? days.map((day) => (
+                    <DayCell key={day.key} day={day} from={from} to={to} px={HEADING_PX}>
+                      <button
+                        type="button"
+                        className="env-day-heading"
+                        data-day={day.key}
+                        data-from={env.days?.find(({ day: key }) => key === day.key)?.from}
+                        aria-label={dayNames(day).long}
+                        onClick={() => openDay(day)}
+                      >
+                        {dayNames(day).short}
+                      </button>
+                    </DayCell>
+                  ))
                 : ticks
                     .filter((tick) => {
                       const left = pctOf(tick.at, from, to);
@@ -417,9 +472,9 @@ export default function Environment({
           {activity && (
             <ActivityRow view={activity} from={from} to={to} opener={opener} week={range.week} />
           )}
+          {range.week && <BorrowDays env={env} days={days} from={from} to={to} onOpen={openDay} />}
           {lanes.map(({ lane, pointer, placed }) => {
             const tiers = Math.max(1, ...placed.map((p) => p.tier + 1));
-            const last = lastOf(lane, range);
             return (
               <div className="env-row" key={lane.id} data-lane={lane.id}>
                 <div className="env-lane-label" data-pointer={pointer}>
@@ -489,25 +544,6 @@ export default function Environment({
                       </button>
                     );
                   })}
-                  {placed.length === 0 &&
-                    (last ? (
-                      <span className="env-none env-last" data-pointer={`${pointer}/last`}>
-                        <span aria-hidden="true">{"‹ "}</span>
-                        <WhenText text={last.text} parts={last.parts} now={now.getTime()} />
-                        {last.note && (
-                          <>
-                            {" · "}
-                            <span className="env-last-note" data-late={last.late}>
-                              {last.note}
-                            </span>
-                          </>
-                        )}
-                      </span>
-                    ) : (
-                      <span className="env-none">
-                        {range.week || range.day ? words?.none : words?.noneDay}
-                      </span>
-                    ))}
                   {lane.next && !range.day && (
                     <span className="env-next" data-pointer={`${pointer}/next`}>
                       <LinkPill
@@ -516,13 +552,16 @@ export default function Environment({
                       />
                     </span>
                   )}
+                  {!lane.next && lane.pending && !range.day && (
+                    <span className="env-next env-pending" data-pointer={`${pointer}/pending`}>
+                      {lane.pending}
+                    </span>
+                  )}
                 </div>
               </div>
             );
           })}
-          {range.week ? (
-            <ForkDays env={env} days={days} from={from} to={to} onOpen={openDay} />
-          ) : (
+          {!range.week && (
             <BorrowRows
               env={env}
               from={from}
@@ -536,63 +575,14 @@ export default function Environment({
       {activity && <ActivityLegend view={activity} />}
     </section>
   );
-  const { status } = env;
   return (
     <div className="environment" data-view-pane="environment" ref={pane}>
       {placeOf({
         actions: title,
         tiles: [],
-        readingLead: status && (
-          <>
-            <div className="env-status" data-state={status.state}>
-              <h2>
-                <span className="env-status-label">
-                  <i aria-hidden="true" />
-                  {status.label}
-                </span>
-                {status.length && <span className="env-status-length">{status.length}</span>}
-              </h2>
-              {(status.reason || status.live?.length) && (
-                <p className="env-why">
-                  {status.reason && (
-                    <span>
-                      <WhenText
-                        text={status.reason}
-                        parts={status.reasonParts}
-                        now={now.getTime()}
-                      />
-                    </span>
-                  )}
-                  {status.live?.map(({ id, fork }) => {
-                    const open = opener({ kind: "borrow", id });
-                    return (
-                      <button
-                        key={fork}
-                        type="button"
-                        {...open}
-                        onClick={(event) => {
-                          if (range.week || range.day) navigate({ kind: "environment" });
-                          open.onClick(event);
-                        }}
-                      >
-                        {fork}
-                      </button>
-                    );
-                  })}
-                </p>
-              )}
-            </div>
-            {env.line && (
-              <p className="env-line">
-                <WhenText text={env.line} parts={env.lineParts} now={now.getTime()} />
-              </p>
-            )}
-            <SectionEvidence evidence={body} prefixes={["/briefing/environment/line"]} />
-          </>
-        ),
+        readingLead: <StackTable snapshot={body} reading={reading} />,
         belowTiles: timeline || undefined,
       })}
-      <StackTable snapshot={body} reading={reading} />
       {opening && marked && popoverAnchor?.isConnected && (
         <Popover
           key={repositoryOpen ? markedKey : undefined}

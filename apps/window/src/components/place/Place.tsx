@@ -53,6 +53,8 @@ export type PlaceProps = {
   belowItems?: ReactNode;
   /** The item groups, in place of the reading's first five items by their own group. */
   groups?: readonly PlaceGroup[] | undefined;
+  /** Items the page draws itself, which the fresh list leaves out. */
+  freshShown?: readonly string[] | undefined;
 };
 
 /** A null reading content leaves only the place header, without an empty reading region. */
@@ -70,6 +72,7 @@ export function Place({
   belowTiles,
   belowItems,
   groups: drawnGroups,
+  freshShown = [],
 }: PlaceProps) {
   const { content } = reading;
   const marked = useOpenSelection();
@@ -250,7 +253,7 @@ export function Place({
         <FreshItems
           snapshot={snapshot}
           place={place}
-          shown={groups.flatMap(({ items }) => items.map(({ id }) => id))}
+          shown={[...freshShown, ...groups.flatMap(({ items }) => items.map(({ id }) => id))]}
         />
       )}
     </Frame>

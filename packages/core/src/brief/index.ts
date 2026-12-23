@@ -53,7 +53,7 @@ import {
 } from "../model/stack.js";
 import { age, clip, firstAndMore, fitHeadline, plural, short, span, stamp, timeClause, whose } from "../util.js";
 import {
-  environmentOwnEmpty,
+  environmentOwnOpen,
   type EnvActivity, type EnvBorrow, type EnvStatus, type EnvTextParts, type EnvWords, environmentUsage, environmentDays, environmentFrom, holdAttribution, laneRhythm, runEnd,
   runMeaning, runTrigger,
 } from "./environment.js";
@@ -180,6 +180,7 @@ export interface EnvLane {
   last?: { text: string; parts?: EnvTextParts; note?: string; late?: true };
   lasts?: { from: string; to: string; text: string; parts?: EnvTextParts; note?: string; late?: true }[];
   missed?: string[];
+  pending?: string;
   next?: { version: string; pr: { number: number; url: string }; text: string; waits?: string };
 }
 
@@ -187,6 +188,7 @@ export interface Environment {
   headline: string;
   facts: BriefFact[];
   ownEmpty?: true;
+  ownIssues?: number;
   deployable: "yes" | "no" | "unknown";
   lanes: EnvLane[];
   // The axis window.
@@ -195,6 +197,8 @@ export interface Environment {
   days?: { day: string; from: string }[];
   status?: EnvStatus;
   version?: string;
+  up?: { text: string; title?: string; notRead?: true };
+  lastReset?: { text: string; title?: string; tone?: "late" | "bad" };
   line?: string;
   lineParts?: EnvTextParts;
   borrows?: EnvBorrow[];
@@ -747,7 +751,7 @@ function describe(
       sub: [fact(item, "tree"), ago].filter(Boolean).join(" · "),
     };
   }
-  if ((item.kind === "template-pr" || item.kind === "stack-release") && item.prClass && item.prTitle) {
+  if ((item.kind === "template-pr" || item.kind === "stack-release" || item.kind === "bump") && item.prClass && item.prTitle) {
     const row = programPrRow(item.prClass, item.prTitle);
     const rest = item.text.split(" · ").slice(1);
     return {
@@ -757,7 +761,7 @@ function describe(
   }
   const [lead = item.text, ...rest] = item.text.split(" · ");
   // A PR title carries its own colons, so only a sentence of the rib's is cut at one.
-  const cut = item.kind === "template-pr" || item.kind === "stack-release" ? null : /: |; /.exec(lead);
+  const cut = item.kind === "template-pr" || item.kind === "stack-release" || item.kind === "bump" ? null : /: |; /.exec(lead);
   const head = cut ? lead.slice(0, cut.index) : lead;
   const tail = cut ? lead.slice(cut.index + 2) : undefined;
   return {
@@ -1332,14 +1336,14 @@ function runEvent(view: RunView, inspect: string | undefined): EnvEvent {
 }
 
 function upgradeNextOf(
-  { version, pr }: NonNullable<Model["stack"]["next"]>,
+  { version, pr, kind }: NonNullable<Model["stack"]["next"]>,
   app: boolean,
 ): EnvLane["next"] {
   return {
     version,
     pr: { number: pr.number, url: pr.url },
     text: `v${version} waits on PR #${pr.number}`,
-    ...(app ? { waits: `Upgrade to v${version} waits on it` } : {}),
+    ...(app ? { waits: kind === "bump" ? "merge to start Upgrade" : `Upgrade to v${version} waits on it` } : {}),
   };
 }
 
@@ -1369,8 +1373,10 @@ function envLanes(model: Model, from: number, now: Date, context?: CoreContext):
         if (!app) return event;
         const byHand = id !== "reset" && id !== "upgrade" && r.event === "workflow_dispatch";
         const trigger = runTrigger(r.event);
+        const took = id === "smoke" && event.end ? span(Date.parse(event.end) - Date.parse(event.start)) : undefined;
         return {
           ...event,
+          ...(took ? { label: took } : {}),
           ...(byHand ? { byHand: true as const } : {}),
           ...(trigger ? { trigger } : {}),
           ...runMeaning(id, event.state, event.label, stack.deployable.state),
@@ -1551,13 +1557,14 @@ function environmentOf(
   const lanes = envLanes(model, from, now, context);
   const held = heldReason(model, now, context);
   const dayLanes = from === day ? lanes : envLanes(model, day, now, context);
-  const ownEmpty = evidence
-    ? environmentOwnEmpty(model, evidence.facts, evidence.reads, context.stackRepo)
+  const ownOpen = evidence
+    ? environmentOwnOpen(model, evidence.facts, evidence.reads, context.stackRepo)
     : undefined;
   return {
     headline: envHeadline(model, dayLanes, held, now, context),
     facts: envFacts(model, env, held, now, context),
-    ...(ownEmpty ? { ownEmpty } : {}),
+    ...(ownOpen === 0 ? { ownEmpty: true as const } : {}),
+    ...(ownOpen ? { ownIssues: ownOpen } : {}),
     deployable: model.stack.deployable.state,
     lanes,
     from: new Date(from).toISOString(),

@@ -210,7 +210,7 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
         noun: "Reset",
       });
       expect(briefing.verdict?.text).toMatch(/ while a reset runs\./);
-      expect(briefing.environment.status?.reason).toMatch(/^Reset running since \S+, at teardown$/);
+      expect(briefing.environment.status?.reason).toBe("Reset at teardown");
       expect(briefing.environment.facts[0]?.sub).toBe("reset running · at teardown");
     });
 

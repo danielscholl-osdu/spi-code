@@ -8,6 +8,8 @@ import { homeLines, TodayTable, usePending } from "../today/Table.js";
 import { STACK } from "./opening.js";
 
 const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
+const onlyIssues = (n: number) =>
+  `Nothing needs you: no pull requests, ${n} open ${n === 1 ? "issue" : "issues"}.`;
 
 /** osdu-spi-stack's own Backlog rows, as core homes them on the environment. */
 const stackCauses = (snapshot: ViewSnapshot): CanWaitCause[] =>
@@ -93,27 +95,38 @@ export function StackTable({
     </>
   );
   const pending = usePending(snapshot, "environment").length > 0;
+  const { ownEmpty, ownIssues } = snapshot.briefing.environment;
   const calm =
-    snapshot.briefing.environment.ownEmpty === true &&
+    (ownEmpty === true || ownIssues !== undefined) &&
     snapshot.briefing.lines !== undefined &&
     homeLines(snapshot.briefing.lines, "environment").length === 0 &&
     extra.length === 0 &&
     !pending &&
     stackCauses(snapshot).length === 0 &&
     !notes
-      ? NOTHING_OPEN
+      ? ownIssues
+        ? onlyIssues(ownIssues)
+        : NOTHING_OPEN
       : null;
   return (
     <TodayTable
       snapshot={snapshot}
       home="environment"
-      heading={STACK}
+      hideEmpty
       calm={calm}
       notes={notes || undefined}
       own={{ waits: paired?.waits ? { url: paired.pr.url, text: paired.waits } : undefined }}
       more={extra}
     />
   );
+}
+
+/** Every item id the Stack table draws, so the place's fresh list does not draw one twice. */
+export function stackRowIds(snapshot: ViewSnapshot, reading: Reading): string[] {
+  return [
+    ...homeLines(snapshot.briefing.lines ?? [], "environment"),
+    ...unlined(snapshot, reading),
+  ].flatMap(({ members }) => members.flatMap(({ id, ids }) => [id, ...ids]));
 }
 
 /** Where an old Repositories selection on osdu-spi-stack opens on Stack: the row that draws it, else nothing. */

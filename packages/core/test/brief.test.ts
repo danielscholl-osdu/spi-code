@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { environmentUsage, holdAttribution, lastRun, runMeaning } from "../src/brief/environment";
+import { environmentUsage, holdAttribution, runMeaning } from "../src/brief/environment";
 import { type BriefFact, buildBriefing, type DoctorView, readItem } from "../src/brief/index";
 import { ago, deployableWords, streakText } from "../src/brief/words";
 import { createContext, defaultContext } from "../src/context";
@@ -1087,21 +1087,12 @@ describe("Environment borrow status in the app context", () => {
     model.forkDeployments[2] = history("indexer", [deployment("3", -45, "SUCCESS", -30)]);
     expect(brief(model).status).toMatchObject({ state: "unknown", reason: "legal not read" });
     model.forkDeployments[3] = history("legal", []);
-    expect(brief(model).status).toMatchObject({
-      state: "idle",
-      length: "30\u00a0min",
-      reason: "last: indexer, green 11:30",
-      reasonParts: ["last: indexer, ", { text: "green", tone: "ok" }, " 11:30"],
-    });
+    expect(brief(model).status).toEqual({ state: "idle", label: "Idle", length: "30\u00a0min" });
     model.forkDeployments.push(history("file", [deployment("4", -15, "FAILURE")]));
-    expect(brief(model).status).toEqual({
-      state: "idle",
-      label: "Idle",
-      reason: "last borrow unknown",
-    });
+    expect(brief(model).status).toEqual({ state: "idle", label: "Idle" });
   });
 
-  test("maintenance takes precedence and suppresses the facts line", () => {
+  test("maintenance takes precedence; only a run in flight is named, with its step", () => {
     const model = fixtureModel();
     model.forkDeployments = [
       history("indexer", [
@@ -1119,27 +1110,27 @@ describe("Environment borrow status in the app context", () => {
       length: expect.any(String),
     });
     expect(env.line).toBeUndefined();
-    const live = env.status;
-    if (!live) throw new Error("The fixture has a maintenance status");
-    expect(live.reasonParts).toContainEqual({ text: "running", tone: "run" });
-    expect(
-      live.reasonParts?.map((part) => (typeof part === "string" ? part : part.text)).join(""),
-    ).toBe(live.reason);
+    const inflight = model.stack.inflight;
+    if (!inflight) throw new Error("The fixture has a run in flight");
+    const named = `${inflight.run.kind.charAt(0).toUpperCase()}${inflight.run.kind.slice(1)}${inflight.run.target ? ` ${inflight.run.target}` : ""}`;
+    expect(env.status?.reason).toBe(
+      inflight.current
+        ? `${named} at ${inflight.current}`
+        : `${named} ${inflight.run.status === "in_progress" ? "running" : inflight.run.status === "waiting" ? "waiting" : "queued"}`,
+    );
+    expect(env.status).not.toHaveProperty("reasonParts");
 
     delete model.stack.inflight;
-    const completed = buildBriefing(model, CLEAR, FIXTURE_NOW, app).environment.status;
-    if (!completed) throw new Error("The fixture keeps its completed maintenance status");
-    expect(completed.reasonParts).toContainEqual({ text: "failed", tone: "bad" });
-    expect(
-      completed.reasonParts?.map((part) => (typeof part === "string" ? part : part.text)).join(""),
-    ).toBe(completed.reason);
+    const held = buildBriefing(model, CLEAR, FIXTURE_NOW, app).environment.status;
+    expect(held).toMatchObject({ state: "maintenance" });
+    expect(held).not.toHaveProperty("reason");
   });
 
   test.each([
     {
       states: [history("legal", []), history("file", [])],
       state: "idle",
-      reason: "last borrow unknown",
+      reason: undefined,
     },
     {
       states: [history("legal", [], "unread"), history("file", [], "unread")],
@@ -1163,7 +1154,7 @@ describe("Environment borrow status in the app context", () => {
         ),
       ],
       state: "idle",
-      reason: "last: indexer, green 11:30",
+      reason: undefined,
       length: "30\u00a0min",
     },
     {
@@ -1173,7 +1164,8 @@ describe("Environment borrow status in the app context", () => {
     },
   ])("reports $state for $reason", ({ states, state, reason, length }) => {
     const env = brief(modelFor(states));
-    expect(env.status).toMatchObject({ state, reason });
+    expect(env.status?.state).toBe(state);
+    expect(env.status?.reason).toBe(reason);
     expect(env.status?.length).toBe(length);
     expect(env.forksNote).toBe(state === "unknown" ? reason : undefined);
   });
@@ -1206,7 +1198,6 @@ describe("Environment borrow status in the app context", () => {
       state: "idle",
       label: "Idle",
       length: "16\u00a0h 40\u00a0min",
-      reason: "last: entitlements, green Thu 21:21",
     });
   });
 
@@ -1230,7 +1221,7 @@ describe("Environment borrow status in the app context", () => {
       end: measured.createdAt,
       estimated: true,
       result: "unknown",
-      detail: "unknown · 11:20 to \u2248\u00a011:30 · \u224810\u00a0min",
+      detail: "unknown · 11:20, end not recorded",
       links: [],
     });
     model.forkDeployments = [history("file", [inactive])];
@@ -1241,6 +1232,30 @@ describe("Environment borrow status in the app context", () => {
     });
     expect(borrow()?.end).toBeUndefined();
     expect(borrow()?.estimated).toBeUndefined();
+  });
+
+  test("an inactive deployment ends at the success or failure its statuses recorded", () => {
+    const model = modelFor([
+      history("storage", [
+        {
+          id: "1",
+          createdAt: at(-60),
+          state: "INACTIVE",
+          statusAt: at(-5),
+          endState: "FAILURE",
+          endedAt: at(-40),
+        },
+        deployment("2", -30, "SUCCESS", -10),
+      ]),
+    ]);
+    expect(brief(model).borrows?.find(({ id }) => id === "storage:1")).toMatchObject({
+      result: "failed",
+      end: at(-40),
+      detail: "failed · 11:00 to 11:20 · 20\u00a0min",
+    });
+    expect(brief(model).borrows?.find(({ id }) => id === "storage:1")).not.toHaveProperty(
+      "estimated",
+    );
   });
 
   test("overlap is the union of measured intervals, naming distinct other forks", () => {
@@ -1257,7 +1272,7 @@ describe("Environment borrow status in the app context", () => {
     expect(overlap()).toBe("Overlapped 4 forks for 40\u00a0min");
   });
 
-  test("partitions activity, with maintenance first and only distinct measured forks overlapping", () => {
+  test("partitions activity into maintenance, borrowed and idle, naming every fork a borrowed stretch held", () => {
     const model = modelFor([
       history("search", [
         deployment("1", -100, "SUCCESS", -30),
@@ -1294,11 +1309,9 @@ describe("Environment borrow status in the app context", () => {
     expect(segments).toEqual([
       { start: at(-120), end: at(-105), kind: "maintenance" },
       { start: at(-105), end: at(-100), kind: "idle" },
-      { start: at(-100), end: at(-80), kind: "borrowed", title: "search" },
-      { start: at(-80), end: at(-50), kind: "overlap", title: "file × legal × search" },
+      { start: at(-100), end: at(-50), kind: "borrowed", title: "file, indexer, legal, search" },
       { start: at(-50), end: at(-45), kind: "maintenance" },
-      { start: at(-45), end: at(-40), kind: "overlap", title: "legal × search" },
-      { start: at(-40), end: at(-30), kind: "borrowed", title: "search" },
+      { start: at(-45), end: at(-30), kind: "borrowed", title: "legal, search" },
       { start: at(-30), end: at(0), kind: "idle" },
     ]);
     expect(
@@ -1306,7 +1319,7 @@ describe("Environment borrow status in the app context", () => {
     ).toBe(120 * 60_000);
   });
 
-  test("counts only time with a known or estimated end, including a live borrow up to the sweep", () => {
+  test("counts only time with a known or estimated end as borrowed, including a live borrow up to the sweep", () => {
     const model = modelFor([
       history("file", [deployment("1", -90, "SUCCESS", -70), deployment("2", -60, "INACTIVE")]),
       history("legal", [deployment("3", -50, "FAILURE"), deployment("4", -20, "IN_PROGRESS")]),
@@ -1315,56 +1328,25 @@ describe("Environment borrow status in the app context", () => {
     expect(segments).toEqual([
       { start: at(-75), end: at(-70), kind: "borrowed", title: "file" },
       { start: at(-70), end: at(-60), kind: "idle" },
-      { start: at(-60), end: at(-40), kind: "estimated", title: "file" },
+      { start: at(-60), end: at(-40), kind: "borrowed", title: "file" },
       { start: at(-40), end: at(-20), kind: "idle" },
       { start: at(-20), end: at(0), kind: "borrowed", title: "legal" },
     ]);
   });
 
-  test("keeps the smoke failure visible while the next smoke is running", () => {
+  test("says Up with the share out of maintenance, and no figure while a day of holds is unread", () => {
     const model = modelFor([history("indexer", [])]);
-    const smoke = {
-      kind: "smoke",
-      name: "Smoke",
-      path: "smoke.yml",
-      event: "schedule",
-      sha: "",
-      title: "",
-      url: "",
-      attempt: 1,
-    } as const;
-    model.stack.lifecycle.smoke.runs = [
-      {
-        ...smoke,
-        id: 1,
-        status: "completed",
-        conclusion: "failure",
-        createdAt: at(-30),
-        updatedAt: at(-17),
-      },
-      { ...smoke, id: 2, status: "in_progress", createdAt: at(-9), updatedAt: at(-8) },
-    ];
-    expect(brief(model).line).toContain("smoke failed 11:43, rerunning");
-    expect(brief(model).line).toMatch(/^ready |^smoke /);
-    expect(brief(model).lineParts).toEqual(
-      expect.arrayContaining([{ text: "failed", tone: "bad" }]),
-    );
-    model.stack.lifecycle.smoke.runs = [
-      { ...smoke, id: 3, status: "in_progress", createdAt: at(-2), updatedAt: at(-1) },
-    ];
-    expect(brief(model).lineParts).toEqual([
-      "ready 63% of 21\u00a0d",
-      " · ",
-      "smoke ",
-      { text: "running", tone: "run" },
-    ]);
-  });
-
-  test("keeps fork names plain while marking their borrow result", () => {
-    const model = modelFor([history("failed", [deployment("1", -45, "SUCCESS", -30)])]);
-    expect(brief(model).status).toMatchObject({
-      reason: "last: failed, green 11:30",
-      reasonParts: ["last: failed, ", { text: "green", tone: "ok" }, " 11:30"],
+    const up = brief(model).up;
+    expect(up?.text).toMatch(/^Up \d+%$/);
+    expect(up?.title).toMatch(/^Out of maintenance \d+% of the last 21\u00a0d · /);
+    expect(up).not.toHaveProperty("notRead");
+    const held = model.stack.history.held?.[0];
+    if (!held) throw new Error("The fixture reads its holds by day");
+    held.unread = true;
+    expect(brief(model).up).toEqual({
+      text: "Up",
+      title: expect.stringContaining("not read"),
+      notRead: true,
     });
   });
 
@@ -1463,146 +1445,79 @@ describe("Stack lanes in the app context", () => {
     ).toBe("Likely cleared by Reset.");
   });
 
-  test("each lane says its cadence in the app's zone, and none while the workflows are unread", () => {
+  test("a scheduled lane says its cadence in the app's zone, and none while the workflows are unread", () => {
     const model = modelWith({});
     const cadences = (context: typeof app) =>
       lanes(model, context).map(({ id, cadence }) => [id, cadence]);
     expect(cadences(app)).toEqual([
       ["refresh", "Sun–Thu 23:00"],
-      ["reset", "by hand, weekly"],
-      ["upgrade", "on version bump"],
+      ["reset", undefined],
+      ["upgrade", undefined],
       ["smoke", "nightly 03:00"],
       ["holds", undefined],
     ]);
     expect(cadences(createContext({ ...app, timeZone: "Asia/Kathmandu" })).slice(0, 4)).toEqual([
       ["refresh", "Mon–Fri 09:45"],
-      ["reset", "by hand, weekly"],
-      ["upgrade", "on version bump"],
+      ["reset", undefined],
+      ["upgrade", undefined],
       ["smoke", "daily 13:45"],
     ]);
     model.stack.schedules = undefined;
     expect(lanes(model).every(({ cadence }) => cadence === undefined)).toBe(true);
   });
 
-  test("an empty lane names its last run even when the day before it is empty", () => {
-    const model = modelWith({ refresh: [run("refresh", -100), run("refresh", -74)] });
-    expect(lane(model, "refresh")?.last).toEqual({
-      text: "Sat 7 Mar · green",
-      parts: ["Sat 7 Mar · ", { text: "green", tone: "ok" }],
-    });
-    model.stack.lifecycle.refresh.runs.push(run("refresh", -3, { conclusion: "failure" }));
-    expect(lane(model, "refresh")?.last).toBeUndefined();
-    expect(lane(model, "smoke")?.last).toBeUndefined();
-  });
-
   test.each([
-    ["success", "green", "ok"],
-    ["failure", "failed", "bad"],
-    ["cancelled", "cancelled", "neutral"],
+    [7, "Last reset 7\u00a0d", undefined],
+    [8, "Last reset 8\u00a0d", "late"],
   ] as const)(
-    "marks a %s empty-lane result without toning its version",
-    (conclusion, word, tone) => {
+    "a reset %i days old reads its age on the top line, late only after seven",
+    (days, text, tone) => {
       const model = modelWith({
-        refresh: [run("refresh", -100, { target: "failed", conclusion })],
+        reset: [run("reset", -24 * days - 0.5, { event: "workflow_dispatch" })],
       });
-      expect(lane(model, "refresh")?.last).toEqual({
-        text: expect.stringContaining(`failed · `),
-        parts: [expect.stringMatching(/^failed · .+ · $/), { text: word, tone }],
-      });
+      const lastReset = buildBriefing(model, CLEAR, now, app).environment.lastReset;
+      expect(lastReset?.text).toBe(text);
+      expect(lastReset?.tone).toBe(tone);
+      expect(lastReset?.title).toMatch(/^Reset .+ · green$/);
     },
   );
 
-  test("a run whose last stage ended before the day is its last run, though updated inside it", () => {
-    const step = { number: 1, name: "spi reconcile", status: "completed", conclusion: "success" };
-    const jobs = [
-      {
-        id: 1,
-        name: "refresh",
-        status: "completed",
-        conclusion: "success",
-        url: "",
-        steps: [{ ...step, startedAt: at(-26), completedAt: at(-24 - 1 / 60) }],
-      },
-    ];
-    const model = modelWith({
-      refresh: [run("refresh", -26, { updatedAt: at(-24 + 1 / 60), jobs })],
+  test("a failed last reset reads failed in the bad tone, and no reset read draws nothing", () => {
+    const model = modelWith({ reset: [run("reset", -50, { conclusion: "failure" })] });
+    expect(buildBriefing(model, CLEAR, now, app).environment.lastReset).toMatchObject({
+      text: "Last reset failed 2\u00a0d",
+      tone: "bad",
     });
-    expect(lane(model, "refresh")?.last).toEqual({
-      text: "Mon 9 Mar · green",
-      parts: ["Mon 9 Mar · ", { text: "green", tone: "ok" }],
-    });
+    model.stack.unread = [...model.stack.unread, "reset"];
+    expect(buildBriefing(model, CLEAR, now, app).environment).not.toHaveProperty("lastReset");
   });
 
-  test.each([
-    [7, { note: "7 days ago" }],
-    [8, { note: "8 days ago", late: true }],
-  ])("a reset %i days old reads its age, late only after seven", (days, expected) => {
-    const model = modelWith({
-      reset: [run("reset", -24 * days - 0.5, { event: "workflow_dispatch" })],
-    });
-    expect(lane(model, "reset")?.last).toEqual({
-      text: expect.any(String),
-      parts: [expect.any(String), { text: "green", tone: "ok" }],
-      ...expected,
-    });
+  test("an empty lane draws nothing before its range", () => {
+    const model = modelWith({ refresh: [run("refresh", -100)], reset: [run("reset", -200)] });
+    for (const kind of ["refresh", "reset", "upgrade", "smoke"]) {
+      expect(lane(model, kind)).not.toHaveProperty("last");
+      expect(lane(model, kind)).not.toHaveProperty("lasts");
+    }
   });
 
-  test("Upgrade names a release not adopted at now, and a past day adds neither age nor version", () => {
-    const model = modelWith({
-      upgrade: [run("upgrade", -200, { target: "v0.35.5" })],
-      reset: [run("reset", -200)],
-    });
+  test("Upgrade says a release is not adopted at now, until the version is declared or a PR pairs", () => {
+    const model = modelWith({ upgrade: [run("upgrade", -200, { target: "v0.35.5" })] });
     model.stack.latest = "v0.35.6";
     model.stack.declared = "v0.35.5";
-    expect(lane(model, "upgrade")?.last).toEqual({
-      text: "v0.35.5 · Sun 1 Mar · green",
-      parts: ["v0.35.5 · Sun 1 Mar · ", { text: "green", tone: "ok" }],
-      note: "v0.35.6 not adopted",
-    });
-    const dayStart = now.getTime() - 3 * 86_400_000;
-    for (const kind of ["upgrade", "reset"] as const)
-      expect(lastRun(model, kind, dayStart, dayStart + 86_400_000, false, app)).not.toHaveProperty(
-        "note",
-      );
+    expect(lane(model, "upgrade")?.pending).toBe("v0.35.6 not adopted");
     model.stack.declared = "v0.35.6";
-    expect(lane(model, "upgrade")?.last).not.toHaveProperty("note");
+    expect(lane(model, "upgrade")).not.toHaveProperty("pending");
   });
 
-  test("7 days and each of its local days name their own last run; only ranges ending now add a note", () => {
+  test("a finished smoke run is labelled with how long it took, a running one keeps its name", () => {
     const model = modelWith({
-      refresh: [run("refresh", -100)],
-      reset: [run("reset", -200)],
+      smoke: [run("smoke", -5), run("smoke", -1, { status: "in_progress", conclusion: undefined })],
     });
-    const ranges = (kind: string) =>
-      lane(model, kind)?.lasts?.map(({ from, to, note }) => [from, to, note]);
-    const nowIso = now.toISOString();
-    expect(ranges("refresh")).toEqual([
-      ["2026-03-07T06:00:00.000Z", "2026-03-08T06:00:00.000Z", undefined],
-      ["2026-03-08T06:00:00.000Z", "2026-03-09T05:00:00.000Z", undefined],
-      ["2026-03-09T05:00:00.000Z", "2026-03-10T05:00:00.000Z", undefined],
-      ["2026-03-10T05:00:00.000Z", nowIso, undefined],
+    expect(lane(model, "smoke")?.events.map(({ label }) => label)).toEqual([
+      "30\u00a0min",
+      "smoke",
     ]);
-    expect(lane(model, "refresh")?.lasts?.[0]?.text).toBe("Fri 6 Mar · green");
-    const reset = ranges("reset");
-    expect(reset?.[0]).toEqual(["2026-03-04T06:00:00.000Z", nowIso, "8 days ago"]);
-    expect(reset?.slice(1, -1).every(([, , note]) => note === undefined)).toBe(true);
-    expect(reset?.at(-1)).toEqual(["2026-03-10T05:00:00.000Z", nowIso, "8 days ago"]);
-    expect(reset).toHaveLength(8);
-    const days = buildBriefing(model, CLEAR, now, app).environment.days;
-    expect(days?.map(({ day, from }) => [day, from])).toEqual(
-      reset
-        ?.slice(1)
-        .map(([from], index) => [`2026-03-${String(4 + index).padStart(2, "0")}`, from]),
-    );
-  });
-
-  test("a run starting at midnight belongs to its own day, not the one before", () => {
-    const model = modelWith({ upgrade: [run("upgrade", -100), run("upgrade", -7)] });
-    const day = (from: string) =>
-      lane(model, "upgrade")?.lasts?.find((last) => last.from === from)?.text;
-    expect(at(-7)).toBe("2026-03-10T05:00:00.000Z");
-    expect(day("2026-03-09T05:00:00.000Z")).toBe("Fri 6 Mar · green");
-    expect(day("2026-03-10T05:00:00.000Z")).toBeUndefined();
+    expect(buildBriefing(model, CLEAR, now, app).environment.activity?.words.byHand).toBe("manual");
   });
 
   test("names each run's trigger, and none for an event core cannot read", () => {
@@ -1614,7 +1529,7 @@ describe("Stack lanes in the app context", () => {
     });
     const triggers = (kind: string) => lane(model, kind)?.events.map((event) => event.trigger);
     expect(triggers("smoke")).toEqual(["scheduled"]);
-    expect(triggers("reset")).toEqual(["by hand"]);
+    expect(triggers("reset")).toEqual(["manual"]);
     expect(triggers("upgrade")).toEqual(["on push"]);
     expect(triggers("refresh")).toEqual([undefined, undefined]);
     expect(lane(model, "upgrade", defaultContext)?.events[0]?.trigger).toBeUndefined();
@@ -1765,10 +1680,8 @@ describe("Stack lanes in the app context", () => {
       FIXTURE_NOW,
       createContext({ ...app, clock: fixtureContext.clock }),
     ).environment;
-    expect(env.status).toMatchObject({
-      state: "maintenance",
-      reason: expect.stringMatching(/^Reset cancelled /),
-    });
+    expect(env.status).toMatchObject({ state: "maintenance" });
+    expect(env.status).not.toHaveProperty("reason");
     const hold = env.lanes.find(({ id }) => id === "holds")?.events.at(-1);
     expect(hold?.start).toBe(start);
     expect(hold?.end).toBeUndefined();

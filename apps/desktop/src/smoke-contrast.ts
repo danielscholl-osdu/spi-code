@@ -20,6 +20,7 @@ import {
   ENVIRONMENT_LINK,
   ENVIRONMENT_LIVE,
   ENVIRONMENT_STACK,
+  ENVIRONMENT_STATUS,
   recordedChicagoSnapshot,
   SMOKE_TIME_ZONE,
   smokeEnvironment,
@@ -1186,15 +1187,14 @@ export async function assertRenderedContrast(
     const borrowPopover = `document.querySelector(${JSON.stringify(ENVIRONMENT_BORROW)})`;
     await js('location.hash = "#today/stack"');
     await rendered(window, liveBorrow);
-    await everyShade("environment", ".environment .env-status");
-    await everyShade("environment-facts", ".environment .env-line", resultWord("run", "running"));
+    await everyShade("environment", ENVIRONMENT_STATUS);
     await everyShade("environment-activity", ENVIRONMENT_ACTIVITY);
-    await everyShade(
-      "environment-upgrade",
-      '.environment [data-lane="upgrade"] .env-last',
-      resultWord("ok", "green"),
-    );
-    await everyShade("environment-stack", ENVIRONMENT_STACK, resultWord("neutral", "cancelled"));
+    await everyShade("environment-upgrade", '.environment [data-lane="upgrade"]');
+    const lateReset = [{ selector: "env-last-reset[data-tone=late]", text: /^Last reset / }];
+    await everyShade("environment-stack", ENVIRONMENT_STACK, {
+      rest: lateReset,
+      hover: lateReset,
+    });
     const approvedGate = {
       selector: ".today-gate-mark[data-tone=ok]",
       text: "Approved",
@@ -1220,12 +1220,8 @@ export async function assertRenderedContrast(
       ({ path }) => path !== "/briefing/environment/line",
     );
     fixture(window, "view.snapshot", { ...maintenance, cursor: cursor++ });
-    await rendered(window, 'document.querySelector(".env-status[data-state=maintenance]")');
-    await everyShade(
-      "environment-maintenance",
-      ".environment .env-status",
-      resultWord("bad", "failed"),
-    );
+    await rendered(window, 'document.querySelector(".env-state[data-state=maintenance]")');
+    await everyShade("environment-maintenance", ENVIRONMENT_STATUS, resultWord("bad", "failed"));
     const unknown = structuredClone(maintenance);
     unknown.briefing.environment.status = {
       state: "unknown",
@@ -1233,9 +1229,9 @@ export async function assertRenderedContrast(
       reason: "1 fork not read",
     };
     fixture(window, "view.snapshot", { ...unknown, cursor: cursor++ });
-    await rendered(window, 'document.querySelector(".env-status[data-state=unknown]")');
-    const unknownLabel = { selector: "env-status-label", text: "Usage unknown" };
-    await everyShade("environment-unknown", ".environment .env-status", {
+    await rendered(window, 'document.querySelector(".env-state[data-state=unknown]")');
+    const unknownLabel = { selector: "env-state-label", text: "Usage unknown" };
+    await everyShade("environment-unknown", ENVIRONMENT_STATUS, {
       rest: [unknownLabel],
       hover: [unknownLabel],
     });

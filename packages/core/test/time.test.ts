@@ -14,6 +14,8 @@ it.each([
   ["minutes", span(34 * minute), "34\u00a0min"],
   ["hours and minutes", span(5 * hour + 12 * minute), "5\u00a0h 12\u00a0min"],
   ["days and hours", span(4 * day + 17 * hour), "4\u00a0d 17\u00a0h"],
+  ["an hour that rounds up", span(10 * hour + 59.6 * minute), "11\u00a0h"],
+  ["minutes that round to an hour", span(59.6 * minute), "1\u00a0h"],
   [
     "relative time",
     ago("2026-11-06T09:00:00Z", new Date("2026-11-06T14:20:00Z")),

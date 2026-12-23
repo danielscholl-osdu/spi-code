@@ -164,7 +164,7 @@ it.each([
   }
 });
 
-it("keeps timeline affordances, and the empty lane's words clear of the sticky lane label", async () => {
+it("keeps timeline affordances; an empty lane draws only its label, Upgrade its pending words", async () => {
   const store = createWatchStore(vi.fn());
   store.setState({
     snapshot: {
@@ -176,7 +176,12 @@ it("keeps timeline affordances, and the empty lane's words clear of the sticky l
           environment: {
             ...environment,
             lanes: [
-              { id: "upgrade", label: "Upgrade", events: [first] },
+              {
+                id: "upgrade",
+                label: "Upgrade",
+                events: [first],
+                pending: "no release waiting",
+              },
               { id: "refresh", label: "Refresh", events: [] },
             ],
           },
@@ -197,8 +202,12 @@ it("keeps timeline affordances, and the empty lane's words clear of the sticky l
   try {
     await act(async () => root.render(<Today store={store} tab="stack" />));
     const bar = container.querySelector(".env-event");
-    const empty = container.querySelector(".env-none");
-    if (!bar || !empty) throw new Error("Missing environment elements");
+    if (!bar) throw new Error("Missing environment elements");
+    expect(container.querySelector(".env-none")).toBeNull();
+    expect(container.querySelector('[data-lane="refresh"]')?.textContent).toBe("Refresh");
+    expect(container.querySelector('[data-lane="upgrade"] .env-pending')?.textContent).toBe(
+      "no release waiting",
+    );
     expect(container.querySelector(".env-detail, [aria-label='Event details']")).toBeNull();
     expect(container.querySelector(".env-inspect")).toBeNull();
     expect(getComputedStyle(bar).cursor).toBe("pointer");
@@ -208,8 +217,7 @@ it("keeps timeline affordances, and the empty lane's words clear of the sticky l
     const column = Number.parseFloat(getComputedStyle(row).gridTemplateColumns);
     expect(getComputedStyle(label).position).toBe("sticky");
     expect(getComputedStyle(label).left).toBe("0px");
-    expect(getComputedStyle(empty).position).toBe("sticky");
-    expect(Number.parseFloat(getComputedStyle(empty).left)).toBeGreaterThan(column);
+    expect(column).toBeGreaterThan(0);
   } finally {
     await act(async () => root.unmount());
     style.remove();
@@ -250,7 +258,7 @@ it("renders oracle lane order, labels and bars; a bar opens its popover", async 
     expect(
       [...container.querySelectorAll("[data-lane]")].map((el) => el.getAttribute("data-lane")),
     ).toEqual(JSON.parse(placement).lanes.map((lane: { id: string }) => lane.id));
-    expect(container.querySelectorAll(".env-none")).toHaveLength(2);
+    expect(container.querySelectorAll(".env-none, .env-last")).toHaveLength(0);
     for (const lane of JSON.parse(placement).lanes) {
       for (const p of lane.placed) {
         const bar = container.querySelector<HTMLButtonElement>(
@@ -491,7 +499,7 @@ it("leaves a snapshot saved before core sent the place's words not read, never w
   }
 });
 
-it("draws the last 24 hours open between status and the items, an open hold apart from an ended one", async () => {
+it("draws the status in the title line, the items, then the last 24 hours open, an open hold apart from an ended one", async () => {
   const body = mixedSnapshot(mixed);
   const environment = body.briefing.environment;
   const holds = environment.lanes.find(({ id }) => id === "holds");
@@ -510,14 +518,14 @@ it("draws the last 24 hours open between status and the items, an open hold apar
   const view = await renderRecorded(body);
   try {
     const day = view.page.querySelector(".place-reading .env-day");
-    const status = view.page.querySelector(".env-status");
-    const groups = view.page.querySelector(".today-table--own");
+    const status = view.page.querySelector(".place-tab-actions .env-status-group .env-state");
+    const groups = view.page.querySelector(".place-reading > .today-table--own:first-child");
     if (!day || !status || !groups)
       throw new Error("Missing the place's status, timeline or items");
     expect(day.closest("details")).toBeNull();
     expect(day.querySelector("h3")?.textContent).toBe("Last 24 hours");
-    expect(status.compareDocumentPosition(day)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(day.compareDocumentPosition(groups)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(status.compareDocumentPosition(groups)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(groups.compareDocumentPosition(day)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     const holds = [...day.querySelectorAll<HTMLElement>('[data-event^="holds:"]')];
     expect(holds.map((bar) => [bar.dataset.event, bar.classList.contains("open")])).toEqual([
       [`holds:${open.id}`, true],
@@ -561,7 +569,7 @@ it.each([
   },
 );
 
-it("ends the place with the timeline, then one table and no thread list", async () => {
+it("opens the place with one table, ends it with the timeline, and draws no thread list", async () => {
   const body = mixedSnapshot(mixed);
   const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
   expect(reading?.items).toHaveLength(2);
@@ -571,11 +579,13 @@ it("ends the place with the timeline, then one table and no thread list", async 
     expect(view.page.querySelector("details")).toBeNull();
     expect(view.page.querySelector(".env-day")?.nextElementSibling).toBeNull();
     expect(view.page.querySelector(".place-groups, .place-item, .place-folded")).toBeNull();
-    const below = view.page.querySelector(".place-in-tab")?.nextElementSibling;
-    expect(below?.className).toBe("today-table-own");
-    expect(below?.querySelector("h2")?.textContent).toBe("osdu-spi-stack");
-    expect(below?.querySelectorAll(".today-table")).toHaveLength(1);
-    expect(below?.nextElementSibling).toBeNull();
+    const reading = view.page.querySelector(".place-reading");
+    expect(reading?.firstElementChild?.className).toBe("today-table today-table--own");
+    expect([...view.page.querySelectorAll("h2")].map((h) => h.textContent)).not.toContain(
+      "osdu-spi-stack",
+    );
+    expect(view.page.querySelectorAll(".today-table")).toHaveLength(1);
+    expect(view.page.querySelector(".place-in-tab")?.nextElementSibling).toBeNull();
     expect(view.page.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
   } finally {
     await view.done();
@@ -591,19 +601,19 @@ it("does not draw the stack heading or an empty table", async () => {
   reading.items = [];
   const view = await renderRecorded(body);
   try {
-    expect(view.page.querySelector(".today-table-own")).toBeNull();
-    expect(view.page.querySelector(".today-table")).toBeNull();
+    expect(view.page.querySelector(".today-table, .today-calm")).toBeNull();
   } finally {
     await view.done();
   }
 });
 
-it("draws core result parts in their tones and old plain strings unchanged", async () => {
+it("draws the chip's reason parts in their tones, old plain strings unchanged, and no old line or last run", async () => {
   const body = mixedSnapshot(mixed);
   const environment = body.briefing.environment;
   environment.status = {
     state: "idle",
     label: "Idle",
+    length: "2\u00a0h",
     reason: "last: failed, green 11:30",
     reasonParts: ["last: failed, ", { text: "green", tone: "ok" }, " 11:30"],
   };
@@ -618,38 +628,102 @@ it("draws core result parts in their tones and old plain strings unchanged", asy
   };
   const view = await renderRecorded(body);
   try {
-    expect(view.page.querySelector(".env-why")?.textContent).toBe("last: failed, green 11:30");
-    expect(view.page.querySelector(".env-line")?.textContent).toBe("smoke failed today");
-    expect(view.page.querySelector(".env-last")?.textContent).toBe("‹ Refresh running");
-    expect(view.page.querySelector(".env-why .env-result-word")?.getAttribute("data-tone")).toBe(
-      "ok",
-    );
-    expect(view.page.querySelector(".env-line .env-result-word")?.getAttribute("data-tone")).toBe(
-      "bad",
-    );
-    expect(view.page.querySelector(".env-last .env-result-word")?.getAttribute("data-tone")).toBe(
-      "run",
-    );
+    const chip = view.page.querySelector(".env-state");
+    expect(chip?.getAttribute("data-state")).toBe("idle");
+    expect(chip?.textContent).toBe("Idle2\u00a0h · last: failed, green 11:30");
+    expect(chip?.querySelector(".env-state-why")?.textContent).toBe(" · last: failed, green 11:30");
+    expect(chip?.querySelector(".env-result-word")?.getAttribute("data-tone")).toBe("ok");
+    expect(view.page.textContent).not.toContain("smoke failed today");
+    expect(view.page.textContent).not.toContain("Refresh running");
+    expect(view.page.querySelector(".env-line, .env-last, .env-why")).toBeNull();
   } finally {
     await view.done();
   }
 
   delete environment.status.reasonParts;
-  delete environment.lineParts;
-  delete lane.last.parts;
   const old = await renderRecorded(body);
   try {
-    expect(old.page.querySelector(".env-why")?.textContent).toBe("last: failed, green 11:30");
-    expect(old.page.querySelector(".env-line")?.textContent).toBe("smoke failed today");
-    const oldLast = [...old.page.querySelectorAll<HTMLElement>(".env-last")].find(
-      ({ textContent }) => textContent === "‹ Refresh running",
-    );
-    expect(oldLast).not.toBeUndefined();
-    expect(old.page.querySelector(".env-why .env-result-word")).toBeNull();
-    expect(old.page.querySelector(".env-line .env-result-word")).toBeNull();
-    expect(oldLast?.querySelector(".env-result-word")).toBeNull();
+    const why = old.page.querySelector(".env-state-why");
+    expect(why?.textContent).toBe(" · last: failed, green 11:30");
+    expect(why?.querySelector(".env-result-word")).toBeNull();
   } finally {
     await old.done();
+  }
+});
+
+it.each([
+  ["idle", "Idle"],
+  ["in-use", "In use"],
+  ["maintenance", "In maintenance"],
+  ["unknown", "Usage unknown"],
+] as const)("draws the %s chip with its dot, label and length", async (state, label) => {
+  const body = mixedSnapshot(mixed);
+  body.briefing.environment.status = { state, label, length: "4\u00a0min" };
+  const view = await renderRecorded(body);
+  try {
+    const chip = view.page.querySelector<HTMLElement>(".env-state");
+    expect(chip?.dataset.state).toBe(state);
+    expect(chip?.querySelector(".env-state-label")?.textContent).toBe(label);
+    expect(chip?.querySelector(".env-state-length")?.textContent).toBe("4\u00a0min");
+    expect(chip?.querySelector(".env-state-why")).toBeNull();
+    expect(chip?.querySelector("i")).not.toBeNull();
+  } finally {
+    await view.done();
+  }
+});
+
+it("draws Up and Last reset after the chip, with their titles on hover and their tones", async () => {
+  const body = mixedSnapshot(mixed);
+  const env = body.briefing.environment;
+  const since = "2026-11-06T04:20:16.000Z";
+  env.up = { text: "Up 98%", title: `Out of maintenance 98% · up since ${since}` };
+  env.lastReset = { text: "Last reset 9 d", title: "Reset green", tone: "late" };
+  const view = await renderRecorded(body);
+  try {
+    const group = view.page.querySelector(".place-tab-actions .env-status-group");
+    if (!group) throw new Error("Missing the title line's status group");
+    expect([...group.children].map((child) => child.className)).toEqual([
+      "env-state",
+      "env-up",
+      "env-sep",
+      "env-last-reset",
+    ]);
+    const up = group.querySelector<HTMLElement>(".env-up");
+    expect(up?.textContent).toBe("Up 98%");
+    expect(up?.title).toMatch(/^Out of maintenance 98% · up since /);
+    expect(up?.title).not.toContain(since);
+    expect(up?.dataset.notRead).toBeUndefined();
+    expect(up?.querySelector("svg")).toBeNull();
+    const reset = group.querySelector<HTMLElement>(".env-last-reset");
+    expect(reset?.textContent).toBe("Last reset 9 d");
+    expect(reset?.title).toBe("Reset green");
+    expect(reset?.dataset.tone).toBe("late");
+  } finally {
+    await view.done();
+  }
+
+  env.up = { text: "Up", notRead: true };
+  env.lastReset = { text: "Last reset failed 4 d", tone: "bad" };
+  const unread = await renderRecorded(body);
+  try {
+    const up = unread.page.querySelector<HTMLElement>(".env-up");
+    expect(up?.textContent).toBe("Up");
+    expect(up?.hasAttribute("title")).toBe(false);
+    expect(up?.dataset.notRead).toBe("true");
+    expect(up?.querySelector("svg")).not.toBeNull();
+    expect(unread.page.querySelector<HTMLElement>(".env-last-reset")?.dataset.tone).toBe("bad");
+  } finally {
+    await unread.done();
+  }
+
+  delete env.up;
+  delete env.lastReset;
+  const neither = await renderRecorded(body);
+  try {
+    expect(neither.page.querySelector(".env-up, .env-sep, .env-last-reset")).toBeNull();
+    expect(neither.page.querySelector(".env-status-group .env-state")).not.toBeNull();
+  } finally {
+    await neither.done();
   }
 });
 
@@ -668,6 +742,21 @@ it.each([
     const pill = view.page.querySelector(".env-repository-name");
     expect(pill?.textContent).toBe(repository.name);
     expect(pill?.querySelector(".env-repository-dot")?.getAttribute("data-tone")).toBe(dot);
+  } finally {
+    await view.done();
+  }
+});
+
+it("draws a fresh item the Stack table holds once, on its row, not again in the place's new list", async () => {
+  const body = mixedSnapshot(mixed);
+  const id = "approvals:Azure/osdu-spi-stack";
+  const place = body.briefing.places?.find((row) => row.place === "environment");
+  if (!place) throw new Error("Mixed snapshot needs the environment place");
+  place.fresh.itemIds = [id];
+  const view = await renderRecorded(body);
+  try {
+    expect(view.page.querySelector(`.yours-row[data-item-id='${id}']`)).not.toBeNull();
+    expect(view.page.querySelector(".place-fresh-items")).toBeNull();
   } finally {
     await view.done();
   }
@@ -717,7 +806,7 @@ it("draws a Reset row only when core sends the Reset lane", async () => {
   }
 });
 
-it("summarizes the visible activity and restores focus to its hold and overlap anchors", async () => {
+it("draws every borrow segment alike, with no summary, and restores focus to its hold and borrow anchors", async () => {
   const body = mixedSnapshot(recorded);
   const env = body.briefing.environment;
   const activity = env.activity;
@@ -760,9 +849,14 @@ it("summarizes the visible activity and restores focus to its hold and overlap a
     { id: "holds", label: "Held", events: [hold("past", -25, -23), hold("short", -14, -13)] },
   ];
 
+  activity.segments.splice(5, 0, {
+    start: at(-17),
+    end: at(-16),
+    kind: "estimated",
+    title: "legal",
+  });
+  activity.segments[6] = { start: at(-16), end: at(-14), kind: "idle" };
   const shown = await renderRecorded(body);
-  const summary = (page: Element) =>
-    page.querySelector(".env-activity-summary")?.textContent?.replaceAll("\u00a0", " ");
   const legend = (page: Element) =>
     [...page.querySelectorAll("[data-legend]")].map((mark) => mark.textContent);
   const anchor = (selector: string) => {
@@ -771,16 +865,16 @@ it("summarizes the visible activity and restores focus to its hold and overlap a
     return element;
   };
   try {
-    expect(summary(shown.page)).toBe(
-      "3 borrows · ≈2 h borrowed · 2 h maintenance · 20 h idle · 30 min fork overlap",
-    );
-    expect(legend(shown.page)).toEqual([
-      "green",
-      "failed",
+    expect(shown.page.querySelector(".env-activity-summary")).toBeNull();
+    expect(legend(shown.page)).toEqual(["green", "failed", "borrowed", "maintenance"]);
+    const marks = [...shown.page.querySelectorAll<HTMLElement>(".env-activity [data-mark]")];
+    expect(marks.map((mark) => mark.dataset.mark)).toEqual([
       "borrowed",
-      "end estimated",
+      "borrowed",
+      "borrowed",
+      "borrowed",
       "maintenance",
-      "fork overlap",
+      "maintenance",
     ]);
     expect(
       [...shown.page.querySelectorAll(".env-idle-label")].map((label) =>
@@ -794,27 +888,21 @@ it("summarizes the visible activity and restores focus to its hold and overlap a
     const close = anchor('.popover button[aria-label="Close"]');
     await act(async () => close.click());
     expect(document.activeElement).toBe(past);
-    const overlap = anchor('button[data-mark="overlap"]');
+    const overlap = anchor(`button[data-mark="borrowed"][aria-label^="indexer × search"]`);
     await act(async () => overlap.click());
     expect(shown.page.querySelector(".popover h3")?.textContent).toBe("indexer × search");
     await act(async () =>
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
     );
     expect(document.activeElement).toBe(overlap);
+    const estimated = shown.page.querySelector<HTMLElement>('[data-borrow="3"]');
+    expect(estimated?.getAttributeNames().filter((name) => /estimated|tick/.test(name))).toEqual(
+      [],
+    );
+    expect(estimated?.className).toBe("env-borrow");
+    expect(Number.parseFloat(estimated?.style.width ?? "0")).toBeGreaterThan(0);
   } finally {
     await shown.done();
-  }
-
-  estimate.start = at(-25);
-  estimate.end = at(-24);
-  const measured = await renderRecorded(body);
-  try {
-    expect(summary(measured.page)).toBe(
-      "2 borrows · 2 h borrowed · 2 h maintenance · 20 h idle · 30 min fork overlap",
-    );
-    expect(legend(measured.page)).not.toContain("end estimated");
-  } finally {
-    await measured.done();
   }
 
   env.lanes = [];
@@ -822,7 +910,7 @@ it("summarizes the visible activity and restores focus to its hold and overlap a
   activity.segments = [{ start: at(-24), end: at(0), kind: "idle" }];
   const idle = await renderRecorded(body);
   try {
-    expect(summary(idle.page)).toBe("24 h idle");
+    expect(idle.page.querySelector(".env-activity [data-mark]")).toBeNull();
     expect(legend(idle.page)).toEqual([]);
   } finally {
     await idle.done();

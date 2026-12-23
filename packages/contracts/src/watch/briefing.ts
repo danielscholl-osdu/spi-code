@@ -154,7 +154,7 @@ export const EnvLaneSchema = z.strictObject({
   events: z.array(EnvEventSchema),
   /** When the workflow runs, from its cron in the app's zone; absent when its file was not read. */
   cadence: z.string().optional(),
-  /** The newest run before the 24-hour range, for a lane with none in it; late puts the note in the warning tone. */
+  /** No longer sent: a lane shows only its range. Kept so an older snapshot still parses. */
   last: z
     .strictObject({
       text: z.string(),
@@ -178,7 +178,9 @@ export const EnvLaneSchema = z.strictObject({
     .optional(),
   /** Scheduled slots in the range that no scheduled run answered. */
   missed: z.array(ObservedAtSchema).optional(),
-  /** Upgrade only: the next version and the one release PR it waits on, when a whole read proves it. */
+  /** Upgrade only, at now with no PR paired: a released version the environment has not adopted. */
+  pending: z.string().optional(),
+  /** Upgrade only: the next version and the one release or version bump PR it waits on, when a whole read proves it. */
   next: z
     .strictObject({
       version: z.string(),
@@ -207,6 +209,7 @@ const EnvStatusSchema = z.strictObject({
   state: z.enum(["maintenance", "in-use", "unknown", "idle"]),
   label: z.string(),
   length: z.string().optional(),
+  /** Drawn inside the state chip: the run in flight and its step, or the forks not read. */
   reason: z.string().optional(),
   reasonParts: EnvTextPartsSchema.optional(),
   live: z.array(z.strictObject({ fork: z.string(), id: z.string() })).optional(),
@@ -262,6 +265,8 @@ const EnvWordsSchema = z.strictObject({
   none: z.string(),
   noneDay: z.string(),
   upstream: z.string(),
+  /** The 7-day view's one row of borrows per day. */
+  borrowsRow: z.string().optional(),
   /** A run's result: green, failed, cancelled, running. */
   states: z.strictObject({
     ok: z.string(),
@@ -277,6 +282,8 @@ export const EnvironmentSchema = z.strictObject({
   facts: z.array(BriefFactSchema),
   /** Positive proof that this sweep read osdu-spi-stack and the environment with no own work. */
   ownEmpty: z.literal(true).optional(),
+  /** On the same proof, with only osdu-spi-stack's open issues that carry no item: how many. */
+  ownIssues: z.number().int().positive().optional(),
   /** Whether the last lifecycle reading proves the stack deployable; no while a run is in flight or maintenance is set. */
   deployable: z.enum(["yes", "no", "unknown"]),
   lanes: z.array(EnvLaneSchema),
@@ -288,6 +295,23 @@ export const EnvironmentSchema = z.strictObject({
   status: EnvStatusSchema.optional(),
   /** The running version, drawn beside the stack repository's name. */
   version: z.string().optional(),
+  /** "Up 98%": the share of the history window out of maintenance; notRead when a day of holds was not read. */
+  up: z
+    .strictObject({
+      text: z.string(),
+      title: z.string().optional(),
+      notRead: z.literal(true).optional(),
+    })
+    .optional(),
+  /** "Last reset 4 d": the newest reset's age, late past the reset cadence, bad when it failed. */
+  lastReset: z
+    .strictObject({
+      text: z.string(),
+      title: z.string().optional(),
+      tone: z.enum(["late", "bad"]).optional(),
+    })
+    .optional(),
+  /** Superseded by up and the timeline; kept so an older snapshot still parses. */
   line: z.string().optional(),
   lineParts: EnvTextPartsSchema.optional(),
   borrows: z.array(EnvBorrowSchema).optional(),

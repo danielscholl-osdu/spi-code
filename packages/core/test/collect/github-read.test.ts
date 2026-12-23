@@ -22,6 +22,7 @@ import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, Gh, type GqlError, GraphqlBudget } from "../../src/forge.js";
 import { buildModel } from "../../src/model/index.js";
 import { sweepReadProgress } from "../../src/sweep/sweeper.js";
+import deploymentsCapture from "../fixtures/deployments-inactive-1223.json";
 import rolloutCapture from "../fixtures/rollout-fork-missing-marker.json";
 
 const now = "2026-11-05T07:00:00.000Z";
@@ -951,7 +952,7 @@ it.each([
     const query = buildQueries(one).at(-1);
     expect(query).toContain("pageInfo { hasNextPage }");
     expect(query).toContain(
-      "nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } }",
+      "nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } statuses(first: 4) { nodes { state createdAt } } }",
     );
     await replay([response(repos, 1, 99), response({ r_fork0: fork }, 1, 98)], async (exec) => {
       const { facts } = await readGithub(
@@ -981,6 +982,56 @@ it.each([
       } else {
         expect(deployments).toEqual([]);
       }
+    });
+  },
+);
+
+it.each([
+  { statuses: "read", connection: deploymentsCapture },
+  {
+    statuses: "missing",
+    connection: {
+      ...deploymentsCapture,
+      nodes: deploymentsCapture.nodes.map((node) => ({ ...node, statuses: null })),
+    },
+  },
+])(
+  "reads an inactive deployment's end from its statuses when they are $statuses",
+  async ({ statuses, connection }) => {
+    const one = context(1);
+    const fork = {
+      nameWithOwner: "example/fork0",
+      url: "https://github.com/example/fork0",
+      deployments: connection,
+    };
+    const repos = {
+      ...base,
+      r_template: { ...base.r_template, url: `https://github.com/${TEMPLATE_REPO}` },
+      r_stack: { ...base.r_stack, url: `https://github.com/${STACK_REPO}` },
+    };
+    await replay([response(repos, 1, 99), response({ r_fork0: fork }, 1, 98)], async (exec) => {
+      const { facts } = await readGithub(
+        new Gh(exec, undefined, new GraphqlBudget(clock)),
+        one,
+        parseGithub,
+      );
+      const decoded = factsSchema.parse({ ...emptyFacts(), github: { data: facts } });
+      const deployments =
+        buildModel(decoded, clock.now(), {}, one).forkDeployments[0]?.deployments ?? [];
+      const ends = deployments.map(({ state, endState, endedAt }) => ({
+        state,
+        endState,
+        endedAt,
+      }));
+      expect(ends).toEqual(
+        statuses === "read"
+          ? [
+              { state: "SUCCESS", endState: undefined, endedAt: undefined },
+              { state: "INACTIVE", endState: "SUCCESS", endedAt: "2026-12-22T20:21:18Z" },
+              { state: "INACTIVE", endState: "SUCCESS", endedAt: "2026-12-18T15:39:06Z" },
+            ]
+          : deployments.map(({ state }) => ({ state, endState: undefined, endedAt: undefined })),
+      );
     });
   },
 );

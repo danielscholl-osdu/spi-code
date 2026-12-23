@@ -88,7 +88,7 @@ export const VIEW_SURFACES = [
     name: "Environment",
     route: "today/stack",
     place: "Today",
-    selector: '.today .environment .env-status[data-state="in-use"] ~ .env-day .env-borrow',
+    selector: '.today .environment:has(.env-state[data-state="in-use"]) .env-day .env-borrow',
 
     designSection: "The window / Places",
     qualified: false,

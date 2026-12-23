@@ -183,13 +183,19 @@ export function programPrRow(prClass: PrClass, title: string) {
   const version =
     prClass === "release"
       ? /\brelease\s+v?(\d+(?:\.\d+)+(?:[-+][\dA-Za-z.-]+)?)/i.exec(title)?.[1]
-      : undefined;
+      : prClass === "bump"
+        ? /\bto\s+(v?\d+\.\d+\.\d+)\b/i.exec(title)?.[1]
+        : undefined;
   return {
     what:
       prClass === "release"
         ? version
           ? `Release ${version}`
           : "Release PR"
+        : prClass === "bump"
+          ? version
+            ? `Upgrade to ${version.startsWith("v") ? version : `v${version}`}`
+            : "Version bump PR"
         : prClass === "dependabot"
           ? "Dependabot PR"
           : "Other PR",
@@ -1486,7 +1492,9 @@ function bumpItem(
   return {
     id: `bump:${pr.number}`,
     kind: "bump",
-    rung: 2,
+    prClass: "bump",
+    prTitle: pr.title,
+    rung: 1,
     scope: "Environment",
     text: `env bump to ${version} is open; merging it starts env-upgrade${stack.inflight ? " (wait for the run in flight)" : ""}`,
     since: pr.createdAt,

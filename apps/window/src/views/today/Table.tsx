@@ -611,7 +611,7 @@ export function TodayTable({
   station,
   calm,
   home,
-  heading,
+  hideEmpty = false,
   notes,
   own,
   more,
@@ -622,8 +622,8 @@ export function TodayTable({
   /** What an empty Yours says; null says nothing, and leaving it out says what the read allows. */
   calm?: string | null;
   home?: ProgramHome | undefined;
-  /** A program repository's table has this section heading when it has rows. */
-  heading?: string | undefined;
+  /** Draw nothing when no section holds a row and calm is null. */
+  hideEmpty?: boolean;
   /** What To do could not read, under its rows. */
   notes?: ReactNode;
   /** Every row is this repository's own: no Where column and no link to the tab it sits on. */
@@ -703,8 +703,8 @@ export function TodayTable({
     { id: "history", held: ran.length > 0 },
   ];
   const first = drawn.find(({ held }) => held)?.id;
-  if (heading && !first && calm == null) return null;
-  const rendered = (
+  if (hideEmpty && !first && calm == null) return null;
+  return (
     <div ref={table} className={own ? "today-table today-table--own" : "today-table"}>
       {lines && shown.length === 0 && !isDoorFilter(station) && <YoursCalm calm={calm} />}
       {SECTIONS.map(({ id, label }) => {
@@ -765,13 +765,5 @@ export function TodayTable({
         </Section>
       )}
     </div>
-  );
-  return heading ? (
-    <section className="today-table-own" aria-label={heading}>
-      <h2>{heading}</h2>
-      {rendered}
-    </section>
-  ) : (
-    rendered
   );
 }

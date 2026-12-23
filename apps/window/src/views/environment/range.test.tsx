@@ -11,7 +11,7 @@ import { createWatchStore } from "../../store/watch.js";
 import Today from "../today/index.js";
 import { activityView } from "./activity.js";
 import { missedIn, rangeOf, within } from "./range.js";
-import { fixed, pctOf } from "./timeline.js";
+import { fixed, pctOf, span } from "./timeline.js";
 
 vi.hoisted(() => {
   process.env.TZ = "UTC";
@@ -37,11 +37,12 @@ function Routed({ store }: { store: ReturnType<typeof createWatchStore> }) {
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+let store: ReturnType<typeof createWatchStore>;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: to });
   window.location.hash = "#today/stack";
-  const store = createWatchStore(vi.fn());
+  store = createWatchStore(vi.fn());
   store.setState({ snapshot: { cursor: body.cursor, body } });
   container = document.createElement("div");
   document.body.append(container);
@@ -70,18 +71,6 @@ const button = (text: string) =>
   );
 const title = () => container.querySelector(".env-day h3")?.textContent;
 
-function minutes(text: string) {
-  let total = 0;
-  for (const [, n, unit] of text.matchAll(/(\d+)\s(d|h|min)/g))
-    total += Number(n) * (unit === "d" ? 1440 : unit === "h" ? 60 : 1);
-  return total;
-}
-/** Borrowed, maintenance and idle as the summary line says them, in minutes. */
-const summed = () =>
-  [...container.querySelectorAll<HTMLElement>(".env-activity-summary [data-part]")]
-    .filter(({ dataset }) => ["borrowed", "maintenance", "idle"].includes(dataset.part ?? ""))
-    .reduce((sum, part) => sum + minutes(part.textContent?.replaceAll(" ", " ") ?? ""), 0);
-
 const segment = env.activity?.segments.find(
   ({ kind, start }) =>
     kind === "borrowed" && Date.parse(start) > dayStart + 3_600_000 && start.startsWith(DAY),
@@ -90,23 +79,22 @@ const width = () => find(`[data-opens="activity~${segment?.start}"]`).style.widt
 const share = (from: number, end: number) =>
   `${fixed(pctOf(Date.parse(segment?.end ?? ""), from, end) - pctOf(Date.parse(segment?.start ?? ""), from, end))}%`;
 
-it("switches ranges and opens a day, and the summary and bars follow the range", async () => {
+it("switches ranges and opens a day, and the bars follow the range", async () => {
   if (!segment) throw new Error("The recorded week needs a borrow on 3 Nov");
   const from = Date.parse(env.from);
   expect(title()).toBe("Last 24 hours");
-  expect(summed()).toBe(1440);
+  expect(container.querySelector(".env-activity-summary")).toBeNull();
   expect(container.querySelector(`[data-opens="activity~${segment.start}"]`)).toBeNull();
 
   await button("7 days");
   expect(title()).toBe("Last 7 days");
-  expect(summed()).toBe(Math.round((to - from) / 60_000));
   expect(width()).toBe(share(from, to));
 
   await click(`.env-day-heading[data-day="${DAY}"]`);
   expect(title()).toBe("Tuesday 3 Nov");
-  expect(summed()).toBe(1440);
   expect(width()).toBe(share(dayStart, dayStart + 86_400_000));
   expect(document.activeElement).toBe(find(".env-back"));
+  expect(find(".env-range-title").firstElementChild).toBe(find(".env-back"));
 
   await click(".env-back");
   expect(title()).toBe("Last 7 days");
@@ -114,10 +102,7 @@ it("switches ranges and opens a day, and the summary and bars follow the range",
 
   await click(`.env-pill[data-day="2026-11-01"]`);
   expect(title()).toBe("Sunday 1 Nov");
-  expect(summed()).toBe(1440);
-  expect(find('[data-lane="refresh"] .env-last').textContent).toBe(
-    "‹ v0.33.2 · Fri 30 Oct · green",
-  );
+  expect(container.querySelector('[data-lane="refresh"] .env-last')).toBeNull();
 });
 
 it("starts at 24 h each time the place opens", async () => {
@@ -129,23 +114,55 @@ it("starts at 24 h each time the place opens", async () => {
   expect(find('.env-range button[aria-pressed="true"]').textContent).toBe("24 h");
 });
 
-it("shows five forks until all are asked for, and counts only days with borrows", async () => {
+it("draws one Borrows row for the week: each day's borrows and failures, opening the day", async () => {
   await button("7 days");
-  const forks = () => container.querySelectorAll(".env-borrows [data-fork]").length;
-  expect(forks()).toBe(5);
-  await button("All 13 forks");
-  expect(forks()).toBe(13);
-  const pills = (day: string) =>
-    [...container.querySelectorAll(`.env-pill[data-day="${day}"]`)].reduce(
-      (sum, pill) => sum + Number.parseInt(pill.textContent ?? "", 10),
-      0,
-    );
-  expect(find(`.env-day-heading[data-day="${DAY}"] small`).textContent).toBe(String(pills(DAY)));
-  expect(pills(DAY)).toBeGreaterThan(0);
+  expect(container.querySelector(".env-borrows [data-fork]")).toBeNull();
+  expect(container.querySelector(".env-more")).toBeNull();
+  const row = find(".env-borrow-days");
+  expect(row.previousElementSibling?.matches(".env-activity")).toBe(true);
+  expect(find(".env-borrow-days .env-lane-label").textContent).toBe(
+    env.words?.borrowsRow ?? "Borrows",
+  );
+  const inDay = (day: string) => {
+    const start = Date.parse(env.days?.find(({ day: key }) => key === day)?.from ?? "");
+    const next = env.days?.[(env.days?.findIndex(({ day: key }) => key === day) ?? 0) + 1]?.from;
+    const end = Date.parse(next ?? env.to);
+    return (env.borrows ?? []).filter(({ start: at }) => {
+      const t = Date.parse(at);
+      return t >= start && t < end;
+    });
+  };
+  const own = inDay(DAY);
+  const pill = find(`.env-borrow-days .env-pill[data-day="${DAY}"]`);
+  expect(Number(pill.firstChild?.textContent)).toBe(own.length);
+  const failed = own.filter(({ result }) => result === "failed").length;
+  expect(pill.querySelector("small")?.textContent ?? null).toBe(failed ? `${failed} \u2715` : null);
+  expect(pill.title.startsWith(`${new Set(own.map(({ fork }) => fork)).size} forks`)).toBe(true);
+  expect(container.querySelectorAll(`.env-pill[data-day="${DAY}"]`)).toHaveLength(1);
   expect(container.querySelector('.env-pill[data-day="2026-11-06"]')).toBeNull();
-  expect(container.querySelector('.env-day-heading[data-day="2026-11-06"] small')).toBeNull();
-  await button("Fewer forks");
-  expect(forks()).toBe(5);
+  expect(container.querySelector(".env-day-heading small")).toBeNull();
+  await act(async () => pill.click());
+  expect(title()).toBe("Tuesday 3 Nov");
+});
+
+it("counts a day's failures in red and names each failing fork once, with how often", async () => {
+  const failing = structuredClone(env);
+  const day = failing.days?.find(({ day: key }) => key === DAY);
+  if (!day) throw new Error("The recorded week has 3 Nov");
+  const at = (minutes: number) => new Date(Date.parse(day.from) + minutes * 60_000).toISOString();
+  failing.borrows = [
+    { id: "a", fork: "indexer", result: "failed", start: at(60), end: at(70), links: [] },
+    { id: "b", fork: "indexer", result: "failed", start: at(90), end: at(95), links: [] },
+    { id: "c", fork: "legal", result: "green", start: at(100), end: at(110), links: [] },
+  ];
+  const next = mixedSnapshot(recorded);
+  next.briefing.environment = failing;
+  await act(async () => store.setState({ snapshot: { cursor: body.cursor + 1, body: next } }));
+  await button("7 days");
+  const pill = find(`.env-borrow-days .env-pill[data-day="${DAY}"]`);
+  expect(pill.firstChild?.textContent).toBe("3");
+  expect(pill.querySelector("small")?.textContent).toBe("2 \u2715");
+  expect(pill.title).toBe("2 forks \u00b7 failed: indexer \u00d72");
 });
 
 it("draws and opens the days core projected, whatever the window's own zone", async () => {
@@ -159,9 +176,7 @@ it("draws and opens the days core projected, whatever the window's own zone", as
     expect(headings.at(-2)?.firstChild?.textContent).toBe("Thu 5");
     await click('.env-day-heading[data-day="2026-11-05"]');
     expect(title()).toBe("Thursday 5 Nov");
-    expect(find('[data-lane="upgrade"] .env-last').textContent).toBe(
-      "‹ v0.35.3 · Wed 4 Nov · green",
-    );
+    expect(container.querySelector('[data-lane="upgrade"] .env-last')).toBeNull();
   } finally {
     process.env.TZ = "UTC";
   }
@@ -187,19 +202,10 @@ it("gives a day what starts in it, never what starts at the next midnight", () =
   expect([missedIn(smoke, nov6, to), legend(nov6)]).toEqual([[midnight], true]);
 });
 
-it("adds the summary's parts up to the range's own rounded minutes", () => {
-  const start = to - 75_000;
-  const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
-  const short = structuredClone(env);
-  if (!short.activity) throw new Error("The recorded week needs an activity row");
-  short.borrows = [];
-  short.activity.segments = [
-    { kind: "borrowed", start: at(0), end: at(20), title: "search" },
-    { kind: "maintenance", start: at(20), end: at(50) },
-    { kind: "idle", start: at(50), end: at(75) },
-  ];
-  const parts = activityView(short, start, to)
-    ?.summary.filter(({ part }) => ["borrowed", "maintenance", "idle"].includes(part))
-    .map(({ part, text }) => [part, minutes(text)]);
-  expect(parts).toEqual([["maintenance", 1]]);
+it("reads a length as whole minutes, so 10 h 59.6 min is 11 h, never 10 h 60 min", () => {
+  const minute = 60_000;
+  expect(span(10 * 60 * minute + 59.6 * minute)).toBe("11\u00a0h");
+  expect(span(59.6 * minute)).toBe("1\u00a0h");
+  expect(span(47 * 60 * minute + 59.7 * minute)).toBe("2\u00a0d");
+  expect(span(5 * 60 * minute + 24 * minute)).toBe("5\u00a0h 24\u00a0min");
 });

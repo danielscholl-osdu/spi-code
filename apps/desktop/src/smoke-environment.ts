@@ -7,11 +7,15 @@ import { type ProgramPrGate, type ViewSnapshot, ViewSnapshotSchema } from "@spi-
 
 export const SMOKE_TIME_ZONE = "America/Chicago";
 
-export const ENVIRONMENT_LIVE = '.environment .env-status[data-state="in-use"] button';
+export const ENVIRONMENT_STATE = ".environment .place-tab-actions .env-state";
+/** The title line's group: the state chip, Up and Last reset. */
+export const ENVIRONMENT_STATUS = ".environment .place-tab-actions .env-status-group";
+export const ENVIRONMENT_LIVE = `${ENVIRONMENT_STATE}[data-state="in-use"] button`;
 export const ENVIRONMENT_BORROW = '.environment .popover[data-selection^="borrow~"]';
 export const ENVIRONMENT_LINK = `${ENVIRONMENT_BORROW} [data-kind="deploy"]`;
 export const ENVIRONMENT_ACTIVITY = ".environment .env-activity";
-export const ENVIRONMENT_OVERLAP = `${ENVIRONMENT_ACTIVITY} button[data-mark="overlap"]`;
+/** The scene's overlap segment, which draws as borrowed like every other borrow. */
+export const ENVIRONMENT_OVERLAP = `${ENVIRONMENT_ACTIVITY} button[data-mark="borrowed"][aria-label^="indexer × search"]`;
 export const ENVIRONMENT_HOLD = `${ENVIRONMENT_ACTIVITY} button[data-mark="maintenance"]`;
 export const ENVIRONMENT_RUN = ".environment .env-event[data-by-hand]";
 export const ENVIRONMENT_WEEK = ".environment .env-range button:last-child";
@@ -48,19 +52,16 @@ export const ENVIRONMENT_INSIDE_NOW = `(() => {
     marks.every((mark) => mark.getBoundingClientRect().right <= now + 0.5);
 })()`;
 
-const UPGRADE_LAST = '.environment [data-lane="upgrade"] .env-last';
+const UPGRADE = '.environment [data-lane="upgrade"]';
 
-/** The opened day before today reads Upgrade's last run as core sent it for that day. */
+/** The opened day before today draws Upgrade's runs only: no last run, next pill or pending words. */
 export function environmentYesterdayUpgrade(source: ViewSnapshot): string {
-  const env = source.briefing.environment;
-  const day = env.days?.at(-2)?.from;
-  const last = env.lanes
-    .find(({ id }) => id === "upgrade")
-    ?.lasts?.find(({ from }) => from === day)?.text;
-  if (!last) throw new Error("The Environment smoke scene needs an Upgrade run before yesterday");
+  const upgrade = source.briefing.environment.lanes.find(({ id }) => id === "upgrade");
+  if (!upgrade?.next) throw new Error("The Environment smoke scene needs Upgrade's next release");
   return `(() => {
-  const text = document.querySelector(${JSON.stringify(UPGRADE_LAST)})?.textContent;
-  return text === ${JSON.stringify(`\u2039 ${last}`)} || text;
+  const lane = document.querySelector(${JSON.stringify(UPGRADE)});
+  const extra = lane?.querySelector(".env-last, .env-next, .env-pending");
+  return (!!lane && !extra) || (extra?.textContent ?? "no Upgrade lane");
 })()`;
 }
 
@@ -115,11 +116,11 @@ export function smokeEnvironment(source: ViewSnapshot): ViewSnapshot {
     },
     ...(env.borrows ?? []),
   ];
-  const result = env.lineParts?.findIndex((part) => typeof part !== "string") ?? -1;
-  if (result < 0 || !env.lineParts)
-    throw new Error("The Environment smoke scene needs a toned smoke result");
-  env.lineParts = [...env.lineParts.slice(0, result), { text: "running", tone: "run" }];
-  env.line = env.lineParts.map((part) => (typeof part === "string" ? part : part.text)).join("");
+  env.lastReset = {
+    text: "Last reset 15\u00a0d",
+    title: "Thu 22 Oct \u00b7 cancelled",
+    tone: "late",
+  };
   // The recorded range ends in idle time. Put the synthetic borrows into that gap.
   const segments = env.activity?.segments;
   const last = segments?.at(-1);
@@ -197,44 +198,23 @@ function stackRows(body: ViewSnapshot) {
   ];
 }
 
-export const ENVIRONMENT_STACK = '.environment [data-lane="reset"] .env-last';
+export const ENVIRONMENT_STACK = `${ENVIRONMENT_STATUS} .env-last-reset`;
 
-/** An overdue Reset, a waiting Upgrade and a by-hand smoke after a missed nightly. */
+/** A Reset lane, a waiting Upgrade and a by-hand smoke after a missed nightly. */
 function stackLanes(env: ViewSnapshot["briefing"]["environment"]) {
   const to = Date.parse(env.to);
   const at = (hours: number) => new Date(to - hours * 3_600_000).toISOString();
   const refresh = env.lanes.findIndex(({ id }) => id === "refresh");
-  const text = "Thu 22 Oct \u00b7 cancelled";
-  const late = {
-    text,
-    parts: ["Thu 22 Oct \u00b7 ", { text: "cancelled", tone: "neutral" as const }],
-    note: "15 days ago",
-    late: true as const,
-  };
-  const days = (env.days ?? []).map(({ from }, index, all) => ({
-    from,
-    to: all[index + 1]?.from ?? env.to,
-    text,
-  }));
   const reset = {
     id: "reset",
     label: "Reset",
     events: [],
-    cadence: "by hand, weekly",
-    last: late,
-    lasts: [
-      { from: env.from, to: env.to, ...late },
-      ...days.map((day) => (day.to === env.to ? { ...day, ...late } : day)),
-    ],
   } satisfies ViewSnapshot["briefing"]["environment"]["lanes"][number];
   const existing = env.lanes.findIndex(({ id }) => id === "reset");
   if (existing >= 0) env.lanes.splice(existing, 1, reset);
   else env.lanes.splice(refresh + 1, 0, reset);
   const upgrade = env.lanes.find(({ id }) => id === "upgrade");
-  if (!upgrade?.last) throw new Error("The Environment smoke scene needs an empty Upgrade lane");
-  const note = "v0.35.4 not adopted";
-  upgrade.last.note = note;
-  for (const last of upgrade.lasts ?? []) if (last.to === env.to) last.note = note;
+  if (!upgrade) throw new Error("The Environment smoke scene needs an Upgrade lane");
   upgrade.next = {
     version: "2.2.0",
     pr: { number: 529, url: `https://github.com/${STACK_REPO}/pull/529` },

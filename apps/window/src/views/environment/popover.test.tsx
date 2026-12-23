@@ -345,7 +345,7 @@ it.each(["Escape", "Close"])(
       live: [{ fork: "indexer", id: "indexer:live" }],
     };
     await render(body);
-    const opener = container.querySelector<HTMLButtonElement>(".env-status button");
+    const opener = container.querySelector<HTMLButtonElement>(".env-state button");
     if (!opener) throw new Error("Missing live borrow");
     opener.focus();
     await act(async () => opener.click());

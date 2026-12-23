@@ -208,10 +208,10 @@ describe("a reset in flight", () => {
     expect(JSON.stringify(briefing)).not.toMatch(/re-dispatch/i);
   });
 
-  test("the Environment place names it and its current job, even when an earlier run set maintenance", () => {
+  test("the Environment place names it and its current step, even when an earlier run set maintenance", () => {
     expect(project(withResets([runningReset()])).env.status).toMatchObject({
       state: "maintenance",
-      reason: `Reset running since ${at(0)}, at teardown`,
+      reason: "Reset at teardown",
     });
     const facts = withResets([runningReset()]);
     const [refresh] = lifecycle(facts).refresh;
@@ -228,7 +228,7 @@ describe("a reset in flight", () => {
     ];
     const { model, env } = project(facts);
     expect(model.stack.maintenance.run?.kind).toBe("refresh");
-    expect(env.status?.reason).toBe(`Reset running since ${at(0)}, at teardown`);
+    expect(env.status?.reason).toBe("Reset at teardown");
   });
 
   test.each([
@@ -247,8 +247,7 @@ describe("a reset in flight", () => {
     ];
     const { model, env } = project(facts);
     expect(model.stack.inflight?.run.kind).toBe(kind);
-    if (kind === "reset")
-      expect(env.status?.reason).toBe(`Reset running since ${at(0)}, at teardown`);
+    if (kind === "reset") expect(env.status?.reason).toBe("Reset at teardown");
     lifecycle(facts).reset = [reset(undefined, { status: "queued" })];
     if (status === "queued")
       expect(project(facts).model.stack.inflight?.run.kind).toBe(seconds > 0 ? "upgrade" : "reset");
@@ -263,7 +262,7 @@ describe("a reset in flight", () => {
     (status, word) => {
       const { model, env } = project(stuck([reset(undefined, { status, createdAt: at(300) })]));
       expect(model.stack.deployable.state).toBe("no");
-      expect(env.status?.reason).toBe(`Reset ${word} since ${at(300)}`);
+      expect(env.status?.reason).toBe(`Reset ${word}`);
       for (const action of dispatchActions({ ...hold, kind: "maintenance" }, model.stack, {
         swept: "s",
       }))
@@ -322,8 +321,8 @@ describe("a reset in flight", () => {
         }),
       ]);
     const { items, env } = project(failed());
-    const where = env.status?.reason?.split(", at ")[1];
-    expect(where).toMatch(/^teardown\b.*spi down$/);
+    expect(env.status).not.toHaveProperty("reason");
+    const where = "teardown › spi down";
     const step = `Fix the cause in ${where}, then re-dispatch Reset.`;
     const { lines } = today(failed());
     const line = lines.find(({ members }) => members.some(({ id }) => id === "stack:maintenance"));
@@ -807,11 +806,11 @@ describe("a failed refresh while a run is in flight", () => {
     expect(inspected?.next).toBe(next);
   });
 
-  test("the status names the job the run that set maintenance failed in, and the version stands apart", () => {
+  test("the status leaves the failed run to its Blocked row, and the version stands apart", () => {
     const { model, env, item } = failedItem(failedThen([]));
     const target = model.stack.maintenance.run?.target;
     expect(model.stack.maintenance.run?.id).toBe(900);
-    expect(env.status?.reason).toBe(`Refresh ${target} failed ${at(-60)}, at Wait for Flux`);
+    expect(env.status).not.toHaveProperty("reason");
     expect(item?.title).toBe(`Refresh ${target} failed and holds the environment in maintenance`);
     expect(env.version).toMatch(/^v\d/);
     expect(env.version).toBe(model.stack.running?.version);

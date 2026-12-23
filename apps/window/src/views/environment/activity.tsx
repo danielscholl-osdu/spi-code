@@ -2,24 +2,22 @@
 // SPDX-License-Identifier: MIT
 
 import type { EnvActivitySegment, EnvEvent, Environment } from "@spi-code/contracts";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import type { OpenSelection } from "../../app/navigation.js";
-import { timeUnit } from "../../time.js";
 import { borrowInRange } from "./borrows.js";
 import { missedIn, within } from "./range.js";
 import { eventWhen, fixed, LABEL_PX, pctOf, span, TRACK_MIN_PX } from "./timeline.js";
 
 export const IDLE_LABEL_SHARE = 1 / 8;
-const MINUTE = 60_000;
 
-/** A length the summary adds up with: days and hours keep their minutes. */
-function exact(minutes: number): string | undefined {
-  if (minutes < 2 * 1440) return span(minutes * MINUTE);
-  const rest = minutes % 60;
-  return `${span(Math.floor(minutes / 60) * 60 * MINUTE)}${rest ? ` ${timeUnit(rest, "min")}` : ""}`;
-}
+/** What an older snapshot may still send for a borrow: all of it draws as borrowed. */
+const BORROWED: ReadonlySet<EnvActivitySegment["kind"]> = new Set([
+  "borrowed",
+  "overlap",
+  "estimated",
+]);
 
-export function activityView(env: Environment, from: number, to: number, week?: boolean) {
+export function activityView(env: Environment, from: number, to: number) {
   const { activity } = env;
   if (!activity) return undefined;
   const { words } = activity;
@@ -32,38 +30,6 @@ export function activityView(env: Environment, from: number, to: number, week?: 
     const end = Math.min(to, Date.parse(segment.end));
     return end > start ? [{ segment, start, end }] : [];
   });
-  const totals = { borrowed: 0, maintenance: 0, idle: 0, overlap: 0 };
-  for (const { segment, start, end } of segments) {
-    const { kind } = segment;
-    const length = end - start;
-    if (kind === "overlap") totals.overlap += length;
-    totals[kind === "maintenance" || kind === "idle" ? kind : "borrowed"] += length;
-  }
-  const parts = ["borrowed", "maintenance", "idle"] as const;
-  const minutes = (ms: number) => (ms > 0 ? Math.max(1, Math.round(ms / MINUTE)) : 0);
-  // The parts share the range's rounded minutes, the spare ones going to the largest remainders.
-  const rangeMinutes = Math.round(parts.reduce((sum, part) => sum + totals[part], 0) / MINUTE);
-  const rounded = {
-    borrowed: Math.floor(totals.borrowed / MINUTE),
-    maintenance: Math.floor(totals.maintenance / MINUTE),
-    idle: Math.floor(totals.idle / MINUTE),
-  };
-  let spare = rangeMinutes - parts.reduce((sum, part) => sum + rounded[part], 0);
-  for (const part of [...parts].sort((a, b) => (totals[b] % MINUTE) - (totals[a] % MINUTE)))
-    if (spare-- > 0) rounded[part] += 1;
-  const approximate = borrows.some(({ estimated }) => estimated);
-  const countWord = borrows.length === 1 ? "borrow" : "borrows";
-  const summary: { part: keyof typeof words; text: string }[] = borrows.length
-    ? [{ part: countWord, text: `${borrows.length} ${words[countWord]}` }]
-    : [];
-  for (const part of [...parts, "overlap"] as const) {
-    const length =
-      part === "overlap" ? Math.min(minutes(totals.overlap), rounded.borrowed) : rounded[part];
-    if (length > 0) {
-      const prefix = part === "borrowed" && approximate ? "≈" : "";
-      summary.push({ part, text: `${prefix}${exact(length)} ${words[part]}` });
-    }
-  }
   const holds =
     env.lanes
       .find(({ id }) => id === "holds")
@@ -73,8 +39,6 @@ export function activityView(env: Environment, from: number, to: number, week?: 
   const events = runs.flatMap(({ events }) =>
     events.filter(({ start, end }) => within(range, start, end, now)),
   );
-  const has = (kind: EnvActivitySegment["kind"]) =>
-    segments.some(({ segment }) => segment.kind === kind);
   const legend = (
     [
       [
@@ -96,44 +60,16 @@ export function activityView(env: Environment, from: number, to: number, week?: 
           borrows.some(({ result }) => result === "running"),
       ],
       ["cancelled", states?.cancelled ?? "", events.some(({ state }) => state === "cancelled")],
-      ["borrowed", words.borrowed, has("borrowed")],
-      ["estimated", words.estimated, !week && (approximate || has("estimated"))],
-      [
-        "unknown",
-        words.unknown,
-        !week && borrows.some(({ result, end }) => !end && result !== "running"),
-      ],
+      ["borrowed", words.borrowed, segments.some(({ segment }) => BORROWED.has(segment.kind))],
       ["maintenance", words.maintenance, holds.length > 0],
-      ["overlap", words.overlap, has("overlap")],
       ["missed", words.missed, runs.some((lane) => missedIn(lane, range, now).length > 0)],
       ["byHand", words.byHand, events.some(({ byHand }) => byHand)],
     ] as const
   ).filter(([, , shown]) => shown);
-  return { label: activity.label, words, place: env.words, segments, holds, summary, legend };
+  return { label: activity.label, words, place: env.words, segments, holds, legend };
 }
 
 type ActivityView = NonNullable<ReturnType<typeof activityView>>;
-
-export function ActivitySummary({
-  view,
-  children,
-}: {
-  view: ActivityView | undefined;
-  children?: ReactNode;
-}) {
-  if (!view?.summary.length && !children) return null;
-  return (
-    <p className="env-activity-summary">
-      {children}
-      {view?.summary.map(({ part, text }, index) => (
-        <span key={part}>
-          {index > 0 && " · "}
-          <span data-part={part}>{text}</span>
-        </span>
-      ))}
-    </p>
-  );
-}
 
 export function ActivityLegend({ view }: { view: ActivityView }) {
   if (!view.legend.length) return null;
@@ -191,7 +127,7 @@ export function ActivityRow({
             <button
               type="button"
               className="env-activity-mark"
-              data-mark={kind}
+              data-mark="borrowed"
               key={segment.start}
               aria-label={text}
               style={band(start, end)}

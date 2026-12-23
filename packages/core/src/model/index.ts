@@ -104,6 +104,7 @@ export function buildModel(
     repos[context.stackRepo]?.prs ?? [],
     stack.latest,
     programListRead(context.stackRepo, "pulls", facts, opts.reads).kind,
+    stack.declared,
   );
   if (next) stack.next = next;
   const templateRepo = repos[TEMPLATE_REPO];

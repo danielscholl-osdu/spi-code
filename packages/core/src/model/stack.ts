@@ -97,7 +97,7 @@ export interface StackModel {
   bumpPr?: PrFact;
   releasePr?: PrFact;
   // The one release PR that proposes a version above the latest published, proved on a whole PR read.
-  next?: { version: string; pr: PrFact };
+  next?: { version: string; pr: PrFact; kind: "release" | "bump" };
   // Undefined while the workflow files are unread; a workflow whose file is unread is absent.
   schedules?: Partial<Record<LifecycleKind, Cron[]>>;
   history: {
@@ -547,26 +547,34 @@ const isReleasePr = (p: PrFact) =>
   p.head.startsWith("release-please--") || p.labels.includes("autorelease: pending");
 
 const VERSION = /\brelease v?(\d+\.\d+\.\d+)(?=\s|$)/i;
+const BUMP_VERSION = /\bto v?(\d+\.\d+\.\d+)(?=\s|$)/i;
 const PLAIN = /^v?\d+\.\d+\.\d+$/;
 
 /**
- * The next version and the release PR it waits on: only on a whole PR read with the latest release
- * read, where exactly one PR is a release PR and it names a version above the latest. A PR whose
- * labels were cut could be a release PR, and a pre-release or other version form cannot be compared,
- * so either leaves the pairing unproved.
+ * The next version and the PR it waits on: only on a whole PR read. A version bump PR comes first,
+ * when it is the only one and names a version above the one declared. Otherwise exactly one release
+ * PR names a version above the latest release. A PR whose labels were cut could be a release PR,
+ * and a pre-release or other version form cannot be compared, so either leaves the pairing unproved.
  */
 export function upgradeNext(
   prs: readonly PrFact[],
   latest: string | undefined,
   read: "complete" | "capped" | "unread" | "retained",
+  declared?: string,
 ): StackModel["next"] {
-  if (read !== "complete" || !latest || !PLAIN.test(latest)) return undefined;
+  if (read !== "complete") return undefined;
+  const bumps = prs.filter((p) => p.head.startsWith("env-bump/"));
+  const [bump] = bumps;
+  const target = bump && BUMP_VERSION.exec(bump.title)?.[1];
+  if (bumps.length === 1 && bump && target && declared && PLAIN.test(declared) && semverCmp(target, declared) > 0)
+    return { version: target, pr: bump, kind: "bump" };
+  if (!latest || !PLAIN.test(latest)) return undefined;
   if (prs.some((p) => p.labelsCut && !isReleasePr(p))) return undefined;
   const releases = prs.filter(isReleasePr);
   const [pr] = releases;
   if (!pr || releases.length > 1) return undefined;
   const version = VERSION.exec(pr.title)?.[1];
-  return version && semverCmp(version, latest) > 0 ? { version, pr } : undefined;
+  return version && semverCmp(version, latest) > 0 ? { version, pr, kind: "release" } : undefined;
 }
 
 export function semverCmp(a: string, b: string): number {
