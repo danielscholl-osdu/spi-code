@@ -1,67 +1,73 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { Icon } from "../components/icons/Icon.js";
-import { AskingLine } from "./AskingLine.js";
+import { useRef, useState } from "react";
 import { Composer } from "./Composer.js";
-import { LandsInChip } from "./LandsInChip.js";
 import { Timeline } from "./Timeline.js";
 import type { ThreadViewProps } from "./types.js";
 import "./threads.css";
 
-/** A thread in the centre: its timeline and composer, or a draft with nothing sent. */
+/** A thread in the centre: its conversation, what waits on the operator and the composer, or a draft. */
 export function ThreadView({
   entries,
-  activity,
-  contextLine,
+  events,
+  rows,
   onChangeScope,
-  landsIn,
   below,
-  onApprovalDecision,
-  renderRollout,
-  strip,
+  dock,
+  card,
+  docked,
   ...composer
 }: ThreadViewProps) {
+  const [away, setAway] = useState(false);
+  const toEnd = useRef<(() => void) | null>(null);
   if (!composer.draft)
     return (
-      <section className="thread-view">
+      <section className="thread-view" data-docked={docked || undefined}>
         <Timeline
           entries={entries}
-          contextLine={contextLine}
+          events={events}
           running={composer.running}
-          activity={activity}
-          onOpenLink={composer.onOpenLink}
-          onApprovalDecision={onApprovalDecision}
-          {...(renderRollout ? { renderRollout } : {})}
+          actions={rows}
+          onAway={setAway}
+          toEnd={toEnd}
         />
-        {below}
-        {strip}
-        <Composer {...composer} />
+        <div className="thread-dock">
+          <div className="thread-dock-column">
+            {away && (
+              <button
+                type="button"
+                className="thread-btn thread-latest"
+                onClick={() => toEnd.current?.()}
+              >
+                ↓ Latest
+              </button>
+            )}
+            {dock}
+            <Composer {...composer} />
+          </div>
+        </div>
+        {card}
       </section>
     );
   const { scope } = composer;
   return (
     <section className="thread-view thread-view--draft">
-      <div className="thread-draft">
-        <h2 className="thread-draft-heading">
-          Ask in{" "}
-          <button
-            type="button"
-            className="thread-scope"
-            aria-haspopup="dialog"
-            aria-label={`Ask in ${scope.label}, change`}
-            disabled={!onChangeScope}
-            onClick={onChangeScope}
-          >
-            <Icon name={scope.icon ?? "box"} size={18} className="thread-scope-icon" />
-            {scope.label}
-            <span className="thread-scope-caret" aria-hidden>
-              ▾
-            </span>
-          </button>
-        </h2>
+      <h2 className="thread-draft-heading">
+        What do you want to do in{" "}
+        <button
+          type="button"
+          className="thread-scope"
+          aria-haspopup="dialog"
+          aria-label={`What do you want to do in ${scope.label}, change`}
+          disabled={!onChangeScope}
+          onClick={onChangeScope}
+        >
+          {scope.label} <span aria-hidden="true">▾</span>
+        </button>
+      </h2>
+      <div className="thread-dock-column">
         <Composer {...composer} />
-        {landsIn ? <LandsInChip {...landsIn} /> : <AskingLine />}
         {below}
       </div>
     </section>

@@ -264,6 +264,9 @@ function fakeHost() {
             : "thread.unsettled";
       send(reply, request.id, payload);
     },
+    /** Answers the latest request of a type the host held silent with this reply. */
+    reply: (type: Request["type"], reply: string, payload: unknown) =>
+      send(reply, posted.filter((request) => request.type === type).at(-1)?.id ?? "", payload),
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
     /** Answers the latest request of a type the host held silent, as it would have. */
     release: (type: Request["type"]) => {
@@ -355,6 +358,15 @@ const buttonNamed = (name: string | RegExp) => {
   return found;
 };
 const click = (element: HTMLElement) => act(async () => element.click());
+/** Opens the thread title's own menu and finds one of its items. */
+const titleItem = async (name: string) => {
+  await click(buttonNamed(/^Thread actions for /));
+  const item = [
+    ...document.querySelectorAll<HTMLElement>(".thread-title-menu [role=menuitem]"),
+  ].find(({ textContent }) => textContent?.startsWith(name));
+  if (!item) throw new Error(`No ${name} in the title menu`);
+  return item;
+};
 const askAbout = () =>
   (openedRow?.isConnected ? openedRow : container).querySelector<HTMLElement>(".ask-about");
 
@@ -386,7 +398,7 @@ it("drafts one chip the host packed, scoped to the row's fork, and sends nothing
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: PACKED.id }]);
   expect(host.sent("thread.start")).toEqual([]);
   expect(host.sent("thread.send")).toEqual([]);
-  expect(buttonNamed("Ask in indexer, change")).toBeDefined();
+  expect(buttonNamed("What do you want to do in indexer, change")).toBeDefined();
   const chips = all(".thread-chip > button[aria-expanded]");
   expect(chips.map((chip) => chip.textContent)).toEqual([`${halted.title} · trimmed`]);
   await click(chips[0] as HTMLElement);
@@ -481,13 +493,9 @@ it("opens the scope picker over the page from ⌘N and the compose icon, in side
   await pickerKey("Enter");
   expect(picker()).toBeNull();
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("Ask in indexer-queue▾");
-  expect(container.querySelector("textarea")?.getAttribute("placeholder")).toBe(
-    "Ask about indexer-queue…",
-  );
+  expect(heading()).toBe("What do you want to do in indexer-queue ▾");
   expect(document.activeElement).toBe(container.querySelector("textarea"));
-  expect(container.querySelector(".thread-asking")?.textContent).toBe("Asking · changes nothing");
-  expect(container.querySelector(".thread-back")?.textContent).toBe("← Today");
+  expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe("Lands in Asking▾");
   expect(document.body.textContent).not.toMatch(/\bclone\b/i);
   expect(host.sent("thread.start")).toEqual([]);
 
@@ -512,8 +520,8 @@ it("starts an All services thread from the picker's first row, a Program thread 
   await pickerKey("ArrowUp");
   await pickerKey("Enter");
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("Ask in All services▾");
-  expect(buttonNamed("Ask in All services, change")).not.toBeNull();
+  expect(heading()).toBe("What do you want to do in All services ▾");
+  expect(buttonNamed("What do you want to do in All services, change")).not.toBeNull();
   await type("Which template PRs still need my approval?");
   await click(buttonNamed("Send"));
   expect(host.sent("thread.start").map(({ payload }) => payload)).toEqual([
@@ -546,8 +554,8 @@ it("starts from a service's Ask, and ⌘N in the draft moves its scope and keeps
   expect(ask.getAttribute("title")).toBe("New thread in partition");
   await click(ask);
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("Ask in partition▾");
-  expect(container.querySelector(".thread-back")?.textContent).toBe("← partition");
+  expect(heading()).toBe("What do you want to do in partition ▾");
+  expect(container.querySelector(".thread-crumb")?.textContent).toBe("partition");
   expect(document.activeElement).toBe(container.querySelector("textarea"));
   await type("Why did the last sync stop?");
 
@@ -557,15 +565,15 @@ it("starts from a service's Ask, and ⌘N in the draft moves its scope and keeps
   expect(current?.getAttribute("aria-current")).toBe("true");
   await pickerKey("ArrowDown");
   await pickerKey("Enter");
-  expect(heading()).toBe("Ask in entitlements▾");
+  expect(heading()).toBe("What do you want to do in entitlements ▾");
   expect(container.querySelector("textarea")?.value).toBe("Why did the last sync stop?");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(document.activeElement).toBe(container.querySelector("textarea"));
 
-  await click(buttonNamed("Ask in entitlements, change"));
+  await click(buttonNamed("What do you want to do in entitlements, change"));
   expect(scopeOf(picker()?.querySelector("[data-highlighted]"))).toBe("entitlements");
   await pickerKey("Escape");
-  expect(heading()).toBe("Ask in entitlements▾");
+  expect(heading()).toBe("What do you want to do in entitlements ▾");
   expect(container.querySelector("textarea")?.value).toBe("Why did the last sync stop?");
 });
 
@@ -579,7 +587,7 @@ it("keeps the current scope in view when the picker's list scrolls", async () =>
     window.location.hash = "#service/crs-conversion";
     await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
     await click(buttonNamed("New thread in crs-conversion"));
-    await click(buttonNamed("Ask in crs-conversion, change"));
+    await click(buttonNamed("What do you want to do in crs-conversion, change"));
     expect(seen.at(-1)).toBe("crs-conversion");
   } finally {
     Element.prototype.scrollIntoView = scroll;
@@ -969,9 +977,9 @@ it("keeps Settle and its shortcut off while the thread's rollout is open, Held i
       })),
     );
   await rollout(true);
-  const settle = document.querySelector<HTMLButtonElement>("button.thread-settle");
-  expect(settle?.disabled).toBe(true);
-  expect(settle?.title).toBe("End the rollout to settle it");
+  const settle = await titleItem("Settle");
+  expect(settle.getAttribute("aria-disabled")).toBe("true");
+  expect(settle.title).toBe("End the rollout to settle it");
   const mac = /Mac|iPhone|iPad/u.test(navigator.userAgent);
   const shortcut = () =>
     act(async () =>
@@ -988,7 +996,6 @@ it("keeps Settle and its shortcut off while the thread's rollout is open, Held i
   await shortcut();
   expect(host.sent("thread.settle")).toEqual([]);
   await rollout(false);
-  expect(settle?.disabled).toBe(false);
   await shortcut();
   expect(host.sent("thread.settle")).toHaveLength(1);
 });
@@ -1007,8 +1014,8 @@ it("settles with Undo, keeps settled threads in the footer, and nests below a pi
   host.statuses.set("t1", "Open");
   await act(async () => host.relist());
   expect(group("Services")).toEqual(["t1"]);
-  await click(buttonNamed("Settle"));
-  expect(document.querySelector(".settle-toast")?.textContent).toMatch(/^Settled: /);
+  await click(await titleItem("Settle"));
+  expect(threadStore.getState().undo?.id).toBe("t1");
   expect(group("Settled threads")).toEqual([]);
   await click(buttonNamed(/^Settled 1/));
   expect(group("Settled threads")).toEqual(["t1"]);
@@ -1186,7 +1193,11 @@ describe("deleting a done thread", () => {
   });
 
   it("leaves an Undo on offer when a delete is refused", async () => {
-    await click(buttonNamed("Settle"));
+    const settle = (await menu("open")).find(({ textContent }) =>
+      textContent?.startsWith("Settle"),
+    );
+    if (!settle) throw new Error("No Settle");
+    await click(settle);
     expect(threadStore.getState().undo?.id).toBe("open");
     host.failing.add("thread.delete");
     await ask("other");
@@ -1217,9 +1228,7 @@ it("chooses from the refreshed list after settling and does not override newer n
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   host.silent.add("thread.settle");
-  const titleSettle = container.querySelector<HTMLElement>(".thread-settle");
-  if (!titleSettle) throw new Error("Missing title settle action");
-  await click(titleSettle);
+  await click(await titleItem("Settle"));
   host.statuses.set("t1", "Settled");
   host.statuses.set("t2", "Settled");
   await act(async () => host.replyToLatest("thread.settle", { threadId: "t1" }));
@@ -1470,10 +1479,9 @@ function claimEnd(row: ClaimRow): string | undefined {
   if (row.status === "Waiting on you") return "waiting";
   if (row.status === "Working") return "working";
   if (row.status === "Can't be read") return undefined;
-  if (row.status === "Settled" || !row.outcome) return "age";
-  if (row.outcome === "completed") return "done";
-  if (row.outcome === "stopped" || row.outcome === "cancelled") return "stopped";
-  return "failed";
+  if (row.status === "Settled") return undefined;
+  if (row.outcome === "failed") return "failed";
+  return row.unread ? "unread" : "age";
 }
 
 it.each(claimRows)(
@@ -1490,7 +1498,14 @@ it.each(claimRows)(
     const root = createRoot(node);
     roots.push(root);
     await act(async () =>
-      root.render(<ThreadRow thread={thread} current={null} onNavigate={() => {}} />),
+      root.render(
+        <ThreadRow
+          thread={thread}
+          current={null}
+          {...(row.status === "Settled" ? {} : { group: "today" })}
+          onNavigate={() => {}}
+        />,
+      ),
     );
     expect(statusWord(thread)).toBe(claimWord(row));
     expect(node.querySelector<HTMLElement>(".sidebar-thread-end")?.dataset.end).toBe(claimEnd(row));
@@ -1501,7 +1516,7 @@ it.each(claimRows)(
 );
 
 it.each([
-  [true, "done", true, "completed"],
+  [true, "unread", true, "completed"],
   [false, "age", false, undefined],
 ] as const)(
   "normalizes and renders a legacy done=%s thread",
@@ -1559,6 +1574,61 @@ it("clears only the displayed unread mark while a send is optimistic", async () 
     status: "Open",
     unread: true,
     lastOutcome: "completed",
+  });
+});
+
+describe("a running turn's messages", () => {
+  const state = () => threadStore.getState();
+
+  it("says how a message is meant to arrive, to the host and in its echo", async () => {
+    host.silent.add("thread.send");
+    await act(async () => state().send("run", "Skip the tests", "Skip the tests", "steer"));
+    expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+      threadId: "run",
+      mode: "steer",
+    });
+    expect(state().pending.run).toMatchObject({ prompt: "Skip the tests", mode: "steer" });
+    await act(async () => state().send("run", "Then open it"));
+    expect(host.sent("thread.send").at(-1)?.payload).not.toHaveProperty("mode");
+    expect(state().pending.run).not.toHaveProperty("mode");
+  });
+
+  it("puts a message's words back only once the host took it back", async () => {
+    host.silent.add("thread.cancel-message");
+    const cancel = (edit?: string) =>
+      act(async () => state().cancelMessage("run", "m1", ...(edit ? [edit] : [])));
+    const cancelled = (taken: boolean) =>
+      act(async () =>
+        host.reply("thread.cancel-message", "thread.message-cancelled", {
+          threadId: "run",
+          messageId: "m1",
+          cancelled: taken,
+        }),
+      );
+    await cancel("Skip the tests");
+    await cancelled(false);
+    expect(state().unsent.run).toBeUndefined();
+    expect(state().failures.run).toBe("Copilot already read that message.");
+    await cancel();
+    await cancelled(true);
+    expect(state().unsent.run).toBeUndefined();
+    await cancel("Skip the tests");
+    await cancelled(true);
+    expect(state().unsent.run).toEqual({ words: ["Skip the tests"], focus: true });
+  });
+
+  it("returns the messages Copilot had not read when Stop ends the turn", async () => {
+    host.silent.add("thread.stop");
+    await act(async () => state().stop("run"));
+    expect(state().stopping.run).toBe(true);
+    await act(async () =>
+      host.reply("thread.stop", "thread.stopped", {
+        threadId: "run",
+        unread: ["Skip the tests", "Then open it"],
+      }),
+    );
+    expect(state().stopping.run).toBeUndefined();
+    expect(state().unsent.run?.words).toEqual(["Skip the tests", "Then open it"]);
   });
 });
 
@@ -1918,7 +1988,7 @@ it("opens Settings on Models from the picker", async () => {
   expect(document.querySelector("[data-settings-section='models']")).not.toBeNull();
 });
 
-it("sends a model chosen in a thread to the host route and leaves one line in the timeline", async () => {
+it("sends a model chosen in a thread to the host route and names it under the message", async () => {
   await askAndSend("Why is the sync halted?");
   await chooseModel("Opus");
   await type("Look again.");
@@ -1933,17 +2003,21 @@ it("sends a model chosen in a thread to the host route and leaves one line in th
     host.events("t1", [
       { ...base, sequence: 1, type: "thread.created", thread: { scope: "indexer" } },
       { ...base, sequence: 2, type: "message.sent", messageId: "m1", message: { prompt: "Why?" } },
+      { ...base, sequence: 3, type: "turn.started", turnId: "u1", messageId: "m1" },
+      { ...base, sequence: 4, type: "turn.finished", turnId: "u1", outcome: "completed" },
       {
         ...base,
-        sequence: 3,
+        sequence: 5,
         type: "message.sent",
         messageId: "m2",
         message: { prompt: "Look again.", model: "opus", reasoningEffort: "high" },
       },
+      { ...base, sequence: 6, type: "turn.started", turnId: "u2", messageId: "m2" },
     ]),
   );
-  expect(all(".thread-turn-end").map((row) => row.textContent)).toEqual([
-    "Switched to Opus · High",
+  expect(all(".thread-user-foot > span:last-child").map((row) => row.textContent)).toEqual([
+    "Auto",
+    "Opus High",
   ]);
 });
 
@@ -1955,13 +2029,13 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
   await click(buttonNamed("New thread in partition"));
   await type("Why did the last sync stop?");
   await click(buttonNamed("Send"));
-  expect(all(".thread-user p").map((row) => row.textContent)).toEqual([
+  expect(all(".thread-user-bubble p").map((row) => row.textContent)).toEqual([
     "Why did the last sync stop?",
   ]);
-  expect(container.querySelector(".thread-working-phase")?.textContent).toBe("Waiting to start");
+  expect(container.querySelector(".thread-live-phase")?.textContent).toBe("Waiting to start");
 
   await click(buttonNamed("Stop"));
-  expect(container.querySelector(".thread-working-phase")?.textContent).toBe("Stopping");
+  expect(container.querySelector(".thread-live-phase")?.textContent).toBe("Stopping");
   expect(host.sent("thread.stop")).toEqual([]);
   const [start] = host.sent("thread.start");
   await act(async () =>
@@ -1982,7 +2056,7 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
     ["thread.stop", "t9"],
   ]);
   expect(all('#app-sidebar [data-thread-row="t9"]')).toHaveLength(1);
-  expect(container.querySelector(".thread-working-phase")?.textContent).toBe("Stopping");
+  expect(container.querySelector(".thread-live-phase")?.textContent).toBe("Stopping");
 
   const base = { threadId: "t9", at: Date.now() };
   await act(async () =>
@@ -2006,11 +2080,9 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
       },
     ]),
   );
-  expect(container.querySelector(".thread-turn-end")?.textContent).toMatch(
-    /^You stopped this turn after \d+s\.$/,
-  );
-  expect(container.querySelector(".thread-working")).toBeNull();
-  expect(all(".thread-user p")).toHaveLength(1);
+  expect(container.querySelector(".thread-fold")?.textContent).toMatch(/^Stopped after \d+s$/);
+  expect(container.querySelector(".thread-live")).toBeNull();
+  expect(all(".thread-user-bubble p")).toHaveLength(1);
 });
 
 it.each([
@@ -2051,16 +2123,16 @@ it("marks an Open thread's sidebar row Working as soon as a message is sent", as
   await type("Look again.");
   await click(buttonNamed("Send"));
   expect(row()?.closest("[data-state]")?.getAttribute("data-state")).toBe("Working");
-  expect(status()).toBe("Working");
+  expect(container.querySelector(".thread-live")).not.toBeNull();
   await act(async () => host.relist());
   expect(row()?.closest("[data-state]")?.getAttribute("data-state")).toBe("Working");
 });
 
-it("says not known for a thread the host does not list", async () => {
+it("offers no title menu for a thread the host does not list, and says so", async () => {
   await act(async () => host.relist());
   window.location.hash = "#thread/gone";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  expect(container.querySelector(".thread-title-status")?.textContent).toBe("not known");
+  expect(all(".thread-title-button")).toEqual([]);
   expect(container.querySelector(".thread-notice")?.textContent).toBe(
     "The host does not know this thread.",
   );
@@ -2077,9 +2149,11 @@ it("keeps the operator's words in the draft when the thread does not start, or t
   host.failing.delete("thread.start");
   host.silent.add("thread.start");
   await click(buttonNamed("Send"));
-  expect(all(".thread-user p").map((row) => row.textContent)).toEqual(["Why is the sync halted?"]);
+  expect(all(".thread-user-bubble p").map((row) => row.textContent)).toEqual([
+    "Why is the sync halted?",
+  ]);
   expect(container.querySelector("textarea")?.value).toBe("");
-  expect(container.querySelector(".thread-working-phase")?.textContent).toBe("Waiting to start");
+  expect(container.querySelector(".thread-live-phase")?.textContent).toBe("Waiting to start");
   expect(buttonNamed("Stop")).toBeDefined();
   await act(async () => host.hello());
   expect(container.querySelector(".thread-notice")?.textContent).toBe(
@@ -2092,7 +2166,7 @@ it("keeps the operator's words in the draft when the thread does not start, or t
 it("brings back the typed words after a failed start when they match the chip-only sentence", async () => {
   host.silent.add("thread.start");
   await askAndSend(CHIP_ONLY_PROMPT);
-  expect(container.querySelector(".thread-working-phase")?.textContent).toBe("Waiting to start");
+  expect(container.querySelector(".thread-live-phase")?.textContent).toBe("Waiting to start");
   const [start] = host.sent("thread.start");
   await act(async () =>
     threadStore.getState().receive({
@@ -2126,7 +2200,6 @@ it("lists again and resubscribes an open thread from its last event when the hos
   ]);
 });
 
-const status = () => container.querySelector(".thread-title-status")?.textContent;
 const notice = () => container.querySelector(".thread-notice")?.textContent ?? null;
 const chipLabels = () =>
   all(".thread-chip > button[aria-expanded]").map((chip) => chip.textContent);
@@ -2149,7 +2222,7 @@ it("opens a thread route before the host port arrives, and asks for it once the 
   expect(host.sent("models.list")).toHaveLength(1);
 });
 
-it("says not known when a replacement host cannot list its threads, or the host is unavailable", async () => {
+it("drops the title menu, the running turn and Stop when a replacement host cannot list its threads, or the host is unavailable", async () => {
   await askAndSend("Why is the sync halted?");
   const base = { threadId: "t1", at: 1 };
   await act(async () =>
@@ -2159,21 +2232,21 @@ it("says not known when a replacement host cannot list its threads, or the host 
       { ...base, sequence: 3, type: "turn.started", turnId: "u1", messageId: "m1" },
     ]),
   );
-  expect(status()).toBe("Working");
+  expect(container.querySelector(".thread-live")).not.toBeNull();
   expect(buttonNamed("Stop")).toBeDefined();
 
   host.failing.add("threads.list");
   host.failing.add("thread.subscribe");
   await act(async () => host.hello());
-  expect(status()).toBe("not known");
+  expect(all(".thread-title-button, .thread-live")).toEqual([]);
   expect(all('#app-sidebar [data-thread-row="t1"]')).toEqual([]);
   expect(all('button[aria-label="Stop"]')).toEqual([]);
 
   host.failing.clear();
   await act(async () => host.hello());
-  expect(status()).toBe("Working");
+  expect(container.querySelector(".thread-live")).not.toBeNull();
   await act(async () => host.unavailable("Host stopped after repeated crashes."));
-  expect(status()).toBe("not known");
+  expect(all(".thread-title-button, .thread-live")).toEqual([]);
   expect(all('#app-sidebar [data-thread-row="t1"]')).toEqual([]);
 });
 
@@ -2214,7 +2287,7 @@ it("offers Ask about this on a service Overview fork row, scoped to that fork", 
 
   await click(ask as HTMLElement);
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: row }]);
-  expect(buttonNamed("Ask in search, change")).toBeDefined();
+  expect(buttonNamed("What do you want to do in search, change")).toBeDefined();
 });
 
 it("refuses a send whose preview went stale, keeps the words and shows the fresh preview", async () => {
@@ -2281,13 +2354,17 @@ it("recognizes a request URL as owned on an opened Today or place row", async ()
   expect(window.location.hash).toBe("#thread/request-thread");
 });
 
-const needs = () =>
-  all('[aria-label="Needs you"] button').map((button) => [
-    button.querySelector(".thread-needs-label")?.textContent,
-    button.querySelector("small")?.textContent,
-  ]);
+const pages = () => all('[aria-label="Pages"] button').map(({ textContent }) => textContent);
+async function attach(label: string) {
+  await click(buttonNamed("Add context"));
+  const row = all('[aria-label="Pages"] button').find(({ textContent }) =>
+    textContent?.startsWith(label),
+  );
+  if (!row) throw new Error(`No ${label} to attach`);
+  await click(row);
+}
 
-it("lists up to three of the scope's rows that need the operator, attaches one as the chip, and opens an owned one's thread", async () => {
+it("offers up to three of the scope's rows that need the operator and no thread has, then the pages, as context", async () => {
   const body = watchStore.getState().snapshot?.body;
   if (!body) throw new Error("No snapshot");
   const lines = body.briefing.lines ?? [];
@@ -2308,22 +2385,24 @@ it("lists up to three of the scope's rows that need the operator, attaches one a
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
   await click(buttonNamed("New thread in entitlements"));
-  expect(needs()).toEqual([
-    ["Sync has a merge conflict", "21h"],
-    ["Release PR #89 fails 📊 Code Coverage", "16d"],
-    ["Template 7d269b5 not synced yet", "5h"],
+  await click(buttonNamed("Add context"));
+  expect(pages().slice(0, 5)).toEqual([
+    "Sync has a merge conflictNeeds you",
+    "Release PR #89 fails 📊 Code CoverageNeeds you",
+    "Template 7d269b5 not synced yetNeeds you",
+    "entitlementsPage",
+    "TodayPage",
   ]);
+  expect(all('[aria-label="Suggestions"] button').map((row) => row.textContent)).toContain(
+    'Look at "Sync has a merge conflict" and tell me what to do',
+  );
+  await click(buttonNamed("Add context"));
 
   const first = "conflict:entitlements:121";
   host.chips.set(first, { ...PACKED, id: first, trimmed: false });
-  await click(all('[aria-label="Needs you"] button')[0] as HTMLElement);
+  await attach("Sync has a merge conflict");
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: first }]);
-  expect(chipLabels()).toEqual(["entitlements · Sync has a merge conflict"]);
-  expect(needs().map(([label]) => label)).toEqual([
-    "Release PR #89 fails 📊 Code Coverage",
-    "Template 7d269b5 not synced yet",
-    "A fourth row",
-  ]);
+  expect(chipLabels()).toEqual(["Sync has a merge conflict"]);
 
   await type("What now?");
   await click(buttonNamed("Send"));
@@ -2334,10 +2413,8 @@ it("lists up to three of the scope's rows that need the operator, attaches one a
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
   await click(buttonNamed("New thread in entitlements"));
-  expect(needs()[0]).toEqual(["Sync has a merge conflict", "✦ What now? · Working"]);
-  await click(all('[aria-label="Needs you"] button')[0] as HTMLElement);
-  expect(window.location.hash).toBe("#thread/t1");
-  expect(host.sent("thread.chip")).toHaveLength(1);
+  await click(buttonNamed("Add context"));
+  expect(pages()[0]).toBe("Release PR #89 fails 📊 Code CoverageNeeds you");
 });
 
 it("replaces an attached chip, and a late pack for an earlier choice changes nothing", async () => {
@@ -2348,7 +2425,7 @@ it("replaces an attached chip, and a late pack for an earlier choice changes not
   const firstId = "conflict:entitlements:121";
   const lateId = "release-red:Azure/osdu-spi-entitlements#89";
   for (let n = 0; n < 3; n += 1)
-    await click(all('[aria-label="Needs you"] button')[0] as HTMLElement);
+    await attach(n === 1 ? "Release PR #89" : "Sync has a merge conflict");
   const [first, late, again] = host.sent("thread.chip");
   expect([first, late, again].map((request) => request?.payload)).toEqual([
     { id: firstId },
@@ -2414,20 +2491,20 @@ it("opens a draft holding a sentence asked in Find, in the page's scope, and sen
   await askFind("Which forks have not adopted the last template change?");
   expect(find()).toBeNull();
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("Ask in Template▾");
+  expect(heading()).toBe("What do you want to do in Template ▾");
   expect(container.querySelector("textarea")?.value).toBe(
     "Which forks have not adopted the last template change?",
   );
 
   await askFind("And which of them have a release PR open?");
-  expect(heading()).toBe("Ask in All services▾");
+  expect(heading()).toBe("What do you want to do in All services ▾");
   expect(container.querySelector("textarea")?.value).toBe(
     "And which of them have a release PR open?",
   );
   expect([...host.sent("thread.start"), ...host.sent("thread.send")]).toEqual([]);
 });
 
-it("lands a Template or Stack draft in Asking or the repository's main, and a draft moved to a fork asks", async () => {
+it("lands a Template or Stack draft in Asking or the repository's main, and a draft keeps its choice only where its new scope offers it", async () => {
   const places = [
     ["#engineering-system", "Template", "template"],
     ["#environment", "Stack", "environment"],
@@ -2435,13 +2512,13 @@ it("lands a Template or Stack draft in Asking or the repository's main, and a dr
   for (const [hash, label, scope] of places) {
     await go(hash);
     await click(buttonNamed(`New thread in ${label}`));
-    expect(heading()).toBe(`Ask in ${label}▾`);
-    await click(buttonNamed("Lands in: Asking · changes nothing"));
-    expect(all("[aria-label='Lands in'] button").map((button) => button.textContent)).toEqual([
-      "Asking · changes nothing",
+    expect(heading()).toBe(`What do you want to do in ${label} ▾`);
+    await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
+    expect(all("[role=menuitemradio] > span").map((item) => item.textContent)).toEqual([
+      "Asking",
       "Fork · main",
     ]);
-    await click(buttonNamed("Fork · main"));
+    await click(buttonNamed(/^Fork · main/));
     await type("Bump the base image.");
     await click(buttonNamed("Send"));
     expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
@@ -2452,10 +2529,15 @@ it("lands a Template or Stack draft in Asking or the repository's main, and a dr
 
   await go("#engineering-system");
   await click(buttonNamed("New thread in Template"));
-  await click(buttonNamed("Lands in: Asking · changes nothing"));
-  await click(buttonNamed("Fork · main"));
+  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
+  await click(buttonNamed(/^Fork · main/));
   await act(async () => threadStore.getState().setDraftScope("partition"));
-  expect(container.querySelector("[aria-label^='Lands in:']")).toBeNull();
+  const chip = () => container.querySelector(".thread-lands-in-chip")?.textContent;
+  expect(chip()).toBe("Lands in Fork · main▾");
+  await act(async () => threadStore.getState().setDraftLandsIn("upstream"));
+  await act(async () => threadStore.getState().setDraftScope("template"));
+  expect(chip()).toBe("Lands in Asking▾");
+  await act(async () => threadStore.getState().setDraftScope("partition"));
   await type("Only read it.");
   await click(buttonNamed("Send"));
   expect(host.sent("thread.start").at(-1)?.payload).toEqual({
@@ -2464,13 +2546,91 @@ it("lands a Template or Stack draft in Asking or the repository's main, and a dr
   });
 });
 
+it.each([
+  ["Fork · main", "fork-main"],
+  ["Fork · fork_integration", "fork-integration"],
+  ["Upstream", "upstream"],
+])("starts a service thread that lands in %s from the draft's chip", async (label, target) => {
+  await go("#service/partition");
+  await click(buttonNamed("New thread in partition"));
+  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
+  expect(all("[role=menuitemradio] > span").map((item) => item.textContent)).toEqual([
+    "Asking",
+    "Fork · main",
+    "Fork · fork_integration",
+    "Upstream",
+  ]);
+  await click(
+    all("[role=menuitemradio]").find((item) => item.textContent?.startsWith(label)) as HTMLElement,
+  );
+  await type("Bump the base image.");
+  await click(buttonNamed("Send"));
+  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
+    scope: "partition",
+    landsIn: { target },
+  });
+});
+
+it("moves an open Asking thread into a branch from its chip, with its conversation kept", async () => {
+  host.addThread("t1", { scope: "partition", title: "Why is it red?" }, "Open");
+  await act(async () => host.relist());
+  await go("#thread/t1");
+  const base = { threadId: "t1", at: 1 };
+  await act(async () =>
+    host.events("t1", [
+      { ...base, sequence: 1, type: "thread.created", thread: { scope: "partition" } },
+      { ...base, sequence: 2, type: "message.sent", messageId: "m1", message: { prompt: "Why?" } },
+      { ...base, sequence: 3, type: "turn.started", turnId: "u1", messageId: "m1" },
+      { ...base, sequence: 4, type: "assistant.delta", turnId: "u1", text: "A flaky test." },
+      { ...base, sequence: 5, type: "turn.finished", turnId: "u1", outcome: "completed" },
+    ]),
+  );
+  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
+  await click(buttonNamed(/^Fork · fork_integration/));
+  const [land] = host.sent("thread.land");
+  expect(land?.payload).toEqual({ threadId: "t1", landsIn: { target: "fork-integration" } });
+  expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe(
+    "Lands in Fork · fork_integration",
+  );
+  expect(all("button.thread-lands-in-chip")).toEqual([]);
+
+  await act(async () => host.fail(land?.id ?? ""));
+  expect(notice()).toBe("Host request failed");
+  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
+  await click(buttonNamed(/^Fork · main/));
+  const landsIn = {
+    target: "fork-main",
+    branch: "spi/t1",
+    baseRef: "refs/remotes/origin/main",
+    worktree: "/w/t1",
+    head: "a".repeat(40),
+  } as const;
+  const landed = host.sent("thread.land").at(-1);
+  host.silent.add("threads.list");
+  await act(async () => {
+    threadStore.getState().receive({
+      version: PROTOCOL_VERSION,
+      id: landed?.id,
+      kind: "response",
+      type: "thread.landed",
+      payload: { threadId: "t1", landsIn },
+    });
+  });
+  expect(all("button.thread-lands-in-chip")).toEqual([]);
+  expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe(
+    "Lands in Fork · main",
+  );
+  expect(all(".thread-user-bubble p").map((row) => row.textContent)).toEqual(["Why?"]);
+  expect(container.querySelector(".thread-assistant")?.textContent).toContain("A flaky test.");
+});
+
 it("names the Environment scope Stack on a thread row", async () => {
   host.addThread("s1", { scope: "environment", title: "Is the weekly reset overdue?" }, "Open");
   await act(async () => host.relist());
   const subs = all('#app-sidebar [data-thread-row="s1"] .sidebar-thread-sub').map(
     (sub) => sub.textContent,
   );
-  expect(subs).toEqual(["Stack · Asking"]);
+  expect(subs).toEqual(["Stack"]);
 });
 
 it("continues a program answer in a scope it names, carrying the finding and its parent", async () => {
@@ -2503,13 +2663,13 @@ it("continues a program answer in a scope it names, carrying the finding and its
     ]),
   );
   expect(all(".thread-continue button").map((button) => button.textContent)).toEqual([
-    "legal ›",
-    "Template ›",
+    "legal",
+    "Template",
     "Another scope…",
   ]);
 
-  await click(buttonNamed("legal ›"));
-  expect(heading()).toBe("Ask in legal▾");
+  await click(all(".thread-continue button")[0] as HTMLElement);
+  expect(heading()).toBe("What do you want to do in legal ▾");
   expect(container.querySelector(".thread-chips")?.textContent).toContain("Finding · Forks on 8.4");
   await type("Bump it here.");
   await click(buttonNamed("Send"));
@@ -2629,7 +2789,7 @@ it("starts from an exact opened Upstream row and carries it from Find in Program
   });
   expect(threadStore.getState().target).toEqual(target);
   await askFind("What is open upstream for storage?");
-  expect(heading()).toBe("Ask in All services▾");
+  expect(heading()).toBe("What do you want to do in All services ▾");
   expect(threadStore.getState().draft).toMatchObject({
     scope: "program",
     subject: { id: openFork },
@@ -2916,7 +3076,7 @@ describe("threads in the sidebar", () => {
     await act(async () => host.relist());
     expect(under("service/partition")).toEqual(["s1"]);
     expect(under("upstream")).toEqual([]);
-    expect(sub("s1")).toBe("Asking");
+    expect(sub("s1")).toBeUndefined();
 
     await act(async () => watchStore.setState({ snapshot: null }));
     expect(under("service/partition")).toEqual(["s1"]);
@@ -2937,12 +3097,7 @@ describe("threads in the sidebar", () => {
 
     expect(under("today")).toEqual(["p", "t", "e"]);
     expect(under("upstream")).toEqual(["u"]);
-    expect(["p", "t", "e", "u"].map(sub)).toEqual([
-      "Asking",
-      "Template · Asking",
-      "Stack · Asking",
-      "Asking",
-    ]);
+    expect(["p", "t", "e", "u"].map(sub)).toEqual([undefined, "Template", "Stack", "Program"]);
     expect(other()).toEqual([]);
   });
 
@@ -3035,41 +3190,6 @@ describe("threads in the sidebar", () => {
     expect(window.location.hash).toBe("#today");
     expect(under("service/partition")).toEqual(["w"]);
     expect(document.activeElement).toBe(row());
-
-    await act(async () => groupRow("today").focus());
-    expect(under("service/partition")).toEqual([]);
-  });
-
-  it("keeps a thread whose request pill has keyboard focus in a folded group as it becomes read Done", async () => {
-    const thread = {
-      scope: "partition",
-      title: "W",
-      request: {
-        forge: "github",
-        repository: "fixture/repository",
-        requestNumber: 7,
-        url: "https://github.com/fixture/repository/pull/7",
-      },
-    } as const;
-    host.addThread("w", thread, "Working");
-    await act(async () => host.relist());
-    await key(groupRow("service/partition"), { key: "ArrowLeft" });
-    const pill = () =>
-      container
-        .querySelector('#app-sidebar [data-thread-row="w"]')
-        ?.closest("li")
-        ?.querySelector<HTMLElement>(".sidebar-thread-request");
-    await act(async () =>
-      container.querySelector<HTMLElement>('#app-sidebar [data-thread-row="w"]')?.focus(),
-    );
-    await act(async () => pill()?.focus());
-    expect(document.activeElement).toBe(pill());
-
-    host.addThread("w", thread, "Open", { lastOutcome: "completed" });
-    await act(async () => host.relist());
-    expect(window.location.hash).toBe("#today");
-    expect(under("service/partition")).toEqual(["w"]);
-    expect(document.activeElement).toBe(pill());
 
     await act(async () => groupRow("today").focus());
     expect(under("service/partition")).toEqual([]);

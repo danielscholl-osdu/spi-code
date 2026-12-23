@@ -1,16 +1,29 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ThreadWireEvent } from "@spi-code/contracts";
-import { threadCards } from "./cards.js";
+import {
+  type Card,
+  cardFork,
+  cardSubject,
+  cardUrl,
+  hiddenStep,
+  stepSaid,
+  stepWords,
+  type ThreadWireEvent,
+  threadRequestName,
+} from "@spi-code/contracts";
+import { cardStateWords, threadCards } from "./cards.js";
 import { effortWords, modelName } from "./models.js";
 import type {
-  Activity,
+  AgentEntry,
   Approval,
   ModelOption,
-  SetupStep,
+  Notice,
+  Receipt,
   TimelineEntry,
   ToolCall,
+  TurnMark,
+  UserMessage,
 } from "./types.js";
 
 /** A message this window sent that the journal may not hold yet. */
@@ -22,6 +35,8 @@ export interface PendingSend {
   at: number;
   /** The journal's last sequence when it left; a message.sent after it is this one. */
   after: number;
+  /** How it was sent into a running turn. */
+  mode?: "steer" | "next";
 }
 
 export const scopeLabel = (scope: string) => (scope === "program" ? "Program" : scope);
@@ -37,55 +52,33 @@ const ENDED: Record<string, string> = {
   operator: "Stopped.",
   "turn-ended": "Ended.",
 };
+const EDIT_LOST: Record<string, string> = {
+  restart: "SPI Code restarted before you decided",
+  shutdown: "SPI Code quit before you decided",
+};
+const SIGN_IN = /sign(?:ed)?[- ]?in|authenticat|credential|unauthori[sz]ed/iu;
 
-/** The model a message used, by its catalog name, else its id as the host journalled it. */
-function modelLine(models: readonly ModelOption[], model?: string, effort?: string) {
-  const name = modelName(models, model);
-  return effort ? `${name} · ${effortWords(effort)}` : name;
+/** "Claude Opus 5.6 High", or "Auto → Claude Opus 5.6" once Copilot said which model ran. */
+function modelLine(
+  models: readonly ModelOption[],
+  asked: string,
+  effort: string | undefined,
+  ran: string | undefined,
+) {
+  const words = `${modelName(models, asked)}${effort ? ` ${effortWords(effort)}` : ""}`;
+  return ran && ran !== asked ? `${words} → ${modelName(models, ran)}` : words;
 }
 
 const json = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 const chipLabels = (names: readonly string[]) =>
   names.map((name) => (name.startsWith(CHIP_PREFIX) ? name.slice(CHIP_PREFIX.length) : name));
-const field = (value: unknown, key: string) => {
-  const found = value && typeof value === "object" ? Reflect.get(value, key) : undefined;
-  return typeof found === "string" ? found : undefined;
-};
-
-/** A running call as a phase, from the arguments Copilot's built-in tools journal. */
-export function toolPhase(name: string, kind: "command" | "tool", args: unknown): string {
-  if (kind === "command") {
-    const command = field(args, "command")?.trim().split("\n")[0];
-    if (!command) return "Running a command";
-    return `Running ${command.length > 48 ? `${command.slice(0, 47)}…` : command}`;
-  }
-  if (name === "view") {
-    const file = field(args, "path")?.split(/[\\/]/).filter(Boolean).at(-1);
-    return file ? `Reading ${file}` : "Reading a file";
-  }
-  if (name === "grep" || name === "glob") return "Searching";
-  return name;
-}
-
-interface RunningTurn {
-  id: string;
-  since: number;
-  last?: ThreadWireEvent["type"];
-  preparing: boolean;
-  tools: Map<string, string>;
-  approvals: Set<string>;
-}
-
-/** What a running turn is doing, from its events alone; nothing when they name nothing. */
-function turnPhase(turn: RunningTurn, scope: string | undefined): string | undefined {
-  if (turn.approvals.size > 0) return "Waiting";
-  const tool = [...turn.tools.values()].at(-1);
-  if (tool) return tool;
-  if (turn.preparing) return scope ? `Getting ${scopeLabel(scope)} ready` : "Getting ready";
-  if (turn.last === "assistant.thinking") return "Thinking";
-  if (turn.last === "assistant.delta") return "Writing";
-  return undefined;
-}
+/** A path inside the thread's worktree or its shared clone, without the folders above it. */
+const inTree = (path: string) =>
+  path.replace(
+    /^.*[\\/](?:worktrees[\\/][^\\/]+|repos[\\/][^\\/]+[\\/][^\\/]+[\\/]checkout)[\\/]/u,
+    "",
+  );
+const fileOf = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
 
 /** "4s", "1m 05s", "2h 03m": how long a turn has run. */
 export function elapsed(ms: number): string {
@@ -97,227 +90,499 @@ export function elapsed(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
 }
 
+const RUN_ENDS: Readonly<Record<string, string>> = {
+  success: "Passed",
+  failure: "Failed",
+  cancelled: "Cancelled",
+};
+
+/** What the operator decided on a card, and what came of it. */
+function cardReceipt(card: Card, at: number, turnId: string | undefined): Receipt {
+  const merge = card.tool === "merge_pr";
+  const url = cardUrl(card);
+  const fork = cardFork(card);
+  const base = {
+    kind: "receipt",
+    id: `card:${card.id}`,
+    ...(turnId ? { turnId } : {}),
+    ...(url ? { request: { words: cardSubject(card), url } } : {}),
+  } as const;
+  const what = merge ? `merging ${fork}` : `Sync Template on ${fork}`;
+  switch (card.state) {
+    case "applied": {
+      if (card.outcome?.merge?.source === "outside")
+        return { ...base, tone: "quiet", text: `${fork} was merged outside SPI Code`, card };
+      const text = `You approved ${what}`;
+      if (!merge) {
+        const ended = card.outcome?.workflowResult;
+        return {
+          ...base,
+          tone: ended && ended !== "success" ? "warning" : "ok",
+          text,
+          after: ended ? (RUN_ENDS[ended] ?? `Ended ${ended.replaceAll("_", " ")}`) : "Started",
+          at,
+          card,
+        };
+      }
+      const done = Date.parse(card.outcome?.mergedAt ?? "");
+      return {
+        ...base,
+        tone: "ok",
+        text,
+        after: "Merged",
+        ...(Number.isNaN(done) ? {} : { at: done }),
+      };
+    }
+    case "declined":
+      return { ...base, tone: "quiet", text: `You declined ${what}`, at };
+    case "approved":
+    case "waiting":
+    case "executing":
+      return {
+        ...base,
+        tone: "work",
+        text: `You approved ${what}`,
+        after: card.state === "waiting" ? cardStateWords(card) : "Not confirmed yet",
+        ...(card.state === "executing" ? { card } : {}),
+      };
+    default:
+      return {
+        ...base,
+        tone: "warning",
+        text: `You approved ${what}`,
+        after: cardStateWords(card),
+        card,
+      };
+  }
+}
+
+function pushReceipt(event: Extract<ThreadWireEvent, { type: "thread.pushed" }>): Receipt {
+  const { branch, remote, opened, request } = event;
+  const what = branch ?? "the branch";
+  const where = remote === "operator-fork" ? ` to your GitLab fork` : "";
+  return {
+    kind: "receipt",
+    id: `push:${event.sequence}`,
+    tone: "ok",
+    text: opened
+      ? `You pushed ${what}${where} and opened`
+      : request
+        ? `You pushed ${what} to`
+        : `You pushed ${what}${where}`,
+    ...(request ? { request: { words: threadRequestName(request), url: request.url } } : {}),
+    ...(request ? { after: opened ? "Draft" : "Open" } : {}),
+    at: event.at,
+  };
+}
+
 export interface ThreadEntriesOptions {
   rollouts?: readonly { target: string; cardIds: readonly string[] }[] | undefined;
   /** The thread's scope before the journal names it, as for a draft being sent. */
   scope?: string | undefined;
   /** A message this window sent, shown at once until the journal holds it. */
   pending?: PendingSend | undefined;
+  /** Stop was pressed and the turn has not ended. */
+  stopping?: boolean;
 }
 
-/** The thread's journal as timeline rows, whether a turn is still running, and what it is doing. */
+export interface ThreadEntries {
+  entries: TimelineEntry[];
+  /** A turn runs. */
+  running: boolean;
+  /** A turn runs, or a message waits for one. */
+  busy: boolean;
+  /** The calls a running turn waits on the operator for. */
+  approvals: Approval[];
+}
+
+/** The thread's journal as timeline entries, in the order they read. */
 export function threadEntries(
   events: readonly ThreadWireEvent[],
   models: readonly ModelOption[],
   options: ThreadEntriesOptions = {},
-): { entries: TimelineEntry[]; running: boolean; activity?: Activity } {
+): ThreadEntries {
   const entries: TimelineEntry[] = [];
   const cards = new Map(threadCards(events).map((view) => [view.card.id, view]));
   const boardCards = new Map<string, string[]>();
-  for (const { target, cardIds } of options.rollouts ?? []) {
-    for (const id of cardIds) {
-      const targets = boardCards.get(id) ?? [];
-      targets.push(target);
-      boardCards.set(id, targets);
-    }
-  }
+  for (const { target, cardIds } of options.rollouts ?? [])
+    for (const id of cardIds) boardCards.set(id, [...(boardCards.get(id) ?? []), target]);
   const placed = new Set<string>();
+  const at = new Map<string, number>();
+  const put = (entry: TimelineEntry) => {
+    at.set(entry.id, entries.length);
+    entries.push(entry);
+  };
+  const patch = <T extends TimelineEntry>(entry: T, next: Partial<T>): T => {
+    const updated = { ...entry, ...next };
+    const index = at.get(entry.id);
+    if (index !== undefined) entries[index] = updated;
+    return updated;
+  };
+
   const calls = new Map<string, ToolCall>();
+  const args = new Map<string, Extract<ThreadWireEvent, { type: "tool.started" }>>();
   const approvals = new Map<string, Approval>();
-  let previous: { model?: string; effort?: string } | null = null;
-  let running = false;
-  let scope = options.scope;
+  const agents = new Map<string, AgentEntry>();
+  const waiting = new Map<string, UserMessage>();
   const sentAt = new Map<string, number>();
-  let queued: { id: string; at: number } | null = null;
-  let turn: RunningTurn | null = null;
-  let setup: SetupStep | null = null;
-  const deferredNotes: TimelineEntry[] = [];
-  const flushNotes = () => {
-    entries.push(...deferredNotes);
-    deferredNotes.length = 0;
+  const asked = new Map<string, { model: string; effort?: string }>();
+  let scope = options.scope;
+  let shownAsk = "";
+  let shownRan: string | undefined;
+  let lastPrompt: string | undefined;
+  let turn: TurnMark | undefined;
+  let message: UserMessage | undefined;
+  let running = false;
+  let preparing = false;
+  let last: ThreadWireEvent["type"] | undefined;
+  let notCopied: Notice | undefined;
+  let edits: { ids: string[]; receipt: Receipt } | undefined;
+  const open = new Map<string, string>();
+  const held = new Set<string>();
+  const files = new Set<string>();
+  const turnAgents = new Set<string>();
+  const deferred: TimelineEntry[] = [];
+
+  const phase = (): string | undefined => {
+    if (options.stopping) return "Stopping";
+    if (held.size > 0) return "Waiting for you";
+    const step = [...open.values()].at(-1);
+    if (step) return step;
+    if (preparing) return scope ? `Getting ${scopeLabel(scope)} ready` : "Getting ready";
+    const busy = [...agents.values()].filter(({ agent }) => agent.state === "running").length;
+    if (busy) return `Waiting on ${busy === 1 ? "1 agent" : `${busy} agents`}`;
+    if (last === "assistant.thinking") return "Thinking";
+    if (last === "assistant.delta") return "Writing the answer";
+    return undefined;
   };
-  const endSetup = () => {
-    if (!turn) return;
-    turn.preparing = false;
-    if (setup) entries.splice(entries.indexOf(setup), 1);
-    setup = null;
+  const bubble = (user: UserMessage, turnId: string | undefined) => {
+    const { waits: _, ...rest } = user;
+    waiting.delete(user.id);
+    const model = asked.get(user.id);
+    const words = model && modelLine(models, model.model, model.effort, undefined);
+    message = {
+      ...rest,
+      ...(turnId ? { turnId } : {}),
+      ...(words && words !== shownAsk ? { model: words } : {}),
+    };
+    if (words && words !== shownAsk) {
+      shownAsk = words;
+      shownRan = undefined;
+    }
+    lastPrompt = user.text;
+    put(message);
   };
-  const replace = (call: ToolCall, next: Partial<ToolCall>) => {
-    const at = entries.indexOf(call);
-    const updated = { ...call, ...next };
-    entries[at] = updated;
-    calls.set(call.id, updated);
+  const editReceipt = (approval: Approval, words: "approved" | "declined", when: number) => {
+    const name = approval.path ? fileOf(approval.path) : approval.detail;
+    if (words === "approved" && edits) {
+      edits.ids.push(name);
+      const more = edits.ids.length - 1;
+      edits.receipt = patch(edits.receipt, {
+        text: `You approved the edits to ${edits.ids[0]} and ${more} more`,
+        at: when,
+      });
+      return;
+    }
+    const receipt: Receipt = {
+      kind: "receipt",
+      id: `approval:${approval.id}`,
+      turnId: approval.turnId,
+      tone: words === "approved" ? "ok" : "quiet",
+      text:
+        words === "approved"
+          ? `You approved the edit to ${name}`
+          : `You declined the edit to ${name}`,
+      at: when,
+    };
+    put(receipt);
+    if (words === "approved") edits = { ids: [name], receipt };
   };
-  const replaceApproval = (approval: Approval, next: Partial<Approval>) => {
-    const at = entries.indexOf(approval);
-    const updated = { ...approval, ...next };
-    entries[at] = updated;
-    approvals.set(approval.id, updated);
-  };
+
   for (const event of events) {
     switch (event.type) {
       case "thread.created":
         scope = event.thread.scope;
         break;
       case "thread.sandbox":
-        entries.push({
+        put({
           kind: "sandbox",
           id: `sandbox:${event.sequence}`,
+          ...(turn && running ? { turnId: turn.turnId } : {}),
           message: event.message,
           ...(event.report ? { report: event.report } : {}),
         });
         break;
-      case "thread.note":
-        (turn ? deferredNotes : entries).push({
+      case "thread.note": {
+        const note = {
           kind: "host",
           id: `host:${event.sequence}`,
           noteKind: event.kind,
           at: event.at,
           text: event.text,
+        } as const;
+        if (running) deferred.push(note);
+        else put(note);
+        break;
+      }
+      case "thread.pushed":
+        put(pushReceipt(event));
+        break;
+      case "thread.discarded":
+        put({
+          kind: "receipt",
+          id: `discard:${event.sequence}`,
+          tone: "quiet",
+          text: `You discarded ${event.branch}. Nothing was pushed.`,
+          at: event.at,
         });
         break;
       case "message.sent": {
         const { model, reasoningEffort: effort } = event.message;
-        if (previous && (previous.model !== model || previous.effort !== effort))
-          entries.push({
-            kind: "model-switch",
-            id: `model:${event.messageId}`,
-            to: modelLine(models, model, effort),
-          });
-        previous = { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+        asked.set(event.messageId, { model: model ?? "auto", ...(effort ? { effort } : {}) });
         const chips = chipLabels((event.message.attachments ?? []).map(({ name }) => name));
         sentAt.set(event.messageId, event.at);
-        queued = { id: event.messageId, at: event.at };
-        entries.push({
+        const previous = entries.at(-1);
+        if (
+          previous?.kind === "receipt" &&
+          previous.id.startsWith("card:") &&
+          previous.text.startsWith("You declined ") &&
+          previous.at !== undefined &&
+          event.at - previous.at < 10_000
+        )
+          patch(previous, { text: `${previous.text} and sent a note` });
+        waiting.set(event.messageId, {
           kind: "user",
           id: event.messageId,
           text: event.message.prompt,
           ...(chips.length ? { chips } : {}),
+          waits: event.steer ? "step" : "turn",
         });
         break;
       }
-      case "message.cancelled":
-        if (queued?.id === event.messageId) queued = null;
-        entries.push({
-          kind: "turn-end",
+      case "message.cancelled": {
+        const user = waiting.get(event.messageId);
+        if (!user) break;
+        if (event.reason === "operator") {
+          waiting.delete(user.id);
+          break;
+        }
+        bubble(user, undefined);
+        put({
+          kind: "notice",
           id: `cancelled:${event.messageId}`,
-          state: "cancelled",
-          detail: CANCELLED[event.reason] ?? "Not run.",
+          tone: "quiet",
+          text: CANCELLED[event.reason] ?? "Not run.",
+          retry: user.text,
         });
         break;
-      case "turn.started":
-        running = true;
-        if (queued?.id === event.messageId) queued = null;
-        turn = {
-          id: event.turnId,
-          since: sentAt.get(event.messageId) ?? event.at,
-          preparing: false,
-          tools: new Map(),
-          approvals: new Set(),
-        };
+      }
+      case "message.steered": {
+        const user = waiting.get(event.messageId);
+        if (user) bubble(user, event.turnId);
         break;
-      case "workspace.started":
-        if (turn?.id !== event.turnId || turn.preparing) break;
-        turn.preparing = true;
-        setup = {
-          kind: "setup",
-          id: `setup:${event.turnId}`,
-          label: scope ? `Getting ${scopeLabel(scope)} ready` : "Getting ready",
-          status: "running",
+      }
+      case "turn.started": {
+        running = true;
+        preparing = false;
+        open.clear();
+        held.clear();
+        files.clear();
+        turnAgents.clear();
+        edits = undefined;
+        const user = waiting.get(event.messageId);
+        if (user) bubble(user, undefined);
+        else message = undefined;
+        turn = {
+          kind: "turn",
+          id: `turn:${event.turnId}`,
+          turnId: event.turnId,
+          since: sentAt.get(event.messageId) ?? event.at,
+          state: "running",
+          files: 0,
+          agents: 0,
         };
-        entries.push(setup);
+        put(turn);
+        break;
+      }
+      case "turn.model": {
+        const model = message && asked.get(message.id);
+        if (!message || !model) break;
+        if (event.model === shownRan) break;
+        const words = modelLine(models, model.model, model.effort, event.model);
+        if (words !== shownAsk) message = patch(message, { model: words });
+        shownRan = event.model;
+        break;
+      }
+      case "workspace.started":
+        preparing = true;
         break;
       case "workspace.finished":
-        if (turn?.id === event.turnId) endSetup();
+        preparing = false;
+        if (notCopied) {
+          const index = at.get(notCopied.id);
+          if (index !== undefined)
+            entries[index] = { ...notCopied, id: `${notCopied.id}:past`, text: "" };
+          notCopied = undefined;
+        }
+        if (event.failure) {
+          notCopied = {
+            kind: "notice",
+            id: `copy:${event.turnId}`,
+            turnId: event.turnId,
+            tone: "warning",
+            text: `SPI Code couldn't copy ${scope ? `${scopeLabel(scope)}'s` : "the"} code: ${event.failure}. Copilot is answering from the sweep only.`,
+            readiness: true,
+            ...(lastPrompt ? { retry: lastPrompt } : {}),
+          };
+          put(notCopied);
+        }
         break;
       case "assistant.delta": {
-        const last = entries.at(-1);
-        if (last?.kind === "assistant" && last.id.startsWith(`${event.turnId}:`))
-          entries[entries.length - 1] = { ...last, text: last.text + event.text };
+        const previous = entries.at(-1);
+        if (previous?.kind === "assistant" && previous.turnId === event.turnId)
+          entries[entries.length - 1] = { ...previous, text: previous.text + event.text };
         else
-          entries.push({
+          put({
             kind: "assistant",
             id: `${event.turnId}:${event.sequence}`,
+            turnId: event.turnId,
             text: event.text,
             streaming: true,
           });
         break;
       }
       case "tool.started": {
-        if (turn?.id === event.turnId)
-          turn.tools.set(event.callId, toolPhase(event.name, event.kind, event.arguments));
+        if (hiddenStep(event.name)) break;
+        const words = stepWords(event.name, event.kind, event.arguments);
+        open.set(event.callId, words.busy);
+        args.set(event.callId, event);
         const call: ToolCall = {
           kind: "call",
           id: event.callId,
-          label: event.name,
+          turnId: event.turnId,
+          name: event.name,
+          words,
           status: "running",
           args: json(event.arguments),
         };
-        entries.push(call);
+        put(call);
         calls.set(call.id, call);
         break;
       }
       case "tool.finished": {
-        turn?.tools.delete(event.callId);
+        open.delete(event.callId);
         const call = calls.get(event.callId);
-        if (call)
-          replace(call, {
+        const started = args.get(event.callId);
+        if (!call || !started) break;
+        const words = stepWords(call.name, started.kind, started.arguments, event.result);
+        const said = stepSaid(call.name, event.outcome, event.result);
+        if (
+          event.outcome === "completed" &&
+          words.place?.kind === "changes" &&
+          call.name !== "start_branch"
+        )
+          files.add(words.done.replace(/^(?:Edited|Created) /u, ""));
+        calls.set(
+          call.id,
+          patch(call, {
+            words,
             status: event.outcome === "completed" ? "done" : "failed",
             result: json(event.result),
-          });
+            ...(said ? { said } : {}),
+          }),
+        );
         break;
       }
       case "tool.cancelled": {
-        turn?.tools.delete(event.callId);
+        open.delete(event.callId);
         const call = calls.get(event.callId);
-        if (call) replace(call, { status: "unknown", result: ENDED[event.reason] ?? "Ended." });
+        if (call)
+          calls.set(
+            call.id,
+            patch(call, { status: "unknown", said: ENDED[event.reason] ?? "Ended." }),
+          );
+        break;
+      }
+      case "agent.state": {
+        const known = agents.get(event.agent.id);
+        const entry: AgentEntry = known
+          ? patch(known, { agent: event.agent })
+          : {
+              kind: "agent",
+              id: `agent:${event.agent.id}`,
+              ...(turn && running ? { turnId: turn.turnId } : {}),
+              agent: event.agent,
+            };
+        if (!known) put(entry);
+        agents.set(event.agent.id, entry);
+        turnAgents.add(event.agent.id);
         break;
       }
       case "approval.requested": {
-        if (turn?.id === event.turnId && event.asked !== false)
-          turn.approvals.add(event.approvalId);
         if (event.asked === false && !event.reason) break;
+        const refused = event.asked === false;
         const approval: Approval = {
           kind: "approval",
           id: event.approvalId,
           approvalId: event.approvalId,
           turnId: event.turnId,
           requestKind: event.kind,
-          status: event.asked === false ? "refused" : "pending",
+          status: refused ? "refused" : "pending",
           detail: event.detail,
-          ...(event.path ? { path: event.path } : {}),
+          ...(event.path ? { path: inTree(event.path) } : {}),
           ...(event.diff ? { diff: event.diff } : {}),
           ...(event.reason ? { reason: event.reason } : {}),
         };
-        entries.push(approval);
         approvals.set(approval.id, approval);
-        break;
-      }
-      case "approval.resolved": {
-        turn?.approvals.delete(event.approvalId);
-        const approval = approvals.get(event.approvalId);
-        if (approval) {
-          const reason = event.reason ?? approval.reason;
-          replaceApproval(approval, {
-            status: event.approved ? "approved" : reason ? "refused" : "declined",
-            ...(reason ? { reason } : {}),
-          });
+        if (!refused) {
+          if (held.size === 0 && turn) turn = patch(turn, { pausedAt: event.at });
+          held.add(event.approvalId);
         }
+        if (refused && event.reason)
+          put({
+            kind: "receipt",
+            id: `approval:${approval.id}`,
+            turnId: event.turnId,
+            tone: "warning",
+            text: `SPI Code refused ${approval.path ? fileOf(approval.path) : approval.detail}: ${event.reason}`,
+          });
         break;
       }
+      case "approval.resolved":
       case "approval.cancelled": {
-        turn?.approvals.delete(event.approvalId);
+        held.delete(event.approvalId);
+        if (held.size === 0 && turn) {
+          const { pausedAt: _, ...going } = turn;
+          turn = going;
+          const index = at.get(turn.id);
+          if (index !== undefined) entries[index] = turn;
+        }
         const approval = approvals.get(event.approvalId);
-        if (approval)
-          replaceApproval(approval, {
-            status: "cancelled",
-            reason:
-              event.reason === "restart"
-                ? "SPI Code restarted before the edit was approved. The edit was not applied."
-                : event.reason === "shutdown"
-                  ? "SPI Code quit before the edit was approved. The edit was not applied."
-                  : "The approval ended before the edit was applied.",
+        if (approval?.status !== "pending") break;
+        if (event.type === "approval.cancelled") {
+          approvals.set(approval.id, { ...approval, status: "cancelled" });
+          put({
+            kind: "receipt",
+            id: `approval:${approval.id}`,
+            turnId: approval.turnId,
+            tone: "warning",
+            text: `The edit to ${approval.path ? fileOf(approval.path) : approval.detail} was not applied: ${EDIT_LOST[event.reason] ?? "the turn ended first"}`,
+            at: event.at,
           });
+          break;
+        }
+        const reason = event.reason ?? approval.reason;
+        const status = event.approved ? "approved" : reason ? "refused" : "declined";
+        approvals.set(approval.id, { ...approval, status });
+        if (status === "refused")
+          put({
+            kind: "receipt",
+            id: `approval:${approval.id}`,
+            turnId: approval.turnId,
+            tone: "warning",
+            text: `SPI Code refused ${approval.path ? fileOf(approval.path) : approval.detail}: ${reason}`,
+          });
+        else editReceipt(approval, status, event.at);
         break;
       }
       case "card.raised":
@@ -330,70 +595,94 @@ export function threadEntries(
           for (const target of boards) {
             if (placed.has(target)) continue;
             placed.add(target);
-            entries.push({ kind: "rollout", id: `rollout:${target}`, target });
+            put({ kind: "rollout", id: `rollout:${target}`, target });
           }
           break;
         }
-        if (event.sequence === view.raisedAt)
-          entries.push({ kind: "card", id: `card:${view.card.id}`, card: view.card });
         if (event.sequence === view.decidedAt)
-          entries.push({ kind: "card-result", id: `card-result:${view.card.id}`, card: view.card });
+          put(cardReceipt(view.card, event.at, running ? turn?.turnId : undefined));
         break;
       }
       case "turn.finished": {
         running = false;
-        const since = turn?.id === event.turnId ? turn.since : undefined;
-        endSetup();
-        turn = null;
+        preparing = false;
+        open.clear();
+        held.clear();
         for (const [index, entry] of entries.entries()) {
-          if (
-            entry.kind === "assistant" &&
-            entry.streaming &&
-            entry.id.startsWith(`${event.turnId}:`)
-          )
+          if (entry.kind === "assistant" && entry.streaming && entry.turnId === event.turnId)
             entries[index] = { ...entry, streaming: false };
           if (entry.kind === "call" && entry.status === "running")
-            replace(entry, { status: "unknown" });
+            calls.set(entry.id, patch(entry, { status: "unknown" }));
+        }
+        if (turn) {
+          const { phase: _, pausedAt: __, ...rest } = turn;
+          turn = {
+            ...rest,
+            end: event.at,
+            state: event.outcome,
+            files: files.size,
+            agents: turnAgents.size,
+          };
+          const index = at.get(turn.id);
+          if (index !== undefined) entries[index] = turn;
         }
         if (event.outcome === "failed")
-          entries.push({
-            kind: "turn-end",
+          put({
+            kind: "notice",
             id: `end:${event.turnId}`,
-            state: "failed",
-            ...(event.failure ? { detail: event.failure } : {}),
+            turnId: event.turnId,
+            tone: "warning",
+            text: event.failure ? `The turn failed. ${event.failure}` : "The turn failed.",
+            ...(event.failure && SIGN_IN.test(event.failure) ? { readiness: true as const } : {}),
+            ...(lastPrompt ? { retry: lastPrompt } : {}),
           });
-        else if (event.outcome === "stopped" && event.reason === "operator")
-          entries.push({
-            kind: "turn-end",
+        else if (
+          event.outcome !== "completed" &&
+          !(event.outcome === "stopped" && event.reason === "operator")
+        )
+          put({
+            kind: "notice",
             id: `end:${event.turnId}`,
-            state: "stopped",
-            ...(since === undefined ? {} : { detail: `after ${elapsed(event.at - since)}` }),
+            turnId: event.turnId,
+            tone: "quiet",
+            text:
+              event.reason === "refused-tool"
+                ? "Copilot stopped after a refused call."
+                : (ENDED[event.reason ?? "operator"] ?? "Stopped."),
+            ...(lastPrompt ? { retry: lastPrompt } : {}),
           });
-        else if (event.outcome !== "completed")
-          entries.push({
-            kind: "turn-end",
-            id: `end:${event.turnId}`,
-            state: "cancelled",
-            detail: ENDED[event.reason ?? "operator"] ?? "Stopped.",
-          });
-        flushNotes();
+        for (const note of deferred.splice(0)) put(note);
         break;
       }
       default:
         break;
     }
-    if (turn && "turnId" in event && event.turnId === turn.id) turn.last = event.type;
+    if (running && turn && "turnId" in event && event.turnId === turn.turnId) last = event.type;
   }
-  flushNotes();
+  for (const note of deferred.splice(0)) put(note);
 
-  if (scope === "template") {
-    const boards = (options.rollouts ?? []).map(({ target }) => ({
-      kind: "rollout" as const,
-      id: `rollout:${target}`,
-      target,
-    }));
-    entries.unshift(...boards);
+  if (running && turn) {
+    const words = phase();
+    turn = patch(turn, {
+      files: files.size,
+      agents: turnAgents.size,
+      ...(words ? { phase: words } : {}),
+    });
   }
+  const asks = [...cards.values()].some(
+    ({ card }) => card.state === "pending" && !boardCards.has(card.id),
+  );
+  if (!running && turn?.state === "completed" && asks && turn.end !== undefined)
+    patch(turn, { pausedAt: turn.end, phase: "Waiting for you" });
+
+  if (scope === "template")
+    entries.unshift(
+      ...(options.rollouts ?? []).map(({ target }) => ({
+        kind: "rollout" as const,
+        id: `rollout:${target}`,
+        target,
+      })),
+    );
 
   const { pending } = options;
   const echo =
@@ -401,6 +690,14 @@ export function threadEntries(
     !events.some((event) => event.type === "message.sent" && event.sequence > pending.after)
       ? pending
       : undefined;
+  const queued = [...waiting.values()];
+  const starting = running ? undefined : queued[0];
+  const startingAt = starting ? sentAt.get(starting.id) : echo?.at;
+  if (starting) {
+    const { waits: _, ...rest } = starting;
+    entries.push(rest);
+  }
+  entries.push(...(starting ? queued.slice(1) : queued));
   if (echo) {
     const chips = chipLabels(echo.attachments ?? []);
     entries.push({
@@ -408,15 +705,24 @@ export function threadEntries(
       id: "pending",
       text: echo.prompt,
       ...(chips.length ? { chips } : {}),
+      ...(running ? { waits: "journal" as const } : {}),
     });
   }
-
-  const waiting = echo ?? queued;
-  const phase = turn ? turnPhase(turn, scope) : undefined;
-  const activity: Activity | undefined = turn
-    ? { since: turn.since, ...(phase ? { phase } : {}) }
-    : waiting
-      ? { since: waiting.at, phase: "Waiting to start" }
-      : undefined;
-  return { entries, running, ...(activity ? { activity } : {}) };
+  if (!running && startingAt !== undefined)
+    entries.push({
+      kind: "turn",
+      id: "turn:waiting",
+      turnId: "waiting",
+      since: startingAt,
+      state: "running",
+      phase: options.stopping ? "Stopping" : "Waiting to start",
+      files: 0,
+      agents: 0,
+    });
+  return {
+    entries: entries.filter((entry) => entry.kind !== "notice" || entry.text),
+    running,
+    busy: running || startingAt !== undefined,
+    approvals: [...approvals.values()].filter(({ status }) => status === "pending"),
+  };
 }

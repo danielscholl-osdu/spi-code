@@ -28,11 +28,6 @@ export function threadCards(events: readonly ThreadWireEvent[]): ThreadCard[] {
   return [...cards.values()];
 }
 
-export const TIER_WORDS: Record<Card["tier"], string> = {
-  change: "Change",
-  consequential: "Consequential",
-};
-
 const CARD_STATE_WORDS: Record<Card["state"], string> = {
   pending: "Waiting on you",
   approved: "Approved",
@@ -48,9 +43,6 @@ const CARD_STATE_WORDS: Record<Card["state"], string> = {
 
 export const cardStateWords = ({ state, outcome }: Card) =>
   (state === "waiting" ? outcome?.reason : undefined) ?? CARD_STATE_WORDS[state];
-
-export const cardTitle = ({ tier, tool, target }: Card) =>
-  `${TIER_WORDS[tier]} · ${tool} · ${target.label}`;
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu;
 

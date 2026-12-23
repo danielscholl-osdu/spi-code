@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useStore } from "zustand";
 import { createSidebarOpenStore } from "../components/sidebar/ui-sidebar.js";
+import { sideOf, surfaceStore } from "../threads/surface-store.js";
 import { edgePanes } from "./PaneEdges.js";
 import { budgetPreferred, loadPanes, type ResizablePane, savePanes } from "./pane-layout.js";
 import { type PaneWidths, widthBudget } from "./width-budget.js";
 
-/** The panes' widths and open states; the right panel opens only in a thread. */
-export function usePaneLayout(inThread: boolean) {
+/** The panes' widths and open states; each thread keeps its own side panel. */
+export function usePaneLayout(thread: string | undefined) {
   const [saved] = useState(loadPanes);
   const [sidebarStore] = useState(() => createSidebarOpenStore(saved.open.sidebar));
   const sidebarOpen = useSyncExternalStore(
@@ -25,32 +27,20 @@ export function usePaneLayout(inThread: boolean) {
   const [widths, setWidths] = useState<PaneWidths>(saved.widths);
   const [live, setLive] = useState<Partial<PaneWidths>>({});
   const budgetWidth = Math.max(740, windowWidth);
-  /** A saved open panel comes back at launch only where it would sit inline, never as a sheet. */
-  const [panelOpen, setPanelOpen] = useState(
-    () =>
-      saved.open.rightPanel &&
-      widthBudget({
-        windowWidth: budgetWidth,
-        context: "thread",
-        preferred: budgetPreferred(saved.widths, budgetWidth),
-        open: { sidebar: saved.open.sidebar, rightPanel: true },
-      }).rightPanel.presentation === "inline",
-  );
-  const rightPanelOpen = inThread && panelOpen;
-  const setRightPanelOpen = useCallback((open: boolean) => {
-    setPanelOpen(open);
-    savePanes({ open: { rightPanel: open } });
-  }, []);
+  const side = useStore(surfaceStore, (state) => sideOf(state, thread));
+  const rightPanelOpen = side.open;
   const budgetInput = {
     windowWidth: budgetWidth,
-    ...(inThread ? { context: "thread" as const } : {}),
+    ...(thread !== undefined ? { context: "thread" as const } : {}),
     preferred: budgetPreferred({ ...widths, ...live }, budgetWidth),
+    wide: side.wide === true && live.rightPanel === undefined,
     open: { sidebar: sidebarOpen, rightPanel: rightPanelOpen },
   };
   const budget = widthBudget(budgetInput);
   /** Stops come from the committed widths, so a drag never squeezes the other panes. */
   const settled = widthBudget({
     ...budgetInput,
+    wide: side.wide === true,
     preferred: budgetPreferred(widths, budgetWidth),
   });
   const resizeLive = useCallback(
@@ -67,8 +57,10 @@ export function usePaneLayout(inThread: boolean) {
       setWidths((current) => ({ ...current, [pane]: width }));
       resizeLive(pane, undefined);
       savePanes({ widths: { [pane]: width } });
+      if (pane === "rightPanel" && thread !== undefined)
+        surfaceStore.getState().widen(thread, false);
     },
-    [resizeLive],
+    [resizeLive, thread],
   );
   useEffect(() => {
     let open = sidebarStore.getSnapshot().open;
@@ -99,6 +91,5 @@ export function usePaneLayout(inThread: boolean) {
     resizeLive,
     commitWidth,
     rightPanelOpen,
-    setRightPanelOpen,
   };
 }

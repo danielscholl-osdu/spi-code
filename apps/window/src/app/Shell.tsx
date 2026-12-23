@@ -18,8 +18,9 @@ import { scopePickerStore } from "../threads/picker.js";
 import { ScopePicker } from "../threads/ScopePicker.js";
 import { SettleToast } from "../threads/SettleToast.js";
 import { NEW_THREAD } from "../threads/store.js";
+import { surfaceStore } from "../threads/surface-store.js";
 import { PaneEdges } from "./PaneEdges.js";
-import { PanelShortcuts, RightPanelToggle, SidebarToggle } from "./PanelControls.js";
+import { PanelShortcuts, SidebarToggle } from "./PanelControls.js";
 import {
   DEFAULT_REGISTRY,
   type Registry,
@@ -57,15 +58,11 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
     resizeLive,
     commitWidth,
     rightPanelOpen,
-    setRightPanelOpen,
-  } = usePaneLayout(thread !== undefined);
-  const toggleRightPanel = useCallback(
-    () => setRightPanelOpen(!rightPanelOpen),
-    [rightPanelOpen, setRightPanelOpen],
-  );
-  const panelControls = thread
-    ? { rightPanelOpen, onToggleRightPanel: toggleRightPanel }
-    : { rightPanelOpen };
+  } = usePaneLayout(thread);
+  const closeRightPanel = useCallback(() => {
+    if (thread) surfaceStore.getState().hide(thread);
+  }, [thread]);
+  const panelControls = { rightPanelOpen, onCloseRightPanel: closeRightPanel };
   const openSweepLine = useCallback(() => openFreshness(watchStore.getState().snapshot), []);
   const [titles] = useState(createTitleStore);
   const [findOpen, setFindOpen] = useState(false);
@@ -174,9 +171,6 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
                 </div>
                 <div className="centre-end">
                   <TitleEnd store={titles} />
-                  {thread && !rightPanelOpen && (
-                    <RightPanelToggle open={false} onToggleRightPanel={toggleRightPanel} />
-                  )}
                 </div>
               </div>
             </header>
@@ -185,14 +179,7 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
               <RouteView route={route} />
             </div>
           </main>
-          {thread && (
-            <ThreadPanel
-              id={thread}
-              open={rightPanelOpen}
-              presentation={budget.rightPanel.presentation}
-              onToggle={toggleRightPanel}
-            />
-          )}
+          {thread && <ThreadPanel id={thread} presentation={budget.rightPanel.presentation} />}
           <PaneEdges
             budget={budget}
             settled={settled}

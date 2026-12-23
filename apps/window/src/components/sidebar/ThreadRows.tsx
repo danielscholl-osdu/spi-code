@@ -2,30 +2,22 @@
 // SPDX-License-Identifier: MIT
 
 import { ContextMenu } from "@base-ui/react/context-menu";
+import { changeCounts } from "@spi-code/contracts";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { parseRoute, type Route, replaceRoute } from "../../app/navigation.js";
 import { shiftShortcutLabel } from "../../app/shortcuts.js";
+import { changesStore } from "../../panels/thread/changes-store.js";
 import { watchStore } from "../../store/watch.js";
-import { requestState } from "../../threads/request-ownership.js";
-import { scopeLabel } from "../../threads/scopes.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
+import { sweptRequest } from "../../threads/usePlaceFacts.js";
 import { useNow } from "../evidence/useNow.js";
+import { age } from "../evidence/words.js";
 import { Icon } from "../icons/Icon.js";
 import { DeleteThreadDialog } from "./DeleteThreadDialog.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
 import { showsFolded, type ThreadGroup, threadSub } from "./thread-groups.js";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui-sidebar.js";
-
-export function age(at: number, now: number): string {
-  const minutes = Math.floor((now - at) / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  return days < 7 ? `${days}d` : `${Math.floor(days / 7)}w`;
-}
 
 export function nextThread(threads: readonly ThreadSummary[], settledId: string): string | null {
   return (
@@ -51,45 +43,36 @@ export function useSidebarThreads(): ThreadSummary[] {
   return [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/** What a row's end says: it asks, failed, works, holds an unread answer, else its age. */
 export function EndMark({ thread, now }: { thread: ThreadSummary; now: number }) {
   if (thread.status === "Can't be read") return null;
+  if (thread.status === "Waiting on you")
+    return (
+      <span className="sidebar-thread-end" data-end="waiting" title="Needs approval">
+        !
+      </span>
+    );
+  if (thread.status === "Open" && thread.lastOutcome === "failed")
+    return (
+      <span className="sidebar-thread-end" data-end="failed" title="Failed">
+        <Icon name="x" size={14} stroke={2} />
+      </span>
+    );
   if (thread.status === "Working")
     return (
       <span className="sidebar-thread-end" data-end="working" title="Working">
         <Icon name="loader" size={13} stroke={2.25} />
       </span>
     );
-  if (thread.status === "Waiting on you")
+  if (thread.status === "Open" && thread.unread)
     return (
-      <span className="sidebar-thread-end" data-end="waiting" title="Waiting">
-        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
-          <path d="M6 2h12M6 22h12M7 2v4l5 6-5 6v4M17 2v4l-5 6 5 6v4" />
-        </svg>
-      </span>
-    );
-  if (thread.status === "Settled" || thread.lastOutcome === undefined)
-    return (
-      <span className="sidebar-thread-end" data-end="age">
-        {age(thread.updatedAt, now)}
-      </span>
-    );
-  if (thread.lastOutcome === "completed")
-    return (
-      <span className="sidebar-thread-end" data-end="done" title="Done">
-        <Icon name="check" size={14} stroke={2} />
-      </span>
-    );
-  if (thread.lastOutcome === "stopped" || thread.lastOutcome === "cancelled")
-    return (
-      <span className="sidebar-thread-end" data-end="stopped" title="Stopped">
-        <Icon name="square" size={14} stroke={2} filled />
+      <span className="sidebar-thread-end" data-end="unread" title="Unread answer">
+        <span className="sidebar-thread-dot" />
       </span>
     );
   return (
-    <span className="sidebar-thread-end" data-end="failed" title="Failed">
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24">
-        <path d="M6 6l12 12M18 6 6 18" />
-      </svg>
+    <span className="sidebar-thread-end" data-end="age">
+      {age(thread.updatedAt, now)}
     </span>
   );
 }
@@ -98,15 +81,15 @@ export function ThreadRow({
   thread,
   current,
   nested,
-  sub,
+  group,
   onNavigate,
   onFocusChange,
 }: {
   thread: ThreadSummary;
   current: string | null;
   nested?: boolean;
-  /** The sub-line; without it, the thread's scope. */
-  sub?: string;
+  /** The group it is in; without one it is a settled thread, which shows only its title. */
+  group?: ThreadGroup;
   onNavigate(route: Route): void;
   /** Told when keyboard focus enters the row and when it leaves for anything but the row's own controls or menu. */
   onFocusChange?(id: string, focused: boolean): void;
@@ -114,10 +97,13 @@ export function ThreadRow({
   const now = useNow(60_000);
   const [deleting, setDeleting] = useState(false);
   const snapshot = useStore(watchStore, (state) => state.snapshot);
-  const request = thread.thread.request;
-  const state = useStore(threadStore, ({ threads }) =>
-    requestState(threads, thread, snapshot?.body),
-  );
+  const files = useStore(changesStore, ({ changes }) => changeCounts(changes[thread.id])?.files);
+  const sub =
+    group &&
+    threadSub(thread, group, {
+      files,
+      request: sweptRequest(snapshot?.body, thread.thread.scope, thread.thread.request),
+    });
   const settle = () =>
     threadStore.getState().settle(thread, (threads) => {
       const next = routeAfterSettle(threads, thread.id);
@@ -139,11 +125,13 @@ export function ThreadRow({
         <span className="sidebar-row-label">
           {unreadable ? "Can't be read" : (thread.thread.title ?? "Untitled thread")}
         </span>
-        {!unreadable && (
-          <span className="sidebar-thread-sub">{sub ?? scopeLabel(thread.thread.scope)}</span>
+        {!unreadable && sub && (
+          <span className="sidebar-thread-sub" data-status={thread.status}>
+            {sub}
+          </span>
         )}
       </span>
-      <EndMark thread={thread} now={now} />
+      {group && <EndMark thread={thread} now={now} />}
     </>
   );
   return (
@@ -243,36 +231,18 @@ export function ThreadRow({
           </ContextMenu.Portal>
         </ContextMenu.Root>
       )}
-      {request && !unreadable && (
-        <a
-          className="sidebar-thread-request"
-          data-state={state}
-          href={request.url}
-          title={request.url}
-          onClick={(event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            void window.spi?.openExternal(request.url);
-          }}
-        >
-          {request.forge === "github" ? "PR" : "MR"} {request.forge === "github" ? "#" : "!"}
-          {request.requestNumber}
-          {state && ` · ${state}`}
-          <span aria-hidden="true">↗</span>
-        </a>
-      )}
       {!unreadable && (canSettle || thread.status === "Settled") && (
         <button
           type="button"
           className="sidebar-thread-settle"
           data-settled={thread.status === "Settled" || undefined}
-          aria-label={thread.status === "Settled" ? "Reopen" : "Settle"}
-          title={`${thread.status === "Settled" ? "Reopen" : "Settle"} ${shiftShortcutLabel("s")}`}
+          aria-label={`${thread.status === "Settled" ? "Reopen" : "Settle"} ${thread.thread.title ?? "Untitled thread"}`}
+          title={thread.status === "Settled" ? "Reopen" : `Settle ${shiftShortcutLabel("s")}`}
           onClick={() =>
             thread.status === "Settled" ? threadStore.getState().unsettle(thread.id) : settle()
           }
         >
-          <Icon name={thread.status === "Settled" ? "refresh" : "check"} size={14} stroke={2} />
+          <Icon name={thread.status === "Settled" ? "undo" : "tick"} size={15} />
         </button>
       )}
       {(thread.status === "Settled" || unreadable) && (
@@ -313,7 +283,7 @@ export function GroupThreads({
         key={thread.id}
         thread={thread}
         nested
-        sub={threadSub(thread, group)}
+        group={group}
         current={current}
         onNavigate={onNavigate}
         onFocusChange={onFocusChange}
@@ -343,7 +313,7 @@ export function OtherThreads({
           <ThreadRow
             key={thread.id}
             thread={thread}
-            sub={threadSub(thread, "other")}
+            group="other"
             current={current}
             onNavigate={onNavigate}
             onFocusChange={onFocusChange}
@@ -353,6 +323,8 @@ export function OtherThreads({
     </SidebarGroup>
   );
 }
+
+const UNDO_MS = 8000;
 
 export function SettledFooter({
   threads,
@@ -366,11 +338,28 @@ export function SettledFooter({
   const [open, setOpen] = useState(false);
   const current = route.kind === "thread" ? route.id : null;
   const settled = threads.filter((thread) => thread.status === "Settled");
+  const undo = useStore(threadStore, (state) => state.undo);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => threadStore.getState().dismissUndo(), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undo]);
   useEffect(() => {
     if (settled.length === 0) setOpen(false);
   }, [settled.length]);
   return (
     <div className="sidebar-settled" data-open={open || undefined}>
+      {undo && (
+        <p className="sidebar-undo" role="status" title={undo.title}>
+          Thread settled
+          <button
+            type="button"
+            onClick={() => threadStore.getState().unsettle(undo.id, { restore: true })}
+          >
+            Undo
+          </button>
+        </p>
+      )}
       <div className="sidebar-settled-row">
         <button
           type="button"

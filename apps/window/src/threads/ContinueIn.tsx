@@ -52,7 +52,8 @@ export function ContinueIn({
 }) {
   const tree = useStore(watchStore, (watch) => watch.snapshot?.body.tree);
   const answer = finishedAnswer(events);
-  if (!answer) return null;
+  const scopes = scopesNamed(answer, treeServices(tree));
+  if (scopes.length === 0) return null;
   const finding: AskTarget = {
     subject: `finding:${thread.id}`,
     label: `Finding · ${thread.thread.title ?? "Untitled thread"}`,
@@ -61,12 +62,21 @@ export function ContinueIn({
   return (
     <div className="thread-continue" data-continue-from={thread.id}>
       <span className="thread-continue-lead">Continue in</span>
-      {scopesNamed(answer, treeServices(tree)).map((scope) => (
-        <button key={scope} type="button" onClick={() => askIn(scope, finding)}>
-          {scopeLabel(scope)} ›
+      {scopes.map((scope) => (
+        <button
+          key={scope}
+          type="button"
+          className="thread-btn"
+          onClick={() => askIn(scope, finding)}
+        >
+          {scopeLabel(scope)}
         </button>
       ))}
-      <button type="button" onClick={() => openScopePicker({ mode: "new", target: finding })}>
+      <button
+        type="button"
+        className="thread-quiet"
+        onClick={() => openScopePicker({ mode: "new", target: finding })}
+      >
         Another scope…
       </button>
     </div>

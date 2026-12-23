@@ -1,16 +1,22 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type ReadRecord, ReadRecordSchema, type ThreadWireEvent } from "@spi-code/contracts";
+import {
+  type ReadRecord,
+  ReadRecordSchema,
+  type StepPlace,
+  type ThreadWireEvent,
+  threadReads,
+} from "@spi-code/contracts";
+import { useMemo } from "react";
 import { useStore } from "zustand";
 import { ReadLines, readLine, SelectionPage } from "../../components/evidence/EvidencePage.js";
 import { serviceEvidence } from "../../components/evidence/page-evidence.js";
 import { useNow } from "../../components/evidence/useNow.js";
 import { watchStore } from "../../store/watch.js";
-import { PLACE_SCOPES, scopeLabel } from "../../threads/scopes.js";
-import { threadStore } from "../../threads/store.js";
+import { PLACE_SCOPES, PROGRAM, scopeLabel } from "../../threads/scopes.js";
+import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { clockTime } from "../../time.js";
-import { PROGRAM, type ThreadTab, type ThreadTabProps } from "./tab.js";
 import "../../components/evidence/evidence.css";
 
 type SentChip = {
@@ -83,8 +89,53 @@ function StartedFrom({ id, subject, now }: { id: string; subject: string; now: n
   );
 }
 
-/** The row the thread started from as its chip was sent, then what the latest sweep read for its scope. */
-function EvidenceTab({ id, summary }: ThreadTabProps) {
+const NO_EVENTS: readonly ThreadWireEvent[] = [];
+
+/** What the thread's answers read, newest first, each with the sweep it came from. */
+function Reads({ id, now, onPlace }: { id: string; now: number; onPlace(place: StepPlace): void }) {
+  const events = useStore(threadStore, (state) => state.events[id]) ?? NO_EVENTS;
+  const reads = useMemo(() => threadReads(events), [events]);
+  return (
+    <section aria-label="What Copilot read" data-evidence-for="answer">
+      <p className="evidence-lede">What Copilot read for this thread, and when.</p>
+      {reads.length === 0 ? (
+        <p className="panel-empty" data-quiet="none">
+          Nothing yet.
+        </p>
+      ) : (
+        <ul className="source-reads">
+          {reads.map(({ callId, words, place, at, sweptAt }) => (
+            <li key={callId}>
+              {place ? (
+                <button type="button" onClick={() => onPlace(place)}>
+                  {words}
+                </button>
+              ) : (
+                <span>{words}</span>
+              )}
+              <small>
+                {sweptAt
+                  ? `Sweep of ${clockTime(sweptAt, { now, hint: false })}`
+                  : clockTime(at, { now, hint: false })}
+              </small>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** What the thread read, the row it started from, then the latest sweep's evidence for its scope. */
+export function SourcesTab({
+  id,
+  summary,
+  onPlace,
+}: {
+  id: string;
+  summary: ThreadSummary | undefined;
+  onPlace(place: StepPlace): void;
+}) {
   const now = useNow();
   const snapshot = useStore(watchStore, (state) => state.snapshot?.body ?? null);
   const run = useStore(watchStore, (state) => state.progress ?? state.completed);
@@ -96,7 +147,12 @@ function EvidenceTab({ id, summary }: ThreadTabProps) {
       </p>
     );
   const subject = summary.thread.subject;
-  const started = subject && <StartedFrom id={id} subject={subject} now={now} />;
+  const started = (
+    <>
+      <Reads id={id} now={now} onPlace={onPlace} />
+      {subject && <StartedFrom id={id} subject={subject} now={now} />}
+    </>
+  );
   if (!snapshot)
     return (
       <div className="evidence thread-evidence">
@@ -136,5 +192,3 @@ function EvidenceTab({ id, summary }: ThreadTabProps) {
     </div>
   );
 }
-
-export const EVIDENCE_TAB: ThreadTab = { id: "evidence", label: "Evidence", Panel: EvidenceTab };

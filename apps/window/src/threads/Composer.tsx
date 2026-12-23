@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isMacPlatform } from "../app/shortcuts.js";
 import { Icon } from "../components/icons/Icon.js";
+import { LandsInChip } from "./LandsInChip.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { CHIP_ONLY_PROMPT, putBack } from "./store.js";
 import type { ComposerProps, PlaceOption } from "./types.js";
 
-/** The most context chips one message carries. */
-export const CHIP_LIMIT = 8;
-const LIMIT_REASON = `A message carries at most ${CHIP_LIMIT} context chips. Remove one to add another.`;
 const MENTION = /(^|\s)@([\w.-]*)$/;
 
 function mentionAt(text: string, caret: number): { from: number; query: string } | null {
@@ -21,30 +20,59 @@ function mentionAt(text: string, caret: number): { from: number; query: string }
 const mentionKey = (mention: { from: number; query: string } | null) =>
   mention ? `${mention.from}:${mention.query}` : null;
 
+function placeholder({ context, draft, asking, running }: ComposerProps) {
+  if (context.length > 0) return CHIP_ONLY_PROMPT;
+  if (draft) return "Ask or describe a change, @ to add a page";
+  if (asking) return "Send to decline and redirect";
+  if (running) return "Add to this, or change direction";
+  return "Ask for a follow-up, @ to add a page";
+}
+
 export function Composer(props: ComposerProps) {
   const [text, setText] = useState(props.initialText ?? "");
   const [caret, setCaret] = useState(props.initialText?.length ?? 0);
-  const [added, setAdded] = useState<PlaceOption[]>([]);
-  const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const { running, context, onStop, stopping } = props;
 
   const mention = mentionAt(text, caret);
-  const taken = new Set([...props.context.map((c) => c.id), ...added.map((p) => p.id)]);
+  const taken = new Set(context.map(({ id }) => id));
+  const mentioned = mention !== null && mentionKey(mention) !== dismissed;
   const choices =
-    mention && mentionKey(mention) !== dismissed
+    mentioned || adding
       ? props.places.filter(
-          (p) => !taken.has(p.id) && p.label.toLowerCase().includes(mention.query),
+          (place) =>
+            !taken.has(place.id) &&
+            (!mentioned || place.label.toLowerCase().includes(mention.query)),
         )
       : [];
-  const chips = props.context.length + added.length;
 
+  useEffect(() => {
+    if (!adding) return;
+    const close = (event: MouseEvent) => {
+      if (!box.current?.contains(event.target as Node)) setAdding(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [adding]);
   useEffect(() => {
     if (props.draft) input.current?.focus();
   }, [props.draft]);
+  useEffect(() => {
+    if (!running || stopping) return;
+    const stop = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.target !== document.body && event.target !== input.current) return;
+      event.preventDefault();
+      onStop();
+    };
+    window.addEventListener("keydown", stop);
+    return () => window.removeEventListener("keydown", stop);
+  }, [running, stopping, onStop]);
   const restored = useRef("");
   const took = useRef<object | undefined>(undefined);
   const selection = useRef<[number, number] | null>(null);
@@ -68,6 +96,7 @@ export function Composer(props: ComposerProps) {
     selection.current = [start, end];
     setText(next);
     setCaret(end);
+    if (returned.focus) field?.focus();
     onReturned?.();
   }, [returned, onReturned]);
   useLayoutEffect(() => {
@@ -77,45 +106,39 @@ export function Composer(props: ComposerProps) {
   });
 
   const addPlace = (place: PlaceOption) => {
-    if (!mention) return;
-    if (chips >= CHIP_LIMIT) {
-      setNotice(LIMIT_REASON);
-      setDismissed(mentionKey(mention));
-      return;
+    if (mentioned) {
+      setText(`${text.slice(0, mention.from)}${text.slice(caret)}`);
+      setCaret(mention.from);
     }
-    const next = `${text.slice(0, mention.from)}${text.slice(caret)}`;
-    setText(next);
-    setCaret(mention.from);
-    setAdded((list) => [...list, place]);
-    setNotice("");
+    setAdding(false);
     setHighlight(0);
+    props.onAddPlace?.(place);
     input.current?.focus();
   };
 
-  const chipOnly = text.trim().length === 0 && props.context.length > 0;
-  const canSend = props.canSend !== false && !props.running && (text.trim().length > 0 || chipOnly);
-  const send = () => {
+  const typed = text.trim().length > 0;
+  const chipOnly = !typed && context.length > 0;
+  const canSend = props.canSend !== false && !props.starting && (typed || chipOnly);
+  const send = (later = false) => {
     if (!canSend) return;
     props.onSend({
       text: chipOnly ? CHIP_ONLY_PROMPT : text.trim(),
       words: text,
       chipOnly,
-      places: added,
+      ...(running && !props.asking ? { mode: later ? ("next" as const) : ("steer" as const) } : {}),
     });
     if (props.draft) return;
     restored.current = "";
     setText("");
     setCaret(0);
-    setAdded([]);
-    setNotice("");
     setDismissed(null);
   };
 
   return (
     <div ref={box} className="thread-composer" data-draft={props.draft || undefined}>
-      {chips > 0 && (
+      {context.length > 0 && (
         <div className="thread-chips">
-          {props.context.map((chip) => (
+          {context.map((chip) => (
             <span key={chip.id} className="thread-chip">
               <button
                 type="button"
@@ -129,7 +152,6 @@ export function Composer(props: ComposerProps) {
                 aria-label={`Remove ${chip.label}`}
                 onClick={() => {
                   if (preview === chip.id) setPreview(null);
-                  setNotice("");
                   props.onRemoveContext(chip.id);
                 }}
               >
@@ -137,51 +159,24 @@ export function Composer(props: ComposerProps) {
               </button>
             </span>
           ))}
-          {added.map((place) => (
-            <span key={place.id} className="thread-chip">
-              <span>@{place.label}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${place.label}`}
-                onClick={() => {
-                  setNotice("");
-                  setAdded((list) => list.filter((p) => p.id !== place.id));
-                }}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {chips >= CHIP_LIMIT && (
-            <span className="thread-chip-count">
-              {chips} of {CHIP_LIMIT}
-            </span>
-          )}
         </div>
       )}
       {preview && (
-        <pre className="thread-chip-preview">
-          {props.context.find((c) => c.id === preview)?.preview}
-        </pre>
+        <pre className="thread-chip-preview">{context.find((c) => c.id === preview)?.preview}</pre>
       )}
       <textarea
         ref={input}
         aria-label="Message Copilot"
-        rows={props.draft ? 3 : 2}
+        rows={2}
         value={text}
-        placeholder={
-          props.context.length > 0
-            ? CHIP_ONLY_PROMPT
-            : props.draft
-              ? `Ask about ${props.scope.label}…`
-              : "Reply, or @ a place…"
-        }
+        placeholder={placeholder(props)}
         onChange={(event) => {
           const value = event.target.value;
           const at = event.target.selectionStart ?? value.length;
           setText(value);
           setCaret(at);
           setHighlight(0);
+          setAdding(false);
           props.onType?.(value);
           if (mentionKey(mentionAt(value, at)) !== dismissed) setDismissed(null);
         }}
@@ -203,18 +198,19 @@ export function Composer(props: ComposerProps) {
             }
             if (event.key === "Escape") {
               event.preventDefault();
+              setAdding(false);
               setDismissed(mentionKey(mention));
               return;
             }
           }
           if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
-            send();
+            send(event.altKey);
           }
         }}
       />
       {choices.length > 0 && (
-        <ul className="thread-menu" aria-label="Places">
+        <ul className="thread-menu" aria-label="Pages">
           {choices.map((place, index) => (
             <li key={place.id}>
               <button
@@ -230,14 +226,32 @@ export function Composer(props: ComposerProps) {
           ))}
         </ul>
       )}
-      {(notice || props.notice) && (
+      {props.notice && (
         <p className="thread-notice" role="status">
-          {notice || props.notice}
+          {props.notice}
         </p>
       )}
       <div className="thread-composer-row">
-        {!props.draft && (
-          <span className="thread-chip thread-chip--scope">{props.scope.label}</span>
+        <button
+          type="button"
+          className="thread-add"
+          aria-label="Add context"
+          title="Add a page"
+          aria-expanded={adding}
+          disabled={props.places.length === 0}
+          onClick={() => {
+            setAdding(!adding);
+            setHighlight(0);
+            input.current?.focus();
+          }}
+        >
+          +
+        </button>
+        {props.landsIn && <LandsInChip {...props.landsIn} />}
+        {running && typed && !props.asking && (
+          <span className="thread-steer-hint">
+            {`↵ steer · ${isMacPlatform() ? "⌥" : "Alt+"}↵ next turn`}
+          </span>
         )}
         <ModelPicker
           models={props.models}
@@ -247,27 +261,28 @@ export function Composer(props: ComposerProps) {
           onRefresh={props.onRefreshModels}
           onOpenLink={props.onOpenLink}
         />
-        {props.running ? (
+        {running && (
           <button
             type="button"
             className="thread-send thread-send--stop"
             aria-label="Stop"
-            title={props.stopping ? "Stopping…" : "Stop"}
-            disabled={props.stopping}
-            onClick={props.onStop}
+            title={stopping ? "Stopping…" : "Stop (Esc)"}
+            disabled={stopping}
+            onClick={onStop}
           >
-            <Icon name="square" size={12} stroke={2.5} filled />
+            <span aria-hidden="true" />
           </button>
-        ) : (
+        )}
+        {(canSend || !running) && (
           <button
             type="button"
             className="thread-send"
             aria-label="Send"
-            title="Send ⏎"
+            title="Send ↵"
             disabled={!canSend}
-            onClick={send}
+            onClick={(event) => send(event.altKey)}
           >
-            <Icon name="arrowUp" size={15} stroke={2.25} />
+            <Icon name="arrowUp" size={15} stroke={2} />
           </button>
         )}
       </div>

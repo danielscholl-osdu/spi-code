@@ -38,49 +38,42 @@ export const FIXTURE_PLACES: PlaceOption[] = [
   "search",
 ].map((label) => ({ id: label.toLowerCase(), label }));
 
-/** The centre of the design's first window, without its approval row. */
+type Call = Extract<TimelineEntry, { kind: "call" }>;
+
+export const fixtureCall = (id: string, done: string, call: Partial<Call> = {}): TimelineEntry => ({
+  kind: "call",
+  id,
+  turnId: "t1",
+  name: "workspace.read",
+  words: { busy: done, done },
+  status: "done",
+  ...call,
+});
+
+/** A thread in its first turn, one failed step in and answering. */
 export const FIXTURE_ENTRIES: TimelineEntry[] = [
-  {
-    kind: "setup",
-    id: "s1",
-    label: "Made a worktree on spi/blob-retry from the fork's main",
-    status: "done",
-  },
   {
     kind: "user",
     id: "u1",
     text: "Build is red on this PR. Find out why and fix it.",
     chips: ["PR #251 · Build failed"],
+    model: "Auto",
   },
-  {
-    kind: "call",
-    id: "c1",
-    label: "spi_inspect partition PR #251",
-    status: "done",
-    args: '{ "service": "partition", "pr": 251 }',
-    result: "Build failed on BlobRetryTest",
-  },
-  {
-    kind: "call",
-    id: "c2",
-    label: "gh run view 9812 --log-failed",
+  { kind: "turn", id: "turn:t1", turnId: "t1", since: 0, state: "running", files: 0, agents: 0 },
+  fixtureCall("c1", "Read partition's pull request #251", { name: "spi_inspect" }),
+  fixtureCall("c2", "Read the build's log", {
+    name: "spi_run_log",
     status: "failed",
-    args: "gh run view 9812 --log-failed",
-    result: "exit 1: the run's logs have expired",
-  },
-  { kind: "call", id: "c3", label: "Read 4 files in provider/partition-azure", status: "done" },
-  {
-    kind: "assistant",
-    id: "a1",
-    text: "The retry test waits a fixed **200 ms** and the blob client's backoff now starts at `250 ms`.\n\n- The test is in the Azure provider, which the fork owns.\n- One file also needs a constant from the shared retry policy, which upstream owns.",
-  },
-  { kind: "call", id: "c4", label: "Edited BlobRetryTest.java", status: "done" },
-  { kind: "call", id: "c5", label: "Edited RetryPolicy.java", status: "done" },
-  { kind: "user", id: "u2", text: "Run the provider's tests before you stop." },
-  { kind: "call", id: "c6", label: "mvn -q -pl provider/partition-azure test", status: "running" },
+    said: "The run's logs have expired",
+    args: '{"run":9812}',
+    result: "HTTP 410: logs expired",
+  }),
+  { kind: "assistant", id: "a1", turnId: "t1", text: "The retry test waits a fixed **200 ms**." },
+  fixtureCall("c3", "Edited BlobRetryTest.java"),
   {
     kind: "assistant",
     id: "a2",
+    turnId: "t1",
     text: "Running the partition-azure tests now. The first module",
     streaming: true,
   },
@@ -91,7 +84,6 @@ export const noop = () => {};
 export function fixtureThread(overrides: Partial<ThreadViewProps> = {}): ThreadViewProps {
   return {
     entries: FIXTURE_ENTRIES,
-    contextLine: "Context · partition · from the sweep at 13:50 · 1 item, 1,300 bytes",
     scope: { id: "partition", label: "partition" },
     context: [],
     onRemoveContext: noop,
@@ -113,6 +105,6 @@ export function longThread(count: number): TimelineEntry[] {
   return Array.from({ length: count }, (_, i) =>
     i % 2 === 0
       ? { kind: "user", id: `u${i}`, text: `Question ${i}` }
-      : { kind: "assistant", id: `a${i}`, text: `Answer ${i}` },
+      : { kind: "assistant", id: `a${i}`, turnId: `t${i}`, text: `Answer ${i}` },
   );
 }

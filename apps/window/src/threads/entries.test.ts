@@ -1,10 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ThreadWireEvent } from "@spi-code/contracts";
+import type { ThreadAgent, ThreadWireEvent } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import { elapsed, threadEntries } from "./entries.js";
-import { timelineRows } from "./rows.js";
+import { timelineRows, turnWords } from "./rows.js";
 import type { ModelOption } from "./types.js";
 
 const models: ModelOption[] = [
@@ -34,26 +34,45 @@ const sent = (
 });
 const turn = (turnId: string) => ({ threadId, sequence: ++sequence, at, turnId });
 
-it("leaves one model line where a message changes the model or effort, and none for the first", () => {
+const event = (turnId: string, body: Record<string, unknown>) =>
+  ({ ...turn(turnId), ...body }) as ThreadWireEvent;
+const tool = (callId: string, name: string, kind: "command" | "tool", args: unknown) =>
+  event("u1", { type: "tool.started", callId, name, kind, arguments: args });
+const done = (callId: string) =>
+  event("u1", {
+    type: "tool.finished",
+    callId,
+    outcome: "completed",
+    result: "",
+    resultBytes: 0,
+    durationMs: 1,
+  });
+
+it("says the model under a message where it changes, and what Auto turned out to be", () => {
   const { entries } = threadEntries(
     [
       created,
       sent("m1", { prompt: "one", model: "sonnet" }),
+      { ...turn("u1"), type: "turn.started", messageId: "m1" },
+      { ...turn("u1"), type: "turn.model", model: "sonnet" },
+      { ...turn("u1"), type: "turn.finished", outcome: "completed" },
       sent("m2", { prompt: "two", model: "sonnet" }),
+      { ...turn("u2"), type: "turn.started", messageId: "m2" },
+      { ...turn("u2"), type: "turn.finished", outcome: "completed" },
       sent("m3", { prompt: "three", model: "opus", reasoningEffort: "high" }),
-      sent("m4", { prompt: "four", model: "opus", reasoningEffort: "high" }),
-      sent("m5", { prompt: "five", model: "unlisted" }),
+      { ...turn("u3"), type: "turn.started", messageId: "m3" },
+      { ...turn("u3"), type: "turn.finished", outcome: "completed" },
+      sent("m4", { prompt: "four", model: "auto" }),
+      { ...turn("u4"), type: "turn.started", messageId: "m4" },
+      { ...turn("u4"), type: "turn.model", model: "unlisted" },
     ],
     models,
   );
-  expect(entries.map((entry) => (entry.kind === "model-switch" ? entry.to : entry.kind))).toEqual([
-    "user",
-    "user",
-    "Opus · High",
-    "user",
-    "user",
-    "unlisted",
-    "user",
+  expect(entries.flatMap((entry) => (entry.kind === "user" ? [entry.model] : []))).toEqual([
+    "Sonnet",
+    undefined,
+    "Opus High",
+    "Auto → unlisted",
   ]);
 });
 
@@ -105,7 +124,8 @@ it("shows a message's chips by subject, and a turn's calls, reply and end as the
   );
   expect(running).toBe(false);
   expect(entries).toEqual([
-    { kind: "user", id: "m1", text: "Why?", chips: ["sync-run:indexer"] },
+    { kind: "user", id: "m1", text: "Why?", chips: ["sync-run:indexer"], model: "Auto" },
+    expect.objectContaining({ kind: "turn", state: "failed", since: 1, end: 1 }),
     expect.objectContaining({ kind: "assistant", text: "Reading.", streaming: false }),
     expect.objectContaining({
       kind: "call",
@@ -116,7 +136,14 @@ it("shows a message's chips by subject, and a turn's calls, reply and end as the
     }),
     expect.objectContaining({ kind: "call", id: "c2", status: "unknown" }),
     expect.objectContaining({ kind: "assistant", text: "Done.", streaming: false }),
-    { kind: "turn-end", id: "end:u1", state: "failed", detail: "Copilot stopped answering." },
+    {
+      kind: "notice",
+      id: "end:u1",
+      turnId: "u1",
+      tone: "warning",
+      text: "The turn failed. Copilot stopped answering.",
+      retry: "Why?",
+    },
   ]);
 });
 
@@ -131,6 +158,7 @@ it("keeps a turn running until the journal ends it, and says a restart cancelled
     [
       ...started,
       { ...turn("u1"), type: "turn.finished", outcome: "cancelled", reason: "restart" },
+      sent("m2", { prompt: "And then?" }),
       {
         threadId,
         sequence: ++sequence,
@@ -144,113 +172,138 @@ it("keeps a turn running until the journal ends it, and says a restart cancelled
   );
   expect(running).toBe(false);
   expect(entries.slice(1)).toEqual([
-    {
-      kind: "turn-end",
-      id: "end:u1",
-      state: "cancelled",
-      detail: "Ended when SPI Code restarted.",
-    },
-    expect.objectContaining({ kind: "turn-end", state: "cancelled" }),
-  ]);
-});
-
-it("keeps an approval's exact edit and says a restarted approval applied nothing", () => {
-  const { entries } = threadEntries(
-    [
-      created,
-      sent("m1", { prompt: "Edit it" }),
-      { ...turn("u1"), type: "turn.started", messageId: "m1" },
-      {
-        ...turn("u1"),
-        type: "approval.requested",
-        approvalId: "a1",
-        kind: "write",
-        detail: "/repo/src.ts",
-        path: "/repo/src.ts",
-        diff: "--- a/src.ts\n+++ b/src.ts\n@@\n-old\n+new",
-      },
-      { ...turn("u1"), type: "approval.cancelled", approvalId: "a1", reason: "restart" },
-      { ...turn("u1"), type: "turn.finished", outcome: "cancelled", reason: "restart" },
-    ],
-    models,
-  );
-  expect(entries).toContainEqual({
-    kind: "approval",
-    id: "a1",
-    approvalId: "a1",
-    turnId: "u1",
-    requestKind: "write",
-    status: "cancelled",
-    detail: "/repo/src.ts",
-    path: "/repo/src.ts",
-    diff: "--- a/src.ts\n+++ b/src.ts\n@@\n-old\n+new",
-    reason: "SPI Code restarted before the edit was approved. The edit was not applied.",
-  });
-});
-
-it("omits host-passed approvals and labels host refusals", () => {
-  const { entries } = threadEntries(
-    [
-      created,
-      { ...turn("u1"), type: "turn.started", messageId: "m1" },
-      {
-        ...turn("u1"),
-        type: "approval.requested",
-        approvalId: "pass",
-        kind: "read",
-        detail: "/repo/src.ts",
-        path: "/repo/src.ts",
-        asked: false,
-      },
-      { ...turn("u1"), type: "approval.resolved", approvalId: "pass", approved: true },
-      {
-        ...turn("u1"),
-        type: "approval.requested",
-        approvalId: "deny",
-        kind: "write",
-        detail: "/repo/src.ts",
-        path: "/repo/src.ts",
-        reason: "This thread is not allowed to edit this path.",
-        asked: false,
-      },
-      { ...turn("u1"), type: "approval.resolved", approvalId: "deny", approved: false },
-    ],
-    models,
-  );
-  expect(entries).toEqual([
+    expect.objectContaining({ kind: "turn", state: "cancelled" }),
     expect.objectContaining({
-      kind: "approval",
-      id: "deny",
-      status: "refused",
-      reason: "This thread is not allowed to edit this path.",
+      kind: "notice",
+      text: "Ended when SPI Code restarted.",
+      retry: "Go",
+    }),
+    expect.objectContaining({ kind: "user", id: "m2" }),
+    expect.objectContaining({
+      kind: "notice",
+      text: "Not run: SPI Code restarted before it started.",
+      retry: "And then?",
     }),
   ]);
 });
 
-it("projects a sandbox refusal on the existing approval row and an idle notice outside a turn", () => {
-  const reason = "The sandbox policy revision changed.";
-  const { entries } = threadEntries(
+const EDIT = "--- a/src.ts\n+++ b/src.ts\n@@\n-old\n+new";
+const asks = (approvalId: string, path: string, more: object = {}) =>
+  event("u1", {
+    type: "approval.requested",
+    approvalId,
+    kind: "write",
+    detail: path,
+    path,
+    diff: EDIT,
+    ...more,
+  });
+const answers = (approvalId: string, approved: boolean, reason?: string) =>
+  event("u1", {
+    type: "approval.resolved",
+    approvalId,
+    approved,
+    ...(reason ? { reason } : {}),
+  });
+const receipts = (events: ThreadWireEvent[]) =>
+  threadEntries(events, models).entries.flatMap((entry) =>
+    entry.kind === "receipt" ? [entry.text] : [],
+  );
+const editing = () => [
+  created,
+  sent("m1", { prompt: "Edit it" }),
+  event("u1", { type: "turn.started", messageId: "m1" }),
+];
+
+it("holds an edit the operator has not decided, with its exact diff and the clock stopped", () => {
+  const { approvals, entries } = threadEntries(
+    [...editing(), { ...asks("a1", "/repo/src.ts"), at: 6001 }],
+    models,
+  );
+  expect(approvals).toEqual([
+    expect.objectContaining({
+      approvalId: "a1",
+      status: "pending",
+      path: "/repo/src.ts",
+      diff: EDIT,
+    }),
+  ]);
+  expect(entries.find(({ kind }) => kind === "turn")).toMatchObject({
+    since: 1,
+    pausedAt: 6001,
+    phase: "Waiting for you",
+  });
+});
+
+it.each([
+  ["/data/worktrees/thread-1/src/A.java", "src/A.java"],
+  ["C:\\data\\worktrees\\thread-1\\src\\A.java", "src\\A.java"],
+  ["/data/repos/azure/osdu-spi-partition/checkout/pom.xml", "pom.xml"],
+  ["/etc/hosts", "/etc/hosts"],
+])("names the file an edit asks for inside its checkout: %s", (path, shown) => {
+  const { approvals } = threadEntries([...editing(), asks("a1", path)], models);
+  expect(approvals[0]?.path).toBe(shown);
+});
+
+it("leaves one receipt for a run of approved edits, and one for each declined", () => {
+  const events = [
+    ...editing(),
+    asks("a1", "/repo/A.java"),
+    answers("a1", true),
+    asks("a2", "/repo/B.java"),
+    answers("a2", true),
+    asks("a3", "/repo/C.java"),
+    answers("a3", false),
+  ];
+  expect(receipts(events)).toEqual([
+    "You approved the edits to A.java and 1 more",
+    "You declined the edit to C.java",
+  ]);
+  expect(threadEntries(events, models).approvals).toEqual([]);
+});
+
+it("says an edit a restart cut off was not applied", () => {
+  const { entries, approvals } = threadEntries(
     [
-      created,
-      { ...turn("u1"), type: "turn.started", messageId: "m1" },
-      {
-        ...turn("u1"),
-        type: "approval.requested",
-        approvalId: "edit",
-        kind: "write",
-        detail: "file",
-        asked: true,
-      },
-      { ...turn("u1"), type: "approval.resolved", approvalId: "edit", approved: false, reason },
-      { ...turn("u1"), type: "turn.finished", outcome: "completed" },
-      { threadId, at, type: "thread.sandbox", sequence: ++sequence, message: reason },
+      ...editing(),
+      asks("a1", "/repo/src.ts"),
+      event("u1", { type: "approval.cancelled", approvalId: "a1", reason: "restart" }),
+      event("u1", { type: "turn.finished", outcome: "cancelled", reason: "restart" }),
     ],
     models,
   );
+  expect(approvals).toEqual([]);
   expect(entries).toContainEqual(
-    expect.objectContaining({ kind: "approval", id: "edit", status: "refused", reason }),
+    expect.objectContaining({
+      kind: "receipt",
+      text: "The edit to src.ts was not applied: SPI Code restarted before you decided",
+    }),
   );
-  expect(entries.at(-1)).toMatchObject({ kind: "sandbox", message: reason });
+});
+
+it("says nothing of an edit the host passed, and why it refused one", () => {
+  expect(
+    receipts([
+      ...editing(),
+      asks("pass", "/repo/a.ts", { asked: false }),
+      answers("pass", true),
+      asks("deny", "/repo/b.ts", { asked: false, reason: "This path is not allowed." }),
+      answers("deny", false),
+      asks("late", "/repo/c.ts"),
+      answers("late", false, "The sandbox policy revision changed."),
+    ]),
+  ).toEqual([
+    "SPI Code refused b.ts: This path is not allowed.",
+    "SPI Code refused c.ts: The sandbox policy revision changed.",
+  ]);
+});
+
+it("keeps a sandbox notice outside a turn as a refusal", () => {
+  const { entries } = threadEntries(
+    [created, { threadId, at, type: "thread.sandbox", sequence: ++sequence, message: "Refused." }],
+    models,
+  );
+  expect(entries.at(-1)).toMatchObject({ kind: "sandbox", message: "Refused." });
   expect(entries.at(-1)).not.toHaveProperty("report");
 });
 
@@ -319,7 +372,8 @@ it("keeps a host note outside one running reply and joins deltas around it", () 
 
   expect(running).toBe(true);
   expect(entries).toEqual([
-    { kind: "user", id: "m1", text: "Open the PR." },
+    expect.objectContaining({ kind: "user", id: "m1", text: "Open the PR." }),
+    expect.objectContaining({ kind: "turn", state: "running" }),
     expect.objectContaining({
       kind: "assistant",
       text: "```sh\ngh pr list\n```\nThe first batch\u2026",
@@ -329,58 +383,10 @@ it("keeps a host note outside one running reply and joins deltas around it", () 
   ]);
 });
 
-it("keeps two tool calls in one running work group before a host note", () => {
-  const { entries, running } = threadEntries(
-    [
-      created,
-      sent("m1", { prompt: "Check both." }),
-      { ...turn("u1"), type: "turn.started", messageId: "m1" },
-      {
-        ...turn("u1"),
-        type: "tool.started",
-        callId: "c1",
-        name: "first",
-        kind: "tool",
-        arguments: {},
-      },
-      {
-        threadId,
-        sequence: ++sequence,
-        at,
-        type: "thread.note",
-        kind: "receipt",
-        text: "The first fork is green.",
-      },
-      {
-        ...turn("u1"),
-        type: "tool.started",
-        callId: "c2",
-        name: "second",
-        kind: "tool",
-        arguments: {},
-      },
-    ],
-    models,
-  );
-
-  expect(running).toBe(true);
-  expect(timelineRows(entries).map((entry) => entry.kind)).toEqual(["user", "work", "host"]);
-  const work = timelineRows(entries).find((entry) => entry.kind === "work");
-  expect(work?.kind === "work" ? work.calls.map(({ id }) => id) : []).toEqual(["c1", "c2"]);
-});
-
-const event = (turnId: string, body: Record<string, unknown>) =>
-  ({ ...turn(turnId), ...body }) as ThreadWireEvent;
-const tool = (callId: string, name: string, kind: "command" | "tool", args: unknown) =>
-  event("u1", { type: "tool.started", callId, name, kind, arguments: args });
-const done = (callId: string) =>
+const agent = (id: string, state: ThreadAgent["state"], more: Partial<ThreadAgent> = {}) =>
   event("u1", {
-    type: "tool.finished",
-    callId,
-    outcome: "completed",
-    result: "",
-    resultBytes: 0,
-    durationMs: 1,
+    type: "agent.state",
+    agent: { id, name: `${id}'s job`, state, startedAt: 1, ...more },
   });
 
 it.each<[string, ThreadWireEvent[], string | undefined]>([
@@ -409,17 +415,20 @@ it.each<[string, ThreadWireEvent[], string | undefined]>([
     [tool("c1", "bash", "command", { command: "mvn -q test\nmore" })],
     "Running mvn -q test",
   ],
-  ["a search", [tool("c1", "grep", "tool", { pattern: "x" })], "Searching"],
-  ["another tool", [tool("c1", "spi_evidence", "tool", {})], "spi_evidence"],
-  ["a finished tool", [tool("c1", "spi_evidence", "tool", {}), done("c1")], undefined],
-  ["a reply", [event("u1", { type: "assistant.delta", text: "Because" })], "Writing"],
+  ["a search", [tool("c1", "grep", "tool", { pattern: "x" })], "Searching the code for x"],
+  ["another tool", [tool("c1", "spi_brief", "tool", {})], "Reading Today"],
+  ["a finished tool", [tool("c1", "spi_brief", "tool", {}), done("c1")], undefined],
+  ["the host's own record", [tool("c1", "workspace.reading", "tool", {})], undefined],
+  ["a reply", [event("u1", { type: "assistant.delta", text: "Because" })], "Writing the answer"],
+  ["two agents", [agent("a", "running"), agent("b", "running")], "Waiting on 2 agents"],
+  ["agents that ended", [agent("a", "done"), agent("b", "failed")], undefined],
   [
     "an approval",
     [
       tool("c1", "bash", "command", { command: "ls" }),
       event("u1", { type: "approval.requested", approvalId: "a1", kind: "shell", detail: "ls" }),
     ],
-    "Waiting",
+    "Waiting for you",
   ],
   [
     "a resolved approval",
@@ -430,7 +439,7 @@ it.each<[string, ThreadWireEvent[], string | undefined]>([
     undefined,
   ],
 ])("names the running turn's phase from %s only", (_, events, phase) => {
-  const { activity } = threadEntries(
+  const { entries } = threadEntries(
     [
       created,
       { ...sent("m1", { prompt: "Why?" }), at: 1000 },
@@ -439,62 +448,114 @@ it.each<[string, ThreadWireEvent[], string | undefined]>([
     ],
     models,
   );
-  expect(activity).toEqual({ since: 1000, ...(phase ? { phase } : {}) });
+  const mark = entries.find((entry) => entry.kind === "turn");
+  expect(mark).toMatchObject({ since: 1000, state: "running" });
+  expect(mark?.phase).toBe(phase);
 });
 
 it("waits to start for a sent message the host has not started, and for one the journal lacks", () => {
   const queued = threadEntries([created, { ...sent("m1", { prompt: "Why?" }), at: 2000 }], models);
-  expect(queued.activity).toEqual({ since: 2000, phase: "Waiting to start" });
+  const start = { kind: "turn", state: "running", phase: "Waiting to start" };
+  expect(queued.entries.at(-1)).toMatchObject({ ...start, since: 2000 });
+  expect(queued.busy).toBe(true);
+  expect(queued.running).toBe(false);
 
   const pending = { prompt: "And now?", attachments: ["context:sync-run:indexer"], at: 5000 };
-  const journal = [created, sent("m1", { prompt: "Why?" })];
+  const journal = [
+    created,
+    sent("m1", { prompt: "Why?" }),
+    event("u1", { type: "turn.started", messageId: "m1" }),
+    event("u1", { type: "turn.finished", outcome: "completed" }),
+  ];
   const after = journal.at(-1)?.sequence ?? 0;
   const echoed = threadEntries(journal, models, { pending: { ...pending, after } });
-  expect(echoed.entries.at(-1)).toEqual({
-    kind: "user",
-    id: "pending",
-    text: "And now?",
-    chips: ["sync-run:indexer"],
-  });
-  expect(echoed.activity).toEqual({ since: 5000, phase: "Waiting to start" });
+  expect(echoed.entries.slice(-2)).toEqual([
+    { kind: "user", id: "pending", text: "And now?", chips: ["sync-run:indexer"] },
+    expect.objectContaining({ ...start, since: 5000 }),
+  ]);
 
   const held = threadEntries(
     [...journal, { ...sent("m2", { prompt: "And now?" }), at: 5100 }],
     models,
-    {
-      pending: { ...pending, after },
-    },
+    { pending: { ...pending, after } },
   );
   expect(held.entries.filter((entry) => entry.kind === "user").map(({ id }) => id)).toEqual([
     "m1",
     "m2",
   ]);
-  expect(held.activity).toEqual({ since: 5100, phase: "Waiting to start" });
-  expect(threadEntries([], models).activity).toBeUndefined();
+  expect(held.entries.at(-1)).toMatchObject({ ...start, since: 5100 });
+  expect(threadEntries([], models)).toMatchObject({ entries: [], busy: false });
 });
 
-it("shows the setup row only while the workspace is prepared, and drops it when the turn ends first", () => {
-  const begun = [
+it("keeps what was sent into a running turn waiting under it until Copilot reads it", () => {
+  const running = [
+    ...editing(),
+    event("u1", { type: "assistant.delta", text: "Starting." }),
+    { ...sent("m2", { prompt: "Skip the tests" }), steer: true } as ThreadWireEvent,
+    sent("m3", { prompt: "Then open it" }),
+  ];
+  const users = (events: ThreadWireEvent[]) =>
+    threadEntries(events, models).entries.map((entry) =>
+      entry.kind === "user" ? `${entry.id}:${entry.waits ?? "read"}` : entry.kind,
+    );
+  expect(users(running)).toEqual(["m1:read", "turn", "assistant", "m2:step", "m3:turn"]);
+  const steered = [
+    ...running,
+    event("u1", { type: "message.steered", messageId: "m2" }),
+    event("u1", { type: "assistant.delta", text: "Skipping them." }),
+  ];
+  expect(users(steered)).toEqual([
+    "m1:read",
+    "turn",
+    "assistant",
+    "m2:read",
+    "assistant",
+    "m3:turn",
+  ]);
+  const taken = {
+    threadId,
+    sequence: ++sequence,
+    at,
+    type: "message.cancelled",
+    messageId: "m3",
+    reason: "operator",
+  } as ThreadWireEvent;
+  expect(users([...steered, taken])).not.toContain("m3:turn");
+});
+
+it("says the code was not copied, with what fixes it, until a later turn copies it", () => {
+  const first = [
     created,
-    sent("m1", { prompt: "Why?" }),
+    sent("m1", { prompt: "Report" }),
     event("u1", { type: "turn.started", messageId: "m1" }),
     event("u1", { type: "workspace.started", operation: "clone" }),
+    event("u1", { type: "workspace.finished", failure: "git has no sign-in" }),
+    event("u1", { type: "turn.finished", outcome: "completed" }),
   ];
-  const setup = (events: ThreadWireEvent[]) =>
-    threadEntries(events, models).entries.filter((entry) => entry.kind === "setup");
-  expect(setup(begun)).toEqual([
-    { kind: "setup", id: "setup:u1", label: "Getting indexer ready", status: "running" },
+  const notices = (events: ThreadWireEvent[]) =>
+    threadEntries(events, models).entries.filter(({ kind }) => kind === "notice");
+  expect(notices(first)).toEqual([
+    {
+      kind: "notice",
+      id: "copy:u1",
+      turnId: "u1",
+      tone: "warning",
+      text: "SPI Code couldn't copy indexer's code: git has no sign-in. Copilot is answering from the sweep only.",
+      readiness: true,
+      retry: "Report",
+    },
   ]);
-  expect(setup([...begun, event("u1", { type: "workspace.finished" })])).toEqual([]);
   expect(
-    setup([
-      ...begun,
-      event("u1", { type: "turn.finished", outcome: "failed", failure: "No clone." }),
+    notices([
+      ...first,
+      sent("m2", { prompt: "Report" }),
+      event("u2", { type: "turn.started", messageId: "m2" }),
+      event("u2", { type: "workspace.finished" }),
     ]),
   ).toEqual([]);
 });
 
-it("says the operator stopped a turn and after how long, and keeps a refused tool's stop as cancelled", () => {
+it("says the operator stopped a turn and after how long, and says a refused call stopped it", () => {
   const ended = (reason: "operator" | "refused-tool") =>
     threadEntries(
       [
@@ -506,14 +567,14 @@ it("says the operator stopped a turn and after how long, and keeps a refused too
       models,
     );
   const stopped = ended("operator");
-  expect(stopped.entries.at(-1)).toEqual({
-    kind: "turn-end",
-    id: "end:u1",
-    state: "stopped",
-    detail: "after 1m 05s",
+  const mark = stopped.entries.at(-1);
+  expect(mark).toMatchObject({ kind: "turn", state: "stopped" });
+  expect(mark?.kind === "turn" && turnWords(mark)).toBe("Stopped after 1m 05s");
+  expect(stopped.busy).toBe(false);
+  expect(ended("refused-tool").entries.at(-1)).toMatchObject({
+    kind: "notice",
+    text: "Copilot stopped after a refused call.",
   });
-  expect(stopped.activity).toBeUndefined();
-  expect(ended("refused-tool").entries.at(-1)).toMatchObject({ state: "cancelled" });
 });
 
 it.each([
@@ -554,7 +615,113 @@ it.each([false, true])(
       scope: "template",
       rollouts: [{ target, cardIds: withCard ? [cardId] : [] }],
     });
-    expect(entries.map(({ kind }) => kind)).toEqual(withCard ? ["rollout", "user"] : ["rollout"]);
+    expect(entries.filter(({ kind }) => kind === "rollout")).toHaveLength(1);
     expect(entries[0]).toMatchObject({ kind: "rollout", target });
   },
 );
+
+const rowsOf = (events: ThreadWireEvent[], toggled: readonly string[] = []) =>
+  timelineRows(threadEntries(events, models).entries, new Set(toggled)).map((row) =>
+    row.kind === "answer" || row.kind === "note" ? `${row.kind}:${row.text}` : row.kind,
+  );
+const failed = (callId: string) =>
+  event("u1", {
+    type: "tool.finished",
+    callId,
+    outcome: "failed",
+    result: "No access.",
+    resultBytes: 1,
+    durationMs: 1,
+  });
+const work = () => [
+  created,
+  sent("m1", { prompt: "Why?" }),
+  event("u1", { type: "turn.started", messageId: "m1" }),
+  event("u1", { type: "assistant.delta", text: "Reading." }),
+  tool("c1", "spi_brief", "tool", {}),
+];
+const finish = () => event("u1", { type: "turn.finished", outcome: "completed" });
+
+it("shows a running turn's steps and folds them once it ends, with only its answer left", () => {
+  expect(rowsOf(work())).toEqual(["user", "turn", "note:Reading.", "call"]);
+  const ended = [
+    ...work(),
+    done("c1"),
+    event("u1", { type: "assistant.delta", text: "It is clear." }),
+    finish(),
+  ];
+  expect(rowsOf(ended)).toEqual(["user", "turn", "answer:It is clear."]);
+  expect(rowsOf(ended, ["turn:u1"])).toEqual([
+    "user",
+    "turn",
+    "note:Reading.",
+    "call",
+    "answer:It is clear.",
+  ]);
+});
+
+it("leaves a failed step in sight unless a later one of its kind worked", () => {
+  const answer = event("u1", { type: "assistant.delta", text: "Partly." });
+  expect(rowsOf([...work(), failed("c1"), answer, finish()])).toEqual([
+    "user",
+    "turn",
+    "call",
+    "answer:Partly.",
+  ]);
+  expect(
+    rowsOf([
+      ...work(),
+      failed("c1"),
+      tool("c2", "spi_brief", "tool", {}),
+      done("c2"),
+      answer,
+      finish(),
+    ]),
+  ).toEqual(["user", "turn", "answer:Partly."]);
+});
+
+it("counts a turn's agents and folds them, but keeps a failed one in sight", () => {
+  const events = [
+    ...work(),
+    done("c1"),
+    agent("legal", "running"),
+    agent("indexer", "running"),
+    agent("legal", "done", { answer: "It doesn't build." }),
+    agent("indexer", "failed", { note: "No access." }),
+    event("u1", { type: "assistant.delta", text: "Two failures." }),
+    finish(),
+  ];
+  expect(rowsOf(events)).toEqual(["user", "turn", "agent", "answer:Two failures."]);
+  const mark = threadEntries(events, models).entries.find((entry) => entry.kind === "turn");
+  expect(mark && turnWords(mark)).toBe("Worked for 0s · 2 agents");
+});
+
+it("keeps the steps open while a finished turn's card waits, and leaves a receipt once it is decided", () => {
+  const card = (state: "pending" | "declined") => ({
+    id: "merge",
+    threadId,
+    tool: "merge_pr",
+    tier: "change" as const,
+    state,
+    target: { repo: "Azure/osdu-spi-partition", label: "partition" },
+    args: { number: 273 },
+    bindings: [],
+  });
+  const raised = [
+    ...work(),
+    done("c1"),
+    { threadId, sequence: ++sequence, at, type: "card.raised", card: card("pending") },
+    finish(),
+  ] as ThreadWireEvent[];
+  expect(rowsOf(raised)).toEqual(["user", "turn", "note:Reading.", "call"]);
+  expect(threadEntries(raised, models).entries[1]).toMatchObject({ phase: "Waiting for you" });
+  const declined = [
+    ...raised,
+    { threadId, sequence: ++sequence, at, type: "card.state", card: card("declined") },
+  ] as ThreadWireEvent[];
+  expect(rowsOf(declined)).toEqual(["user", "turn", "receipt"]);
+  const noted = threadEntries([...declined, sent("m2", { prompt: "Not yet" })], models).entries;
+  expect(noted.find((entry) => entry.kind === "receipt")?.text).toBe(
+    "You declined merging partition and sent a note",
+  );
+});

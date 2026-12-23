@@ -1137,7 +1137,10 @@ it("leaves the window unchanged with the flag off, single-fork cards included", 
   );
   expect(host.sent("thread.phase.read")).toEqual([]);
   expect(strip()).toBeNull();
-  expect(button("Approve sync_template on partition")).toBeDefined();
+  expect(all('[data-card="c1"] button').map(({ textContent }) => textContent)).toEqual([
+    "Decline",
+    "Run",
+  ]);
   expect(threadStore.getState().phases.t1?.read).toBeUndefined();
 });
 

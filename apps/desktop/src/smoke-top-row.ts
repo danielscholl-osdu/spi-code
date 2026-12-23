@@ -42,7 +42,7 @@ export const PIN_END_PROBE = `(() => {
     clear: area ? area.x + area.width : innerWidth,
     title: rect(document.querySelector(".centre-title h1")),
     pin: pin && getComputedStyle(pin).display !== "none" && pin.getBoundingClientRect().width > 0 ? rect(pin) : null,
-    toggle: rect(end.querySelector("[aria-label='Toggle right panel']")) };
+    toggle: rect(end.querySelector("[aria-controls=app-right-panel]")) };
 })()`;
 
 /**

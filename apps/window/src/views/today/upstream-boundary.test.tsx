@@ -32,6 +32,11 @@ function leaks(file: string, source: string): boolean {
       )
     )
       continue;
+    if (
+      file === "threads/thread-card.css" &&
+      /^\s*\.rail-tile\[data-tone="upstream"\]\s*$/.test(selector)
+    )
+      continue;
     return true;
   }
   return false;

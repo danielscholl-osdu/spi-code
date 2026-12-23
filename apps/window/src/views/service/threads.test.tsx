@@ -108,12 +108,7 @@ it("holds each of the fork's threads in one section under where it lands", async
   expect(sections()).toEqual([
     ["To do", "Fork · main | Thread a | 1Waiting | warn"],
     ["Working", "Asking | Thread b | 1Working | work"],
-    [
-      "Open",
-      "Upstream | Thread c",
-      "Fork · fork_integration | Thread d",
-      "Merge request #12 | Thread e",
-    ],
+    ["Open", "Upstream | Thread c", "Fork · fork_integration | Thread d", "MR !12 | Thread e"],
     ["Settled", "2 threads | Thread fand 1 more"],
   ]);
   expect(listButton()).toBeNull();

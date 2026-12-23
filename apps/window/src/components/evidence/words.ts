@@ -68,6 +68,17 @@ export function ago(at: string, now: number): string {
   return now - Date.parse(at) < 60_000 ? "just now" : `${span(now - Date.parse(at))} ago`;
 }
 
+/** The same in the sidebar's room: `now`, `4m`, `3h`, `2d`. */
+export function age(at: number, now: number): string {
+  const minutes = Math.floor((now - at) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  return days < 7 ? `${days}d` : `${Math.floor(days / 7)}w`;
+}
+
 export type EvidenceTone = "fresh" | "warn" | "bad" | "inferred" | "muted";
 
 export function envelopeTone(envelope: Envelope): EvidenceTone {

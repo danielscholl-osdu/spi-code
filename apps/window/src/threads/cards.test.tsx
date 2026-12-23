@@ -260,6 +260,9 @@ const named = (pattern: RegExp, within: ParentNode = container) =>
   all("button", within).filter((button) =>
     pattern.test(button.getAttribute("aria-label") ?? button.textContent ?? ""),
   );
+const asks = () => all(".thread-ask");
+const inAsk = (ask: HTMLElement | undefined, name: string) =>
+  ask && all("button", ask).find(({ textContent }) => textContent === name);
 const click = (element: HTMLElement | undefined) =>
   act(async () => {
     if (!element) throw new Error("Nothing to click");
@@ -336,61 +339,59 @@ it("replaces rollout cards in the timeline and sends each decision to the owner"
   expect(host.sent("thread.card.decide")).toHaveLength(1);
 });
 
-it.each(["rollout board", "composer strip"])(
-  "declines a waiting card from the %s",
-  async (place) => {
-    await mount("Open");
-    const waiting = card("waiting", "waiting", { reason: "lanes not read since never" });
-    const target = rolloutCardTarget(waiting);
-    if (!target) throw new Error("No target in the fixture.");
-    await act(async () => {
-      host.events([
-        { ...at(1), type: "thread.created", thread: { scope: "partition" } },
-        raised(2, { ...waiting, state: "pending" }),
-        moved(3, waiting),
-      ]);
-      if (place === "rollout board")
-        threadStore.getState().receive({
-          version: PROTOCOL_VERSION,
-          id: "sub",
-          kind: "event",
-          type: "thread.rollouts",
-          payload: {
-            threadId: "t1",
-            merge: true,
-            sync: true,
-            boards: [
-              {
-                target,
-                cardIds: [waiting.id],
-                laneRoom: "not read",
-                rows: [
-                  {
-                    group: "Running",
-                    service: "partition",
-                    repo: waiting.target.repo,
-                    card: waiting,
-                  },
-                ],
-              },
-            ],
-          },
-        });
-    });
-
-    const actions = named(/^(Approve|Decline) sync_template on partition$/);
-    expect(actions.map((button) => button.textContent)).toEqual(["Decline"]);
-    expect(
-      actions[0]?.closest(place === "rollout board" ? ".rollout-board" : ".thread-card-strip"),
-    ).toBeTruthy();
-    await click(actions[0]);
-    expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
-      { threadId: "t1", cardId: waiting.id, decision: "decline" },
+it.each(["rollout board", "composer"])("declines a waiting card from the %s", async (place) => {
+  await mount("Open");
+  const waiting = card("waiting", "waiting", { reason: "lanes not read since never" });
+  const target = rolloutCardTarget(waiting);
+  if (!target) throw new Error("No target in the fixture.");
+  await act(async () => {
+    host.events([
+      { ...at(1), type: "thread.created", thread: { scope: "partition" } },
+      raised(2, { ...waiting, state: "pending" }),
+      moved(3, waiting),
     ]);
-  },
-);
+    if (place === "rollout board")
+      threadStore.getState().receive({
+        version: PROTOCOL_VERSION,
+        id: "sub",
+        kind: "event",
+        type: "thread.rollouts",
+        payload: {
+          threadId: "t1",
+          merge: true,
+          sync: true,
+          boards: [
+            {
+              target,
+              cardIds: [waiting.id],
+              laneRoom: "not read",
+              rows: [
+                {
+                  group: "Running",
+                  service: "partition",
+                  repo: waiting.target.repo,
+                  card: waiting,
+                },
+              ],
+            },
+          ],
+        },
+      });
+  });
 
-it("decides an Act card only in its thread's composer strip, beside native edit approvals", async () => {
+  const actions =
+    place === "rollout board"
+      ? named(/^(Approve|Decline) sync_template on partition$/)
+      : asks().flatMap((ask) => all("button", ask));
+  expect(actions.map((button) => button.textContent)).toEqual(["Decline"]);
+  expect(asks()).toHaveLength(place === "rollout board" ? 0 : 1);
+  await click(actions[0]);
+  expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
+    { threadId: "t1", cardId: waiting.id, decision: "decline" },
+  ]);
+});
+
+it("decides an Act card only in its thread's composer, beside native edit approvals", async () => {
   await mount("Waiting on you");
   await act(async () =>
     host.events([
@@ -412,43 +413,24 @@ it("decides an Act card only in its thread's composer strip, beside native edit 
     ]),
   );
 
-  const strip = container.querySelector<HTMLElement>(".thread-card-strip");
-  if (!strip) throw new Error("No strip");
-  expect(strip.nextElementSibling?.classList.contains("thread-composer")).toBe(true);
-  expect(all(".thread-card-pending .thread-card-title", strip).map((t) => t.textContent)).toEqual([
-    "Change · sync_template · partition",
-    "Change · sync_template · legal",
+  expect(asks().map((ask) => ask.querySelector("b")?.textContent)).toEqual([
+    "Edit README.md?",
+    "Run Sync Template on partition?",
+    "Run Sync Template on legal?",
   ]);
-  expect(all(".thread-card-pending .thread-card-binds", strip)[0]?.textContent).toBe(
+  const [edit, first] = asks();
+  for (const ask of asks()) expect(ask.closest(".thread-dock")).not.toBeNull();
+  expect(first?.querySelector(".thread-ask-facts")?.getAttribute("title")).toBe(
     "Binds template main 4e1c2a9 · template target 8d04c6e · on main · no Sync Template running · not a mirror · lane room checked on approval · one call",
   );
-  const live = named(/^(Approve|Decline) sync_template on /);
-  expect(live.map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Decline sync_template on partition",
-    "Approve sync_template on partition",
-    "Decline sync_template on legal",
-    "Approve sync_template on legal",
-  ]);
-  for (const button of live) {
-    expect(strip.contains(button)).toBe(true);
-    expect(button.tagName).toBe("BUTTON");
-    expect(button.tabIndex).toBe(0);
-    expect((button as HTMLButtonElement).disabled).toBe(false);
-  }
-  const timeline = container.querySelector<HTMLElement>(".thread-timeline");
-  if (!timeline) throw new Error("No timeline");
-  const row = timeline.querySelector<HTMLElement>('.thread-card[data-card="c1"]');
-  expect(row?.querySelector(".thread-card-state")?.textContent).toBe("Waiting on you");
-  expect(row?.querySelectorAll("button")).toHaveLength(0);
-  expect(named(/^(Approve|Decline)\b/, timeline).map((b) => b.textContent)).toEqual([
-    "Decline",
-    "Approve once",
-  ]);
-  const sidebar = container.querySelector<HTMLElement>("#app-sidebar");
-  expect(sidebar?.querySelector('[data-thread-row="t1"]')).not.toBeNull();
-  expect(named(/Approve|Decline/, sidebar ?? container)).toEqual([]);
+  const elsewhere = [".thread-timeline", "#app-sidebar", "#thread-card"].flatMap((place) =>
+    all(`${place} button`).filter(({ textContent }) =>
+      /^(?:Approve|Decline|Run|Apply edit)$/u.test(textContent ?? ""),
+    ),
+  );
+  expect(elsewhere).toEqual([]);
 
-  await click(named(/^Approve once$/, timeline)[0]);
+  await click(inAsk(edit, "Apply edit"));
   expect(host.sent("thread.approval").map(({ payload }) => payload)).toEqual([
     { threadId: "t1", turnId: "u1", approvalId: "a1", approved: true },
   ]);
@@ -459,15 +441,14 @@ it("decides an Act card only in its thread's composer strip, beside native edit 
     decided: false,
     reason: "Another card still holds this fork.",
   }));
-  await click(named(/^Approve sync_template on partition$/)[0]);
+  await click(inAsk(first, "Run"));
   expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
     { threadId: "t1", cardId: "c1", decision: "approve" },
   ]);
-  expect(strip.querySelector('[data-card="c1"] .thread-card-refusal')?.textContent).toBe(
+  expect(first?.querySelector(".thread-ask-refused")?.textContent).toBe(
     "Another card still holds this fork.",
   );
-  const decline = named(/^Decline sync_template on partition$/)[0] as HTMLButtonElement;
-  expect(decline.disabled).toBe(false);
+  expect((inAsk(first, "Decline") as HTMLButtonElement).disabled).toBe(false);
 
   host.decideWith(({ payload }) => ({
     threadId: payload.threadId,
@@ -475,16 +456,12 @@ it("decides an Act card only in its thread's composer strip, beside native edit 
     decided: true,
     card: card("c1", "declined"),
   }));
-  await click(decline);
+  await click(inAsk(first, "Decline"));
   await act(async () => host.events([moved(7, card("c1", "declined"))]));
-  expect(all(".thread-card-pending").map(({ dataset }) => dataset.card)).toEqual(["c2"]);
-  expect(container.querySelector(".thread-card-pending .thread-card-state")).toBeNull();
-  const result = timeline.querySelector<HTMLElement>(".thread-card-result");
-  expect(result?.querySelector(".thread-card-state")?.textContent).toBe("Declined");
-  expect(result?.textContent).toContain("Nothing was sent.");
-  expect(
-    timeline.querySelector('.thread-card[data-card="c1"] .thread-card-state')?.textContent,
-  ).toBe("Declined");
+  expect(asks().flatMap(({ dataset }) => dataset.card ?? [])).toEqual(["c2"]);
+  expect(all(".thread-receipt").map(({ textContent }) => textContent)).toEqual([
+    expect.stringMatching(/^You declined Sync Template on partition/u),
+  ]);
 });
 
 it("shows a waiting thread's card state, not its decision, on the service's Threads tab", async () => {
@@ -495,7 +472,7 @@ it("shows a waiting thread's card state, not its decision, on the service's Thre
       raised(2, card("c1", "pending")),
     ]),
   );
-  expect(named(/^Approve sync_template on partition$/)).toHaveLength(1);
+  expect(asks()).toHaveLength(1);
   await act(async () => {
     window.location.hash = "#service/partition";
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -506,7 +483,7 @@ it("shows a waiting thread's card state, not its decision, on the service's Thre
   expect(all("[data-service-thread]").map((row) => row.textContent)).toEqual([
     expect.stringContaining("Bring partition to the template"),
   ]);
-  expect(named(/Approve|Decline/)).toEqual([]);
+  expect(named(/^(?:Approve|Decline|Run)\b/)).toEqual([]);
 });
 
 it("draws each decided state's result apart from the workflow's own result", async () => {
@@ -533,15 +510,21 @@ it("draws each decided state's result apart from the workflow's own result", asy
       ),
     ]),
   );
-  const rows = all(".thread-card-result").map((row) => row.textContent);
+  const rows = all(".thread-receipt").map((row) => row.textContent);
   expect(rows).toEqual([
-    "Change · sync_template · partitionAppliedRunrun 7718Workflowfailure",
-    "Change · sync_template · partitionOutcome not knownExecutor stopped while sending.Candidate runrun 7720",
-    "Change · sync_template · partitionBinding failedtemplate main moved 4e1c2a9 to 8d04c6eNothing was sent.",
+    expect.stringMatching(/^You approved Sync Template on partitionDetailsFailed · /u),
+    "You approved Sync Template on partitionDetailsOutcome not known",
+    "You approved Sync Template on partitionDetailsBinding failed",
+  ]);
+  for (const details of named(/^Details$/)) await click(details);
+  expect(all(".thread-receipt-detail").map((row) => row.textContent)).toEqual([
+    "Runrun 7718Workflowfailure",
+    "Executor stopped while sending.Candidate runrun 7720",
+    "template main moved 4e1c2a9 to 8d04c6eNothing was sent.",
   ]);
   await click(named(/^run 7718$/)[0]);
   expect(harness.spi.openExternal).toHaveBeenCalledWith(run);
-  expect(container.querySelector(".thread-card-strip")).toBeNull();
+  expect(asks()).toEqual([]);
 });
 
 it("names a binding the window has no words for by its own name, and never drops it", () => {
@@ -576,9 +559,15 @@ it("says a card is dispatching until it has a receipt, and never calls an unknow
       ),
     ]),
   );
-  expect(all(".thread-card-result").map((row) => row.textContent)).toEqual([
-    "Change · sync_template · partitionExecutingDispatching…",
-    "Change · sync_template · partitionExecutingSent. Waiting to confirm its run.Runrun 7718",
-    "Change · sync_template · partitionOutcome not knownThe run's actor is not the token.Unverified receiptrun 7718",
+  expect(all(".thread-receipt-end").map((row) => row.textContent)).toEqual([
+    "Not confirmed yet",
+    "Not confirmed yet",
+    "Outcome not known",
+  ]);
+  for (const details of named(/^Details$/)) await click(details);
+  expect(all(".thread-receipt-detail").map((row) => row.textContent)).toEqual([
+    "Dispatching…",
+    "Sent. Waiting to confirm its run.Runrun 7718",
+    "The run's actor is not the token.Unverified receiptrun 7718",
   ]);
 });

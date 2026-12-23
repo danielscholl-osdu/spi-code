@@ -4,7 +4,7 @@
 import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import current from "../../../../fixtures/watch/snapshot-1106.json?raw";
 import { sweepSources } from "../components/evidence/words.js";
 import { SidebarProvider } from "../components/sidebar/ui-sidebar.js";
@@ -41,7 +41,7 @@ async function mount(presentation: "inline" | "off-canvas") {
   await act(async () =>
     root.render(
       <SidebarProvider presentation={presentation}>
-        <SidebarToggle rightPanelOpen={false} onToggleRightPanel={vi.fn()} />
+        <SidebarToggle />
       </SidebarProvider>,
     ),
   );

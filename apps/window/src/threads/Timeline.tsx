@@ -1,331 +1,524 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type StepPlace,
+  type ThreadAgent,
+  type ThreadWireEvent,
+  turnSources,
+} from "@spi-code/contracts";
+import { type MutableRefObject, useCallback, useEffect, useMemo, useState } from "react";
+import { useNow } from "../components/evidence/useNow.js";
 import { Icon } from "../components/icons/Icon.js";
-import { Time } from "../time.js";
-import { CardResultRow, CardTimelineRow } from "./CardRows.js";
+import { clockTime, Time, until } from "../time.js";
+import { cardDetail } from "./CardRows.js";
 import { elapsed } from "./entries.js";
 import { Markdown } from "./Markdown.js";
-import { type TimelineRow, timelineRows, workSummary } from "./rows.js";
-import type { Activity, Approval, StepStatus, TimelineEntry, ToolCall } from "./types.js";
+import { CopyButton, RequestPill, Spinner } from "./parts.js";
+import { type AnswerRow, type TimelineRow, type TurnRow, timelineRows, turnWords } from "./rows.js";
+import type {
+  AgentEntry,
+  Notice,
+  Receipt,
+  RowActions,
+  TimelineEntry,
+  ToolCall,
+  UserMessage,
+} from "./types.js";
 import { VirtualList } from "./VirtualList.js";
 
-const STATUS_WORDS: Record<StepStatus, string> = {
-  running: "Running",
-  done: "Done",
-  failed: "Failed",
-  unknown: "Outcome not known",
+const WAITS: Record<NonNullable<UserMessage["waits"]>, string> = {
+  step: "Copilot reads this at its next step",
+  turn: "Queued for the next turn",
+  journal: "Sending",
 };
 
-const TURN_END_WORDS = {
-  stopped: "You stopped this turn.",
-  cancelled: "Cancelled. Copilot stopped before it finished.",
-  failed: "The turn failed.",
-  unknown: "This turn's end is not known. The host lost it before it finished.",
-} as const;
-
-function StatusMark({ status }: { status: StepStatus }) {
-  if (status === "running")
-    return (
-      <span className="thread-mark thread-mark--running" role="img" aria-label="Running">
-        <Icon name="loader" size={12} />
-      </span>
-    );
-  if (status === "failed")
-    return (
-      <span className="thread-mark thread-mark--failed" role="img" aria-label="Failed">
-        ✕
-      </span>
-    );
-  if (status === "unknown")
-    return (
-      <span className="thread-mark" role="img" aria-label="Outcome not known">
-        ?
-      </span>
-    );
+function UserRow({ row, actions }: { row: UserMessage; actions: RowActions }) {
+  const { waits, text } = row;
   return (
-    <span className="thread-mark" aria-hidden="true">
-      ›
-    </span>
-  );
-}
-
-function Call({ call, open, onToggle }: { call: ToolCall; open: boolean; onToggle(): void }) {
-  return (
-    <li className="thread-call" data-status={call.status}>
-      <button type="button" aria-expanded={open} onClick={onToggle} className="thread-call-head">
-        <StatusMark status={call.status} />
-        <span className="thread-call-label">{call.label}</span>
-        {call.status !== "done" && (
-          <span className="thread-call-status">{STATUS_WORDS[call.status]}</span>
+    <div className="thread-user" data-waits={waits}>
+      <div className="thread-user-bubble">
+        {row.chips && row.chips.length > 0 && (
+          <div className="thread-chips">
+            {row.chips.map((chip) => (
+              <span key={chip} className="thread-chip">
+                {chip}
+              </span>
+            ))}
+          </div>
         )}
-      </button>
-      {open && (
-        <div className="thread-call-body">
-          <p className="thread-call-part">Arguments</p>
-          <pre>{call.args ?? "None recorded."}</pre>
-          <p className="thread-call-part">{call.status === "failed" ? "Error" : "Result"}</p>
-          <pre>
-            {call.result ?? (call.status === "running" ? "Still running." : "No result recorded.")}
-          </pre>
-        </div>
-      )}
-    </li>
+        <p>{text}</p>
+      </div>
+      <p className="thread-user-foot">
+        {waits ? (
+          <>
+            {WAITS[waits]}
+            {waits !== "journal" && (
+              <>
+                <button
+                  type="button"
+                  className="thread-quiet"
+                  onClick={() => actions.onCancel?.(row.id, text)}
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  className="thread-quiet"
+                  onClick={() => actions.onCancel?.(row.id)}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="thread-user-acts">
+              <CopyButton text={text} />
+              <button type="button" className="thread-quiet" onClick={() => actions.onFill?.(text)}>
+                Edit and resend
+              </button>
+            </span>
+            {row.model && <span>{row.model}</span>}
+          </>
+        )}
+      </p>
+    </div>
   );
 }
 
-/** The live line under the newest turn; it ticks on its own so the rows above do not re-render. */
-function WorkingLine({ since, phase }: Activity) {
+/** The live line; it ticks on its own so the rows under it do not re-render. */
+function LiveLine({ row }: { row: TurnRow }) {
+  const paused = row.pausedAt !== undefined;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (paused) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [paused]);
+  const time = elapsed((row.pausedAt ?? now) - row.since);
   return (
-    <div className="thread-working">
-      <span className="thread-mark thread-mark--running" aria-hidden="true">
-        <Icon name="loader" size={12} />
+    <div className="thread-live">
+      {!paused && <Spinner />}
+      <span className="thread-live-time">
+        {paused ? `Paused at ${time}` : `Working for ${time}`}
       </span>
-      <span className="thread-working-time">Working for {elapsed(now - since)}</span>
-      {phase && (
-        <span className="thread-working-phase" role="status">
-          {phase}
-        </span>
+      {row.phase && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="thread-live-phase" role="status">
+            {row.phase}
+          </span>
+        </>
       )}
     </div>
   );
 }
 
-interface WorkingRow extends Activity {
-  kind: "working";
-  id: string;
+function FoldLine({ row, toggle }: { row: TurnRow; toggle(id: string): void }) {
+  if (!row.folds) return <p className="thread-fold">{turnWords(row)}</p>;
+  return (
+    <button
+      type="button"
+      className="thread-fold thread-quiet"
+      aria-expanded={row.open}
+      onClick={() => toggle(row.id)}
+    >
+      {turnWords(row)}
+      <Icon name="chevR" size={13} className="thread-turns" />
+    </button>
+  );
 }
 
-type Item = TimelineRow | ToolCall | WorkingRow;
-
-interface RowProps {
-  row: Item;
-  open: ReadonlySet<string>;
-  toggle(id: string): void;
-  onOpenLink?: (url: string) => void;
-  onApprovalDecision?(approval: Approval, approved: boolean): void;
-  renderRollout?(target: string): ReactNode;
-}
-
-function Row({ row, open, toggle, onOpenLink, onApprovalDecision, renderRollout }: RowProps) {
-  switch (row.kind) {
-    case "user":
-      return (
-        <div className="thread-user">
-          {row.chips && row.chips.length > 0 && (
-            <div className="thread-chips">
-              {row.chips.map((chip) => (
-                <span key={chip} className="thread-chip">
-                  {chip}
-                </span>
-              ))}
-            </div>
-          )}
-          <p>{row.text}</p>
-        </div>
-      );
-    case "assistant":
-      return (
-        <article className="thread-assistant" aria-busy={row.streaming || undefined}>
-          <p className="thread-who">Copilot</p>
-          <Markdown text={row.text} {...(onOpenLink ? { onOpenLink } : {})} />
-        </article>
-      );
-    case "work": {
-      const groupOpen = !open.has(`${row.id}:closed`);
-      return (
-        <section className="thread-work" aria-label="Work log">
-          <button
-            type="button"
-            className="thread-work-head"
-            aria-expanded={groupOpen}
-            onClick={() => toggle(`${row.id}:closed`)}
-          >
-            <Icon name={groupOpen ? "chevD" : "chevR"} size={12} />
-            {workSummary(row.calls)}
-          </button>
-        </section>
-      );
-    }
-    case "call":
-      return (
-        <ul className="thread-work thread-work-call">
-          <Call call={row} open={open.has(row.id)} onToggle={() => toggle(row.id)} />
-        </ul>
-      );
-    case "setup":
-      return (
-        <div className="thread-setup" data-status={row.status}>
-          <StatusMark status={row.status} />
-          <span>{row.label}</span>
-          {row.status !== "done" && row.status !== "running" && (
-            <span className="thread-call-status">{STATUS_WORDS[row.status]}</span>
-          )}
-          {row.detail && <span className="thread-setup-detail">{row.detail}</span>}
-        </div>
-      );
-    case "turn-end":
-      if (row.state === "stopped")
-        return (
-          <p className="thread-turn-end" data-state="stopped">
-            <Icon name="square" size={10} stroke={2.5} filled />
-            {row.detail ? `You stopped this turn ${row.detail}.` : TURN_END_WORDS.stopped}
-          </p>
-        );
-      return (
-        <p className="thread-turn-end" data-state={row.state}>
-          {TURN_END_WORDS[row.state]}
-          {row.detail ? ` ${row.detail}` : ""}
-        </p>
-      );
-    case "model-switch":
-      return <p className="thread-turn-end">Switched to {row.to}</p>;
-    case "host":
-      return (
-        <p className="thread-host-note" data-kind={row.noteKind}>
-          <Time at={row.at} hint={false} />
-          <span className="thread-host-note-who">SPI Code</span>
-          <span className="thread-host-note-text">{row.text}</span>
-        </p>
-      );
-    case "sandbox":
-      return (
-        <p className="thread-turn-end" role="status" data-report={row.report}>
-          {row.message}
-        </p>
-      );
-    case "approval":
-      return (
-        <section className="thread-approval" data-status={row.status}>
-          <p className="thread-approval-head">
-            <span>{row.requestKind === "write" ? "Edit a file" : row.requestKind}</span>
-            <span className="thread-approval-status">
-              {row.status === "pending"
-                ? "Waiting on you"
-                : row.status === "approved"
-                  ? "Approved once"
-                  : row.status === "declined"
-                    ? "Declined"
-                    : row.status === "refused"
-                      ? "Refused"
-                      : "Cancelled"}
-            </span>
-          </p>
-          {row.path && <code className="thread-approval-path">{row.path}</code>}
-          {row.diff && <pre className="thread-approval-diff">{row.diff}</pre>}
-          {!row.path && !row.diff && <code className="thread-approval-path">{row.detail}</code>}
-          {row.reason && <p className="thread-approval-reason">{row.reason}</p>}
-          {row.status === "declined" && !row.reason && (
-            <p className="thread-approval-reason">Declined. No change was made.</p>
-          )}
-          {row.status === "pending" && (
-            <div className="thread-approval-actions">
-              <button type="button" onClick={() => onApprovalDecision?.(row, false)}>
-                Decline
-              </button>
-              <button
-                type="button"
-                className="thread-approval-primary"
-                onClick={() => onApprovalDecision?.(row, true)}
-              >
-                Approve once
-              </button>
-            </div>
-          )}
-        </section>
-      );
-    case "card":
-      return <CardTimelineRow card={row.card} />;
-    case "card-result":
-      return <CardResultRow card={row.card} {...(onOpenLink ? { onOpenLink } : {})} />;
-    case "rollout":
-      return renderRollout?.(row.target);
-    case "working":
-      return <WorkingLine since={row.since} {...(row.phase ? { phase: row.phase } : {})} />;
-  }
-}
-
-const ESTIMATES: Record<Item["kind"], number> = {
-  user: 72,
-  assistant: 120,
-  work: 30,
-  call: 26,
-  setup: 40,
-  "turn-end": 40,
-  "model-switch": 40,
-  host: 27,
-  sandbox: 56,
-  approval: 144,
-  card: 64,
-  "card-result": 64,
-  rollout: 400,
-  working: 32,
+const PLACE_WORDS: Record<Exclude<StepPlace["kind"], "service">, string> = {
+  today: "Open Today",
+  template: "Open Template",
+  stack: "Open Stack",
+  upstream: "Open Upstream",
+  releases: "Open Releases",
+  security: "Open Security",
+  changes: "Open Changes",
 };
+export const placeWords = (place: StepPlace) =>
+  place.kind === "service" ? `Open ${place.service}` : PLACE_WORDS[place.kind];
+
+function StepRow({
+  row,
+  open,
+  toggle,
+  actions,
+}: {
+  row: ToolCall;
+  open: boolean;
+  toggle(id: string): void;
+  actions: RowActions;
+}) {
+  const [raw, setRaw] = useState(false);
+  const { words, status, said } = row;
+  const busy = status === "running";
+  const { place } = words;
+  return (
+    <div className="thread-step" data-status={status}>
+      <button
+        type="button"
+        className="thread-line"
+        aria-expanded={open}
+        title={busy ? words.busy : words.done}
+        onClick={() => toggle(row.id)}
+      >
+        <span className="thread-slot" aria-hidden="true">
+          {busy ? <Spinner /> : <Icon name="chevR" size={12} className="thread-turns" />}
+        </span>
+        <span className="thread-step-words">{busy ? words.busy : words.done}</span>
+        {status === "failed" && <span className="thread-step-state">Failed</span>}
+        {status === "unknown" && <span className="thread-step-state">Did not finish</span>}
+      </button>
+      {open && (
+        <div className="thread-step-box">
+          <p>
+            {said ??
+              (busy ? "Still running." : status === "failed" ? "It gave no reason." : "Done.")}
+          </p>
+          <p className="thread-step-ways">
+            {place && actions.onPlace && (
+              <button type="button" className="thread-way" onClick={() => actions.onPlace?.(place)}>
+                {placeWords(place)} ›
+              </button>
+            )}
+            <button
+              type="button"
+              className="thread-quiet"
+              aria-expanded={raw}
+              onClick={() => setRaw(!raw)}
+            >
+              Raw result
+            </button>
+          </p>
+          {raw && (
+            <pre>
+              {`${row.name} ${row.args ?? ""}\n\n${row.result ?? (busy ? "Still running." : "No result recorded.")}`}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const AGENT_WORDS: Record<ThreadAgent["state"], string> = {
+  running: "Working",
+  waiting: "Waiting for you",
+  done: "Done",
+  failed: "Failed",
+};
+
+/** An agent's state as a shape and, for a screen reader, a word. */
+export function AgentMark({
+  state,
+  size = 13,
+  done = "check",
+}: {
+  state: ThreadAgent["state"];
+  size?: number;
+  done?: "check" | "tick";
+}) {
+  return (
+    <span className="agent-mark" data-state={state} role="img" aria-label={AGENT_WORDS[state]}>
+      {state === "running" ? (
+        <Spinner size={size} />
+      ) : state === "waiting" ? (
+        <span className="agent-mark-ask" aria-hidden="true">
+          !
+        </span>
+      ) : (
+        <Icon name={state === "done" ? done : "circleX"} size={size + 1} />
+      )}
+    </span>
+  );
+}
+
+export const agentTook = ({ startedAt, endedAt }: ThreadAgent, now: number) =>
+  elapsed((endedAt ?? now) - startedAt);
+
+function AgentRow({ row, actions }: { row: AgentEntry; actions: RowActions }) {
+  const { agent } = row;
+  const now = useNow(1000);
+  return (
+    <button
+      type="button"
+      className="thread-line thread-agent-row"
+      aria-label={`Open agent ${agent.name}`}
+      onClick={() => actions.onAgent?.(agent.id)}
+    >
+      <AgentMark state={agent.state} />
+      <b>{agent.name}</b>
+      <span className="thread-agent-note">
+        {agent.state === "waiting" ? "Waiting for you" : agent.note}
+      </span>
+      <span className="thread-agent-time">{agentTook(agent, now)}</span>
+      <Icon name="chevR" size={12} />
+    </button>
+  );
+}
+
+function NoticeRow({ row, actions }: { row: Notice; actions: RowActions }) {
+  const { retry } = row;
+  return (
+    <div className="thread-notice-row" data-tone={row.tone} role="status">
+      <span>{row.text}</span>
+      {row.readiness && (
+        <button type="button" className="thread-btn" onClick={() => actions.onReadiness?.()}>
+          Open Readiness
+        </button>
+      )}
+      {retry && (
+        <button type="button" className="thread-btn" onClick={() => actions.onRetry?.(retry)}>
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ReceiptRow({
+  row,
+  open,
+  toggle,
+  actions,
+}: {
+  row: Receipt;
+  open: boolean;
+  toggle(id: string): void;
+  actions: RowActions;
+}) {
+  const { card, request } = row;
+  const end = [row.after, row.at === undefined ? undefined : clockTime(row.at, { hint: false })]
+    .filter(Boolean)
+    .join(row.after === "Merged" ? " " : " · ");
+  return (
+    <div className="thread-receipt" data-tone={row.tone} role="status">
+      <span className="thread-receipt-mark">
+        {row.tone === "work" ? (
+          <Spinner size={15} />
+        ) : (
+          <Icon name={row.tone === "warning" ? "alert" : "tick"} size={15} />
+        )}
+      </span>
+      <span className="thread-receipt-text">{row.text}</span>
+      {request && (
+        <RequestPill words={request.words} url={request.url} onOpenLink={actions.onOpenLink} />
+      )}
+      {card && (
+        <button
+          type="button"
+          className="thread-quiet"
+          aria-expanded={open}
+          onClick={() => toggle(row.id)}
+        >
+          Details
+        </button>
+      )}
+      {end && <span className="thread-receipt-end">{end}</span>}
+      {card && open && (
+        <div className="thread-receipt-detail">{cardDetail(card, actions.onOpenLink)}</div>
+      )}
+    </div>
+  );
+}
+
+const STALE_MS = 2 * 60 * 60_000;
+const ago = (at: string, now: number) => {
+  const ms = now - Date.parse(at);
+  return ms < 60_000 ? "just now" : `${until(ms)} ago`;
+};
+const listed = (words: readonly string[]) =>
+  words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+/** "From the sweep 12 min ago · upstream and security 40 min ago", amber when what it read was old or cut short. */
+function SourcesLine({
+  events,
+  turnId,
+  onSources,
+}: {
+  events: readonly ThreadWireEvent[];
+  turnId: string;
+  onSources?: (() => void) | undefined;
+}) {
+  const now = useNow(30_000);
+  const read = useMemo(() => {
+    const sources = turnSources(events, turnId);
+    const end = events.find((event) => event.type === "turn.finished" && event.turnId === turnId);
+    return sources && { sources, answeredAt: end?.at };
+  }, [events, turnId]);
+  if (!read) return null;
+  const { sources, answeredAt } = read;
+  const groups = new Map<string, string[]>();
+  for (const { area, observedAt, failed } of sources.late) {
+    const words = observedAt ? ago(observedAt, now) : failed ? "not read" : "";
+    if (words) groups.set(words, [...(groups.get(words) ?? []), area]);
+  }
+  const old = Date.parse(sources.sweptAt) < (answeredAt ?? now) - STALE_MS;
+  const stale = old || sources.partial;
+  return (
+    <button
+      type="button"
+      className="thread-quiet thread-sources"
+      data-stale={stale || undefined}
+      onClick={onSources}
+    >
+      {[
+        `From the sweep ${ago(sources.sweptAt, now)}`,
+        ...[...groups].map(([words, areas]) => `${listed(areas)} ${words}`),
+        ...(sources.partial ? ["partly read"] : []),
+      ].join(" · ")}
+    </button>
+  );
+}
+
+function AnswerView({
+  row,
+  events,
+  last,
+  actions,
+}: {
+  row: AnswerRow;
+  events: readonly ThreadWireEvent[];
+  last: boolean;
+  actions: RowActions;
+}) {
+  return (
+    <article className="thread-assistant" aria-busy={row.streaming || undefined}>
+      <Markdown text={row.text} onOpenLink={actions.onOpenLink} resolve={actions.resolve} />
+      {row.ends && last && actions.continueIn}
+      {row.ends && (
+        <p className="thread-answer-foot">
+          <SourcesLine events={events} turnId={row.turnId} onSources={actions.onSources} />
+          <CopyButton text={row.text} />
+        </p>
+      )}
+    </article>
+  );
+}
+
+const ESTIMATES: Record<TimelineRow["kind"], number> = {
+  user: 80,
+  turn: 40,
+  note: 40,
+  answer: 160,
+  call: 32,
+  agent: 36,
+  notice: 64,
+  receipt: 56,
+  host: 27,
+  sandbox: 40,
+  rollout: 400,
+};
+const WORK: ReadonlySet<TimelineRow["kind"]> = new Set(["call", "note", "agent", "host"]);
+const estimate = (row: TimelineRow) => ESTIMATES[row.kind];
+const itemKey = (row: TimelineRow) => row.id;
+/** Steps of one stretch sit close; so do SPI Code's own lines. */
+const tight = (row: TimelineRow, next: TimelineRow | undefined) =>
+  next !== undefined && WORK.has(row.kind) && WORK.has(next.kind);
+
+const NO_EVENTS: readonly ThreadWireEvent[] = [];
+const NO_ACTIONS: RowActions = {};
 
 export function Timeline({
   entries,
-  contextLine,
+  events = NO_EVENTS,
   running,
-  activity,
-  onOpenLink,
-  onApprovalDecision,
-  renderRollout,
+  actions = NO_ACTIONS,
+  onAway,
+  toEnd,
 }: {
   entries: readonly TimelineEntry[];
-  contextLine?: string | undefined;
+  events?: readonly ThreadWireEvent[] | undefined;
   running: boolean;
-  activity?: Activity | undefined;
-  onOpenLink?: ((url: string) => void) | undefined;
-  onApprovalDecision?: ((approval: Approval, approved: boolean) => void) | undefined;
-  renderRollout?: (target: string) => ReactNode;
+  actions?: RowActions | undefined;
+  onAway?(away: boolean): void;
+  toEnd?: MutableRefObject<(() => void) | null>;
 }) {
-  const rows = useMemo(() => timelineRows(entries), [entries]);
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  /** Turns whose fold was turned over, and steps and receipts that are open. */
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const toggle = useCallback(
     (id: string) =>
-      setOpen((current) => {
+      setToggled((current) => {
         const next = new Set(current);
         if (!next.delete(id)) next.add(id);
         return next;
       }),
     [],
   );
-  const items = useMemo(() => {
-    const list = rows.flatMap((row): Item[] =>
-      row.kind === "work" && !open.has(`${row.id}:closed`) ? [row, ...row.calls] : [row],
-    );
-    if (activity) list.push({ kind: "working", id: "working", ...activity });
-    return list;
-  }, [rows, open, activity]);
-  const itemKey = useCallback((row: Item) => row.id, []);
-  const estimate = useCallback((row: Item) => ESTIMATES[row.kind], []);
+  const rows = useMemo(() => timelineRows(entries, toggled), [entries, toggled]);
+  const lastAnswer = rows.filter((row) => row.kind === "answer").at(-1)?.id;
+  const draw = (row: TimelineRow) => {
+    switch (row.kind) {
+      case "user":
+        return <UserRow row={row} actions={actions} />;
+      case "turn":
+        return row.state === "running" || row.pausedAt !== undefined ? (
+          <LiveLine row={row} />
+        ) : (
+          <FoldLine row={row} toggle={toggle} />
+        );
+      case "note":
+        return (
+          <div className="thread-note">
+            <Markdown text={row.text} onOpenLink={actions.onOpenLink} resolve={actions.resolve} />
+          </div>
+        );
+      case "call":
+        return <StepRow row={row} open={toggled.has(row.id)} toggle={toggle} actions={actions} />;
+      case "agent":
+        return <AgentRow row={row} actions={actions} />;
+      case "notice":
+        return <NoticeRow row={row} actions={actions} />;
+      case "receipt":
+        return (
+          <ReceiptRow row={row} open={toggled.has(row.id)} toggle={toggle} actions={actions} />
+        );
+      case "answer":
+        return (
+          <AnswerView
+            row={row}
+            events={events}
+            last={row.id === lastAnswer && !running}
+            actions={actions}
+          />
+        );
+      case "host":
+        return (
+          <p className="thread-host-note" data-kind={row.noteKind}>
+            <Time at={row.at} hint={false} />
+            <span className="thread-host-note-who">SPI Code</span>
+            <span className="thread-host-note-text">{row.text}</span>
+          </p>
+        );
+      case "sandbox":
+        return (
+          <p className="thread-sandbox" role="status" data-report={row.report}>
+            {row.message}
+          </p>
+        );
+      case "rollout":
+        return actions.renderRollout?.(row.target);
+    }
+  };
   return (
     <div className="thread-timeline">
-      {contextLine && <p className="thread-context-line">{contextLine}</p>}
       <VirtualList
-        items={items}
+        items={rows}
         itemKey={itemKey}
         estimate={estimate}
+        tight={tight}
         className="thread-scroll"
         label="Thread timeline"
-        busy={running || activity !== undefined}
+        busy={running}
+        {...(onAway ? { onAway } : {})}
+        {...(toEnd ? { toEnd } : {})}
       >
-        {(row) => (
-          <Row
-            row={row}
-            open={open}
-            toggle={toggle}
-            {...(onOpenLink ? { onOpenLink } : {})}
-            {...(onApprovalDecision ? { onApprovalDecision } : {})}
-            {...(renderRollout ? { renderRollout } : {})}
-          />
-        )}
+        {draw}
       </VirtualList>
     </div>
   );

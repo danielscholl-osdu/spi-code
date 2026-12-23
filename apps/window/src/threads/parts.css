@@ -1,0 +1,28 @@
+/* Copyright 2026, Daniel Scholl
+ * SPDX-License-Identifier: MIT */
+
+/* What the rows, the bars, the card and the side panel share. */
+:is(.thread-line, .thread-quiet, .thread-way) { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.thread-line:hover { background: var(--hover); }
+.thread-quiet:hover { color: var(--text-strong); }
+.thread-way { color: var(--accent-text); }
+.thread-btn { padding: 2px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: var(--text-sm); white-space: nowrap; cursor: pointer; }
+.thread-btn:hover:not(:disabled) { background: var(--hover); }
+.thread-btn--danger { border-color: var(--error-text); color: var(--error-text); }
+.thread-go { padding: 3px 14px; border: 0; border-radius: 7px; background: var(--accent-text); color: var(--on-fill); font: inherit; font-size: var(--text-sm); white-space: nowrap; cursor: pointer; }
+.thread-go:disabled { opacity: 0.45; }
+.thread-pill { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border: 1px solid var(--accent-text); border-radius: 99px; color: var(--accent-text); font-size: var(--text-xs); line-height: 1.5; white-space: nowrap; text-decoration: none; vertical-align: 1px; }
+.thread-pill:hover { background: var(--accent-surface); }
+.thread-spin { display: inline-flex; flex: none; color: var(--work); }
+.thread-spin svg { animation: thread-spin 1s linear infinite; }
+@keyframes thread-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .thread-spin svg { animation: none; } }
+.thread-slot { display: inline-flex; flex: none; justify-content: center; width: 14px; }
+.thread-turns { transition: transform .12s ease-out; }
+[aria-expanded="true"] > .thread-turns, [aria-expanded="true"] > .thread-slot > .thread-turns { transform: rotate(90deg); }
+.agent-mark { display: inline-flex; flex: none; }
+.agent-mark[data-state="done"] { color: var(--success-text); }
+.agent-mark[data-state="failed"] { color: var(--error-text); }
+.agent-mark-ask { display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--warning-surface); color: var(--warning-text); font-size: 11px; font-weight: 700; line-height: 1; }
+.agent-tile { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 7px; background: var(--agent-surface); color: var(--agent-text); }
+.agent-tile[data-quiet] { background: var(--surface-raised); color: var(--text-muted); }

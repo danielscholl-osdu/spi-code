@@ -5,11 +5,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubActEnvironment } from "../test-utils/harness.js";
-import { CHIP_LIMIT } from "./Composer.js";
-import { fixtureThread, longThread } from "./fixture.test-helper.js";
+import { Approvals } from "./Approvals.js";
+import { fixtureCall, fixtureThread, longThread } from "./fixture.test-helper.js";
 import { RolloutBoard } from "./RolloutBoard.js";
 import { ThreadView } from "./ThreadView.js";
-import type { ContextChip, ThreadViewProps, ToolCall } from "./types.js";
+import type { ThreadViewProps } from "./types.js";
 import { ROW_BUDGET } from "./VirtualList.js";
 
 let root: Root;
@@ -113,44 +113,32 @@ it("streams an assistant message, then settles it", () => {
   expect(all("[role='log'][aria-busy='true']")).toHaveLength(0);
 });
 
-it("groups three calls with one failed and opens the failed call's arguments and error", () => {
+it("opens a step to what it found, and to the raw call only when asked", () => {
   render(fixtureThread());
-  const [group] = all("section[aria-label='Work log']");
-  expect(group?.querySelector(".thread-work-head")?.textContent).toBe("3 calls · 1 failed");
-  const calls = all(".thread-call").slice(0, 3);
-  expect(calls.map((c) => c.dataset.status)).toEqual(["done", "failed", "done"]);
-  const failed = calls[1]?.querySelector("button");
-  if (!failed) throw new Error("no failed call");
-  expect(failed.querySelector("[aria-label='Failed']")).not.toBeNull();
-  expect(failed.getAttribute("aria-expanded")).toBe("false");
-  click(failed);
-  expect(failed.getAttribute("aria-expanded")).toBe("true");
-  expect(calls[1]?.textContent).toContain("gh run view 9812 --log-failed");
-  expect(calls[1]?.textContent).toContain("exit 1: the run's logs have expired");
-});
-
-it("ends a cancelled turn with a cancelled line and offers Send again", () => {
-  render(
-    fixtureThread({
-      running: false,
-      entries: [
-        { kind: "user", id: "u", text: "Run the tests." },
-        { kind: "call", id: "c", label: "mvn -q test", status: "unknown" },
-        { kind: "assistant", id: "a", text: "Running the" },
-        { kind: "turn-end", id: "e", state: "cancelled" },
-      ],
-    }),
+  const step = all(".thread-step").find(({ dataset }) => dataset.status === "failed");
+  const line = step?.querySelector("button");
+  if (!step || !line) throw new Error("no failed step");
+  expect(line.textContent).toContain("Failed");
+  click(line);
+  expect(step.textContent).toContain("The run's logs have expired");
+  expect(step.textContent).not.toContain("HTTP 410");
+  click(button("Raw result"));
+  expect(step.querySelector("pre")?.textContent).toBe(
+    'spi_run_log {"run":9812}\n\nHTTP 410: logs expired',
   );
-  const end = host.querySelector("[data-state='cancelled']");
-  expect(end?.textContent).toMatch(/^Cancelled/);
-  expect(host.querySelector("[aria-label='Outcome not known']")).not.toBeNull();
-  expect(all("article[aria-busy='true']")).toHaveLength(0);
-  expect(() => button("Stop")).toThrow();
-  expect(button(/^Send/)).toBeTruthy();
 });
 
-it("shows an edit's exact path and diff with one-shot approval controls", () => {
-  const onApprovalDecision = vi.fn();
+it("takes back a message Copilot has not read, with its words to edit or without", () => {
+  const onCancel = vi.fn();
+  const waiting = { kind: "user", id: "u2", text: "Skip the tests", waits: "step" } as const;
+  render(fixtureThread({ entries: [...fixtureThread().entries, waiting], rows: { onCancel } }));
+  click(button("Edit"));
+  click(button("Cancel"));
+  expect(onCancel.mock.calls).toEqual([["u2", "Skip the tests"], ["u2"]]);
+});
+
+it("shows an edit's exact path and diff, and passes each decision once", () => {
+  const onDecideEdit = vi.fn();
   const approval = {
     kind: "approval",
     id: "a1",
@@ -162,37 +150,26 @@ it("shows an edit's exact path and diff with one-shot approval controls", () => 
     path: "/repo/src.ts",
     diff: "--- a/src.ts\n+++ b/src.ts\n@@\n-old\n+new",
   } as const;
-  render(fixtureThread({ entries: [approval], onApprovalDecision }));
-  expect(host.querySelector(".thread-approval-path")?.textContent).toBe("/repo/src.ts");
-  expect(host.querySelector(".thread-approval-diff")?.textContent).toBe(approval.diff);
-  click(button("Approve once"));
-  expect(onApprovalDecision).toHaveBeenCalledWith(approval, true);
+  act(() =>
+    root.render(
+      <Approvals
+        cards={[]}
+        edits={[approval]}
+        onDecide={vi.fn()}
+        onDecideEdit={onDecideEdit}
+        onOpenLink={vi.fn()}
+      />,
+    ),
+  );
+  expect(host.textContent).toContain("/repo/src.ts");
+  click(button("Show the change"));
+  expect(host.querySelector("pre")?.textContent).toBe(approval.diff);
+  click(button("Apply edit"));
   click(button("Decline"));
-  expect(onApprovalDecision).toHaveBeenCalledWith(approval, false);
-});
-
-it("labels a host refusal separately from an operator decline", () => {
-  render(
-    fixtureThread({
-      entries: [
-        {
-          kind: "approval",
-          id: "a1",
-          approvalId: "a1",
-          turnId: "u1",
-          requestKind: "shell",
-          status: "refused",
-          detail: "pnpm test",
-          reason: "Commands are not offered in threads yet. Use the host actions instead.",
-        },
-      ],
-    }),
-  );
-  expect(host.querySelector(".thread-approval-status")?.textContent).toBe("Refused");
-  expect(host.querySelector(".thread-approval-reason")?.textContent).toContain(
-    "Commands are not offered",
-  );
-  expect(() => button("Approve once")).toThrow();
+  expect(onDecideEdit.mock.calls).toEqual([
+    [approval, true],
+    [approval, false],
+  ]);
 });
 
 it("words a confined report as information on the same status line as a refusal", () => {
@@ -208,7 +185,7 @@ it("words a confined report as information on the same status line as a refusal"
       ],
     }),
   );
-  const lines = all(".thread-turn-end[role='status']");
+  const lines = all(".thread-sandbox[role='status']");
   expect(lines.map((line) => [line.textContent, line.dataset.report])).toEqual([
     [visible, "confined"],
     [refusal, undefined],
@@ -220,7 +197,7 @@ it("draws a timed SPI Code note between Copilot replies", () => {
   render(
     fixtureThread({
       entries: [
-        { kind: "assistant", id: "a1", text: "The first batch is in." },
+        { kind: "assistant", id: "a1", turnId: "t1", text: "The first batch is in." },
         {
           kind: "host",
           id: "host-2",
@@ -228,7 +205,7 @@ it("draws a timed SPI Code note between Copilot replies", () => {
           at,
           text: "Merged partition #274, alone.",
         },
-        { kind: "assistant", id: "a2", text: "I am reading the next run." },
+        { kind: "assistant", id: "a2", turnId: "t2", text: "I am reading the next run." },
       ],
       running: false,
     }),
@@ -245,7 +222,7 @@ it("draws a timed SPI Code note between Copilot replies", () => {
   ).toEqual(["thread-assistant", "thread-host-note", "thread-assistant"]);
 });
 
-it("mounts a 2,000-row thread and an open 2,000-call group under the row budget, at its end", () => {
+it("mounts a 2,000-row thread and a running turn of 2,000 steps under the row budget, at its end", () => {
   render(fixtureThread({ entries: longThread(2000), running: false }));
   const rows = all(".thread-row");
   expect(rows.length).toBeGreaterThan(0);
@@ -253,14 +230,12 @@ it("mounts a 2,000-row thread and an open 2,000-call group under the row budget,
   expect(host.textContent).toContain("Answer 1999");
   expect(host.textContent).not.toContain("Question 0");
 
-  const calls = Array.from(
-    { length: 2000 },
-    (_, i): ToolCall => ({ kind: "call", id: `c${i}`, label: `Step ${i}`, status: "done" }),
-  );
-  render(fixtureThread({ entries: [...longThread(2000), ...calls], running: false }));
-  expect(all(".thread-call").length).toBeGreaterThan(0);
+  const steps = Array.from({ length: 2000 }, (_, i) => fixtureCall(`c${i}`, `Step ${i}`));
+  const turn = fixtureThread().entries[1];
+  if (!turn) throw new Error("no turn");
+  render(fixtureThread({ entries: [...longThread(2000), turn, ...steps] }));
+  expect(all(".thread-step").length).toBeGreaterThan(0);
   expect(all(".thread-row").length).toBeLessThanOrEqual(ROW_BUDGET);
-  expect(all(".thread-call").length).toBeLessThanOrEqual(ROW_BUDGET);
   expect(host.textContent).toContain("Step 1999");
 });
 
@@ -268,7 +243,9 @@ it("renders a heading split by a Unicode line separator", () => {
   render(
     fixtureThread({
       running: false,
-      entries: [{ kind: "assistant", id: "a", text: "## Result\u2028All passed.\u2029- one" }],
+      entries: [
+        { kind: "assistant", id: "a", turnId: "t1", text: "## Result\u2028All passed.\u2029- one" },
+      ],
     }),
   );
   expect(host.querySelector(".thread-md-h")?.textContent).toBe("Result");
@@ -276,54 +253,47 @@ it("renders a heading split by a Unicode line separator", () => {
   expect(all(".thread-md li").map((li) => li.textContent)).toEqual(["one"]);
 });
 
-it("lists places after @ and adds the chosen one as a chip", () => {
+it("lists pages after @, from + too, and hands the chosen one over without its words", () => {
+  const onAddPlace = vi.fn();
   const onSend = vi.fn();
-  render(fixtureThread({ onSend, running: false }));
+  render(fixtureThread({ onAddPlace, onSend, running: false }));
+  const pages = () => all("ul[aria-label='Pages'] button").map((page) => page.textContent);
   type("Compare with @par");
-  const menu = host.querySelector("ul[aria-label='Places']");
-  expect([...(menu?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual([
-    "partition",
-  ]);
+  expect(pages()).toEqual(["partition"]);
   click(button("partition"));
-  expect(host.querySelector("ul[aria-label='Places']")).toBeNull();
+  expect(pages()).toEqual([]);
   expect(host.querySelector("textarea")?.value).toBe("Compare with ");
-  expect(button("Remove partition")).toBeTruthy();
+  expect(onAddPlace).toHaveBeenCalledWith({ id: "partition", label: "partition" });
+  click(button("Add context"));
+  expect(pages()).toHaveLength(fixtureThread().places.length);
   type("Compare with ");
-  click(button(/^Send/));
+  click(button("Send"));
   expect(onSend).toHaveBeenCalledWith({
     text: "Compare with",
     words: "Compare with ",
     chipOnly: false,
-    places: [{ id: "partition", label: "partition" }],
   });
 });
 
-it("refuses a ninth chip and says why", () => {
-  const context: ContextChip[] = Array.from({ length: CHIP_LIMIT }, (_, i) => ({
-    id: `chip${i}`,
-    label: `Item ${i}`,
-    preview: `item ${i}`,
-  }));
+it("steers a running turn on ↵, and holds the message for the next turn on ⌥↵", () => {
   const onSend = vi.fn();
-  render(fixtureThread({ context, onSend, running: false }));
-  type("Also @leg");
-  click(button("legal"));
-  expect(host.querySelector(".thread-composer [role='status']")?.textContent).toBe(
-    "A message carries at most 8 context chips. Remove one to add another.",
-  );
-  expect(() => button("Remove legal")).toThrow();
-  click(button(/^Send/));
-  expect(onSend).toHaveBeenCalledWith({
-    text: "Also @leg",
-    words: "Also @leg",
-    chipOnly: false,
-    places: [],
-  });
-
-  render(fixtureThread({ context: context.slice(1), onSend, running: false }));
-  type("Also @par");
-  const menu = host.querySelector("ul[aria-label='Places']");
-  expect([...(menu?.querySelectorAll("button") ?? [])].map((b) => b.textContent)).toEqual([
-    "partition",
+  const enter = (altKey: boolean) =>
+    act(() => {
+      host
+        .querySelector("textarea")
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", altKey, bubbles: true }));
+    });
+  render(fixtureThread({ onSend }));
+  type("Skip the tests");
+  enter(false);
+  type("Then open it");
+  enter(true);
+  render(fixtureThread({ onSend, asking: true }));
+  type("Not yet");
+  enter(false);
+  expect(onSend.mock.calls.map(([sent]) => [sent.text, sent.mode])).toEqual([
+    ["Skip the tests", "steer"],
+    ["Then open it", "next"],
+    ["Not yet", undefined],
   ]);
 });

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { ReactNode } from "react";
+import { CopyButton, RequestPill } from "./parts.js";
+import { REQUEST_MENTION } from "./request-links.js";
 
 type Align = "left" | "center" | "right" | undefined;
 
@@ -159,20 +161,72 @@ function blocks(source: string): Block[] {
 
 const INLINE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
 
-function inline(text: string, onOpenLink?: (url: string) => void): ReactNode[] {
+/** The request a number in the text means, or nothing when it can't be told. */
+export type ResolveRequest = (mark: string, number: string, before: string) => string | undefined;
+
+interface Context {
+  onOpenLink?: ((url: string) => void) | undefined;
+  resolve?: ResolveRequest | undefined;
+}
+
+function mentions(text: string, before: string, { resolve, onOpenLink }: Context): ReactNode[] {
+  if (!resolve) return [text];
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(REQUEST_MENTION)) {
+    const at = m.index ?? 0;
+    const mark = m[2] ?? "#";
+    const number = m[3] ?? "";
+    const url = resolve(mark, number, before + text.slice(0, at));
+    if (!url) continue;
+    if (at > last) out.push(text.slice(last, at));
+    out.push(
+      <RequestPill
+        key={`request${at}`}
+        words={`${mark === "!" ? "MR" : "PR"} ${mark}${number}`}
+        url={url}
+        onOpenLink={onOpenLink}
+      />,
+    );
+    last = at + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+const REQUEST_PATH = /^https:\/\/.+\/(?:pull|merge_requests)\/(\d+)\/?$/u;
+/** A request, or a run or job on either forge. */
+const FORGE_PATH =
+  /^https:\/\/.+\/(?:pull|merge_requests|actions\/runs|pipelines|jobs)\/\d+(?:\/job\/\d+)?\/?$/u;
+
+function inline(text: string, context: Context): ReactNode[] {
+  const { onOpenLink } = context;
   const out: ReactNode[] = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
     const at = m.index ?? 0;
-    if (at > last) out.push(text.slice(last, at));
+    if (at > last) out.push(...mentions(text.slice(last, at), text.slice(0, last), context));
     const key = `${at}`;
+    const before = text.slice(0, at);
     if (m[1] !== undefined) out.push(<code key={key}>{m[1]}</code>);
-    else if (m[2] !== undefined) out.push(<strong key={key}>{m[2]}</strong>);
-    else if (m[3] !== undefined) out.push(<em key={key}>{m[3]}</em>);
+    else if (m[2] !== undefined)
+      out.push(<strong key={key}>{mentions(m[2], before, context)}</strong>);
+    else if (m[3] !== undefined) out.push(<em key={key}>{mentions(m[3], before, context)}</em>);
     else {
       const url = m[5] ?? "";
+      const words = m[4] ?? "";
       out.push(
-        /^https?:\/\//.test(url) ? (
+        !/^https?:\/\//.test(url) ? (
+          words
+        ) : FORGE_PATH.test(url) && words.length < 24 ? (
+          <RequestPill
+            key={key}
+            words={words}
+            url={url}
+            plain={!REQUEST_PATH.test(url)}
+            onOpenLink={onOpenLink}
+          />
+        ) : (
           <a
             key={key}
             href={url}
@@ -181,41 +235,36 @@ function inline(text: string, onOpenLink?: (url: string) => void): ReactNode[] {
               onOpenLink?.(url);
             }}
           >
-            {m[4]}
+            {words}
           </a>
-        ) : (
-          m[4]
         ),
       );
     }
     last = at + m[0].length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(...mentions(text.slice(last), text.slice(0, last), context));
   return out;
 }
 
 /** The markdown Copilot writes: paragraphs, headings, lists, tables, code and inline marks. No HTML passes through. */
-export function Markdown({
-  text,
-  onOpenLink,
-}: {
-  text: string;
-  onOpenLink?: (url: string) => void;
-}) {
+export function Markdown({ text, ...context }: { text: string } & Context) {
   return (
     <div className="thread-md">
       {blocks(text).map((block, index) => {
         const key = `${block.kind}${index}`;
         if (block.kind === "code")
           return (
-            <pre key={key}>
-              <code>{block.text}</code>
-            </pre>
+            <div key={key} className="thread-md-code">
+              <pre>
+                <code>{block.text}</code>
+              </pre>
+              <CopyButton text={block.text} label="Copy code" />
+            </div>
           );
         if (block.kind === "h")
           return (
             <p key={key} className="thread-md-h" data-level={Math.min(block.level, 3)}>
-              {inline(block.text, onOpenLink)}
+              {inline(block.text, context)}
             </p>
           );
         if (block.kind === "table")
@@ -227,7 +276,7 @@ export function Markdown({
                     {block.head.map((cell, n) => (
                       // biome-ignore lint/suspicious/noArrayIndexKey: cells have no identity beyond their place
                       <th key={n} data-align={block.align[n]}>
-                        {inline(cell, onOpenLink)}
+                        {inline(cell, context)}
                       </th>
                     ))}
                   </tr>
@@ -239,7 +288,7 @@ export function Markdown({
                       {row.map((cell, n) => (
                         // biome-ignore lint/suspicious/noArrayIndexKey: cells have no identity beyond their place
                         <td key={n} data-align={block.align[n]}>
-                          {inline(cell, onOpenLink)}
+                          {inline(cell, context)}
                         </td>
                       ))}
                     </tr>
@@ -254,12 +303,12 @@ export function Markdown({
             <List key={key}>
               {block.items.map((item, n) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity beyond their place
-                <li key={n}>{inline(item, onOpenLink)}</li>
+                <li key={n}>{inline(item, context)}</li>
               ))}
             </List>
           );
         }
-        return <p key={key}>{inline(block.text, onOpenLink)}</p>;
+        return <p key={key}>{inline(block.text, context)}</p>;
       })}
     </div>
   );

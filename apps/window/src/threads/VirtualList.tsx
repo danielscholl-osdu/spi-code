@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type MutableRefObject,
   type ReactNode,
   useCallback,
   useEffect,
@@ -16,6 +17,8 @@ export const ROW_BUDGET = 60;
 const OVERSCAN = 8;
 const FALLBACK_VIEWPORT = 800;
 const BOTTOM_SLACK = 24;
+/** How far from the end counts as away from it. */
+const AWAY = 60;
 
 export interface VirtualListProps<T> {
   items: readonly T[];
@@ -25,6 +28,12 @@ export interface VirtualListProps<T> {
   className?: string;
   label: string;
   busy?: boolean;
+  /** An item drawn close to the one after it, as a step is to the next. */
+  tight?(item: T, next: T | undefined): boolean;
+  /** Told when the reader scrolls away from the end, and when they are back. */
+  onAway?(away: boolean): void;
+  /** Takes the reader to the end. */
+  toEnd?: MutableRefObject<(() => void) | null>;
 }
 
 function firstAtOrAfter(offsets: readonly number[], y: number): number {
@@ -47,6 +56,23 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(FALLBACK_VIEWPORT);
   const following = useRef(true);
+  const away = useRef(false);
+  const { onAway, toEnd } = props;
+  const tellAway = (next: boolean) => {
+    if (next === away.current) return;
+    away.current = next;
+    onAway?.(next);
+  };
+  useEffect(() => {
+    if (!toEnd) return;
+    toEnd.current = () => {
+      following.current = true;
+      setMeasured((n) => n + 1);
+    };
+    return () => {
+      toEnd.current = null;
+    };
+  }, [toEnd]);
 
   const offsets = useMemo(() => {
     void measured;
@@ -67,7 +93,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
 
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element && following.current) element.scrollTop = total;
+    if (element && following.current) element.scrollTop = element.scrollHeight || total;
   });
 
   useEffect(() => {
@@ -115,17 +141,24 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       aria-busy={props.busy || undefined}
       onScroll={(event) => {
         const element = event.currentTarget;
-        following.current =
-          element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_SLACK;
+        const below = element.scrollHeight - element.scrollTop - element.clientHeight;
+        following.current = below <= BOTTOM_SLACK;
+        tellAway(below > AWAY);
         setScrollTop(element.scrollTop);
       }}
     >
       <div style={{ position: "relative", height: total }}>
         <div style={{ position: "absolute", top: offsets[start] ?? 0, left: 0, right: 0 }}>
-          {items.slice(start, end).map((item) => {
+          {items.slice(start, end).map((item, index) => {
             const key = itemKey(item);
             return (
-              <div key={key} ref={observeRow} data-row-key={key} className="thread-row">
+              <div
+                key={key}
+                ref={observeRow}
+                data-row-key={key}
+                className="thread-row"
+                data-tight={props.tight?.(item, items[start + index + 1]) || undefined}
+              >
                 {props.children(item)}
               </div>
             );

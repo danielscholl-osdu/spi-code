@@ -38,6 +38,7 @@
   --success-text: #8fcf86;
   --agent: #c3a2e8;
   --agent-text: #c3a2e8;
+  --agent-surface: #2a2339;
   --upstream: #fabce0;
   --upstream-text: #fabce0;
   --upstream-surface: #302032;
@@ -82,6 +83,7 @@
   --success-text: #356c2f;
   --agent: #8a5cc0;
   --agent-text: #7e4cba;
+  --agent-surface: #eee5f7;
   --upstream: #a33182;
   --upstream-text: #a33182;
   --upstream-surface: #f5deee;
@@ -128,6 +130,7 @@
   --success-surface: #10291b;
   --agent: #c4b5fd;
   --agent-text: #c4b5fd;
+  --agent-surface: #241f33;
   --upstream: #c463aa;
   --upstream-text: #c463aa;
   --upstream-surface: #2d1727;
@@ -172,6 +175,7 @@
   --success-surface: #e3f5e8;
   --agent: #7e4cba;
   --agent-text: #7e4cba;
+  --agent-surface: #f0e9fa;
   --upstream: #9a2680;
   --upstream-text: #9a2680;
   --upstream-surface: #f8e3f0;

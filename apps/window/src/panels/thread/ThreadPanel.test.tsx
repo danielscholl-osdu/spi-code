@@ -11,11 +11,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
-import { PANES_STORAGE_KEY, savePanes } from "../../app/pane-layout.js";
+import { PANES_STORAGE_KEY } from "../../app/pane-layout.js";
 import { Shell } from "../../app/Shell.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
+import { type SideTab, sideOf, surfaceStore } from "../../threads/surface-store.js";
 import { clockTime } from "../../time.js";
 import { changesStore } from "./changes-store.js";
 import { publicationStore } from "./publication-store.js";
@@ -28,6 +29,9 @@ const watched = watchStore.getState();
 const threads = threadStore.getState();
 const changed = changesStore.getState();
 const published = publicationStore.getState();
+const surfaces = surfaceStore.getState();
+const showSide = (tab: SideTab) => surfaceStore.getState().show("t1", tab);
+const sideOpen = () => sideOf(surfaceStore.getState(), "t1").open;
 
 function summary(thread: ThreadSummary["thread"]): ThreadSummary {
   return {
@@ -82,25 +86,24 @@ async function mountShell(
     panel: () => $("#app-right-panel"),
     column: () => layout.style.getPropertyValue("--panel-col"),
     toggles: () => [
-      ...container.querySelectorAll<HTMLButtonElement>("button[aria-label='Toggle right panel']"),
+      ...container.querySelectorAll<HTMLButtonElement>("button[aria-label^='Side panel']"),
     ],
     title: () => $(".centre-title h1")?.textContent,
-    tab: async (label: string) => {
-      const tab = [...container.querySelectorAll<HTMLButtonElement>("[role=tab]")].find(
-        (candidate) =>
-          candidate.textContent === label || candidate.textContent?.startsWith(`${label} `),
-      );
-      if (!tab) throw new Error(`Missing tab ${label}`);
-      await act(async () => tab.click());
-      return $("#app-right-panel [role=tabpanel]");
-    },
+    body: () => $("#app-right-panel [role=tabpanel]"),
   };
 }
 
 const press = (key: string, target: EventTarget = window) =>
   act(async () => {
     target.dispatchEvent(
-      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ctrlKey: true }),
+      new KeyboardEvent("keydown", {
+        key,
+        code: `Key${key.toUpperCase()}`,
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        altKey: true,
+      }),
     );
   });
 
@@ -136,64 +139,58 @@ afterEach(async () => {
   threadStore.setState(threads, true);
   changesStore.setState(changed, true);
   publicationStore.setState(published, true);
+  surfaceStore.setState(surfaces, true);
   window.location.hash = "";
 });
 
-describe("a thread's right panel", () => {
+describe("a thread's side panel", () => {
   it.each(["#today", "#service/partition", "#thread/new"])(
     "is absent with no toggle and no shortcut on %s",
     async (hash) => {
-      savePanes({ open: { rightPanel: true } });
+      showSide("sources");
       const shell = await mountShell(hash, [PARTITION]);
-      await press("i");
+      await press("b");
       expect(shell.panel()).toBeNull();
       expect(shell.toggles()).toEqual([]);
       expect(shell.column()).toBe("0px");
-      expect(saved().open.rightPanel).toBe(true);
+      expect(sideOpen()).toBe(true);
     },
   );
 
-  it("opens inline from its toggle, moves the toggle to its tabs and closes back", async () => {
+  it("opens beside the conversation from the header or its shortcut, and closes back to it", async () => {
     const shell = await mountShell("#thread/t1", [PARTITION]);
     expect(shell.panel()).toBeNull();
-    const [open] = shell.toggles();
-    expect(open?.closest(".centre-end")).not.toBeNull();
-    open?.focus();
-    await act(async () => open?.click());
+    const [toggle] = shell.toggles();
+    toggle?.focus();
+    await act(async () => toggle?.click());
     expect(shell.panel()?.hasAttribute("data-sheet")).toBe(false);
     expect(shell.layout.dataset.rightPresentation).toBe("inline");
-    expect(shell.column()).toBe("360px");
-    const [close] = shell.toggles();
-    expect(shell.toggles()).toHaveLength(1);
-    expect(close?.closest(".panel-tabs")).not.toBeNull();
-    expect(saved().open.rightPanel).toBe(true);
-
-    shell.$<HTMLButtonElement>("#app-right-panel [role=tab]")?.focus();
-    await press("Escape", document.activeElement ?? window);
+    expect(shell.column()).toBe("400px");
+    expect(shell.$("#app-right-panel [aria-selected=true]")?.textContent).toBe("Sources");
+    await act(async () => shell.$("[aria-label='Close Sources']")?.click());
     expect(shell.panel()).toBeNull();
-    expect(document.activeElement).toBe(shell.toggles()[0]);
-    expect(saved().open.rightPanel).toBe(false);
-    await press("i");
+    await press("b");
     expect(shell.panel()).not.toBeNull();
-    await press("i");
+    await press("b");
     expect(shell.panel()).toBeNull();
   });
 
-  it("resizes within the width budget, the centre keeping 520 px", async () => {
+  it("resizes within the width budget, the conversation keeping 480 px, and widens to it", async () => {
+    showSide("sources");
     const shell = await mountShell("#thread/t1", [PARTITION]);
-    await act(async () => shell.toggles()[0]?.click());
-    const edge = shell.$('[role="separator"][aria-label="Resize right panel"]');
-    expect(edge?.getAttribute("aria-controls")).toBe("app-right-panel");
-    expect(edge?.getAttribute("aria-valuemax")).toBe("688");
-    await drag(edge, 1080, 1000);
+    const edge = () => shell.$('[role="separator"][aria-label="Resize side panel"]');
+    expect(edge()?.getAttribute("aria-controls")).toBe("app-right-panel");
+    expect(edge()?.getAttribute("aria-valuemax")).toBe("728");
+    await drag(edge(), 1040, 1000);
     expect(saved().widths.rightPanel).toBe(440);
     expect(shell.column()).toBe("440px");
-    await drag(shell.$('[role="separator"][aria-label="Resize right panel"]'), 1000, 400);
-    expect(saved().widths.rightPanel).toBe(688);
-    expect(1440 - 232 - 688).toBe(520);
+    await act(async () => shell.$("[aria-label='Widen the side panel']")?.click());
+    expect(shell.column()).toBe("728px");
+    await act(async () => shell.$("[aria-label='Restore the side panel']")?.click());
+    expect(shell.column()).toBe("440px");
     await resizeWindow(1100);
-    expect(shell.column()).toBe("348px");
-    expect(saved().widths.rightPanel).toBe(688);
+    expect(shell.column()).toBe("388px");
+    expect(saved().widths.rightPanel).toBe(440);
   });
 
   it("becomes a sheet over the window under the narrow width", async () => {
@@ -203,8 +200,8 @@ describe("a thread's right panel", () => {
     expect(shell.layout.dataset.rightPresentation).toBe("sheet");
     expect(shell.panel()?.hasAttribute("data-sheet")).toBe(true);
     expect(shell.column()).toBe("0px");
-    expect(shell.layout.style.getPropertyValue("--right-panel-width")).toBe("360px");
-    expect(shell.$('[role="separator"][aria-label="Resize right panel"]')).toBeNull();
+    expect(shell.layout.style.getPropertyValue("--right-panel-width")).toBe("400px");
+    expect(shell.$('[role="separator"][aria-label="Resize side panel"]')).toBeNull();
     expect(document.activeElement?.closest("#app-right-panel")).not.toBeNull();
     await act(async () => shell.$(".context-backdrop")?.click());
     expect(shell.panel()).toBeNull();
@@ -223,10 +220,6 @@ describe("a thread's right panel", () => {
     await resizeWindow(width);
     const shell = await mountShell("#thread/t1", [PARTITION]);
     await act(async () => shell.toggles()[0]?.click());
-    const evidence = [...shell.layout.querySelectorAll<HTMLElement>("[role=tab]")].find(
-      (tab) => tab.textContent === "Evidence",
-    );
-    await act(async () => evidence?.click());
     const reply = shell.$<HTMLTextAreaElement>("textarea[aria-label='Message Copilot']");
     if (!reply) throw new Error("Missing reply box");
     reply.focus();
@@ -234,7 +227,6 @@ describe("a thread's right panel", () => {
     expect(shell.panel()?.hasAttribute("data-sheet")).toBe(true);
     if (step === "fold") {
       expect(document.activeElement).toBe(shell.$("#app-right-panel [aria-selected=true]"));
-      expect(document.activeElement?.textContent).toBe("Evidence");
       return;
     }
     reply.focus();
@@ -253,64 +245,18 @@ describe("a thread's right panel", () => {
     expect(shell.panel()).toBeNull();
     expect(document.activeElement).toBe(shell.toggles()[0]);
   });
-
-  it.each([
-    [1440, true],
-    [900, false],
-  ])(
-    "reopens a saved open panel at launch at %i px only where it sits inline",
-    async (width, open) => {
-      savePanes({ open: { rightPanel: true } });
-      await resizeWindow(width);
-      const shell = await mountShell("#thread/t1", [PARTITION]);
-      expect(shell.panel() !== null).toBe(open);
-      expect(saved().open.rightPanel).toBe(true);
-    },
-  );
 });
 
-describe("Reading", () => {
-  it("draws the scope's place without taking the thread's title", async () => {
-    savePanes({ open: { rightPanel: true } });
-    const shell = await mountShell("#thread/t1", [PARTITION]);
-    const body = await shell.tab("Reading");
-    expect(body?.querySelector("[data-view-pane=service]")?.getAttribute("aria-label")).toBe(
-      "partition",
-    );
-    expect(body?.querySelector("[aria-label='How code reaches partition main']")).not.toBeNull();
-    expect(body?.querySelector(".today-gap")).not.toBeNull();
-    expect(body?.textContent).toContain("not read");
-    expect(shell.title()).toBe("Fix the blob retry test");
-  });
-
-  it("says the fork was not read when the sweep holds no home for it", async () => {
-    savePanes({ open: { rightPanel: true } });
-    const unread = {
-      ...fixture,
-      services: fixture.services?.filter(({ service }) => service !== "partition"),
-    };
-    const shell = await mountShell("#thread/t1", [PARTITION], unread);
-    const body = await shell.tab("Reading");
-    expect(body?.querySelector("[data-quiet=unread]")?.textContent).toBe(
-      "⌀ This fork was not read.",
-    );
-    expect(body?.querySelector("[aria-label='How code reaches partition main']")).toBeNull();
-  });
-
+describe("Sources", () => {
   it.each([
     ["not listed yet", null],
     ["unknown to the host", []],
   ])("says the scope is not known while the thread is %s", async (_, listed) => {
-    savePanes({ open: { rightPanel: true } });
+    showSide("sources");
     const shell = await mountShell("#thread/t1", listed);
-    for (const tab of ["Reading", "Evidence"]) {
-      const body = await shell.tab(tab);
-      expect(body?.textContent).toBe("⌀ This thread's scope is not known.");
-    }
+    expect(shell.body()?.textContent).toBe("⌀ This thread's scope is not known.");
   });
-});
 
-describe("Evidence", () => {
   const SENT_AT = "2026-11-02T09:15:00.000Z";
   const sentChip = (id: string, title: string) => ({
     name: `context:${id}`,
@@ -353,10 +299,10 @@ describe("Evidence", () => {
     ["a row that survives from an older sweep", "conflict:entitlements:121", true],
     ["no matching attachment on the first message", "conflict:entitlements:121", false],
   ])("draws the starting chip as sent for %s", async (_, subject, attached) => {
-    savePanes({ open: { rightPanel: true } });
+    showSide("sources");
     const thread = summary({ scope: "entitlements", subject });
     const shell = await mountShell("#thread/t1", [thread], fixture, journal(subject, attached));
-    const body = await shell.tab("Evidence");
+    const body = shell.body();
     const chip = body?.querySelector("[data-evidence-for=chip]");
     if (attached) {
       expect(chip?.querySelector(".evidence-lede")?.textContent).toBe(
@@ -382,10 +328,10 @@ describe("Evidence", () => {
     ["sync-run:gone", "gone"],
     ["service:partition", "partition"],
   ])("claims nothing for chip %s while its first message is not read", async (subject, scope) => {
-    savePanes({ open: { rightPanel: true } });
+    showSide("sources");
     const unread = { ...fixture, services: [] };
     const shell = await mountShell("#thread/t1", [summary({ scope, subject })], unread);
-    const body = await shell.tab("Evidence");
+    const body = shell.body();
     expect(body?.querySelector("[data-evidence-for=chip]")?.textContent).toBe(
       "⌀ The chip this thread started from is not available.",
     );
@@ -395,7 +341,7 @@ describe("Evidence", () => {
   });
 });
 
-describe("Thread and Changes", () => {
+describe("Changes and the changes bar", () => {
   const HEAD = "c".repeat(40);
   const LANDED = summary({
     scope: "partition",
@@ -433,124 +379,103 @@ describe("Thread and Changes", () => {
       publicationStore.getState().receive(reply);
     });
   };
-  const commitButton = (shell: Shell) =>
-    [...(shell.panel()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((button) =>
-      button.textContent?.startsWith("Commit"),
+  const button = (within: Element | null, name: string | RegExp) => {
+    const found = [...(within?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      ({ textContent }) =>
+        typeof name === "string" ? textContent === name : name.test(textContent ?? ""),
     );
-  async function typeMessage(shell: Shell, text: string) {
-    const area = shell.$<HTMLTextAreaElement>("textarea[aria-label='Commit message']");
-    if (!area) throw new Error("No commit message box");
+    if (!found) throw new Error(`No button ${name}`);
+    return found;
+  };
+  const bar = (shell: Shell) => shell.$(".thread-dock");
+  const press1 = (shell: Shell, name: string) => act(async () => button(bar(shell), name).click());
+  async function fill(input: HTMLInputElement | null, text: string) {
+    if (!input) throw new Error("No input");
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
-        area,
-        text,
-      );
-      area.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
+  const ready = (more: object = {}) => ({
+    publication: {
+      state: "ready",
+      remote: "origin",
+      branch: "spi/t1",
+      base: "main",
+      opens: "pull-request",
+      observedHead: null,
+      ...more,
+    },
+  });
+  const ONE = [{ path: "answer.txt", added: 1, removed: 0, untracked: false }];
+  const REQUEST = {
+    forge: "github" as const,
+    repository: "Azure/osdu-spi-partition",
+    requestNumber: 42,
+    url: "https://github.com/Azure/osdu-spi-partition/pull/42",
+  };
 
-  it("opens on the Thread tab, says an Asking program thread changes no code, and commits nothing", async () => {
-    savePanes({ open: { rightPanel: true } });
+  it("says an Asking thread has no worktree, and offers nothing to push", async () => {
+    showSide("changes");
     const shell = await mountShell("#thread/t1", [summary({ scope: "program" })]);
-    expect(shell.$("#app-right-panel [aria-selected=true]")?.textContent).toBe("Thread");
     await answer(shell, "thread.changes", "thread.changes.result", {
       changes: { state: "asking" },
     });
-    const body = shell.$("#app-right-panel [role=tabpanel]");
-    expect(body?.querySelector("[data-field=lands-in] dd")?.textContent).toMatch(
-      /^Asking\. A program thread changes no code\./u,
-    );
-    expect(commitButton(shell)).toBeUndefined();
-    const changes = await shell.tab("Changes");
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: { state: "asking" },
-    });
-    expect(changes?.textContent).toContain("has no worktree");
+    expect(shell.body()?.textContent).toContain("has no worktree");
+    expect(shell.$(".thread-changes-bar")).toBeNull();
   });
 
-  it("disables Commit while clean, lists both edits after Refresh with their diff, and commits", async () => {
-    savePanes({ open: { rightPanel: true } });
+  it("lists each changed file with its counts and opens its diff", async () => {
+    showSide("changes");
     const shell = await mountShell("#thread/t1", [LANDED]);
     await answer(shell, "thread.changes", "thread.changes.result", { changes: read(false) });
-    await typeMessage(shell, "Change the answer");
-    expect(commitButton(shell)?.disabled).toBe(true);
-    expect(shell.$("[data-field=git]")?.textContent).toContain("Nothing to commit.");
-
-    const changes = await shell.tab("Changes");
-    expect(changes?.querySelector("h3")?.textContent).toBe("Changes against main");
-    const refresh = [...(changes?.querySelectorAll("button") ?? [])].find(
-      (button) => button.textContent === "Refresh",
-    );
-    await act(async () => refresh?.click());
+    expect(shell.body()?.querySelector("h3")?.textContent).toBe("Changes against main");
+    await act(async () => button(shell.body(), "Refresh").click());
     await answer(shell, "thread.changes", "thread.changes.result", {
       changes: read(true, [
         { path: "answer.txt", added: 2, removed: 1, untracked: false },
         { path: "notes/new.txt", added: 2, removed: 0, untracked: true },
       ]),
     });
-    const rows = [...(changes?.querySelectorAll(".thread-change") ?? [])];
+    const rows = [...(shell.body()?.querySelectorAll<HTMLElement>(".thread-change") ?? [])];
     expect(rows.map((row) => row.textContent)).toEqual([
       "answer.txt+2 −1",
-      "notes/new.txt" + "new · +2 −0",
+      "new.txtnew · +2 −0notes",
     ]);
-    await act(async () => (rows[0] as HTMLElement).click());
+    expect(shell.$(".thread-bar-count")?.textContent).toBe("2 files changed +4 −1");
+    await act(async () => rows[0]?.click());
     expect(shell.posted().at(-1)?.payload).toEqual({ threadId: "t1", path: "answer.txt" });
     await answer(shell, "thread.diff", "thread.diff.result", {
       path: "answer.txt",
       diff: { state: "read", patch: "@@ -1,2 +1,3 @@\n-two\n+2\n+four\n", truncated: false },
     });
     expect(
-      [...(changes?.querySelectorAll(".thread-diff [data-line]") ?? [])].map((line) =>
+      [...(shell.body()?.querySelectorAll(".thread-diff [data-line]") ?? [])].map((line) =>
         line.getAttribute("data-line"),
       ),
     ).toEqual(["removed", "added", "added"]);
-
-    await shell.tab("Thread");
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: read(true, [
-        { path: "answer.txt", added: 2, removed: 1, untracked: false },
-        { path: "notes/new.txt", added: 2, removed: 0, untracked: true },
-      ]),
-    });
-    expect(shell.$("[data-field=lands-in] dd")?.textContent).toContain(
-      "spi/t1 · 0 commits · 2 files changed",
-    );
-    await typeMessage(shell, "Change the answer");
-    expect(commitButton(shell)?.disabled).toBe(false);
-    await act(async () => commitButton(shell)?.click());
-    expect(shell.posted().at(-1)).toMatchObject({
-      type: "thread.commit",
-      payload: { threadId: "t1", message: "Change the answer" },
-    });
-    expect(commitButton(shell)?.textContent).toBe("Committing…");
-    await answer(shell, "thread.commit", "thread.committed", {
-      commit: { outcome: "refused", reason: "A turn is running. Commit when it finishes." },
-    });
-    expect(shell.$(".thread-commit-outcome")?.textContent).toBe(
-      "A turn is running. Commit when it finishes.",
-    );
-    expect(shell.posted().at(-1)?.type).toBe("thread.changes");
   });
 
-  it("reads the worktree again when the Thread tab is shown after a turn ended elsewhere", async () => {
-    savePanes({ open: { rightPanel: true } });
+  it("reads the worktree and its destination again when a turn ends", async () => {
     const shell = await mountShell("#thread/t1", [LANDED]);
     await answer(shell, "thread.changes", "thread.changes.result", { changes: read(false) });
-    await shell.tab("Reading");
-    const asked = shell.posted().filter(({ type }) => type === "thread.changes").length;
-    await act(async () => threadStore.setState({ threads: [{ ...LANDED, status: "Working" }] }));
-    await act(async () => threadStore.setState({ threads: [LANDED] }));
-    await shell.tab("Thread");
-    expect(shell.posted().filter(({ type }) => type === "thread.changes")).toHaveLength(asked + 1);
-    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true) });
-    await typeMessage(shell, "Change it");
-    expect(commitButton(shell)?.disabled).toBe(false);
+    const asked = (type: string) => shell.posted().filter((message) => message.type === type);
+    const before = ["thread.changes", "thread.publication"].map((type) => asked(type).length);
+    const base = { threadId: "t1", turnId: "u1", at: 1 };
+    const journal = [
+      { ...base, sequence: 1, type: "turn.started", messageId: "m1" },
+      { ...base, sequence: 2, type: "turn.finished", outcome: "completed" },
+    ] as ThreadWireEvent[];
+    for (const count of [1, 2])
+      await act(async () => threadStore.setState({ events: { t1: journal.slice(0, count) } }));
+    expect(["thread.changes", "thread.publication"].map((type) => asked(type).length)).toEqual(
+      before.map((count) => count + 1),
+    );
   });
 
-  it("offers the right thread for an ownership mismatch without blocking Commit", async () => {
-    savePanes({ open: { rightPanel: true } });
+  it("warns about a file the other side owns, and redoes it in a thread that lands there", async () => {
+    showSide("changes");
     const shell = await mountShell("#thread/t1", [LANDED]);
-    const changes = await shell.tab("Changes");
     await answer(shell, "thread.changes", "thread.changes.result", {
       changes: read(true, [
         {
@@ -571,361 +496,161 @@ describe("Thread and Changes", () => {
       ]),
     });
     expect(
-      [...(changes?.querySelectorAll(".thread-owner-tag") ?? [])].map((tag) => tag.textContent),
-    ).toEqual(["Upstream", "Fork"]);
-    expect(changes?.textContent).not.toContain("unknown/file.txtFork");
-    expect(changes?.querySelector(".thread-owner-mismatch")?.textContent).toContain(
-      "Upstream owns this file. The next sync overwrites a change made here.",
+      [...(shell.body()?.querySelectorAll(".thread-change small") ?? [])].map(
+        ({ textContent }) => textContent,
+      ),
+    ).toEqual([
+      "partition-core/src · Upstream's code",
+      "provider/partition-azure/src · SPI's own code",
+      "unknown",
+    ]);
+    expect(shell.body()?.querySelectorAll(".thread-owner-mismatch")).toHaveLength(1);
+    expect(shell.$(".thread-bar--warn")?.textContent).toContain(
+      "Upstream owns Main.java · the next sync overwrites a change made here",
     );
-    await shell.tab("Thread");
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: read(true, [
-        {
-          path: "partition-core/src/Main.java",
-          added: 2,
-          removed: 1,
-          untracked: false,
-          owner: "upstream",
-        },
-      ]),
-    });
-    await typeMessage(shell, "Split the change");
-    expect(commitButton(shell)?.disabled).toBe(false);
-    const refreshed = await shell.tab("Changes");
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: read(true, [
-        {
-          path: "partition-core/src/Main.java",
-          added: 2,
-          removed: 1,
-          untracked: false,
-          owner: "upstream",
-        },
-      ]),
-    });
-    const move = [...(refreshed?.querySelectorAll("button") ?? [])].find((button) =>
-      button.textContent?.startsWith("Redo this file"),
-    );
-    if (!move) throw new Error("No move action");
-    await act(async () => move.click());
+    await act(async () => button(shell.$(".thread-bar--warn"), "Redo upstream").click());
+    const text =
+      "Redo the change to partition-core/src/Main.java in this thread, which lands in Upstream.";
     expect(threadStore.getState().draft).toMatchObject({
       scope: "partition",
       landsIn: "upstream",
-      text: "Redo the change to partition-core/src/Main.java in this thread, which lands in Upstream.",
+      text,
     });
     expect(window.location.hash).toBe("#thread/new");
-
     expect(shell.$<HTMLTextAreaElement>("textarea[aria-label='Message Copilot']")?.value).toBe(
-      "Redo the change to partition-core/src/Main.java in this thread, which lands in Upstream.",
+      text,
     );
-    const send = shell.layout.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
-    expect(send?.disabled).toBe(false);
-    await act(async () => send?.click());
+    await act(async () => shell.$('button[aria-label="Send"]')?.click());
     const start = [...shell.posted()].reverse().find((message) => message.type === "thread.start");
     expect(start?.payload).toMatchObject({ scope: "partition", landsIn: { target: "upstream" } });
   });
 
-  it("says the worktree was not read and offers no commit", async () => {
-    savePanes({ open: { rightPanel: true } });
+  it("says the worktree was not read, and draws no bar from it", async () => {
+    showSide("changes");
     const shell = await mountShell("#thread/t1", [LANDED]);
     await answer(shell, "thread.changes", "thread.changes.result", {
       changes: { state: "not read", reason: "Git is unavailable." },
     });
-    await typeMessage(shell, "Change it");
-    expect(commitButton(shell)?.disabled).toBe(true);
-    const changes = await shell.tab("Changes");
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: { state: "not read", reason: "Git is unavailable." },
-    });
-    expect(changes?.querySelector("[data-quiet=not-read]")?.textContent).toBe(
+    expect(shell.body()?.querySelector("[data-quiet=not-read]")?.textContent).toBe(
       "⌀ The worktree was not read. Git is unavailable.",
     );
+    expect(shell.$(".thread-changes-bar")).toBeNull();
   });
 
-  it("binds Push to the displayed head, opens the draft result and counts Changes", async () => {
-    savePanes({ open: { rightPanel: true } });
+  it("asks before it opens a request, with the head and the title it shows", async () => {
     const shell = await mountShell("#thread/t1", [LANDED]);
-    await answer(shell, "thread.publication", "thread.publication.result", {
-      publication: {
-        state: "ready",
-        remote: "origin",
-        branch: "spi/t1",
-        base: "main",
-        opens: "pull-request",
-        observedHead: "b".repeat(40),
-      },
-    });
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: {
-        ...read(false),
-        ahead: 1,
-        files: [{ path: "answer.txt", added: 1, removed: 0, untracked: false }],
-      },
-    });
-    expect(shell.panel()?.querySelector('[role="tab"][data-tab="changes"]')?.textContent).toBe(
-      "Changes 1",
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ observedHead: "b".repeat(40) }),
     );
-    const push = [...(shell.panel()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-      (button) => button.textContent === "Push / Open draft PR",
-    );
-    expect(push?.disabled).toBe(false);
-    await act(async () => push?.click());
-    expect(shell.posted().at(-1)).toMatchObject({
-      type: "thread.publish",
-      payload: { threadId: "t1", head: HEAD, observedHead: "b".repeat(40) },
-    });
-    await answer(shell, "thread.publish", "thread.published", {
-      publication: {
-        outcome: "published",
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    await press1(shell, "Create draft PR…");
+    const published = () => shell.posted().filter(({ type }) => type === "thread.publish");
+    expect(published()).toHaveLength(0);
+    const form = shell.$(".thread-confirm");
+    expect(form?.textContent).toContain("spi/t1");
+    await fill(form?.querySelector("input") ?? null, "Wait for the backoff");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    expect(published().map(({ payload }) => payload)).toEqual([
+      {
+        threadId: "t1",
         head: HEAD,
-        request: {
-          forge: "github",
-          repository: "Azure/osdu-spi-partition",
-          requestNumber: 42,
-          url: "https://github.com/Azure/osdu-spi-partition/pull/42",
-        },
+        observedHead: "b".repeat(40),
+        title: "Wait for the backoff",
       },
-    });
-    expect(shell.$(".thread-publish-outcome")?.textContent).toContain("Opened draft PR 42");
-    expect(shell.$<HTMLAnchorElement>(".thread-publish-outcome a")?.href).toBe(
-      "https://github.com/Azure/osdu-spi-partition/pull/42",
-    );
-  });
-
-  it("asks for confirmation only when the pushed range touches .github/ and sends the typed value", async () => {
-    savePanes({ open: { rightPanel: true } });
-    const shell = await mountShell("#thread/t1", [LANDED]);
-    await answer(shell, "thread.publication", "thread.publication.result", {
-      publication: {
-        state: "ready",
-        remote: "origin",
-        branch: "spi/t1",
-        base: "main",
-        opens: "pull-request",
-        observedHead: null,
-      },
-    });
-    await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: { ...read(false), ahead: 1 },
-    });
-    expect(shell.$(".thread-publish-confirm")).toBeNull();
-    const pushButton = () =>
-      [...(shell.panel()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((button) =>
-        button.textContent?.startsWith("Push"),
-      );
-    expect(pushButton()?.disabled).toBe(false);
-
-    const nextHead = "d".repeat(40);
-    await act(async () => {
-      changesStore.setState((state) => ({
-        changes: {
-          ...state.changes,
-          t1: { state: "read", head: nextHead, ahead: 1, uncommitted: false, files: [] },
-        },
-      }));
-    });
-    await answer(shell, "thread.publication", "thread.publication.result", {
-      publication: {
-        state: "ready",
-        remote: "origin",
-        branch: "spi/t1",
-        base: "main",
-        opens: "pull-request",
-        observedHead: null,
-        githubConfirmation: { kind: "branch", value: "main" },
-      },
-    });
-    const branchConfirm = shell.$(".thread-publish-confirm");
-    expect(branchConfirm?.textContent).toContain(".github/");
-    expect(branchConfirm?.textContent).toContain("New requests have no number yet");
-    expect(branchConfirm?.textContent).toContain("main");
-    expect(pushButton()?.disabled).toBe(true);
-
-    const input = shell.$<HTMLInputElement>(".thread-publish-confirm input");
-    if (!input) throw new Error("Missing confirmation input");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        input,
-        "main",
-      );
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    expect(pushButton()?.disabled).toBe(false);
-    await act(async () => pushButton()?.click());
-    expect(shell.posted().at(-1)).toMatchObject({
-      type: "thread.publish",
-      payload: {
-        threadId: "t1",
-        head: nextHead,
-        observedHead: null,
-        githubConfirmation: "main",
-      },
-    });
-
+    ]);
+    expect(shell.$(".thread-confirm")).toBeNull();
     await answer(shell, "thread.publish", "thread.published", {
-      publication: {
-        outcome: "published",
-        head: nextHead,
-        request: {
-          forge: "github",
-          repository: "Azure/osdu-spi-partition",
-          requestNumber: 42,
-          url: "https://github.com/Azure/osdu-spi-partition/pull/42",
-        },
-      },
+      publication: { outcome: "published", head: HEAD, request: REQUEST },
     });
-    await answer(shell, "thread.publication", "thread.publication.result", {
-      publication: {
-        state: "ready",
-        remote: "origin",
-        branch: "spi/t1",
-        opens: "none",
-        observedHead: nextHead,
-        request: {
-          forge: "github",
-          repository: "Azure/osdu-spi-partition",
-          requestNumber: 42,
-          url: "https://github.com/Azure/osdu-spi-partition/pull/42",
-        },
-        githubConfirmation: { kind: "request", value: "42" },
-      },
-    });
-    const requestConfirm = shell.$(".thread-publish-confirm");
-    expect(requestConfirm?.textContent).toContain("request number 42");
-    expect(shell.$<HTMLInputElement>(".thread-publish-confirm input")?.value).toBe("");
-    const requestInput = shell.$<HTMLInputElement>(".thread-publish-confirm input");
-    if (!requestInput) throw new Error("Missing request confirmation input");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
-        requestInput,
-        "42",
-      );
-      requestInput.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => pushButton()?.click());
-    expect(shell.posted().at(-1)).toMatchObject({
-      type: "thread.publish",
-      payload: {
-        threadId: "t1",
-        head: nextHead,
-        observedHead: nextHead,
-        githubConfirmation: "42",
-      },
-    });
+    expect(shell.$(".thread-bar-where")?.textContent).toBe("Updates PR #42");
   });
 
-  it("leaves Push usable after a request outcome is not known", async () => {
-    savePanes({ open: { rightPanel: true } });
-    const shell = await mountShell("#thread/t1", [LANDED]);
-    await answer(shell, "thread.publication", "thread.publication.result", {
-      publication: {
-        state: "ready",
-        remote: "origin",
-        branch: "spi/t1",
-        base: "main",
-        opens: "pull-request",
-        observedHead: null,
-      },
-    });
+  it("holds a push that touches .github/ until its value is typed, and sends that value", async () => {
+    const shell = await mountShell("#thread/t1", [
+      summary({ ...LANDED.thread, request: REQUEST, pushedHead: "a".repeat(40) }),
+    ]);
     await answer(shell, "thread.changes", "thread.changes.result", {
-      changes: { ...read(false), ahead: 1 },
+      changes: read(true, [{ ...ONE[0], path: ".github/workflows/build.yml" }]),
     });
-    const push = [...(shell.panel()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-      (button) => button.textContent === "Push / Open draft PR",
-    );
-    await act(async () => push?.click());
-    await answer(shell, "thread.publish", "thread.published", {
-      publication: { outcome: "not known", reason: "The forge did not return the request URL." },
+    const guarded = ready({
+      opens: "none",
+      observedHead: "a".repeat(40),
+      request: REQUEST,
+      githubConfirmation: { kind: "request", value: "42" },
     });
-    await answer(shell, "thread.publication", "thread.publication.result", {
-      publication: {
-        state: "ready",
-        remote: "origin",
-        branch: "spi/t1",
-        base: "main",
-        opens: "pull-request",
-        observedHead: HEAD,
-      },
-    });
-    const refreshed = [
-      ...(shell.panel()?.querySelectorAll<HTMLButtonElement>("button") ?? []),
-    ].find((button) => button.textContent === "Push / Open draft PR");
-    expect(refreshed?.disabled).toBe(false);
+    await answer(shell, "thread.publication", "thread.publication.result", guarded);
+    const push = () => button(bar(shell), /^Push to PR/u);
+    expect(bar(shell)?.textContent).toContain("type 42 to push");
+    expect(push().disabled).toBe(true);
+    await fill(shell.$<HTMLInputElement>(".thread-guard"), "42");
+    expect(push().disabled).toBe(false);
+    await act(async () => push().click());
+    expect(shell.posted().filter(({ type }) => type === "thread.publish")).toMatchObject([
+      { payload: { head: HEAD, observedHead: "a".repeat(40), githubConfirmation: "42" } },
+    ]);
   });
 
-  it("says a request is pending, then owned once a sweep draws it, on its newest thread alone", async () => {
-    savePanes({ open: { rightPanel: true } });
-    const url = "https://github.com/Azure/osdu-spi-partition/pull/42";
-    const on = (id: string, updatedAt: number, at: string) => ({
-      ...summary({
-        ...LANDED.thread,
-        subject: "pulls:42",
-        request: {
-          forge: "github",
-          repository: "Azure/osdu-spi-partition",
-          requestNumber: 42,
-          url: at,
+  it("offers Update when the branch moved, and Check again when a push is not confirmed", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    await answer(shell, "thread.publication", "thread.publication.result", ready());
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const open = async (publication: object) => {
+      await press1(shell, "Create draft PR…");
+      await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+      await answer(shell, "thread.publish", "thread.published", { publication });
+    };
+    await open({ outcome: "refused", code: "moved", reason: "The branch moved." });
+    expect(shell.$(".thread-bar--warn")?.textContent).toMatch(/^spi\/t1 moved.*push refused/u);
+    await press1(shell, "Update");
+    expect(shell.$(".thread-bar--warn")).toBeNull();
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ observedHead: "e".repeat(40) }),
+    );
+    await open({ outcome: "not known", reason: "The forge did not return the request URL." });
+    expect(shell.$(".thread-bar--warn")?.textContent).toContain("Push not confirmed");
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ observedHead: HEAD }),
+    );
+    await press1(shell, "Check again");
+    expect(shell.$(".thread-bar--warn")).toBeNull();
+  });
+
+  it("discards the branch only once asked twice, and says why when the host keeps it", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    await answer(shell, "thread.publication", "thread.publication.result", ready());
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const sent = () => shell.posted().filter(({ type }) => type === "thread.discard");
+    await press1(shell, "Discard");
+    await press1(shell, "Keep");
+    await press1(shell, "Discard");
+    expect(sent()).toHaveLength(0);
+    await act(async () => button(shell.$("[role=alertdialog]"), "Discard").click());
+    expect(sent().map(({ payload }) => payload)).toEqual([{ threadId: "t1" }]);
+    const [asked] = sent();
+    await act(async () =>
+      threadStore.getState().receive({
+        version: PROTOCOL_VERSION,
+        id: asked?.id,
+        kind: "response",
+        type: "thread.discarded",
+        payload: {
+          threadId: "t1",
+          discarded: { outcome: "refused", reason: "The branch was pushed." },
         },
       }),
-      ...{ id, updatedAt },
-    });
-    const older = on("t1", 1, url);
-    const newer = on("t2", 2, `${url}/`);
-    const unasked = { ...summary({ ...LANDED.thread, subject: "pulls:42" }), id: "t3" };
-    const listed = [older, { ...unasked, updatedAt: 3 }];
-    const swept: ViewSnapshot = {
-      ...fixture,
-      services: fixture.services?.map((service) =>
-        service.service === "partition" && service.view?.work
-          ? {
-              ...service,
-              view: {
-                ...service.view,
-                work: {
-                  ...service.view.work,
-                  sections: service.view.work.sections.map((section, at) => ({
-                    ...section,
-                    rows: section.rows.map((row, index) =>
-                      at === 0 && index === 0 && row.link
-                        ? { ...row, link: { ...row.link, url } }
-                        : row,
-                    ),
-                  })),
-                },
-              },
-            }
-          : service,
-      ),
-    };
-    const shell = await mountShell("#thread/t1", listed);
-    const said = async (id: string) => {
-      await act(async () => {
-        window.location.hash = `#thread/${id}`;
-        window.dispatchEvent(new Event("hashchange"));
-      });
-      return [
-        shell.$("[data-field=request] .thread-request")?.textContent,
-        ...[...document.querySelectorAll<HTMLElement>(".sidebar-thread-request")].flatMap(
-          ({ dataset, textContent }) => [textContent, dataset.state],
-        ),
-      ];
-    };
-    const list = (threads: ThreadSummary[]) => act(async () => threadStore.setState({ threads }));
-    const sweep = () =>
-      act(async () => watchStore.setState({ snapshot: { cursor: swept.cursor, body: swept } }));
-    const states = [
-      { word: "pending", field: "Pending until the next sweep reads it" },
-      { word: "owned", field: "Owned by this thread" },
-    ];
-    for (const { word, field } of states) {
-      if (word === "owned") await sweep();
-      const worded = [`PR #42 · ${word}↗`, word];
-      const bare = ["PR #42↗", undefined];
-      await list(listed);
-      expect(await said("t1")).toEqual([`PR #42↗${field}`, ...worded]);
-      await list([...listed, newer]);
-      expect(await said("t1")).toEqual(["PR #42↗", ...worded, ...bare]);
-      expect(await said("t2")).toEqual([`PR #42↗${field}`, ...worded, ...bare]);
-    }
+    );
+    expect(shell.$(".thread-bar--warn")?.textContent).toBe(
+      "Not discarded · The branch was pushed.",
+    );
+    expect(shell.$(".thread-changes-bar")).not.toBeNull();
   });
 });

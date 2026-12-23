@@ -946,7 +946,7 @@ async function measure(
       case "window":
         return { rule: "window", viewport, scroll,
           rightPanels: document.querySelectorAll("#app-right-panel").length,
-          panelToggles: document.querySelectorAll("[aria-controls=app-right-panel], [aria-label='Toggle right panel'], [aria-label='Close detail']").length,
+          panelToggles: document.querySelectorAll("[aria-controls=app-right-panel], [aria-controls=thread-card]").length,
           panes: [...document.querySelectorAll(".app-sidebar:not([inert]), .middle-frame, .right-panel-frame")].map(rect) };
       case "headers": {
         const inner = item => {

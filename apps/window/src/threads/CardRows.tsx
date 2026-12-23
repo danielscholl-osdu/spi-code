@@ -1,10 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Card, timeUnit } from "@spi-code/contracts";
+import type { Card } from "@spi-code/contracts";
 import type { ReactNode } from "react";
-import { useNow } from "../components/evidence/useNow.js";
-import { bindingLine, candidateRuns, cardStateWords, cardTitle, runLabel } from "./cards.js";
+import { candidateRuns, runLabel } from "./cards.js";
 
 const NOTHING_SENT = "Nothing was sent.";
 
@@ -13,40 +12,6 @@ const MERGE_RESULT_WORDS = {
   observed: "Merge observed",
   outside: "Merged outside the app",
 } as const;
-
-function WaitAge({ at }: { at: number }) {
-  const minutes = Math.max(0, Math.floor((useNow(30_000) - at) / 60_000));
-  return <> · {minutes ? timeUnit(minutes, "min") : "<1 min"}</>;
-}
-
-function CardHead({ card }: { card: Card }) {
-  return (
-    <p className="thread-card-head">
-      <span className="thread-card-title" title={card.target.repo}>
-        {cardTitle(card)}
-      </span>
-      <span
-        className="thread-card-state"
-        title={card.state === "waiting" ? card.outcome?.reason : undefined}
-      >
-        {cardStateWords(card)}
-        {card.state === "waiting" && card.approvedAt !== undefined && (
-          <WaitAge at={card.approvedAt} />
-        )}
-      </span>
-    </p>
-  );
-}
-
-/** A card where Copilot raised it: what it binds and its state; it is decided only in the strip. */
-export function CardTimelineRow({ card }: { card: Card }) {
-  return (
-    <section className="thread-card" data-state={card.state} data-card={card.id}>
-      <CardHead card={card} />
-      <p className="thread-card-binds">{bindingLine(card)}</p>
-    </section>
-  );
-}
 
 function Runs({
   label,
@@ -161,20 +126,4 @@ export function cardDetail(card: Card, onOpenLink?: (url: string) => void): Reac
     case "declined":
       return <p className="thread-card-reason">{NOTHING_SENT}</p>;
   }
-}
-
-/** What came of a card once it left pending, at its latest state. */
-export function CardResultRow({
-  card,
-  onOpenLink,
-}: {
-  card: Card;
-  onOpenLink?: ((url: string) => void) | undefined;
-}) {
-  return (
-    <section className="thread-card thread-card-result" data-state={card.state}>
-      <CardHead card={card} />
-      {cardDetail(card, onOpenLink)}
-    </section>
-  );
 }

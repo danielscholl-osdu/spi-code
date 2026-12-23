@@ -4,7 +4,7 @@
 import { useId, useState } from "react";
 import { navigate } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { landsInLabel } from "../../threads/LandsInChip.js";
+import { landsInLabel } from "../../threads/lands-in.js";
 import { requestState } from "../../threads/request-ownership.js";
 import { statusWord } from "../../threads/status.js";
 import type { ThreadSummary } from "../../threads/store.js";

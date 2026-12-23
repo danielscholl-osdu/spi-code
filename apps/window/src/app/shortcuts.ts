@@ -68,6 +68,26 @@ export function matchesShiftShortcut(
   return event.key.toLowerCase() === key.toLowerCase();
 }
 
+/** ⌥⌘ and a letter on macOS, Ctrl+Alt and the same letter on Windows. */
+export function altShortcutLabel(key: string, mac = isMacPlatform()): string {
+  return mac ? `⌥⌘${key.toUpperCase()}` : `Ctrl+Alt+${key.toUpperCase()}`;
+}
+
+export function ariaAltShortcut(key: string, mac = isMacPlatform()): string {
+  return `${mac ? "Meta" : "Control"}+Alt+${key.toUpperCase()}`;
+}
+
+/** Read from the key's place, since Option changes the letter it types. */
+export function matchesAltShortcut(
+  event: Pick<KeyboardEvent, "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "code">,
+  key: string,
+  mac = isMacPlatform(),
+): boolean {
+  if (!event.altKey || event.shiftKey) return false;
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false;
+  return event.code === `Key${key.toUpperCase()}`;
+}
+
 /** A fresh pin notice takes Undo even in Find, until another non-modifier key is pressed. */
 export function listenPinUndo() {
   const onKey = (event: KeyboardEvent) => {

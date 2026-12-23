@@ -1,13 +1,17 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PaneWidths, WidthBudget } from "./width-budget.js";
+import {
+  CENTRE_MINIMUM,
+  CONVERSATION_MINIMUM,
+  type PaneWidths,
+  type WidthBudget,
+} from "./width-budget.js";
 
 export type ResizablePane = keyof PaneWidths;
 export type PaneStorage = Pick<Storage, "getItem" | "setItem">;
 
 export const PANES_STORAGE_KEY = "spi-code.panes";
-export const CENTRE_MINIMUM = 520;
 const MAX_WINDOW_FRACTION = 0.55;
 
 export const PANE_BOUNDS: Record<
@@ -15,18 +19,18 @@ export const PANE_BOUNDS: Record<
   { readonly min: number; readonly max?: number; readonly defaultWidth: number }
 > = {
   sidebar: { min: 200, max: 320, defaultWidth: 232 },
-  rightPanel: { min: 280, defaultWidth: 360 },
+  rightPanel: { min: 280, defaultWidth: 400 },
 };
 
 /** What a machine remembers of its panes. */
 export interface SavedPanes {
   readonly widths: PaneWidths;
-  readonly open: { readonly sidebar: boolean; readonly rightPanel: boolean };
+  readonly open: { readonly sidebar: boolean };
 }
 
 const DEFAULTS: SavedPanes = {
-  widths: { sidebar: 232, rightPanel: 360 },
-  open: { sidebar: true, rightPanel: false },
+  widths: { sidebar: 232, rightPanel: 400 },
+  open: { sidebar: true },
 };
 
 function localStore(): PaneStorage | undefined {
@@ -65,10 +69,7 @@ export function loadPanes(storage: PaneStorage | undefined = localStore()): Save
       sidebar: savedWidth(widths.sidebar, "sidebar"),
       rightPanel: savedWidth(widths.rightPanel, "rightPanel"),
     },
-    open: {
-      sidebar: savedFlag(open.sidebar, DEFAULTS.open.sidebar),
-      rightPanel: savedFlag(open.rightPanel, DEFAULTS.open.rightPanel),
-    },
+    open: { sidebar: savedFlag(open.sidebar, DEFAULTS.open.sidebar) },
   };
 }
 
@@ -99,9 +100,11 @@ export function budgetPreferred(widths: PaneWidths, windowWidth: number): PaneWi
   return { sidebar: hold("sidebar"), rightPanel: hold("rightPanel") };
 }
 
-/** The widest a pane may be dragged to while the centre keeps 520 px beside the other inline panes. */
+/** The widest a pane may be dragged to while the centre keeps its least width beside the other inline panes. */
 export function paneStop(pane: ResizablePane, budget: WidthBudget, windowWidth: number): number {
   const inline = (other: ResizablePane) =>
     other !== pane && budget[other].presentation === "inline" ? budget[other].width : 0;
-  return windowWidth - CENTRE_MINIMUM - inline("sidebar") - inline("rightPanel");
+  const beside = pane === "rightPanel" || budget.rightPanel.presentation === "inline";
+  const least = beside ? CONVERSATION_MINIMUM : CENTRE_MINIMUM;
+  return windowWidth - least - inline("sidebar") - inline("rightPanel");
 }

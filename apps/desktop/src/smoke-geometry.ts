@@ -369,7 +369,7 @@ export function assertSmokeGeometry(
         "Top row needs one sidebar toggle",
       );
       assert.equal(
-        labels.filter((label) => label === "Toggle right panel" || label === "Close detail").length,
+        labels.filter((label) => /^(?:Thread details$|Side panel: )/u.test(label)).length,
         0,
         "Top row must have no right-panel toggle outside a thread",
       );

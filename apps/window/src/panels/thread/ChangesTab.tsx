@@ -1,21 +1,32 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { landingSide } from "@spi-code/contracts";
 import { type ReactNode, useEffect, useState } from "react";
 import { useStore } from "zustand";
+import { redoElsewhere } from "../../threads/ChangesDock.js";
+import type { ThreadSummary } from "../../threads/store.js";
 import { changesStore, diffOf } from "./changes-store.js";
-import { OwnershipMismatch } from "./OwnershipMismatch.js";
-import { OwnerTag } from "./OwnerTag.js";
-import type { ThreadTab, ThreadTabProps } from "./tab.js";
-import { useChanges, useReadWhileShown } from "./useChanges.js";
 import "./thread-tab.css";
 
-type File = Extract<NonNullable<ReturnType<typeof useChanges>>, { state: "read" }>["files"][number];
+type Changes = NonNullable<ReturnType<typeof changesStore.getState>["changes"][string]>;
+type File = Extract<Changes, { state: "read" }>["files"][number];
 
-function counts({ added, removed, untracked }: File): string {
+function Counts({ file: { added, removed, untracked } }: { file: File }) {
   if (added === null || removed === null) return untracked ? "new · not counted" : "binary";
-  return `${untracked ? "new · " : ""}+${added} −${removed}`;
+  return (
+    <>
+      {untracked && "new · "}
+      <ins>+{added}</ins> <del>−{removed}</del>
+    </>
+  );
 }
+
+const OWNED = { fork: "SPI's own code", upstream: "Upstream's code" } as const;
+
+/** "provider/storage-azure · SPI's own code": where the file is, and who owns it. */
+const whereWords = ({ path, owner }: File) =>
+  [path.split("/").slice(0, -1).join("/"), owner && OWNED[owner]].filter(Boolean).join(" · ");
 
 const kind = (line: string) =>
   /^(?:\+\+\+|---) /u.test(line)
@@ -58,16 +69,22 @@ function Patch({ id, path }: { id: string; path: string }) {
 }
 
 /** Each changed file against the commit the thread's branch was cut from, a unified diff when opened. */
-function Changes({ id, summary }: ThreadTabProps) {
-  const changes = useChanges(id);
-  useReadWhileShown(id);
-  const [open, setOpen] = useState<string | null>(null);
+export function ChangesTab({ id, summary }: { id: string; summary: ThreadSummary | undefined }) {
+  const changes = useStore(changesStore, (state) => state.changes[id]);
+  useEffect(() => {
+    if (!changesStore.getState().changes[id]) changesStore.getState().refresh(id);
+  }, [id]);
+  const [open, setOpen] = useState<string | null>();
   const landsIn = summary?.thread.landsIn;
   const base =
     landsIn && landsIn.target !== "asking"
       ? landsIn.baseRef.replace(/^refs\/(?:remotes\/(?:origin|upstream)\/|heads\/)?/u, "")
       : undefined;
+  const side = landingSide(landsIn);
+  const scope = summary?.thread.scope;
   const refresh = () => changesStore.getState().refresh(id);
+  const files = changes?.state === "read" ? changes.files : [];
+  const shown = open === undefined && files.length === 1 ? files[0]?.path : open;
   let body: ReactNode;
   if (!changes || changes.state === "reading")
     body = <p className="thread-field-quiet">Reading the worktree…</p>;
@@ -97,20 +114,30 @@ function Changes({ id, summary }: ThreadTabProps) {
             <button
               type="button"
               className="thread-change"
-              aria-expanded={open === file.path}
-              onClick={() => setOpen(open === file.path ? null : file.path)}
+              title={file.path}
+              aria-expanded={shown === file.path}
+              onClick={() => setOpen(shown === file.path ? null : file.path)}
             >
-              <span className="thread-change-path">{file.path}</span>
-              <OwnerTag owner={file.owner} />
-              <span className="thread-change-counts">{counts(file)}</span>
+              <b>{file.path.split("/").at(-1)}</b>
+              <span className="thread-change-counts">
+                <Counts file={file} />
+              </span>
+              {whereWords(file) && <small>{whereWords(file)}</small>}
             </button>
-            <OwnershipMismatch
-              owner={file.owner}
-              path={file.path}
-              scope={summary?.thread.scope ?? ""}
-              landing={landsIn}
-            />
-            {open === file.path && <Patch id={id} path={file.path} />}
+            {side && scope && file.owner && file.owner !== side && (
+              <p className="thread-owner-mismatch">
+                {file.owner === "upstream"
+                  ? "Upstream owns this file. "
+                  : "This is the fork's own file. "}
+                <button
+                  type="button"
+                  onClick={() => file.owner && redoElsewhere(scope, file.path, file.owner)}
+                >
+                  {file.owner === "upstream" ? "Redo upstream" : "Redo on Fork · main"}
+                </button>
+              </p>
+            )}
+            {shown === file.path && <Patch id={id} path={file.path} />}
           </li>
         ))}
       </ul>
@@ -131,5 +158,3 @@ function Changes({ id, summary }: ThreadTabProps) {
     </section>
   );
 }
-
-export const CHANGES_TAB: ThreadTab = { id: "changes", label: "Changes", Panel: Changes };

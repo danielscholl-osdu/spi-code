@@ -21,7 +21,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import { sweepSegment } from "../components/capsule/sweep.js";
 import { Icon } from "../components/icons/Icon.js";
@@ -32,41 +32,38 @@ import { watchStore } from "../store/watch.js";
 import { countInterrupts } from "../views/today/selectors.js";
 import { ariaShortcut, matchesShortcut, shortcutLabel } from "./shortcuts.js";
 
-/** Opening the narrow sidebar closes the context pane, and opening the context pane closes the narrow sidebar. */
-function usePanelToggles(rightPanelOpen: boolean, onToggleRightPanel: () => void) {
+/** Opening the narrow sidebar closes the side panel, and opening the side panel closes the narrow sidebar. */
+function useNarrowSidebar(rightPanelOpen: boolean, onCloseRightPanel?: () => void) {
   const { toggleSidebar, isMobile, openMobile, setOpenMobile } = useSidebar();
-  const closeDetailForSidebar = useCallback(() => {
-    if (isMobile && !openMobile && rightPanelOpen) onToggleRightPanel();
-  }, [isMobile, openMobile, rightPanelOpen, onToggleRightPanel]);
-  const toggleDetail = useCallback(() => {
-    if (isMobile && openMobile) setOpenMobile(false);
-    onToggleRightPanel();
-  }, [isMobile, openMobile, setOpenMobile, onToggleRightPanel]);
-  return { toggleSidebar, closeDetailForSidebar, toggleDetail };
+  const closePanel = useCallback(() => {
+    if (isMobile && !openMobile && rightPanelOpen) onCloseRightPanel?.();
+  }, [isMobile, openMobile, rightPanelOpen, onCloseRightPanel]);
+  const was = useRef(rightPanelOpen);
+  useEffect(() => {
+    if (rightPanelOpen && !was.current && isMobile) setOpenMobile(false);
+    was.current = rightPanelOpen;
+  }, [rightPanelOpen, isMobile, setOpenMobile]);
+  return { toggleSidebar, closePanel };
 }
 
-/** The shell's panel shortcuts: sidebar (B), right panel (I) and Find (K). */
+/** The shell's panel shortcuts: sidebar (B) and Find (K). */
 export function PanelShortcuts({
   rightPanelOpen = false,
-  onToggleRightPanel,
+  onCloseRightPanel,
   onToggleFind,
 }: {
   rightPanelOpen?: boolean;
-  onToggleRightPanel?(): void;
+  onCloseRightPanel?(): void;
   onToggleFind?(): void;
 }) {
-  const { toggleSidebar, closeDetailForSidebar, toggleDetail } = usePanelToggles(
-    rightPanelOpen,
-    onToggleRightPanel ?? (() => {}),
-  );
+  const { toggleSidebar, closePanel } = useNarrowSidebar(rightPanelOpen, onCloseRightPanel);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (matchesShortcut(event, "b")) {
-        closeDetailForSidebar();
+        closePanel();
         toggleSidebar();
-      } else if (onToggleRightPanel && matchesShortcut(event, "i")) toggleDetail();
-      else if (
+      } else if (
         onToggleFind &&
         matchesShortcut(event, "k") &&
         !event.isComposing &&
@@ -78,7 +75,7 @@ export function PanelShortcuts({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSidebar, closeDetailForSidebar, toggleDetail, onToggleFind, onToggleRightPanel]);
+  }, [toggleSidebar, closePanel, onToggleFind]);
   return null;
 }
 
@@ -102,20 +99,17 @@ function useHiddenSidebarDot() {
  */
 export function SidebarToggle({
   rightPanelOpen = false,
-  onToggleRightPanel,
+  onCloseRightPanel,
 }: {
   rightPanelOpen?: boolean;
-  onToggleRightPanel?(): void;
+  onCloseRightPanel?(): void;
 } = {}) {
-  const { closeDetailForSidebar } = usePanelToggles(
-    rightPanelOpen,
-    onToggleRightPanel ?? (() => {}),
-  );
+  const { closePanel } = useNarrowSidebar(rightPanelOpen, onCloseRightPanel);
   const { visible } = useSidebar();
   const dot = useHiddenSidebarDot();
   return (
     <SidebarTrigger
-      onClick={closeDetailForSidebar}
+      onClick={closePanel}
       className="panel-toggle sidebar-toggle"
       aria-label="Toggle sidebar"
       aria-controls="app-sidebar"
@@ -125,33 +119,5 @@ export function SidebarToggle({
       <Icon name="panelLeft" />
       {!visible && dot && <StatusDotMark dot={dot} className="sidebar-toggle-dot" />}
     </SidebarTrigger>
-  );
-}
-
-/**
- * A thread's right-panel toggle: at the end of the centre's part while the panel is closed, and at
- * the end of the panel's tabs while it is open.
- */
-export function RightPanelToggle({
-  open,
-  onToggleRightPanel,
-}: {
-  open: boolean;
-  onToggleRightPanel(): void;
-}) {
-  const { toggleDetail } = usePanelToggles(open, onToggleRightPanel);
-  return (
-    <button
-      type="button"
-      className="panel-toggle"
-      aria-label="Toggle right panel"
-      aria-expanded={open}
-      aria-controls="app-right-panel"
-      aria-keyshortcuts={ariaShortcut("i")}
-      title={`${open ? "Hide" : "Show"} right panel (${shortcutLabel("i")})`}
-      onClick={toggleDetail}
-    >
-      <Icon name="panelRight" />
-    </button>
   );
 }

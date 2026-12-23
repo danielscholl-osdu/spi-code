@@ -273,7 +273,7 @@ it("toggles the sidebar with no right panel outside a thread, omitting the unshi
     expect(sidebar()?.getAttribute("data-state")).toBe("expanded");
 
     expect(container.querySelector("#app-right-panel")).toBeNull();
-    expect(toggle("Toggle right panel")).toBeNull();
+    expect(container.querySelector("[aria-controls=app-right-panel]")).toBeNull();
     await press("i");
     expect(container.querySelector("#app-right-panel")).toBeNull();
 

@@ -1,31 +1,51 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { changeCounts } from "@spi-code/contracts";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useStore } from "zustand";
-import { navigate, replaceRoute, routeHash, routeLabel } from "../app/navigation.js";
+import { navigate, type Route, replaceRoute, routeHash } from "../app/navigation.js";
 import { useRegistry } from "../app/routes.js";
-import { matchesShiftShortcut, shiftShortcutLabel } from "../app/shortcuts.js";
+import { matchesShiftShortcut } from "../app/shortcuts.js";
 import { PaneTitle } from "../app/title-row.js";
-import { Icon } from "../components/icons/Icon.js";
 import { routeAfterSettle } from "../components/sidebar/ThreadRows.js";
+import { publicationStore } from "../panels/thread/publication-store.js";
+import { openReadiness } from "../settings/readiness.js";
 import { watchStore } from "../store/watch.js";
-import { CardStrip } from "./CardStrip.js";
+import { Approvals } from "./Approvals.js";
+import { agentAsks, threadAgents } from "./agents.js";
+import { ChangesDock } from "./ChangesDock.js";
 import { ContinueIn } from "./ContinueIn.js";
 import { threadCards } from "./cards.js";
+import { drawnRequests, finishedRequests } from "./drawn-requests.js";
 import { threadEntries } from "./entries.js";
+import { draftLanding, threadLanding } from "./lands-in.js";
 import { AUTO, useModelPrefs } from "./model-prefs.js";
 import { catalogModels } from "./models.js";
-import { NeedsYou } from "./NeedsYou.js";
+import { openPlace } from "./open-place.js";
 import { PhaseStrip } from "./PhaseCards.js";
 import { openScopePicker } from "./picker.js";
 import { RolloutBoard } from "./RolloutBoard.js";
 import { RolloutStatusLine } from "./RolloutStatusLine.js";
-import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
-import { statusWord } from "./status.js";
+import { requestLinks, resolveRequest } from "./request-links.js";
+import { ALL_SERVICES, canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
 import { type Draft, NEW_THREAD, threadChoice, threadStore } from "./store.js";
+import { suggestions } from "./suggestions.js";
+import { type SideTab, sideOf, surfaceStore } from "./surface-store.js";
+import { scopeHead, ThreadCard } from "./ThreadCard.js";
+import { ThreadButtons, ThreadTitle } from "./ThreadHeader.js";
 import { ThreadView } from "./ThreadView.js";
-import type { ContextChip } from "./types.js";
+import type { ContextChip, RowActions } from "./types.js";
+import { usePlaceFacts } from "./usePlaceFacts.js";
+import { usePlaces } from "./usePlaces.js";
 
 export const NOT_KNOWN = "not known";
 
@@ -42,65 +62,231 @@ function draftNotice(draft: Pick<Draft, "chip" | "failure">): string | undefined
   return draft.chip?.state === "done" && !draft.chip.ok ? draft.chip.reason : undefined;
 }
 
+const openLink = (url: string) => void window.spi?.openExternal(url);
+const placeName = (scope: string) => (scope === PROGRAM ? ALL_SERVICES : scopeLabel(scope));
+
+function useModels(key: string) {
+  const { catalog, choices, events, choose, listModels } = useStore(threadStore);
+  const prefs = useModelPrefs();
+  const { models, account } = useMemo(() => catalogModels(catalog), [catalog]);
+  const choice = threadChoice({ choices, events, catalog }, key, prefs) ?? { model: AUTO };
+  return {
+    models,
+    choice,
+    onChoose: (next: typeof choice) => choose(key, next),
+    ...(account ? { account } : {}),
+    onRefreshModels: listModels,
+    onOpenLink: openLink,
+  };
+}
+
 /** The centre on a thread route: a draft, or a thread the host journals. */
 export function ThreadPage({ id }: { id: string }) {
-  const state = useStore(threadStore);
-  const tree = useStore(watchStore, (watch) => watch.snapshot?.body.tree);
-  const registry = useRegistry();
-  const prefs = useModelPrefs();
-  const { models, account } = useMemo(() => catalogModels(state.catalog), [state.catalog]);
-  const isDraft = id === NEW_THREAD;
-  const { draft, open } = state;
-  const summary = isDraft ? undefined : state.threads?.find((thread) => thread.id === id);
-  const events = isDraft ? undefined : state.events[id];
-  const status = summary?.status ?? NOT_KNOWN;
-  const settled = status === "Settled";
-  const locked = !settled && !isDraft && !!state.rollouts[id]?.phase?.open;
-  const settle = useCallback(() => {
-    if (!summary || locked) return;
-    state.toggle(summary, (threads) => {
-      const next = routeAfterSettle(threads, summary.id);
-      if (next) navigate(next);
-    });
-  }, [state, summary, locked]);
+  return id === NEW_THREAD ? <DraftPage /> : <Conversation key={id} id={id} />;
+}
 
-  const opened = useRef<string | undefined>(undefined);
-  const observedStatus = useRef({ id: "", status: "" });
-  const seen = useRef({ id: "", sequence: -1 });
+function DraftPage() {
+  const draft = useStore(threadStore, (state) => state.draft);
+  const body = useStore(watchStore, (watch) => watch.snapshot?.body);
+  const registry = useRegistry();
+  const models = useModels("draft");
+  const { places, targetOf } = usePlaces(draft?.scope);
+  const [filled, setFilled] = useState<{ words: readonly string[]; focus: true }>();
   useEffect(() => {
-    if (isDraft && !draft && window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
+    if (!draft && window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
       replaceRoute(registry.fallback);
-    const sequence = Math.max(summary?.sequence ?? 0, events?.at(-1)?.sequence ?? 0);
-    const entered = opened.current !== id;
-    const statusChanged =
-      observedStatus.current.id !== id || observedStatus.current.status !== summary?.status;
-    if (
-      !isDraft &&
-      summary?.status !== "Can't be read" &&
-      (entered || ((statusChanged || seen.current.id !== id) && sequence > seen.current.sequence))
-    ) {
-      open(id, entered);
-      seen.current = { id, sequence };
-    }
-    opened.current = isDraft ? undefined : id;
-    observedStatus.current = { id, status: summary?.status ?? "" };
-  }, [isDraft, draft, id, open, registry.fallback, summary?.status, summary?.sequence, events]);
+  }, [draft, registry.fallback]);
+  const sent = draft?.sending?.message;
+  const stopping = draft?.sending?.stopping === true;
+  const { entries } = useMemo(
+    () =>
+      threadEntries([], models.models, {
+        scope: draft?.scope,
+        pending: sent,
+        ...(stopping ? { stopping } : {}),
+      }),
+    [models.models, draft?.scope, sent, stopping],
+  );
+  if (!draft) return null;
+  const { scope } = draft;
+  const state = threadStore.getState();
+  const name = { id: scope, label: placeName(scope) };
+  const landsIn = draftLanding(scope, draft.landsIn ?? "asking", state.setDraftLandsIn);
+  return (
+    <>
+      <PaneTitle>
+        <ThreadTitle
+          crumb={name.label}
+          route={scopeHead(scope, body).route}
+          title={sent ? (draft.subject?.label ?? "Starting the thread") : "New thread"}
+        />
+      </PaneTitle>
+      {draft.sending ? (
+        <ThreadView
+          key="sending"
+          {...models}
+          entries={entries}
+          places={[]}
+          draft={false}
+          running
+          starting
+          stopping={stopping}
+          scope={name}
+          landsIn={{ words: landsIn.words, tip: landsIn.tip }}
+          context={[]}
+          onRemoveContext={() => {}}
+          onSend={() => {}}
+          onType={state.typeWhileStarting}
+          onStop={state.stopDraft}
+        />
+      ) : (
+        <ThreadView
+          key={`draft-${draft.opened ?? 0}`}
+          {...models}
+          entries={entries}
+          places={places}
+          onAddPlace={(place) => {
+            const target = targetOf(place.id);
+            if (target) state.attachDraftChip(target);
+          }}
+          initialText={draft.failure?.words ?? draft.text}
+          returned={filled}
+          onReturned={() => setFilled(undefined)}
+          draft
+          running={false}
+          scope={name}
+          onChangeScope={() => openScopePicker({ mode: "change", current: scope })}
+          landsIn={landsIn}
+          context={draftChips(draft)}
+          onRemoveContext={state.removeDraftChip}
+          notice={draftNotice(draft)}
+          canSend={
+            canStartIn(scope, body?.tree) &&
+            draft.chip?.state !== "packing" &&
+            draft.sending === undefined
+          }
+          onSend={({ words, chipOnly }) =>
+            state.sendDraft({ words, chipOnly }, (threadId) => {
+              const thread = { kind: "thread", id: threadId } as const;
+              if (window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
+                replaceRoute(thread);
+              else navigate(thread);
+            })
+          }
+          onStop={() => {}}
+          below={
+            draft.subject ? undefined : (
+              <ul className="thread-suggestions" aria-label="Suggestions">
+                {suggestions(scope, body).map((words) => (
+                  <li key={words}>
+                    <button
+                      type="button"
+                      className="thread-line"
+                      onClick={() => setFilled({ words: [words], focus: true })}
+                    >
+                      {words}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
+
+const NONE_OPENED: ReadonlySet<string> = new Set();
+/** The least width the conversation keeps beside the docked card: its 600 px, the card and the gaps. */
+const DOCKS_FROM = 600 + 320 + 12 + 32 + 32;
+
+/** The width of the element the conversation fills; undefined until it is measured. */
+function useWidth(ref: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState<number>();
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const first = Math.round(element?.getBoundingClientRect().width ?? 0);
+    if (first) setWidth(first);
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = Math.round(entry?.contentRect.width ?? 0);
+      if (next) setWidth(next);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/** Marks the thread seen when it opens, and again when an answer lands while it is shown. */
+function useSeen(id: string) {
+  const summary = useStore(threadStore, (state) =>
+    state.threads?.find((thread) => thread.id === id),
+  );
+  const events = useStore(threadStore, (state) => state.events[id]);
+  const { open } = threadStore.getState();
+  const opened = useRef(false);
+  const observedStatus = useRef<string>(undefined);
+  const seen = useRef(-1);
   useEffect(() => {
-    if (isDraft || !summary || summary.status === "Can't be read") return;
-    const previous = seen.current.id === id ? seen.current.sequence : -1;
+    const sequence = Math.max(summary?.sequence ?? 0, events?.at(-1)?.sequence ?? 0);
+    const entered = !opened.current;
+    const changed = observedStatus.current !== (summary?.status ?? "");
+    if (summary?.status !== "Can't be read" && (entered || (changed && sequence > seen.current))) {
+      open(id, entered);
+      seen.current = sequence;
+    }
+    opened.current = true;
+    observedStatus.current = summary?.status ?? "";
+  }, [id, open, summary?.status, summary?.sequence, events]);
+  useEffect(() => {
+    if (!summary || summary.status === "Can't be read") return;
     const unread = events?.some(
       (event) =>
-        event.sequence > previous &&
+        event.sequence > seen.current &&
         (event.type === "turn.finished" ||
           (event.type === "thread.note" && event.kind !== "progress")),
     );
     if (!unread) return;
-    const sequence = Math.max(summary.sequence, events?.at(-1)?.sequence ?? 0);
     open(id);
-    seen.current = { id, sequence };
-  }, [events, id, isDraft, open, summary]);
+    seen.current = Math.max(summary.sequence, events?.at(-1)?.sequence ?? 0);
+  }, [events, id, open, summary]);
+}
+
+function Conversation({ id }: { id: string }) {
+  const state = useStore(threadStore);
+  const body = useStore(watchStore, (watch) => watch.snapshot?.body);
+  const side = useStore(surfaceStore, (surfaces) => sideOf(surfaces, id));
+  const cardKept = useStore(surfaceStore, (surfaces) => surfaces.cards[id]);
+  const openedAgents = useStore(surfaceStore, (surfaces) => surfaces.opened[id]) ?? NONE_OPENED;
+  const summary = state.threads?.find((thread) => thread.id === id);
+  const events = state.events[id];
+  const scope = summary?.thread.scope;
+  const status = summary?.status ?? NOT_KNOWN;
+  const settled = status === "Settled";
+  const models = useModels(id);
+  const { places, targetOf } = usePlaces(scope);
+  useSeen(id);
+
+  const { toggle } = state;
+  const rollouts = state.rollouts[id];
+  const settle = useCallback(() => {
+    if (!summary) return;
+    toggle(summary, (threads) => {
+      const next = routeAfterSettle(threads, summary.id);
+      if (next) navigate(next);
+    });
+  }, [toggle, summary]);
+  const locked =
+    !settled && rollouts?.phase?.open
+      ? "End the rollout to settle it"
+      : status === "Working" || status === "Waiting on you"
+        ? "Settle it when this turn ends"
+        : undefined;
+  const settles = summary !== undefined && status !== "Can't be read" && !locked;
   useEffect(() => {
-    if (!summary || (status !== "Open" && !settled)) return;
+    if (!settles) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !matchesShiftShortcut(event, "s")) return;
       event.preventDefault();
@@ -108,26 +294,26 @@ export function ThreadPage({ id }: { id: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [summary, status, settled, settle]);
-  const rollout = isDraft ? undefined : summary?.thread.rollout;
+  }, [settles, settle]);
+  const rollout = summary?.thread.rollout;
   const { readPhase } = state;
   useEffect(() => {
     if (rollout) readPhase(id);
   }, [id, rollout, readPhase]);
 
-  const rollouts = isDraft ? undefined : state.rollouts[id];
-  const pending = isDraft ? draft?.sending?.message : state.pending[id];
-  const knownScope = isDraft ? draft?.scope : summary?.thread.scope;
-  const { entries, running, activity } = useMemo(
+  const pending = state.pending[id];
+  const stopping = state.stopping[id] === true;
+  const { entries, running, busy, approvals } = useMemo(
     () =>
-      threadEntries(events ?? [], models, {
-        scope: knownScope,
+      threadEntries(events ?? [], models.models, {
+        scope,
         pending,
         rollouts: rollouts?.boards,
+        ...(stopping ? { stopping } : {}),
       }),
-    [events, models, knownScope, pending, rollouts],
+    [events, models.models, scope, pending, rollouts, stopping],
   );
-  const decisionCards = useMemo(() => {
+  const cards = useMemo(() => {
     const onBoard = new Set(rollouts?.boards.flatMap(({ cardIds }) => cardIds));
     return threadCards(events ?? [])
       .map(({ card }) => card)
@@ -135,211 +321,246 @@ export function ThreadPage({ id }: { id: string }) {
         (card) => (card.state === "pending" || card.state === "waiting") && !onBoard.has(card.id),
       );
   }, [events, rollouts]);
-  const stopping = isDraft ? draft?.sending?.stopping === true : state.stopping[id] === true;
-  const shown = activity && (stopping ? { ...activity, phase: "Stopping" } : activity);
-  const key = isDraft ? "draft" : id;
-  const choice = threadChoice(state, key, prefs) ?? { model: AUTO };
-  const shared = {
-    models,
-    choice,
-    onChoose: (next: typeof choice) => state.choose(key, next),
-    ...(account ? { account } : {}),
-    onRefreshModels: state.listModels,
-    onOpenLink: (url: string) => void window.spi?.openExternal(url),
-    places: [],
-    entries,
+  const working = busy && summary !== undefined;
+  /** Without the host's word for the thread, a turn its journal left running is not known to run. */
+  const shown = useMemo(
+    () =>
+      summary
+        ? entries
+        : entries.filter((entry) => entry.kind !== "turn" || entry.state !== "running"),
+    [summary, entries],
+  );
+  const asking = approvals.length > 0 || cards.length > 0;
+  const facts = usePlaceFacts(id, summary, events, working, body);
+  const agents = useMemo(() => threadAgents(events), [events]);
+
+  const known = useMemo(
+    () => (body ? [...drawnRequests(body), ...finishedRequests(body)] : []),
+    [body],
+  );
+  const links = useMemo(() => requestLinks(events ?? [], known), [events, known]);
+  const fork = facts?.fork?.repository;
+  const upstream = facts?.upstream?.project;
+  const home = useMemo(
+    () => (fork || upstream ? [fork, upstream].filter((name) => name !== undefined) : undefined),
+    [fork, upstream],
+  );
+
+  const area = useRef<HTMLDivElement>(null);
+  const width = useWidth(area);
+  const docked = width === undefined || width >= DOCKS_FROM;
+  const [floats, setFloats] = useState(false);
+  const cardOpen = summary !== undefined && (docked ? cardKept !== false : floats);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new width or an opened panel closes a floating card.
+  useEffect(() => setFloats(false), [width, side.open]);
+  const closeCard = useCallback(() => {
+    if (docked) surfaceStore.getState().setCard(id, false);
+    else setFloats(false);
+    document.querySelector<HTMLElement>('[aria-controls="thread-card"]')?.focus();
+  }, [docked, id]);
+  const flipCard = useCallback(() => {
+    if (!docked) setFloats(!cardOpen);
+    else surfaceStore.getState().setCard(id, !cardOpen);
+  }, [docked, cardOpen, id]);
+  const first: SideTab =
+    side.active ??
+    (agents.length ? "agents" : facts && changeCounts(facts.changes) ? "changes" : "sources");
+  const flipSide = useCallback(() => {
+    const surfaces = surfaceStore.getState();
+    if (sideOf(surfaces, id).open) surfaces.hide(id);
+    else surfaces.show(id, first);
+  }, [id, first]);
+  const showSide = (tab: SideTab) => surfaceStore.getState().show(id, tab);
+
+  const { send, fill, cancelMessage, decideApproval, decideCard } = state;
+  const rows: RowActions = {
+    onOpenLink: openLink,
+    resolve: (mark, number, before) => resolveRequest(links, mark, number, before, home),
+    onFill: (words) => fill(id, words),
+    onRetry: (words) => send(id, words),
+    onCancel: (messageId, words) => cancelMessage(id, messageId, words),
+    onReadiness: openReadiness,
+    onSources: () => showSide("sources"),
+    onAgent: (agentId) => showSide(`agent:${agentId}`),
+    onPlace: (place) => openPlace(id, place),
+    renderRollout: (target) => {
+      const board = rollouts?.boards.find((item) => item.target === target);
+      if (!board || !rollouts) return null;
+      return (
+        <RolloutBoard
+          key={target}
+          board={board}
+          offers={rollouts}
+          phase={board.target === rollouts.phase?.commit ? rollouts.phase : undefined}
+          decisions={state.cardDecisions}
+          busy={running || !!pending}
+          short={scope === "template" && !rollout}
+          onAsk={(words) => send(id, words)}
+          onDecide={(card, decision) => decideCard(card.threadId, card.id, decision)}
+          onOpenLink={openLink}
+        />
+      );
+    },
+    continueIn:
+      summary && scope === PROGRAM && !working && !asking && events ? (
+        <ContinueIn thread={summary} events={events} />
+      ) : undefined,
   };
-
-  if (isDraft) {
-    if (!draft) return null;
-    const scope = draft.scope;
-    const back = draft.from ?? { label: routeLabel(registry.fallback), route: registry.fallback };
-    return (
-      <>
-        <PaneTitle>
-          <h1 className="thread-back-title">
-            <a
-              className="thread-back"
-              href={routeHash(back.route)}
-              onClick={(event) => {
-                event.preventDefault();
-                navigate(back.route);
-              }}
-            >
-              ← {back.label}
-            </a>
-          </h1>
-        </PaneTitle>
-        {draft.sending ? (
-          <ThreadView
-            key="sending"
-            {...shared}
-            activity={shown}
-            draft={false}
-            running
-            stopping={stopping}
-            scope={{ id: scope, label: scopeLabel(scope), icon: scopeIcon(scope) }}
-            context={[]}
-            onRemoveContext={() => {}}
-            onSend={() => {}}
-            onType={state.typeWhileStarting}
-            onStop={state.stopDraft}
-          />
-        ) : (
-          <ThreadView
-            key={`draft-${draft.opened ?? 0}`}
-            {...shared}
-            initialText={draft.failure?.words ?? draft.text}
-            draft
-            running={false}
-            scope={{
-              id: scope,
-              label: scope === PROGRAM ? ALL_SERVICES : scopeLabel(scope),
-              icon: scopeIcon(scope),
-            }}
-            onChangeScope={() => openScopePicker({ mode: "change", current: scope })}
-            landsIn={
-              scope === "template" || scope === "environment"
-                ? { value: draft.landsIn ?? "asking", scope, onChange: state.setDraftLandsIn }
-                : undefined
-            }
-            context={draftChips(draft)}
-            onRemoveContext={state.removeDraftChip}
-            notice={draftNotice(draft)}
-            canSend={
-              canStartIn(scope, tree) &&
-              draft.chip?.state !== "packing" &&
-              draft.sending === undefined
-            }
-            onSend={({ words, chipOnly }) =>
-              state.sendDraft({ words, chipOnly }, (threadId) => {
-                const thread = { kind: "thread", id: threadId } as const;
-                if (window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
-                  replaceRoute(thread);
-                else navigate(thread);
-              })
-            }
-            onStop={() => {}}
-            below={
-              <NeedsYou
-                scope={scope}
-                attached={draft.subject?.id}
-                onAttach={state.attachDraftChip}
-              />
-            }
-          />
-        )}
-      </>
-    );
-  }
-
-  const scope = summary?.thread.scope;
   const held = state.chips[id];
+  const landing = state.landing[id];
+  const changed = facts && (changeCounts(facts.changes)?.files ?? 0) > 0;
+  const crumb: Route = scope ? scopeHead(scope, body).route : { kind: "today" };
   return (
     <>
       <PaneTitle
         end={
-          summary &&
-          (settled || status === "Open") && (
-            <button
-              type="button"
-              className="thread-settle"
-              data-settled={settled || undefined}
-              disabled={locked}
-              title={
-                locked
-                  ? "End the rollout to settle it"
-                  : `${settled ? "Reopen" : "Settle"} ${shiftShortcutLabel("s")}`
-              }
-              onClick={settle}
-            >
-              <Icon name={settled ? "refresh" : "check"} size={13} stroke={2} />
-              {settled ? "Reopen" : "Settle"}
-            </button>
+          summary && (
+            <ThreadButtons
+              cardOpen={cardOpen}
+              dot={!cardOpen && (changed || agents.some((agent) => agentAsks(agent, openedAgents)))}
+              sideOpen={side.open}
+              sideOpens={side.tabs.length ? "open tabs" : first}
+              onCard={flipCard}
+              onSide={flipSide}
+            />
           )
         }
       >
-        <h1 data-place>{summary?.thread.title ?? "Thread"}</h1>
-        <span className="thread-title-status" data-status={status}>
-          {summary ? statusWord(summary) : status}
-        </span>
+        <ThreadTitle
+          crumb={scope ? placeName(scope) : "Threads"}
+          route={crumb}
+          title={summary?.thread.title ?? "Thread"}
+          menu={
+            summary && status !== "Can't be read"
+              ? {
+                  settled,
+                  locked,
+                  onRename: (title) => state.rename(id, title),
+                  onSettle: settle,
+                }
+              : undefined
+          }
+        />
       </PaneTitle>
-      <ThreadView
-        {...shared}
-        draft={false}
-        activity={summary && shown}
-        running={(running || activity !== undefined) && summary !== undefined}
-        stopping={stopping}
-        scope={scope ? { id: scope, label: scopeLabel(scope) } : { id: "", label: NOT_KNOWN }}
-        context={held ? draftChips(held) : []}
-        onRemoveContext={() => state.removeChip(id)}
-        canSend={held?.chip.state !== "packing"}
-        notice={
-          state.failures[id] ??
-          (held && draftNotice(held)) ??
-          (state.threads && !summary ? "The host does not know this thread." : undefined)
-        }
-        returned={state.unsent[id]}
-        onReturned={() => state.takeUnsent(id)}
-        onSend={({ text, words }) => state.send(id, text, words)}
-        onStop={() => state.stop(id)}
-        onApprovalDecision={(approval, approved) =>
-          state.decideApproval(id, approval.turnId, approval.approvalId, approved)
-        }
-        renderRollout={(target) => {
-          const board = rollouts?.boards.find((item) => item.target === target);
-          if (!board || !rollouts) return null;
-          return (
-            <RolloutBoard
-              key={target}
-              board={board}
-              offers={rollouts}
-              phase={board.target === rollouts.phase?.commit ? rollouts.phase : undefined}
-              decisions={state.cardDecisions}
-              busy={running || !!pending}
-              short={summary?.thread.scope === "template" && !summary.thread.rollout}
-              onAsk={(words) => state.send(id, words)}
-              onDecide={(card, decision) => state.decideCard(card.threadId, card.id, decision)}
-              onOpenLink={shared.onOpenLink}
-            />
-          );
-        }}
-        below={
-          summary && scope === PROGRAM && !running && events ? (
-            <ContinueIn thread={summary} events={events} />
-          ) : undefined
-        }
-        strip={
-          <>
-            <PhaseStrip
-              view={state.phases[id]}
-              raised={state.phaseCards[id] ?? []}
-              asks={state.phaseAsks}
-              onDecide={(phaseId, decision, confirmation, revision) =>
-                state.decidePhase(id, phaseId, decision, confirmation, revision)
-              }
-              onWay={(card, way) =>
-                state.takePhaseWay(id, card, way, (threadId) =>
-                  navigate({ kind: "thread", id: threadId }),
-                )
-              }
-              onOpenLink={shared.onOpenLink}
-            />
-            <CardStrip
-              cards={decisionCards}
-              decisions={state.cardDecisions[id]}
-              onDecide={(card, decision) => state.decideCard(id, card.id, decision)}
-            />
-            <RolloutStatusLine
-              phase={rollouts?.phase}
-              covered={(state.phaseCards[id]?.length ?? 0) > 0}
-              ask={state.phaseSteps[id]}
-              onStep={(step, phaseId) => state.stepPhase(id, step, phaseId)}
-              onOpenLink={shared.onOpenLink}
-            />
-          </>
-        }
-      />
+      <div ref={area} className="thread-area">
+        <ThreadView
+          {...models}
+          entries={shown}
+          events={events}
+          rows={rows}
+          places={places}
+          onAddPlace={(place) => {
+            const target = targetOf(place.id);
+            if (target) state.attachChip(id, target);
+          }}
+          draft={false}
+          running={working}
+          stopping={stopping}
+          asking={asking}
+          scope={scope ? { id: scope, label: scopeLabel(scope) } : { id: "", label: NOT_KNOWN }}
+          landsIn={
+            summary &&
+            threadLanding(
+              summary,
+              landing && "target" in landing ? landing.target : undefined,
+              (target) => state.land(id, target),
+            )
+          }
+          context={held ? draftChips(held) : []}
+          onRemoveContext={() => state.removeChip(id)}
+          canSend={held?.chip.state !== "packing"}
+          notice={
+            state.failures[id] ??
+            (landing && "reason" in landing ? landing.reason : undefined) ??
+            (held && draftNotice(held)) ??
+            (state.threads && !summary ? "The host does not know this thread." : undefined)
+          }
+          returned={state.unsent[id]}
+          onReturned={() => state.takeUnsent(id)}
+          onSend={({ text, words, mode }) => {
+            for (const { turnId, approvalId } of approvals)
+              decideApproval(id, turnId, approvalId, false);
+            for (const card of cards) decideCard(id, card.id, "decline");
+            send(id, text, words, approvals.length ? "steer" : mode);
+          }}
+          onStop={() => state.stop(id)}
+          docked={docked && cardOpen}
+          dock={
+            <>
+              <PhaseStrip
+                view={state.phases[id]}
+                raised={state.phaseCards[id] ?? []}
+                asks={state.phaseAsks}
+                onDecide={(phaseId, decision, confirmation, revision) =>
+                  state.decidePhase(id, phaseId, decision, confirmation, revision)
+                }
+                onWay={(card, way) =>
+                  state.takePhaseWay(id, card, way, (threadId) =>
+                    navigate({ kind: "thread", id: threadId }),
+                  )
+                }
+                onOpenLink={openLink}
+              />
+              <Approvals
+                cards={cards}
+                edits={approvals}
+                decisions={state.cardDecisions[id]}
+                onDecide={(card, decision) => decideCard(id, card.id, decision)}
+                onDecideEdit={({ turnId, approvalId }, approved) =>
+                  decideApproval(id, turnId, approvalId, approved)
+                }
+                onOpenLink={openLink}
+              />
+              {summary && facts && (
+                <ChangesDock
+                  id={id}
+                  summary={summary}
+                  facts={facts}
+                  running={working}
+                  onReview={() => showSide("changes")}
+                  onOpenLink={openLink}
+                />
+              )}
+              <RolloutStatusLine
+                phase={rollouts?.phase}
+                covered={(state.phaseCards[id]?.length ?? 0) > 0}
+                ask={state.phaseSteps[id]}
+                onStep={(step, phaseId) => state.stepPhase(id, step, phaseId)}
+                onOpenLink={openLink}
+              />
+            </>
+          }
+          card={
+            cardOpen &&
+            facts && (
+              <ThreadCard
+                summary={summary}
+                threads={state.threads ?? []}
+                facts={facts}
+                body={body}
+                agents={agents}
+                opened={openedAgents}
+                activeAgent={
+                  side.open && side.active?.startsWith("agent:")
+                    ? side.active.slice("agent:".length)
+                    : undefined
+                }
+                docked={docked}
+                onClose={closeCard}
+                onAction={(action) => {
+                  if (action === "readiness") openReadiness();
+                  else if (action === "check-again") publicationStore.getState().read(id);
+                  else if (facts.upstream) openLink(facts.upstream.url);
+                }}
+                onChanges={() => showSide("changes")}
+                onAgent={(agentId) => showSide(`agent:${agentId}`)}
+                onAgents={() => showSide("agents")}
+                onOpenLink={openLink}
+              />
+            )
+          }
+        />
+      </div>
     </>
   );
 }

@@ -1,88 +1,95 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useRef, useState } from "react";
-import type { ThreadSummary } from "./store.js";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { CHOICE_NOTES, LANDS_IN_LABELS, type LandsInChipProps } from "./lands-in.js";
+import { Spinner } from "./parts.js";
 
-export type LandsInChoice = "asking" | "fork-main" | "fork-integration" | "upstream";
-
-export const LANDS_IN_LABELS: Readonly<Record<LandsInChoice, string>> = {
-  asking: "Asking · changes nothing",
-  "fork-main": "Fork · main",
-  "fork-integration": "Fork · fork_integration",
-  upstream: "Upstream",
-};
-
-/** Where the thread lands; one from before that was recorded changes nothing. */
-export function landsInLabel({ thread: { landsIn } }: ThreadSummary): string {
-  if (!landsIn || landsIn.target === "asking") return "Asking";
-  if (landsIn.target !== "request") return LANDS_IN_LABELS[landsIn.target];
-  const kind = landsIn.forge === "github" ? "Pull request" : "Merge request";
-  return `${kind} #${landsIn.requestNumber}`;
-}
-
-export interface LandsInChipProps {
-  value: LandsInChoice;
-  scope: "service" | "template" | "environment" | "program";
-  onChange(choice: LandsInChoice): void;
-  disabled?: boolean;
-  notice?: string;
-}
-
-export function landsInChoices(scope: LandsInChipProps["scope"]): readonly LandsInChoice[] {
-  if (scope === "service") return ["asking", "fork-main", "fork-integration", "upstream"];
-  if (scope === "template" || scope === "environment") return ["asking", "fork-main"];
-  return ["asking"];
-}
-
-export function LandsInChip({ value, scope, onChange, disabled, notice }: LandsInChipProps) {
+export function LandsInChip({ words, tip, choices, value, onChange, starting }: LandsInChipProps) {
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const choices = landsInChoices(scope);
+  const root = useRef<HTMLSpanElement>(null);
+  const menu = useId();
   useEffect(() => {
     if (!open) return;
+    root.current
+      ?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
+      ?.focus();
     const close = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
-
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!open) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      root.current?.querySelector<HTMLElement>("button")?.focus();
+    } else if (step) {
+      event.preventDefault();
+      const items = [
+        ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []),
+      ];
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      items[(at + step + items.length) % items.length]?.focus();
+    }
+  };
+  const shown = (
+    <>
+      Lands in <span>{words}</span>
+      {starting && <Spinner size={12} />}
+    </>
+  );
+  if (!choices || starting)
+    return (
+      <span className="thread-lands-in-chip" title={tip}>
+        {shown}
+      </span>
+    );
   return (
-    <div ref={root} className="thread-lands-in">
+    <span ref={root} className="thread-lands-in">
       <button
         type="button"
-        className="thread-chip"
-        aria-label={`Lands in: ${LANDS_IN_LABELS[value]}`}
+        className="thread-lands-in-chip"
+        title={tip}
+        aria-haspopup="menu"
         aria-expanded={open}
-        disabled={disabled}
+        aria-controls={open ? menu : undefined}
         onClick={() => setOpen((next) => !next)}
+        onKeyDown={onKeyDown}
       >
-        {LANDS_IN_LABELS[value]} ▾
+        {shown}
+        <span aria-hidden="true">▾</span>
       </button>
-      {notice && (
-        <p className="thread-notice" role="status">
-          {notice}
-        </p>
-      )}
       {open && (
-        <ul className="thread-menu" aria-label="Lands in">
+        <div
+          id={menu}
+          role="menu"
+          tabIndex={-1}
+          className="thread-menu"
+          aria-label="Lands in"
+          onKeyDown={onKeyDown}
+        >
           {choices.map((choice) => (
-            <li key={choice}>
-              <button
-                type="button"
-                aria-pressed={choice === value}
-                onClick={() => {
-                  onChange(choice);
-                  setOpen(false);
-                }}
-              >
-                {LANDS_IN_LABELS[choice]}
-              </button>
-            </li>
+            <button
+              key={choice}
+              type="button"
+              role="menuitemradio"
+              aria-checked={choice === value}
+              onClick={() => {
+                setOpen(false);
+                if (choice !== value) onChange?.(choice);
+              }}
+            >
+              <span>{LANDS_IN_LABELS[choice]}</span>
+              <small>{CHOICE_NOTES[choice]}</small>
+            </button>
           ))}
-        </ul>
+        </div>
       )}
-    </div>
+    </span>
   );
 }

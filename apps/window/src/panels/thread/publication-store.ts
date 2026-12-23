@@ -18,11 +18,16 @@ export type PublicationState = Publication | typeof reading;
 type State = {
   publications: Readonly<Record<string, PublicationState>>;
   outcomes: Readonly<Record<string, Outcome | { outcome: "publishing" }>>;
+  /** When each destination was last read. */
+  readAt: Readonly<Record<string, number>>;
   read(threadId: string): void;
+  /** Reads the destination again, and drops what the last push said. */
+  update(threadId: string): void;
   publish(
     threadId: string,
     head: string,
     observedHead: string | null,
+    title: string,
     githubConfirmation?: string,
   ): void;
   receive(input: unknown): void;
@@ -65,6 +70,14 @@ export function createPublicationStore(post: (message: Message) => void = postTo
   return createStore<State>()((set, get) => ({
     publications: {},
     outcomes: {},
+    readAt: {},
+    update(threadId) {
+      set(({ publications, outcomes }) => {
+        const { [threadId]: _, ...rest } = outcomes;
+        return { publications: { ...publications, [threadId]: reading }, outcomes: rest };
+      });
+      get().read(threadId);
+    },
     read(threadId) {
       if (!get().publications[threadId])
         set(({ publications }) => ({ publications: { ...publications, [threadId]: reading } }));
@@ -84,13 +97,14 @@ export function createPublicationStore(post: (message: Message) => void = postTo
                 };
           set((state) => ({
             publications: { ...state.publications, [threadId]: publication },
+            readAt: { ...state.readAt, [threadId]: Date.now() },
           }));
         },
         threadId,
       );
       if (!sent) throw new Error("Window generated an invalid thread.publication");
     },
-    publish(threadId, head, observedHead, githubConfirmation) {
+    publish(threadId, head, observedHead, title, githubConfirmation) {
       if (get().outcomes[threadId]?.outcome === "publishing") return;
       set(({ outcomes }) => ({
         outcomes: { ...outcomes, [threadId]: { outcome: "publishing" } },
@@ -101,6 +115,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
           threadId,
           head,
           observedHead,
+          title,
           ...(githubConfirmation === undefined ? {} : { githubConfirmation }),
         },
         (reply) => {

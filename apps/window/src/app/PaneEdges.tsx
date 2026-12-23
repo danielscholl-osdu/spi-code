@@ -24,7 +24,7 @@ const EDGES: ReadonlyArray<{
   {
     pane: "rightPanel",
     slot: "right-panel",
-    label: "Resize right panel",
+    label: "Resize side panel",
     controls: "app-right-panel",
     edge: "left",
   },

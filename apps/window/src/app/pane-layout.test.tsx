@@ -86,8 +86,8 @@ afterEach(async () => {
 describe("saved panes", () => {
   it("falls back pane by pane to the defaults for absent, malformed or out-of-range values", () => {
     expect(loadPanes()).toEqual({
-      widths: { sidebar: 232, rightPanel: 360 },
-      open: { sidebar: true, rightPanel: false },
+      widths: { sidebar: 232, rightPanel: 400 },
+      open: { sidebar: true },
     });
     localStorage.setItem(PANES_STORAGE_KEY, "{not json");
     expect(loadPanes().widths.sidebar).toBe(232);
@@ -100,12 +100,12 @@ describe("saved panes", () => {
     );
     expect(loadPanes()).toEqual({
       widths: { sidebar: 232, rightPanel: 520 },
-      open: { sidebar: false, rightPanel: false },
+      open: { sidebar: false },
     });
     savePanes({ widths: { sidebar: 250 } });
     expect(saved()).toEqual({
       widths: { sidebar: 250, rightPanel: 520 },
-      open: { sidebar: false, rightPanel: false },
+      open: { sidebar: false },
     });
   });
 });
@@ -150,18 +150,17 @@ describe("pane separators", () => {
   });
 
   it.each([740, 900, 1440])(
-    "keeps a saved open context pane closed outside a thread at %i px",
+    "keeps a saved side panel width, and no panel, outside a thread at %i px",
     async (width) => {
-      savePanes({ widths: { rightPanel: 440 }, open: { rightPanel: true } });
+      savePanes({ widths: { rightPanel: 440 } });
       await resizeWindow(width);
       const shell = await mountShell();
       expect(shell.column("--panel-col")).toBe("0px");
-      expect(shell.separator("Resize right panel")).toBeNull();
+      expect(shell.separator("Resize side panel")).toBeNull();
       expect(
-        shell.container.querySelector("#app-right-panel, [aria-label='Toggle right panel']"),
+        shell.container.querySelector("#app-right-panel, [aria-label='Side panel']"),
       ).toBeNull();
       expect(saved().widths.rightPanel).toBe(440);
-      expect(saved().open.rightPanel).toBe(true);
     },
   );
 

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { landsInLabel } from "../../threads/LandsInChip.js";
+import { filesWords, threadRequestName } from "@spi-code/contracts";
 import { PROGRAM, scopeLabel } from "../../threads/scopes.js";
 import type { ThreadSummary } from "../../threads/store.js";
 import { isServiceScope } from "./service-rows.js";
@@ -31,12 +31,45 @@ export function showsFolded(
   return lastOutcome === "failed" || unread;
 }
 
-/** The row's sub-line: where it lands, after its scope where the group doesn't already say it. */
-export function threadSub(thread: ThreadSummary, group: ThreadGroup): string {
-  const lands = landsInLabel(thread);
+/** What the window has read of a thread beside the host's list. */
+export interface ThreadReads {
+  /** Its changed files, once its worktree was read. */
+  files?: number | undefined;
+  /** What the newest sweep says of its request. */
+  request?: "draft" | "open" | "finished" | undefined;
+}
+
+/** The row's second line: what state the thread is in, or nothing. */
+export function threadState(
+  thread: ThreadSummary,
+  { files, request: swept }: ThreadReads,
+): string | undefined {
+  if (thread.status === "Waiting on you") return "Needs approval";
+  if (thread.agents) return `${thread.agents} ${thread.agents === 1 ? "agent" : "agents"}`;
+  if (thread.codeNotCopied) return "Sweep only";
+  const { request, landsIn, pushedHead } = thread.thread;
+  const changed = files ? `${filesWords(files)} changed` : undefined;
+  const startedFrom = landsIn?.target === "request";
+  if (changed && startedFrom && !pushedHead) return changed;
+  if (request) {
+    // SPI Code opens drafts only; a thread started from a request found it open.
+    const state = swept ?? (startedFrom ? "open" : "draft");
+    const word = { draft: "Draft", open: "Open", finished: "Finished" }[state];
+    return `${threadRequestName(request)} · ${word}`;
+  }
+  return changed;
+}
+
+/** The second line with the scope ahead of it where the group doesn't already say it. */
+export function threadSub(
+  thread: ThreadSummary,
+  group: ThreadGroup,
+  reads: ThreadReads = {},
+): string {
   const { scope } = thread.thread;
-  if (group === "upstream") return lands === "Upstream" ? "" : lands;
-  if (group.startsWith("service/")) return lands;
-  if (group === "today" && scope === PROGRAM) return lands;
-  return `${scopeLabel(scope)} · ${lands}`;
+  const said =
+    group.startsWith("service/") || (group === "today" && scope === PROGRAM)
+      ? undefined
+      : scopeLabel(scope);
+  return [said, threadState(thread, reads)].filter((words) => words !== undefined).join(" · ");
 }
