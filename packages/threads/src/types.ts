@@ -405,6 +405,10 @@ export interface ThreadSummary {
   markedDone?: true;
   lastOutcome?: TurnOutcome;
   unread: boolean;
+  /** The code was not copied, so its answers come from the sweep alone. */
+  codeNotCopied?: true;
+  /** How many of its agents run. */
+  agents?: number;
 }
 
 export interface ThreadTimeline extends ThreadSummary {

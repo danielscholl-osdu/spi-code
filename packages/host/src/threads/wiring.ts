@@ -76,6 +76,7 @@ import { FINDING_PREFIX, packFinding } from "./context/finding.js";
 import { threadContext } from "./context/provider.js";
 import { redactSpiText, type SpiRedactor } from "./context/redaction.js";
 import type { LatestSweep } from "./context/sweep.js";
+import { rerunEvents } from "./events.js";
 import { operatorIdentity } from "./identity.js";
 import { endedRefusal, phaseWords, targetReason } from "./phase-words.js";
 import {
@@ -362,12 +363,14 @@ export function openThreadHost(options: ThreadHostOptions) {
     const branched = new Set<string>();
     engine = new ThreadEngine<Tool>(db, {
       runtime: {
-        run: async (input, events) => {
+        run: async (input, told) => {
+          const events = rerunEvents(told);
           const runtime = await getAdapter();
           try {
             const stopped = await runtime.run(input, events);
             if (stopped || !branched.has(input.turnId)) return stopped;
             input.signal.throwIfAborted();
+            events.rerun();
             const request = {
               ...input,
               thread: engine.read(input.threadId).thread,

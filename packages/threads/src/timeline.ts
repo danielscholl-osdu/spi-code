@@ -38,6 +38,8 @@ export class Timeline {
   private settledFromHold = false;
   private seenSequence: number | null = null;
   private lastUnreadSequence = 0;
+  private codeNotCopied = false;
+  private readonly runningAgents = new Set<string>();
   private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
   constructor(readonly created: EventOf<"thread.created">) {
@@ -81,6 +83,8 @@ export class Timeline {
       ...(this.settledBy === "operator" ? { markedDone: true } : {}),
       ...(this.lastTurnEnd === null ? {} : { lastOutcome: this.lastTurnEnd.outcome }),
       unread: this.lastUnreadSequence > (this.seenSequence ?? this.created.sequence),
+      ...(this.codeNotCopied ? { codeNotCopied: true } : {}),
+      ...(this.runningAgents.size ? { agents: this.runningAgents.size } : {}),
     };
   }
 
@@ -173,6 +177,7 @@ export class Timeline {
         return;
       case "thread.landed":
         this.landsIn = event.landsIn;
+        if (event.landsIn.target !== "asking") this.codeNotCopied = false;
         this.request = event.request;
         return;
       case "thread.pushed":
@@ -190,6 +195,9 @@ export class Timeline {
         this.pushedHead = undefined;
         return;
       case "agent.state":
+        if (event.agent.state === "running") this.runningAgents.add(event.agent.id);
+        else this.runningAgents.delete(event.agent.id);
+        return;
       case "thread.deleted":
       case "thread.sandbox":
       case "phase.changed":
@@ -236,8 +244,10 @@ export class Timeline {
     const turn = this.active;
     assert(turn?.id === event.turnId, "Journal event has no matching active turn");
     switch (event.type) {
-      case "workspace.started":
       case "workspace.finished":
+        this.codeNotCopied = event.failure !== undefined;
+        break;
+      case "workspace.started":
       case "turn.model":
       case "assistant.thinking":
         break;

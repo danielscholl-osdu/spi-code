@@ -19,6 +19,8 @@ import { RolloutProgressSchema } from "./watch/briefing.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
 
 export * from "./rollout-board.js";
+export * from "./thread-place.js";
+export * from "./thread-steps.js";
 
 const id = z.string().min(1);
 const sequence = z.int().nonnegative();
@@ -127,18 +129,24 @@ const currentSummary = z.strictObject({
   activeAt: sequence,
   lastOutcome: outcome.optional(),
   unread: z.boolean(),
+  /** The code was not copied, so its answers come from the sweep alone. */
+  codeNotCopied: z.literal(true).optional(),
+  /** How many of its agents run. */
+  agents: z.int().positive().optional(),
 });
 const legacySummary = z
   .strictObject({
     ...summaryFields,
     done: z.boolean(),
   })
-  .transform(({ done, ...thread }) => ({
-    ...thread,
-    activeAt: thread.updatedAt,
-    ...(done ? { lastOutcome: "completed" as const } : {}),
-    unread: done,
-  }));
+  .transform(
+    ({ done, ...thread }): z.infer<typeof currentSummary> => ({
+      ...thread,
+      activeAt: thread.updatedAt,
+      ...(done ? { lastOutcome: "completed" as const } : {}),
+      unread: done,
+    }),
+  );
 const summary = z.union([currentSummary, legacySummary]);
 
 const event = { threadId: id, sequence: z.int().positive(), at: sequence };

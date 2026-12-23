@@ -1,0 +1,346 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { describe, expect, it } from "vitest";
+import type { Card } from "./cards.js";
+import {
+  cardFacts,
+  changesBar,
+  openingWords,
+  ownerMismatch,
+  type PlaceFacts,
+  threadJourney,
+  threadStations,
+} from "./thread-place.js";
+import type { ThreadWireEvent } from "./threads.js";
+
+const HEAD = "a".repeat(40);
+const PUSHED = "b".repeat(40);
+const forkMain = {
+  target: "fork-main",
+  branch: "spi/arithmetic-check",
+  baseRef: "refs/remotes/origin/main",
+  worktree: "/w",
+  head: HEAD,
+} as const;
+const upstream = {
+  ...forkMain,
+  target: "upstream",
+  baseRef: "refs/remotes/upstream/master",
+} as const;
+const existing = {
+  ...forkMain,
+  target: "request",
+  branch: "spi/query-fixes",
+  baseRef: "refs/spi/requests/github/121",
+  forge: "github",
+  repository: "Azure/osdu-spi-storage",
+  requestNumber: 121,
+  sourceBranch: "spi/query-fixes",
+} as const;
+const pr = (requestNumber: number) =>
+  ({
+    forge: "github",
+    repository: "Azure/osdu-spi-storage",
+    requestNumber,
+    url: `https://github.com/Azure/osdu-spi-storage/pull/${requestNumber}`,
+  }) as const;
+const file = (path: string, owner?: "fork" | "upstream") => ({
+  path,
+  added: 6,
+  removed: 1,
+  untracked: false,
+  ...(owner ? { owner } : {}),
+});
+const read = (files = [file("A.java")], head = HEAD, uncommitted = true) =>
+  ({ state: "read", head, ahead: 0, uncommitted, files }) as const;
+const ready = {
+  state: "ready",
+  remote: "origin",
+  branch: "spi/arithmetic-check",
+  base: "main",
+  opens: "pull-request",
+  repository: "Azure/osdu-spi-storage",
+} as const;
+
+const facts = (over: Partial<PlaceFacts> = {}): PlaceFacts => ({
+  scope: "service",
+  thread: { landsIn: { target: "asking" } },
+  journey: { writes: [] },
+  fork: {
+    repository: "Azure/osdu-spi-storage",
+    url: "https://github.com/Azure/osdu-spi-storage",
+  },
+  upstream: {
+    project: "osdu/platform/system/storage",
+    url: "https://community.opengroup.org/osdu/platform/system/storage",
+    behind: 0,
+    at: "2026-12-23T09:27:00Z",
+  },
+  clock: (at) => (typeof at === "string" ? at.slice(11, 16) : `@${at}`),
+  ...over,
+});
+const rail = (over: Partial<PlaceFacts>) =>
+  threadStations(facts(over)).map(({ id, tone, value, sub, joint, dashed, mark }) => [
+    id,
+    tone,
+    value,
+    sub,
+    joint,
+    dashed === true,
+    mark?.words,
+  ]);
+
+describe("the rail", () => {
+  it("puts an Asking thread on the shared copy, with the branch not reached", () => {
+    expect(rail({ live: "reading" })).toEqual([
+      [
+        "upstream",
+        "upstream",
+        "osdu/platform/system/storage",
+        undefined,
+        undefined,
+        false,
+        undefined,
+      ],
+      [
+        "fork",
+        "fork",
+        "Azure/osdu-spi-storage",
+        "main · a shared copy, read only",
+        "0 behind at the 09:27 sweep",
+        false,
+        "Reading",
+      ],
+      [
+        "branch",
+        "off",
+        "None yet",
+        "Choose Lands in to start one",
+        "Lands in starts a branch",
+        true,
+        undefined,
+      ],
+    ]);
+  });
+
+  it("says nothing of the lag the sweep did not read", () => {
+    const { behind: _, ...unread } = facts().upstream ?? { project: "", url: "" };
+    expect(threadStations(facts({ upstream: unread }))[1]?.joint).toBeUndefined();
+    expect(threadStations(facts({ fork: undefined }))[1]).toMatchObject({
+      value: "Not read yet",
+      tone: "off",
+    });
+  });
+
+  it("keeps an opened request pending and blue until a sweep reads it, and never green", () => {
+    const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
+    const opened = { type: "thread.pushed", opened: true } as never;
+    const journey = { writes: [], push: opened, opened };
+    const changes = read(undefined, PUSHED, false);
+    const last = (requestState?: "draft" | "open" | "finished") =>
+      threadStations(facts({ thread, journey, changes, requestState })).at(-1);
+    expect(last()).toMatchObject({
+      tone: "work",
+      value: "Draft PR #127",
+      sub: "Into main · pending until the next sweep reads it",
+    });
+    expect(last("open")).toMatchObject({
+      value: "PR #127",
+      sub: "Into main · open at the last sweep",
+    });
+    expect(last("finished")).toMatchObject({ tone: "off", value: "PR #127" });
+  });
+
+  it("goes amber on the branch when a changed file's owner is not where the work lands", () => {
+    const changes = read([file("a"), file("core/B.java", "fork")]);
+    const thread = { landsIn: upstream };
+    expect(ownerMismatch(changes, upstream)).toEqual({ path: "core/B.java", owner: "fork" });
+    expect(ownerMismatch(changes, forkMain)).toBeUndefined();
+    expect(threadStations(facts({ thread, changes }))[1]).toMatchObject({
+      id: "branch",
+      tone: "warn",
+      sub: "Not pushed · the fork owns a changed file",
+    });
+  });
+
+  it("tells no push remote from a push remote that was not read", () => {
+    const thread = { landsIn: upstream };
+    const push = (publication: PlaceFacts["publication"]) =>
+      threadStations(facts({ thread, changes: read(), publication }))[2];
+    expect(
+      push({ state: "unavailable", reason: "none", url: "https://community.opengroup.org/x" }),
+    ).toMatchObject({ value: "None", tone: "warn", actions: ["open-upstream", "check-again"] });
+    expect(push({ state: "not read", reason: "GitLab did not answer." })).toMatchObject({
+      value: "Not read",
+      tone: "off",
+      sub: "GitLab did not answer.",
+      actions: ["check-again"],
+    });
+    expect(
+      push({
+        ...ready,
+        opens: "merge-request",
+        base: "master",
+        repository: "osdu/platform/system/storage",
+        pushRepository: "me/storage",
+      }),
+    ).toMatchObject({ value: "me/storage", joint: "Pushes to your GitLab fork" });
+  });
+
+  it("puts an existing request before the branch it was checked out from", () => {
+    const thread = { landsIn: existing, request: pr(121) };
+    expect(rail({ thread, changes: read() }).map(([id]) => id)).toEqual([
+      "upstream",
+      "fork",
+      "request",
+      "branch",
+    ]);
+    expect(threadStations(facts({ thread, changes: read() })).at(-1)?.sub).toBe(
+      "Not pushed · Push to PR #121 updates it",
+    );
+  });
+
+  it("shows a program thread's writes and gives Template no upstream", () => {
+    const card = (state: Card["state"]) =>
+      ({
+        id: state,
+        threadId: "t",
+        tool: "merge_pr",
+        tier: "change",
+        state,
+        target: { repo: "Azure/osdu-spi-partition", label: "x" },
+        args: { number: 273 },
+        bindings: [],
+        ...(state === "applied" ? { outcome: { mergedAt: 7 } } : {}),
+      }) as unknown as Card;
+    const journey = {
+      writes: [card("pending"), card("applied"), card("declined"), card("unknown")],
+    };
+    expect(rail({ scope: "program", journey }).map(([, tone, value]) => [tone, value])).toEqual([
+      ["fork", "No local code"],
+      ["warn", "Merge PR #273"],
+      ["ok", "PR #273 merged"],
+      ["off", "PR #273 still open"],
+      ["warn", "Merge PR #273"],
+    ]);
+    expect(rail({ scope: "template" }).map(([id]) => id)).toEqual(["fork", "branch"]);
+  });
+});
+
+describe("the journal", () => {
+  const at = (sequence: number, event: object) =>
+    ({ threadId: "t", sequence, at: sequence, ...event }) as ThreadWireEvent;
+
+  it("forgets a failed copy once a later turn copies the code, and a push once the branch goes", () => {
+    const failed = at(1, { type: "workspace.finished", turnId: "a", failure: "no sign-in" });
+    expect(threadJourney([failed]).notCopied).toBe("no sign-in");
+    expect(
+      threadJourney([failed, at(2, { type: "workspace.finished", turnId: "b" })]).notCopied,
+    ).toBeUndefined();
+    const pushed = at(3, { type: "thread.pushed", head: HEAD, opened: true });
+    const gone = at(4, { type: "thread.discarded", branch: "spi/a" });
+    expect(threadJourney([pushed]).opened).toBeDefined();
+    expect(threadJourney([pushed, gone])).toEqual({
+      writes: [],
+      discarded: { branch: "spi/a", at: 4 },
+    });
+  });
+});
+
+describe("the changes bar", () => {
+  const bar = (over: Partial<PlaceFacts>) =>
+    changesBar(
+      facts({ thread: { landsIn: forkMain }, publication: ready, changes: read(), ...over }),
+    );
+
+  it("shows only when the branch holds changes it has read", () => {
+    expect(bar({ changes: read([]) })).toBeUndefined();
+    expect(bar({ changes: { state: "not read", reason: "x" } })).toBeUndefined();
+    expect(bar({ thread: { landsIn: { target: "asking" } } })).toBeUndefined();
+    expect(bar({})).toMatchObject({
+      where: "PR → main",
+      discards: true,
+      action: { kind: "open", words: "Create draft PR…" },
+    });
+  });
+
+  it("holds the action until the destination is read, and names a missing push remote", () => {
+    expect(bar({ publication: undefined })?.action?.disabled).toBeDefined();
+    expect(
+      bar({
+        thread: { landsIn: upstream },
+        publication: { state: "unavailable", reason: "none", url: "https://x.org/y" },
+      }),
+    ).toMatchObject({
+      where: "No push remote",
+      action: { words: "Create draft MR…", disabled: "No remote to push to" },
+    });
+  });
+
+  it("offers the push again only when the branch holds something its remote does not", () => {
+    const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
+    expect(bar({ thread, changes: read(undefined, PUSHED, false) })).toMatchObject({
+      where: "Pushed · up to date",
+      discards: false,
+    });
+    expect(bar({ thread, changes: read(undefined, PUSHED, false) })?.action).toBeUndefined();
+    expect(bar({ thread, changes: read(undefined, PUSHED, true) })?.action?.words).toBe(
+      "Push to PR #127",
+    );
+  });
+
+  it("asks for the typed value when the push changes .github, by the path the host named", () => {
+    const publication = {
+      ...ready,
+      githubConfirmation: { kind: "branch", value: "main" },
+      guardedPath: ".github/workflows/build.yml",
+    } as const;
+    expect(bar({ publication })?.guard).toEqual({
+      path: ".github/workflows/build.yml",
+      expects: "main",
+      kind: "branch",
+    });
+  });
+
+  it("names where an upstream branch goes before it opens anything", () => {
+    const words = openingWords(
+      facts({
+        thread: { landsIn: upstream },
+        publication: {
+          ...ready,
+          opens: "merge-request",
+          base: "master",
+          repository: "osdu/platform/system/storage",
+          pushRepository: "me/storage",
+        },
+      }),
+    );
+    expect(words?.title).toBe(
+      "Push spi/arithmetic-check to your GitLab fork and open a draft merge request",
+    );
+    expect(words?.rows).toEqual([
+      ["Into", "GitLab · osdu/platform/system/storage · master"],
+      ["Push to", "your fork · me/storage"],
+    ]);
+  });
+});
+
+it("says checks passed only when every required check the card binds is green", () => {
+  const card = (checks: string) =>
+    ({
+      bindings: [
+        { name: "templateCommit", value: "77e1a05".padEnd(40, "0") },
+        { name: "headSha", value: "9993678".padEnd(40, "0") },
+        { name: "Required checks", value: checks },
+      ],
+    }) as unknown as Card;
+  expect(cardFacts(card("CodeQL: green (a), Validation Summary: green (b)"))).toEqual([
+    "Template 77e1a05",
+    "head 9993678",
+    "checks passed",
+  ]);
+  expect(cardFacts(card("CodeQL: green (a), Validation Summary: pending (b)")).at(-1)).toBe(
+    "checks not all passed",
+  );
+});

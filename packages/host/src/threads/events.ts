@@ -4,6 +4,25 @@
 import type { SessionEvent } from "@microsoft/copilot-sdk";
 import type { RuntimeEvents, RuntimeStop } from "@spi-code/threads";
 
+/** A turn's events when it may run twice: what the second run writes starts its own paragraph. */
+export function rerunEvents(events: RuntimeEvents): RuntimeEvents & { rerun(): void } {
+  let wrote = false;
+  let apart = false;
+  return {
+    ...events,
+    delta(text) {
+      if (!text) return;
+      if (apart) events.delta("\n\n");
+      apart = false;
+      wrote = true;
+      events.delta(text);
+    },
+    rerun() {
+      apart = wrote;
+    },
+  };
+}
+
 export function trackTurn(
   history: readonly SessionEvent[],
   events: RuntimeEvents,

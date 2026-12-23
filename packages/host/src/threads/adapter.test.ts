@@ -4512,14 +4512,22 @@ describe("a thread that starts its branch from Asking", () => {
       { target: "fork-main" },
       expect.objectContaining({ name: "Retry the port" }),
     );
+    const say = (session: RecordedSession | undefined, messageId: string, deltaContent: string) => {
+      session?.event("assistant.message_start", { messageId });
+      session?.event("assistant.message_delta", { messageId, deltaContent });
+    };
+    say(sessions[0], "r1", "The branch is started.");
     sessions[0]?.finish("asking");
     await port.waitForSend(sessions[1], sent);
     expect(order).toContain("resume asking");
     expect(open.mock.calls[1]?.[0]).toMatchObject({ worktreePath: landed().worktree });
     expect(toolNames(open, 1)).not.toContain("start_branch");
     sessions[1]?.begin("worktree");
+    say(sessions[1], "r2", "I am reading the file.");
     sessions[1]?.finish("worktree");
     expect(await port.response(sent)).toMatchObject({ payload: { outcome: "completed" } });
+    const said = port.events().map((event) => (event.type === "assistant.delta" ? event.text : ""));
+    expect(said.join("")).toBe("The branch is started.\n\nI am reading the file.");
     const types = port.events().map(({ type }) => type);
     expect(types.filter((type) => type === "turn.started")).toHaveLength(1);
     expect(types.filter((type) => type === "message.sent")).toHaveLength(1);

@@ -1964,6 +1964,7 @@ exec ${shellQuote(realGit.trim())} "$@"
         "commit",
         "constructor",
         "dataRoot",
+        "deleteBranch",
         "diff",
         "diffBlob",
         "fetch",
