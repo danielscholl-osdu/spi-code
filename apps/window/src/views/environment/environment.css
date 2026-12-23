@@ -79,6 +79,7 @@
   padding: 0 4px; border-radius: 3px;
 }
 .environment .env-idle-label { transform: translate(-50%, -50%); pointer-events: none; }
+.environment .env-activity button:has(> .env-hold-label:not([data-placement="inside"])) { z-index: 1; }
 .environment .env-hold-label[data-placement="inside"] { left: 50%; transform: translate(-50%, -50%); }
 .environment .env-hold-label[data-placement="before"] { right: calc(100% + 2px); }
 .environment .env-hold-label[data-placement="after"] { left: calc(100% + 2px); }
@@ -104,6 +105,9 @@
 .env-repository-dot[data-tone="warn"] { background: var(--warning); }
 .env-repository { padding: 0 8px 4px; font-size: var(--text-md); }
 .env-repository > p { margin: 4px 0; }
+.environment .env-quiet {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 16px; color: var(--text-muted); font-size: var(--text-sm);
+}
 .env-repository .env-muted { color: var(--text-muted); font-size: var(--text-sm); }
 .environment .env-trigger { margin: 8px 0 0; color: var(--text-muted); font-size: var(--text-md); }
 .env-repository .env-repo-section h3 { margin: 12px 0 4px; font-size: var(--text-sm); }

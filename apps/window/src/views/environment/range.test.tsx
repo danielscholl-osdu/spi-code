@@ -145,7 +145,7 @@ it("draws one Borrows row for the week: each day's borrows and failures, opening
   expect(title()).toBe("Tuesday 3 Nov");
 });
 
-it("counts a day's failures in red and names each failing fork once, with how often", async () => {
+it("counts a day's failures in red and names each borrowing and failing fork once, with how often", async () => {
   const failing = structuredClone(env);
   const day = failing.days?.find(({ day: key }) => key === DAY);
   if (!day) throw new Error("The recorded week has 3 Nov");
@@ -162,7 +162,7 @@ it("counts a day's failures in red and names each failing fork once, with how of
   const pill = find(`.env-borrow-days .env-pill[data-day="${DAY}"]`);
   expect(pill.firstChild?.textContent).toBe("3");
   expect(pill.querySelector("small")?.textContent).toBe("2 \u2715");
-  expect(pill.title).toBe("2 forks \u00b7 failed: indexer \u00d72");
+  expect(pill.title).toBe("2 forks: indexer \u00d72, legal \u00b7 failed: indexer \u00d72");
 });
 
 it("draws and opens the days core projected, whatever the window's own zone", async () => {
@@ -208,4 +208,13 @@ it("reads a length as whole minutes, so 10 h 59.6 min is 11 h, never 10 h 60 min
   expect(span(59.6 * minute)).toBe("1\u00a0h");
   expect(span(47 * 60 * minute + 59.7 * minute)).toBe("2\u00a0d");
   expect(span(5 * 60 * minute + 24 * minute)).toBe("5\u00a0h 24\u00a0min");
+});
+
+it("labels a 7-day hold of an hour or more beside its band, and leaves shorter narrow holds bare", async () => {
+  await button("7 days");
+  const label = (id: string) =>
+    container.querySelector(`[data-event="holds:${id}"] .env-hold-label`)?.textContent ?? null;
+  expect(label("1793678819000")).toBe("9\u00a0h 39\u00a0min");
+  expect(label("1793765219000")).toBe("2\u00a0h 31\u00a0min");
+  expect(label("1793592432000")).toBeNull();
 });

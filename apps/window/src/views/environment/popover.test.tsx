@@ -372,3 +372,21 @@ it("keeps the read gap visible in the Forks group when there are no borrow bars"
   expect(forks?.textContent).toContain(body.briefing.environment.forksNote);
   expect(forks?.querySelector("[data-borrow]")).toBeNull();
 });
+
+it("names a Smoke run a hold held over by its lane, not by its run time", async () => {
+  const body = november16();
+  const lanes = body.briefing.environment.lanes;
+  const hold = lanes.find(({ id }) => id === "holds")?.events[0];
+  const smoke = lanes.find(({ id }) => id === "smoke")?.events[0];
+  if (!hold || !smoke) throw new Error("16 Nov needs a hold and a smoke run");
+  Object.assign(smoke, {
+    start: hold.start,
+    end: hold.end ?? body.briefing.environment.to,
+    label: "35\u00a0min",
+    detail: "green in 35\u00a0min",
+  });
+  await render(body);
+  await act(async () => bar(`holds:${hold.id}`).click());
+  const rows = [...(popover()?.querySelectorAll<HTMLButtonElement>(".popover-rows button") ?? [])];
+  expect(rows.map(text)).toContain("Smoke · green in 35 min ›");
+});

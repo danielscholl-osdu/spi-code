@@ -36,7 +36,7 @@ export type EnvironmentOpening = {
 
 /** A run's name said once: "Smoke", not "Smoke · smoke". */
 export function runName(lane: EnvLane, e: EnvEvent): string {
-  return lane.label.toLowerCase() === e.label.trim().toLowerCase()
+  return lane.id === "smoke" || lane.label.toLowerCase() === e.label.trim().toLowerCase()
     ? lane.label
     : `${lane.label} · ${e.label}`;
 }

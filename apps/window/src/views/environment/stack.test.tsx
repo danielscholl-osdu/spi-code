@@ -398,7 +398,7 @@ const IN_FLIGHT = "stack:38181620856";
 const ENV_LINE = "Waiting work not read on Environment.";
 const STACK_LINE = "Pull requests not read on osdu-spi-stack.";
 const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
-const ONLY_ISSUE = "Nothing needs you: no pull requests, 1 open issue.";
+const ONLY_ISSUE = "No pull requests \u00b7 1 issue\u2197";
 
 it.each([
   ["an environment item on no line only", "item", "none", [IN_FLIGHT], []],
@@ -630,11 +630,17 @@ it.each([
   ],
 ] as const)("Stack claim %s: %s", async (_, _state, arrange, drawn) => {
   await render(arrange(ownEmpty()));
-  const line = container.querySelector(".today-calm");
+  const line = container.querySelector(drawn === "issues" ? ".env-quiet" : ".today-calm");
   expect(line?.textContent?.trim() ?? null).toBe(
     drawn === "calm" ? NOTHING_OPEN : drawn === "issues" ? ONLY_ISSUE : null,
   );
-  if (drawn === "calm" || drawn === "issues") {
+  if (drawn === "issues") {
+    expect(line?.querySelector("a")?.getAttribute("href")).toBe(
+      "https://github.com/Azure/osdu-spi-stack/issues",
+    );
+    expect(container.querySelector(".today-calm")).toBeNull();
+  }
+  if (drawn === "calm") {
     expect(line?.closest(".place-reading > .today-table--own:first-child")).not.toBeNull();
     expect(line?.querySelector(".today-tile")).toBeNull();
   }

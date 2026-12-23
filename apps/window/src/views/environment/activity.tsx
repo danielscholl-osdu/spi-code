@@ -10,6 +10,9 @@ import { eventWhen, fixed, LABEL_PX, pctOf, span, TRACK_MIN_PX } from "./timelin
 
 export const IDLE_LABEL_SHARE = 1 / 8;
 
+/** In 7 days, a hold this long or longer keeps its length beside a band too narrow to hold it. */
+const HOUR_MS = 3_600_000;
+
 /** What an older snapshot may still send for a borrow: all of it draws as borrowed. */
 const BORROWED: ReadonlySet<EnvActivitySegment["kind"]> = new Set([
   "borrowed",
@@ -143,7 +146,7 @@ export function ActivityRow({
           const placement =
             pct(end) - pct(start) >= room
               ? "inside"
-              : week
+              : week && end - start < HOUR_MS
                 ? undefined
                 : pct(end) + room > 100
                   ? "before"

@@ -109,7 +109,7 @@ export function BorrowDays({
           const forks = new Set(own.map(({ fork }) => fork)).size;
           const forksWord = env.words?.forksCount ?? "forks";
           const title = [
-            `${forks} ${forksWord}`,
+            `${forks} ${forksWord}: ${forkNames(own)}`,
             failed.length ? `${states?.failed ?? "failed"}: ${forkNames(failed)}` : "",
           ]
             .filter(Boolean)
