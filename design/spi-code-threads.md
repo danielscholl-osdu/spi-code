@@ -22,7 +22,7 @@ T3 Code supplies the behaviour and the look, re-made in SPI Code's kit, and none
 | Sidebar and command palette | SPI Code's own, listing the engine's threads; ⌘K gains thread results and ask | replaced |
 | Context on a message: files, mentions | The packed place or row; @ completes places | replaced |
 | Model and effort picker | Copilot's models only, no provider rail (CP-09) | narrowed |
-| Access modes | Supervised and Auto-accept edits | narrowed |
+| Access modes | Auto-accept edits on a branch; Supervised from the + menu | narrowed |
 | Plan mode, terminal drawer, Open in editor, file and image attachments, @ for files, $ and / | After the threads epic | later |
 | Other providers, remote machines, mobile, guest sharing, side chat, preview and device panels, Linear | Not carried | left out |
 
@@ -147,7 +147,9 @@ One thing at a time asks for the operator's decision, in this order.
 
 ### The composer
 
-It holds any context chips, the text, + for context, the Lands in chip, the access mode, the [model picker](#the-model-picker) (CP-09), and send. @ completes places, and + lists the scope's page and its rows that need the operator. One message takes one page or row this way.
+It holds any context chips, the text, + for context, the Lands in chip, the [model picker](#the-model-picker) (CP-09), and send. @ completes places, and + lists the scope's page and its rows that need the operator. One message takes one page or row this way.
+
+The composer names no access mode. Edits on a started branch pass without asking (ruling T5). Supervised is the last row of the + menu, on or off, with what it does: "Off · edits on the branch don't ask", "On · Copilot asks before each edit". It belongs to the thread, it holds from the next edit, in a running turn too, and an edit already waiting still waits. Turning it on or off leaves one line in the timeline. An All services thread has no branch, so its menu has no such row.
 
 While a turn runs, Stop sits beside send. ↵ steers the turn: Copilot reads the message at its next step. ⌥↵ holds it for the next turn, and ⇧↵ is a new line. A message Copilot had not read when the turn ended starts the next one. Stop keeps the answer so far, marks the turn Stopped, puts unread messages back in the composer, and never cancels a GitHub write already approved.
 
@@ -227,7 +229,7 @@ Commands are not offered until they run as a host-run tool (spicode-7ay).
 | Action | Who does it | Control |
 |---|---|---|
 | Read files, search code | Copilot, in the worktree or the shared clone | The sandbox's read paths. No prompt |
-| Edit a file | Copilot | An approval row with the diff in Supervised; no prompt in Auto-accept edits |
+| Edit a file | Copilot, once the thread has a branch | No prompt on the branch: the thread works in Auto-accept edits, and the changes bar and the side panel show what changed. With Supervised on, an approval row with the diff. Asking, a path outside the worktree and the git folder are refused in both |
 | Run a command (build, test, git) | Copilot, in the sandbox, with no sign-in | Not offered in the threads epic (spicode-7ay). When it returns, an approval row with the command, in every access mode |
 | Read GitHub or GitLab | The host, through SPI tools | Typed read tools |
 | Start the thread's branch | Copilot, once the operator asked for a change, or the operator | A local tool offered only while the thread is on Asking and its scope has a clone; it makes a worktree on Fork · main and sends nothing. The operator uses the Lands in chip |
@@ -317,7 +319,7 @@ Open rollout › leads to the rollout's thread. When every fork is Done, the car
 | T2 | The composer on every place is retired. A thread starts as a draft in the centre. |
 | T3 | Program threads are Asking only and change no code; they write only through the cards the operator approves. A code change continues in a child thread in a service, the template or the environment. Narrowed from "changes nothing" on 2026-12-18 (spicode-svy.12, S1). |
 | T4 | The hosts a build may reach from the sandbox are GitHub, the OSDU GitLab, Maven Central and the OSDU package registry, listed in Settings. |
-| T5 | The access modes are Supervised and Auto-accept edits. A command always asks. T3 Code's Auto and Full access are not offered. |
+| T5 | Once a branch is started, Copilot edits files on it without asking for each edit. A thread in a worktree starts in Auto-accept edits, and Supervised stays reachable from the + menu. A command always asks, and so does every GitHub and GitLab write: a push, opening a request, a merge. No message, resend, steer or reopened thread changes that. An older thread on a branch where the operator chose nothing gets the same default. T3 Code's Auto and Full access are not offered. Decided 2026-12-23 (spicode-cnql), in place of an approval for each edit. |
 | T6 | The journal redacts results before writing them. SPI results, errors and chips go through those same rules before Copilot sees them. A horizon card keeps its theme name after the text is checked for credentials. The sandbox is the control for built-in tools. They read a fresh clone and have no sign-in, token variable, credential store or access to Azure hosts. The host masks GitHub and GitLab token prefixes, PEM blocks and known credential values on success. A failed built-in result reaches Copilot as the runtime produced it. |
 | T7 | The threads epic (spicode-xia) carries what the PRD split between M3 threads and M5 code threads. M3's Diagnose, Lane watch and campaigns stay in their epic (spicode-cp0) and build on it. |
 | T8 | `@microsoft/mxc-sdk` is a direct dependency for commands the host spawns itself, with Windows 11 as the minimum and its required Windows telemetry accepted. |
@@ -343,8 +345,8 @@ Open rollout › leads to the rollout's thread. When every fork is Done, the car
 | TH-01 | A thread has one scope of four kinds (Program, a service, Template, Environment). The item it started from is context, not identity. |
 | TH-03, PS-05 | No standing composer. Every way in leads to one draft. A service lists its threads on a Threads tab. |
 | TH-04 | No kind. Lands in decides whether there is a worktree, and can change from Asking later. |
-| TH-08 | Two access modes are carried: Supervised and Auto-accept edits. Plan mode, the terminal drawer, Open in editor, attachments, @ files, $ and / come later. |
-| CP-04, CP-05, NF-01 | The built-in file tools are on, inside the sandbox, once its preflight passes, with edits behind an approval. The shell runs only that preflight; commands wait for spicode-7ay. URL fetch, memory and subagent tools stay off. |
+| TH-08 | Two access modes are carried: Auto-accept edits, where every thread with a branch starts, and Supervised, a row of the + menu. The composer has no access-mode chip. Plan mode, the terminal drawer, Open in editor, attachments, @ files, $ and / come later. |
+| CP-04, CP-05, NF-01 | The built-in file tools are on, inside the sandbox, once its preflight passes. An edit on the thread's branch passes, and asks with Supervised on. The shell runs only that preflight; commands wait for spicode-7ay. URL fetch, memory and subagent tools stay off. |
 | EV-05 | Ruling T6. |
 | CT-07 | The SDK's `permissions.sandbox` for Copilot's tools and `@microsoft/mxc-sdk` for host-run commands, in place of a hand-written Seatbelt profile and Windows restricted token. |
 | CT-04 | A push that changes `.github/` needs the request's number typed, or the target branch's name for a new request. |

@@ -252,7 +252,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
         </div>
         <div class="comp">
           <div class="ph">Reply, @ a file or a place, / a command…</div>
-          <div class="row"><span class="chip scope">partition</span><span class="chip fork">Fork · main</span><span class="chip">✦ Auto</span><span class="chip">Supervised</span><span class="chip send">⏎ send</span></div>
+          <div class="row"><span class="chip scope">partition</span><span class="chip fork">Fork · main</span><span class="chip">✦ Auto</span><span class="chip send">⏎ send</span></div>
         </div>
       </div>
       <div class="panel">
@@ -296,7 +296,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
           <div class="comp" style="margin-bottom:0">
             <div class="row"><span class="chip">Sync halted · indexer · issue #72 ×</span></div>
             <div class="ph">Ask about this, or say what to change…</div>
-            <div class="row"><span class="chip scope">indexer ▾</span><span class="chip ask">Lands in · Asking ▾</span><span class="chip">✦ Auto</span><span class="chip">Supervised</span><span class="chip send">⏎ send</span></div>
+            <div class="row"><span class="chip scope">indexer ▾</span><span class="chip ask">Lands in · Asking ▾</span><span class="chip">✦ Auto</span><span class="chip send">⏎ send</span></div>
           </div>
           <div style="margin:0 22px">
             <div class="menu" role="img" aria-label="The Lands in menu with four choices">
@@ -337,7 +337,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
         </div>
         <div class="comp">
           <div class="ph">Reply, @ a place, / a command…</div>
-          <div class="row"><span class="chip scope">Program</span><span class="chip ask">Asking</span><span class="chip">✦ Auto</span><span class="chip">Supervised</span><span class="chip send">⏎ send</span></div>
+          <div class="row"><span class="chip scope">Program</span><span class="chip ask">Asking</span><span class="chip">✦ Auto</span><span class="chip send">⏎ send</span></div>
         </div>
       </div>
       <div class="panel">
@@ -535,7 +535,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
         <tr><td><b>Sidebar and command palette</b></td><td>SPI Code's own, listing the engine's threads; ⌘K gains thread results and ask</td><td><span class="tag spi">replaced</span></td></tr>
         <tr><td><b>Context on a message: files, mentions</b></td><td>The packed place or row; @ completes places</td><td><span class="tag spi">replaced</span></td></tr>
         <tr><td><b>Model and effort picker</b></td><td>Copilot's models only, no provider rail, as CP-09 draws it</td><td><span class="tag spi">narrowed</span></td></tr>
-        <tr><td><b>Access modes</b></td><td>Supervised and Auto-accept edits. Auto and Full access are not offered</td><td><span class="tag spi">narrowed</span></td></tr>
+        <tr><td><b>Access modes</b></td><td>Auto-accept edits on a branch; Supervised from the + menu. Auto and Full access are not offered</td><td><span class="tag spi">narrowed</span></td></tr>
         <tr><td><b>Diff panel, terminal drawer, Open in editor, plan mode</b></td><td>After the first threads land</td><td><span class="tag out">later</span></td></tr>
         <tr><td><b>Other providers, remote machines, mobile, guest sharing, side chat, preview and device panels, Linear</b></td><td>Not carried</td><td><span class="tag out">left out</span></td></tr>
       </tbody>
@@ -561,7 +561,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
       <thead><tr><th>Action</th><th>Who does it</th><th>Control</th></tr></thead>
       <tbody>
         <tr><td><b>Read files, search code</b></td><td>Copilot, in the worktree or the shared clone</td><td>The sandbox's read paths. No prompt</td></tr>
-        <tr><td><b>Edit a file</b></td><td>Copilot</td><td>An approval row with the diff in Supervised; no prompt in Auto-accept edits</td></tr>
+        <tr><td><b>Edit a file</b></td><td>Copilot</td><td>No prompt on the thread's branch; an approval row with the diff when Supervised is on</td></tr>
         <tr><td><b>Run a command (build, test, <code>git</code>)</b></td><td>Copilot, in the sandbox, with no sign-in</td><td>Not offered in the threads epic (spicode-7ay). When it returns, an approval row with the command, every time</td></tr>
         <tr><td><b>Read GitHub or GitLab</b></td><td>The host, through SPI tools</td><td>Typed read tools. <code>gh</code> and <code>glab</code> have no sign-in inside the sandbox</td></tr>
         <tr><td><b>Commit, push, open a PR or MR</b></td><td>The host's own git, <code>gh</code> and <code>glab</code>; add and commit confined under <code>@microsoft/mxc-sdk</code>, push outside the sandbox (CT-11)</td><td>The operator presses it on the Thread tab. Copilot cannot</td></tr>
@@ -634,7 +634,7 @@ figcaption{font-size:13px;color:var(--faint);margin-top:10px;max-width:96ch}
           <tr><td><b>TH-01</b> A thread has one anchor of eleven kinds, from the program down to a queue item or a PR</td><td>A thread has one scope of four kinds (Program, a service, Template, Environment). The item it started from is context, not identity</td></tr>
           <tr><td><b>TH-03, PS-05</b> Every place carries a composer</td><td>No standing composer. Every way in leads to one draft</td></tr>
           <tr><td><b>TH-04</b> Kind is operate or code, fixed at start, and sets the tools</td><td>One kind. Lands in decides whether there is a worktree, and can change from Asking later</td></tr>
-          <tr><td><b>TH-08</b> T3 Code's runtime modes are not carried</td><td>Two are: Supervised and Auto-accept edits</td></tr>
+          <tr><td><b>TH-08</b> T3 Code's runtime modes are not carried</td><td>Two are: Auto-accept edits, where a thread with a branch starts, and Supervised, in the + menu</td></tr>
           <tr><td><b>CP-04, CP-05, NF-01</b> No built-in shell or file tool; every permission request denied</td><td>The built-in file tools are on, inside the sandbox, once its preflight passes, with edits behind an approval. The shell runs only that preflight; commands wait for spicode-7ay. Fetch and subagent tools stay off</td></tr>
           <tr><td><b>CT-07</b> Seatbelt on macOS, a restricted token on Windows</td><td>The SDK's sandbox for Copilot's tools and <code>@microsoft/mxc-sdk</code> for host-run commands. On Windows that means Windows 11 and MXC's required telemetry</td></tr>
           <tr><td><b>CT-10, CT-13, CT-14</b> Commands and each commit and push are cards with bindings</td><td>Copilot runs no commands until spicode-7ay; then a command is an approval row. Commit, and Push / Open request as one button, are pressed by the operator; Copilot has no way to do either</td></tr>
