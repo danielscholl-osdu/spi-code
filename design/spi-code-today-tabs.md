@@ -57,7 +57,7 @@ The sidebar is modelled on T3 Code's.
 22. Rows keep the app's monochrome Lucide icons. The mark on a service's icon keeps [the service page](spi-code-service-views.md#sidebar-and-find)'s precedence: the red blocked count, else the amber to-do count, else the not-read triangle, else running, else the check. Today's mark is its count, else the amber not-read triangle on a partial read, else the check, exactly when its page says "No action needed". Upstream's mark is [Queued's](spi-code-upstream.md#queued) blocked count in red, else its to-do count in amber, else the near-sync clock, otherwise none. Maintenance and a lifecycle run show on the Environment flow cell and on Stack, not in the sidebar. The mark sits on the icon's top right and is the only number on a row; a group row's right edge holds nothing.
 23. Only the item open in the centre gets the white raised row.
 24. **Where a thread nests is a display rule; it never changes the thread's scope or what it may land.** A service-scoped thread nests under its service, even when it began on Upstream. A Program, Template or Environment thread nests under Today, unless it began on the Upstream place. A new persisted field records that: `startedOn: "upstream"`, set when the thread is created and never used for request ownership. A thread whose scope is not known (Can't be read), or whose service the sweep no longer lists, nests under an **Other threads** group at the foot of the list, shown only while it holds one. The scopes stay the 16 in [threads](spi-code-threads.md#scopes); in the window the Environment scope is called **Stack**.
-25. Thread rows keep their sub-line: where the thread lands, its request pill and its age. Under Upstream the sub-line doesn't repeat "Upstream". A thread row's right-click menu holds Open and Settle (⌘⇧S), with Settle not offered while the thread is Working or Waiting. A settled thread's menu holds Reopen (⌘⇧S toggles) and Delete; a Can't-be-read thread's holds Delete. Delete asks first, as it does now.
+25. A thread row's sub-line says where the thread stands, as [threads](spi-code-threads.md#threads-in-the-sidebar-and-on-a-service) lists it, and there is none when it has nothing to say. A Template or Stack thread under Today, and any thread under Upstream, starts it with its scope. A thread row's right-click menu holds Open and Settle (⌘⇧S), with Settle not offered while the thread is Working or Waiting. A settled thread's menu holds Reopen (⌘⇧S toggles) and Delete; a Can't-be-read thread's holds Delete. Delete asks first, as it does now.
 
 ### Folding a group
 
@@ -72,18 +72,18 @@ Folded, a group still shows each thread that is Waiting, Working, Failed or Can'
 
 ## Thread states and words
 
-28. The words follow T3 Code. The thread summary gains the last turn's outcome, `lastOutcome`: completed, stopped, cancelled, failed or none. Its `done` flag becomes `unread`, true for a finished turn of any outcome you haven't seen. A thread with no record of being seen counts as seen when it was created. A summary from before `lastOutcome`, with `done: true`, reads as Done and unread. A sidebar thread row draws the state's icon only, at its right end, and the word is the icon's hover title; a Can't be read row shows those words as its title.
+28. The words follow T3 Code. The thread summary gains the last turn's outcome, `lastOutcome`: completed, stopped, cancelled, failed or none. Its `done` flag becomes `unread`, true for a finished turn of any outcome you haven't seen. A thread with no record of being seen counts as seen when it was created. A summary from before `lastOutcome`, with `done: true`, reads as Done and unread. A sidebar thread row draws one mark at its right end, whose hover title says what it means, and a Can't be read row shows those words as its title. The marks were redrawn on 2026-12-23 with the [chat canvas](spi-code-threads.md#threads-in-the-sidebar-and-on-a-service): the words below are the state's, on a service's Threads tab and on a row a thread owns, and a sidebar row draws the first mark that applies.
 
-    | Shown | Code | In a folded group |
-    |---|---|---|
-    | Waiting (hourglass, amber) | Waiting on you | stays |
-    | Working (spinner) | Working | stays |
-    | Done (check) | Open, last outcome completed | folds once read |
-    | Stopped (grey ■) | Open, last outcome stopped or cancelled | stays until read |
-    | Failed (red ✕) | Open, last outcome failed | stays |
-    | No word, age only | Open, no turn yet | folds |
-    | Can't be read | Can't be read | stays, under Other threads |
-    | Settled, in the foot list | Settled | leaves the group |
+    | Word | Code | Mark on the row | In a folded group |
+    |---|---|---|---|
+    | Waiting | Waiting on you | amber ! | stays |
+    | Failed | Open, last outcome failed | red ✕ | stays |
+    | Working | Working | spinner | stays |
+    | Done | Open, last outcome completed | dot until read, then its age | folds once read |
+    | Stopped | Open, last outcome stopped or cancelled | dot until read, then its age | stays until read |
+    | None | Open, no turn yet | its age | folds |
+    | Can't be read | Can't be read | none | stays, under Other threads |
+    | Settled, in the foot list | Settled | none | leaves the group |
 
     A reopened thread shows its last outcome. Inactivity settles any idle thread after 7 days, unless you reopened it by hand, and Settled keeps who settled it. The word is "thread", never "chat".
 29. The thread open in the centre or focused by the keyboard stays visible under a fold while it is, so it can't vanish when its turn finishes.
