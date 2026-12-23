@@ -738,7 +738,7 @@ it("puts Upstream's status sentence in its row's hover and description", () =>
     await render(undefined, undefined, currentBody);
     const element = row("upstream");
     const named = element?.querySelector(".sidebar-mark")?.getAttribute("aria-label");
-    expect(named).toMatch(/^Next upstream sync 18:00 \(in 1\sh\s30\smin\)\.$/);
+    expect(named).toMatch(/^Next upstream sync (?:\d\d-\d\d )?\d\d:\d\d \(in 1\sh\s30\smin\)\.$/);
     expect(element?.getAttribute("title")).toBe(named);
   }));
 

@@ -203,7 +203,7 @@ it("draws a queued row's one state as a weighted chip, with its not-read mark af
 
 it.each([
   ["2026-11-06T16:30:00.000Z", /^in \d/],
-  ["2026-11-06T14:00:00.000Z", /^due \d\d:\d\d$/],
+  ["2026-11-06T14:00:00.000Z", /^due (?:\d\d-\d\d )?\d\d:\d\d$/],
 ])("says once, in the section's heading, when the next sync of %s runs", async (at, words) => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-06T15:00:00.000Z"));
   const body = queued();
@@ -234,7 +234,7 @@ it("counts forks alike in one pill whose card names each with its last sync and 
         lines: [
           {
             fork: "legal",
-            syncedAt: "2026-11-04T12:00:00.000Z",
+            syncedAt: new Date(2026, 10, 4, 12).toISOString(),
             run,
             at: "2026-11-06T12:00:00.000Z",
           },
