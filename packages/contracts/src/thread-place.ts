@@ -116,13 +116,24 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 export const filesWords = (count: number) => plural(count, "file");
 /** "origin/main" from a landing's stored ref, or the branch alone. */
 const shortRef = (ref: string) => ref.replace(/^refs\/(?:remotes|heads)\//u, "");
-export const baseName = (ref: string) => shortRef(ref).replace(/^(?:origin|upstream)\//u, "");
+const baseName = (ref: string) => shortRef(ref).replace(/^(?:origin|upstream)\//u, "");
 
 type Branched = Exclude<Landing, { target: "asking" }>;
 export const branchOf = (landing: Landing | undefined): Branched | undefined =>
   landing && landing.target !== "asking" ? landing : undefined;
 const goesUpstream = (landing: Branched) =>
   landing.target === "upstream" || (landing.target === "request" && landing.forge === "gitlab");
+/** The branch a change merges into; undefined while only the host's own ref for it is known. */
+export function landingBase(
+  landing: Branched,
+  publication: PlaceFacts["publication"],
+): string | undefined {
+  const read =
+    publication?.state === "ready" || publication?.state === "unavailable"
+      ? publication.base
+      : undefined;
+  return read ?? (landing.baseRef.startsWith("refs/spi/") ? undefined : baseName(landing.baseRef));
+}
 /** Whose code a branch may change: what lands in a fork, or what lands upstream. */
 export const landingSide = (landing: Landing | undefined): OwnerSide | undefined => {
   const branch = branchOf(landing);
@@ -283,10 +294,19 @@ function askingStations(facts: PlaceFacts): RailStation[] {
 const isDraft = ({ requestState, journey }: PlaceFacts) =>
   requestState === "draft" || (requestState === undefined && journey.opened !== undefined);
 
-function requestStation(facts: PlaceFacts, landing: Branched, into: string): RailStation {
+/** "main" in the fork, "upstream master" upstream, or whose branch it is until that was read. */
+const mergesInto = (landing: Branched, base: string | undefined) =>
+  goesUpstream(landing) ? `upstream ${base ?? ""}`.trimEnd() : (base ?? "the fork");
+
+function requestStation(
+  facts: PlaceFacts,
+  landing: Branched,
+  base: string | undefined,
+): RailStation {
   const { request } = facts.thread;
   const gitlab = goesUpstream(landing);
   const long = gitlab ? "Merge request" : "Pull request";
+  const into = mergesInto(landing, base);
   if (!request)
     return {
       id: "request",
@@ -294,11 +314,10 @@ function requestStation(facts: PlaceFacts, landing: Branched, into: string): Rai
       tone: "off",
       label: long,
       value: "Not opened",
-      sub: gitlab ? `Into upstream ${into}` : `Into ${into} · set by Lands in`,
+      sub: gitlab ? `Into ${into}` : `Into ${into} · set by Lands in`,
       dashed: true,
     };
   const draft = isDraft(facts);
-  const where = `${gitlab ? "Into upstream" : "Into"} ${into}`;
   const read =
     facts.requestState === "finished"
       ? "merged or closed at the last sweep"
@@ -312,7 +331,7 @@ function requestStation(facts: PlaceFacts, landing: Branched, into: string): Rai
     label: `${long} · ${gitlab ? "GitLab" : "GitHub"}`,
     value: `${draft ? "Draft " : ""}${requestName(request)}`,
     url: request.url,
-    sub: `${where} · ${read}`,
+    sub: `Into ${into} · ${read}`,
   };
 }
 
@@ -384,7 +403,7 @@ function pushStation(facts: PlaceFacts): RailStation {
 }
 
 function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
-  const base = baseName(landing.baseRef);
+  const base = landingBase(landing, facts.publication);
   const { request } = facts.thread;
   if (landing.target === "request") {
     const gitlab = landing.forge === "gitlab";
@@ -407,19 +426,20 @@ function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
       branch,
     ];
   }
+  const into = mergesInto(landing, base);
   if (landing.target === "upstream") {
     const push = pushStation(facts);
     const opened = requestStation(facts, landing, base);
     return [
-      ...upstreamStation(facts, base),
-      branchStation(facts, landing, `Branched from ${base}`),
+      ...upstreamStation(facts, base ?? "Default branch not read yet"),
+      branchStation(facts, landing, `Branched from ${base ?? "upstream"}`),
       push,
       {
         ...opened,
         ...(request
-          ? { joint: `${isDraft(facts) ? "Draft MR" : "MR"} into upstream ${base}` }
+          ? { joint: `${isDraft(facts) ? "Draft MR" : "MR"} into ${into}` }
           : push.value === "None"
-            ? { sub: `Into upstream ${base} · needs a push remote` }
+            ? { sub: `Into ${into} · needs a push remote` }
             : { joint: "Opens a merge request" }),
       },
     ];
@@ -427,12 +447,12 @@ function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
   const upstream = upstreamStation(facts);
   return [
     ...upstream,
-    forkStation(facts, base, upstream.length ? behindWords(facts) : undefined),
-    branchStation(facts, landing, `Branched from origin/${base}`),
+    forkStation(facts, into, upstream.length ? behindWords(facts) : undefined),
+    branchStation(facts, landing, `Branched from origin/${into}`),
     {
       ...requestStation(facts, landing, base),
       joint: request
-        ? `${isDraft(facts) ? "Draft PR" : "PR"} into ${base}`
+        ? `${isDraft(facts) ? "Draft PR" : "PR"} into ${into}`
         : "Create draft PR… pushes it to origin",
     },
   ];
@@ -579,7 +599,7 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
   const { request } = thread;
   const gitlab = goesUpstream(landing);
   const forge = gitlab ? "gitlab" : "github";
-  const base = baseName(landing.baseRef);
+  const base = landingBase(landing, publication);
   const all = pushedAll(facts) === true;
   const ready = publication?.state === "ready" ? publication : undefined;
   const disabled = ready
@@ -619,7 +639,7 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
         ? `Updates ${requestName(request)}`
         : publication?.state === "unavailable"
           ? "No push remote"
-          : `${short} → ${base}`,
+          : `${short} → ${base ?? mergesInto(landing, base)}`,
     discards: !thread.pushedHead && !request,
     ...(action ? { action } : {}),
     ...(request
@@ -649,7 +669,7 @@ export function openingWords(facts: PlaceFacts) {
   const { publication } = facts;
   const gitlab = goesUpstream(landing);
   const own = publication.pushRepository;
-  const base = publication.base ?? baseName(landing.baseRef);
+  const base = landingBase(landing, publication);
   const repository = publication.repository;
   return {
     title: gitlab
@@ -662,7 +682,7 @@ export function openingWords(facts: PlaceFacts) {
         ]
       : [
           ["Repository", `GitHub · ${repository ?? facts.fork?.repository ?? "origin"}`],
-          ["Into", `${base}, the branch's base`],
+          ["Into", `${mergesInto(landing, base)}, the branch's base`],
           ["Push to", "origin, a spi/ branch"],
         ],
     button: `Push and open draft ${gitlab ? "MR" : "PR"}`,

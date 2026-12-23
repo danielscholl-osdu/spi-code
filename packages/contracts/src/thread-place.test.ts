@@ -26,7 +26,7 @@ const forkMain = {
 const upstream = {
   ...forkMain,
   target: "upstream",
-  baseRef: "refs/remotes/upstream/master",
+  baseRef: "refs/spi/upstream",
 } as const;
 const existing = {
   ...forkMain,
@@ -343,4 +343,44 @@ it("says checks passed only when every required check the card binds is green", 
   expect(cardFacts(card("CodeQL: green (a), Validation Summary: pending (b)")).at(-1)).toBe(
     "checks not all passed",
   );
+});
+
+describe("upstream's default branch", () => {
+  const thread = { landsIn: upstream };
+  const words = (over: Partial<PlaceFacts>) =>
+    JSON.stringify([
+      changesBar(facts({ thread, changes: read(), ...over })),
+      threadStations(facts({ thread, changes: read(), ...over })),
+      openingWords(facts({ thread, changes: read(), ...over })),
+    ]);
+  const observed = {
+    ...ready,
+    base: "master",
+    remote: "upstream",
+    opens: "merge-request",
+  } as const;
+
+  it("is the one the host read, never the ref the worktree was cut from", () => {
+    const over = { thread, changes: read(), publication: observed };
+    expect(changesBar(facts(over))?.where).toBe("MR → master");
+    expect(threadStations(facts(over))[1]?.joint).toBe("Branched from master");
+    expect(threadStations(facts(over)).at(-1)?.sub).toBe("Into upstream master");
+    expect(words({ publication: observed })).not.toContain("refs/");
+  });
+
+  it("is said to be unread until the host reads it", () => {
+    const over = { thread, changes: read() };
+    expect(changesBar(facts(over))?.where).toBe("MR → upstream");
+    expect(threadStations(facts(over))[0]?.sub).toBe("Default branch not read yet");
+    expect(threadStations(facts(over))[1]?.joint).toBe("Branched from upstream");
+    expect(threadStations(facts(over)).at(-1)?.sub).toBe("Into upstream");
+    expect(words({})).not.toContain("refs/");
+  });
+
+  it("still names it when there is no remote to push to", () => {
+    const publication = { state: "unavailable", reason: "No fork.", base: "master" } as const;
+    expect(threadStations(facts({ thread, changes: read(), publication })).at(-1)?.sub).toBe(
+      "Into upstream master · needs a push remote",
+    );
+  });
 });

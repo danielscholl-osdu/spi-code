@@ -747,6 +747,7 @@ describe("publication destinations", () => {
         reason:
           "You cannot push to upstream, and your sign-in has no fork of it. SPI Code did not create one.",
         url: `https://${GITLAB_HOST}/${GITLAB}`,
+        base: "trunk",
       },
     });
     const commands = await readFile(record, "utf8");

@@ -362,6 +362,8 @@ const publication = z.discriminatedUnion("state", [
     state: z.literal("unavailable"),
     reason: id,
     url: z.url({ protocol: /^https$/ }).optional(),
+    /** The branch the request would merge into, when it was read. */
+    base: id.optional(),
   }),
   z.strictObject({ state: z.literal("not read"), reason: id }),
 ]);

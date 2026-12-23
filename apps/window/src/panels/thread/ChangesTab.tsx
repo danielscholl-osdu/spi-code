@@ -1,12 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { landingSide } from "@spi-code/contracts";
+import { branchOf, landingBase, landingSide, threadRequestName } from "@spi-code/contracts";
 import { type ReactNode, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { redoElsewhere } from "../../threads/ChangesDock.js";
 import type { ThreadSummary } from "../../threads/store.js";
 import { changesStore, diffOf } from "./changes-store.js";
+import { publicationStore } from "./publication-store.js";
 import "./thread-tab.css";
 
 type Changes = NonNullable<ReturnType<typeof changesStore.getState>["changes"][string]>;
@@ -76,10 +77,12 @@ export function ChangesTab({ id, summary }: { id: string; summary: ThreadSummary
   }, [id]);
   const [open, setOpen] = useState<string | null>();
   const landsIn = summary?.thread.landsIn;
-  const base =
-    landsIn && landsIn.target !== "asking"
-      ? landsIn.baseRef.replace(/^refs\/(?:remotes\/(?:origin|upstream)\/|heads\/)?/u, "")
-      : undefined;
+  const publication = useStore(publicationStore, (state) => state.publications[id]);
+  const landing = branchOf(landsIn);
+  const against =
+    landing?.target === "request"
+      ? threadRequestName(landing)
+      : landing && (landingBase(landing, publication) ?? "upstream");
   const side = landingSide(landsIn);
   const scope = summary?.thread.scope;
   const refresh = () => changesStore.getState().refresh(id);
@@ -145,7 +148,7 @@ export function ChangesTab({ id, summary }: { id: string; summary: ThreadSummary
   return (
     <section className="thread-changes-tab" aria-label="Changes">
       <div className="thread-changes-head">
-        <h3>{base ? `Changes against ${base}` : "Changes"}</h3>
+        <h3>{against ? `Changes against ${against}` : "Changes"}</h3>
         <button
           type="button"
           onClick={refresh}

@@ -122,8 +122,16 @@ export function requestFromLanding(
   };
 }
 
-function unavailable(reason: string, url?: string): PreparedPublication {
-  return { ok: false, publication: { state: "unavailable", reason, ...(url ? { url } : {}) } };
+function unavailable(reason: string, url?: string, base?: string): PreparedPublication {
+  return {
+    ok: false,
+    publication: {
+      state: "unavailable",
+      reason,
+      ...(url ? { url } : {}),
+      ...(base ? { base } : {}),
+    },
+  };
 }
 
 const accessLevel = (project: GitLabProject): number => {
@@ -250,6 +258,7 @@ async function upstreamPublication(
     return unavailable(
       "You cannot push to upstream, and your sign-in has no fork of it. SPI Code did not create one.",
       projectUrl,
+      defaultBranch,
     );
   const sourceProjectId = fork.id;
   if (typeof sourceProjectId !== "number" && typeof sourceProjectId !== "string")
