@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { changeCounts } from "@spi-code/contracts";
+import { type AccessMode, changeCounts } from "@spi-code/contracts";
 import {
   type RefObject,
   useCallback,
@@ -28,7 +28,7 @@ import { ContinueIn } from "./ContinueIn.js";
 import { threadCards } from "./cards.js";
 import { drawnRequests, finishedRequests } from "./drawn-requests.js";
 import { threadEntries } from "./entries.js";
-import { draftLanding, threadLanding } from "./lands-in.js";
+import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
 import { AUTO, useModelPrefs } from "./model-prefs.js";
 import { catalogModels } from "./models.js";
 import { openPlace } from "./open-place.js";
@@ -65,6 +65,18 @@ function draftNotice(draft: Pick<Draft, "chip" | "failure">): string | undefined
 
 const openLink = (url: string) => void window.spi?.openExternal(url);
 const placeName = (scope: string) => (scope === PROGRAM ? ALL_SERVICES : scopeLabel(scope));
+
+const supervision = (
+  scope: string,
+  mode: AccessMode | undefined,
+  onChange: (mode: AccessMode) => void,
+) =>
+  canBranch(scope)
+    ? {
+        on: mode === "supervised",
+        onChange: (on: boolean) => onChange(on ? "supervised" : "auto-accept-edits"),
+      }
+    : undefined;
 
 function useModels(key: string) {
   const { catalog, choices, events, choose, listModels } = useStore(threadStore);
@@ -158,6 +170,7 @@ function DraftPage() {
           scope={name}
           onChangeScope={() => openScopePicker({ mode: "change", current: scope })}
           landsIn={landsIn}
+          supervised={supervision(scope, draft.accessMode, state.setDraftAccess)}
           context={draftChips(draft)}
           onRemoveContext={state.removeDraftChip}
           notice={draftNotice(draft)}
@@ -466,6 +479,12 @@ function Conversation({ id }: { id: string }) {
               summary,
               landing && "target" in landing ? landing.target : undefined,
               (target) => state.land(id, target),
+            )
+          }
+          supervised={
+            summary &&
+            supervision(summary.thread.scope, summary.thread.accessMode, (mode) =>
+              state.setAccess(id, mode),
             )
           }
           context={held ? draftChips(held) : []}

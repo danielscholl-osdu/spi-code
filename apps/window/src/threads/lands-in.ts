@@ -42,6 +42,9 @@ export function landsInChoices(scope: string): readonly LandsInChoice[] {
   return ["asking", "fork-main", "fork-integration", "upstream"];
 }
 
+/** Whether a thread in this scope can have a branch for Copilot to edit. */
+export const canBranch = (scope: string) => landsInChoices(scope).length > 1;
+
 export interface LandsInChipProps {
   words: string;
   tip: string;

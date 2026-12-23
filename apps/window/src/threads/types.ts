@@ -190,6 +190,8 @@ export interface ComposerProps {
   onOpenLink?(url: string): void;
   /** Where the work lands, in the composer's own row. */
   landsIn?: LandsInChipProps | undefined;
+  /** Whether Copilot asks before each edit on the branch; absent where a scope has none. */
+  supervised?: { on: boolean; onChange(on: boolean): void } | undefined;
   /** A turn runs or a message waits for one: Stop shows, and what is sent steers it or waits. */
   running: boolean;
   /** Stop was pressed and the turn has not ended. */

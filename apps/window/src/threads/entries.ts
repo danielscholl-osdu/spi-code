@@ -315,6 +315,18 @@ export function threadEntries(
       case "thread.pushed":
         put(pushReceipt(event));
         break;
+      case "thread.access-changed":
+        put({
+          kind: "receipt",
+          id: `access:${event.sequence}`,
+          tone: "quiet",
+          text:
+            event.accessMode === "supervised"
+              ? "You turned Supervised on. Copilot asks before each edit."
+              : "You turned Supervised off. Edits on the branch don't ask.",
+          at: event.at,
+        });
+        break;
       case "thread.discarded":
         put({
           kind: "receipt",

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type AccessMode,
   type Message,
   type ModelCatalogResult,
   PROTOCOL_VERSION,
@@ -68,6 +69,8 @@ export interface Draft {
   parent?: string;
   /** Where the draft's work lands; absent is Asking. */
   landsIn?: LandsInChoice;
+  /** The operator's choice for edits on the branch; absent lets them pass. */
+  accessMode?: AccessMode;
   from?: DraftFrom;
   subject?: { id: string; label: string };
   origin?: string;
@@ -141,6 +144,7 @@ type ThreadsState = {
   ): void;
   setDraftScope(scope: string): void;
   setDraftLandsIn(choice: LandsInChoice): void;
+  setDraftAccess(accessMode: AccessMode): void;
   /** Attaches a row as the draft's one chip, in place of any chip there. */
   attachDraftChip(target: AskTarget): void;
   removeDraftChip(): void;
@@ -161,6 +165,8 @@ type ThreadsState = {
   /** Puts words in a thread's composer, ahead of what is typed there. */
   fill(threadId: string, words: string): void;
   rename(threadId: string, title: string): void;
+  /** Whether Copilot asks before each edit, from the next one. */
+  setAccess(threadId: string, accessMode: AccessMode): void;
   /** Starts an Asking thread's branch where it lands, with its history kept. */
   land(threadId: string, target: Exclude<LandsInChoice, "asking">): void;
   /** Removes the thread's branch and worktree, which nothing was pushed from. */
@@ -204,6 +210,7 @@ const STATUS_EVENTS = new Set([
   "thread.seen",
   "thread.note",
   "thread.renamed",
+  "thread.access-changed",
   "thread.landed",
   "thread.pushed",
   "thread.discarded",
@@ -644,6 +651,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         const { landsIn: _, ...rest } = draft;
         set({ draft: choice === "asking" ? rest : { ...rest, landsIn: choice } });
       },
+      setDraftAccess(accessMode) {
+        const { draft } = get();
+        if (draft && draft.sending === undefined) set({ draft: { ...draft, accessMode } });
+      },
       attachDraftChip(target) {
         const { draft } = get();
         if (!draft || draft.sending !== undefined) return;
@@ -709,6 +720,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           ...(draft.subject && chip ? { subject: draft.subject.id } : {}),
           ...(draft.parent ? { parent: draft.parent } : {}),
           ...(draft.from?.route.kind === "upstream" ? { startedOn: "upstream" as const } : {}),
+          ...(draft.accessMode ? { accessMode: draft.accessMode } : {}),
           ...(draft.landsIn && draft.landsIn !== "asking"
             ? { landsIn: { target: draft.landsIn } }
             : {}),
@@ -800,6 +812,18 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           if (reason)
             set(({ failures }) => ({
               failures: { ...failures, [threadId]: `Not renamed. ${reason}` },
+            }));
+          list();
+        });
+      },
+      setAccess(threadId, accessMode) {
+        request("thread.access", { threadId, accessMode }, (reply) => {
+          if (reply.type !== "thread.access-changed")
+            set(({ failures }) => ({
+              failures: {
+                ...failures,
+                [threadId]: `Supervised did not change. ${failed(reply) ?? "The host gave no result."}`,
+              },
             }));
           list();
         });

@@ -117,6 +117,12 @@ function fakeHost() {
         ...refusal,
       });
     switch (request.type) {
+      case "thread.access": {
+        const { threadId, accessMode } = request.payload;
+        const row = started.find(({ id }) => id === threadId);
+        if (row) row.thread = { ...row.thread, accessMode };
+        return send("thread.access-changed", request.id, request.payload);
+      }
       case "threads.list":
         return send("threads.result", request.id, listing());
       case "thread.chip":
@@ -2396,10 +2402,11 @@ it("recognizes a request URL as owned on an opened Today or place row", async ()
   expect(window.location.hash).toBe("#thread/request-thread");
 });
 
-const pages = () => all('[aria-label="Pages"] button').map(({ textContent }) => textContent);
+const pages = () =>
+  all(".thread-menu li:not(.thread-supervised) button").map(({ textContent }) => textContent);
 async function attach(label: string) {
   await click(buttonNamed("Add context"));
-  const row = all('[aria-label="Pages"] button').find(({ textContent }) =>
+  const row = all(".thread-menu li:not(.thread-supervised) button").find(({ textContent }) =>
     textContent?.startsWith(label),
   );
   if (!row) throw new Error(`No ${label} to attach`);
@@ -2664,6 +2671,85 @@ it("moves an open Asking thread into a branch from its chip, with its conversati
   );
   expect(all(".thread-user-bubble p").map((row) => row.textContent)).toEqual(["Why?"]);
   expect(container.querySelector(".thread-assistant")?.textContent).toContain("A flaky test.");
+});
+
+const supervised = () => {
+  const row = container.querySelector<HTMLElement>(".thread-supervised button");
+  return row && [row.getAttribute("aria-pressed"), row.querySelector("small")?.textContent];
+};
+const OFF = ["false", "Off · edits on the branch don't ask"];
+const ON = ["true", "On · Copilot asks before each edit"];
+
+it("turns Supervised on for a draft from the + menu, and starts the thread with it", async () => {
+  await go("#service/partition");
+  await click(buttonNamed("New thread in partition"));
+  expect(container.querySelector(".thread-composer")?.textContent).not.toMatch(
+    /Supervised|Auto-accept/,
+  );
+  await click(buttonNamed("Add context"));
+  expect(supervised()).toEqual(OFF);
+  await click(buttonNamed(/^Supervised/));
+  expect(supervised()).toBeNull();
+  await click(buttonNamed("Add context"));
+  expect(supervised()).toEqual(ON);
+  await click(buttonNamed("Add context"));
+  await type("Fix it");
+  await click(buttonNamed("Send"));
+  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({ accessMode: "supervised" });
+});
+
+it("starts a thread with no choice of its own when Supervised was left alone", async () => {
+  await go("#service/partition");
+  await click(buttonNamed("New thread in partition"));
+  await type("Fix it");
+  await click(buttonNamed("Send"));
+  expect(host.sent("thread.start").at(-1)?.payload).not.toHaveProperty("accessMode");
+});
+
+it("turns Supervised on and off in a thread from the keyboard, and says when the host did not take it", async () => {
+  host.addThread("t1", { scope: "partition", title: "Why is it red?" }, "Open");
+  await act(async () => host.relist());
+  await go("#thread/t1");
+  const press = (key: string) =>
+    act(async () => {
+      container
+        .querySelector("textarea")
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+  const toggle = async () => {
+    await click(buttonNamed("Add context"));
+    await press("ArrowUp");
+    await press("Enter");
+  };
+  await toggle();
+  expect(host.sent("thread.access").map(({ payload }) => payload)).toEqual([
+    { threadId: "t1", accessMode: "supervised" },
+  ]);
+  expect(host.sent("thread.send")).toEqual([]);
+  await click(buttonNamed("Add context"));
+  expect(supervised()).toEqual(ON);
+  await click(buttonNamed("Add context"));
+  await toggle();
+  expect(host.sent("thread.access").at(-1)?.payload).toEqual({
+    threadId: "t1",
+    accessMode: "auto-accept-edits",
+  });
+
+  host.silent.add("thread.access");
+  await toggle();
+  await act(async () => host.fail(host.sent("thread.access").at(-1)?.id ?? ""));
+  expect(notice()).toBe("Supervised did not change. Host request failed");
+  await click(buttonNamed("Add context"));
+  expect(supervised()).toEqual(OFF);
+});
+
+it("offers no Supervised in an All services draft, which never has a branch", async () => {
+  await go("#service/partition");
+  await click(buttonNamed("New thread in partition"));
+  await act(async () => threadStore.getState().setDraftScope("program"));
+  await click(buttonNamed("Add context"));
+  expect(pages().length).toBeGreaterThan(0);
+  expect(supervised()).toBeNull();
 });
 
 it("names the Environment scope Stack on a thread row", async () => {

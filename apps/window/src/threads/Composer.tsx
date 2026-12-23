@@ -34,6 +34,7 @@ export function Composer(props: ComposerProps) {
   const [preview, setPreview] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [highlight, setHighlight] = useState(0);
+  const { supervised } = props;
   const [dismissed, setDismissed] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -50,6 +51,9 @@ export function Composer(props: ComposerProps) {
             (!mentioned || place.label.toLowerCase().includes(mention.query)),
         )
       : [];
+  const offers = adding && !mentioned && supervised !== undefined;
+  const options = choices.length + (offers ? 1 : 0);
+  const at = Math.min(highlight, options - 1);
 
   useEffect(() => {
     if (!adding) return;
@@ -113,6 +117,13 @@ export function Composer(props: ComposerProps) {
     setAdding(false);
     setHighlight(0);
     props.onAddPlace?.(place);
+    input.current?.focus();
+  };
+
+  const supervise = () => {
+    supervised?.onChange(!supervised.on);
+    setAdding(false);
+    setHighlight(0);
     input.current?.focus();
   };
 
@@ -183,17 +194,18 @@ export function Composer(props: ComposerProps) {
         onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (choices.length > 0) {
+          if (options > 0) {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const step = event.key === "ArrowDown" ? 1 : -1;
-              setHighlight((h) => (h + step + choices.length) % choices.length);
+              setHighlight((at + step + options) % options);
               return;
             }
             if (event.key === "Enter" || event.key === "Tab") {
               event.preventDefault();
-              const place = choices[Math.min(highlight, choices.length - 1)];
+              const place = choices[at];
               if (place) addPlace(place);
+              else supervise();
               return;
             }
             if (event.key === "Escape") {
@@ -209,13 +221,13 @@ export function Composer(props: ComposerProps) {
           }
         }}
       />
-      {choices.length > 0 && (
-        <ul className="thread-menu" aria-label="Pages">
+      {options > 0 && (
+        <ul className="thread-menu" aria-label={offers ? "Add to the message" : "Pages"}>
           {choices.map((place, index) => (
             <li key={place.id}>
               <button
                 type="button"
-                data-on={index === highlight || undefined}
+                data-on={index === at || undefined}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => addPlace(place)}
               >
@@ -224,6 +236,24 @@ export function Composer(props: ComposerProps) {
               </button>
             </li>
           ))}
+          {offers && (
+            <li className="thread-supervised">
+              <button
+                type="button"
+                aria-pressed={supervised.on}
+                data-on={at === choices.length || undefined}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={supervise}
+              >
+                <span>Supervised</span>
+                <small>
+                  {supervised.on
+                    ? "On · Copilot asks before each edit"
+                    : "Off · edits on the branch don't ask"}
+                </small>
+              </button>
+            </li>
+          )}
         </ul>
       )}
       {props.notice && (
@@ -236,9 +266,9 @@ export function Composer(props: ComposerProps) {
           type="button"
           className="thread-add"
           aria-label="Add context"
-          title="Add a page"
+          title={supervised ? "Add a page, or turn Supervised on or off" : "Add a page"}
           aria-expanded={adding}
-          disabled={props.places.length === 0}
+          disabled={props.places.length === 0 && !supervised}
           onClick={() => {
             setAdding(!adding);
             setHighlight(0);

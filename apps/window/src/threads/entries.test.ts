@@ -288,6 +288,19 @@ it("says an edit a restart cut off was not applied", () => {
   );
 });
 
+it("says when the operator turned Supervised on or off", () => {
+  expect(
+    receipts([
+      created,
+      event("u1", { type: "thread.access-changed", accessMode: "supervised" }),
+      event("u1", { type: "thread.access-changed", accessMode: "auto-accept-edits" }),
+    ]),
+  ).toEqual([
+    "You turned Supervised on. Copilot asks before each edit.",
+    "You turned Supervised off. Edits on the branch don't ask.",
+  ]);
+});
+
 it("says nothing of an edit the host passed, and why it refused one", () => {
   expect(
     receipts([
