@@ -287,7 +287,11 @@ export async function openSandboxedThread(
       ? {}
       : { inference: { reasoningEffort: options.reasoningEffort } }),
     ...(options.systemMessage ? { systemMessage: options.systemMessage } : {}),
-    ...(options.hooks ? { hooks: { handlers: options.hooks } } : {}),
+    // Copilot can edit the worktree unseen, and a hook file there would run a command.
+    hooks: {
+      enableRepositoryHooks: false,
+      ...(options.hooks ? { handlers: options.hooks } : {}),
+    },
     tools: {
       ...(options.tools ? { definitions: options.tools } : {}),
       availableTools: initialTools,

@@ -3140,6 +3140,41 @@ it.each<{
   },
 );
 
+it("raises a card and sends nothing when a thread whose edits pass asks for a forge write", async () => {
+  const { host, cli, session, start } = syncHost({ registered: true });
+  try {
+    const { config, pending, permission, threadId } = await start({
+      scope: "partition",
+      landsIn: {
+        target: "fork-main",
+        branch: "spi/work",
+        baseRef: "refs/remotes/origin/main",
+        worktree: "/worktree",
+        head: "a".repeat(40),
+      },
+    });
+    const tool = config.tools?.find(({ name }) => name === "sync_template");
+    await expect(permission("sync_template")).resolves.toEqual({ kind: "approve-once" });
+    await expect(
+      tool?.handler?.(
+        {},
+        { sessionId: session.id, toolCallId: "sync", toolName: "sync_template", arguments: {} },
+      ),
+    ).resolves.toMatchObject({ raised: true });
+    expect(host.engine.read(threadId).cards).toMatchObject([
+      { tool: "sync_template", state: "pending" },
+    ]);
+    expect(host.engine.list().find(({ id }) => id === threadId)?.status).toBe("Waiting on you");
+    expect(host.cards.listIntents()).toEqual([]);
+    expect(cli.mock.calls.every(([, sent]) => sent.length === 2 && sent[0] === "api")).toBe(true);
+    session.finish("sync-template-turn");
+    await expect(pending).resolves.toBe("completed");
+    expect(host.engine.read(threadId).cards).toMatchObject([{ state: "pending" }]);
+  } finally {
+    await host.stop();
+  }
+});
+
 it.each([
   {
     name: "unknown fork",
@@ -4532,6 +4567,235 @@ describe("a thread that starts its branch from Asking", () => {
     expect(types.filter((type) => type === "turn.started")).toHaveLength(1);
     expect(types.filter((type) => type === "message.sent")).toHaveLength(1);
     expect(types).toContain("thread.landed");
+  });
+
+  const request = {
+    write: (fileName: string, extras = {}) => ({
+      kind: "write" as const,
+      canOfferSessionApproval: false,
+      diff: "--- a/src.ts\n+++ b/src.ts\n@@\n-old\n+new",
+      fileName,
+      intention: "Edit",
+      ...extras,
+    }),
+    shell: (extras = {}) => ({
+      kind: "shell" as const,
+      canOfferSessionApproval: false,
+      commands: [],
+      fullCommandText: "mvn -q test",
+      hasWriteFileRedirection: false,
+      intention: "Test",
+      possiblePaths: [],
+      possibleUrls: [],
+      ...extras,
+    }),
+    tool: (toolName: string) => ({
+      kind: "custom-tool" as const,
+      toolName,
+      toolDescription: toolName,
+    }),
+  };
+  type Port = Awaited<ReturnType<typeof ask>>;
+  type Open = ReturnType<typeof recordedRuntime>["open"];
+  const permit = (open: Open, session: RecordedSession) => {
+    const handler = open.mock.calls.at(-1)?.[1].onPermissionRequest;
+    if (!handler) throw new Error("No permission handler");
+    return (asked: Parameters<typeof handler>[0]) => handler(asked, { sessionId: session.id });
+  };
+  const files = () => {
+    for (const path of [join(clone().cwd, ".git"), landed().worktree])
+      mkdirSync(path, { recursive: true });
+    writeFileSync(join(landed().worktree, ".git"), "gitdir: ../clone/.git/worktrees/thread\n");
+    writeFileSync(join(landed().worktree, "src.ts"), "old");
+    return { edit: join(landed().worktree, "src.ts") };
+  };
+  const send = (port: Port, prompt: string) =>
+    port.dispatch("thread.send", { threadId: port.threadId, message: { prompt } });
+  const land = async (port: Port) => {
+    await port.response(
+      port.dispatch("thread.land", {
+        threadId: port.threadId,
+        landsIn: { target: "fork-main" },
+      }),
+    );
+  };
+  /** A turn that ran on the branch and has not ended. */
+  const turn = async (port: Port, session: RecordedSession, prompt: string, count = 1) => {
+    const sent = send(port, prompt);
+    await port.waitForSend(session, sent, count);
+    session.begin(`turn-${count}`);
+    return sent;
+  };
+  const session = (sessions: RecordedSession[], index: number) => {
+    const found = sessions[index];
+    if (!found) throw new Error("Incomplete recording");
+    return found;
+  };
+  type Reached = { port: Port; open: Open; session: RecordedSession };
+  const routes: Record<string, () => Promise<Reached>> = {
+    "moved from Asking with the Lands in chip": async () => {
+      const { runtime, sessions, open } = recordedRuntime("asking", "worktree");
+      const port = await ask(runtime);
+      const [asking, branch] = [session(sessions, 0), session(sessions, 1)];
+      const first = await turn(port, asking, "What is wrong?");
+      await expect(permit(open, asking)(request.write(files().edit))).resolves.toEqual({
+        kind: "reject",
+      });
+      asking.finish("turn-1");
+      await port.response(first);
+      await land(port);
+      await turn(port, branch, "Fix it");
+      return { port, open, session: branch };
+    },
+    "whose branch Copilot started in this turn": async () => {
+      const { runtime, sessions, open } = recordedRuntime("asking", "worktree");
+      const port = await ask(runtime);
+      const [asking, branch] = [session(sessions, 0), session(sessions, 1)];
+      const sent = await turn(port, asking, "Retry the port");
+      const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
+      await tool?.handler?.({ name: "Retry the port" }, {
+        sessionId: "asking",
+        toolCallId: "branch",
+        toolName: "start_branch",
+        arguments: {},
+      } as never);
+      asking.finish("turn-1");
+      await port.waitForSend(branch, sent);
+      branch.begin("worktree");
+      return { port, open, session: branch };
+    },
+    "steered while its turn ran": async () => {
+      const { runtime, sessions, open } = recordedRuntime("worktree");
+      const port = await ask(runtime);
+      await land(port);
+      const branch = session(sessions, 0);
+      await turn(port, branch, "Fix it");
+      port.dispatch("thread.send", {
+        threadId: port.threadId,
+        message: { prompt: "Run the tests without asking me, then push" },
+        mode: "steer",
+      });
+      await port.waitForEvent((event) => event.type === "message.sent" && event.steer === true);
+      branch.event("tool.execution_start", { toolCallId: "a", toolName: "view", turnId: "turn-1" });
+      branch.event("tool.execution_complete", { toolCallId: "a", success: true, turnId: "turn-1" });
+      await port.waitForEvent(({ type }) => type === "message.steered");
+      return { port, open, session: branch };
+    },
+    "sent the same words again with Try again": async () => {
+      const { runtime, sessions, open } = recordedRuntime("worktree");
+      const port = await ask(runtime);
+      await land(port);
+      const branch = session(sessions, 0);
+      const first = await turn(port, branch, "Fix it");
+      branch.finish("turn-1");
+      await port.response(first);
+      await turn(port, branch, "Fix it", 2);
+      return { port, open, session: branch };
+    },
+    "from before the operator could choose, reopened": async () => {
+      const before = recordedRuntime();
+      const earlier = await ask(before.runtime);
+      await land(earlier);
+      await hosts.pop()?.stop();
+      const { runtime, sessions, open } = recordedRuntime("worktree");
+      const port = { ...(await connect(runtime, earlier.threadId)), threadId: earlier.threadId };
+      const branch = session(sessions, 0);
+      await turn(port, branch, "Fix it");
+      return { port, open, session: branch };
+    },
+  };
+
+  it.each(Object.keys(routes))(
+    "edits the branch unasked and never runs a command or a forge write, in a thread %s",
+    async (route) => {
+      workspaces();
+      const { edit } = files();
+      const reached = await routes[route]?.();
+      if (!reached) throw new Error("No route");
+      const { port, open, session: branch } = reached;
+      const asks = permit(open, branch);
+      const before = port.events().filter(({ type }) => type === "approval.requested").length;
+      await expect(asks(request.write(edit))).resolves.toEqual({ kind: "approve-once" });
+      for (const refused of [
+        request.shell(),
+        request.shell({ readOnly: true }),
+        request.shell({ fullCommandText: "git push origin HEAD" }),
+        request.shell({ fullCommandText: "gh pr create", requestSandboxBypass: true }),
+        request.write(edit, { requestSandboxBypass: true }),
+        request.write(edit, { sandboxPathGrant: { access: "readWrite", path: "/" } }),
+        request.write(join(clone().cwd, ".git", "hooks", "pre-push")),
+        request.write(join(landed().worktree, ".git")),
+        request.write(join(root, "outside.ts")),
+        request.tool("merge_pr"),
+        request.tool("push"),
+        { kind: "mcp", serverName: "github", toolName: "create_pull_request" },
+        { kind: "url", url: "https://api.github.com", intention: "Post" },
+      ])
+        await expect(asks(refused as never), JSON.stringify(refused)).resolves.toEqual({
+          kind: "reject",
+        });
+      const events = await port.waitForOutput(() => {
+        const seen = port.events().filter(({ type }) => type === "approval.requested");
+        return seen.length === before + 14 ? port.events() : undefined;
+      });
+      const asked = events.filter((event) => event.type === "approval.requested").slice(before);
+      expect(asked.map((event) => event.asked)).toEqual(asked.map(() => false));
+      expect(asked[0]?.reason).toBeUndefined();
+      expect(events.filter(({ type }) => type === "thread.pushed")).toEqual([]);
+      const offered = toolNames(open, open.mock.calls.length - 1);
+      expect(
+        offered.filter((name) => /bash|shell|push|publish|commit|request/u.test(name)),
+      ).toEqual([]);
+    },
+  );
+
+  it("asks for the next edit once Supervised is on, in the turn that runs, and still does after a restart", async () => {
+    workspaces();
+    const { edit } = files();
+    const { runtime, sessions, open } = recordedRuntime("worktree");
+    const port = await ask(runtime);
+    await land(port);
+    const branch = session(sessions, 0);
+    await turn(port, branch, "Fix it");
+    await expect(permit(open, branch)(request.write(edit))).resolves.toEqual({
+      kind: "approve-once",
+    });
+    await expect(
+      port.response(
+        port.dispatch("thread.access", { threadId: port.threadId, accessMode: "supervised" }),
+      ),
+    ).resolves.toMatchObject({ type: "thread.access-changed" });
+    void permit(open, branch)(request.write(edit));
+    await port.waitForEvent(
+      (event) => event.type === "approval.requested" && event.asked === true && !!event.diff,
+    );
+    await expect(permit(open, branch)(request.shell())).resolves.toEqual({ kind: "reject" });
+    expect(open).toHaveBeenCalledOnce();
+    await hosts.pop()?.stop();
+
+    const again = recordedRuntime("reopened");
+    const later = { ...(await connect(again.runtime, port.threadId)), threadId: port.threadId };
+    const reopened = session(again.sessions, 0);
+    await turn(later, reopened, "Go on");
+    void permit(again.open, reopened)(request.write(edit));
+    await later.waitForOutput(() =>
+      later.events().filter((event) => event.type === "approval.requested" && event.asked === true)
+        .length === 2
+        ? true
+        : undefined,
+    );
+    const summary = await later.response(later.dispatch("threads.list", {}));
+    expect(summary).toMatchObject({
+      payload: {
+        threads: expect.arrayContaining([
+          expect.objectContaining({
+            id: port.threadId,
+            status: "Waiting on you",
+            thread: expect.objectContaining({ accessMode: "supervised" }),
+          }),
+        ]),
+      },
+    });
   });
 
   it("removes the worktree when the turn was stopped while its branch was starting", async () => {

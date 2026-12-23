@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { DatabaseSync } from "node:sqlite";
+import { ACCESS_MODES } from "./access.js";
 import type { JournalEntry, ThreadEvent } from "./types.js";
 
 type Row = {
@@ -257,6 +258,11 @@ function journalEntry(payload: string): JournalEntry {
       strictKeys(entry, ["type", "title"]);
       if (typeof entry.title !== "string" || !entry.title.trim())
         throw new Error("Invalid thread rename event");
+      break;
+    case "thread.access-changed":
+      strictKeys(entry, ["type", "accessMode"]);
+      if (!ACCESS_MODES.some((mode) => mode === entry.accessMode))
+        throw new Error("Invalid thread access event");
       break;
     case "thread.discarded":
       strictKeys(entry, ["type", "branch"]);

@@ -166,7 +166,7 @@ it.each(["supervised", "auto-accept-edits"] as const)(
       toolFinished() {},
     };
     const handler = askingPermission({ tempPath: root, worktreePath: root }, () => events, {
-      mode,
+      mode: () => mode,
     });
     for (const kind of Object.keys(PERMISSION_POLICY)) {
       const probe = request(kind);
@@ -199,7 +199,7 @@ it.each(["supervised", "auto-accept-edits"] as const)(
       toolFinished() {},
     };
     await expect(
-      askingPermission(paths, () => events, { mode })(shell, { sessionId: "fixture" }),
+      askingPermission(paths, () => events, { mode: () => mode })(shell, { sessionId: "fixture" }),
     ).resolves.toEqual({ kind: "reject" });
     expect(requestApproval.mock.calls.map((call) => call[1])).toEqual([false]);
   },
@@ -217,7 +217,7 @@ it.each(["supervised", "auto-accept-edits"] as const)(
       toolStarted() {},
       toolFinished() {},
     };
-    const handler = askingPermission(paths, () => events, { mode });
+    const handler = askingPermission(paths, () => events, { mode: () => mode });
     const write = request("write") as Extract<PermissionRequest, { kind: "write" }>;
     await expect(
       handler({ ...write, requestSandboxBypass: true }, { sessionId: "fixture" }),
@@ -274,7 +274,7 @@ it("refuses a redacted write without applying it", async () => {
     toolFinished() {},
   };
   const edit = request("write") as Extract<PermissionRequest, { kind: "write" }>;
-  const result = await askingPermission(paths, () => events, { mode: "auto-accept-edits" })(
+  const result = await askingPermission(paths, () => events, { mode: () => "auto-accept-edits" })(
     {
       ...edit,
       fileName: join(paths.worktreePath, "src.ts"),
@@ -569,10 +569,10 @@ it.each(boundaryRows.flatMap((row) => modes.map((mode) => ({ ...row, mode }))))(
       toolStarted() {},
       toolFinished() {},
     };
-    const result = await askingPermission(paths, () => events, { mode, gateDenied })(
-      makeRequest(paths),
-      { sessionId: "fixture" },
-    );
+    const result = await askingPermission(paths, () => events, {
+      mode: () => mode,
+      gateDenied,
+    })(makeRequest(paths), { sessionId: "fixture" });
     expect(result).toEqual({ kind: "reject" });
     expect(requestApproval).toHaveBeenCalledWith(expect.objectContaining({ reason }), false);
   },
@@ -595,7 +595,7 @@ for (const mode of modes) {
         toolStarted() {},
         toolFinished() {},
       };
-      const result = await askingPermission(paths, () => events, { mode })(
+      const result = await askingPermission(paths, () => events, { mode: () => mode })(
         {
           ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
           fileName: pipe,
@@ -647,7 +647,7 @@ it.each(modes)("allows fileEdits whose paths canonicalize to fileName in %s mode
     toolFinished() {},
   };
   const target = join(paths.worktreePath, "src.ts");
-  const result = await askingPermission(paths, () => events, { mode })(
+  const result = await askingPermission(paths, () => events, { mode: () => mode })(
     {
       ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
       fileName: target,
@@ -677,7 +677,7 @@ it.each(modes)("denies an empty write in %s mode", async (mode) => {
     toolStarted() {},
     toolFinished() {},
   };
-  const result = await askingPermission(paths, () => events, { mode })(
+  const result = await askingPermission(paths, () => events, { mode: () => mode })(
     {
       ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
       fileName: join(paths.worktreePath, "src.ts"),
@@ -703,7 +703,7 @@ it("asks for a managed write in Auto-accept edits mode", async () => {
     toolStarted() {},
     toolFinished() {},
   };
-  await askingPermission(paths, () => events, { mode: "auto-accept-edits" })(
+  await askingPermission(paths, () => events, { mode: () => "auto-accept-edits" })(
     {
       ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
       fileName: join(paths.worktreePath, "src.ts"),
@@ -738,7 +738,7 @@ it.each([
       tools: { offer: () => [] },
       runtime: {
         async run(_input, events) {
-          permission = await askingPermission(paths, () => events, { mode })(
+          permission = await askingPermission(paths, () => events, { mode: () => mode })(
             {
               ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
               fileName: join(paths.worktreePath, "app.yaml"),
@@ -806,7 +806,7 @@ it.each(["supervised", "auto-accept-edits"] as const)(
       toolStarted() {},
       toolFinished() {},
     };
-    await askingPermission(paths, () => events, { mode })(request("shell"), {
+    await askingPermission(paths, () => events, { mode: () => mode })(request("shell"), {
       sessionId: "fixture",
     });
     expect(requestApproval).toHaveBeenCalledWith(
@@ -931,3 +931,26 @@ it.runIf(process.platform === "win32")(
     }
   },
 );
+
+it("asks for an edit when Supervised was turned on while its path was being checked", async () => {
+  const paths = workspace();
+  const requestApproval = vi.fn(async (_request: object, _decision?: boolean) => true);
+  const events = {
+    requestApproval,
+    thinking() {},
+    delta() {},
+    toolStarted() {},
+    toolFinished() {},
+  };
+  let mode: AccessMode = "auto-accept-edits";
+  const asked = askingPermission(paths, () => events, { mode: () => mode })(
+    {
+      ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
+      fileName: join(paths.worktreePath, "src.ts"),
+    },
+    { sessionId: "fixture" },
+  );
+  mode = "supervised";
+  await asked;
+  expect(requestApproval).toHaveBeenCalledWith(expect.any(Object), undefined);
+});

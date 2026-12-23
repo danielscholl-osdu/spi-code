@@ -273,17 +273,17 @@ export function askingPermission(
   {
     gateDenied = false,
     offeredTools,
-    mode = "supervised",
+    mode = () => "supervised",
   }: {
     gateDenied?: boolean;
     offeredTools?: ReadonlySet<string>;
-    mode?: AccessMode;
+    mode?: () => AccessMode;
   } = {},
 ): CheckedPermissionHandler {
   return async (request, _invocation, check) => {
     const events = current();
     if (!events) return { kind: "reject" };
-    const table = permissionDecision(request.kind, mode);
+    const table = permissionDecision(request.kind, mode());
     let decision: PermissionDecision = gateDenied || carriesEscalation(request) ? "deny" : table;
     let writeCheck: WriteCheck = "allowed";
     if (request.kind === "write" && decision !== "deny") {
@@ -294,7 +294,10 @@ export function askingPermission(
         writeDiff(request) === undefined
       )
         decision = "deny";
-      else if (request.managedApprovalRequired) decision = "ask";
+      else
+        decision = request.managedApprovalRequired
+          ? "ask"
+          : permissionDecision(request.kind, mode());
     }
     if (request.kind === "read" && decision !== "deny")
       decision = (await readIsAllowed(workspace, request)) ? "pass" : "deny";

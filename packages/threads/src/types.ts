@@ -26,6 +26,7 @@ export interface ThreadDefinition {
   landsIn?: ThreadLanding;
   request?: ThreadRequest;
   pushedHead?: string;
+  /** The operator's own choice; absent leaves it to where the thread works. */
   accessMode?: AccessMode;
 }
 
@@ -352,6 +353,7 @@ export type JournalEntry =
   | { type: "thread.landed"; landsIn: ThreadLanding; request?: ThreadRequest }
   | ({ type: "thread.pushed" } & ThreadPush)
   | { type: "thread.renamed"; title: string }
+  | { type: "thread.access-changed"; accessMode: AccessMode }
   | { type: "thread.discarded"; branch: string }
   | { type: "agent.state"; agent: ThreadAgent }
   | { type: "thread.deleted" }

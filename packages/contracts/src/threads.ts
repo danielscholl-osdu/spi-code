@@ -66,6 +66,8 @@ const threadRequest = z.strictObject({
   requestNumber: z.int().positive(),
   url: z.url({ protocol: /^https$/ }),
 });
+const accessMode = z.enum(["supervised", "auto-accept-edits"]);
+export type AccessMode = z.infer<typeof accessMode>;
 /** `subject`: the id of the row or popover the thread started from, which it then owns. */
 const identity = {
   scope: id,
@@ -74,7 +76,8 @@ const identity = {
   /** The thread this one continues, whose finding its first message carries. */
   parent: id.optional(),
   startedOn: z.literal("upstream").optional(),
-  accessMode: z.enum(["supervised", "auto-accept-edits"]).optional(),
+  /** What the operator chose for the thread's edits; absent leaves it to where the thread works. */
+  accessMode: accessMode.optional(),
 };
 const definition = z.strictObject({
   ...identity,
@@ -172,6 +175,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     opened: z.literal(true).optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.renamed"), title: threadTitle }),
+  z.strictObject({ ...event, type: z.literal("thread.access-changed"), accessMode }),
   z.strictObject({ ...event, type: z.literal("thread.discarded"), branch: id }),
   z.strictObject({ ...event, type: z.literal("agent.state"), agent: ThreadAgentSchema }),
   z.strictObject({
@@ -495,6 +499,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   ),
   envelope("thread.rename", "request", threadId.extend({ title: threadTitle }).strict()),
   envelope("thread.renamed", "response", threadId.extend({ title: id }).strict()),
+  envelope("thread.access", "request", threadId.extend({ accessMode }).strict()),
+  envelope("thread.access-changed", "response", threadId.extend({ accessMode }).strict()),
   envelope("thread.discard", "request", threadId.strict()),
   envelope("thread.discarded", "response", threadId.extend({ discarded }).strict()),
   envelope("thread.sent", "response", threadId.extend({ outcome }).strict()),

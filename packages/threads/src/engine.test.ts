@@ -15,7 +15,7 @@ import type {
   ThreadSummary,
   WorkspacePreparation,
 } from "./index.js";
-import { ThreadEngine } from "./index.js";
+import { accessModeOf, ThreadEngine } from "./index.js";
 
 function harness(
   database = new DatabaseSync(":memory:"),
@@ -1730,6 +1730,46 @@ it("takes back only a message no turn has read", async () => {
       .engine.read(id)
       .messages.map(({ status }) => status),
   ).toEqual(["started", "steered", "cancelled", "cancelled", "cancelled"]);
+  database.close();
+});
+
+it("passes edits on a branch and asks before them anywhere else, until the operator chooses", () => {
+  const landsIn = {
+    target: "fork-main",
+    branch: "spi/retry",
+    baseRef: "refs/remotes/origin/main",
+    worktree: "/workspace/thread",
+    head: "a".repeat(40),
+  } as const;
+  expect(accessModeOf({})).toBe("supervised");
+  expect(accessModeOf({ landsIn: { target: "asking" } })).toBe("supervised");
+  expect(accessModeOf({ landsIn })).toBe("auto-accept-edits");
+  expect(accessModeOf({ landsIn, accessMode: "supervised" })).toBe("supervised");
+});
+
+it("keeps the operator's edit choice across a reopen, once per change, and moves no row for it", () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const { updatedAt, sequence } = engine.read(id);
+  engine.setAccess(id, "supervised");
+  engine.setAccess(id, "supervised");
+  expect(harness(database).engine.read(id)).toMatchObject({
+    thread: { accessMode: "supervised" },
+    sequence: sequence + 1,
+    updatedAt,
+  });
+  engine.setAccess(id, "auto-accept-edits");
+  expect(harness(database).engine.read(id).thread.accessMode).toBe("auto-accept-edits");
+  database.close();
+});
+
+it("can't read a thread whose edit choice is not one it knows", () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  database
+    .prepare("INSERT INTO thread_engine_journal VALUES (?, 2, 1, ?)")
+    .run(id, JSON.stringify({ type: "thread.access-changed", accessMode: "full-access" }));
+  expect(harness(database).engine.list()).toMatchObject([{ id, status: "Can't be read" }]);
   database.close();
 });
 

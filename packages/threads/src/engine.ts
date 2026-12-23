@@ -8,6 +8,7 @@ import { ThreadJournal } from "./journal.js";
 import { type JournalOutputRedactor, journalOutputRedactor } from "./redaction.js";
 import { finishTurn, Timeline } from "./timeline.js";
 import type {
+  AccessMode,
   CardEvent,
   DeliveryMode,
   JournalEntry,
@@ -505,6 +506,13 @@ export class ThreadEngine<Tool> {
     if (!next) throw new Error("A thread needs a title.");
     this.record(id, [{ type: "thread.renamed", title: next }]);
     return next;
+  }
+
+  /** The operator's choice for the thread's edits; it holds from the next one, in a running turn too. */
+  setAccess(id: string, accessMode: AccessMode): void {
+    this.assertOpen();
+    if (this.get(id).summary().thread.accessMode === accessMode) return;
+    this.record(id, [{ type: "thread.access-changed", accessMode }]);
   }
 
   /** Records that the thread's branch is gone and the thread is Asking again. */

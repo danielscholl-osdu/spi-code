@@ -671,6 +671,19 @@ export class ThreadRoutes {
       });
       this.publishThreads?.();
     },
+    "thread.access": (request, send) => {
+      if (request.type !== "thread.access") return;
+      const { threadId, accessMode } = request.payload;
+      this.engine().setAccess(threadId, accessMode);
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.access-changed",
+        payload: { threadId, accessMode },
+      });
+      this.publishThreads?.();
+    },
     "thread.discard": async (request, send) => {
       if (request.type !== "thread.discard") return;
       const { threadId } = request.payload;

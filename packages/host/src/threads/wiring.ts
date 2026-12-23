@@ -19,6 +19,7 @@ import {
 } from "@spi-code/contracts";
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import {
+  accessModeOf,
   createToolOutputRedactor,
   ThreadEngine,
   type ToolOutputRedactor,
@@ -234,6 +235,7 @@ export function openThreadHost(options: ThreadHostOptions) {
               },
               modelRedactor,
               (id, message, report) => engine.reportSandbox(id, message, report),
+              (id) => accessModeOf(engine.read(id).thread),
             ),
         )
         .catch((error: unknown) => {

@@ -663,7 +663,10 @@ describe("Copilot sandbox preflight and proof", () => {
         workingDirectory: paths.worktreePath,
         enableConfigDiscovery: false,
         events: { streaming: true },
-        hooks: { handlers: { onPostToolUse: expect.any(Function) } },
+        hooks: {
+          enableRepositoryHooks: false,
+          handlers: { onPostToolUse: expect.any(Function) },
+        },
       });
       expect(config?.permissions?.sandbox).toEqual(policy);
       const update = runtime.session.rpc.options.update.mock.calls[0]?.[0];
@@ -1514,7 +1517,7 @@ describe("Copilot sandbox preflight and proof", () => {
           async run(_input, events) {
             runtime.onPermissionRequest.mockImplementation(
               askingPermission(paths, () => events, {
-                mode: hostPassed ? "auto-accept-edits" : "supervised",
+                mode: () => (hostPassed ? "auto-accept-edits" : "supervised"),
               }),
             );
             verdicts.resolve(await Promise.all(requests.map(runtime.permission)));

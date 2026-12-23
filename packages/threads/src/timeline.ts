@@ -21,6 +21,7 @@ export class Timeline {
   readonly messages: TimelineMessage[] = [];
   private readonly turns: TimelineTurn[] = [];
   private title: string | undefined;
+  private accessMode: ThreadDefinition["accessMode"];
   private readonly messagesById = new Map<string, TimelineMessage>();
   private readonly recovery: string[] = [];
   private discarded: string | undefined;
@@ -44,6 +45,7 @@ export class Timeline {
 
   constructor(readonly created: EventOf<"thread.created">) {
     this.title = created.thread.title;
+    this.accessMode = created.thread.accessMode;
     this.request = created.thread.request;
     this.pushedHead = created.thread.pushedHead;
     this.sequence = created.sequence;
@@ -65,6 +67,7 @@ export class Timeline {
       thread: {
         ...this.created.thread,
         ...(this.title === undefined ? {} : { title: this.title }),
+        ...(this.accessMode === undefined ? {} : { accessMode: this.accessMode }),
         landsIn: this.landsIn,
         ...(this.request === undefined ? {} : { request: this.request }),
         ...(this.pushedHead === undefined ? {} : { pushedHead: this.pushedHead }),
@@ -149,6 +152,7 @@ export class Timeline {
       event.type !== "thread.unsettled" &&
       event.type !== "thread.seen" &&
       event.type !== "thread.renamed" &&
+      event.type !== "thread.access-changed" &&
       event.type !== "thread.sandbox"
     )
       this.updatedAt = event.at;
@@ -186,6 +190,9 @@ export class Timeline {
         return;
       case "thread.renamed":
         this.title = event.title;
+        return;
+      case "thread.access-changed":
+        this.accessMode = event.accessMode;
         return;
       case "thread.discarded":
         assert(!this.active, "A running thread cannot discard its branch");

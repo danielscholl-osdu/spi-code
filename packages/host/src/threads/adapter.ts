@@ -37,7 +37,6 @@ type Runtime = Pick<
 type Settings = {
   model: string;
   reasoningEffort?: NonNullable<ThreadSessionOptions["reasoningEffort"]>;
-  accessMode: AccessMode;
 };
 export type AskingTurnWorkspace = { cwd: string; sandbox: SandboxWorkspace; reading?: JsonValue };
 type Notice = (message: string, recovery?: ThreadCopilotSession["sandboxRecovery"]) => void;
@@ -127,6 +126,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       message: string,
       report?: "confined",
     ) => void,
+    /** Read at each edit, so a choice the operator makes mid-turn holds from the next one. */
+    private readonly accessMode: (threadId: string) => AccessMode = () => "supervised",
   ) {}
 
   reopen(threadId: string): void {
@@ -148,7 +149,6 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     const settings: Settings = {
       model: message.model ?? "auto",
       ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-      accessMode: input.thread.accessMode ?? "supervised",
     };
     let pendingNotice: string | undefined;
     let confinedNotice = false;
@@ -251,7 +251,6 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       existing?.session.connected &&
       !existing.releasing &&
       existing.instructions === instructions &&
-      existing.settings.accessMode === settings.accessMode &&
       existing.tools.map(({ name }) => name).join() === tools.map(({ name }) => name).join() &&
       JSON.stringify(existing.workspace) === JSON.stringify(workspace)
     ) {
@@ -334,11 +333,11 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       },
       onPermissionRequest: askingPermission(workspace, current, {
         offeredTools,
-        mode: settings.accessMode,
+        mode: () => this.accessMode(threadId),
       }),
       onPermissionDenied: askingPermission(workspace, current, {
         gateDenied: true,
-        mode: settings.accessMode,
+        mode: () => this.accessMode(threadId),
       }),
       sandboxRetry,
       ...(host ? { transient: true as const } : {}),
