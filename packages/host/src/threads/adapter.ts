@@ -11,6 +11,7 @@ import type {
   RuntimeEvents,
   RuntimeStop,
   RuntimeTurn,
+  ThreadAttachment,
   ThreadRuntime,
   ToolOutputRedactor,
 } from "@spi-code/threads";
@@ -68,6 +69,12 @@ function unsupportedSandboxHost(state: CopilotSandboxState): boolean {
   return (
     state.kind === "not-confined" &&
     (state.reason === "unsupported-host" || state.reason === "unsupported-windows-host")
+  );
+}
+
+function promptWith(attachments: readonly ThreadAttachment[] | undefined, prompt: string): string {
+  return [...(attachments ?? []).map(({ name, content }) => `${name}\n${content}`), prompt].join(
+    "\n\n",
   );
 }
 
@@ -425,12 +432,16 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         (async () => {
           const history = await session.getEvents();
           signal.throwIfAborted();
-          const tracker = trackTurn(history, events, finish);
+          const steer = () => {
+            if (signal.aborted || !session.steer) return;
+            for (const { prompt, attachments } of events.takeSteering?.() ?? [])
+              void session
+                .steer(promptWith(attachments, prompt))
+                .catch(() => finish(new Error("Copilot did not take the message you added.")));
+          };
+          const tracker = trackTurn(history, events, finish, steer);
           unsubscribe = session.on(tracker.observe);
-          const prompt = context.attachments
-            .map(({ name, content }) => `${name}\n${content}`)
-            .concat(message.prompt)
-            .join("\n\n");
+          const prompt = promptWith(context.attachments, message.prompt);
           const { messageId, sandbox } = await session.send({ prompt });
           if (signal.aborted) return;
           if (sandbox.kind === "confined" && sandbox.deviations?.includes("drive-enumeration"))

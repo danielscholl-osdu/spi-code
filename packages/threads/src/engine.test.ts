@@ -1657,3 +1657,119 @@ it("unblocks the queue and shutdown when an aborted runtime never settles", asyn
   expect(next.input.signal.aborted).toBe(true);
   database.close();
 });
+
+it("hands a steer message to the running turn once, and holds a next message for the next turn", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const first = engine.send(id, { prompt: "Check it" });
+  const { events, finish } = await turn();
+  const steer = engine.send(id, { prompt: "Only the release branch" }, undefined, "steer");
+  const next = engine.send(id, { prompt: "Then summarise" }, undefined, "next");
+  expect(engine.read(id).messages.map(({ status }) => status)).toEqual([
+    "started",
+    "queued",
+    "queued",
+  ]);
+  events.delta("Looking.");
+  expect(events.takeSteering?.().map(({ prompt }) => prompt)).toEqual(["Only the release branch"]);
+  expect(events.takeSteering?.()).toEqual([]);
+  finish();
+  await expect(Promise.all([first, steer])).resolves.toEqual(["completed", "completed"]);
+  const second = await turn(1);
+  expect(second.input.message.prompt).toBe("Then summarise");
+  second.finish();
+  await next;
+  const types = engine.eventsSince(id, 0).map(({ type }) => type);
+  expect(types.indexOf("assistant.delta")).toBeLessThan(types.indexOf("message.steered"));
+  expect(
+    harness(database)
+      .engine.read(id)
+      .messages.map(({ status }) => status),
+  ).toEqual(["started", "steered", "started"]);
+  database.close();
+});
+
+it("starts the next turn with a steer message no step took", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const first = engine.send(id, { prompt: "Check it" });
+  const steer = engine.send(id, { prompt: "And search" }, undefined, "steer");
+  (await turn()).finish();
+  await first;
+  const second = await turn(1);
+  expect(second.input.message.prompt).toBe("And search");
+  expect(second.events.takeSteering?.()).toEqual([]);
+  second.finish();
+  await expect(steer).resolves.toBe("completed");
+  database.close();
+});
+
+it("takes back only a message no turn has read", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const first = engine.send(id, { prompt: "Check it" });
+  const { events, finish } = await turn();
+  const taken = engine.send(id, { prompt: "Taken" }, undefined, "steer");
+  events.takeSteering?.();
+  const held = engine.send(id, { prompt: "Held" }, undefined, "steer");
+  const [started, steered, queued] = engine.read(id).messages;
+  assert(started && steered && queued);
+  expect(engine.cancelMessage(id, started.id)).toBe(false);
+  expect(engine.cancelMessage(id, steered.id)).toBe(false);
+  expect(engine.cancelMessage(id, queued.id)).toBe(true);
+  expect(engine.cancelMessage(id, queued.id)).toBe(false);
+  await expect(held).resolves.toBe("cancelled");
+  void engine.send(id, { prompt: "One" });
+  void engine.send(id, { prompt: "Two" });
+  expect(engine.cancelQueued(id).map(({ prompt }) => prompt)).toEqual(["One", "Two"]);
+  finish();
+  await Promise.all([first, taken]);
+  expect(engine.isRunning(id)).toBe(false);
+  expect(
+    harness(database)
+      .engine.read(id)
+      .messages.map(({ status }) => status),
+  ).toEqual(["started", "steered", "cancelled", "cancelled", "cancelled"]);
+  database.close();
+});
+
+it("lands inside its own running turn only, renames, and discards back to Asking", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition", title: "First words" });
+  const landsIn = {
+    target: "fork-main",
+    branch: "spi/retry",
+    baseRef: "refs/remotes/origin/main",
+    worktree: "/workspace/thread",
+    head: "a".repeat(40),
+  } as const;
+  const sent = engine.send(id, { prompt: "Fix it" });
+  const { input, finish } = await turn();
+  expect(() => engine.landInTurn(id, "another-turn", landsIn)).toThrow("The turn ended");
+  engine.landInTurn(id, input.turnId, landsIn);
+  expect(() => engine.discard(id, landsIn.branch)).toThrow("Wait for the thread");
+  finish();
+  await sent;
+  expect(() => engine.landInTurn(id, input.turnId, landsIn)).toThrow("The turn ended");
+  expect(engine.rename(id, "  Retry the port ")).toBe("Retry the port");
+  expect(() => engine.rename(id, "  ")).toThrow("A thread needs a title");
+  engine.publish(id, { head: "b".repeat(40), branch: landsIn.branch, remote: "origin" });
+  engine.discard(id, landsIn.branch);
+  const { thread } = harness(database).engine.read(id);
+  expect(thread).toEqual({
+    scope: "partition",
+    title: "Retry the port",
+    landsIn: { target: "asking" },
+  });
+  const after = engine.send(id, { prompt: "Is it there?" });
+  const told = await turn(1);
+  expect(told.input.context.instructions).toContain("discarded branch spi/retry");
+  told.finish();
+  await after;
+  const later = engine.send(id, { prompt: "And now?" });
+  const untold = await turn(2);
+  expect(untold.input.context.instructions).toBe("Scope instructions.");
+  untold.finish();
+  await later;
+  database.close();
+});

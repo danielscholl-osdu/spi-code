@@ -79,6 +79,21 @@ export function parseStatus(text: string): { uncommitted: boolean; untracked: st
   return { uncommitted, untracked };
 }
 
+/** Every path the status names, with a rename's old path; ignored entries are left out. */
+export function parseStatusPaths(text: string): string[] {
+  const fields = text.split("\0");
+  const paths: string[] = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index] ?? "";
+    if (field.length < 4) continue;
+    const code = field.slice(0, 2);
+    const from = /[RC]/u.test(code) ? fields[++index] : undefined;
+    if (code === "!!") continue;
+    paths.push(field.slice(3), ...(from ? [from] : []));
+  }
+  return paths;
+}
+
 /** A regular file at the path, not a link; a display filter, since the sandbox holds the read. */
 async function plainFile(worktree: string, path: string): Promise<boolean> {
   try {

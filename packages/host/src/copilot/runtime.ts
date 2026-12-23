@@ -612,6 +612,7 @@ export class CopilotRuntime {
       abort: thread.abort,
       setModel: thread.setModel,
       send: thread.send,
+      ...(thread.steer ? { steer: thread.steer } : {}),
       release: () => {
         released = true;
         if (options.transient)

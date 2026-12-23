@@ -27,7 +27,7 @@ import {
 } from "@spi-code/contracts";
 import { type ExecOptions, emptyCache, type PhaseStop, RecordingExec } from "@spi-code/core";
 import { type AccessMode, type ThreadDefinition, ThreadEngine } from "@spi-code/threads";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { appStyle, mixedFixtureInput, recordedRoot } from "../../test/watch/snapshot-fixture.js";
 import { repo as syncFork, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
@@ -78,6 +78,7 @@ class RecordedSession {
     messageId: this.messageId,
     sandbox,
   }));
+  readonly steer = vi.fn(async (_prompt: string) => {});
   readonly abort = vi.fn(async () => {});
   readonly release = vi.fn(async () => {
     await Promise.resolve();
@@ -105,6 +106,7 @@ class RecordedSession {
           delete this.listener;
         };
       }) as ThreadCopilotSession["on"],
+      steer: this.steer,
       send: (input) => {
         const pending = this.send(input);
         for (const wake of this.sendWaiters.splice(0)) wake();
@@ -1032,7 +1034,9 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
     head: "b".repeat(40),
   };
   const land = vi.spyOn(ScopeWorkspaces.prototype, "land").mockResolvedValue({ ok: true, landsIn });
-  const rollback = vi.spyOn(ScopeWorkspaces.prototype, "rollbackLanding").mockResolvedValue();
+  const rollback = vi.spyOn(ScopeWorkspaces.prototype, "rollbackLanding").mockResolvedValue({
+    branch: landsIn.branch,
+  });
   const journal = vi.spyOn(ThreadEngine.prototype, "land").mockImplementation(() => {
     throw new Error("Journal write failed");
   });
@@ -4413,4 +4417,230 @@ it("refuses a send whose bytes would differ from the preview, and sends the fres
   session.begin("fresh-turn");
   session.finish("fresh-turn");
   await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+});
+
+describe("a thread that starts its branch from Asking", () => {
+  const head = "a".repeat(40);
+  const landed = () => ({
+    target: "fork-main" as const,
+    branch: "spi/retry-the-port",
+    baseRef: "refs/remotes/origin/main",
+    worktree: join(root, "worktree"),
+    head,
+  });
+  const clone = () => ({
+    kind: "clone" as const,
+    cwd: join(root, "clone"),
+    gitDirectory: join(root, "clone", ".git"),
+    readOnly: true as const,
+  });
+  const spies: { mockRestore(): void }[] = [];
+  function workspaces(copied = true) {
+    const land = vi
+      .spyOn(ScopeWorkspaces.prototype, "land")
+      .mockImplementation(async () => ({ ok: true, landsIn: landed() }));
+    const rollback = vi
+      .spyOn(ScopeWorkspaces.prototype, "rollbackLanding")
+      .mockResolvedValue({ branch: landed().branch });
+    spies.push(
+      land,
+      rollback,
+      vi
+        .spyOn(ScopeWorkspaces.prototype, "prepareThread")
+        .mockImplementation(async (_db, _scope, _threadId, landing, options) => {
+          if (landing && landing.target !== "asking")
+            return {
+              ok: true,
+              workspace: {
+                kind: "worktree",
+                cwd: landing.worktree,
+                gitDirectory: clone().gitDirectory,
+                clonePath: clone().cwd,
+                worktreeId: "fixture",
+                readOnly: false,
+              },
+            };
+          if (copied) return { ok: true, workspace: clone() };
+          const error =
+            "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
+          options?.onPrepare?.({ phase: "started", operation: "clone" });
+          options?.onPrepare?.({ phase: "finished", operation: "clone", error });
+          return { ok: false, operation: "clone", error };
+        }),
+      vi.spyOn(PrivilegedGit.prototype, "head").mockResolvedValue({ ok: true, data: head }),
+    );
+    return { land, rollback };
+  }
+  afterEach(() => {
+    for (const spy of spies.splice(0)) spy.mockRestore();
+  });
+  const ask = async (runtime: CopilotRuntime) => {
+    const first = await connect(runtime);
+    const started = await first.response(
+      first.dispatch("thread.start", { scope: "partition", title: "Retry the port" }),
+    );
+    if (started.type !== "thread.started") throw new Error("Thread did not start");
+    const { threadId } = started.payload;
+    first.dispatch("thread.subscribe", { threadId, fromSequence: 0 });
+    return { ...first, threadId };
+  };
+  const toolNames = (open: ReturnType<typeof recordedRuntime>["open"], call: number) =>
+    open.mock.calls[call]?.[1].tools?.map(({ name }) => name) ?? [];
+
+  it("goes on in the worktree within the same turn, with its history and one message", async () => {
+    const { runtime, sessions, open, order } = recordedRuntime("asking", "worktree");
+    const { land } = workspaces();
+    const port = await ask(runtime);
+    const sent = port.dispatch("thread.send", {
+      threadId: port.threadId,
+      message: { prompt: "Retry the port" },
+    });
+    await port.waitForSend(sessions[0], sent);
+    sessions[0]?.begin("asking");
+    const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
+    const result = await tool?.handler?.({ name: "Retry the port" }, {
+      sessionId: "asking",
+      toolCallId: "branch",
+      toolName: "start_branch",
+      arguments: {},
+    } as never);
+    expect(JSON.stringify(result)).toContain("spi/retry-the-port");
+    expect(land).toHaveBeenCalledWith(
+      database,
+      expect.anything(),
+      port.threadId,
+      { target: "fork-main" },
+      expect.objectContaining({ name: "Retry the port" }),
+    );
+    sessions[0]?.finish("asking");
+    await port.waitForSend(sessions[1], sent);
+    expect(order).toContain("resume asking");
+    expect(open.mock.calls[1]?.[0]).toMatchObject({ worktreePath: landed().worktree });
+    expect(toolNames(open, 1)).not.toContain("start_branch");
+    sessions[1]?.begin("worktree");
+    sessions[1]?.finish("worktree");
+    expect(await port.response(sent)).toMatchObject({ payload: { outcome: "completed" } });
+    const types = port.events().map(({ type }) => type);
+    expect(types.filter((type) => type === "turn.started")).toHaveLength(1);
+    expect(types.filter((type) => type === "message.sent")).toHaveLength(1);
+    expect(types).toContain("thread.landed");
+  });
+
+  it("removes the worktree when the turn was stopped while its branch was starting", async () => {
+    const { runtime, sessions, open } = recordedRuntime("asking");
+    const { land, rollback } = workspaces();
+    const landing = barrier();
+    land.mockImplementation(async () => {
+      await landing.promise;
+      return { ok: true, landsIn: landed() };
+    });
+    const port = await ask(runtime);
+    const sent = port.dispatch("thread.send", {
+      threadId: port.threadId,
+      message: { prompt: "Retry the port" },
+    });
+    await port.waitForSend(sessions[0], sent);
+    sessions[0]?.begin("asking");
+    const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
+    const result = tool?.handler?.({}, {} as never);
+    await port.response(port.dispatch("thread.stop", { threadId: port.threadId }));
+    landing.release();
+    await result;
+    expect(rollback).toHaveBeenCalledWith(database, port.threadId);
+    expect(port.events().some(({ type }) => type === "thread.landed")).toBe(false);
+  });
+
+  it("answers without a folder when the code can't be copied, and says so to Copilot", async () => {
+    const { runtime, sessions, open } = recordedRuntime("asking");
+    workspaces(false);
+    const port = await ask(runtime);
+    const sent = port.dispatch("thread.send", {
+      threadId: port.threadId,
+      message: { prompt: "What does it do?" },
+    });
+    await port.waitForSend(sessions[0], sent);
+    const [workspace, options] = open.mock.calls[0] ?? [];
+    expect(workspace).toEqual({ tempPath: expect.any(String) });
+    expect(options?.systemMessage?.content).toContain("could not copy this repository's code");
+    sessions[0]?.begin("asking");
+    sessions[0]?.finish("asking");
+    await port.response(sent);
+    expect(port.events()).toContainEqual(
+      expect.objectContaining({
+        type: "workspace.finished",
+        failure: "the repository asked for a sign-in and git has none",
+      }),
+    );
+  });
+
+  it("discards an unpushed branch back to Asking and refuses once it was pushed", async () => {
+    const { runtime } = recordedRuntime();
+    const { rollback } = workspaces();
+    const port = await ask(runtime);
+    const { threadId } = port;
+    const discard = () => port.response(port.dispatch("thread.discard", { threadId }));
+    expect(await discard()).toMatchObject({ payload: { discarded: { outcome: "refused" } } });
+    await port.response(
+      port.dispatch("thread.land", { threadId, landsIn: { target: "fork-main" } }),
+    );
+    expect(await discard()).toMatchObject({
+      payload: { discarded: { outcome: "discarded", branch: landed().branch } },
+    });
+    await port.response(
+      port.dispatch("thread.land", { threadId, landsIn: { target: "fork-main" } }),
+    );
+    rollback.mockClear();
+    vi.spyOn(ThreadEngine.prototype, "read").mockImplementationOnce(
+      () => ({ thread: { landsIn: landed(), pushedHead: head } }) as never,
+    );
+    expect(await discard()).toMatchObject({ payload: { discarded: { outcome: "refused" } } });
+    expect(rollback).not.toHaveBeenCalled();
+  });
+});
+
+it("steers the running turn after a tool finishes and returns unread messages on Stop", async () => {
+  const { runtime, sessions } = recordedRuntime("first");
+  const port = await connect(runtime);
+  const { threadId } = port;
+  const sent = port.send({ prompt: "Check it" });
+  const [session] = sessions;
+  await port.waitForSend(session, sent);
+  session?.begin("one");
+  port.dispatch("thread.send", {
+    threadId,
+    message: { prompt: "Only the release branch" },
+    mode: "steer",
+  });
+  await port.waitForEvent((event) => event.type === "message.sent" && event.steer === true);
+  session?.event("tool.execution_start", { toolCallId: "a", toolName: "view", turnId: "one" });
+  expect(session?.steer).not.toHaveBeenCalled();
+  session?.event("tool.execution_complete", { toolCallId: "a", success: true, turnId: "one" });
+  expect(session?.steer).toHaveBeenCalledExactlyOnceWith("Only the release branch");
+  await port.waitForEvent(({ type }) => type === "message.steered");
+  for (const [messageId, content] of [
+    ["reply", "Done."],
+    ["follow-up", "The branch too."],
+  ] as const)
+    session?.event("assistant.message", {
+      messageId,
+      content,
+      originatingMessageId: session.messageId,
+      model: "gpt-fixture",
+    });
+  port.dispatch("thread.send", { threadId, message: { prompt: "And search" }, mode: "steer" });
+  await port.waitForEvent(
+    (event) => event.type === "message.sent" && event.message.prompt === "And search",
+  );
+  expect(await port.response(port.stop())).toMatchObject({
+    type: "thread.stopped",
+    payload: { threadId, unread: ["And search"] },
+  });
+  expect(session?.steer).toHaveBeenCalledOnce();
+  const events = port.events();
+  expect(
+    events.flatMap((event) => (event.type === "assistant.delta" ? [event.text] : [])).join(""),
+  ).toBe("Done.\n\nThe branch too.");
+  expect(events.filter(({ type }) => type === "turn.model")).toEqual([
+    expect.objectContaining({ model: "gpt-fixture" }),
+  ]);
 });

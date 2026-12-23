@@ -126,6 +126,8 @@ export interface ThreadCopilotSession {
     reasoningEffort: ThreadSessionOptions["reasoningEffort"],
   ): Promise<"confirmed" | "not known">;
   send(message: MessageOptions): Promise<{ messageId: string; sandbox: CopilotSandboxState }>;
+  /** Adds to the run in flight, under the confinement that run already has. */
+  steer?(prompt: string): Promise<void>;
   release(): Promise<void>;
 }
 
@@ -996,6 +998,10 @@ export async function openSandboxedThread(
         const messageId = await session.send(message);
         return { messageId, sandbox: currentState() };
       });
+    },
+    async steer(prompt) {
+      if (!active()) throw new Error("Reopen the Copilot session before sending.");
+      await session.send({ prompt, mode: "immediate" });
     },
     release() {
       if (options.transient) return disconnect();

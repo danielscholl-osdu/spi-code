@@ -1070,6 +1070,20 @@ export class PrivilegedGit {
     );
   }
 
+  /** Drops a managed clone's local branch, only while it is where it was last read. */
+  async deleteBranch(
+    clone: string,
+    branch: string,
+    head: string,
+    options: GitOptions = {},
+  ): Promise<ExecResult<string>> {
+    return this.#run(
+      { clone },
+      ["update-ref", "-d", `refs/heads/${branchName(branch)}`, revision(head)],
+      options,
+    );
+  }
+
   /** Includes ignored and untracked entries, for the operator's delete confirmation. */
   async statusAll(target: WorktreeTarget, options: GitOptions = {}): Promise<ExecResult<string>> {
     return this.#run(

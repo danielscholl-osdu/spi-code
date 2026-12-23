@@ -18,7 +18,13 @@ import {
   type ThreadRollouts,
 } from "@spi-code/contracts";
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
-import { createToolOutputRedactor, ThreadEngine, type ToolOutputRedactor } from "@spi-code/threads";
+import {
+  createToolOutputRedactor,
+  ThreadEngine,
+  type ToolOutputRedactor,
+  type TurnRequest,
+  type WorkspacePreparation,
+} from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
 import { failedJob, phaseControl } from "../cards/phase-controls.js";
@@ -53,6 +59,7 @@ import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
 import { readRolloutJobLog, rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
+import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
 import {
@@ -100,6 +107,21 @@ export interface ThreadHostOptions {
   onThreadsChanged?: () => void;
   onRolloutSending?: (active: boolean) => void;
   copilotReady?: () => boolean;
+}
+
+export type DiscardOutcome =
+  | { outcome: "discarded"; branch: string }
+  | { outcome: "refused" | "failed"; reason: string };
+
+/** Why there is no copy of the code, in words; git's own first line when the cause is not known. */
+export function copyFailure(error: string): string {
+  if (/could not read Username|Authentication failed|terminal prompts disabled/iu.test(error))
+    return "the repository asked for a sign-in and git has none";
+  if (/Repository not found|Permission .*denied|\b403\b/iu.test(error))
+    return "git's sign-in can't read the repository";
+  if (/Could not resolve host|Failed to connect|unable to access|timed out/iu.test(error))
+    return "git could not reach the repository";
+  return (error.split("\n").find((line) => line.trim()) ?? "git failed").trim().slice(0, 200);
 }
 
 const reason = (error: unknown, fallback: string) =>
@@ -226,79 +248,147 @@ export function openThreadHost(options: ThreadHostOptions) {
       spiGuideTool(),
     ];
     const turnTools = spiToolProvider(tools, (thread) => [
+      ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...offerCardTools(thread),
       ...rolloutToolOffers(thread, rolloutTools),
     ]);
     let engine: ThreadEngine<Tool>;
+    const scopeFor = (id: string) => {
+      const scope = scopes.lookup(engine.read(id).thread.scope);
+      if (!scope) throw new Error("Thread scope is unavailable.");
+      return scope;
+    };
+    const startBranch: StartBranch = async ({ threadId, turnId, signal }, name) => {
+      const git = await options.git();
+      workspaces ??= options.workspaces(git);
+      const scope = scopeFor(threadId);
+      const result = await workspaces.land(
+        db,
+        scope,
+        threadId,
+        { target: "fork-main" },
+        { signal, name: name ?? engine.read(threadId).thread.title },
+      );
+      if (!result.ok) throw new Error(chipRedactor.text(result.error));
+      try {
+        engine.landInTurn(threadId, turnId, result.landsIn);
+      } catch (error) {
+        await workspaces.rollbackLanding(db, threadId);
+        throw error;
+      }
+      branched.add(turnId);
+      options.onThreadsChanged?.();
+      return result.landsIn;
+    };
     const phasesEnabled = options.env.SPI_CODE_ROLLOUT_PHASES === "1";
-    engine = new ThreadEngine<Tool>(db, {
-      runtime: { run: async (input, events) => (await getAdapter()).run(input, events) },
-      workspace: {
-        async resolve(
-          { threadId, thread, signal, host },
-          preparation,
-        ): Promise<AskingTurnWorkspace> {
-          const scope = scopes.lookup(thread.scope);
-          if (!scope) throw new Error("Thread scope is unavailable.");
-          const git = await options.git();
-          workspaces ??= options.workspaces(git);
-          const landsIn = host ? undefined : thread.landsIn;
-          const prepared = await workspaces.prepareThread(db, scope, threadId, landsIn, {
-            signal,
-            onPrepare: ({ phase, operation }) =>
-              phase === "started" ? preparation.started(operation) : preparation.finished(),
-          });
-          if (!prepared.ok) throw new Error(prepared.error);
-          signal.throwIfAborted();
-          const temp = join(await git.dataRoot(), "thread-temp", threadId);
-          await mkdir(temp, { recursive: true, mode: 0o700 });
-          const tempPath = await realpath(temp);
-          if (prepared.workspace.kind === "program")
-            return { cwd: tempPath, sandbox: { tempPath } };
-          const { cwd } = prepared.workspace;
-          const isWorktree = prepared.workspace.kind === "worktree";
-          const target = isWorktree
+    /** Why a turn has no copy of its repository, by turn id. */
+    const notCopied = new Map<string, string>();
+    const resolveWorkspace = async (
+      { threadId, turnId, thread, signal, host }: TurnRequest,
+      preparation: WorkspacePreparation,
+    ): Promise<AskingTurnWorkspace> => {
+      const scope = scopes.lookup(thread.scope);
+      if (!scope) throw new Error("Thread scope is unavailable.");
+      const git = await options.git();
+      workspaces ??= options.workspaces(git);
+      const landsIn = host ? undefined : thread.landsIn;
+      const prepared = await workspaces.prepareThread(db, scope, threadId, landsIn, {
+        signal,
+        onPrepare: ({ phase, operation, error }) =>
+          phase === "started"
+            ? preparation.started(operation)
+            : preparation.finished(error && copyFailure(error)),
+      });
+      signal.throwIfAborted();
+      const asking = !host && (!landsIn || landsIn.target === "asking");
+      if (!prepared.ok) {
+        if (!asking) throw new Error(prepared.error);
+        notCopied.set(turnId, copyFailure(prepared.error));
+      }
+      const temp = join(await git.dataRoot(), "thread-temp", threadId);
+      await mkdir(temp, { recursive: true, mode: 0o700 });
+      const tempPath = await realpath(temp);
+      if (!prepared.ok || prepared.workspace.kind === "program")
+        return { cwd: tempPath, sandbox: { tempPath } };
+      const { cwd } = prepared.workspace;
+      const isWorktree = prepared.workspace.kind === "worktree";
+      const target = isWorktree
+        ? {
+            clone: prepared.workspace.clonePath,
+            worktree: {
+              id: prepared.workspace.worktreeId,
+              cwd,
+            },
+          }
+        : { clone: cwd };
+      const head = await git.head(target, { signal });
+      const sha = head.ok ? head.data.trim() : "";
+      return {
+        cwd,
+        sandbox: {
+          clonePath: isWorktree ? prepared.workspace.clonePath : cwd,
+          ...(isWorktree ? { worktreePath: cwd } : {}),
+          tempPath,
+        },
+        reading: {
+          head: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sha) ? sha : "not known",
+          ...(!isWorktree && prepared.workspace.fetchError
             ? {
-                clone: prepared.workspace.clonePath,
-                worktree: {
-                  id: prepared.workspace.worktreeId,
-                  cwd,
+                fetch: {
+                  state: "not fetched",
+                  ...prepared.workspace.fetchError,
                 },
               }
-            : { clone: cwd };
-          const head = await git.head(target, { signal });
-          const sha = head.ok ? head.data.trim() : "";
-          return {
-            cwd,
-            sandbox: {
-              clonePath: isWorktree ? prepared.workspace.clonePath : cwd,
-              ...(isWorktree ? { worktreePath: cwd } : {}),
-              tempPath,
-            },
-            reading: {
-              head: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sha) ? sha : "not known",
-              ...(!isWorktree && prepared.workspace.fetchError
-                ? {
-                    fetch: {
-                      state: "not fetched",
-                      ...prepared.workspace.fetchError,
-                    },
-                  }
-                : { fetch: { state: "fetched" } }),
-            },
-          };
+            : { fetch: { state: "fetched" } }),
+        },
+      };
+    };
+    const context = threadContext({
+      scopes,
+      tools: turnTools.describe,
+      redactor: chipRedactor,
+      notCopied: (turnId) => {
+        const failure = notCopied.get(turnId);
+        notCopied.delete(turnId);
+        return failure;
+      },
+      hostFacts: (thread, threadId) => {
+        if (!rolloutTools.enabled() || thread.scope !== "template" || !thread.rollout) return;
+        const facts = rolloutHostFacts(engine.eventsSince(threadId, 0));
+        if (facts.length) return JSON.stringify(facts);
+      },
+    });
+    /** The turns in which Copilot started the thread's branch, which go on in its worktree. */
+    const branched = new Set<string>();
+    engine = new ThreadEngine<Tool>(db, {
+      runtime: {
+        run: async (input, events) => {
+          const runtime = await getAdapter();
+          try {
+            const stopped = await runtime.run(input, events);
+            if (stopped || !branched.has(input.turnId)) return stopped;
+            input.signal.throwIfAborted();
+            const request = {
+              ...input,
+              thread: engine.read(input.threadId).thread,
+              message: { ...input.message, prompt: CONTINUE_ON_BRANCH, attachments: [] },
+            };
+            return await runtime.run(
+              {
+                ...request,
+                workspace: await resolveWorkspace(request, { started() {}, finished() {} }),
+                context: context.prepare(request),
+                tools: turnTools.offer(request),
+              },
+              events,
+            );
+          } finally {
+            branched.delete(input.turnId);
+          }
         },
       },
-      context: threadContext({
-        scopes,
-        tools: turnTools.describe,
-        redactor: chipRedactor,
-        hostFacts: (thread, threadId) => {
-          if (!rolloutTools.enabled() || thread.scope !== "template" || !thread.rollout) return;
-          const facts = rolloutHostFacts(engine.eventsSince(threadId, 0));
-          if (facts.length) return JSON.stringify(facts);
-        },
-      }),
+      workspace: { resolve: resolveWorkspace },
+      context,
       tools: turnTools,
       redactor: {
         text: (value) => profiles.journal.text(value),
@@ -731,11 +821,6 @@ export function openThreadHost(options: ThreadHostOptions) {
       60 * 60 * 1000,
     );
     settlement.unref();
-    const scopeFor = (id: string) => {
-      const scope = scopes.lookup(engine.read(id).thread.scope);
-      if (!scope) throw new Error("Thread scope is unavailable.");
-      return scope;
-    };
     /** The thread's own worktree and the commit its branch was cut from; undefined while Asking. */
     const worktreeOf = async (id: string) => {
       const { landsIn } = engine.read(id).thread;
@@ -827,6 +912,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         displayedHead: string,
         observedHead: string | null,
         githubConfirmation?: string,
+        title?: string,
       ) => {
         if (engine.isRunning(id))
           return {
@@ -855,17 +941,23 @@ export function openThreadHost(options: ThreadHostOptions) {
               at.git,
               at.target,
               id,
-              summary.thread.title,
+              title ?? summary.thread.title,
               summary.thread.landsIn.head,
               displayedHead,
               observedHead,
               prepared,
               forgeCwd,
               githubConfirmation,
+              title ? { message: title, identity } : undefined,
             );
             if (result.pushedHead) {
+              const { remote } = prepared.publication;
               engine.publish(id, {
                 head: result.pushedHead,
+                branch: prepared.publication.branch,
+                ...(remote === "origin" ? { remote } : {}),
+                ...(remote === "operator" ? { remote: "operator-fork" as const } : {}),
+                ...(result.opened ? { opened: result.opened } : {}),
                 ...(result.request ? { request: result.request } : {}),
               });
               options.onThreadsChanged?.();
@@ -1124,7 +1216,9 @@ export function openThreadHost(options: ThreadHostOptions) {
         return engine.transition(id, async () => {
           const git = await options.git();
           workspaces ??= options.workspaces(git);
-          const result = await workspaces.land(db, scopeFor(id), id, request);
+          const result = await workspaces.land(db, scopeFor(id), id, request, {
+            name: engine.read(id).thread.title,
+          });
           if (!result.ok) return result;
           try {
             const scope = scopeFor(id);
@@ -1139,6 +1233,28 @@ export function openThreadHost(options: ThreadHostOptions) {
           }
           return result;
         });
+      },
+      discard: async (id: string): Promise<DiscardOutcome> => {
+        try {
+          return await engine.transition(id, async (): Promise<DiscardOutcome> => {
+            const { landsIn, pushedHead } = engine.read(id).thread;
+            if (!landsIn || landsIn.target === "asking")
+              return { outcome: "refused", reason: "The thread has no branch to discard." };
+            if (pushedHead)
+              return {
+                outcome: "refused",
+                reason: "The branch was pushed. Close its request on its forge instead.",
+              };
+            const git = await options.git();
+            workspaces ??= options.workspaces(git);
+            const { branch } = await workspaces.rollbackLanding(db, id);
+            engine.discard(id, branch);
+            options.onThreadsChanged?.();
+            return { outcome: "discarded", branch };
+          });
+        } catch (error) {
+          return { outcome: "failed", reason: chipRedactor.text(reason(error, "Git failed.")) };
+        }
       },
       delete: async (id: string) => {
         return engine.transition(id, async () => {

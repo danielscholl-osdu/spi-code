@@ -8,6 +8,7 @@ export function trackTurn(
   history: readonly SessionEvent[],
   events: RuntimeEvents,
   finish: (result?: Error | RuntimeStop) => void,
+  onStep: () => void = () => {},
 ) {
   const oldCalls = new Set(
     history.flatMap((event) =>
@@ -23,7 +24,16 @@ export function trackTurn(
   let consumed = false;
   let ended = false;
   let aborted = false;
+  /** The message whose text came last, with no tool since. */
+  let writing: string | undefined;
   let refusal: "awaiting-reply" | "answered" | undefined;
+
+  function write(id: string, text: string) {
+    if (!text) return;
+    if (writing !== undefined && writing !== id) events.delta("\n\n");
+    writing = id;
+    events.delta(text);
+  }
 
   function observe(event: SessionEvent) {
     if (event.agentId) return;
@@ -58,25 +68,27 @@ export function trackTurn(
       case "assistant.message_delta":
         if (!ended && replies.has(event.data.messageId)) {
           streamed.add(event.data.messageId);
-          events.delta(event.data.deltaContent);
+          write(event.data.messageId, event.data.deltaContent);
         }
         break;
       case "assistant.message":
         if (event.data.originatingMessageId === messageId) {
           consumed = true;
+          if (event.data.model) events.model?.(event.data.model);
           if (
             refusal === "awaiting-reply" &&
             event.data.content.trim() &&
             !event.data.toolRequests?.length
           )
             refusal = "answered";
-          if (!streamed.has(event.data.messageId)) events.delta(event.data.content);
+          if (!streamed.has(event.data.messageId)) write(event.data.messageId, event.data.content);
         }
         break;
       case "tool.execution_start": {
         const { arguments: args, toolCallId, toolName, turnId: owner } = event.data;
         if (!owner || owner !== turnId || ended || oldCalls.has(toolCallId)) break;
         calls.set(toolCallId, owner);
+        writing = undefined;
         events.toolStarted({
           callId: toolCallId,
           name: toolName,
@@ -102,6 +114,7 @@ export function trackTurn(
           outcome: success ? "completed" : "failed",
           result: output,
         });
+        onStep();
         break;
       }
       case "assistant.turn_end":

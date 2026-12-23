@@ -503,7 +503,7 @@ export class ThreadRoutes {
       if (request.type !== "thread.send") return;
       let recorded = false;
       try {
-        const { threadId, message } = request.payload;
+        const { threadId, message, mode } = request.payload;
         const previewed = (message.attachments ?? []).filter(({ name, content }) => {
           const id = name.startsWith(CHIP_ATTACHMENT_PREFIX)
             ? name.slice(CHIP_ATTACHMENT_PREFIX.length)
@@ -529,6 +529,7 @@ export class ThreadRoutes {
           () => {
             recorded = true;
           },
+          mode,
         );
         send({
           version: PROTOCOL_VERSION,
@@ -610,7 +611,7 @@ export class ThreadRoutes {
     },
     "thread.publish": async (request, send) => {
       if (request.type !== "thread.publish") return;
-      const { threadId, head, observedHead, githubConfirmation } = request.payload;
+      const { threadId, head, observedHead, githubConfirmation, title } = request.payload;
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -618,19 +619,67 @@ export class ThreadRoutes {
         type: "thread.published",
         payload: {
           threadId,
-          publication: await this.open().publish(threadId, head, observedHead, githubConfirmation),
+          publication: await this.open().publish(
+            threadId,
+            head,
+            observedHead,
+            githubConfirmation,
+            title,
+          ),
         },
       });
     },
     "thread.stop": async (request, send) => {
       if (request.type !== "thread.stop") return;
-      await this.engine().stop(request.payload.threadId);
+      const { threadId } = request.payload;
+      const unread = this.engine()
+        .cancelQueued(threadId)
+        .map(({ prompt }) => prompt);
+      await this.engine().stop(threadId);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
         kind: "response",
         type: "thread.stopped",
-        payload: request.payload,
+        payload: { threadId, ...(unread.length ? { unread } : {}) },
+      });
+    },
+    "thread.cancel-message": (request, send) => {
+      if (request.type !== "thread.cancel-message") return;
+      const { threadId, messageId } = request.payload;
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.message-cancelled",
+        payload: {
+          threadId,
+          messageId,
+          cancelled: this.engine().cancelMessage(threadId, messageId),
+        },
+      });
+    },
+    "thread.rename": (request, send) => {
+      if (request.type !== "thread.rename") return;
+      const { threadId, title } = request.payload;
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.renamed",
+        payload: { threadId, title: this.engine().rename(threadId, title) },
+      });
+      this.publishThreads?.();
+    },
+    "thread.discard": async (request, send) => {
+      if (request.type !== "thread.discard") return;
+      const { threadId } = request.payload;
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.discarded",
+        payload: { threadId, discarded: await this.open().discard(threadId) },
       });
     },
     "thread.settle": async (request, send) => {

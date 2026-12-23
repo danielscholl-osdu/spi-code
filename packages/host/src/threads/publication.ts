@@ -4,11 +4,11 @@
 import type { Message } from "@spi-code/contracts";
 import type { Exec, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition, ThreadLanding, ThreadRequest } from "@spi-code/threads";
-import type { PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
+import type { CommitIdentity, PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
 import type { RepositoryScope, Scope } from "../scopes/registry.js";
-import { type ChangesGit, readChanges } from "./changes.js";
+import { type CommitGit, commitChanges, parseStatusPaths, readChanges } from "./changes.js";
 
-export type PublicationGit = ChangesGit &
+export type PublicationGit = CommitGit &
   Pick<PrivilegedGit, "addRemote" | "changedPaths" | "push" | "remoteHead">;
 
 type Publication = Extract<
@@ -91,6 +91,15 @@ function githubConfirmationReason(
   return expected.kind === "request"
     ? `This push changes .github/. Type request number ${expected.value} to confirm.`
     : `This push changes .github/. New requests have no number yet; type target branch ${expected.value} to confirm.`;
+}
+
+/** The first `.github/` path the worktree changes and no commit holds yet. */
+async function uncommittedGitHubPath(
+  git: Pick<PublicationGit, "statusAll">,
+  target: WorktreeTarget,
+): Promise<ExecResult<string | undefined>> {
+  const status = await git.statusAll(target);
+  return status.ok ? { ok: true, data: parseStatusPaths(status.data).find(isGitHubPath) } : status;
 }
 
 export function requestFromLanding(
@@ -629,7 +638,7 @@ async function existingRequest(
 
 /** Reads the remote head and pushed range into the publication the Thread tab last showed. */
 export async function observePublication(
-  git: Pick<PublicationGit, "changedPaths" | "head" | "remoteHead">,
+  git: Pick<PublicationGit, "changedPaths" | "head" | "remoteHead" | "statusAll">,
   target: WorktreeTarget,
   prepared: PreparedPublication,
   baseHead: string,
@@ -670,13 +679,18 @@ export async function observePublication(
       state: "not read",
       reason: `The pushed range was not read. ${resultError(changed, "Git failed.")}`,
     };
-  const githubConfirmation = changed.data.some(isGitHubPath)
-    ? githubConfirmationFor(prepared)
-    : undefined;
+  const uncommitted = await uncommittedGitHubPath(git, target);
+  if (!uncommitted.ok)
+    return { state: "not read", reason: `The worktree was not read. ${uncommitted.error}` };
+  const guardedPath = changed.data.find(isGitHubPath) ?? uncommitted.data;
   return {
     ...prepared.publication,
     observedHead: observed.data,
-    ...(githubConfirmation ? { githubConfirmation } : {}),
+    repository: prepared.repository,
+    ...(prepared.publication.remote === "operator"
+      ? { pushRepository: prepared.sourceRepository }
+      : {}),
+    ...(guardedPath ? { githubConfirmation: githubConfirmationFor(prepared), guardedPath } : {}),
   };
 }
 
@@ -704,10 +718,12 @@ export async function publishChanges(
   prepared: Extract<PreparedPublication, { ok: true }>,
   forgeCwd: string,
   githubConfirmation?: string,
+  commit?: { message: string; identity: () => Promise<CommitIdentity | undefined> },
 ): Promise<{
   publication: PublicationOutcome;
   request?: ThreadRequest;
   pushedHead?: string;
+  opened?: true;
 }> {
   const { publication } = prepared;
   if (protectedBranch(publication.branch, prepared.base))
@@ -736,14 +752,14 @@ export async function publishChanges(
         reason: "The branch head moved since the Thread tab read it. Refresh before publishing.",
       },
     };
-  if (changes.uncommitted)
+  if (changes.uncommitted && !commit)
     return {
       publication: {
         outcome: "refused",
         reason: "Commit the worktree before pushing it.",
       },
     };
-  if (changes.ahead === 0)
+  if (changes.ahead === 0 && !changes.uncommitted)
     return { publication: { outcome: "refused", reason: "There is no commit to push." } };
   if (prepared.remoteUrl) {
     const added = await git.addRemote(target, publication.remote, prepared.remoteUrl);
@@ -755,6 +771,7 @@ export async function publishChanges(
     return {
       publication: {
         outcome: "refused",
+        code: "moved",
         reason:
           displayedRemoteHead !== null && observed.data === null
             ? "The remote branch was deleted since the Thread tab read it. Update it before pushing."
@@ -769,7 +786,9 @@ export async function publishChanges(
     };
   const changed = await git.changedPaths(target, rangeBase, displayedHead);
   if (!changed.ok) return { publication: gitOutcome(changed, "Reading the pushed range") };
-  if (changed.data.some(isGitHubPath)) {
+  const uncommitted = await uncommittedGitHubPath(git, target);
+  if (!uncommitted.ok) return { publication: gitOutcome(uncommitted, "Reading the worktree") };
+  if (changed.data.some(isGitHubPath) || uncommitted.data) {
     const expected = githubConfirmationFor(prepared);
     if (githubConfirmation?.trim() !== expected.value) {
       return {
@@ -780,9 +799,30 @@ export async function publishChanges(
       };
     }
   }
+  let head = displayedHead;
+  if (changes.uncommitted && commit) {
+    const operator = await commit.identity();
+    if (!operator)
+      return {
+        publication: {
+          outcome: "refused",
+          reason: "Set user.name and user.email in your git config to commit.",
+        },
+      };
+    const committed = await commitChanges(git, target, commit.message, operator);
+    if (committed.outcome !== "committed") return { publication: committed };
+    head = committed.head;
+    const guarded = await git.changedPaths(target, rangeBase, head);
+    if (!guarded.ok) return { publication: gitOutcome(guarded, "Reading the pushed range") };
+    const expected = githubConfirmationFor(prepared);
+    if (guarded.data.some(isGitHubPath) && githubConfirmation?.trim() !== expected.value)
+      return {
+        publication: { outcome: "refused", reason: githubConfirmationReason(expected) },
+      };
+  }
   const pushed = await git.push(target, {
     remote: publication.remote,
-    source: displayedHead,
+    source: head,
     destination: `refs/heads/${publication.branch}`,
     expectedHead: observed.data,
   });
@@ -797,10 +837,10 @@ export async function publishChanges(
     return {
       publication: {
         outcome: "pushed",
-        head: displayedHead,
+        head,
         ...(prepared.request ? { request: prepared.request } : {}),
       },
-      pushedHead: displayedHead,
+      pushedHead: head,
       ...(prepared.request ? { request: prepared.request } : {}),
     };
   }
@@ -813,17 +853,17 @@ export async function publishChanges(
         outcome: "not known",
         reason: existing.reason,
       },
-      pushedHead: displayedHead,
+      pushedHead: head,
     };
   if (existing.request)
     return {
       publication: {
         outcome: "published",
-        head: displayedHead,
+        head,
         request: existing.request,
       },
       request: existing.request,
-      pushedHead: displayedHead,
+      pushedHead: head,
     };
   const created =
     publication.opens === "pull-request"
@@ -871,7 +911,7 @@ export async function publishChanges(
   if (!created.ok)
     return {
       publication: gitOutcome(created, "Opening the draft request"),
-      pushedHead: displayedHead,
+      pushedHead: head,
     };
   const request = parsedRequest(created.data, publication.opens, prepared);
   if (!request)
@@ -881,11 +921,12 @@ export async function publishChanges(
         reason:
           "The branch was pushed, but the request URL was not returned. Read the forge before opening another request.",
       },
-      pushedHead: displayedHead,
+      pushedHead: head,
     };
   return {
-    publication: { outcome: "published", head: displayedHead, request },
+    publication: { outcome: "published", head, request },
     request,
-    pushedHead: displayedHead,
+    pushedHead: head,
+    opened: true,
   };
 }

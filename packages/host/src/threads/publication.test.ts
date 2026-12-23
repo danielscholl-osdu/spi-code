@@ -26,6 +26,7 @@ const execFileAsync = promisify(execFile);
 const BASE = "1".repeat(40);
 const OBSERVED = "2".repeat(40);
 const HEAD = "3".repeat(40);
+const COMMITTED = "c".repeat(40);
 const TOKEN = "fixture-glab-secret";
 const GITHUB = "Azure/osdu-spi-partition";
 const GITLAB = "osdu/platform/system/partition";
@@ -247,28 +248,41 @@ function runner({
   pushResult = { ok: true, data: "pushed" },
   paths = [],
   changedPathsError,
+  status = "",
+  committedPaths,
 }: {
   remote?: string | null;
   pushResult?: PushResult;
   paths?: string[];
   changedPathsError?: string;
+  /** The worktree's porcelain status until it is committed. */
+  status?: string;
+  /** What the range to the new commit changes. */
+  committedPaths?: string[];
 } = {}) {
   const calls = {
     remote: [] as { remote: string; url: string }[],
     push: [] as Parameters<PrivilegedGit["push"]>[1][],
     ranges: [] as { from: string; to: string }[],
+    commits: [] as string[],
   };
+  const committed = () => calls.commits.length > 0;
   const git: PublicationGit = {
-    statusAll: async () => ({ ok: true, data: "" }),
+    statusAll: async () => ({ ok: true, data: committed() ? "" : status }),
     numstat: async () => ({ ok: true, data: "" }),
     ahead: async () => ({ ok: true, data: "1\n" }),
-    head: async () => ({ ok: true, data: `${HEAD}\n` }),
+    head: async () => ({ ok: true, data: `${committed() ? COMMITTED : HEAD}\n` }),
     hashFiles: async () => {
       throw new Error("No new file should be read");
     },
     blob: async () => ({ ok: true, data: "" }),
     diff: async () => ({ ok: true, data: "" }),
     diffBlob: async () => ({ ok: true, data: "" }),
+    add: async () => ({ ok: true, data: "", afterExit: "not-known" }),
+    commit: async (_target, message) => {
+      calls.commits.push(message);
+      return { ok: true, data: "", afterExit: "not-known" };
+    },
     addRemote: async (_target, remoteName, url) => {
       calls.remote.push({ remote: remoteName, url });
       return { ok: true, data: url };
@@ -277,7 +291,7 @@ function runner({
       calls.ranges.push({ from, to });
       return changedPathsError
         ? { ok: false, error: changedPathsError, code: 128 }
-        : { ok: true, data: paths };
+        : { ok: true, data: to === COMMITTED ? (committedPaths ?? paths) : paths };
     },
     remoteHead: async () => ({ ok: true, data: remote }),
     push: async (_target, request) => {
@@ -762,6 +776,7 @@ describe("publication gates", () => {
     await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
       ...prepared.publication,
       observedHead: OBSERVED,
+      repository: prepared.repository,
     });
     await publishChanges(
       exec,
@@ -1074,7 +1089,9 @@ describe(".github/ push gate", () => {
     await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
       ...prepared.publication,
       observedHead: OBSERVED,
+      repository: prepared.repository,
       githubConfirmation: { kind: "request", value: "8" },
+      guardedPath: ".github/workflows/validate.yml",
     });
     expect(calls.ranges.at(-1)).toEqual({ from: OBSERVED, to: HEAD });
 
@@ -1201,7 +1218,9 @@ describe(".github/ push gate", () => {
       await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
         ...prepared.publication,
         observedHead: null,
+        repository: prepared.repository,
         githubConfirmation: { kind: "branch", value: expectedBranch },
+        guardedPath: ".github/workflows/cascade.yml",
       });
       expect(calls.ranges.at(-1)).toEqual({ from: BASE, to: HEAD });
 
@@ -1260,7 +1279,11 @@ describe(".github/ push gate", () => {
     });
 
     const observed = await observePublication(git, gitTarget(), prepared, BASE);
-    expect(observed).toEqual({ ...prepared.publication, observedHead: null });
+    expect(observed).toEqual({
+      ...prepared.publication,
+      observedHead: null,
+      repository: prepared.repository,
+    });
     expect(observed).not.toHaveProperty("githubConfirmation");
 
     await expect(
@@ -1545,4 +1568,80 @@ describe(".github/ push gate", () => {
       data: gitlinkHead,
     });
   }, 60_000);
+});
+
+describe("Push with uncommitted work", () => {
+  const operator = { name: "Operator", email: "operator@example.com" };
+  const publish = async (
+    options: Parameters<typeof runner>[0],
+    confirmation?: string,
+    identity: () => Promise<typeof operator | undefined> = async () => operator,
+  ) => {
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const exec = forge("direct");
+    const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    const { git, calls } = runner(options);
+    const observed = await observePublication(git, gitTarget(), prepared, BASE);
+    const result = await publishChanges(
+      exec,
+      git,
+      gitTarget(),
+      "thread-1",
+      "fix: retry the port",
+      BASE,
+      HEAD,
+      null,
+      prepared,
+      forgeCwd,
+      confirmation,
+      { message: "fix: retry the port", identity },
+    );
+    return { observed, result, calls };
+  };
+
+  it("commits it under the request's title and pushes the new commit", async () => {
+    const { result, calls } = await publish({ status: " M src/app.ts\0" });
+    expect(calls.commits).toEqual(["fix: retry the port"]);
+    expect(calls.push).toEqual([expect.objectContaining({ source: COMMITTED })]);
+    expect(result).toMatchObject({
+      publication: { outcome: "published", head: COMMITTED },
+      pushedHead: COMMITTED,
+      opened: true,
+    });
+  });
+
+  it("asks before it commits a .github/ change, including a renamed one", async () => {
+    const status = "R  src/build.yml\0.github/workflows/build.yml\0";
+    const { observed, result, calls } = await publish({ status });
+    expect(observed).toMatchObject({
+      githubConfirmation: { kind: "branch", value: "main" },
+      guardedPath: ".github/workflows/build.yml",
+    });
+    expect(result.publication).toMatchObject({ outcome: "refused" });
+    expect(calls.commits).toEqual([]);
+    expect(calls.push).toEqual([]);
+    expect((await publish({ status }, "main")).calls.push).toHaveLength(1);
+  });
+
+  it("pushes nothing when the commit turns out to hold a .github/ change", async () => {
+    const { result, calls } = await publish({
+      status: " M src/app.ts\0",
+      committedPaths: [".github/CODEOWNERS"],
+    });
+    expect(result.publication).toMatchObject({ outcome: "refused" });
+    expect(calls.push).toEqual([]);
+  });
+
+  it("commits nothing without the operator's identity or when the remote moved", async () => {
+    const unnamed = await publish({ status: " M src/app.ts\0" }, undefined, async () => undefined);
+    expect(unnamed.result.publication).toMatchObject({ outcome: "refused" });
+    const moved = await publish({ status: " M src/app.ts\0", remote: OBSERVED });
+    expect(moved.result.publication).toMatchObject({ outcome: "refused", code: "moved" });
+    for (const { calls } of [unnamed, moved]) {
+      expect(calls.commits).toEqual([]);
+      expect(calls.push).toEqual([]);
+    }
+  });
 });

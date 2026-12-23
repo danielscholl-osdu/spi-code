@@ -16,29 +16,46 @@ export interface ThreadContextOptions {
     | readonly OfferedTool[]
     | ((thread: TurnRequest["thread"], host?: true) => readonly OfferedTool[]);
   readonly redactor: Pick<ToolOutputRedactor, "text">;
+  /** Why this turn has no copy of its repository. */
+  readonly notCopied?: (turnId: string) => string | undefined;
   readonly hostFacts?: (thread: TurnRequest["thread"], threadId: string) => string | undefined;
 }
 
 /** The engine's context seam: scope instructions, and the chips the message snapshotted when sent. */
-export function threadContext({ scopes, tools, redactor, hostFacts }: ThreadContextOptions) {
+export function threadContext({
+  scopes,
+  tools,
+  redactor,
+  hostFacts,
+  notCopied,
+}: ThreadContextOptions) {
   return {
     prepare({
       thread,
       message,
       host,
       threadId,
+      turnId,
     }: Pick<TurnRequest, "thread" | "message"> &
-      Partial<Pick<TurnRequest, "host" | "threadId">>): ThreadContext {
+      Partial<Pick<TurnRequest, "host" | "threadId" | "turnId">>): ThreadContext {
       const scope = scopes.lookup(thread.scope);
       if (!scope) throw new Error(`No scope ${thread.scope}.`);
+      const failure = turnId && notCopied?.(turnId);
       const facts = threadId && hostFacts?.(thread, threadId);
       return {
-        instructions: scopeInstructions(
-          scope,
-          scopes.list(),
-          typeof tools === "function" ? tools(thread, host) : tools,
-          host,
-        ),
+        instructions: [
+          scopeInstructions(
+            scope,
+            scopes.list(),
+            typeof tools === "function" ? tools(thread, host) : tools,
+            host,
+          ),
+          ...(failure
+            ? [
+                `SPI Code could not copy this repository's code: ${redactor.text(failure)}. This turn has no file, write or shell tools. Answer from the SPI tools and say the code was not read.`,
+              ]
+            : []),
+        ].join("\n\n"),
         attachments: [
           ...(message.attachments ?? []).map(({ name, content }) => ({
             name: redactor.text(name),

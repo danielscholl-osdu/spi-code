@@ -26,6 +26,7 @@ export const GATED_KINDS: ReadonlySet<string> = new Set(Object.keys(PERMISSION_K
 export type ToolTier = "Read" | "Local" | "Command" | "Change" | "Consequential";
 export type ToolMilestone = "M3" | "M4" | "M5" | "M6";
 export const SYNC_TEMPLATE_TOOL = "sync_template";
+export const START_BRANCH = "start_branch";
 export interface ToolMetadata {
   readonly name: string;
   readonly tier: ToolTier;

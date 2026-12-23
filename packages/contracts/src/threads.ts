@@ -92,6 +92,24 @@ const message = z.strictObject({
 });
 const outcome = z.enum(["completed", "failed", "stopped", "cancelled"]);
 const interruption = z.enum(["restart", "shutdown", "host-interrupted"]);
+const deliveryMode = z.enum(["steer", "next"]);
+const threadTitle = z.string().trim().min(1).max(200);
+/** A sub-agent Copilot ran inside a thread, as its last journal entry left it. */
+export const ThreadAgentSchema = z.strictObject({
+  id,
+  name: z.string().trim().min(1),
+  state: z.enum(["running", "waiting", "done", "failed"]),
+  /** What Copilot asked it to do. */
+  brief: z.string().optional(),
+  /** Its last line, or why it failed. */
+  note: z.string().optional(),
+  model: id.optional(),
+  steps: z.array(z.string().trim().min(1)).optional(),
+  answer: z.string().optional(),
+  startedAt: sequence,
+  endedAt: sequence.optional(),
+});
+export type ThreadAgent = z.infer<typeof ThreadAgentSchema>;
 const cancellation = interruption.or(z.enum(["operator", "turn-ended", "refused-tool"]));
 const unknown = z.literal("not known");
 const summaryFields = {
@@ -139,7 +157,15 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     type: z.literal("thread.pushed"),
     head: sha,
     request: threadRequest.optional(),
+    branch: id.optional(),
+    /** Where the branch went: the fork's origin, or the operator's own GitLab fork. */
+    remote: z.enum(["origin", "operator-fork"]).optional(),
+    /** This push opened the request; absent when it only updated one. */
+    opened: z.literal(true).optional(),
   }),
+  z.strictObject({ ...event, type: z.literal("thread.renamed"), title: threadTitle }),
+  z.strictObject({ ...event, type: z.literal("thread.discarded"), branch: id }),
+  z.strictObject({ ...event, type: z.literal("agent.state"), agent: ThreadAgentSchema }),
   z.strictObject({
     ...event,
     type: z.literal("thread.unsettled"),
@@ -175,13 +201,21 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     action: PhaseActionSchema,
     by: id,
   }),
-  z.strictObject({ ...event, type: z.literal("message.sent"), messageId: id, message }),
+  z.strictObject({
+    ...event,
+    type: z.literal("message.sent"),
+    messageId: id,
+    message,
+    steer: z.literal(true).optional(),
+  }),
   z.strictObject({
     ...event,
     type: z.literal("message.cancelled"),
     messageId: id,
-    reason: interruption,
+    reason: interruption.or(z.literal("operator")),
   }),
+  z.strictObject({ ...turn, type: z.literal("message.steered"), messageId: id }),
+  z.strictObject({ ...turn, type: z.literal("turn.model"), model: id }),
   z.strictObject({
     ...turn,
     type: z.literal("turn.started"),
@@ -193,7 +227,12 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     type: z.literal("workspace.started"),
     operation: z.enum(["clone", "fetch"]),
   }),
-  z.strictObject({ ...turn, type: z.literal("workspace.finished") }),
+  z.strictObject({
+    ...turn,
+    type: z.literal("workspace.finished"),
+    /** Why the code could not be copied; the turn answers without a folder. */
+    failure: id.optional(),
+  }),
   z.strictObject({ ...turn, type: z.literal("assistant.thinking") }),
   z.strictObject({ ...turn, type: z.literal("assistant.delta"), text: z.string() }),
   z.strictObject({
@@ -304,6 +343,12 @@ const publication = z.discriminatedUnion("state", [
     observedHead: sha.nullable().optional(),
     request: threadRequest.optional(),
     githubConfirmation: githubConfirmation.optional(),
+    /** The repository the request opens in, as its forge names it. */
+    repository: id.optional(),
+    /** The operator's GitLab fork the branch goes to; absent when it goes to origin. */
+    pushRepository: id.optional(),
+    /** The first `.github/` path the push changes. */
+    guardedPath: id.optional(),
   }),
   z.strictObject({
     state: z.literal("unavailable"),
@@ -319,8 +364,18 @@ const publicationOutcome = z.discriminatedUnion("outcome", [
     head: sha,
     request: threadRequest,
   }),
-  z.strictObject({ outcome: z.enum(["refused", "failed"]), reason: id }),
+  z.strictObject({
+    outcome: z.literal("refused"),
+    reason: id,
+    /** The remote branch is not where it was last read. */
+    code: z.literal("moved").optional(),
+  }),
+  z.strictObject({ outcome: z.literal("failed"), reason: id }),
   z.strictObject({ outcome: unknown, reason: id }),
+]);
+const discarded = z.discriminatedUnion("outcome", [
+  z.strictObject({ outcome: z.literal("discarded"), branch: id }),
+  z.strictObject({ outcome: z.enum(["refused", "failed"]), reason: id }),
 ]);
 
 function envelope<
@@ -417,7 +472,21 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
       ),
     }),
   ),
-  envelope("thread.send", "request", threadId.extend({ message }).strict()),
+  envelope(
+    "thread.send",
+    "request",
+    threadId.extend({ message, mode: deliveryMode.optional() }).strict(),
+  ),
+  envelope("thread.cancel-message", "request", threadId.extend({ messageId: id }).strict()),
+  envelope(
+    "thread.message-cancelled",
+    "response",
+    threadId.extend({ messageId: id, cancelled: z.boolean() }).strict(),
+  ),
+  envelope("thread.rename", "request", threadId.extend({ title: threadTitle }).strict()),
+  envelope("thread.renamed", "response", threadId.extend({ title: id }).strict()),
+  envelope("thread.discard", "request", threadId.strict()),
+  envelope("thread.discarded", "response", threadId.extend({ discarded }).strict()),
   envelope("thread.sent", "response", threadId.extend({ outcome }).strict()),
   envelope("thread.card.decide", "request", CardDecisionSchema),
   envelope("thread.card.decided", "response", CardDecisionResultSchema),
@@ -466,6 +535,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
         head: sha,
         observedHead: sha.nullable(),
         githubConfirmation: z.string().max(256).optional(),
+        /** The request's title, and the message of the commit that holds any uncommitted work. */
+        title: z.string().trim().min(1).max(256).optional(),
       })
       .strict(),
   ),
@@ -475,7 +546,12 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     threadId.extend({ publication: publicationOutcome }).strict(),
   ),
   envelope("thread.stop", "request", threadId.strict()),
-  envelope("thread.stopped", "response", threadId.strict()),
+  envelope(
+    "thread.stopped",
+    "response",
+    /** The operator's messages that Copilot had not read, cancelled with the turn. */
+    threadId.extend({ unread: z.array(z.string()).optional() }).strict(),
+  ),
   envelope("thread.settle", "request", threadId.strict()),
   envelope("thread.settled", "response", threadId.strict()),
   envelope(

@@ -73,7 +73,26 @@ interface PrepareOptions {
   readonly onPrepare?: (event: {
     readonly phase: "started" | "finished";
     readonly operation: "clone" | "fetch";
+    /** Why no copy came of it. */
+    readonly error?: string;
   }) => void;
+}
+
+interface LandOptions extends PrepareOptions {
+  /** Words the branch is named from; the thread's id names it when they give no free name. */
+  readonly name?: string | undefined;
+}
+
+/** A branch name's words: lower case, at most 40 characters, cut between words. */
+export function branchSlug(name: string | undefined): string | undefined {
+  const words = (name ?? "").toLowerCase().match(/[a-z0-9]+/gu) ?? [];
+  let slug = "";
+  for (const word of words) {
+    const next = slug ? `${slug}-${word}` : word;
+    if (next.length > 40) break;
+    slug = next;
+  }
+  return slug || undefined;
 }
 
 function check(result: ExecResult<string>): string {
@@ -224,7 +243,7 @@ export class ScopeWorkspaces {
     scope: Scope,
     threadId: string,
     request: LandingRequest,
-    options: PrepareOptions = {},
+    options: LandOptions = {},
   ): Promise<LandingResult> {
     this.storage(db);
     const existing = this.storedWorktree(db, threadId);
@@ -234,7 +253,7 @@ export class ScopeWorkspaces {
         : { ok: true, landsIn: { target: "asking" } };
     }
     if (scope.kind === "program") return { ok: false, error: "Program threads change no code." };
-    const branch = request.target === "request" ? request.branch : `spi/${threadId}`;
+    const branch = request.target === "request" ? request.branch : "spi/";
     return this.claim(`${scope.origin.repo.toLowerCase()}\0${branch}\0landing`, () =>
       this.landClaimed(db, scope, threadId, request, options),
     );
@@ -245,7 +264,7 @@ export class ScopeWorkspaces {
     scope: RepositoryScope,
     threadId: string,
     request: Exclude<LandingRequest, { readonly target: "asking" }>,
-    options: PrepareOptions,
+    options: LandOptions,
   ): Promise<LandingResult> {
     this.storage(db);
     const existing = this.storedWorktree(db, threadId);
@@ -265,7 +284,7 @@ export class ScopeWorkspaces {
     let sourceBranch: string | undefined;
     if (request.target === "fork-main") {
       if (scope.kind === "service" || scope.kind === "template" || scope.kind === "environment") {
-        branch = `spi/${threadId}`;
+        branch = await this.freeBranch(db, repository, workspace.cwd, threadId, options);
         baseRef = "refs/remotes/origin/main";
       } else {
         return { ok: false, error: "That scope cannot land in Fork main." };
@@ -273,12 +292,12 @@ export class ScopeWorkspaces {
     } else if (request.target === "fork-integration") {
       if (scope.kind !== "service")
         return { ok: false, error: "Only a service can land in fork_integration." };
-      branch = `spi/${threadId}`;
+      branch = await this.freeBranch(db, repository, workspace.cwd, threadId, options);
       baseRef = "refs/remotes/origin/fork_integration";
     } else if (request.target === "upstream") {
       if (scope.kind !== "service" || !scope.upstream)
         return { ok: false, error: "Only a service can land upstream." };
-      branch = `spi/${threadId}`;
+      branch = await this.freeBranch(db, repository, workspace.cwd, threadId, options);
       baseRef = upstreamRef;
     } else if (request.target === "request") {
       const origin = scope.origin.repo.toLowerCase();
@@ -411,6 +430,32 @@ export class ScopeWorkspaces {
     };
   }
 
+  /** The first name nothing holds: no thread, no local branch and none origin was read to have. */
+  private async freeBranch(
+    db: DatabaseSync,
+    repository: string,
+    clone: string,
+    threadId: string,
+    options: LandOptions,
+  ): Promise<string> {
+    const slug = branchSlug(options.name);
+    if (!slug) return `spi/${threadId}`;
+    for (const branch of [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`]) {
+      const held = db
+        .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
+        .get(repository, branch);
+      if (held) continue;
+      const refs = await Promise.all(
+        ["refs/heads", "refs/remotes/origin"].map((root) =>
+          this.git.resolveRef({ clone }, `${root}/${branch}`, options),
+        ),
+      );
+      if (refs.every((ref) => !ref.ok && ref.error.includes("Needed a single revision")))
+        return branch;
+    }
+    return `spi/${threadId}`;
+  }
+
   keepWorktree(
     db: DatabaseSync,
     threadId: string,
@@ -426,13 +471,19 @@ export class ScopeWorkspaces {
     return { worktree: "kept", reason };
   }
 
+  /** Removes the thread's worktree and its local branch; nothing on a forge changes. */
   async rollbackLanding(
     db: DatabaseSync,
     threadId: string,
     options: PrepareOptions = {},
-  ): Promise<void> {
+  ): Promise<{ branch: string }> {
     const stored = this.storedWorktree(db, threadId);
     if (!stored) throw new Error("The allocated thread worktree is unavailable for rollback.");
+    const head = await this.git.resolveRef(
+      { clone: stored.clonePath },
+      `refs/heads/${stored.branch}`,
+      options,
+    );
     const removed = await this.git.rollbackWorktree(
       {
         clone: stored.clonePath,
@@ -442,6 +493,11 @@ export class ScopeWorkspaces {
     );
     if (!removed.ok) throw new Error(removed.error);
     db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
+    const dropped = head.ok
+      ? await this.git.deleteBranch(stored.clonePath, stored.branch, head.data.trim(), options)
+      : head;
+    if (!dropped.ok) console.error("The discarded worktree's local branch was kept.");
+    return { branch: stored.branch };
   }
 
   keptWorktrees(db: DatabaseSync): KeptWorktree[] {
@@ -474,10 +530,13 @@ export class ScopeWorkspaces {
     const existed = await exists(directory);
     const operation = existed ? "fetch" : "clone";
     options.onPrepare?.({ phase: "started", operation });
+    let error: string | undefined;
     try {
-      return await this.prepareCheckout(directory, options, remotes, target, existed);
+      const prepared = await this.prepareCheckout(directory, options, remotes, target, existed);
+      if (!prepared.ok) error = prepared.error;
+      return prepared;
     } finally {
-      options.onPrepare?.({ phase: "finished", operation });
+      options.onPrepare?.({ phase: "finished", operation, ...(error ? { error } : {}) });
     }
   }
 

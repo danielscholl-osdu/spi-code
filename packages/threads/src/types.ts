@@ -36,6 +36,16 @@ export interface ThreadRequest {
   url: string;
 }
 
+export interface ThreadPush {
+  head: string;
+  request?: ThreadRequest;
+  branch?: string;
+  /** The fork's origin, or the operator's own GitLab fork. */
+  remote?: "origin" | "operator-fork";
+  /** This push opened the request. */
+  opened?: true;
+}
+
 export type LandingTarget = "fork-main" | "fork-integration" | "upstream";
 export type LandingRequest =
   | { target: "asking" }
@@ -75,6 +85,22 @@ export interface ThreadAttachment {
   content: string;
 }
 
+/** `steer`: Copilot reads it at the running turn's next step. `next`: it waits for the next turn. */
+export type DeliveryMode = "steer" | "next";
+
+export interface ThreadAgent {
+  id: string;
+  name: string;
+  state: "running" | "waiting" | "done" | "failed";
+  brief?: string | undefined;
+  note?: string | undefined;
+  model?: string | undefined;
+  steps?: readonly string[] | undefined;
+  answer?: string | undefined;
+  startedAt: number;
+  endedAt?: number | undefined;
+}
+
 export interface ThreadMessage {
   prompt: string;
   attachments?: readonly ThreadAttachment[];
@@ -106,7 +132,8 @@ export type WorkspaceOperation = "clone" | "fetch";
 /** Lets a provider journal when it is preparing the turn's workspace. */
 export interface WorkspacePreparation {
   started(operation: WorkspaceOperation): void;
-  finished(): void;
+  /** `failure`: why there is no copy of the code, when the turn runs without one. */
+  finished(failure?: string): void;
 }
 export interface WorkspaceProvider {
   resolve(request: TurnRequest, preparation: WorkspacePreparation): Prepared<ThreadWorkspace>;
@@ -172,6 +199,10 @@ export interface RuntimeEvents {
   thinking(): void;
   toolStarted(call: ToolStart): void;
   toolFinished(result: ToolCompletion): void;
+  /** The model answering this turn, as the runtime reports it. */
+  model?(name: string): void;
+  /** Takes the operator's waiting steer messages; each is journaled as read by this turn. */
+  takeSteering?(): readonly ThreadMessage[];
   requestApproval(
     request: ApprovalRequest,
     decision?: boolean,
@@ -214,7 +245,9 @@ type CancelReason = InterruptionReason | StopReason | "turn-ended";
 type TurnEvent = { turnId: string } & (
   | { type: "turn.started"; messageId: string; host?: true }
   | { type: "workspace.started"; operation: WorkspaceOperation }
-  | { type: "workspace.finished" }
+  | { type: "workspace.finished"; failure?: string }
+  | { type: "message.steered"; messageId: string }
+  | { type: "turn.model"; model: string }
   | { type: "assistant.thinking" }
   | { type: "assistant.delta"; text: string }
   | ({ type: "tool.started" } & ToolStart)
@@ -317,10 +350,13 @@ export type JournalEntry =
   | { type: "thread.sandbox"; message: string; report?: "confined" }
   | { type: "thread.note"; text: string; kind: ThreadNoteKind }
   | { type: "thread.landed"; landsIn: ThreadLanding; request?: ThreadRequest }
-  | { type: "thread.pushed"; head: string; request?: ThreadRequest }
+  | ({ type: "thread.pushed" } & ThreadPush)
+  | { type: "thread.renamed"; title: string }
+  | { type: "thread.discarded"; branch: string }
+  | { type: "agent.state"; agent: ThreadAgent }
   | { type: "thread.deleted" }
-  | { type: "message.sent"; messageId: string; message: ThreadMessage }
-  | { type: "message.cancelled"; messageId: string; reason: InterruptionReason }
+  | { type: "message.sent"; messageId: string; message: ThreadMessage; steer?: true }
+  | { type: "message.cancelled"; messageId: string; reason: InterruptionReason | "operator" }
   | CardEvent
   | PhaseEvent
   | TurnEvent;
@@ -333,7 +369,7 @@ export type ThreadStatus = "Waiting on you" | "Working" | "Open" | "Settled" | "
 export interface TimelineMessage {
   id: string;
   message: Readonly<ThreadMessage>;
-  status: "queued" | "started" | "cancelled";
+  status: "queued" | "started" | "steered" | "cancelled";
 }
 
 export interface TimelineTurn {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { Scope } from "../../scopes/registry.js";
-import type { ToolTier } from "../../tools/tool-names.js";
+import { START_BRANCH, type ToolTier } from "../../tools/tool-names.js";
 import { guidesFor, programRules, SPI_GUIDE } from "./knowledge.js";
 
 export interface OfferedTool {
@@ -57,7 +57,11 @@ export function scopeInstructions(
     ? "This is a read-only report. You do not edit files or run commands."
     : scope.kind === "program"
       ? "You write only through the cards offered and the operator decides each card. You have no file, write or shell tools."
-      : "While the thread is Asking, you read the clone and do not edit files or run commands. Once it lands in a worktree, you edit files and run commands there only as the operator approves them. You do not push or open a request; the operator does that from the Thread tab.";
+      : `While the thread is Asking, you read the clone and do not edit files or run commands. ${
+          tools.some(({ name }) => name === START_BRANCH)
+            ? `When the operator asks for a change to files here, that is consent to a branch: call ${START_BRANCH}, then end your turn; SPI Code continues you in the new worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the Lands in chip; say so instead.`
+            : ""
+        } Once it lands in a worktree, you edit files and run commands there only as the operator approves them. You do not commit, push or open a request; the operator does that from the changes bar above the composer.`;
   const programOperations = host
     ? "Do not request or take any action."
     : changes.length

@@ -114,6 +114,28 @@ function validateCard(value: unknown): void {
   }
 }
 
+function validateAgent(value: unknown): void {
+  const agent = object(value);
+  strictKeys(
+    agent,
+    ["id", "name", "state", "startedAt"],
+    ["brief", "note", "model", "steps", "answer", "endedAt"],
+  );
+  if (
+    !nonemptyString(agent.id) ||
+    !nonemptyString(agent.name) ||
+    !["running", "waiting", "done", "failed"].includes(String(agent.state)) ||
+    !nonnegativeInteger(agent.startedAt) ||
+    (agent.endedAt !== undefined && !nonnegativeInteger(agent.endedAt)) ||
+    [agent.brief, agent.note, agent.model, agent.answer].some(
+      (text) => text !== undefined && typeof text !== "string",
+    ) ||
+    (agent.steps !== undefined &&
+      !(Array.isArray(agent.steps) && agent.steps.every(nonemptyString)))
+  )
+    throw new Error("Invalid thread agent event");
+}
+
 function validRequest(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const request = value as Record<string, unknown>;
@@ -218,13 +240,36 @@ function journalEntry(payload: string): JournalEntry {
         throw new Error("Invalid thread landed event");
       break;
     case "thread.pushed":
-      strictKeys(entry, ["type", "head"], ["request"]);
+      strictKeys(entry, ["type", "head"], ["request", "branch", "remote", "opened"]);
       if (
+        (entry.branch !== undefined && !nonemptyString(entry.branch)) ||
+        (entry.remote !== undefined &&
+          entry.remote !== "origin" &&
+          entry.remote !== "operator-fork") ||
+        (entry.opened !== undefined && entry.opened !== true) ||
         !nonemptyString(entry.head) ||
         !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(entry.head) ||
         (entry.request !== undefined && !validRequest(entry.request))
       )
         throw new Error("Invalid thread pushed event");
+      break;
+    case "thread.renamed":
+      strictKeys(entry, ["type", "title"]);
+      if (typeof entry.title !== "string" || !entry.title.trim())
+        throw new Error("Invalid thread rename event");
+      break;
+    case "thread.discarded":
+      strictKeys(entry, ["type", "branch"]);
+      if (!nonemptyString(entry.branch)) throw new Error("Invalid thread discard event");
+      break;
+    case "agent.state":
+      strictKeys(entry, ["type", "agent"]);
+      validateAgent(entry.agent);
+      break;
+    case "message.steered":
+      strictKeys(entry, ["type", "turnId", "messageId"]);
+      if (!nonemptyString(entry.turnId) || !nonemptyString(entry.messageId))
+        throw new Error("Invalid steered message event");
       break;
     case "thread.deleted":
       strictKeys(entry, ["type"]);

@@ -531,6 +531,36 @@ describe("thread worktrees", () => {
       db.close();
     }
   });
+
+  it("names a branch from its words, steps past a held name and frees one it discards", async () => {
+    await fixtureGit(seed, "push", origin, "HEAD:refs/heads/spi/on-origin");
+    const db = new DatabaseSync(":memory:");
+    const service = workspaces();
+    const land = async (threadId: string, name: string) => {
+      const landed = await service.land(db, scope, threadId, { target: "fork-main" }, { name });
+      if (!landed.ok || landed.landsIn.target === "asking")
+        throw new Error(landed.ok ? "Expected a worktree" : landed.error);
+      return landed.landsIn;
+    };
+    try {
+      const first = await land("aaaaaaaa-1", "Fix: storage's Retry, please!");
+      expect(first.branch).toBe("spi/fix-storage-s-retry-please");
+      expect((await land("bbbbbbbb-2", "fix storage s retry please")).branch).toBe(
+        "spi/fix-storage-s-retry-please-bbbbbb",
+      );
+      expect((await land("cccccccc-3", "on origin")).branch).toBe("spi/on-origin-cccccc");
+      expect((await land("dddddddd-4", "…")).branch).toBe("spi/dddddddd-4");
+
+      await writeFile(join(first.worktree, "new.txt"), "unpushed\n");
+      const clone = getClone(await service.prepareAsking(scope)).cwd;
+      expect(await service.rollbackLanding(db, "aaaaaaaa-1")).toEqual({ branch: first.branch });
+      await expect(lstat(first.worktree)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await fixtureGit(clone, "branch", "--list", first.branch)).toBe("");
+      expect((await land("eeeeeeee-5", "Fix storage's retry please")).branch).toBe(first.branch);
+    } finally {
+      db.close();
+    }
+  }, 120_000);
 });
 
 function shellQuote(path: string): string {

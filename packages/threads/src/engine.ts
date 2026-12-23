@@ -9,6 +9,7 @@ import { type JournalOutputRedactor, journalOutputRedactor } from "./redaction.j
 import { finishTurn, Timeline } from "./timeline.js";
 import type {
   CardEvent,
+  DeliveryMode,
   JournalEntry,
   PhaseEvent,
   RuntimeEvents,
@@ -18,6 +19,7 @@ import type {
   ThreadLanding,
   ThreadMessage,
   ThreadNoteKind,
+  ThreadPush,
   ThreadSummary,
   ThreadTimeline,
   ThreadTransport,
@@ -31,6 +33,7 @@ import type {
 interface PendingMessage {
   id: string;
   message: ThreadMessage;
+  steer?: true;
   stopped?: true;
   host?: true;
   resolve(outcome: TurnOutcome): void;
@@ -267,8 +270,16 @@ export class ThreadEngine<Tool> {
     return unsubscribe;
   }
 
-  /** Calls `recorded` once the message is in the journal, so a failure can say whether it was. */
-  async send(id: string, message: ThreadMessage, recorded?: () => void): Promise<TurnOutcome> {
+  /**
+   * Calls `recorded` once the message is in the journal, so a failure can say whether it was. A
+   * steer message the running turn never takes starts the next turn.
+   */
+  async send(
+    id: string,
+    message: ThreadMessage,
+    recorded?: () => void,
+    mode: DeliveryMode = "next",
+  ): Promise<TurnOutcome> {
     this.assertOpen();
     const timeline = this.get(id);
     if (this.transitions.has(id))
@@ -282,6 +293,7 @@ export class ThreadEngine<Tool> {
     const { prompt, attachments, model, reasoningEffort } = input;
     const wake = this.running.get(id);
     const interrupted = wake?.host && wake.turn.outcome === "running" ? wake : undefined;
+    const steer = mode === "steer" && wake && !wake.host && wake.turn.outcome === "running";
     this.record(
       id,
       [
@@ -304,6 +316,7 @@ export class ThreadEngine<Tool> {
             ...(model === undefined ? {} : { model: text(model) }),
             ...(reasoningEffort === undefined ? {} : { reasoningEffort: text(reasoningEffort) }),
           },
+          ...(steer ? { steer } : {}),
         },
       ],
       recorded,
@@ -314,10 +327,39 @@ export class ThreadEngine<Tool> {
     }
     return new Promise((resolve, reject) => {
       const queue = this.queues.get(id) ?? [];
-      queue.push({ id: messageId, message: input, resolve, reject });
+      queue.push({
+        id: messageId,
+        message: input,
+        ...(steer ? { steer } : {}),
+        resolve,
+        reject,
+      });
       this.queues.set(id, queue);
       this.startNext(timeline);
     });
+  }
+
+  /** Takes back a message no turn has read; false once one has. */
+  cancelMessage(id: string, messageId: string): boolean {
+    this.assertOpen();
+    this.get(id);
+    const queue = this.queues.get(id);
+    const index = queue?.findIndex((pending) => pending.id === messageId) ?? -1;
+    const pending = queue?.[index];
+    if (!queue || !pending) return false;
+    this.record(id, [{ type: "message.cancelled", messageId, reason: "operator" }]);
+    queue.splice(index, 1);
+    if (!queue.length) this.queues.delete(id);
+    pending.resolve("cancelled");
+    return true;
+  }
+
+  /** Takes back every message no turn has read, oldest first. */
+  cancelQueued(id: string): ThreadMessage[] {
+    this.get(id);
+    return [...(this.queues.get(id) ?? [])].flatMap(({ id: messageId, message }) =>
+      this.cancelMessage(id, messageId) ? [message] : [],
+    );
   }
 
   async stop(id: string): Promise<void> {
@@ -447,10 +489,33 @@ export class ThreadEngine<Tool> {
     ]);
   }
 
-  publish(
-    id: string,
-    publication: { head: string; request?: NonNullable<ThreadDefinition["request"]> },
-  ): void {
+  /** Lands the thread from inside its own running turn, whose Asking work it ends. */
+  landInTurn(id: string, turnId: string, landsIn: ThreadLanding): void {
+    this.assertOpen();
+    const running = this.running.get(id);
+    if (running?.turn.id !== turnId || running.controller.signal.aborted)
+      throw new Error("The turn ended before the branch started.");
+    this.record(id, [{ type: "thread.landed", landsIn: structuredClone(landsIn) }]);
+  }
+
+  rename(id: string, title: string): string {
+    this.assertOpen();
+    this.get(id);
+    const next = this.redactor.text(title).trim();
+    if (!next) throw new Error("A thread needs a title.");
+    this.record(id, [{ type: "thread.renamed", title: next }]);
+    return next;
+  }
+
+  /** Records that the thread's branch is gone and the thread is Asking again. */
+  discard(id: string, branch: string): void {
+    this.assertOpen();
+    this.get(id);
+    if (this.isRunning(id)) throw new Error("Wait for the thread to finish before discarding.");
+    this.record(id, [{ type: "thread.discarded", branch }]);
+  }
+
+  publish(id: string, publication: ThreadPush): void {
     this.assertOpen();
     this.get(id);
     if (this.isRunning(id))
@@ -458,10 +523,7 @@ export class ThreadEngine<Tool> {
     this.record(id, [
       {
         type: "thread.pushed",
-        head: publication.head,
-        ...(publication.request === undefined
-          ? {}
-          : { request: structuredClone(publication.request) }),
+        ...structuredClone(publication),
       },
     ]);
   }
@@ -718,10 +780,16 @@ export class ThreadEngine<Tool> {
         preparing = true;
         this.record(threadId, [{ type: "workspace.started", turnId, operation }]);
       },
-      finished: () => {
+      finished: (failure) => {
         if (!live() || !preparing) return;
         preparing = false;
-        this.record(threadId, [{ type: "workspace.finished", turnId }]);
+        this.record(threadId, [
+          {
+            type: "workspace.finished",
+            turnId,
+            ...(failure ? { failure: this.redactor.text(failure) } : {}),
+          },
+        ]);
       },
     };
     try {
@@ -792,6 +860,7 @@ export class ThreadEngine<Tool> {
     const safeId = (runtimeId: string) =>
       this.redactor.text(runtimeId) === runtimeId ? runtimeId : randomUUID();
     let thinking = false;
+    let reportedModel: string | undefined;
     const recordAfterAssistant = (entry: JournalEntry) => {
       const text = assistant.flush();
       const entries: JournalEntry[] = text ? [{ type: "assistant.delta", turnId, text }] : [];
@@ -803,6 +872,33 @@ export class ThreadEngine<Tool> {
         if (!live() || thinking) return;
         thinking = true;
         this.record(id, [{ type: "assistant.thinking", turnId }]);
+      },
+      model: (name) => {
+        if (!live() || !name || name === reportedModel) return;
+        reportedModel = name;
+        this.record(id, [{ type: "turn.model", turnId, model: this.redactor.text(name) }]);
+      },
+      takeSteering: () => {
+        if (!live()) return [];
+        const queue = this.queues.get(id) ?? [];
+        const steering = queue.filter(({ steer }) => steer);
+        if (!steering.length) return [];
+        const kept = queue.filter(({ steer }) => !steer);
+        const text = assistant.flush();
+        thinking = false;
+        this.record(id, [
+          ...(text ? [{ type: "assistant.delta" as const, turnId, text }] : []),
+          ...steering.map(({ id: messageId }) => ({
+            type: "message.steered" as const,
+            turnId,
+            messageId,
+          })),
+        ]);
+        if (kept.length) this.queues.set(id, kept);
+        else this.queues.delete(id);
+        const { done } = this.running.get(id) ?? {};
+        for (const { resolve, reject } of steering) void done?.then(resolve, reject);
+        return steering.map(({ message }) => message);
       },
       delta: (delta) => {
         if (!live() || !delta) return;

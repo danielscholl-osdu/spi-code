@@ -20,8 +20,10 @@ import type {
 export class Timeline {
   readonly messages: TimelineMessage[] = [];
   private readonly turns: TimelineTurn[] = [];
+  private title: string | undefined;
   private readonly messagesById = new Map<string, TimelineMessage>();
   private readonly recovery: string[] = [];
+  private discarded: string | undefined;
   private readonly cards = new Map<string, { card: ThreadCard; sequence: number }>();
   private cardSummaryThrough = 0;
   private landsIn: ThreadLanding = { target: "asking" };
@@ -39,6 +41,7 @@ export class Timeline {
   private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
   constructor(readonly created: EventOf<"thread.created">) {
+    this.title = created.thread.title;
     this.request = created.thread.request;
     this.pushedHead = created.thread.pushedHead;
     this.sequence = created.sequence;
@@ -59,6 +62,7 @@ export class Timeline {
       id: this.created.threadId,
       thread: {
         ...this.created.thread,
+        ...(this.title === undefined ? {} : { title: this.title }),
         landsIn: this.landsIn,
         ...(this.request === undefined ? {} : { request: this.request }),
         ...(this.pushedHead === undefined ? {} : { pushedHead: this.pushedHead }),
@@ -122,8 +126,12 @@ export class Timeline {
   }
 
   instructions(): string {
-    if (!this.recovery.length) return "";
+    const discarded =
+      this.discarded &&
+      `The operator discarded branch ${this.discarded} with its worktree. The changes it held are gone, and the thread is Asking again.`;
+    if (!this.recovery.length) return discarded ?? "";
     return [
+      ...(discarded ? [discarded] : []),
       "Thread work cancelled after an interruption. Inspect current state before continuing.",
       ...this.recovery,
     ].join("\n");
@@ -136,6 +144,7 @@ export class Timeline {
       event.type !== "thread.settled" &&
       event.type !== "thread.unsettled" &&
       event.type !== "thread.seen" &&
+      event.type !== "thread.renamed" &&
       event.type !== "thread.sandbox"
     )
       this.updatedAt = event.at;
@@ -170,6 +179,17 @@ export class Timeline {
         this.pushedHead = event.head;
         if (event.request) this.request = event.request;
         return;
+      case "thread.renamed":
+        this.title = event.title;
+        return;
+      case "thread.discarded":
+        assert(!this.active, "A running thread cannot discard its branch");
+        this.discarded = event.branch;
+        this.landsIn = { target: "asking" };
+        this.request = undefined;
+        this.pushedHead = undefined;
+        return;
+      case "agent.state":
       case "thread.deleted":
       case "thread.sandbox":
       case "phase.changed":
@@ -218,7 +238,11 @@ export class Timeline {
     switch (event.type) {
       case "workspace.started":
       case "workspace.finished":
+      case "turn.model":
       case "assistant.thinking":
+        break;
+      case "message.steered":
+        this.queuedMessage(event.messageId).status = "steered";
         break;
       case "assistant.delta":
         turn.text += event.text;
@@ -255,6 +279,7 @@ export class Timeline {
         if (event.partialTextSeen !== undefined) turn.partialTextSeen = event.partialTextSeen;
         if (event.outcome === "completed") {
           this.recovery.length = 0;
+          this.discarded = undefined;
           if (event.cardSummaryThrough !== undefined) {
             assert(
               Number.isSafeInteger(event.cardSummaryThrough) &&
