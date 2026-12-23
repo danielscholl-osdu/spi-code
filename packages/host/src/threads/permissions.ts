@@ -319,7 +319,13 @@ export function askingPermission(
         ...(decision === "deny" ? { reason: deniedReason(request, gateDenied, writeCheck) } : {}),
       },
       decision === "ask" ? undefined : decision === "pass",
-      ...(check ? [check] : []),
+      ...(check
+        ? [
+            decision === "pass" && request.kind === "write"
+              ? { ...check, stands: () => permissionDecision("write", mode()) === "pass" }
+              : check,
+          ]
+        : []),
     );
     return approved ? { kind: "approve-once" } : { kind: "reject" };
   };

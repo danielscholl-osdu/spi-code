@@ -238,7 +238,7 @@ export async function openSandboxedThread(
 
     const approval = new AbortController();
     pendingApprovals.add(approval);
-    let accept = () => true;
+    let accept: () => boolean | "decide again" = () => true;
     const check: ApprovalCheck = {
       signal: approval.signal,
       onConfirmed: (confirmed) => {
@@ -248,21 +248,26 @@ export async function openSandboxedThread(
     const revoked = new Promise<false>((resolve) => {
       approval.signal.addEventListener("abort", () => resolve(false), { once: true });
     });
+    const decide = async () =>
+      Promise.race([revoked, options.onPermissionRequest(request, invocation, check)]);
     try {
-      const decision = await Promise.race([
-        revoked,
-        options.onPermissionRequest(request, invocation, check),
-      ]);
+      let decision = await decide();
       if (!decision || decision.kind === "reject") return reject;
 
-      const afterDecision = readsStarted;
-      const deadline = performance.now() + sandboxTimeoutMs;
+      let afterDecision = readsStarted;
+      let deadline = performance.now() + sandboxTimeoutMs;
       while (hasProof()) {
         if (!(await Promise.race([revoked, refreshProof(deadline)]))) return reject;
         if (canApprove() && !approval.signal.aborted && verifiedRead > afterDecision) {
           if (windows && !(await Promise.race([revoked, checkTurnCompiles(deadline)])))
             return reject;
-          if (canApprove() && !approval.signal.aborted) return accept() ? decision : reject;
+          if (!canApprove() || approval.signal.aborted) continue;
+          const accepted = accept();
+          if (accepted !== "decide again") return accepted ? decision : reject;
+          decision = await decide();
+          if (!decision || decision.kind === "reject") return reject;
+          afterDecision = readsStarted;
+          deadline = performance.now() + sandboxTimeoutMs;
         }
       }
       return reject;

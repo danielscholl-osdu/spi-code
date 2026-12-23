@@ -301,6 +301,23 @@ it("says when the operator turned Supervised on or off", () => {
   ]);
 });
 
+it("draws one approval and one receipt when an edit the host passed was asked after all", () => {
+  const events = [
+    ...editing(),
+    asks("passed", "/repo/a.ts", { asked: false }),
+    event("u1", { type: "thread.access-changed", accessMode: "supervised" }),
+    answers("passed", false, "The edit choice changed before this could run."),
+    asks("asked", "/repo/a.ts"),
+  ];
+  expect(threadEntries(events, models).approvals).toMatchObject([
+    { approvalId: "asked", status: "pending" },
+  ]);
+  expect(receipts([...events, answers("asked", true)])).toEqual([
+    "You turned Supervised on. Copilot asks before each edit.",
+    "You approved the edit to a.ts",
+  ]);
+});
+
 it("says nothing of an edit the host passed, and why it refused one", () => {
   expect(
     receipts([

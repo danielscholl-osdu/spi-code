@@ -24,7 +24,7 @@ import type {
   ResumeSessionOptions,
   SessionEvent,
 } from "@microsoft/copilot-sdk";
-import { ThreadEngine } from "@spi-code/threads";
+import { type AccessMode, accessModeOf, ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import capture from "../../test/fixtures/sandbox-sdk-2.0.2.json" with { type: "json" };
 import currentSdkState from "../../test/fixtures/sandbox-sdk-2.0.9-state.json" with {
@@ -1586,6 +1586,171 @@ describe("Copilot sandbox preflight and proof", () => {
       }
     },
   );
+
+  describe("an edit whose access mode changes during its final check", () => {
+    const stages = {
+      "the macOS proof read": "mac-proof",
+      "the Windows proof read": "win-proof",
+      "the Windows compile check": "win-compile",
+    } as const;
+    type Stage = (typeof stages)[keyof typeof stages];
+    const table = (modes: readonly (AccessMode | undefined)[]) =>
+      Object.entries(stages).flatMap(([name, stage]) =>
+        modes.map((mode) => ({ name, stage, mode, chosen: mode ?? "no choice" })),
+      );
+
+    /** One edit in a worktree thread, held at its final check until `confirm`. */
+    async function editing(stage: Stage, mode: AccessMode | undefined, managed = false) {
+      const windows = stage !== "mac-proof";
+      if (windows) {
+        windowsGate.active = true;
+        vi.stubEnv(windowsConfinementSwitch, "1");
+      }
+      const runtime = makeRuntime(root, paths);
+      windowsGate.check.mockResolvedValue(undefined);
+      const session = await runtime.open(undefined, windows ? "win32" : "darwin");
+      const database = new DatabaseSync(":memory:");
+      const verdict = deferred<unknown>();
+      const finishTurn = deferred<void>();
+      const reached = deferred<void>();
+      const held = deferred<void>();
+      const request = {
+        ...writeRequest(join(paths.worktreePath ?? root, "first.txt")),
+        newFileContents: "fixture text\n",
+        ...(managed ? { managedApprovalRequired: true } : {}),
+      } as PermissionRequest;
+      const engine = new ThreadEngine(database, {
+        workspace: { resolve: () => ({ cwd: root }) },
+        context: { prepare: () => ({ instructions: "", attachments: [] }) },
+        tools: { offer: () => [] },
+        runtime: {
+          async run(_input, events) {
+            runtime.onPermissionRequest.mockImplementation(
+              askingPermission(paths, () => events, {
+                mode: () => accessModeOf(engine.read(id).thread),
+              }),
+            );
+            verdict.resolve(await runtime.permission(request));
+            await finishTurn.promise;
+          },
+        },
+      });
+      const id = engine.create({ scope: "partition" });
+      engine.land(id, {
+        target: "fork-main",
+        branch: "spi/work",
+        baseRef: "refs/remotes/origin/main",
+        worktree: paths.worktreePath ?? root,
+        head: "a".repeat(40),
+      });
+      if (mode) engine.setAccess(id, mode);
+      const from = engine.read(id).sequence;
+      if (stage === "win-compile")
+        windowsGate.check.mockImplementationOnce(async () => {
+          reached.resolve();
+          await held.promise;
+        });
+      else
+        runtime.session.rpc.sandbox.getState.mockImplementationOnce(async () => {
+          reached.resolve();
+          await held.promise;
+          return runtime.snapshot();
+        });
+      const sending = engine.send(id, { prompt: "Edit it" });
+      const asks = () =>
+        engine
+          .eventsSince(id, 0)
+          .filter((event) => event.type === "approval.requested" && event.asked === true);
+      const settled = vi.fn();
+      void verdict.promise.then(settled);
+      return {
+        reached: reached.promise,
+        confirm: () => held.resolve(),
+        verdict: verdict.promise,
+        settled,
+        asks,
+        choose: (next: AccessMode) => engine.setAccess(id, next),
+        decide: (yes: boolean) => {
+          const ask = asks().at(-1);
+          if (ask?.type !== "approval.requested") throw new Error("Nothing asked");
+          return engine.decideApproval(id, ask.turnId, ask.approvalId, yes);
+        },
+        journal: () =>
+          engine.eventsSince(id, from).flatMap((event) => {
+            if (event.type === "approval.requested") return [event.asked ? "asked" : "passed"];
+            if (event.type === "approval.resolved") return [event.approved ? "yes" : "no"];
+            return event.type === "thread.access-changed" ? [event.accessMode] : [];
+          }),
+        async stop() {
+          held.resolve();
+          finishTurn.resolve();
+          await engine.shutdown();
+          await sending;
+          await session.release();
+          database.close();
+        },
+      };
+    }
+
+    it.for(
+      table([undefined, "auto-accept-edits"]).flatMap((row) => [
+        { ...row, answer: true },
+        { ...row, answer: false },
+      ]),
+    )(
+      "asks when Supervised is turned on during $name ($chosen), and does as told ($answer)",
+      async ({ stage, mode, answer }) => {
+        const edit = await editing(stage, mode);
+        try {
+          await edit.reached;
+          edit.choose("supervised");
+          edit.confirm();
+          await vi.waitFor(() => expect(edit.asks()).toHaveLength(1));
+          expect(edit.journal()).toEqual(["passed", "supervised", "no", "asked"]);
+          expect(edit.settled).not.toHaveBeenCalled();
+          expect(edit.decide(answer)).toBe(true);
+          expect(await edit.verdict).toEqual(answer ? approved : rejected);
+          expect(edit.journal().slice(4)).toEqual([answer ? "yes" : "no"]);
+        } finally {
+          await edit.stop();
+        }
+      },
+    );
+
+    it.for(table([undefined, "auto-accept-edits"]))(
+      "passes when the mode is left alone during $name ($chosen)",
+      async ({ stage, mode }) => {
+        const edit = await editing(stage, mode);
+        try {
+          await edit.reached;
+          edit.confirm();
+          expect(await edit.verdict).toEqual(approved);
+          expect(edit.journal()).toEqual(["passed", "yes"]);
+        } finally {
+          await edit.stop();
+        }
+      },
+    );
+
+    it.for(table([undefined, "supervised"]))(
+      "keeps an edit the operator approved when the mode changes during $name ($chosen)",
+      async ({ stage, mode }) => {
+        const edit = await editing(stage, mode, true);
+        try {
+          await vi.waitFor(() => expect(edit.asks()).toHaveLength(1));
+          expect(edit.decide(true)).toBe(true);
+          await edit.reached;
+          const next = mode ? "auto-accept-edits" : "supervised";
+          edit.choose(next);
+          edit.confirm();
+          expect(await edit.verdict).toEqual(approved);
+          expect(edit.journal()).toEqual(["asked", next, "yes"]);
+        } finally {
+          await edit.stop();
+        }
+      },
+    );
+  });
 
   it.each(["confirms", "fails"])(
     "holds a new native approval during an agreeing event read that %s",

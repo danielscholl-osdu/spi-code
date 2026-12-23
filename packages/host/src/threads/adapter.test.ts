@@ -4664,6 +4664,14 @@ describe("a thread that starts its branch from Asking", () => {
       branch.begin("worktree");
       return { port, open, session: branch };
     },
+    "started on its branch": async () => {
+      const { runtime, sessions, open } = recordedRuntime("worktree");
+      const port = await ask(runtime);
+      await land(port);
+      const branch = session(sessions, 0);
+      await turn(port, branch, "Fix it");
+      return { port, open, session: branch };
+    },
     "steered while its turn ran": async () => {
       const { runtime, sessions, open } = recordedRuntime("worktree");
       const port = await ask(runtime);
@@ -4746,6 +4754,60 @@ describe("a thread that starts its branch from Asking", () => {
       expect(
         offered.filter((name) => /bash|shell|push|publish|commit|request/u.test(name)),
       ).toEqual([]);
+    },
+  );
+
+  it.each(Object.keys(routes))(
+    "asks, keeps an asked edit waiting and takes a decline as each choice says, in a thread %s",
+    async (route) => {
+      workspaces();
+      const { edit } = files();
+      const reached = await routes[route]?.();
+      if (!reached) throw new Error("No route");
+      const { port, open, session: branch } = reached;
+      const asks = permit(open, branch);
+      const choose = (accessMode: "supervised" | "auto-accept-edits") =>
+        port.response(port.dispatch("thread.access", { threadId: port.threadId, accessMode }));
+      const waiting = async (count: number) =>
+        port.waitForOutput(() => {
+          const asked = port
+            .events()
+            .filter((event) => event.type === "approval.requested" && event.asked === true);
+          return asked.length === count ? asked.at(-1) : undefined;
+        });
+      const decide = async (approved: boolean, count: number) => {
+        const asked = await waiting(count);
+        if (asked?.type !== "approval.requested") throw new Error("Nothing asked");
+        const { turnId, approvalId } = asked;
+        return port.response(
+          port.dispatch("thread.approval", {
+            threadId: port.threadId,
+            turnId,
+            approvalId,
+            approved,
+          }),
+        );
+      };
+      const managed = () => asks(request.write(edit, { managedApprovalRequired: true }));
+
+      const first = managed();
+      await decide(true, 1);
+      await expect(first).resolves.toEqual({ kind: "approve-once" });
+
+      await choose("supervised");
+      const settled = vi.fn();
+      const second = asks(request.write(edit));
+      void Promise.resolve(second).then(settled);
+      await waiting(2);
+      await choose("auto-accept-edits");
+      expect(settled).not.toHaveBeenCalled();
+      await decide(false, 2);
+      await expect(second).resolves.toEqual({ kind: "reject" });
+
+      await expect(asks(request.write(edit))).resolves.toEqual({ kind: "approve-once" });
+      const third = managed();
+      await decide(false, 3);
+      await expect(third).resolves.toEqual({ kind: "reject" });
     },
   );
 

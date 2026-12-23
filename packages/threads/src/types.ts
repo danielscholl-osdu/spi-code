@@ -190,8 +190,13 @@ export type AccessMode = "supervised" | "auto-accept-edits";
 
 export interface ApprovalCheck {
   readonly signal: AbortSignal;
-  /** Registers the journal decision for when the runtime can pass the approval on. */
-  onConfirmed(accept: () => boolean): void;
+  /** Whether a decision the host made still holds when the runtime can pass it on. */
+  readonly stands?: () => boolean;
+  /**
+   * Registers the journal decision for when the runtime can pass the approval on. It answers
+   * "decide again" when a host decision no longer stands, so the request needs a new one.
+   */
+  onConfirmed(accept: () => boolean | "decide again"): void;
 }
 
 export interface RuntimeEvents {

@@ -1029,7 +1029,12 @@ export class ThreadEngine<Tool> {
               if (decided) return false;
               decided = true;
               if (!approved || !check) return finish(approved);
-              check.onConfirmed(() => finish(true));
+              check.onConfirmed(() =>
+                decision === true && check.stands?.() === false
+                  ? finish(false, "The edit choice changed before this could run.") &&
+                    "decide again"
+                  : finish(true),
+              );
               resolve(true);
               return true;
             },
