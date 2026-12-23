@@ -1,7 +1,6 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ModelCatalogResult } from "@spi-code/contracts";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { navigate, replaceRoute, routeHash, routeLabel } from "../app/navigation.js";
@@ -15,7 +14,8 @@ import { CardStrip } from "./CardStrip.js";
 import { ContinueIn } from "./ContinueIn.js";
 import { threadCards } from "./cards.js";
 import { threadEntries } from "./entries.js";
-import { AUTO } from "./ModelPicker.js";
+import { AUTO, useModelPrefs } from "./model-prefs.js";
+import { catalogModels } from "./models.js";
 import { NeedsYou } from "./NeedsYou.js";
 import { PhaseStrip } from "./PhaseCards.js";
 import { openScopePicker } from "./picker.js";
@@ -23,48 +23,11 @@ import { RolloutBoard } from "./RolloutBoard.js";
 import { RolloutStatusLine } from "./RolloutStatusLine.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
 import { statusWord } from "./status.js";
-import { type Draft, lastChoice, NEW_THREAD, threadStore } from "./store.js";
+import { type Draft, NEW_THREAD, threadChoice, threadStore } from "./store.js";
 import { ThreadView } from "./ThreadView.js";
-import type { ContextChip, CopilotAccount, ModelOption } from "./types.js";
+import type { ContextChip } from "./types.js";
 
 export const NOT_KNOWN = "not known";
-
-const number = (value: unknown) => (typeof value === "number" ? value : undefined);
-
-/** The catalog as the picker reads it; a field the host could not read stays unknown. */
-export function catalogModels(catalog: ModelCatalogResult | null): {
-  models: ModelOption[];
-  account?: CopilotAccount;
-} {
-  if (!catalog) return { models: [] };
-  const models = catalog.models.map((model): ModelOption => {
-    const levels = model.reasoning?.levels;
-    const fallback = model.reasoning?.defaultLevel;
-    const multiplier = number(model.multiplier);
-    return {
-      id: model.id,
-      name: model.name,
-      policy: model.policy?.state ?? NOT_KNOWN,
-      ...(multiplier === undefined ? {} : { multiplier }),
-      ...(Array.isArray(levels) ? { reasoningEfforts: levels } : {}),
-      ...(fallback && fallback !== NOT_KNOWN ? { defaultReasoningEffort: fallback } : {}),
-    };
-  });
-  const account = catalog.account;
-  if (!account || account === NOT_KNOWN) return { models };
-  const usage = catalog.usage === NOT_KNOWN ? undefined : catalog.usage;
-  const used = number(usage?.used);
-  const entitlement = number(usage?.entitlement);
-  return {
-    models,
-    account: {
-      login: account.login,
-      ...(used !== undefined && entitlement
-        ? { usedPercent: Math.round((used / entitlement) * 100) }
-        : {}),
-    },
-  };
-}
 
 function draftChips(draft: Pick<Draft, "chip" | "subject">): ContextChip[] {
   const { chip, subject } = draft;
@@ -84,6 +47,7 @@ export function ThreadPage({ id }: { id: string }) {
   const state = useStore(threadStore);
   const tree = useStore(watchStore, (watch) => watch.snapshot?.body.tree);
   const registry = useRegistry();
+  const prefs = useModelPrefs();
   const { models, account } = useMemo(() => catalogModels(state.catalog), [state.catalog]);
   const isDraft = id === NEW_THREAD;
   const { draft, open } = state;
@@ -174,7 +138,7 @@ export function ThreadPage({ id }: { id: string }) {
   const stopping = isDraft ? draft?.sending?.stopping === true : state.stopping[id] === true;
   const shown = activity && (stopping ? { ...activity, phase: "Stopping" } : activity);
   const key = isDraft ? "draft" : id;
-  const choice = state.choices[key] ?? lastChoice(events) ?? { model: AUTO };
+  const choice = threadChoice(state, key, prefs) ?? { model: AUTO };
   const shared = {
     models,
     choice,

@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubActEnvironment } from "../test-utils/harness.js";
 import { CHIP_LIMIT } from "./Composer.js";
-import { FIXTURE_MODELS, fixtureThread, longThread } from "./fixture.test-helper.js";
+import { fixtureThread, longThread } from "./fixture.test-helper.js";
 import { RolloutBoard } from "./RolloutBoard.js";
 import { ThreadView } from "./ThreadView.js";
 import type { ContextChip, ThreadViewProps, ToolCall } from "./types.js";
@@ -274,48 +274,6 @@ it("renders a heading split by a Unicode line separator", () => {
   expect(host.querySelector(".thread-md-h")?.textContent).toBe("Result");
   expect(host.querySelector(".thread-md p:not(.thread-md-h)")?.textContent).toBe("All passed.");
   expect(all(".thread-md li").map((li) => li.textContent)).toEqual(["one"]);
-});
-
-it("shows no reasoning column for a model without reasoning levels", () => {
-  render(fixtureThread({ choice: { model: "gpt-6.1-sol" } }));
-  click(button("Model: GPT-6.1 Sol"));
-  expect(host.querySelector("[role='dialog']")).not.toBeNull();
-  expect(host.querySelector("ul[aria-label='Reasoning']")).toBeNull();
-
-  click(button("Model: GPT-6.1 Sol"));
-  render(fixtureThread({ choice: { model: "claude-sonnet-5.5", effort: "high" } }));
-  click(button("Model: Claude Sonnet 5.5 · High"));
-  const levels = all("ul[aria-label='Reasoning'] button").map((b) => b.textContent);
-  expect(levels).toEqual(["Low", "MediumDefault", "High✓"]);
-});
-
-it("refuses to choose a disabled model", () => {
-  const onChoose = vi.fn();
-  render(fixtureThread({ onChoose }));
-  click(button("Model: Auto"));
-  const gemini = button(/^Gemini 3 Pro/);
-  expect(gemini.hasAttribute("disabled")).toBe(true);
-  click(gemini);
-  expect(onChoose).not.toHaveBeenCalled();
-  click(button(/^GPT-6 mini/));
-  expect(onChoose).toHaveBeenCalledWith({ model: "gpt-6-mini" });
-
-  onChoose.mockClear();
-  const refreshed = FIXTURE_MODELS.map((m) =>
-    m.id === "claude-sonnet-5.5" ? { ...m, policy: "disabled" as const } : m,
-  );
-  render(
-    fixtureThread({
-      onChoose,
-      models: refreshed,
-      choice: { model: "claude-sonnet-5.5", effort: "high" },
-    }),
-  );
-  click(button("Model: Claude Sonnet 5.5 · High"));
-  const low = button(/^Low/);
-  expect(low.hasAttribute("disabled")).toBe(true);
-  click(low);
-  expect(onChoose).not.toHaveBeenCalled();
 });
 
 it("lists places after @ and adds the chosen one as a chip", () => {

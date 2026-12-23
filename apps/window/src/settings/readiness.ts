@@ -9,6 +9,12 @@ export function openReadiness() {
   window.dispatchEvent(new Event(OPEN_READINESS_EVENT));
 }
 
+export const OPEN_MODEL_SETTINGS_EVENT = "spi-code:open-model-settings";
+
+export function openModelSettings() {
+  window.dispatchEvent(new Event(OPEN_MODEL_SETTINGS_EVENT));
+}
+
 export function watchNeeds(setup: SetupState): string {
   const tools = setup.tools.filter(blocksWatch).map(({ tool }) => tool);
   return tools.length

@@ -23,6 +23,8 @@ import { selectionStore } from "../panels/selection.js";
 import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
+import { MODELS_STORAGE_KEY } from "../threads/model-prefs.js";
+import { threadStore } from "../threads/store.js";
 import { clockTime, timeUnit } from "../time.js";
 import { type SourceStanding, sourceStanding } from "./SweepSection.js";
 
@@ -463,6 +465,7 @@ it.each([740, 759])("folds the section nav into a header picker at %i px", async
     expect(picker?.value).toBe("readiness");
     expect([...(picker?.options ?? [])].map((option) => option.textContent)).toEqual([
       "Readiness",
+      "Models",
       "Sweep",
       "Appearance",
       "About",
@@ -673,6 +676,60 @@ describe.each([
   });
 });
 
+it("shows, hides and stars Copilot's models, with those the account can't use apart", async () => {
+  const shell = await mountShell();
+  const lists = () =>
+    [...(section()?.querySelectorAll("ul") ?? [])].map((list) =>
+      [...list.querySelectorAll("li > span")].map((name) => name.textContent),
+    );
+  const control = (label: string) =>
+    section()?.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+  const starts = () =>
+    [...(section()?.querySelectorAll("option") ?? [])].map(({ textContent }) => textContent);
+  const counts = () => dialog()?.querySelector(".models-counts")?.textContent;
+  try {
+    await press(",");
+    await act(async () => navItem("Models")?.click());
+    expect(section()?.querySelector("[role='status']")?.textContent).toBe(
+      "Copilot's models are not read yet",
+    );
+    expect(counts()).toBeUndefined();
+    await act(async () =>
+      threadStore.setState({
+        catalog: {
+          models: [
+            { id: "auto", name: "Auto" },
+            { id: "opus", name: "Opus" },
+            { id: "sol", name: "Sol" },
+            { id: "pro", name: "Pro", policy: { state: "disabled", reason: "not known" } },
+          ],
+        },
+      }),
+    );
+    expect(lists()).toEqual([["Opus", "Sol"], ["Pro"]]);
+    expect(starts()).toEqual(["Auto", "Opus", "Sol"]);
+    expect(counts()).toBe("2 shown · 0 hidden");
+
+    await act(async () => control("Star Opus")?.click());
+    const hide = control("Show Opus in the picker");
+    hide?.focus();
+    await act(async () => hide?.click());
+    expect(lists()).toEqual([["Sol"], ["Opus"], ["Pro"]]);
+    expect(starts()).toEqual(["Auto", "Sol"]);
+    expect(counts()).toBe("1 shown · 1 hidden");
+    const show = control("Show Opus in the picker");
+    expect(show?.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(show);
+
+    await act(async () => show?.click());
+    expect(control("Star Opus")?.getAttribute("aria-pressed")).toBe("false");
+  } finally {
+    threadStore.setState({ catalog: null });
+    localStorage.removeItem(MODELS_STORAGE_KEY);
+    await shell.cleanup();
+  }
+});
+
 describe("the Sweep section", () => {
   const NOW = Date.parse("2026-11-06T14:05:00.000Z");
   const at = (time: string) => `2026-11-06T${time}.000Z`;
@@ -774,7 +831,7 @@ describe("the Sweep section", () => {
     selectionStore.setState(previousSelection);
   });
 
-  it("sits between Readiness and Appearance with its action under Schedule, three tiles and the sources by interval", async () => {
+  it("sits between Models and Appearance with its action under Schedule, three tiles and the sources by interval", async () => {
     const shell = await mountShell();
     try {
       await openSweep();
@@ -782,7 +839,7 @@ describe("the Sweep section", () => {
         [...(dialog()?.querySelectorAll(".settings-nav .settings-nav-label") ?? [])].map(
           (label) => label.textContent,
         ),
-      ).toEqual(["Readiness", "Sweep", "Appearance", "About"]);
+      ).toEqual(["Readiness", "Models", "Sweep", "Appearance", "About"]);
       expect(navItem("Sweep")?.getAttribute("aria-current")).toBe("page");
       expect(dialog()?.querySelector(".settings-header h2")?.textContent).toBe("Sweep");
       expect(dialog()?.querySelector("header .sweep-now, header .sweep-action")).toBeNull();

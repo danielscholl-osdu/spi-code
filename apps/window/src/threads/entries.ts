@@ -3,6 +3,7 @@
 
 import type { ThreadWireEvent } from "@spi-code/contracts";
 import { threadCards } from "./cards.js";
+import { effortWords, modelName } from "./models.js";
 import type {
   Activity,
   Approval,
@@ -39,9 +40,8 @@ const ENDED: Record<string, string> = {
 
 /** The model a message used, by its catalog name, else its id as the host journalled it. */
 function modelLine(models: readonly ModelOption[], model?: string, effort?: string) {
-  const name =
-    !model || model === "auto" ? "Auto" : (models.find(({ id }) => id === model)?.name ?? model);
-  return effort ? `${name} · ${effort.charAt(0).toUpperCase()}${effort.slice(1)}` : name;
+  const name = modelName(models, model);
+  return effort ? `${name} · ${effortWords(effort)}` : name;
 }
 
 const json = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));

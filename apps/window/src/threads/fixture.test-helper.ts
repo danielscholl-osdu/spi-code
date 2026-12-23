@@ -8,12 +8,11 @@ export const FIXTURE_MODELS: ModelOption[] = [
     id: "claude-sonnet-5.5",
     name: "Claude Sonnet 5.5",
     multiplier: 1,
-    favourite: true,
     policy: "enabled",
     reasoningEfforts: ["low", "medium", "high"],
     defaultReasoningEffort: "medium",
   },
-  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", multiplier: 1, favourite: true, policy: "enabled" },
+  { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", multiplier: 1, policy: "enabled" },
   {
     id: "claude-opus-5.5",
     name: "Claude Opus 5.5",

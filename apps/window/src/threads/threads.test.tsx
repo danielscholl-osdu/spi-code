@@ -26,6 +26,7 @@ import { pin, readPins, unpin } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { upstreamSession } from "../views/upstream/session.js";
+import { MODELS_STORAGE_KEY, startOn } from "./model-prefs.js";
 import { scopePickerStore } from "./picker.js";
 import { statusWord } from "./status.js";
 import {
@@ -33,6 +34,7 @@ import {
   type ChipResult,
   type RolloutCommit,
   type ThreadSummary,
+  threadChoice,
   threadStore,
 } from "./store.js";
 
@@ -316,6 +318,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   for (const root of roots) await act(async () => root.unmount());
+  localStorage.removeItem(MODELS_STORAGE_KEY);
   container.remove();
   harness.restore();
 });
@@ -365,10 +368,11 @@ async function type(text: string) {
   });
 }
 
-async function askAndSend(text: string) {
+async function askAndSend(text: string, before?: () => Promise<void>) {
   host.chips.set(PACKED.id, PACKED);
   await openRow(halted);
   await click(askAbout() as HTMLElement);
+  await before?.();
   await type(text);
   await click(buttonNamed("Send"));
 }
@@ -1855,10 +1859,68 @@ it("persists an Upstream draft's starting place in thread.start", async () => {
   });
 });
 
+const popup = () => document.querySelector<HTMLElement>(".model-picker");
+const inPopup = (name: string) => {
+  const found = [...(popup()?.querySelectorAll("button") ?? [])].find(
+    (button) => (button.getAttribute("aria-label") ?? button.textContent) === name,
+  );
+  if (!found) throw new Error(`No ${name} in the model picker`);
+  return found;
+};
+async function chooseModel(name: string) {
+  await click(buttonNamed(/^Model: /));
+  await click(inPopup(name));
+}
+
+it("starts new threads on the Settings model, and a thread's own choice outlives it", async () => {
+  localStorage.setItem(MODELS_STORAGE_KEY, JSON.stringify({ start: "opus" }));
+  await askAndSend("Why is the sync halted?");
+  expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+    message: { model: "opus", reasoningEffort: "high" },
+  });
+  await act(async () => startOn("sonnet"));
+  expect(buttonNamed(/^Model: /).getAttribute("aria-label")).toBe("Model: Opus · High");
+
+  await askAndSend("And on Auto?", () => chooseModel("Auto"));
+  expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({ message: { model: "auto" } });
+});
+
+it("keeps a thread whose messages name no model off the Settings model", () => {
+  const prefs = { starred: [], hidden: [], start: "opus" };
+  const base = { threadId: "t1", at: 1 };
+  const created = {
+    ...base,
+    sequence: 1,
+    type: "thread.created" as const,
+    thread: { scope: "indexer" },
+  };
+  const sent = {
+    ...base,
+    sequence: 2,
+    type: "message.sent" as const,
+    messageId: "m1",
+    message: { prompt: "Why?" },
+  };
+  const state = (events: ThreadWireEvent[]) => ({
+    choices: {},
+    catalog: null,
+    events: { t1: events },
+  });
+  expect(threadChoice(state([]), "t1", prefs)).toBeNull();
+  expect(threadChoice(state([created]), "t1", prefs)).toEqual({ model: "opus" });
+  expect(threadChoice(state([created, sent]), "t1", prefs)).toBeNull();
+});
+
+it("opens Settings on Models from the picker", async () => {
+  await askAndSend("Why is the sync halted?");
+  await chooseModel("Choose models…");
+  expect(popup()).toBeNull();
+  expect(document.querySelector("[data-settings-section='models']")).not.toBeNull();
+});
+
 it("sends a model chosen in a thread to the host route and leaves one line in the timeline", async () => {
   await askAndSend("Why is the sync halted?");
-  await click(buttonNamed(/^Model: /));
-  await click(buttonNamed(/^Opus/));
+  await chooseModel("Opus");
   await type("Look again.");
   await click(buttonNamed("Send"));
   expect(host.sent("thread.send").at(-1)?.payload).toEqual({

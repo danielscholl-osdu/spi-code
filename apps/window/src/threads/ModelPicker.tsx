@@ -1,187 +1,272 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useState } from "react";
+import { Popover } from "@base-ui/react/popover";
+import { useEffect, useRef, useState } from "react";
+import { ariaShortcut, matchesShortcut, shortcutLabel } from "../app/shortcuts.js";
 import { Icon } from "../components/icons/Icon.js";
+import { openModelSettings } from "../settings/readiness.js";
+import { AUTO, toggleStar, useModelPrefs } from "./model-prefs.js";
+import "./model-picker.css";
+import { choiceOf, effortWords, modelName, pickerModels, usable } from "./models.js";
 import type { CopilotAccount, ModelChoice, ModelOption } from "./types.js";
+import { useKeptFocus } from "./useKeptFocus.js";
 
-export const AUTO = "auto";
-const GITHUB_SETTINGS = "https://github.com/settings/copilot";
-const FAVOURITE_KEYS = 4;
-
-const effortWords = (effort: string) => effort.charAt(0).toUpperCase() + effort.slice(1);
-
-export function modelChipLabel(models: readonly ModelOption[], choice: ModelChoice): string {
-  const model = models.find((m) => m.id === choice.model);
-  if (!model) return "Auto";
-  return choice.effort ? `${model.name} · ${effortWords(choice.effort)}` : model.name;
-}
-
-const usable = (model: ModelOption) => model.policy === "enabled";
+export const GITHUB_SETTINGS = "https://github.com/settings/copilot";
+const SHORTCUTS = 9;
 
 export interface ModelPickerProps {
   models: readonly ModelOption[];
   choice: ModelChoice;
   account?: CopilotAccount | undefined;
   onChoose(choice: ModelChoice): void;
-  onClose(): void;
+  /** Reads Copilot's models again, which the picker asks for each time it opens. */
   onRefresh?: (() => void) | undefined;
   onOpenLink?: ((url: string) => void) | undefined;
 }
 
-/** T3 Code's model picker without the provider rail (CP-09). */
+/** The composer's model control: the thread's model and level, and the picker it opens (CP-09). */
 export function ModelPicker(props: ModelPickerProps) {
-  const { models, choice } = props;
-  const [query, setQuery] = useState("");
-  const favourites = models.filter((m) => m.favourite).slice(0, FAVOURITE_KEYS);
-  const others = models.filter((m) => !favourites.includes(m));
-  const matches = (m: ModelOption) => m.name.toLowerCase().includes(query.trim().toLowerCase());
-  const chosen = models.find((m) => m.id === choice.model);
-  const efforts = chosen?.reasoningEfforts ?? [];
+  const [open, setOpen] = useState(false);
+  const name = modelName(props.models, props.choice.model);
+  const level = props.choice.effort ? effortWords(props.choice.effort) : "";
+  const search = useRef<HTMLInputElement>(null);
+  const chip = useRef<HTMLButtonElement>(null);
+  const [side, setSide] = useState<"top" | "bottom">("top");
+  const toggle = (next: boolean) => {
+    const at = chip.current?.getBoundingClientRect();
+    if (next && at) setSide(at.top >= window.innerHeight - at.bottom ? "top" : "bottom");
+    setOpen(next);
+  };
+  return (
+    <Popover.Root open={open} onOpenChange={toggle}>
+      <Popover.Trigger
+        ref={chip}
+        className="model-chip"
+        aria-label={`Model: ${level ? `${name} · ${level}` : name}`}
+      >
+        {name}
+        {level && <span className="model-chip-level">{level}</span>}
+        <Icon name="chevD" size={12} className="model-chip-open" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner
+          className="model-picker-positioner"
+          side={side}
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          collisionAvoidance={{ side: "none", align: "shift", fallbackAxisSide: "none" }}
+        >
+          <Popover.Popup className="model-picker" aria-label="Choose a model" initialFocus={search}>
+            <Picker {...props} search={search} onClose={() => setOpen(false)} />
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
-  const choose = (model: ModelOption | null) => {
-    if (model && !usable(model)) return;
-    props.onChoose(
-      model?.defaultReasoningEffort
-        ? { model: model.id, effort: model.defaultReasoningEffort }
-        : { model: model?.id ?? AUTO },
-    );
-    props.onClose();
+function Picker({
+  models,
+  choice,
+  account,
+  search,
+  onChoose,
+  onClose,
+  onRefresh,
+  onOpenLink,
+}: ModelPickerProps & { search: React.RefObject<HTMLInputElement | null>; onClose(): void }) {
+  const prefs = useModelPrefs();
+  const [query, setQuery] = useState("");
+  const { box, keep } = useKeptFocus<HTMLDivElement>();
+  const refresh = useRef(onRefresh);
+  useEffect(() => refresh.current?.(), []);
+
+  const sought = query.trim().toLowerCase();
+  const matches = ({ name }: { name: string }) => name.toLowerCase().includes(sought);
+  const groups = pickerModels(models, prefs, choice.model);
+  const starred = groups.starred.filter(matches);
+  const rest = groups.rest.filter(matches);
+  const unusable = groups.unusable.filter(matches);
+  const auto = matches({ name: "Auto" });
+  const numbered = [...(auto ? [null] : []), ...starred].slice(0, SHORTCUTS);
+  const chosen = models.find(({ id }) => id === choice.model);
+  const levels = chosen?.reasoningEfforts ?? [];
+
+  /** Leaves the picker open while the model still has a level to choose. */
+  const choose = (model: ModelOption | null, done = false) => {
+    const id = model?.id ?? AUTO;
+    if (id !== choice.model) onChoose(model ? choiceOf(model) : { model: AUTO });
+    if (done || !model?.reasoningEfforts?.length) onClose();
   };
 
-  const row = (model: ModelOption, shortcut?: number) => {
-    const on = model.id === choice.model;
-    const enabled = usable(model);
+  const pressed = useRef<(event: KeyboardEvent) => void>(() => {});
+  pressed.current = (event) => {
+    const at = numbered.findIndex((_, index) => matchesShortcut(event, String(index + 1)));
+    if (at < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) choose(numbered[at] ?? null, true);
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => pressed.current(event);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  const row = (model: ModelOption | null) => {
+    const id = model?.id ?? AUTO;
+    const name = model?.name ?? "Auto";
+    const on = id === choice.model;
+    const star = model !== null && prefs.starred.includes(id);
+    const at = numbered.indexOf(model);
     return (
-      <li key={model.id} className="thread-picker-model" data-on={on || undefined}>
+      <li key={id} className="model-picker-row" data-on={on || undefined}>
         <button
           type="button"
+          className="model-picker-name"
           aria-pressed={on}
-          aria-disabled={!enabled || undefined}
-          disabled={!enabled}
+          aria-keyshortcuts={at < 0 ? undefined : ariaShortcut(String(at + 1))}
           onClick={() => choose(model)}
         >
-          <span aria-hidden="true">{model.favourite ? "★" : ""}</span>
-          <span>
-            {model.name}
-            {!enabled && (
-              <span className="thread-picker-off">
-                {model.policy === "not known"
-                  ? " · not known whether enabled"
-                  : " · not enabled for this account"}
-              </span>
-            )}
-          </span>
-          <small>{model.multiplier === undefined ? "" : `${model.multiplier}×`}</small>
-          <small>{shortcut === undefined ? "" : `⌘${shortcut}`}</small>
+          <span>{name}</span>
+          {on && <Icon name="tick" size={14} stroke={2.25} className="model-picker-tick" />}
+          {model?.multiplier !== undefined && (
+            <small className="model-picker-cost" title="Premium requests each message uses">
+              {model.multiplier}×
+            </small>
+          )}
         </button>
-        {!enabled && (
+        {model && (
           <button
             type="button"
-            className="thread-picker-link"
-            onClick={() => props.onOpenLink?.(GITHUB_SETTINGS)}
+            className="model-star"
+            aria-label={`Star ${name}`}
+            aria-pressed={star}
+            data-keeps-focus={id}
+            onClick={() => {
+              keep(id);
+              toggleStar(id);
+            }}
           >
-            GitHub settings ↗
+            <Icon name="star" size={15} filled={star} />
           </button>
         )}
+        {at >= 0 && <kbd>{shortcutLabel(String(at + 1))}</kbd>}
       </li>
     );
   };
 
-  const shownFavourites = favourites.filter(matches);
-  const shownOthers = others.filter(matches);
   return (
-    <div
-      className="thread-picker"
-      role="dialog"
-      aria-label="Choose a model"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          props.onClose();
-          return;
-        }
-        if (!(event.metaKey || event.ctrlKey)) return;
-        const n = Number(event.key);
-        if (event.key === "0") choose(null);
-        else if (n >= 1 && n <= favourites.length) choose(favourites[n - 1] ?? null);
-        else return;
-        event.preventDefault();
-      }}
-    >
-      <div className="thread-picker-models">
-        <input
-          type="search"
-          aria-label="Search models"
-          placeholder="Search models…"
-          value={query}
-          // biome-ignore lint/a11y/noAutofocus: the picker opens to its search field
-          autoFocus
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <ul aria-label="Models">
-          {"auto".includes(query.trim().toLowerCase()) && (
-            <li className="thread-picker-model" data-on={choice.model === AUTO || undefined}>
-              <button
-                type="button"
-                aria-pressed={choice.model === AUTO}
-                onClick={() => choose(null)}
-              >
-                <span aria-hidden="true">✦</span>
-                <span>Auto</span>
-                <small>default</small>
-                <small>⌘0</small>
-              </button>
-            </li>
-          )}
-          {shownFavourites.map((m) => row(m, favourites.indexOf(m) + 1))}
-          {shownFavourites.length > 0 && shownOthers.length > 0 && (
-            <li className="thread-picker-rule" aria-hidden="true" />
-          )}
-          {shownOthers.map((m) => row(m))}
-        </ul>
-      </div>
-      {chosen && efforts.length > 0 && (
-        <div className="thread-picker-efforts">
-          <p className="thread-picker-head">
-            <span>Reasoning</span>
-            <span>{chosen.name}</span>
-          </p>
-          <ul aria-label="Reasoning">
-            {efforts.map((effort) => (
-              <li key={effort}>
+    <>
+      <div className="model-picker-panes">
+        <div className="model-picker-models" ref={box}>
+          <input
+            ref={search}
+            type="search"
+            aria-label="Search models"
+            placeholder="Search models…"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <div className="model-picker-list">
+            {(auto || starred.length > 0) && (
+              <ul aria-label="Auto and starred models">
+                {auto && row(null)}
+                {starred.map(row)}
+              </ul>
+            )}
+            {rest.length > 0 && <ul aria-label="Models">{rest.map(row)}</ul>}
+            {unusable.length > 0 && (
+              <div className="model-picker-unusable">
+                <ul aria-label="Models you can't choose">
+                  {unusable.map((model) => (
+                    <li key={model.id} data-on={model.id === choice.model || undefined}>
+                      <button
+                        type="button"
+                        className="model-picker-name"
+                        aria-pressed={model.id === choice.model}
+                        disabled
+                      >
+                        {model.name}
+                        {model.policy === "not known"
+                          ? " · not known whether enabled"
+                          : " · not enabled for this account"}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
                 <button
                   type="button"
-                  aria-pressed={choice.effort === effort}
-                  disabled={!usable(chosen)}
-                  onClick={() => {
-                    if (!usable(chosen)) return;
-                    props.onChoose({ model: chosen.id, effort });
-                    props.onClose();
-                  }}
+                  className="model-link"
+                  onClick={() => onOpenLink?.(GITHUB_SETTINGS)}
                 >
-                  <span>{effortWords(effort)}</span>
-                  {effort === chosen.defaultReasoningEffort && <small>Default</small>}
-                  {choice.effort === effort && <span aria-hidden="true">✓</span>}
+                  GitHub settings ↗
                 </button>
-              </li>
-            ))}
-          </ul>
+              </div>
+            )}
+            {!auto && starred.length + rest.length + unusable.length === 0 && (
+              <p className="model-picker-line">No model matches. Hidden models are in Settings.</p>
+            )}
+            {models.length === 0 && sought === "" && (
+              <p className="model-picker-line">Copilot's models are not read yet.</p>
+            )}
+          </div>
         </div>
-      )}
-      <footer className="thread-picker-foot">
-        <span>
-          Copilot · {props.account?.login ?? "account not read"} ·{" "}
-          {props.account?.usedPercent === undefined
-            ? "usage unavailable"
-            : `${props.account.usedPercent}% of premium requests used`}
+        <div className="model-picker-levels">
+          <p className="model-picker-head">Reasoning</p>
+          {!chosen ? (
+            <p className="model-picker-line">
+              {choice.model === AUTO
+                ? "Copilot picks the model and its reasoning."
+                : "Not known for this model."}
+            </p>
+          ) : levels.length === 0 ? (
+            <p className="model-picker-line">Copilot lists no levels for this model.</p>
+          ) : (
+            <ul aria-label="Reasoning">
+              {levels.map((effort) => (
+                <li key={effort}>
+                  <button
+                    type="button"
+                    className="model-picker-name"
+                    aria-pressed={choice.effort === effort}
+                    disabled={!usable(chosen)}
+                    onClick={() => {
+                      onChoose({ model: chosen.id, effort });
+                      onClose();
+                    }}
+                  >
+                    <span>{effortWords(effort)}</span>
+                    {choice.effort === effort && (
+                      <Icon name="tick" size={14} stroke={2.25} className="model-picker-tick" />
+                    )}
+                    {effort === chosen.defaultReasoningEffort && <small>Default</small>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+      <footer className="model-picker-foot">
+        <button
+          type="button"
+          className="model-link"
+          onClick={() => {
+            onClose();
+            openModelSettings();
+          }}
+        >
+          Choose models…
+        </button>
+        <span title={account && `Copilot account ${account.login}`}>
+          {account?.usedPercent === undefined
+            ? "Usage unavailable"
+            : `${account.usedPercent}% of premium requests used`}
         </span>
-        {props.onRefresh && (
-          <button type="button" aria-label="Refresh models" onClick={props.onRefresh}>
-            <Icon name="refresh" size={12} />
-          </button>
-        )}
       </footer>
-    </div>
+    </>
   );
 }

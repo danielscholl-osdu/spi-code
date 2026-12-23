@@ -145,7 +145,6 @@ export interface ModelOption {
   name: string;
   /** Premium-request multiplier from `billing.multiplier`. */
   multiplier?: number;
-  favourite?: boolean;
   /** From `policy.state`; a model not enabled is shown greyed and cannot be chosen. */
   policy: "enabled" | "disabled" | "unconfigured" | "not known";
   reasoningEfforts?: readonly string[];

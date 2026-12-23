@@ -14,6 +14,8 @@ import { createStore } from "zustand/vanilla";
 import type { Route } from "../app/navigation.js";
 import type { PendingSend } from "./entries.js";
 import type { LandsInChoice } from "./LandsInChip.js";
+import { AUTO, type ModelPrefs, readModelPrefs } from "./model-prefs.js";
+import { startChoice } from "./models.js";
 import { type PhaseState, phaseActions } from "./phases.js";
 import { PLACE_SCOPES } from "./scopes.js";
 import type { ModelChoice } from "./types.js";
@@ -103,6 +105,8 @@ type ThreadsState = {
   /** The host's answer to the last rollout search. */
   foundRollouts: readonly RolloutCommit[];
   catalog: ModelCatalogResult | null;
+  /** Why the last read of Copilot's models failed; the catalog read before it stays. */
+  catalogFailure: string | null;
   choices: Readonly<Record<string, ModelChoice>>;
   draft: Draft | null;
   /** The row or popover open now, which ⌘N carries. */
@@ -196,6 +200,26 @@ export function lastChoice(events: readonly ThreadWireEvent[] | undefined): Mode
     model: last.message.model,
     ...(last.message.reasoningEffort ? { effort: last.message.reasoningEffort } : {}),
   };
+}
+
+/**
+ * The model the draft or a thread's next message uses: the one chosen in this window, else its last
+ * message's, else what new threads start on. Null leaves it to the host: a thread whose messages
+ * name no model, or whose journal is not read.
+ */
+export function threadChoice(
+  { choices, events, catalog }: Pick<ThreadsState, "choices" | "events" | "catalog">,
+  key: string,
+  prefs: ModelPrefs = readModelPrefs(),
+): ModelChoice | null {
+  const own = choices[key] ?? lastChoice(events[key]);
+  if (own) return own;
+  const known = events[key];
+  const fresh =
+    key === "draft" || (known?.length && !known.some(({ type }) => type === "message.sent"));
+  if (!fresh) return null;
+  const start = startChoice(catalog, prefs);
+  return start.model === AUTO ? null : start;
 }
 
 /** What a send with a chip and no words asks; the empty composer shows it as its placeholder. */
@@ -399,7 +423,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       text: string,
       attachment?: { name: string; content: string },
     ) => {
-      const choice = get().choices[threadId] ?? lastChoice(get().events[threadId]);
+      const choice = threadChoice(get(), threadId);
       return {
         prompt: text,
         ...(attachment ? { attachments: [attachment] } : {}),
@@ -549,6 +573,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       rolloutCommits: [],
       foundRollouts: [],
       catalog: null,
+      catalogFailure: null,
       choices: {},
       draft: null,
       target: null,
@@ -620,7 +645,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       sendDraft({ words, chipOnly: asked }, onStarted) {
         const { draft } = get();
         if (!draft || draft.sending !== undefined || draft.chip?.state === "packing") return;
-        const choice = get().choices.draft;
+        const choice = threadChoice(get(), "draft");
         const chip = draft.chip?.state === "done" && draft.chip.ok ? draft.chip : undefined;
         const chipOnly = asked && chip !== undefined;
         const text = asked ? CHIP_ONLY_PROMPT : words.trim();
@@ -834,7 +859,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       dismissUndo: () => set({ undo: null }),
       dismissNotDeleted: () => set({ notDeleted: null }),
       choose: (key, choice) => set(({ choices }) => ({ choices: { ...choices, [key]: choice } })),
-      listModels: () => request("models.list", {}),
+      listModels: () =>
+        request("models.list", {}, (reply) => set({ catalogFailure: failed(reply) ?? null })),
       receive(input) {
         const parsed = parseMessage(input);
         if (!parsed.ok) return;

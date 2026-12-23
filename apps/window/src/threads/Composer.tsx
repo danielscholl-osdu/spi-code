@@ -3,7 +3,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/icons/Icon.js";
-import { ModelPicker, modelChipLabel } from "./ModelPicker.js";
+import { ModelPicker } from "./ModelPicker.js";
 import { CHIP_ONLY_PROMPT, putBack } from "./store.js";
 import type { ComposerProps, PlaceOption } from "./types.js";
 
@@ -27,7 +27,6 @@ export function Composer(props: ComposerProps) {
   const [added, setAdded] = useState<PlaceOption[]>([]);
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
-  const [picker, setPicker] = useState(false);
   const [highlight, setHighlight] = useState(0);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -43,14 +42,6 @@ export function Composer(props: ComposerProps) {
       : [];
   const chips = props.context.length + added.length;
 
-  useEffect(() => {
-    if (!picker) return;
-    const close = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setPicker(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, [picker]);
   useEffect(() => {
     if (props.draft) input.current?.focus();
   }, [props.draft]);
@@ -248,15 +239,14 @@ export function Composer(props: ComposerProps) {
         {!props.draft && (
           <span className="thread-chip thread-chip--scope">{props.scope.label}</span>
         )}
-        <button
-          type="button"
-          className="thread-chip"
-          aria-expanded={picker}
-          aria-label={`Model: ${modelChipLabel(props.models, props.choice)}`}
-          onClick={() => setPicker((open) => !open)}
-        >
-          ✦ {modelChipLabel(props.models, props.choice)}
-        </button>
+        <ModelPicker
+          models={props.models}
+          choice={props.choice}
+          account={props.account}
+          onChoose={props.onChoose}
+          onRefresh={props.onRefreshModels}
+          onOpenLink={props.onOpenLink}
+        />
         {props.running ? (
           <button
             type="button"
@@ -281,17 +271,6 @@ export function Composer(props: ComposerProps) {
           </button>
         )}
       </div>
-      {picker && (
-        <ModelPicker
-          models={props.models}
-          choice={props.choice}
-          account={props.account}
-          onChoose={props.onChoose}
-          onClose={() => setPicker(false)}
-          onRefresh={props.onRefreshModels}
-          onOpenLink={props.onOpenLink}
-        />
-      )}
     </div>
   );
 }

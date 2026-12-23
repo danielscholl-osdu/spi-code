@@ -13,6 +13,7 @@ import { openFreshness } from "../components/sweep/reveal.js";
 import { watchStore } from "../store/watch.js";
 import Setup from "../views/setup/index.js";
 import { AboutSection } from "./AboutSection.js";
+import { ModelCounts, ModelsSection } from "./ModelsSection.js";
 import { type ReadinessDot, readinessCount, readinessCountLabel, watchNeeds } from "./readiness.js";
 import { SweepSection } from "./SweepSection.js";
 import "./settings.css";
@@ -20,9 +21,10 @@ import "./settings.css";
 /** Below this window width the section nav folds into a picker in the dialog header. */
 export const SETTINGS_PICKER_MEDIA_QUERY = "(max-width: 759px)";
 
-export type SettingsSection = "readiness" | "sweep" | "appearance" | "about";
+export type SettingsSection = "readiness" | "models" | "sweep" | "appearance" | "about";
 const SECTIONS: readonly { id: SettingsSection; label: string; icon: IconName }[] = [
   { id: "readiness", label: "Readiness", icon: "shieldCheck" },
+  { id: "models", label: "Models", icon: "bot" },
   { id: "sweep", label: "Sweep", icon: "refresh" },
   { id: "appearance", label: "Appearance", icon: "palette" },
   { id: "about", label: "About", icon: "info" },
@@ -162,8 +164,8 @@ function AppearanceSection({
 }
 
 /**
- * Settings (PS-08, Setup): a dialog over the current place with Readiness, Sweep, Appearance and
- * About, on the section its opener chose. Escape or the close button closes it and focus returns
+ * Settings (PS-08, Setup): a dialog over the current place with Readiness, Models, Sweep,
+ * Appearance and About, on the section its opener chose. Escape or the close button closes it and focus returns
  * to where it was.
  */
 export function SettingsDialog({
@@ -265,6 +267,7 @@ export function SettingsDialog({
                 <h2 className="settings-heading">{current?.label}</h2>
               )}
               <span className="settings-spacer" />
+              {section === "models" && <ModelCounts />}
               <Dialog.Close className="settings-close" aria-label="Close settings">
                 <Icon name="x" size={16} />
               </Dialog.Close>
@@ -295,6 +298,8 @@ export function SettingsDialog({
                     )}
                     <Setup />
                   </>
+                ) : section === "models" ? (
+                  <ModelsSection />
                 ) : section === "sweep" ? (
                   <SweepSection
                     onViewSweep={() => {

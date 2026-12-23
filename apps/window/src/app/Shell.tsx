@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type CSSProperties, useCallback, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { SweepProgressLine } from "../components/capsule/SweepSegment.js";
 import { SweepLine } from "../components/evidence/SweepLine.js";
@@ -11,6 +11,7 @@ import { SidebarProvider } from "../components/sidebar/ui-sidebar.js";
 import { openFreshness } from "../components/sweep/reveal.js";
 import { CommandPalette } from "../palette/CommandPalette.js";
 import { ThreadPanel } from "../panels/thread/ThreadPanel.js";
+import { OPEN_MODEL_SETTINGS_EVENT } from "../settings/readiness.js";
 import { SettingsDialog, type SettingsSection } from "../settings/SettingsDialog.js";
 import { watchStore } from "../store/watch.js";
 import { scopePickerStore } from "../threads/picker.js";
@@ -80,6 +81,11 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
   const openReadiness = useCallback(() => openSettings("readiness"), [openSettings]);
   const openAbout = useCallback(() => openSettings("about"), [openSettings]);
   useSetupLanding(openReadiness);
+  useEffect(() => {
+    const openModels = () => openSettings("models");
+    window.addEventListener(OPEN_MODEL_SETTINGS_EVENT, openModels);
+    return () => window.removeEventListener(OPEN_MODEL_SETTINGS_EVENT, openModels);
+  }, [openSettings]);
   const picking = useStore(scopePickerStore, (state) => state.picking !== null);
   const closeFind = useCallback(() => setFindOpen(false), []);
   useShellShortcuts(registry, openSettings, settingsOpen || findOpen || picking, settingsOpen);
