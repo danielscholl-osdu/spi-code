@@ -83,6 +83,11 @@ On macOS the second pass is `--shifted-mac`. It covers only the test files Windo
 part of: those that name `process.platform` or call `skipIf`, `runIf`, `skip` or `todo`.
 Windows runs every file with the clock shifted, and fails when any other file skips a test.
 
+GitHub's limit is [five macOS jobs at once](https://docs.github.com/en/actions/reference/limits)
+for an account. A Packaged smoke run takes four, the package job and three shards, so when two
+runs overlap some macOS jobs wait for a machine. Count before adding one. A fourth shard would
+not shorten a run: the macOS package job is already the longest.
+
 The first as-is shard on each platform also runs lint, the type check, the header check and
 the notices. The other shards and the package jobs build with `--noCheck` and set
 `SPI_UNCHECKED_BUILD=1`, which has the fixture generator, the core packer and packaging accept

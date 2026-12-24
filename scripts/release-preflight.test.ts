@@ -40,7 +40,7 @@ type JobRow = (typeof checks)[number];
 const only = checks[0] as JobRow;
 /** The test jobs behind the four check jobs, as Packaged smoke names them since. */
 const shards: JobRow[] = [
-  ...[1, 2].map((n) => `macos-latest / arm64 / as-is shifted-mac / ${n} of 2`),
+  ...[1, 2, 3].map((n) => `macos-latest / arm64 / as-is shifted-mac / ${n} of 3`),
   ...[1, 2, 3, 4, 5].map((n) => `windows-latest / x64 / as-is shifted / ${n} of 5`),
 ].map((name, i) => ({
   ...only,

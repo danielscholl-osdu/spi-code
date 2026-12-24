@@ -150,8 +150,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, arch: arm64, passes: as-is shifted-mac, shard: 1, of: 2 }
-          - { os: macos-latest, arch: arm64, passes: as-is shifted-mac, shard: 2, of: 2 }
+          # GitHub's limit is five macOS jobs at once for an account, and a run takes four.
+          - { os: macos-latest, arch: arm64, passes: as-is shifted-mac, shard: 1, of: 3 }
+          - { os: macos-latest, arch: arm64, passes: as-is shifted-mac, shard: 2, of: 3 }
+          - { os: macos-latest, arch: arm64, passes: as-is shifted-mac, shard: 3, of: 3 }
           - { os: windows-latest, arch: x64, passes: as-is shifted, shard: 1, of: 5 }
           - { os: windows-latest, arch: x64, passes: as-is shifted, shard: 2, of: 5 }
           - { os: windows-latest, arch: x64, passes: as-is shifted, shard: 3, of: 5 }
