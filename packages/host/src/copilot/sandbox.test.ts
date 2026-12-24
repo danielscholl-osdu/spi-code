@@ -1670,6 +1670,13 @@ describe("Copilot sandbox preflight and proof", () => {
         settled,
         asks,
         choose: (next: AccessMode) => engine.setAccess(id, next),
+        whenHeld: (act: () => void) =>
+          engine.subscribe(id, engine.read(id).sequence, {
+            send(events) {
+              if (events.some((event) => event.type === "approval.resolved" && !event.approved))
+                act();
+            },
+          }),
         decide: (yes: boolean) => {
           const ask = asks().at(-1);
           if (ask?.type !== "approval.requested") throw new Error("Nothing asked");
@@ -1711,6 +1718,45 @@ describe("Copilot sandbox preflight and proof", () => {
           expect(edit.decide(answer)).toBe(true);
           expect(await edit.verdict).toEqual(answer ? approved : rejected);
           expect(edit.journal().slice(4)).toEqual([answer ? "yes" : "no"]);
+        } finally {
+          await edit.stop();
+        }
+      },
+    );
+
+    it.for(
+      table([undefined, "auto-accept-edits"]).flatMap((row) =>
+        (["at once", "on the next tick"] as const).flatMap((when) => [
+          { ...row, when, answer: true },
+          { ...row, when, answer: false },
+        ]),
+      ),
+    )(
+      "still asks when Supervised held it at $name ($chosen) and is turned off $when, and does as told ($answer)",
+      async ({ stage, mode, when, answer }) => {
+        const edit = await editing(stage, mode);
+        try {
+          await edit.reached;
+          edit.choose("supervised");
+          const off = () => edit.choose("auto-accept-edits");
+          const stopWatching = edit.whenHeld(() => {
+            stopWatching();
+            if (when === "at once") off();
+            else setImmediate(off);
+          });
+          edit.confirm();
+          await vi.waitFor(() => expect(edit.asks()).toHaveLength(1));
+          expect(edit.journal()).toEqual([
+            "passed",
+            "supervised",
+            "no",
+            "auto-accept-edits",
+            "asked",
+          ]);
+          expect(edit.settled).not.toHaveBeenCalled();
+          expect(edit.decide(answer)).toBe(true);
+          expect(await edit.verdict).toEqual(answer ? approved : rejected);
+          expect(edit.journal().slice(5)).toEqual([answer ? "yes" : "no"]);
         } finally {
           await edit.stop();
         }

@@ -9,6 +9,7 @@ import type {
   CreateSessionOptions,
   MessageOptions,
   PermissionHandler,
+  PermissionRequest,
   SandboxConfig,
   SessionEvent,
 } from "@microsoft/copilot-sdk";
@@ -248,8 +249,8 @@ export async function openSandboxedThread(
     const revoked = new Promise<false>((resolve) => {
       approval.signal.addEventListener("abort", () => resolve(false), { once: true });
     });
-    const decide = async () =>
-      Promise.race([revoked, options.onPermissionRequest(request, invocation, check)]);
+    const decide = async (asked: PermissionRequest = request) =>
+      Promise.race([revoked, options.onPermissionRequest(asked, invocation, check)]);
     try {
       let decision = await decide();
       if (!decision || decision.kind === "reject") return reject;
@@ -264,7 +265,8 @@ export async function openSandboxedThread(
           if (!canApprove() || approval.signal.aborted) continue;
           const accepted = accept();
           if (accepted !== "decide again") return accepted ? decision : reject;
-          decision = await decide();
+          // Supervised held this, so the operator answers even if it is off again by now.
+          decision = await decide({ ...request, managedApprovalRequired: true });
           if (!decision || decision.kind === "reject") return reject;
           afterDecision = readsStarted;
           deadline = performance.now() + sandboxTimeoutMs;
