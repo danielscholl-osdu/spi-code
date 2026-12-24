@@ -186,7 +186,13 @@ export const INSPECT_TABLE: readonly InspectRow[] = [
               deps.ctx.voice,
             )
           : undefined;
-      return runResult(id, hit, coveringItem(model, hit.run), snapshot.view.areas, failure);
+      return runResult(
+        id,
+        hit,
+        coveringItem(model, hit.run, failure),
+        snapshot.view.areas,
+        failure,
+      );
     },
   },
   {

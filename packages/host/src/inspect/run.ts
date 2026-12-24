@@ -28,8 +28,15 @@ export function findRun(facts: Facts, key: string, stackRepo: string): RunHit | 
   return recordedRuns(facts, stackRepo).find(({ run }) => String(run.id) === key);
 }
 
-/** The queue item that folds this run, as the Environment lanes and lane runs name it. */
-export function coveringItem(model: Model, run: RunFact): QueueItem | undefined {
+/**
+ * The queue item that folds this run, as the Environment lanes and lane runs name it. A sync PR
+ * covers it only for its failed attempt: the status it posted outlives a re-run that passes.
+ */
+export function coveringItem(
+  model: Model,
+  run: RunFact,
+  failure?: Pick<RunFailure, "job">,
+): QueueItem | undefined {
   const stack = model.queue.items.find((item) => item.kind === "stack");
   if (stack && model.stack.attempts.some((a) => a.run.id === run.id)) return stack;
   return model.queue.items.find(
@@ -38,7 +45,8 @@ export function coveringItem(model: Model, run: RunFact): QueueItem | undefined 
       item.url === run.url ||
       item.url?.startsWith(`${run.url}/`) ||
       (item.kind === "gate1" &&
-        item.cause.some(({ url }) => url === run.url || url?.startsWith(`${run.url}/`))),
+        failure !== undefined &&
+        item.cause.some(({ url }) => url === (failure.job?.url ?? run.url))),
   );
 }
 

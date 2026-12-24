@@ -13,7 +13,11 @@ const REASON = "Could not find artifact com.example:build-rules:jar:1.0.0";
 const PATH = `actions/runs/${RUN}/attempts/2/jobs?per_page=100&page=1`;
 
 /** A fork whose sync PR fails the Sync Build an older run posted, read through spi_inspect. */
-async function inspected(job: Partial<JobDetail> | undefined, change?: (run: RunFact) => void) {
+async function inspected(
+  job: Partial<JobDetail> | undefined,
+  change?: (run: RunFact) => void,
+  first: JobDetail[] = [],
+) {
   const input: WatchInput = structuredClone({ ...fixtureInput(), context: undefined }) as never;
   Object.assign(input, { context: fixtureInput().context });
   const fork = input.context.fleet.forks.find(({ id }) => id === "legal");
@@ -45,6 +49,7 @@ async function inspected(job: Partial<JobDetail> | undefined, change?: (run: Run
   if (job)
     runs.syncRunJobs = {
       [`${RUN}#2`]: [
+        ...first,
         {
           id: 83,
           name: "Sync Build",
@@ -151,6 +156,46 @@ describe("the run behind a failed Sync Build status", () => {
       expect(answer.read).toBe("partly read");
       expect(answer.notRead).toEqual(["failed job log"]);
       expect(answer.item.notRead).toEqual(["failed job log"]);
+    }
+  });
+
+  it.each([
+    ["still running", { status: "in_progress", conclusion: undefined }],
+    ["passed on a re-run", { status: "completed", conclusion: "success" }],
+  ])("takes nothing from the PR's old status once the run is %s", async (_case, change) => {
+    const { run, pr, station } = await inspected(undefined, (fact) => Object.assign(fact, change));
+    expect(run.item).toMatchObject({ class: "READY", next: "" });
+    expect(JSON.stringify(run)).not.toContain("fails Sync Build");
+    expect(run.item.related.some(({ inspect }: { inspect?: string }) => inspect)).toBe(false);
+    for (const { notRead } of [pr, station]) expect(notRead).toEqual(["failed job log"]);
+  });
+
+  it("keeps Sync Build's gap when another failed job was read", async () => {
+    const preparation: JobDetail = {
+      id: 82,
+      name: "Preparation",
+      status: "completed",
+      conclusion: "failure",
+      url: "https://github.com/Azure/osdu-spi-legal/actions/runs/990041/job/82",
+      steps: [],
+      failedStep: "Prepare",
+      log: "read",
+      reason: "Preparation failed",
+    };
+    const { run, pr, station } = await inspected({ log: "failed" }, undefined, [preparation]);
+    expect(run.item.cause).toMatch(/failed at Sync Build › Build$/);
+    for (const { read, notRead } of [run, pr, station]) {
+      expect(read).toBe("partly read");
+      expect(notRead).toEqual(["failed job log"]);
+    }
+  });
+
+  it("does not take an annotation for its log", async () => {
+    const { run, pr, station } = await inspected({ reason: "Missing artifact" });
+    expect(run.item.cause).toMatch(/: Missing artifact$/);
+    for (const { read, notRead } of [run, pr, station]) {
+      expect(read).toBe("partly read");
+      expect(notRead).toEqual(["failed job log"]);
     }
   });
 });
