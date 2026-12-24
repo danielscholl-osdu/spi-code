@@ -533,6 +533,15 @@ test("a sync PR's row names its failed Sync Build job and reason once the job wa
     reason: "Could not find com.example:a",
   });
   expect(row()?.links).toContainEqual(expect.objectContaining({ url: job.url }));
+  open.checks.unshift({
+    id: 508,
+    name: "Java Build",
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+    url: `${url}/actions/runs/71/job/508`,
+  });
+  expect(row()?.failure?.path).toBe("Sync Build › Build");
+  expect(row()?.next).toContain("Sync Build");
   expect(project(facts).home.stations.find(({ id }) => id === "sync")).toMatchObject({
     state: "stopped",
     row: `gate1:${service}`,

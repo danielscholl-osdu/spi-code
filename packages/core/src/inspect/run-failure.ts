@@ -1,13 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { jobsKey } from "../collect/lifecycle.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { ForkRuns, RunFact } from "../facts.js";
 import { classOf } from "../model/attribution.js";
 import { failedCheckNext } from "../model/next.js";
 import { failurePath } from "../model/queue.js";
-import { failedJob, logUnread, workflowRunFailed } from "../model/workflow-failure.js";
+import { failedSyncJobs, logUnread, SYNC_BUILD, workflowRunFailed } from "../model/workflow-failure.js";
 import type { Voice } from "../voice.js";
 import { FAILED_JOB_LOG } from "./item-evidence.js";
 
@@ -28,8 +27,10 @@ export function syncRunFailure<R extends Read>(
   runs: ForkRuns | undefined, repo: string, run: RunFact, reads: readonly R[], voice: Voice,
 ): RunFailure<R> | undefined {
   if (!workflowRunFailed(run)) return undefined;
-  const failed = runs?.syncRunJobs?.[jobsKey(run)]?.filter(failedJob) ?? [];
-  const job = failed.find(({ failedStep }) => failedStep) ?? failed[0];
+  const failed = failedSyncJobs(runs, run);
+  // The job a status reports comes first, so the run and its PR give the same reason and gap.
+  const job = failed.find(({ name }) => name === SYNC_BUILD) ??
+    failed.find(({ failedStep }) => failedStep) ?? failed[0];
   const base = `repos/${repo}/actions/runs/${run.id}`;
   const evidence = reads.filter(({ source, object }) =>
     (source === repo && object === "fork-runs") || object === base ||

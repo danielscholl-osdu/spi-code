@@ -21,9 +21,20 @@ const CASCADE_GUARD = "Check for active cascades";
 
 export const failedJob = ({ conclusion }: Pick<JobDetail, "conclusion">) => FAILURES.has(conclusion ?? "");
 
-/** Whether a failed job's cause is still to be read: its log failed to read, or was never asked for. */
-export const logUnread = ({ log, reason }: Pick<JobDetail, "log" | "reason">) =>
-  log === "failed" || (log === undefined && !reason);
+/**
+ * Whether a failed job's cause is still to be read. Sync Build's log is always asked for, so only
+ * its own marker shows it was read; an annotation is enough for any other job.
+ */
+export const logUnread = ({ name, log, reason }: Pick<JobDetail, "name" | "log" | "reason">) =>
+  name === SYNC_BUILD ? log !== "read" : log === "failed" || (log === undefined && !reason);
+
+/** Whether a listed job ran in this attempt; one that names no attempt is taken at its listing's word. */
+export const ofAttempt = (job: Pick<JobDetail, "attempt">, attempt: number) =>
+  job.attempt === undefined || job.attempt === attempt;
+
+/** The failed jobs read for a sync run's current attempt. */
+export const failedSyncJobs = (runs: ForkRuns | undefined, run: Pick<RunFact, "id" | "attempt">): JobDetail[] =>
+  (runs?.syncRunJobs?.[`${run.id}#${run.attempt}`] ?? []).filter((job) => failedJob(job) && ofAttempt(job, run.attempt));
 
 /** The Sync Build commit status among a sync PR's failing checks. */
 export const syncBuildStatus = (pr: PrFact): CheckFact | undefined =>
@@ -32,8 +43,10 @@ export const syncBuildStatus = (pr: PrFact): CheckFact | undefined =>
 /** The failed Sync Build job behind a posted status, in its run's current attempt. */
 export function syncBuildJob(runs: ForkRuns | undefined, check: CheckFact): JobDetail | undefined {
   if (!check.posted || check.name !== SYNC_BUILD || check.runId === undefined) return undefined;
-  const attempt = Object.entries(runs?.syncRunJobs ?? {}).find(([key]) => key.startsWith(`${check.runId}#`));
-  return attempt?.[1].find((job) => job.name === SYNC_BUILD && failedJob(job));
+  const key = Object.keys(runs?.syncRunJobs ?? {}).find((name) => name.startsWith(`${check.runId}#`));
+  if (key === undefined) return undefined;
+  const attempt = Number(key.slice(key.indexOf("#") + 1));
+  return failedSyncJobs(runs, { id: check.runId, attempt }).find(({ name }) => name === SYNC_BUILD);
 }
 
 /**

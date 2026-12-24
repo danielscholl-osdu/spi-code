@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { clip, plural } from "../util.js";
+import { plainText, redactReason } from "./log-text.js";
 
 export interface Annotation {
   level: string;
@@ -12,26 +13,33 @@ export interface Annotation {
 const GENERIC = /^Process completed with exit code \d+\.?$/;
 const MAX = 220;
 
+/** The reason a job may keep: credentials go before the cut, which could split one. */
+const kept = (text: string): string => clip(redactReason(text), MAX);
+
 // A job's own failure annotation is the reason, unless it is only the runner's
-// exit-code line; the environment wait notice is the next best.
-export function reasonFromAnnotations(annotations: readonly Annotation[]): string | undefined {
-  const failures = annotations
-    .filter((a) => a.level === "failure")
-    .map((a) => a.message.trim())
-    .filter((m) => m.length > 0 && !GENERIC.test(m));
-  if (failures[0]) return clip(failures[0], MAX);
-  const waiting = annotations.find((a) => /^waiting for the environment:/i.test(a.message.trim()));
-  return waiting ? clip(waiting.message, MAX) : undefined;
+// exit-code line; the environment wait notice is the next best. `oneLine` keeps
+// only the first line of a message.
+export function reasonFromAnnotations(
+  annotations: readonly Annotation[],
+  oneLine = false,
+): string | undefined {
+  const said = annotations.map(({ level, message }) => ({
+    level,
+    message: plainText(message).trim(),
+  }));
+  const failure = said.find(
+    ({ level, message }) => level === "failure" && message.length > 0 && !GENERIC.test(message),
+  );
+  const found =
+    failure ?? said.find(({ message }) => /^waiting for the environment:/i.test(message));
+  if (!found) return undefined;
+  return kept(oneLine ? (found.message.split("\n")[0] ?? "") : found.message);
 }
 
 function cleanLines(text: string): string[] {
-  return (
-    text
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escapes in job logs
-      .replace(/\u001b\[[0-9;]*[A-Za-z]/g, "")
-      .split(/\r?\n/)
-      .map((l) => l.replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z\s?/, ""))
-  );
+  return plainText(text)
+    .split("\n")
+    .map((l) => l.replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z\s?/, ""));
 }
 
 function joinWrapped(lines: readonly string[], start: number, first: string): string {
@@ -71,8 +79,16 @@ const NOISE = Object.freeze([
 
 // The log is the fallback when annotations carry nothing but the exit code: a
 // Maven enforcer line, a "Deployment failed:" paragraph, or the first real error.
-export function reasonFromLog(text: string): string | undefined {
-  const lines = cleanLines(text);
+// `oneLine` keeps to the line that names the failure: every log line has its own
+// timestamp, so a wrapped message and the next command's output look the same.
+export function reasonFromLog(text: string, oneLine = false): string | undefined {
+  const reason = firstError(cleanLines(text), oneLine);
+  return reason === undefined ? undefined : kept(reason);
+}
+
+function firstError(lines: readonly string[], oneLine: boolean): string | undefined {
+  const message = (start: number, first: string) =>
+    oneLine ? first : dedupeSegments(joinWrapped(lines, start, first));
   for (const l of lines) {
     const jdk =
       /Detected JDK .* is version (\S+) which is not in the allowed range (\S+?)\.?$/.exec(l);
@@ -82,22 +98,22 @@ export function reasonFromLog(text: string): string | undefined {
     const m = /(Deployment failed|Unable to resolve OSDU service images): (.*)$/.exec(
       lines[i] ?? "",
     );
-    if (m) return clip(dedupeSegments(joinWrapped(lines, i, `${m[1]}: ${m[2]}`)), MAX);
+    if (m) return message(i, `${m[1]}: ${m[2]}`);
   }
   for (const l of lines) {
     const m = /^\[ERROR\]\s+(.*)$/.exec(l);
     if (!m) continue;
     const msg = (m[1] ?? "").trim();
     if (msg.length === 0 || NOISE.some((re) => re.test(msg))) continue;
-    return clip(msg, MAX);
+    return msg;
   }
   for (let i = 0; i < lines.length; i++) {
     const m = /^(?:Error|ERROR|error): (.*)$/.exec((lines[i] ?? "").trim());
-    if (m) return clip(dedupeSegments(joinWrapped(lines, i, m[1] ?? "")), MAX);
+    if (m) return message(i, m[1] ?? "");
   }
   for (const l of lines) {
     const m = /^##\[error\](.*)$/.exec(l);
-    if (m && !GENERIC.test((m[1] ?? "").trim())) return clip(m[1] ?? "", MAX);
+    if (m && !GENERIC.test((m[1] ?? "").trim())) return m[1] ?? "";
   }
   return undefined;
 }

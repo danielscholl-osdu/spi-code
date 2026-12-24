@@ -74,6 +74,54 @@ describe("reasons from logs", () => {
   });
 });
 
+describe("credentials in a reason", () => {
+  const value = "SYNTHETIC123456";
+  test.each([
+    `ghp_\u001b[31m${value}`,
+    `glpat-\u200b${value}`,
+    `gh\u001b]8;;x\u0007p_${value}`,
+    `Authorization: Basic ${value}`,
+    `Bearer ${value}`,
+    `password: two words ${value}`,
+    `-Dserver.password=${value}`,
+    `--password ${value}`,
+    `<password>${value}</password>`,
+    `<privateKey>${value}</privateKey>`,
+    `aws_secret_access_key = ${value}`,
+    `AWS_SESSION_TOKEN="${value}"`,
+    `token=${value}: rejected`,
+    `AccountKey=${value};EndpointSuffix=x`,
+    `https://user:${value}@example.com/x.jar`,
+    `https://example.com/x?sv=1&sig=${value}`,
+    `eyJhbGciOiJub25l.${value}.${value}`,
+    `-----BEGIN PRIVATE KEY----- ${value}`,
+    `AKIA${value}7`,
+  ])("masks %j", (secret) => {
+    const line = `[ERROR] denied for ${secret}`;
+    for (const reason of [
+      reasonFromLog(line),
+      reasonFromLog(line, true),
+      reasonFromAnnotations([{ level: "failure", message: `denied for ${secret}` }]),
+    ]) {
+      expect(reason).toMatch(/^denied for .*<redacted>/);
+      expect(reason).not.toContain("SYNTHETIC");
+    }
+  });
+
+  test("a credential the length limit would cut is masked first", () => {
+    expect(reasonFromLog(`[ERROR] ${"x".repeat(200)} token=${value}${value}`)).not.toContain("SYN");
+  });
+
+  test.each([
+    "Failed to read artifact descriptor for com.example:build-rules:jar:1.0.0",
+    "failed to get token: AzureCLICredential: ERROR: AADSTS700024: Client assertion is expired",
+    "Could not transfer artifact com.example:a:jar:1 from https://example.com/repo/token/a.jar",
+    "/src/PasswordRules.java:[12,8] cannot find symbol",
+  ])("leaves %j alone", (reason) => {
+    expect(reasonFromLog(`[ERROR] ${reason}`)).toBe(reason);
+  });
+});
+
 describe("summaries", () => {
   test("drift, deployability and sign-in failures read short", () => {
     expect(

@@ -11,7 +11,8 @@ import type { ReadRecord } from "../evidence/index.js";
 import type { JobDetail, LifecycleRun, RunFact } from "../facts.js";
 import type { Gh } from "../forge.js";
 import { type Annotation, reasonFromAnnotations, reasonFromLog } from "../model/reason.js";
-import { failedJob, logUnread, SYNC_BUILD } from "../model/workflow-failure.js";
+import { plainText, redactReason } from "../model/log-text.js";
+import { failedJob, logUnread, ofAttempt, SYNC_BUILD } from "../model/workflow-failure.js";
 import { ENVIRONMENT_TITLE } from "../rollout.js";
 import { clip, errorText, pool } from "../util.js";
 import { parseDeclaration } from "./github-parse.js";
@@ -168,9 +169,9 @@ async function explain(gh: Gh, repo: string, job: JobDetail, readLog: boolean, c
   const annotations = await observe(ctx, reads, path, () =>
     gh.pages<Annotation>(path, ".[] | {level: .annotation_level, title, message}"));
   if (annotations) {
-    job.reason = reasonFromAnnotations(annotations);
+    job.reason = reasonFromAnnotations(annotations, job.name === SYNC_BUILD);
     job.environment = annotations.filter((a) => a.level === "failure" && a.title === ENVIRONMENT_TITLE)
-      .map((a) => clip(a.message.trim(), 500)).slice(0, 5);
+      .map((a) => clip(redactReason(plainText(a.message)), 500)).slice(0, 5);
   }
   if (job.reason && !readLog) return reads;
   return [...reads, ...await readJobLog(gh, repo, job, ctx)];
@@ -189,7 +190,7 @@ async function readJobLog(gh: Gh, repo: string, job: JobDetail, ctx: CoreContext
         kind: "cut", read: text.length, total: log.length, reason: JOB_LOG_CUT,
       } });
     }
-    job.reason = reasonFromLog(text) ?? job.reason;
+    job.reason = reasonFromLog(text, job.name === SYNC_BUILD) ?? job.reason;
   }
   return reads;
 }
@@ -255,11 +256,12 @@ export async function readFailedRun(
   previous: LifecycleRead<JobDetail[]> | undefined,
 ): Promise<{ jobs: LifecycleRead<JobDetail[]> | undefined; cache: DetailCache; reads: ReadRecord[] }> {
   const kept = previous && jobsReadWhole(previous.reads, repo, run) ? previous : undefined;
-  if (kept && settledJobReads(kept.reads) && !kept.data.some((job) => failedJob(job) && logUnread(job))) {
+  if (kept && settledJobReads(kept.reads) && !kept.data.some((job) => failedJob(job) && ofAttempt(job, run.attempt) && logUnread(job))) {
     return { jobs: kept, cache: state, reads: kept.reads };
   }
   const { data, cache, reads } = await readRunJobs(gh, state, repo, run, ctx, previous);
-  const jobs = data && jobsReadWhole(reads, repo, run)
+  const usable = data?.every((job) => jobSchema.safeParse(job).success) && jobsReadWhole(reads, repo, run);
+  const jobs = data && usable
     ? { data, reads: reads.filter((r) => r.source !== "persist") } : kept;
   return { jobs, cache, reads };
 }
@@ -293,6 +295,8 @@ export async function readRunJobs(
   const listing = [...reads];
   const results = await pool([...jobs.values()], 3, async (raw) => {
     const job = toJob(raw);
+    const syncBuild = job.name === SYNC_BUILD && failedJob(job);
+    if (syncBuild && !ofAttempt(job, run.attempt)) return { data: job, reads: [] };
     const annotations = `repos/${repo}/check-runs/${job.id}/annotations`;
     const log = `repos/${repo}/actions/jobs/${job.id}/logs`;
     const previousReads = previous?.reads.filter((r) => r.source === "github" &&
@@ -301,7 +305,7 @@ export async function readRunJobs(
     const known = cache[`${repo}#${job.id}`] ??
       (previousJob && previousReads.some(obsoleteLogCut)
         ? { data: previousJob, reads: previousReads } : undefined);
-    if (known && known.data.status === job.status && known.data.conclusion === job.conclusion &&
+    if (known && !(syncBuild && logUnread(known.data)) && known.data.status === job.status && known.data.conclusion === job.conclusion &&
         known.data.attempt === job.attempt && timed(known.data)) {
       const refreshed = await refreshJobLog(gh, repo, known, ctx);
       const kept = { ...refreshed.data, ...job, reason: refreshed.data.reason, environment: refreshed.data.environment };
@@ -310,7 +314,7 @@ export async function readRunJobs(
       put(cache, repo, kept, [...listing.filter((r) => r.source !== "persist"), ...explanation]);
       return { data: kept, reads: explanation };
     }
-    const explanation = await explain(gh, repo, job, job.name === SYNC_BUILD, ctx);
+    const explanation = await explain(gh, repo, job, syncBuild, ctx);
     put(cache, repo, job, [...listing.filter((r) => r.source !== "persist"), ...explanation]);
     return { data: job, reads: explanation };
   });

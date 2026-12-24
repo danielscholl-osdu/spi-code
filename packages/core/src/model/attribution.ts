@@ -163,6 +163,7 @@ export function classOf(
   return NETWORK_RE.test(text) ? "INFRA" : "BUILD";
 }
 
+/** A PR's failing checks. A Sync Build whose job was read leads, so it is the one a row names. */
 export function prFailures(
   pr: PrFact,
   details: Record<string, JobDetail>,
@@ -181,7 +182,8 @@ export function prFailures(
     const judgement = f.cls === "POLICY" || c.runId === undefined ? undefined : runs.get(c.runId);
     return judgement ? { ...f, judgement } : f;
   });
-  return { prClass, failures };
+  const led = failures.filter(({ jobUrl }) => jobUrl !== undefined);
+  return { prClass, failures: [...led, ...failures.filter(({ jobUrl }) => jobUrl === undefined)] };
 }
 
 // "upstream requires Java 25, the fork builds on 17" from the enforcer line.

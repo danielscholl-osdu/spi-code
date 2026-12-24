@@ -26,6 +26,7 @@ import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
 import { itemEvidence } from "../../src/inspect/item-evidence.js";
+import { syncRunFailure } from "../../src/inspect/run-failure.js";
 import { buildModel } from "../../src/model/index.js";
 import { nextText } from "../../src/model/next.js";
 import { programListRead } from "../../src/model/read-freshness.js";
@@ -34,6 +35,7 @@ import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
 import type { SweepProgress, SweepState } from "../../src/sweep/sweeper.js";
+import { APP_VOICE } from "../../src/voice.js";
 import {
   capturedLiveFacts,
   collectedLiveModel,
@@ -2096,6 +2098,12 @@ function syncBuildHarness() {
     log: mavenLog(DESCRIPTOR) as string | undefined,
     listing: true,
     build: "failure",
+    annotation: "Process completed with exit code 1.",
+    preparation: undefined as { log: string } | undefined,
+    java: undefined as "read" | "lost" | undefined,
+    olderAttempt: undefined as null | undefined,
+    jobAttempt: undefined as number | undefined,
+    jobUrl: undefined as null | undefined,
   };
   const asked: string[] = [];
   const run = (id: number, conclusion: string | null, day: number, attempt = 1) => ({
@@ -2133,6 +2141,27 @@ function syncBuildHarness() {
     steps: name === "Sync Build" ? [step(conclusion)] : [],
     run_attempt: state.attempt,
   });
+  const jobs = () => [
+    ...(state.preparation
+      ? [{ ...job(4, "Preparation", "failure"), steps: [{ ...step("failure"), name: "Prepare" }] }]
+      : []),
+    job(1, "sync", "success"),
+    {
+      ...job(2, "Sync Build", state.build),
+      ...(state.jobAttempt ? { run_attempt: state.jobAttempt } : {}),
+      ...(state.jobUrl === null ? { html_url: null } : {}),
+    },
+    job(3, "Report Sync Build", "success"),
+  ];
+  const javaCheck = {
+    __typename: "CheckRun",
+    databaseId: 508,
+    name: "Java Build",
+    status: "COMPLETED",
+    conclusion: "FAILURE",
+    detailsUrl: `${url}/actions/runs/71/job/508`,
+    checkSuite: { workflowRun: { databaseId: 71, workflow: { name: "Validation" } } },
+  };
   const json = (data: unknown) => ({ stdout: JSON.stringify(data), stderr: "", exit: 0 });
   h.setRoute((cmd, args) => {
     const query = args.find((arg) => arg.startsWith("query=")) ?? "";
@@ -2162,8 +2191,9 @@ function syncBuildHarness() {
                           oid: "a".repeat(40),
                           statusCheckRollup: {
                             contexts: {
-                              totalCount: 1,
+                              totalCount: state.java ? 2 : 1,
                               nodes: [
+                                ...(state.java ? [javaCheck] : []),
                                 {
                                   __typename: "StatusContext",
                                   context: "Sync Build",
@@ -2191,24 +2221,34 @@ function syncBuildHarness() {
       return json({ total: runs.length, runs });
     }
     if (/\/runs\/41(\/|$)|\/check-runs\/|\/logs$/.test(path)) asked.push(path);
-    if (path === `repos/${repo}/actions/runs/41`) return json(failed());
+    if (path === `repos/${repo}/actions/runs/41`)
+      return json({
+        ...failed(),
+        ...(state.olderAttempt === null ? { run_attempt: null } : {}),
+      });
+    if (path === `repos/${repo}/actions/jobs/508`)
+      return state.java === "read"
+        ? json({
+            ...job(8, "Java Build", "failure"),
+            id: 508,
+            html_url: `${url}/actions/runs/71/job/508`,
+            steps: [{ ...step("failure"), name: "Compile" }],
+          })
+        : { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 };
     if (path.includes("/runs/41/attempts/"))
       return state.listing
-        ? json({
-            total: 3,
-            jobs: [
-              job(1, "sync", "success"),
-              job(2, "Sync Build", state.build),
-              job(3, "Report Sync Build", "success"),
-            ],
-          })
+        ? json({ total: jobs().length, jobs: jobs() })
         : { stdout: "", stderr: "HTTP 502", exit: 1 };
     if (path.includes("/annotations"))
       return json({
         level: "failure",
         title: "",
-        message: "Process completed with exit code 1.",
+        message: path.includes("/check-runs/508/") ? "Java compile error" : state.annotation,
       });
+    if (path.endsWith(`/jobs/${4 + state.attempt * 100}/logs`))
+      return { stdout: state.preparation?.log ?? "", stderr: "", exit: 0 };
+    if (path.endsWith("/jobs/508/logs"))
+      return { stdout: "[ERROR] Java compile error", stderr: "", exit: 0 };
     if (path.endsWith("/logs"))
       return state.log === undefined
         ? { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 }
@@ -2232,6 +2272,7 @@ function syncBuildHarness() {
         next: nextText(item),
         notRead: itemEvidence(sweeper.model, [item.id]).notRead,
         runs: sweeper.facts.runs.data?.[repo],
+        saved: JSON.stringify([await h.options.persist.load(), sweeper.facts, sweeper.model]),
       };
     },
   };
@@ -2360,6 +2401,126 @@ describe("a Sync Build status on a sync PR", () => {
     const { failure, asked } = await sweep();
     expect(failure?.reason).toBe(DESCRIPTOR);
     expect(asked.at(-1)).toBe("actions/jobs/202/logs");
+  });
+
+  const github = ["ghp_", "SYNTHETIC123456"].join("");
+  const gitlab = ["glpat-", "SYNTHETIC123456"].join("");
+  const split = "ghp_\u001b[31mSYNTHETIC123456\u001b[0m";
+  test.each([
+    ["in a Maven error", { log: `[ERROR] access denied ${github} ${gitlab}` }],
+    ["split by a color", { log: `[ERROR] access denied ${split}` }],
+    ["in an annotation, its log lost", { log: undefined, annotation: `access denied ${github}` }],
+    ["split in an annotation", { log: undefined, annotation: `access denied ${split}` }],
+    ["in a Maven password", { log: "[ERROR] access denied -Dpassword=SYNTHETIC123456 x" }],
+    ["in an AWS key", { log: "Error: access denied aws_secret_access_key=SYNTHETIC123456" }],
+  ])("saves no credential %s", async (_where, given) => {
+    const { state, sweep } = syncBuildHarness();
+    Object.assign(state, given);
+    const { failure, saved } = await sweep();
+    expect(failure?.raw).toMatch(/^access denied .*<redacted>/);
+    expect(saved).toContain("access denied");
+    expect(saved).not.toContain("SYNTHETIC123456");
+  });
+
+  test.each([
+    ["cleanup output", "UNRELATED cleanup output\n2026-10-12T01:23:47Z UNRELATED other command"],
+    ["a second error", "Error: UNRELATED cleanup failed"],
+    ["a carriage return", "x\rUNRELATED progress"],
+  ])("keeps the failure's own line, not %s after it", async (_what, after) => {
+    const { state, sweep } = syncBuildHarness();
+    state.log = `2026-10-12T01:23:45Z Error: Compile failed\n2026-10-12T01:23:46Z ${after}`;
+    const { failure, saved } = await sweep();
+    expect(failure?.raw).toBe("Compile failed");
+    expect(saved).not.toContain("UNRELATED");
+  });
+
+  test("keeps one line of an annotation", async () => {
+    const { state, sweep } = syncBuildHarness();
+    Object.assign(state, { log: undefined, annotation: "Missing artifact\nUNRELATED detail" });
+    const { failure, notRead, saved } = await sweep();
+    expect(failure).toMatchObject({ raw: "Missing artifact", unread: "log" });
+    expect(notRead).toEqual(["failed job log"]);
+    expect(saved).not.toContain("UNRELATED");
+  });
+
+  test.each([
+    ["read", []],
+    ["lost", ["Java Build job"]],
+  ] as const)(
+    "leads the row when Java Build is listed first and its job is %s",
+    async (java, gaps) => {
+      const { state, sweeper, sweep } = syncBuildHarness();
+      state.java = java;
+      const { item, next, notRead } = await sweep();
+      expect(sweeper.model.lines[0]?.syncPr?.pr.checks.map(({ name }) => name)).toEqual([
+        "Java Build",
+        "Sync Build",
+      ]);
+      expect(sweeper.model.lines[0]?.syncPr?.failures.map(({ check }) => check)).toEqual([
+        "Sync Build",
+        "Java Build",
+      ]);
+      expect(item).toMatchObject({
+        cls: "BUILD",
+        text: `sync PR #126 fails Sync Build: ${DESCRIPTOR}`,
+      });
+      expect(item.cause).toContainEqual({ label: "reason", value: DESCRIPTOR });
+      expect(next).toContain("(Sync Build › Build)");
+      expect(notRead).toEqual(gaps);
+    },
+  );
+
+  test.each([
+    ["read", { log: mavenLog(DESCRIPTOR) }, DESCRIPTOR, []],
+    ["lost", { log: undefined }, undefined, ["failed job log"]],
+  ])(
+    "its run answers for Sync Build, %s, when another job failed first",
+    async (_log, given, reason, gaps) => {
+      const { state, sweep } = syncBuildHarness();
+      Object.assign(state, given, { preparation: { log: "[ERROR] Preparation failed" } });
+      const { runs, notRead } = await sweep();
+      const run = runs?.sync.find(({ id }) => id === 41);
+      if (!run) throw new Error("run 41 is listed");
+      expect(runs?.syncRunJobs?.["41#2"]?.[0]?.reason).toBe("Preparation failed");
+      const failure = syncRunFailure(runs, "owner/partition", run, [], APP_VOICE);
+      expect(failure?.job?.path).toBe("Sync Build › Build");
+      expect(failure?.reason).toBe(reason);
+      expect(failure?.notRead).toEqual(gaps);
+      expect(notRead).toEqual(gaps);
+    },
+  );
+
+  test("turns away an older run without its attempt, and keeps the runs it listed", async () => {
+    const { state, h, sweeper, sweep } = syncBuildHarness();
+    Object.assign(state, { listed: false, olderAttempt: null });
+    const { asked, failure, notRead, runs } = await sweep();
+    expect(asked).toEqual(["actions/runs/41"]);
+    expect(failure).toMatchObject({ cls: "UNREAD", unread: "job" });
+    expect(notRead).toEqual(["failed job log"]);
+    expect(runs?.sync.map(({ id }) => id)).toEqual([42]);
+    expect(runs?.syncBuildRuns).toBeUndefined();
+    expect(factsSchema.safeParse(sweeper.facts).success).toBe(true);
+    expect(JSON.stringify(await h.options.persist.load())).toContain('"id":42');
+  });
+
+  test("turns away a job list it could not save", async () => {
+    const { state, sweeper, sweep } = syncBuildHarness();
+    state.jobUrl = null;
+    const { failure, notRead, runs } = await sweep();
+    expect(failure).toMatchObject({ cls: "UNREAD", unread: "job" });
+    expect(notRead).toEqual(["failed job log"]);
+    expect(runs?.sync.map(({ id }) => id)).toEqual([42, 41]);
+    expect(factsSchema.safeParse(sweeper.facts).success).toBe(true);
+  });
+
+  test("takes no reason from a job of another attempt", async () => {
+    const { state, sweep } = syncBuildHarness();
+    state.jobAttempt = 1;
+    const { asked, failure, notRead, saved } = await sweep();
+    expect(asked).toEqual(["actions/runs/41/attempts/2/jobs?per_page=100&page=1"]);
+    expect(failure).toMatchObject({ cls: "UNREAD", unread: "job" });
+    expect(notRead).toEqual(["failed job log"]);
+    expect(saved).not.toContain(DESCRIPTOR);
   });
 });
 

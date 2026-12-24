@@ -72,9 +72,9 @@ function rowOf(model: Model, members: readonly Item[], now: Date): AmbientLine {
   const kind = source[0]?.kind;
   const station = pr?.prClass === "sync" ? "sync" : pr?.prClass === "cascade" ? "cascade"
     : pr?.prClass === "release" ? "release" : kind === "main" ? "main" : undefined;
-  const failed = pr ? failedChecks(pr.pr)[0] : undefined;
-  const failure = failed && pr?.failures.find((failure) =>
-    failure.check === failed.name && failure.url === failed.url);
+  const failure = pr?.failures[0];
+  const failed = failure && pr && failedChecks(pr.pr).find(({ name, url }) =>
+    name === failure.check && url === failure.url);
   const check = failure?.step ?? failed?.name;
   const elapsed = age(failure?.at ?? failed?.completedAt ?? source[0]?.since, now);
   const lane = queued.some((item) => item.kind === "lanes");

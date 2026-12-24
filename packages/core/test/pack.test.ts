@@ -145,7 +145,7 @@ async function run(
   }
 }
 
-const PINNED = "ca946c0e937b3a59c95f3ed41f1ed68c895f1803b53c6e0973d3e5959b08b74f";
+const PINNED = "5b694e94cfe8219ad49830524deafea3302d11b95829534eda828dc0219ca493";
 
 const core = fileURLToPath(new URL("../", import.meta.url));
 const repository = fileURLToPath(new URL("../../../", import.meta.url));

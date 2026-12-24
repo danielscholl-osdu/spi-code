@@ -6,6 +6,7 @@ import { SYNC_TEMPLATE_WORKFLOW } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import type { ForkRuns, OutsidePr, RunFact, WaitingRun } from "../facts.js";
+import { runFact } from "../facts-schema.js";
 import type { Gh } from "../forge.js";
 import { errorText, pool } from "../util.js";
 
@@ -239,7 +240,11 @@ export async function readRun(gh: Gh, ctx: CoreContext, repo: string, id: number
   const path = `repos/${repo}/actions/runs/${id}`;
   const read = record(ctx, "github", path);
   try {
-    return { data: toRun(await gh.rest<RawRun>(path, RUN_FIELDS)), reads: [read] };
+    const run = runFact.safeParse(toRun(await gh.rest<RawRun>(path, RUN_FIELDS)));
+    // One malformed run would fail the check on the whole area's saved facts.
+    if (!run.success || run.data.id !== id || !Number.isSafeInteger(run.data.attempt) || run.data.attempt < 1)
+      throw new Error("GitHub returned a run without its id, attempt or details");
+    return { data: run.data as RunFact, reads: [read] };
   } catch (error) {
     return { data: undefined, reads: [{ ...read, failure: errorText(error) }] };
   }

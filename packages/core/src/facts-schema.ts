@@ -191,7 +191,7 @@ const githubFacts = z.object({
     .optional(),
 });
 
-const runFact = z.object({
+export const runFact = z.object({
   id: z.number(),
   name: z.string(),
   path: z.string(),
