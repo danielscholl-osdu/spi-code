@@ -734,7 +734,7 @@ it("offers a Program thread no shell or file tools, even confined, and refuses t
   if (!workspace || !options) throw new Error("No session was opened");
   const custom = (options.tools ?? []).map(({ name }) => name);
   expect(custom.length).toBeGreaterThan(0);
-  expect(custom.every(isSpiReadTool)).toBe(true);
+  expect(custom.filter((name) => !isSpiReadTool(name))).toEqual(["read_run_log"]);
   expect(sandboxToolList(custom, sandbox, workspace)).toEqual(
     custom.map((name) => `custom:${name}`),
   );
@@ -2196,7 +2196,9 @@ it.each([
     session.begin("rollout-op");
     const config = recording.open.mock.calls[0]?.[1];
     if (!config) throw new Error("Missing tool configuration.");
-    for (const name of phaseTools) {
+    // An All services thread has its own log reader, which takes a run.
+    const own = row.scope === "program" ? ["read_run_log"] : [];
+    for (const name of phaseTools.filter((tool) => !own.includes(tool))) {
       const tool = config.tools?.find((item) => item.name === name);
       expect(Boolean(tool)).toBe(row.offered);
       expect(config.systemMessage?.content?.includes(`- ${name}:`)).toBe(row.offered);

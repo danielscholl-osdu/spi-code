@@ -3,8 +3,9 @@
 
 import { KNOWN_SERVICES } from "@spi-code/core";
 import type { ToolOutputRedactor } from "@spi-code/threads";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ScopeRegistry } from "../../scopes/registry.js";
+import { runLogOffers } from "../../tools/run-log.js";
 import { spiGuideTool } from "../../tools/spi-guide.js";
 import { offeredTools, spiReadTools } from "../../tools/spi-reads.js";
 import { allGuides, guidesFor, programRules, type ScopeKind } from "./knowledge.js";
@@ -195,7 +196,15 @@ describe("program knowledge", () => {
   });
 
   it.each(KINDS)("keeps a %s thread's instructions inside the budget", (_kind, scope) => {
-    expect(Buffer.byteLength(prepare(scope))).toBeLessThanOrEqual(INSTRUCTION_BYTE_BUDGET);
+    const own = runLogOffers(scopes.lookup(scope), () => scopes.list(), {
+      latest: () => undefined,
+      exec: { runJSON: vi.fn(), runText: vi.fn() },
+      text: plain.text,
+      redact: (value) => value,
+    }).map(({ description }) => description);
+    const text = prepare(scope, [...tools, ...own]);
+    expect(text.includes("Call read_run_log with a failed run's number")).toBe(own.length > 0);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(INSTRUCTION_BYTE_BUDGET);
   });
 });
 

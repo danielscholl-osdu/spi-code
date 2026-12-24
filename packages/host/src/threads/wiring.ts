@@ -59,6 +59,7 @@ import { registerCardTools } from "../tools/card-offers.js";
 import { readJobLog } from "../tools/job-log.js";
 import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
 import { rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
+import { runLogOffers } from "../tools/run-log.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
@@ -256,6 +257,12 @@ export function openThreadHost(options: ThreadHostOptions) {
       ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...offerCardTools(thread),
       ...rolloutToolOffers(thread, rolloutTools),
+      ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {
+        latest: options.savedSweep,
+        exec: cardExec,
+        text: logText,
+        redact: spiRedactor.value,
+      }),
     ]);
     let engine: ThreadEngine<Tool>;
     const scopeFor = (id: string) => {

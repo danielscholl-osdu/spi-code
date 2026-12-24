@@ -17,6 +17,7 @@ const rows = appendix.split("\n").filter((line) => line.startsWith("| **"));
 const expected = rows
   .filter((row) => !row.startsWith("| **Not offered**"))
   .filter((row) => !row.startsWith("| **Read / Change (rollout thread only)**"))
+  .filter((row) => !row.startsWith("| **Read (service and All services threads)**"))
   .flatMap((row) => {
     const [tier, tools] = row.split("|").slice(1, 3);
     return [...(tools ?? "").matchAll(/`([^`]+)`/g)].map((match) => ({

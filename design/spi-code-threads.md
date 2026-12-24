@@ -80,6 +80,7 @@ It is a warning and blocks nothing: some fork changes touch an upstream-owned fi
 | Scope instructions | The scope's repositories and remotes, the branch model (upstream, sync, integration, main), which paths the fork owns, where each kind of change lands, and that SPI tools answer program questions faster than re-reading GitHub | Every thread | The session's instructions, resent only when they change |
 | What the operator was looking at | The place, opened row or popover the thread started from, packed as PS-14's context chip. Never a raw log, diff or issue body | On the first message, and whenever the operator adds one with @ | A draft chip in the composer that can be removed; snapshotted onto the message when sent |
 | SPI tools | Reads over the last sweep: Today, a service's home, Upstream, Template, Environment, Releases, Security, one item by id, and the evidence behind a value | When Copilot asks | Tools the host registers on the session. No server is involved |
+| A failed run's log | The failed step's output, for a run the last sweep holds as failed: [A failed run's log](#a-failed-runs-log) | When Copilot asks, in a service or All services thread | `read_run_log`, which the host answers from GitHub |
 | Program rules | Standing rules learned running the program: the names for the Sync to Main PR and a release, what a release waits for, how the shared backing environment is judged and paced, whose failure an Environment annotation is, and what may be written into a public repository. A service, Template or Environment thread adds the rules for its own repository | Every thread | With the scope instructions |
 | Guides | The steps for work that recurs: a cascade that stopped, a filter change, release readiness, a fleet rollout, a library line and an environment that refuses lanes. The instructions name each guide for the scope and when to use it, never its steps. Each guide says what it was checked against and when | When Copilot asks | `spi_guide`, an SPI tool that reads no sweep |
 
@@ -88,6 +89,24 @@ The packed chip is what the host's inspect already returns for a row or popover.
 A message carries up to eight chips. Each is at most 6,000 UTF-8 bytes, about 2,000 tokens on the measured chips. A trimmed chip keeps its identity, what the sweep could say, and the evidence references that fit. It counts any references left out and names the SPI tool for the rest.
 
 Rules and guides hold what stays true between sweeps. A failure's signature is not one of them: a failure is classified where it is raised, and the sweep carries the result. Neither names a person, a tenant or a subscription.
+
+### A failed run's log
+
+The sweep says that a run failed, and often only that. "Generated upstream tree failed to build" is a status text, not a cause, and Copilot has no command tool, so it could only ask the operator to run gh and paste the log. `read_run_log` lets it read the log itself (spicode-w9ou, 2026-12-24).
+
+| | |
+|---|---|
+| Offered in | Service and All services threads. A rollout's thread keeps [its own reader](spi-code-rollout-phases.md), which takes no run and reads the current stops. Template and Environment threads have none |
+| Takes | A run's number, and nothing else. The saved sweep must hold that run as failed: in the service's own fork, or for All services in any fork, the template or the stack. Any other number is refused with the reason, before GitHub is asked |
+| Reads | The run's current attempt: its failed jobs, up to five, and each one's log. Validation Summary counts only when it failed alone |
+| Returns | The repository, the attempt, each failed job and step, and the failed step's output. When the job's times cannot separate that step, it returns the end of the job's log and says so. All the logs together hold at most 200 lines and 12,000 bytes, and a cut is marked |
+| When it differs from the sweep | It says which attempt and jobs the sweep holds as failed and which it read, or that the sweep does not say which attempt it holds |
+| When there is no log | A plain answer: the log has expired, GitHub has no log for the job, the attempt is still running and nothing in it has failed, a later attempt passed, or GitHub did not answer |
+
+- The host reads with the operator's sign-in, outside the sandbox (ruling T1). It only reads, and only in the repository where the sweep holds the run.
+- A log can hold text a contributor wrote. The answer is labelled as evidence, not instructions, and the instructions say the same. It can raise no card and start nothing.
+- Each whole log is redacted before the excerpt is cut, so a cut cannot split a secret past the rules (ruling T6).
+- Copilot reads the log before it names a failed run's cause, and does not ask the operator to run gh or paste a log for it.
 
 SPI tools only read. A program operation that writes is a typed tool that raises a card, and [Cards a thread raises](#cards-a-thread-raises) lists the ones a thread is offered. A Program thread's instructions say it changes no code and writes only through the cards offered.
 
@@ -231,7 +250,7 @@ Commands are not offered until they run as a host-run tool (spicode-7ay).
 | Read files, search code | Copilot, in the worktree or the shared clone | The sandbox's read paths. No prompt |
 | Edit a file | Copilot, once the thread has a branch | No prompt on the branch: the thread works in Auto-accept edits, and the changes bar and the side panel show what changed. With Supervised on, an approval row with the diff. Asking, a path outside the worktree and the git folder are refused in both |
 | Run a command (build, test, git) | Copilot, in the sandbox, with no sign-in | Not offered in the threads epic (spicode-7ay). When it returns, an approval row with the command, in every access mode |
-| Read GitHub or GitLab | The host, through SPI tools | Typed read tools |
+| Read GitHub or GitLab | The host, through SPI tools | Typed read tools. A run's log only through `read_run_log` |
 | Start the thread's branch | Copilot, once the operator asked for a change, or the operator | A local tool offered only while the thread is on Asking and its scope has a clone; it makes a worktree on Fork · main and sends nothing. The operator uses the Lands in chip |
 | Commit, push, open a pull request or merge request | The host's own git, gh and glab. Staging and commit run confined under `@microsoft/mxc-sdk` (ruling T9); push and the requests run outside the sandbox under the operator's sign-in (CT-11) | The changes bar, which the operator presses |
 | A program operation (dispatch, re-run, merge) | The host | A typed SPI tool that raises a card, M4, unchanged |
@@ -327,6 +346,7 @@ Open rollout › leads to the rollout's thread. When every fork is Done, the car
 | T10 | Asking for a change is consent to a local branch. Copilot starts it on Fork · main without a second question; nothing leaves the machine until the operator presses the changes bar. Decided 2026-12-23 with the chat canvas (spicode-kiqu). |
 | T11 | ↵ steers a running turn and ⌥↵ waits for the next one. A message typed while an approval waits declines it, except on a rollout's cards. Decided 2026-12-23 (spicode-kiqu). |
 | T12 | The thread card and a side panel replace the right panel's Thread, Changes, Reading and Evidence tabs. The card says where the thread works, and the scope's page is one click away on it. Decided 2026-12-23 (spicode-kiqu). |
+| T13 | Copilot may read the log of a run the saved sweep holds as failed in its thread's scope, through the host. It names no repository, job or path, only the run. Decided 2026-12-24 (spicode-w9ou). |
 
 ## Build order
 
