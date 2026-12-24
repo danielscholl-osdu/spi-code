@@ -76,8 +76,6 @@ it("names a read by its page, and a tool it has no words for by its own name", (
   expect(stepWords("view", "tool", { path: "/work/a/QueryRepository.java" }).busy).toBe(
     "Reading QueryRepository.java",
   );
-  expect(stepWords("read_run_log", "tool", { run: 123 }).done).toBe("Read run 123's log");
-  expect(stepWords("read_run_log", "tool", {}).busy).toBe("Reading the failed jobs' logs");
   expect(stepWords("new_tool", "tool", null).done).toBe("Used new tool");
   expect(stepWords("shell", "command", { command: "mvn -q test\necho done" }).done).toBe(
     "Ran mvn -q test",
@@ -90,10 +88,56 @@ it("says a read's headline and that it was only partly read, and nothing for a r
     "Sync PR #108 waits for review. This page was only partly read.",
   );
   expect(stepSaid("spi_line", "completed", sweep().slice(0, 90))).toBeUndefined();
-  expect(
-    stepSaid("read_run_log", "completed", { run: 1, read: "not read", reason: "It passed." }),
-  ).toBe("It passed.");
   expect(stepSaid("view", "failed", "Path does not exist\nstack")).toBe("Path does not exist");
+});
+
+const LOG = { output: "BUILD FAILURE" };
+it.each([
+  ["whole", { logs: [{ log: LOG }] }, "Read run 7's log", undefined, []],
+  ["cut short in the journal", '{"run":7,"logs":[{"lo', "Read run 7's log", undefined, []],
+  [
+    "of some jobs",
+    { logs: [{ log: LOG }, { log: "It has expired." }] },
+    "Read part of run 7's log",
+    undefined,
+    ["part of run 7's log"],
+  ],
+  [
+    "with failed jobs left out",
+    { logs: [{ log: LOG }], failedJobsNotRead: 2 },
+    "Read part of run 7's log",
+    undefined,
+    ["part of run 7's log"],
+  ],
+  [
+    "with failed jobs under another attempt",
+    { logs: [{ log: LOG }], otherAttempt: "GitHub lists Build as failed under another attempt." },
+    "Read part of run 7's log",
+    undefined,
+    ["part of run 7's log"],
+  ],
+  [
+    "that expired",
+    { logs: [{ log: "It has expired." }] },
+    "Asked for run 7's log",
+    "It has expired.",
+    ["run 7's log"],
+  ],
+  [
+    "that was refused",
+    { read: "not read", reason: "The run passed." },
+    "Asked for run 7's log",
+    "The run passed.",
+    ["run 7's log"],
+  ],
+])("says a run's log %s as what it gave", (_name, answer, done, said, notRead) => {
+  const result =
+    typeof answer === "string" ? answer : { sweptAt: "2026-12-12T01:21:52.516Z", ...answer };
+  expect(stepWords("read_run_log", "tool", { run: 7 }, result).done).toBe(done);
+  expect(stepSaid("read_run_log", "completed", result)).toBe(said);
+  const events = call(1, "read_run_log", { run: 7 }, result);
+  expect(turnSources(events, "t")?.notRead.map(({ what }) => what) ?? []).toEqual(notRead);
+  expect(threadReads(events).length).toBe(done.startsWith("Asked") ? 0 : 1);
 });
 
 it("dates an answer by its turn's own sweep reads and names the areas read well before it", () => {
@@ -132,8 +176,26 @@ it.each([
   ["grep", { pattern: "token", path: SESSION }, "Searched Copilot's session folder"],
   ["grep", { pattern: "token", paths: "/etc" }, "Searched etc"],
   ["glob", { pattern: "**/*.md" }, "Looked for files"],
+  ["grep", { pattern: "11111111-2222-4333-8444-555555555555" }, "Searched the code"],
+  [
+    "view",
+    { path: `${SESSION}/files/11111111-2222-4333-8444-555555555555` },
+    "Read a file in Copilot's session folder",
+  ],
+  ["view", { path: "/data/logs/11111111-2222-4333-8444-555555555555.log" }, "Read a file"],
+  ["create", { path: `${SESSION}/notes.txt` }, "Created notes.txt in Copilot's session folder"],
+  ["edit", { path: `${SESSION}/notes.txt` }, "Edited notes.txt in Copilot's session folder"],
+  ["glob", { path: SESSION }, "Searched Copilot's session folder"],
+  ["apply_patch", {}, "Edited the code"],
 ])("titles a blocked %s of %j by its place, never an id", (name, args, words) => {
   expect(blockedWords(name, "tool", args).done).toBe(words);
+});
+
+it.each([
+  ["bash", `ls ${SESSION}`],
+  ["powershell", "dir C:\\session-state\\11111111-2222-4333-8444-555555555555"],
+])("keeps a blocked %s command's text out of its title", (name, command) => {
+  expect(blockedWords(name, "command", { command }).done).toBe("Ran a command");
 });
 
 it("knows a sandbox refusal by the host's mark, or by its text in an older journal", () => {
@@ -177,11 +239,25 @@ it.each([
   ],
   ["a page not read at all", { read: "not read" }, [{ what: "one item in the sweep" }]],
   ["nothing for an id that was not found", { read: undefined, found: false }, []],
-  ["nothing for a run log read whole", { read: undefined, logs: [{ log: { output: "x" } }] }, []],
   [
-    "a run log GitHub did not give",
-    { read: undefined, logs: [{ log: "It has expired." }] },
-    [{ what: "part of one item in the sweep" }],
+    "what an item read whole says it lacks",
+    { item: { notRead: ["failed job log"] } },
+    [{ what: "failed job log" }],
+  ],
+  [
+    "an item's own gap beside a failed area, once when both say it",
+    {
+      read: "partly read",
+      areas: [{ area: "github", state: "failed", observedAt: "2026-12-12T01:06:00Z" }],
+      failed: ["github"],
+      notRead: ["Whether the other forks carry the same entry"],
+      item: { notRead: ["Whether the other forks carry the same entry", "failed job log"] },
+    },
+    [
+      { what: "whether the other forks carry the same entry" },
+      { what: "GitHub", since: "2026-12-12T01:06:00Z" },
+      { what: "failed job log" },
+    ],
   ],
 ])("names what a turn did not read: %s", (_name, over, notRead) => {
   const result = sweep({ areas: [], ...over });

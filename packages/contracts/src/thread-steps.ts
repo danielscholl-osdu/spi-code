@@ -29,6 +29,7 @@ const text = (value: unknown, key: string) => {
   return typeof found === "string" && found.trim() ? found.trim() : undefined;
 };
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu;
+const NAMED_BY_UUID = /\S*[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\S*/giu;
 const SESSION_FOLDER = /[\\/]session-state[\\/][^\\/]+[\\/]*(.*)$/u;
 /** A path by its last name; a folder named by an id by what it holds. */
 function fileName(path: string | undefined): string | undefined {
@@ -46,6 +47,7 @@ const both = (verb: readonly [string, string], rest: string, place?: StepPlace):
 const READ = ["Reading", "Read"] as const;
 const CHECK = ["Checking", "Checked"] as const;
 const SEARCH = ["Searching", "Searched"] as const;
+const ASK = ["Asking for", "Asked for"] as const;
 const EDIT = ["Editing", "Edited"] as const;
 const CREATE = ["Creating", "Created"] as const;
 
@@ -57,6 +59,17 @@ function resultOf(result: unknown): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** How much of a failed run's logs an answer gave: a refused log is a string, one cut out is null. */
+function logsGiven(value: unknown): "all" | "part" | "none" {
+  if (text(value, "read") === "not read") return "none";
+  const logs = own(value, "logs");
+  if (!Array.isArray(logs)) return "all";
+  const given = logs.filter((entry) => own(entry, "log") && typeof own(entry, "log") === "object");
+  if (given.length === 0) return "none";
+  const short = ["partial", "failedJobsNotRead", "otherAttempt"].some((key) => own(value, key));
+  return short || given.length < logs.length ? "part" : "all";
 }
 
 const STATIONS: Readonly<Record<string, string>> = {
@@ -115,7 +128,10 @@ export function stepWords(
       return inspected(text(args, "id"));
     case "read_run_log": {
       const run = own(args, "run");
-      return both(READ, typeof run === "number" ? `run ${run}'s log` : "the failed jobs' logs");
+      const log = typeof run === "number" ? `run ${run}'s log` : "the failed jobs' logs";
+      const given = logsGiven(resultOf(result));
+      if (given === "none") return both(ASK, log);
+      return both(READ, given === "part" ? `part of ${log}` : log);
     }
     case "spi_guide": {
       const title = text(resultOf(result), "title");
@@ -168,12 +184,14 @@ export const sandboxBlocked = ({
   outcome === "failed" &&
   (blocked === "sandbox" || (typeof result === "string" && result.startsWith(SANDBOX_REFUSAL)));
 
-/** A call the sandbox blocked, by the place it asked for. */
+/** A call the sandbox blocked, by the place it asked for; a command's text can hold a session id. */
 export function blockedWords(name: string, kind: "command" | "tool", args: unknown): StepWords {
+  if (kind === "command") return stepWords(name, kind, {});
   const place = fileName(text(args, "path") ?? text(args, "paths") ?? text(args, "filePath"));
-  if (place && ["rg", "grep", "glob"].includes(name)) return both(SEARCH, place);
-  const { busy, done } = stepWords(name, kind, args);
-  return { busy, done };
+  const search = ["rg", "grep"].includes(name) || (name === "glob" && place);
+  const { busy, done } = search ? both(SEARCH, place ?? "the code") : stepWords(name, kind, args);
+  const unnamed = (words: string) => words.replace(NAMED_BY_UUID, "a file");
+  return { busy: unnamed(busy), done: unnamed(done) };
 }
 
 /** What a finished step found, in the tool's own words; nothing when it gave none. */
@@ -191,8 +209,12 @@ export function stepSaid(
     if (own(value, "raised") === true) return "The checks passed, so SPI Code asked you.";
     return text(value, "reason");
   }
-  if (name === "read_run_log")
-    return text(value, "read") === "not read" ? text(value, "reason") : undefined;
+  if (name === "read_run_log") {
+    if (logsGiven(value) !== "none") return undefined;
+    const logs = own(value, "logs");
+    const refused = (Array.isArray(logs) ? logs : []).map((entry) => text(entry, "log"));
+    return text(value, "reason") ?? refused.find(Boolean);
+  }
   if (name === "view" || name === "rg" || name === "grep" || name === "glob")
     return "Read from this thread's copy of the code.";
   const notRead = text(value, "read");
@@ -257,18 +279,8 @@ const strings = (value: unknown, key: string) => {
   return Array.isArray(found) ? found.filter((entry) => typeof entry === "string") : [];
 };
 /** "sync range: 1 fork", as a tool counts a gap, reads "sync range (1 fork)". */
-const gapWords = (gap: string) => gap.replace(/: (\d+ forks?)$/u, " ($1)");
-
-/** A run's log answer that lacks a failed job, or a job whose log GitHub did not give. */
-function logsMissing(value: unknown): boolean {
-  const logs = own(value, "logs");
-  return (
-    Array.isArray(logs) &&
-    (own(value, "partial") !== undefined ||
-      own(value, "failedJobsNotRead") !== undefined ||
-      logs.some((entry) => typeof own(entry, "log") !== "object" || own(entry, "log") === null))
-  );
-}
+const gapWords = (gap: string) =>
+  gap.replace(/: (\d+ forks?)$/u, " ($1)").replace(/^Whether /u, "whether ");
 
 /** What one read says it did not read; only its page when it does not say what. */
 function gapsOf(value: unknown, page: string): NotRead[] {
@@ -288,14 +300,16 @@ function gapsOf(value: unknown, page: string): NotRead[] {
     ...strings(value, "notRead"),
     ...strings(value, "failed"),
     ...strings(value, "listsNotRead"),
+    ...strings(own(value, "item"), "notRead"),
   ].map((gap) => {
     const since = seen.get(gap)?.since;
     return { what: areaName(gap) ?? gapWords(gap), ...(since ? { since } : {}) };
   });
   if (named.length || cut.length) return [...named, ...cut];
-  if (read === "not read") return [{ what: page }];
+  const logs = logsGiven(value);
+  if (read === "not read" || logs === "none") return [{ what: page }];
   // A lookup that found nothing gives no read state, and leaves nothing unread.
-  return (read !== undefined && read !== "read") || logsMissing(value)
+  return (read !== undefined && read !== "read") || logs === "part"
     ? [{ what: `part of ${page}` }]
     : [];
 }
