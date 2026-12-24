@@ -41,6 +41,7 @@ Work is tracked in beads (`bd`, prefix `spicode`), built in parallel worktrees, 
 | `.agents/skills/epic-breakdown/SKILL.md` | Break a milestone epic into beads and dispatch the ready wave |
 | `.agents/skills/bead-build/SKILL.md` | Claim and build one bead |
 | `.agents/skills/bead-review/SKILL.md` | Review a bead from another provider and record the verdict |
+| `.agents/skills/verify/SKILL.md` | Check a window change by using the hidden app |
 | `.agents/skills/bead-land/SKILL.md` | Land a reviewed bead on `main` |
 | `.agents/skills/stop-the-line/SKILL.md` | Fix a broken `main` |
 | `.agents/skills/factory-dashboard/SKILL.md` | Open the factory dashboard over the beads, or report from its numbers |
