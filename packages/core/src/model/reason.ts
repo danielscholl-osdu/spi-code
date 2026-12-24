@@ -14,7 +14,7 @@ const GENERIC = /^Process completed with exit code \d+\.?$/;
 const MAX = 220;
 
 /** The reason a job may keep: credentials go before the cut, which could split one. */
-const kept = (text: string): string => clip(redactReason(text), MAX);
+const savedReason = (text: string): string => clip(redactReason(text), MAX);
 
 // A job's own failure annotation is the reason, unless it is only the runner's
 // exit-code line; the environment wait notice is the next best. `oneLine` keeps
@@ -33,7 +33,7 @@ export function reasonFromAnnotations(
   const found =
     failure ?? said.find(({ message }) => /^waiting for the environment:/i.test(message));
   if (!found) return undefined;
-  return kept(oneLine ? (found.message.split("\n")[0] ?? "") : found.message);
+  return savedReason(oneLine ? (found.message.split("\n")[0] ?? "") : found.message);
 }
 
 function cleanLines(text: string): string[] {
@@ -83,7 +83,7 @@ const NOISE = Object.freeze([
 // timestamp, so a wrapped message and the next command's output look the same.
 export function reasonFromLog(text: string, oneLine = false): string | undefined {
   const reason = firstError(cleanLines(text), oneLine);
-  return reason === undefined ? undefined : kept(reason);
+  return reason === undefined ? undefined : savedReason(reason);
 }
 
 function firstError(lines: readonly string[], oneLine: boolean): string | undefined {
