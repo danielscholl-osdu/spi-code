@@ -131,6 +131,9 @@ export function trackTurn(
         events.toolFinished({
           callId: toolCallId,
           outcome: success ? "completed" : "failed",
+          ...(!success && error?.remediation === "review_sandbox_policy"
+            ? { blocked: "sandbox" as const }
+            : {}),
           result: output,
         });
         onStep();

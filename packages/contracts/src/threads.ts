@@ -260,6 +260,8 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     type: z.literal("tool.finished"),
     callId: id,
     outcome: z.enum(["completed", "failed"]),
+    /** The sandbox refused a failed call, so it reached nothing. */
+    blocked: z.literal("sandbox").optional(),
     result: z.json(),
     resultBytes: sequence,
     durationMs: sequence,

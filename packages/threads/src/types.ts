@@ -165,6 +165,8 @@ export interface ToolStart {
 export interface ToolResult {
   callId: string;
   outcome: "completed" | "failed";
+  /** The sandbox refused a failed call, so it reached nothing. */
+  blocked?: "sandbox";
   result: JsonValue;
 }
 

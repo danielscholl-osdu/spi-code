@@ -8,7 +8,7 @@ import type { LandsInChipProps } from "./lands-in.js";
 import type { ResolveRequest } from "./Markdown.js";
 
 /** How a call or a setup step ended. `unknown` is a step whose end the host never saw. */
-export type StepStatus = "running" | "done" | "failed" | "unknown";
+export type StepStatus = "running" | "done" | "failed" | "blocked" | "unknown";
 
 export interface UserMessage {
   kind: "user";

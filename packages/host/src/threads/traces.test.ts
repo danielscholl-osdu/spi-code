@@ -284,6 +284,18 @@ it("records a refused read outside the clone and replays the runtime abort as st
   ]);
 });
 
+it("journals a read the sandbox blocked as blocked, and other failures as failed", () => {
+  const failures = (scenario: (typeof SCENARIOS)[number]) => {
+    const replayed = replays.get(scenario);
+    if (!replayed || replayed instanceof Error) throw replayed ?? new Error(scenario);
+    return replayed.events.flatMap((event) =>
+      event.type === "tool.finished" && event.outcome === "failed" ? [event.blocked] : [],
+    );
+  };
+  expect(failures("denied-write")).toContain("sandbox");
+  expect(failures("denied-read")).toEqual([undefined]);
+});
+
 it.each<{
   scenario: (typeof SCENARIOS)[number];
   omitted: SessionEvent["type"];

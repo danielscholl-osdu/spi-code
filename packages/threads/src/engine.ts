@@ -932,7 +932,7 @@ export class ThreadEngine<Tool> {
       },
       toolFinished: (completion) => {
         if (!live()) return;
-        const { outcome } = completion;
+        const { outcome, blocked } = completion;
         const callId = calls.get(completion.callId);
         if (callId === undefined) return;
         const call = turn.tools.find(({ start }) => start.callId === callId);
@@ -948,6 +948,7 @@ export class ThreadEngine<Tool> {
             turnId,
             callId,
             outcome,
+            ...(blocked ? { blocked } : {}),
             result,
             resultBytes: Buffer.byteLength(JSON.stringify(result)),
             durationMs: Math.max(0, Date.now() - call.start.at),

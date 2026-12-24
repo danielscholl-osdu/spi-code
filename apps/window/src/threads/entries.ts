@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  blockedWords,
   type Card,
   cardFork,
   cardSubject,
   cardUrl,
   hiddenStep,
+  sandboxBlocked,
   stepSaid,
   stepWords,
   type ThreadWireEvent,
@@ -52,6 +54,8 @@ const ENDED: Record<string, string> = {
   operator: "Stopped.",
   "turn-ended": "Ended.",
 };
+const BLOCKED =
+  "This is outside what Copilot may reach in this thread. Nothing was read or changed.";
 const EDIT_LOST: Record<string, string> = {
   restart: "SPI Code restarted before you decided",
   shutdown: "SPI Code quit before you decided",
@@ -473,8 +477,11 @@ export function threadEntries(
         const call = calls.get(event.callId);
         const started = args.get(event.callId);
         if (!call || !started) break;
-        const words = stepWords(call.name, started.kind, started.arguments, event.result);
-        const said = stepSaid(call.name, event.outcome, event.result);
+        const blocked = sandboxBlocked(event);
+        const words = blocked
+          ? blockedWords(call.name, started.kind, started.arguments)
+          : stepWords(call.name, started.kind, started.arguments, event.result);
+        const said = blocked ? BLOCKED : stepSaid(call.name, event.outcome, event.result);
         if (
           event.outcome === "completed" &&
           words.place?.kind === "changes" &&
@@ -485,7 +492,7 @@ export function threadEntries(
           call.id,
           patch(call, {
             words,
-            status: event.outcome === "completed" ? "done" : "failed",
+            status: blocked ? "blocked" : event.outcome === "completed" ? "done" : "failed",
             result: json(event.result),
             ...(said ? { said } : {}),
           }),

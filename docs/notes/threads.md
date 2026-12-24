@@ -71,6 +71,8 @@ Decision 6 on `spicode-xia.1` accepts the SDK boundary for sandboxed built-ins. 
 ## Steering and branches started in a turn
 
 - A steer message goes to the SDK with `mode: "immediate"`, which takes it at a step boundary. The host hands it over when a step ends, so it takes effect one step after the operator sends it. The engine journals `message.steered` as it hands it over; Edit and Cancel are gone from then on. A steer message the turn never took starts the next turn.
+- The SDK reports a sandbox refusal as an ordinary failed tool result whose `error.remediation` is `review_sandbox_policy`. `threads/events.ts` journals it as `blocked: "sandbox"`. Journals written before that mark have only the text, which starts `<sandbox is active and blocked this command`, so the window reads both. A file missing inside the sandbox carries neither and is a plain failure.
+- The runtime's own setup prompt names a session folder under `copilot/session-state/<id>`, and Copilot may list it at the start of a turn, which is why a thread's instructions say it is closed.
 - Copilot can answer a steer in the same reply as the step it was on, with no blank line between the two, so the host puts one in.
 - `start_branch` cannot move a running session: the worktree, tools and sandbox are fixed when the session opens. It lands the thread and tells Copilot to end its turn, and `wiring.ts` runs the same turn again in the worktree with `CONTINUE_ON_BRANCH`. The journal shows one turn.
 - The traces under `packages/host/test/traces` were recorded before `assistant.turn_start` carried a model, so a replay cannot prove which model answered.

@@ -172,6 +172,7 @@ function StepRow({
         </span>
         <span className="thread-step-words">{busy ? words.busy : words.done}</span>
         {status === "failed" && <span className="thread-step-state">Failed</span>}
+        {status === "blocked" && <span className="thread-step-state">Blocked by sandbox</span>}
         {status === "unknown" && <span className="thread-step-state">Did not finish</span>}
       </button>
       {open && (
@@ -335,7 +336,9 @@ const ago = (at: string, now: number) => {
 const listed = (words: readonly string[]) =>
   words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 
-/** "From the sweep 12 min ago · upstream and security 40 min ago", amber when what it read was old or cut short. */
+const GAPS_SHOWN = 3;
+
+/** "From the sweep 12 min ago · upstream 40 min ago · not read: sync range", amber when old or not all read. */
 function SourcesLine({
   events,
   turnId,
@@ -354,23 +357,29 @@ function SourcesLine({
   if (!read) return null;
   const { sources, answeredAt } = read;
   const groups = new Map<string, string[]>();
-  for (const { area, observedAt, failed } of sources.late) {
-    const words = observedAt ? ago(observedAt, now) : failed ? "not read" : "";
-    if (words) groups.set(words, [...(groups.get(words) ?? []), area]);
+  for (const { area, observedAt } of sources.late) {
+    const words = ago(observedAt, now);
+    groups.set(words, [...(groups.get(words) ?? []), area]);
   }
+  const gaps = sources.notRead.map(({ what, since }) =>
+    since ? `${what} since ${ago(since, now)}` : what,
+  );
+  const more = gaps.length - GAPS_SHOWN;
+  const shown = more > 0 ? [...gaps.slice(0, GAPS_SHOWN), `${more} more`] : gaps;
   const old = Date.parse(sources.sweptAt) < (answeredAt ?? now) - STALE_MS;
-  const stale = old || sources.partial;
+  const stale = old || gaps.length > 0 || sources.late.some((area) => area.stale);
   return (
     <button
       type="button"
       className="thread-quiet thread-sources"
       data-stale={stale || undefined}
+      title={more > 0 ? `Not read: ${listed(gaps)}` : undefined}
       onClick={onSources}
     >
       {[
         `From the sweep ${ago(sources.sweptAt, now)}`,
         ...[...groups].map(([words, areas]) => `${listed(areas)} ${words}`),
-        ...(sources.partial ? ["partly read"] : []),
+        ...(shown.length ? [`not read: ${listed(shown)}`] : []),
       ].join(" · ")}
     </button>
   );

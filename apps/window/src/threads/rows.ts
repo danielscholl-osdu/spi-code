@@ -53,9 +53,9 @@ function targetOf({ args }: ToolCall): string | undefined {
   return JSON.stringify(Object.entries(given).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-/** A failure no later call of the same tool on the same target made good. */
+/** A failed or blocked call no later call of the same tool on the same target made good. */
 const unrecovered = (group: readonly TimelineEntry[], call: ToolCall, at: number) => {
-  if (call.status !== "failed") return false;
+  if (call.status !== "failed" && call.status !== "blocked") return false;
   const target = targetOf(call);
   return !group
     .slice(at + 1)

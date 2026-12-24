@@ -717,6 +717,29 @@ it("leaves a failed step in sight unless a later one of its kind worked", () => 
   ).toEqual(["user", "turn", "answer:Partly."]);
 });
 
+it("keeps a step the sandbox blocked in sight as blocked, not as a failure", () => {
+  const events = [
+    ...work(),
+    done("c1"),
+    tool("c2", "view", "tool", { path: "/etc/hosts" }),
+    event("u1", {
+      type: "tool.finished",
+      callId: "c2",
+      outcome: "failed",
+      blocked: "sandbox",
+      result: "<sandbox is active and blocked this command.>",
+      resultBytes: 1,
+      durationMs: 1,
+    }),
+    event("u1", { type: "assistant.delta", text: "Not known." }),
+    finish(),
+  ];
+  expect(rowsOf(events)).toEqual(["user", "turn", "call", "answer:Not known."]);
+  const step = threadEntries(events, models).entries.find(({ id }) => id === "c2");
+  expect(step).toMatchObject({ status: "blocked", words: { done: "Read hosts" } });
+  expect(step?.kind === "call" && step.said).not.toContain("sandbox is active");
+});
+
 it("counts a turn's agents and folds them, but keeps a failed one in sight", () => {
   const events = [
     ...work(),

@@ -28,7 +28,16 @@ const text = (value: unknown, key: string) => {
   const found = own(value, key);
   return typeof found === "string" && found.trim() ? found.trim() : undefined;
 };
-const fileName = (path: string | undefined) => path?.split(/[\\/]/u).filter(Boolean).at(-1);
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu;
+const SESSION_FOLDER = /[\\/]session-state[\\/][^\\/]+[\\/]*(.*)$/u;
+/** A path by its last name; a folder named by an id by what it holds. */
+function fileName(path: string | undefined): string | undefined {
+  const name = path?.split(/[\\/]/u).filter(Boolean).at(-1);
+  const inside = path === undefined ? undefined : SESSION_FOLDER.exec(path)?.[1];
+  if (inside !== undefined)
+    return inside ? `${name} in Copilot's session folder` : "Copilot's session folder";
+  return name && UUID.test(name) ? "a folder" : name;
+}
 const both = (verb: readonly [string, string], rest: string, place?: StepPlace): StepWords => ({
   busy: `${verb[0]} ${rest}`,
   done: `${verb[1]} ${rest}`,
@@ -104,6 +113,10 @@ export function stepWords(
       return both(READ, `the record ${line(text(args, "path") ?? "of one read")}`);
     case "spi_inspect":
       return inspected(text(args, "id"));
+    case "read_run_log": {
+      const run = own(args, "run");
+      return both(READ, typeof run === "number" ? `run ${run}'s log` : "the failed jobs' logs");
+    }
     case "spi_guide": {
       const title = text(resultOf(result), "title");
       return both(READ, title ? `the guide “${title}”` : "a guide");
@@ -144,6 +157,25 @@ export function stepWords(
   }
 }
 
+/** How the runtime's refusal starts, for a journal written before the host recorded it. */
+const SANDBOX_REFUSAL = "<sandbox is active and blocked this command";
+
+export const sandboxBlocked = ({
+  outcome,
+  blocked,
+  result,
+}: Extract<ThreadWireEvent, { type: "tool.finished" }>) =>
+  outcome === "failed" &&
+  (blocked === "sandbox" || (typeof result === "string" && result.startsWith(SANDBOX_REFUSAL)));
+
+/** A call the sandbox blocked, by the place it asked for. */
+export function blockedWords(name: string, kind: "command" | "tool", args: unknown): StepWords {
+  const place = fileName(text(args, "path") ?? text(args, "paths") ?? text(args, "filePath"));
+  if (place && ["rg", "grep", "glob"].includes(name)) return both(SEARCH, place);
+  const { busy, done } = stepWords(name, kind, args);
+  return { busy, done };
+}
+
 /** What a finished step found, in the tool's own words; nothing when it gave none. */
 export function stepSaid(
   name: string,
@@ -159,6 +191,8 @@ export function stepSaid(
     if (own(value, "raised") === true) return "The checks passed, so SPI Code asked you.";
     return text(value, "reason");
   }
+  if (name === "read_run_log")
+    return text(value, "read") === "not read" ? text(value, "reason") : undefined;
   if (name === "view" || name === "rg" || name === "grep" || name === "glob")
     return "Read from this thread's copy of the code.";
   const notRead = text(value, "read");
@@ -178,19 +212,24 @@ export interface SourceRead {
   sweptAt?: string;
 }
 
-/** An area read well before the sweep it is in, or not read this time. */
+/** An area read well before the sweep it is in; stale once the sweep itself calls it so. */
 export interface LateArea {
   area: string;
-  observedAt?: string;
-  failed?: true;
+  observedAt: string;
+  stale?: true;
+}
+
+/** Something a turn asked the sweep for that was not read, and when it last was. */
+export interface NotRead {
+  what: string;
+  since?: string;
 }
 
 export interface TurnSources {
   /** The newest sweep the turn read. */
   sweptAt: string;
   late: readonly LateArea[];
-  /** Some of what it read was incomplete or could not be read. */
-  partial: boolean;
+  notRead: readonly NotRead[];
 }
 
 const SWEPT = /"sweptAt":"([^"]+)"/u;
@@ -204,7 +243,62 @@ const AREAS: Readonly<Record<string, string>> = {
   template: "template",
   security: "security",
 };
+/** Areas an answer never dates, named only when they were not read. */
+const UNDATED_AREAS: Readonly<Record<string, string>> = {
+  fleet: "the fleet",
+  auth: "sign-in",
+  details: "failed checks' details",
+  releases: "Releases",
+};
+const areaName = (area: string) => AREAS[area] ?? UNDATED_AREAS[area];
 const LATE_MS = 5 * 60_000;
+const strings = (value: unknown, key: string) => {
+  const found = own(value, key);
+  return Array.isArray(found) ? found.filter((entry) => typeof entry === "string") : [];
+};
+/** "sync range: 1 fork", as a tool counts a gap, reads "sync range (1 fork)". */
+const gapWords = (gap: string) => gap.replace(/: (\d+ forks?)$/u, " ($1)");
+
+/** A run's log answer that lacks a failed job, or a job whose log GitHub did not give. */
+function logsMissing(value: unknown): boolean {
+  const logs = own(value, "logs");
+  return (
+    Array.isArray(logs) &&
+    (own(value, "partial") !== undefined ||
+      own(value, "failedJobsNotRead") !== undefined ||
+      logs.some((entry) => typeof own(entry, "log") !== "object" || own(entry, "log") === null))
+  );
+}
+
+/** What one read says it did not read; only its page when it does not say what. */
+function gapsOf(value: unknown, page: string): NotRead[] {
+  if (value === undefined) return [{ what: `part of ${page}` }];
+  const read = text(value, "read");
+  const listed = own(value, "areas");
+  const seen = new Map(
+    (Array.isArray(listed) ? listed : []).map((entry) => [
+      text(entry, "area"),
+      { state: text(entry, "state"), since: text(entry, "observedAt") },
+    ]),
+  );
+  const cut = [...seen].flatMap(([area, { state }]) =>
+    area && state === "incomplete" ? [{ what: `part of ${areaName(area) ?? area}` }] : [],
+  );
+  const named = [
+    ...strings(value, "notRead"),
+    ...strings(value, "failed"),
+    ...strings(value, "listsNotRead"),
+  ].map((gap) => {
+    const since = seen.get(gap)?.since;
+    return { what: areaName(gap) ?? gapWords(gap), ...(since ? { since } : {}) };
+  });
+  if (named.length || cut.length) return [...named, ...cut];
+  if (read === "not read") return [{ what: page }];
+  // A lookup that found nothing gives no read state, and leaves nothing unread.
+  return (read !== undefined && read !== "read") || logsMissing(value)
+    ? [{ what: `part of ${page}` }]
+    : [];
+}
 
 export function sweptAtOf(result: unknown): string | undefined {
   const found =
@@ -219,39 +313,44 @@ export function turnSources(
   turnId: string,
 ): TurnSources | undefined {
   let newest: string | undefined;
-  let partial = false;
+  const pages = new Map<string, string>();
   const areas = new Map<string, LateArea>();
+  const notRead = new Map<string, NotRead>();
   for (const event of events) {
+    if (event.type === "tool.started" && event.turnId === turnId)
+      pages.set(
+        event.callId,
+        stepWords(event.name, event.kind, event.arguments).done.replace(/^\S+ /u, ""),
+      );
     if (event.type !== "tool.finished" || event.turnId !== turnId) continue;
     if (event.outcome !== "completed") continue;
     const sweptAt = sweptAtOf(event.result);
     if (!sweptAt) continue;
     if (!newest || Date.parse(sweptAt) > Date.parse(newest)) newest = sweptAt;
     const value = resultOf(event.result);
-    const read = text(value, "read");
-    if (read !== "read") partial = true;
+    for (const gap of gapsOf(value, pages.get(event.callId) ?? "one read"))
+      notRead.set(gap.what, gap);
     const listed = own(value, "areas");
     for (const entry of Array.isArray(listed) ? listed : []) {
       const area = AREAS[text(entry, "area") ?? ""];
-      if (!area) continue;
       const observedAt = text(entry, "observedAt");
-      const fresh = text(entry, "state") === "fresh";
-      if (!fresh) partial = true;
-      const old = observedAt && Date.parse(sweptAt) - Date.parse(observedAt) > LATE_MS;
-      if (fresh && !old) continue;
+      if (!area || !observedAt) continue;
+      if (Date.parse(sweptAt) - Date.parse(observedAt) <= LATE_MS) continue;
       const known = areas.get(area);
-      const at =
-        known?.observedAt && (!observedAt || Date.parse(known.observedAt) < Date.parse(observedAt))
-          ? known.observedAt
-          : observedAt;
-      areas.set(area, {
-        area,
-        ...(at ? { observedAt: at } : {}),
-        ...(!fresh || known?.failed ? { failed: true as const } : {}),
-      });
+      if (!known || Date.parse(observedAt) < Date.parse(known.observedAt))
+        areas.set(area, {
+          area,
+          observedAt,
+          ...(text(entry, "state") === "stale" ? { stale: true as const } : {}),
+        });
     }
   }
-  return newest ? { sweptAt: newest, late: [...areas.values()], partial } : undefined;
+  if (!newest) return undefined;
+  return {
+    sweptAt: newest,
+    late: [...areas.values()].filter(({ area }) => !notRead.has(area)),
+    notRead: [...notRead.values()],
+  };
 }
 
 /** Everything the thread's turns read, newest first, for the Sources tab. */
