@@ -23,7 +23,8 @@ import {
 } from "../../test/rollout-1219.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
-import { readRolloutJobLog, rolloutToolOffers } from "../tools/rollout-phases.js";
+import { readJobLog } from "../tools/job-log.js";
+import { rolloutToolOffers } from "../tools/rollout-phases.js";
 import { SPI_RESULT_BYTE_BUDGET, spiToolProvider } from "../tools/spi-reads.js";
 import {
   type PhaseViewInput,
@@ -352,7 +353,7 @@ function logFixture(log: string, known: string[] = []) {
   const exec = new RecordingExec(run, () => {});
   const signal = new AbortController().signal;
   const read = (detail = job, repo = "Azure/storage", budget?: { lines: number; bytes: number }) =>
-    readRolloutJobLog(exec, repo, detail, signal, redact, budget);
+    readJobLog(exec, repo, detail, signal, redact, budget);
   return { run, read };
 }
 

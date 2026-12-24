@@ -56,8 +56,9 @@ import {
   releaseCoveredMergeLanes,
 } from "../sweep/template-dispatch.js";
 import { registerCardTools } from "../tools/card-offers.js";
+import { readJobLog } from "../tools/job-log.js";
 import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
-import { readRolloutJobLog, rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
+import { rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
@@ -201,6 +202,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       value: (value) => profiles.model.value(value),
       chunks: (value) => profiles.model.chunks(value),
     };
+    const logText = (text: string) => modelRedactor.text(profiles.journal.text(text));
     const spiRedactor: SpiRedactor = { value: (value) => profiles.journal.value(value) };
     const chipRedactor = {
       text(value: string) {
@@ -659,14 +661,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         });
       },
       log(stop, job, budget) {
-        return readRolloutJobLog(
-          cardExec,
-          stop.repo,
-          job,
-          cardAbort.signal,
-          (text) => modelRedactor.text(profiles.journal.text(text)),
-          budget,
-        );
+        return readJobLog(cardExec, stop.repo, job, cardAbort.signal, logText, budget);
       },
       redact: spiRedactor.value,
     };
