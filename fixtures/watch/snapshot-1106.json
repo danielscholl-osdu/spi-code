@@ -16423,7 +16423,7 @@
                 {
                   "id": "release-red:Azure/osdu-spi-entitlements#89",
                   "icon": "tag",
-                  "tone": "warn",
+                  "tone": "bad",
                   "status": [
                     {
                       "count": {
@@ -16671,7 +16671,7 @@
                   "id": "release-red:Azure/osdu-spi-entitlements#89",
                   "ids": ["pulls:89", "https://github.com/Azure/osdu-spi-entitlements/pull/89"],
                   "icon": "tag",
-                  "tone": "warn",
+                  "tone": "bad",
                   "status": [
                     {
                       "count": {

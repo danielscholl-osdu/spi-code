@@ -1185,6 +1185,19 @@ const scheduled = (kind: "sync" | "template", ...edits: Edit[]) =>
     .overview.sections.find(({ id }) => id === "moving")
     ?.rows.find(({ id }) => id.startsWith(`automation:${kind}:`));
 
+test.each([["6 Nov", "entitlements", "release-red:Azure/osdu-spi-entitlements#89"]] as const)(
+  "on %s, %s's failing To do request is red in its icon and its Status",
+  (sweep, fork, id) => {
+    const { overview } = page(sweep, fork);
+    const row = overview.sections.flatMap(({ rows }) => rows).find((own) => own.id === id);
+    expect(overview.sections.find(({ rows }) => rows.some((own) => own === row))?.id).toBe(
+      "waiting",
+    );
+    expect(row?.tone).toBe("bad");
+    expect(row?.states?.map(({ text, tone }) => [text, tone])).toContainEqual(["Failing", "bad"]);
+  },
+);
+
 describe("a scheduled sync says how its last run ended", () => {
   const at = ago(0.1);
   test.each<[string, "sync" | "template", Edit[], ServiceRow["last"]]>([

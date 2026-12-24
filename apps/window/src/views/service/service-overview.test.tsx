@@ -236,6 +236,24 @@ it("says how a scheduled sync's last run went, and marks one it could not read",
   expect($(`[data-row="${template.id}"] .service-last [data-tone="bad"]`)).not.toBeNull();
 });
 
+it("gives a row a sweep saved before cards its next move and groups on a card", async () => {
+  const body = stateOf("red");
+  const row = body.services
+    ?.find(({ service }) => service === "search")
+    ?.view?.overview.sections.flatMap(({ rows }) => rows)
+    .find(({ id }) => id === "main:search");
+  if (!row) throw new Error("No red main");
+  delete row.hover;
+  delete row.states;
+  await mount(body, "search");
+  expect(words(card("main:search")?.querySelector(".row-card-lead"))).toBe(
+    "Re-run the failed jobs once.",
+  );
+  expect(card("main:search")?.querySelectorAll(".row-card-line")).toHaveLength(3);
+  expect(card("main:search")?.querySelector(".ask-about")).not.toBeNull();
+  expect(cell("main:search", "status")).toBe("1failing");
+});
+
 it("leaves out the Activity a sweep saved before this held", async () => {
   const body = stateOf("busy");
   const overview = body.services?.find(({ service }) => service === "search")?.view?.overview;

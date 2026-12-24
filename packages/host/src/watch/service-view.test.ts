@@ -259,7 +259,7 @@ it.each<
     "entitlements",
     noResets,
     "integration",
-    { value: "Failing", tone: "warn", sub: [{ text: "PR #152" }] },
+    { value: "Failing", tone: "bad", sub: [{ text: "PR #152" }] },
   ],
   [
     "before the monitor",
@@ -604,6 +604,7 @@ it("gives each fork due a template dispatch one To dispatch row that opens Templ
     what: "Template sync",
     notes: [{ text: "Template 1a4730d not synced yet" }],
     status: [{ count: { n: 1, atLeast: false }, word: "to dispatch" }],
+    states: [{ text: "Dispatch", tone: "line" }],
     place: "template",
     deadline: expect.objectContaining({ at: "2026-11-17T08:00:00.000Z" }),
   });

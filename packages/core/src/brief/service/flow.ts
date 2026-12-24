@@ -18,7 +18,7 @@ const prPart = (pr: Pick<PrFact, "number"> | undefined): ServicePart[] => (pr ? 
 
 /** A member kept from an older read gives its word and no colour. */
 const memberTone = ({ held, line, word }: ForkMember): Pick<ServiceCell, "tone"> =>
-  held ? {} : { tone: line.section === "blocked" || word === "failing" ? "bad" : "warn" };
+  held ? {} : { tone: line.section === "blocked" || word === "failing" || word === "failed" ? "bad" : "warn" };
 
 const STANDS_ON = Object.freeze({
   upstream: ["upstream", "pulls", "runs"], sync: ["pulls", "runs"], integration: ["pulls", "runs"], main: ["runs"],

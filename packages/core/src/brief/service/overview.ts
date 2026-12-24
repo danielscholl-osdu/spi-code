@@ -252,7 +252,7 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
   return {
     id: entry.id,
     ...part,
-    tone: flying ? "work" : line.section === "blocked" || word === "failing" ? "bad" : "warn",
+    tone: flying ? "work" : line.section === "blocked" || red || word === "failing" || word === "failed" ? "bad" : "warn",
     what,
     ...(notes.length ? { notes } : {}),
     status: [

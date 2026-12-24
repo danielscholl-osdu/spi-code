@@ -209,7 +209,8 @@ function useFocus(focused: boolean, focus: number | undefined) {
   useEffect(() => {
     if (!focused) return;
     const line = control.current?.closest("[data-row]");
-    line?.querySelector<HTMLElement>("button, a[href]")?.focus({ preventScroll: true });
+    const at = line?.querySelector("button") ?? line?.querySelector<HTMLElement>("a[href]");
+    at?.focus({ preventScroll: true });
     line?.scrollIntoView?.({ block: "nearest" });
   }, [focused, focus]);
   return control;
@@ -394,9 +395,25 @@ function Hovered({
   );
 }
 
+/** The card of a Blocked or To do row a sweep saved before core gave rows one: its next move and its groups. */
+function savedHover({ item, next, groups = [] }: ServiceRow): ServiceRow["hover"] {
+  if (!next && !(item && groups.length)) return undefined;
+  return {
+    ...(next ? { lead: next } : {}),
+    groups: groups.map(({ label, items }) => ({
+      ...(label ? { label } : {}),
+      lines: items.map(({ lead, title, detail }) => ({
+        text: [lead, title].filter(Boolean).join(" · "),
+        ...(detail ? { note: detail } : {}),
+      })),
+    })),
+  };
+}
+
 /** One row under Today's columns, with the part of the fork it is about in place of its name. */
 export function ServiceRowView({ row, context }: { row: ServiceRow; context: RowContext }) {
-  const { link, notes, closed = [], hover, last, states } = row;
+  const { link, notes, closed = [], last, states } = row;
+  const hover = context.tab === "overview" ? (row.hover ?? savedHover(row)) : undefined;
   const next = hover ? undefined : row.next;
   const carded = !!row.fold && row.id.startsWith("backlog:");
   const fold = carded ? undefined : row.fold;
