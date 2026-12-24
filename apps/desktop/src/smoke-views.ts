@@ -798,9 +798,15 @@ async function captureSweepRulings(
     cursor + 1,
     `#service/indexer/overview/${encodeURIComponent("main:indexer")}`,
   );
+  const redMain =
+    '.service-page[aria-label="indexer"] [data-row="main:indexer"][data-open] .yours-what';
+  await rendered(window, `document.querySelector('${redMain} .row-card-trigger')`);
+  await window.webContents.executeJavaScript(
+    `document.querySelector('${redMain} .row-card-trigger').click()`,
+  );
   await captureSettled(
     window,
-    `document.querySelector('.service-page[aria-label="indexer"] [data-row="main:indexer"][data-open] + .upstream-opened .upstream-item')`,
+    `document.querySelector('${redMain} .row-card[data-pinned][data-shown] .row-card-line')`,
     join(output, `service-red-main-${appearance}.png`),
   );
   await show(recorded, cursor + 2, "#service/entitlements");

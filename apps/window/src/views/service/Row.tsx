@@ -7,8 +7,9 @@ import { navigate, type ServiceRoute } from "../../app/navigation.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill, linkPillText } from "../../components/kit/LinkPill.js";
 import { type OpenedContent, restatesHeadline } from "../../components/opened-body/content.js";
-import { OpenedBody } from "../../components/opened-body/OpenedBody.js";
+import { askTarget, OpenedBody } from "../../components/opened-body/OpenedBody.js";
 import { plainTitle } from "../../text.js";
+import { useAskAbout } from "../../threads/AskAboutThis.js";
 import { RequestOwner } from "../../threads/RequestOwner.js";
 import { clockTime, timedText } from "../../time.js";
 import { RowCard } from "../today/Card.js";
@@ -26,6 +27,7 @@ import {
 import { Group, ItemLink } from "../upstream/Rows.js";
 import "../upstream/upstream.css";
 import { gapSelection, gapText } from "../upstream/words.js";
+import { LastRun, OverviewStatus } from "./overview/OverviewStatus.js";
 import { PullBody } from "./PullBody.js";
 import { Parts } from "./parts.js";
 import { Bars, Result } from "./Strip.js";
@@ -126,7 +128,8 @@ function pullOf(row: ChildRow, { id, snapshot }: RowContext) {
 }
 
 const opens = (row: ChildRow, context: RowContext) =>
-  !!(row.groups ?? row.rest ?? row.also ?? row.tabs ?? row.item) || !!pullOf(row, context);
+  context.tab !== "overview" &&
+  (!!(row.groups ?? row.rest ?? row.also ?? row.tabs ?? row.item) || !!pullOf(row, context));
 
 /** A row opened in place: its own groups, its pull request, then what it links to. */
 function Opened({
@@ -206,7 +209,7 @@ function useFocus(focused: boolean, focus: number | undefined) {
   useEffect(() => {
     if (!focused) return;
     const line = control.current?.closest("[data-row]");
-    line?.querySelector("button")?.focus({ preventScroll: true });
+    line?.querySelector<HTMLElement>("button, a[href]")?.focus({ preventScroll: true });
     line?.scrollIntoView?.({ block: "nearest" });
   }, [focused, focus]);
   return control;
@@ -341,9 +344,60 @@ function FoldCard({
   );
 }
 
+/** An Overview row's What, with its next move, its cause or what it holds on hover. */
+function Hovered({
+  row,
+  hover,
+  context,
+}: {
+  row: ServiceRow;
+  hover: NonNullable<ServiceRow["hover"]>;
+  context: RowContext;
+}) {
+  const { id } = context;
+  const ask = useAskAbout(
+    askTarget({
+      title: row.what,
+      place: { label: id, destination: routeOf(row, context) },
+      subject: row.item ? { kind: "item", id: row.item } : null,
+      ...(row.item ? { scope: id } : {}),
+      ...(row.link ? { primary: row.link } : {}),
+      links: row.also ?? [],
+      shown: (row.groups ?? []).flatMap(({ items }) => items.flatMap(({ link }) => link ?? [])),
+    }),
+  );
+  return (
+    <RowCard
+      trigger={whatOf(row)}
+      name={`${row.part}: ${whatOf(row)}`}
+      lead={
+        (hover.lead || hover.note) && (
+          <>
+            {hover.lead && printed(hover.lead)}
+            {hover.note && <small>{printed(hover.note)}</small>}
+          </>
+        )
+      }
+      groups={(hover.groups ?? []).map(({ label, lines }) => ({
+        label,
+        lines: lines.map(({ text, note }, at) => ({
+          key: `${at}:${text}`,
+          links: [],
+          what: printed(text),
+          note,
+        })),
+      }))}
+      ask={ask}
+      services={new Set([id])}
+      above="room"
+    />
+  );
+}
+
 /** One row under Today's columns, with the part of the fork it is about in place of its name. */
 export function ServiceRowView({ row, context }: { row: ServiceRow; context: RowContext }) {
-  const { link, notes, next, closed = [] } = row;
+  const { link, notes, closed = [], hover, last, states } = row;
+  const next = hover ? undefined : row.next;
   const carded = !!row.fold && row.id.startsWith("backlog:");
   const fold = carded ? undefined : row.fold;
   const body = useId();
@@ -367,7 +421,10 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
       <Row
         data={{
           "data-row": row.id,
-          "data-open": opened || (carded && (focused || !!child)) ? "" : undefined,
+          "data-open":
+            opened || ((carded || context.tab === "overview") && (focused || !!child))
+              ? ""
+              : undefined,
           "data-held": row.held ? "" : undefined,
         }}
         icon={row.icon}
@@ -392,13 +449,21 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
               {whatOf(row)}
             </button>
           ) : (
-            <span ref={head}>{whatOf(row)}</span>
+            <span ref={head}>
+              {hover ? <Hovered row={row} hover={hover} context={context} /> : whatOf(row)}
+            </span>
           )
         }
         detail={
-          (notes || next || closed.length > 0) && (
+          (notes || next || last || closed.length > 0) && (
             <>
               {notes && <Parts parts={notes} />}
+              {last && (
+                <>
+                  {notes && " · "}
+                  <LastRun last={last} />
+                </>
+              )}
               {closed.map((pull, at) => (
                 <Fragment key={pull.url}>
                   {(notes || at > 0) && " · "}
@@ -416,22 +481,26 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
           )
         }
         status={
-          <>
-            <Status
-              pairs={row.status.map(({ count, word, tone }, at) => ({
-                n: count.atLeast && count.n === 0 ? "?" : countText(count),
-                word,
-                tone:
-                  at > 0 && word === "running" && row.retry && !row.held && !count.atLeast
-                    ? ("work" as const)
-                    : tone,
-              }))}
-              {...(!row.bars && row.gaps?.length
-                ? { gap: gapText(row.gaps), selection: gapSelection(row.gaps) }
-                : {})}
-            />
-            {row.bars && <Result row={row} />}
-          </>
+          states ? (
+            <OverviewStatus states={states} gaps={row.gaps} />
+          ) : (
+            <>
+              <Status
+                pairs={row.status.map(({ count, word, tone }, at) => ({
+                  n: count.atLeast && count.n === 0 ? "?" : countText(count),
+                  word,
+                  tone:
+                    at > 0 && word === "running" && row.retry && !row.held && !count.atLeast
+                      ? ("work" as const)
+                      : tone,
+                }))}
+                {...(!row.bars && row.gaps?.length
+                  ? { gap: gapText(row.gaps), selection: gapSelection(row.gaps) }
+                  : {})}
+              />
+              {row.bars && <Result row={row} />}
+            </>
+          )
         }
         open={
           carded && row.fold ? (

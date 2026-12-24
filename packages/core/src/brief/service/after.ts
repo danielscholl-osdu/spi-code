@@ -1,20 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { SYNC_TEMPLATE_WORKFLOW } from "../../config.js";
-import type { ForkRuns, RunFact } from "../../facts.js";
-import { workflowRunFailed } from "../../model/workflow-failure.js";
 import { plainText } from "../../readings/index.js";
 import { bumpOf } from "../can-wait-causes.js";
-import { mainRun, readRunHistory, type ServiceRunsFact, workflowPath } from "../../service-runs.js";
 import type { todaySummary } from "../today-summary.js";
 import type { ServiceRow } from "./contract.js";
 import type { HeldSource } from "./evidence.js";
 import type { ViewInput } from "./index.js";
-import { CASCADE, MAIN, TEMPLATE, UPSTREAM } from "./overview.js";
-import { activity, DAY, foldRow, foldWhat, heldGroups, inOrder, ONE, openRow, oldestOf, type RunList, type TabSection } from "./request-rows.js";
-import { attemptUrl } from "./runs.js";
-import { pastLists } from "./work.js";
+import { foldRow, foldWhat, heldGroups, inOrder, ONE, openRow, oldestOf, type TabSection } from "./request-rows.js";
 
 export type Causes = ReturnType<typeof todaySummary>["causes"];
 type Row = ServiceRow & { from?: HeldSource };
@@ -23,7 +16,7 @@ type Row = ServiceRow & { from?: HeldSource };
 function release({ home }: ViewInput, row: ServiceRow): ServiceRow {
   const version = /\b(\d+\.\d+\.\d+)\b/.exec(row.what)?.[1];
   if (!version) return row;
-  const bump = home.bump && home.next?.replace(/^v/, "") === version ? [{ text: home.bump }] : [];
+  const bump = home.bump && home.next?.replace(/^v/, "") === version ? [{ text: `${home.bump} release` }] : [];
   const notes = [...bump, ...(row.notes ?? [])];
   return { ...row, what: `v${version}`, ...(notes.length ? { notes } : {}) };
 }
@@ -37,7 +30,12 @@ function alertsRow({ model, fork, line, evidence }: ViewInput, causes: Causes): 
   const named = objects.map((object) => ({
     ...object, group: groups.find(({ id }) => object.id === `alert:${line.fork.repo}:${id}`),
   })).sort((a, b) => b.count - a.count);
-  const names = [...new Set(named.flatMap(({ group }) => (group ? plainText(group.name) : [])))];
+  const counts = new Map<string, number>();
+  for (const { group, count } of named) {
+    const name = group && plainText(group.name).split(":").at(-1);
+    if (name) counts.set(name, (counts.get(name) ?? 0) + count);
+  }
+  const names = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name));
   const held = !evidence.held.security.read;
   const missing = causes.notRead.alert.filter((text) => text.startsWith(`${fork}: `)).map((text) => text.slice(fork.length + 2));
   const at = oldestOf(named.map(({ group }) => group?.since));
@@ -114,104 +112,4 @@ export function backlogSection(input: ViewInput, causes: Causes): TabSection | u
     id: "can-wait", label: "Backlog", ...(unread.length ? { gap: `${fork}'s ${[...new Set(unread)].join(" and ")}` } : {}),
     rows: all.filter(({ from }) => !from), ...(held.length ? { held } : {}),
   };
-}
-
-type Kind = "sync" | "cascade" | "template" | "main";
-const WORKFLOWS: Readonly<Record<Kind, { part: typeof MAIN; file: string; cap?: number }>> = Object.freeze({
-  sync: { part: UPSTREAM, file: "sync.yml" },
-  cascade: { part: CASCADE, file: "cascade.yml", cap: 5 },
-  template: { part: TEMPLATE, file: SYNC_TEMPLATE_WORKFLOW },
-  main: { part: MAIN, file: "validate.yml", cap: 5 },
-});
-const KINDS: readonly Kind[] = Object.freeze(["sync", "cascade", "template", "main"]);
-const FAILED: ReadonlySet<string> = new Set(["failure", "timed_out", "startup_failure"]);
-
-/** The lists a runs read recorded as cut: those its reason names, all of them when it names none. */
-function cutLists({ reads, line }: Pick<ViewInput, "reads" | "line">, runs: ForkRuns): ReadonlySet<Kind> {
-  const cut = (reads.runs ?? []).flatMap(({ source, object, completeness }) => {
-    const own = source === line.fork.repo ? ["fork-runs", "template-runs"].includes(object) : source === "runs" && object === "runs";
-    if (!own || completeness.kind !== "cut") return [];
-    const named = KINDS.filter((kind) => completeness.reason.includes(`/${WORKFLOWS[kind].file}/`));
-    return named.length ? named : KINDS;
-  });
-  return new Set([...cut, ...(runs.cascadeReadAt === null ? ["cascade" as const] : [])]);
-}
-
-function sinceRuns(runs: ForkRuns, kind: Kind, cut: ReadonlySet<Kind>): string | null | undefined {
-  const oldest = oldestOf(runs[kind].map(({ createdAt }) => createdAt));
-  if (cut.has(kind)) return oldest;
-  const history = kind === "sync" || kind === "template" ? runs.history?.[kind] : undefined;
-  if (history) return history.complete ? null : history.from;
-  const { cap } = WORKFLOWS[kind];
-  return cap !== undefined && runs[kind].length < cap ? null : oldest;
-}
-
-type Attempt = Pick<RunFact, "id" | "attempt" | "name" | "url" | "status"> &
-  { conclusion?: string | undefined; updatedAt?: string | undefined };
-type Kept = { kind: Kind; run: Attempt };
-
-/** The same workflows' attempts in the fork's run history; its recent lists hold only each run's newest. */
-function historyRuns(fact: ServiceRunsFact | undefined): Kept[] {
-  const { runs = [], failures = [], workflows = [] } = readRunHistory(fact) ?? {};
-  const paths = new Map(workflows.map(({ id, path }) => [id, path]));
-  return [...runs, ...failures.map(({ run }) => run), ...workflows.flatMap(({ result }) => result ?? [])].flatMap((run) => {
-    const file = workflowPath(run.path ?? paths.get(run.workflowId))?.split("/").at(-1);
-    const kind = KINDS.find((own) => WORKFLOWS[own].file === file);
-    if (!kind || (kind === "main" && !(mainRun(run) && run.event === "push"))) return [];
-    return [{ kind, run: { ...run, url: attemptUrl(run.url, run.attempt) } }];
-  });
-}
-
-/** The fork's workflows that finished in the last day, each run and attempt once, as Today's Activity words them. */
-function finishedRuns({ facts, reads, runs, sources, line, evidence, now }: ViewInput, empty: ReadonlySet<string>): RunList[] {
-  const to = now.getTime();
-  const word = ({ id, attempt, conclusion }: Attempt) => FAILED.has(conclusion ?? "") ? { word: "failed", tone: "bad" as const }
-    : conclusion === "action_required" ? { word: "waiting for approval" }
-      : conclusion !== "success" ? { word: "effect unknown" }
-        : empty.has(`${id}#${attempt}`) ? { word: "nothing new" } : { word: "passed", tone: "ok" as const };
-  const cut = runs && cutLists({ reads, line }, runs);
-  const bounds = KINDS.map((kind) => runs && cut && sinceRuns(runs, kind, cut));
-  const [latest] = bounds.flatMap((at) => at ?? []).sort((a, b) => Date.parse(b) - Date.parse(a));
-  const fact = facts.serviceRuns?.[line.fork.repo];
-  const red = line.mainRed?.run;
-  const recent = {
-    rows: [] as ServiceRow[], read: sources.runs, at: evidence.held.runs.at,
-    since: bounds.includes(undefined) ? undefined : latest ?? null,
-  };
-  const history = {
-    rows: [] as ServiceRow[], read: !facts.runs.error && fact?.read.failure === undefined,
-    at: fact?.read.failure === undefined ? fact?.read.observedAt : fact.read.retainedFrom, since: null,
-  };
-  const found = new Set<string>();
-  const lists: [typeof recent | typeof history, Kept[]][] = [
-    [recent, runs ? KINDS.flatMap((kind) => runs[kind].map((run) => ({ kind, run }))) : []],
-    [history, historyRuns(fact)],
-    [recent, red && runs ? [{ kind: "main", run: red }] : []],
-  ];
-  for (const [list, kept] of lists.sort(([a], [b]) => Number(b.read) - Number(a.read))) {
-    for (const { kind, run } of kept) {
-      const at = Date.parse(run.updatedAt ?? "");
-      const id = `run:${run.id}#${run.attempt}`;
-      if (run.status !== "completed" || !(at >= to - DAY && at <= to) || found.has(id)) continue;
-      if (kind === "main" && !workflowRunFailed(run)) continue;
-      found.add(id);
-      const { part } = WORKFLOWS[kind];
-      list.rows.push({
-        id, part: part.part, icon: part.icon, what: kind === "main" ? `${run.name} on main` : run.name,
-        status: [{ count: ONE, ...word(run) }], link: { kind: "run", label: run.name, url: run.url },
-        ...(run.updatedAt ? { at: run.updatedAt } : {}), ...(list.read ? {} : { held: true as const }),
-      });
-    }
-  }
-  if (!history.rows.length) return [recent];
-  if (recent.read || history.read) return [recent, history];
-  return [{ ...recent, rows: [...recent.rows, ...history.rows], at: oldestOf([recent.at, history.at]) }];
-}
-
-/** Overview's Backlog and what happened in the last day. */
-export function afterSections(input: ViewInput, causes: Causes, empty: ReadonlySet<string>): TabSection[] {
-  const { merges } = pastLists(input.requests);
-  const backlog = backlogSection(input, causes);
-  const done = activity(input, "24h", [merges], new Map(), finishedRuns(input, empty));
-  return [...(backlog ? [backlog] : []), ...(done ? [done] : [])];
 }

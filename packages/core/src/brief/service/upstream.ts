@@ -251,7 +251,7 @@ function syncedSection(input: ViewInput): TabSection | undefined {
     id: "synced", label: "Synced", rows: [],
     held: [{ text: "Merged pull requests not read", ...(past.at ? { at: past.at } : {}), rows }],
   };
-  const proved = past.read && rows.length ? windowOf([past.since], "14d", to) : undefined;
+  const proved = past.read && rows.length ? windowOf([past.since], to) : undefined;
   const window = undated && proved === "14d" ? undefined : proved;
   return {
     id: "synced", label: "Synced", ...(window ? { window } : {}), rows,

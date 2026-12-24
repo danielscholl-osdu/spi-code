@@ -34,6 +34,13 @@ const redMainRow = (id: string, run: string): ServiceRow => ({
   notes: [{ text: RED_MAIN.path }],
   next: RED_MAIN.next,
   status: [{ count: { n: 1, atLeast: false }, word: "failing" }],
+  states: [{ text: "Failing", tone: "bad", mark: "cross" }],
+  hover: {
+    lead: RED_MAIN.next,
+    groups: [
+      { label: "Failed job", lines: [{ text: "Deploy and Test · Prove", note: "Attempt 1" }] },
+    ],
+  },
   link: { label: "Attempt 1", url: `${run}/attempts/1`, kind: "run" },
   age: "20m",
   item: id,

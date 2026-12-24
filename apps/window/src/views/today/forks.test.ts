@@ -232,7 +232,7 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     [row("integration", "didn't start")],
     "Didn't start (warn) · 21h",
   ],
-  ["failing", "integration", [row("integration", "failing")], "! Failing (warn) · 21h"],
+  ["failing", "integration", [row("integration", "failing")], "✕ Failing (bad) · 21h"],
   [
     "a stopped cascade with no PR",
     "integration",
@@ -243,13 +243,13 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     "a stopped cascade with its PR",
     "integration",
     [station("integration", { state: "stopped", pr: PR })],
-    "! Failing (warn)",
+    "✕ Failing (bad)",
   ],
   [
     "a red PR, aged from when it opened",
     "integration",
     [station("integration", { state: "stopped", pr: PR }), openedBefore],
-    "! Failing (warn) · 45m",
+    "✕ Failing (bad) · 45m",
   ],
   [
     "a stopped cascade, aged from its failed run",

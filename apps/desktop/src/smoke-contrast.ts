@@ -871,16 +871,16 @@ const FIND_ROWS = [
 ];
 const FIND: Required = { rest: FIND_ROWS, hover: FIND_ROWS };
 const TOP_UNPINNED = pinControl(FIND_UNPINNED, false);
-const BLOCKED_ROW = "conflict:entitlements:121";
+const BLOCKED_ROW = `main:${PINNED_STOPPED}`;
 const SERVICE_BLOCKED = [
   { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failed" },
   { selector: "fleet-cell--boxed[data-tone=bad]", text: "Failing" },
   { selector: "service-tab-count[data-tone=bad]", text: COUNT_BADGE },
   { selector: "yours-head", text: "Blocked" },
-  { selector: "yours-head-button", text: RED_MAIN.what },
+  { selector: "row-card-trigger", text: RED_MAIN.what },
   { selector: "yours-what", text: RED_MAIN.path },
-  { selector: "service-next", text: RED_MAIN.next },
 ];
+const SERVICE_CARD = [{ selector: "row-card-lead", text: RED_MAIN.next }];
 
 const SERVICE_CLOCK = "storage";
 const SERVICE_CLOCK_WORDS = [{ selector: "fleet-value", text: BEHIND_TEXT }];
@@ -1318,12 +1318,20 @@ export async function assertRenderedContrast(
     );
     await rendered(
       window,
-      `document.querySelector(".service-page[aria-label=${PINNED_STOPPED}] [data-row][data-open] + .upstream-opened .opened-body")`,
+      `document.querySelector(".service-page[aria-label=${PINNED_STOPPED}] [data-row][data-open] .yours-what .row-card-trigger")`,
     );
     await everyShade("service-blocked", ".service-page", {
       rest: SERVICE_BLOCKED,
       hover: SERVICE_BLOCKED,
     });
+    await js(
+      'document.querySelector(".service-page [data-row][data-open] .yours-what .row-card-trigger").click()',
+    );
+    await rendered(
+      window,
+      'document.querySelector(".service-page .row-card[data-pinned][data-shown] .row-card-lead")',
+    );
+    await everyShade("service-card", ".service-page", { rest: SERVICE_CARD, hover: SERVICE_CARD });
     await js(`location.hash = "#service/${SERVICE_CLOCK}"`);
     await rendered(
       window,

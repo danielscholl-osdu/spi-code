@@ -94,12 +94,7 @@ it("draws Blocked before To do, red main first, then the deadline, then the olde
   await mount(stateOf("red"), "search");
   expect(
     [...container.querySelectorAll(".yours-head h2")].map((heading) => words(heading)),
-  ).toEqual([
-    "Blocked",
-    "To do",
-    expect.stringMatching(/^Backlog/),
-    expect.stringMatching(/^Activity/),
-  ]);
+  ).toEqual(["Blocked", "To do", expect.stringMatching(/^Backlog/)]);
   expect(rows("blocked")).toEqual(["main:search", "sync-run:search"]);
   expect(rows("waiting")).toEqual(["rollout:search", "gate2:search", "gate1:search"]);
   expect(container.querySelectorAll(".yours-cols")).toHaveLength(1);
@@ -110,42 +105,43 @@ it.each([
     "red",
     "search",
     "main:search",
-    ["Main", "Environment timeout", "1failing", "Attempt 1↗", "20m ago"],
-    "Validation · Deploy and Test · Prove→ Re-run the failed jobs once.",
+    ["Main", "Environment timeout", "✕ Failing", "Attempt 1↗", "20m ago"],
+    "Validation · Deploy and Test · Prove",
   ],
   [
     "busy",
     "search",
     "sync-run:search",
-    ["Upstream sync", "Sync failed", "1failed", "Run↗", "58m ago"],
-    "Sync Upstream · retries in 22h→ Open the failed Sync Upstream run and fix what stopped it.",
+    ["Upstream sync", "Sync failed", "✕ Failed", "Run↗", "58m ago"],
+    "Sync Upstream · retries in 22h",
   ],
   [
     "busy",
     "search",
     "gate1:search",
-    ["Sync PR", "10 commits", "1to review", "PR #77↗", "6d ago"],
+    ["Sync PR", "10 commits", "Review", "PR #77↗", "6d ago"],
     "brings os-core-common 10.0.1",
   ],
   [
     "busy",
     "search",
     "rollout:search",
-    ["Template", "Template sync", "1to dispatch", "Template ›", "in 6h"],
+    ["Template", "Template sync", "Dispatch", "Template ›", "in 6h"],
     "Template 1a4730d not synced yet",
   ],
   [
     "alert",
     "legal",
     "security:dependabot:org.asynchttpclient:async-http-client",
-    ["Critical alert", "async-http-client", "1critical", "Alerts↗", ""],
-    "→ No fixed release is published; replace the dependency or record the accepted risk.",
+    ["Critical alert", "async-http-client", "Critical", "Alerts↗", ""],
+    undefined,
   ],
 ] as const)("draws a %s fork's %s row %s in Today's columns", async (state, id, row, at, small) => {
   await mount(stateOf(state), id);
   const [where, what, status, open, when] = at;
-  expect(text(`[data-row="${row}"] .yours-what > :first-child`)).toBe(what);
-  expect(text(`[data-row="${row}"] .yours-what small`)).toBe(small);
+  const trigger = `[data-row="${row}"] .yours-what .row-card-trigger`;
+  expect(text($(trigger) ? trigger : `[data-row="${row}"] .yours-what > :first-child`)).toBe(what);
+  expect(text(`[data-row="${row}"] .yours-what > small`)).toBe(small);
   expect(["where", "status", "open", "when"].map((name) => cell(row, name))).toEqual([
     where,
     status,
@@ -189,54 +185,64 @@ it.each([
   expect(window.location.hash).toBe(`#service/${states[state].fork}/threads`);
 });
 
-it("opens a sync PR on what it needs, then its own facts", async () => {
-  await mount(stateOf("busy"), "search", { row: "gate1:search" });
-  expect(
-    [...container.querySelectorAll(".upstream-item")].map((line) =>
-      [...line.children].slice(0, 2).map((part) => words(part)),
-    ),
-  ).toEqual([
-    ["Author", "osdu-spi-automation"],
-    ["Branch", "sync/upstream-20261111-000733 into the upstream branch"],
-    ["Reviewers", "not read"],
-    ["Checks", "No checks reported"],
-    ["Labels", "upstream-sync, human-required"],
-    ["Issue #78 ↗", "Tracking issue"],
-  ]);
-  expect(text(".opened-body-sources")).toBe("Checks↗Files↗Upstream ›Ask");
-});
+const card = (row: string) => $(`[data-row="${row}"] .yours-what .row-card-body`);
 
-it("starts a thread from the fork, with every link the opened row draws", async () => {
-  const { threadStore } = await import("../../threads/store.js");
-  await mount(stateOf("busy"), "search", { row: "gate1:search" });
-  const { target } = threadStore.getState();
-  expect(target).toMatchObject({
-    subject: "gate1:search",
-    scope: "search",
-    origin: "Started from search › 10 commits",
-  });
-  expect(target?.urls).toEqual([
-    "https://github.com/Azure/osdu-spi-search/pull/77",
-    "https://github.com/Azure/osdu-spi-search/pull/77/checks",
-    "https://github.com/Azure/osdu-spi-search/pull/77/files",
-  ]);
-});
-
-it("opens a red main on its failed job and its environment, and leads to Runs", async () => {
+it("opens no row in place; a row's next move, its cause and Ask are on its card", async () => {
   await mount(stateOf("red"), "search", { row: "main:search" });
   expect(
-    [...($(".upstream-opened")?.children ?? [])].slice(0, -1).map((part) => words(part)),
+    container.querySelector(".yours-head-button, .yours-chevron, .upstream-opened"),
+  ).toBeNull();
+  expect($('[data-row="main:search"]')?.dataset.open).toBe("");
+  expect(words(card("main:search")?.querySelector(".row-card-lead"))).toBe(
+    "Re-run the failed jobs once.",
+  );
+  expect(
+    [...(card("main:search")?.querySelectorAll(".row-card-line") ?? [])].map((line) => words(line)),
   ).toEqual([
-    "Failed job 1",
-    "Deploy and TestProveAttempt 1",
-    "Environment",
-    "Deploy lanefailed in attempt 1 · 14:44",
-    "ThenIf it fails again, diagnose.",
+    "Deploy and Test · ProveAttempt 1",
+    expect.stringMatching(/^Deploy lane · failed in attempt 1/),
+    "Then · If it fails again, diagnose.",
   ]);
-  expect($('.upstream-opened h3[data-tone="bad"]')?.textContent).toBe("Failed job 1");
-  expect(text(".opened-body-sources")).toBe("Deployments↗Runs ›Ask");
-  await click(".upstream-opened .yours-place");
-  expect(window.location.hash).toBe("#service/search/runs");
+  expect(card("main:search")?.querySelector("a")).toBeNull();
+  expect(card("main:search")?.querySelector('.ask-about [data-octicon="copilot"]')).not.toBeNull();
+  expect($(".service-next")).toBeNull();
+});
+
+it("starts a thread from a row's card, carrying the row", async () => {
+  const { threadStore } = await import("../../threads/store.js");
+  await mount(stateOf("busy"), "search");
+  await click('[data-row="gate1:search"] .yours-what .ask-about');
+  const { draft } = threadStore.getState();
+  expect(draft?.scope).toBe("search");
+  expect(draft?.subject?.id).toBe("gate1:search");
+  expect(draft?.origin).toBe("Started from search › 10 commits");
+});
+
+it("says how a scheduled sync's last run went, and marks one it could not read", async () => {
+  const body = stateOf("waiting");
+  const rows = body.services
+    ?.find(({ service }) => service === "file")
+    ?.view?.overview.sections.find(({ id }) => id === "moving")?.rows;
+  const [sync, template] = ["sync", "template"].map((kind) =>
+    rows?.find(({ id }) => id.startsWith(`automation:${kind}:`)),
+  );
+  if (!sync || !template) throw new Error("No scheduled syncs");
+  sync.last = { text: "last run not read", gap: "file's runs" };
+  template.last = { text: "failed", tone: "bad", at: "2026-11-16T22:06:00.000Z" };
+  await mount(body, "file");
+  expect(text(`[data-row="${sync.id}"] .service-last`)).toMatch(/last run not read$/);
+  expect($(`[data-row="${sync.id}"] .service-last .today-gap`)).not.toBeNull();
+  expect(text(`[data-row="${template.id}"] .service-last`)).toBe("✕ failed 3h ago");
+  expect($(`[data-row="${template.id}"] .service-last [data-tone="bad"]`)).not.toBeNull();
+});
+
+it("leaves out the Activity a sweep saved before this held", async () => {
+  const body = stateOf("busy");
+  const overview = body.services?.find(({ service }) => service === "search")?.view?.overview;
+  overview?.after?.push({ id: "history", label: "Activity", rows: [] });
+  await mount(body, "search");
+  expect($('[data-section="can-wait"]')).not.toBeNull();
+  expect($('[data-section="history"]')).toBeNull();
 });
 
 it("opens nothing on a row core has no item for, and leads it to Template", async () => {
@@ -297,7 +303,7 @@ it.each([
     vi.resetModules();
     await mount(stateOf("waiting"), "file");
     const template = "automation:template:2026-11-17T08:00:00.000Z";
-    expect(cell(template, "what")).toBe(clock);
+    expect(text(`[data-row="${template}"] .yours-what > :first-child`)).toBe(clock);
     expect(cell(template, "when")).toBe("in 6h");
     await unmount();
     const body = stateOf("running");

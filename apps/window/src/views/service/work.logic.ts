@@ -18,10 +18,9 @@ const serviceOf = (snapshot: ViewSnapshot, id: string) =>
 export const serviceWorkOf = (snapshot: ViewSnapshot, id: string) => serviceOf(snapshot, id)?.work;
 
 const UNKNOWN = "what this saved sweep covered";
-/** Overview's sections on a view saved before core gave them. */
+/** Overview's Backlog on a view saved before core gave it. */
 export const SAVED_AFTER: readonly TabSectionData[] = [
   { id: "can-wait", label: "Backlog", gap: UNKNOWN, rows: [] },
-  { id: "history", label: "Activity", gap: UNKNOWN, rows: [] },
 ];
 
 function savedRow(tab: "pulls" | "issues", row: ServicePull | ServiceIssue): ServiceRow {

@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "vitest";
 import type { TodayLine } from "../src/brief/lines";
-import type { ServiceView } from "../src/brief/service/contract";
+import type { ServiceRow, ServiceView } from "../src/brief/service/contract";
 import type {
   ClosedIssueFact,
   Facts,
@@ -16,7 +16,6 @@ import type {
   RunFact,
 } from "../src/facts";
 import { emptyFacts } from "../src/facts";
-import type { ServiceRun } from "../src/service-runs";
 import type { SweepReads } from "../src/sweep/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { type PageSection, sectionLines, servicePages, tabLines } from "./service-page";
@@ -997,37 +996,6 @@ const finished =
       ...edit,
     });
   };
-/** The fork's run history holds one more attempt than its recent lists do. */
-const attempted =
-  (file: string, id: number, edit: Partial<ServiceRun> = {}, failure?: string): Edit =>
-  ({ facts, repo, url }) => {
-    const prior = facts.serviceRuns?.[repo]?.history?.runs ?? [];
-    const run = {
-      ...{ id, workflowId: 1, name: "Sync Upstream", path: `.github/workflows/${file}` },
-      ...{ branch: "main", event: "schedule", attempt: 1, status: "completed" },
-      ...{ conclusion: "failure", createdAt: ago(0.2), updatedAt: ago(0.2) },
-      ...{ url: `${url}/actions/runs/${id}`, ...edit },
-    };
-    const read = { source: "runs", object: "recent", observedAt: NOW, completeness: complete };
-    const failed = failure ? { failure, retainedFrom: KEPT } : {};
-    const history = { cut: false, runs: [...prior, run], failures: [], workflows: [] };
-    const state = { id: 1, name: run.name, path: run.path, state: "active", lastReadAt: KEPT };
-    facts.serviceRuns = {
-      [repo]: {
-        history: { ...history, workflows: [state] },
-        jobs: [],
-        read: { ...read, ...failed },
-      },
-    };
-  };
-const cutRuns =
-  (file: string): Edit =>
-  ({ reads, repo, runs }) => {
-    const reason = `repos/${repo}/actions/workflows/${file}/runs?per_page=5: run read cut`;
-    const completeness = { kind: "cut" as const, read: 4, total: 5, reason };
-    reads.runs = [{ source: repo, object: "fork-runs", observedAt: NOW, completeness }];
-    if (file === "cascade.yml") runs.cascadeReadAt = null;
-  };
 /** A sync run that ended before these reads brought nothing; one that ended after them proves nothing. */
 const broughtNothingBy =
   (at: string): Edit =>
@@ -1211,176 +1179,92 @@ describe("Overview's Backlog holds what Today's does", () => {
   });
 });
 
-describe("Overview's Activity is what finished in a day", () => {
-  test.each<Case>([
-    ["nothing", [], []],
+/** The Automation row of one scheduled workflow, on a fork with nothing else open. */
+const scheduled = (kind: "sync" | "template", ...edits: Edit[]) =>
+  page("16 Nov", "file", quiet, noAlerts, noRuns, ...edits)
+    .overview.sections.find(({ id }) => id === "moving")
+    ?.rows.find(({ id }) => id.startsWith(`automation:${kind}:`));
+
+describe("a scheduled sync says how its last run ended", () => {
+  const at = ago(0.1);
+  test.each<[string, "sync" | "template", Edit[], ServiceRow["last"]]>([
+    ["passed", "sync", [finished("sync", 10)], { text: "passed", tone: "ok", at }],
     [
-      "merges inside it, and one a day and a minute ago",
-      [
-        merged(3, ago(0.5)),
-        merged(4, ago(1.001)),
-        closedPr(5, ago(0.6), { head: "sync/upstream-1", base: "fork_upstream" }),
-        closed(6, ago(0.5)),
-      ],
-      ["Activity 24h", "  pulls:3 | 1 merged", "  pulls:5 | 1 closed"],
+      "failed",
+      "template",
+      [finished("template", 10, { conclusion: "failure" })],
+      { text: "failed", tone: "bad", at },
     ],
     [
-      "each workflow once",
-      [
-        finished("sync", 10),
-        finished("cascade", 11),
-        finished("template", 12),
-        finished("sync", 10),
-      ],
-      ["Activity 24h", "  run:10#1 | 1 passed", "  run:11#1 | 1 passed", "  run:12#1 | 1 passed"],
+      "timed out",
+      "template",
+      [finished("template", 10, { conclusion: "timed_out" })],
+      { text: "failed", tone: "bad", at },
     ],
     [
-      "each attempt",
-      [finished("sync", 10, { conclusion: "failure" }), finished("sync", 10, { attempt: 2 })],
-      ["Activity 24h", "  run:10#1 | 1 failed", "  run:10#2 | 1 passed"],
+      "waiting for approval",
+      "sync",
+      [finished("sync", 10, { conclusion: "action_required" })],
+      { text: "waiting for approval", at },
     ],
     [
-      "an attempt only the run history holds, beside the recent list's own",
-      [
-        attempted("sync.yml@refs/heads/main", 10),
-        attempted("sync.yml", 10, { attempt: 2, conclusion: "success", updatedAt: ago(0.1) }),
-        attempted("codeql.yml", 11),
-        attempted("validate.yml", 12, { event: "schedule" }),
-        attempted("sync.yml", 13, { updatedAt: ago(1.001) }),
-        attempted("sync.yml", 14, { status: "in_progress" }),
-        finished("sync", 10, { attempt: 2 }),
-      ],
-      ["Activity 24h", "  run:10#2 | 1 passed", "  run:10#1 | 1 failed"],
+      "cancelled",
+      "sync",
+      [finished("sync", 10, { conclusion: "cancelled" })],
+      { text: "effect unknown", at },
     ],
     [
-      "an attempt of a run history kept from before",
-      [attempted("sync.yml", 10, {}, "HTTP 504"), finished("sync", 10, { attempt: 2 })],
+      "the newest, whichever order they were read in",
+      "template",
       [
-        "Activity △ file's runs",
-        "  run:10#2 | 1 passed",
-        "  Runs not read 00:52",
-        "  ~run:10#1 | 1 failed",
+        finished("template", 10, { conclusion: "failure", updatedAt: ago(0.4) }),
+        finished("template", 11),
+        finished("template", 9, { conclusion: "failure", updatedAt: ago(0.6) }),
       ],
+      { text: "passed", tone: "ok", at },
     ],
     [
-      "no run read, recent or kept",
+      "the one before a first attempt still running",
+      "template",
       [
-        attempted("sync.yml", 10, {}, "HTTP 504"),
-        finished("sync", 10, { attempt: 2 }),
-        error("runs"),
+        finished("template", 10, { conclusion: "failure", updatedAt: ago(0.4) }),
+        finished("template", 11, { status: "in_progress", conclusion: undefined }),
       ],
-      [
-        "Activity △ file's runs",
-        "  Runs not read 00:52",
-        "  ~run:10#2 | 1 passed",
-        "  ~run:10#1 | 1 failed",
-      ],
+      { text: "failed", tone: "bad", at: ago(0.4) },
     ],
     [
-      "four cascades of a list recorded as cut, the oldest inside it",
+      "nothing while a re-run hides its first attempt",
+      "sync",
       [
-        cutRuns("cascade.yml"),
-        ...[1, 2, 3, 4].map((id) => finished("cascade", id, { updatedAt: ago(id / 10) })),
+        finished("sync", 10, { updatedAt: ago(0.4) }),
+        finished("sync", 11, { status: "in_progress", conclusion: undefined, attempt: 2 }),
       ],
-      [
-        "Activity 9h △ file's older runs",
-        "  run:1#1 | 1 passed",
-        "  run:2#1 | 1 passed",
-        "  run:3#1 | 1 passed",
-        "  run:4#1 | 1 passed",
-      ],
+      undefined,
     ],
     [
-      "cascades kept from a cut read whose record went with it",
-      [
-        ({ runs }) => void Object.assign(runs, { cascadeReadAt: null }),
-        finished("cascade", 1, { updatedAt: ago(0.2) }),
-      ],
-      ["Activity 4h △ file's older runs", "  run:1#1 | 1 passed"],
+      "a run proved to bring nothing",
+      "sync",
+      [broughtNothingBy(ago(0.1)), finished("sync", 10, { updatedAt: ago(0.2) })],
+      { text: "nothing new", at: ago(0.2) },
     ],
-    [
-      "a main list recorded as cut",
-      [
-        cutRuns("validate.yml"),
-        finished("main", 1, { conclusion: "failure", updatedAt: ago(0.2) }),
-      ],
-      ["Activity 4h △ file's older runs", "  run:1#1 | 1 failed"],
-    ],
-    [
-      "a list recorded as cut that holds none",
-      [cutRuns("template.yml"), finished("sync", 1)],
-      ["Activity △ file's older runs", "  run:1#1 | 1 passed"],
-    ],
-    [
-      "a run proved to bring nothing, and one newer than the reads that prove it",
-      [
-        broughtNothingBy(ago(0.1)),
-        finished("sync", 10, { updatedAt: ago(0.2) }),
-        finished("sync", 11, { updatedAt: ago(0.05) }),
-      ],
-      ["Activity 24h", "  run:11#1 | 1 passed", "  run:10#1 | 1 nothing new"],
-    ],
-    [
-      "a failed sync, one that waits, one cancelled",
-      [
-        finished("sync", 10, { conclusion: "failure" }),
-        finished("cascade", 11, { conclusion: "action_required" }),
-        finished("template", 12, { conclusion: "cancelled" }),
-      ],
-      [
-        "Activity 24h",
-        "  run:10#1 | 1 failed",
-        "  run:11#1 | 1 waiting for approval",
-        "  run:12#1 | 1 effect unknown",
-      ],
-    ],
-    [
-      "main failed, and main passed",
-      [finished("main", 10, { conclusion: "failure" }), finished("main", 11)],
-      ["Activity 24h", "  run:10#1 | 1 failed"],
-    ],
-    ["nothing still running", [finished("sync", 10, { status: "in_progress" })], []],
-    [
-      "runs a minute past it and a minute to come",
-      [
-        finished("sync", 10, { updatedAt: ago(1.001) }),
-        finished("sync", 11, { updatedAt: ago(-0.001) }),
-      ],
-      [],
-    ],
+    ["no run", "sync", [], undefined],
     [
       "runs not read",
-      [merged(3, ago(0.5)), finished("sync", 10), error("runs")],
-      [
-        "Activity △ file's runs",
-        "  pulls:3 | 1 merged",
-        "  Runs not read 01:06",
-        "  ~run:10#1 | 1 passed",
-      ],
+      "sync",
+      [finished("sync", 10), error("runs")],
+      { text: "last run not read", gap: "file's runs" },
     ],
-    [
-      "merges not read",
-      [merged(3, ago(0.5)), finished("sync", 10), lists({ pastPrs: "failed" })],
-      [
-        "Activity △ file's merged pull requests",
-        "  run:10#1 | 1 passed",
-        "  Merged pull requests not read 00:52",
-        "  ~pulls:3 | 1 merged",
-      ],
-    ],
-    [
-      "five cascades, the oldest inside it",
-      [1, 2, 3, 4, 5].map((id) => finished("cascade", id, { updatedAt: ago(id / 10) })),
-      [
-        "Activity 11h △ file's older runs",
-        "  run:1#1 | 1 passed",
-        "  run:2#1 | 1 passed",
-        "  run:3#1 | 1 passed",
-        "  run:4#1 | 1 passed",
-        "  run:5#1 | 1 passed",
-      ],
-    ],
-  ])("%s", overview("Activity"));
+  ])("%s", (_, kind, edits, last) => {
+    const row = scheduled(kind, ...edits);
+    expect(row).toBeDefined();
+    expect(row?.last).toEqual(last);
+  });
+
+  test("and Sync Template its own", () => {
+    const edits = [finished("sync", 10), finished("template", 11, { conclusion: "failure" })];
+    expect(scheduled("template", ...edits)?.last?.text).toBe("failed");
+    expect(scheduled("sync", ...edits)?.last?.text).toBe("passed");
+  });
 });
 
 test("the sidebar's mark is Today's while the page reads one of its requests closed since", () => {

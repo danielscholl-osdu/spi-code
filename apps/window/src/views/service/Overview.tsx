@@ -11,7 +11,7 @@ import { TabSections } from "./TabSection.js";
 import type { TabProps } from "./tabs.js";
 import { SAVED_AFTER } from "./work.logic.js";
 
-/** The fork's rows under Today's columns: what needs someone, what runs, what waits and what finished. */
+/** The fork's rows under Today's columns: what needs someone, what runs and what waits. */
 export function Overview(props: TabProps) {
   const { id, view, snapshot, row: open, focus } = props;
   const context: RowContext = { id, snapshot, tab: "overview", open, focus };
@@ -25,7 +25,7 @@ export function Overview(props: TabProps) {
           <Pending snapshot={snapshot} id={id} />
           <Automation view={view} context={context} />
           <TabSections
-            sections={view.overview.after ?? SAVED_AFTER}
+            sections={(view.overview.after ?? SAVED_AFTER).filter(({ id }) => id !== "history")}
             head={view.overview.sections.length === 0}
             context={context}
           />

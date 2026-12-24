@@ -118,13 +118,12 @@ it("opens a station's row and a door's row on Overview with focus on it", async 
     row: "sync-run:search",
   });
   expect(openRow()).toBe("sync-run:search");
-  expect(document.activeElement).toBe(head("sync-run:search"));
-  expect(head("sync-run:search")?.getAttribute("aria-expanded")).toBe("true");
-  expect($(".upstream-opened")?.textContent).toContain("Sync Upstream failed");
+  expect($('[data-row="sync-run:search"]')?.contains(document.activeElement)).toBe(true);
+  expect($(".upstream-opened")).toBeNull();
 
   await click('[data-door="release"] .fleet-hit');
   expect(openRow()).toBe("pulls:29");
-  expect(document.activeElement).toBe(head("pulls:29"));
+  expect($('[data-row="pulls:29"]')?.contains(document.activeElement)).toBe(true);
 
   const card = () => $('[data-row="backlog:dependabot"] .row-card-trigger');
   await click('[data-door="dependabot"] .fleet-hit');
@@ -221,20 +220,15 @@ it("opens a saved tracker's number on the PR the saved sweep pairs it with", asy
 it.each([
   "#service/search",
   `#service/search/overview/${encodeURIComponent("can:releases:https://github.com/Azure/osdu-spi-search/pull/29")}`,
-])("says Overview's last sections were not read on a view saved without them: %s", async (hash) => {
+])("says Backlog was not read on a view saved without it: %s", async (hash) => {
   const body = current();
   const view = body.services?.find(({ service }) => service === "search")?.view;
   delete view?.overview.after;
   await mount(body, hash);
   expect(selected()).toBe("overview");
   expect(openRows()).toEqual([]);
-  for (const [section, words] of [
-    ["can-wait", "Backlog not read"],
-    ["history", "Activity not read"],
-  ]) {
-    expect($(`[data-section="${section}"]`)?.textContent).toBe(words);
-    expect($(`[data-section="${section}"] .today-gap`)).not.toBeNull();
-  }
+  expect($('[data-section="can-wait"]')?.textContent).toBe("Backlog not read");
+  expect($('[data-section="can-wait"] .today-gap')).not.toBeNull();
 });
 
 it("keeps a saved open copy's people and checks out of a request that finished", async () => {
@@ -282,8 +276,8 @@ it("says PRs and issues were not read on a sweep saved without them", async () =
 });
 
 it("opens the tab and the row a route names, and closes the row back to the tab", async () => {
-  await mount(current(), "#service/search/overview/gate2%3Asearch");
-  expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("overview");
+  await mount(current(), "#service/search/pulls/76");
+  expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("pulls");
   expect(openRow()).toBe("gate2:search");
 
   await click('[data-row="gate2:search"] .yours-head-button');
@@ -291,7 +285,7 @@ it("opens the tab and the row a route names, and closes the row back to the tab"
   expect(parseRoute(window.location.hash)).toEqual({
     kind: "service",
     id: "search",
-    tab: "overview",
+    tab: "pulls",
   });
 
   await act(async () => navigate({ kind: "service", id: "search", tab: "unknown", row: "x" }));

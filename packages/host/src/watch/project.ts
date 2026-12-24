@@ -117,7 +117,13 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     context: input.context,
     fleet: briefing.today.fleet,
   }).moving;
+  const forming = formingReleases({
+    ...(input.releases.bodies ? { bodies: input.releases.bodies } : {}),
+    ...(input.facts.github.data ? { open: input.facts.github.data.repos } : {}),
+    context: input.context,
+  });
   const views = serviceViews({
+    forming,
     model,
     facts: input.facts,
     reads: input.reads,
@@ -162,11 +168,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     seen: seenState(model, input, briefing),
     releases: {
       ...releases,
-      forming: formingReleases({
-        ...(input.releases.bodies ? { bodies: input.releases.bodies } : {}),
-        ...(input.facts.github.data ? { open: input.facts.github.data.repos } : {}),
-        context: input.context,
-      }),
+      forming,
     },
     stations,
     services: viewed,

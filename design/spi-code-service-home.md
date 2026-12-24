@@ -10,7 +10,7 @@ Show time alone today, weekday and time within six calendar days, and a date bey
 
 ## The next move on a failed run
 
-Core gives one rerun-eligibility rule to the Next line, the M4 button and the card's re-read, for Main and lanes alike. A run is eligible when `judgeRun` calls it environment (every failed job read, at least one carrying a failure-level Environment annotation, attempt 1) and no failed job without that annotation has a class other than ENV or INFRA. A redundant summary job is treated as core already treats it. The first state that matches wins. A service page’s closed row prints the first sentence of Next and the opened row the rest.
+Core gives one rerun-eligibility rule to the Next line, the M4 button and the card's re-read, for Main and lanes alike. A run is eligible when `judgeRun` calls it environment (every failed job read, at least one carrying a failure-level Environment annotation, attempt 1) and no failed job without that annotation has a class other than ENV or INFRA. A redundant summary job is treated as core already treats it. The first state that matches wins. A service page’s closed row, or its card on Overview, prints the first sentence of Next, and the opened row or the card's lines the rest.
 
 | State | Next |
 |---|---|
@@ -26,7 +26,7 @@ Before M4 the move is the failed attempt's pill, where GitHub's own re-run sits.
 
 A row folds into another only in core, with proof of the same repository, run id and attempt, and only when acting on the surviving row also addresses it. Overview, Today's member count, the sidebar mark and Find then drop it together, and the surviving row, opened, names the job it was proven against. Without that proof both rows and both counts stay, and nothing implies a link.
 
-Refused: automatic reruns or standing orders, Copilot-written row text, log excerpts or run strips on Overview, bulk actions, and “probably flaky” without evidence.
+Refused: automatic reruns or standing orders, Copilot-written row text, log excerpts beyond a failing request's one line of reason on [its card](spi-code-service-views.md#overview), run strips on Overview, bulk actions, and “probably flaky” without evidence.
 
 ## Today
 

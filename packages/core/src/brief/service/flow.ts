@@ -17,8 +17,8 @@ const merged = (at: string | undefined): ServicePart[] => (at ? [{ text: "merged
 const prPart = (pr: Pick<PrFact, "number"> | undefined): ServicePart[] => (pr ? [{ text: `PR #${pr.number}` }] : []);
 
 /** A member kept from an older read gives its word and no colour. */
-const memberTone = ({ held, line }: ForkMember): Pick<ServiceCell, "tone"> =>
-  held ? {} : { tone: line.section === "blocked" ? "bad" : "warn" };
+const memberTone = ({ held, line, word }: ForkMember): Pick<ServiceCell, "tone"> =>
+  held ? {} : { tone: line.section === "blocked" || word === "failing" ? "bad" : "warn" };
 
 const STANDS_ON = Object.freeze({
   upstream: ["upstream", "pulls", "runs"], sync: ["pulls", "runs"], integration: ["pulls", "runs"], main: ["runs"],
@@ -113,7 +113,7 @@ function prCell(input: ViewInput, station: Station, held: ForkMember | undefined
     const red = held.line.section === "blocked";
     return { value: capital(held.word), ...memberTone(held), sub: red ? ageOf(held.member?.since, "ago") : open };
   }
-  if (station.state === "stopped") return { value: "Failing", tone: "warn", sub: open };
+  if (station.state === "stopped") return { value: "Failing", tone: "bad", sub: open };
   if (!unread && station.state === "in-progress")
     return { value: "Running", tone: "work", sub: open.length ? open : ageOf(activeRun(input, station.id === "sync" ? "sync" : "cascade")?.createdAt) };
   if (unread) return pr ? { value: "1+", sub: open } : { value: "?", unread: true };

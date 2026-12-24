@@ -104,7 +104,7 @@ export function workPage(
     ...section, rows: section.rows.map(ridden),
     ...(section.held ? { held: section.held.map((group) => ({ ...group, rows: group.rows.map(ridden) })) } : {}),
   }));
-  const done = activity(input, "14d", [merges, closes], riding);
+  const done = activity(input, [merges, closes], riding);
 
   const current = sections.flatMap(({ rows }) => rows);
   const sum = (id: TabSection["id"]) => sections.filter((section) => section.id === id)

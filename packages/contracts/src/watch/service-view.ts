@@ -47,6 +47,34 @@ const CellSchema = z.strictObject({
   gap: z.string().optional(),
   target: TargetSchema.optional(),
 });
+/** A Status said as a word: solid red, filled amber, amber outline, blue, green or grey. */
+const StateSchema = z.strictObject({
+  text: z.string(),
+  tone: z.enum(["bad", "warn", "line", "work", "ok", "quiet"]),
+  mark: z.enum(["cross", "tick", "run"]).optional(),
+});
+/** What a row says on hover: its next move or its cause, then what it holds. */
+const HoverSchema = z.strictObject({
+  lead: z.string().optional(),
+  /** In grey beneath the lead. */
+  note: z.string().optional(),
+  groups: z
+    .array(
+      z.strictObject({
+        label: z.string().optional(),
+        lines: z.array(z.strictObject({ text: z.string(), note: z.string().optional() })),
+      }),
+    )
+    .optional(),
+});
+/** How a scheduled job's last run went. */
+const LastRunSchema = z.strictObject({
+  text: z.string(),
+  tone: z.enum(["ok", "bad"]).optional(),
+  at: ObservedAtSchema.optional(),
+  /** What its triangle says was not read. */
+  gap: z.string().optional(),
+});
 /** One attempt of a workflow. */
 const BarSchema = z.strictObject({
   id: IdentifierSchema,
@@ -97,6 +125,10 @@ const PlainRowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what:
   running: PartSchema.optional(),
 });
 const RowSchema = PlainRowSchema.extend({
+  /** Overview's Status in words, where each count is one or none; absent, the counts are drawn. */
+  states: z.array(StateSchema).optional(),
+  hover: HoverSchema.optional(),
+  last: LastRunSchema.optional(),
   /** The rows it folds, each with its own route. */
   fold: z
     .array(
@@ -202,7 +234,7 @@ export const ServiceViewSchema = z.strictObject({
     /** The line above the sections when nothing in them needs action. */
     calm: z.enum(["clear", "partial"]).optional(),
     sections: z.array(SectionSchema),
-    /** Backlog and Activity. */
+    /** Backlog; on a sweep saved before 0.20, Activity too. */
     after: z.array(TabSectionSchema).optional(),
   }),
   /** Absent on a sweep saved before core gave it. */

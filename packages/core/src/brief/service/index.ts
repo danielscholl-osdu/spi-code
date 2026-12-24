@@ -7,6 +7,7 @@ import type { CoreContext } from "../../context.js";
 import type { Facts, ForkRuns, RepoAlerts } from "../../facts.js";
 import type { Model } from "../../model/index.js";
 import type { LineModel } from "../../model/lines.js";
+import type { Forming } from "../../model/releases.js";
 import type { QueueItem } from "../../model/queue.js";
 import type { UpFork } from "../../model/upstream.js";
 import type { SweepReads } from "../../sweep/index.js";
@@ -17,13 +18,14 @@ import { doorsOf, forkReads, stationsOf } from "../service-home.js";
 import { classifyUpstream, type UpstreamFork, type UpstreamMember } from "../../upstream/classify.js";
 import { emptySyncRuns } from "../since.js";
 import type { TodayMoving } from "../today-summary.js";
-import { afterSections, type Causes } from "./after.js";
+import { backlogSection, type Causes } from "./after.js";
 import { automation } from "./automation.js";
 import type { ServiceView } from "./contract.js";
 import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
 import { forkMembers, statusSums } from "./members.js";
 import { serviceSections } from "./overview.js";
+import { backlogRow, movingRow, needRow } from "./present.js";
 import type { Requests } from "./requests.js";
 import { runsPage } from "./runs.js";
 import { securityPage } from "./security.js";
@@ -44,9 +46,11 @@ type Source = {
   environment: FlowEnvironment;
   moving: readonly Pick<TodayMoving, "place" | "at" | "fork">[];
   causes: Causes;
+  /** What the open release PRs would release. */
+  forming?: Forming;
 };
 
-export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "fleet" | "environment"> & {
+export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "fleet" | "environment" | "forming"> & {
   fork: string;
   line: LineModel;
   upFork: UpFork;
@@ -105,6 +109,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const syncs = mergedSyncs(requests, line, fact?.syncRange, facts.syncRanges?.[fork], reads.upstream, facts.github.data?.repos[repo]?.upstreamSha?.sha);
     const waits = syncQueue(at, changes, upFork, fact, syncs, openSync(requests, line, upFork));
     const input: ViewInput = {
+      ...(source.forming ? { forming: source.forming } : {}),
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,
       fork, line, upFork, home, queue: model.queue.items,
       runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
@@ -118,7 +123,8 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const { section, targets } = work;
     const sections = section ? [...needs, section] : needs;
     const unread = evidence.gaps;
-    const after = afterSections(input, source.causes, empty);
+    const backlog = backlogSection(input, source.causes);
+    const after = backlog ? [backlog] : [];
     const shown = [...sections.flatMap(({ rows }) => rows), ...after.flatMap(({ rows, held }) => [...rows, ...(held ?? []).flatMap((group) => group.rows)])];
     const cells = serviceFlow(input, members, shown, targets);
     const use = cells.find(({ id }) => id === "environment")?.gap;
@@ -137,7 +143,18 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       work: workPage(input, members, needs, section),
       security: securityPage(input, needs),
       sync: upstreamPage(input, members, needs, work),
-      overview: { ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }), sections, after },
+      overview: {
+        ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }),
+        sections: sections.map((own) => ({
+          ...own,
+          rows: own.rows.map((row) => (own.id === "moving" ? movingRow(input, row, empty) : needRow(input, own.id, row))),
+        })),
+        after: after.map((own) => ({
+          ...own,
+          rows: own.rows.map((row) => backlogRow(input, row)),
+          ...(own.held ? { held: own.held.map((group) => ({ ...group, rows: group.rows.map((row) => backlogRow(input, row)) })) } : {}),
+        })),
+      },
     }]];
   }));
 }

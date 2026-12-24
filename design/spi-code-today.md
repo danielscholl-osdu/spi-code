@@ -174,11 +174,11 @@ Upstream and Main show state: “0 behind” and “✓ Passing”, or a red “
 
 | Weight | Words | Means |
 |---|---|---|
-| Solid red | “✕ Blocked” | Nothing moves until someone acts: a stopped Upstream, a stopped cascade with no integration PR, or a row in Overview's Blocked |
-| Filled amber | “! Failing”, “Didn’t start” | Something to fix: a red integration PR, or a cascade that never started |
+| Solid red | “✕ Blocked”, “✕ Failing” | Nothing moves until someone acts: a stopped Upstream, a stopped cascade with no integration PR, a row in Overview's Blocked, or a red sync or integration PR |
+| Filled amber | “Didn’t start” | Something to look at: a cascade that never started |
 | Amber outline | “Dispatch”, “Upgrade”, “Review”, “Approve” | A routine step that waits on you; the word drops Overview's “to” |
 
-An Integration cell with an integration PR or a failed run opens a card like Sync PR's, and the cell shows its age, as “Approve · 3d”. The Forks tab's badge counts the forks with a red cell, as “2 blocked”, and names them on hover.
+An Integration cell with an integration PR or a failed run opens a card like Sync PR's, and the cell shows its age, as “Approve · 3d”. The Forks tab's badge counts the forks with a Blocked cell or a failing Main, as “2 blocked”, and names them on hover. A failing sync or integration PR is To do's, so the badge leaves it out.
 
 Template, headed with the layers icon, reads “✓ Latest”, or the short osdu-spi commit the fork is on, in amber; hover says how many commits it is behind the target. A rollout's step or a running sync shows its word instead. Release, headed with the tag icon, reads the version its open release PR would cut and the PR's age, as “2.0.1 · 4d”, from the proposed version or else the PR's title, or “Open” when neither names one, and a grey 0 with no release PR. A not-read cell reads “⚠ ?”.
 

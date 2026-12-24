@@ -4,6 +4,8 @@ The mock is [spi-code-service-views.html](spi-code-service-views.html). Open it 
 
 This page owns the home of one fork: its header, its flow, its six tabs, its rows, what opens under them, what it says when something was not read, its pinned sidebar row and its Find result. Where the mock and this page differ, this page wins.
 
+Overview's rows follow a later mock, [spi-code-service-overview-rows.html](spi-code-service-overview-rows.html), settled 2026-12-24: Status in words, a card on hover in place of an opened row, tiles coloured by state, and three sections. Its alerts are made up too.
+
 ## What the service page answers
 
 Is this fork all right, what is mine to do here, and what is the next move. Then what is coming from upstream, what is open, what ran, what is vulnerable, and which threads are about it.
@@ -22,7 +24,7 @@ What this page does not restate about a part it takes is on that part's page.
 | [Security](spi-code-security.md) | What counts as shipped SPI code, shipped upstream code and tests |
 | [Threads](spi-code-threads.md) | Ask and Ask about this, the owner marker, and what a pending request is |
 
-The page has no ⌀, ≥, legend, banner or popovers. Nothing is washed red, because a Blocked section's border is red already. Rows open in place. Nothing on it counts or lists ports.
+The page has no ⌀, ≥, legend or banner. No row or section is washed red, because a Blocked section's border is red already; a red word and its icon's tile are. Overview's rows say more on hover, and the other tabs' rows open in place. Nothing on it counts or lists ports.
 
 ## Header
 
@@ -44,14 +46,14 @@ Today's flow for one fork: the same nine cells in the same places. A value is th
 | Template | “0”, “To dispatch”, “To review”, “Running”, or a Today member's word | None |
 | Release, Dependabot, Other PRs | As Forks: “1 · 43d”, “2”, “1” | None |
 
-- A cell takes its Today member's first Status word and its tone, red for Blocked and amber for To do. The one exception is “Didn’t start”. A member kept from an older read gives its word and no colour.
+- A cell takes its Today member's first Status word and its tone, red for Blocked and amber for To do. “Didn’t start” is amber and a failing pull request is red, whichever section holds them. A red value carries “✕” on a filled chip. A member kept from an older read gives its word and no colour.
 - Otherwise the first that applies decides the cell: not read, red, its value, running, clear. A cell whose own sources were not all read is never green, and no unread cell reads 0.
 - “13 behind” is amber only when a Today member sits on Upstream, and never for one that is in flight or held.
-- Running is blue. “Waiting” is grey. An Integration that is Failing is amber, as on Today.
+- Running is blue. “Waiting” is grey.
 - Main has no Waiting. The workflows that decide main are core's. When none ran for a newer merge, Main keeps its last decisive result and the pull request that result covers. The pull request is the one the run's title names, when the merged pull requests read hold it; otherwise the line is the age alone. The line drops the age, then cuts the name, when it is too long, and hover gives the rest.
 - Each open pull request belongs to one station or door.
 
-A cell that holds an Overview row opens that row, scrolls to it and focuses it. Main Passing opens Runs, “0 behind” opens Upstream and Environment opens its place. “0” is static. An unread cell opens its tab. A triangle is its own link to Evidence, beside the cell.
+A cell that holds an Overview row goes to that row, scrolls to it and focuses it, which shows its card. Main Passing opens Runs, “0 behind” opens Upstream and Environment opens its place. “0” is static. An unread cell opens its tab. A triangle is its own link to Evidence, beside the cell.
 
 ## Tabs
 
@@ -80,19 +82,21 @@ Overview, Upstream, PRs and issues, Runs, Security, Threads.
 
 ## Rows
 
-The grid is Today's, with a 156 px second column. That column is the part of the fork in place of the fork's name: Upstream sync, Sync PR, Integration PR, Main, Release PR, High alerts. The icon is that part, and its colour is the row's state. A row for a Today member keeps Today's id and Status.
+The grid is Today's, with a 156 px second column. That column is the part of the fork in place of the fork's name: Upstream sync, Sync PR, Integration PR, Main, Release PR, High alerts. The icon is that part, and its colour is the row's state. A failing pull request's icon is red on every tab. A row for a Today member keeps Today's id and Status.
 
 A Blocked or To do row reads, in What:
 
 1. the cause, or the commits for a pull request, as in “10 commits”. It is not Today's What, and a cause that repeats its headline is not repeated
 2. in grey, where it failed or what it carries, the retry when one is scheduled, and “3 queued” when a failed or halted sync holds commits outside a pull request, joined by “ · ”. A failed sync that says its retry has no second row in Automation
-3. after “→”, the next move, one sentence from core, left out when it only repeats the Status
+3. after “→”, on every tab but Overview, the next move, one sentence from core, left out when it only repeats the Status. On Overview it is on the row's card
 
 A halt's or a dispatch's deadline is its When, on Today's chip. Blocked and To do are ordered: red Main, deadlines soonest first, failing, then oldest.
 
-The next move on a failed run is [the service home's](spi-code-service-home.md#the-next-move-on-a-failed-run). A closed row prints its first sentence and the opened row the rest. A re-run in flight shows both attempts, the failed one first: “1 failing” with Attempt 1, “1 running” with Attempt 2, on Overview and Runs. It has no row in Automation.
+The next move on a failed run is [the service home's](spi-code-service-home.md#the-next-move-on-a-failed-run). A closed row, or Overview's card, prints its first sentence, and the opened row or the card's lines the rest. A re-run in flight shows both attempts, the failed one first: “1 failing” with Attempt 1, “1 running” with Attempt 2, on Overview and Runs. It has no row in Automation.
 
 ## Opened rows
+
+The rows of every tab but Overview open in place.
 
 - **Order.** The row's own groups (failed jobs, proof, conflicts, commits), then the pull request's facts, links out, links to other tabs and Ask about this. No link goes to the tab the row is on, or repeats one in Open.
 - **Proof.** Proof a row folded in, as in “Deploy lane · failed in attempt 1 · 08:44”, is in the opened row. The environment reads “ready”.
@@ -102,9 +106,21 @@ The next move on a failed run is [the service home's](spi-code-service-home.md#t
 
 ## Overview
 
-The sections are Blocked, To do, pending, Automation, Backlog and Activity (24h).
+The sections are Blocked, To do, pending, Automation and Backlog. Blocked's box has a red border, To do's an amber one, and the rest are plain. What finished is not listed: each Automation sync row says how its last run ended, and Runs and PRs and issues hold the history.
 
-A fork Today lists as to dispatch has one To do row, “Template · 1 to dispatch”, which opens Template. A critical alert in SPI code is a row in the section Today gives it. Automation lists every job the flow shows running for the fork and then what is scheduled, none twice. Backlog is Today's Backlog one fork deep: a release PR, its Dependabot PRs, its other PRs and its alerts. Two or more Dependabot or other PRs share a row whose Open is an “n PRs” pill; its card lists each PR with what it is, its gate words and its age. A Dependabot PR says its package and target, as “netty-all → 4.1.142.Final”, as Today's cards do. The page's other rows still open in place.
+**Status is a word when the count is one**, as in “Review” or “✕ Failing”, and a number with its word when it is more, as in “3 open”. None of what is good at none is “✓ Latest”. “2 behind” keeps its number at any count, and so does a count not read whole, with its mark. A failed and a running attempt show both words. The tab badges, the sidebar's mark and the sums do not change. In Backlog and Automation the word is grey, but for what runs, “✓ Latest” and a last run that failed.
+
+**No row opens, and there is no chevron.** Open is the one link out. The rest is on a card that shows on hover, on focus and, pinned, on a click of What:
+
+- **Blocked and To do.** The next move, the row's own groups without their links, then Ask. A failing pull request leads with one line of reason, and the job and step it came from, when core read them. Otherwise it says “Cause not read”, with the next move under it. A status posted by the fork's own run is not a reason.
+- **A release PR.** “What v2.1.0 would release”, its notes by kind, a repeated line once with “×6”, and at most eight lines, then “and 3 more”. No card when its notes were not read.
+- **Alerts** have no card. What names each package or rule once, with “×2” when it repeats. Open leads to Security.
+
+**An Automation sync row** ends its grey line with its last run: “✓ passed 14h ago”, “✕ failed 3h ago” in red, “nothing new”, “waiting for approval” or “effect unknown”, and “last run not read” with the triangle. It says nothing with no run held, or while a re-run hides how the first attempt ended. A failed Sync Upstream is a Blocked row and has none here.
+
+**A lone Backlog request** says its gate in place of “1 open”: “Needs review”, “Needs reviewer”, “Draft”, “Update branch”, “Merge conflicts”, “Changes requested” or “Approved”, or “✕ Failing” in grey before any gate.
+
+A fork Today lists as to dispatch has one To do row, “Template · 1 to dispatch”, which opens Template. A critical alert in SPI code is a row in the section Today gives it. Automation lists every job the flow shows running for the fork and then what is scheduled, none twice. Backlog is Today's Backlog one fork deep: a release PR, its Dependabot PRs, its other PRs and its alerts. Two or more Dependabot or other PRs share a row whose Open is an “n PRs” pill; its card lists each PR with what it is, its gate words and its age. A Dependabot PR says its package and target, as “netty-all → 4.1.142.Final”, as Today's cards do.
 
 When Blocked and To do are empty the calm line is Today's. When threads waiting on you are the only work, it is “1 thread waiting ›” in amber, above “No action found · partial read” on a partial read. A thread does not change the mark.
 
@@ -163,7 +179,7 @@ A total backed only by rows kept from an older read is “?”. “7+” is for 
 |---|---|
 | A list with rows kept from an older read | They sit under “⚠ Pull requests not read · Showing the read from 15:41”, a line inside the section's box directly above those rows and no others. On Overview too. They are in no total |
 | A list with no rows kept | Its section keeps its heading: “⚠ Open upstream not read”, linked to Evidence. So for Activity, Synced, Workflows and each Security source |
-| Merges | Overview's Activity heading carries the triangle. Activity lists only what is known to have run |
+| A scheduled sync's runs | Its Overview row says “last run not read” with the triangle |
 | Part of the sync history in the last 14 days | Synced carries “+” |
 | Everything that could hold a Blocked or To do row, with none found | “No action found · partial read”, and only when no such row is current or kept |
 | GitLab | GitHub's sections stand, and the reverse |
@@ -191,5 +207,5 @@ At 520 px the grey counts and the chip words drop, so the six tabs stay on one l
 
 ## Left for later
 
-- Re-run failed jobs, on an opened row, arrives with M4, under the service home's rules and card. Declining or approving the card returns focus to the row.
+- Re-run failed jobs, on a row's card or an opened row, arrives with M4, under the service home's rules and card. Declining or approving the card returns focus to the row.
 - Sync now, on the Upstream sync row, arrives with M4, with Upstream's eligibility and card.

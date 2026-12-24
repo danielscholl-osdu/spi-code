@@ -1180,6 +1180,32 @@ it.each([
   ).not.toBeNull();
 });
 
+it("leaves a fork whose pull request only fails out of the Forks tab's blocked badge", () => {
+  const body = whole();
+  const fleet = body.briefing.today?.fleet;
+  const found = body.briefing.lines?.find(({ members }) =>
+    members.some(({ station }) => station === "sync"),
+  );
+  const member = found?.members.find(({ station }) => station === "sync");
+  if (!fleet || !found || !member) throw new Error("16 Nov has a sync PR to do");
+  for (const service of body.services ?? [])
+    for (const station of service.home?.stations ?? [])
+      if (station.state === "stopped") station.state = "ready";
+  const failing = (section: "waiting" | "blocked") => {
+    body.briefing.lines = [
+      {
+        ...found,
+        section,
+        status: [{ n: 1, word: "failing" }],
+        members: [member],
+      } as typeof found,
+    ];
+    return blockedForks(body, fleet);
+  };
+  expect(failing("waiting")).toEqual([]);
+  expect(failing("blocked")).toHaveLength(1);
+});
+
 it("names the forks with a red cell on the Forks chip, and draws none when none has one", async () => {
   const body = whole();
   const fleet = body.briefing.today?.fleet;

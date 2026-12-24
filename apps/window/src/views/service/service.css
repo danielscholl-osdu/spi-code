@@ -84,3 +84,34 @@
 @container today (width < 640px) {
   .service-page .yours-row { grid-template-columns: 18px 146px minmax(0, 1fr) auto; }
 }
+.service-overview .today-table { --yours-columns: 26px 150px minmax(0, 1fr) 134px 124px 92px; }
+.service-overview .yours-row > .today-tile { width: 26px; height: 26px; margin-top: -2px; border-radius: 7px; }
+.service-overview .yours-row > .today-tile[class] { background: var(--surface-raised); }
+.service-overview .yours-row:is(:hover, [data-open]) > .today-tile:not([data-tone]) { background: var(--surface); }
+.service-overview .yours-row > .today-tile[data-tone="warn"] { background: var(--warning-surface); }
+.service-overview .yours-row > .today-tile[data-tone="bad"] { background: var(--error-surface); }
+.service-overview .yours-row > .today-tile[data-tone="work"] { background: var(--work-surface); }
+.service-overview .yours-row > .today-tile svg { width: 16px; height: 16px; }
+.service-overview .yours-section { margin-bottom: 30px; }
+.service-overview .yours-section[data-section="pending"] { margin-top: -20px; }
+.service-overview .yours-head { margin-bottom: 8px; }
+.service-overview .yours-head h2 { color: var(--text-strong); font-size: var(--text-md); }
+.service-overview .yours-section[data-section="waiting"] .yours-box { border-color: var(--warning); }
+.service-overview .yours-status:has(> .yours-chip) { flex-wrap: wrap; gap: 2px 6px; height: auto; min-height: 23px; }
+.service-overview .yours-chip:is([data-tone="bad"], [data-tone="warn"], [data-tone="line"], [data-tone="work"]) { margin-left: -5px; }
+.service-overview .row-card-lead { display: block; font-weight: 600; }
+.service-overview .row-card-lead small { margin-top: 4px; font-size: inherit; font-weight: 400; }
+.service-overview .row-card-line > .row-card-what { grid-column: 1 / 4; color: var(--text); }
+.service-last [data-tone="ok"] { color: var(--success-text); }
+.service-last [data-tone="bad"] { color: var(--error-text); }
+.service-last .today-gap { margin-right: 5px; }
+.service-flow .fleet-cell--boxed[data-tone="bad"] .fleet-value { justify-self: start; padding: 0 5px; margin-left: -1px; border-radius: 4px; background: var(--error-surface); }
+.service-flow .fleet-cell--boxed[data-tone="bad"] .fleet-value::before { content: "✕ " / ""; }
+@container today (640px <= width < 900px) {
+  .service-overview .today-table { --yours-columns: 26px 128px minmax(0, 1fr) 130px 116px 72px; --yours-gap: 8px; }
+}
+@container today (width < 640px) {
+  .service-overview .yours-row { grid-template-columns: 26px 138px minmax(0, 1fr) auto; }
+}
+.service-overview .yours-status { grid-template-columns: max-content max-content minmax(0, 1fr); }
+.service-overview .yours-cols-status { padding-left: 0; }

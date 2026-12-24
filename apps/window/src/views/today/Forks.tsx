@@ -222,11 +222,13 @@ type Chip = {
   tone?: "ok" | "warn" | "line" | "bad" | "work" | undefined;
   glyph?: string;
   text: string;
+  /** Red, but its row is under To do, so the tab's blocked badge leaves it out. */
+  todo?: true;
 };
 
 const RUNNING: Chip = { tone: "work", glyph: "◐", text: "Running" };
 const BLOCKED: Chip = { tone: "bad", glyph: "✕", text: "Blocked" };
-const FAILING: Chip = { tone: "warn", glyph: "!", text: "Failing" };
+const FAILING: Chip = { tone: "bad", glyph: "✕", text: "Failing", todo: true };
 const MAIN_FAILING: Chip = { tone: "bad", glyph: "✕", text: "Failing" };
 const LATEST: Chip = { tone: "ok", glyph: "✓", text: "Latest" };
 const MISSED = wordChip("didn't start", false);
@@ -365,13 +367,15 @@ function doorCell(id: Door, home: ServiceHome | undefined, unread: boolean): For
   };
 }
 
-/** The forks with a red cell, Blocked or a failing Main, as the Forks tab's badge counts them. */
+/** The forks with a Blocked cell or a failing Main, as the Forks tab's badge counts them. */
 export function blockedForks(
   snapshot: Pick<ViewSnapshot, "briefing" | "services">,
   fleet: TodayFleet,
 ) {
   return [...fleet.forks.yours, ...fleet.forks.rest.forks].filter((fork) =>
-    Object.values(forkCells(snapshot, fleet, fork)).some(({ chip }) => chip?.tone === "bad"),
+    Object.values(forkCells(snapshot, fleet, fork)).some(
+      ({ chip }) => chip?.tone === "bad" && !chip.todo,
+    ),
   );
 }
 

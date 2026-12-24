@@ -2328,9 +2328,7 @@ it("offers Ask about this on a service Overview fork row, scoped to that fork", 
   const row = "sync-run:search";
   window.location.hash = routeHash({ kind: "service", id: "search", tab: "overview", row });
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
-  const ask = container.querySelector<HTMLElement>(
-    `[data-row="${row}"] + .upstream-opened .ask-about`,
-  );
+  const ask = container.querySelector<HTMLElement>(`[data-row="${row}"] .yours-what .ask-about`);
   expect(ask?.textContent).toBe("Ask");
 
   await click(ask as HTMLElement);
