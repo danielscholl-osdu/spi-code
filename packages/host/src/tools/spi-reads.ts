@@ -26,6 +26,7 @@ import {
   readStateAt,
   type SavedSweep,
   sourcesAt,
+  withGaps,
   withRecords,
 } from "../threads/context/sweep.js";
 import {
@@ -503,7 +504,7 @@ const READS: readonly SpiRead<Fields>[] = [
       if (!answer) return { found: false, reason: `Nothing in the saved sweep has the id ${id}.` };
       return {
         place: `Item (${answer.kind})`,
-        state: readState(answer.result.areas ?? []),
+        state: withGaps(readState(answer.result.areas ?? []), answer.result.notRead),
         value: { item: answer.result },
       };
     },

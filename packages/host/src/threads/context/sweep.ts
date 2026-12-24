@@ -148,6 +148,16 @@ export function readState(
   return { read, areas, notRead, failed };
 }
 
+/** An item whose own reads were not all made is partly read, however fresh its areas are. */
+export function withGaps(state: ReadState, gaps: readonly string[] = []): ReadState {
+  if (gaps.length === 0) return state;
+  return {
+    ...state,
+    read: state.read === "read" ? "partly read" : state.read,
+    notRead: [...state.notRead, ...gaps],
+  };
+}
+
 /** The named areas' envelopes in the saved sweep; an area it lacks counts as unread. */
 export function areaEnvelopes(view: ViewSnapshot, names: readonly AreaName[]) {
   return names.map((area) => ({

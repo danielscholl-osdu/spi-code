@@ -21,6 +21,7 @@ export function recordedRuns(facts: Facts, stackRepo: string): RunHit[] {
     for (const workflow of ["sync", "template", "cascade", "main"] as const) {
       for (const run of lanes[workflow]) add(run, repo, workflow, "runs");
     }
+    for (const run of lanes.syncBuildRuns ?? []) add(run, repo, "sync", "runs");
   }
   for (const [workflow, list] of Object.entries(facts.lifecycle.data ?? {})) {
     if (!Array.isArray(list)) continue;

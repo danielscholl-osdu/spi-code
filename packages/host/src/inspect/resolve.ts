@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { InspectResult, ViewSnapshot } from "@spi-code/contracts";
+import type { InspectResult, ReadRecord, ViewSnapshot } from "@spi-code/contracts";
 import {
   buildModel,
   type CoreContext,
@@ -23,6 +23,7 @@ import {
   releaseDoc,
   type ServiceDef,
   STEP_PREFIX,
+  syncRunFailure,
   UPSTREAM_ITEM,
   UPSTREAM_PREFIX,
 } from "@spi-code/core";
@@ -53,6 +54,8 @@ export interface InspectSnapshot {
   readonly releases: unknown;
   readonly resolvedServices?: readonly ServiceDef[] | undefined;
   readonly resolvedRollout?: Rollout | null | undefined;
+  /** The sweep's own read records, which a failed run cites. */
+  readonly reads?: { readonly runs?: readonly ReadRecord[] | undefined };
 }
 
 export interface InspectDependencies {
@@ -172,9 +175,18 @@ export const INSPECT_TABLE: readonly InspectRow[] = [
     claims: prefixed(RUN_PREFIX),
     resolve: (id, { model, deps, snapshot }) => {
       const hit = findRun(snapshot.facts, id.slice(RUN_PREFIX.length), deps.ctx.stackRepo);
-      return hit
-        ? runResult(id, hit, coveringItem(model, hit.run), snapshot.view.areas)
-        : undefined;
+      if (!hit) return undefined;
+      const failure =
+        hit.workflow === "sync"
+          ? syncRunFailure(
+              snapshot.facts.runs.data?.[hit.repo],
+              hit.repo,
+              hit.run,
+              snapshot.reads?.runs ?? [],
+              deps.ctx.voice,
+            )
+          : undefined;
+      return runResult(id, hit, coveringItem(model, hit.run), snapshot.view.areas, failure);
     },
   },
   {

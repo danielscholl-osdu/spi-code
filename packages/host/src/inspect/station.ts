@@ -4,6 +4,8 @@
 import { type AreaEnvelope, type InspectResult, InspectResultSchema } from "@spi-code/contracts";
 import {
   type CoreContext,
+  FAILED_JOB_LOG,
+  failurePath,
   inspectUpstreamFork,
   itemClass,
   type Model,
@@ -49,7 +51,7 @@ function lineStationFacts(
   line: Line,
   id: keyof typeof LINE_STATIONS,
   now: Date,
-): { why: string[]; related: Related[] } {
+): { why: string[]; related: Related[]; notRead?: string[] } {
   switch (id) {
     case "upstream":
       return {
@@ -68,7 +70,9 @@ function lineStationFacts(
       return {
         why: [
           ...(line.halt ? [line.halt.detail] : []),
-          ...(line.syncPr?.failures.map((f) => f.reason ?? f.check) ?? []),
+          ...(line.syncPr?.failures.map(({ jobUrl, ...f }) =>
+            jobUrl ? [failurePath(f), f.reason].filter(Boolean).join(": ") : (f.reason ?? f.check),
+          ) ?? []),
         ],
         related: [
           ...(line.halt
@@ -81,8 +85,14 @@ function lineStationFacts(
               ]
             : []),
           ...prRelated(line.syncPr, "Sync PR"),
+          ...(line.syncPr?.failures ?? []).flatMap((f) =>
+            f.jobUrl ? [{ text: failurePath(f), state: "Failed job", ...webUrl(f.jobUrl) }] : [],
+          ),
           ...runRelated(line.syncRun, "Sync Upstream run", now),
         ],
+        ...(line.syncPr?.failures.some(({ unread }) => unread)
+          ? { notRead: [FAILED_JOB_LOG] }
+          : {}),
       };
     case "cascade":
       return {
@@ -166,6 +176,7 @@ function lineStationResult(
         : []),
     ],
     evidence: [],
+    ...(facts.notRead?.length ? { notRead: facts.notRead } : {}),
     approval: null,
     actions: [],
     areas,

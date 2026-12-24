@@ -494,6 +494,7 @@ export class WatchRoutes {
       });
     const latest = this.latest();
     const facts = latest?.facts;
+    const { savedSweep } = this;
     if (!latest || !facts) {
       notFound("No sweep has been persisted for this fleet");
       return;
@@ -505,6 +506,10 @@ export class WatchRoutes {
         releases: latest.releases,
         resolvedServices: latest.resolvedServices,
         resolvedRollout: latest.resolvedRollout,
+        // Parsed only for an id that cites its reads.
+        get reads() {
+          return savedSweep()?.reads ?? {};
+        },
       },
       message.payload.id,
       this.options,
