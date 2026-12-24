@@ -135,9 +135,9 @@ Don't write to the bead; the orchestrator records the verdict.
 
 ## Landing
 
-Read the package jobs about seven minutes into any branch run you are waiting on: they report well before the `check` jobs. Never call `scripts/land` on a head whose branch run is red, and don't hold a green bead behind one whose CI is not green.
+A branch run takes nine to eleven minutes, and its first jobs report from about five. Never call `scripts/land` on a head whose branch run is red, and don't hold a green bead behind one whose CI is not green.
 
-`scripts/land --wait <id>` once the bead is `stage:ready`. It queues on the merge slot, runs lint and typecheck here, and waits for CI on the exact commit, so several can wait at once without loading this machine. Run it the way your harness keeps a long command alive: in the foreground with a long timeout, or as a tracked background command you wait on, never one you walk away from. Each takes 10 to 15 minutes of CI once it holds the slot; land beads that are ready together in dependency order. After each landing, read `bd ready --parent <epic>`.
+`scripts/land --wait <id>` once the bead is `stage:ready`. It queues on the merge slot, runs lint and typecheck here, and waits for CI on the exact commit, so several can wait at once without loading this machine. Run it the way your harness keeps a long command alive: in the foreground with a long timeout, or as a tracked background command you wait on, never one you walk away from. Start the landings of beads that are ready together one after another, in dependency order, without waiting for the first to finish: the one that needs a CI run takes along those queued behind it, so they land on one run ("Several beads on one run" in `docs/sdlc.md`). One whose branch CI has not passed yet is left out. After each landing, read `bd ready --parent <epic>`.
 
 If a landing refuses because CI failed on a watch fixture test, a neighbour's landing changed what the fixture is generated from. You run the regeneration command from `rules.md` in the bead's worktree and commit the result with the bead trailer; it is generated output, not authored code, and the review stands.
 

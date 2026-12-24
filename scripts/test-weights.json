@@ -164,7 +164,7 @@
     "scripts/check-sync-delete.test.ts": [5.9, 10.3],
     "scripts/land-ci.test.ts": [27, 115],
     "scripts/land-generated.test.ts": [45.7, 61.4],
-    "scripts/land-keeps.test.ts": [42, 0],
+    "scripts/land-keeps.test.ts": [50, 0],
     "scripts/land-review.test.ts": [24.6, 94.1],
     "scripts/land-together.test.ts": [95, 0],
     "scripts/land.test.ts": [19.4, 88.9],

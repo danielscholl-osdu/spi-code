@@ -20,11 +20,11 @@ bd create "main broken: <what fails>" -t bug -p 0 -l main-broken,risk:std \
   -d "<failing command and output; the commit that introduced it, if known>"
 ```
 
-Find the commit: `git log --oneline` since the last good check, and `git bisect` if it isn't obvious. Note the bead it landed under (the `Bead:` trailer).
+Find the commit: `git log --oneline` since the last good check, and `git bisect` if it isn't obvious. Beads that landed together have one CI run between them, on the last one's commit. Note the bead it landed under (the `Bead:` trailer).
 
 ## 2. Revert or fix forward
 
-- **Revert** if the cause isn't clear within about 30 minutes, or the fix is bigger than the break. Revert the landed commit on a `bead/<id>` branch for the `main-broken` bead, and reopen the original bead with a note saying why. Clear its old landing and review so its next attempt starts fresh: `bd update <original> --unset-metadata land.sha --unset-metadata review.verdict --unset-metadata review.patch_id`.
+- **Revert** if the cause isn't clear within about 30 minutes, or the fix is bigger than the break. Revert the landed commit on a `bead/<id>` branch for the `main-broken` bead, and reopen the original bead with a note saying why. Clear its old landing and review so its next attempt starts fresh: `bd update <original> --unset-metadata land.sha --unset-metadata land.from --unset-metadata review.verdict --unset-metadata review.patch_id`.
 - **Fix forward** if the cause is clear and the fix is small.
 
 Either way the change follows `bead-build`, which exempts a `main-broken` bead from epic approval. It is built in a worktree, gets a `risk:std` review from another provider (one round is usually enough), and lands with `scripts/land <main-broken id>`. Landing it closes the bead and opens the line again. If it turns out nothing was broken, close the bead with that as the stated reason.

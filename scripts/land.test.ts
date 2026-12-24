@@ -283,7 +283,7 @@ describe("landing gates", () => {
 
       const result = repo.land();
 
-      expectRefused(repo, result, "main is broken (spicode-broken");
+      expectRefused(repo, result, "main is broken (spicode-broken", true);
       expect(repo.checkRuns()).toBe(1);
       expect(repo.calls("list")).toHaveLength(2);
     },
@@ -337,7 +337,21 @@ describe("queueing for the merge slot", () => {
   );
 
   it(
-    "--wait shows an error from bd at once instead of waiting on it",
+    "takes a slot that was given back between its refusal and the look",
+    () => {
+      const repo = fixture();
+      const head = repo.commit("docs: update fixture");
+      repo.holdSlot("land:spicode-other:1");
+      repo.slotFreesOnCheck();
+
+      expectLanded(repo, repo.land(), head);
+      expect(repo.calls("merge-slot acquire")).toHaveLength(2);
+    },
+    testTimeout,
+  );
+
+  it(
+    "--wait shows an error from bd instead of waiting on it",
     () => {
       const repo = fixture();
       repo.commit("docs: update fixture");
@@ -346,7 +360,7 @@ describe("queueing for the merge slot", () => {
       const result = repo.land({}, "--wait");
 
       expectRefused(repo, result, "cannot take the merge slot: Error: database is locked");
-      expect(repo.calls("merge-slot acquire")).toHaveLength(1);
+      expect(repo.calls("merge-slot acquire")).toHaveLength(2);
     },
     testTimeout,
   );

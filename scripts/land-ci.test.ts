@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -21,18 +21,21 @@ import {
 
 useLandFixtures();
 
-describe("landing gates", () => {
-  const anthropicBuild = { "build.provider": "anthropic", "build.model": "claude-opus-5.5" };
+const reviewed = {
+  "build.provider": "anthropic",
+  "build.model": "claude-opus-5.5",
+  "review.verdict": "pass",
+  "review.provider": "openai",
+};
 
+describe("landing gates", () => {
   it(
     "lands a matching review from a different provider and pushes it to origin",
     () => {
       const repo = fixture({ origin: true });
       const head = repo.commit("docs: update fixture");
       repo.review({
-        ...anthropicBuild,
-        "review.verdict": "pass",
-        "review.provider": "openai",
+        ...reviewed,
         "review.patch_id": repo.patchId(),
       });
 
@@ -73,7 +76,7 @@ describe("landing gates", () => {
   );
 
   it(
-    "keeps the bead open when the push fails, and a rerun finishes the same landing once",
+    "moves no main when the push fails, and a rerun lands the same commit",
     () => {
       const repo = fixture({ origin: true });
       const head = repo.commit("docs: update fixture");
@@ -83,23 +86,37 @@ describe("landing gates", () => {
 
       expect(failed.error).toBeUndefined();
       expect(failed.status, failed.stdout + failed.stderr).toBe(1);
-      expect(failed.stderr).toContain("the push failed");
+      expect(failed.stderr).toContain("the push failed, so nothing landed");
       expect(failed.stderr).toContain(`rerun scripts/land ${id}`);
-      expect(repo.main()).toBe(head);
+      expect(repo.main()).toBe(repo.base);
       expect(repo.originMain()).toBe(repo.base);
       expect(repo.bead().status).toBe("in_progress");
-      expect(repo.bead().metadata["land.sha"]).toBe(head);
       expect(repo.calls("close")).toEqual([]);
       expect(repo.calls("merge-slot release")).toHaveLength(1);
-      expect(repo.checkRuns()).toBe(1);
 
       repo.rejectPushes(false);
       expectLanded(repo, repo.land(), head);
       expect(repo.originMain()).toBe(head);
       expect(repo.landedCommits()).toBe(1);
-      expect(repo.calls("update")).toHaveLength(1);
-      expect(repo.checkRuns()).toBe(1);
       expect(repo.calls("merge-slot release")).toHaveLength(2);
+    },
+    testTimeout,
+  );
+
+  it(
+    "refuses to land on a local main that holds a commit origin does not",
+    () => {
+      const repo = fixture({ origin: true });
+      repo.write("main", "unreviewed.md", "unreviewed\n");
+      repo.commit("docs: update fixture");
+
+      const result = repo.land();
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("local main has commits origin/main lacks");
+      expect(repo.originMain()).toBe(repo.base);
+      expect(repo.bead().status).toBe("in_progress");
+      expect(repo.checkRuns()).toBe(0);
     },
     testTimeout,
   );
@@ -294,6 +311,29 @@ describe("landing through CI", () => {
     testTimeout,
   );
 
+  it.each([
+    ["while CI runs", "ci/during"],
+    ["as the landing is written down", "during-update"],
+  ])(
+    "refuses when the review is withdrawn %s",
+    (_when, moment) => {
+      const { repo, head } = withOrigin();
+      repo.review({ ...reviewed, "review.head": head });
+      const bead = repo.bead();
+      const withdrawn = { ...bead, metadata: { ...bead.metadata, "review.verdict": "fail" } };
+      repo.ciByCommit();
+      writeFileSync(
+        repo.state(moment),
+        `echo '${JSON.stringify(withdrawn)}' > '${toGitPath(repo.state("bead.json"))}'`,
+      );
+
+      expectRefused(repo, repo.land(), "has no passing review", true);
+      expect(repo.originMain()).toBe(repo.base);
+      expect(landPushes(repo)).toHaveLength(2);
+    },
+    testTimeout,
+  );
+
   it(
     "runs the whole check here and asks CI nothing when there is no remote",
     () => {
@@ -303,6 +343,29 @@ describe("landing through CI", () => {
       expectLanded(repo, repo.land(), head);
       expect(repo.checks()).toEqual(["ran "]);
       expect(repo.ghCalls("run")).toEqual([]);
+    },
+    testTimeout,
+  );
+
+  it(
+    "closes nothing when there is no remote and the main checkout has left main",
+    () => {
+      const repo = fixture();
+      const head = repo.write(
+        "bead",
+        "scripts/check",
+        `#!/bin/sh\ngit -C '${toGitPath(repo.root)}' switch --quiet -c elsewhere\n`,
+      );
+      repo.review({ ...reviewed, "review.head": head });
+
+      const result = repo.land();
+
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain(`could not move to ${head}, so nothing landed`);
+      expect(repo.main()).toBe(repo.base);
+      expect(repo.git("rev-parse", "elsewhere")).toBe(repo.base);
+      expect(repo.bead().status).toBe("in_progress");
+      expect(repo.calls("close")).toEqual([]);
     },
     testTimeout,
   );

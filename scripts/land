@@ -2,10 +2,12 @@
 # Copyright 2026, Daniel Scholl
 # SPDX-License-Identifier: MIT
 #
-# Lands one bead on main. The only path to main; see docs/sdlc.md.
+# Lands one bead on main and, when that takes a CI run of its own, the beads queued behind it on
+# the same run. The only path to main; see docs/sdlc.md.
 #   scripts/land [--wait] <bead-id>
 # With a remote, main moves only to a commit CI passed on macOS and Windows. --wait queues
-# behind other landings instead of refusing. Rerunning after a failed push finishes the landing.
+# behind other landings instead of refusing, and lets the one ahead take this bead along.
+# Rerunning after an interruption finishes the landing.
 set -euo pipefail
 export BD_DISABLE_METRICS=1 OTEL_SDK_DISABLED=true
 # Read the objects the ids name, never a local replacement for them.
@@ -13,13 +15,12 @@ export GIT_NO_REPLACE_OBJECTS=1
 
 die() { echo "land: $*" >&2; exit 1; }
 
-queue=
+wait=
 if [[ ${1:-} == --wait ]]; then
-  queue=1
+  wait=1
   shift
 fi
-id=${1:?usage: scripts/land [--wait] <bead-id>}
-branch="bead/$id"
+self=${1:?usage: scripts/land [--wait] <bead-id>}
 command -v jq >/dev/null || die "jq is required"
 
 # Written by scripts/watch-snapshot.ts. A test compares each with a fresh projection, so
@@ -31,21 +32,35 @@ generated=(
 
 root=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 [[ -n $root ]] || die "cannot find the main checkout"
+# The landing ahead may remove the worktree this one was started in.
+cd "$root"
 has_remote() { git -C "$root" remote get-url origin >/dev/null 2>&1; }
 
-worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
-  /^worktree /{ path = substr($0, 10) }
-  $0 == "branch " ref { found = path }
-  END { if (found != "") print found }')
-
-bead=$(bd show "$id" --json | jq 'if type == "array" then .[0] else . end')
-[[ $(jq -r '.id // empty' <<<"$bead") == "$id" ]] || die "bead $id not found"
-status=$(jq -r '.status' <<<"$bead")
-[[ $status == in_progress ]] || die "$id is $status, not in_progress"
-assignee=$(jq -r '.assignee // empty' <<<"$bead")
-[[ -n $assignee ]] || die "$id has no assignee; claim it first"
+# Reads a bead into id, branch, worktree, bead, status and assignee.
+read_bead() {
+  id=$1
+  branch="bead/$id"
+  worktree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
+    /^worktree /{ path = substr($0, 10) }
+    $0 == "branch " ref { found = path }
+    END { if (found != "") print found }')
+  bead=$(bd show "$id" --json | jq 'if type == "array" then .[0] else . end')
+  [[ $(jq -r '.id // empty' <<<"$bead") == "$id" ]] || die "bead $id not found"
+  status=$(jq -r '.status' <<<"$bead")
+  assignee=$(jq -r '.assignee // empty' <<<"$bead")
+}
+claimed() {
+  [[ $status == in_progress ]] || die "$id is $status, not in_progress"
+  [[ -n $assignee ]] || die "$id has no assignee; claim it first"
+}
 meta() { jq -r --arg k "$1" '.metadata[$k] // empty' <<<"$bead"; }
 has_label() { jq -e --arg l "$1" '(.labels // []) | index($l) != null' <<<"$bead" >/dev/null; }
+# Whether main holds the commit the bead says it landed as: origin's main, where there is one.
+on_main() {
+  local trunk=main
+  ! has_remote || trunk=origin/main
+  git merge-base --is-ancestor "$(meta land.sha)" "$trunk" 2>/dev/null
+}
 
 check_line() {
   local broken
@@ -55,73 +70,131 @@ check_line() {
   fi
 }
 
-[[ $(git -C "$root" symbolic-ref --short HEAD) == main ]] || die "main checkout at $root is not on main"
-[[ -z $(git -C "$root" status --porcelain) ]] || die "main checkout at $root has uncommitted changes"
+# A landing moves the main checkout along, so it has to be on main and clean.
+checkout_ready() {
+  [[ $(git -C "$root" symbolic-ref --short HEAD) == main ]] || die "main checkout at $root is not on main"
+  [[ -z $(git -C "$root" status --porcelain) ]] || die "main checkout at $root has uncommitted changes"
+}
 
-holder="land:$id:$$"
+read_bead "$self"
+claimed
+checkout_ready
+
+# A landing that waits its turn keeps a ticket here, named for the microsecond it queued and its
+# bead, and touches it at every poll. The landing that takes the bead along removes it, and
+# nothing puts it back.
+queue="$root/.git/land-queue"
+ticket="$queue/$(jq -n 'now * 1000000 | floor')-$self"
+if [[ -n $wait ]]; then
+  mkdir -p "$queue"
+  rm -f "${queue:?}"/*-"${self:?}"
+  trap 'rm -f "$ticket"' EXIT
+fi
+# Ends here when the landing ahead has landed this bead too.
+already_landed() {
+  read_bead "$self"
+  if [[ $status == closed ]] && on_main; then
+    echo "land: $self landed as $(git rev-parse --short "$(meta land.sha)") on the run of a bead ahead of it"
+    exit 0
+  fi
+}
+
+holder="land:$self:$$"
 slot_deadline=$((SECONDS + ${SPI_LAND_SLOT_TIMEOUT:-7200}))
+freed=
+queued=
 until refusal=$(bd merge-slot acquire --holder "$holder" 2>&1 >/dev/null); do
-  # Only another landing is worth waiting for; anything else bd says is an error to show.
-  slot=$(bd merge-slot check --json 2>/dev/null) && [[ $(jq -r '.available' <<<"$slot") == false ]] ||
-    die "cannot take the merge slot: ${refusal:-bd merge-slot acquire failed}"
-  [[ -n $queue ]] || die "the merge slot is held; try again shortly, or queue with scripts/land --wait $id"
-  ((SECONDS < slot_deadline)) || die "the merge slot is still held after ${SPI_LAND_SLOT_TIMEOUT:-7200}s; run scripts/land --wait $id again"
+  # Only another landing is worth waiting for; anything else bd says is an error to show. A slot
+  # that is free by now was just given back, unless asking again fails as well.
+  slot=$(bd merge-slot check --json 2>/dev/null) || slot=
+  if [[ -z $slot || $(jq -r '.available' <<<"$slot") != false ]]; then
+    [[ -n $slot && -z $freed ]] || die "cannot take the merge slot: ${refusal:-bd merge-slot acquire failed}"
+    freed=1
+    continue
+  fi
+  freed=
+  [[ -n $wait ]] || die "the merge slot is held; try again shortly, or queue with scripts/land --wait $self"
+  ((SECONDS < slot_deadline)) || die "the merge slot is still held after ${SPI_LAND_SLOT_TIMEOUT:-7200}s; run scripts/land --wait $self again"
+  touch ${queued:+-c} "$ticket"
+  queued=1
   sleep "${SPI_LAND_POLL:-20}"
+  [[ -e $ticket ]] || already_landed
 done
 asked_ci=
+stack=
 leave() {
+  # mktemp made it for this landing alone, so nothing in it is anyone's work.
+  if [[ -n $stack ]]; then
+    git -C "$root" worktree remove --force "$stack" 2>/dev/null || rmdir "$stack" 2>/dev/null ||
+      echo "land: remove the worktree $stack" >&2
+  fi
   # Every branch a landing of this bead published, this one's or an interrupted one's.
   if [[ -n $asked_ci ]]; then
     while IFS= read -r ref; do
       [[ -z $ref ]] || git -C "$root" push --quiet origin --delete "${ref#refs/heads/}" 2>/dev/null ||
         echo "land: delete the branch ${ref#refs/heads/} on origin" >&2
-    done < <(git -C "$root" ls-remote origin "refs/heads/land/$id--*" 2>/dev/null | awk '{print $2}')
+    done < <(git -C "$root" ls-remote origin "refs/heads/land/$self--*" 2>/dev/null | awk '{print $2}')
   fi
   bd merge-slot release --holder "$holder" >/dev/null || echo "land: release the merge slot: bd merge-slot release" >&2
 }
 trap leave EXIT
+if [[ -n $wait ]]; then
+  rm -f "$ticket"
+  already_landed
+  claimed
+fi
+checkout_ready
+
+# Packaged smoke's runs on a commit.
+runs_on() {
+  gh run list --workflow packaged-smoke.yml --commit "$1" --limit 20 \
+    --json databaseId,attempt,status,conclusion,headBranch,url
+}
+passed='any(.[]; .status == "completed" and .conclusion == "success")'
 
 # Waits for the Packaged smoke workflow to pass on the exact commit being landed. A green run
 # from the bead's own branch counts; otherwise the commit goes to a new land/<id>--* branch to
-# get one. The branch name is never reused, so pushing it always starts a run.
+# get one. The branch name is never reused, so pushing it always starts a run. Leaves the run in
+# ci_failed when it failed twice.
 ci_gate() {
   command -v gh >/dev/null || die "gh is required to land through CI; SPI_LAND_LOCAL=1 checks on this machine instead"
-  local limit=${SPI_LAND_CI_TIMEOUT:-2700} runs mine attempt created reran= published=
+  local commit=$1 limit=${SPI_LAND_CI_TIMEOUT:-2700} runs mine attempt created reran= published=
   local deadline=$((SECONDS + limit))
   asked_ci=1
+  ci_failed=
   while :; do
-    runs=$(cd "$root" && gh run list --workflow packaged-smoke.yml --commit "$head" --limit 20 \
-      --json databaseId,attempt,status,conclusion,headBranch,url) || die "cannot read the CI runs for $head"
-    if jq -e 'any(.[]; .status == "completed" and .conclusion == "success")' <<<"$runs" >/dev/null; then
-      echo "land: CI passed on $head"
+    runs=$(runs_on "$commit") || die "cannot read the CI runs for $commit"
+    if jq -e "$passed" <<<"$runs" >/dev/null; then
+      echo "land: CI passed on $commit"
       return
     fi
     if jq -e 'all(.[]; .status == "completed")' <<<"$runs" >/dev/null; then
-      mine=$(jq -c --arg b "land/$id--" '[.[] | select(.headBranch | startswith($b))]' <<<"$runs")
+      mine=$(jq -c --arg b "land/$self--" '[.[] | select(.headBranch | startswith($b))]' <<<"$runs")
       if [[ $mine == "[]" ]]; then
         if [[ -z $published ]]; then
-          published="land/$id--${head:0:12}-${SPI_LAND_RUN:-$(date +%s)-$$}"
+          published="land/$self--${commit:0:12}-${SPI_LAND_RUN:-$(date +%s)-$$}"
           # Only a branch origin reports as new is certain to have started a run.
-          created=$(git -C "$root" push --porcelain origin "$head:refs/heads/$published" 2>&1) ||
-            die "cannot push $head to $published: $created"
+          created=$(git -C "$root" push --porcelain origin "$commit:refs/heads/$published" 2>&1) ||
+            die "cannot push $commit to $published: $created"
           grep -q '^\*' <<<"$created" ||
-            die "origin already has $published, so no run was started; run scripts/land $id again"
+            die "origin already has $published, so no run was started; run scripts/land $self again"
           echo "land: waiting for CI on $published"
         fi
       else
         attempt=$(jq -r '.[0].attempt' <<<"$mine")
         if [[ -z $reran ]]; then
-          (cd "$root" && gh run rerun "$(jq -r '.[0].databaseId' <<<"$mine")" --failed) >/dev/null ||
-            die "CI failed on $head and its failed jobs could not be rerun: $(jq -r '.[0].url' <<<"$mine")"
+          gh run rerun "$(jq -r '.[0].databaseId' <<<"$mine")" --failed >/dev/null ||
+            die "CI failed on $commit and its failed jobs could not be rerun: $(jq -r '.[0].url' <<<"$mine")"
           reran=$attempt
-          echo "land: CI failed on $head; rerunning its failed jobs once"
+          echo "land: CI failed on $commit; rerunning its failed jobs once"
         elif ((attempt > reran)); then
-          die "CI failed twice on $head: $(jq -r '.[0].url' <<<"$mine"); fix it on $branch"
+          ci_failed=$(jq -r '.[0].url' <<<"$mine")
+          return
         fi
         # Otherwise GitHub is still reporting the attempt that was just rerun.
       fi
     fi
-    ((SECONDS < deadline)) || die "CI did not finish on $head within ${limit}s; run scripts/land $id again when it has"
+    ((SECONDS < deadline)) || die "CI did not finish on $commit within ${limit}s; run scripts/land $self again when it has"
     sleep "${SPI_LAND_POLL:-20}"
   done
 }
@@ -134,93 +207,48 @@ entries() {
       !($2 in skip)'
 }
 
-finish() {
-  local sha=$1
-  if has_remote; then
-    git -C "$root" push --quiet origin main ||
-      die "$sha is on local main but the push failed; fix the remote, then rerun scripts/land $id"
-  fi
-  bd close "$id" --actor "$assignee" --reason "Landed $(git -C "$root" rev-parse --short "$sha")" >/dev/null
-  git -C "$root" update-ref -d "refs/reviewed/$id"
-  echo "land: $id landed as $(git -C "$root" rev-parse --short "$sha")"
-  case $worktree in
-    "$root"/.worktrees/*)
-      git -C "$root" worktree remove "$worktree"
-      git -C "$root" branch --quiet -D "$branch"
-      ;;
-    "") ;;
-    *) echo "land: left $worktree in place; the harness that made it removes it" ;;
-  esac
-}
-
-landed=$(meta land.sha)
-tip=$(git -C "$root" rev-parse -q --verify "refs/heads/$branch" || true)
-if [[ -n $landed && ( -z $tip || $tip == "$landed" ) ]] &&
-  git -C "$root" merge-base --is-ancestor "$landed" main 2>/dev/null &&
-  [[ -z $worktree || -z $(git -C "$worktree" status --porcelain) ]]; then
-  finish "$landed"
-  exit 0
-fi
-
-check_line
-[[ -n $worktree ]] || die "no worktree has $branch checked out"
-[[ -z $(git -C "$worktree" status --porcelain) ]] || die "$worktree has uncommitted changes"
-
-if has_remote; then
-  git -C "$root" fetch --quiet origin main
-  git -C "$root" merge --quiet --ff-only origin/main || die "local main has diverged from origin/main"
-fi
-
-if ! git -C "$worktree" rebase --quiet main; then
-  git -C "$worktree" rebase --abort
-  die "$branch does not rebase cleanly onto main; resolve it in $worktree, then review again"
-fi
-head=$(git -C "$worktree" rev-parse HEAD)
-base=$(git -C "$root" rev-parse main)
-[[ $(git -C "$root" merge-base "$base" "$head") == "$base" ]] || die "$branch is not on top of main after the rebase"
-[[ $head != "$base" ]] || die "$branch has no changes against main"
-
+# The gates on base..head, the rebased commits of the bead last read.
 ai_agent='(^|[^[:alnum:]])(copilot|claude|codex|gpt|gemini|muse)([^[:alnum:]]|$)'
 ai_email='<(noreply@(anthropic|openai)\.com|([^<>]*[+._-])?(copilot|claude|codex|gpt|gemini|muse)(\[bot\])?@users\.noreply\.github\.com)>'
-commits=$(git -C "$root" rev-list "$base..$head")
-while IFS= read -r commit; do
-  message=$(git -C "$root" show -s --format=%B "$commit")
-  coauthors=$({
-    git interpret-trailers --only-trailers --unfold <<<"$message"
-    tr -d '\r' <<<"$message"
-  } | awk 'tolower($0) ~ /^[[:space:]]*co-authored-by[[:space:]]*:/')
-  if { sed 's/<[^>]*>//g' <<<"$coauthors" | grep -Ei "$ai_agent" >/dev/null; } ||
-    grep -Ei "$ai_email" <<<"$coauthors" >/dev/null ||
-    grep -Ei '^[^[:alnum:]]*generated[[:blank:]]+with([[:blank:]]|$)' <<<"$message" >/dev/null; then
-    die "commit $commit on $branch has AI attribution; in $worktree run git rebase -i main and mark $commit as reword to remove it (keep the Bead trailer)"
-  fi
-done <<<"$commits"
+attribution_gate() {
+  local commits commit message coauthors
+  commits=$(git -C "$root" rev-list "$base..$head")
+  while IFS= read -r commit; do
+    message=$(git -C "$root" show -s --format=%B "$commit")
+    coauthors=$({
+      git interpret-trailers --only-trailers --unfold <<<"$message"
+      tr -d '\r' <<<"$message"
+    } | awk 'tolower($0) ~ /^[[:space:]]*co-authored-by[[:space:]]*:/')
+    if { sed 's/<[^>]*>//g' <<<"$coauthors" | grep -Ei "$ai_agent" >/dev/null; } ||
+      grep -Ei "$ai_email" <<<"$coauthors" >/dev/null ||
+      grep -Ei '^[^[:alnum:]]*generated[[:blank:]]+with([[:blank:]]|$)' <<<"$message" >/dev/null; then
+      die "commit $commit on $branch has AI attribution; in $worktree run git rebase -i main and mark $commit as reword to remove it (keep the Bead trailer)"
+    fi
+  done <<<"$commits"
+}
 
-# The rebase may bring dependencies main gained since the worktree was installed.
-if [[ -f "$worktree/package.json" ]]; then
-  (cd "$worktree" && pnpm install --frozen-lockfile --silent) || die "pnpm install failed on $branch"
-fi
-if has_remote && [[ -z ${SPI_LAND_LOCAL:-} ]]; then
-  ci_gated=1
-  # CI runs every test on this exact commit; running them here too would let a busy
-  # machine refuse a landing.
-  (cd "$worktree" && scripts/check --static) || die "scripts/check --static failed on $branch"
-else
-  ci_gated=
-  if has_remote; then
-    echo "land: SPI_LAND_LOCAL is set, so this landing is checked on this machine only: no Windows, no packaged smoke"
+# check_gate <worktree at head> [scripts/check option]
+check_gate() {
+  local tree=$1
+  shift
+  # The rebase may bring dependencies main gained since the worktree was installed.
+  if [[ -f "$tree/package.json" ]]; then
+    (cd "$tree" && pnpm install --frozen-lockfile --silent) || die "pnpm install failed on $branch"
   fi
-  (cd "$worktree" && scripts/check) || die "scripts/check failed on $branch"
-fi
-[[ $(git -C "$worktree" rev-parse HEAD) == "$head" ]] || die "$branch moved while checks ran"
-[[ -z $(git -C "$worktree" status --porcelain) ]] || die "checks left changes in $worktree"
+  (cd "$tree" && scripts/check "$@") || die "scripts/check${*:+ $*} failed on $branch"
+  [[ $(git -C "$tree" rev-parse HEAD) == "$head" ]] || die "$branch moved while checks ran"
+  [[ -z $(git -C "$tree" status --porcelain) ]] || die "checks left changes in $tree"
+}
 
-if has_label review:exempt; then
-  while IFS= read -r -d '' path; do
-    [[ $path == *.md || $path == design/* ]] ||
-      die "review:exempt covers Markdown and design/ only; $path is neither"
-  done < <(git -C "$root" diff --no-renames --name-only -z "$base" "$head")
-else
+review_gate() {
+  local path reviewed merged expected want have patch author reviewer
+  if has_label review:exempt; then
+    while IFS= read -r -d '' path; do
+      [[ $path == *.md || $path == design/* ]] ||
+        die "review:exempt covers Markdown and design/ only; $path is neither"
+    done < <(git -C "$root" diff --no-renames --name-only -z "$base" "$head")
+    return
+  fi
   [[ $(meta review.verdict) == pass ]] || die "$id has no passing review"
   reviewed=$(meta review.head)
   if [[ -n $reviewed ]]; then
@@ -248,12 +276,263 @@ else
   reviewer=$(meta review.provider)
   [[ -n $author && -n $reviewer ]] || die "build.provider and review.provider must both be set on $id"
   [[ $author != "$reviewer" ]] || die "the reviewer's provider ($reviewer) is the author's"
+}
+
+# Holds a bead to its gates again after CI, which takes long enough for any of them to change. Only
+# the push comes after it:
+# still_lands <bead> <commit under it> <commit it lands as> <commit its branch is at> [ticket]
+still_lands() {
+  read_bead "$1"
+  base=$2
+  head=$3
+  claimed
+  check_line
+  [[ $(git -C "$root" rev-parse -q --verify "refs/heads/$branch") == "$4" ]] ||
+    die "$branch moved during the landing"
+  [[ -z ${5:-} || -e $5 ]] || die "$id left the queue"
+  review_gate
+}
+
+# Fast-forwards the main checkout, unless that would write over a file git ignores there.
+follow() { git -C "$root" merge --quiet --ff-only --no-overwrite-ignore "$1"; }
+
+# Moves main to a commit that has passed every gate. Origin's main goes first, so a push that
+# fails leaves nothing here to undo, and the main checkout follows if it still can.
+move_main() {
+  if has_remote; then
+    git -C "$root" push --quiet origin "$1:refs/heads/main" ||
+      die "the push failed, so nothing landed; fix the remote, then rerun scripts/land $self"
+  fi
+  if [[ $(git -C "$root" symbolic-ref --short HEAD) != main ]] || ! follow "$1"; then
+    has_remote || die "the main checkout at $root could not move to $1, so nothing landed"
+    echo "land: the main checkout at $root could not follow origin/main; bring it up to date" >&2
+  fi
+}
+
+# Writes down that a bead is about to land as $2 from its branch at $3, so that a rerun can finish.
+record() {
+  bd update "$1" --set-metadata land.sha="$2" --set-metadata land.from="$3" >/dev/null
+}
+
+# Closes the bead last read, now that main holds it as $1, landed from its branch at $2.
+finish() {
+  bd close "$id" --actor "$assignee" --reason "Landed $(git -C "$root" rev-parse --short "$1")" >/dev/null
+  git -C "$root" update-ref -d "refs/reviewed/$id"
+  echo "land: $id landed as $(git -C "$root" rev-parse --short "$1")"
+  [[ -z $worktree ]] || tidy "$1" "$2"
+}
+
+# What an install, a build or a test run puts back, as git status --ignored=matching prints it.
+remade='^!! (.+/)?((node_modules|dist|build|coverage|\.turbo)/|[^/]+\.tsbuildinfo|\.DS_Store)$|^!! fixtures/watch/generated/$'
+
+# Whether a worktree is at $2 and holds nothing else but what is put back.
+spent() {
+  local files
+  [[ $(git -C "$1" rev-parse HEAD) == "$2" ]] &&
+    files=$(git -C "$1" status --porcelain --ignored=matching) &&
+    [[ -z $(grep -Ev "$remade" <<<"$files") ]]
+}
+
+# Clears away the worktree and branch of a bead that landed as $1 from $2, unless work would go
+# with them.
+tidy() {
+  local at aside why="it holds files no commit has (git status --ignored)"
+  at=$(git -C "$worktree" rev-parse HEAD)
+  if [[ $at != "$1" && $at != "$2" ]]; then
+    echo "land: left $worktree in place: $branch has commits that did not land"
+    return
+  fi
+  if [[ $worktree != "$root"/.worktrees/* ]]; then
+    echo "land: left $worktree in place; the harness that made it removes it"
+    return
+  fi
+  if spent "$worktree" "$at"; then
+    # Moved away before the last look, so nothing that writes there by name can come after it.
+    aside=$(mktemp -d "$root/.worktrees/landed-XXXXXX")
+    if ! git -C "$root" worktree move "$worktree" "$aside/$id"; then
+      why="git could not move it"
+    elif spent "$aside/$id" "$at"; then
+      if git -C "$root" worktree remove "$aside/$id"; then
+        rmdir "$aside"
+        if git -C "$root" update-ref -d "refs/heads/$branch" "$at"; then
+          git -C "$root" config --remove-section "branch.$branch" 2>/dev/null || :
+        else
+          echo "land: left the branch $branch in place: it has moved"
+        fi
+        return
+      fi
+      why="git could not remove it"
+    fi
+    if [[ -e $aside/$id ]]; then
+      # Git would move it inside a folder that has taken its place.
+      [[ ! -e $worktree ]] && git -C "$root" worktree move "$aside/$id" "$worktree" ||
+        worktree="$aside/$id"
+    fi
+    rmdir "$aside" 2>/dev/null || :
+  fi
+  echo "land: left $worktree in place: $why"
+}
+
+# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it.
+restack() {
+  git -C "$stack" checkout --quiet --detach "$1" || return
+  git -C "$stack" rebase --quiet "$2" && return
+  git -C "$stack" rebase --abort
+  return 1
+}
+
+# Rebases a queued bead onto $2, in the stack, and prints the commit it had and the one it has
+# there. It passes every gate a landing of its own would, or ends saying why not.
+take_along() {
+  read_bead "$1"
+  base=$2
+  claimed
+  check_line
+  [[ -n $worktree ]] || die "no worktree has $branch checked out"
+  [[ -z $(git -C "$worktree" status --porcelain) ]] || die "$worktree has uncommitted changes"
+  local own
+  own=$(git -C "$worktree" rev-parse HEAD)
+  ! lands_alone "$own" || die "a run it shared failed, so it lands alone"
+  runs_on "$own" | jq -e "$passed" >/dev/null || die "CI has not passed on $own"
+  restack "$own" "$base" || die "$branch does not rebase cleanly onto the beads ahead of it"
+  head=$(git -C "$stack" rev-parse HEAD)
+  [[ $head != "$base" ]] || die "$branch has no changes against the beads ahead of it"
+  attribution_gate
+  review_gate
+  check_gate "$stack" --static
+  echo "$own $head"
+}
+
+# The branch heads of beads whose shared run failed. Each lands alone until it changes.
+alone="$root/.git/land-alone"
+lands_alone() { grep -qx "$1" "$alone" 2>/dev/null; }
+
+# Runs a step for another bead, whose refusal must not end this landing: sets refused, and answer
+# to the last line it printed. Never call it in a condition, where bash ignores errors inside.
+attempt() {
+  set +e
+  answer=$(set -e; "$@" 2>&1)
+  refused=$?
+  set -e
+  answer=${answer##*$'\n'}
+  answer=${answer#land: }
+}
+
+# Lands this bead and those queued behind it on one CI run, and ends there. Returns when this
+# bead should land alone: it needs no run of its own, nobody waits, or the shared run failed.
+land_together() {
+  local queued rider answer refused i under tip=$head
+  local waiting=() tickets=() riders=() owns=() heads=()
+  # A landing that was killed leaves its ticket behind, and stops touching it.
+  while IFS= read -r queued; do
+    waiting+=("$queued")
+  done < <(find "$queue" -type f -mmin -5 2>/dev/null | sort)
+  ((${#waiting[@]})) || return 0
+  # Not rebased, it lands on the run it has. Never passed, it would risk the others' run too.
+  [[ $before != "$head" ]] && ! lands_alone "$before" &&
+    runs_on "$before" | jq -e "$passed" >/dev/null || return 0
+
+  for queued in "${waiting[@]}"; do
+    rider=${queued##*/}
+    rider=${rider#*-}
+    attempt take_along "$rider" "$tip"
+    if ((refused)); then
+      echo "land: $rider stays in the queue: $answer"
+      continue
+    fi
+    echo "land: taking $rider along"
+    tip=${answer#* }
+    tickets+=("$queued") riders+=("$rider") owns+=("${answer% *}") heads+=("$tip")
+  done
+  ((${#riders[@]})) || return 0
+
+  ci_gate "$tip"
+  if [[ -n $ci_failed ]]; then
+    printf '%s\n' "$before" "${owns[@]}" >>"$alone"
+    echo "land: CI failed twice on $tip: $ci_failed; each of these beads lands alone"
+    return 0
+  fi
+  record "$self" "$head" "$head"
+  for ((i = 0; i < ${#riders[@]}; i++)); do
+    record "${riders[i]}" "${heads[i]}" "${owns[i]}"
+  done
+  still_lands "$self" "$base" "$head" "$head"
+  under=$head
+  for ((i = 0; i < ${#riders[@]}; i++)); do
+    attempt still_lands "${riders[i]}" "$under" "${heads[i]}" "${owns[i]}" "${tickets[i]}"
+    if ((refused)); then
+      echo "land: ${riders[i]} changed during the run: $answer; $self lands alone"
+      return 0
+    fi
+    under=${heads[i]}
+  done
+  move_main "$tip"
+  finish "$head" "$head"
+  for ((i = 0; i < ${#riders[@]}; i++)); do
+    set +e
+    (set -e; read_bead "${riders[i]}"; finish "${heads[i]}" "${owns[i]}")
+    refused=$?
+    set -e
+    # Its own landing still waits, and finishes what this one could not.
+    ((refused)) || rm -f "${tickets[i]}"
+  done
+  exit 0
+}
+
+if has_remote; then
+  git -C "$root" fetch --quiet origin main
+  git -C "$root" merge-base --is-ancestor main origin/main ||
+    die "local main has commits origin/main lacks; nothing lands on top of them"
+  follow origin/main || die "the main checkout at $root could not follow origin/main; bring it up to date"
 fi
 
-if [[ -n $ci_gated ]]; then
-  ci_gate
+# A landing that was interrupted after it moved main left the bead open. The branch of a bead
+# taken along is still at the commit it was taken from.
+tip=$(git -C "$root" rev-parse -q --verify "refs/heads/$branch" || true)
+if on_main && [[ -z $tip || $tip == "$(meta land.sha)" || $tip == "$(meta land.from)" ]] &&
+  [[ -z $worktree || -z $(git -C "$worktree" status --porcelain) ]]; then
+  finish "$(meta land.sha)" "$(meta land.from)"
+  exit 0
 fi
+
 check_line
-bd update "$id" --set-metadata land.sha="$head" >/dev/null
-git -C "$root" merge --quiet --ff-only "$head"
-finish "$head"
+[[ -n $worktree ]] || die "no worktree has $branch checked out"
+[[ -z $(git -C "$worktree" status --porcelain) ]] || die "$worktree has uncommitted changes"
+
+before=$(git -C "$worktree" rev-parse HEAD)
+base=$(git -C "$root" rev-parse main)
+head=$before
+if ! git -C "$root" merge-base --is-ancestor "$base" "$before"; then
+  # A rebase writes over files git ignores, so it happens in a worktree of this landing's own. The
+  # bead's then moves to the result in one step, which git refuses when such a file is in the way.
+  mkdir -p "$root/.worktrees"
+  stack=$(mktemp -d "$root/.worktrees/land-$self-XXXXXX")
+  git -C "$root" worktree add --quiet --detach "$stack" "$before"
+  restack "$before" "$base" ||
+    die "$branch does not rebase cleanly onto main; resolve it in $worktree, then review again"
+  head=$(git -C "$stack" rev-parse HEAD)
+  [[ $(git -C "$worktree" rev-parse HEAD) == "$before" ]] || die "$branch moved during the landing"
+  refusal=$(git -C "$worktree" checkout --quiet --no-overwrite-ignore -B "$branch" "$head" 2>&1) ||
+    die "$worktree cannot move to the rebased $branch: $refusal"
+fi
+[[ $head != "$base" ]] || die "$branch has no changes against main"
+
+attribution_gate
+review_gate
+if has_remote && [[ -z ${SPI_LAND_LOCAL:-} ]]; then
+  # CI runs every test on this exact commit; running them here too would let a busy
+  # machine refuse a landing.
+  check_gate "$worktree" --static
+  land_together
+  ci_gate "$head"
+  [[ -z $ci_failed ]] || die "CI failed twice on $head: $ci_failed; fix it on $branch"
+else
+  if has_remote; then
+    echo "land: SPI_LAND_LOCAL is set, so this landing is checked on this machine only: no Windows, no packaged smoke"
+  fi
+  check_gate "$worktree"
+fi
+record "$self" "$head" "$head"
+still_lands "$self" "$base" "$head" "$head"
+move_main "$head"
+finish "$head" "$head"

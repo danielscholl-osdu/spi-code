@@ -1,7 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   appendFileSync,
   copyFileSync,
@@ -9,10 +10,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -121,27 +125,39 @@ emit() { while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; d
 count() { n=0; while IFS= read -r line; do case $line in "$1 "*) n=$((n + 1)) ;; esac; done < "$2"; }
 `;
 
-// The bd stand-in keeps its state in files under the fixture's state directory: bead.json for
-// show, update and close; list.json (or list.<n>.json for the nth list call) for list; and
-// slot-held, naming another holder, to make merge-slot acquire fail. It logs every call.
+// The bd stand-in keeps its state in files under the fixture's state directory: bead.json, or
+// beads/<id>.json for a queued bead, for show, update and close; list.json (or list.<n>.json for
+// the nth list call) for list; slot, a directory, while a landing holds the merge slot; and
+// slot-held, naming another holder, to make merge-slot acquire fail, until a check when
+// slot-frees-on-check is there too. A command first runs the script named for it, such as
+// during-close, once, and fails when that does. It logs every call.
 const bdStub = `#!/bin/sh
 ${stubPrelude}printf '%s\\n' "$*" >> "$state/calls.log"
+bead="$state/bead.json"
+[ "$2" = ${id} ] || bead="$state/beads/$2.json"
 rewrite() {
-  next=$(jq "$@" "$state/bead.json")
-  printf '%s\\n' "$next" > "$state/bead.json"
+  next=$(jq "$@" "$bead")
+  printf '%s\\n' "$next" > "$bead"
 }
 held() { IFS= read -r holder < "$state/slot-held" || :; }
+if [ -e "$state/during-$1" ]; then
+  sh "$state/during-$1"
+  rm "$state/during-$1"
+fi
 case "$1" in
-  show) emit "$state/bead.json" ;;
+  show) emit "$bead" ;;
   list)
     count list "$state/calls.log"
     if [ -e "$state/list.$n.json" ]; then emit "$state/list.$n.json"; else emit "$state/list.json"; fi
     ;;
   merge-slot)
     if [ "$2" = check ]; then
+      if [ -e "$state/slot-frees-on-check" ]; then rm "$state/slot-held" "$state/slot-frees-on-check"; fi
       if [ -e "$state/slot-held" ]; then
         held
         printf '{"available":false,"holder":"%s"}\\n' "$holder"
+      elif [ -d "$state/slot" ]; then
+        echo '{"available":false,"holder":"land"}'
       else
         echo '{"available":true,"holder":null}'
       fi
@@ -161,25 +177,53 @@ case "$1" in
       printf 'merge slot is held by %s\\n' "$holder" >&2
       exit 1
     fi
+    if [ "$2" = acquire ]; then mkdir "$state/slot"; else rmdir "$state/slot" 2>/dev/null || :; fi
     ;;
   update)
-    [ "$2" = ${id} ] && [ "$3" = --set-metadata ] || { printf 'Unexpected bd command: %s\\n' "$*" >&2; exit 1; }
-    rewrite --arg k "\${4%%=*}" --arg v "\${4#*=}" '.metadata[$k] = $v'
+    shift 2
+    while [ "$#" -gt 0 ]; do
+      [ "$1" = --set-metadata ] || { printf 'Unexpected bd update: %s\\n' "$*" >&2; exit 1; }
+      rewrite --arg k "\${2%%=*}" --arg v "\${2#*=}" '.metadata[$k] = $v'
+      shift 2
+    done
     ;;
-  close)
-    [ "$2" = ${id} ] || { printf 'Unexpected bd command: %s\\n' "$*" >&2; exit 1; }
-    rewrite '.status = "closed"'
-    ;;
+  close) rewrite '.status = "closed"' ;;
   *) printf 'Unexpected bd command: %s\\n' "$*" >&2; exit 1 ;;
 esac
 `;
 
 // The gh stand-in answers "run list" from gh.<n>.json for the nth such call, else gh.json, and
 // logs every call. It knows nothing else, so any other use of gh fails the landing.
+// With a ci directory it answers for the commit instead: from ci/<sha>.json, else with the run a
+// pushed land branch started, which first runs ci/during once, and which fails when the commit
+// holds every path in ci/red-with.
 const ghStub = `#!/bin/sh
 ${stubPrelude}printf '%s\\n' "$*" >> "$state/gh.log"
+landed_run() {
+  commit=$(printf '%s\\n' "$*" | sed 's/.*--commit \\([0-9a-f]*\\).*/\\1/')
+  if [ -e "$state/ci/$commit.json" ]; then emit "$state/ci/$commit.json"; return; fi
+  started=$(sed -n "s|^refs/heads/\\(land/.*\\) $commit\\$|\\1|p" "$state/pushed.log")
+  if [ -z "$started" ]; then echo '[]'; return; fi
+  status=completed
+  conclusion=success
+  if [ -e "$state/ci/during" ]; then
+    sh "$state/ci/during"
+    rm "$state/ci/during"
+    status=in_progress
+    conclusion=
+  elif [ -e "$state/ci/red-with" ]; then
+    conclusion=failure
+    while IFS= read -r path; do
+      git --git-dir "$state/../origin" cat-file -e "$commit:$path" 2>/dev/null || conclusion=success
+    done < "$state/ci/red-with"
+  fi
+  count "run rerun" "$state/gh.log"
+  printf '[{"databaseId":7,"attempt":%s,"status":"%s","conclusion":"%s","headBranch":"%s","url":"https://ci.example.test/runs/7"}]\\n' \
+    "$((n + 1))" "$status" "$conclusion" "$started"
+}
 case "$1 $2" in
   "run list")
+    if [ -d "$state/ci" ]; then landed_run "$@"; exit 0; fi
     count "run list" "$state/gh.log"
     if [ -e "$state/gh.$n.json" ]; then emit "$state/gh.$n.json"; else emit "$state/gh.json"; fi
     ;;
@@ -216,12 +260,18 @@ function buildTemplate() {
   mkdirSync(bin);
   mkdirSync(state);
   git(root, "init", "--quiet", "--template=", "-b", "main");
+  mkdirSync(join(root, ".git/info"), { recursive: true });
+  writeFileSync(join(root, ".git/info/exclude"), ".worktrees/\n");
   mkdirSync(join(root, "scripts"));
   copyFileSync(landSource, join(root, "scripts/land"));
   copyFileSync(reviewHeadSource, join(root, "scripts/review-head"));
   writeFileSync(
     join(root, "scripts/check"),
-    '#!/bin/sh\necho "ran $*" >> "$LAND_FIXTURE_STATE/checks.log"\n',
+    `#!/bin/sh
+echo "ran $*" >> "$LAND_FIXTURE_STATE/checks.log"
+while [ -e "$LAND_FIXTURE_STATE/hold-checks" ]; do sleep 0.05; done
+[ ! -e fails-check ]
+`,
     { mode: 0o755 },
   );
   writeFileSync(join(root, "change.md"), "Initial content\n");
@@ -383,6 +433,22 @@ export function fixture({ origin = false } = {}) {
       return git(cwd, "rev-parse", "HEAD");
     },
     git: (...args: string[]) => git(root, ...args),
+    // Runs a script once, just before the first git command whose arguments hold these words.
+    beforeGit(words: string, script: string) {
+      const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+      const once = join(state, "before-git");
+      writeFileSync(once, script);
+      writeFileSync(
+        join(directory, "bin/git"),
+        `#!/bin/sh
+case "$*" in
+  *"${words}"*) if [ -e "${once}" ]; then mv "${once}" "${once}.ran"; sh "${once}.ran"; fi ;;
+esac
+exec "${real}" "$@"
+`,
+        { mode: 0o755 },
+      );
+    },
     refs: (pattern: string) => git(root, "for-each-ref", "--format=%(refname)", pattern),
     // The id reviews carried before scripts/review-head: the whole diff, context included.
     patchId() {
@@ -402,6 +468,7 @@ export function fixture({ origin = false } = {}) {
       writeFileSync(join(state, file), JSON.stringify(ids.map((bead) => ({ id: bead }))));
     },
     holdSlot: (holder: string) => writeFileSync(join(state, "slot-held"), holder),
+    slotFreesOnCheck: () => writeFileSync(join(state, "slot-frees-on-check"), ""),
     slotHolder: () => readFileSync(join(state, "slot-held"), "utf8"),
     calls: (command: string) =>
       readFileSync(join(state, "calls.log"), "utf8")
@@ -414,9 +481,15 @@ export function fixture({ origin = false } = {}) {
     rejectPushes(reject: boolean) {
       const hook = join(remote, "hooks", "pre-receive");
       if (reject) {
-        writeFileSync(hook, "#!/bin/sh\necho 'fixture origin rejects pushes' >&2\nexit 1\n", {
-          mode: 0o755,
-        });
+        writeFileSync(
+          hook,
+          `#!/bin/sh
+while read -r _old _new ref; do
+  [ "$ref" != refs/heads/main ] || { echo 'fixture origin rejects pushes to main' >&2; exit 1; }
+done
+`,
+          { mode: 0o755 },
+        );
       } else {
         unlinkSync(hook);
       }
@@ -438,6 +511,7 @@ export function fixture({ origin = false } = {}) {
         : [],
     // Records every ref origin receives, so a branch that came and went still shows.
     recordPushes() {
+      writeFileSync(join(state, "pushed.log"), "");
       writeFileSync(
         join(remote, "hooks", "post-receive"),
         '#!/bin/sh\nwhile read -r _old new ref; do echo "$ref $new" >> "$LAND_FIXTURE_STATE/pushed.log"; done\n',
@@ -452,14 +526,128 @@ export function fixture({ origin = false } = {}) {
     originRefs: () => git(directory, "--git-dir", remote, "for-each-ref", "--format=%(refname)"),
     slotFreesAfter: (attempts: number) =>
       writeFileSync(join(state, "slot-frees-after"), String(attempts)),
-    land: (env: Record<string, string> = {}, ...options: string[]) =>
-      spawnSync("bash", ["scripts/land", ...options, id], {
+    land(env: Record<string, string> = {}, ...options: string[]) {
+      return this.landBead(id, env, ...options);
+    },
+    landBead: (bead: string, env: Record<string, string> = {}, ...options: string[]) =>
+      spawnSync("bash", ["scripts/land", ...options, bead], {
         cwd: root,
         encoding: "utf8",
         env: { ...hermeticEnv(directory), ...env },
         timeout: landTimeout,
       }),
+    // Lands a bead beside others, without waiting for it.
+    async startLanding(bead: string, cwd = root) {
+      const child = spawn("bash", ["scripts/land", "--wait", bead], {
+        cwd,
+        env: { ...hermeticEnv(directory), SPI_LAND_POLL: "0.1", SPI_LAND_SLOT_TIMEOUT: "20" },
+        timeout: landTimeout,
+      });
+      let output = "";
+      child.stdout.on("data", (chunk) => (output += chunk));
+      child.stderr.on("data", (chunk) => (output += chunk));
+      const [status] = await once(child, "close");
+      return { status, output };
+    },
+    // From here CI answers for each commit: only those passed() names have a run, and those
+    // pushed to a land branch, which fails when the commit holds every path in red.
+    ciByCommit({ red = [], during = "" }: { red?: string[]; during?: string } = {}) {
+      mkdirSync(join(state, "ci"), { recursive: true });
+      if (red.length) writeFileSync(join(state, "ci/red-with"), `${red.join("\n")}\n`);
+      if (during) writeFileSync(join(state, "ci/during"), during);
+    },
+    passed(commit: string, from = branch) {
+      writeFileSync(
+        join(state, "ci", `${commit}.json`),
+        JSON.stringify([run("completed", "success", from)]),
+      );
+    },
+    // Another reviewed, CI-passed bead whose landing waits its turn, unless told otherwise. A
+    // landing removes the worktree of one kept in .worktrees.
+    queue(
+      name: string,
+      {
+        path = `${name}.md`,
+        contents = `${name}\n`,
+        message = `docs: write ${path}`,
+        review = {},
+        ci = true,
+        polledAgo = 0,
+        under = directory,
+      }: {
+        path?: string;
+        contents?: string;
+        message?: string;
+        review?: Record<string, string>;
+        ci?: boolean;
+        polledAgo?: number;
+        under?: string;
+      } = {},
+    ) {
+      const bead = `spicode-${name}`;
+      const cwd = join(under, name);
+      const file = join(state, "beads", `${bead}.json`);
+      const tickets = join(root, ".git/land-queue");
+      const ticket = join(tickets, `${1_766_600_000_000_000 + readdir(tickets).length}-${bead}`);
+      git(root, "worktree", "add", "--quiet", "-b", `bead/${bead}`, cwd, base);
+      const commit = (to: string, text: string, subject: string) => {
+        writeFileSync(join(cwd, to), text);
+        git(cwd, "add", to);
+        git(cwd, "commit", "--quiet", "-m", `${subject}\n\nBead: ${bead}`);
+        return git(cwd, "rev-parse", "HEAD");
+      };
+      const head = commit(path, contents, message);
+      mkdirSync(join(state, "beads"), { recursive: true });
+      const metadata = {
+        "build.provider": "anthropic",
+        "review.provider": "openai",
+        "review.verdict": "pass",
+        "review.head": head,
+        ...review,
+      };
+      writeFileSync(
+        file,
+        JSON.stringify({ id: bead, status: "in_progress", assignee, labels: [], metadata }),
+      );
+      if (ci) this.passed(head, `bead/${bead}`);
+      mkdirSync(tickets, { recursive: true });
+      writeFileSync(ticket, "");
+      backdate(ticket, polledAgo);
+      return {
+        id: bead,
+        cwd,
+        file,
+        head,
+        ticket,
+        commit,
+        waits: () => existsSync(ticket),
+        bead: (): Bead => JSON.parse(readFileSync(file, "utf8")),
+        update: (change: Partial<Bead>) =>
+          writeFileSync(
+            file,
+            JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...change }),
+          ),
+        branch: () => git(root, "rev-parse", `bead/${bead}`),
+      };
+    },
+    // The files each commit of main added since the template, oldest first.
+    history: () =>
+      git(root, "log", "--reverse", "--format=", "--name-only", `${base}..main`)
+        .split("\n")
+        .filter(Boolean),
+    state: (file: string) => join(state, file),
+    root,
   };
+}
+
+const readdir = (path: string) => (existsSync(path) ? readdirSync(path) : []);
+
+// Moves a file's time back, and returns it. Counted from the time the file has, because scripts
+// read the machine's clock and the shifted pass moves only this process's.
+export function backdate(file: string, milliseconds: number) {
+  const time = statSync(file).mtimeMs - milliseconds;
+  utimesSync(file, time / 1000, time / 1000);
+  return time;
 }
 
 // A bare repository outside every fixture, which no land run may touch.
@@ -487,14 +675,38 @@ export function withInheritedEnv<T>(variables: Record<string, string>, run: () =
 }
 
 export type Fixture = ReturnType<typeof fixture>;
+export type Rider = ReturnType<Fixture["queue"]>;
+
+// A reviewed bead CI passed, now behind a neighbour's landing, so its rebase needs a new run.
+export function behindMain(ci?: Parameters<Fixture["ciByCommit"]>[0]) {
+  const repo = fixture({ origin: true });
+  repo.recordPushes();
+  repo.write("main", "neighbour.md", "neighbour\n");
+  repo.git("push", "--quiet", "origin", "main");
+  repo.ciByCommit(ci);
+  const head = repo.write("bead", "self.md", "self\n");
+  repo.passed(head);
+  repo.review({
+    "build.provider": "anthropic",
+    "review.provider": "openai",
+    "review.verdict": "pass",
+    "review.head": head,
+  });
+  return { repo, head };
+}
+
+// Adds patterns to what git ignores in every checkout of the fixture.
+export const ignore = (repo: Fixture, ...patterns: string[]) =>
+  appendFileSync(join(repo.root, ".git/info/exclude"), `${patterns.join("\n")}\n`);
 type Result = ReturnType<Fixture["land"]>;
 
-export function expectRefused(repo: Fixture, result: Result, reason: string) {
+// A refusal at the last look comes after the landing was written down on the bead.
+export function expectRefused(repo: Fixture, result: Result, reason: string, written = false) {
   expect(result.error).toBeUndefined();
   expect(result.status, result.stdout + result.stderr).toBe(1);
   expect(result.stderr).toContain(reason);
   expect(repo.main()).toBe(repo.base);
-  expect(repo.calls("update")).toEqual([]);
+  expect(repo.calls("update")).toHaveLength(written ? 1 : 0);
   expect(repo.calls("close")).toEqual([]);
   expect(repo.bead().status).toBe("in_progress");
 }
@@ -505,7 +717,7 @@ export function expectLanded(repo: Fixture, result: Result, head: string) {
   expect(result.stdout).toContain("landed as");
   expect(repo.main()).toBe(head);
   expect(repo.bead().status).toBe("closed");
-  expect(repo.bead().metadata["land.sha"]).toBe(head);
+  expect(repo.bead().metadata).toMatchObject({ "land.sha": head, "land.from": head });
   expect(repo.calls("close")).toEqual([
     expect.stringMatching(
       new RegExp(`^close ${id} --actor ${assignee} --reason Landed [0-9a-f]+$`),

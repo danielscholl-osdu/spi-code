@@ -99,7 +99,7 @@ Two kinds of line need a capture or command instead of a test:
 - a line about how a place looks or reads (copy, markup, layout, spacing), which the reviewer judges from a capture compared with the design: write "reviewer's: <what you looked at and saw>". Don't add a test for it;
 - a line only a command can show, such as a lint warning gone: write the command and its output.
 
-A bead that touches non-test files under `apps/window/**` (excluding `*.test.*` and `*.test-helper.*`) waits for both package jobs on its branch run, about seven minutes in, before it hands off, and after each fix push. A red packaged smoke is fixed first — reproduce and verify the fix locally with `pnpm --filter @spi-code/desktop smoke` before pushing again. A fix never hides or removes what a gate measures (a glyph, a label, a state); if the gate cannot pass otherwise, stop and say so.
+A bead that touches non-test files under `apps/window/**` (excluding `*.test.*` and `*.test-helper.*`) waits for both package jobs on its branch run, about eight minutes in, before it hands off, and after each fix push. A red packaged smoke is fixed first — reproduce and verify the fix locally with `pnpm --filter @spi-code/desktop smoke` before pushing again. A fix never hides or removes what a gate measures (a glyph, a label, a state); if the gate cannot pass otherwise, stop and say so.
 
 Otherwise don't wait for CI before handing off; give the run id. The reviewer checks once: red blocks a pass, running is fine. Reviewers don't wait; `scripts/land --wait` still lands only a commit CI passed.
 
