@@ -265,6 +265,8 @@ export interface JobDetail {
   // Messages of failure-level annotations titled Environment; undefined while annotations are unread.
   environment?: string[];
   attempt?: number;
+  // Whether its log was read; absent when the log was never asked for.
+  log?: "read" | "failed";
 }
 
 // The fork workflows the sweep follows per repository.
@@ -299,8 +301,13 @@ export interface ForkRuns {
   mainJobsCut?: string[];
   // Jobs of the newest cascade run, read only when it failed.
   cascadeRunJobs?: Record<string, JobDetail[]>;
-  /** Latest failed Sync Upstream attempt, keyed by run id and attempt. */
+  /**
+   * Jobs of the latest failed Sync Upstream run and of each run a failing Sync Build status names,
+   * keyed by run id and its current attempt, so a run has one entry.
+   */
   syncRunJobs?: Record<string, JobDetail[]>;
+  /** Runs a failing Sync Build status names that are older than the `sync` list. */
+  syncBuildRuns?: RunFact[];
   // fork_integration's head, read only while the newest cascade run failed.
   integration?: { sha: string; at: string };
 }

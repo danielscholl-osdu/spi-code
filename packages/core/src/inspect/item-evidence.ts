@@ -4,6 +4,10 @@
 import { AREAS, type AreaName, type Facts } from "../facts.js";
 import type { Model } from "../model/index.js";
 import type { QueueItem } from "../model/queue.js";
+import { SYNC_BUILD } from "../model/workflow-failure.js";
+
+/** What an item says it lacks when a failed Sync Build's job or log was not read. */
+export const FAILED_JOB_LOG = "failed job log";
 
 /** The areas read by buildQueue and the item readings, excluding credentials and fleet discovery. */
 const SWEEP_AREAS = AREAS.filter((area) => area !== "fleet" && area !== "auth");
@@ -21,7 +25,8 @@ function evidenceOf(model: Model, item: QueueItem): ItemEvidence {
   const pr = item.kind === "gate1" ? line?.syncPr : item.kind === "gate2" ? line?.cascadePr : undefined;
   if (pr) {
     for (const failure of pr.failures) {
-      if (failure.cls === "UNREAD") notRead.push(`${failure.check} job`);
+      if (failure.unread) notRead.push(FAILED_JOB_LOG);
+      else if (failure.cls === "UNREAD") notRead.push(`${failure.check} job`);
     }
     // A sweep's lane occupancy does not confirm that the lanes have drained before a re-run.
     if (pr.failures.some((failure) => failure.cls === "ENV")) {
@@ -42,7 +47,9 @@ function evidenceOf(model: Model, item: QueueItem): ItemEvidence {
 
   if (line && pr && item.cls !== "TOOLCHAIN") {
     areas.add("github");
-    if (pr.failures.length > 0) areas.add("details");
+    // The sweep reads a Sync Build job with its run; every other failed check is a detail read.
+    if (pr.failures.some(({ check }) => check !== SYNC_BUILD)) areas.add("details");
+    if (pr.failures.some(({ check }) => check === SYNC_BUILD)) areas.add("runs");
     if (item.kind === "gate1") areas.add("upstream");
     // The briefing's blocker is the stack or lanes item that folded the environment failure.
     if (pr.failures.some((failure) => failure.cls === "ENV")) areas.add("lifecycle");

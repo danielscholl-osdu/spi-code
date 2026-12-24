@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ForkRuns, PastPrFact, PrFact, RunFact } from "../facts.js";
+import type { CheckFact, ForkRuns, JobDetail, PastPrFact, PrFact, RunFact } from "../facts.js";
 import { failedChecks } from "./checks.js";
 
 const FAILURES: ReadonlySet<string> = new Set(["failure", "timed_out", "startup_failure"]);
@@ -16,8 +16,25 @@ type WorkflowAttempt = Pick<RunFact, "createdAt" | "attempt" | "status" | "concl
 };
 
 /** The job and the commit status that build a sync PR's tree. */
-const SYNC_BUILD = "Sync Build";
+export const SYNC_BUILD = "Sync Build";
 const CASCADE_GUARD = "Check for active cascades";
+
+export const failedJob = ({ conclusion }: Pick<JobDetail, "conclusion">) => FAILURES.has(conclusion ?? "");
+
+/** Whether a failed job's cause is still to be read: its log failed to read, or was never asked for. */
+export const logUnread = ({ log, reason }: Pick<JobDetail, "log" | "reason">) =>
+  log === "failed" || (log === undefined && !reason);
+
+/** The Sync Build commit status among a sync PR's failing checks. */
+export const syncBuildStatus = (pr: PrFact): CheckFact | undefined =>
+  failedChecks(pr).find(({ name, posted }) => posted && name === SYNC_BUILD);
+
+/** The failed Sync Build job behind a posted status, in its run's current attempt. */
+export function syncBuildJob(runs: ForkRuns | undefined, check: CheckFact): JobDetail | undefined {
+  if (!check.posted || check.name !== SYNC_BUILD || check.runId === undefined) return undefined;
+  const attempt = Object.entries(runs?.syncRunJobs ?? {}).find(([key]) => key.startsWith(`${check.runId}#`));
+  return attempt?.[1].find((job) => job.name === SYNC_BUILD && failedJob(job));
+}
 
 /**
  * Whether a failed Sync Upstream run is the sync's own failure. It is not when the run stopped at
@@ -30,9 +47,7 @@ export function syncItselfFailed(
   open: PrFact | undefined,
   past: readonly PastPrFact[] | undefined,
 ): boolean {
-  const failed = (runs?.syncRunJobs?.[`${run.id}#${run.attempt}`] ?? []).filter(({ conclusion }) =>
-    FAILURES.has(conclusion ?? ""),
-  );
+  const failed = (runs?.syncRunJobs?.[`${run.id}#${run.attempt}`] ?? []).filter(failedJob);
   if (!failed.length) return true;
   if (failed.every(({ failedStep }) => failedStep === CASCADE_GUARD)) return false;
   if (!failed.every(({ name }) => name === SYNC_BUILD)) return true;

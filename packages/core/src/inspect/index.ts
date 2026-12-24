@@ -10,3 +10,4 @@ export * from "./step.js";
 export * from "./upstream-fork.js";
 export * from "./upstream-plan.js";
 export * from "./upstream-shared.js";
+export * from "./run-failure.js";

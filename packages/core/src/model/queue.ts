@@ -223,6 +223,12 @@ function failureLine(service: string, f: Failure, now: Date, context: CoreContex
   return parts.filter(Boolean).join(" · ");
 }
 
+/** The failure a PR's row and facts name: its own before the environment's or a policy check's. */
+export const shownFailure = (p: LinePr): Failure | undefined => realFailure(p) ?? p.failures[0];
+
+export const failurePath = ({ check, step }: Pick<Failure, "check" | "step">): string =>
+  step ? `${check} › ${step}` : check;
+
 function prFacts(p: LinePr, now: Date, context: CoreContext): Fact[] {
   const facts: Fact[] = [
     {
@@ -231,11 +237,11 @@ function prFacts(p: LinePr, now: Date, context: CoreContext): Fact[] {
       url: p.pr.url,
     },
   ];
-  const f = p.failures.find((x) => x.cls !== "POLICY" && x.cls !== "ENV") ?? p.failures[0];
+  const f = shownFailure(p);
   if (f) {
-    facts.push({ label: "check", value: f.step ? `${f.check} › ${f.step}` : f.check, url: f.url });
+    facts.push({ label: "check", value: failurePath(f), url: f.jobUrl ?? f.url });
     const raw = f.raw ?? f.reason;
-    if (raw) facts.push({ label: "reason", value: clip(raw, FACT_MAX) });
+    if (raw) facts.push({ label: f.fromStatus ? "status" : "reason", value: clip(raw, FACT_MAX) });
   }
   facts.push({ label: "head", value: short(p.pr.headSha) });
   if (p.pr.reviewDecision) {

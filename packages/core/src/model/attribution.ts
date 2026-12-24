@@ -1,10 +1,11 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CheckFact, JobDetail, PrFact } from "../facts.js";
+import type { CheckFact, ForkRuns, JobDetail, PrFact } from "../facts.js";
 import { type Judgement, judgeRun } from "../rollout.js";
 import { failedChecks } from "./checks.js";
 import { pullFailure, summarizeReason } from "./reason.js";
+import { logUnread, SYNC_BUILD, syncBuildJob } from "./workflow-failure.js";
 
 export type PrClass =
   | "sync"
@@ -75,6 +76,12 @@ export interface Failure {
   raw?: string;
   at: string;
   url?: string;
+  // The failed job's page, for a check whose own url is its run.
+  jobUrl?: string;
+  // The reason is the commit status's own text, not the job's.
+  fromStatus?: true;
+  // What a Sync Build failure was not read from: its job, or that job's log.
+  unread?: "job" | "log";
   hidden: boolean;
   // Its run's judgement: re-run once for the environment, or stop the line; undefined while unread.
   judgement?: Judgement;
@@ -107,6 +114,8 @@ export function attributeCheck(
   const said = detail?.reason ?? check.description;
   const reason = summarizeReason(said);
   const step = detail?.failedStep;
+  const syncBuild = check.posted && check.name === SYNC_BUILD;
+  const unread: Failure["unread"] = !syncBuild ? undefined : !detail ? "job" : logUnread(detail) ? "log" : undefined;
   const base = {
     repo: pr.repo,
     pr: pr.number,
@@ -118,9 +127,12 @@ export function attributeCheck(
     raw: said,
     at: check.completedAt ?? pr.updatedAt,
     url: check.url,
+    ...(syncBuild && detail ? { jobUrl: detail.url } : {}),
+    ...(said && !detail?.reason ? { fromStatus: true as const } : {}),
+    ...(unread ? { unread } : {}),
     hidden: false,
   };
-  const cls = check.posted ? "BUILD" : classOf(check.name, prClass, step, detail);
+  const cls = check.posted && !syncBuild ? "BUILD" : classOf(check.name, prClass, step, detail);
   return { ...base, cls, hidden: cls === "POLICY" && prClass === "dependabot" };
 }
 
@@ -140,7 +152,7 @@ export function classOf(
     return NETWORK_RE.test(text) ? "INFRA" : "TEST";
   }
   if (POLICY_CHECKS.test(name)) return "POLICY";
-  if (/Java Build/i.test(name)) {
+  if (/Java Build|^Sync Build$/i.test(name)) {
     if (!detail) return "UNREAD";
     if (TOOLCHAIN_RE.test(text) && (prClass === "sync" || prClass === "cascade")) {
       return "TOOLCHAIN";
@@ -154,10 +166,11 @@ export function classOf(
 export function prFailures(
   pr: PrFact,
   details: Record<string, JobDetail>,
+  forkRuns?: ForkRuns,
 ): { prClass: PrClass; failures: Failure[] } {
   const prClass = classifyPr(pr);
   const failed = failedChecks(pr);
-  const detail = (c: CheckFact) => details[`${pr.repo}#${c.id}`];
+  const detail = (c: CheckFact) => c.posted ? syncBuildJob(forkRuns, c) : details[`${pr.repo}#${c.id}`];
   const runs = new Map<number, Judgement | undefined>();
   for (const c of failed) {
     if (c.runId === undefined || runs.has(c.runId)) continue;

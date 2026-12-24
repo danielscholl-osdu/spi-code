@@ -9,8 +9,9 @@ import type { ForkRuns, OutsidePr, RunFact, WaitingRun } from "../facts.js";
 import type { Gh } from "../forge.js";
 import { errorText, pool } from "../util.js";
 
-const RUN_JQ =
-  "{total: .total_count, runs: [.workflow_runs[] | {id, name, path, event, status, conclusion, created_at, updated_at, head_branch, head_sha, display_title, html_url, run_attempt}]}";
+const RUN_FIELDS =
+  "{id, name, path, event, status, conclusion, created_at, updated_at, head_branch, head_sha, display_title, html_url, run_attempt}";
+const RUN_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS}]}`;
 
 export interface RawRun {
   id: number;
@@ -231,6 +232,17 @@ export async function readForkRuns(
     }
   });
   return { data, reads };
+}
+
+/** One run by id, for a status that names a run older than its workflow's list. */
+export async function readRun(gh: Gh, ctx: CoreContext, repo: string, id: number): Promise<Read<RunFact | undefined>> {
+  const path = `repos/${repo}/actions/runs/${id}`;
+  const read = record(ctx, "github", path);
+  try {
+    return { data: toRun(await gh.rest<RawRun>(path, RUN_FIELDS)), reads: [read] };
+  } catch (error) {
+    return { data: undefined, reads: [{ ...read, failure: errorText(error) }] };
+  }
 }
 
 export type PrFiles = Pick<OutsidePr, "files" | "changedFiles" | "additions" | "deletions">;

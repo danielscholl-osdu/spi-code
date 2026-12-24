@@ -467,6 +467,23 @@ describe("a Borrow 401 on the fork's own image", () => {
   });
 });
 
+test.each(["Java Build", "Sync Build"])(
+  "%s on a sync PR is classed by its job's reason",
+  (name) => {
+    const cls = (reason?: string) => {
+      const job = { id: 1, name, status: "completed", url: "", steps: [], failedStep: "Build" };
+      return classOf(name, "sync", "Build", { ...job, ...(reason ? { reason } : {}) });
+    };
+    expect(cls("RequireJavaVersion: JDK 17.0.20-1 is outside the allowed range [25,)")).toBe(
+      "TOOLCHAIN",
+    );
+    expect(cls("Connect to repo.example.com:443 failed: Connection refused")).toBe("INFRA");
+    expect(cls("Compilation failure")).toBe("BUILD");
+    expect(cls()).toBe("BUILD");
+    expect(classOf(name, "sync", undefined, undefined)).toBe("UNREAD");
+  },
+);
+
 // The shape of a Validation push that ran no build: crs-conversion's init push, 13 October.
 function skippedRun(
   f: ReturnType<typeof fixtureFacts>,

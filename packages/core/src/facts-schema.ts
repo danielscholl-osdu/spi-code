@@ -245,6 +245,7 @@ const jobDetail = z.object({
   reason: z.string().optional(),
   environment: strings.optional(),
   attempt: z.number().optional(),
+  log: z.enum(["read", "failed"]).optional(),
 });
 
 const jobsByRun = z.record(z.string(), z.array(jobDetail));
@@ -271,6 +272,7 @@ const forkRuns = z.object({
   mainJobsCut: z.array(z.string()).optional(),
   cascadeRunJobs: jobsByRun.optional(),
   syncRunJobs: jobsByRun.optional(),
+  syncBuildRuns: z.array(runFact).optional(),
   integration: commitAt.optional(),
 });
 

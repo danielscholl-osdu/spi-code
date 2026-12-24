@@ -11,6 +11,7 @@ import type { ReadRecord } from "../evidence/index.js";
 import type { JobDetail, LifecycleRun, RunFact } from "../facts.js";
 import type { Gh } from "../forge.js";
 import { type Annotation, reasonFromAnnotations, reasonFromLog } from "../model/reason.js";
+import { failedJob, logUnread, SYNC_BUILD } from "../model/workflow-failure.js";
 import { ENVIRONMENT_TITLE } from "../rollout.js";
 import { clip, errorText, pool } from "../util.js";
 import { parseDeclaration } from "./github-parse.js";
@@ -40,6 +41,7 @@ export const jobSchema = z.strictObject({
   startedAt: time.optional(), completedAt: time.optional(), url: z.string(),
   steps: z.array(stepSchema), failedStep: z.string().optional(), reason: z.string().optional(),
   environment: z.array(z.string()).optional(), attempt: z.int().positive().optional(),
+  log: z.enum(["read", "failed"]).optional(),
 });
 const recordSchema = z.strictObject({
   source: z.string(), object: z.string(), observedAt: time,
@@ -156,13 +158,12 @@ function toJob(j: RawJob): JobDetail {
     ...(j.run_attempt ? { attempt: j.run_attempt } : {}),
   };
 }
-const FAILED: readonly string[] = Object.freeze(["failure", "timed_out", "startup_failure"]);
 // Bound parsing's extra line arrays, not the download: gh.text already holds the whole log.
 export const JOB_LOG_LIMIT = 4 * 1024 * 1024;
 
 async function explain(gh: Gh, repo: string, job: JobDetail, readLog: boolean, ctx: CoreContext) {
   const reads: ReadRecord[] = [];
-  if (!FAILED.includes(job.conclusion ?? "")) return reads;
+  if (!failedJob(job)) return reads;
   const path = `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`;
   const annotations = await observe(ctx, reads, path, () =>
     gh.pages<Annotation>(path, ".[] | {level: .annotation_level, title, message}"));
@@ -179,6 +180,7 @@ async function readJobLog(gh: Gh, repo: string, job: JobDetail, ctx: CoreContext
   const reads: ReadRecord[] = [];
   const logPath = `repos/${repo}/actions/jobs/${job.id}/logs`;
   const log = await observe(ctx, reads, logPath, () => gh.text(logPath));
+  job.log = log === undefined ? "failed" : "read";
   if (log !== undefined) {
     const text = log.slice(-JOB_LOG_LIMIT);
     if (text.length < log.length) {
@@ -247,6 +249,21 @@ export function jobsReadWhole(reads: readonly ReadRecord[], repo: string, run: P
     r.failure === undefined && r.retainedFrom === undefined && r.completeness.kind === "complete");
 }
 
+/** Reads one completed attempt's jobs with each failed job's reason, once: a settled read is kept. */
+export async function readFailedRun(
+  gh: Gh, state: DetailCache, repo: string, run: Pick<RunFact, "id" | "attempt">, ctx: CoreContext,
+  previous: LifecycleRead<JobDetail[]> | undefined,
+): Promise<{ jobs: LifecycleRead<JobDetail[]> | undefined; cache: DetailCache; reads: ReadRecord[] }> {
+  const kept = previous && jobsReadWhole(previous.reads, repo, run) ? previous : undefined;
+  if (kept && settledJobReads(kept.reads) && !kept.data.some((job) => failedJob(job) && logUnread(job))) {
+    return { jobs: kept, cache: state, reads: kept.reads };
+  }
+  const { data, cache, reads } = await readRunJobs(gh, state, repo, run, ctx, previous);
+  const jobs = data && jobsReadWhole(reads, repo, run)
+    ? { data, reads: reads.filter((r) => r.source !== "persist") } : kept;
+  return { jobs, cache, reads };
+}
+
 export async function readRunJobs(
   gh: Gh, state: unknown, repo: string, run: Pick<RunFact, "id" | "attempt">, ctx: CoreContext,
   previous?: LifecycleRead<JobDetail[]>,
@@ -293,7 +310,7 @@ export async function readRunJobs(
       put(cache, repo, kept, [...listing.filter((r) => r.source !== "persist"), ...explanation]);
       return { data: kept, reads: explanation };
     }
-    const explanation = await explain(gh, repo, job, false, ctx);
+    const explanation = await explain(gh, repo, job, job.name === SYNC_BUILD, ctx);
     put(cache, repo, job, [...listing.filter((r) => r.source !== "persist"), ...explanation]);
     return { data: job, reads: explanation };
   });

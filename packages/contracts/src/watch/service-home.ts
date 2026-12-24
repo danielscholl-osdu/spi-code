@@ -47,12 +47,12 @@ const OverviewRowSchema = z.strictObject({
   age: z.string().optional(),
   /** What a Can wait PR needs before it can merge. */
   gate: z.string().optional(),
-  /** A failed run's workflow › job › step, a short reason and core's verdict word. */
+  /** A failed run's or check's path to its step, a short reason, and a red Main's verdict word. */
   failure: z
     .strictObject({
       path: z.string(),
       reason: z.string().optional(),
-      verdict: z.string(),
+      verdict: z.string().optional(),
     })
     .optional(),
   /** The failed attempt's failed jobs, for the opened row. */

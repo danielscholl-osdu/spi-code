@@ -98,9 +98,14 @@ function haltNext(item: QueueItem, listed: readonly ListedEntry[]): string {
 }
 
 function failureNext(item: QueueItem, voice: Voice): string {
-  const check = fact(item, "check");
-  const reason = fact(item, "reason") ?? "";
-  switch (item.cls) {
+  return failedCheckNext(item.cls, fact(item, "check"), fact(item, "reason"), voice);
+}
+
+/** What to do about a failed check or job, from its class and the reason that was read, if any. */
+export function failedCheckNext(
+  cls: QueueItem["cls"], check: string | undefined, reason = "", voice: Voice = APP_VOICE,
+): string {
+  switch (cls) {
     case "TOOLCHAIN": {
       const want = /allowed range \[(\d+)/.exec(reason)?.[1];
       return want
@@ -116,7 +121,7 @@ function failureNext(item: QueueItem, voice: Voice): string {
     case "INFRA":
       return `Re-run ${check ?? "the check"} on GitHub; it failed on the network, not the code`;
     case "ACCESS": {
-      const pull = pullFailure(fact(item, "reason") ?? "");
+      const pull = pullFailure(reason);
       return pull
         ? `The fork's own image ${pull.image} cannot be pulled (${pull.code}); the stack is not the cause`
         : "The fork's own image cannot be pulled; the stack is not the cause";
@@ -126,7 +131,7 @@ function failureNext(item: QueueItem, voice: Voice): string {
     case "CONFLICT":
       return "Resolve the conflict named in the issue on the fork, then dispatch the cascade";
     default:
-      return `Open the failed job${check ? ` (${check})` : ""}; the reason is in the cause above`;
+      return `Open the failed job${check ? ` (${check})` : ""}; ${reason ? "the reason is in the cause above" : "no reason was read"}`;
   }
 }
 

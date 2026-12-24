@@ -496,9 +496,7 @@
         "forks": ["entitlements"],
         "cause": "Release PR #89 fails 📊 Code Coverage.",
         "effect": "Nothing else waits on it.",
-        "steps": [
-          "Open the failed job (📊 Code Coverage, step Setup Maven); the reason is in the cause above."
-        ],
+        "steps": ["Open the failed job (📊 Code Coverage, step Setup Maven); no reason was read."],
         "age": "16d",
         "members": [
           {
@@ -517,7 +515,7 @@
             "cause": "Release PR #89 fails 📊 Code Coverage.",
             "effect": "Nothing else waits on it.",
             "steps": [
-              "Open the failed job (📊 Code Coverage, step Setup Maven); the reason is in the cause above."
+              "Open the failed job (📊 Code Coverage, step Setup Maven); no reason was read."
             ],
             "evidence": {
               "areas": [
@@ -2121,7 +2119,7 @@
         "sub": "16d",
         "cause": "Release PR #89 fails 📊 Code Coverage.",
         "effect": "Nothing else waits on it.",
-        "next": "Open the failed job (📊 Code Coverage › Setup Maven); the reason is in the cause above.",
+        "next": "Open the failed job (📊 Code Coverage › Setup Maven); no reason was read.",
         "verb": "Investigate",
         "evidence": [
           {
@@ -10083,7 +10081,7 @@
             "sub": "16d",
             "cause": "Release PR #89 fails 📊 Code Coverage.",
             "effect": "Nothing else waits on it.",
-            "next": "Open the failed job (📊 Code Coverage › Setup Maven); the reason is in the cause above.",
+            "next": "Open the failed job (📊 Code Coverage › Setup Maven); no reason was read.",
             "verb": "Investigate",
             "evidence": [
               {
@@ -10639,7 +10637,7 @@
             "sub": "16d",
             "cause": "Release PR #89 fails 📊 Code Coverage.",
             "effect": "Nothing else waits on it.",
-            "next": "Open the failed job (📊 Code Coverage › Setup Maven); the reason is in the cause above.",
+            "next": "Open the failed job (📊 Code Coverage › Setup Maven); no reason was read.",
             "verb": "Investigate",
             "evidence": [
               {
@@ -10807,7 +10805,7 @@
             "sub": "16d",
             "cause": "Release PR #89 fails 📊 Code Coverage.",
             "effect": "Nothing else waits on it.",
-            "next": "Open the failed job (📊 Code Coverage › Setup Maven); the reason is in the cause above.",
+            "next": "Open the failed job (📊 Code Coverage › Setup Maven); no reason was read.",
             "verb": "Investigate",
             "evidence": [
               {
@@ -16191,7 +16189,7 @@
             "cause": "",
             "effect": "Nothing else waits on it.",
             "steps": [
-              "Open the failed job (📊 Code Coverage, step Setup Maven); the reason is in the cause above."
+              "Open the failed job (📊 Code Coverage, step Setup Maven); no reason was read."
             ],
             "links": [
               {
@@ -16207,7 +16205,7 @@
             ],
             "since": "2026-10-20T18:45:39Z",
             "age": "16d",
-            "next": "Open the failed job (📊 Code Coverage, step Setup Maven); the reason is in the cause above."
+            "next": "Open the failed job (📊 Code Coverage, step Setup Maven); no reason was read."
           },
           {
             "id": "rollout:entitlements",

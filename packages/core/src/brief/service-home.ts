@@ -10,7 +10,7 @@ import { cascadeMonitor } from "../model/cascade-monitor.js";
 import { prVerdict } from "../model/checks.js";
 import type { Model } from "../model/index.js";
 import type { LineModel, StationId } from "../model/lines.js";
-import type { QueueItem } from "../model/queue.js";
+import { failurePath, type QueueItem, shownFailure } from "../model/queue.js";
 import { failedJobs, type RerunJudgement, SUMMARY_JOB } from "../model/rerun-rule.js";
 import { compareVersions } from "../model/releases.js";
 import { prSubstate, stationSubstateOf } from "../model/substate.js";
@@ -99,6 +99,7 @@ function overviewOf(input: HomeInput, line: LineModel, flights: readonly TodayFl
         ...(member.since ? { since: member.since } : {}),
         ...(next ? { next } : {}),
         ...(main?.kind === "main" && main.rerun ? failedRun(input, line, main.rerun, main.folded, [...links.values()]) : {}),
+        ...(main?.kind === "gate1" ? failedSyncPr(line) : {}),
       });
     }
   }
@@ -141,6 +142,14 @@ function overviewOf(input: HomeInput, line: LineModel, flights: readonly TodayFl
       const since = age(row.since, input.now);
       return since ? { ...row, age: since } : row;
     });
+}
+
+// A sync PR's row names the failed job and its reason only once the job was read.
+function failedSyncPr({ syncPr }: LineModel): Pick<ServiceHomeRow, "failure"> {
+  const failure = syncPr && shownFailure(syncPr);
+  if (!failure || failure.cls === "UNREAD") return {};
+  const reason = failure.fromStatus ? undefined : failure.reason;
+  return { failure: { path: failurePath(failure), ...(reason ? { reason } : {}) } };
 }
 
 // The red Main row: its failed attempt is the pill, its cause names the job, and a proven fold its evidence.

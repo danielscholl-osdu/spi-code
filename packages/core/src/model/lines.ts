@@ -310,7 +310,7 @@ export function buildLine(input: {
     radar,
     now,
   } = input;
-  const prs: LinePr[] = (repo?.prs ?? []).map((pr) => ({ pr, ...prFailures(pr, details) }));
+  const prs: LinePr[] = (repo?.prs ?? []).map((pr) => ({ pr, ...prFailures(pr, details, runs) }));
   const pick = (cls: PrClass) => prs.find((p) => p.prClass === cls);
   const syncPr = pick("sync");
   const cascadePr = pick("cascade");

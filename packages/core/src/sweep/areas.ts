@@ -6,11 +6,11 @@ import type { z } from "zod";
 import { type FleetFileReader, type FleetFiles, type FleetView, fleetView, readFleet } from "../collect/fleet.js";
 import { parseGithub } from "../collect/github-parse.js";
 import { CLOSED_ISSUE_PAGE, GITHUB_LIST_SOURCE, githubListKey, readGithub } from "../collect/github-read.js";
-import { jobsKey, settledJobReads, readJob, readLifecycle, readRunJobs } from "../collect/lifecycle.js";
+import { jobsKey, settledJobReads, readFailedRun, readJob, readLifecycle, readRunJobs } from "../collect/lifecycle.js";
 import { readMainRepair } from "../collect/main-repair.js";
 import { readRadar } from "../collect/radar.js";
 import { ReleaseReader } from "../collect/releases.js";
-import { readApprovals, readForkRuns } from "../collect/runs.js";
+import { readApprovals, readForkRuns, readRun } from "../collect/runs.js";
 import { readSecurity } from "../collect/security.js";
 import { readServiceRuns } from "../collect/service-runs.js";
 import { readTemplate } from "../collect/template.js";
@@ -29,7 +29,7 @@ import type { AreaName, Facts, GithubFacts, GithubList, GithubLists, JobDetail, 
 import { ForgeError, Gh, Glab, GraphqlBudget, THROTTLE_WAIT_ALLOWANCE_MS } from "../forge.js";
 import { failedChecks, javaBuilt } from "../model/checks.js";
 import { currentValidation } from "../model/rollout-stop.js";
-import { workflowFailure } from "../model/workflow-failure.js";
+import { syncBuildStatus, workflowFailure, workflowRunFailed } from "../model/workflow-failure.js";
 import { errorText } from "../util.js";
 import { branchObject, isMergeRequestListObject, upstreamBranch } from "../upstream/branch.js";
 import { type CollectorCache, cacheSchema, emptyCache, pruneCache } from "./cache.js";
@@ -327,28 +327,50 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       if (repair.proof) entry.mainRepair = repair.proof;
       result.reads.push(...repair.reads);
       const cut = new Set<string>();
-      const readJobs = async (run: typeof entry.main[number], listingOnly = false) => {
+      const readJobs = async (run: typeof entry.main[number]) => {
         const key = jobsKey(run);
         const known = cache.lifecycle.runJobs[key];
         if (known && settledJobReads(known.reads)) {
           result.reads.push(...known.reads);
           return known.data;
         }
-        const jobs = await readRunJobs(gh, cache.details, repo, run, ctx, known, listingOnly);
+        const jobs = await readRunJobs(gh, cache.details, repo, run, ctx, known);
         cache.details = jobs.cache;
         result.reads.push(...jobs.reads);
         const listing = jobs.reads.filter((r) => r.object.includes(`/runs/${run.id}/attempts/${run.attempt}/jobs`));
-        if (!listingOnly && (listing.length === 0 || listing.some((r) => r.failure || r.completeness.kind !== "complete")))
+        if (listing.length === 0 || listing.some((r) => r.failure || r.completeness.kind !== "complete"))
           cut.add(key);
         if (jobs.data) cache.lifecycle.runJobs[key] = { data: jobs.data, reads: jobs.reads };
-        return listingOnly && !settledJobReads(jobs.reads) ? undefined : jobs.data;
+        return jobs.data;
       };
       delete entry.syncRunJobs;
+      delete entry.syncBuildRuns;
       const failedSync = workflowFailure(entry.sync);
-      if (failedSync) {
-        const jobs = await readJobs(failedSync, true);
-        if (jobs) entry.syncRunJobs = { [jobsKey(failedSync)]: jobs };
+      const failedSyncs = new Map(failedSync ? [[failedSync.id, failedSync]] : []);
+      for (const pr of facts.github.data?.repos[repo]?.prs ?? []) {
+        const id = syncBuildStatus(pr)?.runId;
+        if (id === undefined || failedSyncs.has(id)) continue;
+        let run = entry.sync.find((listed) => listed.id === id);
+        if (!run) {
+          const older = await readRun(gh, ctx, repo, id);
+          result.reads.push(...older.reads);
+          run = older.data;
+          if (run) entry.syncBuildRuns = [...entry.syncBuildRuns ?? [], run];
+        }
+        if (run && workflowRunFailed(run)) failedSyncs.set(id, run);
       }
+      const syncRunJobs: Record<string, JobDetail[]> = {};
+      for (const run of failedSyncs.values()) {
+        const key = jobsKey(run);
+        const { jobs, cache: details, reads: jobReads } =
+          await readFailedRun(gh, cache.details, repo, run, ctx, cache.lifecycle.runJobs[key]);
+        cache.details = details;
+        result.reads.push(...jobReads);
+        if (!jobs) continue;
+        cache.lifecycle.runJobs[key] = jobs;
+        syncRunJobs[key] = jobs.data;
+      }
+      if (Object.keys(syncRunJobs).length) entry.syncRunJobs = syncRunJobs;
       entry.mainRunJobs = {};
       const newest = entry.main[0];
       if (newest && newest.status !== "completed" && newest.attempt > 1) {

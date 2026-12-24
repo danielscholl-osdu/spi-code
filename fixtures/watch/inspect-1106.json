@@ -321,7 +321,7 @@
     "class": "BUILD",
     "cause": "Release PR #89 fails 📊 Code Coverage.",
     "effect": "Nothing else waits on it.",
-    "next": "Open the failed job (📊 Code Coverage › Setup Maven); the reason is in the cause above.",
+    "next": "Open the failed job (📊 Code Coverage › Setup Maven); no reason was read.",
     "why": "Pull request: #89 · chore: release 1.2.2 · opened 2026-10-20T18:45:39.000Z; Failed check: 📊 Code Coverage › Setup Maven; Head: 37da05a",
     "evidence": [],
     "notRead": [],

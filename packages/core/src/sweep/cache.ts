@@ -66,7 +66,8 @@ export function pruneCache(facts: Facts, cache: CollectorCache, ctx: CoreContext
       if (entry.mainRunJobs?.[run.id] || entry.cascadeRunJobs?.[run.id]) runs.add(jobsKey(run));
     }
     for (const key of Object.keys(entry.syncRunJobs ?? {})) runs.add(key);
-    for (const jobs of [...Object.values(entry.mainRunJobs ?? {}), ...Object.values(entry.cascadeRunJobs ?? {})])
+    for (const jobs of [...Object.values(entry.mainRunJobs ?? {}), ...Object.values(entry.cascadeRunJobs ?? {}),
+      ...Object.values(entry.syncRunJobs ?? {})])
       for (const job of jobs) details.add(`${repo}#${job.id}`);
   }
   for (const key of Object.keys(cache.details)) if (!details.has(key)) delete cache.details[key];

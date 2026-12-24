@@ -603,7 +603,7 @@ function causeOf(item: QueueItem): string {
     return `Upstream changed ${fact(item, "tree") ?? "fork-owned code"} since the seed, and no fork PR cites the MR.`;
   }
   if (item.words) return item.words.cause;
-  const reason = fact(item, "reason") ?? fact(item, "why");
+  const reason = fact(item, "reason") ?? fact(item, "why") ?? fact(item, "status");
   return sentence(reason ?? item.text);
 }
 

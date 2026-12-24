@@ -25,7 +25,9 @@ import type { ExecOutput } from "../../src/exec/port.js";
 import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
+import { itemEvidence } from "../../src/inspect/item-evidence.js";
 import { buildModel } from "../../src/model/index.js";
+import { nextText } from "../../src/model/next.js";
 import { programListRead } from "../../src/model/read-freshness.js";
 import { detailsRead, prEvidence } from "../../src/model/rollout-stop.js";
 import { createSweeper } from "../../src/sweep/areas.js";
@@ -2066,6 +2068,299 @@ test("a main run re-running reads its failed attempt's jobs, and a cut listing i
     "Deploy and Test",
   ]);
   expect(runs()?.mainJobsCut).toBeUndefined();
+});
+
+const LOG_NOISE = "unrelated log line";
+const mavenLog = (error: string) =>
+  [
+    `##[group]${LOG_NOISE}`,
+    "\u001b[1;31m[ERROR]\u001b[m Failed to execute goal com.example:rules-plugin:enforce (rules) on project unit: failed",
+    `[\u001b[1;31mERROR\u001b[m] \t${error}`,
+    "[ERROR] -> [Help 1]",
+    "##[error]Process completed with exit code 1.",
+    `Cleaning up: ${LOG_NOISE}`,
+  ]
+    .map((line, k) => `2026-10-13T00:06:${10 + k}.1684330Z ${line}`)
+    .join("\r\n");
+const DESCRIPTOR = "Failed to read artifact descriptor for com.example:build-rules:jar:1.0.0";
+
+/** A fork whose sync PR carries a failing Sync Build status from run 41, as GitHub answers it. */
+function syncBuildHarness() {
+  const h = harness();
+  const repo = "owner/partition";
+  const url = `https://github.com/${repo}`;
+  const state = {
+    attempt: 2,
+    status: "completed",
+    listed: true,
+    log: mavenLog(DESCRIPTOR) as string | undefined,
+    listing: true,
+    build: "failure",
+  };
+  const asked: string[] = [];
+  const run = (id: number, conclusion: string | null, day: number, attempt = 1) => ({
+    id,
+    name: "Sync Upstream",
+    path: ".github/workflows/sync.yml",
+    event: "schedule",
+    status: conclusion === null ? "in_progress" : "completed",
+    conclusion,
+    created_at: `2026-10-${day}T00:04:31Z`,
+    updated_at: `2026-10-${day}T00:06:31Z`,
+    head_branch: "main",
+    head_sha: "b".repeat(40),
+    display_title: "Sync Upstream",
+    html_url: `${url}/actions/runs/${id}`,
+    run_attempt: attempt,
+  });
+  const failed = () => run(41, state.status === "completed" ? "failure" : null, 12, state.attempt);
+  const step = (conclusion: string) => ({
+    number: 7,
+    name: "Build",
+    status: "completed",
+    conclusion,
+    started_at: START,
+    completed_at: START,
+  });
+  const job = (id: number, name: string, conclusion: string) => ({
+    id: id + state.attempt * 100,
+    name,
+    status: "completed",
+    conclusion,
+    started_at: START,
+    completed_at: START,
+    html_url: `${url}/actions/runs/41/job/${id + state.attempt * 100}`,
+    steps: name === "Sync Build" ? [step(conclusion)] : [],
+    run_attempt: state.attempt,
+  });
+  const json = (data: unknown) => ({ stdout: JSON.stringify(data), stderr: "", exit: 0 });
+  h.setRoute((cmd, args) => {
+    const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+    if (cmd === "gh" && query.includes("r_fork0:"))
+      return json({
+        data: {
+          r_fork0: {
+            nameWithOwner: repo,
+            url,
+            pullRequests: {
+              totalCount: 1,
+              nodes: [
+                {
+                  number: 126,
+                  title: "Sync with upstream",
+                  url: `${url}/pull/126`,
+                  createdAt: "2026-10-12T00:04:58Z",
+                  updatedAt: "2026-10-12T00:06:58Z",
+                  isDraft: false,
+                  headRefName: "sync/upstream-20261012-000452",
+                  baseRefName: "fork_upstream",
+                  headRefOid: "a".repeat(40),
+                  commits: {
+                    nodes: [
+                      {
+                        commit: {
+                          oid: "a".repeat(40),
+                          statusCheckRollup: {
+                            contexts: {
+                              totalCount: 1,
+                              nodes: [
+                                {
+                                  __typename: "StatusContext",
+                                  context: "Sync Build",
+                                  state: "FAILURE",
+                                  targetUrl: `${url}/actions/runs/41`,
+                                  description: "Generated upstream tree failed to build",
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          spicodeBudget: { cost: 1, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" },
+        },
+      });
+    const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
+    if (path.startsWith(`repos/${repo}/actions/workflows/sync.yml/runs`)) {
+      const runs = [run(42, "success", 13), ...(state.listed ? [failed()] : [])];
+      return json({ total: runs.length, runs });
+    }
+    if (/\/runs\/41(\/|$)|\/check-runs\/|\/logs$/.test(path)) asked.push(path);
+    if (path === `repos/${repo}/actions/runs/41`) return json(failed());
+    if (path.includes("/runs/41/attempts/"))
+      return state.listing
+        ? json({
+            total: 3,
+            jobs: [
+              job(1, "sync", "success"),
+              job(2, "Sync Build", state.build),
+              job(3, "Report Sync Build", "success"),
+            ],
+          })
+        : { stdout: "", stderr: "HTTP 502", exit: 1 };
+    if (path.includes("/annotations"))
+      return json({
+        level: "failure",
+        title: "",
+        message: "Process completed with exit code 1.",
+      });
+    if (path.endsWith("/logs"))
+      return state.log === undefined
+        ? { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 }
+        : { stdout: state.log, stderr: "", exit: 0 };
+  });
+  const sweeper = createSweeper(h.options);
+  return {
+    h,
+    sweeper,
+    state,
+    async sweep() {
+      asked.length = 0;
+      await sweeper.sweep();
+      const line = sweeper.model.lines[0];
+      const item = sweeper.model.queue.items.find(({ kind }) => kind === "gate1");
+      if (!line || !item) throw new Error("the sync PR has no queue item");
+      return {
+        asked: asked.map((path) => path.replace(`repos/${repo}/`, "")),
+        failure: line.syncPr?.failures[0],
+        item,
+        next: nextText(item),
+        notRead: itemEvidence(sweeper.model, [item.id]).notRead,
+        runs: sweeper.facts.runs.data?.[repo],
+      };
+    },
+  };
+}
+
+describe("a Sync Build status on a sync PR", () => {
+  test("takes its job, step and reason from the run it names, though a later sync passed", async () => {
+    const { h, sweeper, sweep } = syncBuildHarness();
+    const first = await sweep();
+    expect(first.failure).toMatchObject({
+      check: "Sync Build",
+      step: "Build",
+      reason: DESCRIPTOR,
+      cls: "BUILD",
+      jobUrl: "https://github.com/owner/partition/actions/runs/41/job/202",
+    });
+    expect(Object.keys(first.runs?.syncRunJobs ?? {})).toEqual(["41#2"]);
+    expect(first.item.text).toBe(`sync PR #126 fails Sync Build: ${DESCRIPTOR}`);
+    expect(first.item.cause).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ label: "check", value: "Sync Build › Build" }),
+        { label: "reason", value: DESCRIPTOR },
+      ]),
+    );
+    expect(first.next).toBe(
+      "Open the failed job (Sync Build › Build); the reason is in the cause above",
+    );
+    expect(first.notRead).toEqual([]);
+    expect(first.asked).toEqual([
+      "actions/runs/41/attempts/2/jobs?per_page=100&page=1",
+      "check-runs/202/annotations?per_page=100",
+      "actions/jobs/202/logs",
+    ]);
+
+    expect((await sweep()).asked).toEqual([]);
+    const stored = JSON.stringify(await h.options.persist.load());
+    expect(stored).toContain(DESCRIPTOR);
+    expect(stored).not.toContain(LOG_NOISE);
+    expect(stored).not.toContain("rules-plugin");
+
+    const replay = createSweeper({
+      ...h.options,
+      exec: new ReplayExec(h.log.join("")),
+      persist: { load: async () => undefined, save: async () => {} },
+    });
+    await replay.sweep();
+    expect(replay.facts.runs.data).toEqual(sweeper.facts.runs.data);
+  });
+
+  test("follows the run to its current attempt, and says nothing of one still running", async () => {
+    const { state, sweep } = syncBuildHarness();
+    await sweep();
+    Object.assign(state, { attempt: 3, status: "in_progress" });
+    const running = await sweep();
+    expect(running.asked).toEqual([]);
+    expect(running.failure).toMatchObject({ cls: "UNREAD", unread: "job", fromStatus: true });
+    expect(running.notRead).toEqual(["failed job log"]);
+
+    Object.assign(state, { status: "completed", log: mavenLog("Could not resolve com.example:b") });
+    const third = await sweep();
+    expect(third.failure?.reason).toBe("Could not resolve com.example:b");
+    expect(Object.keys(third.runs?.syncRunJobs ?? {})).toEqual(["41#3"]);
+  });
+
+  test("reads a run older than the sync list by its id", async () => {
+    const { state, sweep } = syncBuildHarness();
+    state.listed = false;
+    const { failure, runs, asked } = await sweep();
+    expect(asked[0]).toBe("actions/runs/41");
+    expect(failure).toMatchObject({ step: "Build", reason: DESCRIPTOR });
+    expect(runs?.sync.map(({ id }) => id)).toEqual([42]);
+    expect(runs?.syncBuildRuns?.map(({ id, attempt }) => [id, attempt])).toEqual([[41, 2]]);
+    expect((await sweep()).asked).toEqual(["actions/runs/41"]);
+  });
+
+  test("says the log was not read when it cannot be, keeps the job, and asks again", async () => {
+    const { state, sweep } = syncBuildHarness();
+    state.log = undefined;
+    const lost = await sweep();
+    expect(lost.failure).toMatchObject({ step: "Build", unread: "log", fromStatus: true });
+    expect(lost.item.cause.some(({ label }) => label === "reason")).toBe(false);
+    expect(lost.next).toBe("Open the failed job (Sync Build › Build); no reason was read");
+    expect(lost.notRead).toEqual(["failed job log"]);
+
+    state.listing = false;
+    expect((await sweep()).failure).toMatchObject({ step: "Build", unread: "log" });
+
+    Object.assign(state, { listing: true, log: mavenLog(DESCRIPTOR) });
+    const found = await sweep();
+    expect(found.failure?.reason).toBe(DESCRIPTOR);
+    expect(found.failure).not.toHaveProperty("unread");
+  });
+
+  test("a log with no reason in it was still read", async () => {
+    const { state, sweep } = syncBuildHarness();
+    state.log = LOG_NOISE;
+    const { failure, next, notRead } = await sweep();
+    expect(failure).not.toHaveProperty("unread");
+    expect([next, notRead]).toEqual([
+      "Open the failed job (Sync Build › Build); no reason was read",
+      [],
+    ]);
+  });
+
+  test("claims no reason when its jobs cannot be listed or the attempt's build passed", async () => {
+    const { state, sweep } = syncBuildHarness();
+    state.listing = false;
+    const unlisted = await sweep();
+    expect(unlisted.runs?.syncRunJobs).toBeUndefined();
+    expect(unlisted.notRead).toEqual(["failed job log"]);
+    Object.assign(state, { listing: true, build: "success" });
+    expect((await sweep()).failure).toMatchObject({ cls: "UNREAD", unread: "job" });
+  });
+
+  test("reads the log of a job list an earlier version saved without one", async () => {
+    const { sweeper, sweep } = syncBuildHarness();
+    await sweep();
+    const kept = sweeper.cache.lifecycle.runJobs["41#2"];
+    if (!kept) throw new Error("the run's jobs are cached");
+    for (const job of kept.data) {
+      delete job.log;
+      delete job.reason;
+    }
+    kept.reads = kept.reads.filter(({ object }) => object.includes("/jobs?"));
+    sweeper.cache.details = {};
+    const { failure, asked } = await sweep();
+    expect(failure?.reason).toBe(DESCRIPTOR);
+    expect(asked.at(-1)).toBe("actions/jobs/202/logs");
+  });
 });
 
 const githubListFields = ["pullRequests", "issues", "pastPrs", "closedIssues"] as const;

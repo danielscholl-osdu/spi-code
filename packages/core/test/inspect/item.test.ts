@@ -96,7 +96,10 @@ describe("inspector class parity", () => {
       const result = inspect(item({ cls, ...overrides[cls] }), {}, ribContext);
       const lede = oracle.sections.find((s) => s.kind === "rows")?.items[0]?.text;
       const why = oracle.sections.flatMap((s) => s.items).find((c) => c.title === "Why");
-      const next = oracle.sections.find((s) => s.title === "Next step")?.items[0]?.title;
+      // The rib claimed a reason in the cause even where none was read.
+      const next = oracle.sections
+        .find((s) => s.title === "Next step")
+        ?.items[0]?.title?.replace("the reason is in the cause above", "no reason was read");
       const gap = oracle.sections.find((s) => s.kind === "stats")?.items;
       expect(result.class).toBe(oracle.header.status.label.split(" · ")[1]);
       expect(result.status).toEqual(oracle.header.status);

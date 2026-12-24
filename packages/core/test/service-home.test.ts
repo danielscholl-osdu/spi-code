@@ -494,6 +494,51 @@ test("an open sync PR and an unsettled failure raise one Blocked row with the fa
   });
 });
 
+test("a sync PR's row names its failed Sync Build job and reason once the job was read", () => {
+  const { facts, github, runs } = handBuilt();
+  const open = pr(126, "sync/upstream-current", "fork_upstream");
+  open.checks = [
+    {
+      id: 121,
+      name: "Sync Build",
+      posted: true,
+      runId: 121,
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      url: `${url}/actions/runs/121`,
+      description: "Generated upstream tree failed to build",
+    },
+  ];
+  github.prs = [open];
+  github.openPrs = 1;
+  runs.sync = [run(122, "success", "2026-11-17T20:00:00Z"), run(121, "failure")];
+  const row = () => project(facts).home.overview.find(({ id }) => id === `gate1:${service}`);
+  expect(row()).toBeDefined();
+  expect(row()).not.toHaveProperty("failure");
+
+  const job = {
+    id: 83,
+    name: "Sync Build",
+    status: "completed",
+    conclusion: "failure",
+    url: `${url}/actions/runs/121/job/83`,
+    steps: [],
+    failedStep: "Build",
+  };
+  runs.syncRunJobs = { "121#1": [{ ...job, log: "failed" }] };
+  expect(row()?.failure).toEqual({ path: "Sync Build › Build" });
+  runs.syncRunJobs = { "121#1": [{ ...job, log: "read", reason: "Could not find com.example:a" }] };
+  expect(row()?.failure).toEqual({
+    path: "Sync Build › Build",
+    reason: "Could not find com.example:a",
+  });
+  expect(row()?.links).toContainEqual(expect.objectContaining({ url: job.url }));
+  expect(project(facts).home.stations.find(({ id }) => id === "sync")).toMatchObject({
+    state: "stopped",
+    row: `gate1:${service}`,
+  });
+});
+
 test("Can wait is deduplicated and oldest first, and a door opens the earliest qualifying row", () => {
   const { facts, github } = handBuilt();
   const older = pr(52, "dependabot/old", "main", at("2026-11-16T12:00:00Z"));
