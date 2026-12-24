@@ -199,7 +199,7 @@ describe("program knowledge", () => {
     const own = runLogOffers(scopes.lookup(scope), () => scopes.list(), {
       latest: () => undefined,
       exec: { runJSON: vi.fn(), runText: vi.fn() },
-      text: plain.text,
+      text: { known: plain.text, text: plain.text },
       redact: (value) => value,
     }).map(({ description }) => description);
     const text = prepare(scope, [...tools, ...own]);

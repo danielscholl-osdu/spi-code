@@ -97,15 +97,15 @@ The sweep says that a run failed, and often only that. "Generated upstream tree 
 | | |
 |---|---|
 | Offered in | Service and All services threads. A rollout's thread keeps [its own reader](spi-code-rollout-phases.md), which takes no run and reads the current stops. Template and Environment threads have none |
-| Takes | A run's number, and nothing else. The saved sweep must hold that run as failed: in the service's own fork, or for All services in any fork, the template or the stack. Any other number is refused with the reason, before GitHub is asked |
-| Reads | The run's current attempt: its failed jobs, up to five, and each one's log. Validation Summary counts only when it failed alone |
-| Returns | The repository, the attempt, each failed job and step, and the failed step's output. When the job's times cannot separate that step, it returns the end of the job's log and says so. All the logs together hold at most 200 lines and 12,000 bytes, and a cut is marked |
-| When it differs from the sweep | It says which attempt and jobs the sweep holds as failed and which it read, or that the sweep does not say which attempt it holds |
-| When there is no log | A plain answer: the log has expired, GitHub has no log for the job, the attempt is still running and nothing in it has failed, a later attempt passed, or GitHub did not answer |
+| Takes | A run's number, and nothing else. The saved sweep must hold that run as failed: in the service's own fork, or for All services in any fork, the template or the stack. A failed check does not make a run failed when the sweep holds that run as passed or cancelled. Any other number is refused with the reason, before GitHub is asked |
+| Reads | The run's current attempt, when it failed or is still running: its failed jobs, up to five, and each one's log. Validation Summary counts only when it is known to be the only job that failed in that run. A job GitHub lists under another attempt is not read |
+| Returns | The repository, the attempt, each failed job and step, and the failed step's output. When the job's times cannot separate that step, it returns the job's log up to the runner's own error line, and says that the failure can be earlier. The whole answer holds at most 200 log lines and 12,000 bytes after redaction, and a cut is marked |
+| When it differs from the sweep | It says which attempt and jobs the sweep holds as failed and which it read, or that the sweep does not say which attempt it holds. It also says when GitHub did not list every job |
+| When there is no log | A plain answer: the log has expired, GitHub has no log for the job, the attempt is still running and nothing in it has failed, the current attempt passed or was cancelled, or GitHub did not answer or answered with a job list that cannot be read |
 
 - The host reads with the operator's sign-in, outside the sandbox (ruling T1). It only reads, and only in the repository where the sweep holds the run.
 - A log can hold text a contributor wrote. The answer is labelled as evidence, not instructions, and the instructions say the same. It can raise no card and start nothing.
-- Each whole log is redacted before the excerpt is cut, so a cut cannot split a secret past the rules (ruling T6).
+- Each whole log is redacted before the excerpt is cut, so a cut cannot split a secret past the rules (ruling T6). Colour codes and other controls go first, since one can split a secret too. Logs get stricter rules than other tool results: any labelled password, secret key or token goes, including those in Maven settings, AWS profiles, command flags and URLs.
 - Copilot reads the log before it names a failed run's cause, and does not ask the operator to run gh or paste a log for it.
 
 SPI tools only read. A program operation that writes is a typed tool that raises a card, and [Cards a thread raises](#cards-a-thread-raises) lists the ones a thread is offered. A Program thread's instructions say it changes no code and writes only through the cards offered.

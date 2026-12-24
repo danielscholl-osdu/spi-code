@@ -57,6 +57,7 @@ import {
 } from "../sweep/template-dispatch.js";
 import { registerCardTools } from "../tools/card-offers.js";
 import { readJobLog } from "../tools/job-log.js";
+import type { LogRedactor } from "../tools/log-credentials.js";
 import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
 import { rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
 import { runLogOffers } from "../tools/run-log.js";
@@ -203,7 +204,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       value: (value) => profiles.model.value(value),
       chunks: (value) => profiles.model.chunks(value),
     };
-    const logText = (text: string) => modelRedactor.text(profiles.journal.text(text));
+    const logText: LogRedactor = {
+      known: (text) => profiles.known(text),
+      text: (text) => modelRedactor.text(profiles.journal.text(text)),
+    };
     const spiRedactor: SpiRedactor = { value: (value) => profiles.journal.value(value) };
     const chipRedactor = {
       text(value: string) {

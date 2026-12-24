@@ -484,6 +484,8 @@ function assistantText(
 export function createToolOutputRedactor(knownSecrets: Iterable<string> = []): {
   journal: JournalOutputRedactor;
   model: ToolOutputRedactor;
+  /** Masks the host-known values and no credential shapes. */
+  known(output: string): string;
 } {
   const values = [...new Set(knownSecrets)].filter(Boolean).sort((a, b) => b.length - a.length);
   const literalPattern = (secrets: string[]) => {
@@ -494,21 +496,24 @@ export function createToolOutputRedactor(knownSecrets: Iterable<string> = []): {
   const multilineSecrets = values.filter((value) => /[\r\n]/.test(value));
   const knownMultiline = literalPattern(multilineSecrets);
 
+  const knownSpans = (output: string): SecretSpan[] =>
+    known
+      ? [...output.matchAll(known)].map((match) => [
+          match.index,
+          match.index + (match[1]?.length ?? 0),
+        ])
+      : [];
+
   function profile(journal: boolean): ToolOutputRedactor {
     const shapes = journal
       ? [journalPrivateKey, journalConnection, gitHub, gitLab]
       : [gitHub, gitLab];
 
     function redact(output: string, authorizationField = false): string {
-      const spans: SecretSpan[] = [];
+      const spans = knownSpans(output);
       const collect: Scan = (start, end) => {
         if (start < end) spans.push([start, end]);
       };
-      if (known) {
-        for (const match of output.matchAll(known)) {
-          collect(match.index, match.index + (match[1]?.length ?? 0));
-        }
-      }
       for (const shape of shapes) {
         for (const match of output.matchAll(shape))
           collect(match.index, match.index + match[0].length);
@@ -557,6 +562,7 @@ export function createToolOutputRedactor(knownSecrets: Iterable<string> = []): {
       assistantText: () => assistantText(journal.text, multilineSecrets, knownMultiline),
     },
     model: profile(false),
+    known: (output) => maskSpans(output, knownSpans(output)),
   };
 }
 
