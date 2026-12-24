@@ -85,8 +85,8 @@ Windows runs every file with the clock shifted, and fails when any other file sk
 
 GitHub's limit is [five macOS jobs at once](https://docs.github.com/en/actions/reference/limits)
 for an account. A Packaged smoke run takes four, the package job and three shards, so when two
-runs overlap some macOS jobs wait for a machine. Count before adding one. A fourth shard would
-not shorten a run: the macOS package job is already the longest.
+runs overlap some macOS jobs wait for a machine. Count before adding one: with a fourth shard,
+a single run would take all five.
 
 The first as-is shard on each platform also runs lint, the type check, the header check and
 the notices. The other shards and the package jobs build with `--noCheck` and set
