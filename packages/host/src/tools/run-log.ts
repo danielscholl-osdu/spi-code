@@ -295,7 +295,9 @@ async function readRunLog(
   };
   const read = await readLogs(answer, signal, async (i, budget) => {
     const job = chosen[i];
-    return job ? readJobLog(exec, repo, job, signal, text, budget, refusal) : null;
+    return job
+      ? readJobLog(exec, repo, job, signal, text, budget, { refusal, ownStep: true })
+      : null;
   });
   return read === "over budget" ? refused(OVER_BUDGET) : answer;
 }

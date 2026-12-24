@@ -15,32 +15,43 @@ const secret =
   "(?:secret(?:[ _-]?access)?(?:[ _-]?key)?|(?:access|account|api|private)[ _-]?key|token)";
 const gap = "[ \\t]*";
 const assigned = String.raw`(?:\\*["'])?${gap}(?:=>|[:=])${gap}`;
-const rest = String.raw`[^\s,;})\]]*`;
-const quoted = String.raw`(?:"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\+"(?:(?!\\+")[^\n])*(?:\\+")?)${rest}`;
-// A repository id can end in "token" and be followed by the URL it fetched.
-const url = String.raw`https?:\/\/`;
-// "failed to get token: expected an empty error" is prose.
-const prose = String.raw`(?<=token:[ \t]+)(?-i:[a-z]{8,15})[ \t]+\w`;
-const long = String.raw`(?!${url}|${prose})\S{8,}`;
-const xmlValue = String.raw`(?:<!\[CDATA\[(?:[^\]]|\](?!\]>))*(?:\]\]>)?|[^<]*(?=<\/)|.*)`;
+const quoted = String.raw`"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?`;
+// A shell word: quotes and backslash escapes can both hold a space.
+const part = String.raw`(?:${quoted}|\\.?|[^\s\\"'])`;
+const word = String.raw`(?:(?:${quoted}|\\+"(?:(?!\\+")[^\n])*(?:\\+")?)(?:(?![,;})\]])${part})*|${part}+)`;
+// What an error says after "token:" or "Password:" instead of a value.
+const complaint = String.raw`(?<=:[ \t]*)[ \t]*(?:authentication|authorization|expected|error|failed|failure|missing|required|expired|denied|rejected|incorrect|invalid|unauthorized|not (?:found|set|valid|required|provided|allowed|supported)|(?:must|cannot) be|could not|unable to)(?=[,.;:]?(?:\s|$))`;
+// A parser names the token it met; a repository id ending in "token" precedes the URL it read.
+const read = String.raw`(?<=token:[ \t]*)[ \t]*[^\w\s]{1,3}(?=\s|$)|https?:\/\/`;
+const passwordValue = `(?!${complaint})${word}`;
+const secretValue = `(?!${complaint}|${read})${word}`;
+const stamp = String.raw`\d{4}-\d\d-\d\dT[\d:.]+Z`;
+const cdata = String.raw`<!\[CDATA\[(?:[^\]]|\](?!\]>))*`;
+/** An element's whole value, over lines and CDATA; without its end tag, what follows on this line or the next. */
+const element = String.raw`(?:[^<]|${cdata}\]\]>|<!--(?:[^-]|-(?!->))*-->)*(?=<\/\k<tag>)|\s*(?:${stamp}\s*)?${cdata}(?:\]\]>)?|[ \t]*\n.*|(?! (?:element|tag)\b).*`;
+const flag = String.raw`(?<![\w-])--?[\w-]{0,40}`;
+const user = String.raw`(?<![^\s"'(])(?:(?-i:-u)[ \t]*|-[a-z]{1,8}(?-i:u)[ \t]+|--(?:proxy-)?user(?:[ \t]+|=))`;
 const rule = (label: string, value: string) => new RegExp(`(${label})(?:${value})`, "gimu");
 
-// No label needs a boundary before it, so cutting an excerpt cannot make a new match.
 const rules = [
   rule(
-    String.raw`^(?:\d{4}-\d\d-\d\dT[\d:.]+Z\s)?${gap}(?:\[\w+\]${gap})?(?:export |set )?["']?[\w.-]*${password}${assigned}`,
-    ".+",
+    String.raw`^(?:${stamp}\s)?${gap}(?:\[\w+\]${gap})?(?:export |set )?["']?[\w.-]*${password}${assigned}`,
+    `(?!${complaint}).+`,
   ),
-  rule(`${password}${assigned}`, String.raw`${quoted}|\S+`),
-  rule(`${secret}${assigned}`, `${quoted}|${long}`),
-  rule(String.raw`--?[\w-]{0,40}${password}[ \t]+`, String.raw`${quoted}|\S+`),
-  rule(String.raw`--?[\w-]{0,40}${secret}[ \t]+`, `${quoted}|${long}`),
-  rule(String.raw`<[\w.:-]*(?:${password}|${secret})(?:\s[^<>]*)?(?<!\/)>`, xmlValue),
+  rule(`${password}${assigned}`, passwordValue),
+  rule(`${secret}${assigned}`, secretValue),
+  rule(`${flag}(?:${password}|${secret})[ \\t]+`, word),
+  rule(String.raw`${user}(?<quote>["'])[^\s:"']*:`, String.raw`(?:\\.|(?!\k<quote>)[^\\\n])*`),
+  rule(String.raw`${user}(?!\d+:\d+(?:\s|$))[^\s:"']*:`, word),
+  rule(String.raw`<(?<tag>[\w.:-]*(?:${password}|${secret}))(?:\s[^<>]*)?(?<!\/)>`, element),
   rule(
-    String.raw`<name>\s*(?:[\w-]*token|[\w-]*key|authorization)\s*<\/name>[^<]*<value>`,
-    xmlValue,
+    String.raw`<name>\s*(?:[\w-]*token|[\w-]*key|authorization)\s*<\/name>[^<]*<(?<tag>value)>`,
+    element,
   ),
-  rule("bearer[ \\t]+", `${quoted}|${long}`),
+  rule(
+    "bearer[ \\t]+",
+    String.raw`(?!(?:token|authentication|authorization)(?:[,.;:]?\s|$))${word}`,
+  ),
   rule("sig(?:nature)?(?:=|%3D)", String.raw`[^\s&"'<>]+`),
   rule(String.raw`:\/\/[^\s\/:@]{0,200}:`, String.raw`[^\s\/]+(?=@)`),
 ];

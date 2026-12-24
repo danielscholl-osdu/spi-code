@@ -23,17 +23,29 @@ function timedLines(lines: readonly string[]) {
   });
 }
 
-function stepOutput(lines: readonly string[], job: JobDetail, failed: JobDetail["steps"][number]) {
+type Step = JobDetail["steps"][number];
+const failedStep = ({ steps }: JobDetail) =>
+  steps.find(({ conclusion }) => conclusion === "failure" || conclusion === "timed_out");
+
+/** The step's own seconds; the first is not its own when an earlier step ended in it. */
+function stepSeconds({ steps }: JobDetail, failed: Step) {
   const start = second(failed.startedAt);
-  const end = second(failed.completedAt);
+  const shared = steps.some(
+    (step) =>
+      step.number < failed.number &&
+      step.conclusion !== "skipped" &&
+      second(step.completedAt) >= start,
+  );
+  return { start, end: second(failed.completedAt), shared };
+}
+
+function stepOutput(lines: readonly string[], job: JobDetail, failed: Step) {
+  const { start, end, shared } = stepSeconds(job, failed);
   if (!(start <= end)) return;
   // The job API only gives whole seconds. A following step in the same end second
   // can hide the actual failure; do not claim to isolate it.
   const others = job.steps.filter((step) => step !== failed && step.conclusion !== "skipped");
   if (others.some((step) => step.number > failed.number && !(second(step.startedAt) > end))) return;
-  const shared = others.some(
-    (step) => step.number < failed.number && second(step.completedAt) >= start,
-  );
   const step = timedLines(lines).filter(({ time }) => time >= start && time <= end);
   const own = shared ? step.filter(({ time }) => time > start) : step;
   return own.length
@@ -42,24 +54,31 @@ function stepOutput(lines: readonly string[], job: JobDetail, failed: JobDetail[
 }
 
 /** The runner ends a failed step with an ##[error] line; what follows it is cleanup. */
-function jobTail(lines: readonly string[], failed: JobDetail["steps"][number] | undefined) {
-  const end = second(failed?.completedAt);
+function jobTail(lines: readonly string[], job: JobDetail, failed: Step | undefined) {
+  const own = failed && stepSeconds(job, failed);
   const last = timedLines(lines)
-    .map(({ time, error }) => error && time <= end)
+    .map(
+      ({ time, error }) =>
+        error && own && time <= own.end && (own.shared ? time > own.start : time >= own.start),
+    )
     .lastIndexOf(true);
   const tail = last < 0 ? lines : lines.slice(0, last + 1);
   return { lines: tail, cut: tail.length < lines.length };
 }
 
-function logEvidence(raw: string, job: JobDetail, redact: LogRedactor, budget: LogBudget) {
+function logEvidence(
+  raw: string,
+  job: JobDetail,
+  redact: LogRedactor,
+  budget: LogBudget,
+  stepOnly = false,
+) {
   const clean = (text: string) => cleanLogText(text, redact);
   const lines = clean(raw).trimEnd().split("\n");
-  const failed = job.steps.find(
-    ({ conclusion }) => conclusion === "failure" || conclusion === "timed_out",
-  );
+  const failed = failedStep(job);
   const failedName = failed?.name ?? job.failedStep;
-  const excerpt = failed && stepOutput(lines, job, failed);
-  const { lines: tail, cut } = excerpt ?? jobTail(lines, failed);
+  const excerpt = stepOnly ? { lines, cut: false } : failed && stepOutput(lines, job, failed);
+  const { lines: tail, cut } = excerpt ?? jobTail(lines, job, failed);
   const output = budget.lines ? tail.slice(-budget.lines).join("\n") : "";
   const evidence = {
     job: clean(job.name),
@@ -107,7 +126,14 @@ export async function readJobLog(
   signal: AbortSignal,
   redact: LogRedactor,
   budget: LogBudget = { lines: LOG_LINE_BUDGET, bytes: SPI_RESULT_BYTE_BUDGET },
-  refusal = (_error: string) => "GitHub did not return the failed-job log.",
+  {
+    refusal = () => "GitHub did not return the failed-job log.",
+    ownStep = false,
+  }: {
+    refusal?(error: string): string;
+    /** Ask for the failed step's own log first, and for the whole job's when GitHub has none. */
+    ownStep?: boolean;
+  } = {},
 ): Promise<JobLog> {
   const { id: jobId } = job;
   if (
@@ -118,17 +144,19 @@ export async function readJobLog(
     repo.endsWith("/..")
   )
     return logRefusal("The failed job was not read.", budget);
-  const result = await exec.runText(
-    "gh",
-    [
-      "api",
-      "--hostname",
-      "github.com",
-      "--allow-escape-sequences",
-      `repos/${repo}/actions/jobs/${jobId}/logs`,
-    ],
-    { signal, timeoutMs: 15_000 },
-  );
+  const read = (path: string) =>
+    exec.runText("gh", ["api", "--hostname", "github.com", "--allow-escape-sequences", path], {
+      signal,
+      timeoutMs: 15_000,
+    });
+  const path = `repos/${repo}/actions/jobs/${jobId}`;
+  const step = ownStep ? failedStep(job)?.number : undefined;
+  if (step !== undefined && step > 0) {
+    const own = await read(`${path}/steps/${step}/logs`);
+    if (signal.aborted) return null;
+    if (own.ok && own.data.trim()) return logEvidence(own.data, job, redact, budget, true);
+  }
+  const result = await read(`${path}/logs`);
   return result.ok
     ? logEvidence(result.data, job, redact, budget)
     : logRefusal(refusal(result.error), budget);

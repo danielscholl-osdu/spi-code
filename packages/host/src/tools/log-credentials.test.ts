@@ -42,6 +42,15 @@ const credentials: [label: string, before: string, value: string, after: string]
   ["a Maven settings password", "<password>", "Syn7hetic", "</password>"],
   ["a Maven password in CDATA", "<password><![CDATA[", "Syn7<het]ic", "]]></password>"],
   ["a Maven password on its own line", `<password>\n${stamp}  `, "Syn7hetic", "\n</password>"],
+  [
+    "a Maven password in CDATA on its own line",
+    `<password>\n${stamp}  <![CDATA[`,
+    "Syn7heticValue",
+    `]]>\n${stamp}</password>`,
+  ],
+  ["text after a CDATA section", "<password><![CDATA[one]]>", "SYNTHETICsuffix", "</password>"],
+  ["a comment before a Maven password", "<password><!-- a -->\n", "Syn7hetic", "</password>"],
+  ["an unclosed Maven password on its own line", `<password>\n${stamp}  `, "Syn7heticValue", ""],
   ["a Maven passphrase", "<gpg.passphrase>", "Syn7 hetic", "</gpg.passphrase>"],
   ["an unclosed Maven password", "<password>", "Syn7<hetic", ""],
   ["a Maven header token", `<name>Job-Token</name>\n${stamp}  <value>`, "Syn7hetic", "</value>"],
@@ -55,6 +64,20 @@ const credentials: [label: string, before: string, value: string, after: string]
   ["a quoted password", "-Dpassword='", "Zq7 horse battery", "' -DskipTests"],
   ["an unclosed quoted password", 'connect password="', "Zq7 horse battery", ""],
   ["a password in nested JSON", '"{\\"password\\":\\"', "Zq7 horse", '\\"}"'],
+  ["a password with an escaped space", "mvn -Dpassword=", "Zq7pre\\ SYNTHETICsuffix", " verify"],
+  ["a flag with an escaped space", "mysql --password ", "Zq7pre\\ SYNTHETICsuffix", " -h host"],
+  ["a password quoted in part", "mvn -Dpassword=", 'Zq7"SYN thetic"suffix', " verify"],
+  ["a short token flag", "curl --token ", "Zq7abcd", " https://fixture.invalid/"],
+  ["a short token flag with an equals sign", "curl --token=", "ZZZZ123", ""],
+  ["a short key", "API_KEY=", "Zq7abcd", ""],
+  ["a short secret key", "SECRET_KEY=", "foobar", ""],
+  ["a short Bearer token", "Bearer ", "Zq7abcd", ""],
+  ["a token named with its tool, before prose", "SONAR_TOKEN: ", "syntheticvalue", " is invalid"],
+  ["a curl user", "curl -u fixture:", "Syn7heticValue", " https://fixture.invalid/"],
+  ["a curl user joined to its flag", "curl -ufixture:", "Syn7heticValue", " -o a"],
+  ["a curl user among other flags", "curl -sSfu fixture:", "Syn7heticValue", " -o a"],
+  ["a quoted curl user", 'curl --user "fixture:', "Syn7 heticValue", '" -o a'],
+  ["a curl user with an escaped space", "curl --user=fixture:", "Syn7\\ heticValue", " -o a"],
   ["a password flag", "mysql --password ", "Zq7horse!x", " -h host"],
   ["a password in a URL", "https://user:", "Zq7@horse", "@fixture.invalid/a.git"],
 ];
@@ -85,6 +108,14 @@ describe("credentials in a job log", () => {
     "[ERROR] Failed to read artifact descriptor for example.group:example-rules:jar:2.0.2",
     "failed to get token: expected an empty error but received: AzureCLICredential",
     "design=blue config=main",
+    "[ERROR] Password: authentication failed for database",
+    "[ERROR] token: expired",
+    "[ERROR] Could not transfer artifact example:rules:pom:2.0.2 from/to community-maven-via-job-token (https://fixture.invalid/maven): status code: 401",
+    "[ERROR] Missing <password> element in settings.xml",
+    "Bearer authentication is required",
+    "docker run -u 1000:1000 example",
+    "mvn -U org.example:example-plugin:1.0:check",
+    String.raw`pattern=^[\w\-\.]+:reference-data\-\-ResourceStatus:[\w]+ description=Example`,
     "The password was rejected by the server.",
     "https://fixture.invalid/a@b",
   ])("keeps the evidence in %s", (line) => {
@@ -92,7 +123,18 @@ describe("credentials in a job log", () => {
   });
 
   it("stays quick on long lines and repeated labels", () => {
-    for (const text of ["x", "-", "<password>", "<password><![CDATA[", "password", "://a:", '\\"'])
+    for (const text of [
+      "x",
+      "-",
+      "<password>",
+      "<password><![CDATA[",
+      "<password><!--",
+      "password",
+      "password=",
+      "-u a:",
+      "://a:",
+      '\\"',
+    ])
       clean(text.repeat(Math.floor(1_000_000 / text.length)));
   }, 10_000);
 });

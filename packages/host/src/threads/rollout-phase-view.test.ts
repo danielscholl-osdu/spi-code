@@ -409,7 +409,7 @@ it("keeps the Maven cause at the end of an ambiguous job log and flags the line 
   expect(await read({ ...job, name: "Java Build", steps })).toMatchObject({
     job: "Java Build",
     source: "job-tail",
-    output: [...padding.slice(-197), ...maven.slice(0, 3)].join("\n"),
+    output: [...padding.slice(-196), ...maven].join("\n"),
     truncated: true,
   });
 });
