@@ -41,7 +41,7 @@ const note = (text: string | undefined): ServicePart[] => (text ? [{ text }] : [
 function moveOf(word: string, steps: readonly string[]): { next?: string; after?: string } {
   const [first, ...more] = steps.flatMap((step) => step.split(/(?<=\.)\s+(?=[A-Z])/));
   const next = first && !(word === "to review" && /^Review the .*\bPR\b/.test(first))
-    ? first.replace(/; the reason is in the cause above\.$/, ".") : undefined;
+    ? first.replace(/; (?:the reason is in the cause above|no reason was read)\.$/, ".") : undefined;
   return { ...(next ? { next } : {}), ...(more.length ? { after: more.join(" ") } : {}) };
 }
 

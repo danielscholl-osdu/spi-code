@@ -20,6 +20,9 @@ const sentence = (reason: string) => {
   const text = plainText(reason).replace(/^(the .+ suites?)$/, "$1 failed");
   return /^[a-z]+ /.test(text) ? capital(text) : text;
 };
+const NOT_READ = "Cause not read";
+/** The failed job is known; its log may have been read and held no reason. */
+const NO_REASON = "Cause not known";
 const LATEST = Object.freeze<State>({ text: "Latest", tone: "ok", mark: "tick" });
 /** Counts of none that are good, and the one word that says so. */
 const NONE: ReadonlySet<string> = new Set(["behind", "to dispatch"]);
@@ -54,11 +57,12 @@ function failureOf({ home, line }: ViewInput, row: ServiceRow): Card | undefined
   const pull = line.prs.find(({ pr }) => pr.url === row.link?.url);
   if (!pull || !row.status.some(({ word }) => FAILED.has(word))) return undefined;
   const read = home.overview.find(({ id }) => id === row.id)?.failure;
-  if (read?.reason) return { lead: sentence(read.reason), note: read.path.replaceAll(" › ", " · ") };
+  const at = read?.path.replaceAll(" › ", " · ");
+  if (read?.reason) return { lead: sentence(read.reason), ...(at ? { note: at } : {}) };
   const posted = new Set(failedChecks(pull.pr).filter((check) => check.posted).map(({ name }) => name));
   const own = pull.failures.find(({ check, reason, hidden }) => reason && !hidden && check !== SUMMARY_JOB && !posted.has(check));
   if (own?.reason) return { lead: sentence(own.reason), note: [own.check, own.step].filter(Boolean).join(" · ") };
-  return { lead: "Cause not read" };
+  return at ? { lead: NO_REASON, note: at } : { lead: NOT_READ };
 }
 
 /** A row's groups without their links: Open holds the one link out. */
@@ -75,7 +79,7 @@ export function needRow(input: ViewInput, where: Where, row: ServiceRow): Servic
   const failure = failureOf(input, row);
   const steps = input.home.overview.find(({ id }) => id === row.id)?.steps ?? [];
   const next = row.next ?? steps[0];
-  const generic = failure && failure.lead !== "Cause not read" && /^Open the failed (job|check)\b/.test(next ?? "");
+  const generic = failure && failure.lead !== NOT_READ && failure.lead !== NO_REASON && /^Open the failed (job|check)\b/.test(next ?? "");
   const groups = groupsOf(row);
   const card: Card = {
     ...(failure ?? (next ? { lead: plainText(next) } : {})),

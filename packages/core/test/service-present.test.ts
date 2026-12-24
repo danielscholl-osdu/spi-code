@@ -102,6 +102,17 @@ test("the reason read behind a posted status wins, and replaces a next move that
   ]);
 });
 
+test("a failed job with no reason is named, and its log is not said to be unread", () => {
+  const overview = [{ id: "gate1:legal", steps: [], failure: { path: "Sync Build › Compile" } }];
+  const checks = [failed({ posted: true })];
+  const next = "Open the failed job (Sync Build).";
+  expect(needRow(input({ checks, overview }), "waiting", row({ next })).hover).toEqual({
+    lead: "Cause not known",
+    note: "Sync Build · Compile",
+    groups: [{ lines: [{ text: next }] }],
+  });
+});
+
 test("a check's own reason is used, never the summary job's or a hidden one", () => {
   const checks = [failed({ name: "Build" })];
   const own = { check: "Build", step: "Compile", reason: "No symbol" };

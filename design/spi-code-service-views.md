@@ -112,7 +112,7 @@ The sections are Blocked, To do, pending, Automation and Backlog. Blocked's box 
 
 **No row opens, and there is no chevron.** Open is the one link out. The rest is on a card that shows on hover, on focus and, pinned, on a click of What:
 
-- **Blocked and To do.** The next move, the row's own groups without their links, then Ask. A failing pull request leads with one line of reason, and the job and step it came from, when core read them. Otherwise it says “Cause not read”, with the next move under it. A status posted by the fork's own run is not a reason.
+- **Blocked and To do.** The next move, the row's own groups without their links, then Ask. A failing pull request leads with one line of reason, and the job and step it came from, when core read them. With the job but no reason it says “Cause not known” and names the job; otherwise “Cause not read”. Both have the next move under them. A status posted by the fork's own run is not a reason.
 - **A release PR.** “What v2.1.0 would release”, its notes by kind, a repeated line once with “×6”, and at most eight lines, then “and 3 more”. No card when its notes were not read.
 - **Alerts** have no card. What names each package or rule once, with “×2” when it repeats. Open leads to Security.
 
