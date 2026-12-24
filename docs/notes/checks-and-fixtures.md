@@ -42,7 +42,8 @@ has no current source.
 Only `snapshot-1106.json` and `inspect-1106.json` are committed.
 `snapshot-1106.json` is past Biome's 1 MiB default, so `pnpm biome check --write` skips it with a warning and leaves the generator's expanded arrays; format it with `pnpm biome format --write --files-max-size=4194304 fixtures/watch`.
 `node scripts/watch-generated.mjs` writes the rest into the git-ignored
-`fixtures/watch/generated` with a digest of the sources it read. Tests read those files
+`fixtures/watch/generated` with a digest of the sources it read, and leaves them alone while
+that digest still matches. Tests read those files
 through `scripts/watch-generated.mjs`, which refuses them, naming the command, when the
 folder is missing or the digest no longer matches the checkout. `scripts/check` and
 packaging run it first. The digest covers the broad source folders listed in
@@ -60,11 +61,38 @@ The frozen rib oracle stays unchanged; its comparison ignores only U+00A0.
 `scripts/check` repeats Vitest with `SPI_TEST_CLOCK_SHIFT=1`, moving the wall
 clock 400 days forward to catch expiring fixtures before they break main.
 The shifted clock still ticks, leaves real timers alone, and allows explicit
-fake clocks. CI runs the passes as separate jobs on both platforms: `--as-is` (lint,
-typecheck, tests, headers and notices) and `--shifted` (typecheck and tests). One job
-ran past its 30 minutes on Windows, and macOS alone reached 25.8.
+fake clocks.
 Both passes generate the Watch fixtures and respect `VITEST_MAX_WORKERS`. Tests with dated fixtures
 should inject a clock or pin their own fake time rather than read today's date.
+The shift moves only the test process's clock. File times and a script's `date` stay real, so
+date a file from its own time, never from `Date.now()`.
+
+Packaged smoke splits each pass over several runners per platform, for example
+`scripts/check --as-is --shard 2/5`. `scripts/test-shards.mjs` deals out the test files by the
+seconds in `scripts/test-weights.json`. A file with no recorded time counts as a small one and
+still runs. Vitest runs a file in one worker, so a file that takes minutes sets how long its
+shard takes: split it. When a shard runs much longer than its neighbours, record the times
+again from a green run:
+
+```bash
+gh run download <run id> -p 'timings-*' -D <scratch dir>
+node scripts/test-shards.mjs record <scratch dir>
+```
+
+On macOS the second pass is `--shifted-mac`. It covers only the test files Windows may skip
+part of: those that name `process.platform` or call `skipIf`, `runIf`, `skip` or `todo`.
+Windows runs every file with the clock shifted, and fails when any other file skips a test.
+
+The first as-is shard on each platform also runs lint, the type check, the header check and
+the notices. The other shards and the package jobs build with `--noCheck` and set
+`SPI_UNCHECKED_BUILD=1`, which has the fixture generator, the core packer and packaging accept
+a build nobody type-checked. Set it only where another job checks the same commit; the release
+workflow never does. Packaged smoke also packs at the lowest compression, so its artifacts are
+larger than a release's.
+
+Host tests open their stores without waiting for the disk, which is most of a store test's time
+on Windows (`packages/host/test/without-fsync.ts`). The tests in `packages/host/src/store/` keep
+the real setting.
 
 `scripts/check` also validates production dependency licenses offline and writes
 `build/THIRD_PARTY_NOTICES.md`. `package:mac` repeats generation against the staged
