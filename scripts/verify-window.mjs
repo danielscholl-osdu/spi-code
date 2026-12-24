@@ -25,6 +25,9 @@ const built = join(root, "apps/window/build/index.html");
 const GENERATED = ["busy", "calm", "bad"];
 const MIN_WIDTH = 740;
 const RUN_MS = 60_000;
+/** The places the window opens, as `parseRoute` in apps/window/src/app/navigation.tsx reads them. */
+const PLACE =
+  /^(today(\/(yours|forks)(\/(upstream|sync|integration|template|main|release|dependabot|other))?|\/template|\/stack(\/(7-days|\d{4}-\d\d-\d\d))?|\/releases(\/[\w-]+)?|\/security)?|upstream(\/(open|queued|synced))?|evidence(\?.*)?|service\/[a-z0-9-]+(\/[a-z-]+(\/[^/]+)?)?)$/;
 const USAGE = `Usage: node scripts/verify-window.mjs [options] [place ...]
 
 Runs the built window hidden over a recorded sweep, with no host, and saves a PNG per place.
@@ -84,7 +87,7 @@ if (values.help) {
   const data = mkdtempSync(join(tmpdir(), "spi-code-verify-"));
   const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
   try {
-    const { status } = spawnSync(
+    const { status, signal, error } = spawnSync(
       String(electron),
       [`--user-data-dir=${data}`, fileURLToPath(import.meta.url), ...process.argv.slice(2)],
       {
@@ -94,6 +97,8 @@ if (values.help) {
         killSignal: "SIGKILL",
       },
     );
+    if (status !== 0)
+      console.error(`The run failed: ${error?.message ?? signal ?? `exit ${status}`}`);
     process.exitCode = status ?? 1;
   } finally {
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -131,6 +136,7 @@ async function verify() {
   if (values.script) {
     const { default: steps } = await import(pathToFileURL(resolve(values.script)).href);
     await steps(window);
+    await window.size(Number(values.width), Number(values.height));
   }
   for (const place of positionals) {
     await window.open(place);
@@ -196,6 +202,8 @@ async function openWindow() {
       nodeIntegration: false,
       sandbox: true,
       additionalArguments: ["--spi-smoke"],
+      // Gives an element the `computedName` a screen reader hears.
+      enableBlinkFeatures: "ComputedAccessibilityInfo",
     },
   });
   const { webContents } = window;
@@ -206,7 +214,8 @@ async function openWindow() {
     if (level === "error" || level === "warning") problems.push(`${level}: ${message}`);
   });
   webContents.on("render-process-gone", (_event, { reason }) => {
-    problems.push(`The renderer is gone: ${reason}`);
+    console.error(`The renderer is gone: ${reason}`);
+    quit(1);
   });
 
   /** Sends the window what the host would. @param {string} type @param {unknown} payload @param {string} [replyTo] the request it answers */
@@ -235,7 +244,10 @@ async function openWindow() {
     if (message.type !== "inspect.request") return;
     const { id } = message.payload;
     const answer = inspected.find((item) => item.id === id);
-    if (answer) send("inspect.result", answer, message.id);
+    if (answer) return send("inspect.result", answer, message.id);
+    console.log(`Not recorded: the detail of ${id}. The window is told it was not found.`);
+    const missing = { code: "not_found", message: "Nothing in the latest sweep has this id" };
+    send("error", missing, message.id);
   });
   ipcMain.handle("window:appearance", () => true);
   /** Links opened and text copied; nothing leaves the window. @type {string[]} */
@@ -305,7 +317,9 @@ async function openWindow() {
         ...(tool === "copilot" ? { reason: "octocat · Business seat" } : { version: "2.0.0" }),
       })),
     });
-    await until(`document.querySelector("[data-place]")`);
+    // The top row names the sweep it draws.
+    await until(`document.querySelector('time[datetime="${snapshot.sweptAt}"]')`);
+    await sleep(100);
   }
   /** The page and tab on screen. */
   const showing = () =>
@@ -316,24 +330,48 @@ async function openWindow() {
   async function open(place) {
     await evaluate(`location.hash = ${JSON.stringify(`#${place}`)}`);
     await sleep(250);
-    // The window answers a place it does not know with Today's Overview.
-    if (!/^today(\/yours(\/.+)?)?$/.test(place) && (await showing()) === "Today > Overview")
-      problems.push(`${place} is not a place: the window shows Today > Overview`);
+    const [head, part, tab] = place.split("/");
+    const wanted = { today: part ?? "yours", service: tab ?? "overview" }[head ?? ""];
+    const drawn = await evaluate(`document.querySelector(
+      ${head === "service"} ? ".service-tabs [aria-selected=true]" : ".centre-body .today"
+    )?.dataset.tab`);
+    if (!PLACE.test(place) || (wanted && drawn !== wanted))
+      problems.push(`${place} is not a place: the window shows ${await showing()}`);
+  }
+  /** Records a page that scrolls sideways, which it does in the centre pane, not the document. */
+  async function look() {
+    const over = await evaluate(`Math.max(
+      ...[document.scrollingElement, ...document.querySelectorAll(".centre-body > *")]
+        .map((element) => element.scrollWidth - element.clientWidth))`);
+    if (over > 1) problems.push(`${await showing()}: the page scrolls ${over} px sideways`);
   }
   /**
-   * Clicks the first control on screen with this name (its label, text, placeholder or title), else
-   * the first whose name starts with it, else the first match of it as a selector. The pointer stays
-   * there, so a hover popover stays open.
+   * Looks at the page a step leaves and the one it reaches.
+   * @template {unknown[]} A @param {(...args: A) => Promise<void>} step
+   */
+  const looking =
+    (step) =>
+    /** @param {A} args */
+    async (...args) => {
+      await look();
+      await step(...args);
+      await look();
+    };
+  /**
+   * Finds the first control on screen with this name (its accessible name, text, placeholder or
+   * title), else the first whose name starts with it, else the first match of it as a selector, and
+   * moves the pointer there.
    * @param {string} name
    */
-  async function click(name) {
+  async function hover(name) {
     const at = await evaluate(`(() => {
       const wanted = ${JSON.stringify(name)};
-      const shown = (element) => element.checkVisibility() && element.getBoundingClientRect().width > 0;
-      const names = (element) => [element.ariaLabel, element.innerText, element.placeholder, element.title,
-        ...[...(element.labels ?? [])].map((label) => label.innerText)].map((name) => (name ?? "").replace(/\\s+/g, " ").trim());
+      const shown = (element) => element.checkVisibility({ visibilityProperty: true }) &&
+        element.getBoundingClientRect().width > 0;
+      const names = (element) => [element.computedName, element.innerText, element.placeholder, element.title]
+        .map((name) => (name ?? "").replace(/\\s+/g, " ").trim());
       const controls = [...document.querySelectorAll(
-        "a, button, input, summary, textarea, [role=button], [role=menuitem], [role=option], [role=tab]",
+        "a, button, input, select, summary, textarea, [role=button], [role=menuitem], [role=option], [role=tab]",
       )].filter(shown);
       const exact = controls.filter((element) => names(element).includes(wanted));
       const named = exact.length ? exact
@@ -344,18 +382,44 @@ async function openWindow() {
       } catch {}
       if (!found) return null;
       found.scrollIntoView({ block: "nearest" });
+      window.verifyTarget = found;
       const { x, y, width, height } = found.getBoundingClientRect();
-      const at = { x: x + width / 2, y: y + height / 2 };
-      const top = document.elementFromPoint(at.x, at.y);
-      return found.contains(top) || top?.contains(found) ? { ...at, of: named.length } : { covered: top?.outerHTML.slice(0, 120) };
+      return { x: x + width / 2, y: y + height / 2, of: named.length };
     })()`);
     assert(at, `Nothing on screen is called or matches: ${name}`);
-    assert(!("covered" in at), `${name} is covered by ${at.covered}`);
     const { x, y, of } = at;
-    if (of > 1) console.log(`click: ${of} controls are called ${name}; took the first`);
+    if (of > 1) console.log(`${of} controls are called ${name}; took the first`);
     await command("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await sleep(150);
+    // Read after the pointer arrives, since some controls appear only under it.
+    const over = await evaluate(`(() => {
+      const found = window.verifyTarget;
+      const top = document.elementFromPoint(${x}, ${y});
+      if (!found.contains(top) && ![...(found.labels ?? [])].some((label) => label.contains(top)))
+        return "covered by " + top?.outerHTML.slice(0, 120);
+      return found.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ? "" : "not visible";
+    })()`);
+    assert(!over, `${name} is ${over}`);
+    return { x, y };
+  }
+  /** Hovers, then presses; the pointer stays there. @param {string} name */
+  async function click(name) {
+    const at = await hover(name);
     for (const type of ["mousePressed", "mouseReleased"])
-      await command("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+      await command("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+    await sleep(150);
+  }
+  /** Picks from a native select, whose menu a hidden window does not open. @param {string} name @param {string} option */
+  async function choose(name, option) {
+    await click(name);
+    const chosen = await evaluate(`(() => {
+      const select = window.verifyTarget;
+      const option = [...(select.options ?? [])].find(({ label }) => label === ${JSON.stringify(option)});
+      if (!option) return false;
+      select.value = option.value;
+      return select.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    assert(chosen, `${name} has no option ${option}`);
     await sleep(150);
   }
   /** @param {string} text typed where the focus is */
@@ -396,13 +460,7 @@ async function openWindow() {
     evaluate(`document.querySelector(${JSON.stringify(selector)})?.innerText`);
   /** @param {string} name */
   async function shot(name) {
-    // A place scrolls in the centre pane, not the document.
-    const { over, drawn } = await evaluate(`({
-      over: Math.max(...[document.scrollingElement, ...document.querySelectorAll(".centre-body > *")]
-        .map((element) => element.scrollWidth - element.clientWidth)),
-      drawn: innerWidth,
-    })`);
-    if (over > 1) problems.push(`${name}: the page scrolls ${over} px sideways`);
+    const drawn = await evaluate("innerWidth");
     if (Math.abs(drawn - wide) > 1) problems.push(`${name}: drawn ${drawn} px wide, not ${wide}`);
     const { data } = await command("Page.captureScreenshot", { format: "png" });
     mkdirSync(values.out, { recursive: true });
@@ -413,18 +471,20 @@ async function openWindow() {
 
   await reload();
   return {
-    click,
+    click: looking(click),
+    choose: looking(choose),
     evaluate,
-    key,
-    open,
+    hover: looking(async (/** @type {string} */ name) => void (await hover(name))),
+    key: looking(key),
+    open: looking(open),
     outgoing,
     problems,
-    reload,
+    reload: looking(reload),
     requests,
     send,
-    shot,
+    shot: looking(shot),
     showing,
-    size,
+    size: looking(size),
     snapshot,
     text,
     type,

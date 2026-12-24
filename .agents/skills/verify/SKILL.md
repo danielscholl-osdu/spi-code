@@ -31,15 +31,16 @@ node scripts/verify-window.mjs --fixture bad --dark --width 740 today/forks
 
 Run the first line again after every edit. The harness refuses a window older than its source and fixtures older than theirs.
 
-- **Places:** `today`, `today/forks`, `today/template`, `today/stack`, `today/releases`, `today/security`, `upstream`, `evidence`, `service/<name>`. A place the window does not know fails the run.
+- **Places:** `today`, `today/forks`, `today/template`, `today/stack`, `today/releases`, `today/security`, `upstream`, `evidence`, `service/<name>`, `service/<name>/<tab>`. A place the window does not know fails the run.
 - **Fixtures:** `busy` (the default), `calm` and `bad` are projected again from your code. `1106` is a committed sweep: a change in core or the host does not show in it.
+- **Details:** what a row or a release month reads when it opens is recorded for `1106` only, in `fixtures/watch/inspect-1106.json`. Elsewhere the run prints "Not recorded" and the window draws its not-found state: list that under "Not verified".
 - **`--fixture live`** draws the last sweep the installed app saved on this Mac, read-only. Those captures hold private alerts: never commit, attach or upload one.
 
 Each line it prints is the page and tab on screen, then the capture's path. Open every capture and look at it: a clean run means only that nothing logged an error, crashed or scrolled sideways.
 
 ## 3. Use it
 
-Write the steps in your scratch directory and pass them with `--script`. A script starts on Today, runs before any places on the command line, and shares their 60 seconds.
+Write the steps in your scratch directory and pass them with `--script`. A script starts on Today, runs before any places on the command line, and shares their 60 seconds. Those places are drawn at the size the command asked for.
 
 ```js
 export default async ({ click, key, type, size, text, shot, outgoing }) => {
@@ -54,7 +55,7 @@ export default async ({ click, key, type, size, text, shot, outgoing }) => {
 };
 ```
 
-- `click` takes a control's label, text, placeholder or title, or a selector. It says when several share the name; use a selector then. The pointer stays there, so a hover popover stays open.
+- `click` and `hover` take a control's accessible name, text, placeholder or title, or a selector. They say when several share the name; use a selector then. The pointer stays there, so a hover popover stays open. `choose(name, option)` picks from a native select.
 - `open(place)`, `reload()`, `until(condition)` and `showing()` do what they say. `evaluate(code)` runs an expression in the page: `evaluate("history.back()")` is Back, `evaluate("document.activeElement.outerHTML")` is where the focus is.
 - `requests` lists what the window asked the host, and `send(type, payload, requestId)` answers one or pushes an event.
 
