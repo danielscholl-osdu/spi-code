@@ -1,10 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Envelope } from "@spi-code/contracts";
+import type { Envelope, ViewSnapshot } from "@spi-code/contracts";
 import type { Exec } from "@spi-code/core";
 import { describe, expect, it } from "vitest";
-import { fixtureInput } from "../../../test/watch/snapshot-fixture.js";
+import {
+  busyInput,
+  fixtureInput,
+  recordedInput,
+  unverifiedForkInput,
+} from "../../../test/watch/snapshot-fixture.js";
 import { type InspectSnapshot, inspectScope, resolveInspect } from "../../inspect/resolve.js";
 import { projectWatch } from "../../watch/project.js";
 import { chipFromSweep } from "./draft.js";
@@ -67,6 +72,71 @@ describe("the latest saved sweep", () => {
   ])("answers the reference %s with the item it is the subject of (%s)", async (id, item) => {
     const answer = await latestSweep(() => saved, deps)()?.inspect(id);
     expect(answer?.result.id).toBe(item);
+  });
+
+  const sweepOf = (from: ReturnType<typeof fixtureInput>, edit = (view: ViewSnapshot) => view) => {
+    const view = edit(projectWatch(from));
+    const kept = { view, facts: from.facts, releases: from.releases, reads: from.reads };
+    const { context: ctx, appData } = from;
+    return {
+      view,
+      inspect: (id: string) => latestSweep(() => kept, { ctx, appData })()?.inspect(id),
+    };
+  };
+
+  it.each([
+    ["recorded", recordedInput, 13],
+    ["busy", busyInput, 6],
+  ])(
+    "answers each rollout pull request on Today with the rollout and that pull request: %s",
+    async (_name, input, count) => {
+      const { view, inspect } = sweepOf(input());
+      const members = (view.briefing.lines ?? [])
+        .flatMap((line) => line.members)
+        .filter(({ id }) => id.startsWith("rollout:"));
+      expect(members).toHaveLength(count);
+      for (const { id, subject = "" } of members) {
+        const [, repo, number] = /github\.com\/(.+)\/pull\/(\d+)$/u.exec(subject) ?? [];
+        for (const asked of [subject, `pr:${repo}#${number}`, `pr:${repo}:${number}`, id]) {
+          const answer = await inspect(asked);
+          expect(answer?.result.id).toBe("rollout");
+          expect(answer?.result.related[0]).toMatchObject({ url: subject });
+        }
+      }
+      expect((await inspect("rollout"))?.result.related).toEqual([]);
+      expect(await inspect("rollout:nothing")).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["Today has no row for", unverifiedForkInput, "pr", "to review"],
+    ["merged", busyInput, "merged", "merged"],
+  ] as const)("answers a rollout pull request that %s", async (_name, input, which, state) => {
+    const from = input();
+    const { model } = inspectScope(
+      { view: projectWatch(from), facts: from.facts, releases: from.releases },
+      { ctx: from.context, appData: from.appData },
+    );
+    const url = model.rollout?.forks.find((fork) => fork[which])?.[which]?.url ?? "";
+    expect((await sweepOf(from).inspect(url))?.result.related[0]).toMatchObject({ url, state });
+  });
+
+  it("answers a pull request with the Today member whose subject it is", async () => {
+    const subject = "https://github.com/Example/service/pull/712";
+    const { inspect } = sweepOf(input, (view) => ({
+      ...view,
+      briefing: {
+        ...view.briefing,
+        lines: view.briefing.lines?.map((line) => ({
+          ...line,
+          members: line.members.map((member) =>
+            member.ids.includes("halt:entitlements") ? { ...member, subject } : member,
+          ),
+        })),
+      },
+    }));
+    for (const asked of [subject, "pr:Example/service#712", "pr:Example/service:712"])
+      expect((await inspect(asked))?.result.id).toBe("halt:entitlements");
   });
 
   it("inspects and packs a checkable halt from the saved sweep alone, with its time", async () => {

@@ -10,7 +10,7 @@ import type {
   ViewSnapshot,
 } from "@spi-code/contracts";
 import type { CoreContext, Facts, SweepReads } from "@spi-code/core";
-import { parseReference, resolveReference } from "../../inspect/refs.js";
+import { resolveReference } from "../../inspect/refs.js";
 import {
   INSPECT_TABLE,
   type InspectDependencies,
@@ -80,9 +80,11 @@ export function latestSweep(
           return row && result ? { kind: row.kind, result } : undefined;
         };
         const direct = await answer(id);
-        const reference = direct ? undefined : parseReference(id);
-        const subject = reference && resolveReference(at, reference);
-        return subject === undefined ? direct : answer(subject);
+        const held = direct ? undefined : resolveReference(at, id);
+        const found = held ? await answer(held.id) : direct;
+        if (!found || !held?.pull) return found;
+        const related = [held.pull, ...found.result.related];
+        return { ...found, result: { ...found.result, related } };
       },
     };
   };
