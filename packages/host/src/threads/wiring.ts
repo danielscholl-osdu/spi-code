@@ -253,8 +253,14 @@ export function openThreadHost(options: ThreadHostOptions) {
     };
     let workspaces: ScopeWorkspaces | undefined;
     let cards: CardStore | undefined;
-    const tools = [
-      ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => cards?.listCards() ?? []),
+    const tools = (scope?: string) => [
+      ...spiReadTools(
+        options.savedSweep,
+        spiRedactor,
+        undefined,
+        () => cards?.listCards() ?? [],
+        scope,
+      ),
       spiGuideTool(),
     ];
     const turnTools = spiToolProvider(tools, (thread) => [

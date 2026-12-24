@@ -5,6 +5,7 @@ import { type Card, resolvePointer, type ViewSnapshot } from "@spi-code/contract
 import { buildModel, projectTemplateMerges } from "@spi-code/core";
 import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
+import { scopeIds } from "../inspect/refs.js";
 import { cutReading } from "../threads/context/chip.js";
 import { SPI_GUIDE } from "../threads/context/knowledge.js";
 import { type PlaceRead, type ReadingList, readPlace } from "../threads/context/places.js";
@@ -48,7 +49,7 @@ export const SPI_RESULT_BYTE_BUDGET = 12_000;
 
 type Fields = Record<string, unknown>;
 type Answer =
-  | { readonly found: false; readonly reason: string }
+  | { readonly found: false; readonly reason: string; readonly ids?: readonly string[] }
   | {
       readonly place: string;
       /** A JSON pointer into the saved sweep that spi_evidence can take. */
@@ -70,7 +71,7 @@ interface SpiRead<A> {
   readonly metadata: ToolMetadata;
   readonly description: string;
   readonly args: z.ZodType<A>;
-  read(sweep: SavedSweep, args: A, cards: readonly Card[]): Answer | Promise<Answer>;
+  read(sweep: SavedSweep, args: A, cards: readonly Card[], scope: string): Answer | Promise<Answer>;
 }
 const define = <A>(read: SpiRead<A>) => read as unknown as SpiRead<Fields>;
 
@@ -495,13 +496,20 @@ const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_inspect"),
     description:
-      "One item by id (a Today member, station:, upstream:, release:, run:, hold:, theme:, pr:, issue: and the like): cause, effect, next step, evidence and what was not read. An Upstream row (upstream:<stage>:<fork> for one fork, mr:<project>!<iid> for one merge request) whose id is absent from Today gives its reading instead, with counts in leftOut for items that do not fit.",
+      "One item by id: cause, effect, next step, evidence and what was not read. Takes an id another SPI tool gave, a GitHub pull request or run URL, or one of these forms: pr:<owner>/<repo>#<number>, run:<number>, station:<fork>:<upstream|sync|cascade|main|release|lane>, upstream:<open|queued|synced>:<fork> for a fork with a row there, mr:<project>!<iid>, issue:<owner>/<repo>:<number>, release:<yyyy-mm>. An id it does not find is answered with ids it can find.",
     args: z.strictObject({ id: z.string().min(1) }),
-    read: async (sweep, { id }) => {
+    read: async (sweep, { id }, _cards, scope) => {
       const row = readPlace(sweep.view, id);
       if (row?.kind === UPSTREAM_ROW_KIND) return placeAnswer(row);
       const answer = await sweep.inspect(id);
-      if (!answer) return { found: false, reason: `Nothing in the saved sweep has the id ${id}.` };
+      if (!answer) {
+        const ids = await validIds(sweep, scope);
+        return {
+          found: false,
+          reason: `Nothing in the saved sweep has the id ${id}.`,
+          ...(ids.length ? { ids } : {}),
+        };
+      }
       return {
         place: `Item (${answer.kind})`,
         state: withGaps(readState(answer.result.areas ?? []), answer.result.notRead),
@@ -553,6 +561,19 @@ const READS: readonly SpiRead<Fields>[] = [
     },
   }),
 ];
+
+const IDS_LISTED = 24;
+
+/** The first ids of the thread's scope that this tool answers. */
+async function validIds(sweep: SavedSweep, scope: string): Promise<string[]> {
+  const ids: string[] = [];
+  for (const id of scopeIds(sweep.view, scope)) {
+    if (ids.length === IDS_LISTED) break;
+    if (readPlace(sweep.view, id)?.kind === UPSTREAM_ROW_KIND || (await sweep.inspect(id)))
+      ids.push(id);
+  }
+  return ids;
+}
 
 export function isSpiReadTool(name: string): boolean {
   return (
@@ -640,8 +661,7 @@ async function answerFor(
   const render = (value: Fields) => resultJson(value, [], journal);
   if (!sweep) return render({ read: NOT_READ, reason: "No sweep has been saved." });
   const found = await answer(sweep);
-  if ("found" in found)
-    return render({ sweptAt: sweep.view.sweptAt, found: false, reason: found.reason });
+  if ("found" in found) return render({ sweptAt: sweep.view.sweptAt, ...found });
   const {
     place: name,
     at,
@@ -686,13 +706,14 @@ export function spiReadTools(
   journal: SpiRedactor,
   check: TierCheck = checkStubTier,
   cardStore: () => readonly Card[] = () => [],
+  scope = "program",
 ): GatedTool[] {
   return READS.map(({ metadata: meta, description, args, read }) => {
     const gated = buildGatedTool(
       meta,
       args,
       check,
-      (parsed) => answerFor(latest(), (sweep) => read(sweep, parsed, cardStore()), journal),
+      (parsed) => answerFor(latest(), (sweep) => read(sweep, parsed, cardStore(), scope), journal),
       description,
     );
     const { handler } = gated.tool;
@@ -726,7 +747,7 @@ export interface ChangeOffer extends TurnToolOffer {
 }
 
 export function spiToolProvider(
-  tools: readonly GatedTool[],
+  tools: readonly GatedTool[] | ((scope?: string) => readonly GatedTool[]),
   changes?: (thread: TurnThread) => readonly TurnToolOffer[],
 ) {
   const choices = new WeakMap<TurnThread, readonly TurnToolOffer[]>();
@@ -737,8 +758,8 @@ export function spiToolProvider(
     choices.set(thread, selected);
     return selected;
   };
-  const descriptions = offeredTools(tools);
-  const definitions = tools.map(({ tool }) => tool);
+  const at = typeof tools === "function" ? tools : () => tools;
+  const descriptions = offeredTools(at());
   return {
     describe(thread: TurnThread, host?: true) {
       return [
@@ -749,6 +770,7 @@ export function spiToolProvider(
       ];
     },
     offer(request?: TurnRequest) {
+      const definitions = at(request?.thread.scope).map(({ tool }) => tool);
       if (!request) return definitions;
       const extra = offered(request.thread)
         .filter(({ description }) => !request.host || description.tier === "Read")

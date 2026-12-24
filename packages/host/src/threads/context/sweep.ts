@@ -10,6 +10,7 @@ import type {
   ViewSnapshot,
 } from "@spi-code/contracts";
 import type { CoreContext, Facts, SweepReads } from "@spi-code/core";
+import { parseReference, resolveReference } from "../../inspect/refs.js";
 import {
   INSPECT_TABLE,
   type InspectDependencies,
@@ -41,6 +42,7 @@ export interface SavedSweep {
   readonly view: ViewSnapshot;
   readonly reads: CollectorReads;
   readonly actionEvidence?: ActionEvidence;
+  /** Takes an inspect id, a GitHub pull request or run URL, or `pr:owner/repo#n`. */
   inspect(id: string): Promise<InspectAnswer | undefined>;
 }
 export type LatestSweep = () => SavedSweep | undefined;
@@ -72,9 +74,15 @@ export function latestSweep(
       async inspect(id) {
         scope ??= inspectScope(snapshot, saved);
         const at = scope;
-        const row = INSPECT_TABLE.find((entry) => entry.claims(id, at));
-        const result = await row?.resolve(id, at);
-        return row && result ? { kind: row.kind, result } : undefined;
+        const answer = async (key: string) => {
+          const row = INSPECT_TABLE.find((entry) => entry.claims(key, at));
+          const result = await row?.resolve(key, at);
+          return row && result ? { kind: row.kind, result } : undefined;
+        };
+        const direct = await answer(id);
+        const reference = direct ? undefined : parseReference(id);
+        const subject = reference && resolveReference(at, reference);
+        return subject === undefined ? direct : answer(subject);
       },
     };
   };

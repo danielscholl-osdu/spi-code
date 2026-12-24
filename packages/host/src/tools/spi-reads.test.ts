@@ -24,13 +24,14 @@ import { z } from "zod";
 import {
   appStyle,
   detailFeedPath,
+  fixtureInput,
   mixedFixtureInput,
   recordedInput,
   recordedSnapshotPath,
   unverifiedForkInput,
 } from "../../test/watch/snapshot-fixture.js";
 import { FakeSession } from "../testing/fake-session.js";
-import type { CollectorReads, SavedSweep } from "../threads/context/sweep.js";
+import { type CollectorReads, latestSweep, type SavedSweep } from "../threads/context/sweep.js";
 import { projectWatch, type WatchInput } from "../watch/project.js";
 import { buildPermissionGate } from "./permission-gate.js";
 import { buildGatedTool, type TierCheck } from "./registry.js";
@@ -630,9 +631,54 @@ describe("SPI read tools over the saved sweep", () => {
         sweptAt: "2026-11-06T14:02:00.133Z",
         found: false,
         reason: `Nothing in the saved sweep has the id ${id}.`,
+        ids: expect.arrayContaining(["conflict:entitlements:121"]),
       });
     },
   );
+
+  it("answers an id it does not find with ids of the thread's own scope that it does find", async () => {
+    const input = fixtureInput();
+    const latest = latestSweep(
+      () => ({
+        view: projectWatch(input),
+        facts: input.facts,
+        releases: { ...input.releases, records: input.releaseRecords },
+        reads: {},
+      }),
+      { ctx: input.context, appData: input.appData },
+    );
+    const provider = spiToolProvider((scope) =>
+      spiReadTools(latest, plain, undefined, undefined, scope),
+    );
+    const ask = async (scope: string, id: string) => {
+      const tools = provider.offer({
+        threadId: "thread",
+        thread: { scope },
+        turnId: "turn",
+        message: { prompt: "Look." },
+        signal: new AbortController().signal,
+      });
+      const fake = new FakeSession({
+        tools,
+        availableTools: tools.map(({ name }) => `custom:${name}`),
+        onPermissionRequest: buildPermissionGate(),
+      });
+      return JSON.parse(String(await fake.callTool("spi_inspect", { id })));
+    };
+    const listed = async (scope: string): Promise<string[]> => {
+      const missing = await ask(scope, "nope:1");
+      expect(missing).toMatchObject({ found: false });
+      expect(missing.ids.length).toBeGreaterThan(0);
+      for (const id of missing.ids) expect(await ask(scope, id)).not.toHaveProperty("found");
+      return missing.ids;
+    };
+    const legal = await listed("legal");
+    expect(legal).toContain("station:legal:sync");
+    expect(legal.filter((id) => /partition|storage/u.test(id))).toEqual([]);
+    expect(await listed("template")).toContain("repo:osdu-spi");
+    expect(await listed("environment")).toContain("repo:osdu-spi-stack");
+    expect(await listed("program")).toContain("upstream");
+  });
 
   it.each(ALL.filter((name) => name !== "spi_inspect"))(
     "%s gives an at that spi_evidence can answer",

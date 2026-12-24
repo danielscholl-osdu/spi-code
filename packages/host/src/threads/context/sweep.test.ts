@@ -49,6 +49,26 @@ describe("the latest saved sweep", () => {
     expect(latestSweep(() => undefined, deps)()).toBeUndefined();
   });
 
+  const github = "https://github.com/Azure";
+  it.each([
+    [`${github}/osdu-spi-legal/pull/31`, "gate1:legal"],
+    [`${github}/osdu-spi-legal/pull/31/files?w=1#diff`, "gate1:legal"],
+    ["pr:Azure/osdu-spi-legal#31", "gate1:legal"],
+    ["pr:azure/OSDU-SPI-legal:31", "gate1:legal"],
+    ["pr:Azure/osdu-spi-stack#327", "pr:Azure/osdu-spi-stack:327"],
+    [`${github}/osdu-spi-partition/actions/runs/38188900025/attempts/1`, "run:38188900025"],
+    // A run the sweep holds only as a check is answered by the pull request it failed.
+    [`${github}/osdu-spi-legal/actions/runs/37706140110`, "gate1:legal"],
+    [`${github}/osdu-spi-legal/actions/runs/38188900025`, undefined],
+    [`${github}/osdu-spi-legal/pull/3`, undefined],
+    ["pr:Azure/osdu-spi-legal#3", undefined],
+    ["https://github.com.example.com/Azure/osdu-spi-legal/pull/31", undefined],
+    [`${github}/osdu-spi-legal/issues/31`, undefined],
+  ])("answers the reference %s with the item it is the subject of (%s)", async (id, item) => {
+    const answer = await latestSweep(() => saved, deps)()?.inspect(id);
+    expect(answer?.result.id).toBe(item);
+  });
+
   it("inspects and packs a checkable halt from the saved sweep alone, with its time", async () => {
     forgeCalls = 0;
     await resolveInspect(snapshot, "halt:entitlements", deps);
