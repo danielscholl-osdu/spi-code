@@ -45,7 +45,7 @@ function stepOutput(lines: readonly string[], job: JobDetail, failed: JobDetail[
 function jobTail(lines: readonly string[], failed: JobDetail["steps"][number] | undefined) {
   const end = second(failed?.completedAt);
   const last = timedLines(lines)
-    .map(({ time, error }) => error && !(time > end))
+    .map(({ time, error }) => error && time <= end)
     .lastIndexOf(true);
   const tail = last < 0 ? lines : lines.slice(0, last + 1);
   return { lines: tail, cut: tail.length < lines.length };

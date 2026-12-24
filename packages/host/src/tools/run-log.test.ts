@@ -671,6 +671,12 @@ describe("the failed run's log in a thread", () => {
       output: cause.join("\n"),
       truncated: true,
     });
+    // Without the step's times, nothing says whose error line it is.
+    const untimed = await reader({
+      jobs: [{ ...job, steps: [] }],
+      log: [...cause, "last line"].join("\n"),
+    }).call();
+    expect(untimed.logs[0].log.output).toMatch(/last line$/u);
     // With no runner error to stop at, the answer still says the failure can be missing.
     expect(await read([cause[0] ?? "", ...cleanup])).toMatchObject({
       source: "job-tail",

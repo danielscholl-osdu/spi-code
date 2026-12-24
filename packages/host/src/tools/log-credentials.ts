@@ -18,7 +18,10 @@ const assigned = String.raw`(?:\\*["'])?${gap}(?:=>|[:=])${gap}`;
 const rest = String.raw`[^\s,;})\]]*`;
 const quoted = String.raw`(?:"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\+"(?:(?!\\+")[^\n])*(?:\\+")?)${rest}`;
 // A repository id can end in "token" and be followed by the URL it fetched.
-const long = String.raw`(?!https?:\/\/)\S{8,}`;
+const url = String.raw`https?:\/\/`;
+// "failed to get token: expected an empty error" is prose.
+const prose = String.raw`(?<=token:[ \t]+)(?-i:[a-z]{8,15})[ \t]+\w`;
+const long = String.raw`(?!${url}|${prose})\S{8,}`;
 const xmlValue = String.raw`(?:<!\[CDATA\[(?:[^\]]|\](?!\]>))*(?:\]\]>)?|[^<]*(?=<\/)|.*)`;
 const rule = (label: string, value: string) => new RegExp(`(${label})(?:${value})`, "gimu");
 
