@@ -1,13 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { type Document, isScalar, parseDocument, visit } from "yaml";
 import { macReleaseBuilderTimeoutMs } from "./mac-release-signing.mjs";
+import { smokeEvidence } from "./smoke-evidence.mjs";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
 const workflow = (name: string) => parseDocument(readFileSync(new URL(name, workflows), "utf8"));
@@ -32,11 +33,18 @@ type Matrix = Record<string, MatrixValue[] | MatrixRow[]> & {
   exclude?: MatrixRow[];
 };
 type Job = {
+  env?: Record<string, string>;
   name?: string;
   strategy?: { matrix?: Matrix };
-  needs?: string;
+  needs?: string | string[];
   if?: string;
-  steps?: { id?: string; name?: string; if?: string; run?: string }[];
+  steps?: {
+    id?: string;
+    name?: string;
+    if?: string;
+    run?: string;
+    env?: Record<string, string>;
+  }[];
 };
 
 function matrixRows(matrix: Matrix): MatrixRow[] {
@@ -103,10 +111,13 @@ function checkContexts(jobs: Record<string, Job>): string[] {
 it("requires exactly the six matrix checks produced by Packaged smoke", () => {
   expect(smoke.errors).toEqual([]);
   const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
-  const { classify, ...requiredJobs } = jobs;
+  const { classify, tests, ...requiredJobs } = jobs;
   expect(classify).toBeDefined();
   expect(classify?.strategy).toBeUndefined();
   const contexts = checkContexts(requiredJobs);
+  const shards = checkContexts({ tests: tests ?? {} });
+  expect(new Set([...contexts, ...shards]).size).toBe(contexts.length + shards.length);
+  for (const name of shards) expect(name).toMatch(/^tests \/ /);
   expect(contexts).toHaveLength(6);
   expect(new Set(contexts).size, "job check names must be unique").toBe(contexts.length);
 
@@ -128,17 +139,168 @@ it("keeps the Packaged smoke job matrices", () => {
     os: ["macos-latest", "windows-latest"],
     pass: ["as-is", "shifted"],
     include: [
-      { os: "macos-latest", arch: "arm64", workers: 4 },
-      { os: "windows-latest", arch: "x64", workers: 4 },
+      { os: "macos-latest", arch: "arm64" },
+      { os: "windows-latest", arch: "x64" },
     ],
   });
 });
 
-it.each(["package", "check"])("%s waits for classify and keeps inheritance at step level", (id) => {
+it("runs every shard of both passes on each platform", () => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const rows = matrixRows(jobs.tests?.strategy?.matrix ?? {});
+  const groups = new Map<string, MatrixRow[]>();
+  for (const row of rows) {
+    const group = `${row.os}: ${row.passes}`;
+    groups.set(group, [...(groups.get(group) ?? []), row]);
+  }
+
+  expect([...groups.keys()].sort()).toEqual([
+    "macos-latest: as-is shifted-mac",
+    "windows-latest: as-is shifted",
+  ]);
+  for (const [group, shards] of groups) {
+    expect(shards.map(({ shard }) => shard).sort(), group).toEqual(
+      Array.from({ length: shards.length }, (_, index) => index + 1),
+    );
+    expect(new Set(shards.map(({ of }) => of)), group).toEqual(new Set([shards.length]));
+  }
+  expect(JSON.stringify(jobs)).not.toContain('"exclude"');
+  expect(Object.keys(jobs).filter((id) => "continue-on-error" in (jobs[id] ?? {}))).toEqual([
+    "classify",
+  ]);
+});
+
+it("is proof of full smoke with every job it names, and with none of them missing", () => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const sha = "a".repeat(40);
+  const listing = Object.entries(jobs).flatMap(([id, job]) =>
+    checkContexts({ [id]: job }).map((name) => ({
+      name,
+      steps: (job.steps ?? []).map((step) => ({
+        name: (step.name ?? "Run an action").replace(
+          /\$\{\{.*\}\}/,
+          name.split(" / ").at(-1) ?? "",
+        ),
+        status: "completed",
+        conclusion: /^smoke inherited|versioned/.test(step.name ?? "") ? "skipped" : "success",
+      })),
+    })),
+  );
+  const evidence = (names: { name: string }[]) =>
+    smokeEvidence((_file, args) => {
+      const rows = args[1]?.includes("/attempts/")
+        ? names.map((job, i) => ({
+            ...job,
+            id: i + 1,
+            run_id: 7,
+            head_sha: sha,
+            status: "completed",
+            conclusion: "success",
+          }))
+        : [{ id: 7, run_attempt: 1, head_sha: sha, status: "completed" }];
+      const key = args[1]?.includes("/attempts/") ? "jobs" : "workflow_runs";
+      return `HTTP/2.0 200 OK\n\n${JSON.stringify({ total_count: rows.length, [key]: rows })}`;
+    }, sha);
+
+  expect(evidence(listing)).toEqual({ runId: 7, attempt: 1, smokeSha: sha });
+  for (const missing of listing.filter(({ name }) => name !== "classify")) {
+    expect(evidence(listing.filter((job) => job !== missing)), missing.name).toBeUndefined();
+  }
+});
+
+/** Runs a job step's script in bash, with the matrix values it names filled in. */
+function runStep(
+  job: Job | undefined,
+  name: string,
+  options: { row?: MatrixRow; env?: Record<string, string>; cwd?: string } = {},
+) {
+  const script = job?.steps?.find((step) => step.name === name)?.run;
+  expect(script, name).toBeTypeOf("string");
+  const filled = String(script).replaceAll(/\$\{\{ matrix\.(\w+) \}\}/g, (_, key: string) =>
+    String(options.row?.[key]),
+  );
+  expect(filled).not.toContain("${{");
+  return spawnSync("bash", ["-eo", "pipefail", "-c", filled], {
+    cwd: options.cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...options.env },
+  });
+}
+
+it.each([
+  ["", 0],
+  ["as-is", 1],
+  ["shifted-mac", 1],
+])("a test job runs its shard of each pass and fails when '%s' does", (failing, status) => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const cwd = mkdtempSync(join(tmpdir(), "spi tests job-"));
+  try {
+    mkdirSync(join(cwd, "scripts"));
+    writeFileSync(
+      join(cwd, "scripts/check"),
+      `echo "$*" >>calls.log\n[[ $1 != "--${failing}" ]]\n`,
+    );
+
+    const result = runStep(jobs.tests, "Run this shard of each pass", {
+      row: { passes: "as-is shifted-mac", shard: 2, of: 3 },
+      cwd,
+    });
+
+    expect(result.status, result.stderr).toBe(status);
+    expect(readFileSync(join(cwd, "calls.log"), "utf8")).toBe(
+      "--as-is --shard 2/3\n--shifted-mac --shard 2/3\n",
+    );
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["success", 0],
+  ["failure", 1],
+  ["cancelled", 1],
+  ["skipped", 1],
+  ["", 1],
+])("a check job passes only when every test shard did: '%s' exits %s", (tests, status) => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const name = `Check (\${{ matrix.pass }} pass)`;
+  const step = jobs.check?.steps?.find((step) => step.name === name);
+
+  expect(jobs.check?.needs).toEqual(["classify", "tests"]);
+  expect(jobs.check?.if).toBe(`\${{ always() }}`);
+  expect(step?.if).toBe("env.SPI_SMOKE_SOURCE == '' && always()");
+  expect(step?.env).toEqual({ TESTS: `\${{ needs.tests.result }}` });
+  expect(runStep(jobs.check, name, { env: { TESTS: tests } }).status).toBe(status);
+});
+
+it("skips the tests of a commit that inherits its smoke, and only then", () => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  expect(jobs.tests?.needs).toBe("classify");
+  expect(jobs.tests?.if).toBe(
+    `\${{ !cancelled() && !(needs.classify.result == 'success' && needs.classify.outputs.source) }}`,
+  );
+});
+
+it("packs the smoke fast, and a release checked and fully compressed", () => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const packaging = jobs.package?.steps?.filter(({ run }) => run?.startsWith("pnpm run package:"));
+
+  expect(packaging).toHaveLength(2);
+  for (const step of packaging ?? [])
+    expect(step.env).toMatchObject({ ELECTRON_BUILDER_COMPRESSION_LEVEL: "1" });
+  expect(jobs.package?.env).toMatchObject({ SPI_UNCHECKED_BUILD: "1" });
+  expect(release.toString()).not.toMatch(/compression|SPI_UNCHECKED_BUILD/i);
+});
+
+it("package waits for classify", () => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  expect(jobs.package?.needs).toBe("classify");
+  expect(jobs.package?.if).toBe(`\${{ !cancelled() }}`);
+});
+
+it.each(["package", "check"])("%s keeps inheritance at step level", (id) => {
   const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
   const job = jobs[id];
-  expect(job?.needs).toBe("classify");
-  expect(job?.if).toBe(`\${{ !cancelled() }}`);
   const [inherited, ...full] = job?.steps ?? [];
   expect(inherited).toMatchObject({
     name: `smoke inherited from \${{ needs.classify.outputs.source }}`,

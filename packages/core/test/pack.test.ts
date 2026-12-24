@@ -387,6 +387,8 @@ it.for([
       if (recorded !== undefined && sha256 !== recorded) {
         expect.fail(`core ${version} was vendored as ${recorded}; bump the version`);
       }
+      // Both cases pack the same bytes, so one look inside and one install speak for both.
+      if (!useInvokingPnpm) return;
       const { stdout: listing } = await run("tar", ["-tzf", filename], {
         step: "tar list",
         budget: 10_000,

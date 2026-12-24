@@ -12,7 +12,7 @@ import { classify } from "./smoke-evidence.mjs";
 // GitHub API projection from Packaged smoke run 47958761376, attempt 1.
 const sha = "f124a59f308d880848640e37ab042c0563725311";
 const run = { id: 47958761376, head_sha: sha, run_attempt: 1, status: "completed" };
-const jobs = [
+const checks = [
   [147115381808, "package / macos-latest / arm64"],
   [147115381856, "check / macos-latest / arm64 / as-is"],
   [147115382010, "check / macos-latest / arm64 / shifted"],
@@ -36,6 +36,19 @@ const jobs = [
     },
   ],
 }));
+type JobRow = (typeof checks)[number];
+const only = checks[0] as JobRow;
+/** The test jobs behind the four check jobs, as Packaged smoke names them since. */
+const shards: JobRow[] = [
+  ...[1, 2].map((n) => `macos-latest / arm64 / as-is shifted-mac / ${n} of 2`),
+  ...[1, 2, 3, 4, 5].map((n) => `windows-latest / x64 / as-is shifted / ${n} of 5`),
+].map((name, i) => ({
+  ...only,
+  id: 3000 + i,
+  name: `tests / ${name}`,
+  steps: [{ name: "Run this shard of each pass", status: "completed", conclusion: "success" }],
+}));
+const jobs = [...checks, ...shards];
 
 const input = { version: "0.1.0", ref: "refs/heads/main", sha };
 const counted = (key: string, rows: readonly unknown[]) => ({
@@ -77,7 +90,6 @@ const runsPath = "actions/workflows/packaged-smoke.yml/runs";
 const published = { id: 468519089, draft: false, prerelease: true, target_commitish: sha };
 const hundredTags = () => Array.from({ length: 100 }, (_, i) => ({ name: `v0.0.${i + 1}` }));
 
-type JobRow = (typeof jobs)[number];
 const inheritedStep = (source: string) => ({
   name: `smoke inherited from ${source}`,
   status: "completed",
@@ -150,10 +162,11 @@ function history() {
   const inherited = (head: string, from: string, runId: number) => {
     full(head, runId, [
       (rows) => [
-        ...rows.map((job) => ({
+        ...rows.slice(0, checks.length).map((job) => ({
           ...job,
           steps: [...skippedSteps(job), inheritedStep(from)],
         })),
+        skippedTests(rows),
         { ...rows[0], id: 2000, name: "classify" },
       ],
     ]);
@@ -174,7 +187,99 @@ const passThrough = (rows: JobRow[]) => rows;
 const failed = (rows: JobRow[]) =>
   rows.map((job, i) => (i === 0 ? { ...job, conclusion: "failure" } : job));
 
+/** GitHub lists a skipped matrix job once, with its name not filled in. */
+const skippedTests = (rows: JobRow[], conclusion = "skipped") => ({
+  ...rows[0],
+  id: 3000,
+  name: `tests / \${{ matrix.os }} / \${{ matrix.arch }}`,
+  conclusion,
+  steps: [],
+});
+
+/** Listings of a run whose six jobs all passed, over tests that did not all run. */
+const lastShard = shards.length - 1;
+const incompleteTests: [string, (rows: JobRow[]) => JobRow[]][] = [
+  ["no test shard", (rows) => rows.slice(0, checks.length)],
+  ["one test shard", (rows) => rows.slice(0, checks.length + 1)],
+  [
+    "a platform's shards missing",
+    (rows) => rows.filter(({ name }) => !/^tests.*windows/.test(String(name))),
+  ],
+  ["the last shard missing", (rows) => rows.slice(0, -1)],
+  [
+    "one shard listed twice",
+    (rows) => changeShard(rows, lastShard, { name: String(shards[lastShard - 1]?.name) }),
+  ],
+  [
+    "a shard of another split",
+    (rows) =>
+      changeShard(rows, lastShard, {
+        name: "tests / windows-latest / x64 / as-is shifted / 5 of 6",
+      }),
+  ],
+  [
+    "shards of one pass only",
+    (rows) =>
+      rows.map((job) => ({ ...job, name: String(job.name).replace("as-is shifted /", "as-is /") })),
+  ],
+  [
+    "an unknown group of tests",
+    (rows) => [
+      ...rows,
+      {
+        ...only,
+        ...shards[0],
+        run_id: rows[0]?.run_id ?? 0,
+        head_sha: rows[0]?.head_sha ?? "",
+        id: 4000,
+        name: "tests / ubuntu-latest / x64 / as-is / 1 of 1",
+      },
+    ],
+  ],
+  [
+    "a shard whose tests were skipped",
+    (rows) => changeShard(rows, 0, { steps: skippedSteps(shards[0] as JobRow) }),
+  ],
+  ["a shard without a step for its tests", (rows) => changeShard(rows, 0, { steps: [] })],
+  ...["failure", "cancelled", "skipped", "timed_out", "neutral"].map(
+    (conclusion): [string, (rows: JobRow[]) => JobRow[]] => [
+      `a shard that ended ${conclusion}`,
+      (rows) => changeShard(rows, lastShard, { conclusion }),
+    ],
+  ),
+];
+function changeShard(rows: JobRow[], shard: number, change: Partial<JobRow>) {
+  return rows.map((job, i) => (i === checks.length + shard ? { ...job, ...change } : job));
+}
+
 describe("Packaged smoke classification", () => {
+  it.each(incompleteTests)("runs full smoke when the parent's run lists %s", (_what, listing) => {
+    const repo = history();
+    repo.full(repo.source, run.id, [listing]);
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head))).toBeUndefined();
+  });
+
+  it.each([
+    ["skipped", true],
+    ["success", false],
+    ["failure", false],
+  ])("follows an inherited parent whose tests ended %s: %s", (conclusion, follows) => {
+    const repo = history();
+    const parent = repo.commit("docs/parent.md");
+    repo.full(parent, run.id + 1, [
+      (rows) => [
+        ...rows.slice(0, checks.length).map((job) => ({
+          ...job,
+          steps: [...skippedSteps(job), inheritedStep(repo.source)],
+        })),
+        skippedTests(rows, conclusion),
+      ],
+    ]);
+    const head = repo.commit("README.md");
+    expect(classify(head, repo.execute(head))).toBe(follows ? repo.source : undefined);
+  });
+
   it("inherits smoke for a docs-only commit with a green parent", () => {
     const repo = history();
     const head = repo.commit("README.md", "design/mock.html", "docs/notes/handoff.md");
@@ -334,7 +439,7 @@ describe("Packaged smoke classification", () => {
   ] as const)("requires full smoke for an attempt with %s", (_label, change) => {
     const repo = history();
     repo.full(repo.source, run.id, [
-      (rows) => rows.map((job, i) => (i === rows.length - 1 ? change(job) : job)),
+      (rows) => rows.map((job, i) => (i === checks.length - 1 ? change(job) : job)),
     ]);
     const head = repo.commit("README.md");
     expect(classify(head, repo.execute(head))).toBeUndefined();
@@ -345,7 +450,7 @@ describe("Packaged smoke classification", () => {
     const parent = repo.commit("docs/parent.md");
     repo.full(parent, run.id + 1, [
       (rows) =>
-        rows.map((job, i) => ({
+        rows.slice(0, checks.length).map((job, i) => ({
           ...job,
           steps: [...skippedSteps(job), inheritedStep(i === 5 ? "b".repeat(40) : repo.source)],
         })),
@@ -359,7 +464,7 @@ describe("Packaged smoke classification", () => {
       "an extra non-classify job",
       (rows: JobRow[]) => [...rows, { ...rows[0], id: 2, name: "extra" }],
     ],
-    ["fewer than six jobs", (rows: JobRow[]) => rows.slice(0, -1)],
+    ["fewer than six jobs", (rows: JobRow[]) => rows.slice(1)],
   ] as const)("requires full smoke for an attempt with %s", (_label, listing) => {
     const repo = history();
     repo.full(repo.source, run.id, [listing]);
@@ -427,7 +532,7 @@ const secondJobIds = [
 ];
 const firstJobs = jobs.map((job, i) => ({
   ...job,
-  id: firstJobIds[i],
+  id: firstJobIds[i] ?? 3000 + i,
   run_id: rerun.id,
   head_sha: rerun.head_sha,
   run_attempt: 1,
@@ -436,7 +541,7 @@ const firstJobs = jobs.map((job, i) => ({
 }));
 const secondJobs = firstJobs.map((job, i) => ({
   ...job,
-  id: secondJobIds[i],
+  id: secondJobIds[i] ?? 4000 + i,
   run_attempt: 2,
   started_at: i === 5 ? "2026-12-03T08:09:00Z" : job.started_at,
   conclusion: "success",
@@ -475,7 +580,9 @@ describe("release preflight", () => {
       repo.commit(path);
       const head = repo.commit("README.md");
       repo.inherited(head, repo.source, run.id + 1);
-      expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(/six jobs/i);
+      expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(
+        /six required jobs/i,
+      );
     },
   );
 
@@ -485,7 +592,9 @@ describe("release preflight", () => {
     repo.git("revert", "--no-edit", "--no-gpg-sign", "HEAD");
     const head = repo.commit("README.md");
     repo.inherited(head, repo.source, run.id + 1);
-    expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(/six jobs/i);
+    expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(
+      /six required jobs/i,
+    );
   });
 
   it("refuses inherited smoke when the recorded source has no packaging attempt", () => {
@@ -495,7 +604,7 @@ describe("release preflight", () => {
     const execute = repo.execute(head, {
       [`${runsPath}@${repo.source}`]: () => response(counted("workflow_runs", [])),
     });
-    expect(() => preflight({ ...input, sha: head }, execute)).toThrow(/six jobs/i);
+    expect(() => preflight({ ...input, sha: head }, execute)).toThrow(/six required jobs/i);
   });
 
   it.each(["unreadable", "inherited from a sibling"])(
@@ -509,7 +618,9 @@ describe("release preflight", () => {
         const sibling = repo.commit("docs/sibling.md");
         repo.full(sibling, run.id + 2);
         repo.inherited(repo.source, sibling, run.id);
-        expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(/six jobs/i);
+        expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(
+          /six required jobs/i,
+        );
       } else {
         const execute = repo.execute(head, {
           [`${runsPath}@${repo.source}`]: () => {
@@ -749,7 +860,7 @@ describe("release preflight", () => {
             ),
           ),
       });
-      expect(() => preflight(input, gh)).toThrow(/six jobs/i);
+      expect(() => preflight(input, gh)).toThrow(/six required jobs/i);
     },
   );
 
@@ -759,7 +870,7 @@ describe("release preflight", () => {
       const gh = github({
         [jobsPath]: () => response(counted("jobs", [{ ...jobs[0], conclusion }, ...jobs.slice(1)])),
       });
-      expect(() => preflight(input, gh)).toThrow(/six jobs/i);
+      expect(() => preflight(input, gh)).toThrow(/six required jobs/i);
     },
   );
 
@@ -780,7 +891,12 @@ describe("release preflight", () => {
     ],
   ] as const)("refuses an attempt listing with %s", (_label, listing) => {
     const gh = github({ [jobsPath]: () => response(counted("jobs", listing)) });
-    expect(() => preflight(input, gh)).toThrow(/six jobs/i);
+    expect(() => preflight(input, gh)).toThrow(/six required jobs/i);
+  });
+
+  it.each(incompleteTests)("refuses a run whose listing has %s", (_what, listing) => {
+    const gh = github({ [jobsPath]: () => response(counted("jobs", listing(jobs))) });
+    expect(() => preflight(input, gh)).toThrow(/six required jobs/i);
   });
 
   it.each([{ head_sha: "b".repeat(40) }, { run_id: run.id + 1 }])(
@@ -797,7 +913,7 @@ describe("release preflight", () => {
     const gh = github({
       [runsPath]: () => response(counted("workflow_runs", [{ ...run, status: "in_progress" }])),
     });
-    expect(() => preflight(input, gh)).toThrow(/six jobs/i);
+    expect(() => preflight(input, gh)).toThrow(/six required jobs/i);
   });
 
   it("does not combine jobs from separate runs", () => {
@@ -813,7 +929,7 @@ describe("release preflight", () => {
           ),
         ),
     });
-    expect(() => preflight(input, gh)).toThrow(/six jobs/i);
+    expect(() => preflight(input, gh)).toThrow(/six required jobs/i);
   });
 
   it.each([
@@ -839,7 +955,7 @@ describe("release preflight", () => {
     }));
     expect(() =>
       preflight({ ...input, sha: rerun.head_sha }, rerunGitHub(firstJobs, second)),
-    ).toThrow(/six jobs/i);
+    ).toThrow(/six required jobs/i);
   });
 
   it("uses an older listing with six successes independently", () => {
@@ -875,8 +991,9 @@ describe("release preflight", () => {
 
   it("reads every page of the selected attempt", () => {
     const gh = github({
-      [jobsPath]: () => response({ total_count: 6, jobs: jobs.slice(0, 3) }, next(jobsPath)),
-      [`${jobsPath}#2`]: () => response({ total_count: 6, jobs: jobs.slice(3) }),
+      [jobsPath]: () =>
+        response({ total_count: jobs.length, jobs: jobs.slice(0, 3) }, next(jobsPath)),
+      [`${jobsPath}#2`]: () => response({ total_count: jobs.length, jobs: jobs.slice(3) }),
     });
     expect(preflight(input, gh).runId).toBe(run.id);
   });

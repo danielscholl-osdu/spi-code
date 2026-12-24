@@ -42,6 +42,14 @@ const conclusions = new Set([
   "timed_out",
 ]);
 const marker = "smoke inherited from ";
+/** The jobs behind the check names, one per shard. A run that inherits its smoke skips them all. */
+const isTests = (/** @type {string} */ name) => name === "tests" || name.startsWith("tests / ");
+/** The passes each platform's shards run between them. */
+const testGroups = [
+  "tests / macos-latest / arm64 / as-is shifted-mac / ",
+  "tests / windows-latest / x64 / as-is shifted / ",
+];
+const testStep = "Run this shard of each pass";
 const packagingSteps = new Set([
   "Build unsigned artifacts and smoke the extracted ZIP",
   "Build versioned unsigned artifacts and smoke the extracted ZIP",
@@ -88,6 +96,28 @@ function jobProof(row, name, sha) {
   }
 }
 
+/** @param {Record<string, unknown>} row */
+function ranTests(row) {
+  if (!passed(row)) return false;
+  assert(Array.isArray(row.steps), "Missing steps for a successful job.");
+  return row.steps.map(object).some((step) => step.name === testStep && passed(step));
+}
+
+/** Whether these jobs are every shard of each platform's tests, once each. @param {string[]} names */
+function everyShard(names) {
+  const groups = testGroups.map((group) =>
+    names.filter((name) => name.startsWith(group)).map((name) => name.slice(group.length)),
+  );
+  return (
+    groups.flat().length === names.length &&
+    groups.every(
+      (shards) =>
+        shards.length > 0 &&
+        shards.every((_, index) => shards.includes(`${index + 1} of ${shards.length}`)),
+    )
+  );
+}
+
 /** @param {Command} run @param {string} sha */
 function smokeAttempt(run, sha) {
   const runs = list(
@@ -115,14 +145,23 @@ function smokeAttempt(run, sha) {
           id(row.id);
           assert(row.run_id === runId && row.head_sha === sha);
           const name = string(row.name);
-          return { name, source: jobProof(row, name, sha) };
+          return {
+            name,
+            source: jobProof(row, name, sha),
+            ranTests: isTests(name) && ranTests(row),
+            skipped: row.conclusion === "skipped",
+          };
         },
       );
       if (jobs.filter(({ name }) => name === "classify").length > 1) continue;
-      const checks = jobs.filter(({ name }) => name !== "classify");
+      const tests = jobs.filter(({ name }) => isTests(name));
+      const checks = jobs.filter(({ name }) => name !== "classify" && !isTests(name));
       const smokeSha = checks[0]?.source;
       if (
         !smokeSha ||
+        !(smokeSha === sha
+          ? tests.every((job) => job.ranTests) && everyShard(tests.map(({ name }) => name))
+          : tests.every((job) => job.skipped)) ||
         checks.length !== required.length ||
         !required.every((name) =>
           checks.some((job) => job.name === name && job.source === smokeSha),

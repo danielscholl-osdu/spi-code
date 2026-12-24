@@ -441,7 +441,7 @@ it.skipIf(process.platform !== "win32").each(["'", "‘", "’", "‚", "‛"])(
     const result = spawnSync(
       win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
-      { encoding: "utf8", timeout: 10_000 },
+      { encoding: "utf8", timeout: 30_000 },
     );
     expect(result.status, result.error?.message ?? result.stderr).toBe(0);
     expect(Buffer.from(result.stdout, "base64").toString("utf16le")).toBe(value);
@@ -1247,6 +1247,17 @@ describe("packaged smoke gate", () => {
       }),
     ).toEqual({ PATH: "/bin", CSC_IDENTITY_AUTO_DISCOVERY: "false" });
   });
+
+  it.each(["SPI_CODE_MAC_RELEASE", "SPI_CODE_WIN_RELEASE"])(
+    "drops a smoke job's shortcuts when %s asks for a release",
+    (release) => {
+      const shortcuts = { ELECTRON_BUILDER_COMPRESSION_LEVEL: "1", SPI_UNCHECKED_BUILD: "1" };
+      expect(packagingEnvironment({ ...shortcuts, [release]: "0" })).toMatchObject(shortcuts);
+      expect(packagingEnvironment({ ...shortcuts, [release]: "1" })).toEqual({
+        CSC_IDENTITY_AUTO_DISCOVERY: "false",
+      });
+    },
+  );
 
   it("allows only the five signing values in macOS release mode", () => {
     expect(

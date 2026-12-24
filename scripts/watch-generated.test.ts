@@ -9,6 +9,7 @@ import {
   GENERATED,
   generatedFixture,
   inputsDigest,
+  refreshGenerated,
   verifyGenerated,
   writeGenerated,
 } from "./watch-generated.mjs";
@@ -63,6 +64,16 @@ it("refuses a missing generated folder, naming the generator", () => {
   expect(() => generatedFixture("snapshot-calm.json", root)).toThrow(
     "is missing or its generation failed: run pnpm build && node scripts/watch-generated.mjs",
   );
+});
+
+it("generates again only once a source changed", async () => {
+  const { root, write } = checkout();
+
+  await refreshGenerated(root);
+  expect(existsSync(join(root, GENERATED, "snapshot-calm.json"))).toBe(true);
+
+  write("packages/core/src/brief.ts", "export const text = 2;\n");
+  await expect(refreshGenerated(root)).rejects.toThrow("pnpm build");
 });
 
 it("leaves no generated folder behind when generation fails", async () => {

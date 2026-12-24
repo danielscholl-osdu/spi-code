@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchOutputs } from "../packages/host/test/watch/outputs.js";
 import { GENERATED } from "./watch-generated.mjs";
 import { staleBuild } from "./watch-snapshot.mjs";
@@ -84,6 +84,14 @@ it("writes exactly the files in the manifest", () => {
 }, 60_000);
 
 describe("the build gate", () => {
+  // A CI shard may run these over a build nothing checked, which it says here.
+  beforeEach(() => {
+    vi.stubEnv("SPI_UNCHECKED_BUILD", undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   /**
    * The five projects the generator compiles, plus core's tests, built by tsc. The manifest
    * writes one file holding the host's value, which comes from @spi-code/core.
@@ -219,6 +227,16 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
     expect(() => build(root)).toThrow();
     expect(staleBuild(root)).toBeDefined();
     expectRefusal(generate(root), "pnpm build");
+  });
+
+  it("takes a build nothing checked only where another job checks the commit", () => {
+    const root = tree();
+    writeFileSync(join(root, "packages/host/src/index.ts"), "export const value = 2;\n");
+    execFileSync(process.execPath, [tsc, "-b", "--noCheck", "packages/host/test"], { cwd: root });
+
+    expectRefusal(generate(root), "pnpm build");
+    vi.stubEnv("SPI_UNCHECKED_BUILD", "1");
+    expectCurrent(generate(root), "2");
   });
 
   it("writes when only core's tests changed after the build", () => {

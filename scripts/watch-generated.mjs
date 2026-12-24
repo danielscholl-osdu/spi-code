@@ -81,6 +81,19 @@ export async function writeGenerated(root = repository) {
   }
 }
 
+/**
+ * Writes fixtures/watch/generated unless it already holds what the current sources make.
+ * @param {string} [root]
+ */
+export async function refreshGenerated(root = repository) {
+  current.delete(join(root, GENERATED));
+  try {
+    verifyGenerated(root);
+  } catch {
+    await writeGenerated(root);
+  }
+}
+
 /** @param {string} [root] */
 export async function writeGeneratedPaths(root = repository) {
   const modules = createRequire(import.meta.url)("node:module");
@@ -168,7 +181,7 @@ export function watchFixtures(root = repository) {
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.argv[2] === "--paths-only") await writeGeneratedPaths(process.argv[3]);
-    else await writeGenerated();
+    else await refreshGenerated();
   } catch (error) {
     console.error(`watch-generated: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 1;

@@ -100,6 +100,7 @@ const mxcTargets = {
 export function packagingEnvironment(inherited, macRelease = false) {
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...inherited };
+  const release = [inherited.SPI_CODE_MAC_RELEASE, inherited.SPI_CODE_WIN_RELEASE].includes("1");
   for (const key of Object.keys(env)) {
     if (
       /^(?:CSC_|WIN_CSC_|APPLE_|AZURE_|ACTIONS_ID_TOKEN_REQUEST_|SPI_CODE_(?:SIGNER_|WIN_(?:PUBLISHER|SIGNING_)))/iu.test(
@@ -108,6 +109,9 @@ export function packagingEnvironment(inherited, macRelease = false) {
     )
       delete env[key];
     if (macRelease && /^(?:DEBUG|NODE_DEBUG(?:_NATIVE)?|NODE_OPTIONS)$/iu.test(key))
+      delete env[key];
+    // What a smoke job saves time with: a release is always type-checked and fully compressed.
+    if (release && /^(?:ELECTRON_BUILDER_COMPRESSION_LEVEL|SPI_UNCHECKED_BUILD)$/iu.test(key))
       delete env[key];
   }
   for (const key of [
@@ -844,7 +848,11 @@ export async function packageDesktop(platform = process.platform) {
   const json = (path, value) => writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
   let failed = false;
   try {
-    run(["--filter", "@spi-code/desktop", "build"]);
+    // Set in a CI job of a commit that another job type-checks.
+    if (env.SPI_UNCHECKED_BUILD === "1") {
+      run(["exec", "tsc", "-b", "--noCheck"]);
+      run(["--filter", "@spi-code/window", "exec", "vite", "build"]);
+    } else run(["--filter", "@spi-code/desktop", "build"]);
     // The smoke shows the morning and acknowledged snapshots, which are generated, not committed.
     execFileSync(process.execPath, [join(root, "scripts/watch-generated.mjs")], {
       cwd: root,

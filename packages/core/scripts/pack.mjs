@@ -57,7 +57,9 @@ function buildCopy(checkout) {
   mkdirSync(scope, { recursive: true });
   symlinkSync(join(checkout, "packages/contracts"), join(scope, "contracts"), "junction");
   const tsc = join(repository, "node_modules/typescript/bin/tsc");
-  execFileSync(process.execPath, [tsc, "-b", "packages/core/tsconfig.build.json"], {
+  // Set in a CI job of a commit that another job type-checks. The bytes are the same.
+  const noCheck = process.env.SPI_UNCHECKED_BUILD === "1" ? ["--noCheck"] : [];
+  execFileSync(process.execPath, [tsc, "-b", ...noCheck, "packages/core/tsconfig.build.json"], {
     cwd: checkout,
     stdio: "inherit",
   });

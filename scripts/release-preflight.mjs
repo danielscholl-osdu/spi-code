@@ -93,7 +93,7 @@ export function preflight(input, run = command) {
   const smoke = smokeEvidence(run, sha);
   assert(
     smoke,
-    "No completed Packaged smoke attempt passed all six jobs for this commit or its verified docs-only history.",
+    "No completed Packaged smoke attempt passed the six required jobs, and the tests behind them, for this commit or its verified docs-only history.",
   );
   availableVersion(
     run,

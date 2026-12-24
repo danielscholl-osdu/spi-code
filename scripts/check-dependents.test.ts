@@ -162,7 +162,7 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
     expect.arrayContaining(["scripts/process-docs.test.ts", "scripts/smoke-docs.test.ts"]),
   );
   expect(extraTestFiles([".github/workflows/packaged-smoke.yml"], [])).toEqual(
-    expect.arrayContaining(["scripts/workflows.test.ts", "scripts/check-quick.test.ts"]),
+    expect.arrayContaining(["scripts/workflows.test.ts", "scripts/smoke-docs.test.ts"]),
   );
   expect(extraTestFiles(["packages/core/src/notes.ts"], ["apps/desktop", "packages/host"])).toEqual(
     expect.arrayContaining([

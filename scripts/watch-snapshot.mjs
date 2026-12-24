@@ -27,17 +27,20 @@ const builds = [
 
 /**
  * Why the type-checked build is behind the sources: a project tsc -b would still build.
+ * SPI_UNCHECKED_BUILD=1 accepts a build made with --noCheck, for a CI job of a commit that
+ * another job type-checks.
  * @param {string} [root]
  * @returns {string | undefined}
  */
 export function staleBuild(root = repository) {
+  const noCheck = process.env.SPI_UNCHECKED_BUILD === "1" ? ["--noCheck"] : [];
   let report;
   try {
-    report = execFileSync(process.execPath, [tsc, "-b", "--dry", "packages/host/test"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: "pipe",
-    });
+    report = execFileSync(
+      process.execPath,
+      [tsc, "-b", "--dry", ...noCheck, "packages/host/test"],
+      { cwd: root, encoding: "utf8", stdio: "pipe" },
+    );
   } catch (error) {
     return `tsc -b --dry failed: ${error instanceof Error ? error.message : error}`;
   }

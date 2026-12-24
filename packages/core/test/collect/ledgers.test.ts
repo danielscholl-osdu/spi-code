@@ -131,7 +131,11 @@ test("merged fork PRs are kept by number and later reads ask only since the newe
   expect(again.prs.partition?.map((p) => p.number)).toEqual([2]);
   const failed = async () =>
     readPortPrs(
-      new Gh(exec(new Error("HTTP 502")).exec, undefined, new GraphqlBudget(ctx.clock)),
+      new Gh(
+        exec(new Error("HTTP 502")).exec,
+        undefined,
+        new GraphqlBudget(ctx.clock, async () => {}),
+      ),
       state,
       later,
     );

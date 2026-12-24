@@ -3,14 +3,19 @@
 
 // Turns the vitest JSON reports scripts/check leaves in SPI_CHECK_REPORT_DIR into timings.json
 // and a Markdown summary of the slowest test files. It reports; it never decides a result.
-//   node scripts/test-timings.mjs <report directory> [as-is | shifted]
+//   node scripts/test-timings.mjs <report directory> [as-is | shifted | shifted-mac]...
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** @typedef {{ file: string, seconds: (number | null)[], failed: boolean }} Row */
 
-const names = ["as-is", "shifted"];
+/** @type {Map<string, number>} the scripts/check options and the pass-<n>.json each one leaves */
+const passNumbers = new Map([
+  ["as-is", 1],
+  ["shifted", 2],
+  ["shifted-mac", 2],
+]);
 
 /**
  * @param {unknown} report one pass's vitest JSON report, or undefined when it is missing
@@ -92,9 +97,12 @@ export function summary({ rows, passes, unavailable }, count = 10) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [directory, name, ...extra] = process.argv.slice(2);
-  if (!directory || extra.length || (name !== undefined && !names.includes(name))) {
-    console.error("usage: node scripts/test-timings.mjs <report directory> [as-is | shifted]");
+  const [directory, ...names] = process.argv.slice(2);
+  const ran = names.flatMap((name) => passNumbers.get(name) ?? []);
+  if (!directory || ran.length !== names.length) {
+    console.error(
+      "usage: node scripts/test-timings.mjs <report directory> [as-is | shifted | shifted-mac]...",
+    );
     process.exit(2);
   }
   const reports = ["pass-1.json", "pass-2.json"].map((name) => {
@@ -104,8 +112,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return undefined;
     }
   });
-  const passes = name === undefined ? [1, 2] : [names.indexOf(name) + 1];
-  const result = timings(reports, process.cwd(), passes);
+  const result = timings(reports, process.cwd(), ran.length ? ran : [1, 2]);
   try {
     writeFileSync(join(directory, "timings.json"), `${JSON.stringify(result, null, 2)}\n`);
   } catch {

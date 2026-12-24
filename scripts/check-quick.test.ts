@@ -87,6 +87,13 @@ if (process.env.RECORD_FAILS && process.env.RECORD_FAILS === process.argv[2]) pr
     'process.argv[2] = "sync-delete";\nawait import("../record.mjs");\n',
   );
   writeFileSync(
+    join(directory, "scripts/test-shards.mjs"),
+    `process.argv.splice(2, 0, "test-shards");
+await import("../record.mjs");
+if (process.argv[3] === "mac-shifted") console.log("a b.test.ts\\nc.test.tsx");
+`,
+  );
+  writeFileSync(
     join(directory, "package.json"),
     JSON.stringify({
       type: "module",
@@ -341,7 +348,95 @@ it("the two passes together run every step of the whole check", () => {
   expect(steps([...asIs, ...shifted])).toEqual(steps(repo.calls()));
 }, 90_000);
 
-it.each(["--as-is", "--shifted"])(
+const macFiles = ["a b.test.ts", "c.test.tsx"];
+const unchecked = [
+  { args: ["typecheck", "--noCheck"], shifted: "" },
+  { args: ["watch-generated"], shifted: "" },
+];
+
+it("--shifted-mac runs only the test files Windows may skip part of, with the clock shifted", () => {
+  const repo = fixture();
+
+  const result = repo.check("--shifted-mac");
+
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(repo.calls()).toEqual([
+    { args: ["typecheck"], shifted: "" },
+    { args: ["watch-generated"], shifted: "" },
+    { args: ["test-shards", "mac-shifted"], shifted: "" },
+    { args: ["test", ...macFiles], shifted: "1" },
+  ]);
+}, 90_000);
+
+it("the first as-is shard alone type-checks and runs what is not a test", () => {
+  const repo = fixture();
+
+  const result = repo.check("--as-is", "--shard", "1/2");
+
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(repo.calls()).toEqual(
+    asIs.map((call) =>
+      call.args[0] === "test" ? { ...call, args: ["test", "--shard=1/2"] } : call,
+    ),
+  );
+  expect(result.stdout).toContain("shard 1/2 of the as-is pass only");
+}, 90_000);
+
+it.each([
+  ["--as-is", "2/2", [...unchecked, { args: ["test", "--shard=2/2"], shifted: "" }]],
+  ["--as-is", "10/12", [...unchecked, { args: ["test", "--shard=10/12"], shifted: "" }]],
+  ["--shifted", "1/3", [...unchecked, { args: ["test", "--shard=1/3"], shifted: "1" }]],
+  [
+    "--shifted-mac",
+    "1/2",
+    [
+      ...unchecked,
+      { args: ["test-shards", "mac-shifted"], shifted: "" },
+      { args: ["test", "--shard=1/2", ...macFiles], shifted: "1" },
+    ],
+  ],
+])(
+  "%s shard %s builds without type-checking and runs its tests alone",
+  (pass, shard, calls) => {
+    const repo = fixture();
+
+    const result = repo.check(pass, "--shard", shard);
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(repo.calls()).toEqual(calls);
+  },
+  90_000,
+);
+
+it.each([
+  [["--as-is", "--shard"]],
+  [["--as-is", "--shard", "0/2"]],
+  [["--as-is", "--shard", "3/2"]],
+  [["--as-is", "--shard", "2"]],
+  [["--as-is", "--shard", "1/2", "--quick"]],
+])("refuses the shard in %j, before running anything", (args) => {
+  const repo = fixture();
+
+  const result = repo.check(...args);
+
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain("--shard takes <n>/<count>");
+  expect(repo.calls()).toEqual([]);
+});
+
+it("--shifted fails when a test it skipped would run shifted nowhere", () => {
+  const repo = fixture();
+
+  const result = repo.checkWith(
+    { SPI_CHECK_REPORT_DIR: "reports", RECORD_FAILS: "test-shards" },
+    "--shifted",
+  );
+
+  expect(result.status, result.stdout + result.stderr).not.toBe(0);
+  expect(repo.calls().at(-1)?.args).toEqual(["test-shards", "skipped", "reports/pass-2.json"]);
+}, 90_000);
+
+it.each(["--as-is", "--shifted", "--shifted-mac"])(
   "%s fails when its test run fails",
   (option) => {
     const repo = fixture();
@@ -349,7 +444,7 @@ it.each(["--as-is", "--shifted"])(
     const result = repo.checkWith({ RECORD_FAILS: "test" }, option);
 
     expect(result.status, result.stdout + result.stderr).not.toBe(0);
-    expect(repo.calls().at(-1)?.args).toEqual(["test"]);
+    expect(repo.calls().at(-1)?.args[0]).toBe("test");
   },
   90_000,
 );
@@ -367,15 +462,18 @@ it.each(["--static", "--quick", "--as-is"])(
   90_000,
 );
 
-it.each(["--as-is", "--shifted"])("%s fails in a repository with no test to run", (option) => {
-  const repo = fixture();
-  rmSync(join(repo.directory, "package.json"));
+it.each(["--as-is", "--shifted", "--shifted-mac"])(
+  "%s fails in a repository with no test to run",
+  (option) => {
+    const repo = fixture();
+    rmSync(join(repo.directory, "package.json"));
 
-  const result = repo.check(option);
+    const result = repo.check(option);
 
-  expect(result.status).toBe(1);
-  expect(result.stderr).toContain(`no package.json, so ${option} has no test to run`);
-});
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`no package.json, so ${option} has no test to run`);
+  },
+);
 
 it.each([
   ["--as-is", 1, ""],
@@ -395,27 +493,6 @@ it.each([
   90_000,
 );
 
-it("CI runs both passes on macOS and Windows, each into its own timings", () => {
-  const workflow = readFileSync(join(root, ".github/workflows/packaged-smoke.yml"), "utf8");
-  const job = workflow.slice(workflow.indexOf("\n  check:\n"));
-
-  expect(job).toMatch(/^ {8}os: \[macos-latest, windows-latest\]$/m);
-  expect(job).toMatch(/^ {8}pass: \[as-is, shifted\]$/m);
-  expect(job).not.toMatch(/^ +(exclude|continue-on-error)/m);
-  for (const [, condition] of job.matchAll(/^ +if: (.+)$/gm)) {
-    expect([
-      `\${{ !cancelled() }}`,
-      "env.SPI_SMOKE_SOURCE != ''",
-      "env.SPI_SMOKE_SOURCE == ''",
-      "env.SPI_SMOKE_SOURCE == '' && always()",
-    ]).toContain(condition);
-  }
-  expect(job).toMatch(/^ +run: bash scripts\/check --\$\{\{ matrix\.pass \}\}$/m);
-  expect(job).toMatch(
-    /^ +name: timings-\$\{\{ matrix\.os \}\}-\$\{\{ matrix\.pass \}\}-\$\{\{ github\.sha \}\}$/m,
-  );
-});
-
 it.each([[[]], [["--quick"]], [["--as-is"]], [["--shifted"]]])(
   "with options %j fails before any test when the watch fixtures cannot be generated",
   (args) => {
@@ -431,7 +508,7 @@ it.each([[[]], [["--quick"]], [["--as-is"]], [["--shifted"]]])(
   90_000,
 );
 
-it.each(["--fast", "--", "--as-is=1", "shifted"])(
+it.each(["--fast", "--", "--as-is=1", "shifted", "--shard"])(
   "refuses option %s, before running anything",
   (option) => {
     const repo = fixture();
@@ -460,6 +537,9 @@ it.each([
   ["--as-is", "--shifted"],
   ["--shifted", "--quick"],
   ["--shifted", "--shifted"],
+  ["--shifted", "--shifted-mac"],
+  ["--quick", "--shard"],
+  ["--static", "--shard"],
 ])("refuses %s with a second option %s, before running anything", (first, second) => {
   const repo = fixture();
 
@@ -508,6 +588,7 @@ it("with a report directory runs the same steps in the same order, with a JSON r
     { args: ["check:headers"], shifted: "" },
     { args: ["sync-delete"], shifted: "" },
     { args: reporter(2), shifted: "1" },
+    { args: ["test-shards", "skipped", "reports/pass-2.json"], shifted: "" },
     { args: [], shifted: "" },
   ]);
 }, 90_000);

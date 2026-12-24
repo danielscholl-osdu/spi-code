@@ -8,25 +8,42 @@
 #   scripts/check --as-is   everything but the second test pass
 #   scripts/check --shifted the second test pass alone: typecheck and every test, once, with
 #                           the clock 400 days forward in another zone
+#   scripts/check --shifted-mac
+#                           the second pass over only the test files Windows may skip part of;
+#                           in CI Windows runs all the others that way
+#   ... --shard <n>/<count> after one of those three: one CI runner's part of the pass. The first
+#                           as-is shard also runs the checks that are not tests, and the type
+#                           check; every other shard builds without it
 #   scripts/check --static  before a landing waits on CI: lint, typecheck and headers, no test
 #   scripts/check --quick   while building or reviewing: lint, typecheck, headers, and once,
 #                           the tests the diff against main reaches and the packages that
 #                           depend on what it changes
 set -euo pipefail
 
-usage="usage: scripts/check [--as-is | --shifted | --quick | --static]"
+usage="usage: scripts/check [--quick | --static | {--as-is | --shifted | --shifted-mac} [--shard <n>/<count>]]"
 quick=
 static=
 as_is=1
 shifted=1
+mac=
+shard=
 if (($# > 1)); then
-  echo "check: unexpected option $2 ($usage)" >&2
-  exit 2
+  if [[ ! $1 =~ ^--(as-is|shifted|shifted-mac)$ || $2 != --shard ]]; then
+    echo "check: unexpected option $2 ($usage)" >&2
+    exit 2
+  fi
+  shard=${3:-}
+  if (($# != 3)) || [[ ! $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] ||
+    ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    echo "check: --shard takes <n>/<count>, not '${*:3}' ($usage)" >&2
+    exit 2
+  fi
 fi
 case ${1:-} in
   "") ;;
   --as-is) shifted= ;;
   --shifted) as_is= ;;
+  --shifted-mac) as_is= mac=1 ;;
   --quick) quick=1 ;;
   --static) static=1 ;;
   *)
@@ -164,45 +181,78 @@ if [[ -f package.json ]]; then
     echo "check: quick pass only; CI runs every test, twice, before scripts/land moves main"
     exit 0
   fi
-  # CI sets SPI_CHECK_REPORT_DIR to keep vitest's JSON report of each pass for its timings.
-  report=()
-  if [[ -n ${SPI_CHECK_REPORT_DIR:-} ]]; then
-    mkdir -p "$SPI_CHECK_REPORT_DIR"
-    report=(--reporter=default --reporter=json)
+  # run_pass <1 as-is | 2 shifted> [test files]
+  run_pass() {
+    local args=()
+    # CI sets SPI_CHECK_REPORT_DIR to keep vitest's JSON report of each pass for its timings.
+    if [[ -n ${SPI_CHECK_REPORT_DIR:-} ]]; then
+      mkdir -p "$SPI_CHECK_REPORT_DIR"
+      args=(--reporter=default --reporter=json "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-$1.json")
+    fi
+    if [[ -n $shard ]]; then
+      args+=("--shard=$shard")
+    fi
+    shift
+    pnpm run test ${args[@]+"${args[@]}"} "$@"
+  }
+  # Among shards, the first as-is one type-checks and runs what is not a test, for all of them.
+  typecheck=1
+  not_tests=$as_is
+  if [[ -n $shard && (-z $as_is || $shard != 1/*) ]]; then
+    typecheck=
+    not_tests=
   fi
   # The steps of `pnpm run check`, spelled out so the watch fixtures are generated from the
   # typechecked build before the tests, and the test step can take the reporter.
-  if [[ -n $as_is ]]; then
+  if [[ -n $not_tests ]]; then
     pnpm run lint
   fi
-  pnpm run typecheck
-  node scripts/watch-generated.mjs
+  if [[ -n $typecheck ]]; then
+    pnpm run typecheck
+    node scripts/watch-generated.mjs
+  else
+    pnpm run typecheck --noCheck
+    # The tests run the generator and the packer too, and those would refuse or repeat this build.
+    export SPI_UNCHECKED_BUILD=1
+    node scripts/watch-generated.mjs
+  fi
   if [[ -n $as_is ]]; then
-    if ((${#report[@]})); then
-      pnpm run test "${report[@]}" "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-1.json"
-    else
-      pnpm run test
-    fi
+    run_pass 1
+  fi
+  if [[ -n $not_tests ]]; then
     pnpm run check:headers
     node scripts/check-sync-delete.mjs
   fi
   if [[ -n $shifted ]]; then
+    files=()
+    if [[ -n $mac ]]; then
+      list=$(node scripts/test-shards.mjs mac-shifted)
+      while IFS= read -r file; do
+        files+=("$file")
+      done <<<"$list"
+    fi
     # A second zone too, so a test that only passes in this machine's zone fails here, not in CI.
     zone=UTC
     if [[ $(node -e 'process.stdout.write(String(new Date().getTimezoneOffset()))') == 0 ]]; then
       zone=Pacific/Kiritimati
     fi
     echo "check: testing with the wall clock 400 days forward in time zone $zone"
-    if ((${#report[@]})); then
-      SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1 pnpm run test "${report[@]}" "--outputFile.json=$SPI_CHECK_REPORT_DIR/pass-2.json"
-    else
-      SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1 pnpm run test
+    (
+      export SPI_TEST_ZONE=$zone SPI_TEST_CLOCK_SHIFT=1
+      run_pass 2 ${files[@]+"${files[@]}"}
+    )
+    if [[ -n ${SPI_CHECK_REPORT_DIR:-} ]]; then
+      node scripts/test-shards.mjs skipped "$SPI_CHECK_REPORT_DIR/pass-2.json"
     fi
   fi
-  if [[ -n $as_is ]]; then
+  if [[ -n $not_tests ]]; then
     node scripts/third-party-notices.mjs
   fi
-  if [[ -z $as_is ]]; then
+  if [[ -n $shard ]]; then
+    echo "check: shard $shard of the ${1#--} pass only; Packaged smoke runs them all"
+  elif [[ -n $mac ]]; then
+    echo "check: shifted pass only, over the test files Windows may skip part of"
+  elif [[ -z $as_is ]]; then
     echo "check: shifted pass only; scripts/check --as-is runs the rest"
   elif [[ -z $shifted ]]; then
     echo "check: as-is pass only; scripts/check --shifted runs every test again"
