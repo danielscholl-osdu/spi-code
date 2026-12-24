@@ -3,7 +3,8 @@
 
 // Reads changed paths on stdin and prints the vitest projects scripts/check --quick runs whole,
 // with --rest the projects it leaves to vitest --changed, and with --files the extra test files
-// that read changed source, style, docs, workflows or generated watch fixtures from disk.
+// that read changed source, style, docs, workflows or generated watch fixtures from disk, or pin
+// the hash of the core tarball.
 // Packages import each other's built output, which vitest --changed does not follow, and tests
 // read fixtures, styles, docs and shell scripts from disk.
 import { execFileSync } from "node:child_process";
@@ -37,6 +38,21 @@ const DIR_SCAN =
 const SELF_DIR =
   /(?:new URL\("\.", import\.meta\.url\)|dirname\(fileURLToPath\(import\.meta\.url\)\))/;
 const LITERAL = /["'`]([^"'`\n]{2,120})["'`]/g;
+
+/** Most of this project's tests read the generated watch fixtures. */
+const WATCH_HEAVY = "apps/window";
+
+const PACK_TEST = "packages/core/test/pack.test.ts";
+
+/**
+ * Whether a change to the path can change the tarball whose hash PACK_TEST pins. The test imports
+ * nothing it packs.
+ * @param {string} path
+ */
+const isPacked = (path) =>
+  path.startsWith("packages/core/") &&
+  !path.startsWith("packages/core/test/") &&
+  !/\.test\.tsx?$/.test(path);
 
 /** @param {string} path */
 function projectOf(path) {
@@ -243,28 +259,10 @@ export function diskReaders(root, extraPaths = []) {
 }
 
 /**
- * @param {string} root
- * @returns {Map<string, number>}
- */
-function projectTestCounts(root) {
-  const { existing } = repoIndex(root);
-  /** @type {Map<string, number>} */
-  const counts = new Map();
-  for (const path of existing) {
-    if (!/^(?:apps|packages|scripts)\/.*\.test\.tsx?$/.test(path)) continue;
-    const project = projectOf(path);
-    counts.set(project, (counts.get(project) ?? 0) + 1);
-  }
-  return counts;
-}
-
-/**
  * @param {string[]} changed repository-relative paths, forward slashes
  * @param {Map<string, string[]>} dependencies
  * @param {(path: string) => boolean} [isGeneratorInput] whether a change to the path can change the generated watch fixtures
  * @param {Map<string, string[]>} [readersOfDesign] each design/ file a test reads to the projects of those tests
- * @param {string[]} [readersOfWatch] test files that read generated watch fixtures
- * @param {Map<string, number>} [testCounts] test file counts per project
  * @returns {string[]} vitest project names to run whole, sorted
  */
 export function wholeProjects(
@@ -272,8 +270,6 @@ export function wholeProjects(
   dependencies,
   isGeneratorInput = generatorInputs(repository),
   readersOfDesign = designReaders(repository),
-  readersOfWatch = watchFixtureReaders(repository),
-  testCounts = projectTestCounts(repository),
 ) {
   const directories = [...dependencies.keys()];
   if (changed.some(isFullSuiteInput)) return [...directories, "scripts"].sort();
@@ -298,18 +294,7 @@ export function wholeProjects(
   }
   for (const path of changed)
     for (const project of readersOfDesign.get(path) ?? []) whole.add(project);
-  if (changed.some((path) => isGeneratorInput(path))) {
-    /** @type {Map<string, number>} */
-    const watchByProject = new Map();
-    for (const test of readersOfWatch) {
-      const project = projectOf(test);
-      watchByProject.set(project, (watchByProject.get(project) ?? 0) + 1);
-    }
-    for (const [project, count] of watchByProject) {
-      const total = testCounts.get(project) ?? 0;
-      if (total > 0 && count * 2 >= total) whole.add(project);
-    }
-  }
+  if (changed.some((path) => isGeneratorInput(path))) whole.add(WATCH_HEAVY);
   return [...whole].sort();
 }
 
@@ -325,8 +310,8 @@ export function restProjects(whole, dependencies) {
 
 /**
  * Individual test files outside whole projects that scripts/check --quick must run because they
- * read a changed file/directory from disk or read generated watch fixtures when a generator input
- * changed.
+ * read a changed file/directory from disk, read generated watch fixtures when a generator input
+ * changed, or pin the hash of a tarball the change goes into.
  * @param {string[]} changed
  * @param {string[]} whole
  * @param {(path: string) => boolean} [isGeneratorInput]
@@ -361,6 +346,12 @@ export function extraTestFiles(
       if (!wholeSet.has(projectOf(test))) selected.add(test);
     }
   }
+  if (
+    changed.some(isPacked) &&
+    !wholeSet.has(projectOf(PACK_TEST)) &&
+    existsSync(join(repository, PACK_TEST))
+  )
+    selected.add(PACK_TEST);
   return [...selected].sort();
 }
 
@@ -371,14 +362,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const dependencies = workspaceDependencies(repository);
   const isGeneratorInput = generatorInputs(repository);
   const readersOfWatch = watchFixtureReaders(repository);
-  const whole = wholeProjects(
-    changed,
-    dependencies,
-    isGeneratorInput,
-    designReaders(repository),
-    readersOfWatch,
-    projectTestCounts(repository),
-  );
+  const whole = wholeProjects(changed, dependencies, isGeneratorInput, designReaders(repository));
   const output = args.has("--rest")
     ? restProjects(whole, dependencies)
     : args.has("--files")

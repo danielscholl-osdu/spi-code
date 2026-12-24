@@ -4,9 +4,20 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 
@@ -134,7 +145,10 @@ async function run(
   }
 }
 
+const PINNED = "136a46bf7826c9afd413fba4ed9fe6c8b5442a5e7ec7de47a95885714afcbd71";
+
 const core = fileURLToPath(new URL("../", import.meta.url));
+const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const shell = process.platform === "win32";
 const npm = shell ? "npm.cmd" : "npm";
 const arg = (value: string) => {
@@ -294,6 +308,38 @@ it("keeps the README vendoring version aligned with the package manifest", async
   expect(vendoring).toContain(`spi-code-core-${manifest.version}.tgz`);
 });
 
+it("packs the pinned bytes when an earlier build left other modules in dist", async () => {
+  const checkout = await mkdtemp(join(tmpdir(), "spi core pack-test-"));
+  try {
+    const left = /[\\/]packages[\\/](?:core|contracts)[\\/](?:dist|node_modules|release|test)$/;
+    for (const path of ["tsconfig.base.json", "packages/contracts", "packages/core"])
+      await cp(join(repository, path), join(checkout, path), {
+        recursive: true,
+        filter: (source) => !left.test(source),
+      });
+    await symlink(join(repository, "node_modules"), join(checkout, "node_modules"), "junction");
+    for (const [path, contents] of [
+      ["packages/core/dist/left-behind.js", "export {};\n"],
+      ["packages/core/dist/index.js", "stale();\n"],
+      ["packages/contracts/dist/time.js", "stale();\n"],
+    ] as const) {
+      await mkdir(dirname(join(checkout, path)), { recursive: true });
+      await writeFile(join(checkout, path), contents);
+    }
+
+    const { stdout } = await run(process.execPath, ["packages/core/scripts/pack.mjs"], {
+      step: "pack",
+      budget: 120_000,
+      cwd: checkout,
+      env: { ...process.env, npm_execpath: await pnpmOnPath() },
+    });
+
+    expect(/^[0-9a-f]{64}(?= {2})/m.exec(stdout)?.[0]).toBe(PINNED);
+  } finally {
+    await cleanup(checkout);
+  }
+}, 150_000);
+
 it.for([
   { label: "the invoking pnpm", useInvokingPnpm: true },
   { label: "PATH for a non-pnpm invoker", useInvokingPnpm: false },
@@ -332,7 +378,7 @@ it.for([
       const bytes = await readFile(tarball);
       expect(bytes[9]).toBe(19);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expect(sha256).toBe("136a46bf7826c9afd413fba4ed9fe6c8b5442a5e7ec7de47a95885714afcbd71");
+      expect(sha256).toBe(PINNED);
       expect(packed.stdout).toContain(`${sha256}  ${tarball}`);
       const vendored: Record<string, string> = JSON.parse(
         await readFile(join(core, "pack-shas.json"), "utf8"),

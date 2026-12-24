@@ -84,7 +84,7 @@ it("runs every package and the script tests whole when generator scripts, lockfi
   }
 });
 
-it("narrows workspace generator inputs to dependents, watch-heavy projects and watch-fixture readers", () => {
+it("narrows workspace generator inputs to dependents, the window and watch-fixture readers", () => {
   for (const path of [
     "packages/core/src/brief/places.ts",
     "packages/core/package.json",
@@ -183,6 +183,18 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
     50,
   );
   expect(diskReaders(fileURLToPath(new URL("..", import.meta.url))).size).toBeGreaterThan(15);
+});
+
+it("selects the test that pins the core tarball for every change that goes into it", () => {
+  const select = (path: string, whole: string[] = []) =>
+    extraTestFiles([path], whole, () => false, new Map(), []);
+  const pack = ["packages/core/test/pack.test.ts"];
+  expect(select("packages/core/src/forge.ts")).toEqual(pack);
+  expect(select("packages/core/README.md")).toEqual(pack);
+  expect(select("packages/core/scripts/pack.mjs")).toEqual(pack);
+  expect(select("packages/core/src/forge.test.ts")).toEqual([]);
+  expect(select("packages/core/test/repos.test.ts")).toEqual([]);
+  expect(select("packages/core/src/forge.ts", ["packages/core"])).toEqual([]);
 });
 
 it("keeps direct disk readers matchable when their target file is deleted", () => {

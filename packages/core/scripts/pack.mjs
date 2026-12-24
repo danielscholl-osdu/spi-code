@@ -9,7 +9,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +19,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const core = fileURLToPath(new URL("../", import.meta.url));
+const repository = resolve(core, "../..");
 const release = resolve(core, process.argv[2] ?? "release");
 const npmExecPath = process.env.npm_execpath;
 const executable =
@@ -33,15 +36,44 @@ const arg = (value) => {
   if (/["%]/.test(value)) throw new Error(`Cannot pass ${value} through cmd.exe`);
   return `"${value}"`;
 };
-execFileSync(pnpm, pnpmArgs(["run", "build"]), { cwd: core, stdio: "inherit", shell });
 
-const staging = mkdtempSync(join(tmpdir(), "spi-core-pack-"));
+/**
+ * Builds core and contracts from a copy of their sources. A checkout's own dist can hold modules
+ * whose source is gone, and tests running beside this one read it.
+ */
+function buildCopy(checkout) {
+  const sources = ["src", "package.json", "tsconfig.json"];
+  for (const path of [
+    "tsconfig.base.json",
+    ...sources.map((name) => `packages/contracts/${name}`),
+    ...[...sources, "tsconfig.build.json"].map((name) => `packages/core/${name}`),
+  ])
+    cpSync(join(repository, path), join(checkout, path), {
+      recursive: true,
+      filter: (source) => !/\.test\.tsx?$/.test(source),
+    });
+  symlinkSync(join(repository, "node_modules"), join(checkout, "node_modules"), "junction");
+  const scope = join(checkout, "packages/core/node_modules/@spi-code");
+  mkdirSync(scope, { recursive: true });
+  symlinkSync(join(checkout, "packages/contracts"), join(scope, "contracts"), "junction");
+  const tsc = join(repository, "node_modules/typescript/bin/tsc");
+  execFileSync(process.execPath, [tsc, "-b", "packages/core/tsconfig.build.json"], {
+    cwd: checkout,
+    stdio: "inherit",
+  });
+  return join(checkout, "packages");
+}
+
+const temporary = realpathSync(mkdtempSync(join(tmpdir(), "spi-core-pack-")));
 try {
+  const built = buildCopy(join(temporary, "checkout"));
+  const staging = join(temporary, "staging");
+  mkdirSync(staging);
   const manifest = JSON.parse(readFileSync(join(core, "package.json"), "utf8"));
   delete manifest.dependencies["@spi-code/contracts"];
   delete manifest.scripts;
   writeFileSync(join(staging, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  cpSync(join(core, "dist"), join(staging, "dist"), {
+  cpSync(join(built, "core/dist"), join(staging, "dist"), {
     recursive: true,
     filter: (path) =>
       !/^(?:src|test|fixtures|testing)$/.test(basename(path)) && !/\.test\.|\.map$/.test(path),
@@ -113,7 +145,7 @@ try {
     const target = join(staging, "dist/contracts", module);
     mkdirSync(dirname(target), { recursive: true });
     for (const extension of typeOnly ? [".d.ts"] : [".js", ".d.ts"]) {
-      cpSync(resolve(core, "../contracts/dist", `${source}${extension}`), `${target}${extension}`);
+      cpSync(join(built, "contracts/dist", `${source}${extension}`), `${target}${extension}`);
     }
   }
   function linkContracts(directory) {
@@ -174,5 +206,5 @@ try {
   const sha256 = createHash("sha256").update(readFileSync(destination)).digest("hex");
   console.log(`${sha256}  ${destination}`);
 } finally {
-  rmSync(staging, { recursive: true, force: true });
+  rmSync(temporary, { recursive: true, force: true });
 }
