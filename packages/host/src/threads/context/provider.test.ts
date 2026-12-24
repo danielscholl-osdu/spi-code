@@ -72,6 +72,13 @@ describe("scope instructions", () => {
     expect(instructions).not.toContain("This thread is Asking");
   });
 
+  it("close Copilot's session folder in a thread that has file tools", () => {
+    const line = "The session folder your setup names";
+    expect(prepare("legal")).toContain(line);
+    expect(prepare("template")).toContain(line);
+    expect(prepare("program")).not.toContain(line);
+  });
+
   it("list exactly the SPI tools offered, and the fleet they are given", () => {
     for (const { name } of tools) expect(prepare("program")).toContain(`- ${name}: `);
     expect(prepare("program", [])).not.toMatch(/spi_\w+/);
