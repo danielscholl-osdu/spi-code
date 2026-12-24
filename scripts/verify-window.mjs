@@ -40,6 +40,23 @@ A place is a location hash: today, today/forks, upstream, service/legal.
   --script <file>    a module whose default export receives the window's helpers
   --out <directory>  default build/verify`;
 
+/**
+ * Run in the page: logs an error, which fails the run, for each place that scrolls sideways on any
+ * frame. A place scrolls in the centre pane, not the document.
+ */
+const WATCH_SIDEWAYS = `{
+  const seen = new Set();
+  const read = () => {
+    const over = Math.max(...[document.scrollingElement, ...document.querySelectorAll(".centre-body > *")]
+      .map((element) => element ? element.scrollWidth - element.clientWidth : 0));
+    if (over > 1 && !seen.has(location.hash)) {
+      seen.add(location.hash);
+      console.error((location.hash || "#today") + " scrolls " + over + " px sideways at " + innerWidth + " px wide");
+    }
+    requestAnimationFrame(read);
+  };
+  requestAnimationFrame(read);
+}`;
 const inElectron = process.versions.electron !== undefined;
 const { values, positionals } = parseArgs({
   // Electron's own argv also holds the data folder and this file.
@@ -275,7 +292,8 @@ async function openWindow() {
   if (!live) await command("Emulation.setTimezoneOverride", { timezoneId: "America/Chicago" });
   await command("Page.addScriptToEvaluateOnNewDocument", {
     source: `${live ? "" : `Date.now = () => ${now};`}
-      localStorage.setItem("spi-code.appearance", "${values.dark ? "dark" : "light"}");`,
+      localStorage.setItem("spi-code.appearance", "${values.dark ? "dark" : "light"}");
+      ${WATCH_SIDEWAYS}`,
   });
 
   /** @param {number} ms */
@@ -338,16 +356,9 @@ async function openWindow() {
     if (!PLACE.test(place) || (wanted && drawn !== wanted))
       problems.push(`${place} is not a place: the window shows ${await showing()}`);
   }
-  /** Records a page that scrolls sideways, which it does in the centre pane, not the document. */
-  async function look() {
-    await evaluate(
-      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
-    );
-    const over = await evaluate(`Math.max(
-      ...[document.scrollingElement, ...document.querySelectorAll(".centre-body > *")]
-        .map((element) => element.scrollWidth - element.clientWidth))`);
-    if (over > 1) problems.push(`${await showing()}: the page scrolls ${over} px sideways`);
-  }
+  /** Gives the page two frames, so the sideways watch has read what is drawn. */
+  const look = () =>
+    evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))");
   /**
    * Looks at the page a step leaves and the one it reaches. Every helper a script gets that touches
    * the page goes through this.
@@ -419,8 +430,8 @@ async function openWindow() {
     await click(name);
     const chosen = await evaluate(`(() => {
       const select = window.verifyTarget;
-      const option = [...(select.options ?? [])].find(({ label, disabled }) => !disabled && label === ${JSON.stringify(option)});
-      if (!option || select.disabled) return false;
+      const option = [...(select.options ?? [])].find((option) => !option.matches(":disabled, :disabled *") && option.label === ${JSON.stringify(option)});
+      if (!option || select.matches(":disabled")) return false;
       select.value = option.value;
       return select.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
