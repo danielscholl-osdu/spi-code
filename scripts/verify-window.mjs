@@ -27,7 +27,7 @@ const MIN_WIDTH = 740;
 const RUN_MS = 60_000;
 /** The places the window opens, as `parseRoute` in apps/window/src/app/navigation.tsx reads them. */
 const PLACE =
-  /^(today(\/(yours|forks)(\/(upstream|sync|integration|template|main|release|dependabot|other))?|\/template|\/stack(\/(7-days|\d{4}-\d\d-\d\d))?|\/releases(\/[\w-]+)?|\/security)?|upstream(\/(open|queued|synced))?|evidence(\?.*)?|service\/[a-z0-9-]+(\/[a-z-]+(\/[^/]+)?)?)$/;
+  /^(today(\/(yours|forks)(\/(upstream|sync|integration|template|main|release|dependabot|other))?|\/template|\/stack(\/(7-days|\d{4}-\d\d-\d\d))?|\/releases(\/[\w-]+)?|\/security)?|upstream(\/(open|queued|synced))?|evidence(\?.*)?|service\/[a-z0-9-]+(\/[a-z-]+)?)$/;
 const USAGE = `Usage: node scripts/verify-window.mjs [options] [place ...]
 
 Runs the built window hidden over a recorded sweep, with no host, and saves a PNG per place.
@@ -340,22 +340,27 @@ async function openWindow() {
   }
   /** Records a page that scrolls sideways, which it does in the centre pane, not the document. */
   async function look() {
+    await evaluate(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    );
     const over = await evaluate(`Math.max(
       ...[document.scrollingElement, ...document.querySelectorAll(".centre-body > *")]
         .map((element) => element.scrollWidth - element.clientWidth))`);
     if (over > 1) problems.push(`${await showing()}: the page scrolls ${over} px sideways`);
   }
   /**
-   * Looks at the page a step leaves and the one it reaches.
-   * @template {unknown[]} A @param {(...args: A) => Promise<void>} step
+   * Looks at the page a step leaves and the one it reaches. Every helper a script gets that touches
+   * the page goes through this.
+   * @template {unknown[]} A @template R @param {(...args: A) => Promise<R>} step
    */
   const looking =
     (step) =>
     /** @param {A} args */
     async (...args) => {
       await look();
-      await step(...args);
+      const result = await step(...args);
       await look();
+      return result;
     };
   /**
    * Finds the first control on screen with this name (its accessible name, text, placeholder or
@@ -414,12 +419,12 @@ async function openWindow() {
     await click(name);
     const chosen = await evaluate(`(() => {
       const select = window.verifyTarget;
-      const option = [...(select.options ?? [])].find(({ label }) => label === ${JSON.stringify(option)});
-      if (!option) return false;
+      const option = [...(select.options ?? [])].find(({ label, disabled }) => !disabled && label === ${JSON.stringify(option)});
+      if (!option || select.disabled) return false;
       select.value = option.value;
       return select.dispatchEvent(new Event("change", { bubbles: true }));
     })()`);
-    assert(chosen, `${name} has no option ${option}`);
+    assert(chosen, `${name} has no option to pick called ${option}`);
     await sleep(150);
   }
   /** @param {string} text typed where the focus is */
@@ -471,10 +476,10 @@ async function openWindow() {
 
   await reload();
   return {
-    click: looking(click),
     choose: looking(choose),
-    evaluate,
-    hover: looking(async (/** @type {string} */ name) => void (await hover(name))),
+    click: looking(click),
+    evaluate: looking(evaluate),
+    hover: looking(hover),
     key: looking(key),
     open: looking(open),
     outgoing,
@@ -483,11 +488,11 @@ async function openWindow() {
     requests,
     send,
     shot: looking(shot),
-    showing,
+    showing: looking(showing),
     size: looking(size),
     snapshot,
-    text,
-    type,
-    until,
+    text: looking(text),
+    type: looking(type),
+    until: looking(until),
   };
 }
