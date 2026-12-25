@@ -291,6 +291,32 @@ test("latest tags paginate and a single library failure retains only that librar
   }
 });
 
+test("a cold read keeps the library order and values when the second library answers first", async () => {
+  const h = harness(() => []);
+  let azureRead = () => {};
+  const azureDone = new Promise<void>((resolve) => {
+    azureRead = resolve;
+  });
+  const glab = {
+    restAll: async (path: string) => {
+      if (path.includes("os-core-lib-azure")) {
+        azureRead();
+        return [{ name: "v2.0.0" }];
+      }
+      await azureDone;
+      return [{ name: "v1.0.0" }];
+    },
+  } as unknown as Glab;
+  const state = emptyPinState();
+  const result = await readLatest(glab, state, h.ctx);
+  expect(result.pins).toEqual({ osCoreCommon: "1.0.0", coreLibAzure: "2.0.0" });
+  expect(result.reads.map(({ source }) => source)).toEqual([
+    "osdu/platform/system/lib/core/os-core-common",
+    "osdu/platform/system/lib/cloud/azure/os-core-lib-azure",
+  ]);
+  expect(Object.keys(state.latest)).toEqual(["osCoreCommon", "coreLibAzure"]);
+});
+
 test("a tag list without stable versions records failure instead of refreshing a previous release", async () => {
   let tags = [{ name: "v9.3.0" }];
   const h = harness(() => tags);

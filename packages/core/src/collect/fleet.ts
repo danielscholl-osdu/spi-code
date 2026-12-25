@@ -193,7 +193,7 @@ export async function readFleet(
   }
   if (forks) {
     const currentEvaluated: Record<string, string> = {};
-    await pool(forks, 4, async (f) => {
+    await pool(forks, 8, async (f) => {
       try {
         const variable = await gh.rest<{ value?: unknown }>(
           `repos/${f.repo}/${EVALUATED_SHA_PATH}`,

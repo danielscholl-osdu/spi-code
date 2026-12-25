@@ -206,9 +206,10 @@ export async function readLatest(
 ): Promise<{ pins: PinRead; reads: ReadRecord[] }> {
   const now = ctx.clock.now();
   if (!state.latestAt || now.getTime() - Date.parse(state.latestAt) >= LATEST_MS) {
-    for (const key of Object.keys(LIBRARIES) as (keyof PinRead)[]) {
+    const keys = Object.keys(LIBRARIES) as (keyof PinRead)[];
+    const read = await Promise.all(keys.map((key) => {
       const project = LIBRARIES[key];
-      state.latest[key] = await attempt(ctx, project, "release tags", state.latest[key], async () => {
+      return attempt(ctx, project, "release tags", state.latest[key], async () => {
         const tags = await glab.restAll<{ name: string }>(
           `projects/${encodeURIComponent(project)}/repository/tags`,
         );
@@ -216,7 +217,8 @@ export async function readLatest(
         if (!top) throw new Error("No release tags are readable");
         return { [key]: top };
       });
-    }
+    }));
+    for (const [i, key] of keys.entries()) state.latest[key] = read[i];
     state.latestAt = now.toISOString();
   }
   const pins: PinRead = {};
