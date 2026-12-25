@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
-import { readdirSync, rmdirSync } from "node:fs";
+import { rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   behindMain,
   type Fixture,
-  fixture,
   hashFile,
+  ignore,
   type Rider,
   testTimeout,
   useLandFixtures,
@@ -65,9 +65,11 @@ function edit(repo: Fixture, side: "bead" | "main", contents: Edit) {
 function clashing(
   edits: { bead?: Edit; main?: Edit } = {},
   also: (repo: Fixture) => void = () => {},
+  first: (repo: Fixture) => void = () => {},
 ) {
   const { repo } = behindMain();
   const { bead, main } = { bead: "1 bead\n", main: "2 main\n", ...edits };
+  first(repo);
   edit(repo, "main", main);
   edit(repo, "bead", bead);
   also(repo);
@@ -114,7 +116,6 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
       expect(repo.checks()).toEqual(["regenerated", "ran --static"]);
       expect(repo.bead().status).toBe("closed");
       expect(stacks(repo)).toEqual([]);
-      expect(readdirSync(join(repo.root, ".git")).filter((name) => /clash/.test(name))).toEqual([]);
     },
     testTimeout,
   );
@@ -220,22 +221,16 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
       "scripts/regenerate failed",
     ],
     [
-      "writing it afresh changes another file",
+      "writing it afresh writes other files",
       {},
-      (repo) => repo.write("bead", "writes-more", "change.md\n"),
-      "changed more than the generated files on the rebased bead/spicode-fixture: change.md",
+      (repo) => repo.write("bead", "writes-more", "change.md stray.md\n"),
+      "changed more than the generated files on the rebased bead/spicode-fixture: change.md, stray.md",
     ],
     [
-      "writing it afresh adds a file",
+      "a commit hook writes other files",
       {},
-      (repo) => repo.write("bead", "writes-more", "stray.md\n"),
-      "changed more than the generated files on the rebased bead/spicode-fixture: stray.md",
-    ],
-    [
-      "a commit hook changes another file",
-      {},
-      (repo) => repo.beforeCommit("echo hooked > change.md && git add change.md"),
-      "changed more than the generated files on the rebased bead/spicode-fixture: change.md",
+      (repo) => repo.beforeCommit("echo hooked | tee change.md > stray.md; git add change.md"),
+      "changed more than the generated files on the rebased bead/spicode-fixture: change.md, stray.md",
     ],
     [
       "a commit hook refuses it",
@@ -267,23 +262,33 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
     testTimeout,
   );
 
-  it.each<[string, (repo: Fixture) => void, (repo: Fixture) => void, string]>([
+  it.each<[string, Parameters<typeof clashing>, (repo: Fixture) => void, string]>([
     [
       "settled a conflict in another file with it",
-      alsoConflicts,
+      [{}, alsoConflicts],
       settle,
       "no longer merges cleanly with main",
     ],
     [
+      "kept it where main deleted it",
+      [{ main: null }],
+      (repo) => {
+        repo.git("-C", beadIn(repo), "reset", "--quiet", "--hard", "main");
+        repo.write("bead", "self.md", "self\n");
+        repo.write("bead", hashFile, "4 by hand\n");
+      },
+      "no longer merges cleanly with main",
+    ],
+    [
       "changed another file",
-      () => {},
+      [],
       (repo) => repo.write("bead", "late.md", "late\n"),
       "differs from the reviewed commit",
     ],
   ])(
     "refuses the review when the builder has since %s",
-    (_what, also, since, reason) => {
-      const { repo } = clashing({}, also);
+    (_what, clash, since, reason) => {
+      const { repo } = clashing(...clash);
       since(repo);
       repo.passed(repo.git("rev-parse", repo.branch));
       const before = repo.main();
@@ -321,70 +326,101 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
     },
     testTimeout,
   );
-});
 
-describe.skipIf(process.platform === "win32")("landing past edits to any other file", () => {
-  const lines = (changed: Record<number, string> = {}) =>
-    Array.from({ length: 9 }, (_, i) => `${changed[i + 1] ?? `line ${i + 1}`}\n`).join("");
-  const added = { main: `${lines()}a neighbour's\n`, bead: `${lines()}the bead's\n` };
-  const apart = { main: lines({ 1: "a neighbour's" }), bead: lines({ 9: "the bead's" }) };
-  const same = { main: lines({ 5: "a neighbour's" }), bead: lines({ 5: "the bead's" }) };
-  const attributes = {
-    "the repository's": (repo: Fixture, line: string) =>
-      void repo.write("main", ".gitattributes", `${line}\n`),
-    // With no line end, as an editor may leave it.
-    "the user's own": (repo: Fixture, line: string) => repo.ownAttributes(line),
-  };
-
-  /** The name scripts/land gives the driver it takes generated files with. */
-  function landingDriver(repo: Fixture) {
-    const [, name] = /%s merge=([\w$-]+)/.exec(repo.git("show", "main:scripts/land")) ?? [];
-    if (name === undefined) throw new Error("scripts/land names no merge driver");
-    return name;
-  }
-
-  /** Main and a reviewed bead both edit notes.md, which someone's attributes give a merge driver. */
-  function edited(whose: keyof typeof attributes, driver: string, edits: typeof added) {
-    const repo = fixture();
-    const name = driver === "landing's" ? landingDriver(repo) : driver;
-    attributes[whose](repo, `notes.md merge=${name}`);
-    repo.write("main", "notes.md", lines());
-    repo.rebase();
-    const head = repo.write("bead", "notes.md", edits.bead);
-    repo.review({
-      "build.provider": "anthropic",
-      "review.provider": "openai",
-      "review.verdict": "pass",
-      "review.head": head,
-    });
-    repo.write("main", "notes.md", edits.main);
-    return repo;
-  }
-
-  it.each([
-    ["the repository's", "union", added, `${added.main}the bead's\n`],
-    ["the user's own", "union", added, `${added.main}the bead's\n`],
-    ["the repository's", "landing's", apart, lines({ 1: "a neighbour's", 9: "the bead's" })],
-  ] as const)(
-    "keeps both, and the review, when %s attributes name the %s driver for it",
-    (whose, driver, edits, both) => {
-      const repo = edited(whose, driver, edits);
+  it(
+    "refuses a bead whose one change main already has, and leaves main's commit alone",
+    () => {
+      const { repo } = clashing({ bead: "2 main\n" }, (repo) =>
+        repo.git("-C", beadIn(repo), "rebase", "--quiet", "--onto", "HEAD~2", "HEAD~1"),
+      );
+      const before = repo.main();
 
       const result = repo.land();
 
-      expect(result.status, result.stdout + result.stderr).toBe(0);
-      expect(`${repo.git("show", "main:notes.md")}\n`).toBe(both);
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain("has no changes against main");
+      expect(repo.main()).toBe(before);
+      expect(repo.checks()).toEqual([]);
     },
     testTimeout,
   );
 
-  it.each([
-    ["the user's own", "binary", apart],
-    ["the repository's", "landing's", same],
-  ] as const)(
-    "refuses a conflict when %s attributes name the %s driver for it",
-    (whose, driver, edits) => {
-      const repo = edited(whose, driver, edits);
+  const lines = (changed: Record<number, string> = {}) =>
+    Array.from({ length: 9 }, (_, i) => `${changed[i + 1] ?? `line ${i + 1}`}\n`).join("");
+  const added = { main: `${lines()}a neighbour's\n`, bead: `${lines()}the bead's\n` };
+  const apart = { main: lines({ 1: "a neighbour's" }), bead: lines({ 9: "the bead's" }) };
+  const union = "notes.md merge=union";
+
+  /** A clash beside edits that main and the bead both made to another file. */
+  const beside = (path: string, edits: typeof added, attributes: (repo: Fixture) => void) =>
+    clashing(
+      {},
+      (repo) => {
+        repo.write("main", path, edits.main);
+        repo.write("bead", path, edits.bead);
+      },
+      (repo) => {
+        attributes(repo);
+        repo.write("main", path, lines());
+        repo.rebase();
+      },
+    );
+
+  it.each<[string, string, typeof added, (repo: Fixture) => void, string]>([
+    [
+      "lines the repository's attributes merge by union",
+      "notes.md",
+      added,
+      (repo) => repo.write("main", ".gitattributes", `${union}\n`),
+      `${added.main}the bead's\n`,
+    ],
+    [
+      "lines the user's own attributes merge by union",
+      "notes.md",
+      added,
+      (repo) => repo.ownAttributes(union),
+      `${added.main}the bead's\n`,
+    ],
+    [
+      "edits apart in a file named as a generated one is but for case",
+      "fixtures/watch/SNAPSHOT-1106.json",
+      apart,
+      (repo) => repo.git("config", "core.ignoreCase", "true"),
+      lines({ 1: "a neighbour's", 9: "the bead's" }),
+    ],
+  ])(
+    "keeps both sides' %s",
+    (_what, path, edits, attributes, both) => {
+      const { repo } = beside(path, edits, attributes);
+
+      const result = repo.land();
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(`${repo.git("show", `main:${path}`)}\n`).toBe(both);
+      expect(held(repo, "main")).toBe(fresh(repo, "main"));
+    },
+    testTimeout,
+  );
+
+  it.each<[string, typeof added, (repo: Fixture) => void]>([
+    [
+      "edits the user's own attributes do not merge",
+      apart,
+      (repo) => repo.ownAttributes("notes.md merge=binary"),
+    ],
+    [
+      "added lines when only the main checkout sees attributes that merge them",
+      added,
+      (repo) => {
+        repo.git("config", "core.attributesFile", "own-attributes");
+        writeFileSync(join(repo.root, "own-attributes"), `${union}\n`);
+        ignore(repo, "own-attributes");
+      },
+    ],
+  ])(
+    "refuses both sides' %s",
+    (_what, edits, attributes) => {
+      const { repo } = beside("notes.md", edits, attributes);
       const before = repo.main();
 
       const result = repo.land();

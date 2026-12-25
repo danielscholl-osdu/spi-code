@@ -163,7 +163,7 @@
     "scripts/check-quick.test.ts": [32.3, 76.5],
     "scripts/check-sync-delete.test.ts": [5.9, 10.3],
     "scripts/land-ci.test.ts": [27, 115],
-    "scripts/land-clash.test.ts": [60, 0],
+    "scripts/land-clash.test.ts": [70, 0],
     "scripts/land-generated.test.ts": [45.7, 61.4],
     "scripts/land-keeps.test.ts": [50, 0],
     "scripts/land-review.test.ts": [24.6, 94.1],

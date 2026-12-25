@@ -33,17 +33,6 @@ generated=(
 
 root=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 [[ -n $root ]] || die "cannot find the main checkout"
-
-# Runs git with a merge driver for the generated files: where both sides changed one, it takes the
-# bead's and writes the path down, and restack makes the file afresh. Every other file merges as it
-# would without it, and git still stops on a conflict there: the attributes given here begin with
-# the user's own, and the driver's name is this landing's alone, so nothing else can name it.
-clash="$root/.git/land-clash"
-merging() {
-  LAND_CLASH=$clash git -c core.attributesFile="$clash.attributes" \
-    -c "merge.land-$$.driver=cp %B %A && echo %P >>\"\$LAND_CLASH\"" "$@"
-}
-
 # The landing ahead may remove the worktree this one was started in.
 cd "$root"
 has_remote() { git -C "$root" remote get-url origin >/dev/null 2>&1; }
@@ -135,7 +124,6 @@ done
 asked_ci=
 stack=
 leave() {
-  rm -f "$clash" "$clash.attributes"
   # mktemp made it for this landing alone, so nothing in it is anyone's work.
   if [[ -n $stack ]]; then
     git -C "$root" worktree remove --force "$stack" 2>/dev/null || rmdir "$stack" 2>/dev/null ||
@@ -151,12 +139,6 @@ leave() {
   bd merge-slot release --holder "$holder" >/dev/null || echo "land: release the merge slot: bd merge-slot release" >&2
 }
 trap leave EXIT
-{
-  cat "$(git var GIT_ATTR_GLOBAL)" 2>/dev/null || :
-  # On a line of its own, whether or not the user's file ends one.
-  printf "\n%s merge=land-$$" "${generated[@]}"
-  echo
-} >"$clash.attributes"
 if [[ -n $wait ]]; then
   rm -f "$ticket"
   already_landed
@@ -262,8 +244,30 @@ check_gate() {
   [[ -z $(git -C "$tree" status --porcelain) ]] || die "checks left changes in $tree"
 }
 
+# common_ground <commit> <onto>: prints what to merge the commit with instead of <onto>, so that git
+# finds no conflict in a generated file: <onto>, with each one that both have changed, and both still
+# have, put back to what it was where they part. When there is none, that is <onto> itself.
+common_ground() (
+  from=$(git merge-base "$1" "$2") && index=$(mktemp) || exit
+  trap 'rm -f "$index"' EXIT
+  export GIT_INDEX_FILE=$index
+  git read-tree "$2" || exit
+  for path in "${generated[@]}"; do
+    # Changed anywhere on the way: each of the commits is replayed, not only what they add up to.
+    [[ -n $(git rev-list -1 "$2..$1" -- "$path") ]] &&
+      git cat-file -e "$1:$path" 2>/dev/null && git cat-file -e "$2:$path" 2>/dev/null || continue
+    git ls-tree "$from" -- "$path" | git update-index --index-info || exit
+  done
+  tree=$(git write-tree) || exit
+  if [[ $tree == "$(git rev-parse "$2^{tree}")" ]]; then
+    echo "$2"
+  else
+    git commit-tree -p "$2" -m "The generated files as $1 found them" "$tree"
+  fi
+)
+
 review_gate() {
-  local path reviewed merged expected want have patch author reviewer
+  local path reviewed ground merged expected want have patch author reviewer
   if has_label review:exempt; then
     while IFS= read -r -d '' path; do
       [[ $path == *.md || $path == design/* ]] ||
@@ -280,10 +284,8 @@ review_gate() {
       die "the reviewed commit $reviewed is not in this repository; review again"
     # What the reviewed commit becomes on today's main. A neighbour's landing and a clean
     # rebase leave it equal to the bead; anything written after the review does not.
-    # The merge driver's temporary files go where git runs, so not in the main checkout. There git
-    # has to be told where the repository's own attributes are.
-    merged=$(merging --attr-source="$base" -C "$root/.git" merge-tree --write-tree \
-      "$base" "$reviewed" 2>/dev/null) ||
+    ground=$(common_ground "$reviewed" "$base") &&
+      merged=$(git -C "$root" merge-tree --write-tree "$ground" "$reviewed" 2>/dev/null) ||
       die "the reviewed commit $reviewed no longer merges cleanly with main; review again"
     expected=${merged%%$'\n'*}
     # Compared entry by entry, so no diff setting or attribute decides what counts as a change.
@@ -398,34 +400,41 @@ tidy() {
   echo "land: left $worktree in place: $why"
 }
 
-# Makes the generated files afresh in the stack, as part of the last commit there. Fails where the
-# bead goes on to delete one that clashed: a conflict that taking its side of an earlier commit hid.
-# What else changed is read from the commit, so that it counts what a hook did.
+# Makes the generated files afresh in the stack, as part of the last commit there.
 regenerate() {
   local from others
-  git -C "$stack" ls-files --error-unmatch -- $(<"$clash") >/dev/null 2>&1 || return
   echo "land: $branch and what it lands on both changed a generated file; running scripts/regenerate"
   from=$(git -C "$stack" rev-parse HEAD)
   install_in "$stack"
   (cd "$stack" && scripts/regenerate) || die "scripts/regenerate failed on the rebased $branch"
   git -C "$stack" add --all && git -C "$stack" commit --quiet --amend --no-edit --allow-empty ||
     die "the generated files could not join the last commit of the rebased $branch"
-  others=$(git -C "$stack" diff-tree -r --no-renames --name-only "$from" HEAD \
+  # After the commit, and with anything left beside it, so that it counts what a hook did.
+  others=$(git -C "$stack" add --all && git -C "$stack" diff-index --cached --name-only "$from" \
     -- . "${generated[@]/#/:(exclude)}") && [[ -z $others ]] ||
     die "scripts/regenerate, or a commit hook, changed more than the generated files on the rebased $branch: ${others//$'\n'/, }"
 }
 
-# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it, and
-# moves no branch. A bead refused before this one may have left files there.
+# Rebases what the stack is at, moving no branch, or leaves it there: replay <git rebase argument>...
+replay() {
+  git -C "$stack" rebase --quiet --no-update-refs "$@" && return
+  git -C "$stack" rebase --abort
+  return 1
+}
+
+# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it. A
+# bead refused before this one may have left files there.
 restack() {
-  rm -f "$clash"
+  local ground
   git -C "${stack:?}" checkout --quiet --force --detach "$1" &&
-    git -C "${stack:?}" clean --quiet --force -d || return
-  if ! merging -C "$stack" rebase --quiet --no-update-refs "$2"; then
-    git -C "$stack" rebase --abort
-    return 1
-  fi
-  [[ ! -e $clash ]] || regenerate
+    git -C "${stack:?}" clean --quiet --force -d &&
+    ground=$(common_ground "$1" "$2") && replay "$ground" || return
+  [[ $ground != "$2" ]] || return 0
+  # That ground differs from <onto> in generated files alone, so nothing else can conflict on the
+  # way over; whichever side those files take, they are made afresh.
+  replay --strategy-option=theirs --onto "$2" "$ground" || return
+  # With no commit left, the last one is main's.
+  [[ $(git -C "$stack" rev-parse HEAD) == "$2" ]] || regenerate
 }
 
 # Rebases a queued bead onto $2, in the stack, and prints the commit it had and the one it has
