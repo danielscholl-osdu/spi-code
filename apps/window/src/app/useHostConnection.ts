@@ -10,6 +10,7 @@ import { watchStore } from "../store/watch.js";
 import { threadStore } from "../threads/store.js";
 import { type Appearance, createAppearance } from "./appearance.js";
 import { openDestination, parseDestination } from "./destination.js";
+import { hostMessages } from "./host-messages.js";
 
 /** The host's messages, tray destinations and appearance, and the line a bad message leaves. */
 export function useHostConnection({
@@ -77,6 +78,7 @@ export function useHostConnection({
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : String(reason));
       }
+      hostMessages.dispatch(message);
     });
     const unroute = window.spi.onNavigate?.((input) => routeDestination.current(input));
     return () => {

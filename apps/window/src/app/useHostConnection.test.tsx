@@ -16,6 +16,7 @@ import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
 import { installSpi } from "../test-utils/harness.js";
 import { threadStore } from "../threads/store.js";
+import { hostMessages } from "./host-messages.js";
 import { useHostConnection } from "./useHostConnection.js";
 
 vi.mock("@spi-code/contracts", async (original) => {
@@ -91,14 +92,17 @@ const raw = (type: string, payload: unknown) => ({
   payload,
 });
 
-it("validates a host message once and hands every store the same one", async () => {
+it("validates a host message once and hands every store and view the same one", async () => {
   const receives = watchReceives();
+  const view = vi.fn();
+  const unsubscribe = hostMessages.subscribe(view);
   vi.mocked(parseMessage).mockClear();
   await deliver(raw("view.snapshot", body(7001)));
+  unsubscribe();
   expect(parseMessage).toHaveBeenCalledOnce();
   const [first] = receives[0]?.mock.calls[0] ?? [];
   expect(first).toMatchObject({ type: "view.snapshot", payload: { cursor: 7001 } });
-  for (const receive of receives) {
+  for (const receive of [...receives, view]) {
     expect(receive).toHaveBeenCalledOnce();
     expect(receive.mock.calls[0]?.[0]).toBe(first);
   }
@@ -135,24 +139,33 @@ it.each([
   async (_, bad) => {
     await deliver(raw("view.snapshot", body(7100)));
     const receives = watchReceives();
+    const view = vi.fn();
+    const unsubscribe = hostMessages.subscribe(view);
     const states = stores.map((store) => store.getState());
     await deliver(bad());
+    unsubscribe();
     expect(shown()).toBe("Invalid host message");
-    for (const receive of receives) expect(receive).not.toHaveBeenCalled();
+    for (const receive of [...receives, view]) expect(receive).not.toHaveBeenCalled();
     for (const [index, store] of stores.entries()) expect(store.getState()).toBe(states[index]);
     await deliver(raw("view.snapshot", body(7102)));
     expect(watchStore.getState().snapshot?.cursor).toBe(7102);
   },
 );
 
-it("carries a message past a store that throws, and still shows the watch store's own error", async () => {
+it("carries a message past a store or view that throws, and still shows the watch store's own error", async () => {
   const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   const receives = watchReceives(() => {
     throw new Error("store broke");
   });
+  const broken = vi.fn(() => {
+    throw new Error("view broke");
+  });
+  const view = vi.fn();
+  const unsubscribe = [hostMessages.subscribe(broken), hostMessages.subscribe(view)];
   await deliver(raw("host.hello", { pid: 1 }));
-  for (const receive of receives) expect(receive).toHaveBeenCalledOnce();
-  expect(logged).toHaveBeenCalledTimes(4);
+  for (const stop of unsubscribe) stop();
+  for (const receive of [...receives, broken, view]) expect(receive).toHaveBeenCalledOnce();
+  expect(logged).toHaveBeenCalledTimes(5);
   expect(shown()).toBe("store broke");
 });
 

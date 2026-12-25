@@ -228,3 +228,9 @@ The unbundled smoke (`pnpm --filter @spi-code/desktop smoke`) defaults `--smoke-
 `apps/desktop/build/smoke-local/smoke.json` (with `views/` beside it) inside the running worktree
 so concurrent worktrees do not overwrite each other's captures; passing `--smoke-report` or setting
 `SPI_CODE_SMOKE_REPORT` overrides that path.
+
+Desktop proof records host messages the renderer echoes on `proof:message`, not what main's relay
+(`trayChannel`) sees: after a reload the relay still passes replies to the old renderer's requests,
+which the smoke's supervision replay (`assert.deepEqual(replayed, giveUp)`) must not see. In the
+window, the proof harness and a release document take host messages from `hostMessages`, after the
+shell has validated them once.
