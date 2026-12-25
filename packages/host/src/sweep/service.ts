@@ -140,6 +140,8 @@ export class SweepService {
   private readonly interval;
   readonly leadTime: number;
   private readonly timers;
+  /** The sweep duration the snapshot at `cursor` holds. */
+  private usual: { cursor: number; ms: number | undefined } | undefined;
   private holder: Holder | undefined;
   private running: Promise<boolean> | undefined;
   private polling = false;
@@ -661,6 +663,7 @@ export class SweepService {
                 view,
                 () => this.now(),
               );
+              this.usual = { cursor: holder.cursor, ms: state.facts.sweep?.ms };
               holder.seen = projectedAttention(view);
             } catch (error) {
               this.lose(holder, "save");
@@ -765,11 +768,17 @@ export class SweepService {
   }
 
   private beginProgress(): void {
-    const record = this.snapshots.latestSnapshot(this.options.fleet);
-    const stored = persistedDuration.safeParse(record?.facts);
-    const ms = stored.success ? stored.data.facts.sweep?.ms : undefined;
+    if (this.usual?.cursor !== this.snapshots.latestCursor(this.options.fleet)) {
+      const record = this.snapshots.latestSnapshot(this.options.fleet);
+      const stored = persistedDuration.safeParse(record?.facts);
+      this.usual = record && {
+        cursor: record.cursor,
+        ms: stored.success ? stored.data.facts.sweep?.ms : undefined,
+      };
+    }
+    const ms = this.usual?.ms;
     this.progressFeed.begin(
-      record === undefined,
+      this.usual === undefined,
       ms !== undefined && Number.isSafeInteger(ms) && ms > 0 ? ms : null,
     );
     this.progressActive = true;
