@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 
 type Killer = (pid: number) => Promise<string | undefined>;
 
@@ -143,14 +143,6 @@ async function run(
   } finally {
     clearTimeout(timer);
   }
-}
-
-// Neither what a checkout holds nor which pnpm packs it may change the tarball's bytes.
-let firstPack: string | undefined;
-function expectSameBytes(sha256: string | undefined) {
-  expect(sha256).toBeDefined();
-  firstPack ??= sha256;
-  expect(sha256).toBe(firstPack);
 }
 
 const core = fileURLToPath(new URL("../", import.meta.url));
@@ -314,178 +306,209 @@ it("keeps the README vendoring version aligned with the package manifest", async
   expect(vendoring).toContain(`spi-code-core-${manifest.version}.tgz`);
 });
 
-it("packs the same bytes when an earlier build left other modules in dist", async () => {
-  const checkout = await mkdtemp(join(tmpdir(), "spi core pack-test-"));
-  try {
-    const left = /[\\/]packages[\\/](?:core|contracts)[\\/](?:dist|node_modules|release|test)$/;
-    for (const path of ["tsconfig.base.json", "packages/contracts", "packages/core"])
-      await cp(join(repository, path), join(checkout, path), {
-        recursive: true,
-        filter: (source) => !left.test(source),
-      });
-    await symlink(join(repository, "node_modules"), join(checkout, "node_modules"), "junction");
-    for (const [path, contents] of [
-      ["packages/core/dist/left-behind.js", "export {};\n"],
-      ["packages/core/dist/index.js", "stale();\n"],
-      ["packages/contracts/dist/time.js", "stale();\n"],
-    ] as const) {
-      await mkdir(dirname(join(checkout, path)), { recursive: true });
-      await writeFile(join(checkout, path), contents);
-    }
+type Pack = { label: string; tarball: string; stdout: string };
 
-    const { stdout } = await run(process.execPath, ["packages/core/scripts/pack.mjs"], {
-      step: "pack",
-      budget: 120_000,
-      cwd: checkout,
-      env: { ...process.env, npm_execpath: await pnpmOnPath() },
+async function packDirtyCheckout(temporary: string): Promise<Pack> {
+  const checkout = join(temporary, "dirty checkout");
+  const left = /[\\/]packages[\\/](?:core|contracts)[\\/](?:dist|node_modules|release|test)$/;
+  for (const path of ["tsconfig.base.json", "packages/contracts", "packages/core"])
+    await cp(join(repository, path), join(checkout, path), {
+      recursive: true,
+      filter: (source) => !left.test(source),
     });
-
-    expectSameBytes(/^[0-9a-f]{64}(?= {2})/m.exec(stdout)?.[0]);
-  } finally {
-    await cleanup(checkout);
+  await symlink(join(repository, "node_modules"), join(checkout, "node_modules"), "junction");
+  for (const [path, contents] of [
+    ["packages/core/dist/left-behind.js", "export {};\n"],
+    ["packages/core/dist/index.js", "stale();\n"],
+    ["packages/contracts/dist/time.js", "stale();\n"],
+  ] as const) {
+    await mkdir(dirname(join(checkout, path)), { recursive: true });
+    await writeFile(join(checkout, path), contents);
   }
-}, 150_000);
+  const release = join(temporary, "dirty release");
+  const { stdout } = await run(process.execPath, ["packages/core/scripts/pack.mjs", release], {
+    step: "pack",
+    budget: 120_000,
+    cwd: checkout,
+    env: { ...process.env, npm_execpath: await pnpmOnPath() },
+  });
+  return { label: "a dirty checkout", tarball: join(release, await tarballName()), stdout };
+}
 
-it.for([
-  { label: "the invoking pnpm", useInvokingPnpm: true },
-  { label: "PATH for a non-pnpm invoker", useInvokingPnpm: false },
-] as const)(
-  "packs a source-free tarball with $label",
-  { timeout: 400_000 },
-  async ({ useInvokingPnpm }, { skip }) => {
-    const temporary = await mkdtemp(join(tmpdir(), "spi core pack-test-"));
+async function packClean(temporary: string, useInvokingPnpm: boolean): Promise<Pack> {
+  const name = useInvokingPnpm ? "invoking" : "path";
+  const release = join(temporary, `${name} release`);
+  const fakeBin = join(temporary, `${name} first-on-path`);
+  await mkdir(fakeBin);
+  if (process.platform === "win32") {
+    await writeFile(join(fakeBin, "pnpm.cmd"), "@exit /b 97\r\n");
+  } else {
+    const fake = join(fakeBin, "pnpm");
+    await writeFile(fake, "#!/bin/sh\nexit 97\n");
+    await chmod(fake, 0o755);
+  }
+  const { stdout } = await run(process.execPath, ["scripts/pack.mjs", release], {
+    step: "pack",
+    budget: 120_000,
+    cwd: core,
+    env: {
+      ...process.env,
+      npm_execpath: useInvokingPnpm ? await pnpmOnPath() : process.execPath,
+      PATH: useInvokingPnpm ? `${fakeBin}${delimiter}${process.env.PATH ?? ""}` : process.env.PATH,
+    },
+  });
+  return {
+    label: useInvokingPnpm ? "the invoking pnpm" : "PATH for a non-pnpm invoker",
+    tarball: join(release, await tarballName()),
+    stdout,
+  };
+}
+
+async function tarballName() {
+  const { version } = JSON.parse(await readFile(join(core, "package.json"), "utf8"));
+  return `spi-code-core-${version}.tgz`;
+}
+
+// Each test that needs the packs asks for all three, so none relies on another having run.
+let packsTemporary: string | undefined;
+let packing: Promise<[Pack, Pack, Pack]> | undefined;
+const packs = () =>
+  (packing ??= (async () => {
+    packsTemporary = await mkdtemp(join(tmpdir(), "spi core pack-test-"));
+    const temporary = packsTemporary;
+    const packed: [Pack, Pack, Pack] = [
+      await packDirtyCheckout(temporary),
+      await packClean(temporary, true),
+      await packClean(temporary, false),
+    ];
+    return packed;
+  })());
+
+afterAll(async () => {
+  if (packsTemporary !== undefined) await cleanup(packsTemporary);
+});
+
+it("packs the same source-free bytes from a dirty checkout and with either pnpm path", async () => {
+  const { version } = JSON.parse(await readFile(join(core, "package.json"), "utf8"));
+  const vendored: Record<string, string> = JSON.parse(
+    await readFile(join(core, "pack-shas.json"), "utf8"),
+  );
+  const shas: Record<string, string> = {};
+  for (const { label, tarball, stdout } of await packs()) {
+    const bytes = await readFile(tarball);
+    expect(bytes[9], label).toBe(19);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(stdout, label).toContain(`${sha256}  ${tarball}`);
+    const recorded = vendored[version];
+    if (recorded !== undefined && sha256 !== recorded) {
+      expect.fail(`core ${version} was vendored as ${recorded}; bump the version`);
+    }
+    shas[label] = sha256;
+  }
+  const [first] = Object.values(shas);
+  expect(Object.keys(shas)).toHaveLength(3);
+  expect(shas).toEqual(Object.fromEntries(Object.keys(shas).map((label) => [label, first])));
+
+  // The three packs hold the same bytes, so one look inside speaks for all of them.
+  const [, { tarball }] = await packs();
+  const release = dirname(tarball);
+  const filename = await tarballName();
+  const { stdout: listing } = await run("tar", ["-tzf", filename], {
+    step: "tar list",
+    budget: 10_000,
+    cwd: release,
+  });
+  const entries = listing.trim().split("\n");
+  expect(entries).toContain("package/dist/index.js");
+  expect(entries).toContain("package/dist/index.d.ts");
+  expect(entries).toContain("package/dist/contracts/time.js");
+  expect(entries).toContain("package/dist/contracts/time.d.ts");
+  expect(entries).toContain("package/dist/contracts/stopped-forks.js");
+  expect(entries).toContain("package/dist/contracts/stopped-forks.d.ts");
+  expect(entries).toContain("package/dist/contracts/service-home.d.ts");
+  expect(entries).toContain("package/dist/contracts/fleet.d.ts");
+  expect(entries).toContain("package/LICENSE");
+  expect(entries).toContain("package/README.md");
+  expect(entries.filter((entry) => /\/(?:src|test|fixtures)\//.test(entry))).toEqual([]);
+  expect(entries.filter((entry) => /\.test\.|\.map$/.test(entry))).toEqual([]);
+  const { stdout: manifest } = await run("tar", ["-xOzf", filename, "package/package.json"], {
+    step: "tar extract",
+    budget: 10_000,
+    cwd: release,
+  });
+  const pkg = JSON.parse(manifest);
+  expect(pkg.version).toBe(version);
+  expect(pkg.dependencies).toEqual({ yaml: "2.9.1", zod: "4.6.7" });
+  expect(pkg.exports["."]).toEqual({
+    types: "./dist/index.d.ts",
+    import: "./dist/index.js",
+  });
+}, 450_000);
+
+it("installs the packed tarball from the registry in an isolated project", async ({ skip }) => {
+  const [, { tarball }] = await packs();
+  const { version } = JSON.parse(await readFile(join(core, "package.json"), "utf8"));
+  const temporary = await mkdtemp(join(tmpdir(), "spi core pack-test-"));
+  try {
+    const npmProject = [
+      "--global=false",
+      "--location=project",
+      "--prefix",
+      arg(temporary),
+      "--cache",
+      arg(join(temporary, "cache")),
+    ];
     try {
-      const release = join(temporary, "release");
-      const invokingPnpm = await pnpmOnPath();
-      const fakeBin = join(temporary, "first-on-path");
-      await mkdir(fakeBin);
-      if (process.platform === "win32") {
-        await writeFile(join(fakeBin, "pnpm.cmd"), "@exit /b 97\r\n");
-      } else {
-        const fake = join(fakeBin, "pnpm");
-        await writeFile(fake, "#!/bin/sh\nexit 97\n");
-        await chmod(fake, 0o755);
-      }
-      const packed = await run(process.execPath, ["scripts/pack.mjs", release], {
-        step: "pack",
-        budget: 120_000,
-        cwd: core,
-        env: {
-          ...process.env,
-          npm_execpath: useInvokingPnpm ? invokingPnpm : process.execPath,
-          PATH: useInvokingPnpm
-            ? `${fakeBin}${delimiter}${process.env.PATH ?? ""}`
-            : process.env.PATH,
-        },
-      });
-      const { version } = JSON.parse(await readFile(join(core, "package.json"), "utf8"));
-      const filename = `spi-code-core-${version}.tgz`;
-      const tarball = join(release, filename);
-      const bytes = await readFile(tarball);
-      expect(bytes[9]).toBe(19);
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expectSameBytes(sha256);
-      expect(packed.stdout).toContain(`${sha256}  ${tarball}`);
-      const vendored: Record<string, string> = JSON.parse(
-        await readFile(join(core, "pack-shas.json"), "utf8"),
-      );
-      const recorded = vendored[version];
-      if (recorded !== undefined && sha256 !== recorded) {
-        expect.fail(`core ${version} was vendored as ${recorded}; bump the version`);
-      }
-      // Both cases pack the same bytes, so one look inside and one install speak for both.
-      if (!useInvokingPnpm) return;
-      const { stdout: listing } = await run("tar", ["-tzf", filename], {
-        step: "tar list",
-        budget: 10_000,
-        cwd: release,
-      });
-      const entries = listing.trim().split("\n");
-      expect(entries).toContain("package/dist/index.js");
-      expect(entries).toContain("package/dist/index.d.ts");
-      expect(entries).toContain("package/dist/contracts/time.js");
-      expect(entries).toContain("package/dist/contracts/time.d.ts");
-      expect(entries).toContain("package/dist/contracts/stopped-forks.js");
-      expect(entries).toContain("package/dist/contracts/stopped-forks.d.ts");
-      expect(entries).toContain("package/dist/contracts/service-home.d.ts");
-      expect(entries).toContain("package/dist/contracts/fleet.d.ts");
-      expect(entries).toContain("package/LICENSE");
-      expect(entries).toContain("package/README.md");
-      expect(entries.filter((entry) => /\/(?:src|test|fixtures)\//.test(entry))).toEqual([]);
-      expect(entries.filter((entry) => /\.test\.|\.map$/.test(entry))).toEqual([]);
-      const { stdout: manifest } = await run("tar", ["-xOzf", filename, "package/package.json"], {
-        step: "tar extract",
-        budget: 10_000,
-        cwd: release,
-      });
-      const pkg = JSON.parse(manifest);
-      expect(pkg.version).toBe(version);
-      expect(pkg.dependencies).toEqual({ yaml: "2.9.1", zod: "4.6.7" });
-      expect(pkg.exports["."]).toEqual({
-        types: "./dist/index.d.ts",
-        import: "./dist/index.js",
-      });
-
-      const npmProject = [
-        "--global=false",
-        "--location=project",
-        "--prefix",
-        arg(temporary),
-        "--cache",
-        arg(join(temporary, "cache")),
-      ];
-      try {
-        await run(
-          npm,
-          [
-            "view",
-            "yaml@2.9.1",
-            "version",
-            "--fetch-retries=0",
-            "--fetch-timeout=5000",
-            ...npmProject,
-          ],
-          { step: "npm view", budget: 10_000, cwd: temporary, shell },
-        );
-      } catch (error) {
-        skip(`npm registry unreachable; isolated tarball install not run: ${String(error)}`);
-      }
       await run(
         npm,
         [
-          "install",
-          "--ignore-scripts",
-          "--no-audit",
-          "--no-fund",
+          "view",
+          "yaml@2.9.1",
+          "version",
           "--fetch-retries=0",
-          "--fetch-timeout=15000",
+          "--fetch-timeout=5000",
           ...npmProject,
-          arg(tarball),
         ],
-        { step: "npm install", budget: 180_000, cwd: temporary, shell },
+        { step: "npm view", budget: 10_000, cwd: temporary, shell },
       );
-      expect(await realpath(join(temporary, "node_modules/@spi-code/core"))).toBe(
-        join(await realpath(temporary), "node_modules/@spi-code/core"),
-      );
-      const installed = JSON.parse(
-        await readFile(join(temporary, "node_modules/@spi-code/core/package.json"), "utf8"),
-      );
-      expect(installed.version).toBe(version);
-      await run(
-        process.execPath,
-        [
-          "-e",
-          "import('@spi-code/core').then(m=>{if(typeof m.buildBriefing!=='function')process.exit(1)})",
-        ],
-        {
-          step: "import",
-          budget: 10_000,
-          cwd: temporary,
-          env: { ...process.env, NODE_PATH: "" },
-        },
-      );
-    } finally {
-      await cleanup(temporary);
+    } catch (error) {
+      skip(`npm registry unreachable; isolated tarball install not run: ${String(error)}`);
     }
-  },
-);
+    await run(
+      npm,
+      [
+        "install",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--fetch-retries=0",
+        "--fetch-timeout=15000",
+        ...npmProject,
+        arg(tarball),
+      ],
+      { step: "npm install", budget: 180_000, cwd: temporary, shell },
+    );
+    expect(await realpath(join(temporary, "node_modules/@spi-code/core"))).toBe(
+      join(await realpath(temporary), "node_modules/@spi-code/core"),
+    );
+    const installed = JSON.parse(
+      await readFile(join(temporary, "node_modules/@spi-code/core/package.json"), "utf8"),
+    );
+    expect(installed.version).toBe(version);
+    await run(
+      process.execPath,
+      [
+        "-e",
+        "import('@spi-code/core').then(m=>{if(typeof m.buildBriefing!=='function')process.exit(1)})",
+      ],
+      {
+        step: "import",
+        budget: 10_000,
+        cwd: temporary,
+        env: { ...process.env, NODE_PATH: "" },
+      },
+    );
+  } finally {
+    await cleanup(temporary);
+  }
+}, 650_000);
