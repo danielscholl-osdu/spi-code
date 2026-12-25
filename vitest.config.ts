@@ -40,9 +40,13 @@ const projectSetup: Record<string, string[]> = {
 // the boundary scans parse every source and the exec tests spawn real process trees.
 const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
 
+// Agents run tests side by side on one machine. VITEST_MAX_WORKERS overrides this.
+const workers = process.env.CI ? {} : { maxWorkers: 3 };
+
 export default defineConfig({
   test: {
     ...timeouts,
+    ...workers,
     sequence: { sequencer: RecordedSequencer },
     projects: [
       {
