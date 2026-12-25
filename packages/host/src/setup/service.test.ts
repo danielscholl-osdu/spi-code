@@ -27,6 +27,7 @@ import {
 import {
   cacheSchema,
   createContext,
+  type DoctorView,
   type Exec,
   emptyCache,
   type Facts,
@@ -1194,6 +1195,120 @@ it.each([true, false])(
     }
   },
 );
+
+it("starts no sweep early on the read after a first read that rejected", async () => {
+  const errors: unknown[] = [];
+  let answerGlab: () => void = () => {};
+  const glab = new Promise<void>((resolve) => {
+    answerGlab = resolve;
+  });
+  const ghStatus = vi
+    .fn<() => Promise<string>>()
+    .mockRejectedValueOnce(new Error("no login shell"))
+    .mockResolvedValue(GH_STATUS_OK);
+  const exec: Exec = {
+    runText: async (cmd, args) => {
+      const data =
+        cmd === "gh" && args[1] === "status"
+          ? await ghStatus()
+          : cmd === "glab" && args[1] === "status"
+            ? await glab.then(() => "Logged in to fixture")
+            : cmd === "glab" && args[0] === "api"
+              ? '{"scopes":["api"]}'
+              : undefined;
+      return data === undefined
+        ? { ok: false, error: "absent", code: null }
+        : { ok: true, data, exitCode: 0 };
+    },
+    runJSON: async () => ({ ok: false, error: "unused", code: null }),
+  };
+  const { service, answerSeat, createSweep } = heldReads({
+    exec,
+    onError: (error) => errors.push(error),
+  });
+  await vi.waitFor(() => expect(errors).toHaveLength(1));
+  const second = service.refresh();
+  await vi.waitFor(() => expect(ghStatus).toHaveBeenCalledTimes(2));
+  await ticks();
+  expect(createSweep).not.toHaveBeenCalled();
+  answerGlab();
+  answerSeat();
+  await expect(second).resolves.toMatchObject({ watchReady: true });
+  expect(createSweep).toHaveBeenCalledOnce();
+});
+
+it.each(["build", "start"] as const)(
+  "leaves a first sweep whose %s threw to the next read",
+  async (step) => {
+    const errors: unknown[] = [];
+    const start = vi
+      .fn<() => Promise<boolean>>()
+      .mockImplementationOnce(() => {
+        if (step === "start") throw new Error("start threw");
+        return Promise.resolve(true);
+      })
+      .mockResolvedValue(true);
+    const instance = { start, sweep: async () => true, stop: async () => {} };
+    const createSweep = vi
+      .fn<() => typeof instance>()
+      .mockImplementationOnce(() => {
+        if (step === "build") throw new Error("store unavailable");
+        return instance;
+      })
+      .mockReturnValue(instance);
+    const { service, answerGlab, answerSeat } = heldReads({
+      createSweep,
+      onError: (error) => errors.push(error),
+    });
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    answerGlab(true);
+    answerSeat();
+    await service.settled();
+    expect(createSweep).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledTimes(step === "start" ? 1 : 0);
+    await service.refresh();
+    expect(start).toHaveBeenCalledTimes(step === "start" ? 2 : 1);
+    expect(createSweep).toHaveBeenCalledTimes(step === "build" ? 2 : 1);
+    expect(errors).toHaveLength(1);
+  },
+);
+
+it("sweeps once more after the partial sweep that glab answered during, and no more", async () => {
+  const doctors: DoctorView[] = [];
+  let finish: () => void = () => {};
+  let running: Promise<boolean> | undefined;
+  const sweep = vi.fn(() => {
+    running ??= new Promise<boolean>((resolve) => {
+      doctors.push(service.doctor());
+      finish = () => {
+        running = undefined;
+        resolve(true);
+      };
+    });
+    return running;
+  });
+  const { service, answerGlab, answerSeat } = heldReads({
+    createSweep: () => ({ start: () => sweep(), sweep, stop: async () => {} }),
+  });
+  await vi.waitFor(() => expect(doctors).toHaveLength(1));
+  answerGlab(true);
+  await vi.waitFor(() => expect(sweep).toHaveBeenCalledTimes(2));
+  await ticks();
+  expect(doctors).toHaveLength(1);
+  finish();
+  await vi.waitFor(() => expect(doctors).toHaveLength(2));
+  expect(doctors).toEqual([
+    { state: "partial", problems: [GLAB_UNREAD_REASON] },
+    { state: "clear", problems: [] },
+  ]);
+  finish();
+  answerSeat();
+  await service.settled();
+  await service.refresh();
+  await ticks();
+  expect(sweep).toHaveBeenCalledTimes(3);
+  expect(doctors).toHaveLength(2);
+});
 
 it("runs one gh sign-in flow when copilot and gh ask together", async () => {
   let release: () => void = () => {};
