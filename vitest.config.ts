@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { deal, longestFirst } from "./scripts/test-shards.mjs";
+import { takeTurn } from "./scripts/test-slots.mjs";
 
 const shifted = process.env.SPI_TEST_CLOCK_SHIFT === "1";
 const setupFiles = shifted
@@ -15,7 +16,10 @@ const setupFiles = shifted
 // What the first as-is shard spends on lint, the type check and the notices, in test seconds.
 const STATIC_CHECKS = 50;
 
-/** Starts the longest test files first, and splits --shard by recorded time rather than by path. */
+/**
+ * Starts the longest test files first, splits --shard by recorded time rather than by path, and
+ * makes a large local run wait its turn.
+ */
 class RecordedSequencer extends BaseSequencer {
   private file = (spec: TestSpecification) =>
     relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
@@ -27,6 +31,7 @@ class RecordedSequencer extends BaseSequencer {
   }
 
   override async sort(specs: TestSpecification[]) {
+    await takeTurn(specs.map(this.file), { watch: this.ctx.config.watch });
     return longestFirst(specs, this.file);
   }
 }
