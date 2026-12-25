@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { environmentUsage, holdAttribution, runMeaning } from "../src/brief/environment";
 import { type BriefFact, buildBriefing, type DoctorView, readItem } from "../src/brief/index";
 import { ago, deployableWords, streakText } from "../src/brief/words";
@@ -1270,6 +1270,25 @@ describe("Environment borrow status in the app context", () => {
     expect(overlap()).toBe("Overlapped file, legal, indexer for 40\u00a0min");
     model.forkDeployments.push(history("schema", [deployment("7", -20, "SUCCESS", -15)]));
     expect(overlap()).toBe("Overlapped 4 forks for 40\u00a0min");
+  });
+
+  test("reads each borrow's times once however many borrows it is compared with", () => {
+    const timesRead = (forks: number) => {
+      const model = modelFor(
+        Array.from({ length: forks }, (_, i) =>
+          history(`fork${i}`, [deployment(`${i}`, -50, "SUCCESS", -10)]),
+        ),
+      );
+      const parse = vi.spyOn(Date, "parse");
+      try {
+        const { borrows } = environmentUsage(model, [], Date.parse(at(-75)), now, app);
+        expect(borrows.every(({ overlap }) => overlap)).toBe(true);
+        return parse.mock.calls.length;
+      } finally {
+        parse.mockRestore();
+      }
+    };
+    expect(timesRead(40)).toBeLessThan(2.5 * timesRead(20));
   });
 
   test("partitions activity into maintenance, borrowed and idle, naming every fork a borrowed stretch held", () => {

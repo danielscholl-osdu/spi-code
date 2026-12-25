@@ -212,13 +212,54 @@ export function sweepStateSchema<C>(factsSchema: z.ZodType<Facts>, cacheSchema: 
   });
 }
 
-export class Sweeper<C> {
+/** A copy that clones each field when it is first touched, so no write reaches `source`. */
+function copyOnTouch<T extends object>(source: T): { copy: T; current: (value?: T) => T } {
+  const held: Record<string, unknown> = Object.fromEntries(Object.entries(source));
+  const copy: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(held)) {
+    const own = (next: unknown) => {
+      Object.defineProperty(copy, key, { value: next, configurable: true, enumerable: true, writable: true });
+      return next;
+    };
+    Object.defineProperty(copy, key, {
+      get: () => own(structuredClone(value)), set: own, configurable: true, enumerable: true,
+    });
+  }
+  return {
+    copy: copy as T,
+    /** What the copy holds now, with each untouched field still the source's own object. */
+    current: (value = copy as T) => Object.fromEntries(Object.keys(value).map((key) =>
+      [key, Object.getOwnPropertyDescriptor(value, key)?.get ? held[key] : (value as Record<string, unknown>)[key]])) as T,
+  };
+}
+
+/** Fields a parse already returned, not parsed again until replaced; the save still parses the whole state. */
+class ParsedFields {
+  private readonly seen = new WeakSet<WeakKey>();
+
+  /** `value` with every field already parsed swapped for its blank one. */
+  unparsed<T extends object>(value: T, blank: T): T {
+    return Object.fromEntries(Object.entries(value).map(([key, field]) =>
+      [key, this.seen.has(field) ? (blank as Record<string, unknown>)[key] : field])) as T;
+  }
+
+  /** Puts the fields `unparsed` swapped out back into its parsed result. */
+  restore<T extends object>(parsed: T, value: T): T {
+    const result = parsed as Record<string, unknown>;
+    for (const [key, field] of Object.entries(value)) if (this.seen.has(field)) result[key] = field;
+    for (const field of Object.values(result)) if (typeof field === "object" && field !== null) this.seen.add(field);
+    return parsed;
+  }
+}
+
+export class Sweeper<C extends Record<string, unknown>> {
   facts = emptyFacts();
   cache: C;
   reads: SweepReads = {};
   model: Model;
   readonly clock: Clock;
   private readonly schema;
+  private readonly parsed = new ParsedFields();
   private running: Promise<void> | undefined;
   private loading: Promise<void> | undefined;
   private polling: Promise<void> | undefined;
@@ -333,17 +374,24 @@ export class Sweeper<C> {
     await this.load();
     if (this.running || !inflight.has(this.facts, this.context())) return;
     const generation = this.sweeps;
+    const facts = copyOnTouch(this.facts);
+    const cache = copyOnTouch(this.cache);
     const input: SweepInput<C> = {
       ctx: this.context(), exec: this.opts.exec, clock: this.clock, force: false,
-      facts: structuredClone(this.facts), cache: structuredClone(this.cache),
-      reads: structuredClone(this.reads),
+      facts: facts.copy, cache: cache.copy, reads: structuredClone(this.reads),
     };
     const { changed, settled } = await inflight.poll(input);
     // A sweep that started meanwhile reads everything afresh; this poll is stale.
     if (this.sweeps !== generation) return;
-    const state = this.schema.parse({ facts: input.facts, cache: input.cache, reads: input.reads });
-    this.facts = state.facts;
-    this.cache = state.cache;
+    const polledFacts = facts.current(input.facts);
+    const polledCache = cache.current(input.cache);
+    const state = this.schema.parse({
+      facts: this.parsed.unparsed(polledFacts, emptyFacts()),
+      cache: this.parsed.unparsed(polledCache, this.opts.emptyCache()),
+      reads: input.reads,
+    });
+    this.facts = this.parsed.restore(state.facts, polledFacts);
+    this.cache = this.parsed.restore(state.cache, polledCache);
     this.reads = state.reads;
     if (changed) this.rebuild();
     if (settled) await this.sweep();
@@ -405,20 +453,26 @@ export class Sweeper<C> {
     };
   }
 
+  private parseCache(cache: C): C {
+    return this.parsed.restore(
+      this.opts.cacheSchema.parse(this.parsed.unparsed(cache, this.opts.emptyCache())), cache,
+    );
+  }
+
   private async area(area: SweepArea<C>, exec: Exec, force: boolean): Promise<boolean> {
     const previous: Measured<unknown> = this.facts[area.name];
     let outcome: SweepSourceProgress | undefined;
     let success = true;
     try {
-      const cache = structuredClone(this.cache);
+      const cache = copyOnTouch(this.cache);
       const input = {
         ctx: this.context(), exec, clock: this.clock, force,
-        facts: structuredClone(this.facts), cache, reads: structuredClone(this.reads),
+        facts: copyOnTouch(this.facts).copy, cache: cache.copy, reads: structuredClone(this.reads),
         progress: this.opts.progress ? this.notify : undefined,
       };
       const decision = area.shouldRead?.(input) ?? true;
       if (decision !== true) {
-        this.cache = this.opts.cacheSchema.parse(cache);
+        this.cache = this.parseCache(cache.current());
         if (this.opts.progress) {
           const endedAt = this.clock.now().toISOString();
           const skipped = decision === false || decision.state === "skipped";
@@ -437,10 +491,11 @@ export class Sweeper<C> {
       const result = await area.read(input);
       const records = z.array(readRecordSchema).parse(result.reads);
       const at = this.clock.now().toISOString();
-      const facts = this.opts.factsSchema.parse({
-        ...this.facts, [area.name]: { at, data: result.data },
-      });
-      const validatedCache = this.opts.cacheSchema.parse(cache);
+      const next = { ...this.facts, [area.name]: { at, data: result.data } };
+      const facts = this.parsed.restore(
+        this.opts.factsSchema.parse(this.parsed.unparsed(next, emptyFacts())), next,
+      );
+      const validatedCache = this.parseCache(cache.current());
       this.facts = facts;
       this.cache = validatedCache;
       const currentRecords: readonly ReadRecord[] = records.length ? records : [{
@@ -458,8 +513,8 @@ export class Sweeper<C> {
     } catch (error) {
       const at = this.clock.now().toISOString();
       const failure = errorText(error) || "Unknown error";
-      previous.error = failure;
-      previous.errorAt = at;
+      // Fields are shared with the last model, so a failure replaces its field instead of editing it.
+      this.facts = { ...this.facts, [area.name]: { ...previous, error: failure, errorAt: at } };
       const prior = this.reads[area.name];
       const records: readonly ReadRecord[] = prior?.length ? prior : [{
         source: area.name, object: area.name,

@@ -292,17 +292,21 @@ function measured(borrow: EnvBorrow): Interval | undefined {
     : undefined;
 }
 
-function overlapOf(borrow: EnvBorrow, others: readonly EnvBorrow[], to: number): string | undefined {
-  const intervalOf = (item: EnvBorrow) =>
-    item.result === "running" ? { start: Date.parse(item.start), end: to } : measured(item);
-  const own = intervalOf(borrow);
+type TimedBorrow = { borrow: EnvBorrow; interval: Interval | undefined };
+function timedBorrow(borrow: EnvBorrow, to: number): TimedBorrow {
+  return {
+    borrow,
+    interval: borrow.result === "running" ? { start: Date.parse(borrow.start), end: to } : measured(borrow),
+  };
+}
+
+function overlapOf({ borrow, interval: own }: TimedBorrow, others: readonly TimedBorrow[]): string | undefined {
   if (!own) return undefined;
-  const overlaps = others.flatMap((other) => {
-    const interval = other.fork !== borrow.fork ? intervalOf(other) : undefined;
-    if (!interval) return [];
+  const overlaps = others.flatMap(({ borrow: { fork }, interval }) => {
+    if (fork === borrow.fork || !interval) return [];
     const start = Math.max(own.start, interval.start);
     const end = Math.min(own.end, interval.end);
-    return end > start ? [{ start, end, fork: other.fork }] : [];
+    return end > start ? [{ start, end, fork }] : [];
   }).sort((a, b) => a.start - b.start);
   let duration = 0;
   let end = own.start;
@@ -585,10 +589,12 @@ export function environmentUsage(
   const all = borrowList(model.forkDeployments, now, context);
   const forksNote = incompleteNote(model.forkDeployments, from);
   const status = statusOf(model, lanes, all, forksNote, now);
-  const borrows = all.filter((borrow) =>
+  const timed = all.map((borrow) => timedBorrow(borrow, to));
+  const borrows = timed.filter(({ borrow }) =>
     (borrow.result === "running" ? to : Date.parse(borrow.end ?? borrow.start)) >= from,
-  ).map((borrow) => {
-    const overlap = overlapOf(borrow, all, to);
+  ).map((item) => {
+    const { borrow } = item;
+    const overlap = overlapOf(item, timed);
     return overlap ? { ...borrow, overlap } : borrow;
   });
   const activity = activityOf(borrows, lanes, from, to);

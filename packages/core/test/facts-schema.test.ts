@@ -152,6 +152,27 @@ describe("factsSchema", () => {
     expect(factsSchema.safeParse(saved.at(-1)?.facts).success).toBe(true);
   });
 
+  it("leaves the facts byte for byte as a parse of the whole would, area by area", async () => {
+    const stored = {
+      facts: { ...fixtureFacts(), rolloutStops: undefined, syncRanges: {}, serviceRuns: {} },
+      cache: {},
+      reads: {},
+    };
+    const { instance } = sweeper({
+      stored,
+      areas: [{ name: "auth", read: async () => ({ data: auth, reads: [] }) }],
+    });
+    for (let sweeps = 0; sweeps < 2; sweeps++) {
+      await instance.sweep();
+      expect(instance.facts.auth.data).toEqual(auth);
+      expect(JSON.stringify(instance.facts)).toBe(
+        JSON.stringify(factsSchema.parse(instance.facts)),
+      );
+      expect(instance.facts.github).toEqual(stored.facts.github);
+      expect(instance.facts).toMatchObject({ syncRanges: {}, serviceRuns: {} });
+    }
+  });
+
   it("loads a snapshot the previous unchecked wiring saved, and refuses a malformed one", async () => {
     const legacy: SweepState<Cache>[] = [];
     const previous = new Sweeper<Cache>({

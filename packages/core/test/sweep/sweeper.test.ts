@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
@@ -12,6 +12,7 @@ import { ForgeError, Gh, GraphqlBudget } from "../../src/forge.js";
 import {
   type SweepArea,
   Sweeper,
+  type SweepInput,
   type SweepPersist,
   type SweepProgress,
   sweepReadProgress,
@@ -124,6 +125,137 @@ function github(): Extract<SweepArea<Cache>, { name: "github" }> {
     }),
   };
 }
+
+function deepFreeze(value: unknown): void {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
+  Object.freeze(value);
+  for (const field of Object.values(value)) deepFreeze(field);
+}
+
+const signedIn = { gh: { ok: true, detail: "ready" }, glab: { ok: true, detail: "ready" } };
+
+describe("Sweeper isolation", () => {
+  function isolated() {
+    const h = harness();
+    const parsed: string[] = [];
+    const mode = { wreck: false, badCache: false };
+    const wreck = ({ facts, cache, reads }: SweepInput<Cache>) => {
+      if (facts.auth.data) facts.auth.data.gh.ok = false;
+      if (facts.github.data) facts.github.data.planned.changed = true;
+      cache.entries.push("leaked");
+      reads.auth = [];
+      Reflect.set(reads.github?.[0] ?? {}, "object", "leaked");
+    };
+    const poll = vi.fn(async (input: SweepInput<Cache>) => {
+      wreck(input);
+      if (mode.wreck) throw new Error("poll failed");
+      return { changed: false, settled: false };
+    });
+    const sweeper = new Sweeper({
+      ...h.options,
+      factsSchema: factsSchema.extend({
+        auth: factsSchema.shape.auth.refine(({ data }) => !data || parsed.push("auth") > 0),
+        github: factsSchema.shape.github.refine(({ data }) => !data || parsed.push("github") > 0),
+      }),
+      inflight: { has: () => true, poll },
+      areas: [
+        {
+          ...github(),
+          read: async (input) => {
+            if (mode.wreck) {
+              wreck(input);
+              throw new Error("half way");
+            }
+            return github().read(input);
+          },
+        },
+        {
+          name: "auth",
+          read: async ({ facts }) => {
+            expect(facts.github.data?.planned).toEqual({});
+            return { data: signedIn, reads: [] };
+          },
+        },
+      ],
+      afterAreas: async ({ cache }) => {
+        if (mode.badCache) Reflect.set(cache, "entries", [42]);
+      },
+    });
+    const freeze = () => {
+      for (const part of [sweeper.facts, sweeper.cache, sweeper.reads])
+        for (const field of Object.values(part)) deepFreeze(field);
+      const { sweep: _sweep, ...facts } = sweeper.facts;
+      return structuredClone({ facts, cache: sweeper.cache, reads: sweeper.reads });
+    };
+    return { h, sweeper, mode, parsed, freeze };
+  }
+
+  it("drops what a failed area or poll wrote to any area's facts, cache or reads", async () => {
+    const { h, sweeper, mode, freeze } = isolated();
+    await sweeper.sweep();
+    const good = freeze();
+    mode.wreck = true;
+    await expect(sweeper.pollInflight()).rejects.toThrow("poll failed");
+    expect(freeze()).toEqual(good);
+    h.advance();
+    await sweeper.sweep();
+    expect(sweeper.facts.github).toEqual({
+      ...good.facts.github,
+      error: "half way",
+      errorAt: h.options.clock.now().toISOString(),
+    });
+    expect(sweeper.facts.auth.data).toEqual(signedIn);
+    expect(sweeper.cache).toEqual(good.cache);
+    expect(sweeper.reads.github?.[0]).toMatchObject({
+      object: "repositories",
+      failure: "half way",
+    });
+    expect(sweeper.reads.auth).toHaveLength(1);
+  });
+
+  it("keeps what a finished poll wrote, without writing to the state it started from", async () => {
+    const { sweeper, freeze } = isolated();
+    await sweeper.sweep();
+    freeze();
+    await sweeper.pollInflight();
+    expect(sweeper.facts.auth.data?.gh.ok).toBe(false);
+    expect(sweeper.facts.github.data?.planned).toEqual({ changed: true });
+    expect(sweeper.cache.entries).toEqual(["leaked"]);
+    expect(sweeper.reads.auth).toEqual([]);
+  });
+
+  it("copies and parses only the fields an area reads or replaces", async () => {
+    const { sweeper, parsed } = isolated();
+    await sweeper.sweep();
+    const { github: before, auth } = sweeper.facts;
+    const cache = sweeper.cache.entries;
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    parsed.length = 0;
+    try {
+      await sweeper.sweep();
+      const cloned = clone.mock.calls.map(([value]) => value);
+      expect(cloned).not.toContain(before);
+      expect(cloned).not.toContain(auth);
+      expect(cloned).not.toContain(cache);
+      expect(cloned.filter((value) => value === sweeper.facts.github)).toHaveLength(1);
+    } finally {
+      clone.mockRestore();
+    }
+    // Each area parses its own field once, and the save parses both.
+    expect(parsed).toEqual(["github", "auth", "github", "auth"]);
+  });
+
+  it("fails every area while a field written after the areas is invalid", async () => {
+    const { sweeper, mode } = isolated();
+    await sweeper.sweep();
+    mode.badCache = true;
+    await expect(sweeper.sweep()).rejects.toThrow("Invalid");
+    await expect(sweeper.sweep()).rejects.toThrow("Invalid");
+    for (const area of ["github", "auth"] as const)
+      expect(sweeper.reads[area]?.[0]?.failure).toContain("Invalid");
+    expect(sweeper.facts.github.data).toBeDefined();
+  });
+});
 
 describe("Sweeper shell", () => {
   it("reports exact source boundaries and every outcome in sweep order", async () => {
