@@ -17,6 +17,7 @@ import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { after, midSweep, SWEEP_START } from "../../components/sweep/test-helper.js";
 import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
+import { hostMessage } from "../../test-utils/harness.js";
 import { clockTime } from "../../time.js";
 import Today from "./index.js";
 
@@ -60,7 +61,9 @@ async function mount(send = vi.fn()) {
     act(async () =>
       store
         .getState()
-        .receive({ version: PROTOCOL_VERSION, id: "host", kind: "event", type, payload }),
+        .receive(
+          hostMessage({ version: PROTOCOL_VERSION, id: "host", kind: "event", type, payload }),
+        ),
     );
   return { container, store, port, send, onOpenSettings, receive };
 }

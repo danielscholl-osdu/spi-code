@@ -4,6 +4,8 @@
 import {
   type InspectResult,
   InspectResultSchema,
+  type Message,
+  MessageSchema,
   type ViewSnapshot,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
@@ -49,6 +51,9 @@ export function installSpi(overrides: Partial<Window["spi"]> = {}) {
     },
   };
 }
+
+/** The validated message the shell hands its stores; a fixture the contract refuses throws. */
+export const hostMessage = (input: unknown): Message => MessageSchema.parse(input);
 
 export type SnapshotName = (typeof WATCH_SNAPSHOTS)[number];
 export type InspectionName = `inspect-${string}.json`;

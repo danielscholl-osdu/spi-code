@@ -24,7 +24,7 @@ import { COLLAPSE_STORAGE_KEY } from "../components/sidebar/collapse.js";
 import { ThreadRow } from "../components/sidebar/ThreadRows.js";
 import { pin, readPins, unpin } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
-import { fixtureLoader, installSpi } from "../test-utils/harness.js";
+import { fixtureLoader, hostMessage, installSpi } from "../test-utils/harness.js";
 import { upstreamSession } from "../views/upstream/session.js";
 import { MODELS_STORAGE_KEY, startOn } from "./model-prefs.js";
 import { scopePickerStore } from "./picker.js";
@@ -645,13 +645,15 @@ it("keeps the page an operator left the draft for when the thread starts late", 
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
   const [start] = host.sent("thread.start");
   await act(async () =>
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: start?.id,
-      kind: "response",
-      type: "thread.started",
-      payload: { threadId: "t9", landsIn: { target: "asking" }, thread: summary("t9") },
-    }),
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: start?.id,
+        kind: "response",
+        type: "thread.started",
+        payload: { threadId: "t9", landsIn: { target: "asking" }, thread: summary("t9") },
+      }),
+    ),
   );
   expect(window.location.hash).toBe("#thread/t9");
   await act(async () => {
@@ -674,13 +676,15 @@ it("sends a late-started thread its words, and leaves a newer draft and its word
   await type("A second question");
   const [start] = host.sent("thread.start");
   await act(async () =>
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: start?.id,
-      kind: "response",
-      type: "thread.started",
-      payload: { threadId: "t9", landsIn: { target: "asking" }, thread: summary("t9") },
-    }),
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: start?.id,
+        kind: "response",
+        type: "thread.started",
+        payload: { threadId: "t9", landsIn: { target: "asking" }, thread: summary("t9") },
+      }),
+    ),
   );
   expect(host.sent("thread.send").map(({ payload }) => payload)).toEqual([
     { threadId: "t9", message: { prompt: "Why did the last sync stop?" } },
@@ -1544,25 +1548,27 @@ it.each([
   "normalizes and renders a legacy done=%s thread",
   async (done, end, unread, outcome) => {
     await act(async () =>
-      threadStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: "legacy",
-        kind: "response",
-        type: "threads.result",
-        payload: {
-          threads: [
-            {
-              id: "legacy",
-              thread: { scope: "program" },
-              status: "Open",
-              sequence: 4,
-              updatedAt: 1,
-              settledAt: null,
-              done,
-            },
-          ],
-        },
-      }),
+      threadStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: "legacy",
+          kind: "response",
+          type: "threads.result",
+          payload: {
+            threads: [
+              {
+                id: "legacy",
+                thread: { scope: "program" },
+                status: "Open",
+                sequence: 4,
+                updatedAt: 1,
+                settledAt: null,
+                done,
+              },
+            ],
+          },
+        }),
+      ),
     );
     const thread = threadStore.getState().threads?.[0];
     expect(thread).toMatchObject({ unread, activeAt: 1 });
@@ -2087,13 +2093,15 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
   expect(host.sent("thread.stop")).toEqual([]);
   const [start] = host.sent("thread.start");
   await act(async () =>
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: start?.id,
-      kind: "response",
-      type: "thread.started",
-      payload: { threadId: "t9", landsIn: { target: "asking" }, thread: summary("t9") },
-    }),
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: start?.id,
+        kind: "response",
+        type: "thread.started",
+        payload: { threadId: "t9", landsIn: { target: "asking" }, thread: summary("t9") },
+      }),
+    ),
   );
   expect(window.location.hash).toBe("#thread/t9");
   const order = host.posted
@@ -2217,13 +2225,15 @@ it("brings back the typed words after a failed start when they match the chip-on
   expect(container.querySelector(".thread-live-phase")?.textContent).toBe("Waiting to start");
   const [start] = host.sent("thread.start");
   await act(async () =>
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: start?.id,
-      kind: "response",
-      type: "error",
-      payload: { code: "host_failed", message: "Host request failed" },
-    }),
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: start?.id,
+        kind: "response",
+        type: "error",
+        payload: { code: "host_failed", message: "Host request failed" },
+      }),
+    ),
   );
   expect(notice()).toBe("Host request failed");
   expect(container.querySelector("textarea")?.value).toBe(CHIP_ONLY_PROMPT);
@@ -2481,13 +2491,15 @@ it("replaces an attached chip, and a late pack for an earlier choice changes not
   ]);
   const reply = (request: typeof first, id: string) =>
     act(async () =>
-      threadStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: request?.id,
-        kind: "response",
-        type: "thread.chip.result",
-        payload: { ...PACKED, id },
-      }),
+      threadStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: request?.id,
+          kind: "response",
+          type: "thread.chip.result",
+          payload: { ...PACKED, id },
+        }),
+      ),
     );
   await reply(late, lateId);
   await reply(first, firstId);
@@ -2655,13 +2667,15 @@ it("moves an open Asking thread into a branch from its chip, with its conversati
   const landed = host.sent("thread.land").at(-1);
   host.silent.add("threads.list");
   await act(async () => {
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: landed?.id,
-      kind: "response",
-      type: "thread.landed",
-      payload: { threadId: "t1", landsIn },
-    });
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: landed?.id,
+        kind: "response",
+        type: "thread.landed",
+        payload: { threadId: "t1", landsIn },
+      }),
+    );
   });
   expect(all("button.thread-lands-in-chip")).toEqual([]);
   expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe(

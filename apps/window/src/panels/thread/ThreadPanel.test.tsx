@@ -14,7 +14,7 @@ import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { PANES_STORAGE_KEY } from "../../app/pane-layout.js";
 import { Shell } from "../../app/Shell.js";
 import { watchStore } from "../../store/watch.js";
-import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
+import { fixtureLoader, hostMessage, installSpi } from "../../test-utils/harness.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { type SideTab, sideOf, surfaceStore } from "../../threads/surface-store.js";
 import { clockTime } from "../../time.js";
@@ -365,17 +365,15 @@ describe("Changes and the changes bar", () => {
   const answer = async (shell: Shell, request: string, type: string, payload: object) => {
     const asked = [...shell.posted()].reverse().find((message) => message.type === request);
     if (!asked) throw new Error(`No ${request} was posted`);
-    const reply = {
+    const reply = hostMessage({
       version: PROTOCOL_VERSION,
       id: asked.id,
       kind: "response",
       type,
       payload: { threadId: "t1", ...payload },
-    };
+    });
     await act(async () => {
-      changesStore.getState().receive({
-        ...reply,
-      });
+      changesStore.getState().receive(reply);
       publicationStore.getState().receive(reply);
     });
   };
@@ -681,16 +679,18 @@ describe("Changes and the changes bar", () => {
     expect(sent().map(({ payload }) => payload)).toEqual([{ threadId: "t1" }]);
     const [asked] = sent();
     await act(async () =>
-      threadStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: asked?.id,
-        kind: "response",
-        type: "thread.discarded",
-        payload: {
-          threadId: "t1",
-          discarded: { outcome: "refused", reason: "The branch was pushed." },
-        },
-      }),
+      threadStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: asked?.id,
+          kind: "response",
+          type: "thread.discarded",
+          payload: {
+            threadId: "t1",
+            discarded: { outcome: "refused", reason: "The branch was pushed." },
+          },
+        }),
+      ),
     );
     expect(shell.$(".thread-bar--warn")?.textContent).toBe(
       "Not discarded · The branch was pushed.",

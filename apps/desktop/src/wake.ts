@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { randomUUID } from "node:crypto";
-import { type Message, PROTOCOL_VERSION, parseMessage } from "@spi-code/contracts";
+import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
 
 /** How long after a wake desktop main waits before asking for a sweep (ST-07). */
 export const WAKE_DELAY_MS = 15_000;
-
-const OBSERVED = new Set(["sweep.status", "view.snapshot", "setup.state"]);
 
 type WakeEvent = "resume" | "unlock-screen" | "suspend";
 
@@ -95,13 +93,7 @@ export function wakeSweep(
   power.on("suspend", cancel);
 
   return {
-    observe(input: unknown) {
-      const type =
-        typeof input === "object" && input !== null && "type" in input ? input.type : undefined;
-      if (typeof type !== "string" || !OBSERVED.has(type)) return;
-      const parsed = parseMessage(input);
-      if (!parsed.ok) return;
-      const message = parsed.message;
+    observe(message: Message) {
       if (message.type === "sweep.status") {
         intervalMs = message.payload.schedule.sweepMs;
         const last = message.payload.lastSweep;

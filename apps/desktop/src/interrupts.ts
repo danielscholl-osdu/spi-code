@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { parseMessage, type WatchItem } from "@spi-code/contracts";
+import { type Message, parseMessage, type WatchItem } from "@spi-code/contracts";
 import { Notification } from "electron";
 import type { WindowDestination } from "./window-navigation.js";
 
@@ -42,10 +42,7 @@ export function createInterruptNotifications({
   let cursor = -1;
   let firstSweep = false;
   return {
-    observe(input: unknown) {
-      const parsed = parseMessage(input);
-      if (!parsed.ok) return;
-      const message = parsed.message;
+    observe(message: Message) {
       if (message.type === "sweep.progress" && cursor < 0 && message.payload.first) {
         firstSweep = true;
       }

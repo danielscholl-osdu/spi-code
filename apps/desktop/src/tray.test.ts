@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import {
   AREAS,
   type Message,
+  MessageSchema,
   PROTOCOL_VERSION,
+  parseMessage,
   todayMembers,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
@@ -24,7 +26,16 @@ const electron = vi.hoisted(() => ({
     isDestroyed: ReturnType<typeof vi.fn>;
   })[],
 }));
+vi.mock("@spi-code/contracts", async (original) => {
+  const contracts = await original<typeof import("@spi-code/contracts")>();
+  return { ...contracts, parseMessage: vi.fn(contracts.parseMessage) };
+});
 vi.mock("electron", () => ({
+  Notification: class extends EventEmitter {
+    static isSupported = () => true;
+    show = vi.fn();
+    close = vi.fn();
+  },
   nativeImage: { createFromBitmap: electron.bitmap },
   nativeTheme: { shouldUseDarkColors: false },
   Menu: { buildFromTemplate: electron.menu },
@@ -43,6 +54,9 @@ vi.mock("electron", () => ({
 }));
 
 import { readGenerated } from "../../../scripts/watch-generated.mjs";
+import { createInterruptNotifications } from "./interrupts.js";
+import { windowLeave } from "./leave.js";
+import { createOutageNotifications } from "./outage.js";
 import {
   ACTIVE_COUNT_WAIT_MS,
   createSweepTray,
@@ -50,6 +64,7 @@ import {
   interruptions,
   trayChannel,
 } from "./tray.js";
+import { wakeSweep } from "./wake.js";
 
 const sweepSchedule = {
   sweepMs: 300_000,
@@ -392,7 +407,7 @@ function countRelay() {
     const channel = { port1: new Port(), port2: new Port() };
     channels.push(channel);
     return channel;
-  }, vi.fn());
+  }, []);
   const connect = () => {
     const offset = channels.length;
     relay.connect();
@@ -507,7 +522,7 @@ it("observes host messages while forwarding both directions and closes old relay
     return channel;
   };
   const observe = vi.fn();
-  const bridge = trayChannel(makeChannel, observe);
+  const bridge = trayChannel(makeChannel, [observe]);
   const transferred = bridge.connect();
   expect(transferred.port1).toBe(channels[0]?.port1);
   expect(transferred.port2).toBe(channels[1]?.port2);
@@ -536,7 +551,7 @@ it("forwards each host message before observing it, even when the observer throw
     const channel = { port1: new Port(), port2: new Port() };
     channels.push(channel);
     return channel;
-  }, observe).connect();
+  }, [observe]).connect();
   const first = snapshot(["fresh"]);
   const second = snapshot(["failed"]);
   expect(() => {
@@ -553,6 +568,72 @@ it("forwards each host message before observing it, even when the observer throw
   );
   expect(logged).toHaveBeenCalledTimes(2);
   logged.mockRestore();
+});
+
+it("validates each host message once, refuses a bad one for every observer and outlives a throwing one", () => {
+  const channels: { port1: Port; port2: Port }[] = [];
+  const broken = vi.fn(() => {
+    throw new Error("observer broke");
+  });
+  const observe = vi.fn();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+  trayChannel(() => {
+    const channel = { port1: new Port(), port2: new Port() };
+    channels.push(channel);
+    return channel;
+  }, [broken, observe, observe]).connect();
+  const good = snapshot(["fresh"]);
+  const bad = { ...good, payload: { ...good.payload, cursor: -1 } };
+  vi.mocked(parseMessage).mockClear();
+  for (const data of [bad, good]) channels[1]?.port1.emit("message", { data, ports: [] });
+  expect(parseMessage).toHaveBeenCalledTimes(2);
+  expect(channels[0]?.port2.postMessage.mock.calls).toEqual([
+    [bad, []],
+    [good, []],
+  ]);
+  expect(warned).toHaveBeenCalledExactlyOnceWith(
+    "Rejected invalid host message for the sweep-state dot",
+  );
+  expect(broken).toHaveBeenCalledOnce();
+  expect(observe.mock.calls).toEqual([[good], [good]]);
+  expect(logged).toHaveBeenCalledOnce();
+  logged.mockRestore();
+  warned.mockRestore();
+});
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
+}
+
+it("lets every desktop observer read one shared message without changing it", () => {
+  vi.useFakeTimers();
+  const window = { focused: () => false, open: vi.fn() };
+  const tray = createSweepTray(vi.fn(), vi.fn());
+  const outage = createOutageNotifications({ ...window, power: new EventEmitter() });
+  const observers = [
+    windowLeave(() => true),
+    wakeSweep(new EventEmitter(), () => true),
+    tray,
+    createInterruptNotifications(window),
+    outage,
+  ];
+  const messages = [
+    progress("running", { first: true, settled: 2 }),
+    snapshot(["fresh"], { interrupts: 2, members: 3 }),
+    status(true),
+    setup("signed-out"),
+    signedOut("github"),
+    setup("ready"),
+  ].map((message) => deepFreeze(MessageSchema.parse(message)));
+  for (const message of messages)
+    for (const { observe } of observers) expect(() => observe(message)).not.toThrow();
+  tray.dispose();
+  outage.dispose();
 });
 
 /** A later sweep that finished with one source failed for want of a sign-in. */
@@ -795,14 +876,11 @@ it("sends Sweep now from the tray through the real relay to the host's sweep.req
     return adapted;
   };
   const opened: NodePort[] = [];
-  const relay = trayChannel(
-    () => {
-      const channel = new MessageChannel();
-      opened.push(channel.port1, channel.port2);
-      return { port1: adapt(channel.port1), port2: adapt(channel.port2) };
-    },
-    (message) => tray.observe(message),
-  );
+  const relay = trayChannel(() => {
+    const channel = new MessageChannel();
+    opened.push(channel.port1, channel.port2);
+    return { port1: adapt(channel.port1), port2: adapt(channel.port2) };
+  }, [(message) => tray.observe(message)]);
   const tray = createSweepTray(vi.fn(), vi.fn(), { request: (message) => relay.request(message) });
   const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
   item("Sweep now")?.click?.();

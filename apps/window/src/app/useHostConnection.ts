@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { parseMessage } from "@spi-code/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { selectionStore } from "../panels/index.js";
 import { changesStore } from "../panels/thread/changes-store.js";
@@ -56,11 +57,21 @@ export function useHostConnection({
     });
     setAppearance(controller);
     setTheme(controller.pin);
-    const unsubscribe = window.spi.onMessage((message) => {
-      selectionStore.getState().receive(message);
-      threadStore.getState().receive(message);
-      changesStore.getState().receive(message);
-      publicationStore.getState().receive(message);
+    const unsubscribe = window.spi.onMessage((input) => {
+      // Validated once here: the stores share the message, so none may change it.
+      const parsed = parseMessage(input);
+      if (!parsed.ok) {
+        setError("Invalid host message");
+        return;
+      }
+      const { message } = parsed;
+      for (const store of [selectionStore, threadStore, changesStore, publicationStore]) {
+        try {
+          store.getState().receive(message);
+        } catch (reason) {
+          console.error("A window store failed to take a host message", reason);
+        }
+      }
       try {
         watchStore.getState().receive(message);
       } catch (reason) {

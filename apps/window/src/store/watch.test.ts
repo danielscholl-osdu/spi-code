@@ -10,20 +10,21 @@ import releases from "../../../../fixtures/rib-59d6895/oracle/releases.json?raw"
 import { Shell } from "../app/Shell.js";
 import { midSweep } from "../components/sweep/test-helper.js";
 import { createSelectionStore } from "../panels/selection.js";
-import { installSpi } from "../test-utils/harness.js";
+import { hostMessage, installSpi } from "../test-utils/harness.js";
 import { testSnapshot as snapshotFromOracles } from "./test-snapshot.js";
 import { createWatchStore, selectAreaEnvelopes, selectEnvelopes, watchStore } from "./watch.js";
 
 const testSnapshot = (overrides: Partial<ViewSnapshot> = {}) =>
   snapshotFromOracles(briefing, releases, overrides);
 
-const event = (type: string, payload: unknown) => ({
-  version: PROTOCOL_VERSION,
-  id: "host",
-  kind: "event",
-  type,
-  payload,
-});
+const event = (type: string, payload: unknown, id: string | null = "host", kind = "event") =>
+  hostMessage({
+    version: PROTOCOL_VERSION,
+    id,
+    kind,
+    type,
+    payload,
+  });
 
 it("selects every snapshot area's envelope and none before the first snapshot", () => {
   const store = createWatchStore(vi.fn());
@@ -81,10 +82,9 @@ it("keeps Check all pending until its correlated completion, not just until send
     .getState()
     .receive(event("setup.state", { ...setup, checkedAt: "2026-11-08T15:04:00.000Z" }));
   expect(store.getState().setupCheckRequest).toBe(request);
-  store.getState().receive({
-    ...event("setup.state", { ...setup, checkedAt: "2026-11-08T15:04:00.000Z" }),
-    id: request,
-  });
+  store
+    .getState()
+    .receive(event("setup.state", { ...setup, checkedAt: "2026-11-08T15:04:00.000Z" }, request));
   expect(store.getState().setupCheckRequest).toBeNull();
   await store.getState().requestSetup("setup.check");
   expect(send).toHaveBeenCalledTimes(2);
@@ -94,16 +94,16 @@ it("unlocks a check on its host error without rendering that error's secrets", (
   const store = createWatchStore(vi.fn());
   store.getState().requestSetup("setup.check");
   const id = store.getState().setupCheckRequest;
-  const error = {
-    version: PROTOCOL_VERSION,
-    id: "old-check",
-    kind: "response",
-    type: "error",
-    payload: { code: "host_failed", message: "Failed with ghp_FixtureSecret and ABCD-1234" },
-  };
-  store.getState().receive(error);
+  const error = (id: string | null) =>
+    event(
+      "error",
+      { code: "host_failed", message: "Failed with ghp_FixtureSecret and ABCD-1234" },
+      id,
+      "response",
+    );
+  store.getState().receive(error("old-check"));
   expect(store.getState().setupCheckRequest).toBe(id);
-  store.getState().receive({ ...error, id });
+  store.getState().receive(error(id));
   expect(store.getState().setupCheckRequest).toBeNull();
   expect(store.getState().setupCheckError).toBe("Could not check Watch tools. Try again.");
 });
@@ -120,11 +120,11 @@ it("clears pending checks and sign-ins before throwing the supervisor's give-up 
   expect(store.getState().signinRequest.gh).toBe(requestId);
   const message = "Host stopped after repeated crashes. Restart SPI Code to reconnect.";
   expect(() =>
-    store.getState().receive({
-      ...event("error", { code: "host_unavailable", message }),
-      id: "host-supervisor",
-      kind: "response",
-    }),
+    store
+      .getState()
+      .receive(
+        event("error", { code: "host_unavailable", message }, "host-supervisor", "response"),
+      ),
   ).toThrow(message);
   expect(store.getState().setupCheckRequest).toBeNull();
   expect(store.getState().setupCheckError).toBe(message);
@@ -331,41 +331,6 @@ it("keeps the newest full snapshot and ignores late and duplicate cursors", () =
   expect(changed).not.toHaveBeenCalled();
 });
 
-it.each([
-  ["Briefing", (body: ReturnType<typeof testSnapshot>) => ({ ...body, briefing: {} })],
-  [
-    "read",
-    (body: ReturnType<typeof testSnapshot>) => ({
-      ...body,
-      reads: [{ ...body.reads[0], observedAt: "not-a-date" }],
-    }),
-  ],
-  [
-    "station",
-    (body: ReturnType<typeof testSnapshot>) => ({
-      ...body,
-      stations: [{ service: "legal", stations: [{ id: "upstream", state: "green", text: "" }] }],
-    }),
-  ],
-])("rejects a malformed %s before any store mutation, even at a stale cursor", (_name, corrupt) => {
-  const send = vi.fn();
-  const store = createWatchStore(send);
-  store.getState().receive(event("view.snapshot", testSnapshot({ cursor: 9 })));
-  store.getState().select("halt:legal");
-  send.mockClear();
-  const state = store.getState();
-  const changed = vi.fn();
-  store.subscribe(changed);
-  for (const cursor of [10, 8]) {
-    expect(() =>
-      store.getState().receive(event("view.snapshot", corrupt(testSnapshot({ cursor })))),
-    ).toThrow("Invalid host message");
-    expect(store.getState()).toBe(state);
-  }
-  expect(changed).not.toHaveBeenCalled();
-  expect(send).not.toHaveBeenCalled();
-});
-
 it("sets, retains a vanished selection across snapshots and reset, and clears explicitly", () => {
   const store = createWatchStore(vi.fn());
   expect(store.getState().selection).toBeNull();
@@ -508,10 +473,6 @@ it("keeps the latest cursorless sweep and setup states independently of snapshot
   store.getState().receive(event("setup.state", setup));
   store.getState().receive(event("view.snapshot", testSnapshot({ cursor: 1 })));
   expect(store.getState()).toMatchObject({ sweep, setup, snapshot: { cursor: 9 } });
-  expect(() => store.getState().receive(event("sweep.status", {}))).toThrow("Invalid host");
-  expect(() => store.getState().receive(event("view.snapshot", { cursor: -1 }))).toThrow(
-    "Invalid host",
-  );
 });
 
 it("keeps the latest sweep.progress and the last committed list past the hand-over", () => {
@@ -532,9 +493,6 @@ it("keeps the latest sweep.progress and the last committed list past the hand-ov
   const later = midSweep({ sweep: "sweep-2", first: false });
   store.getState().receive(event("sweep.progress", later));
   expect(store.getState()).toMatchObject({ progress: later, completed: committed });
-  expect(() =>
-    store.getState().receive(event("sweep.progress", { ...running, outcome: "done" })),
-  ).toThrow("Invalid host");
 });
 
 it("asks for a sweep with an empty sweep.request", async () => {

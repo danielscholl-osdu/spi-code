@@ -230,7 +230,7 @@ it("observes outgoing acknowledgement on the real relay, closing covered banners
       channels.push(channel);
       return channel;
     },
-    notifications.observe,
+    [notifications.observe],
     notifications.outgoing,
   );
   relay.connect();

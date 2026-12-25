@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { parseMessage } from "@spi-code/contracts";
+import type { Message } from "@spi-code/contracts";
 
 /** The IPC channel that tells the window it is going away; preload.cjs holds the same name. */
 export const WINDOW_LEAVE_CHANNEL = "window:leave";
@@ -22,10 +22,8 @@ export function windowLeave(signal: () => boolean) {
       return new Promise<void>((resolve) => waiting.add(resolve));
     },
     /** Watches host messages on the window relay for the window's leave pong. */
-    observe(input: unknown) {
-      const parsed = parseMessage(input);
-      if (!parsed.ok || parsed.message.type !== "pong" || parsed.message.id !== WINDOW_LEAVE_ID)
-        return;
+    observe(message: Message) {
+      if (message.type !== "pong" || message.id !== WINDOW_LEAVE_ID) return;
       for (const resolve of waiting) resolve();
       waiting.clear();
     },

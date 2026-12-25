@@ -13,7 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Shell } from "../../app/Shell.js";
 import { watchStore } from "../../store/watch.js";
-import { installSpi } from "../../test-utils/harness.js";
+import { hostMessage, installSpi } from "../../test-utils/harness.js";
 import Setup from "./index.js";
 
 const sweepSchedule = {
@@ -75,7 +75,9 @@ afterEach(async () => {
 const render = (node: ReactNode = <Setup />) => act(async () => root.render(node));
 const receive = (type: string, payload: unknown, id = "host") =>
   act(async () => {
-    watchStore.getState().receive({ version: PROTOCOL_VERSION, kind: "event", id, type, payload });
+    watchStore
+      .getState()
+      .receive(hostMessage({ version: PROTOCOL_VERSION, kind: "event", id, type, payload }));
   });
 type SigninTool = "copilot" | "gh" | "glab";
 /** Host progress for the tool's pending request, or for `requestId` when given. */
@@ -955,13 +957,15 @@ it("unlocks Check all and a sent glab field when the supervisor gives up before 
   const message = "Host stopped after repeated crashes. Restart SPI Code to reconnect.";
   await act(async () => {
     expect(() =>
-      watchStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: "host-supervisor",
-        kind: "response",
-        type: "error",
-        payload: { code: "host_unavailable", message },
-      }),
+      watchStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: "host-supervisor",
+          kind: "response",
+          type: "error",
+          payload: { code: "host_unavailable", message },
+        }),
+      ),
     ).toThrow(message);
   });
   expect(check()?.disabled).toBe(false);

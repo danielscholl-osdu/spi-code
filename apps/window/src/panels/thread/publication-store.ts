@@ -30,7 +30,7 @@ type State = {
     title: string,
     githubConfirmation?: string,
   ): void;
-  receive(input: unknown): void;
+  receive(message: Message): void;
 };
 
 export function createPublicationStore(post: (message: Message) => void = postToHost) {
@@ -166,10 +166,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
         }));
       }
     },
-    receive(input) {
-      const parsed = parseMessage(input);
-      if (!parsed.ok) return;
-      const message = parsed.message;
+    receive(message) {
       if (message.type === "host.hello") {
         waiting.clear();
         latest.clear();

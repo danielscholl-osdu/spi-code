@@ -22,7 +22,7 @@ type ChangesState = {
   refresh(threadId: string): void;
   readDiff(threadId: string, path: string): void;
   commit(threadId: string, message: string): void;
-  receive(input: unknown): void;
+  receive(reply: Message): void;
 };
 
 export function diffOf(state: ChangesState, threadId: string, path: string) {
@@ -143,10 +143,7 @@ export function createChangesStore(post: (message: Message) => void = postToHost
         });
         if (!sent) done({ outcome: "refused", reason: tooLong });
       },
-      receive(input) {
-        const parsed = parseMessage(input);
-        if (!parsed.ok) return;
-        const reply = parsed.message;
+      receive(reply) {
         if (reply.type === "host.hello") return lose("The host restarted during the commit.", true);
         if (reply.type === "error" && reply.payload.code === "host_unavailable")
           return lose(reply.payload.message, false);
