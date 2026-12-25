@@ -5,11 +5,11 @@ import {
   type InspectResult,
   type NotesState,
   PROTOCOL_VERSION,
-  parseMessage,
   type ReleaseLine,
 } from "@spi-code/contracts";
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
+import { hostMessages } from "../../app/host-messages.js";
 import { navigate, takeReturnFocus } from "../../app/navigation.js";
 import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
@@ -198,10 +198,7 @@ function ReleaseDocument({ id, cursor }: { id: string; cursor: number }) {
     setReading((previous) =>
       previous?.id === id && previous.result ? { id, result: previous.result } : { id },
     );
-    const unsubscribe = window.spi.onMessage((input) => {
-      const parsed = parseMessage(input);
-      if (!parsed.ok) return;
-      const message = parsed.message;
+    const unsubscribe = hostMessages.subscribe((message) => {
       if (
         message.type === "error" &&
         (message.id === request || message.payload.code === "host_unavailable")

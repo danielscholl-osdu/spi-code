@@ -4,6 +4,7 @@
 import { type Message, PROTOCOL_VERSION, parseMessage } from "@spi-code/contracts";
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { hostMessages } from "./app/host-messages.js";
 import { Shell } from "./app/Shell.js";
 import type { UpdateBridge } from "./settings/updates.js";
 import "./theme/tokens.css";
@@ -33,10 +34,8 @@ function send(message: Message): void {
 function ProofTurnHarness() {
   useEffect(() => {
     let proofStarted = false;
-    return window.spi.onMessage((input) => {
-      const parsed = parseMessage(input);
-      if (!parsed.ok || parsed.message.kind === "request") return;
-      const message = parsed.message;
+    return hostMessages.subscribe((message) => {
+      if (message.kind === "request") return;
       switch (message.type) {
         case "host.hello":
           send({

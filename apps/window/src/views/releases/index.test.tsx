@@ -6,6 +6,7 @@ import {
   type InspectResult,
   type Message,
   PROTOCOL_VERSION,
+  parseMessage,
   ReleaseDocSchema,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
@@ -15,13 +16,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import briefing from "../../../../../fixtures/rib-59d6895/oracle/briefing.json?raw";
 import documents from "../../../../../fixtures/rib-59d6895/oracle/release-doc.json?raw";
 import releases from "../../../../../fixtures/rib-59d6895/oracle/releases.json?raw";
+import { hostMessages } from "../../app/host-messages.js";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { RouteView } from "../../app/routes.js";
+import { useHostConnection } from "../../app/useHostConnection.js";
 import { selectionStore } from "../../panels/selection.js";
 import { testSnapshot } from "../../store/test-snapshot.js";
 import { watchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
 import Today from "../today/index.js";
+
+vi.mock("@spi-code/contracts", async (original) => {
+  const contracts = await original<typeof import("@spi-code/contracts")>();
+  return { ...contracts, parseMessage: vi.fn(contracts.parseMessage) };
+});
 
 /** Releases and a release month, drawn as Today's Releases tab draws them. */
 const Releases = () => <Today tab="releases" />;
@@ -38,10 +46,12 @@ beforeEach(() => {
   harness = installSpi({
     postMessage: send,
     openExternal: async () => true,
-    onMessage(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+  });
+  vi.spyOn(hostMessages, "subscribe").mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
   });
   send.mockClear();
   selectionStore.getState().clear();
@@ -56,6 +66,7 @@ afterEach(async () => {
   watchStore.setState(previous);
   listeners.clear();
   harness.restore();
+  if (vi.isMockFunction(hostMessages.subscribe)) vi.mocked(hostMessages.subscribe).mockRestore();
   window.location.hash = "";
 });
 
@@ -414,6 +425,59 @@ it("ignores mismatched replies, reports read errors and stops listening when the
   await act(async () => root?.unmount());
   root = undefined;
   expect(listeners.size).toBe(0);
+});
+
+const quiet = () => {};
+function HostConnection() {
+  useHostConnection({
+    openReadiness: quiet,
+    openAbout: quiet,
+    setSettingsOpen: quiet,
+    setFindOpen: quiet,
+  });
+  return null;
+}
+
+it("validates each host message once while a release document is open, and the document reads the shell's result", async () => {
+  vi.mocked(hostMessages.subscribe).mockRestore();
+  const raw = new Set<(input: unknown) => void>();
+  harness.spi.onMessage.mockImplementation((listener) => {
+    raw.add(listener);
+    return () => raw.delete(listener);
+  });
+  const deliver = (input: unknown) =>
+    act(async () => {
+      for (const listener of raw) listener(input);
+    });
+  const body = testSnapshot(briefing, releases);
+  await mount(
+    <>
+      <HostConnection />
+      <ReleaseMonth month={doc.month} />
+    </>,
+    body,
+  );
+  vi.mocked(parseMessage).mockClear();
+  await deliver({
+    version: PROTOCOL_VERSION,
+    id: "host",
+    kind: "event",
+    type: "view.snapshot",
+    payload: testSnapshot(briefing, releases, { cursor: body.cursor + 1 }),
+  });
+  expect(parseMessage).toHaveBeenCalledOnce();
+  const request = send.mock.lastCall?.[0];
+  expect(request).toMatchObject({ type: "inspect.request", payload: { id: doc.id } });
+  vi.mocked(parseMessage).mockClear();
+  await deliver({
+    version: PROTOCOL_VERSION,
+    id: request?.id,
+    kind: "response",
+    type: "inspect.result",
+    payload: result,
+  });
+  expect(parseMessage).toHaveBeenCalledOnce();
+  expect(container.querySelectorAll("[data-related-state]")).toHaveLength(related.length);
 });
 
 it("keeps the document through sweep and reconnect re-reads, ignoring the earlier request's late reply", async () => {

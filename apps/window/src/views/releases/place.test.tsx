@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
+import { hostMessages } from "../../app/host-messages.js";
 import { parseRoute, setOpenSelection } from "../../app/navigation.js";
 import { RouteView } from "../../app/routes.js";
 import { selectionStore } from "../../panels/selection.js";
@@ -23,7 +24,7 @@ const container = document.createElement("div");
 let root: ReturnType<typeof createRoot>;
 const previous = watchStore.getState();
 let harness: ReturnType<typeof installSpi>;
-const listeners = new Set<(input: unknown) => void>();
+const listeners = new Set<(message: Message) => void>();
 const send = vi.fn<(message: Message) => void>();
 const snapshot = () => loadFixture("snapshot-1106.json");
 
@@ -31,10 +32,12 @@ beforeEach(() => {
   harness = installSpi({
     postMessage: send,
     openExternal: async () => true,
-    onMessage(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
+  });
+  vi.spyOn(hostMessages, "subscribe").mockImplementation((listener) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
   });
   send.mockClear();
   document.body.append(container);
@@ -48,6 +51,7 @@ afterEach(async () => {
   watchStore.setState(previous);
   selectionStore.getState().clear();
   harness.restore();
+  vi.mocked(hostMessages.subscribe).mockRestore();
   window.location.hash = "";
   listeners.clear();
 });
