@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -44,7 +52,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(sandbox, { recursive: true, force: true }));
 
-const later = () => Date.now() + 3 * 24 * 60 * 60_000;
+// The file system's clock, which the shifted pass does not move as it moves Date.now.
+const written = () => statSync(join(root, ".gitignore")).mtimeMs;
+const later = () => written() + 3 * 24 * 60 * 60_000;
 
 it("clears only a merged, idle, unused worktree that holds nothing but what is rebuilt", () => {
   const spent = worktree("spent");
@@ -70,7 +80,7 @@ it("clears only a merged, idle, unused worktree that holds nothing but what is r
 
 it("keeps a worktree used within the days asked for", () => {
   worktree("fresh");
-  expect(plan(root, { days: 2, busy: [] })).toEqual([
+  expect(plan(root, { days: 2, busy: [], now: written() })).toEqual([
     { worktree: join(sandbox, "fresh"), kept: "used in the last 2 days" },
   ]);
 });

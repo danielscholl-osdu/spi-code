@@ -55,7 +55,8 @@ function judge(worktree, { days, busy, now }) {
   } catch {
     return { kept: "its head is not on main" };
   }
-  if (now - lastUsed(worktree) < days * DAY) return { kept: `used in the last ${days} days` };
+  if (days > 0 && now - lastUsed(worktree) < days * DAY)
+    return { kept: `used in the last ${days} days` };
   const paths = [];
   const status = git(
     worktree,
