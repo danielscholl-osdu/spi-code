@@ -6,6 +6,8 @@ close it; await `stop()` before closing the database. No routes or setup gating
 live here.
 
 - Only a snapshot commit confirms a sweep succeeded.
+- A host refused the lease tries again when it runs out, or at the next interval
+  if that is sooner.
 - Progress lives in memory. It is never added to snapshots, read evidence or the
   budget log.
 - `sweep-budget.jsonl` under app data gets one line per full sweep. An append

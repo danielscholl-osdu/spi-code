@@ -39,6 +39,7 @@ export function createLeaseStore(db: DatabaseSync) {
   const release = db.prepare(`
     UPDATE leases SET owner = NULL, expires_at = 0 WHERE fleet = ? AND owner = ? AND fence = ?
   `);
+  const heldUntil = db.prepare("SELECT expires_at FROM leases WHERE fleet = ?");
   function write<T>(ttl: number, operation: () => T): T {
     db.exec(`PRAGMA busy_timeout = ${Math.min(5000, ttl)}`);
     try {
@@ -56,6 +57,11 @@ export function createLeaseStore(db: DatabaseSync) {
     renew(fleet: string, owner: string, fence: number, ttl: number, now: number): boolean {
       const expiresAt = expiry(ttl, now);
       return write(ttl, () => renew.run(expiresAt, fleet, owner, fence, now)).changes === 1;
+    },
+    /** When the fleet's lease runs out by the wall clock; it may already have, or be released. */
+    expiresAt(fleet: string): number | undefined {
+      const row = heldUntil.get(fleet);
+      return row === undefined ? undefined : Number(row.expires_at);
     },
     release(fleet: string, owner: string, fence: number): boolean {
       return release.run(fleet, owner, fence).changes === 1;

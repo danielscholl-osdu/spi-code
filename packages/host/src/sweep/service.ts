@@ -63,6 +63,8 @@ import {
 export const DAY_MS = 24 * 60 * 60_000;
 /** A forced request this soon after a forced sweep ended runs at cadence, so Sweep now cannot drain the budget. */
 export const FORCE_COOLDOWN_MS = 60_000;
+/** How long past the holder's expiry a refused host tries again; also the shortest retry wait. */
+export const LEASE_RETRY_MARGIN_MS = 1000;
 const persistedDuration = z.object({
   facts: z.object({ sweep: z.object({ ms: z.int().positive() }).optional() }),
 });
@@ -162,6 +164,8 @@ export class SweepService {
   private finished: LastSweep | undefined;
   private nextSweepAt: number | undefined;
   private cancelSweep: (() => void) | undefined;
+  private leaseRetryAt: number | undefined;
+  private cancelLeaseRetry: (() => void) | undefined;
 
   constructor(private readonly options: SweepServiceOptions) {
     this.pacer = options.pacer ?? new BudgetPacer({ floor: 100, resetBudget: 5000 });
@@ -282,6 +286,7 @@ export class SweepService {
     this.generation++;
     this.cancelSweep?.();
     this.cancelSweep = undefined;
+    this.clearLeaseRetry();
     this.cancelForceCooldown?.();
     this.cancelForceCooldown = undefined;
     this.nextSweepAt = undefined;
@@ -342,6 +347,30 @@ export class SweepService {
       if (!this.sweepRunning) this.publishStatus();
     });
     if (!this.sweepRunning) this.publishStatus();
+  }
+
+  private clearLeaseRetry(): void {
+    this.cancelLeaseRetry?.();
+    this.cancelLeaseRetry = undefined;
+    this.leaseRetryAt = undefined;
+  }
+
+  /** A host that died leaves its lease to run out. The interval timer stays armed as the fallback. */
+  private scheduleLeaseRetry(): void {
+    this.clearLeaseRetry();
+    const now = this.now();
+    const expiresAt = this.leases.expiresAt(this.options.fleet) ?? now;
+    const wait = Math.max(0, expiresAt - now) + LEASE_RETRY_MARGIN_MS;
+    if (wait >= this.interval) return;
+    this.leaseRetryAt = now + wait;
+    this.cancelLeaseRetry = this.timers.after(wait, () => {
+      this.clearLeaseRetry();
+      void this.sweep().catch((error: unknown) => {
+        if (error !== this.stopReason) this.options.onError(error);
+      });
+      if (!this.sweepRunning) this.publishStatus();
+    });
+    this.publishStatus();
   }
 
   /** A sweep has begun and not yet reached its outcome. */
@@ -576,7 +605,11 @@ export class SweepService {
   private acquire(): Holder | undefined {
     const now = this.now();
     const fence = this.leases.acquire(this.options.fleet, this.owner, this.ttl, now);
-    if (fence === undefined) return undefined;
+    if (fence === undefined) {
+      this.scheduleLeaseRetry();
+      return undefined;
+    }
+    this.clearLeaseRetry();
     const identity = { fleet: this.options.fleet, owner: this.owner, fence };
     const abort = new AbortController();
     let holder: Holder;
@@ -759,9 +792,8 @@ export class SweepService {
   }
 
   private nextAttemptAt(): string | null {
-    return this.nextSweepAt !== undefined && this.nextSweepAt > this.now()
-      ? new Date(this.nextSweepAt).toISOString()
-      : null;
+    const at = Math.min(this.nextSweepAt ?? Infinity, this.leaseRetryAt ?? Infinity);
+    return at !== Infinity && at > this.now() ? new Date(at).toISOString() : null;
   }
 
   private beginProgress(): void {

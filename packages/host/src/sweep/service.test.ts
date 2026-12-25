@@ -20,7 +20,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { type SweepProgress, SweepProgressSchema } from "@spi-code/contracts";
 import {
@@ -50,7 +50,13 @@ import { createLeaseStore } from "../store/leases.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
 import * as project from "../watch/project.js";
-import { DAY_MS, FORCE_COOLDOWN_MS, SweepService, type SweepServiceOptions } from "./service.js";
+import {
+  DAY_MS,
+  FORCE_COOLDOWN_MS,
+  LEASE_RETRY_MARGIN_MS,
+  SweepService,
+  type SweepServiceOptions,
+} from "./service.js";
 import type { SweepSchedulerStatus } from "./status.js";
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -2100,4 +2106,130 @@ it("restarts the timer from the end of a requested sweep and never reports an ex
     if (status.nextSweepAt === null || !status.lastSweep) continue;
     expect(Date.parse(status.nextSweepAt)).toBeGreaterThan(Date.parse(status.lastSweep.endedAt));
   }
+});
+
+/** A lease a dead host left behind, and a refused host with its reads, statuses and lease tries. */
+function refused(expiresIn: number, overrides: Partial<SweepServiceOptions> = {}) {
+  createLeaseStore(db).acquire("test", "dead", expiresIn, epoch);
+  const statuses: SweepSchedulerStatus[] = [];
+  const read = vi.fn(async () => ({ data: auth, reads: [] }));
+  const tries = vi.fn();
+  const prepare = db.prepare.bind(db);
+  const spy = vi.spyOn(db, "prepare").mockImplementation((sql) => {
+    const statement = prepare(sql);
+    if (sql.includes("INSERT INTO leases")) {
+      const get = statement.get.bind(statement);
+      Object.assign(statement, {
+        get: (...args: SQLInputValue[]) => {
+          tries();
+          return get(...args);
+        },
+      });
+    }
+    return statement;
+  });
+  const next = service([{ name: "auth", read }], {
+    ttlMs: 60_000,
+    onStatus: (status) => statuses.push(status),
+    ...overrides,
+  });
+  spy.mockRestore();
+  const nextSweepAt = () => {
+    const at = statuses.at(-1)?.nextSweepAt;
+    return at ? Date.parse(at) - epoch : at;
+  };
+  return { next, read, tries, nextSweepAt };
+}
+
+it("a refused host sweeps once the dead holder's lease runs out, and says when", async () => {
+  const { next, read, tries, nextSweepAt } = refused(50_000);
+  await expect(next.start()).resolves.toBe(false);
+  expect(nextSweepAt()).toBe(50_000 + LEASE_RETRY_MARGIN_MS);
+  await vi.advanceTimersByTimeAsync(50_000 + LEASE_RETRY_MARGIN_MS - 1);
+  expect(tries).toHaveBeenCalledTimes(1);
+  expect(next.latest()).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(next.latest()?.cursor).toBe(1);
+  expect(createSnapshotStore(db).latestSnapshot("test")?.fence).toBe(2);
+  expect(nextSweepAt()).toBe(SWEEP_MS);
+  await vi.advanceTimersByTimeAsync(SWEEP_MS - 50_000 - LEASE_RETRY_MARGIN_MS);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("never displaces a holder that renews, and tries at most once per lease", async () => {
+  const holder = service([], { ttlMs: 60_000 });
+  await holder.start();
+  const { next, read, tries, nextSweepAt } = refused(1);
+  await expect(next.start()).resolves.toBe(false);
+  for (let second = 0; second < 600; second++) {
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(nextSweepAt()).toBeGreaterThan(Date.now() - epoch);
+  }
+  // A lease renewed every 20 s always has at least 40 s left.
+  expect(tries.mock.calls.length).toBeLessThanOrEqual(1 + 600 / 40 + 600_000 / SWEEP_MS);
+  expect(read).not.toHaveBeenCalled();
+  expect(db.prepare("SELECT owner, fence FROM leases").get()).toEqual({
+    owner: holder.owner,
+    fence: 1,
+  });
+});
+
+it("keeps to the interval when the lease outlasts it", async () => {
+  const { next, tries, nextSweepAt } = refused(30 * DAY_MS);
+  await expect(next.start()).resolves.toBe(false);
+  expect(nextSweepAt()).toBe(SWEEP_MS);
+  await vi.advanceTimersByTimeAsync(2 * SWEEP_MS);
+  expect(tries).toHaveBeenCalledTimes(3);
+});
+
+it("falls back to the interval when the retry finds the store locked", async () => {
+  const onError = vi.fn();
+  const { next, tries, nextSweepAt } = refused(50_000, { ttlMs: 30, onError });
+  await expect(next.start()).resolves.toBe(false);
+  const other = openTestDb(path);
+  try {
+    other.exec("BEGIN IMMEDIATE");
+    await vi.advanceTimersByTimeAsync(50_000 + LEASE_RETRY_MARGIN_MS);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(nextSweepAt()).toBe(SWEEP_MS);
+    other.exec("ROLLBACK");
+  } finally {
+    other.close();
+  }
+  await vi.advanceTimersByTimeAsync(SWEEP_MS - 50_000 - LEASE_RETRY_MARGIN_MS);
+  expect(tries).toHaveBeenCalledTimes(3);
+  expect(next.latest()?.cursor).toBe(1);
+});
+
+it("Sweep now while refused keeps the retry, even past the interval it restarts", async () => {
+  const { next, tries, nextSweepAt } = refused(SWEEP_MS + 5000);
+  await next.start();
+  expect(nextSweepAt()).toBe(SWEEP_MS);
+  await vi.advanceTimersByTimeAsync(SWEEP_MS - 10_000);
+  await expect(next.sweep(true, true)).resolves.toBe(false);
+  expect(nextSweepAt()).toBe(SWEEP_MS + 5000 + LEASE_RETRY_MARGIN_MS);
+  await vi.advanceTimersByTimeAsync(15_000 + LEASE_RETRY_MARGIN_MS);
+  expect(tries).toHaveBeenCalledTimes(3);
+  expect(next.latest()?.cursor).toBe(1);
+});
+
+it("a sweep asked for after a wake takes the expired lease and drops the retry", async () => {
+  const { next, read, nextSweepAt } = refused(50_000);
+  await next.start();
+  vi.setSystemTime(epoch + 60_000);
+  await expect(next.sweep(false, true)).resolves.toBe(true);
+  expect(nextSweepAt()).toBe(60_000 + SWEEP_MS);
+  await vi.advanceTimersByTimeAsync(SWEEP_MS - 1);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("stop while waiting for the lease ends the retry and leaves the lease alone", async () => {
+  const { next, tries, nextSweepAt } = refused(50_000);
+  await next.start();
+  await next.stop();
+  expect(nextSweepAt()).toBeNull();
+  await vi.advanceTimersByTimeAsync(2 * SWEEP_MS);
+  expect(tries).toHaveBeenCalledTimes(1);
+  expect(db.prepare("SELECT owner, fence FROM leases").get()).toEqual({ owner: "dead", fence: 1 });
 });
