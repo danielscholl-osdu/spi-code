@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { PROTOCOL_VERSION } from "@spi-code/contracts";
+import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
 import { expect, it, vi } from "vitest";
 import { WINDOW_LEAVE_CHANNEL, WINDOW_LEAVE_ID, windowLeave, windowLeaveSignal } from "./leave.js";
 
@@ -26,7 +26,7 @@ function preloadLeave() {
   return { bridge, send: (channel: string) => handlers.get(channel)?.() };
 }
 
-const pong = (id: string) => ({
+const pong = (id: string): Message => ({
   version: PROTOCOL_VERSION,
   id,
   kind: "response",

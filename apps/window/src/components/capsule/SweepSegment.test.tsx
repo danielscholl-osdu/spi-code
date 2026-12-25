@@ -12,7 +12,7 @@ import { selectionStore } from "../../panels/selection.js";
 import { OPEN_READINESS_EVENT } from "../../settings/readiness.js";
 import { PINS_STORAGE_KEY } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
-import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
+import { fixtureLoader, hostMessage, installSpi } from "../../test-utils/harness.js";
 import { clockTime } from "../../time.js";
 import { after, midSweep, SWEEP_START, sweepStatus } from "../sweep/test-helper.js";
 
@@ -76,7 +76,9 @@ const receive = (type: string, payload: unknown) =>
   act(async () =>
     watchStore
       .getState()
-      .receive({ version: PROTOCOL_VERSION, id: "host", kind: "event", type, payload }),
+      .receive(
+        hostMessage({ version: PROTOCOL_VERSION, id: "host", kind: "event", type, payload }),
+      ),
   );
 const openPopover = async () => {
   await act(async () => glyph()?.click());
@@ -278,13 +280,15 @@ it.each([
     expect(harness.spi.postMessage).toHaveBeenCalledWith(sent);
     if (failure === "a host refusal")
       await act(async () =>
-        watchStore.getState().receive({
-          version: PROTOCOL_VERSION,
-          id: watchStore.getState().sweepRequest?.id,
-          kind: "response",
-          type: "error",
-          payload: { code: "host_failed", message: "ghp_FixtureSecret" },
-        }),
+        watchStore.getState().receive(
+          hostMessage({
+            version: PROTOCOL_VERSION,
+            id: watchStore.getState().sweepRequest?.id,
+            kind: "response",
+            type: "error",
+            payload: { code: "host_failed", message: "ghp_FixtureSecret" },
+          }),
+        ),
       );
     expect(shown()).toBe(alert);
     expect(now()?.disabled).toBe(false);

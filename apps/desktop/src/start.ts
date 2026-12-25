@@ -412,13 +412,7 @@ export function createDesktop({
     });
     relay = trayChannel(
       () => new MessageChannelMain(),
-      (message) => {
-        leaving?.observe(message);
-        wake?.observe(message);
-        tray?.observe(message);
-        interrupts?.observe(message);
-        outage?.observe(message);
-      },
+      [leaving.observe, wake.observe, tray.observe, interrupts.observe, outage.observe],
       interrupts.outgoing,
     );
     const channels: MessageChannelMain[] = [];

@@ -268,13 +268,7 @@ export function createSweepTray(
   tray.on("click", open);
   render();
   return {
-    observe(input: unknown) {
-      const parsed = parseMessage(input);
-      if (!parsed.ok) {
-        console.warn("Rejected invalid host message for the sweep-state dot");
-        return;
-      }
-      const message = parsed.message;
+    observe(message: Message) {
       if (halt?.text === "Host reconnecting") halt = null;
       if (message.type === "view.snapshot") {
         latest = message.payload;
@@ -371,9 +365,10 @@ function messageId(data: unknown): string | undefined {
     return data.id;
 }
 
+/** Relays the window's port to the host's; each host message is validated once and shared by all observers. */
 export function trayChannel<P extends Port<P>>(
   makeChannel: () => { port1: P; port2: P },
-  observe: (message: unknown) => void,
+  observers: readonly ((message: Message) => void)[],
   outgoing: (message: unknown) => void = () => {},
 ) {
   let dispose = () => {};
@@ -412,10 +407,17 @@ export function trayChannel<P extends Port<P>>(
           return;
         }
         window.port2.postMessage(data, ports);
-        try {
-          observe(data);
-        } catch (error) {
-          console.error("Sweep-state dot failed to observe a host message", error);
+        const parsed = parseMessage(data);
+        if (!parsed.ok) {
+          console.warn("Rejected invalid host message for the sweep-state dot");
+          return;
+        }
+        for (const observe of observers) {
+          try {
+            observe(parsed.message);
+          } catch (error) {
+            console.error("Sweep-state dot failed to observe a host message", error);
+          }
         }
       });
       window.port2.start();

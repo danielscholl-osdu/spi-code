@@ -22,7 +22,7 @@ import { midSweep, savedSweep, sweepStatus } from "../components/sweep/test-help
 import { selectionStore } from "../panels/selection.js";
 import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
-import { fixtureLoader, installSpi } from "../test-utils/harness.js";
+import { fixtureLoader, hostMessage, installSpi } from "../test-utils/harness.js";
 import { MODELS_STORAGE_KEY } from "../threads/model-prefs.js";
 import { threadStore } from "../threads/store.js";
 import { clockTime, timeUnit } from "../time.js";
@@ -368,23 +368,27 @@ it("checks all from the Tools heading, reads Checking through the host check and
     const requestId = watchStore.getState().setupCheckRequest;
     const updated = "2026-11-08T15:05:00.000Z";
     await act(async () =>
-      watchStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: "host",
-        kind: "event",
-        type: "setup.state",
-        payload: { ...tools(["ready"]), checkedAt: updated },
-      }),
+      watchStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: "host",
+          kind: "event",
+          type: "setup.state",
+          payload: { ...tools(["ready"]), checkedAt: updated },
+        }),
+      ),
     );
     expect(check()?.disabled).toBe(true);
     await act(async () =>
-      watchStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: requestId,
-        kind: "event",
-        type: "setup.state",
-        payload: { ...tools(["ready"]), checkedAt: updated },
-      }),
+      watchStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: requestId,
+          kind: "event",
+          type: "setup.state",
+          payload: { ...tools(["ready"]), checkedAt: updated },
+        }),
+      ),
     );
     expect(check()?.disabled).toBe(false);
     expect(check()?.textContent).toBe("Check all");
@@ -990,24 +994,28 @@ describe("the Sweep section", () => {
     const shell = await mountShell();
     try {
       await act(async () =>
-        watchStore.getState().receive({
-          version: PROTOCOL_VERSION,
-          id: "progress-1",
-          kind: "event",
-          type: "sweep.progress",
-          payload: oneFailed(),
-        }),
+        watchStore.getState().receive(
+          hostMessage({
+            version: PROTOCOL_VERSION,
+            id: "progress-1",
+            kind: "event",
+            type: "sweep.progress",
+            payload: oneFailed(),
+          }),
+        ),
       );
       await openSweep();
       expect(tile("last")?.sub).toBe("1 source failed");
       await act(async () =>
-        watchStore.getState().receive({
-          version: PROTOCOL_VERSION,
-          id: "progress-2",
-          kind: "event",
-          type: "sweep.progress",
-          payload: midSweep({ sweep: "sweep-2", first: false }),
-        }),
+        watchStore.getState().receive(
+          hostMessage({
+            version: PROTOCOL_VERSION,
+            id: "progress-2",
+            kind: "event",
+            type: "sweep.progress",
+            payload: midSweep({ sweep: "sweep-2", first: false }),
+          }),
+        ),
       );
       expect(watchStore.getState().progress?.sweep).toBe("sweep-2");
       expect(tile("last")?.sub).toBe("1 source failed");
