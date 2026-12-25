@@ -221,15 +221,6 @@ it("holds back while Watch is not ready, like the tray's Sweep now", () => {
   expect(request).toHaveBeenCalledOnce();
 });
 
-it("ignores invalid host messages", () => {
-  const { power, request, sweep } = wake();
-  sweep.observe({ type: "sweep.status", payload: { schedule: { sweepMs: 1 }, lastSweep: null } });
-  sweep.observe(snapshot(START - 60 * MINUTE));
-  power.emit("resume");
-  vi.advanceTimersByTime(WAKE_DELAY_MS);
-  expect(request).not.toHaveBeenCalled();
-});
-
 class FakePort extends EventEmitter {
   posted: unknown[] = [];
   postMessage(data: unknown) {
@@ -246,14 +237,11 @@ it("posts through the tray's validated relay to the host port", () => {
   const power = new EventEmitter();
   const ports: FakePort[] = [];
   let sweep: ReturnType<typeof wakeSweep> | undefined;
-  const relay = trayChannel(
-    () => {
-      const pair = { port1: new FakePort(), port2: new FakePort() };
-      ports.push(pair.port1, pair.port2);
-      return pair;
-    },
-    (message) => sweep?.observe(message),
-  );
+  const relay = trayChannel(() => {
+    const pair = { port1: new FakePort(), port2: new FakePort() };
+    ports.push(pair.port1, pair.port2);
+    return pair;
+  }, [(message) => sweep?.observe(message)]);
   sweep = wakeSweep(power, (message) => relay.request(message));
   power.emit("resume");
   vi.advanceTimersByTime(WAKE_DELAY_MS);

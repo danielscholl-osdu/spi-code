@@ -3,6 +3,7 @@
 
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { expect, it, vi } from "vitest";
+import { hostMessage } from "../test-utils/harness.js";
 import { createSelectionStore } from "./selection.js";
 import type { SelectionRow } from "./selection-rows.js";
 
@@ -12,13 +13,14 @@ it.each([true, false])(
     const postMessage = vi.fn();
     const store = createSelectionStore({ postMessage });
     const state = store.getState;
-    const hello = (pid: number) => ({
-      version: PROTOCOL_VERSION,
-      id: "hello",
-      kind: "event",
-      type: "host.hello",
-      payload: { pid },
-    });
+    const hello = (pid: number) =>
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: "hello",
+        kind: "event",
+        type: "host.hello",
+        payload: { pid },
+      });
     const row: SelectionRow = {
       id: "station:legal:upstream",
       title: "Upstream",

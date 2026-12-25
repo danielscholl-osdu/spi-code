@@ -45,7 +45,7 @@ export type SelectionState = {
   select(id: string, row?: SelectionRow): void;
   clear(): void;
   setOpen(open: boolean): void;
-  receive(input: unknown): void;
+  receive(message: Message): void;
 };
 
 function createInspectRequest(id: string) {
@@ -113,10 +113,7 @@ export function createSelectionStore(port: InspectPort) {
     setOpen(open) {
       set({ open });
     },
-    receive(input) {
-      const parsed = parseMessage(input);
-      if (!parsed.ok) return;
-      const message = parsed.message;
+    receive(message) {
       const { request, selected } = get();
       if (message.type === "view.snapshot") {
         if (message.payload.cursor <= snapshotCursor) return;

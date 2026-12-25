@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Message, parseMessage } from "@spi-code/contracts";
+import type { Message } from "@spi-code/contracts";
 import { Notification } from "electron";
 import { notificationText } from "./interrupts.js";
 import { clockTime, signedOutTool, signinFailures, type ToolStates } from "./tray.js";
@@ -12,7 +12,6 @@ import type { WindowDestination } from "./window-navigation.js";
 export const STALL_MS = 15 * 60_000;
 const RETRY_MS = 300_000;
 const REMEMBERED_SWEEPS = 64;
-const OBSERVED = new Set(["sweep.progress", "sweep.status", "view.snapshot", "setup.state"]);
 const TITLE = "SPI Code can't read the program";
 
 type Progress = Extract<Message, { type: "sweep.progress" }>["payload"];
@@ -228,13 +227,8 @@ export function createOutageNotifications({
   power.on("suspend", slept);
 
   return {
-    observe(input: unknown) {
-      const type =
-        typeof input === "object" && input !== null && "type" in input ? input.type : undefined;
-      if (disposed || typeof type !== "string" || !OBSERVED.has(type)) return;
-      const parsed = parseMessage(input);
-      if (!parsed.ok) return;
-      const message = parsed.message;
+    observe(message: Message) {
+      if (disposed) return;
       if (message.type === "sweep.progress") {
         finish(message.payload);
       } else if (message.type === "sweep.status") {

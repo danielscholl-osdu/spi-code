@@ -72,7 +72,7 @@ type WatchState = {
         ]
       | [type: "setup.signin", tool: "glab", token: string]
   ): void | Promise<void>;
-  receive(input: unknown): void;
+  receive(message: Message): void;
 };
 
 const selectionOf = (selected: string | null) => (selected === null ? null : { id: selected });
@@ -218,10 +218,7 @@ export function createWatchStore(
         failed(error);
       }
     },
-    receive(input) {
-      const parsed = parseMessage(input);
-      if (!parsed.ok) throw new Error("Invalid host message");
-      const message = parsed.message;
+    receive(message) {
       if (message.type === "error" && message.payload.code === "host_unavailable") {
         set({
           sweep: null,

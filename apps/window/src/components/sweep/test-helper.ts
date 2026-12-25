@@ -7,19 +7,21 @@ import {
   SweepProgressSchema,
   type SweepStatus,
 } from "@spi-code/contracts";
+import { hostMessage } from "../../test-utils/harness.js";
 
 export const SWEEP_START = Date.parse("2026-11-09T08:00:00Z");
 
 /** An instant `seconds` after the sweep started. */
 export const after = (seconds: number) => new Date(SWEEP_START + seconds * 1000).toISOString();
 
-export const sweepEvent = (type: string, payload: unknown, id = "host") => ({
-  version: PROTOCOL_VERSION,
-  id,
-  kind: "event",
-  type,
-  payload,
-});
+export const sweepEvent = (type: string, payload: unknown, id = "host", kind = "event") =>
+  hostMessage({
+    version: PROTOCOL_VERSION,
+    id,
+    kind,
+    type,
+    payload,
+  });
 
 export function sweepStatus(overrides: Partial<SweepStatus> = {}): SweepStatus {
   return {

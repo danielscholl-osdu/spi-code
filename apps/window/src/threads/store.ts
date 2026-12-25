@@ -194,7 +194,7 @@ type ThreadsState = {
   dismissNotDeleted(): void;
   choose(key: string, choice: ModelChoice): void;
   listModels(): void;
-  receive(input: unknown): void;
+  receive(reply: Message): void;
 };
 
 const STATUS_EVENTS = new Set([
@@ -1003,10 +1003,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       choose: (key, choice) => set(({ choices }) => ({ choices: { ...choices, [key]: choice } })),
       listModels: () =>
         request("models.list", {}, (reply) => set({ catalogFailure: failed(reply) ?? null })),
-      receive(input) {
-        const parsed = parseMessage(input);
-        if (!parsed.ok) return;
-        const reply = parsed.message;
+      receive(reply) {
         if (reply.kind === "request") return;
         if (reply.type === "host.hello") {
           const queued = held;

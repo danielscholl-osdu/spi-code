@@ -51,11 +51,10 @@ it.each(["snapshot-first", "progress-first", "status-first"])(
         : order === "progress-first"
           ? [frames.progress, frames.status, frames.snapshot]
           : [frames.status, frames.progress, frames.snapshot];
-    for (const frame of sequence.slice(0, -1)) {
-      receive(frame);
+    for (const frame of sequence) {
       expect(store.getState().sweepRequest).not.toBeNull();
+      receive(frame);
     }
-    receive(sequence.at(-1));
     expect(store.getState().sweepRequest).toBeNull();
     expect(store.getState().sweep?.lastSweep).toEqual(last);
   },
@@ -180,10 +179,16 @@ it.each(["failed", "cancelled"] as const)(
         status(outcome === "failed" ? { ...last, outcome, code: "save" } : { ...last, outcome }),
       );
     expect(store.getState().sweepRequest).toBeNull();
-    store.getState().receive({
-      ...sweepEvent("error", { code: "host_failed", message: "Host request failed" }, id),
-      kind: "response",
-    });
+    store
+      .getState()
+      .receive(
+        sweepEvent(
+          "error",
+          { code: "host_failed", message: "Host request failed" },
+          id,
+          "response",
+        ),
+      );
     expect(store.getState().sweepRequestError).toBeNull();
   },
 );
@@ -192,13 +197,11 @@ it("releases a refused request with safe error copy and permits retry", () => {
   const store = createWatchStore(vi.fn());
   store.getState().requestSweepNow();
   const id = store.getState().sweepRequest?.id;
-  const error = {
-    ...sweepEvent("error", { code: "host_failed", message: "ghp_FixtureSecret" }, "other"),
-    kind: "response",
-  };
-  store.getState().receive(error);
+  const error = (id?: string) =>
+    sweepEvent("error", { code: "host_failed", message: "ghp_FixtureSecret" }, id, "response");
+  store.getState().receive(error("other"));
   expect(store.getState().sweepRequest).not.toBeNull();
-  store.getState().receive({ ...error, id });
+  store.getState().receive(error(id));
   expect(store.getState().sweepRequest).toBeNull();
   expect(store.getState().sweepRequestError).toBe("Could not request a sweep. Try again.");
   store.getState().requestSweepNow();
@@ -247,10 +250,16 @@ it("drops connection-bound sweep state and ignores the old send's rejection afte
   expect(store.getState().sweepRequest).toBe(newer);
   expect(store.getState().sweepRequestError).toBeNull();
   expect(() =>
-    store.getState().receive({
-      ...sweepEvent("error", { code: "host_unavailable", message: "Host stopped" }),
-      kind: "response",
-    }),
+    store
+      .getState()
+      .receive(
+        sweepEvent(
+          "error",
+          { code: "host_unavailable", message: "Host stopped" },
+          "host",
+          "response",
+        ),
+      ),
   ).toThrow("Host stopped");
   expect(store.getState()).toMatchObject({ sweep: null, sweepRequest: null, progress: null });
 });

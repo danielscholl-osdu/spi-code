@@ -15,7 +15,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { Shell } from "../app/Shell.js";
 import { watchStore } from "../store/watch.js";
-import { fixtureLoader, installSpi } from "../test-utils/harness.js";
+import { fixtureLoader, hostMessage, installSpi } from "../test-utils/harness.js";
 import { bindingLine, threadCards } from "./cards.js";
 import { createThreadStore, type ThreadSummary, threadStore } from "./store.js";
 
@@ -51,13 +51,14 @@ const moved = (sequence: number, value: Card): ThreadWireEvent => ({
   type: "card.state",
   card: value,
 });
-const eventsMessage = (events: ThreadWireEvent[]) => ({
-  version: PROTOCOL_VERSION,
-  id: "sub",
-  kind: "event",
-  type: "thread.events",
-  payload: { threadId: "t1", events },
-});
+const eventsMessage = (events: ThreadWireEvent[]) =>
+  hostMessage({
+    version: PROTOCOL_VERSION,
+    id: "sub",
+    kind: "event",
+    type: "thread.events",
+    payload: { threadId: "t1", events },
+  });
 
 it("reduces card.raised and card.state to one card per id at its latest state, with no turn running", () => {
   const posted: Request[] = [];
@@ -99,13 +100,15 @@ it("posts one decide per card while it is on its way, and keeps the host's refus
   const posted: Request[] = [];
   const store = createThreadStore((message) => posted.push(message as Request));
   const reply = (payload: Decided) =>
-    store.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: posted.at(-1)?.id,
-      kind: "response",
-      type: "thread.card.decided",
-      payload,
-    });
+    store.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: posted.at(-1)?.id,
+        kind: "response",
+        type: "thread.card.decided",
+        payload,
+      }),
+    );
   store.getState().decideCard("t1", "c1", "approve");
   store.getState().decideCard("t1", "c1", "approve");
   const decides = () => posted.filter(({ type }) => type === "thread.card.decide");
@@ -135,13 +138,15 @@ it("drops a decide the host will never answer when it says hello again", () => {
   const posted: Request[] = [];
   const store = createThreadStore((message) => posted.push(message as Request));
   store.getState().decideCard("t1", "c1", "approve");
-  store.getState().receive({
-    version: PROTOCOL_VERSION,
-    id: "hello",
-    kind: "event",
-    type: "host.hello",
-    payload: { pid: 2 },
-  });
+  store.getState().receive(
+    hostMessage({
+      version: PROTOCOL_VERSION,
+      id: "hello",
+      kind: "event",
+      type: "host.hello",
+      payload: { pid: 2 },
+    }),
+  );
   expect(store.getState().cardDecisions.t1?.c1).toBeUndefined();
 });
 
@@ -233,13 +238,15 @@ async function mount(status: ThreadSummary["status"]) {
   root = createRoot(container);
   await act(async () => root.render(<Shell />));
   await act(async () =>
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: "hello",
-      kind: "event",
-      type: "host.hello",
-      payload: { pid: 1 },
-    }),
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: "hello",
+        kind: "event",
+        type: "host.hello",
+        payload: { pid: 1 },
+      }),
+    ),
   );
 }
 
@@ -296,13 +303,15 @@ it("replaces rollout cards in the timeline and sends each decision to the owner"
     ],
   };
   const publish = () =>
-    threadStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: "sub",
-      kind: "event",
-      type: "thread.rollouts",
-      payload: rollout,
-    });
+    threadStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: "sub",
+        kind: "event",
+        type: "thread.rollouts",
+        payload: rollout,
+      }),
+    );
   await act(async () => {
     host.events([
       { ...at(1), type: "thread.created", thread: { scope: "partition" } },
@@ -351,32 +360,34 @@ it.each(["rollout board", "composer"])("declines a waiting card from the %s", as
       moved(3, waiting),
     ]);
     if (place === "rollout board")
-      threadStore.getState().receive({
-        version: PROTOCOL_VERSION,
-        id: "sub",
-        kind: "event",
-        type: "thread.rollouts",
-        payload: {
-          threadId: "t1",
-          merge: true,
-          sync: true,
-          boards: [
-            {
-              target,
-              cardIds: [waiting.id],
-              laneRoom: "not read",
-              rows: [
-                {
-                  group: "Running",
-                  service: "partition",
-                  repo: waiting.target.repo,
-                  card: waiting,
-                },
-              ],
-            },
-          ],
-        },
-      });
+      threadStore.getState().receive(
+        hostMessage({
+          version: PROTOCOL_VERSION,
+          id: "sub",
+          kind: "event",
+          type: "thread.rollouts",
+          payload: {
+            threadId: "t1",
+            merge: true,
+            sync: true,
+            boards: [
+              {
+                target,
+                cardIds: [waiting.id],
+                laneRoom: "not read",
+                rows: [
+                  {
+                    group: "Running",
+                    service: "partition",
+                    repo: waiting.target.repo,
+                    card: waiting,
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      );
   });
 
   const actions =

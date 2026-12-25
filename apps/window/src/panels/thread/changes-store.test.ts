@@ -3,6 +3,7 @@
 
 import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
 import { expect, it } from "vitest";
+import { hostMessage } from "../../test-utils/harness.js";
 import { createChangesStore } from "./changes-store.js";
 
 const HEAD = "b".repeat(40);
@@ -11,7 +12,7 @@ function host() {
   const posted: Message[] = [];
   const store = createChangesStore((message) => posted.push(message));
   const reply = (type: string, payload: unknown, kind = "response", id = posted.at(-1)?.id) =>
-    store.getState().receive({ version: PROTOCOL_VERSION, id, kind, type, payload });
+    store.getState().receive(hostMessage({ version: PROTOCOL_VERSION, id, kind, type, payload }));
   return { store, posted, reply };
 }
 
