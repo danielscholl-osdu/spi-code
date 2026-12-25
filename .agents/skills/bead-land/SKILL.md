@@ -38,7 +38,7 @@ A checkout with no remote has no CI: there, steps 4 and 5 are one step, the full
 | local main has commits origin/main lacks | Someone committed in the main checkout. Leave them there, and show the maintainer `git log origin/main..main`. |
 | cannot move to the rebased bead/<id> | A file git ignores is in the way of one the rebase brings. Move what git names out of the worktree, then land again. |
 | does not rebase cleanly | The conflict is in a file the landing cannot write for you. Rebase in the worktree and resolve; in a generated file take either side, then run `scripts/regenerate`. Resolving a conflict is new work: get a review round on it. |
-| scripts/regenerate failed, or changed more than the generated files | Nothing moved. Rebase in the worktree and run it there to see why. The fix is new work: it needs a review round. |
+| scripts/regenerate failed, changed more than the generated files, or its files could not join the last commit | Nothing moved. Rebase in the worktree and run it there to see why; a commit hook can cause the last two. The fix is new work: it needs a review round. |
 | differs from the reviewed commit | Something was written after the review. The message names a `git diff` that shows it; get a review round on that. |
 | no longer merges cleanly with main | A landing since the review touched the same lines. Rebase, resolve, and get a review round on the resolution. |
 | the diff changed since review | A pass recorded the old way, against the whole diff's patch-id, and the diff or its context has changed. Get a review round; it will record `review.head`. |

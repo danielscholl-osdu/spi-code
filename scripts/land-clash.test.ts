@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   behindMain,
   type Fixture,
+  fixture,
   hashFile,
   type Rider,
   testTimeout,
@@ -207,6 +208,12 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
     ["main deleted it", { main: null }, () => {}, "does not rebase cleanly onto main"],
     ["the bead deleted it", { bead: null }, () => {}, "does not rebase cleanly onto main"],
     [
+      "the bead changed it, then deleted it",
+      {},
+      (repo) => edit(repo, "bead", null),
+      "does not rebase cleanly onto main",
+    ],
+    [
       "writing it afresh fails",
       {},
       (repo) => repo.write("bead", "fails-regenerate", "\n"),
@@ -215,22 +222,44 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
     [
       "writing it afresh changes another file",
       {},
-      (repo) => repo.write("bead", "writes-more", "\n"),
-      "scripts/regenerate changed more than the generated files",
+      (repo) => repo.write("bead", "writes-more", "change.md\n"),
+      "changed more than the generated files on the rebased bead/spicode-fixture: change.md",
+    ],
+    [
+      "writing it afresh adds a file",
+      {},
+      (repo) => repo.write("bead", "writes-more", "stray.md\n"),
+      "changed more than the generated files on the rebased bead/spicode-fixture: stray.md",
+    ],
+    [
+      "a commit hook changes another file",
+      {},
+      (repo) => repo.beforeCommit("echo hooked > change.md && git add change.md"),
+      "changed more than the generated files on the rebased bead/spicode-fixture: change.md",
+    ],
+    [
+      "a commit hook refuses it",
+      {},
+      (repo) => repo.beforeCommit("exit 1"),
+      "could not join the last commit",
     ],
   ])(
-    "refuses, and leaves the bead where it was, when %s",
+    "refuses, and moves no branch, when %s",
     (_case, edits, also, reason) => {
-      const { repo, head } = clashing(edits, also);
-      const before = repo.main();
+      const { repo } = clashing(edits, also);
+      repo.git("config", "rebase.updateRefs", "true");
+      repo.git("config", "status.showUntrackedFiles", "no");
+      repo.git("branch", "backup", `${repo.branch}~1`);
+      const branches = () =>
+        repo.git("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads");
+      const before = branches();
 
       const result = repo.land();
 
       expect(result.status, result.stdout + result.stderr).toBe(1);
       expect(result.stderr).toContain(reason);
-      expect(repo.main()).toBe(before);
-      expect(repo.git("rev-parse", repo.branch)).toBe(head);
-      expect(repo.git("-C", beadIn(repo), "status", "--porcelain")).toBe("");
+      expect(branches()).toBe(before);
+      expect(repo.git("-C", beadIn(repo), "status", "--porcelain", "-uall")).toBe("");
       expect(repo.bead().status).toBe("in_progress");
       expect(landRuns(repo)).toEqual([]);
       expect(stacks(repo)).toEqual([]);
@@ -273,7 +302,8 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
     "takes the next bead along when writing it afresh for the one before went wrong",
     () => {
       const { repo } = clashing();
-      const bad = repo.queue("bad", { path: "writes-more" });
+      const bad = repo.queue("bad", { path: "writes-more", contents: "change.md stray.md\n" });
+      bad.commit("fails-regenerate", "\n", "test: fail after writing");
       clashes(repo, bad);
       const good = repo.queue("good");
 
@@ -281,13 +311,87 @@ describe.skipIf(process.platform === "win32")("landing past a clash in a generat
 
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(result.stdout).toContain(
-        `${bad.id} stays in the queue: scripts/regenerate changed more than the generated files`,
+        `${bad.id} stays in the queue: scripts/regenerate failed on the rebased bead/${bad.id}`,
       );
       expect(bad.waits()).toBe(true);
       expect(good.bead().status).toBe("closed");
       expect(repo.checks()).toEqual(["regenerated", "ran --static", "regenerated", "ran --static"]);
       expect(repo.git("ls-tree", "--name-only", "main").split("\n")).not.toContain("stray.md");
       expect(repo.git("show", "main:change.md")).toBe("Initial content");
+    },
+    testTimeout,
+  );
+});
+
+describe.skipIf(process.platform === "win32")("landing past edits to any other file", () => {
+  const lines = (changed: Record<number, string> = {}) =>
+    Array.from({ length: 9 }, (_, i) => `${changed[i + 1] ?? `line ${i + 1}`}\n`).join("");
+  const added = { main: `${lines()}a neighbour's\n`, bead: `${lines()}the bead's\n` };
+  const apart = { main: lines({ 1: "a neighbour's" }), bead: lines({ 9: "the bead's" }) };
+  const same = { main: lines({ 5: "a neighbour's" }), bead: lines({ 5: "the bead's" }) };
+  const attributes = {
+    "the repository's": (repo: Fixture, line: string) =>
+      void repo.write("main", ".gitattributes", `${line}\n`),
+    // With no line end, as an editor may leave it.
+    "the user's own": (repo: Fixture, line: string) => repo.ownAttributes(line),
+  };
+
+  /** The name scripts/land gives the driver it takes generated files with. */
+  function landingDriver(repo: Fixture) {
+    const [, name] = /%s merge=([\w$-]+)/.exec(repo.git("show", "main:scripts/land")) ?? [];
+    if (name === undefined) throw new Error("scripts/land names no merge driver");
+    return name;
+  }
+
+  /** Main and a reviewed bead both edit notes.md, which someone's attributes give a merge driver. */
+  function edited(whose: keyof typeof attributes, driver: string, edits: typeof added) {
+    const repo = fixture();
+    const name = driver === "landing's" ? landingDriver(repo) : driver;
+    attributes[whose](repo, `notes.md merge=${name}`);
+    repo.write("main", "notes.md", lines());
+    repo.rebase();
+    const head = repo.write("bead", "notes.md", edits.bead);
+    repo.review({
+      "build.provider": "anthropic",
+      "review.provider": "openai",
+      "review.verdict": "pass",
+      "review.head": head,
+    });
+    repo.write("main", "notes.md", edits.main);
+    return repo;
+  }
+
+  it.each([
+    ["the repository's", "union", added, `${added.main}the bead's\n`],
+    ["the user's own", "union", added, `${added.main}the bead's\n`],
+    ["the repository's", "landing's", apart, lines({ 1: "a neighbour's", 9: "the bead's" })],
+  ] as const)(
+    "keeps both, and the review, when %s attributes name the %s driver for it",
+    (whose, driver, edits, both) => {
+      const repo = edited(whose, driver, edits);
+
+      const result = repo.land();
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(`${repo.git("show", "main:notes.md")}\n`).toBe(both);
+    },
+    testTimeout,
+  );
+
+  it.each([
+    ["the user's own", "binary", apart],
+    ["the repository's", "landing's", same],
+  ] as const)(
+    "refuses a conflict when %s attributes name the %s driver for it",
+    (whose, driver, edits) => {
+      const repo = edited(whose, driver, edits);
+      const before = repo.main();
+
+      const result = repo.land();
+
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stderr).toContain("does not rebase cleanly onto main");
+      expect(repo.main()).toBe(before);
     },
     testTimeout,
   );

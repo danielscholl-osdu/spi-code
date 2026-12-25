@@ -281,8 +281,9 @@ while [ -e "$LAND_FIXTURE_STATE/hold-checks" ]; do sleep 0.05; done
     join(root, "scripts/regenerate"),
     `#!/bin/sh
 echo regenerated >> "$LAND_FIXTURE_STATE/checks.log"
-[ ! -e writes-more ] || echo more | tee change.md > stray.md
+[ ! -e writes-more ] || echo more | tee $(cat writes-more) > /dev/null
 [ ! -e fails-regenerate ] || exit 1
+mkdir -p "$(dirname ${hashFile})"
 cat *.md | cksum > ${hashFile}
 `,
     { mode: 0o755 },
@@ -465,6 +466,18 @@ exec "${real}" "$@"
       );
     },
     refs: (pattern: string) => git(root, "for-each-ref", "--format=%(refname)", pattern),
+    // Has git run this script before every commit, in every checkout of the fixture.
+    beforeCommit(script: string) {
+      const hooks = join(root, ".git/hooks");
+      mkdirSync(hooks, { recursive: true });
+      writeFileSync(join(hooks, "pre-commit"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    },
+    // The attributes the person at the machine keeps for every repository.
+    ownAttributes(contents: string) {
+      const settings = join(directory, "home/.config/git");
+      mkdirSync(settings, { recursive: true });
+      writeFileSync(join(settings, "attributes"), contents);
+    },
     // The id reviews carried before scripts/review-head: the whole diff, context included.
     patchId() {
       const env = hermeticEnv(directory);

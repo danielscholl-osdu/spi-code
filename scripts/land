@@ -34,13 +34,14 @@ generated=(
 root=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 [[ -n $root ]] || die "cannot find the main checkout"
 
-# Runs git with a merge driver for the generated files and no other: where both sides changed one,
-# it takes the bead's and leaves a mark, and restack writes the file afresh. Git still stops on a
-# conflict in any other file.
+# Runs git with a merge driver for the generated files: where both sides changed one, it takes the
+# bead's and writes the path down, and restack makes the file afresh. Every other file merges as it
+# would without it, and git still stops on a conflict there: the attributes given here begin with
+# the user's own, and the driver's name is this landing's alone, so nothing else can name it.
 clash="$root/.git/land-clash"
 merging() {
   LAND_CLASH=$clash git -c core.attributesFile="$clash.attributes" \
-    -c merge.generated.driver='cp %B %A && touch "$LAND_CLASH"' "$@"
+    -c "merge.land-$$.driver=cp %B %A && echo %P >>\"\$LAND_CLASH\"" "$@"
 }
 
 # The landing ahead may remove the worktree this one was started in.
@@ -150,7 +151,12 @@ leave() {
   bd merge-slot release --holder "$holder" >/dev/null || echo "land: release the merge slot: bd merge-slot release" >&2
 }
 trap leave EXIT
-printf '%s merge=generated\n' "${generated[@]}" >"$clash.attributes"
+{
+  cat "$(git var GIT_ATTR_GLOBAL)" 2>/dev/null || :
+  # On a line of its own, whether or not the user's file ends one.
+  printf "\n%s merge=land-$$" "${generated[@]}"
+  echo
+} >"$clash.attributes"
 if [[ -n $wait ]]; then
   rm -f "$ticket"
   already_landed
@@ -392,26 +398,30 @@ tidy() {
   echo "land: left $worktree in place: $why"
 }
 
-# Writes the generated files afresh in the stack, as part of the last commit there.
+# Makes the generated files afresh in the stack, as part of the last commit there. Fails where the
+# bead goes on to delete one that clashed: a conflict that taking its side of an earlier commit hid.
+# What else changed is read from the commit, so that it counts what a hook did.
 regenerate() {
-  local others
+  local from others
+  git -C "$stack" ls-files --error-unmatch -- $(<"$clash") >/dev/null 2>&1 || return
   echo "land: $branch and what it lands on both changed a generated file; running scripts/regenerate"
+  from=$(git -C "$stack" rev-parse HEAD)
   install_in "$stack"
   (cd "$stack" && scripts/regenerate) || die "scripts/regenerate failed on the rebased $branch"
-  others=$(git -C "$stack" status --porcelain -- . "${generated[@]/#/:(exclude)}") &&
-    [[ -z $others ]] ||
-    die "scripts/regenerate changed more than the generated files on the rebased $branch: ${others//$'\n'/, }"
-  git -C "$stack" commit --quiet --all --amend --no-edit --allow-empty ||
+  git -C "$stack" add --all && git -C "$stack" commit --quiet --amend --no-edit --allow-empty ||
     die "the generated files could not join the last commit of the rebased $branch"
+  others=$(git -C "$stack" diff-tree -r --no-renames --name-only "$from" HEAD \
+    -- . "${generated[@]/#/:(exclude)}") && [[ -z $others ]] ||
+    die "scripts/regenerate, or a commit hook, changed more than the generated files on the rebased $branch: ${others//$'\n'/, }"
 }
 
-# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it. A
-# bead refused before this one may have left files there.
+# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it, and
+# moves no branch. A bead refused before this one may have left files there.
 restack() {
   rm -f "$clash"
   git -C "${stack:?}" checkout --quiet --force --detach "$1" &&
     git -C "${stack:?}" clean --quiet --force -d || return
-  if ! merging -C "$stack" rebase --quiet "$2"; then
+  if ! merging -C "$stack" rebase --quiet --no-update-refs "$2"; then
     git -C "$stack" rebase --abort
     return 1
   fi
