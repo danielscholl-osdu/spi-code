@@ -90,6 +90,28 @@ describe("landing gates", () => {
   );
 
   it(
+    "keeps a review when main and the bead both added to a file git merges by union",
+    () => {
+      const repo = fixture();
+      repo.write("main", ".gitattributes", "notes.md merge=union\n");
+      repo.write("main", "notes.md", lines());
+      repo.rebase();
+      repo.write("bead", "notes.md", `${lines()}the bead's note\n`);
+      repo.review(passedAt(repo.reviewHead()));
+      repo.write("main", "notes.md", `${lines()}a neighbour's note\n`);
+
+      const result = repo.land();
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(repo.git("show", "main:notes.md").split("\n").slice(-2)).toEqual([
+        "a neighbour's note",
+        "the bead's note",
+      ]);
+    },
+    testTimeout,
+  );
+
+  it(
     "refuses the same neighbour's edit for a pass recorded against the whole diff",
     () => {
       const repo = notesBead();

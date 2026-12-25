@@ -23,15 +23,26 @@ fi
 self=${1:?usage: scripts/land [--wait] <bead-id>}
 command -v jq >/dev/null || die "jq is required"
 
-# Written by scripts/watch-snapshot.ts. A test compares each with a fresh projection, so
-# scripts/check vouches for these files and a review does not have to cover them.
+# Written by scripts/regenerate. A test compares each with a fresh copy, so scripts/check vouches
+# for these files and a review does not have to cover them.
 generated=(
   fixtures/watch/inspect-1106.json
   fixtures/watch/snapshot-1106.json
+  packages/core/test/pack.sha256
 )
 
 root=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 [[ -n $root ]] || die "cannot find the main checkout"
+
+# Runs git with a merge driver for the generated files and no other: where both sides changed one,
+# it takes the bead's and leaves a mark, and restack writes the file afresh. Git still stops on a
+# conflict in any other file.
+clash="$root/.git/land-clash"
+merging() {
+  LAND_CLASH=$clash git -c core.attributesFile="$clash.attributes" \
+    -c merge.generated.driver='cp %B %A && touch "$LAND_CLASH"' "$@"
+}
+
 # The landing ahead may remove the worktree this one was started in.
 cd "$root"
 has_remote() { git -C "$root" remote get-url origin >/dev/null 2>&1; }
@@ -123,6 +134,7 @@ done
 asked_ci=
 stack=
 leave() {
+  rm -f "$clash" "$clash.attributes"
   # mktemp made it for this landing alone, so nothing in it is anyone's work.
   if [[ -n $stack ]]; then
     git -C "$root" worktree remove --force "$stack" 2>/dev/null || rmdir "$stack" 2>/dev/null ||
@@ -138,6 +150,7 @@ leave() {
   bd merge-slot release --holder "$holder" >/dev/null || echo "land: release the merge slot: bd merge-slot release" >&2
 }
 trap leave EXIT
+printf '%s merge=generated\n' "${generated[@]}" >"$clash.attributes"
 if [[ -n $wait ]]; then
   rm -f "$ticket"
   already_landed
@@ -227,14 +240,17 @@ attribution_gate() {
   done <<<"$commits"
 }
 
+# The rebase may bring dependencies main gained since the worktree was installed.
+install_in() {
+  [[ ! -f "$1/package.json" ]] || (cd "$1" && pnpm install --frozen-lockfile --silent) ||
+    die "pnpm install failed on $branch"
+}
+
 # check_gate <worktree at head> [scripts/check option]
 check_gate() {
   local tree=$1
   shift
-  # The rebase may bring dependencies main gained since the worktree was installed.
-  if [[ -f "$tree/package.json" ]]; then
-    (cd "$tree" && pnpm install --frozen-lockfile --silent) || die "pnpm install failed on $branch"
-  fi
+  install_in "$tree"
   (cd "$tree" && scripts/check "$@") || die "scripts/check${*:+ $*} failed on $branch"
   [[ $(git -C "$tree" rev-parse HEAD) == "$head" ]] || die "$branch moved while checks ran"
   [[ -z $(git -C "$tree" status --porcelain) ]] || die "checks left changes in $tree"
@@ -258,7 +274,10 @@ review_gate() {
       die "the reviewed commit $reviewed is not in this repository; review again"
     # What the reviewed commit becomes on today's main. A neighbour's landing and a clean
     # rebase leave it equal to the bead; anything written after the review does not.
-    merged=$(git -C "$root" merge-tree --write-tree "$base" "$reviewed" 2>/dev/null) ||
+    # The merge driver's temporary files go where git runs, so not in the main checkout. There git
+    # has to be told where the repository's own attributes are.
+    merged=$(merging --attr-source="$base" -C "$root/.git" merge-tree --write-tree \
+      "$base" "$reviewed" 2>/dev/null) ||
       die "the reviewed commit $reviewed no longer merges cleanly with main; review again"
     expected=${merged%%$'\n'*}
     # Compared entry by entry, so no diff setting or attribute decides what counts as a change.
@@ -373,12 +392,30 @@ tidy() {
   echo "land: left $worktree in place: $why"
 }
 
-# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it.
+# Writes the generated files afresh in the stack, as part of the last commit there.
+regenerate() {
+  local others
+  echo "land: $branch and what it lands on both changed a generated file; running scripts/regenerate"
+  install_in "$stack"
+  (cd "$stack" && scripts/regenerate) || die "scripts/regenerate failed on the rebased $branch"
+  others=$(git -C "$stack" status --porcelain -- . "${generated[@]/#/:(exclude)}") &&
+    [[ -z $others ]] ||
+    die "scripts/regenerate changed more than the generated files on the rebased $branch: ${others//$'\n'/, }"
+  git -C "$stack" commit --quiet --all --amend --no-edit --allow-empty ||
+    die "the generated files could not join the last commit of the rebased $branch"
+}
+
+# restack <commit> <onto>: rebases the commit in the stack, a worktree this landing made for it. A
+# bead refused before this one may have left files there.
 restack() {
-  git -C "$stack" checkout --quiet --detach "$1" || return
-  git -C "$stack" rebase --quiet "$2" && return
-  git -C "$stack" rebase --abort
-  return 1
+  rm -f "$clash"
+  git -C "${stack:?}" checkout --quiet --force --detach "$1" &&
+    git -C "${stack:?}" clean --quiet --force -d || return
+  if ! merging -C "$stack" rebase --quiet "$2"; then
+    git -C "$stack" rebase --abort
+    return 1
+  fi
+  [[ ! -e $clash ]] || regenerate
 }
 
 # Rebases a queued bead onto $2, in the stack, and prints the commit it had and the one it has

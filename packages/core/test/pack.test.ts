@@ -145,7 +145,8 @@ async function run(
   }
 }
 
-const PINNED = "a6359a08c655b6df02486568016aa72dd7d54423c9382f8f524268e640db25a7";
+const pinned = (await readFile(new URL("./pack.sha256", import.meta.url), "utf8")).trim();
+const changed = "the tarball changed: run scripts/regenerate and commit pack.sha256";
 
 const core = fileURLToPath(new URL("../", import.meta.url));
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
@@ -334,7 +335,7 @@ it("packs the pinned bytes when an earlier build left other modules in dist", as
       env: { ...process.env, npm_execpath: await pnpmOnPath() },
     });
 
-    expect(/^[0-9a-f]{64}(?= {2})/m.exec(stdout)?.[0]).toBe(PINNED);
+    expect(/^[0-9a-f]{64}(?= {2})/m.exec(stdout)?.[0], changed).toBe(pinned);
   } finally {
     await cleanup(checkout);
   }
@@ -378,7 +379,7 @@ it.for([
       const bytes = await readFile(tarball);
       expect(bytes[9]).toBe(19);
       const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expect(sha256).toBe(PINNED);
+      expect(sha256, changed).toBe(pinned);
       expect(packed.stdout).toContain(`${sha256}  ${tarball}`);
       const vendored: Record<string, string> = JSON.parse(
         await readFile(join(core, "pack-shas.json"), "utf8"),

@@ -50,7 +50,7 @@ const output = (path: string, value: () => unknown): WatchOutput => ({
   value,
 });
 
-/** Every file scripts/watch-snapshot.mjs writes; scripts/land lets exactly these land unreviewed. */
+/** Every file scripts/watch-snapshot.mjs writes; scripts/land lets the committed ones land unreviewed. */
 export const watchOutputs: readonly WatchOutput[] = [
   output(calmSnapshotPath, () => projectWatch(appStyle(calmInput()))),
   output(busySnapshotPath, () => projectWatch(appStyle(busyInput()))),

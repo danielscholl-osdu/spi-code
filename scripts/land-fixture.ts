@@ -32,6 +32,8 @@ export const testTimeout = landTimeout + 30_000;
 export const id = "spicode-fixture";
 export const branch = `bead/${id}`;
 const assignee = "fixture-builder";
+/** A file scripts/land takes from scripts/regenerate, not from the bead. */
+export const hashFile = "packages/core/test/pack.sha256";
 // Set this to a mutated copy of scripts/land to confirm a focused case notices the mutation.
 const landSource =
   process.env.LAND_FIXTURE_SCRIPT ?? fileURLToPath(new URL("./land", import.meta.url));
@@ -274,6 +276,19 @@ while [ -e "$LAND_FIXTURE_STATE/hold-checks" ]; do sleep 0.05; done
 `,
     { mode: 0o755 },
   );
+  // Writes a value that depends on every Markdown file, as the core tarball's hash does on core.
+  writeFileSync(
+    join(root, "scripts/regenerate"),
+    `#!/bin/sh
+echo regenerated >> "$LAND_FIXTURE_STATE/checks.log"
+[ ! -e writes-more ] || echo more | tee change.md > stray.md
+[ ! -e fails-regenerate ] || exit 1
+cat *.md | cksum > ${hashFile}
+`,
+    { mode: 0o755 },
+  );
+  mkdirSync(join(root, hashFile, ".."), { recursive: true });
+  writeFileSync(join(root, hashFile), "0 0\n");
   writeFileSync(join(root, "change.md"), "Initial content\n");
   git(root, "add", ".");
   git(

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Copyright 2026, Daniel Scholl
+# SPDX-License-Identifier: MIT
+#
+# Writes the committed files that a test compares with a fresh copy: the recorded sweep's snapshot
+# and details, and the core tarball's hash. scripts/land runs it when a bead and what it lands on
+# both changed one; see docs/sdlc.md.
+#   scripts/regenerate
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# Only what the generator runs: the window's build compiles snapshot-1106.json, which may be wrong.
+pnpm exec tsc -b packages/host/test
+node scripts/watch-snapshot.mjs
+# Biome skips files over 1 MiB unless told otherwise, and snapshot-1106.json is one.
+pnpm biome format --write --files-max-size=4194304 fixtures/watch
+
+release=$(mktemp -d)
+trap 'rm -rf "$release"' EXIT
+hash=$(node packages/core/scripts/pack.mjs "$release" | grep -Eo '^[0-9a-f]{64}')
+echo "$hash" >packages/core/test/pack.sha256

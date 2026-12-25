@@ -32,15 +32,15 @@ environment repository lines; ordinary symbols and navigation glyphs stay intact
 
 Core and window duration formatters share `timeUnit` from contracts. It binds each
 number to its unit with U+00A0; compound durations may wrap between pairs. Title
-cleanup preserves those bindings. After changing core time copy, regenerate Watch
-fixtures with `TZ=UTC node scripts/watch-snapshot.mjs` after building, then format
-`fixtures/watch`. The generator writes what `packages/host/test/watch/outputs.ts`
+cleanup preserves those bindings. After changing core, run `scripts/regenerate`: it
+writes the committed Watch fixtures and the core tarball's hash. The fixture generator,
+`scripts/watch-snapshot.mjs`, writes what `packages/host/test/watch/outputs.ts`
 lists, running the host and the builders compiled from their current sources into a
 temporary directory; it never loads `dist` or `packages/host/build`. It refuses and
 writes nothing while `tsc -b --dry` would rebuild them, or when a module they import
 has no current source.
 Only `snapshot-1106.json` and `inspect-1106.json` are committed.
-`snapshot-1106.json` is past Biome's 1 MiB default, so `pnpm biome check --write` skips it with a warning and leaves the generator's expanded arrays; format it with `pnpm biome format --write --files-max-size=4194304 fixtures/watch`.
+`snapshot-1106.json` is past Biome's 1 MiB default, so `pnpm biome check --write` skips it with a warning and leaves the generator's expanded arrays; `scripts/regenerate` raises the limit to format it.
 `node scripts/watch-generated.mjs` writes the rest into the git-ignored
 `fixtures/watch/generated` with a digest of the sources it read, and leaves them alone while
 that digest still matches. Tests read those files

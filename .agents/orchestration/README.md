@@ -56,7 +56,7 @@ The provider is the model's vendor, not the harness that runs it. When Codex or 
 - Builders get their own worktree (`isolation: "worktree"`). A build dispatched without one damages the checkout it lands in. The harness cuts that worktree from your checkout, not from `main`; step 2 of the build skill has the builder prepare it.
 - A fix round, a review and a recheck work in or beside the bead's existing worktree, which the harness cannot start an agent in. Dispatch them without isolation and make the first line of the brief the worktree path, with: "Change directory there before anything else, and touch nothing where you start."
 - Before a wave, read every ready bead's files. Beads that edit the same file run one after another, or one owns the file and the others add their own files beside it. The breakdown should have said who owns what; where it didn't, rule and record it on the beads before you dispatch.
-- Name the land order at dispatch, on each bead, for beads that share a file. The later bead rebases onto the earlier one's head in its own fix round, not as a task after its pass.
+- Name the land order at dispatch, on each bead, for beads that share a file. A generated file does not count: the landing settles that clash itself. The later bead rebases onto the earlier one's head in its own fix round, not as a task after its pass.
 - A dependent bead may start once what it depends on is `stage:ready`: its brief names that passed head as the base. If the predecessor changes after its pass, its pass is void anyway, and the dependent rebases in its fix round.
 - A dependency edge stands for behaviour. Where two beads only share files, they start together from the same head, add their own files beside each other and land in the named order.
 - A review, a recheck and a fix round are each a new task. Don't reuse a finished agent's thread.
@@ -130,7 +130,7 @@ Don't write to the bead; the orchestrator records the verdict.
 - The roughly 800-line size cap counts product code only, not tests, smoke or fixtures.
 - When a finding is a disagreement with the design, rule on it and record the ruling; don't let it ride through fix rounds. The same goes for a conflict a builder raises before review: rule, send the fix, and only then send the reviewer.
 - A reviewer's note about the bead's text (a missing statement, an unclear line) is yours: edit the bead and say so in a comment. It needs no recheck.
-- If a fix round changes nothing in the diff's own lines (regenerated fixtures only), the review stands; send no recheck.
+- If a fix round changes nothing in the diff's own lines (generated files only), the review stands; send no recheck.
 - If the `risk:high` recheck finds the same kind of failure, the cut the synthesis named lands with no further round: you confirm its diff removes or narrows only what the synthesis named and CI is green. With none named, stop and take the approach to the maintainer.
 
 ## Landing
@@ -139,7 +139,7 @@ A branch run takes about nine minutes, longer when runs overlap, and its first j
 
 `scripts/land --wait <id>` once the bead is `stage:ready`. It queues on the merge slot, runs lint and typecheck here, and waits for CI on the exact commit, so several can wait at once without loading this machine. Run it the way your harness keeps a long command alive: in the foreground with a long timeout, or as a tracked background command you wait on, never one you walk away from. Start the landings of beads that are ready together one after another, in dependency order, without waiting for the first to finish: the one that needs a CI run takes along those queued behind it, so they land on one run ("Several beads on one run" in `docs/sdlc.md`). One whose branch CI has not passed yet is left out. After each landing, read `bd ready --parent <epic>`.
 
-If a landing refuses because CI failed on a watch fixture test, a neighbour's landing changed what the fixture is generated from. You run the regeneration command from `rules.md` in the bead's worktree and commit the result with the bead trailer; it is generated output, not authored code, and the review stands.
+If a landing refuses because CI failed on the pack test or a watch fixture test, a neighbour's landing changed what a generated file is made from without changing the file itself. You run `scripts/regenerate` in the bead's worktree and commit the result with the bead trailer; it is generated output, not authored code, and the review stands.
 
 A probe, a `spike` bead whose only output is an answer, does not land. When its branch is pushed and its findings are on its bead, close it with that reason.
 

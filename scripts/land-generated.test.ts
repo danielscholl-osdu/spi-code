@@ -54,11 +54,12 @@ const filesUnder = (root: string) =>
     )
     .sort();
 
-it("lets land without review exactly the committed files the watch fixture manifest names", () => {
+it("lets land without review exactly the committed files a test compares with a fresh copy", () => {
   const unreviewed = /generated=\(\n([^)]*)\)/.exec(read("./land"))?.[1]?.trim().split(/\s+/);
 
   expect(committed(manifest).length).toBeGreaterThan(0);
-  expect(unreviewed).toEqual(committed(manifest));
+  // packages/core/test/pack.test.ts packs the tarball afresh and compares its hash.
+  expect(unreviewed).toEqual([...committed(manifest), "packages/core/test/pack.sha256"]);
 });
 
 it("writes every manifest file it does not commit into the git-ignored generated folder", () => {

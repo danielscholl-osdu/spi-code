@@ -1,8 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-// pnpm build && TZ=UTC node scripts/watch-snapshot.mjs && pnpm biome check --write
-// Biome formats the written files back to their checked-in bytes.
+// scripts/regenerate builds, runs this and formats the committed files back to their bytes.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { register } from "node:module";
