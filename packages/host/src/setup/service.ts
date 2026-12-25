@@ -153,6 +153,9 @@ export class SetupService {
   private glab: ToolRow | undefined;
   /** A sweep took its doctor before glab was read, so glab's first answer owes it a correction. */
   private glabOwed = false;
+  private doctorReads = 0;
+  /** Only a host run's first readiness read may start the sweep before glab and the seat answer. */
+  private firstRead = true;
   private sweep: { instance: SetupSweep; failed: boolean } | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   // copilot and gh share one gh auth login flow.
@@ -242,6 +245,7 @@ export class SetupService {
 
   /** Doctor for the sweep: partial while glab cannot read GitLab, or has not been read itself. */
   doctor(): DoctorView {
+    this.doctorReads++;
     if (!this.glab) {
       this.glabOwed = true;
       return { state: "partial", problems: [GLAB_UNREAD_REASON] };
@@ -270,10 +274,11 @@ export class SetupService {
       this.queued = queued;
       return queued.promise;
     }
+    const early = this.firstRead ? { gated: false } : undefined;
+    this.firstRead = false;
     const run = (async () => {
       try {
-        const first = this.state === undefined;
-        const computed = await this.compute(force);
+        const computed = await this.compute(force, early);
         const { checkedAt: _checkedAt, ...previous } = this.state ?? {};
         const changed = JSON.stringify(computed) !== JSON.stringify(previous);
         const checkedAt = force
@@ -286,7 +291,7 @@ export class SetupService {
         this.state = next;
         if (changed || force) this.post(next);
         // The first read already started its sweep; one that failed waits for the next read.
-        if (!(first && next.watchReady && this.sweep)) await this.gate(next.watchReady);
+        if (!(early?.gated && next.watchReady)) await this.gate(next.watchReady);
         return next;
       } finally {
         this.refreshing = undefined;
@@ -444,13 +449,14 @@ export class SetupService {
     await this.refresh();
   }
 
-  private async compute(force: boolean): Promise<SetupState> {
+  private async compute(force: boolean, early?: { gated: boolean }): Promise<SetupState> {
     const blockers = Promise.all([this.gitRow(), this.toolRow("gh")]);
     const glabRead = this.toolRow("glab");
     // Awaited below; a git or gh failure must not leave this one unhandled.
     glabRead.catch(() => {});
     const [git, gh] = await blockers;
-    if (!this.state && !blocksWatch(git) && !blocksWatch(gh)) {
+    if (early && !blocksWatch(git) && !blocksWatch(gh)) {
+      early.gated = true;
       await this.gate(true).catch(this.options.onError);
     }
     const glab = await glabRead;
@@ -589,16 +595,31 @@ export class SetupService {
     if (!this.glabOwed) return;
     this.glabOwed = false;
     // A failed start runs again at the next read, which saves with the glab now known.
-    if (this.sweep && !this.sweep.failed) {
-      this.sweep.instance.sweep().catch(this.options.onError);
-    }
+    const sweep = this.sweep;
+    if (!sweep || sweep.failed) return;
+    const reads = this.doctorReads;
+    sweep.instance
+      .sweep()
+      .catch(this.options.onError)
+      .then(() => {
+        // No doctor was read since glab answered, so this joined the partial sweep: run one more.
+        if (this.doctorReads !== reads || this.stopped || this.sweep !== sweep || sweep.failed) {
+          return;
+        }
+        sweep.instance.sweep().catch(this.options.onError);
+      });
   }
 
   private start(sweep: { instance: SetupSweep; failed: boolean }): void {
-    sweep.instance.start().catch((error: unknown) => {
+    const failed = (error: unknown) => {
       sweep.failed = true;
       this.options.onError(error);
-    });
+    };
+    try {
+      sweep.instance.start().catch(failed);
+    } catch (error) {
+      failed(error);
+    }
   }
 
   private post(state: SetupState): void {

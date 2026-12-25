@@ -39,8 +39,10 @@ never a live credential or Copilot seat.
 
 The first readiness read of a host run starts the sweep once git and gh pass, before glab
 or the Copilot seat answers, so `sweep.progress` can precede the first `setup.state`. A
-sweep saved before glab was read has a partial doctor, and one more sweep runs as soon as
-glab answers. Later reads start or stop the sweep only when they finish.
+sweep saved before glab was read has a partial doctor, and one more sweep runs once glab
+answers and that sweep has ended. A first read that rejects still spends the early start, and
+a first start that throws or rejects waits for the next read. Later reads start or stop the
+sweep only when they finish.
 
 The host always publishes `forceCooldownUntil` in `sweep.status`: the epoch-millisecond
 deadline 60 seconds after the last forced sweep ended, or `null` when no cooldown
