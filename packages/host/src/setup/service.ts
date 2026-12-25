@@ -77,6 +77,8 @@ export interface SetupServiceOptions {
 
 export const GITLAB_AREAS_REASON =
   "The GitLab areas (upstream, radar) are disabled until glab is ready.";
+export const GLAB_UNREAD_REASON =
+  "glab has not been read yet, so the GitLab areas (upstream, radar) may be incomplete.";
 const GLAB_TOKEN_NEEDED = "Paste a GitLab token to sign in glab.";
 const SEAT_FAILED = "The Copilot seat check did not complete.";
 const BUDGET_FAILED = "The GitHub API budget check did not complete.";
@@ -148,6 +150,9 @@ export class SetupService {
   private queued: { force: boolean; promise: Promise<SetupState> } | undefined;
   private checking: Promise<SetupState> | undefined;
   private seat: { key: string; row: ToolRow } | undefined;
+  private glab: ToolRow | undefined;
+  /** A sweep took its doctor before glab was read, so glab's first answer owes it a correction. */
+  private glabOwed = false;
   private sweep: { instance: SetupSweep; failed: boolean } | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   // copilot and gh share one gh auth login flow.
@@ -203,7 +208,7 @@ export class SetupService {
     now?: boolean | undefined;
     scope?: "rollout" | undefined;
   } = {}): Promise<boolean> {
-    if (this.stopped || !this.state || this.state.tools.some(blocksWatch) || !this.sweep) {
+    if (this.stopped || !this.sweep || this.state?.tools.some(blocksWatch)) {
       return Promise.reject(new Error("Watch is blocked by Readiness"));
     }
     return scope === "rollout"
@@ -235,11 +240,14 @@ export class SetupService {
     }
   }
 
-  /** Doctor for the sweep: partial while glab cannot read GitLab. */
+  /** Doctor for the sweep: partial while glab cannot read GitLab, or has not been read itself. */
   doctor(): DoctorView {
-    const glab = this.state?.tools.find((row) => row.tool === "glab");
-    if (!glab || glab.state === "ready") return { state: "clear", problems: [] };
-    return { state: "partial", problems: [glab.reason ?? GITLAB_AREAS_REASON] };
+    if (!this.glab) {
+      this.glabOwed = true;
+      return { state: "partial", problems: [GLAB_UNREAD_REASON] };
+    }
+    if (this.glab.state === "ready") return { state: "clear", problems: [] };
+    return { state: "partial", problems: [this.glab.reason ?? GITLAB_AREAS_REASON] };
   }
 
   /** Re-reads every tool, broadcasts a change, and starts or stops the sweep to match. */
@@ -264,6 +272,7 @@ export class SetupService {
     }
     const run = (async () => {
       try {
+        const first = this.state === undefined;
         const computed = await this.compute(force);
         const { checkedAt: _checkedAt, ...previous } = this.state ?? {};
         const changed = JSON.stringify(computed) !== JSON.stringify(previous);
@@ -276,7 +285,8 @@ export class SetupService {
         };
         this.state = next;
         if (changed || force) this.post(next);
-        await this.gate(next.watchReady);
+        // The first read already started its sweep; one that failed waits for the next read.
+        if (!(first && next.watchReady && this.sweep)) await this.gate(next.watchReady);
         return next;
       } finally {
         this.refreshing = undefined;
@@ -435,14 +445,20 @@ export class SetupService {
   }
 
   private async compute(force: boolean): Promise<SetupState> {
-    const [git, gh, glab] = await Promise.all([
-      this.gitRow(),
-      this.toolRow("gh"),
-      this.toolRow("glab"),
-    ]);
+    const blockers = Promise.all([this.gitRow(), this.toolRow("gh")]);
+    const glabRead = this.toolRow("glab");
+    // Awaited below; a git or gh failure must not leave this one unhandled.
+    glabRead.catch(() => {});
+    const [git, gh] = await blockers;
+    if (!this.state && !blocksWatch(git) && !blocksWatch(gh)) {
+      await this.gate(true).catch(this.options.onError);
+    }
+    const glab = await glabRead;
     if (glab.state !== "ready") {
       glab.reason = glab.reason ? `${glab.reason} ${GITLAB_AREAS_REASON}` : GITLAB_AREAS_REASON;
     }
+    this.glab = glab;
+    this.correctUnread();
     const copilot = await this.copilotRow(gh, force);
     const tools = [copilot, git, gh, glab];
     const blocking = tools.find(blocksWatch);
@@ -566,6 +582,15 @@ export class SetupService {
       const sweep = this.sweep;
       this.sweep = undefined;
       await sweep.instance.stop();
+    }
+  }
+
+  private correctUnread(): void {
+    if (!this.glabOwed) return;
+    this.glabOwed = false;
+    // A failed start runs again at the next read, which saves with the glab now known.
+    if (this.sweep && !this.sweep.failed) {
+      this.sweep.instance.sweep().catch(this.options.onError);
     }
   }
 

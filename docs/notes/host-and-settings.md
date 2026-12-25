@@ -36,6 +36,12 @@ and merges the figures into the latest `sweep.status`, retaining its floor,
 deferred areas, next sweep, schedule and last sweep. Failed budget probes report unavailable points rather than stale
 ones. Older state fixtures may omit the timestamp; tests use fixture tools and
 never a live credential or Copilot seat.
+
+The first readiness read of a host run starts the sweep once git and gh pass, before glab
+or the Copilot seat answers, so `sweep.progress` can precede the first `setup.state`. A
+sweep saved before glab was read has a partial doctor, and one more sweep runs as soon as
+glab answers. Later reads start or stop the sweep only when they finish.
+
 The host always publishes `forceCooldownUntil` in `sweep.status`: the epoch-millisecond
 deadline 60 seconds after the last forced sweep ended, or `null` when no cooldown
 remains. Joined and cooldown-downgraded requests, and later ordinary sweeps, do not

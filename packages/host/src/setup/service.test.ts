@@ -41,6 +41,7 @@ import { SweepService } from "../sweep/service.js";
 import { emptySweepStatus, SWEEP_SCHEDULE } from "../sweep/status.js";
 import {
   GITLAB_AREAS_REASON,
+  GLAB_UNREAD_REASON,
   type SetupGit,
   SetupService,
   type SetupServiceOptions,
@@ -1011,6 +1012,188 @@ it("starts a sweep again at the next ready read after its start rejected", async
   await service.refresh();
   expect(start).toHaveBeenCalledTimes(2);
 });
+
+/** Setup whose glab and Copilot reads wait until the test answers them. */
+function heldReads(overrides: Partial<SetupServiceOptions> = {}, gh = GH_STATUS_OK) {
+  let answerGlab: (ready: boolean) => void = () => {};
+  let answerSeat: () => void = () => {};
+  const glab = new Promise<boolean>((resolve) => {
+    answerGlab = resolve;
+  });
+  const seat = new Promise<void>((resolve) => {
+    answerSeat = resolve;
+  });
+  const start = vi.fn(async () => true);
+  const sweep = vi.fn(async () => true);
+  const createSweep = vi.fn(() => ({ start, sweep, stop: async () => {} }));
+  const fixture = setup({
+    exec: {
+      runText: async (cmd, args) => {
+        const data =
+          cmd === "gh" && args[1] === "status"
+            ? gh
+            : cmd === "glab" && args[1] === "status" && (await glab)
+              ? "Logged in to fixture"
+              : cmd === "glab" && args[0] === "api"
+                ? '{"scopes":["api"]}'
+                : undefined;
+        return data === undefined
+          ? { ok: false, error: "absent", code: null }
+          : { ok: true, data, exitCode: 0 };
+      },
+      runJSON: async () => ({ ok: false, error: "unused", code: null }),
+    },
+    tools: async () => ({
+      readiness: async () => ({ state: "ready", version: "2.74.0" }),
+      install: async () => {},
+    }),
+    probeSeat: async () => {
+      await seat;
+      return { kind: "seat-ok", models: ["auto"] };
+    },
+    createSweep,
+    ...overrides,
+  });
+  return { ...fixture, answerGlab, answerSeat, start, sweep, createSweep };
+}
+
+const ticks = () => new Promise((resolve) => setImmediate(resolve));
+
+it("starts the first sweep once, before glab or the Copilot seat answers", async () => {
+  const { service, states, answerGlab, answerSeat, start, sweep, createSweep } = heldReads();
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  expect(states()).toHaveLength(0);
+  await expect(service.requestSweep({ now: true })).resolves.toBe(true);
+  sweep.mockClear();
+  answerGlab(true);
+  await ticks();
+  expect(states()).toHaveLength(0);
+  answerSeat();
+  await service.settled();
+  expect(states()).toHaveLength(1);
+  expect(states()[0]).toMatchObject({ watchReady: true });
+  await service.refresh();
+  expect(createSweep).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledOnce();
+  expect(sweep).not.toHaveBeenCalled();
+});
+
+it.each(["git", "gh"] as const)("holds the first sweep for a failing %s", async (tool) => {
+  const { service, answerGlab, answerSeat, createSweep } = heldReads(
+    tool === "git"
+      ? { git: async () => ({ ...git, readiness: async () => ({ state: "installing" }) }) }
+      : {},
+    tool === "gh" ? "" : GH_STATUS_OK,
+  );
+  await ticks();
+  expect(createSweep).not.toHaveBeenCalled();
+  answerGlab(true);
+  answerSeat();
+  await service.settled();
+  expect(service.current).toMatchObject({ watchReady: false });
+  expect(createSweep).not.toHaveBeenCalled();
+});
+
+it("leaves a first sweep that failed to start to the next read, not the end of its own", async () => {
+  const errors: unknown[] = [];
+  const start = vi
+    .fn<() => Promise<boolean>>()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(true);
+  const sweep = vi.fn(async () => true);
+  const { service, answerGlab, answerSeat } = heldReads({
+    createSweep: () => ({ start, sweep, stop: async () => {} }),
+    onError: (error) => errors.push(error),
+  });
+  await vi.waitFor(() => expect(errors).toHaveLength(1));
+  service.doctor();
+  answerGlab(true);
+  answerSeat();
+  await service.settled();
+  expect(start).toHaveBeenCalledOnce();
+  expect(sweep).not.toHaveBeenCalled();
+  await service.refresh();
+  expect(start).toHaveBeenCalledTimes(2);
+});
+
+it("publishes Setup when building the first sweep fails, and leaves no read unhandled", async () => {
+  const errors: unknown[] = [];
+  const { service, states, answerGlab, answerSeat } = heldReads({
+    createSweep: () => {
+      throw new Error("store unavailable");
+    },
+    onError: (error) => errors.push(error),
+  });
+  answerGlab(true);
+  answerSeat();
+  await service.settled();
+  expect(states()).toHaveLength(1);
+  expect(errors.length).toBeGreaterThan(0);
+
+  const rejected = setup({
+    exec: {
+      runText: () => Promise.reject(new Error("no login shell")),
+      runJSON: () => Promise.reject(new Error("no login shell")),
+    },
+    onError: (error) => errors.push(error),
+  });
+  await expect(rejected.service.refresh()).rejects.toThrow("no login shell");
+  await ticks();
+});
+
+it.each([true, false])(
+  "saves a sweep that beat glab as partial, and sweeps again when glab answers (signed in: %s)",
+  async (signedIn) => {
+    const path = join(directory, "store.sqlite");
+    openRunStore(path).close();
+    const db = new DatabaseSync(path);
+    let instance: SweepService | undefined;
+    const { service, answerGlab, answerSeat } = heldReads({
+      createSweep: () => {
+        instance = new SweepService({
+          db,
+          fleet: "test",
+          appData: directory,
+          ctx: createContext({}),
+          exec: fakeExec(() => undefined),
+          factsSchema: z.custom<Facts>(),
+          doctor: () => service.doctor(),
+          onError: (error) => {
+            throw error;
+          },
+          createSweeper: (options) =>
+            new Sweeper({ ...options, areas: [], cacheSchema, emptyCache }),
+        });
+        return instance;
+      },
+    });
+    try {
+      await vi.waitFor(() =>
+        expect(instance?.latest()?.briefing.doctor).toEqual({
+          state: "partial",
+          problems: [GLAB_UNREAD_REASON],
+        }),
+      );
+      const cursor = instance?.latest()?.cursor ?? 0;
+      answerGlab(signedIn);
+      // The seat is still unread, so the correction waited for glab alone.
+      await vi.waitFor(() => expect(instance?.latest()?.cursor).toBe(cursor + 1));
+      expect(instance?.latest()?.briefing.doctor).toEqual(
+        signedIn
+          ? { state: "clear", problems: [] }
+          : { state: "partial", problems: [expect.stringContaining(GITLAB_AREAS_REASON)] },
+      );
+      expect(service.current).toBeUndefined();
+      answerSeat();
+      await service.settled();
+      await service.refresh();
+      expect(instance?.latest()?.cursor).toBe(cursor + 1);
+    } finally {
+      await service.stop();
+      db.close();
+    }
+  },
+);
 
 it("runs one gh sign-in flow when copilot and gh ask together", async () => {
   let release: () => void = () => {};
