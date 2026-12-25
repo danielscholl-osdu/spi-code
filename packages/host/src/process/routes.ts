@@ -13,6 +13,7 @@ import {
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
 import {
+  type CollectorCache,
   type CoreContext,
   cacheSchema,
   createSweeper,
@@ -26,6 +27,7 @@ import {
   runsObservedAt,
   type ServiceDef,
   SWEEP_MS,
+  type SweepState,
   servicesSchema,
   sweepStateSchema,
 } from "@spi-code/core";
@@ -100,6 +102,13 @@ interface Persisted {
   resolvedRollout: Rollout | null | undefined;
   /** The sweep state the view was projected from, unparsed. */
   state: unknown;
+  /** The sweep state parsed, with its reads; undefined when this build cannot read it. */
+  readonly evidence: () => StateEvidence | undefined;
+}
+
+interface StateEvidence {
+  state: SweepState<CollectorCache>;
+  evidence: ReturnType<typeof sweepEvidence>;
 }
 
 interface Shown {
@@ -108,13 +117,13 @@ interface Shown {
   pullsAt: number | null;
 }
 
-function persisted(record: SnapshotRecord): Persisted {
-  const envelope = record.envelope;
+function persisted({ cursor, envelope, facts }: SnapshotRecord): Persisted {
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
     throw new TypeError("Invalid stored Watch envelope");
   }
-  const view = ViewSnapshotSchema.parse({ ...envelope, cursor: record.cursor });
-  const state = persistedSchema.safeParse(record.facts);
+  const view = ViewSnapshotSchema.parse({ ...envelope, cursor });
+  let parsed: { value: StateEvidence | undefined } | undefined;
+  const state = persistedSchema.safeParse(facts);
   const budget = state.success ? state.data.cache?.budget : undefined;
   const floor = SweepBudgetSchema.shape.floor.safeParse(budget?.floor);
   const status = SweepBudgetSchema.parse({
@@ -130,7 +139,21 @@ function persisted(record: SnapshotRecord): Persisted {
     releases: state.success ? state.data.cache?.releases : undefined,
     resolvedServices: state.success ? state.data.resolvedServices : undefined,
     resolvedRollout: state.success ? state.data.resolvedRollout : undefined,
-    state: record.facts,
+    state: facts,
+    evidence: () => {
+      if (!parsed) {
+        const full = sweepStateSchema(factsSchema, cacheSchema).safeParse(facts);
+        parsed = {
+          value: full.success
+            ? {
+                state: full.data,
+                evidence: sweepEvidence(full.data, SWEEP_MS, new Date(view.sweptAt)),
+              }
+            : undefined,
+        };
+      }
+      return parsed.value;
+    },
   };
 }
 
@@ -142,6 +165,8 @@ function persisted(record: SnapshotRecord): Persisted {
  */
 export class WatchRoutes {
   private store: ReturnType<typeof createSnapshotStore> | undefined;
+  /** The last snapshot read, shared by every caller; nothing may mutate it. */
+  private kept: Persisted | undefined;
   private seenStore: ReturnType<typeof createSeenStore> | undefined;
   private subscriber: { send: HostSend; cursor: number } | undefined;
   private progress: SweepProgress | undefined;
@@ -183,12 +208,10 @@ export class WatchRoutes {
     this.savedSweep = latestSweep(() => {
       const snapshot = this.latest();
       if (!snapshot?.facts) return undefined;
-      const state = sweepStateSchema(factsSchema, cacheSchema).safeParse(snapshot.state);
-      const evidence = state.success
-        ? sweepEvidence(state.data, SWEEP_MS, new Date(snapshot.view.sweptAt))
-        : undefined;
-      const reads = state.success
-        ? { ...evidence?.reads, releases: state.data.cache.releases.records }
+      const parsed = snapshot.evidence();
+      const evidence = parsed?.evidence;
+      const reads = parsed
+        ? { ...parsed.evidence.reads, releases: parsed.state.cache.releases.records }
         : {};
       const { view, facts, releases, resolvedServices, resolvedRollout } = snapshot;
       return {
@@ -323,8 +346,12 @@ export class WatchRoutes {
 
   private latest(): Persisted | undefined {
     this.store ??= createSnapshotStore(this.options.db());
+    const cursor = this.store.latestCursor(this.options.fleet);
+    if (this.kept && this.kept.view.cursor === cursor) return this.kept;
+    this.kept = undefined;
     const record = this.store.latestSnapshot(this.options.fleet);
-    return record ? persisted(record) : undefined;
+    this.kept = record && persisted(record);
+    return this.kept;
   }
 
   private seen() {
@@ -360,13 +387,14 @@ export class WatchRoutes {
   /** When the snapshot's runs and open PRs were read, from its persisted sweep; null when it cannot tell. */
   private observed(snapshot: Persisted): Pick<Shown, "observedAt" | "pullsAt"> {
     const unknown = { observedAt: null, pullsAt: null };
-    const state = sweepStateSchema(factsSchema, cacheSchema).safeParse(snapshot.state);
-    if (!state.success) return unknown;
     try {
-      const { reads } = sweepEvidence(state.data, SWEEP_MS, new Date(snapshot.view.sweptAt));
-      const at = runsObservedAt(state.data.facts, reads);
+      const parsed = snapshot.evidence();
+      if (!parsed) return unknown;
+      const { facts } = parsed.state;
+      const { reads } = parsed.evidence;
+      const at = runsObservedAt(facts, reads);
       const pulls = (reads.github ?? [])
-        .filter(({ object }) => state.data.facts.github.data?.repos[object])
+        .filter(({ object }) => facts.github.data?.repos[object])
         .flatMap(({ observedAt, retainedFrom, failure }) => {
           const read = retainedFrom ?? (failure === undefined ? observedAt : undefined);
           return read === undefined ? [] : [Date.parse(read)];

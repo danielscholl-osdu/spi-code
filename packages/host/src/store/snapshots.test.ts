@@ -152,6 +152,7 @@ it("replaces each fleet's one snapshot and keeps the cursor increasing across a 
     { cursor: 4, fleet: "a" },
   ]);
   expect(snapshots.latestSnapshot("a")).toMatchObject({ cursor: 4, facts: { n: 4 }, at: 1004 });
+  expect(["a", "b", "none"].map(snapshots.latestCursor)).toEqual([4, 2, undefined]);
   db.close();
   db = openStore(path);
   snapshots = createSnapshotStore(db);

@@ -46,6 +46,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { mrBoard } from "../../../core/src/inspect/mr.js";
 import { fixtureInput, oracle } from "../../test/watch/snapshot-fixture.js";
+import { phaseEvidence } from "../cards/phase-evidence.js";
 import { inspectResult } from "../inspect/item.js";
 import { upstreamForkResult, upstreamPlanResult } from "../inspect/upstream.js";
 import { createLeaseStore } from "../store/leases.js";
@@ -54,6 +55,7 @@ import { createSnapshotStore, SHOWN_RETENTION_MS } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
 import { SweepService } from "../sweep/service.js";
 import { emptySweepStatus, SWEEP_SCHEDULE } from "../sweep/status.js";
+import { spiReadTools } from "../tools/spi-reads.js";
 import { projectReleases, projectWatch } from "../watch/project.js";
 import { baselineItems as baselineOf, earlierLook } from "../watch/seen.js";
 import { attachHostPort, type HostPort } from "./port.js";
@@ -893,6 +895,154 @@ describe("view.subscribe", () => {
     expect(watch.status.forceCooldownUntil).toBeNull();
     const restarted = routes();
     expect(restarted.status).toMatchObject({ forceCooldownUntil: null, lastSweep: null });
+  });
+});
+
+describe("the kept snapshot", () => {
+  const stored = () =>
+    db.prepare("SELECT facts, envelope FROM facts_snapshots WHERE fleet = ?").get(fleet) as {
+      facts: string;
+      envelope: string;
+    };
+  function put(
+    to: DatabaseSync,
+    row: { facts: string; envelope: string },
+    remaining?: number,
+    key = fleet,
+  ): number {
+    const facts = JSON.parse(row.facts);
+    if (remaining !== undefined) facts.cache.budget.remaining = remaining;
+    to.prepare("DELETE FROM facts_snapshots WHERE fleet = ?").run(key);
+    return Number(
+      to
+        .prepare(
+          "INSERT INTO facts_snapshots (fleet, at, facts, envelope, fence) VALUES (?, ?, ?, ?, 1)",
+        )
+        .run(key, now, JSON.stringify(facts), row.envelope).lastInsertRowid,
+    );
+  }
+
+  it("decodes a stored snapshot once however often it is asked for, and again when replaced", async () => {
+    writeSnapshot();
+    const { facts } = stored();
+    const parse = vi.spyOn(JSON, "parse");
+    const decodes = () => parse.mock.calls.filter(([text]) => text === facts).length;
+    try {
+      const watch = routes();
+      const port = host(watch);
+      port.request("view.subscribe", { fromCursor: 0 });
+      port.request("inspect.request", { id: "missing" });
+      await settle();
+      const saved = watch.savedSweep();
+      expect(watch.status.remaining).toBe(4321);
+      expect(decodes()).toBe(1);
+      // The rollout view keeps time-bound evidence for as long as it is handed the same object.
+      expect(watch.savedSweep()).not.toBe(saved);
+      const cursor = writeSnapshot();
+      watch.publish();
+      expect(watch.savedSweep()?.view.cursor).toBe(cursor);
+      expect(decodes()).toBe(2);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("follows another connection's committed write, a deleted row and its return, for its own fleet only", () => {
+    writeSnapshot(1000);
+    const row = stored();
+    const watch = routes();
+    const elsewhere = new WatchRoutes({
+      db: () => db,
+      fleet: "other",
+      ctx,
+      appData: input.appData,
+      exec: failing,
+      onError: (error) => {
+        throw error;
+      },
+    });
+    const other = openTestDb(path);
+    try {
+      expect([watch.status.remaining, elsewhere.status.remaining]).toEqual([1000, null]);
+      other.exec("BEGIN IMMEDIATE");
+      put(other, row, 2000);
+      expect(watch.status.remaining).toBe(1000);
+      other.exec("ROLLBACK");
+      expect(watch.status.remaining).toBe(1000);
+      // The rolled-back write gave its cursor back, so this one carries the same number.
+      const cursor = put(other, row, 3000);
+      expect(watch.status.remaining).toBe(3000);
+      expect(watch.savedSweep()?.view.cursor).toBe(cursor);
+      put(other, row, 4000, "other");
+      expect([watch.status.remaining, elsewhere.status.remaining]).toEqual([3000, 4000]);
+      other.prepare("DELETE FROM facts_snapshots WHERE fleet = ?").run(fleet);
+      expect(watch.savedSweep()).toBeUndefined();
+      expect([watch.status.remaining, elsewhere.status.remaining]).toEqual([null, 4000]);
+      put(other, row, 5000);
+      expect(watch.status.remaining).toBe(5000);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("fails on every read of a snapshot it cannot decode, never answering from the one before", () => {
+    writeSnapshot();
+    const row = stored();
+    const errors: unknown[] = [];
+    const watch = new WatchRoutes({
+      db: () => db,
+      fleet,
+      ctx,
+      appData: input.appData,
+      exec: failing,
+      onError: (error) => errors.push(error),
+    });
+    expect(watch.status.remaining).toBe(4321);
+    put(db, { ...row, envelope: '{"not":"a view"}' });
+    for (let i = 1; i <= 2; i += 1) {
+      expect(() => watch.savedSweep()).toThrow();
+      expect(watch.status).toEqual(emptySweepStatus());
+      expect(errors).toHaveLength(i);
+    }
+    put(db, { ...row, facts: '{"facts":{}}' });
+    expect(watch.status).toEqual(emptySweepStatus());
+    expect(watch.savedSweep()?.reads).toEqual({});
+    put(db, row);
+    expect(watch.status.remaining).toBe(4321);
+    expect(errors).toHaveLength(2);
+  });
+
+  it("is changed by none of the readers that share it", async () => {
+    const freeze = (value: unknown): void => {
+      if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
+      Object.freeze(value);
+      for (const inner of Object.values(value)) freeze(inner);
+    };
+    writeSnapshot();
+    const watch = routes();
+    const saved = watch.savedSweep();
+    if (!saved?.actionEvidence) throw new Error("the stored sweep has evidence");
+    const { facts, reads, modelReads } = saved.actionEvidence;
+    freeze([saved.view, saved.reads, facts, reads, modelReads]);
+    const port = host(watch);
+    port.request("view.subscribe", { fromCursor: 0 });
+    const { focus, rest } = projectedInput.briefing;
+    const items = [...focus, ...rest].map(({ id }) => id);
+    for (const id of items) port.request("inspect.request", { id }, id);
+    await settle();
+    expect(port.sent.filter(({ type }) => type === "error")).toEqual([]);
+    expect(port.sent.filter(({ type }) => type === "inspect.result")).toHaveLength(items.length);
+    const given: Record<string, object> = {
+      spi_line: { service: "legal" },
+      spi_inspect: { id: items[0] },
+      spi_evidence: { path: "/briefing" },
+    };
+    for (const { name, tool } of spiReadTools(watch.savedSweep, { value: (value) => value })) {
+      const args = given[name] ?? {};
+      const call = { sessionId: "s", toolCallId: "c", toolName: name, arguments: args };
+      await expect(tool.handler?.(args, call), name).resolves.toBeDefined();
+    }
+    expect(phaseEvidence(watch.savedSweep())?.merges()).toBeDefined();
   });
 });
 
