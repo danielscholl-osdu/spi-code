@@ -531,6 +531,44 @@ it("takes first and usual duration from the fleet's persisted snapshot, with a f
   expect(other.progress).toMatchObject({ first: true, usualMs: null });
 });
 
+it("remembers the usual duration it saved, and reads the snapshot only when another replaced it", async () => {
+  let took = 100;
+  const first = service([
+    {
+      name: "auth",
+      read: async () => {
+        vi.setSystemTime(Date.now() + took);
+        return { data: auth, reads: [] };
+      },
+    },
+  ]);
+  await first.start();
+  const parse = vi.spyOn(JSON, "parse");
+  const decodes = () =>
+    parse.mock.calls.filter(([text]) => String(text).startsWith('{"facts":')).length;
+  try {
+    took = 200;
+    await first.sweep();
+    expect(first.progress).toMatchObject({ first: false, usualMs: 100 });
+    await first.sweep();
+    expect(first.progress).toMatchObject({ first: false, usualMs: 200 });
+    expect(decodes()).toBe(0);
+    db.exec(`INSERT INTO facts_snapshots (fleet, at, facts, envelope, fence)
+      SELECT 'kept', at, json_set(facts, '$.facts.sweep.ms', 300), envelope, fence
+        FROM facts_snapshots WHERE fleet = 'test';
+      DELETE FROM facts_snapshots WHERE fleet = 'test';
+      UPDATE facts_snapshots SET fleet = 'test' WHERE fleet = 'kept'`);
+    await first.sweep();
+    expect(first.progress).toMatchObject({ first: false, usualMs: 300 });
+    expect(decodes()).toBe(1);
+    db.exec("DELETE FROM facts_snapshots");
+    await first.sweep();
+    expect(first.progress).toMatchObject({ first: true, usualMs: null });
+  } finally {
+    parse.mockRestore();
+  }
+});
+
 it("logs the real collector's per-sweep GraphQL charges rather than accumulating prior sweeps", async () => {
   let calls = 0;
   const resetAt = new Date(epoch + 3600_000).toISOString();

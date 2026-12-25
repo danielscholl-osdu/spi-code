@@ -54,6 +54,7 @@ export function createSnapshotStore(db: DatabaseSync) {
   const latest = db.prepare(
     "SELECT * FROM facts_snapshots WHERE fleet = ? ORDER BY cursor DESC LIMIT 1",
   );
+  const cursorOf = db.prepare("SELECT cursor FROM facts_snapshots WHERE fleet = ?");
   const since = db.prepare("SELECT * FROM facts_snapshots WHERE cursor > ? ORDER BY cursor");
   const show = db.prepare(`
     INSERT INTO snapshots_shown (fleet, cursor, items, observed_at, pulls_at, at)
@@ -97,6 +98,10 @@ export function createSnapshotStore(db: DatabaseSync) {
         if (db.isTransaction) db.exec("ROLLBACK");
         throw error;
       }
+    },
+    /** The latest snapshot's cursor without its contents; a committed cursor always names the same snapshot. */
+    latestCursor(fleet: string): number | undefined {
+      return (cursorOf.get(fleet) as { cursor: number } | undefined)?.cursor;
     },
     latestSnapshot(fleet: string): SnapshotRecord | undefined {
       const row = latest.get(fleet) as SnapshotRow | undefined;
