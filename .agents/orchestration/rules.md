@@ -44,6 +44,8 @@ Several agents share this machine. The full `scripts/check` runs every test twic
 - To run one test file: from the repository root, `pnpm vitest run <path>`. Tests in one package run another package's built output, so after changing a package run `pnpm --filter <package> build` (or `pnpm build`) first.
 - A builder runs the unbundled desktop smoke (`pnpm --filter @spi-code/desktop smoke`, ~2–3 minutes; writes per-worktree output to `apps/desktop/build/smoke-local/smoke.json` by default) when the diff changes `apps/desktop/src/smoke*` or a selector the smoke reads, and **must** run it before pushing again after any red packaged UI run on the branch (recording its verdict on the bead note). Run `pnpm package:mac` locally only when changing packaging itself (`scripts/package*.mjs`, `scripts/packaged-host.mjs`). A reviewer never runs packaging or desktop smoke locally; CI packages and smokes every pushed branch on macOS and Windows.
 - A test outside your diff that fails on a 30-second timeout is load. Rerun that file alone and report both results. Never rerun everything for it, and never run a load generator to reproduce one.
+- A run of many mutants or simulated cases goes one case at a time, over the bead's own test files with `VITEST_MAX_WORKERS=1`, never the whole suite, and one such run at a time.
+- Wait for a command or a CI run with one blocking wait, or the longest yield your harness allows. Repeated sleeps and status checks spend model capacity and finish nothing sooner.
 - Never end your turn while a command you need is still running: your task ends with no result. Run long commands in the foreground, or in the background only when your harness lets you wait on them.
 
 ## Scope
