@@ -45,8 +45,8 @@ const WATCH_HEAVY = "apps/window";
 const PACK_TEST = "packages/core/test/pack.test.ts";
 
 /**
- * Whether a change to the path can change the tarball whose hash PACK_TEST pins. The test imports
- * nothing it packs.
+ * Whether a change to the path can change the tarball whose bytes PACK_TEST checks. The test
+ * imports nothing it packs.
  * @param {string} path
  */
 const isPacked = (path) =>
