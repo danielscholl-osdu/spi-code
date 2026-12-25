@@ -11,6 +11,8 @@
 #   scripts/check --shifted-mac
 #                           the second pass over only the test files Windows may skip part of;
 #                           in CI Windows runs all the others that way
+# SPI_SHIFTED_TESTS narrows a second pass to the test files it lists, one a line, or to no file
+# when it is "none"; CI sets it from what a push changes.
 #   ... --shard <n>/<count> after one of those three: one CI runner's part of the pass. The first
 #                           as-is shard also runs the checks that are not tests, and the type
 #                           check; every other shard builds without it
@@ -223,14 +225,37 @@ if [[ -f package.json ]]; then
     pnpm run check:headers
     node scripts/check-sync-delete.mjs
   fi
+  files=()
   if [[ -n $shifted ]]; then
-    files=()
+    narrowed=${SPI_SHIFTED_TESTS:-}
+    # A longer list would overflow cmd.exe's command line on Windows, so run everything.
+    ((${#narrowed} <= 4000)) || narrowed=
+    list=
     if [[ -n $mac ]]; then
       list=$(node scripts/test-shards.mjs mac-shifted)
+    fi
+    if [[ -n $narrowed ]]; then
+      while IFS= read -r file; do
+        [[ -n $file && $file != none ]] || continue
+        # macOS shifts only what Windows may skip part of.
+        if [[ -z $mac ]] || grep -qxF -- "$file" <<<"$list"; then
+          files+=("$file")
+        fi
+      done <<<"$narrowed"
+      # No file named would run them all.
+      if ((${#files[@]} == 0)); then
+        shifted=
+        echo "check: this push changes no test to run with the clock shifted"
+      else
+        files=(--passWithNoTests "${files[@]}")
+      fi
+    elif [[ -n $mac ]]; then
       while IFS= read -r file; do
         files+=("$file")
       done <<<"$list"
     fi
+  fi
+  if [[ -n $shifted ]]; then
     # A second zone too, so a test that only passes in this machine's zone fails here, not in CI.
     zone=UTC
     if [[ $(node -e 'process.stdout.write(String(new Date().getTimezoneOffset()))') == 0 ]]; then

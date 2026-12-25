@@ -41,6 +41,7 @@ jobs:
     outputs:
       source: ${{ steps.smoke.outputs.source }}
       tooling-unchanged: ${{ steps.tooling.outputs.unchanged }}
+      shifted-tests: ${{ steps.tooling.outputs.shifted-tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,7 +70,10 @@ jobs:
           [[ $base != "$GITHUB_SHA" ]] || exit 0
           changed=$(git diff --no-renames --name-only "$base" HEAD) || exit 0
           inputs='^(scripts/|\.github/|docs/release-notes-limits\.md$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|vitest\.config\.ts$)'
-          grep -qE "$inputs" <<<"$changed" || echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          ! grep -qE "$inputs" <<<"$changed" || exit 0
+          tests=$(git diff --no-renames --name-only --diff-filter=d "$base" HEAD -- '*.test.ts' '*.test.tsx') || exit 0
+          # A push runs only its own tests with the clock shifted; nightly-shifted.yml runs them all.
+          printf 'unchanged=true\nshifted-tests<<END\n%s\nEND\n' "${tests:-none}" >> "$GITHUB_OUTPUT"
 
   package:
     name: package / ${{ matrix.os }} / ${{ matrix.arch }}
@@ -190,6 +194,7 @@ jobs:
         env:
           SPI_CHECK_REPORT_DIR: build/test-report
           SPI_TOOLING_UNCHANGED: ${{ needs.classify.result == 'success' && needs.classify.outputs.tooling-unchanged || '' }}
+          SPI_SHIFTED_TESTS: ${{ needs.classify.result == 'success' && needs.classify.outputs.shifted-tests || '' }}
         run: |
           status=0
           for pass in ${{ matrix.passes }}; do

@@ -1,0 +1,56 @@
+# Copyright 2026, Daniel Scholl
+# SPDX-License-Identifier: MIT
+
+# Every test with the clock 400 days forward. A push runs only the tests it changes that way, so a
+# failure here is a broken main.
+name: Nightly shifted clock
+
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NO_COLOR: "1"
+  FORCE_COLOR: "0"
+  VITEST_MAX_WORKERS: "4"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  shifted:
+    name: shifted / ${{ matrix.os }} / ${{ matrix.shard }} of ${{ matrix.of }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, pass: shifted-mac, shard: 1, of: 1 }
+          - { os: windows-latest, pass: shifted, shard: 1, of: 5 }
+          - { os: windows-latest, pass: shifted, shard: 2, of: 5 }
+          - { os: windows-latest, pass: shifted, shard: 3, of: 5 }
+          - { os: windows-latest, pass: shifted, shard: 4, of: 5 }
+          - { os: windows-latest, pass: shifted, shard: 5, of: 5 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Preserve repository line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          cache: pnpm
+      - name: Install pinned dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare the pinned Electron test executable
+        run: pnpm --filter @spi-code/desktop exec electron --version
+      - name: Run this shard of the shifted pass
+        run: bash scripts/check "--${{ matrix.pass }}" --shard ${{ matrix.shard }}/${{ matrix.of }}

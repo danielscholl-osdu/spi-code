@@ -311,7 +311,16 @@ it.each(["package", "check"])("%s keeps inheritance at step level", (id) => {
 });
 
 it.each<[string, string[], string]>([
-  ["product code alone", ["packages/core/src/a.ts", "docs/notes/a.md"], "unchanged=true\n"],
+  [
+    "product code alone",
+    ["packages/core/src/a.ts", "docs/notes/a.md"],
+    "unchanged=true\nshifted-tests<<END\nnone\nEND\n",
+  ],
+  [
+    "product code and its test",
+    ["packages/core/src/a.ts", "packages/core/src/a.test.ts"],
+    "unchanged=true\nshifted-tests<<END\npackages/core/src/a.test.ts\nEND\n",
+  ],
   ["a script", ["packages/core/src/a.ts", "scripts/land"], ""],
   ["a workflow", [".github/workflows/release.yml"], ""],
   ["the lockfile", ["pnpm-lock.yaml"], ""],

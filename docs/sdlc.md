@@ -20,7 +20,7 @@ This file is the process and nothing else. What a builder learned about the prod
 | **`.agents/orchestration/rules.md`** | What every agent follows: where to work, secrets, commits, checks and load. |
 | **`scripts/check --quick`** | The builder's pass: lint, typecheck, license headers and, once, the tests the diff reaches (imports, workspace dependents, disk-reading tests and generated watch-fixture readers). |
 | **`scripts/check`** | Everything: lint, a strict TypeScript build, every test twice (the second time 400 days ahead in another time zone), license headers and third-party notices. CI splits it over several runners on each platform, and on macOS repeats only the test files Windows may skip part of. |
-| **CI** | Packaged smoke reports six checks on macOS and Windows for pushes to `bead/**` and `land/**`: two package and smoke the app, and four pass only when every runner's share of the tests did. It runs the full checks and smoke unless the commit qualifies to inherit them; a push that changes no tooling leaves out the tooling's own tests. The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires those six checks on the commit before `main` moves. |
+| **CI** | Packaged smoke reports six checks on macOS and Windows for pushes to `bead/**` and `land/**`: two package and smoke the app, and four pass only when every runner's share of the tests did. It runs the full checks and smoke unless the commit qualifies to inherit them; a push that changes no tooling leaves out the tooling's own tests and shifts the clock only for the tests it changes. A nightly run shifts it for all of them on `main`. The GitHub ruleset ([`.github/rulesets/main.json`](../.github/rulesets/main.json)) requires those six checks on the commit before `main` moves. |
 | **`scripts/land`** | The only way onto `main`. It is deterministic, so it behaves the same whichever harness or model calls it. |
 | **`scripts/factory-dashboard.ts`** | A read-only page over the beads: what waits on the maintainer, what is in flight or quiet, each epic, the backlog, and how landings and reviews are going. Skill: `factory-dashboard`. |
 | **Keelson** | The beads board shows the wave map and the decisions waiting on the maintainer. The `adversarial-review` workflow is an alternative to a two-seat review for `risk:high` beads. |
@@ -118,7 +118,7 @@ For a direct design or process change, push the commit to a fresh `land/` branch
 
 ## 7. Stop the line
 
-Skill: `stop-the-line`. When `main` breaks, locally or in CI, open a P0 bug labelled `main-broken`. `scripts/land` then refuses everything else. Revert if the cause isn't clear within about 30 minutes; otherwise fix forward. The fix gets a `risk:std` review and lands. If the break got past the checks, the fix adds the missing one.
+Skill: `stop-the-line`. When `main` breaks, locally, in CI or in the nightly shifted-clock run, open a P0 bug labelled `main-broken`. `scripts/land` then refuses everything else. Revert if the cause isn't clear within about 30 minutes; otherwise fix forward. The fix gets a `risk:std` review and lands. If the break got past the checks, the fix adds the missing one.
 
 ## Design-change lane
 

@@ -117,6 +117,7 @@ if (process.argv[3] === "mac-shifted") console.log("a b.test.ts\\nc.test.tsx");
         SPI_TEST_CLOCK_SHIFT: "",
         SPI_TEST_ZONE: "",
         SPI_CHECK_REPORT_DIR: "",
+        SPI_SHIFTED_TESTS: "",
         ...env,
       },
       timeout: 60_000,
@@ -422,6 +423,23 @@ it.each([
   expect(result.status).toBe(2);
   expect(result.stderr).toContain("--shard takes <n>/<count>");
   expect(repo.calls()).toEqual([]);
+});
+
+it.each<[string, string, string[] | undefined]>([
+  ["--shifted", "none", undefined],
+  ["--shifted", "a b.test.ts\nd.test.ts", ["--passWithNoTests", "a b.test.ts", "d.test.ts"]],
+  ["--shifted-mac", "a b.test.ts\nd.test.ts", ["--passWithNoTests", "a b.test.ts"]],
+  ["--shifted-mac", "d.test.ts", undefined],
+])("%s narrowed to %j shifts only those files, and none means none", (option, tests, ran) => {
+  const repo = fixture();
+  const result = repo.checkWith({ SPI_SHIFTED_TESTS: tests }, option);
+  expect(result.status, result.stderr).toBe(0);
+  expect(
+    repo
+      .calls()
+      .find(({ args }) => args[0] === "test")
+      ?.args.slice(1),
+  ).toEqual(ran);
 });
 
 it("--shifted fails when a test it skipped would run shifted nowhere", () => {
