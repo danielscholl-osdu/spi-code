@@ -3,7 +3,7 @@
 
 // Large local test runs take turns, across every worktree on the machine.
 
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -26,6 +26,9 @@ const machineDirectory = () =>
 function take(path, pid) {
   try {
     writeFileSync(path, String(pid), { flag: "wx" });
+    // Stamped by the clock its age is read with.
+    const now = new Date();
+    utimesSync(path, now, now);
     return true;
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
