@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ThreadWireEvent } from "@spi-code/contracts";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { requestLinks, resolveRequest } from "./request-links.js";
 
 const pull = (fork: string, number: number) =>
@@ -72,4 +72,38 @@ it("leaves a number as text in a service thread when another service is named be
   const workflow = ["Azure/osdu-spi-workflow", new URL(mr).pathname.slice(1)];
   expect(at(workflow, "workflow ", "!", "5")).toBe(`${mr}/-/merge_requests/5`);
   expect(at(workflow, "indexer ", "!", "5")).toBeUndefined();
+});
+
+it("answers from the links and services it is given, whatever it answered before", () => {
+  const partition = "Azure/osdu-spi-partition";
+  const first = requestLinks([], [pull("partition", 7)]);
+  const next = requestLinks([], [pull("partition", 7), pull("partition-extra", 9)]);
+  const few = ["partition"];
+  const more = ["partition", "storage"];
+  const cases = [
+    [first, few, "partition-extra ", pull("partition", 7)],
+    [next, few, "partition-extra ", undefined],
+    [first, few, "partition-extra ", pull("partition", 7)],
+    [first, few, "storage ", pull("partition", 7)],
+    [first, more, "storage ", undefined],
+    [first, few, "storage ", pull("partition", 7)],
+    [first, undefined, "storage ", pull("partition", 7)],
+    [next, more, "partition ", pull("partition", 7)],
+  ] as const;
+  for (const [links, services, before, url] of cases)
+    expect(resolveRequest(links, "#", "7", before, [partition], services)).toBe(url);
+});
+
+it("reads the known names once for many numbers, and again for new links", () => {
+  const known = [pull("legal", 7), pull("storage", 9)];
+  const services = ["legal", "storage"];
+  const links = requestLinks([], known);
+  const values = vi.spyOn(links, "values");
+  for (const number of ["7", "9", "7", "9"])
+    resolveRequest(links, "#", number, "legal ", undefined, services);
+  expect(values).toHaveBeenCalledTimes(1);
+  const later = requestLinks([], known);
+  const again = vi.spyOn(later, "values");
+  resolveRequest(later, "#", "7", "legal ", undefined, services);
+  expect(again).toHaveBeenCalledTimes(1);
 });
