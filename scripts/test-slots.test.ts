@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -49,7 +49,11 @@ it("takes the slot of a run that exited without releasing it", async () => {
   expect(log).not.toHaveBeenCalled();
 });
 
-const slow = "scripts/land-together.test.ts";
+// The slowest file here; a file one platform skips records no time there.
+const { files } = JSON.parse(
+  readFileSync(new URL("./test-weights.json", import.meta.url), "utf8"),
+) as { files: Record<string, number[]> };
+const slow = Object.keys(files).reduce((a, b) => (secondsOf(b) > secondsOf(a) ? b : a));
 const large = Array.from({ length: Math.ceil(LARGE / secondsOf(slow)) }, () => slow);
 
 it.each<[string, string[], Parameters<typeof takeTurn>[1], boolean]>([
