@@ -1014,6 +1014,37 @@ it("starts a sweep again at the next ready read after its start rejected", async
   expect(start).toHaveBeenCalledTimes(2);
 });
 
+it("fails Check Again after sign-in while the sweep's start throws, and retries it on the next read", async () => {
+  let signedIn = false;
+  const errors: unknown[] = [];
+  const start = vi.fn<() => Promise<boolean>>(() => {
+    throw new Error("start threw");
+  });
+  const createSweep = vi.fn(() => ({ start, sweep: async () => true, stop: async () => {} }));
+  const { service, states } = setup({
+    exec: fakeExec((cmd) => (cmd === "gh" && signedIn ? GH_STATUS_OK : undefined)),
+    tools: async () => managedGh,
+    createSweep,
+    onError: (error) => errors.push(error),
+  });
+  await vi.waitFor(() => expect(states()).toHaveLength(1));
+  signedIn = true;
+
+  await expect(service.routes["setup.check"]?.(checkRequest, () => {})).rejects.toThrow(
+    "start threw",
+  );
+  await expect(service.routes["setup.check"]?.(checkRequest, () => {})).rejects.toThrow(
+    "start threw",
+  );
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(errors).toEqual([]);
+
+  start.mockResolvedValue(true);
+  await service.refresh();
+  expect(createSweep).toHaveBeenCalledOnce();
+  expect(start).toHaveBeenCalledTimes(3);
+});
+
 /** Setup whose glab and Copilot reads wait until the test answers them. */
 function heldReads(overrides: Partial<SetupServiceOptions> = {}, gh = GH_STATUS_OK) {
   let answerGlab: (ready: boolean) => void = () => {};

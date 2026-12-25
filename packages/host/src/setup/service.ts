@@ -611,14 +611,15 @@ export class SetupService {
   }
 
   private start(sweep: { instance: SetupSweep; failed: boolean }): void {
-    const failed = (error: unknown) => {
-      sweep.failed = true;
-      this.options.onError(error);
-    };
     try {
-      sweep.instance.start().catch(failed);
+      sweep.instance.start().catch((error: unknown) => {
+        sweep.failed = true;
+        this.options.onError(error);
+      });
     } catch (error) {
-      failed(error);
+      // The read that started it rejects with the error; the next read tries again.
+      sweep.failed = true;
+      throw error;
     }
   }
 
