@@ -40,6 +40,7 @@ jobs:
       contents: read
     outputs:
       source: ${{ steps.smoke.outputs.source }}
+      tooling-unchanged: ${{ steps.tooling.outputs.unchanged }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +61,15 @@ jobs:
           if [[ -f scripts/smoke-evidence.mjs ]]; then
             node scripts/smoke-evidence.mjs
           fi
+      # Anything it cannot tell counts as changed, and every test runs.
+      - name: Find whether the tooling changed
+        id: tooling
+        run: |
+          base=$(git merge-base origin/main HEAD) || exit 0
+          [[ $base != "$GITHUB_SHA" ]] || exit 0
+          changed=$(git diff --no-renames --name-only "$base" HEAD) || exit 0
+          inputs='^(scripts/|\.github/|docs/release-notes-limits\.md$|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|vitest\.config\.ts$)'
+          grep -qE "$inputs" <<<"$changed" || echo "unchanged=true" >> "$GITHUB_OUTPUT"
 
   package:
     name: package / ${{ matrix.os }} / ${{ matrix.arch }}
@@ -179,6 +189,7 @@ jobs:
       - name: Run this shard of each pass
         env:
           SPI_CHECK_REPORT_DIR: build/test-report
+          SPI_TOOLING_UNCHANGED: ${{ needs.classify.result == 'success' && needs.classify.outputs.tooling-unchanged || '' }}
         run: |
           status=0
           for pass in ${{ matrix.passes }}; do

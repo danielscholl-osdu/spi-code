@@ -4,7 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 import { type Document, isScalar, parseDocument, visit } from "yaml";
 import { macReleaseBuilderTimeoutMs } from "./mac-release-signing.mjs";
@@ -308,6 +308,49 @@ it.each(["package", "check"])("%s keeps inheritance at step level", (id) => {
   });
   expect(full.length).toBeGreaterThan(0);
   for (const step of full) expect(step.if).toContain("env.SPI_SMOKE_SOURCE == ''");
+});
+
+it.each<[string, string[], string]>([
+  ["product code alone", ["packages/core/src/a.ts", "docs/notes/a.md"], "unchanged=true\n"],
+  ["a script", ["packages/core/src/a.ts", "scripts/land"], ""],
+  ["a workflow", [".github/workflows/release.yml"], ""],
+  ["the lockfile", ["pnpm-lock.yaml"], ""],
+  ["the page the release notes test reads", ["docs/release-notes-limits.md"], ""],
+  ["nothing against main", [], ""],
+])("skips the tooling tests only when no tooling changed: %s", (_case, paths, expected) => {
+  const { jobs } = smoke.toJS() as { jobs: Record<string, Job> };
+  const script = jobs.classify?.steps?.find(({ id }) => id === "tooling")?.run;
+  const cwd = mkdtempSync(join(tmpdir(), "spi-tooling-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+    const commit = () =>
+      git(
+        ...["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"],
+        ...["commit", "--allow-empty", "--quiet", "--no-gpg-sign", "-m", "Commit"],
+      );
+    git("init", "--quiet");
+    commit();
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    for (const path of paths) {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), "changed\n");
+      git("add", path);
+    }
+    if (paths.length) commit();
+    const output = join(cwd, "output");
+    writeFileSync(output, "");
+    execFileSync("bash", ["-eo", "pipefail", "-c", script as string], {
+      cwd,
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        GITHUB_SHA: git("rev-parse", "HEAD").trim(),
+      },
+    });
+    expect(readFileSync(output, "utf8")).toBe(expected);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 it.each([true, false])("runs only the parent classifier, available = %s", (parentHasScript) => {

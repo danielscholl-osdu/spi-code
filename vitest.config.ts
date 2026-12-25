@@ -3,7 +3,7 @@
 
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { deal, longestFirst } from "./scripts/test-shards.mjs";
 
@@ -31,6 +31,16 @@ class RecordedSequencer extends BaseSequencer {
   }
 }
 
+// These read only the tooling, so CI leaves them out of a push that changes none of it.
+const toolingTests = process.env.SPI_TOOLING_UNCHANGED
+  ? [
+      "scripts/check-quick.test.ts",
+      "scripts/land.test.ts",
+      "scripts/land-{ci,keeps,review,together}.test.ts",
+      "scripts/release-*.test.ts",
+    ]
+  : [];
+
 const projectSetup: Record<string, string[]> = {
   "apps/window": ["./apps/window/src/test-utils/web-storage.ts"],
   "packages/host": ["./packages/host/test/without-fsync.ts"],
@@ -51,6 +61,7 @@ export default defineConfig({
           setupFiles,
           name: "scripts",
           include: ["scripts/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, ...toolingTests],
           environment: "node",
         },
       },
