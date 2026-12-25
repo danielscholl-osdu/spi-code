@@ -9,6 +9,7 @@ const REQUEST_URL =
 export const REQUEST_MENTION = /(?:\b(PR|MR|pull request|merge request)\s+)?([#!])(\d+)\b/giu;
 /** How far before a number its fork's name counts. */
 const NEARBY = 80;
+const NO_SERVICES: readonly string[] = [];
 
 export type RequestLinks = ReadonlyMap<string, readonly string[]>;
 
@@ -54,20 +55,32 @@ const serviceOf = (name: string) =>
 const nameIn = (repository: string) => serviceOf(repository.split("/").at(-1) ?? "");
 const nameOf = (url: string) => nameIn(repositoryOf(url));
 
-/** The fork named last in the words just before a number, by its whole name. */
-function namedBefore(before: string, names: Iterable<string>): string | undefined {
-  const known = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length);
-  if (known.length === 0) return undefined;
+const patterns = new WeakMap<
+  RequestLinks,
+  { services: readonly string[]; pattern: RegExp | undefined }
+>();
+/** Matches any fork `services` or `links` name. Held for that pair, which nothing changes in place. */
+function namePattern(links: RequestLinks, services: readonly string[]): RegExp | undefined {
+  const held = patterns.get(links);
+  if (held?.services === services) return held.pattern;
+  const names = new Set([...services.map(serviceOf), ...[...links.values()].flat().map(nameOf)]);
+  const known = [...names].filter(Boolean).sort((a, b) => b.length - a.length);
   const words = known.map((name) =>
     name
       .split("-")
       .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
       .join("[- ]"),
   );
-  const whole = new RegExp(
-    `(?<![\\w-])(?:osdu-spi-)?(${words.join("|")})(?:-service)?(?![\\w-])`,
-    "gu",
-  );
+  const pattern = known.length
+    ? new RegExp(`(?<![\\w-])(?:osdu-spi-)?(${words.join("|")})(?:-service)?(?![\\w-])`, "gu")
+    : undefined;
+  patterns.set(links, { services, pattern });
+  return pattern;
+}
+
+/** The fork named last in the words just before a number, by its whole name. */
+function namedBefore(before: string, whole: RegExp | undefined): string | undefined {
+  if (!whole) return undefined;
   const last = [...before.toLowerCase().matchAll(whole)]
     .filter(({ index }) => index >= before.length - NEARBY)
     .at(-1);
@@ -86,14 +99,11 @@ export function resolveRequest(
   number: string,
   before: string,
   home?: readonly string[],
-  services: readonly string[] = [],
+  services: readonly string[] = NO_SERVICES,
 ): string | undefined {
   const urls = links.get(`${mark}${number}`) ?? [];
   if (urls.length === 0) return undefined;
-  const name = namedBefore(before, [
-    ...services.map(serviceOf),
-    ...[...links.values()].flat().map(nameOf),
-  ]);
+  const name = namedBefore(before, namePattern(links, services));
   const own = name === undefined || home?.some((repository) => nameIn(repository) === name);
   const meant = urls.filter((url) =>
     home ? own && home.includes(repositoryOf(url)) : own || nameOf(url) === name,
