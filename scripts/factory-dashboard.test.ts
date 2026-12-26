@@ -299,6 +299,7 @@ describe("reviewOf", () => {
   });
 
   it("leaves a bead with no readable verdict out", () => {
+    expect(review("Builder handoff: ready for review. Quick checks passed.")).toBe("unread");
     expect(review("Builder handoff: review requested, quick checks passed.")).toBe("unread");
     expect(review("Review dispatched at 1234567; the smoke passed.")).toBe("unread");
     expect(review("Ready for review, and the quick checks passed.")).toBe("unread");

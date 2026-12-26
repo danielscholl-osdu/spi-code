@@ -97,8 +97,7 @@ const inheritedStep = (source: string) => ({
 });
 const skippedSteps = (job: JobRow) => job.steps.map((step) => ({ ...step, conclusion: "skipped" }));
 
-// One repository holds every test's commits. A commit is made once for its parent and paths, and
-// git is asked once for each thing the classifier reads, always of a full SHA.
+// One repository holds every test's commits. A commit is made once for its parent and paths.
 let repository = "";
 let source = "";
 let checkedOut = "";
@@ -111,9 +110,23 @@ const remembered = (known: Map<string, string>, key: string, make: () => string)
   known.set(key, value);
   return value;
 };
+function checkOut(commit: string) {
+  if (checkedOut !== commit) runGit("switch", "--quiet", "--detach", commit);
+  checkedOut = commit;
+}
+// What git says of one commit, or between two, named in full can never change. Anything else it is
+// asked may depend on the checkout, so it is asked afresh, with the test's own last commit out.
+function read(head: string, args: string[]) {
+  const [command = "", ...names] = args.filter((arg) => !arg.startsWith("-"));
+  const ends = { show: 1, diff: 2 }[command];
+  if (names.length === ends && names.every((name) => /^[0-9a-f]{40}$/.test(name)))
+    return remembered(reads, args.join("\n"), () => runGit(...args));
+  checkOut(head);
+  return runGit(...args);
+}
 function commitOn(parent: string, paths: string[]) {
   return remembered(commits, [parent, ...paths].join("\n"), () => {
-    if (checkedOut !== parent) runGit("switch", "--quiet", "--detach", parent);
+    checkOut(parent);
     for (const path of paths) {
       const target = join(repository, path);
       mkdirSync(dirname(target), { recursive: true });
@@ -198,8 +211,7 @@ function history() {
       ...attempts,
       ...overrides,
     });
-    return (file: string, args: string[]) =>
-      file === "git" ? remembered(reads, args.join("\n"), () => runGit(...args)) : gh(file, args);
+    return (file: string, args: string[]) => (file === "git" ? read(head, args) : gh(file, args));
   };
   return {
     source,
@@ -211,7 +223,7 @@ function history() {
     revert() {
       const reverted = head;
       head = remembered(commits, `revert ${reverted}`, () => {
-        if (checkedOut !== reverted) runGit("switch", "--quiet", "--detach", reverted);
+        checkOut(reverted);
         runGit("revert", "--no-edit", "--no-gpg-sign", "HEAD");
         checkedOut = runGit("rev-parse", "HEAD").trim();
         return checkedOut;

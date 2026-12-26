@@ -53,8 +53,9 @@ const fields = [SPI_TEST_CLOCK_SHIFT, VITEST_MAX_WORKERS, ...process.argv.slice(
 appendFileSync("calls.log", fields.map((field) => field + "\\x1f").join("") + "\\n");
 if (RECORD_FAILS && RECORD_FAILS === process.argv[2]) process.exit(1);
 `;
-// Records the same from inside the check's own shell, which starts no process for a step. A
-// variable the check does not export is one a real step would not see, so it is left empty.
+// Records the same from inside the check's own shell, which starts no process for a step. A step
+// whose program is not on its PATH fails, and a variable the check does not export is one a real
+// step would not see, so it is left empty.
 const shim = `record() {
   local clock= workers=
   if compgen -e SPI_TEST_CLOCK_SHIFT >/dev/null; then clock=$SPI_TEST_CLOCK_SHIFT; fi
@@ -65,19 +66,19 @@ const shim = `record() {
 }
 pnpm() {
   [[ \${1:-} == run ]] || { command pnpm "$@"; return; }
+  type -P pnpm >/dev/null || return 127
   shift
   record "$@"
 }
 node() {
-  local script=\${1:-}
-  case $script in
-    scripts/watch-generated.mjs) record watch-generated ;;
-    scripts/check-sync-delete.mjs) record sync-delete ;;
-    scripts/third-party-notices.mjs) record ;;
+  type -P node >/dev/null || return 127
+  case \${1:-} in
+    scripts/watch-generated.mjs) record watch-generated "\${@:2}" ;;
+    scripts/check-sync-delete.mjs) record sync-delete "\${@:2}" ;;
+    scripts/third-party-notices.mjs) record "\${@:2}" ;;
     scripts/test-shards.mjs)
-      shift
-      record test-shards "$@" || return
-      if [[ $1 == mac-shifted ]]; then printf '%s\\n' 'a b.test.ts' c.test.tsx; fi
+      record test-shards "\${@:2}" || return
+      if [[ \${2:-} == mac-shifted ]]; then printf '%s\\n' 'a b.test.ts' c.test.tsx; fi
       ;;
     *) command node "$@" ;;
   esac
@@ -101,11 +102,16 @@ beforeAll(() => {
   for (const [script, name] of [
     ["watch-generated", "watch-generated"],
     ["check-sync-delete", "sync-delete"],
+    ["test-shards", "test-shards"],
   ])
     write(
       `scripts/${script}.mjs`,
-      `process.argv[2] = "${name}";\nawait import("../record.mjs");\n`,
+      `process.argv.splice(2, 0, "${name}");
+await import("../record.mjs");
+if (process.argv[3] === "mac-shifted") console.log("a b.test.ts\\nc.test.tsx");
+`,
     );
+  write("scripts/third-party-notices.mjs", 'import "../record.mjs";\n');
   write(
     "package.json",
     JSON.stringify({
@@ -364,7 +370,7 @@ it.each([
 ])(
   "%s runs its own pass of the whole check and no other",
   (option, calls) => {
-    const repo = fixture();
+    const repo = fixture({ realPnpm: true });
 
     const result = repo.check(option);
 
@@ -390,7 +396,7 @@ const unchecked = [
 ];
 
 it("--shifted-mac runs only the test files Windows may skip part of, with the clock shifted", () => {
-  const repo = fixture();
+  const repo = fixture({ realPnpm: true });
 
   const result = repo.check("--shifted-mac");
 
@@ -670,17 +676,19 @@ it("--quick defaults VITEST_MAX_WORKERS to 3 without overriding explicit values 
   repo.write("scripts/tool.ts");
   repo.commit();
 
-  const quickDefault = repo.checkWith({ VITEST_MAX_WORKERS: undefined }, "--quick");
-  expect(quickDefault.status, quickDefault.stdout + quickDefault.stderr).toBe(0);
-  expect(repo.takeWorkers()).toEqual(["3"]);
+  for (const unset of [undefined, ""]) {
+    const quickDefault = repo.checkWith({ VITEST_MAX_WORKERS: unset }, "--quick");
+    expect(quickDefault.status, quickDefault.stdout + quickDefault.stderr).toBe(0);
+    expect(repo.takeWorkers()).toEqual(["3"]);
+
+    const asIs = repo.checkWith({ VITEST_MAX_WORKERS: unset }, "--as-is");
+    expect(asIs.status, asIs.stdout + asIs.stderr).toBe(0);
+    expect(repo.takeWorkers()).toEqual([""]);
+  }
 
   const quickExplicit = repo.checkWith({ VITEST_MAX_WORKERS: "5" }, "--quick");
   expect(quickExplicit.status, quickExplicit.stdout + quickExplicit.stderr).toBe(0);
   expect(repo.takeWorkers()).toEqual(["5"]);
-
-  const asIs = repo.checkWith({ VITEST_MAX_WORKERS: undefined }, "--as-is");
-  expect(asIs.status, asIs.stdout + asIs.stderr).toBe(0);
-  expect(repo.takeWorkers()).toEqual([""]);
 }, 90_000);
 
 it("falls back to HOME/.bun/bin/bun when an older bun precedes it on PATH, and still refuses when absent", () => {

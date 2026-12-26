@@ -91,11 +91,19 @@ const PROBE_CASES = [
   ["design/spi-code-service-home.html", false],
 ] as const;
 
+// Each extension isDocs takes, in and out of the files it gates.
 const DELETED_DOCS = [
   "docs/install.md",
-  "design/spi-code-today.html",
   "docs/sdlc.md",
+  "design/spi-code-today.md",
   "design/spi-code-prd.md",
+  "design/spi-code-today.html",
+  "design/spi-code-service-home.html",
+  "design/spi-code-design.pdf",
+  "design/mock/card.png",
+  "design/mock/card.svg",
+  "design/mock/card.jpg",
+  "design/mock/card.webp",
 ];
 
 function fastImportLine(text: string): string {

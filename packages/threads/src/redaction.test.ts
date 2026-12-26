@@ -54,6 +54,7 @@ const modelCorpus: CorpusEntry[] = [
     after: '"}',
   },
   { name: "GitHub after an encoded equals", before: "%3D", secret: fakeGitHub },
+  { name: "GitHub after an equals sign", before: "GITHUB_TOKEN=", secret: fakeGitHub },
   { name: "GitHub after a word prefix", before: "PREFIX_", secret: fakeGitHub },
   { name: "GitHub fine-grained", secret: ["github", "_pat_", "FAKE_".repeat(16)].join("") },
   { name: "GitLab personal", secret: fakeGitLab },

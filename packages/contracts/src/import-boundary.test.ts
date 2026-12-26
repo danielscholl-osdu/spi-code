@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
@@ -85,14 +85,18 @@ function forbiddenImports(
   return importSpecifiers(source).filter((specifier) => forbiddenSpecifier(owner, specifier, file));
 }
 
-function foreignDistImports(source: string, owner: Package, file: string): string[] {
+// Judged by where the path leads, so a folder the graph does not name counts too.
+function foreignDistImports(source: string, file: string): string[] {
+  const place = (path: string) => relative(root, path).split(sep);
+  const [ownGroup, ownName] = place(file);
   return importSpecifiers(source).filter((specifier) => {
     if (!/^\.\.?\//.test(specifier)) return false;
-    const path = resolve(dirname(file), specifier);
-    return Object.entries(graph).some(([name, config]) => {
-      const dist = resolve(root, config.path, "dist");
-      return name !== owner && (path === dist || path.startsWith(`${dist}${sep}`));
-    });
+    const [group = "", name, folder] = place(resolve(dirname(file), specifier));
+    return (
+      ["apps", "packages"].includes(group) &&
+      folder === "dist" &&
+      (group !== ownGroup || name !== ownName)
+    );
   });
 }
 
@@ -131,7 +135,7 @@ it.each(Object.keys(graph) as Package[])(
       .flatMap((file) => {
         const path = resolve(sourceRoot, file);
         const source = readFileSync(path, "utf8");
-        const specifiers = new Set(foreignDistImports(source, owner, path));
+        const specifiers = new Set(foreignDistImports(source, path));
         if (owner === "desktop" || !/\.test\.[cm]?[jt]sx?$/.test(file))
           for (const specifier of forbiddenImports(source, owner, path)) specifiers.add(specifier);
         return [...specifiers].map((specifier) => `${file}: ${specifier}`);
@@ -217,15 +221,41 @@ it("allows exactly the D3 edges, including relative imports", () => {
   expect(forbiddenDependencies("core", { dependencies: { "node:fs": "*" } })).toEqual([]);
 });
 
-it("rejects relative imports into another workspace's dist, even on an allowed edge", () => {
-  const file = resolve(root, "packages/host/src/sweep/service.test.ts");
-  const planted = (specifier: string) =>
-    foreignDistImports(`import "${specifier}";`, "host", file).length;
-  expect(planted("../../../core/dist/forge.js")).toBe(1);
-  expect(planted("../../../../apps/window/dist/index.js")).toBe(1);
-  expect(planted("../../dist/sweep/service.js")).toBe(0);
-  expect(planted("../../../core/src/forge.js")).toBe(0);
-  expect(planted("@spi-code/core")).toBe(0);
+it.each([
+  'import { GraphqlBudget } from "../../../core/dist/forge.js";',
+  'export * from "../../../core/dist/index.js";',
+  'import "../../../core/dist/index.js";',
+  'const core = import("../../../core/dist/index.js");',
+  'const core = require("../../../core/dist/index.js");',
+  'type Budget = import("../../../core/dist/index.js").GraphqlBudget;',
+])("rejects relative imports into another workspace's dist: %s", (source) => {
+  const file = resolve(root, "packages/host/src/sweep/service.ts");
+  expect(foreignDistImports(source, file)).toHaveLength(1);
+});
+
+it.each([
+  ["packages/host/src/index.ts", "../../../apps/window/dist/index.js"],
+  ["packages/host/src/retired.test.ts", "../../retired/dist/index.js"],
+  ["apps/desktop/src/index.ts", "../../../packages/host/dist/main.js"],
+  ["apps/window/src/retired.test.tsx", "../../retired/dist/index.js"],
+])("rejects from %s the dist import %s", (file, specifier) => {
+  expect(foreignDistImports(`export * from "${specifier}";`, resolve(root, file))).toEqual([
+    specifier,
+  ]);
+});
+
+it("allows package imports, another workspace's source and a workspace's own dist", () => {
+  expect(
+    foreignDistImports(
+      `import { GraphqlBudget } from "@spi-code/core";
+import { budget } from "../../../core/src/forge.js";
+import { SweepService } from "../../dist/sweep/service.js";
+// import "../../../core/dist/forge.js";
+/* export * from "../../../core/dist/index.js"; */
+const example = 'import "../../../core/dist/forge.js";';`,
+      resolve(root, "packages/host/src/sweep/holder.mjs"),
+    ),
+  ).toEqual([]);
 });
 
 it("does not mistake comments or strings for imports", () => {

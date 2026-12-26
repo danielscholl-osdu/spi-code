@@ -34,6 +34,14 @@ const wholeFor = (changed: string[]) =>
 const extraFor = (changed: string[], whole: string[] = []) =>
   extraTestFiles(changed, whole, isGeneratorInput, readersOfDisk, readersOfWatch);
 
+it("reads the repository itself for whatever it is not handed", () => {
+  const source = ["packages/core/src/forge.ts"];
+  const whole = wholeProjects(source, dependencies);
+  expect(whole).toEqual(["apps/desktop", "apps/window", "packages/host"]);
+  expect(wholeProjects(["design/spi-code-prd.md"], dependencies)).toEqual(["packages/host"]);
+  expect(extraTestFiles(source, whole)).toContain("packages/contracts/src/watch/today.test.ts");
+});
+
 it("reads which workspace packages depend on which", () => {
   expect(dependencies.get("packages/host")).toEqual(
     expect.arrayContaining(["packages/contracts", "packages/core", "packages/tools"]),

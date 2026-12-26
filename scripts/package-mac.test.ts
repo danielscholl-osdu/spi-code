@@ -358,6 +358,12 @@ releaseDate: '2026-12-04T00:00:00.000Z'
       (metadata: string) => metadata.replaceAll("SPI-Code-0.1.0-arm64.zip", "absent.zip"),
     ],
     [
+      "a primary path that is not among its files",
+      "path is not among its files",
+      (metadata: string) =>
+        metadata.replace("  - url: SPI-Code-0.1.0-arm64.zip", "  - url: absent.zip"),
+    ],
+    [
       "wrong sha512",
       "sha512 differs for SPI-Code-0.1.0-arm64.zip",
       (metadata: string) => metadata.replace(/sha512: .+/u, "sha512: wrong"),
@@ -1051,6 +1057,11 @@ describe("packaged smoke gate", () => {
       expect(() => check(listenerScanBudget(platform))).toThrow("Listener scan duration");
     },
   );
+  it("accepts a protocol response from the shipped binary in the observed host", () => {
+    expect(() =>
+      assertRuntimeEvidence({ mainPid: 41, hostPid: 42 }, evidence, resources, "darwin", "arm64"),
+    ).not.toThrow();
+  });
   it("accepts only the Windows x64 unpacked executable for Windows evidence", () => {
     const windowsResources = "C:\\artifacts\\SPI Code\\resources";
     const runtimePath = win32.join(
@@ -1075,7 +1086,11 @@ describe("packaged smoke gate", () => {
         },
       }),
     ).not.toThrow();
-    for (const invalid of [{ processQueryAttempts: 0 }, { processQueryAttempts: 4 }])
+    for (const invalid of [
+      { scanDurationMs: 30000 },
+      { processQueryAttempts: 0 },
+      { processQueryAttempts: 4 },
+    ])
       expect(() =>
         check(runtimePath, { listenerCheck: { ...evidence.listenerCheck, ...invalid } }),
       ).toThrow();
@@ -1151,6 +1166,7 @@ describe("packaged smoke gate", () => {
     { scanDurationMs: Number.NaN },
     { scanDurationMs: Number.POSITIVE_INFINITY },
     { scanDurationMs: -1 },
+    { scanDurationMs: 8000 },
     { processQueryAttempts: undefined },
     { processQueryAttempts: 0 },
     { processQueryAttempts: 2 },

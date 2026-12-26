@@ -8,7 +8,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -273,9 +272,7 @@ export const run = (
 });
 const green = [run("completed", "success", branch)];
 
-// Hooks for a fixture's origin. Each is linked in rather than copied, as the stand-ins are run from
-// the template: macOS vets every new executable file at its first run, which takes longer than
-// running it.
+// Hooks for a fixture's origin, each a file of its own, so a case that adds to one changes no other.
 const hooks = {
   // Refuses every push to main.
   "pre-receive": `#!/bin/sh
@@ -288,11 +285,8 @@ done
 while read -r _old new ref; do echo "$ref $new" >> "$LAND_FIXTURE_STATE/pushed.log"; done
 `,
 };
-function linkHook(remote: string, name: keyof typeof hooks) {
-  const hook = join(remote, "hooks", name);
-  rmSync(hook, { force: true });
-  linkSync(join(template, "hooks", name), hook);
-}
+const addHook = (remote: string, name: keyof typeof hooks) =>
+  writeFileSync(join(remote, "hooks", name), hooks[name], { mode: 0o755 });
 
 // A bare clone of the template's main, copied in as origin by the fixtures that have one.
 const originSeed = "origin-seed";
@@ -349,9 +343,6 @@ while [ -e "$LAND_FIXTURE_STATE/hold-checks" ]; do sleep 0.05; done
   writeFileSync(join(state, "calls.log"), "");
   writeFileSync(join(bin, "bd"), bdStub, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), ghStub, { mode: 0o755 });
-  mkdirSync(join(directory, "hooks"));
-  for (const [name, script] of Object.entries(hooks))
-    writeFileSync(join(directory, "hooks", name), script, { mode: 0o755 });
   writeFileSync(join(state, "gh.json"), JSON.stringify(green));
   writeFileSync(join(state, "gh.log"), "");
   base = git(root, "rev-parse", "main");
@@ -418,7 +409,7 @@ export function fixture({ origin = false, from = template } = {}) {
   const directory = temporaryDirectory("spi-code-land-");
   directories.push(directory);
   const seed = join(template, originSeed);
-  const shared = ["bin", "hooks", originSeed].map((name) => join(from, name));
+  const shared = ["bin", originSeed].map((name) => join(from, name));
   cpSync(from, directory, { recursive: true, filter: (source) => !shared.includes(source) });
   mkdirSync(join(directory, "bin"));
   const git = gitIn(directory);
@@ -432,7 +423,6 @@ export function fixture({ origin = false, from = template } = {}) {
   if (from !== template) {
     const copied = toGitPath(join(from, "origin"));
     writeFileSync(config, readFileSync(config, "utf8").replace(copied, originUrl));
-    linkHook(remote, "post-receive");
   } else if (origin) {
     cpSync(seed, remote, { recursive: true });
     appendFileSync(
@@ -538,7 +528,7 @@ exec "${real}" "$@"
         .split("\n")
         .filter((line) => line === command || line.startsWith(`${command} `)),
     rejectPushes(reject: boolean) {
-      if (reject) linkHook(remote, "pre-receive");
+      if (reject) addHook(remote, "pre-receive");
       else unlinkSync(join(remote, "hooks", "pre-receive"));
     },
     // What CI reports for the commit: on the nth "gh run list", or on every one without n.
@@ -558,7 +548,7 @@ exec "${real}" "$@"
         : [],
     recordPushes() {
       writeFileSync(join(state, "pushed.log"), "");
-      linkHook(remote, "post-receive");
+      addHook(remote, "post-receive");
     },
     pushed: () =>
       existsSync(join(state, "pushed.log"))

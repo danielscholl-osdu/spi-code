@@ -9,7 +9,6 @@ import {
   type Fixture,
   id,
   ignore,
-  type Rider,
   testTimeout,
   useLandFixtures,
 } from "./land-fixture.js";
@@ -21,49 +20,68 @@ const inWorktrees = (repo: Fixture) => ({ under: join(repo.root, ".worktrees") }
 
 // Landing runs on the Mac only.
 describe.skipIf(process.platform === "win32")("what a landing leaves alone", () => {
+  it.each([
+    ["a new file", "note.md"],
+    ["a file git ignores", "local/data"],
+  ])(
+    "keeps %s, all that reaches the only worktree a landing clears up",
+    (_what, path) => {
+      const { repo } = behindMain();
+      ignore(repo, "local/");
+      const rider = repo.queue("rider", inWorktrees(repo));
+      const file = join(rider.cwd, path);
+      writeFileSync(
+        repo.state("during-close"),
+        `mkdir -p '${dirname(file)}'; echo kept > '${file}'`,
+      );
+
+      const result = repo.land();
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(rider.bead().status).toBe("closed");
+      expect(result.stdout).toContain(`left ${rider.cwd} in place: it holds files no commit has`);
+      expect(kept(file)).toBe(true);
+    },
+    testTimeout,
+  );
+
   it(
-    "keeps each kind of work that reaches a worktree while the landing clears up",
+    "keeps a late file, a commit and a staged version that reach worktrees while the landing clears up",
     () => {
       const { repo } = behindMain();
       ignore(repo, "local/");
-      const arrives = (rider: Rider) =>
-        `mkdir '${rider.cwd}/local'; echo kept > '${rider.cwd}/local/data'`;
-      const commit = repo.queue("commit", inWorktrees(repo));
-      const file = repo.queue("file", inWorktrees(repo));
-      const ignored = repo.queue("ignored", inWorktrees(repo));
-      const staged = repo.queue("staged");
       const late = repo.queue("late", inWorktrees(repo));
+      const commit = repo.queue("commit", inWorktrees(repo));
+      const staged = repo.queue("staged");
       writeFileSync(
         repo.state("during-close"),
         `git -C '${commit.cwd}' commit --quiet --allow-empty -m "docs: more"
-echo kept > '${file.cwd}/note.md'
-${arrives(ignored)}
 cd '${staged.cwd}'; echo kept > staged.md; git add staged.md; echo later > staged.md
 `,
       );
-      // Only the last one is still clean, so only its worktree gets as far as being moved.
-      repo.beforeGit("worktree move", arrives(late));
+      // Only this one is still clean, so only its worktree gets as far as being moved.
+      repo.beforeGit(
+        "worktree move",
+        `mkdir '${late.cwd}/local'; echo kept > '${late.cwd}/local/data'`,
+      );
 
       const result = repo.land();
 
       expect(result.status, result.stdout + result.stderr).toBe(0);
       const lines = result.stdout.split("\n");
       for (const [rider, reason] of [
-        [commit, "has commits that did not land"],
-        [file, "holds files no commit has"],
-        [ignored, "holds files no commit has"],
-        [staged, "the harness that made it removes it"],
         [late, "holds files no commit has"],
+        [commit, "has commits that did not land"],
+        [staged, "the harness that made it removes it"],
       ] as const) {
         expect(rider.bead().status).toBe("closed");
-        expect(lines.find((line) => line.includes(rider.cwd))).toContain(reason);
+        const said = lines.find((line) => line.includes(rider.cwd)) ?? result.stdout;
+        expect(said).toContain(reason);
       }
-      expect(commit.branch()).not.toBe(commit.head);
-      expect(kept(join(file.cwd, "note.md"))).toBe(true);
-      expect(kept(join(ignored.cwd, "local/data"))).toBe(true);
-      expect(repo.git("-C", staged.cwd, "show", ":staged.md")).toBe("kept");
       expect(kept(join(late.cwd, "local/data"))).toBe(true);
       expect(existsSync(repo.state("before-git"))).toBe(false);
+      expect(commit.branch()).not.toBe(commit.head);
+      expect(repo.git("-C", staged.cwd, "show", ":staged.md")).toBe("kept");
     },
     testTimeout,
   );

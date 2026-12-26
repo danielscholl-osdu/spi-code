@@ -221,12 +221,15 @@ describe("landing through CI", () => {
     testTimeout,
   );
 
-  it(
-    "publishes under a new name beside the branches interrupted landings left, and removes them all",
-    () => {
+  it.each([
+    ["this commit", (head: string) => head],
+    ["an older commit", (_head: string, base: string) => base],
+  ])(
+    "publishes under a new name beside a branch an interrupted landing left at %s, and removes both",
+    (_name, at) => {
       const { repo, head } = withOrigin();
-      const left = `refs/heads/land/${id}--left`;
-      repo.git("push", "--quiet", "origin", `${head}:${left}-1-1`, `${repo.base}:${left}-2-2`);
+      const left = `refs/heads/land/${id}--left-1-1`;
+      repo.git("push", "--quiet", "origin", `${at(head, repo.base)}:${left}`);
       repo.ci([], 1);
       repo.ci([run("completed", "success")]);
 
@@ -259,15 +262,25 @@ describe("landing through CI", () => {
   );
 
   it(
-    "removes only its own bead's left branch, even when it lands on the bead branch's run",
+    "removes an interrupted landing's branch even when it lands on the bead branch's run",
     () => {
       const { repo, head } = withOrigin();
-      const others = `refs/heads/land/${id}-other--left-1-1`;
-      const own = `refs/heads/land/${id}--left-1-1`;
-      repo.git("push", "--quiet", "origin", `${head}:${own}`, `${head}:${others}`);
+      repo.git("push", "--quiet", "origin", `${head}:refs/heads/land/${id}--left-1-1`);
 
       expectLanded(repo, repo.land(), head);
-      expect(repo.originRefs().match(/.*\/land\/.*/g)).toEqual([others]);
+      expect(repo.originRefs()).not.toContain("/land/");
+    },
+    testTimeout,
+  );
+
+  it(
+    "leaves another bead's land branch alone",
+    () => {
+      const { repo, head } = withOrigin();
+      repo.git("push", "--quiet", "origin", `${head}:refs/heads/land/${id}-other--left-1-1`);
+
+      expectLanded(repo, repo.land(), head);
+      expect(repo.originRefs()).toContain(`refs/heads/land/${id}-other--left-1-1`);
     },
     testTimeout,
   );

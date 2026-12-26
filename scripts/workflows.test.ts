@@ -483,6 +483,13 @@ function assertOtherEnvironment(environment: string | { name: string } | undefin
   expect(name?.toLowerCase(), file).not.toBe("release");
 }
 
+it.each(["Release", { name: "rElEaSe" }])(
+  "rejects other workflow jobs using the release environment as %j",
+  (environment) => {
+    expect(() => assertOtherEnvironment(environment, "fixture.yml")).toThrow();
+  },
+);
+
 it("rejects references to the whole secrets context inside expressions", () => {
   const document = parseDocument(`env: { ALL: "\${{ format('{0}', toJSON(secrets)) }}" }`);
   expect(document.errors).toEqual([]);
