@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
-  cpSync,
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +14,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import type { PhaseStartCard } from "@spi-code/contracts";
 import {
   AUTOMATION_APP,
   createContext,
@@ -40,6 +42,8 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import rolloutCapture from "../../core/test/fixtures/rollout-fork-missing-marker.json" with {
   type: "json",
 };
+import { fakeForge, type Reply } from "../src/cards/fixtures/fake-forge.mjs";
+import { replyTo } from "../src/cards/fixtures/merge-pr-gh.mjs";
 import { type PhaseEvidence, phaseEvidence } from "../src/cards/phase-evidence.js";
 import { PhaseRunner } from "../src/cards/phase-runner.js";
 import { PhaseStore } from "../src/cards/phase-store.js";
@@ -55,14 +59,7 @@ import { mergePrTool } from "../src/tools/merge-pr.js";
 import { recordedInput, recordedRoot } from "./watch/snapshot-fixture.js";
 import { syncTemplateFixture } from "./watch/sync-template-fixture.js";
 
-type Reply = {
-  json?: unknown;
-  stdout?: string;
-  stderr?: string;
-  exit?: number;
-  kill?: boolean;
-  wait?: number;
-};
+const gh = fileURLToPath(new URL("../src/cards/fixtures/merge-pr-gh.mjs", import.meta.url));
 export const repo = "Azure/osdu-spi-legal";
 export const peer = "Azure/osdu-spi-schema";
 export const services = [
@@ -200,7 +197,7 @@ export const world = {
   configPath: "",
   replies: {} as Record<string, Reply>,
   saved: undefined as SavedSweep | undefined,
-  beforeCommand: undefined as ((args: string[], opts?: ExecOptions) => void) | undefined,
+  beforeCommand: undefined as ((args: string[]) => void | Promise<void>) | undefined,
   dispose: undefined as (() => Promise<void>) | undefined,
 };
 let path: string;
@@ -339,7 +336,6 @@ export function useMergeFixture() {
     commandIndex = 0;
     mkdirSync(path);
     mkdirSync(world.forge);
-    cpSync(new URL("../src/cards/fixtures/merge-pr-gh.mjs", import.meta.url), join(path, "gh"));
     world.replies = { user: { json: account }, [sendKey]: { stderr: `${ack}\n` } };
     const templateRepo = need(captured.github.data?.repos[TEMPLATE_REPO]);
     world.replies.r_template = {
@@ -424,21 +420,34 @@ export function fixtureExec(): Exec {
       ...Object.fromEntries(forbidden.map((key) => [key, "fixture-secret-value"])),
     },
   });
-  const prepare = (
-    cmd: string,
-    args: string[],
-    opts?: ExecOptions,
-  ): [string, string[], ExecOptions] => {
+  const forge = fakeForge({
+    replyTo: (args) => replyTo(args, world),
+    answered(args, opts) {
+      expect(opts.cwd ?? world.forge).toBe(world.forge);
+      expect(
+        Object.keys(opts.env ?? {}).filter((key) => forbidden.includes(key.toUpperCase())),
+      ).toEqual([]);
+      appendFileSync(log(), `${JSON.stringify(args)}\n`);
+    },
+    spawned(args, opts) {
+      const file = join(world.directory, `gh-${++commandIndex}.json`);
+      writeConfig(false, file);
+      return host.runText(process.execPath, [gh, file, ...args], { ...opts, cwd: world.forge });
+    },
+  });
+  const prepare = async (cmd: string, args: string[]) => {
     expect(cmd).toBe("gh");
-    world.beforeCommand?.(args, opts);
-    const file = join(world.directory, `gh-${++commandIndex}.json`);
-    writeConfig(false, file);
-    return [process.execPath, [join(path, "gh"), file, ...args], { ...opts, cwd: world.forge }];
+    await world.beforeCommand?.(args);
   };
   return {
-    runText: (cmd, args, opts) => host.runText(...prepare(cmd, args, opts)),
-    runJSON: <T>(cmd: string, args: string[], opts?: ExecOptions) =>
-      host.runJSON<T>(...prepare(cmd, args, opts)),
+    async runText(cmd, args, opts) {
+      await prepare(cmd, args);
+      return forge.runText(args, opts);
+    },
+    async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
+      await prepare(cmd, args);
+      return forge.runJSON<T>(args, opts);
+    },
   };
 }
 
@@ -631,6 +640,23 @@ export function cardId(offer: unknown): string {
   return (offer as { id: string }).id;
 }
 
+let emptyStore: Uint8Array | undefined;
+function migratedStore() {
+  if (emptyStore) return emptyStore;
+  using db = new DatabaseSync(":memory:");
+  migrate(db);
+  emptyStore = db.serialize();
+  return emptyStore;
+}
+
+/** Building a sweep's projection costs more than the simulation that starts from it. */
+const projections = new WeakMap<SavedSweep, NonNullable<PhaseEvidence>>();
+function projectionOf(saved: SavedSweep) {
+  const projection = projections.get(saved) ?? need(phaseEvidence(saved));
+  projections.set(saved, projection);
+  return projection;
+}
+
 /** The stores prepare a statement on every call, and one simulation makes thousands of calls. */
 function reuseStatements(db: DatabaseSync) {
   const prepare = db.prepare.bind(db);
@@ -640,7 +666,18 @@ function reuseStatements(db: DatabaseSync) {
     prepared.set(sql, statement);
     return statement;
   };
+  return () => prepared.clear();
 }
+
+/** A simulation between two reads, when nothing is in flight, for others to go on from. */
+type Midway = {
+  store: Uint8Array;
+  phase: PhaseStartCard;
+  t: number;
+  calls: number;
+  log: readonly string[];
+  merges: readonly { mergedAt: number; visibleAt: number; greenAt: number }[];
+};
 
 export function mergeSimulation(
   saved: SavedSweep,
@@ -648,8 +685,9 @@ export function mergeSimulation(
   scheduled = false,
   excluded = false,
   wide = false,
+  from?: Midway,
 ) {
-  const baseline = need(phaseEvidence(saved));
+  const baseline = projectionOf(saved);
   const model = need(baseline.model);
   const fork = need(model.forks.find((row) => row.repo === repo));
   const proof = need(baseline.merges().pullRequests.find((row) => row.repo === repo));
@@ -717,20 +755,38 @@ export function mergeSimulation(
       refusalExit: 1,
     };
   });
-  const db = new DatabaseSync(":memory:");
-  migrate(db);
-  reuseStatements(db);
-  let canSettle = false;
-  const engine = new ThreadEngine<never>(db, {
-    runtime: { run: async () => {} },
-    workspace: { resolve: () => ({ cwd: "." }) },
-    context: { prepare: () => ({ instructions: "", attachments: [] }) },
-    tools: { offer: () => [] },
-    blocksSettlement: () => !canSettle,
+  from?.merges.forEach((merge, i) => {
+    Object.assign(need(rows[i]), merge);
   });
-  let phases = new PhaseStore(db, engine, true, undefined, () => t);
+  if (from) t = from.t;
+  const db = new DatabaseSync(":memory:");
+  db.deserialize(migratedStore());
+  const forgetStatements = reuseStatements(db);
+  let canSettle = false;
+  const openEngine = () =>
+    new ThreadEngine<never>(db, {
+      runtime: { run: async () => {} },
+      workspace: { resolve: () => ({ cwd: "." }) },
+      context: { prepare: () => ({ instructions: "", attachments: [] }) },
+      tools: { offer: () => [] },
+      blocksSettlement: () => !canSettle,
+    });
+  let engine = openEngine();
+  const journal: ConstructorParameters<typeof PhaseStore>[1] = {
+    hasThread: (id) => engine.hasThread(id),
+    list: () => engine.list(),
+    transactCards: (write) => engine.transactCards(write),
+  };
+  let phases = new PhaseStore(db, journal, true, undefined, () => t);
+  if (from) {
+    // Phases opened on a store with a phase in it record a restart, so the store comes after them.
+    forgetStatements();
+    db.deserialize(from.store);
+    engine = openEngine();
+  }
   const cards = new CardStore(db, engine, undefined, undefined, undefined, true);
-  const threadId = engine.create({ scope: "template", rollout: commit.sha });
+  const threadId =
+    from?.phase.threadId ?? engine.create({ scope: "template", rollout: commit.sha });
   const targetOf = ({ service, repo, number, headSha }: (typeof rows)[number]) => ({
     service,
     repo,
@@ -742,20 +798,20 @@ export function mergeSimulation(
     commit: { sha: commit.sha, at: commit.at, label: commit.label },
     targets: rows.filter((row) => !row.approvalGone).map(targetOf),
   };
-  const phase = phases.raise(threadId, draft);
+  const phase = from?.phase ?? phases.raise(threadId, draft);
   const input = { threadId, phaseId: phase.id, confirmation: `merge ${draft.targets.length}` };
-  phases.decide(input, draft, "You");
+  if (!from) phases.decide(input, draft, "You");
   let abort = new AbortController();
   let latest: PhaseEvidence;
   let stopAt = Infinity;
-  let calls = 0;
+  let calls = from?.calls ?? 0;
   let intercept: ((command: string) => void | Promise<void>) | undefined;
   let rolloutScope: "marker" | "mixed" | undefined;
   let liveMain = commit.sha;
   let observedMain = liveMain;
   let target = commit;
   let provedNewer = false;
-  const log: string[] = [];
+  const log = [...(from?.log ?? [])];
   const sendsAt: number[] = [];
   const activeStates: boolean[] = [];
   let onSend: ((service: string) => void) | undefined;
@@ -1242,6 +1298,14 @@ export function mergeSimulation(
     engine,
     read,
     repeatRead,
+    midway: (): Midway => ({
+      store: db.serialize(),
+      phase,
+      t,
+      calls,
+      log: [...log],
+      merges: rows.map(({ mergedAt, visibleAt, greenAt }) => ({ mergedAt, visibleAt, greenAt })),
+    }),
     fullSweep() {
       const previous = need(latest);
       const at = stamp(++t);

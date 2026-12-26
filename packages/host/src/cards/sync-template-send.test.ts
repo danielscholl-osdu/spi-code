@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  copyFileSync,
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -35,6 +35,7 @@ import {
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { killSent } from "../../test/kill-sent.js";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { HostExec } from "../exec/host-exec.js";
 import { type HostOptions, startHost } from "../host.js";
@@ -51,6 +52,8 @@ import {
 } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { syncTemplateTool } from "../tools/sync-template.js";
+import { fakeForge, type Reply } from "./fixtures/fake-forge.mjs";
+import { replyTo } from "./fixtures/sync-template-gh.mjs";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
@@ -162,14 +165,6 @@ const draft = (target = repo, templateHead = main) => ({
   ],
 });
 
-type Reply = {
-  json?: unknown;
-  stdout?: string;
-  stderr?: string;
-  exit?: number;
-  wait?: number;
-  kill?: boolean;
-};
 const entitlements = "Azure/osdu-spi-entitlements";
 const entitlementsMain = "77e1a059ac7e9e433bc0d97409e54cfb040c0c65";
 const entitlementsReply: Reply & {
@@ -217,7 +212,6 @@ beforeEach(() => {
   log = join(directory, "calls.jsonl");
   mkdirSync(bin);
   mkdirSync(forge);
-  copyFileSync(new URL("./fixtures/sync-template-gh.mjs", import.meta.url), join(bin, "gh"));
   writeFileSync(log, "");
   replies = {
     "auth status --hostname github.com": { stderr: ready },
@@ -264,7 +258,7 @@ function calls(): Array<{ argv: string[]; cwd: string }> {
 
 const sends = () => calls().filter(({ argv }) => argv[0] === "workflow");
 
-const hostRunJSON = HostExec.prototype.runJSON;
+const gh = fileURLToPath(new URL("./fixtures/sync-template-gh.mjs", import.meta.url));
 
 function fakeExec(): Exec {
   const host = new HostExec({
@@ -282,11 +276,20 @@ function fakeExec(): Exec {
       ),
     },
   });
-  const runJSON: Exec["runJSON"] = hostRunJSON.bind(host);
+  const fake = fakeForge({
+    replyTo: (argv) => replyTo(argv, { replies, dispatch }),
+    answered(argv, { cwd, env = {} }) {
+      expect(Object.keys(env).filter((key) => forbidden.includes(key.toUpperCase()))).toEqual([]);
+      appendFileSync(log, `${JSON.stringify({ argv, cwd })}\n`);
+    },
+    spawned(argv, opts) {
+      writeConfig();
+      return host.runText(process.execPath, [gh, configFile, ...argv], opts);
+    },
+  });
   const command = async (cmd: string, args: string[], opts?: ExecOptions) => {
     expect(cmd).toBe("gh");
     await beforeCommand?.(args);
-    writeConfig();
     if (args[0] === "workflow") expect(opts?.timeoutMs).toBe(30_000);
     return {
       ...opts,
@@ -297,18 +300,9 @@ function fakeExec(): Exec {
     };
   };
   return {
+    runText: async (cmd, args, opts) => fake.runText(args, await command(cmd, args, opts)),
     runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
-      runJSON<T>(
-        process.execPath,
-        [join(bin, "gh"), configFile, ...args],
-        await command(cmd, args, opts),
-      ),
-    runText: async (cmd, args, opts) =>
-      host.runText(
-        process.execPath,
-        [join(bin, "gh"), configFile, ...args],
-        await command(cmd, args, opts),
-      ),
+      fake.runJSON<T>(args, await command(cmd, args, opts)),
   };
 }
 
@@ -645,7 +639,7 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
   [
     "credential probe failed",
     () => {
-      statusTimeout = 800;
+      statusTimeout = 100;
       replies["auth status --hostname github.com"] = { wait: 5000, stderr: ready };
     },
     /did not report its sign-in state/u,
@@ -1087,14 +1081,6 @@ it.each(["stale", "retained", "capped", "unread"] as const)(
   },
 );
 
-function stopFixture(pid: number) {
-  try {
-    process.kill(pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-}
-
 it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
   "recovers without sending twice after a crash at %s",
   async (step) => {
@@ -1130,12 +1116,11 @@ it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
         });
     } finally {
       output.close();
-      const marker = `${configFile}.sent`;
       if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
         child.kill("SIGKILL");
       }
       await exit;
-      if (step === "sent" && existsSync(marker)) stopFixture(Number(readFileSync(marker, "utf8")));
+      killSent(`${configFile}.sent`);
     }
     const { cards } = open();
     const expected = ["sent", "receipt", "closed"].includes(step) ? 1 : 0;

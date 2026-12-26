@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Exec, TEMPLATE_REPO, templateProofKey } from "@spi-code/core";
 import { expect, it, vi } from "vitest";
+import { killSent } from "../../test/kill-sent.js";
 import {
   account,
   ack,
@@ -634,33 +635,23 @@ it("admits one write when merge and Sync Template race for the last lane", async
     ],
   });
   if (!sync.raised) throw new Error("Could not raise fixture Sync Template card.");
-  const readWhileSending = vi.fn();
-  let sendStarted = false;
-  world.beforeCommand = (argv) => {
-    if (argv[0] === "pr") {
-      sendStarted = true;
-      world.replies[sendKey] = { ...need(world.replies[sendKey]), wait: 1200 };
-    }
-    if (argv[0] === "auth" && sendStarted) readWhileSending();
+  let syncReads = () => {};
+  const syncRead = new Promise<void>((resolve) => {
+    syncReads = resolve;
+  });
+  world.beforeCommand = async ([command]) => {
+    if (command === "auth") syncReads();
+    // The send ends only once the other card reads, so a lock held through the send hangs here.
+    if (command === "pr") await syncRead;
   };
   const approve = (cardId: string) => host.decideCard({ threadId, cardId, decision: "approve" });
   const [, lost] = await Promise.all([approve(mergeId), approve(sync.card.id)]);
   expect(lost).toMatchObject({
     card: { state: "waiting", outcome: { reason: "lane full (1 of 1)" } },
   });
-  expect(readWhileSending).toHaveBeenCalledOnce();
   expect(sends()).toEqual([mergeArgv]);
   expect(host.cards.laneCharges()).toEqual([repo.toLowerCase()]);
 });
-
-function killFixtureSend(sentFile: string) {
-  if (!existsSync(sentFile)) return;
-  try {
-    process.kill(Number(readFileSync(sentFile, "utf8")), "SIGKILL");
-  } catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || error.code !== "ESRCH") throw error;
-  }
-}
 
 it.each([
   ["approved", 0, "binding failed"],
@@ -727,7 +718,7 @@ it.each([
   } finally {
     child.kill("SIGKILL");
     await ended;
-    killFixtureSend(sentFile);
+    killSent(sentFile);
   }
   if (point === "receipt") setMerged();
   const { host } = open();
