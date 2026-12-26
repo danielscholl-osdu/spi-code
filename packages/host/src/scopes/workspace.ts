@@ -87,6 +87,10 @@ function check(result: ExecResult<string>): string {
 
 const redactError = execRedactor({});
 
+function failure(error: unknown): string {
+  return redactError(error instanceof Error ? error.message : String(error));
+}
+
 async function step<T extends GitStep>(
   job: T,
   action: () => Promise<void>,
@@ -94,8 +98,7 @@ async function step<T extends GitStep>(
   try {
     await action();
   } catch (error) {
-    const message = redactError(error instanceof Error ? error.message : String(error));
-    return { ...job, ok: false, error: message };
+    return { ...job, ok: false, error: failure(error) };
   }
 }
 
@@ -161,9 +164,8 @@ export class ScopeWorkspaces {
 
     try {
       const directory = join(await this.git.dataRoot(), "repos", owner, repo);
-      const next = (this.pending.get(directory) ?? Promise.resolve()).then(() =>
-        this.prepareRepository(scope, directory, options),
-      );
+      const prepare = () => this.prepareRepository(scope, directory, options);
+      const next = (this.pending.get(directory) ?? Promise.resolve()).then(prepare, prepare);
       this.pending.set(directory, next);
       try {
         return await next;
@@ -171,7 +173,7 @@ export class ScopeWorkspaces {
         if (this.pending.get(directory) === next) this.pending.delete(directory);
       }
     } catch (error) {
-      return { ok: false, operation: "clone", error: redactError(String(error)) };
+      return { ok: false, operation: "clone", error: failure(error) };
     }
   }
 
@@ -235,8 +237,10 @@ export class ScopeWorkspaces {
     }
     if (scope.kind === "program") return { ok: false, error: "Program threads change no code." };
     const branch = request.target === "request" ? request.branch : "spi/";
-    return this.claim(`${scope.origin.repo.toLowerCase()}\0${branch}\0landing`, () =>
-      this.landClaimed(db, scope, threadId, request, options),
+    return this.claim(`${threadId}\0thread`, () =>
+      this.claim(`${scope.origin.repo.toLowerCase()}\0${branch}\0landing`, () =>
+        this.landClaimed(db, scope, threadId, request, options),
+      ),
     );
   }
 
@@ -259,6 +263,10 @@ export class ScopeWorkspaces {
     const repository = scope.origin.repo.toLowerCase();
     if (existing)
       return { ok: false, error: `Thread ${threadId} already holds ${existing.branch}.` };
+    if (db.prepare("SELECT 1 FROM thread_workspaces WHERE thread_id = ?").get(threadId))
+      return { ok: false, error: `Thread ${threadId} was deleted and its worktree was kept.` };
+    const kept = await this.clearStopped(db, repository, workspace.cwd, threadId);
+    if (kept) return { ok: false, error: kept };
     let branch: string;
     let baseRef: string;
     let sourceRepository: string | undefined;
@@ -347,19 +355,26 @@ export class ScopeWorkspaces {
         return { ok: false, error: existing.error };
       }
     }
-    const id = `thread-${threadId}`;
+    if (options.signal?.aborted) return { ok: false, error: "Command aborted." };
+    const undo = () =>
+      this.clearStopped(db, repository, workspace.cwd, threadId, reuse ? undefined : branch)
+        .then((reason) => reason && console.error("A stopped start's worktree was kept."))
+        .catch(() => console.error("A stopped start's worktree could not be removed."));
+    // Not given the signal: killing Git here can leave locks in the clone every thread shares.
     const added = await this.git.addBranchWorktree(
       workspace.cwd,
-      id,
+      `thread-${threadId}`,
       branch,
       baseRef,
       reuse,
-      options,
     );
-    if (!added.ok) return { ok: false, error: added.error };
+    if (!added.ok) {
+      await undo();
+      return { ok: false, error: added.error };
+    }
     const head = await this.git.head(added.data, options);
     if (!head.ok) {
-      await this.git.rollbackWorktree(added.data, options).catch(() => {});
+      await undo();
       return { ok: false, error: head.error };
     }
     try {
@@ -382,7 +397,7 @@ export class ScopeWorkspaces {
         Date.now(),
       );
     } catch (error) {
-      await this.git.rollbackWorktree(added.data, options).catch(() => {});
+      await undo();
       return { ok: false, error: this.databaseError(db, repository, branch, error) };
     }
     const landed: ThreadLanding =
@@ -411,7 +426,41 @@ export class ScopeWorkspaces {
     };
   }
 
-  /** The first name nothing holds: no thread, no local branch and none origin was read to have. */
+  /** Removes what a stopped start left for a thread with no recorded worktree, or says why not. */
+  private async clearStopped(
+    db: DatabaseSync,
+    repository: string,
+    clone: string,
+    threadId: string,
+    branch?: string,
+  ): Promise<string | undefined> {
+    const cleared = await this.git.clearStoppedWorktree(clone, `thread-${threadId}`);
+    if (!cleared.ok) return cleared.error;
+    for (const name of new Set([cleared.data, branch]))
+      if (name) await this.freeName(db, repository, clone, name);
+  }
+
+  /** Whether no local branch has the name, once one with no thread, worktree or commits is dropped. */
+  private async freeName(
+    db: DatabaseSync,
+    repository: string,
+    clone: string,
+    branch: string,
+  ): Promise<boolean> {
+    const held = db
+      .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
+      .get(repository, branch);
+    if (held) return false;
+    const local = await this.git.localBranch(clone, branch);
+    if (!local.ok || local.data.locked || local.data.worktree) return false;
+    const { head } = local.data;
+    if (!head) return true;
+    const beyond = await this.git.commitsBeyondBases(clone, head);
+    if (!beyond.ok || beyond.data) return false;
+    return (await this.git.deleteBranch(clone, branch, head)).ok;
+  }
+
+  /** The first name nothing holds: no thread, no local branch in use and none on origin. */
   private async freeBranch(
     db: DatabaseSync,
     repository: string,
@@ -420,21 +469,18 @@ export class ScopeWorkspaces {
     options: LandOptions,
   ): Promise<string> {
     const slug = branchSlug(options.name);
-    if (!slug) return `spi/${threadId}`;
-    for (const branch of [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`]) {
-      const held = db
-        .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
-        .get(repository, branch);
-      if (held) continue;
-      const refs = await Promise.all(
-        ["refs/heads", "refs/remotes/origin"].map((root) =>
-          this.git.resolveRef({ clone }, `${root}/${branch}`, options),
-        ),
+    const own = `spi/${threadId}`;
+    const named = slug ? [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`] : [];
+    for (const branch of [...named, own, `${own}-2`]) {
+      const published = await this.git.resolveRef(
+        { clone },
+        `refs/remotes/origin/${branch}`,
+        options,
       );
-      if (refs.every((ref) => !ref.ok && ref.error.includes("Needed a single revision")))
-        return branch;
+      if (published.ok || !published.error.includes("Needed a single revision")) continue;
+      if (await this.freeName(db, repository, clone, branch)) return branch;
     }
-    return `spi/${threadId}`;
+    return own;
   }
 
   keepWorktree(
@@ -491,7 +537,8 @@ export class ScopeWorkspaces {
       ...(scope.upstream === undefined ? {} : { upstream: this.remoteUrl(scope.upstream) }),
     };
     const target = { clone: join(directory, "checkout") };
-    const existed = await exists(directory);
+    // A folder that cannot be read is there, so its own check says what is wrong with it.
+    const existed = await exists(directory).catch(() => true);
     const operation = existed ? "fetch" : "clone";
     options.onPrepare?.({ phase: "started", operation });
     let error: string | undefined;
@@ -499,8 +546,12 @@ export class ScopeWorkspaces {
       const prepared = await this.prepareCheckout(directory, options, remotes, target, existed);
       if (!prepared.ok) error = prepared.error;
       return prepared;
+    } catch (thrown) {
+      error = failure(thrown);
+      throw thrown;
     } finally {
-      options.onPrepare?.({ phase: "finished", operation, ...(error ? { error } : {}) });
+      const failed = error && !options.signal?.aborted ? { error } : {};
+      options.onPrepare?.({ phase: "finished", operation, ...failed });
     }
   }
 

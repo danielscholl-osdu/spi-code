@@ -283,6 +283,335 @@ describe("Asking workspace", () => {
     await rename(`${upstream}.offline`, upstream);
     expect(getClone(await service.prepareAsking(scope))).toEqual(before);
   });
+
+  it("records why a preparation threw, and no fault when the operator stopped it", async () => {
+    const git = gitRunner();
+    await checkout(git);
+    const moved = new ScopeWorkspaces(git, () => pathToFileURL(upstream).href);
+    const finished = async (service: ScopeWorkspaces, stop?: AbortController) => {
+      const errors: (string | undefined)[] = [];
+      const result = await service.prepareAsking(scope, {
+        ...(stop ? { signal: stop.signal } : {}),
+        onPrepare: ({ phase, error }) => {
+          if (phase === "started") stop?.abort();
+          else errors.push(error);
+        },
+      });
+      return { result, errors };
+    };
+    const reason = "Managed clone's origin remote no longer matches the scope.";
+    expect(await finished(moved)).toEqual({
+      result: { ok: false, operation: "clone", error: reason },
+      errors: [reason],
+    });
+    expect(await finished(workspaces(git), new AbortController())).toMatchObject({
+      result: { ok: false, error: "Command aborted." },
+      errors: [undefined],
+    });
+  });
+
+  it("prepares each queued thread in its turn when the one before it was stopped", async () => {
+    const git = gitRunner();
+    const before = await checkout(git);
+    const service = workspaces(git);
+    const stop = new AbortController();
+    const log: string[] = [];
+    const prepare = (name: string, signal?: AbortSignal) =>
+      service.prepareAsking(scope, {
+        ...(signal ? { signal } : {}),
+        onPrepare: ({ phase }) => log.push(`${name} ${phase}`),
+      });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const remoteUrl = git.remoteUrl.bind(git);
+    vi.spyOn(git, "remoteUrl").mockImplementationOnce(async (...args) => {
+      await held;
+      return remoteUrl(...args);
+    });
+    const stopped = prepare("stopped", stop.signal);
+    await vi.waitFor(() => expect(log).toEqual(["stopped started"]));
+    const root = vi.spyOn(git, "dataRoot");
+    const queued = [prepare("next"), prepare("last")];
+    await Promise.all(root.mock.results.map(({ value }) => value));
+    await new Promise(setImmediate);
+    stop.abort();
+    release();
+    expect(await stopped).toMatchObject({ ok: false, error: "Command aborted." });
+    expect((await Promise.all(queued)).map(getClone)).toEqual([before, before]);
+    const names = log.filter((_, index) => index % 2 === 0).map((line) => line.split(" ")[0]);
+    expect([...names].sort()).toEqual(["last", "next", "stopped"]);
+    expect(log).toEqual(names.flatMap((name) => [`${name} started`, `${name} finished`]));
+  });
+});
+
+describe("a stopped branch start", () => {
+  const name = "Retry the port";
+  const branch = "spi/retry-the-port";
+  let db: DatabaseSync;
+  let git: PrivilegedGit;
+  let service: ScopeWorkspaces;
+  let clone: string;
+  const folder = (threadId: string) => join(appData, "worktrees", `thread-${threadId}`);
+  const entry = (threadId: string) => join(clone, ".git", "worktrees", `thread-${threadId}`);
+  const land = (threadId: string, signal?: AbortSignal) =>
+    service.land(
+      db,
+      scope,
+      threadId,
+      { target: "fork-main" },
+      { name, ...(signal ? { signal } : {}) },
+    );
+  const missing = (path: string) => expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+
+  beforeEach(async () => {
+    await writeFile(join(seed, ".gitattributes"), "crlf.txt text eol=crlf\n");
+    await writeFile(join(seed, "crlf.txt"), "one\ntwo\n");
+    await fixtureGit(seed, "add", "--", ".gitattributes", "crlf.txt");
+    await commit("second");
+    await fixtureGit(seed, "push", origin, "HEAD:refs/heads/main");
+    db = new DatabaseSync(":memory:");
+    git = gitRunner();
+    service = workspaces(git);
+    clone = (await checkout(git)).cwd;
+  });
+  afterEach(() => db.close());
+
+  it.each(["during", "after"])(
+    "leaves nothing when stopped %s worktree add",
+    async (when) => {
+      const stop = new AbortController();
+      const add = git.addBranchWorktree.bind(git);
+      vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
+        const adding = add(...args);
+        if (when === "after") await adding;
+        else
+          await vi.waitFor(() => lstat(join(folder("t1"), ".git")), {
+            interval: 1,
+            timeout: 20_000,
+          });
+        stop.abort();
+        expect(await adding).toMatchObject({ ok: true });
+        return adding;
+      });
+      expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+      await missing(folder("t1"));
+      await missing(entry("t1"));
+      expect(await fixtureGit(clone, "branch", "--list", "spi/*")).toBe("");
+      expect(await land("t1")).toMatchObject({ ok: true, landsIn: { branch } });
+    },
+    60_000,
+  );
+
+  /** Each cuts a whole worktree back to a state Git was seen to leave when killed. */
+  const lock = (id: string) => writeFile(join(entry(id), "locked"), "initializing");
+  const only = async (directory: string, keep: readonly string[]) => {
+    for (const file of await readdir(directory))
+      if (!keep.includes(file)) await rm(join(directory, file), { recursive: true });
+  };
+  const states: [string, (id: string) => Promise<unknown>][] = [
+    [
+      "the branch alone",
+      async (id) => {
+        await rm(folder(id), { recursive: true });
+        await rm(entry(id), { recursive: true });
+      },
+    ],
+    [
+      "an empty Git entry and no folder",
+      async (id) => {
+        await rm(folder(id), { recursive: true });
+        await only(entry(id), []);
+      },
+    ],
+    [
+      "an empty folder and a lock",
+      async (id) => {
+        await only(folder(id), []);
+        await only(entry(id), []);
+        await lock(id);
+      },
+    ],
+    [
+      "a folder whose Git entry has no HEAD",
+      async (id) => {
+        await only(folder(id), [".git"]);
+        await only(entry(id), ["commondir", "gitdir"]);
+        await lock(id);
+      },
+    ],
+    [
+      "some files, one cut short and no index",
+      async (id) => {
+        await rm(join(folder(id), "answer.txt"));
+        await writeFile(join(folder(id), "crlf.txt"), "one\r\ntw");
+        await rename(join(entry(id), "index"), join(entry(id), "index.lock"));
+        await lock(id);
+      },
+    ],
+    ["every file, still locked", lock],
+    ["a whole worktree", async () => {}],
+  ];
+
+  it("clears every state Git leaves and starts the branch under its name", async () => {
+    for (const [label, cut] of states) {
+      const threadId = `state-${states.findIndex(([at]) => at === label)}`;
+      const added = await git.addBranchWorktree(
+        clone,
+        `thread-${threadId}`,
+        branch,
+        "refs/remotes/origin/main",
+      );
+      if (!added.ok) throw new Error(added.error);
+      await cut(threadId);
+      const landed = await land(threadId);
+      expect(landed, label).toMatchObject({ ok: true, landsIn: { branch } });
+      expect(await fixtureGit(folder(threadId), "status", "--porcelain"), label).toBe("");
+      await service.rollbackLanding(db, threadId);
+    }
+  }, 120_000);
+
+  const unfinished = async (id: string) => {
+    await rm(join(entry(id), "index"));
+    await lock(id);
+  };
+  const commitIn = (id: string) =>
+    fixtureGit(
+      folder(id),
+      ...["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"],
+      ...["commit", "--allow-empty", "-m", "Work"],
+    );
+  const work: [string, RegExp, (id: string) => Promise<unknown>][] = [
+    ["a new file", /new\.txt/u, (id) => writeFile(join(folder(id), "new.txt"), "work")],
+    [
+      "an ignored file",
+      /ignored\.txt/u,
+      async (id) => {
+        await mkdir(join(clone, ".git", "info"), { recursive: true });
+        await writeFile(join(clone, ".git", "info", "exclude"), "ignored.txt\n");
+        await writeFile(join(folder(id), "ignored.txt"), "work");
+      },
+    ],
+    ["an edit", /answer\.txt/u, (id) => writeFile(join(folder(id), "answer.txt"), "work")],
+    ["a shortened file", /answer\.txt/u, (id) => writeFile(join(folder(id), "answer.txt"), "sec")],
+    ["a removed file", /answer\.txt/u, (id) => rm(join(folder(id), "answer.txt"))],
+    [
+      "a staged change the files no longer show",
+      /staged/u,
+      async (id) => {
+        await writeFile(join(folder(id), "answer.txt"), "work");
+        await fixtureGit(folder(id), "add", "--", "answer.txt");
+        await writeFile(join(folder(id), "answer.txt"), "second");
+      },
+    ],
+    ["a commit", /commits/u, commitIn],
+    [
+      "a commit on no branch",
+      /commits/u,
+      async (id) => {
+        await fixtureGit(folder(id), "checkout", "--detach");
+        await commitIn(id);
+      },
+    ],
+    [
+      "an edit in an unfinished checkout",
+      /answer\.txt/u,
+      async (id) => {
+        await unfinished(id);
+        await writeFile(join(folder(id), "answer.txt"), "second and more");
+      },
+    ],
+    [
+      "a nested repository in an unfinished checkout",
+      /nested/u,
+      async (id) => {
+        await unfinished(id);
+        await nestedRepository(join(folder(id), "nested"));
+      },
+    ],
+    [
+      "files Git has no entry for",
+      /answer\.txt|crlf\.txt|\.gitattributes/u,
+      (id) => rm(entry(id), { recursive: true }),
+    ],
+    [
+      "another Git directory's worktree",
+      /another Git directory/u,
+      (id) => writeFile(join(folder(id), ".git"), `gitdir: ${join(root, "elsewhere")}\n`),
+    ],
+  ];
+
+  it("keeps a leftover that holds anything its base does not, and says why", async () => {
+    const snapshot = async (id: string) =>
+      Promise.all(
+        (await readdir(folder(id), { recursive: true, withFileTypes: true }))
+          .filter((file) => file.isFile())
+          .map(async (file) => {
+            const path = join(file.parentPath, file.name);
+            return [path, await readFile(path, "utf8")];
+          }),
+      );
+    for (const [index, [label, reason, change]] of work.entries()) {
+      const threadId = `work-${index}`;
+      const added = await git.addBranchWorktree(
+        clone,
+        `thread-${threadId}`,
+        `spi/${threadId}`,
+        "refs/remotes/origin/main",
+      );
+      if (!added.ok) throw new Error(added.error);
+      await change(threadId);
+      const before = await snapshot(threadId);
+      const head = await fixtureGit(clone, "rev-parse", `spi/${threadId}`);
+      const cleared = await git.clearStoppedWorktree(clone, `thread-${threadId}`);
+      expect(cleared, label).toMatchObject({ ok: false, error: expect.stringMatching(reason) });
+      expect(await snapshot(threadId), label).toEqual(before);
+      expect(await fixtureGit(clone, "rev-parse", `spi/${threadId}`), label).toBe(head);
+    }
+    expect(await land("work-0")).toEqual({
+      ok: false,
+      error: expect.stringMatching(/was kept: new\.txt/u),
+    });
+  }, 120_000);
+
+  it("never touches a recorded worktree or a branch in use or with commits", async () => {
+    const kept = await land("kept");
+    if (!kept.ok || kept.landsIn.target === "asking") throw new Error("Expected a worktree");
+    service.keepWorktree(db, "kept");
+    expect(await land("kept")).toMatchObject({ ok: false, error: /deleted.*kept/u });
+    expect((await lstat(kept.landsIn.worktree)).isDirectory()).toBe(true);
+
+    db.prepare("DELETE FROM thread_workspaces").run();
+    expect(await land("aaaaaaaa-1")).toMatchObject({
+      ok: true,
+      landsIn: { branch: `${branch}-aaaaaa` },
+    });
+    expect(await fixtureGit(folder("kept"), "branch", "--show-current")).toBe(branch);
+
+    await commitIn("kept");
+    const head = await fixtureGit(folder("kept"), "rev-parse", "HEAD");
+    await fixtureGit(clone, "worktree", "remove", folder("kept"));
+    expect(await land("bbbbbbbb-2")).toMatchObject({
+      ok: true,
+      landsIn: { branch: `${branch}-bbbbbb` },
+    });
+    expect(await fixtureGit(clone, "rev-parse", branch)).toBe(head);
+  }, 60_000);
+
+  it("steps past a branch whose lock a killed Git left", async () => {
+    const lockOf = (held: string) => join(clone, ".git", "refs", "heads", `${held}.lock`);
+    await mkdir(dirname(lockOf(branch)), { recursive: true });
+    for (const held of [branch, "spi/cccccccc-3"]) await writeFile(lockOf(held), "");
+    expect(await land("aaaaaaaa-1")).toMatchObject({
+      ok: true,
+      landsIn: { branch: `${branch}-aaaaaa` },
+    });
+    expect(
+      await service.land(db, scope, "cccccccc-3", { target: "fork-main" }, { name: "…" }),
+    ).toMatchObject({ ok: true, landsIn: { branch: "spi/cccccccc-3-2" } });
+    expect(await readFile(lockOf(branch), "utf8")).toBe("");
+  }, 60_000);
 });
 
 describe("thread worktrees", () => {
@@ -1939,8 +2268,10 @@ exec ${shellQuote(realGit.trim())} "$@"
         "blob",
         "changedPaths",
         "checkoutDetached",
+        "clearStoppedWorktree",
         "clone",
         "commit",
+        "commitsBeyondBases",
         "constructor",
         "dataRoot",
         "deleteBranch",
@@ -1950,6 +2281,7 @@ exec ${shellQuote(realGit.trim())} "$@"
         "hashFiles",
         "head",
         "isAncestor",
+        "localBranch",
         "numstat",
         "push",
         "remoteHead",

@@ -67,6 +67,7 @@ Decision 6 on `spicode-xia.1` accepts the SDK boundary for sandboxed built-ins. 
 - Where a thread works is computed once, in `packages/contracts/src/thread-place.ts`: `threadStations` gives the card's rail and `changesBar` the bar, both from the same `PlaceFacts`. The window gathers those facts in `usePlaceFacts.ts` and draws them. A new destination or state goes there, not in a component.
 - `usePlaceFacts` keeps the last whole read of the worktree while the host reads again, so the bar and the card do not blink after each turn. Right after a push the thread's summary may still lack the request, so the publication read's request stands in for it.
 - Discard refuses once anything was pushed. `deleteBranch` is `update-ref -d` with the head it last read, so a branch that moved is kept.
+- A stop never kills `git worktree add`: killed Git was seen to leave `packed-refs.lock` in the clone, which fails `fetch --prune` for every thread on the repository. The add finishes and the host removes it. What a crash or timeout leaves (a branch alone, an entry with no `HEAD`, half the files, one cut short) is cleared on the thread's next start; `git worktree remove -f -f` refuses the first of those states, so the host removes the folder and entry itself. An `index` in the entry means Git wrote every file.
 
 ## Steering and branches started in a turn
 

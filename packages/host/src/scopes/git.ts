@@ -4,7 +4,16 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
@@ -18,6 +27,7 @@ import {
   refuse,
   runConfined,
 } from "./confined.js";
+import { changedPath, parseTree } from "./leftover.js";
 
 export interface PrivilegedGitOptions {
   readonly appData: string;
@@ -79,6 +89,15 @@ export type PushResult =
 
 export type WorktreeTarget = Required<GitTarget>;
 
+export interface LocalBranch {
+  /** Absent when there is no such branch. */
+  readonly head?: string;
+  /** Git holds the branch's lock, or was killed holding it. */
+  readonly locked: boolean;
+  /** The worktree that has the branch checked out. */
+  readonly worktree?: string;
+}
+
 export interface CommitIdentity {
   readonly name: string;
   readonly email: string;
@@ -96,6 +115,12 @@ export interface CommitOptions extends ConfinedGitOptions {
 const upstreamRefspec = "+refs/heads/*:refs/remotes/upstream/*";
 const timeoutMs = 180_000;
 const submodulesOff = "--ignore-submodules=all";
+/** Every ref a thread's branch can be cut from. A glob, unlike a name, may match nothing. */
+const threadBases = [
+  "--glob=refs/remotes/origin/mai[n]",
+  "--glob=refs/remotes/origin/fork_integratio[n]",
+  "--glob=refs/spi/*",
+];
 
 function remoteName(name: string): string {
   if (!/^[A-Za-z0-9][\w-]*$/u.test(name)) throw new Error("Invalid Git remote name.");
@@ -498,6 +523,11 @@ async function execGit(
     if (diagnostic) return { ok: false, error: diagnostic.slice(0, 500), code: output.exit };
   }
   return textResult(output, options);
+}
+
+function check(result: ExecResult<string>): string {
+  if (!result.ok) throw new Error(result.error);
+  return result.data;
 }
 
 type GitBatchRecord = { readonly data: Buffer; readonly type: string } | { readonly missing: true };
@@ -1076,6 +1106,119 @@ export class PrivilegedGit {
       options,
       common,
     );
+  }
+
+  /**
+   * Removes what a stopped start left of a worktree no thread holds, in whatever state Git was
+   * stopped, and gives the branch it was on. Kept, with the reason, when it holds anything its
+   * base does not.
+   */
+  async clearStoppedWorktree(clone: string, id: string): Promise<ExecResult<string | undefined>> {
+    const runtime = await this.#getRuntime();
+    const { common } = await this.#resolve(runtime, { clone });
+    const cwd = join(runtime.appData, "worktrees", worktreeId(id));
+    const admin = join(common, "worktrees", id);
+    const [folder, recorded] = await Promise.all([pathExists(cwd), pathExists(admin)]);
+    if (!folder && !recorded) return { ok: true, data: undefined, exitCode: 0 };
+    const kept = (reason: string): ExecResult<never> => ({
+      ok: false,
+      error: `An earlier start of this thread left ${cwd}, which was kept: ${reason}`,
+      code: null,
+    });
+    const text = async (path: string) =>
+      (await pathExists(path)) ? (await directFile(path)).toString("utf8").trim() : "";
+    try {
+      if (folder) await directDirectory(cwd);
+      if (recorded) await directDirectory(admin);
+      const dotGit = join(cwd, ".git");
+      const [pointer, reverse, head] = await Promise.all([
+        text(dotGit),
+        text(join(admin, "gitdir")),
+        text(join(admin, "HEAD")),
+      ]);
+      if (
+        (pointer && relative(admin, resolve(cwd, worktreePointer(pointer) ?? ""))) ||
+        (reverse && relative(dotGit, resolve(admin, reverse)))
+      )
+        return kept("it belongs to another Git directory.");
+      const named = /^ref: refs\/heads\/(.+)$/u.exec(head)?.[1];
+      const branch = named === undefined ? undefined : branchName(named);
+      const local = branch === undefined ? undefined : await this.localBranch(clone, branch);
+      if (local && !local.ok) return kept(local.error);
+      const commit = local ? local.data.head : head ? objectId(head) : undefined;
+      const repository = [`--git-dir=${admin}`, `--work-tree=${cwd}`];
+      // Git moves the index into place only after it has written every file.
+      const finished = await pathExists(join(admin, "index"));
+      if (commit) {
+        const beyond = await this.commitsBeyondBases(clone, commit);
+        if (!beyond.ok) return kept(beyond.error);
+        if (beyond.data) return kept("it has commits its base does not.");
+      }
+      if (folder) {
+        if (commit && finished) {
+          const args = ["diff", "--cached", "--quiet", ...diffArgs(commit)];
+          const staged = await execGit(runtime, repository, args, {}, common);
+          if (!staged.ok) return kept(staged.code === 1 ? "it has staged changes." : staged.error);
+        }
+        const tree = commit
+          ? parseTree(check(await this.#run({ clone }, ["ls-tree", "-r", "-z", commit], {})))
+          : new Map();
+        const changed = await changedPath(cwd, tree, finished, async (path) => {
+          const written = await runtime.exec.runRaw(
+            runtime.binary,
+            [
+              ...fixedArgs(runtime),
+              // The files on disk may lack the attributes this one was written with.
+              `--attr-source=${commit}`,
+              `--git-dir=${common}`,
+              `--work-tree=${clone}`,
+              "cat-file",
+              "--filters",
+              `${commit}:${path}`,
+            ],
+            { timeoutMs, cwd: runtime.cwd, env: { GIT_COMMON_DIR: common } },
+          );
+          if (written.error || written.exit !== 0)
+            throw new Error(`${path} could not be compared.`);
+          return written.stdout;
+        });
+        if (changed) return kept(`${changed} is not as its base has it.`);
+      }
+      // Without its index a half-removed worktree reads as unfinished, so the next start goes on.
+      await rm(join(admin, "index"), { force: true });
+      await rm(cwd, { recursive: true, force: true });
+      await rm(admin, { recursive: true, force: true });
+      return { ok: true, data: branch, exitCode: 0 };
+    } catch (error) {
+      return kept(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Where a managed clone's local branch is, what has it checked out and whether it is locked. */
+  async localBranch(clone: string, branch: string): Promise<ExecResult<LocalBranch>> {
+    const ref = `refs/heads/${branchName(branch)}`;
+    const read = await this.#run(
+      { clone },
+      ["for-each-ref", "--format=%(refname) %(objectname) %(worktreepath)", ref],
+      {},
+    );
+    if (!read.ok) return read;
+    const line = read.data.split("\n").find((entry) => entry.startsWith(`${ref} `));
+    const locked = await pathExists(join(clone, ".git", `${ref}.lock`));
+    if (!line) return { ...read, data: { locked } };
+    const [head = "", ...path] = line.slice(ref.length + 1).split(" ");
+    const worktree = path.join(" ");
+    return { ...read, data: { head: objectId(head), locked, ...(worktree ? { worktree } : {}) } };
+  }
+
+  /** How many of a commit's ancestors, itself included, none of the threads' bases holds. */
+  async commitsBeyondBases(clone: string, commit: string): Promise<ExecResult<number>> {
+    const counted = await this.#run(
+      { clone },
+      ["rev-list", "--count", objectId(commit), "--not", ...threadBases],
+      {},
+    );
+    return counted.ok ? { ...counted, data: Number(counted.data.trim()) } : counted;
   }
 
   /** Drops a managed clone's local branch, only while it is where it was last read. */
