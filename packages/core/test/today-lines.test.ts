@@ -172,7 +172,7 @@ describe("Today's situation lines", () => {
         what,
         status: [expect.objectContaining({ word })],
         ...(detail ? { detail } : {}),
-        forks: expect.arrayContaining([]),
+        forks: expect.arrayContaining(member.split(":").slice(1)),
       });
     }
     expect(lineWith("rollout")).toMatchObject({
@@ -774,7 +774,6 @@ describe("Today's situation lines", () => {
     const halt = changed.queue.items.find((q) => q.id === "halt:crs-conversion");
     if (!halt?.halt) throw new Error("halt entries are in the sweep");
     halt.halt.entries.push("UNKNOWN_TOP_LEVEL");
-    expect(halt.halt.entries).toContain("UNKNOWN_TOP_LEVEL");
     for (const line of [...lines, ...todayLines(changed, items, now, context)]) {
       for (const verb of verbs) expect(line.headline).not.toContain(verb);
       expect(line.headline).not.toMatch(/\b[A-Z]+(?:_[A-Z]+)+\b/);

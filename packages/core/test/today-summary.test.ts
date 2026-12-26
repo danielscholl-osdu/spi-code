@@ -1151,26 +1151,21 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       if (!line || !runs) throw new Error("partition runs");
       const active = runs[workflow][0];
       if (!active) throw new Error(`${workflow} run`);
-      runs[workflow] = [
-        { ...active, id: active.id + 1000, status: "in_progress", conclusion: undefined },
-      ];
       if (workflow === "template" && complete.model.rollout) {
         complete.model.rollout.schedule.template = "2026-11-17T18:00:00Z";
+        complete.model.rollout.schedule.templateOpeners = [service];
         const fork = complete.model.rollout.forks.find((entry) => entry.service === service);
         if (fork) Object.assign(fork, { onTarget: false, carries: false, pr: undefined });
       }
-      const recorded = sinceOf(
-        complete.model,
-        complete.facts,
-        now,
-        300_000,
-        undefined,
-        complete.reads,
-      );
-      const slot = recorded?.rows
-        .find((row) => row.workflow === workflow)
-        ?.slots.find((entry) => entry.service === service);
-      expect(slot?.state).toBe("running");
+      const stateOf = () =>
+        sinceOf(complete.model, complete.facts, now, 300_000, undefined, complete.reads)
+          ?.rows.find((row) => row.workflow === workflow)
+          ?.slots.find((entry) => entry.service === service)?.state;
+      expect(stateOf()).toBe("due");
+      runs[workflow] = [
+        { ...active, id: active.id + 1000, status: "in_progress", conclusion: undefined },
+      ];
+      expect(stateOf()).toBe("running");
     },
   );
 

@@ -9,7 +9,6 @@ import type { Facts } from "../src/facts";
 import { buildModel } from "../src/model/index";
 import { upstreamOpens } from "../src/model/rollout";
 import { parseRollout } from "../src/rollout";
-import { plural } from "../src/util";
 import { RIB_VOICE } from "../src/voice";
 import { fixtureContext } from "./briefing-setup";
 import {
@@ -184,11 +183,14 @@ describe("the words around a rollout", () => {
   });
 
   test("the upstream sync counts only the forks it opens a PR on", () => {
-    const r = buildModel(readyFacts(), FIXTURE_NOW, {}, context).rollout;
+    const facts = readyFacts();
+    const legal = facts.github.data?.repos["Azure/osdu-spi-legal"];
+    if (!legal) throw new Error("fixture has legal");
+    legal.prs = legal.prs.filter(({ base }) => base !== "fork_upstream");
+    const { rollout: r, upstream } = buildModel(facts, FIXTURE_NOW, {}, context);
+    expect(upstream.schedule.opens).toEqual(["legal"]);
     expect(r?.schedule).toMatchObject({ upstreamHalts: ["entitlements"] });
-    expect(upstreamPrs(r as NonNullable<typeof r>)).toBe(
-      `${plural(r?.schedule.upstreamForks ?? 0, "PR")} (entitlements halts instead)`,
-    );
+    expect(upstreamPrs(r as NonNullable<typeof r>)).toBe("1 PR (entitlements halts instead)");
   });
 
   test("the evidence leads with main's sha and how far the forks trail it", () => {

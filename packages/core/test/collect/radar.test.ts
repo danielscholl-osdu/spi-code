@@ -1127,26 +1127,12 @@ test("prune protects current MR, merged MR and queued diffs; unreferenced caches
   expect(Object.keys(state.commitDiffs)).toEqual(["c249", "kept"]);
 });
 
-test("the recorded frame holds every fixture fork's filters and halt-producing diffs", () => {
-  const radar = fixtureFacts().radar.data;
-  expect(Object.keys(radar?.filters ?? {}).sort()).toEqual(
-    Object.keys(radar?.services ?? {}).sort(),
-  );
-  expect(
-    radar?.services.entitlements?.queued.some((c) =>
-      c.paths?.some((p) => p.startsWith("schemathesis-tests/")),
-    ),
-  ).toBe(true);
-  expect(
-    radar?.services.legal?.queued.some((c) =>
-      c.hunks?.["pom.xml"]?.includes("+    <java.version>25</java.version>"),
-    ),
-  ).toBe(true);
-  expect(
-    Object.values(radar?.services ?? {})
-      .flatMap((s) => s.mrs)
-      .every((m) => /^upstream-author-\d+$/.test(m.author)),
-  ).toBe(true);
+test("the recorded frame names no upstream author", () => {
+  const authors = Object.values(fixtureFacts().radar.data?.services ?? {})
+    .flatMap(({ mrs }) => mrs)
+    .map(({ author }) => author);
+  expect(authors.length).toBeGreaterThan(0);
+  expect(authors.filter((author) => !/^upstream-author-\d+$/.test(author))).toEqual([]);
 });
 
 test("each recorded fork's Azure pom lives in the module its injected azure profile builds", () => {

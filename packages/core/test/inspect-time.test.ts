@@ -103,8 +103,7 @@ describe("an upstream fork stopped in its cascade", () => {
     const board = inspectUpstreamFork(model, "storage", UPSTREAM_NOW, { context });
     expect(board?.sections.some((s) => s.title?.startsWith("Before"))).toBe(false);
     const plan = inspectUpstreamPlan(model, UPSTREAM_NOW, { context });
-    const schedule = plan.sections.find((s) => s.title === "Schedule");
-    if (schedule?.kind === "rows") expect(schedule.items[0]?.chip).toBeUndefined();
+    expect(plan.sections.map(({ title }) => title)).not.toContain("Schedule");
     expect(JSON.stringify([board, plan])).not.toMatch(junk);
     const ready = upstream("instant", planReadyFacts);
     ready.model.upstream.schedule.upstream = at;

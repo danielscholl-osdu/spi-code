@@ -62,15 +62,25 @@ describe("the top of the Security page over the 16 Nov sweep", () => {
     expect([p.page.banner, p.page.stub, p.page.legend.unread]).toEqual([[], [], undefined]);
   });
 
-  it("concentrates on the SPI rule with the most high alerts, counted from the alerts", () => {
-    const csrf = classify(sweep1116Source()).alerts.filter(
-      (a) => a.lane === "spi" && a.key === "spi:code:CodeQL:java/spring-disabled-csrf-protection",
-    );
-    expect([
-      csrf.filter((a) => a.high).length,
-      new Set(csrf.map((a) => a.repository)).size,
-    ]).toEqual([22, 12]);
-  });
+  it.each([
+    [9, "126 high alerts in shipped code. 17 are ours to fix, 9 from one rule in 4 forks."],
+    [8, "125 high alerts in shipped code. 16 are ours to fix."],
+  ])(
+    "names one rule only while it holds more than half of ours (%i of its alerts)",
+    (kept, said) => {
+      const source = sweep1116Source();
+      const spi = classify(source).alerts.filter((a) => a.lane === "spi" && a.high);
+      const csrf = spi.filter(
+        ({ key }) => key === "spi:code:CodeQL:java/spring-disabled-csrf-protection",
+      );
+      const gone = new Set(csrf.slice(kept).map(({ url }) => url));
+      const data = structuredClone(source.facts.security.data ?? {});
+      for (const alerts of Object.values(data))
+        alerts.code = alerts.code?.filter(({ url }) => !gone.has(url));
+      const facts = { ...source.facts, security: { ...source.facts.security, data } };
+      expect(text(securityPane({ ...source, facts }).page.headline)).toBe(said);
+    },
+  );
 
   it("names each bar, its total and its high count", () => {
     expect(

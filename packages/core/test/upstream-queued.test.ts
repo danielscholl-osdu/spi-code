@@ -427,14 +427,25 @@ describe("a fork Today says nothing of", () => {
 
   it("dates a fork by its last merged sync pull request and leaves an unheld one blank", () => {
     const sweep = clean();
-    const past = sweep1116Facts().github.data?.repos[forkOf("search").repo]?.pastPrs ?? [];
-    const model = sweep1116Model(sweep.facts);
-    const held = model.upstream.forks
-      .filter(({ syncMerged }) => syncMerged)
-      .map(({ service }) => service);
+    const unit = sweep.facts.github.data?.repos[forkOf("unit").repo];
+    if (!unit) throw new Error("No unit");
+    unit.pastPrs = [];
     const lines = rowsOf(queued(sweep))[0]?.row.card?.lines ?? [];
-    expect(past.length).toBeGreaterThan(0);
-    expect(lines.filter(({ syncedAt }) => syncedAt).map(({ fork }) => fork)).toEqual(held.sort());
+    expect(lines.map(({ fork, syncedAt }) => [fork, syncedAt])).toEqual([
+      ["crs-catalog", "2026-11-05T15:45:27Z"],
+      ["crs-conversion", "2026-10-31T13:22:09Z"],
+      ["entitlements", "2026-11-17T00:13:57Z"],
+      ["file", "2026-11-16T21:28:20Z"],
+      ["indexer", "2026-11-17T00:30:27Z"],
+      ["indexer-queue", "2026-11-07T03:14:15Z"],
+      ["legal", "2026-11-16T23:20:45Z"],
+      ["partition", "2026-11-16T23:19:44Z"],
+      ["schema", "2026-11-17T00:16:05Z"],
+      ["search", "2026-11-10T01:57:49Z"],
+      ["storage", "2026-11-16T22:36:30Z"],
+      ["unit", undefined],
+      ["workflow", "2026-10-31T02:37:55Z"],
+    ]);
   });
 
   it.each([

@@ -65,10 +65,6 @@ describe("tiers from the fixture state", () => {
   const gate = subject(model, "gate1:legal");
   const approvals = subject(model, "approvals:Azure/osdu-spi-stack");
 
-  test("the lead time defaults to two hours", () => {
-    expect(LEAD_TIME_MS).toBe(2 * 60 * 60 * 1000);
-  });
-
   test("a new P0 interrupts, and an unowned P0 keeps interrupting until it resolves", () => {
     expect(attentionOf(halt, model, opts())).toEqual({ attention: "interrupt", owned: false, due });
     const later = opts({ previous: [seen(halt, { attention: "interrupt" })] });

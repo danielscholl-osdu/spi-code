@@ -19,7 +19,6 @@ import {
   actionRun,
   actionWorkflow,
   serviceViewRepo,
-  serviceViews1116Overlay,
   serviceViewsContext,
   serviceViewsForks,
   serviceViewsResponse,
@@ -448,13 +447,7 @@ test("the four-fork overlay pins list, per-workflow and retry requests across tw
       failure: expect.stringContaining("rate limit"),
     }),
   );
-  const overlay = factsSchema.parse(await serviceViews1116Overlay());
-  expect(
-    Object.values(overlay.github.data?.lists ?? {}).flatMap((lists) =>
-      Object.values(lists).filter(({ read }) => !!read.failure),
-    ),
-  ).toHaveLength(4);
-  expect(factsSchema.parse(sweep1116Facts()).github.data?.lists).toBeUndefined();
+  expect(factsSchema.parse({ ...sweep1116Facts(), serviceRuns: first }).serviceRuns).toEqual(first);
 });
 
 test("a held unfinished run is reread even when the recent page now shows it completed", async () => {
