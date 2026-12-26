@@ -142,8 +142,10 @@ export function watchText(r: RolloutModel, now: Date, context?: Pick<CoreContext
   const { upstreamForks: opens, upstreamUpdates: updates = 0, upstreamUnproved = 0, upstreamHalts, upstreamUnread = 0 } = r.schedule;
   const known = opens > 0 || updates > 0 || upstreamHalts.length > 0;
   const unread = upstreamUnread ? `${plural(upstreamUnread, "fork")} unread.` : "";
-  if (up && !known && upstreamUnread === r.forks.length) out.push(`Upstream sync at ${up}: ${unread}`);
-  else if (up && (known || unread)) {
+  if (up && unread && upstreamUnread === r.forks.length) {
+    const halts = upstreamHalts.length ? `${names(upstreamHalts)} ${upstreamHalts.length === 1 ? "halts" : "halt"}. ` : "";
+    out.push(`Upstream sync at ${up}: ${halts}${unread}`);
+  } else if (up && (known || unread)) {
     out.push(`Upstream sync at ${up} opens ${upstreamPrs(r)}${r.borrows && opens > 0 ? " that share these lanes" : ""}.`);
     if (updates) out.push(updatesInPlace(updates, upstreamUnproved));
     if (unread) out.push(unread);

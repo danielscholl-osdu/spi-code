@@ -361,7 +361,7 @@ function reviewCell(row: TemplateRow): Cell {
 }
 
 export function upstreamOpens(
-  { schedule: next, unread }: Pick<UpstreamModel, "schedule" | "unread">,
+  next: UpstreamModel["schedule"],
   radar: RadarModel | undefined,
 ): Omit<RolloutModel["schedule"], "upstream" | `template${string}`> {
   const filtered = (service: string) => {
@@ -374,7 +374,7 @@ export function upstreamOpens(
     ...(next.unproved ? { upstreamUnproved: next.unproved } : {}),
     upstreamMaybe: next.opens.filter(filtered).length,
     upstreamHalts: next.halts.map(({ service }) => service),
-    ...(unread ? { upstreamUnread: unread } : {}),
+    ...(next.unread ? { upstreamUnread: next.unread } : {}),
   };
 }
 
@@ -444,7 +444,7 @@ export function buildRollout(input: {
   held?: string;
   heldSince?: string;
   radar?: RadarModel;
-  upstream: Pick<UpstreamModel, "schedule" | "unread">;
+  upstream: UpstreamModel["schedule"];
   // The stops the last sweep proved, by fork repository.
   stops?: Record<string, StopRecord>;
   // The campaign start the last sweep kept for a wave still unsettled when its stops cleared.

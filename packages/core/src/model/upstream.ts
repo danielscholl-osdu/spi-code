@@ -5,6 +5,7 @@ import { githubUrl, REFERENCE_FORK, SYNC_UPSTREAM_CRON } from "../config.js";
 import type {
   DiffFact,
   ForkRuns,
+  IssueFact,
   JobDetail,
   PastPrFact,
   PrFact,
@@ -165,14 +166,16 @@ export interface UpstreamModel {
   stops: UpFork[];
   done: UpFork[];
   ordering: OrderRule[];
-  // What the next Sync Upstream run does, each fork at most once. A halt is `open` when its issue already is.
+  // What the next Sync Upstream run does, each fork at most once; `files` marks a halt that opens an issue.
   schedule: {
     upstream?: string;
     opens: string[];
     updates: string[];
     // Updates whose PR names no commit in the queue, so it may already hold them all.
     unproved?: number;
-    halts: { service: string; open: boolean }[];
+    halts: { service: string; files: boolean }[];
+    // Forks where nothing is promised: a source that decides was not read whole, or a halt rests on a PR not placed.
+    unread?: number;
   };
 }
 
@@ -526,15 +529,36 @@ function forkOf(
   return fork;
 }
 
-// What the next Sync Upstream run does on a fork: it stops on an active cascade, not on a failed one.
-function nextSync(f: UpFork): "open" | "update" | "halt" | undefined {
-  if (f.behind === 0) return undefined;
-  if (f.halt?.open) return "halt";
-  if (f.syncBlocked || f.phase === "merged" || (f.cascadeRun && f.cascadeRun.status !== "completed")) return undefined;
-  if (f.halt) return "halt";
-  // The sync already running opens the PR.
-  if (f.behind === undefined || f.phase === "preparing" || syncSplit(f).next === 0) return undefined;
-  return f.syncPr ? "update" : "open";
+const going = (list: readonly RunFact[] | undefined) => list?.some((run) => run.status !== "completed") ?? false;
+
+/** What one fork's next sync is decided from: its open issues, and how its sources were read. */
+interface SyncSources {
+  issues: readonly IssueFact[];
+  // The queue, the open lists and the runs, each read whole.
+  read: boolean;
+  // The filter and every queued commit's diff, so a commit that halts or is dropped is known.
+  judged: boolean;
+}
+
+/** What the next Sync Upstream run does on a fork; `files` when its halt opens an issue. */
+interface NextSync {
+  does?: "open" | "update" | "halt";
+  files?: boolean;
+  unread?: boolean;
+}
+
+function nextSync(f: UpFork, runs: ForkRuns | undefined, { issues, read, judged }: SyncSources): NextSync {
+  const labelled = (...all: string[]) => issues.some(({ labels }) => all.every((label) => labels.includes(label)));
+  const proved = read && f.behind !== undefined;
+  if (proved && f.behind === 0) return {};
+  if (f.halt?.open) return { does: "halt", unread: !proved };
+  if (!proved) return { unread: true };
+  // The run stops on an active cascade, not on a failed one, and leaves alone a PR that lacks nothing.
+  if (labelled("upstream-sync", "cascade-active") || f.phase === "merged" || going(runs?.cascade)) return {};
+  if (going(runs?.sync) || syncSplit(f).next === 0) return {};
+  if (!judged || (f.halt && f.syncPr && f.syncPr.holds === undefined)) return { unread: true };
+  if (f.halt) return { does: "halt", files: !labelled("sync-failed") };
+  return { does: f.syncPr ? "update" : "open" };
 }
 
 // The first error without the file and position it names, so the same break in two forks matches.
@@ -584,6 +608,7 @@ export function buildUpstream(input: {
   lanes: LaneLoad;
   ordering?: readonly OrderRule[];
   held?: string;
+  sources: Readonly<Record<string, SyncSources>>;
   now: Date;
 }): UpstreamModel {
   const { lines, radar, runs, lanes, now } = input;
@@ -759,7 +784,11 @@ export function buildUpstream(input: {
     (f) => STARTED.has(f.phase) || f.phase === "stopped" || f.phase === "red" || f.phase === "done",
   );
   const inPlan = forks.filter((f) => WAITING.has(f.phase) || STARTED.has(f.phase));
-  const unproved = forks.filter((f) => nextSync(f) === "update" && f.syncPr?.holds === undefined).length;
+  const unknown = { issues: [], read: false, judged: false };
+  const next = forks.map((f) => ({ f, ...nextSync(f, runs?.[f.repo], input.sources[f.service] ?? unknown) }));
+  const unread = next.filter((n) => n.unread).length;
+  const does = (what: NextSync["does"]) => next.filter((n) => n.does === what);
+  const unproved = does("update").filter(({ f }) => f.syncPr?.holds === undefined).length;
   return {
     toolchains: radar ? toolchainCampaigns(radar) : [],
     mode: moving.length > 0 ? "flight" : inPlan.length > 0 ? "planning" : "quiet",
@@ -812,9 +841,10 @@ export function buildUpstream(input: {
     schedule: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
       ...(unproved ? { unproved } : {}),
-      opens: forks.filter((f) => nextSync(f) === "open").map((f) => f.service),
-      updates: forks.filter((f) => nextSync(f) === "update").map((f) => f.service),
-      halts: forks.filter((f) => nextSync(f) === "halt").map((f) => ({ service: f.service, open: !!f.halt?.open })),
+      ...(unread ? { unread } : {}),
+      opens: does("open").map(({ f }) => f.service),
+      updates: does("update").map(({ f }) => f.service),
+      halts: does("halt").map(({ f, files = false }) => ({ service: f.service, files })),
     },
   };
 }

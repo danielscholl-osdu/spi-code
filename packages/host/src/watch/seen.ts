@@ -182,7 +182,7 @@ export function sinceFromSweep(
   const model = buildModel(
     state.data.facts,
     now,
-    {},
+    { reads },
     snapshotContext(context, state.data.resolvedServices, state.data.resolvedRollout),
   );
   const since = sinceOf(model, state.data.facts, now, SWEEP_MS, at, reads);
