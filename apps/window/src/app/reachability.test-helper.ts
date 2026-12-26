@@ -828,17 +828,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
   return cases;
 }
 
-function repositoryCases(
-  repo: Repo,
-  pointer: string,
-  addCase: (
-    pointer: string,
-    value: unknown,
-    where: Home,
-    selector: Selector,
-    extra?: Partial<Reach>,
-  ) => void,
-) {
+function repositoryCases(repo: Repo, pointer: string, addCase: Add) {
   const service = repo.name !== "osdu-spi" && repo.name !== "osdu-spi-stack";
   const add: typeof addCase = (pointer, value, where, selector, extra = {}) =>
     addCase(pointer, value, where, selector, {
