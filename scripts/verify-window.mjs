@@ -16,6 +16,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { PLACE } from "./verify-places.mjs";
 
 /** @typedef {Awaited<ReturnType<typeof openWindow>>} VerifyWindow what a `--script` receives */
 
@@ -25,9 +26,6 @@ const built = join(root, "apps/window/build/index.html");
 const GENERATED = ["busy", "calm", "bad"];
 const MIN_WIDTH = 740;
 const RUN_MS = 60_000;
-/** The places the window opens, as `parseRoute` in apps/window/src/app/navigation.tsx reads them. */
-const PLACE =
-  /^(today(\/(yours|forks)(\/(upstream|sync|integration|template|main|release|dependabot|other))?|\/template|\/stack(\/(7-days|\d{4}-\d\d-\d\d))?|\/releases(\/[\w-]+)?|\/security)?|upstream(\/(open|queued|synced))?|evidence(\?.*)?|service\/[a-z0-9-]+(\/[a-z-]+)?)$/;
 const USAGE = `Usage: node scripts/verify-window.mjs [options] [place ...]
 
 Runs the built window hidden over a recorded sweep, with no host, and saves a PNG per place.
