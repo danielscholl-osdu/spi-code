@@ -320,11 +320,7 @@ importers:
 
   packages/threads: {}
 
-  packages/tools:
-    dependencies:
-      '@spi-code/contracts':
-        specifier: workspace:*
-        version: link:../contracts
+  packages/tools: {}
 
 packages:
 

@@ -7,7 +7,6 @@ import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import { scopeIds } from "../inspect/refs.js";
 import { cutReading } from "../threads/context/chip.js";
-import { SPI_GUIDE } from "../threads/context/knowledge.js";
 import { type PlaceRead, type ReadingList, readPlace } from "../threads/context/places.js";
 import { redactSpiText, redactSpiValue, type SpiRedactor } from "../threads/context/redaction.js";
 import {
@@ -573,13 +572,6 @@ async function validIds(sweep: SavedSweep, scope: string): Promise<string[]> {
       ids.push(id);
   }
   return ids;
-}
-
-export function isSpiReadTool(name: string): boolean {
-  return (
-    name === SPI_GUIDE ||
-    READS.some(({ metadata }) => metadata.name === name && metadata.tier === "Read")
-  );
 }
 
 /** Whole items only: each named list (`key` or `key.list`) keeps what fits, in order, and says what it left out. */

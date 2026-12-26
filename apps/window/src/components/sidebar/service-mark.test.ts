@@ -125,7 +125,3 @@ it.each([
   if (expected === undefined) expect(mark).toBeUndefined();
   else expect(mark).toMatchObject(expected);
 });
-
-it("keeps unit's count although its read failed on 6 Nov", () => {
-  expect(sixth.tree.find(({ id }) => id === "service:unit")?.status).toBe("failed");
-});

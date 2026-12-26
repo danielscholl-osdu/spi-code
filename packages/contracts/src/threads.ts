@@ -467,22 +467,6 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
       })
       .strict(),
   ),
-  envelope("thread.worktrees", "request", z.strictObject({})),
-  envelope(
-    "thread.worktrees.result",
-    "response",
-    z.strictObject({
-      worktrees: z.array(
-        z.strictObject({
-          threadId: id,
-          repository: id,
-          branch: id,
-          path: id,
-          reason: id,
-        }),
-      ),
-    }),
-  ),
   envelope(
     "thread.send",
     "request",

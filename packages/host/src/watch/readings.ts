@@ -14,7 +14,7 @@ import {
 } from "@spi-code/core";
 import type { WatchInput } from "./project.js";
 
-export interface ReadingContext {
+interface ReadingContext {
   readonly model: Model;
   readonly input: WatchInput;
   readonly briefing: WatchBriefing;

@@ -418,8 +418,6 @@ describe("Watch projection", () => {
     const snapshot = projectWatch(input);
     expect(snapshot.reads).toContainEqual({ ...input.reads.github[0], area: "github" });
     expect(snapshot.reads).toContainEqual(read);
-    expect(snapshot.tree.find(({ id }) => id === "repositories")?.status).toBe("failed");
-    expect(snapshot.tree.find(({ id }) => id === "threads")?.status).toBe("unread");
     expect(snapshot.tree.filter(({ id }) => id.startsWith("service:"))).toHaveLength(
       input.context.fleet.forks.length,
     );

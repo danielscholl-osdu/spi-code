@@ -6,8 +6,8 @@ import type { InspectResult, ViewSnapshot } from "@spi-code/contracts";
 import { journalOutputRedactor, type ToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it } from "vitest";
 import { detailFeedPath, recordedSnapshotPath } from "../../../test/watch/snapshot-fixture.js";
-import { CHIP_BYTE_BUDGET, type PackedChip, packChip, TRIMMED_CHIP_KEEPS } from "./chip.js";
-import { addChip, chipFromSweep, MAX_CHIPS, refreshChip, snapshotChips } from "./draft.js";
+import { CHIP_BYTE_BUDGET, packChip, TRIMMED_CHIP_KEEPS } from "./chip.js";
+import { chipFromSweep, snapshotChips } from "./draft.js";
 import { packFinding } from "./finding.js";
 import { PLACES } from "./places.js";
 import { wordsText } from "./security.js";
@@ -234,26 +234,17 @@ it("packs all 54 recorded chips within 6,000 UTF-8 bytes, trimming only two", as
 });
 
 describe("a draft's chips", () => {
-  const ids = feed
-    .filter((entry) => packChip({ kind: "queue item", result: entry }, at, plain).ok)
-    .slice(0, MAX_CHIPS + 1)
-    .map(({ id }) => id);
-
-  it("refuses a ninth chip and replaces a chip already on the draft", () => {
-    let chips: readonly PackedChip[] = [];
-    for (const id of ids.slice(0, MAX_CHIPS)) {
-      const added = addChip(chips, pack(id));
-      if (!added.ok) throw new Error(added.reason);
-      chips = added.chips;
-    }
-    const ninth = ids[MAX_CHIPS] ?? "";
-    expect(addChip(chips, pack(ninth))).toEqual({
+  it("refuses a message with more than eight chips", () => {
+    const chips = feed
+      .map((entry) => packChip({ kind: "queue item", result: entry }, at, plain))
+      .flatMap((packed) => (packed.ok ? [packed.chip] : []))
+      .slice(0, 9);
+    expect(chips).toHaveLength(9);
+    expect(snapshotChips(chips.slice(0, 8))).toMatchObject({ ok: true });
+    expect(snapshotChips(chips)).toEqual({
       ok: false,
       reason: "A message carries at most 8 context chips.",
     });
-    const again = addChip(chips, pack(ids[2] ?? ""));
-    expect(again.ok && again.chips.map(({ id }) => id)).toEqual(ids.slice(0, MAX_CHIPS));
-    expect(snapshotChips([...chips, pack(ninth)])).toMatchObject({ ok: false });
   });
 
   it("refreshes from the latest sweep with its time, while a sent message keeps its payload", async () => {
@@ -265,7 +256,7 @@ describe("a draft's chips", () => {
     expect(sent.attachments).toEqual([{ name: "context:rollout", content: first.chip.content }]);
 
     latest = sweepAt("2026-11-07T08:00:00.000Z");
-    const refreshed = await refreshChip(() => latest, first.chip, plain);
+    const refreshed = await chipFromSweep(() => latest, first.chip.id, plain);
     expect(refreshed.ok && refreshed.chip.sweptAt).toBe("2026-11-07T08:00:00.000Z");
     expect(refreshed.ok && refreshed.chip.chip.sweptAt).toBe("2026-11-07T08:00:00.000Z");
     expect(JSON.parse(sent.attachments[0]?.content ?? "").sweptAt).toBe(view.sweptAt);

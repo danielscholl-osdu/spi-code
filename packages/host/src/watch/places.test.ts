@@ -51,7 +51,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
         const reading = placeReadingOf(input, snapshot, row.place);
         expect(reading).toBeTruthy();
         expect(row.fresh).toEqual({ itemIds: [] });
-        expect(row.visual).toBeDefined();
+        expect(row.visual !== undefined).toBe(row.place === "engineering");
         const refs = new Set(reading?.itemIds);
         for (const id of row.itemIds) {
           const source = [...snapshot.briefing.focus, ...snapshot.briefing.rest].find(

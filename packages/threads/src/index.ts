@@ -5,7 +5,6 @@ export { accessModeOf } from "./access.js";
 export { ThreadEngine } from "./engine.js";
 export {
   createToolOutputRedactor,
-  type JournalOutputRedactor,
   journalOutputRedactor,
   modelOutputRedactor,
   REDACTION_MARKER,

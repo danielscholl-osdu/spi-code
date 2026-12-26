@@ -107,7 +107,7 @@ export function seenSince(
  * The ids in `itemIds` whose items arrived since the baseline, of any tier: absent from it, or
  * reaching an id the acknowledged item did not. Without a baseline nothing can be told new.
  */
-export function freshIds(
+function freshIds(
   baseline: SeenBaseline | undefined,
   itemIds: readonly string[],
   briefing: Pick<WatchBriefing, "focus" | "rest">,

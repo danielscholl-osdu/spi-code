@@ -195,10 +195,6 @@ export class SweepService {
     this.snapshots = createSnapshotStore(db);
   }
 
-  get sweeping(): boolean {
-    return this.running !== undefined;
-  }
-
   get progress(): SweepProgress | undefined {
     return this.progressFeed.latest;
   }

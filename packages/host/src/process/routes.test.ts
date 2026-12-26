@@ -2129,12 +2129,11 @@ describe("inspect.request", () => {
         ),
       ]),
       ...tree
-        .filter((node) => node.id.startsWith("service:") || node.id.startsWith("run:"))
+        .filter((node) => node.id.startsWith("service:"))
         .map((node): [string, string] => ["tree", node.id]),
     ];
     const where = new Set(selections.map(([view]) => view.split(" ")[0]));
     expect([...where].sort()).toEqual(["environment", "flow", "horizon", "repositories", "tree"]);
-    expect(selections.some(([, id]) => id.startsWith("run:"))).toBe(true);
     expect(selections.some(([, id]) => id.startsWith("service:"))).toBe(true);
     expect(selections.some(([, id]) => id.startsWith("theme:"))).toBe(true);
     const port = host(routes());

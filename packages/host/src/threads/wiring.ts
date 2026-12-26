@@ -678,8 +678,6 @@ export function openThreadHost(options: ThreadHostOptions) {
     const reportCardError = (error: unknown) => {
       if (!cardAbort.signal.aborted) options.onCardError?.(error);
     };
-    const reconcileMergeCard = (id: string) =>
-      mergeReconciler.reconcileCard(id).catch(reportCardError);
     let wake = Promise.resolve();
     let phaseReads = Promise.resolve();
     let rolloutReadGeneration = 0;
@@ -803,7 +801,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                       lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
                       latest: options.savedSweep,
                       reconcile: (id) => {
-                        void reconcileMergeCard(id);
+                        void mergeReconciler.reconcileCard(id).catch(reportCardError);
                       },
                       signal: cardAbort.signal,
                     }),
@@ -1201,7 +1199,6 @@ export function openThreadHost(options: ThreadHostOptions) {
         }
       },
       reconcileAll,
-      reconcileMergeCard,
       dispatched: (facts: Facts, reads: SweepReads) => dispatchedTemplateForks(cards, facts, reads),
       remember,
       chip: async (id: string) =>
@@ -1268,11 +1265,6 @@ export function openThreadHost(options: ThreadHostOptions) {
           refreshPhaseSending();
           return deleted;
         });
-      },
-      worktrees: async () => {
-        const git = await options.git();
-        workspaces ??= options.workspaces(git);
-        return workspaces.keptWorktrees(db);
       },
       close: () => {
         clearInterval(settlement);

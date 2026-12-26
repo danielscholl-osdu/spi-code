@@ -111,7 +111,6 @@ describe("Watch projection", () => {
           },
         })),
       );
-      expect(snapshot.tree.find(({ id }) => id === "releases")?.status).toBe(state);
       expect(snapshot.reads).toContainEqual(record);
     },
   );
@@ -139,7 +138,6 @@ describe("Watch projection", () => {
       expect(snapshot.provenance.find(({ path }) => path === "/releases/lines/0")).toMatchObject({
         envelope: { state, inferred: false },
       });
-      expect(snapshot.tree.find(({ id }) => id === "releases")?.status).toBe(state);
     }
   });
 

@@ -112,7 +112,6 @@ describe("file-backed run store", () => {
     ]);
     expect(store.listEvents(run.id, 1).map((event) => event.seq)).toEqual([2]);
     expect(store.appendEvent(run.id, { kind: "text", message: "again" }, later)).toBe(3);
-    expect(store.lastSeq(run.id)).toBe(3);
     expect(store.get("missing")).toBeUndefined();
   }, 120_000);
 
@@ -162,7 +161,6 @@ describe("file-backed run store", () => {
         createdAt: at,
       })),
     );
-    expect(reopened.lastSeq("crash")).toBe(count);
     expect(reopened.appendEvent("crash", { kind: "text" }, later)).toBe(count + 1);
   }, 120_000);
 
@@ -179,7 +177,6 @@ describe("file-backed run store", () => {
     expect(store.listEvents("a", 2).map((event) => event.seq)).toEqual([3]);
     expect(store.listEvents("a", 3)).toEqual([]);
     expect(store.listEvents("b", 0).map((event) => event.seq)).toEqual([1]);
-    expect(store.lastSeq("missing")).toBe(0);
   });
 
   it("rolls back the event and sequence if updating the run fails", () => {
@@ -198,7 +195,11 @@ describe("file-backed run store", () => {
     db.exec("DROP TRIGGER fail_update");
     expect(store.appendEvent("a", { kind: "text" }, later)).toBe(1);
     store.close();
-    expect(open().lastSeq("a")).toBe(1);
+    expect(
+      open()
+        .listEvents("a", 0)
+        .map((event) => event.seq),
+    ).toEqual([1]);
   });
 
   it("rejects unknown runs, duplicate runs and unserializable data without losing sequence", () => {
@@ -222,7 +223,6 @@ describe("file-backed run store", () => {
     const db = inspect();
     expect(() => db.exec("UPDATE run_events SET seq = 2")).toThrow("append-only");
     expect(() => db.exec("DELETE FROM run_events")).toThrow("append-only");
-    expect(store.lastSeq("a")).toBe(1);
   });
 
   it("rejects invalid cursors and limits instead of silently truncating reads", () => {
@@ -275,7 +275,6 @@ describe("file-backed run store", () => {
     expect(() => store.appendEvent("a", { kind: "text" }, later)).toThrow(
       "injected rollback failure",
     );
-    expect(store.lastSeq("a")).toBe(0);
     expect(store.get("a")?.updatedAt).toBe(at);
     db.exec("DROP TRIGGER fail_update");
     expect(store.appendEvent("a", { kind: "text" }, later)).toBe(1);

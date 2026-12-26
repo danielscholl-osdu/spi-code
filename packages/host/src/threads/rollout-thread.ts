@@ -11,7 +11,7 @@ import type { ThreadEngine, ThreadSummary } from "@spi-code/threads";
 
 export const ROLLOUT_SCOPE = "template";
 
-export const rolloutTitle = (sha: string) => `Rollout ${sha.slice(0, 7)}`;
+const rolloutTitle = (sha: string) => `Rollout ${sha.slice(0, 7)}`;
 
 type Engine = Pick<ThreadEngine<unknown>, "list" | "create">;
 

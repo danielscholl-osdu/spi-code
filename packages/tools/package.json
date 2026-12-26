@@ -11,8 +11,5 @@
   },
   "scripts": {
     "build": "tsc -b"
-  },
-  "dependencies": {
-    "@spi-code/contracts": "workspace:*"
   }
 }

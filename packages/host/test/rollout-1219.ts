@@ -582,12 +582,10 @@ export function rolloutHarness(f: Fixture) {
     threadId,
     store,
     engine,
-    saved,
     raiseMerge,
     startMerge,
     merged,
     view: () => required(views.view(threadId, target)),
-    snapshot: () => required(views.snapshot(threadId, target)),
     rows: () => views.rows(),
     board: () => required(f.project(threadId, context.fleet.forks, true, target)[0]),
     setOff: (names: string[]) => {

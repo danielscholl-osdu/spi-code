@@ -476,15 +476,6 @@ export class ThreadRoutes {
         this.failed(request, send, error, "thread_delete_failed");
       }
     },
-    "thread.worktrees": async (request, send) => {
-      send({
-        version: PROTOCOL_VERSION,
-        id: request.id,
-        kind: "response",
-        type: "thread.worktrees.result",
-        payload: { worktrees: await this.open().worktrees() },
-      });
-    },
     "thread.chip": async (request, send) => {
       if (request.type !== "thread.chip") return;
       const { id } = request.payload;

@@ -6,7 +6,7 @@ import { FakeSession } from "../testing/fake-session.js";
 import { allGuides } from "../threads/context/knowledge.js";
 import { buildPermissionGate } from "./permission-gate.js";
 import { spiGuideTool } from "./spi-guide.js";
-import { isSpiReadTool, SPI_RESULT_BYTE_BUDGET } from "./spi-reads.js";
+import { SPI_RESULT_BYTE_BUDGET } from "./spi-reads.js";
 
 async function call(args: object) {
   const { tool } = spiGuideTool();
@@ -43,8 +43,7 @@ describe("spi_guide", () => {
     expect((await call({ id: " Cascade " })).answer.guide).toBe("cascade");
   });
 
-  it("is a read the permission gate passes without asking", () => {
-    expect(isSpiReadTool(spiGuideTool().name)).toBe(true);
+  it("is a Read tool", () => {
     expect(spiGuideTool().tier).toBe("Read");
   });
 

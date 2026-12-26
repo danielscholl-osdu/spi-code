@@ -1,8 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-export const platforms = ["darwin-arm64", "win32-x64"] as const;
-export type ToolPlatform = (typeof platforms)[number];
+export type ToolPlatform = "darwin-arm64" | "win32-x64";
 export interface ToolPin {
   tool: string;
   version: string;

@@ -26,7 +26,12 @@ import {
   type ViewSnapshot,
 } from "@spi-code/contracts";
 import { type ExecOptions, emptyCache, type PhaseStop, RecordingExec } from "@spi-code/core";
-import { type AccessMode, type ThreadDefinition, ThreadEngine } from "@spi-code/threads";
+import {
+  type AccessMode,
+  journalOutputRedactor,
+  type ThreadDefinition,
+  ThreadEngine,
+} from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { appStyle, mixedFixtureInput, recordedRoot } from "../../test/watch/snapshot-fixture.js";
@@ -45,14 +50,21 @@ import { openStore } from "../store/open.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import * as cardOffers from "../tools/card-offers.js";
 import { buildGatedTool } from "../tools/registry.js";
-import { isSpiReadTool, SPI_RESULT_BYTE_BUDGET } from "../tools/spi-reads.js";
+import { SPI_RESULT_BYTE_BUDGET, spiReadTools } from "../tools/spi-reads.js";
 import { projectWatch } from "../watch/project.js";
 import { CopilotThreadAdapter, DRIVE_VISIBLE } from "./adapter.js";
+import { SPI_GUIDE } from "./context/knowledge.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { askingPermission } from "./permissions.js";
 import { RolloutLedger } from "./rollout-thread.js";
 import { ThreadRoutes } from "./routes.js";
 import { openThreadHost } from "./wiring.js";
+
+const spiReads = new Set([
+  SPI_GUIDE,
+  ...spiReadTools(() => undefined, journalOutputRedactor).map(({ name }) => name),
+]);
+const isSpiReadTool = (name: string) => spiReads.has(name);
 
 const sandbox = { kind: "confined", backend: "seatbelt" } as const;
 const WAIT_TIMEOUT_MS = 10_000;

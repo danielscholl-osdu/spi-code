@@ -1,14 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import {
-  SECURITY_RULE_SUBJECT,
-  type SecurityCount,
-  type SecurityLane,
-  type SecurityPane,
-  type SecurityRuleRow,
-  type SecurityWords,
-  type ViewSnapshot,
+import type {
+  SecurityCount,
+  SecurityLane,
+  SecurityPane,
+  SecurityRuleRow,
+  SecurityWords,
+  ViewSnapshot,
 } from "@spi-code/contracts";
 import { areaEnvelopes, NOT_READ, type ReadState, readState } from "./sweep.js";
 
@@ -119,8 +118,6 @@ export function securityState(view: ViewSnapshot): ReadState {
 /** The pane's pointer for spi_evidence; a snapshot with no pane has nothing there. */
 export const securityAt = (view: ViewSnapshot, at?: string) =>
   view.security ? (at ?? "/security") : undefined;
-
-export const ruleSubject = (key: string) => `${SECURITY_RULE_SUBJECT}${key}`;
 
 export function findRule(pane: SecurityPane | undefined, key: string) {
   for (const [index, lane] of (pane?.lanes ?? []).entries()) {

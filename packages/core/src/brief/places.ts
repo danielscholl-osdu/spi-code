@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { AttentionTier } from "../attention.js";
-import { type PlaceVisual, placeVisuals, type VisualSource } from "./place-visuals.js";
+import { type PlaceVisual, rolloutVisual, type VisualSource } from "./place-visuals.js";
 
 type PlaceId = "line" | "environment" | "engineering" | "security";
 interface PlaceRow {
@@ -41,7 +41,7 @@ export function placesOf(input: {
   areas: readonly AreaEnvelope[];
   source: VisualSource;
 }): PlaceRow[] {
-  const visuals = placeVisuals(input.source, input.items);
+  const rollout = rolloutVisual(input.source);
   return (["line", "environment", "engineering", "security"] as const).map((place) => {
     const kind = place === "line" ? "program" : place;
     const reading = input.readings.find(({ anchor }) => anchor.kind === kind)?.content;
@@ -62,7 +62,7 @@ export function placesOf(input: {
       ...(unread.length ? { unread: { areas: unread } } : {}),
       itemIds,
       fresh: { itemIds: [] },
-      ...(visuals[place] ? { visual: visuals[place] } : {}),
+      ...(place === "engineering" && rollout ? { visual: rollout } : {}),
     };
   });
 }

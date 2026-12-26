@@ -788,18 +788,6 @@ export class PrivilegedGit {
     return this.#run(target, ["rev-list", "--count", `${revision(base)}..HEAD`], options);
   }
 
-  async headIsAncestorOf(
-    target: GitTarget,
-    descendant: string,
-    options: GitOptions = {},
-  ): Promise<ExecResult<boolean>> {
-    const head = await this.head(target, options);
-    if (!head.ok) return head;
-    const descendantHead = await this.resolveRef(target, descendant, options);
-    if (!descendantHead.ok) return descendantHead;
-    return this.isAncestor(target, head.data.trim(), descendantHead.data.trim(), options);
-  }
-
   async isAncestor(
     target: GitTarget,
     ancestor: string,
@@ -1002,26 +990,6 @@ export class PrivilegedGit {
     );
   }
 
-  /** Adds a detached worktree at the managed path for the id. */
-  async addWorktree(
-    clone: string,
-    id: string,
-    ref: string,
-    options: GitOptions = {},
-  ): Promise<ExecResult<WorktreeTarget>> {
-    const at = revision(ref);
-    const name = worktreeId(id);
-    const root = join((await this.#getRuntime()).appData, "worktrees");
-    await mkdir(root, { recursive: true, mode: 0o700 });
-    const cwd = join(root, name);
-    const result = await this.#run(
-      { clone },
-      ["worktree", "add", "--detach", "--", cwd, at],
-      options,
-    );
-    return result.ok ? { ok: true, data: { clone, worktree: { id, cwd } } } : result;
-  }
-
   /** Adds a managed worktree with a branch whose config never tracks its starting ref. */
   async addBranchWorktree(
     clone: string,
@@ -1098,11 +1066,6 @@ export class PrivilegedGit {
       ],
       options,
     );
-  }
-
-  /** Porcelain with NUL separators. */
-  async listWorktrees(clone: string, options: GitOptions = {}): Promise<ExecResult<string>> {
-    return this.#run({ clone }, ["worktree", "list", "--porcelain", "-z"], options);
   }
 
   /** A fast-forward push, or the one expected-old-value lease form for an existing branch. */

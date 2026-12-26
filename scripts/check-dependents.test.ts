@@ -38,7 +38,6 @@ it("runs whole every package that depends, directly or not, on a changed one", (
     "apps/window",
     "packages/core",
     "packages/host",
-    "packages/tools",
   ]);
 });
 

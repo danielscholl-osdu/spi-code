@@ -30,7 +30,6 @@ import { projectSecurity } from "./security.js";
 import { type SeenBaseline, seenState } from "./seen.js";
 import { projectServices, projectStations } from "./services.js";
 import { snapshotProvenance } from "./snapshot-provenance.js";
-import { treeOf } from "./tree.js";
 import { projectUpstream } from "./upstream-place.js";
 
 export { appActions } from "./actions.js";
@@ -174,7 +173,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     services: viewed,
     security: projectSecurity(model, input, now),
     upstreamPlace: projectUpstream(model, input, briefing, now),
-    tree: treeOf(input, now),
+    tree: input.context.fleet.forks.map(({ id }) => ({ id: `service:${id}` })),
     reads: [
       ...Object.entries(input.reads).flatMap(([area, records]) =>
         (records ?? []).map((record) =>

@@ -4,7 +4,7 @@
 import { lstat, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { type ExecOptions, type ExecResult, execRedactor } from "@spi-code/core";
+import { type ExecResult, execRedactor } from "@spi-code/core";
 import type { LandingRequest, ThreadLanding } from "@spi-code/threads";
 import type { CloneRemotes, PrivilegedGit } from "./git.js";
 import type { RepositoryScope, Scope, ScopeRemote } from "./registry.js";
@@ -16,13 +16,6 @@ type GitStep =
       readonly operation: "fetch";
       readonly remote: RemoteName;
     };
-
-export type WorkspaceProgress = GitStep &
-  (
-    | { readonly phase: "started" | "completed" }
-    | { readonly phase: "output"; readonly stream: "stdout" | "stderr"; readonly text: string }
-    | { readonly phase: "failed"; readonly error: string }
-  );
 
 export type AskingWorkspace =
   | { readonly kind: "program" }
@@ -58,17 +51,9 @@ export type ThreadWorkspaceResult =
 export type LandingResult =
   | { readonly ok: true; readonly landsIn: ThreadLanding }
   | { readonly ok: false; readonly error: string };
-export type KeptWorktree = {
-  readonly threadId: string;
-  readonly repository: string;
-  readonly branch: string;
-  readonly path: string;
-  readonly reason: string;
-};
 
 interface PrepareOptions {
   readonly signal?: AbortSignal;
-  readonly onProgress?: (event: WorkspaceProgress) => void;
   /** When the repository is being cloned or fetched for a thread, from start to end. */
   readonly onPrepare?: (event: {
     readonly phase: "started" | "finished";
@@ -104,18 +89,14 @@ const redactError = execRedactor({});
 
 async function step<T extends GitStep>(
   job: T,
-  options: PrepareOptions,
-  action: (onOutput: NonNullable<ExecOptions["onOutput"]>) => Promise<void>,
+  action: () => Promise<void>,
 ): Promise<(T & { ok: false; error: string }) | undefined> {
-  options.onProgress?.({ ...job, phase: "started" });
   try {
-    await action((stream, text) => options.onProgress?.({ ...job, phase: "output", stream, text }));
+    await action();
   } catch (error) {
     const message = redactError(error instanceof Error ? error.message : String(error));
-    options.onProgress?.({ ...job, phase: "failed", error: message });
     return { ...job, ok: false, error: message };
   }
-  options.onProgress?.({ ...job, phase: "completed" });
 }
 
 async function exists(directory: string): Promise<boolean> {
@@ -500,23 +481,6 @@ export class ScopeWorkspaces {
     return { branch: stored.branch };
   }
 
-  keptWorktrees(db: DatabaseSync): KeptWorktree[] {
-    this.storage(db);
-    return db
-      .prepare(
-        `SELECT thread_id, repository, branch, path, reason
-           FROM thread_workspaces WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`,
-      )
-      .all()
-      .map((row) => ({
-        threadId: String(row.thread_id),
-        repository: String(row.repository),
-        branch: String(row.branch),
-        path: String(row.path),
-        reason: String(row.reason ?? "The worktree was kept for review."),
-      }));
-  }
-
   private async prepareRepository(
     scope: RepositoryScope,
     directory: string,
@@ -549,8 +513,8 @@ export class ScopeWorkspaces {
   ): Promise<WorkspaceResult> {
     const signal = options.signal ? { signal: options.signal } : {};
     if (!existed) {
-      const failed = await step({ operation: "clone" }, options, (onOutput) =>
-        createClone(this.git, directory, remotes, { ...signal, onOutput }),
+      const failed = await step({ operation: "clone" }, () =>
+        createClone(this.git, directory, remotes, signal),
       );
       if (failed) return failed;
     }
@@ -575,18 +539,17 @@ export class ScopeWorkspaces {
       const url = remotes[remote];
       if (url === undefined) continue;
       let fetched = false;
-      const failed = await step({ operation: "fetch", remote }, options, async (onOutput) => {
-        const gitOptions = { ...signal, onOutput };
+      const failed = await step({ operation: "fetch", remote }, async () => {
         const origin = remote === "origin";
         check(
           await this.git.fetch(
             target,
             { remote, tags: origin, head: origin ? askingRef : upstreamRef },
-            gitOptions,
+            signal,
           ),
         );
         fetched = true;
-        if (origin) check(await this.git.checkoutDetached(target, askingRef, gitOptions));
+        if (origin) check(await this.git.checkoutDetached(target, askingRef, signal));
       });
       if (failed) {
         if (fetched || !existed || options.signal?.aborted) return failed;

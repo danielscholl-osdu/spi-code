@@ -90,7 +90,7 @@ export function latestSweep(
   };
 }
 
-export interface FailedRecords {
+interface FailedRecords {
   readonly read: number;
   readonly retained: readonly { readonly from: string; readonly reads: number }[];
   readonly lost: number;
@@ -180,7 +180,7 @@ export function areaEnvelopes(view: ViewSnapshot, names: readonly AreaName[]) {
 }
 
 /** The provenance at a pointer or its nearest recorded ancestor. */
-export function sourceAt(view: ViewSnapshot, path: string): ValueSource | undefined {
+function sourceAt(view: ViewSnapshot, path: string): ValueSource | undefined {
   for (let at = path; at.length > 0; at = at.slice(0, at.lastIndexOf("/"))) {
     const source = view.provenance.find((entry) => entry.path === at);
     if (source) return source;

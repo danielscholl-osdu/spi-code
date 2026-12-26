@@ -7,7 +7,6 @@ import { EvidenceStateSchema, IdentifierSchema } from "./evidence.js";
 export const SelectionIdSchema = IdentifierSchema;
 export const TreeNodeSchema = z.strictObject({
   id: SelectionIdSchema,
-  status: EvidenceStateSchema,
+  status: EvidenceStateSchema.optional(),
 });
 export const TreeStatusSchema = z.array(TreeNodeSchema);
-export type TreeStatus = z.infer<typeof TreeStatusSchema>;

@@ -46,7 +46,7 @@ import {
   type WorktreeTarget,
 } from "./git.js";
 import { ScopeRegistry } from "./registry.js";
-import { ScopeWorkspaces, type WorkspaceProgress, type WorkspaceResult } from "./workspace.js";
+import { ScopeWorkspaces, type WorkspaceResult } from "./workspace.js";
 
 const faults = vi.hoisted(() => ({
   mkdtemp: undefined as RegExp | undefined,
@@ -189,18 +189,10 @@ async function checkout(git: PrivilegedGit) {
 }
 
 async function linkedWorktree(git: PrivilegedGit, clone: string, id = "thread-1") {
-  const result = await git.addWorktree(clone, id, "HEAD");
+  const result = await git.addBranchWorktree(clone, id, `test/${id}`, "HEAD");
   if (!result.ok) throw new Error(result.error);
   expect(result.data.worktree.cwd).toBe(join(appData, "worktrees", id));
   return result.data;
-}
-
-function progressStates(progress: WorkspaceProgress[]) {
-  return progress.flatMap((event) =>
-    event.phase === "output"
-      ? []
-      : [event.operation === "clone" ? `clone:${event.phase}` : `${event.remote}:${event.phase}`],
-  );
 }
 
 describe("Asking workspace", () => {
@@ -216,16 +208,16 @@ describe("Asking workspace", () => {
   });
 
   it("clones once and fetches both remotes for concurrent threads", async () => {
-    const first: WorkspaceProgress[] = [];
-    const second: WorkspaceProgress[] = [];
     const prepared: [string[], string[]] = [[], []];
-    const service = workspaces();
-    const prepare = (progress: WorkspaceProgress[], log: string[]) =>
+    const git = gitRunner();
+    const clone = vi.spyOn(git, "clone");
+    const fetch = vi.spyOn(git, "fetch");
+    const service = workspaces(git);
+    const prepare = (log: string[]) =>
       service.prepareAsking(scope, {
-        onProgress: (event) => progress.push(event),
         onPrepare: ({ operation, phase }) => log.push(`${operation}:${phase}`),
       });
-    const [a, b] = await Promise.all([prepare(first, prepared[0]), prepare(second, prepared[1])]);
+    const [a, b] = await Promise.all([prepare(prepared[0]), prepare(prepared[1])]);
     const workspace = getClone(a);
     expect(workspace.readOnly).toBe(true);
     expect(getClone(b)).toEqual(workspace);
@@ -235,28 +227,19 @@ describe("Asking workspace", () => {
     expect(await fixtureGit(workspace.cwd, "remote", "get-url", "upstream")).toBe(
       pathToFileURL(upstream).href,
     );
-    expect([progressStates(first), progressStates(second)]).toEqual(
-      expect.arrayContaining([
-        [
-          "clone:started",
-          "clone:completed",
-          "origin:started",
-          "origin:completed",
-          "upstream:started",
-          "upstream:completed",
-        ],
-        ["origin:started", "origin:completed", "upstream:started", "upstream:completed"],
-      ]),
-    );
-    expect([...first, ...second]).toContainEqual(
-      expect.objectContaining({ operation: "clone", phase: "output" }),
-    );
     expect(prepared).toEqual(
       expect.arrayContaining([
         ["clone:started", "clone:finished"],
         ["fetch:started", "fetch:finished"],
       ]),
     );
+    expect(clone).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls.map(([, { remote }]) => remote)).toEqual([
+      "origin",
+      "upstream",
+      "origin",
+      "upstream",
+    ]);
   });
 
   it("follows a renamed default branch and refreshes upstream before a later read", async () => {
@@ -273,18 +256,10 @@ describe("Asking workspace", () => {
 
   it("reports a failed clone with the Git error and cleans up before retry", async () => {
     await rename(origin, `${origin}.offline`);
-    const progress: WorkspaceProgress[] = [];
     const service = workspaces();
-    const result = await service.prepareAsking(scope, {
-      onProgress: (event) => progress.push(event),
-    });
+    const result = await service.prepareAsking(scope);
     expect(result).toMatchObject({ ok: false, operation: "clone", error: /repository|fatal:/i });
     expect(result).not.toHaveProperty("workspace");
-    expect(progress.at(-1)).toEqual({
-      operation: "clone",
-      phase: "failed",
-      error: result.ok ? undefined : result.error,
-    });
     const owner = scope.origin.repo.split("/")[0]?.toLowerCase() ?? "";
     expect(await readdir(join(appData, "repos", owner))).toEqual([]);
 
@@ -296,23 +271,14 @@ describe("Asking workspace", () => {
   it("preserves the checkout as stale on a fetch failure and clears it on recovery", async () => {
     const before = await checkout(gitRunner());
     await rename(upstream, `${upstream}.offline`);
-    const progress: WorkspaceProgress[] = [];
     const service = workspaces();
-    expect(
-      await service.prepareAsking(scope, { onProgress: (event) => progress.push(event) }),
-    ).toMatchObject({
+    expect(await service.prepareAsking(scope)).toMatchObject({
       ok: true,
       workspace: {
         ...before,
         fetchError: { operation: "fetch", remote: "upstream", error: /repository|fatal:/i },
       },
     });
-    expect(progressStates(progress)).toEqual([
-      "origin:started",
-      "origin:completed",
-      "upstream:started",
-      "upstream:failed",
-    ]);
     await rename(`${upstream}.offline`, upstream);
     expect(getClone(await service.prepareAsking(scope))).toEqual(before);
   });
@@ -496,13 +462,6 @@ describe("thread worktrees", () => {
       expect(rollback).not.toHaveBeenCalled();
       expect(await readFile(join(path, "local-only.txt"), "utf8")).toBe("local");
       expect(await fixtureGit(path, "branch", "--show-current")).toBe("spi/delete-ignored");
-      expect(service.keptWorktrees(db)).toEqual([
-        expect.objectContaining({
-          threadId: "delete-ignored",
-          branch: "spi/delete-ignored",
-          path,
-        }),
-      ]);
       expect((await lstat(path)).isDirectory()).toBe(true);
       expect(
         db
@@ -695,11 +654,10 @@ describe("privileged Git", () => {
     await markerScript(hook, marker);
 
     await linkedWorktree(git, workspace.cwd);
+    expect(await fixtureGit(workspace.cwd, "worktree", "list", "--porcelain", "-z")).toMatch(
+      /\0worktree [^\0]*thread-1\0/u,
+    );
     expect(await readdir(root)).not.toContain(basename(marker));
-    expect(await git.listWorktrees(workspace.cwd)).toMatchObject({
-      ok: true,
-      data: expect.stringMatching(/\0worktree [^\0]*thread-1\0/u),
-    });
   });
 
   it("refuses hostile clone config before Git can run a configured program", async () => {
@@ -792,6 +750,7 @@ describe("privileged Git", () => {
     const target = await linkedWorktree(git, workspace.cwd);
     const script = join(root, "program.sh");
     const marker = join(root, "commondir-ran");
+    await fixtureGit(target.worktree.cwd, "checkout", "--detach");
     await markerScript(script, marker);
     const hostile = join(root, "hostile");
     await fixtureGit(root, "clone", "--no-local", origin, hostile);
@@ -1837,7 +1796,7 @@ exec ${shellQuote(realGit.trim())} "$@"
       [
         `worktree at ${name}`,
         ref,
-        (git: PrivilegedGit) => git.addWorktree(target.clone, "t", name),
+        (git: PrivilegedGit) => git.addBranchWorktree(target.clone, "t", "t", name),
       ],
       [
         `push of ${name}`,
@@ -1862,7 +1821,7 @@ exec ${shellQuote(realGit.trim())} "$@"
     ...["..", "a/b", ""].map((name) => [
       `worktree id ${name}`,
       id,
-      (git: PrivilegedGit) => git.addWorktree(target.clone, name, "HEAD"),
+      (git: PrivilegedGit) => git.addBranchWorktree(target.clone, name, "t", "HEAD"),
     ]),
     ...[
       "",
@@ -1955,7 +1914,6 @@ exec ${shellQuote(realGit.trim())} "$@"
         "add",
         "addBranchWorktree",
         "addRemote",
-        "addWorktree",
         "ahead",
         "blob",
         "changedPaths",
@@ -1970,9 +1928,7 @@ exec ${shellQuote(realGit.trim())} "$@"
         "fetch",
         "hashFiles",
         "head",
-        "headIsAncestorOf",
         "isAncestor",
-        "listWorktrees",
         "numstat",
         "push",
         "remoteHead",

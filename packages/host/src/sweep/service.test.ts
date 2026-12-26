@@ -897,6 +897,12 @@ it.each([false, true])(
 it("does not report intentional stop cancellation from a background sweep", async () => {
   const onError = vi.fn();
   let blocked = false;
+  const runText = vi.fn<Exec["runText"]>(
+    (_cmd, _args, options) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+      }),
+  );
   const first = service(
     [
       {
@@ -912,17 +918,14 @@ it("does not report intentional stop cancellation from a background sweep", asyn
       intervalMs: 100,
       exec: {
         ...exec,
-        runText: (_cmd, _args, options) =>
-          new Promise((_resolve, reject) => {
-            options?.signal?.addEventListener("abort", () => reject(options.signal?.reason));
-          }),
+        runText,
       },
     },
   );
   await first.start();
   blocked = true;
   await vi.advanceTimersByTimeAsync(100);
-  expect(first.sweeping).toBe(true);
+  expect(runText).toHaveBeenCalledOnce();
   await first.stop();
   expect(onError).not.toHaveBeenCalled();
   expect(budgets()).toHaveLength(2);

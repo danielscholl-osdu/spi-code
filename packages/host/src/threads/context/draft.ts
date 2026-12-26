@@ -14,7 +14,7 @@ import { readPlace } from "./places.js";
 import type { SpiRedactor } from "./redaction.js";
 import type { LatestSweep } from "./sweep.js";
 
-export const MAX_CHIPS = 8;
+const MAX_CHIPS = 8;
 export const CHIP_ATTACHMENT_PREFIX = "context:";
 
 const refuse = (reason: string): Refusal => ({ ok: false, reason });
@@ -33,27 +33,6 @@ export async function chipFromSweep(
   const answer = await sweep.inspect(id);
   if (!answer) return refuse(`Nothing in the latest sweep has the id ${id}.`);
   return packChip(answer, at, redactor);
-}
-
-export function refreshChip(
-  latest: LatestSweep,
-  chip: PackedChip,
-  redactor: SpiRedactor,
-): Promise<ChipOutcome> {
-  return chipFromSweep(latest, chip.id, redactor);
-}
-
-/** A chip already on the draft is replaced in place; a ninth is refused. */
-export function addChip(
-  chips: readonly PackedChip[],
-  chip: PackedChip,
-): { readonly ok: true; readonly chips: readonly PackedChip[] } | Refusal {
-  const at = chips.findIndex(({ id }) => id === chip.id);
-  if (at >= 0)
-    return { ok: true, chips: chips.map((entry, index) => (index === at ? chip : entry)) };
-  if (chips.length >= MAX_CHIPS)
-    return refuse(`A message carries at most ${MAX_CHIPS} context chips.`);
-  return { ok: true, chips: [...chips, chip] };
 }
 
 /** What a sent message keeps: each chip's payload as it was packed, never re-read. */

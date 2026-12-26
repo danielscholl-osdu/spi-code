@@ -147,7 +147,6 @@ export function settleBriefing(
       facts: input.facts,
       reads: input.envelopeReads ?? input.reads,
       context: input.context,
-      cards: horizon.cards,
     },
   });
   const verdict = briefingVerdict({

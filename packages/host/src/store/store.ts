@@ -38,7 +38,6 @@ export interface RunStore {
   get(id: string): RunRecord | undefined;
   appendEvent(id: string, event: AppendRunEvent, at: string): number;
   listEvents(id: string, cursor: number, limit?: number): RunEventRecord[];
-  lastSeq(id: string): number;
   close(): void;
 }
 
@@ -153,9 +152,6 @@ export function createRunStore(db: DatabaseSync): Omit<RunStore, "close"> {
         data: row.data_json === null ? null : JSON.parse(row.data_json),
         createdAt: row.created_at,
       }));
-    },
-    lastSeq(id) {
-      return Number(highestSeq.get(id)?.seq);
     },
   };
 }

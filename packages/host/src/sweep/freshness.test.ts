@@ -322,7 +322,6 @@ async function fiveSweeps(exec: Exec, name: string) {
     expect(instance.latest()?.areas.map(({ area, envelope }) => [area, envelope.state])).toEqual(
       AREAS.map((area) => [area, "fresh"]),
     );
-    expect(instance.latest()?.tree.find(({ id }) => id === "environment")?.status).toBe("fresh");
     if (sweep) {
       for (const area of ["runs", "lifecycle", "details", "template"]) {
         expect(
