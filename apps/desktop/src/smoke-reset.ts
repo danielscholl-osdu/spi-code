@@ -78,16 +78,19 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
         readFileSync(join(dirname(fixturePath), "generated", "reset", `${name}.json`), "utf8"),
       ),
     );
+  const assertNoRawTime = async (selector: string, what: string) =>
+    assert.equal(
+      await window.webContents.executeJavaScript(
+        `${RAW_TIME}.test(document.querySelector(${JSON.stringify(selector)}).textContent)`,
+      ),
+      false,
+      `${what} draws no raw time`,
+    );
   window.setContentSize(1440, 800);
   for (const { name, drawn } of TODAY) {
     await showToday(context, read(name), "#today", "light", 1440);
     await rendered(drawn);
-    const raw = `${RAW_TIME}.test(document.querySelector(".today").textContent)`;
-    assert.equal(
-      await window.webContents.executeJavaScript(raw),
-      false,
-      `Today ${name} draws no raw time`,
-    );
+    await assertNoRawTime(".today", `Today ${name}`);
     if (name === "stuck") {
       await window.webContents.executeJavaScript(
         `document.querySelector('${ROW} .yours-what .row-card-trigger')?.click()`,
@@ -97,11 +100,7 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
         `${card}?.textContent.includes("Fix the cause in teardown, step spi down, then re-dispatch Reset.") &&
           !${card}.textContent.includes("with nothing running")`,
       );
-      assert.equal(
-        await window.webContents.executeJavaScript(raw),
-        false,
-        "Today's held row and its card draw no raw time",
-      );
+      await assertNoRawTime(".today", "Today's held row and its card");
     }
     await captureTodayFrame(context, join(output, `today-reset-${name}-1440-light.png`));
   }
@@ -115,13 +114,7 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
     );
     await rendered(place);
     const frame = (await window.webContents.capturePage()).toPNG();
-    assert.equal(
-      await window.webContents.executeJavaScript(
-        `${RAW_TIME}.test(document.querySelector(".environment").textContent)`,
-      ),
-      false,
-      `Environment ${name} draws no raw time`,
-    );
+    await assertNoRawTime(".environment", `Environment ${name}`);
     writeFileSync(join(output, `${shot}-1440-light.png`), frame);
   }
   for (const width of [1440, 752])
@@ -129,13 +122,7 @@ export async function captureResets(context: TodayCaptureContext, fixturePath: s
       window.setContentSize(width, 800);
       await showToday(context, read("unread"), "#today/stack", appearance, width);
       await rendered(HELD);
-      assert.equal(
-        await window.webContents.executeJavaScript(
-          `${RAW_TIME}.test(document.querySelector(".environment").textContent)`,
-        ),
-        false,
-        `Stack in maintenance at ${width} draws no raw time`,
-      );
+      await assertNoRawTime(".environment", `Stack in maintenance at ${width}`);
       await captureTodayFrame(
         context,
         join(output, `stack-maintenance-${width}-${appearance}.png`),
