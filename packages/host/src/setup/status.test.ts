@@ -187,12 +187,13 @@ const gitlab = (error: string, token = "✓ Token found in operating system keyr
   X could not authenticate to one or more of the configured GitLab instances.
 `;
 const called = (error: string) => gitlab(`API call failed: ${error}`);
-/** What `api --include` prints: gh pkg/cmd/api/api.go v2.40.0 and v2.108.0, glab commands/api/api.go
- * v1.37.0 and internal/commands/api/api.go v1.140.0. */
+/** What `gh api --include` prints: pkg/cmd/api/api.go v2.40.0 and v2.108.0. */
 const answer = (status: string, stderr = "", body = ""): Said => ({
   stdout: `HTTP/2.0 ${status}\nReport-To: {"group":"401"}\r\n\r\n${body}`,
   ...(stderr ? { stderr: `${stderr}\n`, exit: 1 } : {}),
 });
+/** What `glab api` prints: commands/api/api.go v1.37.0 to internal/commands/api/api.go v1.140.0. */
+const glabError = (line: string): Said => ({ stderr: `glab: ${line}\n`, exit: 1 });
 /** gh pkg/cmd/auth/status/status.go v2.39.2: the login line follows a failed check too. */
 const oldGh = (failed = "", login = "") => `github.com
 ${failed}  ✓ Logged in to github.com as ${login} (keyring)
@@ -388,6 +389,19 @@ const ghRows: [string, Script, Expected][] = [
     },
     { state: "scope-missing" },
   ],
+  ...[
+    ["timed out for", timedOutAccount(true)],
+    ["was accepted for", fixture("gh-status-ok.txt")],
+  ].map(([end, text = ""]): [string, Script, Expected] => [
+    `no reason given, then a second status that ${end} another account`,
+    {
+      status: { stderr: NO_REASON, exit: 1 },
+      user: answer("200 OK"),
+      // biome-ignore lint/suspicious/noThenProperty: a script's second answer, never awaited
+      then: { stderr: text.replace("octocat", "hubot"), exit: 1 },
+    },
+    failed("the account changed during the check"),
+  ]),
   ["accepted by gh 2.39", { status: { stdout: oldGh("", "octocat") } }, READY],
   [
     "the login line gh 2.39 prints after a 403",
@@ -444,7 +458,7 @@ const ghRows: [string, Script, Expected][] = [
   ],
 ];
 
-const PAT = answer("200 OK", "", fixture("glab-pat-self.json"));
+const PAT: Said = { stdout: fixture("glab-pat-self.json") };
 const glabRows: [string, Script, Expected][] = [
   ["accepted", { status: GLAB_OK, scopes: PAT }, READY],
   ["a 401", { status: { stderr: fixture("glab-status-rejected.txt"), exit: 1 } }, OUT],
@@ -524,7 +538,7 @@ const glabRows: [string, Script, Expected][] = [
     "output that cannot be parsed, then a 401",
     {
       status: { stderr: "opaque\n", exit: 1 },
-      user: answer("401 Unauthorized", "glab: 401 Unauthorized (HTTP 401)"),
+      user: glabError("401 Unauthorized (HTTP 401)"),
     },
     OUT,
   ],
@@ -532,7 +546,7 @@ const glabRows: [string, Script, Expected][] = [
     "output that cannot be parsed, then a 403 whose message holds a 401",
     {
       status: { stderr: "opaque\n", exit: 1 },
-      user: answer("403 Forbidden", "glab: Request ID: 401-a (HTTP 403)"),
+      user: glabError("Request ID: 401-a (HTTP 403)"),
     },
     failed("community.opengroup.org answered HTTP 403"),
   ],
@@ -558,6 +572,18 @@ const glabRows: [string, Script, Expected][] = [
     { status: { stderr: called(`GET ${USER_URL}: 403 ${message}`), exit: 1 } },
     failed("community.opengroup.org answered HTTP 403"),
   ]),
+  [
+    "a 403 page that shows a no-token line",
+    {
+      status: {
+        stderr: called(
+          `GET ${USER_URL}: 403 failed to parse unknown error format: <pre>\n  ! No token provided\n</pre>`,
+        ),
+        exit: 1,
+      },
+    },
+    failed("community.opengroup.org answered HTTP 403"),
+  ],
   [
     "a 403 page that shows a login line, from glab 1.37",
     {
@@ -621,21 +647,15 @@ const glabRows: [string, Script, Expected][] = [
   ],
 ];
 const scopeRows: [string, Said, Expected][] = [
-  ["a 401", answer("401 Unauthorized", "glab: 401 Unauthorized (HTTP 401)"), OUT],
-  ["a 404", answer("404 Not Found", "glab: 404 Not Found (HTTP 404)"), OUT],
-  [
-    "a 429",
-    answer("429 Too Many Requests", "glab: HTTP 429"),
-    failed("community.opengroup.org answered HTTP 429"),
-  ],
-  [
-    "a 502",
-    answer("502 Bad Gateway", "glab: HTTP 502"),
-    failed("community.opengroup.org answered HTTP 502"),
-  ],
+  ["a 401", glabError("401 Unauthorized (HTTP 401)"), OUT],
+  // A revoked token's answer holds no message for glab to print.
+  ["a 401 with no message", glabError("HTTP 401"), OUT],
+  ["a 404", glabError("404 Not Found (HTTP 404)"), OUT],
+  ["a 429", glabError("HTTP 429"), failed("community.opengroup.org answered HTTP 429")],
+  ["a 502", glabError("HTTP 502"), failed("community.opengroup.org answered HTTP 502")],
   [
     "a 502 whose message holds a 401",
-    answer("502 Bad Gateway", "glab: Request ID: 401-a (HTTP 502)"),
+    glabError("Request ID: 401-a (HTTP 502)"),
     failed("community.opengroup.org answered HTTP 502"),
   ],
   [
@@ -747,7 +767,7 @@ esac
     expect(calls()).toEqual([
       "auth status --hostname github.com",
       "auth status --hostname community.opengroup.org",
-      "api personal_access_tokens/self --hostname community.opengroup.org --include",
+      "api personal_access_tokens/self --hostname community.opengroup.org",
     ]);
   });
 
@@ -757,6 +777,16 @@ esac
       "no reason, then no answer",
       { status: { stderr: NO_REASON, exit: 1 }, user: { exit: "killed" } },
       "octocat",
+    ],
+    [
+      "a second status for another account",
+      {
+        status: { stderr: NO_REASON, exit: 1 },
+        user: answer("200 OK"),
+        // biome-ignore lint/suspicious/noThenProperty: a script's second answer, never awaited
+        then: { stderr: timedOutAccount(true).replace("octocat", "hubot"), exit: 1 },
+      },
+      "hubot",
     ],
     ["gh killed", { status: { exit: "killed" } }, undefined],
     [

@@ -571,7 +571,8 @@ export async function recordSweep(options: RecordOptions): Promise<{
   const exec = new RecordingExec(
     fence(runner, check, refused),
     (jsonl) => {
-      const line = jsonl.replace(/\n$/, "");
+      // gh's sign-in request prints every response header.
+      const line = jsonl.replace(/\n$/, "").replace(/(set-cookie: )[^"\\]*/gi, "$1<redacted>");
       const emails = scrubEmails(line);
       if (emails !== line) counts.emails++;
       const jwts = scrubJwts(emails);

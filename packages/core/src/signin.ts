@@ -41,18 +41,18 @@ async function ask(
   return unchecked(tool, /timed out/i.test(result.error) ? `${tool} timed out` : `${tool} did not finish`);
 }
 
-/** The status of the forge's own answer, which `api --include` prints first. */
-function answered({ stdout }: Said): number | undefined {
-  return Number(/^HTTP\/\S+ (\d{3})\b/.exec(stdout)?.[1]) || undefined;
+// Where each tool puts a status of its own: gh's first line with --include, the end of glab's error
+// line, and the start of an error in auth status output. Any other number is the server's text.
+const STATUS =
+  /^\s*(?:HTTP(?:\/\S+)?|glab: (?:[\s\S]*\()?HTTP(?= \d{3}\)?$)|GET \S+:|(?:Get "[^"]*": )?oauth2: cannot fetch token:) (\d{3})\b/m;
+
+function statusIn(said: string): number | undefined {
+  return Number(STATUS.exec(said)?.[1]) || undefined;
 }
 
-// Where each tool puts the status in an error of its own. What follows it is the server's text.
-const ERROR_STATUS = /^\s*(?:HTTP|GET \S+:|(?:Get "[^"]*": )?oauth2: cannot fetch token:) (\d{3})\b/;
-
 /** Judges the error a tool gave for a request it made with the account's token. */
-function failure(
-  tool: Tool, said: string, status = Number(ERROR_STATUS.exec(said)?.[1]) || undefined,
-): SigninCheck {
+function failure(tool: Tool, said: string): SigninCheck {
+  const status = statusIn(said);
   const host = HOSTS[tool];
   if (status === 401) return SIGNED_OUT;
   if (status !== undefined) return unchecked(tool, `${host} answered HTTP ${status}`);
@@ -67,9 +67,9 @@ function failure(
 
 /** Settles a status output that names no reason, by the HTTP status of one current-user request. */
 async function currentUser(exec: Exec, tool: Tool, options?: SigninOptions): Promise<SigninCheck> {
-  const said = await ask(
-    exec, tool, ["api", "user", "--hostname", HOSTS[tool], "--silent", "--include"], options,
-  );
+  // glab gets no --include, which prints GitLab's session cookie.
+  const args = ["api", "user", "--hostname", HOSTS[tool], "--silent", ...(tool === "gh" ? ["--include"] : [])];
+  const said = await ask(exec, tool, args, options);
   if ("state" in said) return said;
   if (said.exit === 0) {
     const scopes = /^x-oauth-scopes:(.*)$/im.exec(said.stdout)?.[1]
@@ -79,7 +79,7 @@ async function currentUser(exec: Exec, tool: Tool, options?: SigninOptions): Pro
   // gh exits 4 when it has no login to send. Its text will not do: gh also names `gh auth login`
   // in a warning about a token it can read but not renew.
   if (tool === "gh" && said.exit === 4) return SIGNED_OUT;
-  return failure(tool, said.stderr, answered(said));
+  return failure(tool, `${said.stdout}\n${said.stderr}`);
 }
 
 const GH_ACCOUNT =
@@ -136,9 +136,10 @@ export async function checkGhSignin(exec: Exec): Promise<GhSigninCheck> {
   if (user.state !== "accepted") return { ...user, account };
   // Only the status text shows the kind of token, and it does once the check passes.
   const again = await status();
-  if (again.check && again.check.state !== "unchecked") return { ...again.check, account: again.account };
-  // An account switched between the two leaves open which one the request was made for.
-  return { ...user, account: (again.account ?? account) === account ? account : undefined };
+  if (again.account !== undefined && again.account !== account) {
+    return { ...unchecked("gh", "the account changed during the check"), account: again.account };
+  }
+  return { ...(again.check && again.check.state !== "unchecked" ? again.check : user), account };
 }
 
 // glab's own lines, each matched at its place, since a server's text can hold the same words.
@@ -153,9 +154,12 @@ function readGlabStatus({ exit, stdout, stderr }: Said): SigninCheck | undefined
   const text = `${stdout}\n${stderr}`;
   const error = GLAB_ERROR.exec(text);
   if (!error && exit === 0 && /^\W*Logged in to /m.test(text)) return { state: "accepted" };
-  if (GLAB_NO_TOKEN.test(text)) return SIGNED_OUT;
   if (error?.[1]) return unchecked("glab", "glab could not read its stored token");
-  if (error) return failure("glab", error[2] ?? "");
+  // After an error with a status the text can be the server's. Without one no server answered, as
+  // when glab has no token and is offline.
+  const said = error?.[2] ?? "";
+  if (statusIn(said) === undefined && GLAB_NO_TOKEN.test(text)) return SIGNED_OUT;
+  if (error) return failure("glab", said);
   // glab wraps its error box, so a phrase can break across lines.
   return GLAB_NO_ACCOUNT.test(text.replace(/\s+/g, " ")) ? SIGNED_OUT : undefined;
 }
@@ -170,18 +174,15 @@ const tokenSchema = z.object({ scopes: z.array(z.string()) });
 
 /** The scopes GitLab says the token holds. A refusal other than 429 counts as signed out. */
 export async function checkGlabScopes(exec: Exec, options?: SigninOptions): Promise<SigninCheck> {
-  const said = await ask(
-    exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab, "--include"], options,
-  );
+  const said = await ask(exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab], options);
   if ("state" in said) return said;
   if (said.exit !== 0) {
-    const status = answered(said);
+    const status = statusIn(said.stderr);
     const refused = status !== undefined && status >= 400 && status < 500 && status !== 429;
-    return refused ? SIGNED_OUT : failure("glab", said.stderr, status);
+    return refused ? SIGNED_OUT : failure("glab", said.stderr);
   }
   try {
-    const body = said.stdout.replace(/^HTTP\/[\s\S]*?\n\r?\n/, "");
-    const { scopes } = tokenSchema.parse(JSON.parse(body.slice(body.indexOf("{"))));
+    const { scopes } = tokenSchema.parse(JSON.parse(said.stdout.slice(said.stdout.indexOf("{"))));
     return { state: "accepted", scopes };
   } catch {
     return unchecked("glab", `${HOSTS.glab} sent an answer that could not be read`);

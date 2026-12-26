@@ -213,6 +213,21 @@ describe("recordSweep", () => {
     expect(naming(open.entries, CORE_LIB_REPO).length).toBeGreaterThan(0);
   });
 
+  it("holds no response header of a glab request, nor a cookie in one of gh's", async () => {
+    const headers =
+      "HTTP/2.0 200 OK\nSet-Cookie: _session=planted; path=/; secure\r\nX-Oauth-Scopes: repo\r\n\r\n";
+    const { entries, log } = await record(visibility(), ({ args }) =>
+      args[0] === "api" && args[1] === "user"
+        ? { stdout: args.includes("--include") ? headers : "", stderr: "", exit: 0 }
+        : undefined,
+    );
+    const asked = (cmd: string) =>
+      entries.filter((e) => e.cmd === cmd && e.args.includes("--silent")).map((e) => e.stdout);
+    expect(asked("glab")).toEqual([""]);
+    expect(asked("gh")).toEqual([headers.replace(/_session.*secure/, "<redacted>")]);
+    expect(log).not.toContain("planted");
+  });
+
   it("fences a GitLab project that is not public and records the refusal", async () => {
     const open = await record(visibility({ github: [CORE_LIB_REPO] }));
     const project = open.calls
