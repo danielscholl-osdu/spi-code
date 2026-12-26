@@ -4,6 +4,9 @@
 import { ActionItemSchema, type ActionItem as AppAction } from "@spi-code/contracts";
 import type { ActionItem } from "@spi-code/core";
 
+/** An inspect answer only lists actions; Copilot reads this beside each one. */
+const LISTED_ONLY = "this answer does not run actions";
+
 export function appActions(items: readonly ActionItem[]): AppAction[] {
   const reserved = new Set(items.map((item) => item.type));
   const assigned = new Set<string>();
@@ -32,7 +35,7 @@ export function appActions(items: readonly ActionItem[]): AppAction[] {
     return ActionItemSchema.parse({
       id,
       label: item.label,
-      disabledReason: "writes arrive at M4",
+      disabledReason: LISTED_ONLY,
       ...(reason === undefined ? {} : { eligibilityReason: reason }),
     });
   });

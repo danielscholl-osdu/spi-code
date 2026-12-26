@@ -49,7 +49,7 @@ const inspect = {
     {
       id: "rerun",
       label: "Re-run when deployable",
-      disabledReason: "writes arrive at M4",
+      disabledReason: "this answer does not run actions",
       eligibilityReason: "environment is not deployable",
     },
   ],

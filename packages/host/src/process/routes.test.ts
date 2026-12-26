@@ -1712,9 +1712,11 @@ describe("inspect.request", () => {
     expect(result.provenance).toEqual([]);
     expect(result.approval).toBeNull();
     expect(result.actions.length).toBeGreaterThan(0);
-    expect(result.actions.every((action) => action.disabledReason === "writes arrive at M4")).toBe(
-      true,
-    );
+    expect(
+      result.actions.every(
+        (action) => action.disabledReason === "this answer does not run actions",
+      ),
+    ).toBe(true);
     expect(result.related.some((row) => row.state.startsWith("Forks"))).toBe(true);
     expect(result.related.some((row) => row.state === "Lanes")).toBe(true);
     expect(calls).toBe(0);
@@ -1753,7 +1755,9 @@ describe("inspect.request", () => {
       expect(result.provenance).toEqual([]);
       expect(result.approval).toBeNull();
       expect(result.actions.length).toBeGreaterThan(0);
-      expect(result.actions.every((a) => a.disabledReason === "writes arrive at M4")).toBe(true);
+      expect(
+        result.actions.every((a) => a.disabledReason === "this answer does not run actions"),
+      ).toBe(true);
       expect(result.related).toContainEqual({
         text: "Back to the upstream plan",
         state: "",
@@ -2044,7 +2048,7 @@ describe("inspect.request", () => {
       expect(result.actions.map((action) => action.label)).toEqual(labels);
       expect(result.actions.length).toBe(labels.length);
       for (const action of result.actions) {
-        expect(action.disabledReason).toBe("writes arrive at M4");
+        expect(action.disabledReason).toBe("this answer does not run actions");
       }
       expect(result.approval).toEqual(
         approval ? { id: item.id, state: "pending", reason: approval } : null,
@@ -2099,7 +2103,9 @@ describe("inspect.request", () => {
     }
     const actions = results.flatMap((result) => result.actions);
     expect(actions.length).toBeGreaterThan(0);
-    expect(actions.every((action) => action.disabledReason === "writes arrive at M4")).toBe(true);
+    expect(
+      actions.every((action) => action.disabledReason === "this answer does not run actions"),
+    ).toBe(true);
     expect(replies.find((m) => m.id === "inspect-missing")).toMatchObject({
       type: "error",
       payload: { code: "not_found" },

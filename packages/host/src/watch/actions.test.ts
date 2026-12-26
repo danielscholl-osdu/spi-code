@@ -15,11 +15,11 @@ describe("read-only app actions", () => {
     ];
     const before = structuredClone(items);
     expect(appActions(items)).toEqual([
-      { id: "merge", label: "Merge", disabledReason: "writes arrive at M4" },
+      { id: "merge", label: "Merge", disabledReason: "this answer does not run actions" },
       {
         id: "rerun",
         label: "Re-run",
-        disabledReason: "writes arrive at M4",
+        disabledReason: "this answer does not run actions",
         eligibilityReason: "Stack is held",
       },
     ]);
@@ -37,7 +37,7 @@ describe("read-only app actions", () => {
     expect(appActions([offer])).toEqual([
       expect.objectContaining({
         label: "Re-run when deployable",
-        disabledReason: "writes arrive at M4",
+        disabledReason: "this answer does not run actions",
         eligibilityReason: "SPI Code has no durable ops here",
       }),
     ]);
@@ -52,10 +52,10 @@ describe("read-only app actions", () => {
       {
         id: "x",
         label: "X",
-        disabledReason: "writes arrive at M4",
+        disabledReason: "this answer does not run actions",
         eligibilityReason: "Stack held; pendingLabel exceeds 40 characters",
       },
-      { id: "y", label: "Y", disabledReason: "writes arrive at M4" },
+      { id: "y", label: "Y", disabledReason: "this answer does not run actions" },
     ]);
     expect(items[0]?.pendingLabel).toHaveLength(41);
     expect(appActions([{ type: "x", label: "X", pendingLabel: "a".repeat(40) }])).toHaveLength(1);
