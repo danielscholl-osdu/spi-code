@@ -45,6 +45,7 @@ import {
   SyncTemplateReconciler,
 } from "../cards/sync-template-reconcile.js";
 import { syncTemplateSender } from "../cards/sync-template-send.js";
+import { occupiedLanes } from "../cards/template-admission.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
@@ -779,29 +780,25 @@ export function openThreadHost(options: ThreadHostOptions) {
                 signal: cardAbort.signal,
               }),
             },
-            ...(options.env.SPI_CODE_ROLLOUT !== "0"
-              ? [
-                  {
-                    description: mergePrDescription,
-                    enabled: () => options.env.SPI_CODE_ROLLOUT !== "0",
-                    bind: (
-                      request: Parameters<typeof mergePrTool>[2],
-                      fork: Parameters<typeof mergePrTool>[1],
-                    ) => mergePrTool({ cards, latest: options.savedSweep }, fork, request),
-                    execute: mergePrSender({
-                      ...phaseAdmission,
-                      cards,
-                      exec: cardExec,
-                      lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
-                      latest: options.savedSweep,
-                      reconcile: (id) => {
-                        void mergeReconciler.reconcileCard(id).catch(reportCardError);
-                      },
-                      signal: cardAbort.signal,
-                    }),
-                  },
-                ]
-              : []),
+            {
+              description: mergePrDescription,
+              enabled: () => options.env.SPI_CODE_ROLLOUT !== "0",
+              bind: (
+                request: Parameters<typeof mergePrTool>[2],
+                fork: Parameters<typeof mergePrTool>[1],
+              ) => mergePrTool({ cards, latest: options.savedSweep }, fork, request),
+              execute: mergePrSender({
+                ...phaseAdmission,
+                cards,
+                exec: cardExec,
+                lanes: () => admissionLanes(options.savedSweep()?.actionEvidence),
+                latest: options.savedSweep,
+                reconcile: (id) => {
+                  void mergeReconciler.reconcileCard(id).catch(reportCardError);
+                },
+                signal: cardAbort.signal,
+              }),
+            },
           ]
         : [],
     );
@@ -1123,15 +1120,18 @@ export function openThreadHost(options: ThreadHostOptions) {
         const { load } = admissionLanes(sweep);
         let laneRoom: RolloutBoard["laneRoom"] = "not read";
         if (load && !load.unread) {
-          const occupied = new Set([
-            ...load.inflight.map(({ repo }) => repo.toLowerCase()),
-            ...(load.claims ?? []).map(({ repo }) => repo.toLowerCase()),
-            ...cards.laneCharges(),
-          ]);
-          laneRoom =
-            load.cap === null
-              ? "no lane cap set"
-              : { available: Math.max(0, load.cap - occupied.size), cap: load.cap };
+          const { cap } = load;
+          try {
+            laneRoom =
+              cap === null
+                ? "no lane cap set"
+                : {
+                    available: Math.max(0, cap - occupiedLanes(load, { cards, ...phaseAdmission })),
+                    cap,
+                  };
+          } catch (error) {
+            console.error("Could not count the rollout board's lanes.", error);
+          }
         }
         const liveRepos = new Set(
           forks.filter(({ repo }) => cards.liveCard(repo)).map(({ repo }) => repo.toLowerCase()),

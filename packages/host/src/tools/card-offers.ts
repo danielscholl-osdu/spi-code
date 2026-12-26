@@ -25,7 +25,8 @@ export function registerCardTools(
   cards: Pick<CardStore, "register" | "hasExecutor">,
   registrations: readonly CardToolRegistration[],
 ) {
-  for (const { description, execute } of registrations) cards.register(description.name, execute);
+  for (const { description, enabled, execute } of registrations)
+    if (enabled()) cards.register(description.name, execute);
 
   const resolveFork: ResolveCardFork = (name) => {
     const forks = scopes.fleetForks().filter(({ repo }) => !nonForkRepos.has(repo.toLowerCase()));

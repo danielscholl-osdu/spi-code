@@ -34,6 +34,9 @@ const signedIn = readFileSync(
 const syncRepo = "Azure/osdu-spi-search";
 const headSha = "a".repeat(40);
 const mergeSha = "b".repeat(40);
+const accountId = 26447046;
+const runId = 50184710980;
+const runUrl = `https://github.com/${syncRepo}/actions/runs/${runId}`;
 const writes: string[] = [];
 let directory: string;
 let dispose: (() => Promise<void>) | undefined;
@@ -76,7 +79,10 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true });
 });
 
-function fakeGh(before?: (args: string[], opts?: ExecOptions) => Promise<void>): Exec {
+function fakeGh(
+  before?: (args: string[], opts?: ExecOptions) => Promise<void>,
+  dispatched = "",
+): Exec {
   const graph = structuredClone(captured.fork);
   for (const pr of graph.data.repository.pullRequests.nodes)
     pr.headRef.target.file.object.text = graph.data.repository.marker.text;
@@ -86,10 +92,22 @@ function fakeGh(before?: (args: string[], opts?: ExecOptions) => Promise<void>):
       await before?.(args, opts);
       const path = args[1] === "--hostname" ? args[3] : args[1];
       const replies: Record<string, unknown> = {
-        user: { id: 26447046 },
+        user: { id: accountId },
         graphql: graph,
         [`repos/${TEMPLATE_REPO}/commits/main`]: captured.main,
         [`repos/${syncRepo}`]: captured.ref,
+        [`repos/${syncRepo}/actions/runs/${runId}`]: {
+          id: runId,
+          path: ".github/workflows/sync-template.yml",
+          event: "workflow_dispatch",
+          status: "completed",
+          conclusion: "success",
+          created_at: "2026-12-17T23:36:51Z",
+          html_url: runUrl,
+          run_attempt: 1,
+          actor: { id: accountId },
+          repository: { full_name: syncRepo },
+        },
         [`repos/${syncRepo}/actions/variables?per_page=100&page=1`]: captured.vars,
         [`repos/${TEMPLATE_REPO}/compare/${graph.data.repository.marker.text.trim()}...${captured.main.sha}`]:
           captured.compare,
@@ -110,19 +128,14 @@ function fakeGh(before?: (args: string[], opts?: ExecOptions) => Promise<void>):
       if (args[0] === "auth") return { ok: true, data: signedIn, exitCode: 0 };
       if (args[0] === "workflow" || args[0] === "pr") {
         writes.push(args[0]);
-        return { ok: true, data: "", exitCode: 0 };
+        return { ok: true, data: args[0] === "workflow" ? dispatched : "", exitCode: 0 };
       }
       throw new Error(`Unexpected command: ${args.join(" ")}`);
     },
   };
 }
 
-function open(
-  exec = fakeGh(),
-  cap = 1,
-  laneSource: () => AdmissionLanes = () => ({ load: { cap, inflight: [] } }),
-  controller = new AbortController(),
-) {
+function openHost(options: Partial<Parameters<typeof openThreadHost>[0]> = {}) {
   const database = join(directory, "store.sqlite");
   const db = openStore(database);
   const unavailable = () => {
@@ -137,7 +150,22 @@ function open(
     runtime: unavailable,
     workspaces: unavailable,
     env: {},
+    ...options,
   });
+  dispose = async () => {
+    await host.stop();
+    db.close();
+  };
+  return { db, host };
+}
+
+function open(
+  exec = fakeGh(),
+  cap = 1,
+  laneSource: () => AdmissionLanes = () => ({ load: { cap, inflight: [] } }),
+  controller = new AbortController(),
+) {
+  const { db, host } = openHost();
   const { cards } = host;
   const admission = {
     cards,
@@ -145,10 +173,6 @@ function open(
     signal: controller.signal,
   };
   cards.register("sync_template", syncTemplateSender({ ...admission, exec, reconcile: () => {} }));
-  dispose = async () => {
-    await host.stop();
-    db.close();
-  };
   const offer = (tool: string, target: string) => {
     const threadId = host.engine.create({ scope: "service:search" });
     const result = cards.raise({
@@ -211,7 +235,7 @@ function open(
                 headSha,
               ],
               bindings: card.bindings,
-              accountId: "26447046",
+              accountId: String(accountId),
             },
             borrow,
           };
@@ -281,6 +305,44 @@ it("subtracts charged forks from the room shown on the rollout board", async () 
   } finally {
     load.mockRestore();
   }
+});
+
+it("subtracts a rollout phase's sends from the room on the board, each fork once", () => {
+  const { db, host } = openHost({ exec: fakeGh(), env: { SPI_CODE_ROLLOUT_PHASES: "1" } });
+  const { sha } = captured.main;
+  const threadId = host.engine.create({ scope: "template", rollout: sha });
+  const draft = {
+    kind: "deliver" as const,
+    commit: { sha, label: sha.slice(0, 7), at: "2026-12-17T23:36:51Z" },
+    targets: [
+      { repo: syncRepo, service: "search" },
+      { repo, service: "partition" },
+    ],
+  };
+  const { id: phaseId } = host.phases.raise(threadId, draft);
+  host.phases.decide({ threadId, phaseId, confirmation: "" }, draft, "You");
+  using _load = vi.spyOn(dispatch, "admissionLanes").mockReturnValue({
+    load: { cap: 5, inflight: [{ repo: syncRepo, service: "search", what: "Sync Template" }] },
+  });
+  const room = () => host.rollouts(threadId).boards[0]?.laneRoom;
+  expect(room()).toEqual({ available: 4, cap: 5 });
+  for (const { repo, service } of draft.targets)
+    host.phases.recordIntent(phaseId, service, {
+      tool: "sync_template",
+      templateMain: sha,
+      argv: ["workflow", "run", "sync-template.yml", "-R", repo, "--ref", "main"],
+      accountId: String(accountId),
+      intentAt: Date.now(),
+      bindings: [{ name: "repo", value: repo }],
+    });
+  expect(room()).toEqual({ available: 3, cap: 5 });
+  db.exec("UPDATE phase_targets SET state = 'sent', intent_json = '{}'");
+  using error = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(room()).toBe("not read");
+  expect(error).toHaveBeenCalledWith(
+    "Could not count the rollout board's lanes.",
+    expect.anything(),
+  );
 });
 
 it("admits a merge while the sync send is stalled", async () => {
@@ -707,6 +769,53 @@ it("keeps the waiting approval and its timestamp across a restart", async () => 
   expect(reopened.host.engine.read(sync.threadId).cards).toEqual([waiting]);
   expect(reopened.cards.listIntents()).toEqual([]);
   await reopened.wake();
+  expect(writes).toEqual(["workflow"]);
+});
+
+it.each([
+  ["SPI_CODE_SYNC_TEMPLATE", "sync_template", ["workflow"]],
+  ["SPI_CODE_ROLLOUT", "merge_pr", []],
+] as const)(
+  "starts with %s=0 without an executor for its %s cards",
+  async (name, tool, resumed) => {
+    const initial = open(fakeGh(), 0);
+    const waiting = tool === "merge_pr" ? initial.merge() : initial.sync();
+    expect((await waiting.approve()).state).toBe("waiting");
+    const pending = initial.offer(tool, "Azure/osdu-spi-legal");
+    await dispose?.();
+    using _load = vi.spyOn(dispatch, "admissionLanes").mockReturnValue({
+      load: { cap: 5, inflight: [] },
+    });
+    const states = ({ cards }: ReturnType<typeof openThreadHost>) =>
+      [waiting, pending].map(({ cardId }) => cards.get(cardId)?.state);
+    const { signal } = new AbortController();
+
+    const off = openHost({ exec: fakeGh(), env: { [name]: "0" } }).host;
+    const { threadId, cardId } = pending;
+    expect(await off.decideCard({ threadId, cardId, decision: "approve" })).toMatchObject({
+      decided: false,
+      reason: "This card's executor is unavailable.",
+    });
+    await off.cards.wakeWaiting(signal);
+    expect(states(off)).toEqual(["waiting", "pending"]);
+    expect(writes).toEqual([]);
+    await dispose?.();
+
+    const on = openHost({ exec: fakeGh() }).host;
+    await on.cards.wakeWaiting(signal);
+    expect(on.cards.get(cardId)?.state).toBe("pending");
+    expect(writes).toEqual(resumed);
+  },
+);
+
+it("reads the result of a Sync Template sent before a start with delivery off", async () => {
+  const sync = open(fakeGh(undefined, runUrl)).sync();
+  expect((await sync.approve()).state).toBe("executing");
+  await dispose?.();
+  const { cards } = openHost({ exec: fakeGh(), env: { SPI_CODE_SYNC_TEMPLATE: "0" } }).host;
+  await vi.waitFor(() =>
+    expect(cards.get(sync.cardId)).toMatchObject({ state: "applied", outcome: { runUrl } }),
+  );
   expect(writes).toEqual(["workflow"]);
 });
 

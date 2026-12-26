@@ -181,6 +181,43 @@ it("gates approve and decline on a pending owned card and runs only one concurre
   expect(restarted.cards.get(next.id)?.state).toBe("declined");
 });
 
+it("runs a waiting card once across overlapping wakes, and again after a wake that sent nothing", async () => {
+  const { engine, cards } = open();
+  const threadId = engine.create({ scope: "service:search" });
+  const card = raised(cards, threadId);
+  const { signal } = new AbortController();
+  const reading = pause();
+  const sending = pause();
+  const execute = vi
+    .fn<CardExecutor>(async (_card, writes) => {
+      await reading.promise;
+      writes.record(input);
+      writes.executing();
+      await sending.promise;
+      writes.attachReceipt({ exitCode: 0, runUrl });
+    })
+    .mockImplementationOnce((_card, writes) => {
+      writes.wait("lane full (1 of 1)");
+    })
+    .mockRejectedValueOnce(new Error("Bindings not read."));
+  cards.register(tool, execute);
+  await cards.decide(approval(threadId, card.id));
+  await cards.wakeWaiting(signal);
+  expect(cards.get(card.id)?.state).toBe("waiting");
+
+  const first = cards.wakeWaiting(signal);
+  const second = cards.wakeWaiting(signal);
+  reading.resume();
+  await vi.waitFor(() => expect(cards.get(card.id)?.state).toBe("executing"));
+  await second;
+  await cards.wakeWaiting(signal);
+  expect(cards.get(card.id)?.state).toBe("executing");
+  sending.resume();
+  await first;
+  expect(cards.get(card.id)).toMatchObject({ state: "executing", outcome: { runUrl } });
+  expect(execute).toHaveBeenCalledTimes(3);
+});
+
 it.each(["applied", "not applied"] as const)(
   "enforces intent transitions and preserves a closed %s result",
   async (state) => {

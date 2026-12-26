@@ -29,16 +29,26 @@ const borrowsLane = (borrow: TemplateBorrow) => borrow !== "no borrow" && borrow
 const admissions = new WeakMap<AdmissionOptions["cards"], Promise<void>>();
 const BINDING_TIMEOUT_MS = 60_000;
 
-function laneRoom({ load, observedAt }: AdmissionLanes, charges: string[]) {
-  if (load?.cap === null) return { value: "no lane cap set", limited: false };
-  if (!load || load.unread) return { reason: `lanes not read since ${observedAt ?? "never"}` };
-  const occupied = new Set([
+interface LaneCharges {
+  cards: AdmissionOptions["cards"];
+  phaseCharges?: AdmissionOptions["phaseCharges"] | undefined;
+}
+
+export function occupiedLanes(load: LaneLoad, { cards, phaseCharges }: LaneCharges): number {
+  return new Set([
     ...load.inflight.map(({ repo }) => repo.toLowerCase()),
     ...(load.claims ?? []).map(({ repo }) => repo.toLowerCase()),
-    ...charges,
-  ]);
-  if (occupied.size >= load.cap) return { reason: `lane full (${occupied.size} of ${load.cap})` };
-  return { value: `${occupied.size} of ${load.cap} before dispatch`, limited: true };
+    ...cards.laneCharges(),
+    ...(phaseCharges?.() ?? []),
+  ]).size;
+}
+
+function laneRoom({ load, observedAt }: AdmissionLanes, charges: LaneCharges) {
+  if (load?.cap === null) return { value: "no lane cap set", limited: false };
+  if (!load || load.unread) return { reason: `lanes not read since ${observedAt ?? "never"}` };
+  const occupied = occupiedLanes(load, charges);
+  if (occupied >= load.cap) return { reason: `lane full (${occupied} of ${load.cap})` };
+  return { value: `${occupied} of ${load.cap} before dispatch`, limited: true };
 }
 
 export function withTemplateAdmission<T>(cards: AdmissionOptions["cards"], admit: () => T) {
@@ -82,14 +92,14 @@ export function admitTemplateWrite(
   wakeBorrow?: () => TemplateBorrow,
 ) {
   return withTemplateAdmission(cards, async () => {
-    const charges = () => [...cards.laneCharges(), ...(phaseCharges?.() ?? [])];
+    const charges = { cards, phaseCharges };
     const held = hold?.(card);
     if (held) {
       writes.wait(held);
       return;
     }
     if (card.state === "waiting" && borrowsLane(wakeBorrow?.() ?? "unread")) {
-      const room = laneRoom(lanes(), charges());
+      const room = laneRoom(lanes(), charges);
       if ("reason" in room) {
         writes.wait(room.reason);
         return;
@@ -134,7 +144,7 @@ export function admitTemplateWrite(
     const { intent, borrow } = bound;
     const borrows = borrowsLane(borrow);
     const room = borrows
-      ? laneRoom(lanes(), charges())
+      ? laneRoom(lanes(), charges)
       : { value: "does not borrow", limited: false };
     if ("reason" in room) {
       writes.wait(room.reason);

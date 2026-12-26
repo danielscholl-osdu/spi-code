@@ -100,6 +100,7 @@ function readIntent(row: Row, card: Card): CardIntent | undefined {
 
 export class CardStore {
   private readonly executors = new Map<string, CardExecutor>();
+  private readonly running = new Set<string>();
 
   private waitTimer: NodeJS.Timeout | undefined;
   private waitingStopped = false;
@@ -236,6 +237,7 @@ export class CardStore {
         const current = this.get(id);
         if (
           current?.state === "waiting" &&
+          !this.running.has(id) &&
           !this.expire(current, emit) &&
           !phaseReservation(this.db, current.target.repo, this.phasesEnabled)
         )
@@ -309,6 +311,15 @@ export class CardStore {
   }
 
   private async execute(card: Card, execute: CardExecutor): Promise<void> {
+    this.running.add(card.id);
+    try {
+      await this.run(card, execute);
+    } finally {
+      this.running.delete(card.id);
+    }
+  }
+
+  private async run(card: Card, execute: CardExecutor): Promise<void> {
     const id = card.id;
     let failed = false;
     try {
