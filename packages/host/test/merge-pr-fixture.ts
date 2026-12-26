@@ -202,6 +202,9 @@ export const world = {
   saved: undefined as SavedSweep | undefined,
   beforeCommand: undefined as ((args: string[]) => void | Promise<void>) | undefined,
   spawnReads: false,
+  /** Every command the host has run, and what was wrong with how it asked for one. */
+  hostCalls: [] as { args: string[]; opts: ExecOptions }[],
+  faults: [] as string[],
   dispose: undefined as (() => Promise<void>) | undefined,
 };
 let path: string;
@@ -386,6 +389,8 @@ export function useMergeFixture({ spawnReads = false } = {}) {
     world.saved = undefined;
     world.beforeCommand = undefined;
     world.spawnReads = spawnReads;
+    world.hostCalls = [];
+    world.faults = [];
   });
 
   afterEach(async () => {
@@ -395,6 +400,8 @@ export function useMergeFixture({ spawnReads = false } = {}) {
       world.dispose = undefined;
       await rm(world.directory, { recursive: true, force: true });
     }
+    // The host turns a failed read into "not read", so a bad call may change nothing else here.
+    expect(world.faults).toEqual([]);
   });
 }
 
@@ -428,7 +435,7 @@ export function fixtureExec(): Exec {
   const real = (args: string[], opts?: ExecOptions): [string, string[], ExecOptions] => {
     const file = join(world.directory, `gh-${++commandIndex}.json`);
     writeConfig(false, file);
-    return [process.execPath, [gh, file, ...args], { ...opts, cwd: world.forge }];
+    return [process.execPath, [gh, file, ...args], { ...opts, cwd: opts?.cwd ?? world.forge }];
   };
   const forge = fakeForge({
     replyTo: (args) => replyTo(args, world),
@@ -598,6 +605,26 @@ export async function mergeReadySweep(exec: Exec) {
   return { ...sweep, reads: proved, actionEvidence: { ...source, reads: proved } };
 }
 
+/** Notes each command the host runs. It names the forge folder and can cancel every one of them. */
+function hostExec(exec: Exec): Exec {
+  const note = (args: string[], opts: ExecOptions = {}) => {
+    world.hostCalls.push({ args, opts });
+    if (opts.cwd !== world.forge)
+      world.faults.push(`${args.join(" ")}: ran in ${opts.cwd ?? "no named folder"}`);
+    if (!opts.signal) world.faults.push(`${args.join(" ")}: cannot be cancelled`);
+  };
+  return {
+    runText(cmd, args, opts) {
+      note(args, opts);
+      return exec.runText(cmd, args, opts);
+    },
+    runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
+      note(args, opts);
+      return exec.runJSON<T>(cmd, args, opts);
+    },
+  };
+}
+
 export function open(exec = fixtureExec(), phases = false, mergeEnabled = true) {
   const database = join(world.directory, "store.sqlite");
   const db = openStore(database);
@@ -613,7 +640,7 @@ export function open(exec = fixtureExec(), phases = false, mergeEnabled = true) 
     runtime: stop,
     workspaces: stop,
     forgeCwd: world.forge,
-    exec,
+    exec: hostExec(exec),
     env: {
       ...(phases ? { SPI_CODE_ROLLOUT_PHASES: "1" } : {}),
       ...(mergeEnabled ? {} : { SPI_CODE_ROLLOUT: "0" }),

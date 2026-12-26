@@ -18,6 +18,8 @@ import {
   check,
   checkName,
   collect,
+  commits,
+  compareUrl,
   fixtureExec,
   fixtureFork,
   forks,
@@ -37,12 +39,15 @@ import {
   primary,
   repo,
   reviewsUrl,
+  rulesUrl,
   sendKey,
   sends,
   services,
   setMerged,
+  url,
   useMergeFixture,
   validSweep,
+  variableUrl,
   world,
   writeConfig,
 } from "../../test/merge-pr-fixture.js";
@@ -260,6 +265,7 @@ it("records the bound merge and charge before sending once, then looks up the re
     };
     setMerged();
   };
+  world.hostCalls = [];
   const decision = { threadId, cardId: id, decision: "approve" as const };
   const logError = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
@@ -282,6 +288,55 @@ it("records the bound merge and charge before sending once, then looks up the re
     logError.mockRestore();
   }
   expect(sends()).toEqual([mergeArgv]);
+  const sent = world.hostCalls.findIndex(({ args }) => args[0] === "pr");
+  const asked = (calls: typeof world.hostCalls) =>
+    calls.map(({ args, opts: { cwd: _cwd, signal: _signal, ...opts } }) => ({ args, opts }));
+  expect(asked([need(world.hostCalls[sent])])).toEqual([
+    {
+      args: mergeArgv,
+      opts: {
+        env: { GH_FORCE_TTY: "true", GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
+        acceptNonZeroExit: true,
+        timeoutMs: 30_000,
+        onExit: expect.any(Function),
+        onOutput: expect.any(Function),
+      },
+    },
+  ]);
+  const root = `repos/${repo}`;
+  const text = ["--jq", '{text: (.content | gsub("\\n"; "") | @base64d)}'];
+  const read = (timeoutMs: number, ...args: string[]) => ({
+    args: ["api", ...args],
+    opts: { timeoutMs },
+  });
+  const byArgs = (a: { args: string[] }, b: { args: string[] }) =>
+    a.args.join(" ") < b.args.join(" ") ? -1 : 1;
+  const [live, ...proof] = asked(world.hostCalls.slice(0, sent)).sort((a, b) =>
+    a.args[1] === "graphql" ? -1 : b.args[1] === "graphql" ? 1 : byArgs(a, b),
+  );
+  expect(live).toEqual({
+    args: ["api", "graphql", "-f", expect.stringContaining(`pullRequest(number: ${number})`)],
+    opts: { timeoutMs: 60_000, acceptNonZeroExit: true },
+  });
+  expect(proof).toEqual(
+    [
+      read(15_000, "--hostname", "github.com", "user"),
+      read(15_000, "--hostname", "github.com", variableUrl(repo)),
+      ...[
+        ["user"],
+        [url],
+        [compareUrl],
+        [`${root}/git/trees/${baseSha}?recursive=1`],
+        [`${root}/git/trees/${headSha}?recursive=1`],
+        [rulesUrl],
+        [reviewsUrl],
+        [liveChecks],
+        [`${commits}/status?per_page=100&page=1`],
+        [`${root}/contents/.github/CODEOWNERS?ref=${baseSha}`, ...text],
+        [`${root}/contents/.github/workflows/validate.yml?ref=${baseSha}`, ...text],
+      ].map((args) => read(45_000, ...args)),
+    ].sort(byArgs),
+  );
   const { intent } = need(host.cards.listIntents()[0]);
   expect(intent.receipt?.output).toContain(ack);
   expect(intent.receipt?.output).not.toContain("stdout");

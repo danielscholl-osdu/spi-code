@@ -23,6 +23,7 @@ type Capture = Omit<(typeof captures)["crs-catalog-94"], "cliCla" | "trees"> & {
 type CapturedRun = Capture["latest"]["check_runs"][number];
 const now = new Date("2026-12-19T15:30:00Z");
 const at = now.toISOString();
+const fileText = ["--jq", '{text: (.content | gsub("\\n"; "") | @base64d)}'];
 
 async function collect(capture: Capture = captures["crs-catalog-94"], allAttempts?: unknown) {
   const repo = capture.pr.baseRepository.nameWithOwner;
@@ -48,14 +49,38 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
   };
   // As gh would send them: a route with no value is one GitHub does not serve.
   const served: Record<string, unknown> = JSON.parse(JSON.stringify(routes));
+  const calls: unknown[] = [];
   const exec = new RecordingExec(
-    async (command, [verb, path = ""]) =>
-      command === "gh" && verb === "api" && path in served
+    async (command, args, options) => {
+      calls.push([command, args, options]);
+      const [verb, path = ""] = args;
+      return command === "gh" && verb === "api" && path in served
         ? { stdout: JSON.stringify(served[path]), stderr: "", exit: 0 }
-        : { stdout: "", stderr: "", exit: 1 },
+        : { stdout: "", stderr: "", exit: 1 };
+    },
     () => {},
   );
   const { proof, reads: proofReads } = await readTemplateMergeProof(new Gh(exec), repo, pr, now);
+  const validation = ".github/workflows/validate.yml";
+  // A PR that changes validate.yml merges under its own copy; any other under main's.
+  const ruledBy = capture.compare.files.some(({ filename }) => filename === validation)
+    ? pr.headSha
+    : baseSha;
+  expect(calls).toEqual(
+    [
+      ["user"],
+      [`${prefix}/pulls/${pr.number}`],
+      [`${prefix}/compare/${baseSha}...${pr.headSha}`],
+      [`${prefix}/git/trees/${baseSha}?recursive=1`],
+      [`${prefix}/git/trees/${pr.headSha}?recursive=1`],
+      [`${prefix}/rules/branches/main?per_page=100&page=1`],
+      [`${prefix}/pulls/${pr.number}/reviews?per_page=100&page=1`],
+      [`${checkRuns}?filter=latest&per_page=100&page=1`],
+      [`${prefix}/commits/${pr.headSha}/status?per_page=100&page=1`],
+      [`${prefix}/contents/.github/CODEOWNERS?ref=${baseSha}`, ...fileText],
+      [`${prefix}/contents/${validation}?ref=${ruledBy}`, ...fileText],
+    ].map((args) => ["gh", ["api", ...args], { timeoutMs: 45_000 }]),
+  );
   const prRead = {
     source: repo,
     object: "pull",
