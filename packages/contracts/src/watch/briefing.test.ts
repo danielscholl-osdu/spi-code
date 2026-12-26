@@ -63,7 +63,7 @@ describe("Briefing contract", () => {
   });
   it("keeps the retired Template parts of a saved sweep valid", () => {
     expect(TemplateProjectionSchema.parse(templateProjection)).toEqual(templateProjection);
-    const drawn = {
+    const current = {
       ...templateProjection,
       stages: [{ service: "legal", stage: "Review" }],
       gates: [{ service: "legal", gates: ["needs review"] }],
@@ -75,8 +75,26 @@ describe("Briefing contract", () => {
         forks: ["legal"],
         atLeast: false,
         status: { n: 1, word: "to do" },
-        links: [{ label: "legal #110 files", url: "https://x/110" }],
       },
+    };
+    expect(TemplateProjectionSchema.parse(current)).toEqual(current);
+    for (const word of [
+      "to review",
+      "to merge",
+      "to dispatch",
+      "not read",
+      "waiting",
+      "held",
+    ] as const) {
+      const next = {
+        ...current,
+        move: { ...current.move, status: { ...current.move.status, word } },
+      };
+      expect(TemplateProjectionSchema.parse(next)).toEqual(next);
+    }
+    const drawn = {
+      ...current,
+      move: { ...current.move, links: [{ label: "legal #110 files", url: "https://x/110" }] },
       status: { state: "rolling", since: "2026-12-09T02:00:00Z" },
       head: { sha: "abc1234", tag: "v2.0.0", ahead: 8 },
       target: { sha: "abc1233", label: "v2.0.0 +7" },

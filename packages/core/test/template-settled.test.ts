@@ -1128,6 +1128,16 @@ describe("the collector reads what each merge borrows", () => {
     expect(retried.fork.settle).toMatchObject({ state: "settled", how: "green" });
   });
 
+  test("a red main run on the merge stops the rollout", async () => {
+    const { rollout, fork } = await campaign((facts) => {
+      merged(facts, SERVICE, { run: "failure" });
+      mainJobs(facts, SERVICE, [failedJob(1)]);
+    });
+    expect(fork.settle).toMatchObject({ state: "red" });
+    expect(fork.stage).toBe("Stopped");
+    expect(rollout.phase).toBe("stopped");
+  });
+
   test("main runs that were retained or capped hold with a plus", async () => {
     const retained = await campaign((facts) => merged(facts, SERVICE, { run: "success" }), {
       runs: [
@@ -1421,6 +1431,7 @@ describe("the collector reads what each merge borrows", () => {
     });
     const dataset = required(rollout.forks.find(({ service }) => service === "dataset"));
     expect(dataset.settle).toBeUndefined();
+    expect(dataset.wave).toBeUndefined();
     expect(rollout.hold).toBeUndefined();
     expect(rollout.phase).toBe("done");
   });
@@ -1599,7 +1610,7 @@ describe("a deploying change", () => {
     const { model } = await read(approve);
     const rollout = required(model.rollout);
     expect(rollout.borrows).toBe(true);
-    expect(rollout.lanes).toMatchObject({ cap: 5, needed: 14 });
+    expect(rollout.lanes).toMatchObject({ busy: 0, cap: 5, needed: 14 });
     expect(rollout.mergeNext).toHaveLength(5);
     expect(rollout.mergeNext.map(({ service }) => service)).not.toContain("search");
     const search = required(rollout.forks.find(({ service }) => service === "search"));
@@ -1819,6 +1830,7 @@ describe("the 2026-12-10 fixture", () => {
     const rollout = required(model.rollout);
     expect(rollout.borrows).toBe(false);
     expect(rollout.lanes.waves).toBe(1);
+    expect(rollout.forks.every(({ wave }) => wave === undefined)).toBe(true);
     expect(rollout.reviewNext).toHaveLength(14);
     expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to review" });
   });

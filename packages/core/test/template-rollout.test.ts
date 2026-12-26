@@ -385,13 +385,20 @@ describe("template rollout move", () => {
     expect(steps).toEqual([...steps].sort((a, b) => a - b));
   });
 
-  test("6 Nov leaves changes absent when their paths are not read", () => {
-    const rollout = novemberRollout();
-    rollout.changes[0] = {
-      ...(rollout.changes[0] as (typeof rollout.changes)[number]),
-      consequences: null,
-    };
-    expect(rolloutProjection(rollout)).not.toHaveProperty("changes");
+  test.each([
+    ["a real job beside the Environment one", false],
+    ["an attempt whose job list was cut", true],
+  ])("with %s, main is never re-run", (_, cut) => {
+    const facts = settled(fixtureFacts());
+    const environment = job(["Shared environment did not answer within 20m"]);
+    const real = { ...job([]), id: 8, name: "Java Build", failedStep: "Build" };
+    const id = merged(facts, "partition", {
+      conclusion: "failure",
+      jobs: cut ? [environment] : [environment, real],
+    });
+    const runs = facts.runs.data?.["Azure/osdu-spi-partition"];
+    if (cut && runs) runs.mainJobsCut = [`${id}#1`];
+    expect(model(facts).rollout?.envReruns).toEqual([]);
   });
 
   test("review-only becomes the next move and offers no new write before M4", () => {

@@ -23,7 +23,6 @@ export const SYNC_FORKS: Verb = Object.freeze<Verb>({
   id: "sync-template",
   label: "Sync all forks",
   command: (t) => ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", t.repo],
-  paced: true,
 });
 
 // Template-sync PRs have always landed as merge commits, so the rollout keeps that.
@@ -31,7 +30,6 @@ export const ROLL_OUT: Verb = Object.freeze<Verb>({
   id: "roll-out",
   label: "Roll out",
   command: (t) => ["pr", "merge", String(t.number), "-R", t.repo, "--merge"],
-  paced: true,
 });
 
 function names(list: readonly string[]): string {

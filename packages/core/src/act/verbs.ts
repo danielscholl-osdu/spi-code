@@ -41,7 +41,6 @@ export interface Verb {
   label: string;
   command(target: Target): string[];
   followUp?(target: Target): string[];
-  paced?: boolean;
 }
 
 export function writeBlocked(sweptAt: string | undefined, scopes: string[] | undefined) {

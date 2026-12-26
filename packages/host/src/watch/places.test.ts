@@ -107,6 +107,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
         ?.stations.find(({ id }) => id === "lane")?.substate,
     ).toBe("stopped");
     const environment = snapshot.briefing.places?.find(({ place }) => place === "environment");
+    expect(readingOf(snapshot, "environment")?.headline).not.toContain("lane");
     expect(environment?.itemIds).not.toContain("lane-deploy:storage");
     expect(line?.itemIds).toContain("lane-deploy:storage");
   });

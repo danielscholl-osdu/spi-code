@@ -25,21 +25,18 @@ export const START: Verb = Object.freeze<Verb>({
   label: "Start",
   command: (t) => ["pr", "merge", String(t.number), "-R", t.repo, "--merge"],
   followUp: cascadeArgs,
-  paced: true,
 });
 
 export const DISPATCH_CASCADE: Verb = Object.freeze<Verb>({
   id: "dispatch-cascade",
   label: "Dispatch cascade",
   command: cascadeArgs,
-  paced: true,
 });
 
 export const RERUN_CASCADE: Verb = Object.freeze<Verb>({
   id: "rerun-cascade",
   label: "Re-run cascade",
   command: cascadeArgs,
-  paced: true,
 });
 
 export function prepareTarget(f: UpFork): Target {

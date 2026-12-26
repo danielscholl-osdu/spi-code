@@ -123,6 +123,7 @@ describe("upstream planning", () => {
     const own = forkActions(m.upstream, s, opts(m)).primary;
     expect(own.disabled).toBe(true);
     expect(own.label).toBe("Re-run the cascade · the environment is held");
+    expect(own.reason).toBe("the environment is held");
     expect(planActions(m.upstream, opts(m)).secondary.map((a) => a.label)).toContain(
       "Re-run storage's cascade · the environment is held",
     );
@@ -168,6 +169,24 @@ describe("upstream reason sources", () => {
       ...m.upstream.forks.map((f) => forkActions(m.upstream, f, o)),
     ].flatMap((a) => [a.primary, ...a.secondary]);
   }
+
+  test("every disabled action in every recorded state gives a reason, and no enabled one does", () => {
+    let reasons = 0;
+    for (const facts of [
+      planReadyFacts,
+      waveFacts,
+      stoppedFacts,
+      heldFacts,
+      pausedFacts,
+      upstreamFacts,
+    ]) {
+      for (const a of everyAction(modelOf(facts()))) {
+        expect(Boolean(a.reason), a.label).toBe(a.disabled === true);
+        if (a.reason) reasons++;
+      }
+    }
+    expect(reasons).toBeGreaterThan(10);
+  });
 
   test("each wait gives the reason of the branch that holds it", () => {
     const w = modelOf(waveFacts());

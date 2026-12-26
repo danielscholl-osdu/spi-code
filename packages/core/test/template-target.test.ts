@@ -3,6 +3,7 @@
 
 import { todayCounts } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
+import { syncTargets } from "../src/act/rollout.js";
 import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
 import { rolloutVisual } from "../src/brief/place-visuals.js";
@@ -70,6 +71,7 @@ describe("effective template target", () => {
     expect(model.template.verified).toBe(3);
     expect(current.every(({ note }) => note === "template only ahead")).toBe(true);
     expect(rollout.schedule.templateOpens).toBe(0);
+    expect(syncTargets(model.template, liveContext.fleet.forks, model.lanes).targets).toEqual([]);
     expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to review" });
 
     const briefing = buildBriefing(model, { state: "clear", problems: [] }, LIVE_NOW, liveContext);

@@ -103,6 +103,20 @@ test("delivery state never removes a predicted fork from a toolchain campaign", 
   expect(campaign?.possible).toBeUndefined();
 });
 
+test("a move only in merge requests stays possible beside a certain one", () => {
+  const facts = predictedMove();
+  for (const service of Object.values(facts.radar.data?.services ?? {})) {
+    for (const mr of service.mrs)
+      mr.hunks = { "pom.xml": ["+<os-core-common.version>10.0.0</os-core-common.version>"] };
+  }
+  const campaigns = detectCampaigns(buildModel(facts, now, {}, context));
+  expect(campaigns.map(({ fact }) => fact).sort()).toEqual([
+    "os-core-common 10.0.0",
+    "os-core-common 8.5.0",
+  ]);
+  expect(campaigns.find((c) => c.fact === "os-core-common 10.0.0")?.possible).toHaveLength(3);
+});
+
 test("unmerged moves remain possible even when none is certain", () => {
   const facts = predictedMove();
   for (const service of Object.values(facts.radar.data?.services ?? {})) service.queued = [];

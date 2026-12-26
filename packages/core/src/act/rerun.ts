@@ -15,7 +15,6 @@ export const RERUN_LANES: Verb = Object.freeze<Verb>({
   id: "rerun",
   label: "Re-run lanes",
   command: (t) => ["run", "rerun", String(t.number), "--failed", "-R", t.repo],
-  paced: true,
 });
 
 export const DISPATCH_REFRESH: Verb = Object.freeze<Verb>({
