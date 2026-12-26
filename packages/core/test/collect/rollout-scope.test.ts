@@ -509,6 +509,11 @@ it.each<[string, Pick<ExecOptions, "fork" | "errors">]>([
   ["a past list with no error and no rows", { fork: { pastPrs: null } }],
   ["an answer with no past list field", { fork: { pastPrs: undefined } }],
   ["a null row in the past list", { fork: { pastPrs: { nodes: [rawPast(), null] } } }],
+  [
+    "a null row in the open list, with no error",
+    { fork: { pullRequests: { totalCount: 1, nodes: [null] } } },
+  ],
+  ["a past list with no nodes, with no error", { fork: { pastPrs: {} } }],
   ["a missing-marker error beside a past row's marker", { errors: [missing(...pastFile)] }],
 ])("replaces no marker, open list or past list for %s", async (_label, answer) => {
   const options: ExecOptions = {};
@@ -1170,6 +1175,16 @@ describe("a template pull request merged by hand between sweeps", () => {
     },
   });
 
+  function openOnTarget({ pull }: ReturnType<typeof live>): RawPr {
+    const next = structuredClone(pr);
+    next.number = pull.number + 1;
+    next.headRefName = pull.head;
+    required(required(next.headRef ?? undefined).target ?? undefined).file = {
+      object: { text: required(pull.headMarker) },
+    };
+    return next;
+  }
+
   function rolloutOf({ facts, reads }: ReturnType<typeof live>) {
     const rollout = required(
       buildModel(facts, LIVE_NOW, { reads, rolloutPhaseEvidence: true }, liveContext).rollout,
@@ -1232,6 +1247,68 @@ describe("a template pull request merged by hand between sweeps", () => {
       merged: { number: state.pull.number },
     });
     expect(offered).toBe(false);
+  });
+
+  it.each<[string, (state: ReturnType<typeof live>) => ExecOptions]>([
+    [
+      "main went back to its previous marker",
+      (state) => {
+        const answer = merged(state);
+        const marker = { text: required(state.facts.github.data?.repos[storage]).marker };
+        return { ...answer, fork: { ...answer.fork, marker } };
+      },
+    ],
+    [
+      "the merge carried an older marker",
+      (state) => {
+        const older = required(state.facts.github.data?.repos[storage]).marker;
+        return merged({ ...state, pull: { ...state.pull, headMarker: required(older) } });
+      },
+    ],
+    [
+      "main went back and another pull request is open on the target",
+      (state) => {
+        const answer = merged(state);
+        const marker = { text: required(state.facts.github.data?.repos[storage]).marker };
+        return {
+          ...answer,
+          fork: {
+            ...answer.fork,
+            marker,
+            pullRequests: { totalCount: 1, nodes: [openOnTarget(state)] },
+          },
+        };
+      },
+    ],
+    [
+      "another pull request is open on the target",
+      (state) => {
+        const answer = merged(state);
+        return {
+          ...answer,
+          fork: { ...answer.fork, pullRequests: { totalCount: 1, nodes: [openOnTarget(state)] } },
+        };
+      },
+    ],
+    [
+      "its open pull requests are read in part",
+      (state) => {
+        const answer = merged(state);
+        return { ...answer, fork: { ...answer.fork, pullRequests: { totalCount: 1, nodes: [] } } };
+      },
+    ],
+  ])("reads the fork as Not read and offers nothing when %s", async (_label, answer) => {
+    const state = live();
+    await expect(read(state, answer(state))).resolves.toEqual({ failed: false });
+    const { fork, offered } = rolloutOf(state);
+    expect(fork).toMatchObject({
+      stage: "Not read",
+      unread: true,
+      onTarget: false,
+      settle: { state: "pending" },
+    });
+    expect(offered).toBe(false);
+    expect(planOf(state).send).toEqual([]);
   });
 
   it("does not read a fresh open list beside the marker of an older read as Deliver", async () => {
