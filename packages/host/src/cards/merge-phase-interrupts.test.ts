@@ -13,8 +13,8 @@ import {
 
 useMergeFixture();
 
-// The phase sends its last merge in minute 5, and the longest wait after a send is 5 minutes.
-const MINUTES = 12;
+// As long as driveMerge's own default, so a restart can come more than 15 minutes after a kill.
+const MINUTES = 20;
 
 it.each([
   "kill",
@@ -43,7 +43,8 @@ it.each([
     expect(baseline.log).toHaveLength(5);
     await baseline.close();
     for (let point = 1; point <= points; point++) {
-      const start = minutes.filter(({ calls }) => calls < point).length - 1;
+      // One whole minute before the call, so the runner has in memory what a full run would.
+      const start = Math.max(minutes.filter(({ calls }) => calls < point).length - 2, 0);
       const sim = mergeSimulation(captured, 9, false, false, false, need(minutes[start]));
       const { threadId, phaseId } = sim.input;
       const input = { threadId, phaseId, confirmation: "" as const };
