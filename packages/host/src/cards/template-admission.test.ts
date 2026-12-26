@@ -7,21 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  cacheSchema,
-  type Exec,
-  type ExecOptions,
-  emptyCache,
-  factsSchema,
-  type ReadRecord,
-  Sweeper,
-  TEMPLATE_REPO,
-} from "@spi-code/core";
+import { type Exec, type ExecOptions, type ReadRecord, TEMPLATE_REPO } from "@spi-code/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { commitSweep } from "../../test/committed-sweep.js";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
-import { SweepService } from "../sweep/service.js";
 import * as dispatch from "../sweep/template-dispatch.js";
 import { mergeRunCoverage, templateMergeBorrow } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
@@ -441,42 +432,8 @@ function sweepEvidence(variant: SweepVariant) {
   return { context, facts, reads: { ...reads, runs: forkReads } };
 }
 
-async function sweep({ db, exec, host }: ReturnType<typeof open>, variant: SweepVariant) {
-  const { context, facts, reads } = sweepEvidence(variant);
-  let reconcile: Promise<void> | undefined;
-  const service = new SweepService({
-    db,
-    ctx: context,
-    exec,
-    factsSchema,
-    fleet: context.stackRepo,
-    appData: directory,
-    doctor: () => ({ state: "clear", problems: [] }),
-    onError: (error) => {
-      throw error;
-    },
-    onCommitted: (covered, coveredMerge) => {
-      reconcile = host.reconcileAll(covered, coveredMerge);
-    },
-    createSweeper: (options) =>
-      new Sweeper({
-        ...options,
-        cacheSchema,
-        emptyCache,
-        areas: [],
-        persist: {
-          ...options.persist,
-          load: async () => ({ facts, reads, cache: emptyCache() }),
-        },
-      }),
-  });
-  try {
-    expect(await service.start()).toBe(true);
-    await reconcile;
-  } finally {
-    await service.stop();
-  }
-}
+const sweep = ({ db, exec, host }: ReturnType<typeof open>, variant: SweepVariant) =>
+  commitSweep({ db, exec, host, appData: directory }, sweepEvidence(variant));
 
 it.each(["running", "completed"] as const)(
   "covers only the exact merge SHA positively read as %s",

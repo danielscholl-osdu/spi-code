@@ -205,25 +205,22 @@ it.each(cases)("holds %s both when raising and when approving", async (field, ch
   world.saved = await collect(exec);
   const otherThread = host.engine.create({ scope: "legal" });
   await host.decideCard({ threadId, cardId: id, decision: "decline" });
-  const refused = await mergePrTool({ cards: host.cards, latest: () => world.saved }, repo, {
-    threadId: otherThread,
-    signal: new AbortController().signal,
-  }).tool.handler(
-    { number },
-    { sessionId: "session", toolCallId: "bad", toolName: "merge_pr", arguments: { number } },
-  );
-  expect(refused).toMatchObject({ raised: false, reason: expect.stringContaining(reason) });
+  const offer = (toolCallId: string) =>
+    mergePrTool({ cards: host.cards, latest: () => world.saved }, repo, {
+      threadId: otherThread,
+      signal: new AbortController().signal,
+    }).tool.handler(
+      { number },
+      { sessionId: "session", toolCallId, toolName: "merge_pr", arguments: { number } },
+    );
+  expect(await offer("bad")).toMatchObject({
+    raised: false,
+    reason: expect.stringContaining(reason),
+  });
   expect(host.engine.read(otherThread).cards).toEqual([]);
 
   world.saved = original;
-  const fresh = await mergePrTool({ cards: host.cards, latest: () => world.saved }, repo, {
-    threadId: otherThread,
-    signal: new AbortController().signal,
-  }).tool.handler(
-    { number },
-    { sessionId: "session", toolCallId: "retry", toolName: "merge_pr", arguments: { number } },
-  );
-  const card = cardId(fresh);
+  const card = cardId(await offer("retry"));
   const result = await host.decideCard({
     threadId: otherThread,
     cardId: card,

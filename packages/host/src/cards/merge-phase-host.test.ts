@@ -43,6 +43,19 @@ import { phaseEvidence } from "./phase-evidence.js";
 
 useMergeFixture();
 
+function startMerge(host: ReturnType<typeof open>["host"]) {
+  const rollout = need(phaseEvidence(world.saved)?.model?.target.sha);
+  const threadId = host.engine.create({ scope: "template", rollout });
+  const card = host.raisePhase(threadId, "merge");
+  host.decidePhase({
+    threadId,
+    phaseId: card.id,
+    confirmation: `merge ${card.targets.length}`,
+    revision: need(host.readPhase({ threadId }).words).revision,
+  });
+  return card;
+}
+
 it.each([
   ["short sleep", 5, "active", undefined],
   ["long sleep", 31, "paused", "asleep"],
@@ -387,15 +400,7 @@ it.each([
     const main = need(source.facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha);
     world.replies[`repos/${TEMPLATE_REPO}/commits/main`] = { json: { sha: main } };
     const { host } = open(exec, true);
-    const sha = need(phaseEvidence(world.saved)?.model?.target.sha);
-    const threadId = host.engine.create({ scope: "template", rollout: sha });
-    const card = host.raisePhase(threadId, "merge");
-    host.decidePhase({
-      threadId,
-      phaseId: card.id,
-      confirmation: `merge ${card.targets.length}`,
-      revision: need(host.readPhase({ threadId }).words).revision,
-    });
+    const card = startMerge(host);
     if (change === "new approval" || change === "approval in the Start second") {
       const { at } = need(need(host.phases.read(card.id)).authorization);
       world.replies[reviewsUrl] = {
@@ -458,17 +463,7 @@ it("does not send an active approved Merge reopened with SPI_CODE_ROLLOUT=0", as
     json: { sha: need(source.facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha) },
   };
   const { host } = open(exec, true);
-  const threadId = host.engine.create({
-    scope: "template",
-    rollout: need(phaseEvidence(world.saved)?.model?.target.sha),
-  });
-  const card = host.raisePhase(threadId, "merge");
-  host.decidePhase({
-    threadId,
-    phaseId: card.id,
-    confirmation: `merge ${card.targets.length}`,
-    revision: need(host.readPhase({ threadId }).words).revision,
-  });
+  const card = startMerge(host);
   await world.dispose?.();
   const reopened = open(exec, true, false).host;
   expect(reopened.phases.read(card.id)?.state).toBe("active");
@@ -506,17 +501,7 @@ it("sends on the approved binding even when a full sweep supersedes the scoped r
   };
   world.replies[`repos/${TEMPLATE_REPO}/commits/main`] = { json: { sha: main } };
   const { host } = open(exec, true);
-  const threadId = host.engine.create({
-    scope: "template",
-    rollout: need(phaseEvidence(world.saved)?.model?.target.sha),
-  });
-  const card = host.raisePhase(threadId, "merge");
-  host.decidePhase({
-    threadId,
-    phaseId: card.id,
-    confirmation: `merge ${card.targets.length}`,
-    revision: need(host.readPhase({ threadId }).words).revision,
-  });
+  startMerge(host);
   let fullSweep: Promise<void> | undefined;
   let duringBinding = false;
   let liveReads = 0;

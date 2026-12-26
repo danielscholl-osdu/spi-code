@@ -77,19 +77,41 @@ const step = {
   code: "step-limit" as const,
   step: "main" as const,
 };
-const intent = {
-  tool: "sync_template" as const,
-  templateMain: "c".repeat(40),
-  intentAt: Date.parse(commit.at),
-  accountId: "123",
-  argv: ["workflow", "run", "sync-template.yml", "-R", targets[0].repo, "--ref", "main"],
-  bindings: [{ name: "repo", value: targets[0].repo }],
-};
 function delivery(repo: string) {
   return {
-    ...intent,
+    tool: "sync_template" as const,
+    templateMain: "c".repeat(40),
+    intentAt: Date.parse(commit.at),
+    accountId: "123",
     argv: ["workflow", "run", "sync-template.yml", "-R", repo, "--ref", "main"],
     bindings: [{ name: "repo", value: repo }],
+  };
+}
+const intent = delivery(targets[0].repo);
+function mergeIntent(
+  { repo, number, headSha }: { repo: string; number: number; headSha: string },
+  intentAt = intent.intentAt,
+) {
+  return {
+    ...intent,
+    intentAt,
+    tool: "merge_pr" as const,
+    mergePr: { repo, number, headSha, baseSha: "0".repeat(40) },
+    argv: ["pr", "merge", String(number), "-R", repo, "--merge", "--match-head-commit", headSha],
+  };
+}
+function syncDraft(threadId: string, { repo, service }: { repo: string; service: string }) {
+  return {
+    threadId,
+    tier: "change" as const,
+    target: { repo, label: service },
+    tool: "sync_template",
+    args: {},
+    bindings: [
+      { name: "templateMain", value: commit.sha },
+      { name: "templateTarget", value: commit.sha },
+      { name: "workflowRef", value: "main" },
+    ],
   };
 }
 const firstFork = { repo: "Azure/first", service: "first" };
@@ -326,14 +348,33 @@ async function open(enabled = true) {
   };
 }
 
+const unavailable = () => {
+  throw new Error("Not used by this host.");
+};
+const hostOptions = (db: ReturnType<typeof openStore>, storePath: string) => ({
+  db,
+  storePath,
+  scopes: new ScopeRegistry([]),
+  savedSweep: () => undefined,
+  env: { SPI_CODE_ROLLOUT_PHASES: "1" },
+  git: unavailable,
+  runtime: unavailable,
+  workspaces: unavailable,
+  exec: { runText: unavailable, runJSON: unavailable },
+});
+
 function thread(engine: Awaited<ReturnType<typeof open>>["engine"], sha = commit.sha) {
   return engine.create({ scope: "template", rollout: sha });
 }
 
-function ready(phases: PhaseStore, threadId: string) {
-  const draft = { kind: "deliver" as const, commit, targets: [...targets] };
+function ready(
+  phases: PhaseStore,
+  threadId: string,
+  draft: PhaseDraft = { kind: "deliver", commit, targets: [...targets] },
+) {
   const card = phases.raise(threadId, draft);
-  phases.decide({ threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const confirmation = card.kind === "merge" ? card.confirmation : "";
+  phases.decide({ threadId, phaseId: card.id, confirmation }, draft, "You");
   return { card, draft, input: { threadId, phaseId: card.id, confirmation: "" as const } };
 }
 
@@ -369,22 +410,9 @@ it("reopens an eight-day-old rollout thread with its phase still paused", async 
   const storePath = join(dir, "host.sqlite");
   const db = openStore(storePath);
   close = async () => db.close();
-  const unavailable = () => {
-    throw new Error("No external calls are needed to reopen a paused phase.");
-  };
   const date = vi.spyOn(Date, "now").mockReturnValue(now + 8 * 86400_000);
   try {
-    const host = openThreadHost({
-      db,
-      storePath,
-      scopes: new ScopeRegistry([]),
-      savedSweep: () => undefined,
-      env: { SPI_CODE_ROLLOUT_PHASES: "1" },
-      git: unavailable,
-      runtime: unavailable,
-      workspaces: unavailable,
-      exec: { runText: unavailable, runJSON: unavailable },
-    });
+    const host = openThreadHost(hostOptions(db, storePath));
     close = async () => {
       await host.stop();
       db.close();
@@ -511,9 +539,11 @@ it.each([78, 179, 280])(
       "search",
     ].map((service) => ({ service, repo: `Azure/osdu-spi-${service}` }));
     const id = thread(host.engine);
-    const draft = { kind: "deliver" as const, commit, targets: scope };
-    const card = host.phases.raise(id, draft);
-    host.phases.decide({ threadId: id, phaseId: card.id, confirmation: "" }, draft, "You");
+    const { card } = ready(host.phases, id, {
+      kind: "deliver",
+      commit,
+      targets: scope,
+    });
     const writes: string[] = [];
     let latest: ReturnType<typeof evidence>;
     let word = seed;
@@ -889,18 +919,7 @@ it("holds an already waiting single-fork card while delivery is paused", async (
       hold: (single) => runner.holdSingle(single, found),
     }),
   );
-  const legacy = cards.raise({
-    threadId: card.threadId,
-    tier: "change",
-    target: { repo: extraFork.repo, label: extraFork.service },
-    tool: "sync_template",
-    args: {},
-    bindings: [
-      { name: "templateMain", value: commit.sha },
-      { name: "templateTarget", value: commit.sha },
-      { name: "workflowRef", value: "main" },
-    ],
-  });
+  const legacy = cards.raise(syncDraft(card.threadId, extraFork));
   if (!legacy.raised) throw new Error("Missing fixture card.");
   await cards.decide({ threadId: card.threadId, cardId: legacy.card.id, decision: "approve" });
   const pending = cards.get(legacy.card.id);
@@ -977,18 +996,7 @@ async function firstSingle(
   }
   let runner = make();
   const singleThread = host.engine.create({ scope: "template", rollout: commit.sha });
-  const raised = host.cards.raise({
-    threadId: singleThread,
-    tier: "change",
-    target: { repo: firstFork.repo, label: firstFork.service },
-    tool: "sync_template",
-    args: {},
-    bindings: [
-      { name: "templateMain", value: commit.sha },
-      { name: "templateTarget", value: commit.sha },
-      { name: "workflowRef", value: "main" },
-    ],
-  });
+  const raised = host.cards.raise(syncDraft(singleThread, firstFork));
   if (!raised.raised) throw new Error("Missing first-fork card.");
   const single = { threadId: singleThread, cardId: raised.card.id };
   if (approve === true) {
@@ -1144,38 +1152,14 @@ function wiredFirstSingle() {
   setRead(fork(firstFork));
   const writes: string[] = [];
   const exec = deliverGh(writes, undefined, undefined, [firstFork.repo, search.repo, storage.repo]);
-  const unavailable = () => {
-    throw new Error("Not used by this host.");
-  };
-  const host = openThreadHost({
-    db,
-    storePath: join(dir, "wired.sqlite"),
-    scopes: new ScopeRegistry([]),
-    savedSweep: () => undefined,
-    env: { SPI_CODE_ROLLOUT_PHASES: "1" },
-    git: unavailable,
-    runtime: unavailable,
-    workspaces: unavailable,
-    exec,
-  });
+  const host = openThreadHost({ ...hostOptions(db, join(dir, "wired.sqlite")), exec });
   close = async () => {
     wiredRead.value = undefined;
     await host.stop();
     db.close();
   };
   const singleThread = host.engine.create({ scope: "template", rollout: commit.sha });
-  const raised = host.cards.raise({
-    threadId: singleThread,
-    tier: "change",
-    target: { repo: firstFork.repo, label: firstFork.service },
-    tool: "sync_template",
-    args: {},
-    bindings: [
-      { name: "templateMain", value: commit.sha },
-      { name: "templateTarget", value: commit.sha },
-      { name: "workflowRef", value: "main" },
-    ],
-  });
+  const raised = host.cards.raise(syncDraft(singleThread, firstFork));
   if (!raised.raised) throw new Error("Missing first-fork card.");
   const threadId = thread(host.engine);
   const card = host.raisePhase(threadId, "deliver");
@@ -1196,6 +1180,7 @@ function wiredFirstSingle() {
   const green = fork(firstFork, { pr: openPr(firstFork.repo, 99, baseline) });
   return {
     host,
+    setRead,
     writes,
     input: { threadId, phaseId: card.id, confirmation: "" as const },
     words() {
@@ -1556,24 +1541,8 @@ it("lets a new search card send after End while the unknown first fork stays res
       phaseCharges: () => runner.charges(found),
     }),
   );
-  const draft = {
-    threadId,
-    tier: "change" as const,
-    tool: "sync_template",
-    args: {},
-    bindings: [
-      { name: "templateMain", value: commit.sha },
-      { name: "templateTarget", value: commit.sha },
-      { name: "workflowRef", value: "main" },
-    ],
-  };
-  expect(
-    cards.raise({ ...draft, target: { repo: storage.repo, label: storage.service } }).raised,
-  ).toBe(false);
-  const raised = cards.raise({
-    ...draft,
-    target: { repo: search.repo, label: search.service },
-  });
+  expect(cards.raise(syncDraft(threadId, storage)).raised).toBe(false);
+  const raised = cards.raise(syncDraft(threadId, search));
   if (!raised.raised) throw new Error("Search is not reserved after End.");
   await cards.decide({ threadId, cardId: raised.card.id, decision: "approve" });
   expect(cards.get(raised.card.id)?.state).toBe("executing");
@@ -1653,9 +1622,11 @@ it("floors the main limit at an hour even with a short captured run duration", a
   const target = merge[0];
   if (!target) throw new Error("Missing merge target");
   const threadId = thread(engine);
-  const draft = { kind: "merge" as const, commit, targets: [target] };
-  const card = phases.raise(threadId, draft);
-  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  const { card } = ready(phases, threadId, {
+    kind: "merge",
+    commit,
+    targets: [target],
+  });
   const capture = JSON.parse(
     readFileSync(
       new URL("../../../core/test/fixtures/file-main-repair.json", import.meta.url),
@@ -1741,9 +1712,11 @@ it("starts a main re-run clock when the attempt is first seen", async () => {
   const [target] = merge;
   if (!target) throw new Error("Missing merge target");
   const threadId = thread(engine);
-  const draft = { kind: "merge" as const, commit, targets: [target] };
-  const card = phases.raise(threadId, draft);
-  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  const { card } = ready(phases, threadId, {
+    kind: "merge",
+    commit,
+    targets: [target],
+  });
   const at = stamp(now - 90 * 60_000);
   const read = evidence(
     [
@@ -1789,9 +1762,11 @@ it("attributes a merge paused after more than 30 minutes away to SPI Code", asyn
   const threadId = thread(engine);
   const [target] = merge;
   if (!target) throw new Error("Missing merge target");
-  const draft = { kind: "merge" as const, commit, targets: [target] };
-  const card = phases.raise(threadId, draft);
-  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  ready(phases, threadId, {
+    kind: "merge",
+    commit,
+    targets: [target],
+  });
   now += 31 * 60_000;
   expect(phases.pauseIfAway()).toBe(true);
   expect(engine.eventsSince(threadId, 0)).toContainEqual(
@@ -2129,9 +2104,11 @@ it("recovers an accepted delivery left in sending and never repeats it", async (
 it("fails an ended dispatch only after a full read sees its run and no PR or fork main on the commit", async () => {
   const { phases, cards, engine } = await open();
   const target = targets[0];
-  const draft = { kind: "deliver" as const, commit, targets: [target] };
-  const card = phases.raise(thread(engine), draft);
-  phases.decide({ threadId: card.threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const { card } = ready(phases, thread(engine), {
+    kind: "deliver",
+    commit,
+    targets: [target],
+  });
   const url = `https://github.com/${target.repo}/actions/runs/99`;
   const rawRun = {
     id: 99,
@@ -2214,9 +2191,11 @@ it("fails an ended dispatch only after a full read sees its run and no PR or for
 
 it("writes the approval, refusal and which forks could not be sent after the refusal", async () => {
   const { phases, cards, engine } = await open();
-  const draft = { kind: "deliver" as const, commit, targets: [...targets, extraFork] };
-  const card = phases.raise(thread(engine), draft);
-  phases.decide({ threadId: card.threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const { card } = ready(phases, thread(engine), {
+    kind: "deliver",
+    commit,
+    targets: [...targets, extraFork],
+  });
   const found = deliverRead();
   found.model.forks.shift();
   found.model.forks.push(fork(extraFork));
@@ -2287,18 +2266,7 @@ it.each([
   let occupied = true;
   const writes: string[] = [];
   const id = thread(engine);
-  const legacy = cards.raise({
-    threadId: id,
-    tier: "change",
-    target: { repo: searching.repo, label: searching.service },
-    tool: "sync_template",
-    args: {},
-    bindings: [
-      { name: "templateMain", value: commit.sha },
-      { name: "templateTarget", value: commit.sha },
-      { name: "workflowRef", value: "main" },
-    ],
-  });
+  const legacy = cards.raise(syncDraft(id, searching));
   if (!legacy.raised) throw new Error("Missing fixture card.");
   const approve = () => cards.decide({ threadId: id, cardId: legacy.card.id, decision: "approve" });
   const exec = deliverGh(writes);
@@ -2970,12 +2938,12 @@ it("pauses and resumes the same approval, holds only a named stop, and ends with
 
 it("disables new starts, decisions, resume and queued sends while keeping committed intents readable", async () => {
   let host = await open();
-  const { card, draft, input } = ready(host.phases, thread(host.engine));
+  const { card, input } = ready(host.phases, thread(host.engine));
   host.phases.recordIntent(card.id, "search", intent);
   host.phases.operate("pause", input, "You");
   const other = thread(host.engine, newer.sha);
   const successor = {
-    ...draft,
+    kind: "deliver" as const,
     commit: newer,
     targets: [{ repo: "Azure/legal", service: "legal" }],
   };
@@ -3160,9 +3128,11 @@ it("ends a phase whose thread settled while the flag was off, keeping committed 
 it("keeps an applied delivery open on a read that began before the send ended", async () => {
   const { engine, phases } = await open();
   const target = targets[0];
-  const draft = { kind: "deliver" as const, commit, targets: [target] };
-  const card = phases.raise(thread(engine), draft);
-  phases.decide({ threadId: card.threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const { card } = ready(phases, thread(engine), {
+    kind: "deliver",
+    commit,
+    targets: [target],
+  });
   phases.recordIntent(card.id, target.service, intent);
   phases.recordResult(card.id, target.service, {
     state: "applied",
@@ -3178,9 +3148,11 @@ it("keeps an applied delivery open on a read that began before the send ended", 
 
 it("keeps both applied deliveries charged against a cap of two on an older read", async () => {
   const { engine, phases } = await open();
-  const draft = { kind: "deliver" as const, commit, targets: [...targets, extraFork] };
-  const card = phases.raise(thread(engine), draft);
-  phases.decide({ threadId: card.threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const { card, draft } = ready(phases, thread(engine), {
+    kind: "deliver",
+    commit,
+    targets: [...targets, extraFork],
+  });
   for (const { service, repo } of targets) {
     phases.recordIntent(card.id, service, delivery(repo));
     phases.recordResult(card.id, service, { state: "applied" });
@@ -3195,19 +3167,12 @@ it("keeps both applied deliveries charged against a cap of two on an older read"
 
 it("keeps the merge batch waiting after an applied merge not yet seen by the read", async () => {
   const { engine, phases } = await open();
-  const draft = { kind: "merge" as const, commit, targets: merge };
-  const card = phases.raise(thread(engine), draft);
-  phases.decide(
-    { threadId: card.threadId, phaseId: card.id, confirmation: "merge 2" },
-    draft,
-    "You",
+  const { card } = ready(phases, thread(engine), { kind: "merge", commit, targets: merge });
+  phases.recordIntent(
+    card.id,
+    "search",
+    mergeIntent({ ...targets[0], number: 1, headSha: baseline }),
   );
-  phases.recordIntent(card.id, "search", {
-    ...intent,
-    tool: "merge_pr",
-    mergePr: { repo: targets[0].repo, number: 1, headSha: baseline, baseSha: baseline },
-    argv: ["pr", "merge", "1", "-R", targets[0].repo, "--merge", "--match-head-commit", baseline],
-  });
   phases.recordResult(card.id, "search", { state: "applied" });
   const old = evidence(
     [
@@ -3236,17 +3201,8 @@ it.each(["sent", "applied", "unknown", "single-fork"] as const)(
     const threadId = thread(engine);
     const [first, second] = merge;
     if (!first || !second) throw new Error("Missing merge targets.");
-    const mergePr = { repo: targets[0].repo, number: 1, headSha: baseline, baseSha: baseline };
-    const argv = [
-      "pr",
-      "merge",
-      "1",
-      "-R",
-      mergePr.repo,
-      "--merge",
-      "--match-head-commit",
-      baseline,
-    ];
+    const sent = mergeIntent({ ...targets[0], number: 1, headSha: baseline }, now);
+    const { mergePr, argv } = sent;
     if (state === "single-fork") {
       const card = cards.raise({
         threadId: engine.create({ scope: "program" }),
@@ -3274,25 +3230,23 @@ it.each(["sent", "applied", "unknown", "single-fork"] as const)(
         decision: "approve",
       });
     } else {
-      const draft = { kind: "merge" as const, commit, targets: [first] };
-      const phase = phases.raise(threadId, draft);
-      phases.decide({ threadId, phaseId: phase.id, confirmation: "merge 1" }, draft, "You");
-      phases.recordIntent(phase.id, "search", {
-        ...intent,
-        intentAt: now,
-        tool: "merge_pr",
-        mergePr,
-        argv,
+      const { card: phase } = ready(phases, threadId, {
+        kind: "merge",
+        commit,
+        targets: [first],
       });
+      phases.recordIntent(phase.id, "search", sent);
       phases.recordResult(phase.id, "search", {
         state,
         ...(state === "sent" ? { receipt: { exitCode: 0, sendEndedAt: now } } : {}),
       });
       phases.finish(phase.id, false);
     }
-    const draft = { kind: "merge" as const, commit, targets: [second] };
-    const phase = phases.raise(threadId, draft);
-    phases.decide({ threadId, phaseId: phase.id, confirmation: "merge 1" }, draft, "You");
+    const { card: phase } = ready(phases, threadId, {
+      kind: "merge",
+      commit,
+      targets: [second],
+    });
     const older = evidence(
       [
         firstGreen,
@@ -3318,10 +3272,11 @@ it.each([commit, newer])(
     host.phases.recordIntent(first.card.id, "search", intent);
     host = await open();
     host.phases.operate("end", first.input, "You");
-    const draft = { kind: "deliver" as const, commit: next, targets: [...targets] };
-    const card = host.phases.raise(thread(host.engine, next.sha), draft);
-    const input = { threadId: card.threadId, phaseId: card.id, confirmation: "" as const };
-    host.phases.decide(input, draft, "You");
+    const { card, input } = ready(host.phases, thread(host.engine, next.sha), {
+      kind: "deliver",
+      commit: next,
+      targets: [...targets],
+    });
     const old = evidence(
       targets.map((target) => fork(target)),
       clock + 1,
@@ -3469,9 +3424,11 @@ it("reconciles past an unreadable intent", async () => {
   host.db
     .prepare("UPDATE phase_targets SET intent_json = ? WHERE phase_id = ? AND service = ?")
     .run("null", first.card.id, "search");
-  const draft = { kind: "deliver" as const, commit: newer, targets: [targets[1]] };
-  const card = host.phases.raise(thread(host.engine, newer.sha), draft);
-  host.phases.decide({ threadId: card.threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+  const { card } = ready(host.phases, thread(host.engine, newer.sha), {
+    kind: "deliver",
+    commit: newer,
+    targets: [targets[1]],
+  });
   host.phases.recordIntent(card.id, "storage", delivery(targets[1].repo));
   host = await open();
   const healthyStop = { ...stop, ...targets[1] };
@@ -3721,23 +3678,10 @@ it("rejects extra fields on every host phase route and makes no forge calls for 
   await close?.();
   const path = join(dir, "host.sqlite");
   const db = openStore(path);
-  const unavailable = () => {
-    throw new Error("Not needed for a phase route.");
-  };
   const runText = vi.fn(unavailable);
   const runJSON = vi.fn(unavailable);
   const env = { SPI_CODE_ROLLOUT_PHASES: "0" };
-  const routes = new ThreadRoutes({
-    db,
-    storePath: path,
-    scopes: new ScopeRegistry([]),
-    savedSweep: () => undefined,
-    env,
-    git: unavailable,
-    runtime: unavailable,
-    workspaces: unavailable,
-    exec: { runText, runJSON },
-  });
+  const routes = new ThreadRoutes({ ...hostOptions(db, path), env, exec: { runText, runJSON } });
   expect(Object.keys(routes.routes).some((route) => route.startsWith("thread.phase."))).toBe(false);
   expect(routes.needsRolloutRead()).toBe(false);
   env.SPI_CODE_ROLLOUT_PHASES = "1";
@@ -3875,24 +3819,11 @@ it.each([PhaseDecisionSchema, PhaseOperatorSchema, PhaseHoldSchema])(
 );
 
 it("says in the thread list whether the host has rollout phases", async () => {
-  const unavailable = () => {
-    throw new Error("Not needed for the thread list.");
-  };
   const listed: unknown[] = [];
   for (const env of [{ SPI_CODE_ROLLOUT_PHASES: "1" }, {}]) {
     const path = join(dir, `list-${listed.length}.sqlite`);
     const db = openStore(path);
-    const routes = new ThreadRoutes({
-      db,
-      storePath: path,
-      scopes: new ScopeRegistry([]),
-      savedSweep: () => undefined,
-      env,
-      git: unavailable,
-      runtime: unavailable,
-      workspaces: unavailable,
-      exec: readsNothing,
-    });
+    const routes = new ThreadRoutes({ ...hostOptions(db, path), env, exec: readsNothing });
     routes.routes["threads.list"]?.(
       { version: PROTOCOL_VERSION, id: "list", kind: "request", type: "threads.list", payload: {} },
       (message: Message) => listed.push(message.payload),
@@ -4015,18 +3946,10 @@ async function agreeHost(spec: AgreeCase) {
           ...spec,
           forks: spec.forks.map(({ repo, service }) => fork({ repo, service })),
         });
-  const unavailable = () => {
-    throw new Error("Not used by this host.");
-  };
   const host = openThreadHost({
-    db,
-    storePath: path,
-    scopes: new ScopeRegistry([]),
+    ...hostOptions(db, path),
     savedSweep: () => agreeSweep.value as never,
     env: { SPI_CODE_ROLLOUT_PHASES: "1", LOGNAME: "operator" },
-    git: unavailable,
-    runtime: unavailable,
-    workspaces: unavailable,
     exec: deliverGh(
       [],
       undefined,
@@ -4743,27 +4666,7 @@ it.each<["merge" | "deliver", Step, string]>([
         phaseId,
         target.service,
         "headSha" in target
-          ? {
-              ...intent,
-              intentAt: now,
-              tool: "merge_pr",
-              mergePr: {
-                repo: target.repo,
-                number: target.number,
-                headSha: target.headSha,
-                baseSha: baseline,
-              },
-              argv: [
-                "pr",
-                "merge",
-                String(target.number),
-                "-R",
-                target.repo,
-                "--merge",
-                "--match-head-commit",
-                target.headSha,
-              ],
-            }
+          ? mergeIntent(target, now)
           : { ...delivery(target.repo), intentAt: now },
       );
     };
@@ -4937,9 +4840,11 @@ it("keeps B3 Merge's send-unknown stop through 121 minutes", async () => {
   const [target] = merge;
   if (!target) throw new Error("Missing merge target.");
   const threadId = thread(engine);
-  const draft = { kind: "merge" as const, commit, targets: [target] };
-  const card = phases.raise(threadId, draft);
-  phases.decide({ threadId, phaseId: card.id, confirmation: "merge 1" }, draft, "You");
+  const { card } = ready(phases, threadId, {
+    kind: "merge",
+    commit,
+    targets: [target],
+  });
   const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
   const started = now;
   const sweep = async () => {
@@ -4952,27 +4857,7 @@ it("keeps B3 Merge's send-unknown stop through 121 minutes", async () => {
     return runner.view(read, storedPhase(phases, card.id));
   };
   await sweep();
-  phases.recordIntent(card.id, target.service, {
-    ...intent,
-    intentAt: now,
-    tool: "merge_pr",
-    mergePr: {
-      repo: target.repo,
-      number: target.number,
-      headSha: target.headSha,
-      baseSha: baseline,
-    },
-    argv: [
-      "pr",
-      "merge",
-      String(target.number),
-      "-R",
-      target.repo,
-      "--merge",
-      "--match-head-commit",
-      target.headSha,
-    ],
-  });
+  phases.recordIntent(card.id, target.service, mergeIntent(target, now));
   phases.recordResult(card.id, target.service, {
     state: "unknown",
     receipt: { exitCode: null, sendEndedAt: now + 1 },
@@ -4993,25 +4878,11 @@ it.each([
   await ctx.sendSingle();
   const runner = ctx.runner();
   const started = now;
-  const [search, storage] = targets;
-  const deploys = (item: RolloutFork): RolloutFork => ({
-    ...item,
-    borrow: { pr: true, merge: false, run: false, proved: { pr: true, merge: true, run: true } },
-  });
   const pr = openPr(firstFork.repo, 99, baseline);
   pr.checks = pr.checks.map((check) => ({ ...check, conclusion: "FAILURE" }));
   for (const minute of [1, 61, 121]) {
     now = started + minute * 60_000;
-    const first = step === "sent and not yet read" ? fork(firstFork) : fork(firstFork, { pr });
-    const read = evidence([first, fork(search), fork(storage)].map(deploys), now, now);
-    read.model.head = { sha: commit.sha };
-    wiredRead.value = {
-      ...read,
-      source: {
-        ...read.source,
-        context: createContext({ clock: { now: () => read.now } }),
-      },
-    };
+    ctx.setRead(step === "sent and not yet read" ? fork(firstFork) : fork(firstFork, { pr }));
     await runner.afterRead(ctx.latest, undefined, false);
     const view = runner.view(ctx.latest(), storedPhase(ctx.host.phases, ctx.input.phaseId));
     expect(stopKeys(view)).toEqual([]);

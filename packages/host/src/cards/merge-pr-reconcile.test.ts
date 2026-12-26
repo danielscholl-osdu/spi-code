@@ -8,14 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { IntentReceipt } from "@spi-code/contracts";
-import { cacheSchema, emptyCache, factsSchema, Sweeper } from "@spi-code/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { commitSweep } from "../../test/committed-sweep.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { HostExec } from "../exec/host-exec.js";
 import { startHost } from "../host.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
-import { SweepService } from "../sweep/service.js";
 import { mergeRunCoverage, releaseCoveredMergeLanes } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { MERGE_VISIBILITY_MS, MergePrReconciler, observePhaseMerge } from "./merge-pr-reconcile.js";
@@ -89,16 +88,13 @@ let dispose: (() => Promise<void>) | undefined;
 let sendEndedAt: number;
 let now: number;
 
-function readOpen(patch: Partial<typeof pr> = {}) {
+function readPull(patch: Partial<typeof pr>) {
   const graph = structuredClone(fixture.graphql);
-  graph.data.repository.pullRequest = {
-    ...pr,
-    state: "OPEN",
-    mergeCommit: null,
-    ...patch,
-  };
+  graph.data.repository.pullRequest = { ...pr, ...patch };
   replies.graphql = { json: graph };
 }
+const readOpen = (patch: Partial<typeof pr> = {}) =>
+  readPull({ state: "OPEN", mergeCommit: null, ...patch });
 
 function receipt(overrides: Partial<IntentReceipt> = {}) {
   return (intentAt: number): IntentReceipt => ({
@@ -425,19 +421,7 @@ it.each([
 });
 
 it("names a merge at another head even after a crash with no send end", async () => {
-  replies.graphql = {
-    json: {
-      data: {
-        repository: {
-          nameWithOwner: repo,
-          pullRequest: {
-            ...pr,
-            headRefOid: otherHead,
-          },
-        },
-      },
-    },
-  };
+  readPull({ headRefOid: otherHead });
   const { cards, id, reconciler } = await recorded(receipt({ sendEndedAt: undefined }));
   await reconciler.reconcileCard(id);
   expect(cards.get(id)).toMatchObject({
@@ -448,20 +432,10 @@ it("names a merge at another head even after a crash with no send end", async ()
 });
 
 it("proves the bound merge despite lingering queue and auto-merge fields", async () => {
-  replies.graphql = {
-    json: {
-      data: {
-        repository: {
-          nameWithOwner: repo,
-          pullRequest: {
-            ...pr,
-            mergeQueueEntry: { id: "MQE_1" },
-            autoMergeRequest: { mergeMethod: "MERGE" },
-          },
-        },
-      },
-    },
-  };
+  readPull({
+    mergeQueueEntry: { id: "MQE_1" },
+    autoMergeRequest: { mergeMethod: "MERGE" },
+  });
   const { cards, id, reconciler } = await recorded();
   await reconciler.reconcileCard(id);
   expect(cards.get(id)).toMatchObject({ state: "applied", outcome: { mergeSha } });
@@ -689,53 +663,25 @@ it("looks up unknown cards after a committed sweep and releases an applied charg
   const recordedRun = runs.main[0];
   if (!recordedRun) throw new Error("Missing recorded main validation run.");
   runs.main = [{ ...recordedRun, sha: mergeSha, status: "completed" }];
-  async function commitSweep(direct: boolean) {
-    const runReads = direct
-      ? reads.runs
-      : reads.runs.map((run) => ({ ...run, retainedFrom: run.observedAt }));
-    let reconcile: Promise<void> | undefined;
-    const service = new SweepService({
-      db,
-      ctx: context,
-      exec,
-      factsSchema,
-      fleet: context.stackRepo,
-      appData: directory,
-      doctor: () => ({ state: "clear", problems: [] }),
-      onError: (error) => {
-        throw error;
+  const sweep = (direct: boolean) =>
+    commitSweep(
+      { db, exec, host, appData: directory },
+      {
+        context,
+        facts,
+        reads: direct
+          ? reads
+          : {
+              ...reads,
+              runs: reads.runs.map((run) => ({ ...run, retainedFrom: run.observedAt })),
+            },
       },
-      onCommitted: (covered, coveredMerge) => {
-        reconcile = host.reconcileAll(covered, coveredMerge);
-      },
-      createSweeper: (options) =>
-        new Sweeper({
-          ...options,
-          cacheSchema,
-          emptyCache,
-          areas: [],
-          persist: {
-            ...options.persist,
-            load: async () => ({
-              facts,
-              reads: { ...reads, runs: runReads },
-              cache: emptyCache(),
-            }),
-          },
-        }),
-    });
-    try {
-      expect(await service.start()).toBe(true);
-      await reconcile;
-    } finally {
-      await service.stop();
-    }
-  }
+    );
 
-  await commitSweep(false);
+  await sweep(false);
   expect(cards.get(id)?.state).toBe("applied");
   expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
-  await commitSweep(true);
+  await sweep(true);
   expect(cards.laneCharges()).toEqual([]);
   expect(calls.slice(0, 2)).toEqual(["graphql", "graphql"]);
   expect(calls.slice(2).sort()).toEqual([restCommit, restPull]);

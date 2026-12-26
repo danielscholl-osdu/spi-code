@@ -21,6 +21,13 @@ import type { PhaseEvidence } from "./phase-evidence.js";
 
 useMergeFixture();
 
+const events = ({ engine, input }: ReturnType<typeof mergeSimulation>) =>
+  engine.eventsSince(input.threadId, 0);
+const notesOf = (sim: ReturnType<typeof mergeSimulation>) =>
+  events(sim).flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+const stopsOf = (sim: ReturnType<typeof mergeSimulation>) =>
+  events(sim).filter((event) => event.type === "thread.note" && event.kind === "stop");
+
 it("releases the scheduled Merge gate on captured missing-marker answers and finishes the rollout", async () => {
   const sim = mergeSimulation(await validSweep(), 9, true);
   try {
@@ -349,11 +356,7 @@ it("does not stop on search's December 14 scheduled run timing", async () => {
     );
     await driveMerge(sim, 50);
     expect(sim.log).toHaveLength(5);
-    expect(
-      sim.engine
-        .eventsSince(sim.input.threadId, 0)
-        .filter((event) => event.type === "thread.note" && event.kind === "stop"),
-    ).toEqual([]);
+    expect(stopsOf(sim)).toEqual([]);
   } finally {
     await sim.close();
   }
@@ -382,11 +385,7 @@ it.each(["no scoped row", "stale sweep", "unread fork"] as const)(
       if (mode !== "no scoped row") expect(sim.plan.gate).toMatchObject({ forks: ["last"] });
       expect(sim.plan.stops).toEqual([]);
       expect(sim.log).toEqual([]);
-      expect(
-        sim.engine
-          .eventsSince(sim.input.threadId, 0)
-          .filter((event) => event.type === "thread.note" && event.kind === "stop"),
-      ).toEqual([]);
+      expect(stopsOf(sim)).toEqual([]);
     } finally {
       await sim.close();
     }
@@ -530,10 +529,7 @@ it("keeps one unanswered main failure, then raises a different failure on the sa
     sim.restart();
     await driveMerge(sim, 125);
     expect(sim.plan.stops.map(({ id }) => id)).toEqual([failure.id]);
-    const notes = () =>
-      sim.engine
-        .eventsSince(sim.input.threadId, 0)
-        .filter((event) => event.type === "thread.note" && event.kind === "stop");
+    const notes = () => stopsOf(sim);
     expect(notes()).toHaveLength(1);
     first.red = false;
     first.greenAt = sim.t + 65 * 60_000;
@@ -577,11 +573,7 @@ it("raises a later failed attempt of the same main run after Hold", async () => 
     expect(sim.plan.stops).toContainEqual(
       expect.objectContaining({ code: "main-failed", run: first.run, id: `${failure.id}#2` }),
     );
-    expect(
-      sim.engine
-        .eventsSince(sim.input.threadId, 0)
-        .filter((event) => event.type === "thread.note" && event.kind === "stop"),
-    ).toHaveLength(2);
+    expect(stopsOf(sim)).toHaveLength(2);
     const stored = need(sim.phases.read(sim.phase.id)?.stops);
     const stopId = `${failure.id}#2`;
     expect(stored.map(({ id }) => id)).toContain(stopId);
@@ -664,10 +656,7 @@ it("stops a Merge batch once on a proved local refusal and offers only Keep wait
       stop: { code: "local-refusal" },
     });
     const input = { ...sim.input, confirmation: "" as const, stopId: stop.id };
-    const notes = () =>
-      sim.engine
-        .eventsSince(input.threadId, 0)
-        .filter((event) => event.type === "thread.note" && event.kind === "stop");
+    const notes = () => stopsOf(sim);
     const before = sim.log.length;
     expect(notes()).toHaveLength(1);
     sim.phases.operate("keep-waiting", input, "You", view.plan.stops);
@@ -829,9 +818,7 @@ it("leaves a refused merge out with GitHub's own reason", async () => {
     sim.read();
     await sim.drive();
     expect(sim.phases.attempt(sim.phase.id, first.service)?.state).toBe("failed");
-    const notes = sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     expect(notes).toContain(
       `${first.service} left out: GitHub refused the merge: GraphQL: HTTP 422: Base branch was modified (mergePullRequest).`,
     );
@@ -890,9 +877,7 @@ it.each([1, 4])(
       });
       await driveMerge(sim, 60);
       await driveMerge(sim, 2);
-      const notes = sim.engine
-        .eventsSince(sim.input.threadId, 0)
-        .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+      const notes = notesOf(sim);
       expect(notes).toContain(`${row.service} #${row.number} was merged on GitHub.`);
       expect(
         notes.some((line) => line.includes(row.service) && line.endsWith("passed CI on main.")),
@@ -934,9 +919,7 @@ it("records an outside merge without claiming its author or sending the PR", asy
     last.mergedAt = sim.t - 60_000;
     await driveMerge(sim, 50);
     expect(sim.log).not.toContain(last.service);
-    const notes = sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     expect(notes).toContain(`${last.service} #${last.number} was merged on GitHub.`);
     expect(notes.some((note) => note.startsWith(`${last.service} left out:`))).toBe(false);
   } finally {
@@ -955,9 +938,7 @@ it("writes Start before a binding refusal and names the first fork that could no
     await driveMerge(sim, 4);
     expect(sim.log).toEqual([]);
     expect(sim.plan.word).toBe("reviews");
-    const notes = sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     const refusal = notes.indexOf("first left out: checks failed.");
     expect(refusal).toBeGreaterThan(0);
     expect(notes[0]).toMatch(/^Start merging approved by you:/);
@@ -973,9 +954,7 @@ it("notes the scheduled hold, covered batches and rollout completion once", asyn
   try {
     await driveMerge(sim, 50);
     await driveMerge(sim, 2);
-    const notes = sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     expect(notes.filter((line) => line.startsWith("The scheduled sync runs at"))).toHaveLength(1);
     expect(notes.filter((line) => line.startsWith("The scheduled sync ran at"))).toHaveLength(1);
     expect(notes.filter((line) => line.startsWith("Merged first #21, alone"))).toHaveLength(1);
@@ -996,9 +975,7 @@ it("names an excluded head and returns a partial Merge to Reviews with the count
     await driveMerge(sim, 2);
     expect(sim.log).toHaveLength(4);
     expect(sim.plan.word).toBe("reviews");
-    const notes = sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     expect(notes.filter((line) => line.startsWith("last left out:"))).toEqual([
       "last left out: pull request head changed to b0b0b0b.",
     ]);
@@ -1027,9 +1004,7 @@ it("names the held fork and what waits for it when nothing more can merge", asyn
     );
     await driveMerge(sim, 50);
     await driveMerge(sim, 2);
-    const notes = sim.engine
-      .eventsSince(threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     expect(notes.filter((line) => line.startsWith("Nothing more can be merged"))).toEqual([
       `Nothing more can be merged. 3 of 5 green on ${sim.draft.commit.sha.slice(0, 7)}. legal is held and storage waits for it.`,
     ]);
@@ -1047,10 +1022,6 @@ it("names the held fork and what waits for it when nothing more can merge", asyn
 });
 
 it("never calls a fork green whose merge ran no CI on main", async () => {
-  const notesOf = (sim: ReturnType<typeof mergeSimulation>) =>
-    sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
   const done = mergeSimulation(await validSweep(), 9);
   try {
     for (const row of done.rows) row.filtered = true;
@@ -1106,9 +1077,7 @@ it("names a red main and stops before the next batch", async () => {
     await driveMerge(sim, 2);
     expect(sim.log).toEqual(["first"]);
     expect(sim.plan.word).toBe("stopped");
-    const notes = sim.engine
-      .eventsSince(sim.input.threadId, 0)
-      .flatMap((event) => (event.type === "thread.note" ? [event.text] : []));
+    const notes = notesOf(sim);
     expect(notes.filter((line) => line.includes("failed CI on main after its merge"))).toEqual([
       "first failed CI on main after its merge. Paused: nothing more is sent. 4 approved pull requests wait.",
     ]);
