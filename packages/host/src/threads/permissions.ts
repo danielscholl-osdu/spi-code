@@ -247,8 +247,11 @@ function deniedReason(
   request: PermissionRequest,
   gateDenied: boolean,
   writeCheck: WriteCheck,
+  worktreePath: string | undefined,
 ): string {
   if (carriesEscalation(request)) return "Sandbox bypasses and path grants are not allowed.";
+  if (request.kind === "write" && !worktreePath)
+    return "This thread is Asking and cannot edit files.";
   if (carriesRedactionMarker(request))
     return "This edit contains redacted text and cannot be written back.";
   if (gateDenied || writeCheck === "disallowed-path")
@@ -259,7 +262,6 @@ function deniedReason(
     return "This edit names more than one file and cannot be approved as one change.";
   if (request.kind === "write" && writeDiff(request) === undefined)
     return "This edit has no diff to show for approval.";
-  if (request.kind === "write") return "This thread is Asking and cannot edit files.";
   if (request.kind === "shell")
     return "Commands are not offered in threads yet. Use the host actions instead.";
   if (request.kind === "read") return "The requested path is not an approved read path.";
@@ -316,7 +318,9 @@ export function askingPermission(
         approvalId: randomUUID(),
         kind: request.kind,
         ...shown,
-        ...(decision === "deny" ? { reason: deniedReason(request, gateDenied, writeCheck) } : {}),
+        ...(decision === "deny"
+          ? { reason: deniedReason(request, gateDenied, writeCheck, workspace.worktreePath) }
+          : {}),
       },
       decision === "ask" ? undefined : decision === "pass",
       ...(check

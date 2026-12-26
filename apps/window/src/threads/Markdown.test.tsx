@@ -169,6 +169,54 @@ it("ends a table at a blank line or a new block, and starts one inside a paragra
   expect([...host.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["item"]);
 });
 
+it.each<[string, string, [string, number, string[]][]]>([
+  [
+    "a blank line",
+    "1. Fetch\n\n2. Rebase\n\n3. Push",
+    [
+      ["OL", 1, ["Fetch"]],
+      ["OL", 2, ["Rebase"]],
+      ["OL", 3, ["Push"]],
+    ],
+  ],
+  [
+    "a nested bullet",
+    "1. Fetch\n   - origin\n2. Rebase",
+    [
+      ["OL", 1, ["Fetch"]],
+      ["UL", 1, ["origin"]],
+      ["OL", 2, ["Rebase"]],
+    ],
+  ],
+  [
+    "a continuation line",
+    "1. Fetch\n   from origin\n2. Rebase\n3. Push",
+    [
+      ["OL", 1, ["Fetch"]],
+      ["OL", 2, ["Rebase", "Push"]],
+    ],
+  ],
+  [
+    "nested steps",
+    "1. Fetch\n   1. origin\n   2. upstream\n2. Rebase",
+    [
+      ["OL", 1, ["Fetch"]],
+      ["OL", 1, ["origin", "upstream"]],
+      ["OL", 2, ["Rebase"]],
+    ],
+  ],
+  ["a list that starts at 3", "3. Push\n4. Merge", [["OL", 3, ["Push", "Merge"]]]],
+])("keeps the step numbers across %s", (_, text, lists) => {
+  render(text);
+  expect(
+    [...host.querySelectorAll<HTMLOListElement>("ol, ul")].map((list) => [
+      list.tagName,
+      Number(list.getAttribute("start") ?? 1),
+      [...list.querySelectorAll("li")].map((li) => li.textContent),
+    ]),
+  ).toEqual(lists);
+});
+
 it("keeps a streaming table a table from its delimiter row on", () => {
   const seen: string[] = [];
   let delimiterEnd = 0;

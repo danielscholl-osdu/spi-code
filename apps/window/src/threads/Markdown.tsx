@@ -11,12 +11,12 @@ type Block =
   | { kind: "p"; text: string }
   | { kind: "h"; level: number; text: string }
   | { kind: "code"; text: string }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "list"; ordered: boolean; start: number; items: string[] }
   | { kind: "table"; align: Align[]; head: string[]; rows: string[][] };
 
 const FENCE = /^\s*```/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
-const LIST_ITEM = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/;
+const LIST_ITEM = /^(\s*)(?:[-*+]|(\d+)[.)])\s+(.*)$/;
 const DELIMITER_CELL = /^\s*(:?)-+(:?)\s*$/;
 const startsBlock = (line: string) =>
   FENCE.test(line) || HEADING.test(line) || LIST_ITEM.test(line);
@@ -117,13 +117,13 @@ function blocks(source: string): Block[] {
       const items: string[] = [];
       for (
         let m: RegExpExecArray | null = item;
-        m && Boolean(m[2]) === ordered;
+        m && Boolean(m[2]) === ordered && (!ordered || m[1] === item[1]);
         m = LIST_ITEM.exec(lines[i] ?? "")
       ) {
         items.push(m[3] ?? "");
         i++;
       }
-      out.push({ kind: "list", ordered, items });
+      out.push({ kind: "list", ordered, start: Number(item[2] ?? 1), items });
       continue;
     }
     const table = tableAt(lines, i);
@@ -300,7 +300,7 @@ export function Markdown({ text, ...context }: { text: string } & Context) {
         if (block.kind === "list") {
           const List = block.ordered ? "ol" : "ul";
           return (
-            <List key={key}>
+            <List key={key} {...(block.ordered ? { start: block.start } : {})}>
               {block.items.map((item, n) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: items have no identity beyond their place
                 <li key={n}>{inline(item, context)}</li>

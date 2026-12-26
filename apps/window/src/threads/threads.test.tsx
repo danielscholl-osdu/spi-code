@@ -2567,6 +2567,26 @@ it("offers up to three of the scope's rows that need the operator and no thread 
   expect(pages()[0]).toBe("Release PR #89 fails 📊 Code CoverageNeeds you");
 });
 
+it("closes a chip's preview with its chip, and keeps it closed when the chip comes back", async () => {
+  host.chips.set(PACKED.id, PACKED);
+  host.addThread("t9", { scope: "partition", title: "Why red?" }, "Open");
+  await act(async () => host.relist());
+  await go("#thread/t9");
+  const attach = () =>
+    act(async () =>
+      threadStore.getState().attachChip("t9", { subject: PACKED.id, label: halted.title }),
+    );
+  await attach();
+  await click(all(".thread-chip > button[aria-expanded]")[0] as HTMLElement);
+  expect(container.querySelector(".thread-chip-preview")).not.toBeNull();
+  await type("Why?");
+  await click(buttonNamed("Send"));
+  expect(container.querySelector(".thread-chip-preview")).toBeNull();
+  await attach();
+  expect(all(".thread-chip")).toHaveLength(1);
+  expect(container.querySelector(".thread-chip-preview")).toBeNull();
+});
+
 it("replaces an attached chip, and a late pack for an earlier choice changes nothing", async () => {
   host.silent.add("thread.chip");
   window.location.hash = "#service/entitlements";
@@ -2955,7 +2975,7 @@ it("continues a program answer in a scope it names, carrying the finding and its
         sequence: 4,
         type: "assistant.delta",
         turnId: "u1",
-        text: "Search and legal pin 8.4, and the Template carries the bump. Storage does not.\n",
+        text: "Search and legal pin 8.4, and the Template carries the bump. The deploy belongs in Environment. Storage does not.\n",
       },
       { ...base, sequence: 5, type: "turn.finished", turnId: "u1", outcome: "completed" },
     ]),
@@ -2963,6 +2983,7 @@ it("continues a program answer in a scope it names, carrying the finding and its
   expect(all(".thread-continue button").map((button) => button.textContent)).toEqual([
     "legal",
     "Template",
+    "Stack",
     "Another scope…",
   ]);
 

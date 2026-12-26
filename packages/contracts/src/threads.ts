@@ -381,8 +381,13 @@ const publicationOutcome = z.discriminatedUnion("outcome", [
     /** The remote branch is not where it was last read. */
     code: z.literal("moved").optional(),
   }),
-  z.strictObject({ outcome: z.literal("failed"), reason: id }),
-  z.strictObject({ outcome: unknown, reason: id }),
+  /** `pushed`: the branch reached its remote, and only its request is in doubt. */
+  z.strictObject({
+    outcome: z.literal("failed"),
+    reason: id,
+    pushed: z.literal(true).optional(),
+  }),
+  z.strictObject({ outcome: unknown, reason: id, pushed: z.literal(true).optional() }),
 ]);
 const discarded = z.discriminatedUnion("outcome", [
   z.strictObject({ outcome: z.literal("discarded"), branch: id }),

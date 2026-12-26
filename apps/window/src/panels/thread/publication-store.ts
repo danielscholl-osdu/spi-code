@@ -143,7 +143,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
                 : {}),
             };
           });
-          if (outcome.outcome === "not known") {
+          if (outcome.outcome === "not known" || (outcome.outcome === "failed" && outcome.pushed)) {
             set(({ publications }) => ({
               publications: { ...publications, [threadId]: reading },
             }));

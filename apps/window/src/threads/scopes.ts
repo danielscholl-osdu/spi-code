@@ -10,16 +10,29 @@ export const PROGRAM = "program";
 /** What the window calls the Program scope where a thread starts: the picker, the draft and the tab row. */
 export const ALL_SERVICES = "All services";
 
-/** The scopes that are a place rather than a fork, in sidebar order, with the Today tab they read. */
+/** The scopes that are a place rather than a fork, in sidebar order, with the name the host gives Copilot and the Today tab they read. */
 export const PLACE_SCOPES = [
   {
     id: "environment",
     label: "Stack",
+    said: "Environment",
     icon: "server",
     route: { kind: "today", tab: "stack" },
   },
-  { id: "template", label: "Template", icon: "layers", route: { kind: "today", tab: "template" } },
-] as const satisfies readonly { id: string; label: string; icon: IconName; route: Route }[];
+  {
+    id: "template",
+    label: "Template",
+    said: "Template",
+    icon: "layers",
+    route: { kind: "today", tab: "template" },
+  },
+] as const satisfies readonly {
+  id: string;
+  label: string;
+  said: string;
+  icon: IconName;
+  route: Route;
+}[];
 
 const place = (scope: string) => PLACE_SCOPES.find(({ id }) => id === scope);
 

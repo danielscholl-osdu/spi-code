@@ -139,15 +139,16 @@ async function newFile(
   return { path, added, removed: added === null ? null : 0, untracked: true };
 }
 
-/** A file the base holds that is untracked now, as after a staged delete: the base against it. */
+/** A file the base holds that is untracked now, as after a staged delete: the base against it, or nothing when they are equal. */
 async function againstBase(
   git: ChangesGit,
   target: WorktreeTarget,
   base: string,
   path: string,
   id: string | undefined,
-): Promise<ChangedFile> {
+): Promise<ChangedFile | undefined> {
   const counted = id ? await git.diffBlob(target, base, path, id, "numstat") : undefined;
+  if (counted?.ok && !counted.data.trim()) return undefined;
   const [added, removed] = counted?.ok ? counted.data.split("\t") : [];
   return added !== undefined && removed !== undefined
     ? { path, added: count(added), removed: count(removed), untracked: false }
@@ -167,7 +168,7 @@ export async function readChanges(
   const idOf = (path: string) => (typeof ids === "string" ? undefined : ids.get(path));
   const untracked = new Set(status.untracked);
   const inBase = new Set(tracked.map(({ path }) => path).filter((path) => untracked.has(path)));
-  const files = await Promise.all([
+  const read = await Promise.all([
     ...tracked.map((file) =>
       inBase.has(file.path) ? againstBase(git, target, base, file.path, idOf(file.path)) : file,
     ),
@@ -175,6 +176,7 @@ export async function readChanges(
       .filter((path) => !inBase.has(path))
       .map((path) => newFile(git, target, path, idOf(path))),
   ]);
+  const files = read.filter((file) => file !== undefined);
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   return { state: "read", head, ahead, uncommitted: status.uncommitted, files };
 }

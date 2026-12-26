@@ -110,7 +110,7 @@ export function ChangesDock({
   const readAt = useStore(publicationStore, (state) => state.readAt[id]);
   const discarding = useStore(threadStore, (state) => state.discarding[id]);
   const [asking, setAsking] = useState<"open" | "discard" | null>(null);
-  const [title, setTitle] = useState(summary.thread.title ?? "");
+  const [title, setTitle] = useState("");
   const [typed, setTyped] = useState("");
   const field = useId();
   const bar = changesBar(facts);
@@ -171,7 +171,11 @@ export function ChangesDock({
       {failed && (
         <div className="thread-bar thread-bar--warn" role="status">
           <span className="thread-bar-words">
-            {failed.outcome === "not known" ? "Push not confirmed" : "Not pushed"}{" "}
+            {failed.outcome !== "refused" && failed.pushed
+              ? `${bar.forge === "gitlab" ? "MR" : "PR"} not confirmed`
+              : failed.outcome === "not known"
+                ? "Push not confirmed"
+                : "Not pushed"}{" "}
             <span>· {failed.reason}</span>
           </span>
           <button
@@ -296,8 +300,10 @@ export function ChangesDock({
                 disabled={action.disabled !== undefined || (action.kind === "push" && !confirmed)}
                 title={action.disabled}
                 onClick={() => {
-                  if (action.kind === "open") setAsking("open");
-                  else publish(summary.thread.title ?? "");
+                  if (action.kind === "open") {
+                    setTitle(summary.thread.title ?? "");
+                    setAsking("open");
+                  } else publish(summary.thread.title ?? "");
                 }}
               >
                 {action.words}
