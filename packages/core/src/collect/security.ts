@@ -182,11 +182,14 @@ function sourceOf<T extends { number: number }>(
     return { read: { ...record, completeness: { kind: "cut", reason: "malformed alerts", read: rows.length, total: raw } }, rows };
   }
   const old = kept ? kept.rows : legacy.rows;
-  const at = kept ? (kept.read.retainedFrom ?? (kept.read.failure === undefined ? kept.read.observedAt : undefined)) : legacy.at;
+  // A failed read that kept nothing older supplied its rows itself, from the pages before it failed.
+  const at = kept ? (kept.read.retainedFrom ?? kept.read.observedAt) : legacy.at;
   const read = new Set(rows.map(({ number }) => number));
-  const held = [...rows, ...(old ?? []).filter(({ number }) => !read.has(number))];
+  const older = (old ?? []).filter(({ number }) => !read.has(number));
+  const held = [...rows, ...older];
+  const stands = older.length > 0 || (old && held.length === 0);
   return {
-    read: { ...record, failure, ...(old && at ? { retainedFrom: at } : {}) },
+    read: { ...record, failure, ...(stands && at ? { retainedFrom: at } : {}) },
     ...(old || held.length ? { rows: held } : {}),
   };
 }

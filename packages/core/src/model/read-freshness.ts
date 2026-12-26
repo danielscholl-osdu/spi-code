@@ -1,9 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readOf } from "../brief/read-of.js";
-import { SECURITY_EVERY_MS } from "../config.js";
-import type { AlertSource, AlertSources, Facts, RepoAlerts } from "../facts.js";
+import { SECURITY_EVERY_MS, SWEEP_MS } from "../config.js";
+import type { ReadRecord } from "../evidence/index.js";
+import type { AlertSource, Facts, RepoAlerts } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
 
 export function inFlightReadFresh(
@@ -27,20 +27,26 @@ export type ListRead =
   | { kind: "unread" }
   | { kind: "retained"; at: string };
 
+/** Stale by envelopeOf's bound when the sweep ended, so a saved snapshot reads the same however late it is opened. */
+function old(read: ReadRecord, intervalMs: number, { sweep }: Pick<Facts, "sweep">, now: Date): boolean {
+  const at = sweep ? Date.parse(sweep.at) + sweep.ms : now.getTime();
+  return at - Date.parse(read.observedAt) > 2 * intervalMs;
+}
+
+/** From the list's own read alone: rows held with none, or with one that failed or is old, are kept from earlier. */
 export function openListRead(
   repo: string,
   list: "pulls" | "issues",
-  facts: Pick<Facts, "github">,
-  reads?: SweepReads,
+  facts: Pick<Facts, "github" | "sweep">,
+  now: Date,
 ): ListRead {
   const github = facts.github.data?.repos[repo];
   if (!github) return { kind: "unread" };
   const key = list === "pulls" ? "pullRequests" : "issues";
   const own = facts.github.data?.lists?.[repo]?.[key];
-  const record = facts.github.data?.programReads?.[repo]?.[key] ?? own?.read ??
-    reads?.github?.find(({ source, object }) => source === "github" && object === repo);
-  if (facts.github.error !== undefined || record?.failure !== undefined) {
-    const at = record?.failure === undefined ? record?.observedAt ?? facts.github.at : record.retainedFrom;
+  const record = facts.github.data?.programReads?.[repo]?.[key] ?? own?.read;
+  if (!record || facts.github.error !== undefined || record.failure !== undefined || old(record, SWEEP_MS, facts, now)) {
+    const at = !record ? facts.github.at : record.failure === undefined ? record.observedAt : record.retainedFrom;
     return at ? { kind: "retained", at } : { kind: "unread" };
   }
   if (own) {
@@ -63,35 +69,25 @@ export type OpenList = "dependabot" | "code" | "pulls" | "issues";
 export type OpenRead = ListRead["kind"] | "hidden";
 export type OpenReads = Readonly<Record<OpenList, OpenRead>>;
 
-/** Whether these lists may say they hold none: only where this sweep read every one of them whole. */
+/** Whether these lists may say they hold none: only where every one of them was lately read whole. */
 export const mayBeNone = (reads: OpenReads, ...lists: readonly OpenList[]): boolean =>
   lists.every((list) => reads[list] === "complete");
 
-/** A repository's alerts by scanner, each with its own read; the one read for both counts only before they were kept apart. */
+/** A repository's alerts by scanner, each with its own read; rows held with none still show, and prove nothing of the rest. */
 export function alertLists(
-  repo: string, facts: Pick<Facts, "security" | "securitySources">, now: Date, reads?: SweepReads,
+  repo: string, facts: Pick<Facts, "security" | "securitySources" | "sweep">, now: Date,
 ): { rows: RepoAlerts; reads: Pick<OpenReads, "dependabot" | "code"> } {
-  if (!facts.securitySources) {
-    const rows = facts.security.data?.[repo] ?? {};
-    const of = (list: keyof RepoAlerts): OpenRead => {
-      const { read } = readOf(facts.security, reads?.security, (r) => r.source === repo && r.object === "security", !!rows[list]);
-      if (rows[list]) return read ? "complete" : "retained";
-      return facts.security.data?.[repo] && !facts.security.error ? "hidden" : "unread";
-    };
-    return { rows, reads: { dependabot: of("dependabot"), code: of("code") } };
-  }
-  const own: AlertSources | undefined = facts.securitySources[repo];
+  const own = facts.securitySources?.[repo];
   const of = (source: AlertSource<unknown> | undefined): OpenRead => {
     if (!source) return "unread";
     if (source.hidden) return "hidden";
     if (!source.rows) return "unread";
     if (source.read.failure !== undefined) return source.read.retainedFrom ? "retained" : "capped";
-    if (now.getTime() - Date.parse(source.read.observedAt) > 2 * SECURITY_EVERY_MS) return "retained";
+    if (old(source.read, SECURITY_EVERY_MS, facts, now)) return "retained";
     return source.read.completeness.kind === "complete" ? "complete" : "capped";
   };
-  const [dependabot, code] = [own?.dependabot.rows, own?.code.rows];
-  return {
-    rows: { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) },
-    reads: { dependabot: of(own?.dependabot), code: of(own?.code) },
-  };
+  const reads = { dependabot: of(own?.dependabot), code: of(own?.code) };
+  if (!own) return { rows: facts.security.data?.[repo] ?? {}, reads };
+  const [dependabot, code] = [own.dependabot.rows, own.code.rows];
+  return { rows: { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) }, reads };
 }

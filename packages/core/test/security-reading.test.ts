@@ -13,12 +13,12 @@ import { NOT_READ, serviceReading } from "../src/readings/index.js";
 import { type SecurityReadingItem, securityPlace } from "../src/readings/security.js";
 import { wordCount } from "../src/util.js";
 import novemberSweep from "./fixtures/upstream-1106.json";
-import { FIXTURE_NOW, fixtureFacts } from "./harness.js";
+import { FIXTURE_NOW, fixtureFacts, withWholeLists } from "./harness.js";
 import { fixtureContext } from "./model-fleet.js";
 import { internalNames } from "./reading-text.js";
 
 function recorded(facts: Facts = fixtureFacts(), now = FIXTURE_NOW) {
-  const model = buildModel(facts, now, {}, fixtureContext);
+  const model = buildModel(withWholeLists(facts), now, {}, fixtureContext);
   const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, fixtureContext);
   const items: SecurityReadingItem[] = [...briefing.focus, ...briefing.rest].map((item) => ({
     ...item,

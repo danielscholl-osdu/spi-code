@@ -15,7 +15,7 @@ import {
   STEP_PREFIX,
 } from "@spi-code/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fixtureInput } from "../../test/watch/snapshot-fixture.js";
+import { fixtureInput, withWholeLists } from "../../test/watch/snapshot-fixture.js";
 import { WatchRoutes, watchFleet } from "../process/routes.js";
 import { createLeaseStore } from "../store/leases.js";
 import { createSnapshotStore } from "../store/snapshots.js";
@@ -58,6 +58,39 @@ const mr = Object.entries(scope.model.radar.services)
   .find((id) => mrTitle(scope.model, id));
 const item = scope.model.queue.items.find((entry) => !checkable(entry.halt));
 if (!step || !fork || !mr || !item) throw new Error("Fixture ids missing");
+
+describe("a repository's inspector and its menu", () => {
+  const CLEAR = "Nothing open that is ours to fix";
+  it.each([
+    ["every list read whole", true],
+    ["no list with a read of its own", false],
+  ])("say the same of one snapshot a day after its sweep, with %s", async (_name, read) => {
+    const swept = fixtureInput();
+    const at = swept.context.clock.now();
+    const { facts } = swept;
+    facts.sweep = { at: at.toISOString(), ms: 0, calls: 0, errors: 0 };
+    for (const repo of Object.values(facts.github.data?.repos ?? {}))
+      Object.assign(repo, { prs: [], openPrs: 0, issues: [], openIssues: 0 });
+    for (const alerts of Object.values(facts.security.data ?? {}))
+      Object.assign(alerts, { dependabot: [], code: [] });
+    withWholeLists(facts, at.toISOString());
+    if (!read) {
+      delete facts.github.data?.lists;
+      delete facts.github.data?.programReads;
+      delete facts.securitySources;
+    }
+    const saved = { view: projectWatch(swept), facts, releases };
+    const later = { ...ctx, clock: { now: () => new Date(at.getTime() + 86_400_000) } };
+    const { rows } = saved.view.briefing.repositories;
+    expect(rows.some(({ title }) => title === CLEAR)).toBe(read);
+    for (const { name, title, sub } of rows) {
+      const answer = await resolveInspect(saved, `repo:${name}`, { ...deps, ctx: later });
+      expect(answer?.title).toBe(title);
+      expect(answer?.why).toContain(sub);
+      expect(answer?.related.some(({ text }) => /^No (open|issues|pull)/.test(text))).toBe(read);
+    }
+  });
+});
 
 describe("the inspect table", () => {
   it("keeps the chain's order, so a queue item's own id wins over a prefix that also claims it", async () => {

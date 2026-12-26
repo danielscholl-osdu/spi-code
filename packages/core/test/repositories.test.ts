@@ -3,12 +3,19 @@
 
 import { describe, expect, test } from "vitest";
 import { repositoriesOf } from "../src/brief/repos";
-import type { AlertSources, CodeAlertFact, DependencyAlertFact, Facts, PrFact } from "../src/facts";
+import type {
+  AlertSources,
+  CodeAlertFact,
+  DependencyAlertFact,
+  Facts,
+  IssueFact,
+  PrFact,
+} from "../src/facts";
 import { inspectRepo } from "../src/inspect/repo";
 import { buildModel } from "../src/model/index";
 import { nextText } from "../src/model/next";
 import { fixtureContext } from "./briefing-setup";
-import { FIXTURE_NOW, fixtureFacts } from "./harness";
+import { FIXTURE_NOW, fixtureFacts, withWholeLists } from "./harness";
 
 const CRITICAL: DependencyAlertFact = {
   number: 900,
@@ -23,10 +30,29 @@ const CRITICAL: DependencyAlertFact = {
   createdAt: "2026-10-01T00:00:00Z",
 };
 
-function model(edit?: (f: Facts) => void) {
+/** Every list read whole from what the edit leaves, but for the reads given in their place. */
+function model(edit?: (f: Facts) => void, reads?: (f: Facts) => void) {
   const f = fixtureFacts();
   edit?.(f);
+  withWholeLists(f);
+  reads?.(f);
   return buildModel(f, FIXTURE_NOW, {}, fixtureContext);
+}
+
+const issue = (number: number, labels: string[] = []): IssueFact => ({
+  repo: "Azure/osdu-spi-partition",
+  number,
+  title: `Issue ${number}`,
+  url: `https://github.com/Azure/osdu-spi-partition/issues/${number}`,
+  createdAt: "2026-10-10T00:00:00Z",
+  updatedAt: "2026-10-10T00:00:00Z",
+  labels,
+  comments: 0,
+});
+
+function nothingOpen(f: Facts) {
+  for (const fact of Object.values(f.github.data?.repos ?? {}))
+    Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
 }
 
 function withCritical(f: Facts) {
@@ -191,7 +217,7 @@ describe("human-required issues", () => {
   });
 });
 
-describe("a list says none only from its own whole read of this sweep", () => {
+describe("a list says none only from its own fresh, whole read", () => {
   const REPO = "Azure/osdu-spi-partition";
   const NOW = FIXTURE_NOW.toISOString();
   const YESTERDAY = new Date(FIXTURE_NOW.getTime() - 24 * 3_600_000).toISOString();
@@ -220,20 +246,22 @@ describe("a list says none only from its own whole read of this sweep", () => {
   const whole = <T>(rows: T[] = []) => ({ read: read(), rows });
 
   /** One repository with nothing else open and these two lists; every other one read whole and empty. */
-  function drawn(own: AlertSources, edit?: (f: Facts) => void) {
-    const built = model((f) => {
-      const repos = Object.keys(f.security.data ?? {});
-      // The combined record keeps yesterday's empty lists when either list fails.
-      f.security.data = Object.fromEntries(
-        repos.map((repo) => [repo, { dependabot: [], code: [] }]),
-      );
-      f.securitySources = Object.fromEntries(
-        repos.map((repo) => [repo, repo === REPO ? own : { dependabot: whole(), code: whole() }]),
-      );
-      const fact = f.github.data?.repos[REPO];
-      if (fact) Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
-      edit?.(f);
-    });
+  function drawn(own: AlertSources, edit?: (f: Facts) => void, reads?: (f: Facts) => void) {
+    const built = model(
+      (f) => {
+        // The combined record keeps yesterday's empty lists when either list fails.
+        f.security.data = Object.fromEntries(
+          Object.keys(f.security.data ?? {}).map((repo) => [repo, { dependabot: [], code: [] }]),
+        );
+        const fact = f.github.data?.repos[REPO];
+        if (fact) Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
+        edit?.(f);
+      },
+      (f) => {
+        if (f.securitySources) f.securitySources[REPO] = own;
+        reads?.(f);
+      },
+    );
     const r = repositoriesOf(built, FIXTURE_NOW);
     const row = r.rows.find((x) => x.name === "partition");
     const detail = inspectRepo(built, "repo:partition", FIXTURE_NOW);
@@ -344,10 +372,10 @@ describe("a list says none only from its own whole read of this sweep", () => {
   });
 
   test("an unread issues or pull request list leaves no ok tone and no none of its own", () => {
-    const d = drawn({ dependabot: whole(), code: whole() }, (f) => {
-      for (const fact of Object.values(f.github.data?.repos ?? {}))
-        Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
-      Object.assign(f.github.data?.repos[REPO] ?? {}, { issuesUnread: true, prsUnread: true });
+    const d = drawn({ dependabot: whole(), code: whole() }, nothingOpen, (f) => {
+      const lists = f.github.data?.lists?.[REPO];
+      for (const list of [lists?.pullRequests, lists?.issues])
+        if (list) Object.assign(list, { read: read(failed), data: undefined });
     });
     expect(d.counts).toEqual([
       ["?", "1 unread"],
@@ -360,14 +388,94 @@ describe("a list says none only from its own whole read of this sweep", () => {
     );
   });
 
-  test("a snapshot saved before the lists were kept apart answers from its one read", () => {
-    const d = drawn({ dependabot: whole(), code: whole() }, (f) => {
-      delete f.securitySources;
-      const own = f.security.data?.[REPO];
-      if (own) delete own.code;
+  test("a list with no read of its own never says none, and the rows held for it still show", () => {
+    const bare = (edit?: (f: Facts) => void) =>
+      drawn({ dependabot: whole(), code: whole() }, edit, (f) => {
+        delete f.securitySources;
+        delete f.github.data?.lists;
+        delete f.github.data?.programReads;
+      });
+    const d = bare(nothingOpen);
+    expect(d.tone).toBe("neutral");
+    expect(d.cells).toEqual(["?", "?"]);
+    expect(d.facts.map(([figure]) => figure)).toEqual(["?", "?"]);
+    expect(d.counts.map(([figure]) => figure)).toEqual(["?", "?", "?"]);
+    expect(d.tabs.map(([badge]) => badge)).toEqual(["?", "?"]);
+    expect(JSON.stringify(d)).not.toMatch(/\bno (open|issues|pull requests|critical)\b|none open/i);
+    const held = bare((f) => {
+      withCritical(f);
+      f.github.data?.repos[REPO]?.issues.push(issue(7, ["human-required"]));
     });
-    expect([d.title, d.tone]).toEqual(["Code scanning not readable", "neutral"]);
-    expect(d.cells).toEqual(["0 · 0", "?"]);
+    expect(held.cells).toEqual(["1 · ?", "?"]);
+    expect(held.title).toBe("1 issue needs a person");
+  });
+});
+
+describe("issue counts go only as far as the list's read", () => {
+  const REPO = "Azure/osdu-spi-partition";
+  const only = (issues: IssueFact[], openIssues: number, reads?: (f: Facts) => void) =>
+    repositoriesOf(
+      model((f) => {
+        nothingOpen(f);
+        Object.assign(f.github.data?.repos[REPO] ?? {}, { issues, openIssues });
+      }, reads),
+      FIXTURE_NOW,
+    );
+  const said = (r: ReturnType<typeof only>) => {
+    const row = r.rows.find(({ name }) => name === "partition");
+    const { text, rest } = row?.cells.issues ?? {};
+    const section = row?.sections.find(({ title }) => title === "Issues");
+    return [`${text}${rest}`, `${section?.count}${section?.rest ?? ""}`];
+  };
+  const kept = (f: Facts) => {
+    const read = f.github.data?.lists?.[REPO]?.issues.read;
+    if (read) Object.assign(read, { failure: "timeout", retainedFrom: read.observedAt });
+  };
+  const human = issue(7, ["human-required"]);
+  const plain = issue(8);
+  const engine = issue(9, ["template-sync"]);
+
+  test.each([
+    ["one of two returned", [human], 2, undefined, ["1+ · ?", "1+ human-required · ? other"]],
+    ["kept from an earlier read", [human], 1, kept, ["1 · ?", "1 human-required · ? other"]],
+    [
+      "kept, none known to need a person",
+      [plain],
+      1,
+      kept,
+      ["? · 1", "? human-required · 1 other"],
+    ],
+    ["whole", [human, plain], 2, undefined, ["1 · 1", "1 human-required · 1 other"]],
+    ["whole, none human-required", [plain], 1, undefined, ["0 · 1", "1"]],
+    [
+      "whole, one from the sync engine",
+      [human, plain, engine],
+      3,
+      undefined,
+      ["1 · 2", "1 human-required · 2 other"],
+    ],
+  ])("%s: the cell and the section say the same", (_name, issues, open, reads, expected) => {
+    expect(said(only(issues, open, reads))).toEqual(expected);
+  });
+
+  test("the fleet's tiles say none open only under 0, and only of lists read whole", () => {
+    const tiles = (r: ReturnType<typeof only>) =>
+      r.facts.slice(0, 3).map(({ figure, sub }) => [figure, sub]);
+    const none = ["0", "none open"];
+    expect(tiles(only([plain], 1))).toEqual([["1", "1 other"], none, none]);
+    expect(tiles(only([], 0))).toEqual([none, none, none]);
+    expect(tiles(only([], 0, kept))).toEqual([["?", "1 unread"], none, none]);
+    expect(tiles(only([plain], 1, kept))).toEqual([["1", "1 unread"], none, none]);
+    const pulls = repositoriesOf(
+      model((f) => {
+        nothingOpen(f);
+        const fact = f.github.data?.repos[REPO];
+        const bump = openPr(71, "Update dependencies", { author: "dependabot" });
+        if (fact) Object.assign(fact, { prs: [openPr(70, "No type here"), bump], openPrs: 2 });
+      }),
+      FIXTURE_NOW,
+    );
+    expect(tiles(pulls)).toEqual([none, ["1", "1 untyped"], ["1", "1 waiting on review"]]);
   });
 });
 
@@ -428,14 +536,15 @@ describe("a critical alert's next step on Today", () => {
 
   test.each([
     ["4.1.100", "4.1.118"],
-    ["4.1.118", "4.1.100"],
-  ])("differing fixes %s and %s are a range, and no one version is the step", (one, two) => {
-    const { item, next, said } = fixedIn(one, two);
-    expect(item.text).toMatch(/2 vulnerabilities, first patched 4\.1\.100 to 4\.1\.118$/);
-    expect(next).toBe(
-      "Upgrade it in each repository's fork-owned manifest; first patched 4.1.100 to 4.1.118",
-    );
-    expect(said).not.toMatch(/fixes (it|them)|Upgrade to 4/);
+    ["32.0.0-android", "32.0.0-jre"],
+    ["1.2.3-alpha.1", "1.2.3-alpha1"],
+  ])("differing fixes %s and %s are a range, and no one version is the step", (low, high) => {
+    const range = `first patched ${low} to ${high}`;
+    for (const { item, next, said } of [fixedIn(low, high), fixedIn(high, low)]) {
+      expect(item.text.endsWith(`2 vulnerabilities, ${range}`)).toBe(true);
+      expect(next).toBe(`Upgrade it in each repository's fork-owned manifest; ${range}`);
+      expect(said).not.toMatch(/fixes (it|them)|Upgrade to \d/);
+    }
   });
 
   test("a repository with no fix leaves no version to name", () => {

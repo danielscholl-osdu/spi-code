@@ -14,6 +14,7 @@ import {
   emptyFacts,
   type Facts,
   fleetOf,
+  type GithubLists,
   LEAD_TIME_MS,
   type PrFact,
   parseRollout,
@@ -24,6 +25,7 @@ import {
   type RepoFact,
   releaseBodyKey,
   runsObservedAt,
+  STACK_REPO,
   type SweepReads,
   TEMPLATE_REPO,
 } from "@spi-code/core";
@@ -95,9 +97,78 @@ function inferredReads(facts: Facts): SweepReads {
   );
 }
 
+const listRead = (repo: string, list: string, observedAt: string): ReadRecord => ({
+  source: "github-list",
+  object: `${repo}@${list}`,
+  observedAt,
+  completeness: { kind: "complete" },
+});
+
+/** The reads a sweep writes for the program repositories' lists, which the recordings predate. */
+export function withProgramReads(facts: Facts, at = facts.github.at): Facts {
+  const { data } = facts.github;
+  if (!at || !data) return facts;
+  data.programReads = Object.fromEntries(
+    [TEMPLATE_REPO, STACK_REPO].map((repo) => [
+      repo,
+      {
+        pullRequests: listRead(repo, "pullRequests", at),
+        issues: listRead(repo, "issues", at),
+      },
+    ]),
+  );
+  return facts;
+}
+
+/** Every open list and scanner as a sweep that read it whole writes it, from the rows the facts hold now. */
+export function withWholeLists(facts: Facts, readAt?: string): Facts {
+  const { data } = withProgramReads(facts, readAt).github;
+  const at = readAt ?? facts.github.at;
+  if (!at || !data) return facts;
+  data.lists = Object.fromEntries(
+    Object.values(data.repos)
+      .filter(({ repo }) => !data.programReads?.[repo])
+      .map((fact) => {
+        const list = <T>(key: keyof GithubLists, rows?: T[], total = rows?.length) => ({
+          read: listRead(fact.repo, key, at),
+          ...(rows ? { data: { rows, ...(total === undefined ? {} : { total }) } } : {}),
+        });
+        return [
+          fact.repo,
+          {
+            pullRequests: list("pullRequests", fact.prs, fact.openPrs),
+            issues: list("issues", fact.issues, fact.openIssues),
+            pastPrs: list("pastPrs", fact.pastPrs),
+            closedIssues: list("closedIssues", fact.closedIssues),
+          },
+        ];
+      }),
+  );
+  const { data: alerts } = facts.security;
+  const alertsAt = readAt ?? facts.security.at;
+  if (!alertsAt || !alerts) return facts;
+  facts.securitySources = Object.fromEntries(
+    Object.entries(alerts).map(([repo, { dependabot, code }]) => {
+      const source = <T>(object: string, rows: T[] | undefined) => ({
+        read: { ...listRead(repo, "", alertsAt), source: repo, object },
+        ...(rows ? { rows } : { hidden: true as const }),
+      });
+      return [
+        repo,
+        {
+          dependabot: source("dependabot alerts", dependabot),
+          code: source("code scanning alerts", code),
+        },
+      ];
+    }),
+  );
+  return facts;
+}
+
 export function fixtureInput(): WatchInput {
   const { now } = json<{ now: string }>(join(fixtureRoot, "render.json"));
-  const facts: Facts = { ...emptyFacts(), ...json<Facts>(join(fixtureRoot, "facts.json")) };
+  const recorded = json<Facts>(join(fixtureRoot, "facts.json"));
+  const facts = withWholeLists({ ...emptyFacts(), ...recorded }, now);
   const releases = json<ReleaseReads>(join(fixtureRoot, "releases.json"));
   const { rollout } = parseRollout(readFileSync(join(fixtureRoot, "rollout.json"), "utf8"));
   if (!rollout) throw new Error("Pinned rollout must parse");
@@ -174,6 +245,7 @@ export function recordedInput(): WatchInput {
   };
   // The recording predates the reset listing; the sweep is given one that found no reset.
   if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
+  withWholeLists(facts);
   const { radar } = json<{ radar: ReadRecord[] }>(join(recordedRoot, "upstream-1106-reads.json"));
   const now = facts.sweep?.at;
   if (!now) throw new Error("Recorded sweep must carry its start time");
@@ -257,6 +329,9 @@ export function unreadForksInput(): WatchInput {
           ...github.data,
           repos: Object.fromEntries(
             Object.entries(github.data.repos).filter(([repo]) => !repos.includes(repo)),
+          ),
+          lists: Object.fromEntries(
+            Object.entries(github.data.lists ?? {}).filter(([repo]) => !repos.includes(repo)),
           ),
         },
       },
@@ -346,6 +421,7 @@ export function unverifiedForkInput(): WatchInput {
           }
         : {};
   }
+  withWholeLists(input.facts);
   return input;
 }
 
@@ -611,6 +687,7 @@ export function calmInput(): WatchInput {
   });
   queuedChange(input, "partition");
   queuedChange(input, "schema");
+  withWholeLists(input.facts);
   return input;
 }
 
@@ -794,6 +871,7 @@ export function busyInput(): WatchInput {
   const input = busyBaseInput();
   const repo = morningRepo(input, "crs-catalog");
   repo.prs.push(morningPr(repo, 54, "sync/upstream-morning", "chore: sync upstream guidance"));
+  withWholeLists(input.facts);
   return {
     ...input,
     attention: {
@@ -823,6 +901,7 @@ export function badInput(): WatchInput {
   github.at = LAST_GOOD_GITHUB;
   github.error = "HTTP 504: Gateway Timeout";
   github.errorAt = MORNING_AT;
+  withWholeLists(input.facts);
   return {
     ...input,
     reads: {

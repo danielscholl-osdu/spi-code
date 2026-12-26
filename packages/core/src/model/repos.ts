@@ -16,7 +16,6 @@ import type {
   Severity,
   SyncedPaths,
 } from "../facts.js";
-import type { SweepReads } from "../sweep/index.js";
 import { prVerdict } from "./checks.js";
 import { parseFilter } from "./filter.js";
 import { forkOwned } from "./radar.js";
@@ -241,15 +240,15 @@ export function newerVersion(a: string, b: string): boolean {
   return false;
 }
 
-/** The fixes of one package in several places: the lowest and highest first patched, or none where one has no fix. */
+/** The fixes of one package in several places: the lowest and highest first patched, equal only where every text is the same; none where one has no fix. */
 export function fixRange(fixes: readonly (string | undefined)[]): { lowest: string; highest: string } | undefined {
   const versions = fixes.filter((v): v is string => !!v);
-  const [first] = versions;
-  if (!first || versions.length < fixes.length) return undefined;
-  return {
-    lowest: versions.reduce((low, v) => (newerVersion(low, v) ? v : low), first),
-    highest: versions.reduce((high, v) => (newerVersion(v, high) ? v : high), first),
-  };
+  if (versions.length < fixes.length) return undefined;
+  // Two spellings can compare equal, so the text settles which end each is.
+  const above = (a: string, b: string) => newerVersion(a, b) || (!newerVersion(b, a) && a > b);
+  versions.sort((a, b) => (above(a, b) ? 1 : above(b, a) ? -1 : 0));
+  const [lowest, highest] = [versions[0], versions.at(-1)];
+  return lowest && highest ? { lowest, highest } : undefined;
 }
 
 /** What patches them, in the Security page's words: never one version said to close them all. */
@@ -534,16 +533,15 @@ export function forkPaths(f: ServiceDef, filters?: RadarFacts["filters"], synced
 // Every open PR, issue and alert per repository, sorted by who can fix it.
 export function buildRepos(input: {
   repos: Record<string, RepoFact>;
-  facts: Pick<Facts, "github" | "security" | "securitySources">;
-  reads?: SweepReads | undefined;
+  facts: Pick<Facts, "github" | "security" | "securitySources" | "sweep">;
   now: Date;
   filters?: RadarFacts["filters"];
   synced?: SyncedPaths;
 }, context: CoreContext): ReposModel {
   const FORKS = context.fleet.forks;
   const lists = (repo: string): Pick<RowInput, "alerts" | "reads"> => {
-    const alerts = alertLists(repo, input.facts, input.now, input.reads);
-    const open = (list: "pulls" | "issues") => openListRead(repo, list, input.facts, input.reads).kind;
+    const alerts = alertLists(repo, input.facts, input.now);
+    const open = (list: "pulls" | "issues") => openListRead(repo, list, input.facts, input.now).kind;
     return { alerts: alerts.rows, reads: { ...alerts.reads, pulls: open("pulls"), issues: open("issues") } };
   };
   const program = (repo: string, name: string): RepoRow =>

@@ -11,7 +11,11 @@ import {
   type SecurityFixture,
   securitySweep,
 } from "../../../test/watch/security-fixture.js";
-import { fixtureInput, recordedSnapshotPath } from "../../../test/watch/snapshot-fixture.js";
+import {
+  fixtureInput,
+  recordedSnapshotPath,
+  withWholeLists,
+} from "../../../test/watch/snapshot-fixture.js";
 import { FakeSession } from "../../testing/fake-session.js";
 import { buildPermissionGate } from "../../tools/permission-gate.js";
 import { SPI_RESULT_BYTE_BUDGET, spiReadTools, spiToolProvider } from "../../tools/spi-reads.js";
@@ -823,6 +827,7 @@ describe("a long scanner title outside Security", () => {
         ? { ...alert, description: parsed?.description ?? "" }
         : alert,
     );
+    withWholeLists(input.facts);
     const view = projectWatch(input);
     const saved = {
       view,
@@ -1174,6 +1179,7 @@ describe("a Security subject the latest sweep cannot show", () => {
         alerts.code = alerts.code.map((alert) =>
           alert.rule === "java/log-injection" ? { ...alert, tool: "Fixture Scanner" } : alert,
         );
+    withWholeLists(input.facts);
     const drawn = projectWatch(input);
     const campaign = drawn.campaigns.find(({ fact }) => fact.startsWith("Fixture Scanner: "));
     if (!campaign) throw new Error("The producer drew no campaign for Fixture Scanner");

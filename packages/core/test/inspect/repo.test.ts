@@ -8,7 +8,7 @@ import { inspectRepo, type RepoInspection } from "../../src/inspect/repo";
 import { buildModel } from "../../src/model/index";
 import { openListRead } from "../../src/model/read-freshness";
 import { fixtureContext } from "../briefing-setup";
-import { FIXTURE_NOW, fixtureFacts } from "../harness";
+import { FIXTURE_NOW, fixtureFacts, withWholeLists } from "../harness";
 
 // The rib's test/repositories.test.ts fixture edits at the pinned revision.
 const CRITICAL: DependencyAlertFact = {
@@ -39,7 +39,7 @@ function model(variant = "fixture") {
   const edit = variants[variant];
   if (!edit) throw new Error(`Unknown variant ${variant}`);
   edit(f);
-  return buildModel(f, FIXTURE_NOW, {}, fixtureContext);
+  return buildModel(withWholeLists(f), FIXTURE_NOW, {}, fixtureContext);
 }
 
 // The rib draws the same data as a Canvas board; rebuild that shape to compare.
@@ -251,6 +251,6 @@ describe("the repository inspector", () => {
 
     Object.assign(fact, { prs: [pr], openPrs: 1 });
     Object.assign(github.lists[REPO]?.pullRequests ?? {}, { data: { rows: [], total: 0 } });
-    expect(openListRead(REPO, "pulls", f)).toMatchObject({ kind: "retained" });
+    expect(openListRead(REPO, "pulls", f, FIXTURE_NOW)).toMatchObject({ kind: "retained" });
   });
 });

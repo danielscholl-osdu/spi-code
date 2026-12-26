@@ -1,15 +1,98 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { TEMPLATE_REPO } from "../src/config.js";
+import { GITHUB_LIST_SOURCE, githubListKey } from "../src/collect/github-read.js";
+import { STACK_REPO, TEMPLATE_REPO } from "../src/config.js";
 import type { ReadRecord } from "../src/evidence/index.js";
-import { emptyFacts, type Facts, type TemplateChange } from "../src/facts";
+import {
+  emptyFacts,
+  type Facts,
+  type GithubList,
+  type GithubLists,
+  type TemplateChange,
+} from "../src/facts";
 import fixture from "./fixtures/rib-59d6895/facts.json";
 
 export const FIXTURE_NOW = new Date("2026-10-12T21:58:30Z");
 
 export function fixtureFacts(): Facts {
-  return { ...emptyFacts(), ...(structuredClone(fixture) as unknown as Partial<Facts>) };
+  return withProgramReads({
+    ...emptyFacts(),
+    ...(structuredClone(fixture) as unknown as Partial<Facts>),
+  });
+}
+
+const listRead = (repo: string, list: keyof GithubLists, observedAt: string): ReadRecord => ({
+  source: GITHUB_LIST_SOURCE,
+  object: githubListKey(repo, list),
+  observedAt,
+  completeness: { kind: "complete" },
+});
+
+/** The reads a sweep writes for the program repositories' lists, which the recordings predate. */
+export function withProgramReads(facts: Facts, at = facts.github.at): Facts {
+  const data = facts.github.data;
+  if (!data || !at) return facts;
+  data.programReads = Object.fromEntries(
+    [TEMPLATE_REPO, STACK_REPO].map((repo) => [
+      repo,
+      {
+        pullRequests: listRead(repo, "pullRequests", at),
+        issues: listRead(repo, "issues", at),
+      },
+    ]),
+  );
+  return facts;
+}
+
+/** Every list as a sweep that read it whole writes it, from the rows the facts hold now. */
+export function withWholeLists(facts: Facts, at = facts.github.at): Facts {
+  const data = withProgramReads(facts, at).github.data;
+  if (!data || !at) return facts;
+  data.lists = Object.fromEntries(
+    Object.values(data.repos)
+      .filter(({ repo }) => !data.programReads?.[repo])
+      .map((fact) => {
+        const list = <T>(
+          key: keyof GithubLists,
+          rows?: T[],
+          total = rows?.length,
+        ): GithubList<T> => ({
+          read: listRead(fact.repo, key, at),
+          ...(rows ? { data: { rows, ...(total === undefined ? {} : { total }) } } : {}),
+        });
+        return [
+          fact.repo,
+          {
+            pullRequests: list("pullRequests", fact.prs, fact.openPrs),
+            issues: list("issues", fact.issues, fact.openIssues),
+            pastPrs: list("pastPrs", fact.pastPrs),
+            closedIssues: list("closedIssues", fact.closedIssues),
+          },
+        ];
+      }),
+  );
+  facts.securitySources = Object.fromEntries(
+    Object.entries(facts.security.data ?? {}).map(([repo, { dependabot, code }]) => {
+      const source = <T>(object: string, rows: T[] | undefined) => ({
+        read: {
+          source: repo,
+          object,
+          observedAt: facts.security.at ?? at,
+          completeness: { kind: "complete" as const },
+        },
+        ...(rows ? { rows } : { hidden: true as const }),
+      });
+      return [
+        repo,
+        {
+          dependabot: source("dependabot alerts", dependabot),
+          code: source("code scanning alerts", code),
+        },
+      ];
+    }),
+  );
+  return facts;
 }
 
 export function proveTemplateFacts(facts: Facts): {

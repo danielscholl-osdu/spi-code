@@ -430,6 +430,40 @@ describe("readSecurity", () => {
     expect(beside?.read.retainedFrom).toBe(BEFORE);
   });
 
+  test.each([
+    ["nothing known before", [], [1], "2026-11-05T06:00:00.000Z"],
+    ["an empty list known before", [[]], [1], "2026-11-05T06:00:00.000Z"],
+    ["the same alert known before", [[1]], [1], "2026-11-05T06:00:00.000Z"],
+    ["another alert known before", [[2]], [1, 2], "2026-11-05T04:00:00.000Z"],
+  ])(
+    "rows of a page read before a rate limit keep its time through later failed reads: %s",
+    async (_name, before, numbers, at) => {
+      const repo = ctx.fleet.repos[0] as string;
+      const limit = (...rows: object[]) => refused(403, LIMITED, ...rows);
+      const alert = (number: number) => ({ ...CODE, number, severity: "critical" });
+      let prev: SecurityRead | undefined;
+      let kept: Record<string, AlertSources> | undefined;
+      const sweep = async (hour: string, answer: ExecOutput) => {
+        const context = createContext({
+          clock: { now: () => new Date(`2026-11-05T${hour}:00:00.000Z`) },
+        });
+        const client = gh((path) => (path.includes("code-scanning") ? answer : empty()));
+        const keep = (sources: Record<string, AlertSources>) => {
+          kept = sources;
+        };
+        prev = await readSecurity(client, prev, context, { kept, keep }).catch(() => prev);
+        return kept?.[repo]?.code;
+      };
+      for (const rows of before) await sweep("04", printed(...rows.map(alert)));
+      await sweep("06", limit(alert(1)));
+      for (const hour of ["08", "10"]) {
+        const code = await sweep(hour, limit());
+        expect(code?.rows?.map(({ number }) => number)).toEqual(numbers);
+        expect(code?.read).toMatchObject({ failure: expect.any(String), retainedFrom: at });
+      }
+    },
+  );
+
   test("a malformed row is dropped and the read says it was not whole; a missing severity is not malformed", async () => {
     expect((await own(printed(CODE)))?.read.completeness).toEqual({ kind: "complete" });
     const cut = await own(printed(CODE, { ...CODE, rule: null }));

@@ -22,7 +22,7 @@ import {
   type RunFact,
 } from "@spi-code/core";
 import { projectWatch, type WatchInput } from "../../src/watch/project.js";
-import { appStyle, fixtureRoot, recordedRoot } from "./snapshot-fixture.js";
+import { appStyle, fixtureRoot, recordedRoot, withProgramReads } from "./snapshot-fixture.js";
 
 const generated = (name: string) =>
   fileURLToPath(
@@ -49,10 +49,7 @@ export function sweep1116Input(now = NOW): WatchInput {
     if (!rollout) throw new Error("Pinned rollout must parse");
     baseRollout = rollout;
   }
-  const facts: Facts = {
-    ...emptyFacts(),
-    ...JSON.parse(raw1116),
-  };
+  const facts = withProgramReads({ ...emptyFacts(), ...JSON.parse(raw1116) });
   if (facts.lifecycle.data) facts.lifecycle.data.reset = [];
   const reads = Object.fromEntries(
     AREAS.flatMap((area) => {

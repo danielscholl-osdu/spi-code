@@ -118,7 +118,9 @@ const ARGS: Record<string, object> = {
 };
 
 it("reports the recorded template PRs and says when their merge evidence was not read", async () => {
-  const { facts, context, reads } = recorded;
+  const { context, reads } = recorded;
+  const facts = structuredClone(recorded.facts);
+  delete facts.github.data?.lists;
   const candidates = context.fleet.forks.flatMap(({ repo }) =>
     (facts.github.data?.repos[repo]?.prs ?? [])
       .filter(

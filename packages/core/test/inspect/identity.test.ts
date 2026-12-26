@@ -18,7 +18,13 @@ import { buildModel } from "../../src/model/index.js";
 import type { QueueItem } from "../../src/model/queue.js";
 import { RIB_VOICE } from "../../src/voice.js";
 import { fixtureContext } from "../briefing-setup.js";
-import { FIXTURE_NOW, fixtureFacts, laneFacts, proveTemplateFacts } from "../harness.js";
+import {
+  FIXTURE_NOW,
+  fixtureFacts,
+  laneFacts,
+  proveTemplateFacts,
+  withWholeLists,
+} from "../harness.js";
 
 // Digests of what the rib renders consoleHtml and its model from, recorded on main 322e474
 // before reads were attached to FILTERS rows and action reasons. The models digest was
@@ -49,7 +55,7 @@ const context = createContext({
   voice: RIB_VOICE,
 });
 const modeled = (facts: Facts) =>
-  buildModel(facts, FIXTURE_NOW, { reads: proveTemplateFacts(facts) }, context);
+  buildModel(withWholeLists(facts), FIXTURE_NOW, { reads: proveTemplateFacts(facts) }, context);
 const models = {
   fixture: modeled(fixtureFacts()),
   lanes: modeled(laneFacts()),

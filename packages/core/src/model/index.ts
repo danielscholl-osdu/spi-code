@@ -97,7 +97,7 @@ export function buildModel(
   const next = upgradeNext(
     repos[context.stackRepo]?.prs ?? [],
     stack.latest,
-    openListRead(context.stackRepo, "pulls", facts, opts.reads).kind,
+    openListRead(context.stackRepo, "pulls", facts, now).kind,
     stack.declared,
   );
   if (next) stack.next = next;
@@ -190,7 +190,6 @@ export function buildModel(
   const repositories = buildRepos({
     repos,
     facts,
-    reads: opts.reads,
     now,
     filters: facts.radar.data?.filters,
     synced: facts.template.data?.synced,
@@ -333,7 +332,7 @@ export function buildModel(
     ...(facts.serviceRuns?.[TEMPLATE_REPO] ? { templateRuns: facts.serviceRuns[TEMPLATE_REPO] } : {}),
     dismissed: opts.dismissed ?? [],
     stale: new Set([TEMPLATE_REPO, context.stackRepo].filter((repo) =>
-      ["retained", "unread"].includes(openListRead(repo, "pulls", facts, opts.reads).kind))),
+      ["retained", "unread"].includes(openListRead(repo, "pulls", facts, now).kind))),
     now,
   }, context);
   return {

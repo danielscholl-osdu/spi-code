@@ -11,7 +11,7 @@ import { Gh } from "../src/forge.js";
 import { buildModel } from "../src/model/index.js";
 import type { Rollout } from "../src/rollout.js";
 import { settled } from "./flow-states.js";
-import { fixtureFacts } from "./harness.js";
+import { fixtureFacts, withProgramReads } from "./harness.js";
 
 export const LIVE_NOW = new Date("2026-12-10T17:05:00.000Z");
 export const FLEET = [
@@ -263,7 +263,7 @@ export function capturedLiveFacts(): Facts {
   };
   templateRepo.prs = [release];
   templateRepo.openPrs = 1;
-  return facts;
+  return withProgramReads(facts, LIVE_NOW.toISOString());
 }
 
 export function liveModel(facts = capturedLiveFacts()) {

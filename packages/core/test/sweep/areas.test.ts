@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from "vitest";
 import { pullsComplete } from "../../src/brief/repo-today.js";
+import { repositoriesOf } from "../../src/brief/repos.js";
 import { forkReads } from "../../src/brief/service-home.js";
 import { serviceWork } from "../../src/brief/service-work.js";
 import { JOB_LOG_LIMIT } from "../../src/collect/lifecycle.js";
@@ -17,6 +18,7 @@ import {
   SECURITY_EVERY_MS,
   type ServiceDef,
   STACK_REPO,
+  SWEEP_MS,
   shortRepo,
 } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
@@ -26,6 +28,7 @@ import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
 import { itemEvidence } from "../../src/inspect/item-evidence.js";
+import { inspectRepo } from "../../src/inspect/repo.js";
 import { syncRunFailure } from "../../src/inspect/run-failure.js";
 import { buildModel } from "../../src/model/index.js";
 import { nextText } from "../../src/model/next.js";
@@ -2736,7 +2739,11 @@ test.each(githubListFields)(
     expect(pullsComplete(partitionRepo, facts, reads)).toBe(field === "closedIssues");
     const withoutLists = structuredClone(facts);
     if (withoutLists.github.data) delete withoutLists.github.data.lists;
-    expect(model).toEqual(buildModel(withoutLists, clock.now(), { reads }, ctx));
+    const but = ({ repositories, ...rest }: typeof model) => ({
+      ...rest,
+      rows: repositories.rows.map(({ reads: _reads, ...row }) => row),
+    });
+    expect(but(model)).toEqual(but(buildModel(withoutLists, clock.now(), { reads }, ctx)));
     expect(reads.github?.some((record) => record.source === "github-list")).toBe(false);
 
     const work = serviceWork(model, facts, reads, new Map()).get("partition");
@@ -2900,9 +2907,67 @@ test("a program repository's PR list that fails keeps its last read while its is
   expect(fact?.prs.map(({ number }) => number)).toEqual([1]);
   expect(fact?.issues.map(({ number }) => number)).toEqual([3]);
   const read = (list: "pulls" | "issues") =>
-    openListRead("Azure/osdu-spi", list, sweeper.facts, sweeper.reads);
+    openListRead("Azure/osdu-spi", list, sweeper.facts, h.options.ctx.clock.now());
   expect(read("pulls")).toEqual({ kind: "retained", at: START });
   expect(read("issues")).toEqual({ kind: "complete" });
+});
+
+test.each([
+  ["within twice the sweep interval", 2 * SWEEP_MS, true],
+  ["past it", 2 * SWEEP_MS + 1, false],
+])("empty lists a rate limit left unread %s", async (_name, wait, none) => {
+  const h = harness();
+  const empty = { totalCount: 0, nodes: [] };
+  let limited = false;
+  h.setRoute((cmd, args) => {
+    const query = args.find((a) => a.startsWith("query=")) ?? "";
+    if (cmd !== "gh" || !query) return undefined;
+    if (limited) {
+      const message = "You have exceeded a secondary rate limit. Retry after 600 seconds.";
+      return { stdout: JSON.stringify({ message }), stderr: "HTTP 403", exit: 1 };
+    }
+    const repo = (nameWithOwner: string) => ({
+      nameWithOwner,
+      url: `https://github.com/${nameWithOwner}`,
+      pullRequests: empty,
+      issues: empty,
+    });
+    const data = query.includes("r_template:")
+      ? { r_template: repo("Azure/osdu-spi"), r_stack: repo(STACK_REPO) }
+      : query.includes("r_fork0:")
+        ? { r_fork0: repo("owner/partition") }
+        : undefined;
+    if (!data) return undefined;
+    const spicodeBudget = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };
+    return { stdout: JSON.stringify({ data: { ...data, spicodeBudget } }), stderr: "", exit: 0 };
+  });
+  const sweeper = createSweeper(h.options);
+  const said = () => {
+    const now = h.options.ctx.clock.now();
+    return ["partition", "osdu-spi-stack"].map((name) => {
+      const row = repositoriesOf(sweeper.model, now).rows.find((entry) => entry.name === name);
+      const tabs = inspectRepo(sweeper.model, `repo:${name}`, now)?.tabs.slice(0, 2) ?? [];
+      return [row?.title, ...tabs.map(({ sections }) => sections[0]?.items[0]?.text)];
+    });
+  };
+  const clear = [
+    "Nothing open that is ours to fix",
+    "No issues open.",
+    "No pull requests or Dependabot bumps open.",
+  ];
+  await sweeper.sweep();
+  expect(said()).toEqual([clear, clear]);
+  limited = true;
+  h.advance(wait);
+  await sweeper.sweep();
+  expect(sweeper.cache.budget.deferred.map(({ area }) => area)).toContain("github");
+  expect(sweeper.facts.github.error).toBeUndefined();
+  const unread = [
+    "Pull requests and issues not read this sweep",
+    "Issues were not read this sweep.",
+    "Pull requests were not read this sweep.",
+  ];
+  expect(said()).toEqual(none ? [clear, clear] : [unread, unread]);
 });
 
 test("osdu-spi's past PRs keep their own read, so a kept finish never clears a PR read open again", async () => {

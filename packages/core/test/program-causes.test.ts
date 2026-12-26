@@ -13,6 +13,7 @@ import { type Failure, prFailures } from "../src/model/attribution";
 import { buildModel } from "../src/model/index";
 import { templatePrGate } from "../src/model/queue";
 import type { SweepReads } from "../src/sweep/index";
+import { withProgramReads } from "./harness";
 import {
   sweep1116Context as context,
   SWEEP_1116_NOW,
@@ -37,7 +38,7 @@ function facts1208(prs: readonly PrFact[] = recorded.prs): Facts {
     fact.issues = [];
     fact.openIssues = 0;
   }
-  return facts;
+  return withProgramReads(facts, recorded.asOf);
 }
 
 function project(facts: Facts, reads?: SweepReads) {

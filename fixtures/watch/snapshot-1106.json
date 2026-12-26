@@ -13884,9 +13884,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 15,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -13905,7 +13905,7 @@
               "labels": [],
               "checks": {
                 "state": "passing",
-                "passed": 3,
+                "passed": 4,
                 "failed": []
               },
               "gate": "Draft"
@@ -13922,9 +13922,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 15,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -17230,9 +17230,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -17252,7 +17252,7 @@
               "checks": {
                 "state": "failing",
                 "passed": 15,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": ["📊 Code Coverage"]
               },
               "gate": "Release PR #89 fails 📊 Code Coverage",
@@ -20750,9 +20750,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -20770,9 +20770,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -23684,9 +23684,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -23704,9 +23704,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -26547,9 +26547,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -26567,9 +26567,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               }
             },
@@ -30303,9 +30303,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -30327,9 +30327,9 @@
               "draft": false,
               "labels": ["upstream-sync", "human-required"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 7,
-                "skipped": 2,
+                "skipped": 3,
                 "failed": []
               },
               "gate": "Sync PR to review",
@@ -30348,9 +30348,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -33780,9 +33780,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -33804,9 +33804,9 @@
               "draft": false,
               "labels": ["upstream-sync", "human-required"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 7,
-                "skipped": 2,
+                "skipped": 3,
                 "failed": []
               },
               "gate": "Sync PR to review",
@@ -33825,9 +33825,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -37040,9 +37040,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -37060,9 +37060,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -39938,9 +39938,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -39958,9 +39958,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -42136,9 +42136,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -42160,9 +42160,9 @@
               "draft": false,
               "labels": ["upstream-sync", "human-required"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 7,
-                "skipped": 2,
+                "skipped": 3,
                 "failed": []
               },
               "gate": "Sync PR to review",
@@ -42181,9 +42181,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 14,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -44921,9 +44921,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -44941,9 +44941,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -47426,9 +47426,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -47446,9 +47446,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"
@@ -49884,9 +49884,9 @@
               "draft": false,
               "labels": ["template-sync"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Template 7d269b5 not synced yet",
@@ -49904,9 +49904,9 @@
               "draft": false,
               "labels": ["autorelease: pending"],
               "checks": {
-                "state": "passing",
+                "state": "pending",
                 "passed": 16,
-                "skipped": 6,
+                "skipped": 7,
                 "failed": []
               },
               "gate": "Review required"

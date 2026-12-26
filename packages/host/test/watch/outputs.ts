@@ -35,6 +35,7 @@ import {
   unreadSnapshotPath,
   unverifiedForkInput,
   unverifiedSnapshotPath,
+  withWholeLists,
 } from "./snapshot-fixture.js";
 
 export interface WatchOutput {
@@ -65,7 +66,11 @@ export const watchOutputs: readonly WatchOutput[] = [
   output(detailFeedPath, async () =>
     detailFeed(projectWatch(appStyle(recordedInput())).briefing, await recordedDetailAnswers()),
   ),
-  output(servicePath, () => projectWatch(sweep1116Input())),
+  output(servicePath, () => {
+    const input = sweep1116Input();
+    withWholeLists(input.facts);
+    return projectWatch(input);
+  }),
   output(serviceStatesPath, serviceStates),
   ...RESET_FIXTURES.map((name) => output(resetFixturePath(name), () => resetSnapshot(name))),
   ...SECURITY_FIXTURES.map((name) =>

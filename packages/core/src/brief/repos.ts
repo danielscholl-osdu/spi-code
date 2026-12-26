@@ -242,17 +242,31 @@ export function countText(n: number, read: OpenRead, more = read === "capped"): 
 }
 
 /** Two counts from one list; one ? where it can say none of either. */
-function splitCell(n: number, rest: number, read: OpenRead, tone: Tone, more?: boolean): RepoCell {
+function splitCell(n: number, rest: number, read: OpenRead, tone: Tone): RepoCell {
   if (n + rest === 0 && read !== "complete") return { text: "?", tone: "neutral" };
   return {
-    text: countText(n, read, more), tone: n > 0 ? tone : "neutral",
-    rest: ` · ${countText(rest, read, more)}`, fade: true,
+    text: countText(n, read), tone: n > 0 ? tone : "neutral",
+    rest: ` · ${countText(rest, read)}`, fade: true,
   };
 }
 
-function issueCell(r: RepoRow): RepoCell {
+/** Human-required and other issues, as far as the list's read goes; its cell and its section say the same two. */
+function issueCounts(r: RepoRow): { human: string; other: string } {
   const human = humanIssues(r).length;
-  return splitCell(human, allIssues(r).length - human, r.reads.issues, "bad", r.unreadIssues > 0);
+  const text = (n: number) => countText(n, r.reads.issues, r.unreadIssues > 0);
+  return { human: text(human), other: text(allIssues(r).length - human) };
+}
+
+function issueCell(r: RepoRow): RepoCell {
+  if (allIssues(r).length === 0 && !mayBeNone(r.reads, "issues")) return { text: "?", tone: "neutral" };
+  const { human, other } = issueCounts(r);
+  return { text: human, tone: humanIssues(r).length > 0 ? "bad" : "neutral", rest: ` · ${other}`, fade: true };
+}
+
+function issueSection(r: RepoRow, lines: RepoLine[]): RepoSection | undefined {
+  const { human, other } = issueCounts(r);
+  const s = section("Issues", lines, lines.length, human === "0" ? other : `${human} human-required`);
+  return s && human !== "0" ? { ...s, rest: ` · ${other} other` } : s;
 }
 
 function issueLine(r: RepoRow, i: IssueFact, now: Date): RepoLine {
@@ -460,10 +474,6 @@ function alertSection(r: RepoRow, source: AlertGroup["source"]): RepoSection | u
 
 const REACH_RANK: Readonly<Record<DependencyPr["reach"], number>> = Object.freeze({ shipped: 0, settings: 0, tooling: 1, tests: 2 });
 
-function withRest(s: RepoSection | undefined, rest: string | undefined): RepoSection | undefined {
-  return s && rest ? { ...s, rest } : s;
-}
-
 function minor(s: RepoSection | undefined): RepoSection | undefined {
   return s ? { ...s, weight: "minor" } : undefined;
 }
@@ -481,15 +491,7 @@ function entryOf(r: RepoRow, now: Date): RepoEntry {
   ];
   const automation = r.issues.automation.filter((i) => !needsHuman(i)).length;
   const sections = [
-    withRest(
-      section(
-        "Issues",
-        issues.map((i) => issueLine(r, i, now)),
-        issues.length,
-        human.length > 0 ? `${human.length} human-required` : String(issues.length),
-      ),
-      human.length > 0 ? ` · ${issues.length - human.length} other` : undefined,
-    ),
+    issueSection(r, issues.map((i) => issueLine(r, i, now))),
     section(
       "Pull Requests",
       r.changes.map((c) => changeLine(c, now)),
@@ -593,9 +595,9 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
   const enh = rows.reduce((n, r) => n + r.issues.enhancement.length, 0);
   const automation = rows.reduce((n, r) => n + r.issues.automation.length, 0);
   const human = rows.reduce((n, r) => n + humanIssues(r).length, 0);
-  const none = (l: OpenList) => {
+  const rest = (n: number, l: OpenList) => {
     const unread = rows.filter((r) => !mayBeNone(r.reads, l)).length;
-    return unread > 0 ? `${unread} unread` : "none open";
+    return unread > 0 ? `${unread} unread` : n > 0 ? `${n} other` : "none open";
   };
   const figure = (n: number, l: OpenList) =>
     n > 0 || rows.every((r) => mayBeNone(r.reads, l)) ? String(n) : "?";
@@ -611,7 +613,7 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
           automation > 0 ? `${automation} from the sync engine` : undefined,
         ]
           .filter(Boolean)
-          .join(" · ") || none("issues"),
+          .join(" · ") || rest(issues.length + automation, "issues"),
       tone: human > 0 ? "bad" : "neutral",
     },
     {
@@ -620,7 +622,7 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
       sub:
         [byType(changes), blocked > 0 ? `${blocked} with conflicts or red checks` : undefined]
           .filter(Boolean)
-          .join(" · ") || none("pulls"),
+          .join(" · ") || rest(changes.length, "pulls"),
       tone: blocked > 0 ? "warn" : "neutral",
     },
     {
@@ -635,7 +637,7 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
           closing > 0 ? `${closing} close vulnerabilities` : undefined,
         ]
           .filter(Boolean)
-          .join(" · ") || none("pulls"),
+          .join(" · ") || rest(deps.length, "pulls"),
       tone: "neutral",
     },
     alertFact(rows, "dependabot"),

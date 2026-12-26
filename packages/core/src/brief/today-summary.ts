@@ -171,8 +171,8 @@ function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof tod
   releases: ReadonlyMap<string, ReleasePr>): ProgramHeld {
   const fact = withoutNoise(input.facts.github.data?.repos ?? {}).repos[r.repo];
   const details = input.facts.details.data ?? {};
-  const pulls = toRead(openListRead(r.repo, "pulls", input.facts, input.reads));
-  const issues = toRead(openListRead(r.repo, "issues", input.facts, input.reads));
+  const pulls = toRead(openListRead(r.repo, "pulls", input.facts, input.now));
+  const issues = toRead(openListRead(r.repo, "issues", input.facts, input.now));
   const objects: ProgramHeld["objects"] = { release: [], dependabot: [], other: [], issue: [] };
   const unproved = new Set<PrDoor | "issue">();
   const packages = new Map(r.dependabot.map(({ pr, package: pkg }) => [pr.url, pkg]));

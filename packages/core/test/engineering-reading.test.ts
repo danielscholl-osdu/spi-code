@@ -19,6 +19,7 @@ import { NOT_READ } from "../src/readings/index.js";
 import { wordCount } from "../src/util.js";
 import sweep from "./fixtures/upstream-1106.json";
 import sweepReads from "./fixtures/upstream-1106-reads.json";
+import { withProgramReads } from "./harness.js";
 import { internalNames, readingText } from "./reading-text.js";
 
 const context = createContext({
@@ -27,7 +28,8 @@ const context = createContext({
   ),
 });
 const now = new Date(sweep.sweep.at);
-const facts = (): Facts => factsSchema.parse({ ...emptyFacts(), ...structuredClone(sweep) });
+const facts = (): Facts =>
+  withProgramReads(factsSchema.parse({ ...emptyFacts(), ...structuredClone(sweep) }));
 
 function fixture(edit?: (facts: Facts) => void) {
   const f = facts();
