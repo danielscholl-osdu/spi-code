@@ -5,6 +5,7 @@ import type { ServiceRow } from "@spi-code/contracts";
 import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { expect, test } from "vitest";
 import { closedFix } from "../src/brief/service-security";
+import type { ReadRecord } from "../src/evidence/index";
 import type {
   AlertSource,
   CodeAlertFact,
@@ -527,69 +528,124 @@ test.each([
   expect(lines(security)).toEqual(expected);
 });
 
-const CRITICAL = [
-  dep(1, "io.netty:netty-all", "provider/search-azure/pom.xml", { severity: "critical" }),
-];
-const lost = { ...failed, rows: CODE };
-test.each([
-  [
-    "read now in part, code scanning failed",
-    [],
-    { read: cut, rows: CRITICAL },
-    lost,
-    1,
-    "warn",
-    [undefined],
+const pom = (fork: string) => `provider/${fork}-azure/pom.xml`;
+const java = (fork: string) => `provider/${fork}-azure/src/main/java/A.java`;
+const critical = (fork: string) => ({
+  dependabot: [
+    dep(1, "io.netty:netty-all", pom(fork), {
+      severity: "critical",
+      url: `https://github.com/${repoOf(fork)}/security/dependabot/1`,
+    }),
   ],
-  ["code scanning failed", CRITICAL, { read, rows: CRITICAL }, lost, 1, "warn", [undefined]],
-  [
-    "code scanning failed, the alert new",
-    [],
-    { read, rows: CRITICAL },
-    lost,
-    1,
-    "warn",
-    [undefined],
+  code: [
+    code(2, "java/sqli", java(fork), {
+      severity: "critical",
+      url: `https://github.com/${repoOf(fork)}/security/code-scanning/2`,
+    }),
   ],
-  [
-    "its own list failed",
-    CRITICAL,
-    { ...failed, rows: CRITICAL },
-    { read, rows: CODE },
-    1,
-    undefined,
-    [true],
-  ],
-])(
-  "a critical shipped SPI alert tones the chip on its own list: %s",
-  (_, whole, dependabot, scanning, n, tone, overview) => {
-    const facts = withAlerts({ dependabot: whole, code: CODE });
-    facts.securitySources = { [repoOf("search")]: { dependabot, code: scanning } };
-    const view = viewOf(facts, "search", { security: [{ ...failed.read, object: "security" }] });
-    expect(view.security?.chip).toEqual({ open: { n, atLeast: true }, ...(tone ? { tone } : {}) });
-    const rows = view.overview.sections.flatMap((section) => section.rows);
-    const alerts = rows.filter(({ icon }) => icon === "shield");
-    expect(alerts.map(({ held }) => held)).toEqual(overview);
-    expect(alerts.map(items)).toEqual([["Rule | GHSA-1", "Path | provider/search-azure/pom.xml"]]);
-    expect(view.chips.todo.atLeast).toBe(true);
-    const [held] = view.overview.sections.flatMap((section) => section.held ?? []);
-    expect(held).toEqual(
-      overview[0] ? { text: "Dependabot alerts not read", at: KEPT } : undefined,
-    );
+});
+const LEADS = {
+  dependabot: ["Rule | GHSA-1", `Path | ${pom("file")}`],
+  code: ["Rule | java/sqli", `Path | ${java("file")}`],
+};
+const WORDS = { dependabot: "Dependabot alerts", code: "Code scanning alerts" };
+/** The sweep's quiet fork with these reads of its lists, a critical in each named list, and partition sharing it or not. */
+function quiet(
+  reads: Record<"dependabot" | "code", ReadRecord>,
+  rows: Partial<ReturnType<typeof critical>>,
+  shared = false,
+) {
+  const facts = withAlerts({});
+  const { data } = facts.security;
+  if (!data) throw new Error("Security facts missing");
+  data[repoOf("partition")] = { dependabot: [], code: [], ...(shared && critical("partition")) };
+  // The combined record says the opposite of the lists, so a surface that reads it is wrong.
+  data[repoOf("file")] =
+    rows.dependabot || rows.code ? { dependabot: [], code: [] } : critical("file");
+  withAlertSources(facts);
+  facts.securitySources = {
+    ...facts.securitySources,
+    [repoOf("file")]: {
+      dependabot: { read: reads.dependabot, rows: rows.dependabot ?? [] },
+      code: { read: reads.code, rows: rows.code ?? [] },
+    },
+  };
+  const context = { ...sweep1116Context, words: "app" as const };
+  const failure = [{ ...failed.read, source: repoOf("file"), object: "security" }];
+  const { homes, views, fleet } = servicePages(
+    facts,
+    { security: failure },
+    SWEEP_1116_NOW,
+    context,
+  );
+  const [home, view] = [homes.get("file"), views.get("file")];
+  const sections = view?.overview.sections.filter(({ id }) => id !== "moving") ?? [];
+  return {
+    mark: home?.mark,
+    todo: view?.chips.todo.n,
+    tone: view?.security?.chip.tone,
+    rows: sections.flatMap((own) => own.rows).map((row) => [row.held ?? false, items(row)]),
+    band: sections.map(({ held }) => held)[0],
+    place: fleet.forks.yours.includes("file") ? "yours" : (home?.forks ?? home?.mark.kind),
+  };
+}
+
+const old = { ...read, observedAt: KEPT };
+const none = { ...read, failure: "HTTP 502" };
+test.each(
+  (
+    [
+      ["read whole", read, read, "current"],
+      ["read in part", cut, read, "current"],
+      ["read whole, the other held", read, failed.read, "current"],
+      ["read whole and shared, the other held", read, failed.read, "current", true],
+      ["read whole, the other lost", read, none, "current"],
+      ["read in part, the other held", cut, failed.read, "current"],
+      ["held", failed.read, read, "held"],
+      ["held and shared", failed.read, read, "held", true],
+      ["older than two reads", old, read, "held"],
+      ["held, and the other", failed.read, failed.read, "held"],
+      ["read whole, the alert closed", read, read, "check"],
+      ["read whole, the alert closed, the other held", read, failed.read, "unread"],
+    ] as const
+  ).flatMap(([said, own, other, state, shared]) =>
+    (["dependabot", "code"] as const).map((scanner) => ({
+      said,
+      own,
+      other,
+      state,
+      scanner,
+      shared,
+    })),
+  ),
+)(
+  "the sidebar, Overview and Forks agree on a critical $scanner alert: $said",
+  ({ own, other, state, scanner, shared }) => {
+    const reads =
+      scanner === "code" ? { dependabot: other, code: own } : { dependabot: own, code: other };
+    const open = state === "current" || state === "held";
+    const rows = open ? { [scanner]: critical("file")[scanner] } : {};
+    const current = state === "current";
+    expect(quiet(reads, rows, shared)).toEqual({
+      mark: current
+        ? { kind: "count", count: 1, tone: "warning" }
+        : { kind: state === "held" ? "unread" : state },
+      todo: current ? 1 : 0,
+      tone: current ? "warn" : undefined,
+      rows: open ? [[!current, LEADS[scanner]]] : [],
+      band: state === "held" ? { text: `${WORDS[scanner]} not read`, at: KEPT } : undefined,
+      place: current ? "yours" : state === "held" ? "unread" : state,
+    });
   },
 );
 
-test("a fork's mark counts a fresh critical beside a failed list, and never says all read while one failed", () => {
-  const mark = (dependabot: Source<DependencyAlertFact>, scanning: Source<CodeAlertFact>) => {
-    const facts = apart(dependabot, scanning);
-    const now = SWEEP_1116_NOW;
-    const { homes } = servicePages(facts, {}, now, sweep1116Context);
-    return homes.get("search")?.mark;
-  };
-  const count = (own: ReturnType<typeof mark>) => (own?.kind === "count" ? own.count : 0);
-  const none = count(mark({ read, rows: [] }, { read, rows: [] }));
-  expect(count(mark({ read, rows: CRITICAL }, lost)) - none).toBe(1);
-  expect(count(mark({ ...failed, rows: CRITICAL }, { read, rows: [] })) - none).toBe(0);
+test("two held critical lists give their time only when they share it", () => {
+  const text = "Code scanning alerts and Dependabot alerts not read";
+  const band = (at: string) =>
+    quiet({ dependabot: failed.read, code: { ...failed.read, retainedFrom: at } }, critical("file"))
+      .band;
+  expect(band(KEPT)).toEqual({ text, at: KEPT });
+  expect(band("2026-11-16T23:15:00.000Z")).toEqual({ text });
 });
 
 test("a held critical shipped SPI row follows the current critical ones and leads the current rest", () => {

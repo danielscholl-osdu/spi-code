@@ -277,12 +277,12 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
 
 const LABELS = Object.freeze({ blocked: "Blocked", waiting: "To do" });
 
-/** The band over the rows kept from an older read, when a section has any. */
+/** The band over the rows kept from an older read, when a section has any; its time only when they share one. */
 export function heldBand({ evidence }: ViewInput, entries: readonly ForkMember[]): Pick<ServiceSection, "held"> {
   const kept = [...new Set(entries.flatMap((entry) => entry.held ?? []))].map((source) => evidence.held[source]);
   const words = [...new Set(kept.map(({ word }) => word))];
-  const times = kept.flatMap(({ at }) => at ?? []).sort();
-  return words.length ? { held: { text: `${sentence(names(words))} not read`, ...(times[0] ? { at: times[0] } : {}) } } : {};
+  const [at, ...others] = new Set(kept.map((source) => source.at));
+  return words.length ? { held: { text: `${sentence(names(words))} not read`, ...(at && !others.length ? { at } : {}) } } : {};
 }
 
 /** Overview's Blocked and To do. */
