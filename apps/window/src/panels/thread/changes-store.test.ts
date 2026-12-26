@@ -24,7 +24,7 @@ it("reads the changes again when the host restarts", () => {
     changes: { state: "read", head: HEAD, ahead: 0, uncommitted: true, files: [] },
   });
   reply("host.hello", { pid: 2 }, "event");
-  expect(posted.at(-1)?.type).toBe("thread.changes");
+  expect(posted.map(({ type }) => type)).toEqual(["thread.changes", "thread.changes"]);
 });
 
 it("reads nothing more once the host has gone away, and says so", () => {

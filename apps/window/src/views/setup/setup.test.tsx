@@ -530,7 +530,7 @@ it.each([
   "shows an inline error and resends when %s %s (%s, %s) send %s",
   async (tool, type, action, status, failure) => {
     send.mockImplementationOnce(() => {
-      const error = new Error("Send failed with ghp_FixtureSecret0123456789");
+      const error = new Error("Host port is not connected");
       if (failure === "throws") throw error;
       return Promise.reject(error);
     });
@@ -562,8 +562,6 @@ it.each([
     expect(row?.querySelector('[role="alert"]')).toBeNull();
     expect(button()?.textContent).toBe(action === "install" ? "Install" : "Sign in");
     expect(button()?.disabled).toBe(action === "signin");
-    expect(container.innerHTML).not.toContain("ghp_FixtureSecret0123456789");
-    expect(reactStrings()).not.toContain("ghp_FixtureSecret0123456789");
     expect(unhandled).not.toHaveBeenCalled();
   },
 );
@@ -655,6 +653,41 @@ it("does not clear a newer click's pending flag when an older send rejects", asy
   await act(async () => newer.resolve());
   expect(button()?.disabled).toBe(false);
 });
+
+it.each([
+  ["git", "install", "missing"],
+  ["gh", "signin", "signed-out"],
+  ["copilot", "signin", "signed-out"],
+  ["git", "attention", "failed"],
+] as const)(
+  "uses fixed error copy for %s %s without showing transport secrets",
+  async (tool, action, status) => {
+    const token = "ghp_FixtureSecret0123456789";
+    const deviceCode = "ABCD-1234";
+    send.mockImplementationOnce(() => {
+      throw new Error(`Send failed with ${token} and ${deviceCode}`);
+    });
+    const setup = state();
+    setup.tools = setup.tools.map((row) =>
+      row.tool === tool ? { tool, state: status, action } : row,
+    );
+    await receive("setup.state", setup);
+    await render();
+    const row = container.querySelector(
+      `.readiness-row[aria-label="${tool === "copilot" ? "Copilot" : tool}"]`,
+    );
+    await act(async () => row?.querySelector<HTMLButtonElement>("button")?.click());
+    expect(row?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Could not send the request to SPI Code.",
+    );
+    expect(row?.querySelector("button")?.textContent).toBe("Try again");
+    for (const secret of [token, deviceCode]) {
+      expect(container.innerHTML).not.toContain(secret);
+      expect(reactStrings()).not.toContain(secret);
+    }
+    expect(unhandled).not.toHaveBeenCalled();
+  },
+);
 
 const token = "glpat-Secret0123456789";
 const glab = () => {
