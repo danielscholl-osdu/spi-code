@@ -666,7 +666,7 @@ describe("the failed run's log in a thread", () => {
       const room = (await output("x".repeat(14_000))).output.length;
       for (let spare = -2; spare <= 2; spare++) {
         const log = await output(label + "x".repeat(room - label.length + 1 + spare));
-        expect(log).toMatchObject({ output: expect.stringMatching(/x{9000}$/u) });
+        expect(log.output.endsWith("x".repeat(9000))).toBe(true);
         if (spare > 0) expect(log.truncated).toBe(true);
       }
     }

@@ -44,16 +44,17 @@ import { readPlace } from "./places.js";
 import { type CollectorReads, latestSweep, type SavedSweep } from "./sweep.js";
 import { upstreamReading } from "./upstream.js";
 
-const recorded: ViewSnapshot = JSON.parse(readFileSync(recordedSnapshotPath, "utf8"));
+const recordedText = readFileSync(recordedSnapshotPath, "utf8");
+const recorded: ViewSnapshot = JSON.parse(recordedText);
 const fixture = (name: string) =>
   new URL(`../../../../core/test/fixtures/${name}`, import.meta.url);
 const at = "2026-11-17T01:06:12.682Z";
 const base = appStyle(recordedInput(), "America/Chicago");
-const facts: Facts = {
-  ...emptyFacts(),
-  ...JSON.parse(readFileSync(fixture("upstream-1116.json"), "utf8")),
-};
-const reads: SweepReads = JSON.parse(readFileSync(fixture("upstream-1116-reads.json"), "utf8"));
+const factsText = readFileSync(fixture("upstream-1116.json"), "utf8");
+const readsText = readFileSync(fixture("upstream-1116-reads.json"), "utf8");
+/** The 16 Nov sweep, its own objects each time; parsing its text is quicker than cloning it. */
+const freshFacts = (): Facts => ({ ...emptyFacts(), ...JSON.parse(factsText) });
+const freshReads = (): SweepReads => JSON.parse(readsText);
 const context = createContext({
   fleet: fleetOf(builtInFleet(fileURLToPath(fixture("upstream-services.json")))),
   ...(base.context.rollout ? { rollout: base.context.rollout } : {}),
@@ -69,8 +70,8 @@ const saved = (view: ViewSnapshot, reads: CollectorReads = {}): SavedSweep => ({
   inspect: async () => undefined,
 });
 function projected(lost: readonly AreaName[], retain = false) {
-  const inputFacts = structuredClone(facts);
-  const inputReads = structuredClone(reads);
+  const inputFacts = freshFacts();
+  const inputReads = freshReads();
   for (const area of lost) {
     if (retain) inputFacts[area].error = "HTTP 502";
     else inputFacts[area] = { error: "HTTP 502" };
@@ -111,8 +112,8 @@ async function outputs(sweep: SavedSweep) {
   return { chip: chip.chip.content, tool };
 }
 
-function blankPane(view: ViewSnapshot = recorded) {
-  const result = structuredClone(view);
+function blankPane(view?: ViewSnapshot) {
+  const result: ViewSnapshot = view ? structuredClone(view) : JSON.parse(recordedText);
   const pane = result.upstreamPlace;
   if (!pane) throw new Error("The fixture must have an Upstream pane");
   pane.gaps = [];
@@ -1587,6 +1588,7 @@ it("cuts into 40 Blocked rows only after all three To do and two Near merge rows
 
 it("only sends Today row ids the saved sweep's inspector can answer", async () => {
   const { view, reads } = projection();
+  const facts = freshFacts();
   const sweep = latestSweep(() => ({ view, reads, facts, releases: base.releases }), {
     ctx: context,
     appData: base.appData,
@@ -1985,7 +1987,7 @@ it("keeps a retained Today alias distinct from its queue row and does not send i
 });
 
 it("answers for each fork a count pill stands for, with that fork's own run and gaps", async () => {
-  const input = structuredClone({ facts, reads });
+  const input = { facts: freshFacts(), reads: freshReads() };
   const runs = ["legal", "schema"].map((fork, at) => {
     const sync = Object.entries(input.facts.runs.data ?? {}).find(([repo]) =>
       repo.endsWith(`-${fork}`),

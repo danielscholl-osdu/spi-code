@@ -18,7 +18,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { KNOWN_SERVICES } from "@spi-code/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MxcApi } from "../scopes/confined.js";
 import { PrivilegedGit, type PrivilegedGitOptions, type WorktreeTarget } from "../scopes/git.js";
 import { ScopeRegistry } from "../scopes/registry.js";
@@ -37,6 +37,8 @@ const scope = found;
 
 let root: string;
 let db: DatabaseSync;
+let shared: string;
+let origin: string;
 
 async function fixtureGit(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await exec("git", args, {
@@ -59,22 +61,6 @@ async function fixtureGit(cwd: string, ...args: string[]): Promise<string> {
 
 /** A thread landed on Fork main, as spicode-xia.10 lands one, with its git and base. */
 async function landed() {
-  const seed = join(root, "seed");
-  const origin = join(root, "github.git");
-  await fixtureGit(root, "init", "--initial-branch", "main", seed);
-  await writeFile(join(seed, "answer.txt"), "one\ntwo\nthree\n");
-  await fixtureGit(seed, "add", "--", "answer.txt");
-  await fixtureGit(
-    seed,
-    "-c",
-    "user.name=F",
-    "-c",
-    "user.email=f@example.invalid",
-    "commit",
-    "-m",
-    "First",
-  );
-  await fixtureGit(root, "clone", "--bare", seed, origin);
   const git = new PrivilegedGit({
     appData: join(root, "app data"),
     capturedPath,
@@ -91,6 +77,30 @@ async function landed() {
   };
   return { git, target, base: result.landsIn.head, cwd: target.worktree.cwd };
 }
+
+/** The repository every thread here clones; no test writes to it. */
+beforeAll(async () => {
+  shared = await realpath(await mkdtemp(join(tmpdir(), "spi-changes-origin-")));
+  root = shared;
+  const seed = join(shared, "seed");
+  origin = join(shared, "github.git");
+  await fixtureGit(shared, "init", "--initial-branch", "main", seed);
+  await writeFile(join(seed, "answer.txt"), "one\ntwo\nthree\n");
+  await fixtureGit(seed, "add", "--", "answer.txt");
+  await fixtureGit(
+    seed,
+    "-c",
+    "user.name=F",
+    "-c",
+    "user.email=f@example.invalid",
+    "commit",
+    "-m",
+    "First",
+  );
+  await fixtureGit(shared, "clone", "--bare", seed, origin);
+});
+
+afterAll(() => rm(shared, { recursive: true, force: true }));
 
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "spi-changes-test-")));
