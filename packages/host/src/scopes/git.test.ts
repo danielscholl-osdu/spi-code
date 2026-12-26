@@ -345,6 +345,52 @@ describe("Asking workspace", () => {
     expect([...names].sort()).toEqual(["last", "next", "stopped"]);
     expect(log).toEqual(names.flatMap((name) => [`${name} started`, `${name} finished`]));
   });
+
+  it.each(["finishes", "fails"])(
+    "leaves a clone at once on a stop, and the next start waits until it %s",
+    async (end) => {
+      const git = gitRunner();
+      const service = workspaces(git);
+      const stop = new AbortController();
+      const log: string[] = [];
+      const clone = git.clone.bind(git);
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(git, "clone").mockImplementationOnce(async (...args) => {
+        const cloned = await clone(...args);
+        stop.abort();
+        await held;
+        log.push(end);
+        if (end === "fails") throw new Error("Clone failed.");
+        return cloned;
+      });
+      const prepare = (name: string, signal?: AbortSignal) =>
+        service.prepareAsking(scope, {
+          ...(signal ? { signal } : {}),
+          onPrepare: ({ phase, operation, error }) =>
+            log.push([name, phase, operation, ...(error ? [error] : [])].join(" ")),
+        });
+      const stopped = await prepare("stopped", stop.signal);
+      expect(stopped).toMatchObject({ ok: false, error: "Command aborted." });
+      expect(log).toEqual(["stopped started clone", "stopped finished clone"]);
+      const next = prepare("next");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      release();
+      const workspace = getClone(await next);
+      const operation = end === "finishes" ? "fetch" : "clone";
+      expect(log.slice(2)).toEqual([
+        end,
+        `next started ${operation}`,
+        `next finished ${operation}`,
+      ]);
+      expect(await readdir(dirname(dirname(workspace.cwd)))).toEqual([
+        basename(dirname(workspace.cwd)),
+      ]);
+    },
+    60_000,
+  );
 });
 
 describe("a stopped branch start", () => {
@@ -432,13 +478,15 @@ describe("a stopped branch start", () => {
         timeout: 20_000,
       });
       stop.abort();
-      expect(await checking).toMatchObject({ ok: true });
       return checking;
     });
     expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+    expect(await land("t2")).toMatchObject({ ok: true, landsIn: { branch } });
+    expect(await vi.mocked(git.checkoutDetached).mock.results[0]?.value).toMatchObject({
+      ok: true,
+    });
     await missing(join(clone, ".git", "index.lock"));
     expect(await fixtureGit(clone, "status", "--porcelain")).toBe("");
-    expect(await land("t2")).toMatchObject({ ok: true, landsIn: { branch } });
   }, 60_000);
 
   const files = async (...roots: string[]) => {
@@ -685,6 +733,93 @@ describe("a stopped branch start", () => {
         await missing(folder("t1"));
         expect(await refs(request.branch)).toBe(before);
         expect(await service.land(db, scope, "t1", request)).toMatchObject({ ok: true });
+      },
+      60_000,
+    );
+
+    /** Holds each fetch from origin open while the gate file is there. */
+    const holdFetches = async (gate: string, reached: string) => {
+      const script = join(root, "hold.mjs");
+      await writeFile(
+        script,
+        `import { spawnSync } from "node:child_process";
+         import { existsSync, writeFileSync } from "node:fs";
+         const [gate, reached, repository] = process.argv.slice(2);
+         if (existsSync(gate)) writeFileSync(reached, "");
+         while (existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 20));
+         const { status } = spawnSync("git", ["upload-pack", repository], { stdio: "inherit" });
+         process.exit(status ?? 1);`,
+      );
+      const command = [process.execPath, script, gate, reached]
+        .map((word) => `'${word}'`)
+        .join(" ");
+      for (const config of [join(clone, ".git", "config"), join(dirname(clone), "clone.config")])
+        await fixtureGit(root, "config", "--file", config, "remote.origin.uploadpack", command);
+    };
+
+    it.each([
+      ["the repository's fetch", false],
+      ["the request's fetch", true],
+    ])(
+      "stops at once during %s, which finishes before another thread starts",
+      async (_label, ofRequest) => {
+        const [gate, reached] = [join(root, "gate"), join(root, "reached")];
+        await holdFetches(gate, reached);
+        const log: string[] = [];
+        const prepare = (name: string, signal?: AbortSignal) => ({
+          ...(signal ? { signal } : {}),
+          onPrepare: ({ phase }: { phase: string }) => log.push(`${name} ${phase}`),
+        });
+        const fetch = git.fetch.bind(git);
+        let held: ReturnType<typeof fetch> | undefined;
+        const fetches = vi.spyOn(git, "fetch").mockImplementation(async (...args) => {
+          if (held || !!args[1].ref !== ofRequest) return fetch(...args);
+          await writeFile(gate, "");
+          held = fetch(...args);
+          const fetched = await held;
+          log.push("fetch ended");
+          return fetched;
+        });
+        const [stop, leave] = [new AbortController(), new AbortController()];
+        try {
+          const stopped = service.land(db, scope, "t1", request, prepare("t1", stop.signal));
+          await vi.waitFor(() => lstat(reached), { interval: 5, timeout: 20_000 });
+          const queued = service.prepareAsking(scope, prepare("queued", leave.signal));
+          const next = service.land(
+            db,
+            scope,
+            "t2",
+            { target: "fork-main" },
+            { name, ...prepare("t2") },
+          );
+          stop.abort();
+          expect(await stopped).toEqual({ ok: false, error: "Command aborted." });
+          leave.abort();
+          expect(await queued).toMatchObject({ ok: false, error: "Command aborted." });
+          const begun = fetches.mock.calls.length;
+          expect(log).toEqual(["t1 started", "t1 finished"]);
+          await rm(gate);
+          expect(await held).toMatchObject({ ok: true });
+          expect(await next).toMatchObject({ ok: true, landsIn: { branch } });
+          expect(log).toEqual([
+            "t1 started",
+            "t1 finished",
+            "fetch ended",
+            "t2 started",
+            "t2 finished",
+          ]);
+          expect(fetches.mock.calls.length).toBe(begun + 2);
+        } finally {
+          await rm(gate, { force: true });
+        }
+        const left = await readdir(join(clone, ".git"), { recursive: true });
+        expect(left.filter((file) => file.endsWith(".lock"))).toEqual([]);
+        await missing(folder("t1"));
+        await missing(entry("t1"));
+        expect(await refs(request.branch)).toBe("");
+        expect(db.prepare("SELECT thread_id FROM thread_workspaces").all()).toEqual([
+          { thread_id: "t2" },
+        ]);
       },
       60_000,
     );

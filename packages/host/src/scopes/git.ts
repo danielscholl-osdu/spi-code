@@ -671,12 +671,8 @@ export class PrivilegedGit {
     return realpath(this.#options.appData);
   }
 
-  /** Initialize a new checkout inside the caller's private staging directory. */
-  async clone(
-    directory: string,
-    remotes: CloneRemotes,
-    options: GitOptions = {},
-  ): Promise<ExecResult<string>> {
+  /** Initialize a new checkout inside the caller's private staging directory. Takes no signal. */
+  async clone(directory: string, remotes: CloneRemotes): Promise<ExecResult<string>> {
     const runtime = await this.#getRuntime();
     if (!isWithin(join(runtime.appData, "repos"), directory)) {
       throw new Error("Clone is outside the managed repository directory.");
@@ -706,7 +702,7 @@ export class PrivilegedGit {
         remotes.origin,
         checkout,
       ],
-      options,
+      {},
     );
     if (result.ok) {
       // The sandbox can write Git state. Only the host can write the reference copy.
@@ -777,12 +773,11 @@ export class PrivilegedGit {
     return added;
   }
 
-  /** Fetches the remote's branches into refs/remotes/<remote>/, pruning deleted ones. */
-  async fetch(
-    target: GitTarget,
-    request: FetchRequest,
-    options: GitOptions = {},
-  ): Promise<ExecResult<string>> {
+  /**
+   * Fetches the remote's branches into refs/remotes/<remote>/, pruning deleted ones. Takes no
+   * signal: a kill leaves locks.
+   */
+  async fetch(target: GitTarget, request: FetchRequest): Promise<ExecResult<string>> {
     const remote = remoteName(request.remote);
     return this.#run(
       target,
@@ -800,7 +795,7 @@ export class PrivilegedGit {
           ? []
           : [`+${fullRef(request.ref.source)}:${fullRef(request.ref.destination)}`]),
       ],
-      options,
+      {},
     );
   }
 
@@ -1068,11 +1063,7 @@ export class PrivilegedGit {
   }
 
   /** Without force, Git keeps a worktree that holds a change. */
-  async rollbackWorktree(
-    target: WorktreeTarget,
-    options: GitOptions = {},
-    force = true,
-  ): Promise<ExecResult<string>> {
+  async rollbackWorktree(target: WorktreeTarget, force = true): Promise<ExecResult<string>> {
     const runtime = await this.#getRuntime();
     await this.#resolve(runtime, target);
     const common = join(target.clone, ".git");
@@ -1080,22 +1071,17 @@ export class PrivilegedGit {
       runtime,
       [`--git-dir=${common}`, `--work-tree=${target.clone}`],
       ["worktree", "remove", ...(force ? ["--force"] : []), "--", target.worktree.cwd],
-      options,
+      {},
       common,
     );
   }
 
   /** Drops a managed clone's local branch, only while it is where it was last read. */
-  async deleteBranch(
-    clone: string,
-    branch: string,
-    head: string,
-    options: GitOptions = {},
-  ): Promise<ExecResult<string>> {
+  async deleteBranch(clone: string, branch: string, head: string): Promise<ExecResult<string>> {
     return this.#run(
       { clone },
       ["update-ref", "-d", `refs/heads/${branchName(branch)}`, revision(head)],
-      options,
+      {},
     );
   }
 

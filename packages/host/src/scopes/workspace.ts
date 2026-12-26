@@ -69,6 +69,12 @@ interface PrepareOptions {
   }) => void;
 }
 
+/**
+ * Runs Git that changes the clone. A stop ends the wait for it, never the Git: killing it can leave
+ * a lock that fails every later start, so the repository stays taken until it ends by itself.
+ */
+type ChangeClone = <T>(change: () => Promise<T>) => Promise<T>;
+
 interface LandOptions extends PrepareOptions {
   /** Words the branch is named from; the thread's id names it when they give no free name. */
   readonly name?: string | undefined;
@@ -93,6 +99,22 @@ function check<T>(result: ExecResult<T>): T {
 
 function throwIfStopped(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw new Error("Command aborted.");
+}
+
+/** The work's result, unless the operator stops first; the work itself goes on. */
+async function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  let stop = () => {};
+  const stopped = new Promise<never>((_, reject) => {
+    stop = () => reject(new Error("Command aborted."));
+  });
+  signal.addEventListener("abort", stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    return await Promise.race([work, stopped]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 function noSuchRef(result: ExecResult<string>): boolean {
@@ -130,7 +152,6 @@ async function createClone(
   git: PrivilegedGit,
   directory: string,
   remotes: CloneRemotes,
-  options: Parameters<PrivilegedGit["clone"]>[2],
 ): Promise<void> {
   const parent = dirname(directory);
   await mkdir(parent, { recursive: true });
@@ -139,7 +160,7 @@ async function createClone(
   }
   const staging = await mkdtemp(join(parent, ".clone-"));
   try {
-    check(await git.clone(staging, remotes, options));
+    check(await git.clone(staging, remotes));
     await rename(staging, directory);
   } finally {
     await rm(staging, { recursive: true, force: true });
@@ -151,8 +172,8 @@ const upstreamRef = "refs/spi/upstream";
 
 /** Keeps one shared, read-only checkout per repository. Writes are for host preparation only. */
 export class ScopeWorkspaces {
-  private readonly pending = new Map<string, Promise<WorkspaceResult>>();
-  private readonly claims = new Map<string, Promise<void>>();
+  /** When each repository is free again. */
+  private readonly turns = new Map<string, Promise<void>>();
 
   constructor(
     private readonly git: PrivilegedGit,
@@ -162,30 +183,10 @@ export class ScopeWorkspaces {
   async prepareAsking(scope: Scope, options: PrepareOptions = {}): Promise<WorkspaceResult> {
     if (scope.kind === "program") return { ok: true, workspace: { kind: "program" } };
 
-    // Key on the repository, not the scope id. A changed fleet can reuse a repository.
-    const parts = scope.origin.repo.toLowerCase().split("/");
-    const [owner, repo] = parts;
-    if (
-      parts.length !== 2 ||
-      !owner ||
-      !repo ||
-      !/^[a-z0-9][a-z0-9-]*$/u.test(owner) ||
-      !/^[a-z0-9_][a-z0-9_.-]*$/u.test(repo) ||
-      repo.endsWith(".")
-    ) {
-      return { ok: false, operation: "clone", error: "Scope does not name a GitHub repository." };
-    }
-
     try {
-      const directory = join(await this.git.dataRoot(), "repos", owner, repo);
-      const prepare = () => this.prepareRepository(scope, directory, options);
-      const next = (this.pending.get(directory) ?? Promise.resolve()).then(prepare, prepare);
-      this.pending.set(directory, next);
-      try {
-        return await next;
-      } finally {
-        if (this.pending.get(directory) === next) this.pending.delete(directory);
-      }
+      return await this.inTurn(scope, options.signal, (change) =>
+        this.prepareRepository(scope, options, change),
+      );
     } catch (error) {
       return { ok: false, operation: "clone", error: failure(error) };
     }
@@ -251,24 +252,25 @@ export class ScopeWorkspaces {
     }
     if (scope.kind === "program") return { ok: false, error: "Program threads change no code." };
     try {
-      return await this.claim(`${scope.origin.repo.toLowerCase()}\0landing`, () =>
-        this.landClaimed(db, scope, threadId, request, options),
+      return await this.inTurn(scope, options.signal, (change) =>
+        this.landInTurn(db, scope, threadId, request, options, change),
       );
     } catch (error) {
       return { ok: false, error: failure(error) };
     }
   }
 
-  private async landClaimed(
+  private async landInTurn(
     db: DatabaseSync,
     scope: RepositoryScope,
     threadId: string,
     request: Exclude<LandingRequest, { readonly target: "asking" }>,
     options: LandOptions,
+    change: ChangeClone,
   ): Promise<LandingResult> {
     this.storage(db);
     const existing = this.storedWorktree(db, threadId);
-    const prepared = await this.prepareAsking(scope, options);
+    const prepared = await this.prepareRepository(scope, options, change);
     if (!prepared.ok) return { ok: false, error: prepared.error };
     const workspace = prepared.workspace;
     if (workspace.kind !== "clone")
@@ -314,14 +316,15 @@ export class ScopeWorkspaces {
         request.forge === "github"
           ? `refs/pull/${request.requestNumber}/head`
           : `refs/merge-requests/${request.requestNumber}/head`;
-      const fetched = await this.git.fetch(
-        { clone: workspace.cwd },
-        {
-          remote,
-          tags: false,
-          ref: { source: requestRef, destination: baseRef },
-        },
-        options,
+      const fetched = await change(() =>
+        this.git.fetch(
+          { clone: workspace.cwd },
+          {
+            remote,
+            tags: false,
+            ref: { source: requestRef, destination: baseRef },
+          },
+        ),
       );
       if (!fetched.ok) return { ok: false, error: fetched.error };
       sourceRepository = request.repository;
@@ -338,8 +341,7 @@ export class ScopeWorkspaces {
     const recorded = check(await this.git.worktrees(clone));
     const target = await this.freeWorktree(db, clone, threadId, recorded);
     throwIfStopped(options.signal);
-    // No signal reaches Git where it changes the clone: a kill can leave a lock that stops every
-    // thread on the repository.
+    // From here a stop waits, so that what this start made is taken back before the turn passes on.
     const { branch, made } =
       request.target === "request"
         ? await this.requestBranch(db, repository, clone, request.branch, commit, recorded)
@@ -397,7 +399,7 @@ export class ScopeWorkspaces {
       landsIn: landed,
       undo: async () => {
         db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
-        await undo();
+        await this.inTurn(scope, undefined, undo);
       },
     };
   }
@@ -484,7 +486,7 @@ export class ScopeWorkspaces {
     const { clone, worktree } = target;
     try {
       if (this.namesPath(db, worktree.cwd)) throw new Error("A thread names the worktree.");
-      if (await exists(worktree.cwd)) check(await this.git.rollbackWorktree(target, {}, false));
+      if (await exists(worktree.cwd)) check(await this.git.rollbackWorktree(target, false));
       const recorded = check(await this.git.worktrees(clone));
       if (made && !recorded.some(({ branch }) => branch === made.branch))
         check(await this.git.deleteBranch(clone, made.branch, made.commit));
@@ -509,29 +511,21 @@ export class ScopeWorkspaces {
   }
 
   /** Removes the thread's worktree and its local branch; nothing on a forge changes. */
-  async rollbackLanding(
-    db: DatabaseSync,
-    threadId: string,
-    options: PrepareOptions = {},
-  ): Promise<{ branch: string }> {
+  async rollbackLanding(db: DatabaseSync, threadId: string): Promise<{ branch: string }> {
     const stored = this.storedWorktree(db, threadId);
     if (!stored) throw new Error("The allocated thread worktree is unavailable for rollback.");
     const head = await this.git.resolveRef(
       { clone: stored.clonePath },
       `refs/heads/${stored.branch}`,
-      options,
     );
-    const removed = await this.git.rollbackWorktree(
-      {
-        clone: stored.clonePath,
-        worktree: { id: stored.worktreeId, cwd: stored.path },
-      },
-      options,
-    );
+    const removed = await this.git.rollbackWorktree({
+      clone: stored.clonePath,
+      worktree: { id: stored.worktreeId, cwd: stored.path },
+    });
     if (!removed.ok) throw new Error(removed.error);
     db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
     const dropped = head.ok
-      ? await this.git.deleteBranch(stored.clonePath, stored.branch, head.data.trim(), options)
+      ? await this.git.deleteBranch(stored.clonePath, stored.branch, head.data.trim())
       : head;
     if (!dropped.ok) console.error("The discarded worktree's local branch was kept.");
     return { branch: stored.branch };
@@ -539,9 +533,21 @@ export class ScopeWorkspaces {
 
   private async prepareRepository(
     scope: RepositoryScope,
-    directory: string,
     options: PrepareOptions,
+    change: ChangeClone,
   ): Promise<WorkspaceResult> {
+    const [owner, repo, ...rest] = scope.origin.repo.toLowerCase().split("/");
+    if (
+      rest.length ||
+      !owner ||
+      !repo ||
+      !/^[a-z0-9][a-z0-9-]*$/u.test(owner) ||
+      !/^[a-z0-9_][a-z0-9_.-]*$/u.test(repo) ||
+      repo.endsWith(".")
+    ) {
+      return { ok: false, operation: "clone", error: "Scope does not name a GitHub repository." };
+    }
+    const directory = join(await this.git.dataRoot(), "repos", owner, repo);
     const remotes: CloneRemotes = {
       origin: this.remoteUrl(scope.origin),
       ...(scope.upstream === undefined ? {} : { upstream: this.remoteUrl(scope.upstream) }),
@@ -553,7 +559,14 @@ export class ScopeWorkspaces {
     options.onPrepare?.({ phase: "started", operation });
     let error: string | undefined;
     try {
-      const prepared = await this.prepareCheckout(directory, options, remotes, target, existed);
+      const prepared = await this.prepareCheckout(
+        directory,
+        options,
+        remotes,
+        target,
+        existed,
+        change,
+      );
       if (!prepared.ok) error = prepared.error;
       return prepared;
     } catch (thrown) {
@@ -571,11 +584,12 @@ export class ScopeWorkspaces {
     remotes: CloneRemotes,
     target: { clone: string },
     existed: boolean,
+    change: ChangeClone,
   ): Promise<WorkspaceResult> {
     const signal = options.signal ? { signal: options.signal } : {};
     if (!existed) {
       const failed = await step({ operation: "clone" }, () =>
-        createClone(this.git, directory, remotes, signal),
+        change(() => createClone(this.git, directory, remotes)),
       );
       if (failed) return failed;
     }
@@ -603,17 +617,16 @@ export class ScopeWorkspaces {
       const failed = await step({ operation: "fetch", remote }, async () => {
         const origin = remote === "origin";
         check(
-          await this.git.fetch(
-            target,
-            { remote, tags: origin, head: origin ? askingRef : upstreamRef },
-            signal,
+          await change(() =>
+            this.git.fetch(target, {
+              remote,
+              tags: origin,
+              head: origin ? askingRef : upstreamRef,
+            }),
           ),
         );
         fetched = true;
-        if (origin) {
-          throwIfStopped(options.signal);
-          check(await this.git.checkoutDetached(target, askingRef));
-        }
+        if (origin) check(await change(() => this.git.checkoutDetached(target, askingRef)));
       });
       if (failed) {
         if (fetched || !existed || options.signal?.aborted) return failed;
@@ -671,21 +684,34 @@ export class ScopeWorkspaces {
     };
   }
 
-  private async claim<T>(key: string, action: () => Promise<T>): Promise<T> {
-    const previous = this.claims.get(key) ?? Promise.resolve();
-    let release = () => {};
-    const current = new Promise<void>((resolve) => {
-      release = resolve;
+  /**
+   * One start at a time on a repository, whatever its scope. A stop leaves the line at once; Git
+   * that a stopped start left running still holds its place.
+   */
+  private inTurn<T>(
+    scope: RepositoryScope,
+    signal: AbortSignal | undefined,
+    action: (change: ChangeClone) => Promise<T>,
+  ): Promise<T> {
+    const repository = scope.origin.repo.toLowerCase();
+    const previous = this.turns.get(repository) ?? Promise.resolve();
+    let running: Promise<unknown> = previous;
+    const result = untilStopped(previous, signal).then(() => {
+      throwIfStopped(signal);
+      return action((change) => {
+        throwIfStopped(signal);
+        const work = change();
+        running = work;
+        return untilStopped(work, signal);
+      });
     });
-    const queued = previous.then(() => current);
-    this.claims.set(key, queued);
-    await previous;
-    try {
-      return await action();
-    } finally {
-      release();
-      if (this.claims.get(key) === queued) this.claims.delete(key);
-    }
+    const free = Promise.allSettled([result])
+      .then(() => Promise.allSettled([running]))
+      .then(() => {
+        if (this.turns.get(repository) === free) this.turns.delete(repository);
+      });
+    this.turns.set(repository, free);
+    return result;
   }
 
   private databaseError(
