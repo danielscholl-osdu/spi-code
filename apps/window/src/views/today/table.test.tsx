@@ -95,6 +95,7 @@ afterEach(async () => {
 });
 
 async function render(snapshot: ViewSnapshot = nov16(), hash = "#today") {
+  if (container?.isConnected) throw new Error("Unmount the last render before the next");
   window.location.hash = hash;
   container = document.createElement("div");
   container.className = "today";
@@ -215,6 +216,8 @@ it("says what a sync PR brings on its card line, its own row and the Forks tab's
     row(group.id).querySelector(`.row-card-line[data-fork="${fork}"]`)?.textContent;
   expect(line("storage")).toContain(brings);
   expect(line("indexer-queue")).not.toContain("brings");
+  await unmount();
+  container.remove();
 
   await render(snapshot, "#today/yours/sync");
   const own = container.querySelector(`.yours-row[data-item-id="${member.id}"]`);
@@ -1447,6 +1450,8 @@ describe("the fleet flow filters Yours", () => {
     expect(scope()).toBe("Main · 1 blocked");
     await click(station("main"));
     expect(route()).toEqual({ kind: "today" });
+    await unmount();
+    container.remove();
     await render(body, "#today/yours/main");
     await click(tab("forks"));
     expect(route()).toEqual({ kind: "today", tab: "forks" });
