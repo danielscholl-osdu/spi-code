@@ -290,6 +290,26 @@ describe("the changes bar", () => {
     );
   });
 
+  it.each([
+    ["in the fork", forkMain, "Create draft PR…"],
+    ["upstream", upstream, "Create draft MR…"],
+  ])(
+    "still offers the request %s once everything is pushed and none is open",
+    (_, landsIn, words) => {
+      const pushed = { landsIn, pushedHead: PUSHED };
+      const changes = read(undefined, PUSHED, false);
+      expect(bar({ thread: pushed, changes })).toMatchObject({
+        where: "Pushed · up to date",
+        discards: false,
+        action: { kind: "open", words },
+      });
+      expect(
+        bar({ thread: pushed, changes, publication: { state: "not read", reason: "Offline." } })
+          ?.action?.disabled,
+      ).toBe("Offline.");
+    },
+  );
+
   it("asks for the typed value when the push changes .github, by the path the host named", () => {
     const publication = {
       ...ready,

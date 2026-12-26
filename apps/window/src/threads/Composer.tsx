@@ -39,6 +39,8 @@ export function Composer(props: ComposerProps) {
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const { running, context, onStop, stopping } = props;
+  const previewed = context.find(({ id }) => id === preview);
+  if (preview && !previewed) setPreview(null);
 
   const mention = mentionAt(text, caret);
   const taken = new Set(context.map(({ id }) => id));
@@ -172,10 +174,7 @@ export function Composer(props: ComposerProps) {
               <button
                 type="button"
                 aria-label={`Remove ${chip.label}`}
-                onClick={() => {
-                  if (preview === chip.id) setPreview(null);
-                  props.onRemoveContext(chip.id);
-                }}
+                onClick={() => props.onRemoveContext(chip.id)}
               >
                 ×
               </button>
@@ -183,9 +182,7 @@ export function Composer(props: ComposerProps) {
           ))}
         </div>
       )}
-      {preview && (
-        <pre className="thread-chip-preview">{context.find((c) => c.id === preview)?.preview}</pre>
-      )}
+      {previewed && <pre className="thread-chip-preview">{previewed.preview}</pre>}
       <textarea
         ref={input}
         aria-label="Message Copilot"

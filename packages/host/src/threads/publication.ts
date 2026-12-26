@@ -703,7 +703,10 @@ export async function observePublication(
   };
 }
 
-function gitOutcome(result: ExecResult<unknown>, operation: string): PublicationOutcome {
+function gitOutcome(
+  result: ExecResult<unknown>,
+  operation: string,
+): Extract<PublicationOutcome, { outcome: "failed" | "not known" }> {
   return !result.ok &&
     result.code === null &&
     !/spawn .*ENOENT|not found|EACCES/iu.test(result.error)
@@ -861,6 +864,7 @@ export async function publishChanges(
       publication: {
         outcome: "not known",
         reason: existing.reason,
+        pushed: true,
       },
       pushedHead: head,
     };
@@ -919,7 +923,7 @@ export async function publishChanges(
         );
   if (!created.ok)
     return {
-      publication: gitOutcome(created, "Opening the draft request"),
+      publication: { ...gitOutcome(created, "Opening the draft request"), pushed: true },
       pushedHead: head,
     };
   const request = parsedRequest(created.data, publication.opens, prepared);
@@ -929,6 +933,7 @@ export async function publishChanges(
         outcome: "not known",
         reason:
           "The branch was pushed, but the request URL was not returned. Read the forge before opening another request.",
+        pushed: true,
       },
       pushedHead: head,
     };

@@ -626,6 +626,33 @@ it.each(boundaryRows.flatMap((row) => modes.map((mode) => ({ ...row, mode }))))(
   },
 );
 
+it.each([true, false])(
+  "says an Asking thread cannot edit, whatever the path, with the gate denying: %s",
+  async (gateDenied) => {
+    const { worktreePath, ...asking } = workspace();
+    const requestApproval = vi.fn(
+      async (_request: object, decision?: boolean) => decision === true,
+    );
+    const events = {
+      requestApproval,
+      thinking() {},
+      delta() {},
+      toolStarted() {},
+      toolFinished() {},
+    };
+    const edit = { ...request("write"), fileName: join(worktreePath, "src.ts") };
+    expect(
+      await askingPermission(asking, () => events, { gateDenied })(edit as PermissionRequest, {
+        sessionId: "fixture",
+      }),
+    ).toEqual({ kind: "reject" });
+    expect(requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "This thread is Asking and cannot edit files." }),
+      false,
+    );
+  },
+);
+
 for (const mode of modes) {
   it.skipIf(process.platform === "win32")(
     `denies a FIFO target inside the worktree in ${mode} mode`,
