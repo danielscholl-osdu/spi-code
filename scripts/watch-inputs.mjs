@@ -37,6 +37,12 @@ export const GENERATOR_ROOT = "packages/host/test/watch/outputs.ts";
 /** What the generator reads besides the modules it runs: its scripts, build settings and fixtures. */
 const GENERATOR_READS = [
   "packages/core/test/fixtures/rib-59d6895/",
+  "packages/core/test/fixtures/security-cases.json",
+  "packages/core/test/fixtures/upstream-1106-reads.json",
+  "packages/core/test/fixtures/upstream-1106.json",
+  "packages/core/test/fixtures/upstream-1116-reads.json",
+  "packages/core/test/fixtures/upstream-1116.json",
+  "packages/core/test/fixtures/upstream-services.json",
   "packages/host/test/tsconfig.json",
   "pnpm-lock.yaml",
   "scripts/watch-generated.mjs",

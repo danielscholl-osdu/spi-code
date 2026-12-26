@@ -27,8 +27,8 @@ function tree(files: Record<string, string>) {
   return directory;
 }
 
-it("finds every workspace module the generator loads when it runs", () => {
-  // Loads the built generator root as scripts/watch-snapshot.mjs does, sending the builders' imports
+it("finds every workspace module and fixture the generator reads when it runs", () => {
+  // Writes nothing: it takes each output's value and drops it. Loads the built generator root as scripts/watch-snapshot.mjs does, sending the builders' imports
   // of host source to its built output, and maps each module back to the source it is built from.
   const host = pathToFileURL(join(root, "packages/host/")).href;
   const loaded = execFileSync(
@@ -37,7 +37,9 @@ it("finds every workspace module the generator loads when it runs", () => {
       "--input-type=module",
       "--no-warnings",
       "-e",
-      `import { registerHooks } from "node:module";
+      `import fs from "node:fs";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
+import { resolve } from "node:path";
 const host = ${JSON.stringify(host)};
 const urls = new Set();
 registerHooks({
@@ -52,12 +54,22 @@ registerHooks({
     return resolved;
   },
 });
-await import(${JSON.stringify(`${host}build/watch/outputs.js`)});
-console.log(JSON.stringify([...urls]));`,
+const reads = new Set();
+const readFileSync = fs.readFileSync;
+fs.readFileSync = (path, ...rest) => {
+  const text = readFileSync(path, ...rest);
+  reads.add(resolve(String(path)));
+  return text;
+};
+syncBuiltinESMExports();
+const { watchOutputs } = await import(${JSON.stringify(`${host}build/watch/outputs.js`)});
+for (const { value } of watchOutputs) await value();
+console.log(JSON.stringify({ urls: [...urls], reads: [...reads] }));`,
     ],
     { cwd: root, encoding: "utf8", env: { ...process.env, TZ: "UTC" } },
   );
-  const sources = (JSON.parse(loaded) as string[])
+  const { urls, reads } = JSON.parse(loaded) as { urls: string[]; reads: string[] };
+  const sources = urls
     .filter((url) => url.startsWith("file:"))
     .map((url) => fileURLToPath(url).slice(root.length).split("\\").join("/"))
     .flatMap((path) => {
@@ -70,6 +82,12 @@ console.log(JSON.stringify([...urls]));`,
 
   expect(sources).toContain(GENERATOR_ROOT);
   expect([...generatorModules(root)].sort()).toEqual(sources);
+
+  const fixtures = reads
+    .filter((path) => path.startsWith(root) && path.endsWith(".json"))
+    .map((path) => path.slice(root.length).split("\\").join("/"));
+  expect(fixtures).toContain("packages/core/test/fixtures/upstream-1116.json");
+  expect(fixtures.filter((path) => !generatorInputs(root)(path))).toEqual([]);
 });
 
 it("follows value imports and re-exports into workspace sources, and skips type-only ones", () => {
