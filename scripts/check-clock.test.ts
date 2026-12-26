@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -21,6 +22,23 @@ import config from "../vitest.config.js";
 import { configuredProjects, projectSummary, unresolvedEnvironments } from "./vitest-projects.mjs";
 
 const projects = configuredProjects(config.test?.projects);
+
+// pnpm may install into the folder it runs in, so a link to the checkout's node_modules would empty it.
+function linkPackages(root: string, directory: string) {
+  mkdirSync(join(directory, "node_modules"));
+  for (const name of ["vitest", "happy-dom"])
+    symlinkSync(
+      join(root, "node_modules", name),
+      join(directory, "node_modules", name),
+      "junction",
+    );
+  writeFileSync(join(directory, "pnpm-workspace.yaml"), "verifyDepsBeforeRun: false\n");
+}
+
+function runCheck(directory: string, args: string[], env: NodeJS.ProcessEnv, timeout: number) {
+  expect(lstatSync(join(directory, "node_modules")).isDirectory()).toBe(true);
+  return spawnSync("bash", ["check", ...args], { cwd: directory, encoding: "utf8", env, timeout });
+}
 
 function readReport(path: string) {
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : { testResults: [] };
@@ -118,7 +136,7 @@ it.each(["2040-01-01T00:00:00.998Z", "2040-01-01T00:00:00.999Z"])(
     try {
       execFileSync("git", ["init", "--quiet", directory]);
       cpSync(join(root, "scripts/check"), join(directory, "check"));
-      symlinkSync(join(root, "node_modules"), join(directory, "node_modules"), "junction");
+      linkPackages(root, directory);
       expect(unresolvedEnvironments(projects, directory)).toEqual([]);
       writeFileSync(
         join(directory, "run-vitest.mjs"),
@@ -211,12 +229,7 @@ it("reads the time zone scripts/check started in", () => {
         mkdirSync(join(directory, project.directory), { recursive: true });
         writeFileSync(join(directory, project.directory, "expiry.test.ts"), fixture);
       }
-      const result = spawnSync("bash", ["check"], {
-        cwd: directory,
-        encoding: "utf8",
-        env,
-        timeout: 90_000,
-      });
+      const result = runCheck(directory, [], env, 90_000);
       expect(result.error).toBeUndefined();
       const output = result.stdout + result.stderr;
       const ran = realpathSync.native(directory);
@@ -259,7 +272,7 @@ it.each(["--as-is", "--shifted"])(
     try {
       execFileSync("git", ["init", "--quiet", directory]);
       cpSync(join(root, "scripts/check"), join(directory, "check"));
-      symlinkSync(join(root, "node_modules"), join(directory, "node_modules"), "junction");
+      linkPackages(root, directory);
       mkdirSync(join(directory, "scripts"));
       for (const script of [
         "watch-generated.mjs",
@@ -287,17 +300,17 @@ process.exitCode = spawnSync(process.execPath, args, { stdio: "inherit" }).statu
         }),
       );
 
-      const result = spawnSync("bash", ["check", option], {
-        cwd: directory,
-        encoding: "utf8",
-        env: {
+      const result = runCheck(
+        directory,
+        [option],
+        {
           ...process.env,
           SPI_TEST_CLOCK_SHIFT: "",
           SPI_TEST_ZONE: "",
           SPI_CHECK_REPORT_DIR: "",
         },
-        timeout: 60_000,
-      });
+        60_000,
+      );
 
       const output = result.stdout + result.stderr;
       expect(output).toContain("No test files found");
