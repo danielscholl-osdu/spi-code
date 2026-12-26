@@ -141,6 +141,7 @@ export interface HostDescendant extends ProcessIdentity {
 
 /** A gh the host said it started: when it started and ended, by its clock, and whether ending it is safe. */
 export interface GhProcess {
+  pid: number;
   started: number;
   ended?: number;
   mayBeEnded: boolean;
@@ -400,17 +401,19 @@ function startedAt(started: string): number {
 export function hostGhPids(
   hostPid: number,
   descendants: readonly HostDescendant[],
-  reported: ReadonlyMap<number, GhProcess>,
+  reported: ReadonlyMap<unknown, GhProcess>,
 ): Set<number> {
   const spared = new Set<number>();
   for (const { pid, ppid, started, gh } of descendants) {
-    const report = reported.get(pid);
     const start = startedAt(started);
-    const same =
-      report &&
-      Math.abs(start - report.started) <= GH_START_TOLERANCE_MS &&
-      start < (report.ended ?? Number.POSITIVE_INFINITY);
-    if (spared.has(ppid) || (ppid === hostPid && (same ? !report.mayBeEnded : gh))) spared.add(pid);
+    const report = [...reported.values()].find(
+      (one) =>
+        one.pid === pid &&
+        Math.abs(start - one.started) <= GH_START_TOLERANCE_MS &&
+        start < (one.ended ?? Number.POSITIVE_INFINITY),
+    );
+    if (spared.has(ppid) || (ppid === hostPid && (report ? !report.mayBeEnded : gh)))
+      spared.add(pid);
   }
   return spared;
 }
@@ -439,7 +442,7 @@ export async function stopHostTree(
     ): Promise<ProcessIdentity[]>;
     log?(message: string): void;
     now?(): number;
-    reported?: ReadonlyMap<number, GhProcess> | undefined;
+    reported?: ReadonlyMap<unknown, GhProcess> | undefined;
   } = {},
 ): Promise<void> {
   const started = now();

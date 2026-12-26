@@ -30,7 +30,7 @@ import {
 import { clipboardHandler } from "./clipboard.js";
 import { externalLinkHandlers } from "./external-links.js";
 import { hostLaunch } from "./host-launch.js";
-import { type GhProcess, QUIT_BUDGET_MS, stopHostTree } from "./host-tree.js";
+import { type GhProcess, QUIT_BUDGET_MS, quitWorstCaseMs, stopHostTree } from "./host-tree.js";
 import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave, windowLeaveSignal } from "./leave.js";
 import {
@@ -82,7 +82,7 @@ export function createDesktop({
   let leaving: ReturnType<typeof windowLeave> | undefined;
   const spawnedHosts = new WeakSet<UtilityProcess>();
   const exitedHosts = new WeakSet<UtilityProcess>();
-  const hostGh = new WeakMap<UtilityProcess, Map<number, GhProcess>>();
+  const hostGh = new WeakMap<UtilityProcess, Map<string, GhProcess>>();
   const managesPackages = process.platform === "win32" && windowsConfinementEnabled();
   const leaseWindow = { claimed: false };
   /** The first Windows stop's end: its tree's budget and the lease release's wait. */
@@ -283,10 +283,13 @@ export function createDesktop({
       stdio: "pipe",
     });
     child = host;
-    const reported = new Map<number, GhProcess>();
+    const reported = new Map<string, GhProcess>();
     hostGh.set(host, reported);
-    host.on("message", (value: (GhProcess & { type?: string; pid: number }) | null) => {
-      if (value?.type === "gh-process") reported.set(value.pid, value);
+    host.on("message", (value: (GhProcess & { type?: string }) | null) => {
+      if (value?.type !== "gh-process") return;
+      const before = Date.now() - quitWorstCaseMs();
+      for (const [key, { ended = before }] of reported) if (ended < before) reported.delete(key);
+      reported.set(`${value.pid}:${value.started}`, value);
     });
     if (phasesEnabled) {
       host.on("message", (value: unknown) => {

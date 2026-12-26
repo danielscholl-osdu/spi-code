@@ -14,13 +14,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, parse } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ExecOptions } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ghAuthToken } from "../env/shell-environment.js";
-import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
+import { admitTool, GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog } from "./host-exec.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -145,7 +145,7 @@ it.each([
   });
   const [pid] = await gh.reach("exchanged");
   expect(JSON.parse(await readFile(join(gh.dir, `exchanged-${pid}`), "utf8"))).toEqual({
-    cwd: windows ? parse(process.execPath).root : process.cwd(),
+    cwd: windows ? process.env.SystemRoot : process.cwd(),
     debug: "",
   });
   if (why === "its limit passes") await vi.advanceTimersByTimeAsync(5000);
@@ -431,23 +431,47 @@ it.each([
   },
 );
 
-it.each([
-  ["a relative PATH entry", () => [dirname(bin), basename(bin)]],
-  ...(windows ? [["the host's own folder", () => [bin, "missing"]] as const] : []),
-] as const)("finds gh through %s", async (_where, place) => {
+it("finds gh through a relative PATH entry", async () => {
   const gh = await refreshing();
   await gh.go();
-  const [folder = "", capturedPath = ""] = place();
   const before = process.cwd();
-  vi.stubEnv("NoDefaultCurrentDirectoryInExePath", undefined);
-  process.chdir(folder);
+  const PATH = basename(bin);
+  process.chdir(dirname(bin));
   try {
-    const exec = new HostExec({ ...gh.options, capturedPath });
+    const exec = new HostExec({ ...gh.options, capturedPath: PATH });
     expect(await exec.runText("gh", ["api", "user"], { env: gh.env })).toMatchObject({ ok: true });
-    await ghAuthToken({ ...process.env, ...gh.env, PATH: capturedPath }).catch(() => {});
+    await ghAuthToken({ ...process.env, ...gh.env, PATH }).catch(() => {});
     expect(await gh.marked("stored")).toHaveLength(2);
   } finally {
     process.chdir(before);
+  }
+});
+
+it.each([
+  [String.raw`C:\tools`, true],
+  [String.raw`C:\Program Files\GitHub CLI\;d:/tools`, true],
+  [String.raw`C:\tools;bin`, false],
+  [String.raw`.;C:\tools`, false],
+  [String.raw`C:\tools;`, false],
+  [String.raw`C:\tools;C:bin`, false],
+  [String.raw`C:\tools;\bin`, false],
+  [String.raw`C:\tools;"C:\more"`, false],
+  [String.raw`C:\tools;'C:\more'`, false],
+  ["", false],
+  [undefined, false],
+])("with the PATH %j, a Windows read moves to the Windows folder: %s", async (path, moves) => {
+  const folder = String.raw`C:\Windows`;
+  vi.stubEnv("SystemRoot", folder);
+  const platform = vi.spyOn(process, "platform", "get");
+  try {
+    for (const [system, cwd] of [["win32", moves ? folder : undefined], ["darwin"]] as const) {
+      platform.mockReturnValue(system);
+      const tool = await admitTool("gh", ["api", "user"], 1000, undefined, path);
+      tool.spawn(() => new ChildProcess());
+      expect(tool.options.cwd).toBe(cwd);
+    }
+  } finally {
+    platform.mockRestore();
     vi.unstubAllEnvs();
   }
 });

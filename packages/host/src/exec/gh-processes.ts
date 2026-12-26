@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { basename, parse, resolve } from "node:path";
+import { basename } from "node:path";
 import { GH_NOT_STARTED } from "@spi-code/core";
 
 /** A ceiling: a read that gives up leaves its gh running, and that gh keeps its place until it ends. */
@@ -27,7 +26,6 @@ export interface GhStart {
   leave: boolean;
   /** What is left of the caller's limit. */
   timeoutMs: number;
-  command: string;
   env: Record<string, string>;
   options: { detached?: true; windowsHide?: true; cwd?: string };
   /** Must be called at once, for only this gives the place back. Throws when the caller has given up. */
@@ -80,16 +78,15 @@ function reported<C extends ChildProcess>(child: C, mayBeEnded: boolean): C {
   return child;
 }
 
-/** An update must be able to replace the install folder, so on Windows a gh that is left runs elsewhere. */
-function outsideInstall(command: string, path: string | undefined) {
-  if (process.platform !== "win32" || path === undefined) return { command };
-  // Windows would look for it from the new folder, so it is found first, in the order Windows uses.
-  const here = process.env.NoDefaultCurrentDirectoryInExePath === undefined ? [""] : [];
-  const names = /\.exe$/i.test(command) ? [command] : [`${command}.com`, `${command}.exe`];
-  const found = [...here, ...path.split(";")]
-    .flatMap((directory) => names.map((name) => resolve(directory, name)))
-    .find((file) => existsSync(file));
-  return found ? { command: found, cwd: parse(process.execPath).root } : { command };
+/**
+ * An update must be able to replace the install folder, so on Windows a gh that is left runs in
+ * another. Windows looks for gh there before the PATH, so only an administrator may write to it,
+ * and finds a relative PATH entry from there, so it moves only when there is none.
+ */
+function outsideInstall(path = ""): { cwd?: string } {
+  const folder = process.env.SystemRoot ?? "";
+  const plain = [folder, ...path.split(";")].every((entry) => /^[A-Z]:[\\/]/i.test(entry));
+  return process.platform === "win32" && plain ? { cwd: folder } : {};
 }
 
 export async function admitTool(
@@ -97,10 +94,9 @@ export async function admitTool(
   args: readonly string[],
   timeoutMs: number,
   signal?: AbortSignal,
-  /** The child's PATH, unless the caller chose its folder. */
   path?: string,
 ): Promise<GhStart> {
-  const ended = { leave: false, timeoutMs, command, env: {}, options: {} };
+  const ended = { leave: false, timeoutMs, env: {}, options: {} };
   if (!/^gh(\.exe)?$/i.test(basename(command))) return { ...ended, spawn: (start) => start() };
   const name = args[0]?.startsWith("-") ? args[0] : args.slice(0, 2).join(" ");
   if (NO_CREDENTIAL.has(name)) return { ...ended, spawn: (start) => start() };
@@ -108,14 +104,12 @@ export async function admitTool(
   const asked = performance.now();
   const queued = running >= GH_LIMIT;
   await takePlace(timeoutMs, signal);
-  const { command: found, ...folder } = outsideInstall(command, path);
   return {
     leave: true,
     timeoutMs: Math.max(1, timeoutMs - (performance.now() - asked)),
-    command: found,
     // With it off, gh writes nothing between getting a new sign-in and storing it.
     env: { GH_DEBUG: "" },
-    options: { detached: true, windowsHide: true, ...folder },
+    options: { detached: true, windowsHide: true, ...outsideInstall(path) },
     spawn: <C extends ChildProcess>(start: () => C) => {
       let child: C | undefined;
       try {

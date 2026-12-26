@@ -253,8 +253,8 @@ const child = (over: Partial<HostDescendant> = {}): HostDescendant => ({
 });
 const NEXT = "Fri Nov  6 01:00:02 2026";
 const started = Date.parse(`${GH_START} UTC`);
-const read: GhProcess = { started: started + 400, mayBeEnded: false };
-const send: GhProcess = { started: started + 400, mayBeEnded: true };
+const read: GhProcess = { pid: 20, started: started + 400, mayBeEnded: false };
+const send: GhProcess = { pid: 20, started: started + 400, mayBeEnded: true };
 const ended = started + 900;
 
 it.each<[string, HostDescendant[], [number, GhProcess][], number[]]>([
@@ -306,8 +306,8 @@ it("matches a report in the hour that local time repeats", () => {
       child({ pid, gh: pid === 21, started: `Sun Nov  1 0${hour}:30:00 2026` }),
     );
     const reported = new Map([
-      [20, { ...at, mayBeEnded: false }],
-      [21, { ...at, mayBeEnded: true }],
+      [20, { ...at, pid: 20, mayBeEnded: false }],
+      [21, { ...at, pid: 21, mayBeEnded: true }],
     ]);
     expect([...hostGhPids(10, rows, reported)]).toEqual([20]);
   }

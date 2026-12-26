@@ -176,7 +176,7 @@ async function commandOutput(
   return new Promise((resolve, reject) => {
     const child = tool.spawn(() => {
       try {
-        return spawn(tool.command, args, {
+        return spawn(command, args, {
           detached: process.platform !== "win32",
           ...tool.options,
           env: { ...env, ...tool.env },

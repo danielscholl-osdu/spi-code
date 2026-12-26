@@ -533,13 +533,15 @@ it.each(["darwin", "win32"] as const)(
         mayBeEnded: pid === 22,
         ...(ended === undefined ? {} : { ended }),
       });
+    const now = Date.now();
     const tree = treeSpy(async () => {
-      gh(21, 9);
+      gh(21, now);
       gh(23);
     });
     const { createDesktop } = await import("./start.js");
     const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
     handles?.startHost();
+    gh(20, now - 10_000);
     gh(21);
     gh(22);
     current.host.emit("message", null);
@@ -547,11 +549,54 @@ it.each(["darwin", "win32"] as const)(
     current.app.emit("before-quit", { preventDefault: vi.fn() });
     await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
     expect(tree).toHaveBeenCalledOnce();
-    expect([...(tree.mock.calls[0]?.[2]?.reported ?? [])]).toEqual([
-      [21, expect.objectContaining({ started: 5, mayBeEnded: false, ended: 9 })],
-      [22, expect.objectContaining({ started: 5, mayBeEnded: true })],
-      [23, expect.objectContaining({ started: 5, mayBeEnded: false })],
+    expect([...(tree.mock.calls[0]?.[2]?.reported?.values() ?? [])]).toEqual([
+      expect.objectContaining({ pid: 21, started: 5, mayBeEnded: false, ended: now }),
+      expect.objectContaining({ pid: 22, started: 5, mayBeEnded: true }),
+      expect.objectContaining({ pid: 23, started: 5, mayBeEnded: false }),
     ]);
+  },
+);
+
+it.each([100, 5000])(
+  "spares what an ended wrapper left when a send takes its pid %i ms later, during quit",
+  async (later) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    const { reapProcesses, stopHostTree } =
+      await vi.importActual<typeof import("./host-tree.js")>("./host-tree.js");
+    const at = Date.now();
+    const started = String((BigInt(at) + 11_644_473_600_000n) * 10_000n);
+    const gh = (fields: object) =>
+      current.host.emit("message", { type: "gh-process", pid: 20, ...fields });
+    const wrapper = { started: at + 5, mayBeEnded: false };
+    const killed: number[] = [];
+    hostTree.stop = (pid, stop, options) =>
+      stopHostTree(pid, stop, {
+        ...options,
+        capture: async (ppid) => [
+          { pid: 20, ppid, started, gh: false },
+          { pid: 30, ppid: 20, started, gh: true },
+          { pid: 40, ppid, started, gh: false },
+        ],
+        reap: (targets, waitMs, spared) => {
+          gh({ ...wrapper, ended: at + 50 });
+          gh({ started: at + later, mayBeEnded: true });
+          return reapProcesses(targets, {
+            waitMs,
+            spared,
+            alive: (one) => !killed.includes(one),
+            identify: async () => new Map([30, 40].map((one) => [one, started])),
+            kill: (one) => void killed.push(one),
+          });
+        },
+      });
+    const { createDesktop } = await import("./start.js");
+    const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+    handles?.startHost();
+    gh(wrapper);
+    current.app.emit("before-quit", { preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+    expect(killed).toEqual([40]);
   },
 );
 
