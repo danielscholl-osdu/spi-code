@@ -3,30 +3,10 @@
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { type BigIntStats, constants } from "node:fs";
-import {
-  access,
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  readlink,
-  realpath,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import {
-  delimiter,
-  dirname,
-  isAbsolute,
-  join,
-  parse,
-  relative,
-  resolve,
-  sep,
-  win32,
-} from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
 import { windowsSystemRoot } from "@spi-code/tools";
 import { HostExec } from "../exec/host-exec.js";
@@ -293,93 +273,22 @@ class GitUnavailable extends Error {
   }
 }
 
-interface ThreadFolders {
-  readonly appData: string | undefined;
-  readonly tools: string | undefined;
-  readonly packages: string | undefined;
+interface FoundGit {
+  /** The folder as it was listed, before any link is followed. */
+  readonly entry: string;
+  readonly binary: string;
 }
 
-/** The same for every spelling of a path, whatever its case or links. */
-function fileId({ dev, ino }: BigIntStats): string {
-  return `${dev}:${ino}`;
-}
-
-async function folderId(path: string): Promise<string | undefined> {
-  try {
-    return fileId(await stat(path, { bigint: true }));
-  } catch (error) {
-    if (isMissing(error)) return undefined;
-    throw error;
-  }
-}
-
-/** All a thread can write is in app data, outside tools, or in a Windows container's Packages. */
-async function threadFolders(options: PrivilegedGitOptions): Promise<ThreadFolders> {
-  const local = (options.env ?? process.env).LOCALAPPDATA;
-  const [appData, tools, packages] = await Promise.all([
-    folderId(options.appData),
-    folderId(join(options.appData, "tools")),
-    local ? folderId(join(local, "Packages")) : undefined,
-  ]);
-  return { appData, tools, packages };
-}
-
-/** Follows each link by hand: one a thread wrote can aim at a program outside its folders. */
-async function passesThreadFolder(path: string, folders: ThreadFolders): Promise<boolean> {
-  let current = parse(path).root;
-  let currentId: string | undefined;
-  const separator = process.platform === "win32" ? /[\\/]/u : sep;
-  const names = path.slice(current.length).split(separator);
-  let links = 0;
-  while (names.length > 0) {
-    const name = names.shift();
-    if (!name || name === ".") continue;
-    if (name === "..") {
-      current = dirname(current);
-      currentId = await folderId(current);
-      continue;
-    }
-    const next = join(current, name);
-    const info = await lstat(next, { bigint: true });
-    const id = fileId(info);
-    if (
-      currentId !== undefined &&
-      ((currentId === folders.appData && id !== folders.tools) || currentId === folders.packages)
-    ) {
-      return true;
-    }
-    if (!info.isSymbolicLink()) {
-      current = next;
-      currentId = id;
-      continue;
-    }
-    // realpath reports the loop.
-    if (++links > 64) return false;
-    const target = await readlink(next);
-    const { root } = parse(target);
-    if (root) {
-      current = resolve(current, root);
-      currentId = undefined;
-    }
-    names.unshift(...target.slice(root.length).split(separator));
-  }
-  return false;
-}
-
-async function resolveGit(options: PrivilegedGitOptions, managedDir?: string): Promise<string> {
-  const folders = await threadFolders(options);
+async function resolveGit(entries: readonly (string | undefined)[]): Promise<FoundGit> {
   const executable = process.platform === "win32" ? "git.exe" : "git";
-  for (const entry of [managedDir, ...options.capturedPath.split(delimiter)]) {
+  for (const entry of entries) {
     const directory = entry?.replace(/^"|"$/g, "");
-    if (!directory || !isAbsolute(directory)) continue;
+    if (!entry || !directory || !isAbsolute(directory)) continue;
     const path = join(directory, executable);
     try {
-      if (await passesThreadFolder(path, folders)) continue;
       const binary = await realpath(path);
-      // A substituted Windows drive shows its folder only in the real path.
-      if (await passesThreadFolder(binary, folders)) continue;
       await access(binary, constants.X_OK);
-      if ((await lstat(binary)).isFile()) return binary;
+      if ((await lstat(binary)).isFile()) return { entry, binary };
     } catch (error) {
       if (
         !isMissing(error) &&
@@ -709,6 +618,7 @@ class GitBatchReader {
 // Each operation fixes its own arguments: a nested repository's config names programs
 // that Git runs whenever an option lets it look inside one.
 export class PrivilegedGit {
+  #lookup: { readonly capturedPath: string; readonly found: Promise<FoundGit> } | undefined;
   #runtime: { readonly binary: string; readonly ready: Promise<Runtime> } | undefined;
   readonly #options: PrivilegedGitOptions;
 
@@ -716,10 +626,30 @@ export class PrivilegedGit {
     this.#options = options;
   }
 
-  /** Finds Git on every call: an upgrade can delete the folder the last one ran from. */
-  async #getRuntime(): Promise<Runtime> {
+  /** Keeps the entry Git was found in: one that gains a git later may be a thread's. */
+  async #findGit(): Promise<string> {
     const managed = await this.#options.managedGitBinDir?.();
-    const binary = await resolveGit(this.#options, managed);
+    const { capturedPath } = this.#options;
+    if (this.#lookup?.capturedPath === capturedPath) {
+      const { entry } = await this.#lookup.found;
+      return (await resolveGit([managed, entry])).binary;
+    }
+    const lookup = {
+      capturedPath,
+      found: resolveGit([managed, ...capturedPath.split(delimiter)]),
+    };
+    this.#lookup = lookup;
+    try {
+      return (await lookup.found).binary;
+    } catch (error) {
+      if (this.#lookup === lookup) this.#lookup = undefined;
+      throw error;
+    }
+  }
+
+  /** Resolves Git on every call: an upgrade can delete the folder the last one ran from. */
+  async #getRuntime(): Promise<Runtime> {
+    const binary = await this.#findGit();
     if (this.#runtime?.binary === binary) return this.#runtime.ready;
     const runtime = { binary, ready: createRuntime(this.#options, binary) };
     this.#runtime = runtime;
