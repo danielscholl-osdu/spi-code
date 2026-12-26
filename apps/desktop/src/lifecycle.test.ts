@@ -1101,7 +1101,7 @@ const RELEASE_WATCHDOG_MS = 1000;
 
 /** With `gated`, the lock's `ms` count from `start()` rather than from taking the lock. */
 function lockFor(path: string, ms: number, gated = false) {
-  const gate = new Int32Array(new SharedArrayBuffer(4));
+  const gate = new Int32Array(new SharedArrayBuffer(8));
   if (!gated) gate[0] = 1;
   const worker = new Worker(
     `const { DatabaseSync } = require("node:sqlite");
@@ -1110,7 +1110,7 @@ function lockFor(path: string, ms: number, gated = false) {
     db.exec("BEGIN IMMEDIATE");
     parentPort.postMessage("locked");
     Atomics.wait(workerData.gate, 0, 0);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.ms);
+    Atomics.wait(workerData.gate, 1, 0, workerData.ms);
     db.exec("ROLLBACK");
     db.close();`,
     { eval: true, workerData: { path, ms, gate } },
@@ -1121,6 +1121,11 @@ function lockFor(path: string, ms: number, gated = false) {
     start() {
       Atomics.store(gate, 0, 1);
       Atomics.notify(gate, 0);
+    },
+    /** Ends the lock before its `ms`, once a test has what it measured. */
+    free() {
+      Atomics.store(gate, 1, 1);
+      Atomics.notify(gate, 1);
     },
   };
 }
@@ -1235,6 +1240,7 @@ it("ends the release at its deadline while a real writer holds the store past it
     expect(elapsed).toBeLessThan(waitMs + carry.ms + RELEASE_WATCHDOG_MS);
     expect(store.owner()).toBe("carried-locked-host");
   } finally {
+    lock.free();
     await lock.done;
     store.close();
   }
