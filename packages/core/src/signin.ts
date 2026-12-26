@@ -41,20 +41,23 @@ async function ask(
   return unchecked(tool, /timed out/i.test(result.error) ? `${tool} timed out` : `${tool} did not finish`);
 }
 
-// A status follows "HTTP " or ": ". A port in a dial error (":443: ") follows neither.
-const STATUS = /\bHTTP (\d{3})\b|: ([1-5]\d\d)\b/;
-
-function httpStatus(said: string): number | undefined {
-  const found = STATUS.exec(said);
-  return found ? Number(found[1] ?? found[2]) : undefined;
+/** The status of the forge's own answer, which `api --include` prints first. */
+function answered({ stdout }: Said): number | undefined {
+  return Number(/^HTTP\/\S+ (\d{3})\b/.exec(stdout)?.[1]) || undefined;
 }
 
+// Where each tool puts the status in an error of its own. What follows it is the server's text.
+const ERROR_STATUS = /^\s*(?:HTTP|GET \S+:|(?:Get "[^"]*": )?oauth2: cannot fetch token:) (\d{3})\b/;
+
 /** Judges the error a tool gave for a request it made with the account's token. */
-function failure(tool: Tool, said: string): SigninCheck {
-  const status = httpStatus(said);
-  if (status === 401 || /"invalid_grant"/.test(said)) return SIGNED_OUT;
+function failure(
+  tool: Tool, said: string, status = Number(ERROR_STATUS.exec(said)?.[1]) || undefined,
+): SigninCheck {
   const host = HOSTS[tool];
+  if (status === 401) return SIGNED_OUT;
   if (status !== undefined) return unchecked(tool, `${host} answered HTTP ${status}`);
+  // With no status, this is glab's own text and not the server's.
+  if (tool === "glab" && /oauth2:\s+"invalid_grant"/.test(said)) return SIGNED_OUT;
   if (/time(?:d )?out|deadline exceeded/i.test(said)) return unchecked(tool, `${host} timed out`);
   if (/dial tcp|no such host|connection re|network is|x509|tls:|\bEOF\b/i.test(said)) {
     return unchecked(tool, `${host} could not be reached`);
@@ -64,9 +67,9 @@ function failure(tool: Tool, said: string): SigninCheck {
 
 /** Settles a status output that names no reason, by the HTTP status of one current-user request. */
 async function currentUser(exec: Exec, tool: Tool, options?: SigninOptions): Promise<SigninCheck> {
-  const said = await ask(exec, tool, [
-    "api", "user", "--hostname", HOSTS[tool], "--silent", ...(tool === "gh" ? ["--include"] : []),
-  ], options);
+  const said = await ask(
+    exec, tool, ["api", "user", "--hostname", HOSTS[tool], "--silent", "--include"], options,
+  );
   if ("state" in said) return said;
   if (said.exit === 0) {
     const scopes = /^x-oauth-scopes:(.*)$/im.exec(said.stdout)?.[1]
@@ -76,60 +79,85 @@ async function currentUser(exec: Exec, tool: Tool, options?: SigninOptions): Pro
   // gh exits 4 when it has no login to send. Its text will not do: gh also names `gh auth login`
   // in a warning about a token it can read but not renew.
   if (tool === "gh" && said.exit === 4) return SIGNED_OUT;
-  return failure(tool, said.stderr);
+  return failure(tool, said.stderr, answered(said));
 }
 
 const GH_ACCOUNT =
   /^(?=[ \t]*(?:\S+[ \t]+)?(?:Logged in to|Failed to log in to|Timeout trying to log in to|Refresh token for) )/m;
+const GH_NO_ACCOUNT =
+  /^(?:You are not logged into any |Hostname "github\.com" not found among authenticated GitHub hosts)/m;
 
-/** What `gh auth status` says of the active account; undefined when it does not say. */
-function readGhStatus(text: string): SigninCheck | undefined {
-  if (/not logged into any |not found among authenticated GitHub hosts/.test(text)) return SIGNED_OUT;
+/** What `gh auth status` says of the active account; no check when it does not say. */
+function readGhStatus(
+  { exit, stdout, stderr }: Said,
+): { check?: SigninCheck | undefined; account?: string | undefined } {
+  const text = `${stdout}\n${stderr}`;
   const accounts = text.split(GH_ACCOUNT).filter((block) => GH_ACCOUNT.test(block));
+  if (accounts.length === 0) return GH_NO_ACCOUNT.test(text) ? { check: SIGNED_OUT } : {};
+  const active = accounts.find((block) => /^\s*- Active account:\s*true\s*$/im.test(block));
   // gh before 2.40 holds one account and does not mark it active.
-  const account = accounts.find((block) => /Active account:\s*true/i.test(block)) ??
-    accounts.find((block) => accounts.length === 1 && !/Active account:/i.test(block));
-  if (account === undefined) return undefined;
-  const head = account.trimStart().split("\n", 1)[0] ?? "";
+  const block = active ??
+    accounts.find((one) => accounts.length === 1 && !/^\s*- Active account:/im.test(one));
+  if (block === undefined) return {};
+  const head = block.trimStart().split("\n", 1)[0] ?? "";
+  const account = / account (\S+) (?:\(|was )/.exec(head)?.[1];
   if (/Logged in to /.test(head)) {
-    const scopes = tokenScopes(account);
+    // Before 2.40 this line also follows a check that failed, so only exit 0 proves it.
+    if (!active && exit !== 0) return {};
+    const scopes = tokenScopes(block);
     return {
-      state: "accepted", ...(scopes ? { scopes } : {}),
-      // gh masks the token but keeps its prefix, and a classic personal access token starts ghp_.
-      ...(/^\s*-?\s*Token:\s*ghp_/m.test(account) ? { classic: true } : {}),
+      account,
+      check: {
+        state: "accepted", ...(scopes ? { scopes } : {}),
+        // gh masks the token but keeps its prefix, and a classic personal access token starts ghp_.
+        ...(/^\s*-?\s*Token:\s*ghp_/m.test(block) ? { classic: true } : {}),
+      },
     };
   }
-  if (/Refresh token for /.test(head)) return SIGNED_OUT;
+  if (/Refresh token for /.test(head)) return { account, check: SIGNED_OUT };
   // Source "default" is no token found, whatever came of the request gh still makes without one.
-  if (/\(default\)\s*$/.test(head)) return SIGNED_OUT;
-  if (/Timeout trying /.test(head)) return failure("gh", "timeout");
-  const error = /^[ \t]*- Error:(.*)$/m.exec(account)?.[1];
-  return error === undefined ? undefined : failure("gh", error);
+  if (/\(default\)\s*$/.test(head)) return { account, check: SIGNED_OUT };
+  if (/Timeout trying /.test(head)) return { account, check: failure("gh", "timeout") };
+  const error = /^[ \t]*- Error:(.*)$/m.exec(block)?.[1];
+  return { account, check: error === undefined ? undefined : failure("gh", error) };
 }
 
-export async function checkGhSignin(exec: Exec): Promise<SigninCheck> {
-  const status = async () => {
+/** The check, and the account gh named as active, if it named one. */
+export type GhSigninCheck = SigninCheck & { account?: string | undefined };
+
+export async function checkGhSignin(exec: Exec): Promise<GhSigninCheck> {
+  const status = async (): Promise<ReturnType<typeof readGhStatus>> => {
     const said = await ask(exec, "gh", ["auth", "status", "--hostname", HOSTS.gh]);
-    return "state" in said ? said : readGhStatus(`${said.stdout}\n${said.stderr}`);
+    return "state" in said ? { check: said } : readGhStatus(said);
   };
-  const first = await status();
-  if (first) return first;
+  const { check, account } = await status();
+  if (check) return { ...check, account };
   const user = await currentUser(exec, "gh");
-  if (user.state !== "accepted") return user;
+  if (user.state !== "accepted") return { ...user, account };
   // Only the status text shows the kind of token, and it does once the check passes.
   const again = await status();
-  return again && again.state !== "unchecked" ? again : user;
+  if (again.check && again.check.state !== "unchecked") return { ...again.check, account: again.account };
+  // An account switched between the two leaves open which one the request was made for.
+  return { ...user, account: (again.account ?? account) === account ? account : undefined };
 }
+
+// glab's own lines, each matched at its place, since a server's text can hold the same words.
+const GLAB_ERROR =
+  /^[ \t]*\S+ \S+: (?:API call failed|failed to initialize api client|(could not read the token)):(.*)$/im;
+const GLAB_NO_TOKEN =
+  /^[ \t]*\S+ No token (?:found \(checked .*\)\.|provided(?: in configuration file\.)?)\s*$/m;
+const GLAB_NO_ACCOUNT =
+  /(?:\S+\.\S+ (?:has not been|not)|No GitLab instances? ha(?:s|ve) been) authenticated with glab\b/i;
 
 function readGlabStatus({ exit, stdout, stderr }: Said): SigninCheck | undefined {
   const text = `${stdout}\n${stderr}`;
+  const error = GLAB_ERROR.exec(text);
+  if (!error && exit === 0 && /^\W*Logged in to /m.test(text)) return { state: "accepted" };
+  if (GLAB_NO_TOKEN.test(text)) return SIGNED_OUT;
+  if (error?.[1]) return unchecked("glab", "glab could not read its stored token");
+  if (error) return failure("glab", error[2] ?? "");
   // glab wraps its error box, so a phrase can break across lines.
-  if (/\bnot (?:been )?authenticated\b|no GitLab instances have been authenticated|No token found/i
-    .test(text.replace(/\s+/g, " "))) return SIGNED_OUT;
-  if (/could not read the token:/i.test(text)) return unchecked("glab", "glab could not read its stored token");
-  const error = /(?:API call failed|failed to initialize api client):(.*)/i.exec(text)?.[1];
-  if (error !== undefined) return failure("glab", error);
-  return exit === 0 && /Logged in to /i.test(text) ? { state: "accepted" } : undefined;
+  return GLAB_NO_ACCOUNT.test(text.replace(/\s+/g, " ")) ? SIGNED_OUT : undefined;
 }
 
 export async function checkGlabSignin(exec: Exec, options?: SigninOptions): Promise<SigninCheck> {
@@ -143,16 +171,17 @@ const tokenSchema = z.object({ scopes: z.array(z.string()) });
 /** The scopes GitLab says the token holds. A refusal other than 429 counts as signed out. */
 export async function checkGlabScopes(exec: Exec, options?: SigninOptions): Promise<SigninCheck> {
   const said = await ask(
-    exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab], options,
+    exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab, "--include"], options,
   );
   if ("state" in said) return said;
   if (said.exit !== 0) {
-    const status = httpStatus(said.stderr);
+    const status = answered(said);
     const refused = status !== undefined && status >= 400 && status < 500 && status !== 429;
-    return refused ? SIGNED_OUT : failure("glab", said.stderr);
+    return refused ? SIGNED_OUT : failure("glab", said.stderr, status);
   }
   try {
-    const { scopes } = tokenSchema.parse(JSON.parse(said.stdout.slice(said.stdout.indexOf("{"))));
+    const body = said.stdout.replace(/^HTTP\/[\s\S]*?\n\r?\n/, "");
+    const { scopes } = tokenSchema.parse(JSON.parse(body.slice(body.indexOf("{"))));
     return { state: "accepted", scopes };
   } catch {
     return unchecked("glab", `${HOSTS.glab} sent an answer that could not be read`);

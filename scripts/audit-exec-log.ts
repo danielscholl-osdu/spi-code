@@ -484,7 +484,7 @@ export const FIXED_SHAPES: readonly { cmd: string; args: readonly string[]; id: 
   },
   {
     cmd: "glab",
-    args: ["api", "user", "--hostname", GITLAB_HOST, "--silent"],
+    args: ["api", "user", "--hostname", GITLAB_HOST, "--silent", "--include"],
     id: "glab sign-in",
   },
 ];

@@ -6,7 +6,7 @@ import { type Clock, systemClock } from "./clock.js";
 import { GITLAB_HOST } from "./config.js";
 import type { Exec } from "./exec/index.js";
 import {
-  checkGhSignin, checkGlabScopes, checkGlabSignin, type SigninCheck, type SigninOptions,
+  checkGhSignin, checkGlabScopes, checkGlabSignin, type GhSigninCheck, type SigninCheck, type SigninOptions,
 } from "./signin.js";
 
 export type ForgeFailure = "throttle" | "gateway" | "cut" | "signin";
@@ -438,7 +438,7 @@ export class Gh {
   }
 
   /** Whether GitHub accepts the active account, for the sweep and Readiness alike. */
-  signin(): Promise<SigninCheck> {
+  signin(): Promise<GhSigninCheck> {
     return checkGhSignin(this.exec);
   }
 

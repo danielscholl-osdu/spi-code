@@ -43,6 +43,9 @@ rejected, and while the keyring is locked. Both read signed out, since Sign in i
 out of the first and the next good check ends the second. glab names a keyring it could not
 read, so that stays could not check. Never look for `gh auth login` in gh's stderr: gh 2.108
 also prints it in a warning about a token it can read but not renew. Exit 4 is the sign.
+Never take a status from the text of an error: `api --include` prints the answer's own status
+line. gh before 2.40 prints its login line after a failed check too, and exits 1; glab 1.37
+exits 0 after one.
 
 `setup.check` also reads the login-shell PATH again when the last read failed; a read that
 worked is kept for the session. Holders take `capturedPath` as a getter over the host's one
@@ -111,7 +114,8 @@ remain usable, and Copilot or glab attention does not block Watch. The gate offe
 Open Settings after the dialog closes. Host readiness, the banner and the window's
 test fixtures share the contracts' `blocksWatch` predicate, whose tests pin usable
 updates. The host's `watchReady` alone says whether Watch runs: it stays true over a
-failed gh row while gh's last proven answer was good. If Watch becomes ready while Settings is open, the
+failed gh row while gh's last proven answer was good. That proof is for one account: a finished
+sign-in, or a failed check that names another account, ends it. If Watch becomes ready while Settings is open, the
 banner turns green with Go to Today; Settings stays open, and either that button
 or closing the dialog lands on Today. A later readiness loss opens nothing, and
 ordinary Settings visits preserve the place behind them.

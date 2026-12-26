@@ -47,7 +47,18 @@ function notAccepted(
 }
 
 export async function ghStatus(exec: Exec): Promise<ToolStatus> {
+  return (await ghAccountStatus(exec)).status;
+}
+
+/** gh's row and, apart from it, the account the check named, which no row may show. */
+export async function ghAccountStatus(
+  exec: Exec,
+): Promise<{ status: ToolStatus; account: string | undefined }> {
   const check = await new Gh(exec).signin();
+  return { status: ghRow(check), account: check.account };
+}
+
+function ghRow(check: Awaited<ReturnType<Gh["signin"]>>): ToolStatus {
   if (check.state !== "accepted") return notAccepted("gh", check);
   const { scopes } = check;
   if (check.classic) {
