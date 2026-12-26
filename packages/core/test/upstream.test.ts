@@ -652,4 +652,20 @@ describe("what the next sync does on each fork", () => {
     expect(text.endsWith(" 1 fork unread.")).toBe(!!row.unread);
     if (row.says) expect(text).toBe(row.says);
   });
+
+  // The host adds this record beside the ones an area kept when a sweep puts the area off.
+  test.each(["upstream", "github", "runs", "radar"] as const)(
+    "stopped with new commits, the %s read put off",
+    (area) => {
+      const f = upstreamFacts();
+      stop(f, "file");
+      const reads: SweepReads = wholeReads(f);
+      expect(plan(modelOf(f, reads)).opens).toContain("file");
+      const failure = "Read deferred: GitHub throttled GraphQL";
+      const off = { ...reads, [area]: [...(reads[area] ?? []), { ...ok(area, area), failure }] };
+      const m = modelOf(f, off);
+      expect(plan(m)).toEqual({ opens: [], updates: [], halts: [] });
+      expect(says(m, UPSTREAM_NOW)).toBe("13 forks unread.");
+    },
+  );
 });

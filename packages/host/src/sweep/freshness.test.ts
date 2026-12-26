@@ -67,7 +67,7 @@ function service(exec: Exec, name: string) {
   return instance;
 }
 
-function recording() {
+function recording(queue?: Record<string, unknown>) {
   let remaining = 4000;
   let githubOffline = false;
   let cutJobs = false;
@@ -106,6 +106,14 @@ function recording() {
             url: `https://github.com/${nameWithOwner}`,
             defaultBranchRef: { target: { oid: "head", committedDate: START } },
             marker: { text: "head" },
+            ...(queue && {
+              issues: { totalCount: 0, nodes: [] },
+              upstreamLog: {
+                target: {
+                  history: { nodes: [{ message: "Upstream-Sha: bbbbbbbb", committedDate: START }] },
+                },
+              },
+            }),
             ...(nameWithOwner === REPO
               ? {
                   pullRequests: {
@@ -273,6 +281,10 @@ function recording() {
           sha: "filter",
           content: Buffer.from("top_level:\n  docs: shared\n").toString("base64"),
         };
+      } else if (queue && path.includes("/repository/compare?")) {
+        data = queue;
+      } else if (queue && path.includes("/repository/commits/")) {
+        data = [{ new_path: "docs/a.md", old_path: "docs/a.md", diff: "+a" }];
       } else if (path.includes("/repository/branches/")) {
         data = { commit: { id: "head", committed_date: START } };
       } else if (path.includes("/repository/files/")) {
@@ -378,6 +390,38 @@ it("exposes a due area's budget skip reason without refreshing its last good obs
   expect(
     instance.latest()?.reads.filter((read) => read.failure?.startsWith("Read deferred:")),
   ).toEqual([]);
+});
+
+it("promises no sync PR once GitHub is put off, though the older reads were whole", async () => {
+  const commit = {
+    id: "head",
+    title: "docs: a",
+    created_at: START,
+    web_url: "https://community.opengroup.org/osdu/partition/-/commit/head",
+    parent_ids: ["bbbbbbbb"],
+  };
+  const fixture = recording({ commits: [commit] });
+  const instance = service(fixture.exec, "put-off");
+  const sweepAt = async (minutes: number) => {
+    vi.setSystemTime(Date.parse(START) + minutes * 60_000);
+    await instance.sweep();
+    return instance.latest()?.briefing.flow?.schedule?.text;
+  };
+  await instance.start();
+  // GitLab is not due yet, so this sweep keeps the queue, the filter and the diffs it holds.
+  expect(await sweepAt(5)).toBe(
+    "Sync Upstream opens 1 sync PR. They wait for you; SPI Code adopts them into the plan.",
+  );
+  fixture.setBudget(50);
+  expect(await sweepAt(10)).toBe("1 fork unread.");
+  expect(instance.latest()?.reads).toContainEqual(
+    expect.objectContaining({
+      source: "github",
+      object: "github",
+      failure: "Read deferred: insufficient budget",
+    }),
+  );
+  expect(fixture.unexpected).toEqual([]);
 });
 
 it("does not confirm cached template or detail reads from failed GitHub selectors, or stop later areas", async () => {

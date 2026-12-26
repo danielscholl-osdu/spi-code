@@ -183,6 +183,9 @@ describe("Today morning sweep inputs", () => {
       view.areas.filter((a) => a.area !== "github").every((a) => a.envelope.state === "fresh"),
     ).toBe(true);
     expect(input.facts.github).toMatchObject({ at: "2026-11-06T13:52:00Z", errorAt: view.sweptAt });
+    expect(view.briefing.flow?.schedule?.text).toBe("13 forks unread.");
+    const syncs = view.briefing.since?.rows.find(({ workflow }) => workflow === "sync");
+    expect(syncs?.slots[0]?.text).toBe("Sync Upstream on partition ran, effect unknown.");
     const good = badInput();
     delete good.facts.github.error;
     delete good.facts.github.errorAt;
