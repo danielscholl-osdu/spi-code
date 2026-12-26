@@ -26,7 +26,7 @@ function fixture() {
       ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", ...args],
       { cwd, encoding: "utf8" },
     );
-  git("init", "--quiet");
+  git("init", "--quiet", "--template=");
   const stage = (path: string, content = "seed\n") => {
     const file = join(cwd, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -115,7 +115,7 @@ const sharedCommits = new Map<string, { sha: string; parent: string }>();
 
 beforeAll(() => {
   sharedCwd = mkdtempSync(join(tmpdir(), "spi-docs-shared-"));
-  execFileSync("git", ["init", "--quiet"], { cwd: sharedCwd, encoding: "utf8" });
+  execFileSync("git", ["init", "--quiet", "--template="], { cwd: sharedCwd, encoding: "utf8" });
   const lines: string[] = [];
   let mark = 1;
   const addPair = (

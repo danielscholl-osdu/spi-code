@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const directories: string[] = [];
@@ -24,13 +24,9 @@ afterEach(() => {
     rmSync(directory, { recursive: true, force: true });
 });
 
-// A repository whose package scripts only record that they ran, and with what.
-// Most tests intercept `pnpm run` via BASH_ENV to avoid booting the pnpm CLI ~100 times;
-// pass { realPnpm: true } to exercise real pnpm script dispatch end to end.
-function fixture(options: { realPnpm?: boolean } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "spi code quick-"));
-  directories.push(directory);
-  const git = (...args: string[]) =>
+const gitIn =
+  (directory: string) =>
+  (...args: string[]) =>
     execFileSync(
       "git",
       [
@@ -42,85 +38,126 @@ function fixture(options: { realPnpm?: boolean } = {}) {
         "user.email=f@example.test",
         "-c",
         "commit.gpgsign=false",
+        "-c",
+        "maintenance.auto=false",
         ...args,
       ],
       { encoding: "utf8" },
     ).trim();
-  const script = (name: string) => `node record.mjs ${name}`;
-  cpSync(join(root, "scripts/check"), join(directory, "check"));
-  mkdirSync(join(directory, "node_modules"));
-  mkdirSync(join(directory, "scripts"));
-  for (const script of ["check-dependents.mjs", "watch-inputs.mjs"])
-    cpSync(join(root, "scripts", script), join(directory, "scripts", script));
-  mkdirSync(join(directory, "apps"));
-  mkdirSync(join(directory, "packages"));
-  writeFileSync(join(directory, ".gitignore"), "node_modules\ncalls.log\npnpm-shim.sh\n");
-  const shim = join(directory, "pnpm-shim.sh");
-  if (!options.realPnpm) {
-    writeFileSync(
-      shim,
-      `pnpm() {
-  if [[ \${1:-} == run ]]; then
-    shift
-    node record.mjs "$@"
-  else
-    command pnpm "$@"
-  fi
+
+// Each step a check runs is one line of calls.log: the shifted clock, the worker cap, and what it
+// was run with, each ended by a unit separator.
+const recorder = `import { appendFileSync } from "node:fs";
+const { SPI_TEST_CLOCK_SHIFT = "", VITEST_MAX_WORKERS = "", RECORD_FAILS } = process.env;
+const fields = [SPI_TEST_CLOCK_SHIFT, VITEST_MAX_WORKERS, ...process.argv.slice(2)];
+appendFileSync("calls.log", fields.map((field) => field + "\\x1f").join("") + "\\n");
+if (RECORD_FAILS && RECORD_FAILS === process.argv[2]) process.exit(1);
+`;
+// Records the same from inside the check's own shell, which starts no process for a step. A
+// variable the check does not export is one a real step would not see, so it is left empty.
+const shim = `record() {
+  local clock= workers=
+  if compgen -e SPI_TEST_CLOCK_SHIFT >/dev/null; then clock=$SPI_TEST_CLOCK_SHIFT; fi
+  if compgen -e VITEST_MAX_WORKERS >/dev/null; then workers=$VITEST_MAX_WORKERS; fi
+  printf '%s\\037' "$clock" "$workers" "$@" >> calls.log
+  echo >> calls.log
+  [[ -z \${RECORD_FAILS:-} || $RECORD_FAILS != "\${1:-}" ]]
 }
-`,
+pnpm() {
+  [[ \${1:-} == run ]] || { command pnpm "$@"; return; }
+  shift
+  record "$@"
+}
+node() {
+  local script=\${1:-}
+  case $script in
+    scripts/watch-generated.mjs) record watch-generated ;;
+    scripts/check-sync-delete.mjs) record sync-delete ;;
+    scripts/third-party-notices.mjs) record ;;
+    scripts/test-shards.mjs)
+      shift
+      record test-shards "$@" || return
+      if [[ $1 == mac-shifted ]]; then printf '%s\\n' 'a b.test.ts' c.test.tsx; fi
+      ;;
+    *) command node "$@" ;;
+  esac
+}
+`;
+
+let template = "";
+let base = "";
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), "spi code quick template-"));
+  const git = gitIn(template);
+  const write = (path: string, contents: string) => writeFileSync(join(template, path), contents);
+  cpSync(join(root, "scripts/check"), join(template, "check"));
+  for (const directory of ["node_modules", "scripts", "apps", "packages"])
+    mkdirSync(join(template, directory));
+  for (const script of ["check-dependents.mjs", "watch-inputs.mjs"])
+    cpSync(join(root, "scripts", script), join(template, "scripts", script));
+  write(".gitignore", "node_modules\ncalls.log\nshim.sh\n");
+  write("shim.sh", shim);
+  write("record.mjs", recorder);
+  for (const [script, name] of [
+    ["watch-generated", "watch-generated"],
+    ["check-sync-delete", "sync-delete"],
+  ])
+    write(
+      `scripts/${script}.mjs`,
+      `process.argv[2] = "${name}";\nawait import("../record.mjs");\n`,
     );
-  }
-  writeFileSync(
-    join(directory, "record.mjs"),
-    `import { appendFileSync } from "node:fs";
-appendFileSync("calls.log", JSON.stringify({ args: process.argv.slice(2), shifted: process.env.SPI_TEST_CLOCK_SHIFT ?? "" }) + "\\n");
-if (process.env.RECORD_FAILS && process.env.RECORD_FAILS === process.argv[2]) process.exit(1);
-`,
-  );
-  writeFileSync(join(directory, "scripts/third-party-notices.mjs"), 'import "../record.mjs";\n');
-  writeFileSync(
-    join(directory, "scripts/watch-generated.mjs"),
-    'process.argv[2] = "watch-generated";\nawait import("../record.mjs");\n',
-  );
-  writeFileSync(
-    join(directory, "scripts/check-sync-delete.mjs"),
-    'process.argv[2] = "sync-delete";\nawait import("../record.mjs");\n',
-  );
-  writeFileSync(
-    join(directory, "scripts/test-shards.mjs"),
-    `process.argv.splice(2, 0, "test-shards");
-await import("../record.mjs");
-if (process.argv[3] === "mac-shifted") console.log("a b.test.ts\\nc.test.tsx");
-`,
-  );
-  writeFileSync(
-    join(directory, "package.json"),
+  write(
+    "package.json",
     JSON.stringify({
       type: "module",
       scripts: Object.fromEntries(
-        ["check", "lint", "typecheck", "check:headers", "test"].map((name) => [name, script(name)]),
+        ["lint", "typecheck", "check:headers", "test"].map((name) => [
+          name,
+          `node record.mjs ${name}`,
+        ]),
       ),
     }),
   );
-  git("init", "--quiet", "-b", "main");
+  git("init", "--quiet", "--template=", "-b", "main");
   git("add", ".");
   git("commit", "--quiet", "-m", "base");
-  const base = git("rev-parse", "HEAD");
+  base = git("rev-parse", "HEAD");
   git("switch", "--quiet", "-c", "bead/fixture");
-  const run = (env: Record<string, string>, args: string[]) =>
+});
+afterAll(() => rmSync(template, { recursive: true, force: true }));
+
+// A repository whose steps only record that they ran, and with what. realPnpm dispatches them
+// through the real pnpm and node instead of the shell's stand-ins.
+function fixture(options: { realPnpm?: boolean } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), "spi code quick-"));
+  directories.push(directory);
+  cpSync(template, directory, { recursive: true });
+  const git = gitIn(directory);
+  const run = (env: NodeJS.ProcessEnv, args: string[]) =>
     spawnSync("bash", ["check", ...args], {
       cwd: directory,
       encoding: "utf8",
       env: {
         ...process.env,
-        ...(options.realPnpm ? {} : { BASH_ENV: shim.replaceAll("\\", "/") }),
-        SPI_TEST_CLOCK_SHIFT: "",
-        SPI_TEST_ZONE: "",
+        ...(options.realPnpm ? {} : { BASH_ENV: join(directory, "shim.sh").replaceAll("\\", "/") }),
+        SPI_TEST_CLOCK_SHIFT: undefined,
+        SPI_TEST_ZONE: undefined,
         SPI_CHECK_REPORT_DIR: "",
         ...env,
       },
       timeout: 60_000,
     });
+  // One entry for each step recorded so far.
+  const recorded = () =>
+    existsSync(join(directory, "calls.log"))
+      ? readFileSync(join(directory, "calls.log"), "utf8")
+          .trimEnd()
+          .split("\n")
+          .map((line) => {
+            const [shifted = "", workers = "", ...args] = line.split("\x1f").slice(0, -1);
+            return { shifted, workers, args };
+          })
+      : [];
   return {
     directory,
     base,
@@ -135,22 +172,20 @@ if (process.argv[3] === "mac-shifted") console.log("a b.test.ts\\nc.test.tsx");
     },
     // Commits what is written so far on main, as if it had landed before the bead began.
     land() {
-      git("switch", "--quiet", "main");
       git("add", ".");
       git("commit", "--quiet", "-m", "landed");
-      git("switch", "--quiet", "bead/fixture");
-      git("merge", "--quiet", "--ff-only", "main");
+      git("update-ref", "refs/heads/main", "HEAD");
       return git("rev-parse", "main");
     },
-    checkWith: (env: Record<string, string>, ...args: string[]) => run(env, args),
+    checkWith: (env: NodeJS.ProcessEnv, ...args: string[]) => run(env, args),
     check: (...args: string[]) => run({}, args),
-    calls: (): { args: string[]; shifted: string }[] =>
-      existsSync(join(directory, "calls.log"))
-        ? readFileSync(join(directory, "calls.log"), "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => JSON.parse(line))
-        : [],
+    calls: () => recorded().map(({ args, shifted }) => ({ args, shifted })),
+    // The worker cap each test run had, and nothing left of them for the next look.
+    takeWorkers() {
+      const runs = recorded().filter(({ args }) => args[0] === "test");
+      rmSync(join(directory, "calls.log"));
+      return runs.map(({ workers }) => workers);
+    },
   };
 }
 
@@ -632,35 +667,20 @@ it.each(["--quick", "--as-is", "--shifted"])(
 
 it("--quick defaults VITEST_MAX_WORKERS to 3 without overriding explicit values or full passes", () => {
   const repo = fixture();
-  repo.write(
-    "record.mjs",
-    `import { appendFileSync } from "node:fs";
-appendFileSync("workers.log", JSON.stringify({ args: process.argv.slice(2), workers: process.env.VITEST_MAX_WORKERS ?? "" }) + "\\n");
-`,
-  );
   repo.write("scripts/tool.ts");
   repo.commit();
-  const readWorkers = () =>
-    readFileSync(join(repo.directory, "workers.log"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as { args: string[]; workers: string })
-      .filter((entry) => entry.args[0] === "test")
-      .map((entry) => entry.workers);
 
-  const quickDefault = repo.checkWith({ VITEST_MAX_WORKERS: "" }, "--quick");
+  const quickDefault = repo.checkWith({ VITEST_MAX_WORKERS: undefined }, "--quick");
   expect(quickDefault.status, quickDefault.stdout + quickDefault.stderr).toBe(0);
-  expect(readWorkers()).toEqual(["3"]);
+  expect(repo.takeWorkers()).toEqual(["3"]);
 
-  rmSync(join(repo.directory, "workers.log"));
   const quickExplicit = repo.checkWith({ VITEST_MAX_WORKERS: "5" }, "--quick");
   expect(quickExplicit.status, quickExplicit.stdout + quickExplicit.stderr).toBe(0);
-  expect(readWorkers()).toEqual(["5"]);
+  expect(repo.takeWorkers()).toEqual(["5"]);
 
-  rmSync(join(repo.directory, "workers.log"));
-  const asIs = repo.checkWith({ VITEST_MAX_WORKERS: "" }, "--as-is");
+  const asIs = repo.checkWith({ VITEST_MAX_WORKERS: undefined }, "--as-is");
   expect(asIs.status, asIs.stdout + asIs.stderr).toBe(0);
-  expect(readWorkers()).toEqual([""]);
+  expect(repo.takeWorkers()).toEqual([""]);
 }, 90_000);
 
 it("falls back to HOME/.bun/bin/bun when an older bun precedes it on PATH, and still refuses when absent", () => {
@@ -683,16 +703,10 @@ it("falls back to HOME/.bun/bin/bun when an older bun precedes it on PATH, and s
 
   mkdirSync(homeBunDir, { recursive: true });
   writeFileSync(join(homeBunDir, "bun"), "#!/bin/sh\necho 1.3.13\n", { mode: 0o755 });
-  repo.write(
-    "record.mjs",
-    `import { execFileSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
-const bunVersion = process.argv[2] === "lint" ? execFileSync("bash", ["-c", "bun --version"], { encoding: "utf8" }).trim() : "";
-appendFileSync("calls.log", JSON.stringify({ args: process.argv.slice(2), shifted: bunVersion }) + "\\n");
-`,
-  );
+  // What a step the check starts finds as bun.
+  repo.write("shim.sh", `${shim}\npnpm() { bash -c 'bun --version' >> bun.log; }\n`);
 
   const recovered = repo.checkWith(envBase, "--static");
   expect(recovered.status, recovered.stdout + recovered.stderr).toBe(0);
-  expect(repo.calls()[0]).toEqual({ args: ["lint"], shifted: "1.3.13" });
+  expect(readFileSync(join(repo.directory, "bun.log"), "utf8")).toBe("1.3.13\n".repeat(3));
 }, 90_000);

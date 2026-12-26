@@ -8,6 +8,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -39,6 +40,7 @@ const reviewHeadSource = fileURLToPath(new URL("./review-head", import.meta.url)
 export const directories: string[] = [];
 let template = "";
 let base = "";
+let behind = "";
 
 // A fixture inherits only what bash and git need to start; everything else, exported bash
 // functions and any git or bd setting included, comes from the fixture or not at all.
@@ -51,6 +53,8 @@ const gitConfig = `[user]
 \temail = fixture@example.test
 [commit]
 \tgpgsign = false
+[maintenance]
+\tauto = false
 `;
 
 // Gives a fixture directory its own home with the only git configuration the fixture reads.
@@ -70,7 +74,9 @@ function hermeticEnv(directory: string): NodeJS.ProcessEnv {
     if (key !== undefined) env[key] = process.env[key];
   }
   const pathKey = inherited("PATH") ?? "PATH";
-  env[pathKey] = [join(directory, "bin"), process.env[pathKey]].filter(Boolean).join(delimiter);
+  env[pathKey] = [join(directory, "bin"), join(template, "bin"), process.env[pathKey]]
+    .filter(Boolean)
+    .join(delimiter);
   env.HOME = home;
   if (process.platform === "win32") env.USERPROFILE = home;
   env.XDG_CONFIG_HOME = join(home, ".config");
@@ -89,6 +95,15 @@ const gitIn =
       encoding: "utf8",
       env: hermeticEnv(directory),
     }).trim();
+
+// The commit a branch is at, read from its file where it has one: starting git is most of the cost
+// of asking it.
+function branchAt(gitDirectory: string, name: string) {
+  const file = join(gitDirectory, "refs/heads", name);
+  return existsSync(file)
+    ? readFileSync(file, "utf8").trim()
+    : gitIn(gitDirectory)(gitDirectory, "rev-parse", "--verify", `refs/heads/${name}`);
+}
 
 export function temporaryDirectory(prefix: string) {
   return realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
@@ -136,7 +151,9 @@ ${stubPrelude}printf '%s\\n' "$*" >> "$state/calls.log"
 bead="$state/bead.json"
 [ "$2" = ${id} ] || bead="$state/beads/$2.json"
 rewrite() {
-  next=$(jq "$@" "$bead")
+  filter=$1
+  shift
+  next=$(jq "$filter" "$bead" --args "$@")
   printf '%s\\n' "$next" > "$bead"
 }
 held() { IFS= read -r holder < "$state/slot-held" || :; }
@@ -181,11 +198,16 @@ case "$1" in
     ;;
   update)
     shift 2
-    while [ "$#" -gt 0 ]; do
+    left=$#
+    while [ "$left" -gt 0 ]; do
       [ "$1" = --set-metadata ] || { printf 'Unexpected bd update: %s\\n' "$*" >&2; exit 1; }
-      rewrite --arg k "\${2%%=*}" --arg v "\${2#*=}" '.metadata[$k] = $v'
+      pair=$2
       shift 2
+      set -- "$@" "$pair"
+      left=$((left - 2))
     done
+    rewrite 'reduce $ARGS.positional[] as $pair (.;
+      ($pair | index("=")) as $at | .metadata[$pair[:$at]] = $pair[$at + 1:])' "$@"
     ;;
   close) rewrite '.status = "closed"' ;;
   *) printf 'Unexpected bd command: %s\\n' "$*" >&2; exit 1 ;;
@@ -200,9 +222,14 @@ esac
 const ghStub = `#!/bin/sh
 ${stubPrelude}printf '%s\\n' "$*" >> "$state/gh.log"
 landed_run() {
-  commit=$(printf '%s\\n' "$*" | sed 's/.*--commit \\([0-9a-f]*\\).*/\\1/')
+  commit="$*"
+  commit=\${commit#*--commit }
+  commit=\${commit%% *}
   if [ -e "$state/ci/$commit.json" ]; then emit "$state/ci/$commit.json"; return; fi
-  started=$(sed -n "s|^refs/heads/\\(land/.*\\) $commit\\$|\\1|p" "$state/pushed.log")
+  started=
+  while read -r ref at; do
+    case "$ref $at" in "refs/heads/land/"*" $commit") started=\${ref#refs/heads/} ;; esac
+  done < "$state/pushed.log"
   if [ -z "$started" ]; then echo '[]'; return; fi
   status=completed
   conclusion=success
@@ -245,6 +272,27 @@ export const run = (
   url: "https://ci.example.test/runs/7",
 });
 const green = [run("completed", "success", branch)];
+
+// Hooks for a fixture's origin. Each is linked in rather than copied, as the stand-ins are run from
+// the template: macOS vets every new executable file at its first run, which takes longer than
+// running it.
+const hooks = {
+  // Refuses every push to main.
+  "pre-receive": `#!/bin/sh
+while read -r _old _new ref; do
+  [ "$ref" != refs/heads/main ] || { echo 'fixture origin rejects pushes to main' >&2; exit 1; }
+done
+`,
+  // Records every ref origin receives, so a branch that came and went still shows.
+  "post-receive": `#!/bin/sh
+while read -r _old new ref; do echo "$ref $new" >> "$LAND_FIXTURE_STATE/pushed.log"; done
+`,
+};
+function linkHook(remote: string, name: keyof typeof hooks) {
+  const hook = join(remote, "hooks", name);
+  rmSync(hook, { force: true });
+  linkSync(join(template, "hooks", name), hook);
+}
 
 // A bare clone of the template's main, copied in as origin by the fixtures that have one.
 const originSeed = "origin-seed";
@@ -301,6 +349,9 @@ while [ -e "$LAND_FIXTURE_STATE/hold-checks" ]; do sleep 0.05; done
   writeFileSync(join(state, "calls.log"), "");
   writeFileSync(join(bin, "bd"), bdStub, { mode: 0o755 });
   writeFileSync(join(bin, "gh"), ghStub, { mode: 0o755 });
+  mkdirSync(join(directory, "hooks"));
+  for (const [name, script] of Object.entries(hooks))
+    writeFileSync(join(directory, "hooks", name), script, { mode: 0o755 });
   writeFileSync(join(state, "gh.json"), JSON.stringify(green));
   writeFileSync(join(state, "gh.log"), "");
   base = git(root, "rev-parse", "main");
@@ -315,7 +366,9 @@ export function useLandFixtures() {
   }, testTimeout);
 
   afterAll(() => {
-    rmSync(template, { recursive: true, force: true });
+    for (const directory of [template, behind].filter(Boolean))
+      rmSync(directory, { recursive: true, force: true });
+    behind = "";
   });
 
   afterEach(() => {
@@ -361,36 +414,46 @@ type Bead = {
   metadata: Record<string, string>;
 };
 
-export function fixture({ origin = false } = {}) {
+export function fixture({ origin = false, from = template } = {}) {
   const directory = temporaryDirectory("spi-code-land-");
   directories.push(directory);
   const seed = join(template, originSeed);
-  cpSync(template, directory, { recursive: true, filter: (source) => source !== seed });
+  const shared = ["bin", "hooks", originSeed].map((name) => join(from, name));
+  cpSync(from, directory, { recursive: true, filter: (source) => !shared.includes(source) });
+  mkdirSync(join(directory, "bin"));
   const git = gitIn(directory);
   const root = join(directory, "main");
   const worktree = join(directory, "bead");
   const state = join(directory, "state");
   const remote = join(directory, "origin");
   const originUrl = toGitPath(remote);
+  const config = join(root, ".git", "config");
   relocate(directory);
-  if (origin) {
+  if (from !== template) {
+    const copied = toGitPath(join(from, "origin"));
+    writeFileSync(config, readFileSync(config, "utf8").replace(copied, originUrl));
+    linkHook(remote, "post-receive");
+  } else if (origin) {
     cpSync(seed, remote, { recursive: true });
     appendFileSync(
-      join(root, ".git", "config"),
+      config,
       `[remote "origin"]\n\turl = ${originUrl}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`,
     );
   }
   const beadFile = join(state, "bead.json");
   const readBead = (): Bead => JSON.parse(readFileSync(beadFile, "utf8"));
   const writeBead = (bead: Bead) => writeFileSync(beadFile, JSON.stringify(bead));
+  const tip = (where: "bead" | "main") =>
+    branchAt(join(root, ".git"), where === "bead" ? branch : "main");
   let changes = 0;
   return {
     directory,
     base,
     branch,
+    tip,
     originUrl,
-    main: () => git(root, "rev-parse", "main"),
-    originMain: () => git(directory, "--git-dir", remote, "rev-parse", "main"),
+    main: () => branchAt(join(root, ".git"), "main"),
+    originMain: () => branchAt(remote, "main"),
     landedCommits: () => Number(git(root, "rev-list", "--count", `${base}..main`)),
     bead: readBead,
     // Records the review bead-review would: labels cleared and the given metadata merged in.
@@ -401,7 +464,7 @@ export function fixture({ origin = false } = {}) {
     commit(message: string) {
       writeFileSync(join(worktree, "change.md"), `Change ${++changes}\n`);
       git(worktree, "commit", "--quiet", "--all", "-m", `${message}\nBead: ${id}`);
-      return git(worktree, "rev-parse", "HEAD");
+      return tip("bead");
     },
     // Commits one file on the bead branch, or on main when the neighbour is another landing.
     write(where: "bead" | "main", path: string, contents: string) {
@@ -410,7 +473,7 @@ export function fixture({ origin = false } = {}) {
       writeFileSync(join(cwd, path), contents);
       git(cwd, "add", path);
       git(cwd, "commit", "--quiet", "-m", `docs: write ${path}\nBead: ${id}`);
-      return git(cwd, "rev-parse", "HEAD");
+      return tip(where);
     },
     rebase: () => git(worktree, "rebase", "--quiet", "main"),
     // What bead-review records, from the bead's worktree: pins and prints the reviewed commit.
@@ -423,14 +486,14 @@ export function fixture({ origin = false } = {}) {
     amend(path: string, contents: string) {
       writeFileSync(join(worktree, path), contents);
       git(worktree, "commit", "--quiet", "--all", "--amend", "--no-edit");
-      return git(worktree, "rev-parse", "HEAD");
+      return tip("bead");
     },
     // Points a submodule entry at a commit, on main or on the bead, without a checkout.
     gitlink(where: "bead" | "main", path: string, commit: string) {
       const cwd = where === "bead" ? worktree : root;
       git(cwd, "update-index", "--add", "--cacheinfo", `160000,${commit},${path}`);
       git(cwd, "commit", "--quiet", "-m", `chore: point ${path}\nBead: ${id}`);
-      return git(cwd, "rev-parse", "HEAD");
+      return tip(where);
     },
     git: (...args: string[]) => git(root, ...args),
     // Runs a script once, just before the first git command whose arguments hold these words.
@@ -479,20 +542,8 @@ exec "${real}" "$@"
         ? readFileSync(join(state, "checks.log"), "utf8").split("\n").filter(Boolean).length
         : 0,
     rejectPushes(reject: boolean) {
-      const hook = join(remote, "hooks", "pre-receive");
-      if (reject) {
-        writeFileSync(
-          hook,
-          `#!/bin/sh
-while read -r _old _new ref; do
-  [ "$ref" != refs/heads/main ] || { echo 'fixture origin rejects pushes to main' >&2; exit 1; }
-done
-`,
-          { mode: 0o755 },
-        );
-      } else {
-        unlinkSync(hook);
-      }
+      if (reject) linkHook(remote, "pre-receive");
+      else unlinkSync(join(remote, "hooks", "pre-receive"));
     },
     // What CI reports for the commit: on the nth "gh run list", or on every one without n.
     ci(runs: ReturnType<typeof run>[], call?: number) {
@@ -509,14 +560,9 @@ done
       existsSync(join(state, "checks.log"))
         ? readFileSync(join(state, "checks.log"), "utf8").split("\n").filter(Boolean)
         : [],
-    // Records every ref origin receives, so a branch that came and went still shows.
     recordPushes() {
       writeFileSync(join(state, "pushed.log"), "");
-      writeFileSync(
-        join(remote, "hooks", "post-receive"),
-        '#!/bin/sh\nwhile read -r _old new ref; do echo "$ref $new" >> "$LAND_FIXTURE_STATE/pushed.log"; done\n',
-        { mode: 0o755 },
-      );
+      linkHook(remote, "post-receive");
     },
     pushed: () =>
       existsSync(join(state, "pushed.log"))
@@ -594,7 +640,7 @@ done
         writeFileSync(join(cwd, to), text);
         git(cwd, "add", to);
         git(cwd, "commit", "--quiet", "-m", `${subject}\n\nBead: ${bead}`);
-        return git(cwd, "rev-parse", "HEAD");
+        return branchAt(join(root, ".git"), `bead/${bead}`);
       };
       const head = commit(path, contents, message);
       mkdirSync(join(state, "beads"), { recursive: true });
@@ -627,7 +673,7 @@ done
             file,
             JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...change }),
           ),
-        branch: () => git(root, "rev-parse", `bead/${bead}`),
+        branch: () => branchAt(join(root, ".git"), `bead/${bead}`),
       };
     },
     // The files each commit of main added since the template, oldest first.
@@ -677,13 +723,14 @@ export function withInheritedEnv<T>(variables: Record<string, string>, run: () =
 export type Fixture = ReturnType<typeof fixture>;
 export type Rider = ReturnType<Fixture["queue"]>;
 
-// A reviewed bead CI passed, now behind a neighbour's landing, so its rebase needs a new run.
-export function behindMain(ci?: Parameters<Fixture["ciByCommit"]>[0]) {
+// Builds what behindMain copies, once for a test file that asks for it.
+function buildBehind() {
   const repo = fixture({ origin: true });
+  directories.splice(directories.indexOf(repo.directory), 1);
   repo.recordPushes();
   repo.write("main", "neighbour.md", "neighbour\n");
   repo.git("push", "--quiet", "origin", "main");
-  repo.ciByCommit(ci);
+  repo.ciByCommit();
   const head = repo.write("bead", "self.md", "self\n");
   repo.passed(head);
   repo.review({
@@ -692,7 +739,15 @@ export function behindMain(ci?: Parameters<Fixture["ciByCommit"]>[0]) {
     "review.verdict": "pass",
     "review.head": head,
   });
-  return { repo, head };
+  return repo.directory;
+}
+
+// A reviewed bead CI passed, now behind a neighbour's landing, so its rebase needs a new run.
+export function behindMain(ci?: Parameters<Fixture["ciByCommit"]>[0]) {
+  behind ||= buildBehind();
+  const repo = fixture({ from: behind });
+  repo.ciByCommit(ci);
+  return { repo, head: repo.tip("bead") };
 }
 
 // Adds patterns to what git ignores in every checkout of the fixture.

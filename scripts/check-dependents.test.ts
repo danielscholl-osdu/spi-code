@@ -13,12 +13,26 @@ import {
   diskReaders,
   extraTestFiles,
   restProjects,
+  watchFixtureReaders,
   wholeProjects,
   workspaceDependencies,
 } from "./check-dependents.mjs";
 import { configuredProjects } from "./vitest-projects.mjs";
+import { generatorInputs } from "./watch-inputs.mjs";
 
-const dependencies = workspaceDependencies(fileURLToPath(new URL("..", import.meta.url)));
+const repository = fileURLToPath(new URL("..", import.meta.url));
+const dependencies = workspaceDependencies(repository);
+
+// The repository is read once here: each function reads all of it again when it is not handed these.
+const isGeneratorInput = generatorInputs(repository);
+const readersOfDesign = designReaders(repository);
+const readersOfWatch = watchFixtureReaders(repository);
+const added = ["packages/core/src/notes.ts", "packages/threads/src/new-unimported.ts"];
+const readersOfDisk = diskReaders(repository, added);
+const wholeFor = (changed: string[]) =>
+  wholeProjects(changed, dependencies, isGeneratorInput, readersOfDesign);
+const extraFor = (changed: string[], whole: string[] = []) =>
+  extraTestFiles(changed, whole, isGeneratorInput, readersOfDisk, readersOfWatch);
 
 it("reads which workspace packages depend on which", () => {
   expect(dependencies.get("packages/host")).toEqual(
@@ -28,11 +42,11 @@ it("reads which workspace packages depend on which", () => {
 });
 
 it("runs whole every package that depends, directly or not, on a changed one", () => {
-  expect(wholeProjects(["packages/core/test/releases.test.ts"], dependencies)).toEqual([
+  expect(wholeFor(["packages/core/test/releases.test.ts"])).toEqual([
     "apps/desktop",
     "packages/host",
   ]);
-  expect(wholeProjects(["packages/contracts/src/watch/today.test.ts"], dependencies)).toEqual([
+  expect(wholeFor(["packages/contracts/src/watch/today.test.ts"])).toEqual([
     "apps/desktop",
     "apps/window",
     "packages/core",
@@ -41,26 +55,24 @@ it("runs whole every package that depends, directly or not, on a changed one", (
 });
 
 it("runs a dependent whole even when it has changes of its own", () => {
-  expect(
-    wholeProjects(
-      ["packages/core/README.md", "packages/host/src/watch/project.test.ts"],
-      dependencies,
-    ),
-  ).toEqual(["apps/desktop", "packages/host"]);
+  expect(wholeFor(["packages/core/README.md", "packages/host/src/watch/project.test.ts"])).toEqual([
+    "apps/desktop",
+    "packages/host",
+  ]);
 });
 
 it("runs nothing whole for a change no other package depends on", () => {
-  expect(wholeProjects(["apps/window/src/views/today/Band.tsx"], dependencies)).toEqual([]);
-  expect(wholeProjects(["scripts/record-sweep.ts", "docs/sdlc.md"], dependencies)).toEqual([]);
+  expect(wholeFor(["apps/window/src/views/today/Band.tsx"])).toEqual([]);
+  expect(wholeFor(["scripts/record-sweep.ts", "docs/sdlc.md"])).toEqual([]);
 });
 
 it("runs the script tests whole when a script that is not TypeScript changes", () => {
-  expect(wholeProjects(["scripts/check"], dependencies)).toEqual(["scripts"]);
-  expect(wholeProjects(["scripts/package.mjs"], dependencies)).toEqual(["scripts"]);
+  expect(wholeFor(["scripts/check"])).toEqual(["scripts"]);
+  expect(wholeFor(["scripts/package.mjs"])).toEqual(["scripts"]);
 });
 
 it("runs every package and the script tests whole when a fixture changes", () => {
-  expect(wholeProjects(["fixtures/rib-59d6895/oracle/lines.json"], dependencies)).toEqual(
+  expect(wholeFor(["fixtures/rib-59d6895/oracle/lines.json"])).toEqual(
     [...dependencies.keys(), "scripts"].sort(),
   );
 });
@@ -76,9 +88,7 @@ it("runs every package and the script tests whole when generator scripts, lockfi
     "scripts/watch-snapshot.mjs",
     "tsconfig.base.json",
   ]) {
-    expect(wholeProjects([path], dependencies), path).toEqual(
-      [...dependencies.keys(), "scripts"].sort(),
-    );
+    expect(wholeFor([path]), path).toEqual([...dependencies.keys(), "scripts"].sort());
   }
 });
 
@@ -88,9 +98,9 @@ it("narrows workspace generator inputs to dependents, the window and watch-fixtu
     "packages/core/package.json",
     "packages/core/test/fixtures/rib-59d6895/facts.json",
   ]) {
-    const whole = wholeProjects([path], dependencies);
+    const whole = wholeFor([path]);
     expect(whole, path).toEqual(["apps/desktop", "apps/window", "packages/host"]);
-    const extra = extraTestFiles([path], whole);
+    const extra = extraFor([path], whole);
     expect(extra, path).toEqual(
       expect.arrayContaining([
         "packages/contracts/src/watch/snapshot.test.ts",
@@ -115,9 +125,9 @@ it("narrows workspace generator inputs to dependents, the window and watch-fixtu
     "packages/host/src/watch/project.ts",
     "packages/host/test/watch/snapshot-fixture.ts",
   ]) {
-    const whole = wholeProjects([path], dependencies);
+    const whole = wholeFor([path]);
     expect(whole, path).toEqual(["apps/desktop", "apps/window"]);
-    const extra = extraTestFiles([path], whole);
+    const extra = extraFor([path], whole);
     expect(extra, path).toEqual(
       expect.arrayContaining([
         "packages/contracts/src/watch/today.test.ts",
@@ -145,25 +155,25 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
       "scripts/workspace-imports.test.ts",
     ]),
   );
-  expect(extraTestFiles(css, [])).not.toContain("scripts/package-mac.test.ts");
+  expect(extraFor(css)).not.toContain("scripts/package-mac.test.ts");
 
-  expect(extraTestFiles(["apps/window/src/theme/tokens.css"], [])).toEqual(
+  expect(extraFor(["apps/window/src/theme/tokens.css"])).toEqual(
     expect.arrayContaining([
       "apps/window/src/components/resize/PaneSeparator.test.tsx",
       "apps/window/src/theme/palette.test.ts",
       "apps/window/src/views/today/upstream-boundary.test.tsx",
     ]),
   );
-  expect(extraTestFiles(["apps/window/src/style.css"], [])).toContain(
+  expect(extraFor(["apps/window/src/style.css"])).toContain(
     "apps/desktop/src/window-chrome.test.ts",
   );
-  expect(extraTestFiles(["docs/sdlc.md"], [])).toEqual(
+  expect(extraFor(["docs/sdlc.md"])).toEqual(
     expect.arrayContaining(["scripts/process-docs.test.ts", "scripts/smoke-docs.test.ts"]),
   );
-  expect(extraTestFiles([".github/workflows/packaged-smoke.yml"], [])).toEqual(
+  expect(extraFor([".github/workflows/packaged-smoke.yml"])).toEqual(
     expect.arrayContaining(["scripts/workflows.test.ts", "scripts/smoke-docs.test.ts"]),
   );
-  expect(extraTestFiles(["packages/core/src/notes.ts"], ["apps/desktop", "packages/host"])).toEqual(
+  expect(extraFor(["packages/core/src/notes.ts"], ["apps/desktop", "packages/host"])).toEqual(
     expect.arrayContaining([
       "packages/contracts/src/import-boundary.test.ts",
       "packages/core/src/dependencies.test.ts",
@@ -171,7 +181,7 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
       "scripts/workspace-imports.test.ts",
     ]),
   );
-  expect(extraTestFiles(["packages/threads/src/new-unimported.ts"], [])).toEqual(
+  expect(extraFor(["packages/threads/src/new-unimported.ts"])).toEqual(
     expect.arrayContaining([
       "packages/contracts/src/import-boundary.test.ts",
       "packages/threads/src/import-boundary.test.ts",
@@ -231,29 +241,27 @@ it("keeps direct disk readers matchable when their target file is deleted", () =
 
 it("runs only the dependents of a package file the watch fixture generator neither loads nor reads", () => {
   for (const path of ["packages/tools/src/git/installer.ts", "packages/tools/package.json"])
-    expect(wholeProjects([path], dependencies), path).toEqual(["apps/desktop", "packages/host"]);
+    expect(wholeFor([path]), path).toEqual(["apps/desktop", "packages/host"]);
   for (const path of [
     "packages/host/src/copilot/runtime.ts",
     "packages/host/src/setup/signin.ts",
     "packages/host/src/watch/README.md",
     "packages/host/src/watch/project.test.ts",
   ])
-    expect(wholeProjects([path], dependencies), path).toEqual(["apps/desktop"]);
+    expect(wholeFor([path]), path).toEqual(["apps/desktop"]);
 });
 
 it("runs whole the projects whose tests read a changed design page, and no other", () => {
-  expect(wholeProjects(["design/spi-code-visual-design.html"], dependencies)).toEqual([
-    "apps/window",
-  ]);
-  expect(wholeProjects(["design/spi-code-prd.md"], dependencies)).toEqual(["packages/host"]);
+  expect(wholeFor(["design/spi-code-visual-design.html"])).toEqual(["apps/window"]);
+  expect(wholeFor(["design/spi-code-prd.md"])).toEqual(["packages/host"]);
 });
 
 it("runs nothing whole for a design page no test reads", () => {
-  expect(wholeProjects(["design/spi-code-window-layout.html"], dependencies)).toEqual([]);
+  expect(wholeFor(["design/spi-code-window-layout.html"])).toEqual([]);
 });
 
 it("leaves to the import-following run every project that does not run whole", () => {
-  const whole = wholeProjects(["packages/core/README.md"], dependencies);
+  const whole = wholeFor(["packages/core/README.md"]);
   const rest = restProjects(whole, dependencies);
 
   expect(rest).toEqual([
@@ -265,9 +273,7 @@ it("leaves to the import-following run every project that does not run whole", (
     "scripts",
   ]);
   expect(rest.filter((project) => whole.includes(project))).toEqual([]);
-  expect(
-    restProjects(wholeProjects(["fixtures/watch/snapshot-calm.json"], dependencies), dependencies),
-  ).toEqual([]);
+  expect(restProjects(wholeFor(["fixtures/watch/snapshot-calm.json"]), dependencies)).toEqual([]);
 });
 
 it("knows every project vitest is configured with, so none is left out of both runs", () => {

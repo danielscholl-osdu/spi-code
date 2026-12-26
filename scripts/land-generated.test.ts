@@ -3,6 +3,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchOutputs } from "../packages/host/test/watch/outputs.js";
 import { GENERATED } from "./watch-generated.mjs";
 import { staleBuild } from "./watch-snapshot.mjs";
@@ -39,8 +40,9 @@ afterEach(() => {
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
 });
+const temporary = () => realpathSync(mkdtempSync(join(tmpdir(), "spi-watch-snapshot-")));
 function scratch(): string {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-watch-snapshot-")));
+  const directory = temporary();
   directories.push(directory);
   return directory;
 }
@@ -96,8 +98,8 @@ describe("the build gate", () => {
    * The five projects the generator compiles, plus core's tests, built by tsc. The manifest
    * writes one file holding the host's value, which comes from @spi-code/core.
    */
-  function tree(): string {
-    const root = scratch();
+  function builtTree(): string {
+    const root = temporary();
     const write = (path: string, text: string) => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), text);
@@ -141,8 +143,7 @@ describe("the build gate", () => {
     write("packages/core/src/time.ts", "export {};\n");
     write("packages/core/test/tsconfig.json", project(".", "../build", ["../tsconfig.build.json"]));
     write("packages/core/test/fixture.ts", "export const fixture = 1;\n");
-    mkdirSync(join(root, "node_modules/@spi-code"), { recursive: true });
-    symlinkSync(join(root, "packages/core"), join(root, "node_modules/@spi-code/core"), "junction");
+    link(root);
     write(
       "packages/host/tsconfig.build.json",
       project("src", "dist", ["../contracts", "../core", "../tools"]),
@@ -159,6 +160,26 @@ describe("the build gate", () => {
 export const watchOutputs = [{ path: "fixtures/watch/x.json", value: () => value }];\n`,
     );
     build(root);
+    return root;
+  }
+
+  function link(root: string) {
+    mkdirSync(join(root, "node_modules/@spi-code"), { recursive: true });
+    symlinkSync(join(root, "packages/core"), join(root, "node_modules/@spi-code/core"), "junction");
+  }
+
+  let built = "";
+  beforeAll(() => {
+    built = builtTree();
+  });
+  afterAll(() => rmSync(built, { recursive: true, force: true }));
+
+  /** A copy of the built tree, with the file times tsc judges the build by. */
+  function tree(): string {
+    const root = scratch();
+    for (const name of ["package.json", "packages"])
+      cpSync(join(built, name), join(root, name), { recursive: true, preserveTimestamps: true });
+    link(root);
     return root;
   }
 
@@ -293,9 +314,9 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
     ],
   ])("never loads a built module: writes the current value with every one %s", (_, change) => {
     const root = tree();
-    for (const built of ["packages/core/dist", "packages/host/dist", "packages/host/build"])
-      for (const file of filesUnder(join(root, built)))
-        if (file.endsWith(".js")) change(join(root, built, file));
+    for (const folder of ["packages/core/dist", "packages/host/dist", "packages/host/build"])
+      for (const file of filesUnder(join(root, folder)))
+        if (file.endsWith(".js")) change(join(root, folder, file));
 
     expect(staleBuild(root)).toBeUndefined();
     expectCurrent(generate(root), "1");
