@@ -399,6 +399,7 @@ it.each([
     const source = need(world.saved.actionEvidence);
     const main = need(source.facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha);
     world.replies[`repos/${TEMPLATE_REPO}/commits/main`] = { json: { sha: main } };
+    world.spawnReads = change === "merged" || change === "queued";
     const { host } = open(exec, true);
     const card = startMerge(host);
     if (change === "new approval" || change === "approval in the Start second") {

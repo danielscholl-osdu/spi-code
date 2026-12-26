@@ -643,7 +643,7 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
   [
     "credential probe failed",
     () => {
-      statusTimeout = 100;
+      statusTimeout = 800;
       replies["auth status --hostname github.com"] = { wait: 5000, stderr: ready };
     },
     /did not report its sign-in state/u,
@@ -714,7 +714,7 @@ it.each(["complete", "missing the upstream head file"] as const)(
             },
           }
         : entitlementsReply;
-    // The Sync Template approvals whose reads all run a real process.
+    // Every read of these approvals runs a real process.
     spawnReads = true;
     expect(await card.approve()).toMatchObject({ state: "executing", outcome: { runUrl } });
     expect(sends()).toEqual([{ argv: argvFor(entitlements), cwd: forge }]);
@@ -722,6 +722,7 @@ it.each(["complete", "missing the upstream head file"] as const)(
 );
 
 it("refuses a card once another PR carries its target", async () => {
+  spawnReads = true;
   const host = open();
   const saved = syncTemplateFixture();
   saved.noPr();
@@ -1298,6 +1299,7 @@ function startTestHost(options: Partial<HostOptions> = {}) {
 }
 
 function completedReceiptRead() {
+  spawnReads = true;
   replies[`repos/${repo}/actions/runs/${runId}`] = {
     json: {
       id: runId,

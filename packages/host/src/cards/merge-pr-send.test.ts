@@ -212,13 +212,14 @@ it.each([
 
     world.beforeCommand = undefined;
     world.saved = clear;
+    world.spawnReads = change === "a fleet stop";
     await host.reconcileAll(() => false);
     expect(sends()).toEqual([mergeArgv]);
   },
 );
 
 it("records the bound merge and charge before sending once, then looks up the receipt", async () => {
-  // The one merge whose reads all run a real process, from its sweep to its receipt.
+  // Every read runs a real process, from the sweep to the receipt.
   world.spawnReads = true;
   world.saved = await collect(fixtureExec());
   const { host, db, threadId, raise, requestSweep } = open();
@@ -752,6 +753,7 @@ it.each([
 });
 
 it("admits a proved path-filtered merge without charging a full lane", async () => {
+  world.spawnReads = true;
   for (const { name, repository, pr } of forks) {
     Object.assign(world.replies, fixtureFork(name, repository, pr, "docs/adr.md").routes);
   }
