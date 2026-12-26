@@ -39,12 +39,21 @@ describe("appendix A session boundary", () => {
     );
     expect(config.tools.availableTools).toEqual(unique.map(({ name }) => `custom:${name}`));
     const session = new FakeSession(config);
-    for (const { tool, milestone } of config.registry) {
+    for (const { tool } of config.registry) {
       expect(tool.defer).toBe("never");
       expect(tool.skipPermission).toBe(true);
       expect(tool).not.toHaveProperty("tier");
       expect(tool).not.toHaveProperty("milestone");
-      expect(await session.callTool(tool.name, {})).toBe(`ships at ${milestone}`);
+      expect(await session.callTool(tool.name, {})).toBe("not offered in this session");
+    }
+  });
+
+  it("names no build milestone in what Copilot reads about a tool", async () => {
+    const config = createStubSessionConfig();
+    const session = new FakeSession(config);
+    for (const { tool } of config.registry) {
+      const answer = await session.callTool(tool.name, {}).catch((error: Error) => error.message);
+      expect(`${tool.description} ${answer}`, tool.name).not.toMatch(/\bM\d\b/);
     }
   });
 
@@ -135,7 +144,7 @@ describe("appendix A session boundary", () => {
     const config = createStubSessionConfig();
     const session = new FakeSession(config);
     await expect(session.callTool("merge_pr", {})).rejects.toThrow("approval");
-    await expect(session.callTool("spi_brief", {})).resolves.toBe("ships at M3");
+    await expect(session.callTool("spi_brief", {})).resolves.toBe("not offered in this session");
   });
 
   it("replaces only the stubs a host implements, and offers no name outside the appendix", async () => {
@@ -153,7 +162,9 @@ describe("appendix A session boundary", () => {
       read: "not read",
       reason: "No sweep has been saved.",
     });
-    await expect(session.callTool("spi_watchstand", {})).resolves.toBe("ships at M3");
+    await expect(session.callTool("spi_watchstand", {})).resolves.toBe(
+      "not offered in this session",
+    );
   });
 });
 
@@ -371,7 +382,7 @@ describe("SDK permission boundary", () => {
   it("scripts calls through the same session boundary", async () => {
     const session = new FakeSession(createStubSessionConfig());
     await expect(session.run([{ kind: "tool", name: "spi_brief", args: {} }])).resolves.toEqual([
-      "ships at M3",
+      "not offered in this session",
     ]);
     const effect = vi.fn();
     await expect(

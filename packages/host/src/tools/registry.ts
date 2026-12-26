@@ -30,12 +30,15 @@ export const checkStubTier: TierCheck = ({ tier }) => {
     case "Read":
       return { allowed: true };
     case "Local":
-      return { allowed: false, reason: "Worktree confinement ships at M5." };
+      return { allowed: false, reason: "Worktree confinement is not in this session." };
     case "Command":
-      return { allowed: false, reason: "Command cards and sandbox enforcement ship at M5." };
+      return {
+        allowed: false,
+        reason: "Command cards and sandbox enforcement are not in this session.",
+      };
     case "Change":
     case "Consequential":
-      return { allowed: false, reason: "No operator approval exists; approvals ship at M4." };
+      return { allowed: false, reason: "No operator approval exists in this session." };
   }
 };
 
@@ -52,7 +55,7 @@ export function buildGatedTool<S extends z.ZodType>(
   argsSchema: S,
   check: TierCheck = checkStubTier,
   effect: ToolHandler<z.output<S>>,
-  description = `${metadata.tier} tool; ships at ${metadata.milestone}.`,
+  description = `${metadata.tier} tool; not offered in this session.`,
 ): GatedTool {
   return {
     ...metadata,
@@ -94,7 +97,7 @@ export function createStubSessionConfig(
   const registry = APPENDIX_A_TOOLS.map(
     (metadata) =>
       implemented.find(({ name }) => name === metadata.name) ??
-      buildGatedTool(metadata, z.strictObject({}), check, () => `ships at ${metadata.milestone}`),
+      buildGatedTool(metadata, z.strictObject({}), check, () => "not offered in this session"),
   );
   const tools = registry.map(({ tool }) => tool);
   const config = {
