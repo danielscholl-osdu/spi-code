@@ -52,7 +52,7 @@ import { sendMergePr } from "./merge-pr-send.js";
 
 useMergeFixture();
 
-it("keeps the flag-off refusal key order if another card wins the raise", async () => {
+it("says why the raise was refused if another card wins it", async () => {
   const exec = fixtureExec();
   world.saved = await validSweep(exec);
   const { host, raise } = open(exec);
@@ -64,15 +64,14 @@ it("keeps the flag-off refusal key order if another card wins the raise", async 
     count: 1,
   });
   const refusal = await raise();
-  expect(refusal).toMatchObject({ raised: false, id: "other-card" });
-  expect(Object.keys(refusal as object)).toEqual([
-    "raised",
-    "id",
-    "state",
-    "threadId",
-    "count",
-    "reason",
-  ]);
+  expect(refusal).toEqual({
+    raised: false,
+    id: "other-card",
+    state: "pending",
+    threadId: "other-thread",
+    count: 1,
+    reason: "This fork already has a live card.",
+  });
 });
 
 it.each([
