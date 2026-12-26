@@ -20,7 +20,14 @@ import { CORE_LIB_REPO, TEMPLATE_REPO } from "../packages/core/src/config.js";
 import type { ExecOptions, ExecOutput } from "../packages/core/src/exec/port.js";
 import { type ExecLogEntry, ReplayExec } from "../packages/core/src/exec/recording.js";
 import { BUDGET_KEY, Gh } from "../packages/core/src/forge.js";
-import { callTargets, fenced, GITLAB_HOST, type Visibility } from "./audit-exec-log.js";
+import {
+  callTargets,
+  FENCE_MARK,
+  fenceMessage,
+  GITLAB_HOST,
+  NOT_PUBLIC,
+  type Visibility,
+} from "./audit-exec-log.js";
 import {
   anonymousGroupRead,
   anonymousVisibility,
@@ -191,6 +198,36 @@ async function record(check: CheckVisibility, answer?: Answer, get?: Get) {
   return { ...result, out, calls, sent, log, entries };
 }
 
+/** Answers `gh api user`, which a sweep asks only while a fork has a template pull request open. */
+const openTemplatePull =
+  (profile: string): Answer =>
+  ({ args }) => {
+    if (args.join(" ") === "api user") return { stdout: profile, stderr: "", exit: 0 };
+    const query = args.at(-1) ?? "";
+    const alias = /\br_(?:template|fork0)\b/.exec(query)?.[0];
+    if (!alias) return undefined;
+    const [, owner, name] = new RegExp(`${alias}: repository\\(owner: "(.+?)", name: "(.+?)"`).exec(
+      query,
+    ) as RegExpExecArray;
+    const repo = {
+      nameWithOwner: `${owner}/${name}`,
+      defaultBranchRef: { target: { oid: "a".repeat(40), committedDate: NOW.toISOString() } },
+      pullRequests: {
+        nodes: [
+          {
+            number: 1,
+            title: "sync",
+            headRefName: "template-sync/a",
+            commits: { nodes: [{ commit: {} }] },
+          },
+        ],
+      },
+    };
+    const rate = { cost: 1, remaining: 4900, resetAt: "2026-11-05T13:00:00Z" };
+    const data = { [alias]: repo, [BUDGET_KEY]: rate };
+    return { stdout: JSON.stringify({ data }), stderr: "", exit: 0 };
+  };
+
 const naming = (calls: Call[], name: string) =>
   calls.filter((c) => [c.cmd, ...c.args].join(" ").toLowerCase().includes(name.toLowerCase()));
 
@@ -266,6 +303,96 @@ describe("recordSweep", () => {
     },
   );
 
+  it("holds only the status and scopes of every header block gh printed, and every body", async () => {
+    const page = (status: string, body: string) =>
+      `${block("\r\n", `HTTP/2.0 ${status}`, ...HEADERS, SCOPES, ...HEADERS)}${body}`;
+    const kept = (status: string, body: string) =>
+      `${block("\r\n", `HTTP/2.0 ${status}`, SCOPES)}${body}`;
+    // The second page's status line follows the first page's body with no line end between them.
+    const bodies = ['{"note":"HTTP/1.1 200 OK","login":"a"}', '{\n  "login": "b"\n}\n'] as const;
+    const cut = block("\r\n", "HTTP/2.0 502 Bad Gateway", ...HEADERS).trimEnd();
+    const { entries, log } = await record(visibility(), ({ args }) =>
+      args.includes("--include")
+        ? {
+            stdout: page("200 OK", bodies[0]) + page("304 Not Modified", bodies[1]) + cut,
+            stderr: "",
+            exit: 0,
+          }
+        : undefined,
+    );
+    expect(entries.filter(({ args }) => args.includes("--include")).map((e) => e.stdout)).toEqual([
+      `${kept("200 OK", bodies[0])}${kept("304 Not Modified", bodies[1])}HTTP/2.0 502 Bad Gateway\r\n`,
+    ]);
+    expect(log).not.toMatch(/planted|cookie/i);
+  });
+
+  it.each([
+    [
+      "a profile",
+      JSON.stringify({ login: "octo", email: "planted", plan: "planted" }),
+      '{"login":"octo"}',
+    ],
+    ["an answer cut short", '{"login":"octo","plan":"planted', ""],
+  ])("holds only the login of the operator's own profile: %s", async (_case, stdout, kept) => {
+    const { entries, log } = await record(visibility(), openTemplatePull(stdout));
+    expect(
+      entries.filter(({ args }) => args.join(" ") === "api user").map((e) => e.stdout),
+    ).toEqual([kept]);
+    expect(log).not.toContain("planted");
+  });
+
+  it.each([
+    ["GH_DEBUG's marked lines", "< ", "> "],
+    ["bare header lines", "", ""],
+  ])(
+    "holds only the statuses, scopes and error line of a logged request: %s",
+    async (_case, got, sent) => {
+      const logged = (status: string) =>
+        [
+          "* Request to https://api.github.com/user",
+          `${sent}GET /user HTTP/1.1`,
+          `${sent}Authorization: token planted`,
+          "",
+          `${got}HTTP/2.0 ${status}`,
+          ...HEADERS.map((line) => got + line),
+          got + SCOPES,
+          ...HEADERS.map((line) => got + line),
+          "",
+          '{"login":"planted"}',
+          "* Request took 100ms",
+          "",
+        ].join("\r\n");
+      const text = `${logged("302 Found")}${logged("404 Not Found")}gh: Not Found (HTTP 404)\n`;
+      const { entries, log } = await record(visibility(), ({ args }) =>
+        args[1]?.startsWith("repos/")
+          ? { stdout: "", stderr: text, exit: null, error: `Command failed.\n${text}` }
+          : undefined,
+      );
+      const answers = entries.filter(({ args }) => args[1]?.startsWith("repos/"));
+      expect(answers.length).toBeGreaterThan(0);
+      const kept = [
+        `${got}HTTP/2.0 302 Found`,
+        got + SCOPES,
+        `${got}HTTP/2.0 404 Not Found`,
+        got + SCOPES,
+        "gh: Not Found (HTTP 404)\n",
+      ].join("\r\n");
+      for (const { stderr, error } of answers) {
+        expect(stderr).toBe(kept);
+        expect(error).toBe(kept);
+      }
+      expect(log).not.toMatch(/planted|cookie/i);
+    },
+  );
+
+  it("leaves a plain error line as the CLI wrote it", async () => {
+    const stderr = "gh: Not Found (HTTP 404)\ntry again\n";
+    const { entries } = await record(visibility(), ({ args }) =>
+      args[1]?.startsWith("repos/") ? { stdout: "", stderr, exit: 1 } : undefined,
+    );
+    expect(entries.find(({ args }) => args[1]?.startsWith("repos/"))?.stderr).toBe(stderr);
+  });
+
   it("fences a GitLab project that is not public and records the refusal", async () => {
     const open = await record(visibility({ github: [CORE_LIB_REPO] }));
     const project = open.calls
@@ -276,7 +403,7 @@ describe("recordSweep", () => {
     const shut = await record(visibility({ github: [CORE_LIB_REPO], gitlab: [project as string] }));
     expect(shut.meta.fenced[project as string]).toBeGreaterThan(0);
     expect(naming(shut.calls, project as string)).toEqual([]);
-    const refused = shut.entries.filter(fenced);
+    const refused = shut.entries.filter(({ stderr }) => stderr.startsWith(FENCE_MARK));
     expect(refused.length).toBe(shut.meta.fenced[project as string]);
   });
 
@@ -979,16 +1106,7 @@ describe("fence", () => {
     ];
     const github = await run("gh", head("acme/secret"), {});
     expect(github.exit).toBe(1);
-    const entry = {
-      cmd: "gh",
-      args: [],
-      stdin: null,
-      stdout: "",
-      stderr: github.stderr,
-      exit: 1,
-      ms: 0,
-    };
-    expect(fenced(entry)).toBe(true);
+    expect(github.stderr).toBe(fenceMessage("acme/secret", NOT_PUBLIC));
     const gitlab = await run(
       "glab",
       [

@@ -353,6 +353,7 @@ const SHAPES: {
     github: ["acme/widgets"],
   },
 ];
+const VARIABLE = "repos/acme/widgets/actions/variables/SYNC_LAST_EVALUATED_SHA";
 const codeScanning = (jq: string) => [
   "api",
   "--paginate",
@@ -517,6 +518,21 @@ describe("call shapes", () => {
       ],
     ],
     ["a request body", "gh", ["api", "--input", "-", "repos/acme/widgets/issues"]],
+    ["a deleted variable", "gh", ["api", "-X", "DELETE", VARIABLE]],
+    ["a deleted variable, path first", "gh", ["api", VARIABLE, "-X", "DELETE"]],
+    ["a changed variable", "gh", ["api", VARIABLE, "--method", "PATCH", "-f", "value=x"]],
+    ["a posted review", "gh", ["api", "repos/acme/widgets/pulls/1/reviews", "-f", "event=APPROVE"]],
+    ["a changed merge request", "glab", ["api", ...GITLAB_HOST, "-X", "PUT", "projects/a%2Fb/x"]],
+    [
+      "a mutation",
+      "gh",
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=mutation { ${BUDGET} addStar(input: {}) { clientMutationId } }`,
+      ],
+    ],
     ["a gh path on glab", "glab", ["api", "repos/acme/widgets"]],
     ["git clone", "git", ["clone", "https://github.com/acme/vault"]],
     ["a jq filter of its own", "gh", ["api", "repos/acme/widgets/pulls/1", "--jq", "env"]],
@@ -1089,7 +1105,7 @@ describe("credential assignments by provenance", () => {
     const dir = copyOfClean();
     const tokens = `ghp_${"x".repeat(36)} glpat-${"y".repeat(20)} ${LINE}`;
     append(dir, read("acme/widgets", { stdout: JSON.stringify({ content: tokens }) }));
-    for (const name of ["core-facts.json", "rib-facts.json", "services.json"])
+    for (const name of ["core-facts.json", "services.json"])
       writeFileSync(join(dir, name), JSON.stringify({ title: tokens }));
     expect(auditSweep(dir).findings).toEqual([
       "exec.jsonl:8 stdout: GitHub token",
@@ -1097,9 +1113,6 @@ describe("credential assignments by provenance", () => {
       "core-facts.json: GitHub token",
       "core-facts.json: GitLab token",
       "core-facts.json: credential assignment",
-      "rib-facts.json: GitHub token",
-      "rib-facts.json: GitLab token",
-      "rib-facts.json: credential assignment",
       "services.json: GitHub token",
       "services.json: GitLab token",
       "services.json: credential assignment",
