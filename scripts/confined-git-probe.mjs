@@ -64,7 +64,10 @@ try {
   ).prepareAsking(scope);
   if (!prepared.ok || prepared.workspace.kind !== "clone") throw new Error("No clone");
   const clone = prepared.workspace.cwd;
-  const added = await runner.addBranchWorktree(clone, "probe", "probe", "HEAD");
+  const head = await runner.head({ clone });
+  if (!head.ok) throw new Error(head.error);
+  await runner.createBranch(clone, "probe", head.data.trim());
+  const added = await runner.addBranchWorktree(clone, "probe", "probe");
   if (!added.ok) throw new Error(added.error);
   const target = added.data;
   const worktree = target.worktree.cwd;

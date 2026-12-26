@@ -1,12 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, realpath, rename, rm } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { type ExecResult, execRedactor } from "@spi-code/core";
 import type { LandingRequest, ThreadLanding } from "@spi-code/threads";
-import type { CloneRemotes, PrivilegedGit } from "./git.js";
+import type { CloneRemotes, PrivilegedGit, RecordedWorktree, WorktreeTarget } from "./git.js";
 import type { RepositoryScope, Scope, ScopeRemote } from "./registry.js";
 
 type RemoteName = "origin" | "upstream";
@@ -49,7 +50,12 @@ export type ThreadWorkspaceResult =
   | { readonly ok: true; readonly workspace: AskingWorkspace | ThreadWorktree }
   | WorkspaceFailure;
 export type LandingResult =
-  | { readonly ok: true; readonly landsIn: ThreadLanding }
+  | {
+      readonly ok: true;
+      readonly landsIn: ThreadLanding;
+      /** Takes back what this landing made, for a caller that could not record it. */
+      readonly undo?: () => Promise<void>;
+    }
   | { readonly ok: false; readonly error: string };
 
 interface PrepareOptions {
@@ -80,9 +86,17 @@ export function branchSlug(name: string | undefined): string | undefined {
   return slug || undefined;
 }
 
-function check(result: ExecResult<string>): string {
+function check<T>(result: ExecResult<T>): T {
   if (!result.ok) throw new Error(result.error);
   return result.data;
+}
+
+function throwIfStopped(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Error("Command aborted.");
+}
+
+function noSuchRef(result: ExecResult<string>): boolean {
+  return !result.ok && result.error.includes("Needed a single revision");
 }
 
 const redactError = execRedactor({});
@@ -236,12 +250,13 @@ export class ScopeWorkspaces {
         : { ok: true, landsIn: { target: "asking" } };
     }
     if (scope.kind === "program") return { ok: false, error: "Program threads change no code." };
-    const branch = request.target === "request" ? request.branch : "spi/";
-    return this.claim(`${threadId}\0thread`, () =>
-      this.claim(`${scope.origin.repo.toLowerCase()}\0${branch}\0landing`, () =>
+    try {
+      return await this.claim(`${scope.origin.repo.toLowerCase()}\0landing`, () =>
         this.landClaimed(db, scope, threadId, request, options),
-      ),
-    );
+      );
+    } catch (error) {
+      return { ok: false, error: failure(error) };
+    }
   }
 
   private async landClaimed(
@@ -263,17 +278,11 @@ export class ScopeWorkspaces {
     const repository = scope.origin.repo.toLowerCase();
     if (existing)
       return { ok: false, error: `Thread ${threadId} already holds ${existing.branch}.` };
-    if (db.prepare("SELECT 1 FROM thread_workspaces WHERE thread_id = ?").get(threadId))
-      return { ok: false, error: `Thread ${threadId} was deleted and its worktree was kept.` };
-    const kept = await this.clearStopped(db, repository, workspace.cwd, threadId);
-    if (kept) return { ok: false, error: kept };
-    let branch: string;
     let baseRef: string;
     let sourceRepository: string | undefined;
     let sourceBranch: string | undefined;
     if (request.target === "fork-main") {
       if (scope.kind === "service" || scope.kind === "template" || scope.kind === "environment") {
-        branch = await this.freeBranch(db, repository, workspace.cwd, threadId, options);
         baseRef = "refs/remotes/origin/main";
       } else {
         return { ok: false, error: "That scope cannot land in Fork main." };
@@ -281,12 +290,10 @@ export class ScopeWorkspaces {
     } else if (request.target === "fork-integration") {
       if (scope.kind !== "service")
         return { ok: false, error: "Only a service can land in fork_integration." };
-      branch = await this.freeBranch(db, repository, workspace.cwd, threadId, options);
       baseRef = "refs/remotes/origin/fork_integration";
     } else if (request.target === "upstream") {
       if (scope.kind !== "service" || !scope.upstream)
         return { ok: false, error: "Only a service can land upstream." };
-      branch = await this.freeBranch(db, repository, workspace.cwd, threadId, options);
       baseRef = upstreamRef;
     } else if (request.target === "request") {
       const origin = scope.origin.repo.toLowerCase();
@@ -302,7 +309,6 @@ export class ScopeWorkspaces {
             : undefined;
       if (!remote)
         return { ok: false, error: "The request identity does not match this scope's forge." };
-      branch = request.branch;
       baseRef = `refs/spi/requests/${request.forge}/${request.requestNumber}`;
       const requestRef =
         request.forge === "github"
@@ -320,64 +326,30 @@ export class ScopeWorkspaces {
       if (!fetched.ok) return { ok: false, error: fetched.error };
       sourceRepository = request.repository;
       sourceBranch = request.branch;
-      const resolved = await this.git.resolveRef({ clone: workspace.cwd }, baseRef);
-      if (!resolved.ok || resolved.data.trim() !== request.head)
-        return { ok: false, error: "The fetched request head does not match the observed head." };
     } else {
       return { ok: false, error: "That Lands in choice is unavailable." };
     }
-    const holder = db
-      .prepare(
-        `SELECT thread_id FROM thread_workspaces
-           WHERE repository = ? AND branch = ? AND deleted_at IS NULL`,
-      )
-      .get(repository, branch);
-    if (holder)
-      return {
-        ok: false,
-        error: `Branch ${branch} is already held by thread ${String(holder.thread_id)}.`,
-      };
-    let reuse = false;
-    if (request.target === "request") {
-      const existing = await this.git.resolveRef(
-        { clone: workspace.cwd },
-        `refs/heads/${branch}`,
-        options,
-      );
-      if (existing.ok) {
-        if (existing.data.trim() !== request.head)
-          return {
-            ok: false,
-            error: `Branch ${branch} no longer points at the observed request head.`,
-          };
-        reuse = true;
-      } else if (!existing.error.includes("Needed a single revision")) {
-        return { ok: false, error: existing.error };
-      }
-    }
-    if (options.signal?.aborted) return { ok: false, error: "Command aborted." };
-    const undo = () =>
-      this.clearStopped(db, repository, workspace.cwd, threadId, reuse ? undefined : branch)
-        .then((reason) => reason && console.error("A stopped start's worktree was kept."))
-        .catch(() => console.error("A stopped start's worktree could not be removed."));
-    // Not given the signal: killing Git here can leave locks in the clone every thread shares.
-    const added = await this.git.addBranchWorktree(
-      workspace.cwd,
-      `thread-${threadId}`,
-      branch,
-      baseRef,
-      reuse,
-    );
-    if (!added.ok) {
-      await undo();
-      return { ok: false, error: added.error };
-    }
-    const head = await this.git.head(added.data, options);
-    if (!head.ok) {
-      await undo();
-      return { ok: false, error: head.error };
-    }
+    const clone = workspace.cwd;
+    const base = await this.git.resolveRef({ clone }, baseRef, options);
+    if (noSuchRef(base)) return { ok: false, error: `The repository has no ${baseRef}.` };
+    const commit = check(base).trim();
+    if (request.target === "request" && commit !== request.head)
+      return { ok: false, error: "The fetched request head does not match the observed head." };
+    const recorded = check(await this.git.worktrees(clone));
+    const target = await this.freeWorktree(db, clone, threadId, recorded);
+    throwIfStopped(options.signal);
+    // No signal reaches Git where it changes the clone: a kill can leave a lock that stops every
+    // thread on the repository.
+    const { branch, made } =
+      request.target === "request"
+        ? await this.requestBranch(db, repository, clone, request.branch, commit, recorded)
+        : await this.newBranch(db, repository, clone, threadId, options.name, commit, recorded);
+    const undo = () => this.undoStart(db, target, made ? { branch, commit } : undefined);
+    let head: string;
     try {
+      throwIfStopped(options.signal);
+      check(await this.git.addBranchWorktree(clone, target.worktree.id, branch));
+      head = check(await this.git.head(target, options)).trim();
       db.prepare(
         `INSERT INTO thread_workspaces
              (thread_id, repository, clone_path, path, worktree_id, branch, base_ref, head_sha, target, source_repository, source_branch, created_at)
@@ -385,12 +357,12 @@ export class ScopeWorkspaces {
       ).run(
         threadId,
         repository,
-        workspace.cwd,
-        added.data.worktree.cwd,
-        added.data.worktree.id,
+        clone,
+        target.worktree.cwd,
+        target.worktree.id,
         branch,
         baseRef,
-        head.data.trim(),
+        head,
         request.target,
         sourceRepository ?? null,
         sourceBranch ?? null,
@@ -406,8 +378,8 @@ export class ScopeWorkspaces {
             target: request.target,
             branch,
             baseRef,
-            worktree: added.data.worktree.cwd,
-            head: head.data.trim(),
+            worktree: target.worktree.cwd,
+            head,
             forge: request.forge,
             repository: request.repository,
             requestNumber: request.requestNumber,
@@ -417,70 +389,108 @@ export class ScopeWorkspaces {
             target: request.target,
             branch,
             baseRef,
-            worktree: added.data.worktree.cwd,
-            head: head.data.trim(),
+            worktree: target.worktree.cwd,
+            head,
           };
     return {
       ok: true,
       landsIn: landed,
+      undo: async () => {
+        db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
+        await undo();
+      },
     };
   }
 
-  /** Removes what a stopped start left for a thread with no recorded worktree, or says why not. */
-  private async clearStopped(
+  /** A worktree nothing holds: no row, no folder and no entry in Git. */
+  private async freeWorktree(
+    db: DatabaseSync,
+    clone: string,
+    threadId: string,
+    recorded: readonly RecordedWorktree[],
+  ): Promise<WorktreeTarget> {
+    const root = join(await this.git.dataRoot(), "worktrees");
+    const own = `thread-${threadId}`;
+    for (const id of [own, `${own}-${randomUUID().slice(0, 8)}`]) {
+      const cwd = join(root, id);
+      const held =
+        this.namesPath(db, cwd) ||
+        recorded.some(({ path }) => !relative(path, cwd)) ||
+        (await exists(cwd)) ||
+        (await exists(join(clone, ".git", "worktrees", id)));
+      if (!held) return { clone, worktree: { id, cwd } };
+    }
+    throw new Error("No folder is free for the thread's worktree.");
+  }
+
+  private namesPath(db: DatabaseSync, path: string): boolean {
+    return !!db.prepare("SELECT 1 FROM thread_workspaces WHERE path = ?").get(path);
+  }
+
+  /** Creates the branch under the first name no thread, worktree or ref holds, here or on origin. */
+  private async newBranch(
     db: DatabaseSync,
     repository: string,
     clone: string,
     threadId: string,
-    branch?: string,
-  ): Promise<string | undefined> {
-    const cleared = await this.git.clearStoppedWorktree(clone, `thread-${threadId}`);
-    if (!cleared.ok) return cleared.error;
-    for (const name of new Set([cleared.data, branch]))
-      if (name) await this.freeName(db, repository, clone, name);
+    name: string | undefined,
+    commit: string,
+    recorded: readonly RecordedWorktree[],
+  ): Promise<{ branch: string; made: true }> {
+    const slug = branchSlug(name);
+    const own = `spi/${threadId}`;
+    const named = slug ? [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`] : [];
+    let error = "No branch name is free.";
+    for (const branch of [...named, own, `${own}-${randomUUID().slice(0, 8)}`]) {
+      const held = db
+        .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
+        .get(repository, branch);
+      if (held || recorded.some((worktree) => worktree.branch === branch)) continue;
+      const published = await this.git.resolveRef({ clone }, `refs/remotes/origin/${branch}`);
+      if (!noSuchRef(published)) continue;
+      const created = await this.git.createBranch(clone, branch, commit);
+      if (created.ok) return { branch, made: true };
+      error = created.error;
+    }
+    throw new Error(error);
   }
 
-  /** Whether no local branch has the name, once one with no thread, worktree or commits is dropped. */
-  private async freeName(
+  /** The request's own branch, made here unless the clone already has it at the request's head. */
+  private async requestBranch(
     db: DatabaseSync,
     repository: string,
     clone: string,
     branch: string,
-  ): Promise<boolean> {
-    const held = db
-      .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
-      .get(repository, branch);
-    if (held) return false;
-    const local = await this.git.localBranch(clone, branch);
-    if (!local.ok || local.data.locked || local.data.worktree) return false;
-    const { head } = local.data;
-    if (!head) return true;
-    const beyond = await this.git.commitsBeyondBases(clone, head);
-    if (!beyond.ok || beyond.data) return false;
-    return (await this.git.deleteBranch(clone, branch, head)).ok;
+    commit: string,
+    recorded: readonly RecordedWorktree[],
+  ): Promise<{ branch: string; made: boolean }> {
+    const holder = this.branchHolder(db, repository, branch);
+    if (holder) throw new Error(holder);
+    const worktree = recorded.find((entry) => entry.branch === branch);
+    if (worktree) throw new Error(`Branch ${branch} is already checked out in ${worktree.path}.`);
+    const existing = await this.git.resolveRef({ clone }, `refs/heads/${branch}`);
+    if (noSuchRef(existing)) check(await this.git.createBranch(clone, branch, commit));
+    else if (check(existing).trim() !== commit)
+      throw new Error(`Branch ${branch} no longer points at the observed request head.`);
+    return { branch, made: !existing.ok };
   }
 
-  /** The first name nothing holds: no thread, no local branch in use and none on origin. */
-  private async freeBranch(
+  /** Removes what one start made. What a row names or Git refuses stays; the next start avoids it. */
+  private async undoStart(
     db: DatabaseSync,
-    repository: string,
-    clone: string,
-    threadId: string,
-    options: LandOptions,
-  ): Promise<string> {
-    const slug = branchSlug(options.name);
-    const own = `spi/${threadId}`;
-    const named = slug ? [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`] : [];
-    for (const branch of [...named, own, `${own}-2`]) {
-      const published = await this.git.resolveRef(
-        { clone },
-        `refs/remotes/origin/${branch}`,
-        options,
-      );
-      if (published.ok || !published.error.includes("Needed a single revision")) continue;
-      if (await this.freeName(db, repository, clone, branch)) return branch;
+    target: WorktreeTarget,
+    made: { readonly branch: string; readonly commit: string } | undefined,
+  ): Promise<void> {
+    const { clone, worktree } = target;
+    try {
+      if (this.namesPath(db, worktree.cwd)) throw new Error("A thread names the worktree.");
+      if (await exists(worktree.cwd)) check(await this.git.rollbackWorktree(target, {}, false));
+      const recorded = check(await this.git.worktrees(clone));
+      if (made && !recorded.some(({ branch }) => branch === made.branch))
+        check(await this.git.deleteBranch(clone, made.branch, made.commit));
+    } catch {
+      console.error("What a stopped start made was kept.");
     }
-    return own;
   }
 
   keepWorktree(
@@ -600,7 +610,10 @@ export class ScopeWorkspaces {
           ),
         );
         fetched = true;
-        if (origin) check(await this.git.checkoutDetached(target, askingRef, signal));
+        if (origin) {
+          throwIfStopped(options.signal);
+          check(await this.git.checkoutDetached(target, askingRef));
+        }
       });
       if (failed) {
         if (fetched || !existed || options.signal?.aborted) return failed;
@@ -681,16 +694,20 @@ export class ScopeWorkspaces {
     branch: string,
     error: unknown,
   ): string {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!/unique/iu.test(message)) return redactError(message);
+    const message = failure(error);
+    if (!/UNIQUE constraint/u.test(message)) return message;
+    return (
+      this.branchHolder(db, repository, branch) ?? "That branch is already held by another thread."
+    );
+  }
+
+  private branchHolder(db: DatabaseSync, repository: string, branch: string): string | undefined {
     const holder = db
       .prepare(
         `SELECT thread_id FROM thread_workspaces
          WHERE repository = ? AND branch = ? AND deleted_at IS NULL`,
       )
       .get(repository, branch);
-    return holder
-      ? `Branch ${branch} is already held by thread ${String(holder.thread_id)}.`
-      : "That branch is already held by another thread.";
+    return holder && `Branch ${branch} is already held by thread ${String(holder.thread_id)}.`;
   }
 }

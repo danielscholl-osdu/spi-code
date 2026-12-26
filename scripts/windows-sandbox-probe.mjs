@@ -358,8 +358,10 @@ async function createWorkspace(root) {
   await mkdir(repo, { recursive: true });
   data(await git.clone(repo, { origin: pathToFileURL(seed).href }));
   const clone = join(repo, "checkout");
-  const target = data(await git.addBranchWorktree(clone, "probe", "spi/probe", "HEAD"));
-  const second = data(await git.addBranchWorktree(clone, "second", "spi/second", "HEAD"));
+  const head = data(await git.head({ clone })).trim();
+  for (const name of ["probe", "second"]) data(await git.createBranch(clone, `spi/${name}`, head));
+  const target = data(await git.addBranchWorktree(clone, "probe", "spi/probe"));
+  const second = data(await git.addBranchWorktree(clone, "second", "spi/second"));
   await Promise.all([
     writeFile(sibling, "probe\n"),
     writeFile(join(appData, "kube", "config"), "probe\n"),

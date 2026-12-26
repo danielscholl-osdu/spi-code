@@ -1374,12 +1374,9 @@ describe(".github/ push gate", () => {
     await mkdir(cloneParent, { recursive: true });
     const cloned = await git.clone(cloneParent, { origin: pathToFileURL(origin).href });
     if (!cloned.ok) throw new Error(cloned.error);
-    const worktree = await git.addBranchWorktree(
-      join(cloneParent, "checkout"),
-      "thread-rename",
-      "spi/rename-out",
-      baseHead,
-    );
+    const clone = join(cloneParent, "checkout");
+    await git.createBranch(clone, "spi/rename-out", baseHead);
+    const worktree = await git.addBranchWorktree(clone, "thread-rename", "spi/rename-out");
     if (!worktree.ok) throw new Error(worktree.error);
 
     await mkdir(join(worktree.data.worktree.cwd, "scripts"), { recursive: true });
@@ -1491,12 +1488,9 @@ describe(".github/ push gate", () => {
     await mkdir(cloneParent, { recursive: true });
     const cloned = await git.clone(cloneParent, { origin: pathToFileURL(origin).href });
     if (!cloned.ok) throw new Error(cloned.error);
-    const worktree = await git.addBranchWorktree(
-      join(cloneParent, "checkout"),
-      "thread-gitlink",
-      "spi/gitlink-add",
-      baseHead,
-    );
+    const clone = join(cloneParent, "checkout");
+    await git.createBranch(clone, "spi/gitlink-add", baseHead);
+    const worktree = await git.addBranchWorktree(clone, "thread-gitlink", "spi/gitlink-add");
     if (!worktree.ok) throw new Error(worktree.error);
 
     await mkdir(join(worktree.data.worktree.cwd, ".github", "actions"), { recursive: true });

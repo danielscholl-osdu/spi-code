@@ -1015,10 +1015,10 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
     worktree: join(root, "journal-failure"),
     head: "b".repeat(40),
   };
-  const land = vi.spyOn(ScopeWorkspaces.prototype, "land").mockResolvedValue({ ok: true, landsIn });
-  const rollback = vi.spyOn(ScopeWorkspaces.prototype, "rollbackLanding").mockResolvedValue({
-    branch: landsIn.branch,
-  });
+  const undo = vi.fn(async () => {});
+  const land = vi
+    .spyOn(ScopeWorkspaces.prototype, "land")
+    .mockResolvedValue({ ok: true, landsIn, undo });
   const journal = vi.spyOn(ThreadEngine.prototype, "land").mockImplementation(() => {
     throw new Error("Journal write failed");
   });
@@ -1035,7 +1035,7 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
       type: "error",
       payload: { message: "Journal write failed" },
     });
-    expect(rollback).toHaveBeenCalledWith(database, port.threadId);
+    expect(undo).toHaveBeenCalledOnce();
     expect(await port.response(port.dispatch("threads.list", {}))).toMatchObject({
       type: "threads.result",
       payload: {
@@ -1049,7 +1049,6 @@ it("rolls back a worktree when the landed journal entry fails", async () => {
     });
   } finally {
     journal.mockRestore();
-    rollback.mockRestore();
     land.mockRestore();
   }
 });
@@ -4846,11 +4845,12 @@ describe("a thread that starts its branch from Asking", () => {
 
   it("removes the worktree when the turn was stopped while its branch was starting", async () => {
     const { runtime, sessions, open } = recordedRuntime("asking");
-    const { land, rollback } = workspaces();
+    const { land } = workspaces();
+    const undo = vi.fn(async () => {});
     const landing = barrier();
     land.mockImplementation(async () => {
       await landing.promise;
-      return { ok: true, landsIn: landed() };
+      return { ok: true, landsIn: landed(), undo };
     });
     const port = await ask(runtime);
     const sent = port.dispatch("thread.send", {
@@ -4864,7 +4864,7 @@ describe("a thread that starts its branch from Asking", () => {
     await port.response(port.dispatch("thread.stop", { threadId: port.threadId }));
     landing.release();
     await result;
-    expect(rollback).toHaveBeenCalledWith(database, port.threadId);
+    expect(undo).toHaveBeenCalledOnce();
     expect(port.events().some(({ type }) => type === "thread.landed")).toBe(false);
   });
 

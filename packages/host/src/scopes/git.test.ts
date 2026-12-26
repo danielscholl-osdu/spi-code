@@ -190,7 +190,8 @@ async function checkout(git: PrivilegedGit) {
 }
 
 async function linkedWorktree(git: PrivilegedGit, clone: string, id = "thread-1") {
-  const result = await git.addBranchWorktree(clone, id, `test/${id}`, "HEAD");
+  await fixtureGit(clone, "branch", `test/${id}`, "HEAD");
+  const result = await git.addBranchWorktree(clone, id, `test/${id}`);
   if (!result.ok) throw new Error(result.error);
   expect(result.data.worktree.cwd).toBe(join(appData, "worktrees", id));
   return result.data;
@@ -378,224 +379,247 @@ describe("a stopped branch start", () => {
   });
   afterEach(() => db.close());
 
-  it.each(["during", "after"])(
+  it.each(["before", "during", "after"])(
     "leaves nothing when stopped %s worktree add",
     async (when) => {
       const stop = new AbortController();
+      const create = git.createBranch.bind(git);
       const add = git.addBranchWorktree.bind(git);
-      vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
-        const adding = add(...args);
-        if (when === "after") await adding;
-        else
-          await vi.waitFor(() => lstat(join(folder("t1"), ".git")), {
-            interval: 1,
-            timeout: 20_000,
-          });
-        stop.abort();
-        expect(await adding).toMatchObject({ ok: true });
-        return adding;
-      });
+      if (when === "before")
+        vi.spyOn(git, "createBranch").mockImplementationOnce(async (...args) => {
+          const created = await create(...args);
+          stop.abort();
+          return created;
+        });
+      else
+        vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
+          const adding = add(...args);
+          if (when === "after") await adding;
+          else
+            await vi.waitFor(() => lstat(join(folder("t1"), ".git")), {
+              interval: 1,
+              timeout: 20_000,
+            });
+          stop.abort();
+          expect(await adding).toMatchObject({ ok: true });
+          return adding;
+        });
       expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
       await missing(folder("t1"));
       await missing(entry("t1"));
       expect(await fixtureGit(clone, "branch", "--list", "spi/*")).toBe("");
-      expect(await land("t1")).toMatchObject({ ok: true, landsIn: { branch } });
+      expect(await land("t1")).toMatchObject({
+        ok: true,
+        landsIn: { branch, worktree: folder("t1") },
+      });
     },
     60_000,
   );
 
-  /** Each cuts a whole worktree back to a state Git was seen to leave when killed. */
-  const lock = (id: string) => writeFile(join(entry(id), "locked"), "initializing");
-  const only = async (directory: string, keep: readonly string[]) => {
-    for (const file of await readdir(directory))
-      if (!keep.includes(file)) await rm(join(directory, file), { recursive: true });
-  };
-  const states: [string, (id: string) => Promise<unknown>][] = [
-    [
-      "the branch alone",
-      async (id) => {
-        await rm(folder(id), { recursive: true });
-        await rm(entry(id), { recursive: true });
-      },
-    ],
-    [
-      "an empty Git entry and no folder",
-      async (id) => {
-        await rm(folder(id), { recursive: true });
-        await only(entry(id), []);
-      },
-    ],
-    [
-      "an empty folder and a lock",
-      async (id) => {
-        await only(folder(id), []);
-        await only(entry(id), []);
-        await lock(id);
-      },
-    ],
-    [
-      "a folder whose Git entry has no HEAD",
-      async (id) => {
-        await only(folder(id), [".git"]);
-        await only(entry(id), ["commondir", "gitdir"]);
-        await lock(id);
-      },
-    ],
-    [
-      "some files, one cut short and no index",
-      async (id) => {
-        await rm(join(folder(id), "answer.txt"));
-        await writeFile(join(folder(id), "crlf.txt"), "one\r\ntw");
-        await rename(join(entry(id), "index"), join(entry(id), "index.lock"));
-        await lock(id);
-      },
-    ],
-    ["every file, still locked", lock],
-    ["a whole worktree", async () => {}],
-  ];
+  it("lets the checkout every thread shares finish, so another thread starts after a stop", async () => {
+    await mkdir(join(seed, "many"));
+    for (let file = 0; file < 400; file += 1)
+      await writeFile(join(seed, "many", `${file}.txt`), `${file}\n`);
+    await fixtureGit(seed, "add", "--", "many");
+    await commit("third");
+    await fixtureGit(seed, "push", origin, "HEAD:refs/heads/main");
+    const stop = new AbortController();
+    const detach = git.checkoutDetached.bind(git);
+    vi.spyOn(git, "checkoutDetached").mockImplementationOnce(async (...args) => {
+      const checking = detach(...args);
+      await vi.waitFor(() => lstat(join(clone, "many", "0.txt")), {
+        interval: 1,
+        timeout: 20_000,
+      });
+      stop.abort();
+      expect(await checking).toMatchObject({ ok: true });
+      return checking;
+    });
+    expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+    await missing(join(clone, ".git", "index.lock"));
+    expect(await fixtureGit(clone, "status", "--porcelain")).toBe("");
+    expect(await land("t2")).toMatchObject({ ok: true, landsIn: { branch } });
+  }, 60_000);
 
-  it("clears every state Git leaves and starts the branch under its name", async () => {
-    for (const [label, cut] of states) {
-      const threadId = `state-${states.findIndex(([at]) => at === label)}`;
-      const added = await git.addBranchWorktree(
-        clone,
-        `thread-${threadId}`,
-        branch,
-        "refs/remotes/origin/main",
-      );
-      if (!added.ok) throw new Error(added.error);
-      await cut(threadId);
-      const landed = await land(threadId);
-      expect(landed, label).toMatchObject({ ok: true, landsIn: { branch } });
-      expect(await fixtureGit(folder(threadId), "status", "--porcelain"), label).toBe("");
-      await service.rollbackLanding(db, threadId);
-    }
-  }, 120_000);
-
-  const unfinished = async (id: string) => {
-    await rm(join(entry(id), "index"));
-    await lock(id);
+  const files = async (...roots: string[]) => {
+    const found = await Promise.all(
+      roots.map(async (at) =>
+        (await readdir(at, { recursive: true, withFileTypes: true }).catch(() => [])).map(
+          async (file) => {
+            const path = join(file.parentPath, file.name);
+            return [path, file.isFile() ? await readFile(path, "base64") : "folder"];
+          },
+        ),
+      ),
+    );
+    return Object.fromEntries(await Promise.all(found.flat()));
   };
+  const refs = (named: string) =>
+    fixtureGit(clone, "for-each-ref", "--format=%(refname) %(objectname)", `refs/heads/${named}`);
   const commitIn = (id: string) =>
     fixtureGit(
       folder(id),
       ...["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"],
       ...["commit", "--allow-empty", "-m", "Work"],
     );
-  const work: [string, RegExp, (id: string) => Promise<unknown>][] = [
-    ["a new file", /new\.txt/u, (id) => writeFile(join(folder(id), "new.txt"), "work")],
-    [
-      "an ignored file",
-      /ignored\.txt/u,
-      async (id) => {
-        await mkdir(join(clone, ".git", "info"), { recursive: true });
-        await writeFile(join(clone, ".git", "info", "exclude"), "ignored.txt\n");
-        await writeFile(join(folder(id), "ignored.txt"), "work");
-      },
-    ],
-    ["an edit", /answer\.txt/u, (id) => writeFile(join(folder(id), "answer.txt"), "work")],
-    ["a shortened file", /answer\.txt/u, (id) => writeFile(join(folder(id), "answer.txt"), "sec")],
-    ["a removed file", /answer\.txt/u, (id) => rm(join(folder(id), "answer.txt"))],
-    [
-      "a staged change the files no longer show",
-      /staged/u,
-      async (id) => {
-        await writeFile(join(folder(id), "answer.txt"), "work");
-        await fixtureGit(folder(id), "add", "--", "answer.txt");
-        await writeFile(join(folder(id), "answer.txt"), "second");
-      },
-    ],
-    ["a commit", /commits/u, commitIn],
+  const stage = async (id: string) => {
+    await writeFile(join(folder(id), "answer.txt"), "work");
+    await fixtureGit(folder(id), "add", "--", "answer.txt");
+    await writeFile(join(folder(id), "answer.txt"), "second");
+  };
+  const lock = (id: string) => writeFile(join(entry(id), "locked"), "initializing");
+  const empty = async (directory: string, keep: readonly string[] = []) => {
+    for (const file of await readdir(directory))
+      if (!keep.includes(file)) await rm(join(directory, file), { recursive: true });
+  };
+  const leftovers: [string, (id: string) => Promise<unknown>][] = [
+    ["a whole worktree", async () => {}],
+    ["work saved into it", (id) => writeFile(join(folder(id), "new.txt"), "work")],
+    ["a staged change its files no longer show", stage],
+    ["a commit", commitIn],
     [
       "a commit on no branch",
-      /commits/u,
       async (id) => {
         await fixtureGit(folder(id), "checkout", "--detach");
         await commitIn(id);
       },
     ],
     [
-      "an edit in an unfinished checkout",
-      /answer\.txt/u,
+      "a failed removal, edited since",
       async (id) => {
-        await unfinished(id);
-        await writeFile(join(folder(id), "answer.txt"), "second and more");
+        await rm(join(folder(id), "crlf.txt"));
+        await rm(join(entry(id), "index"));
+        await writeFile(join(folder(id), "answer.txt"), "work");
+      },
+    ],
+    ["files Git has no entry for", (id) => rm(entry(id), { recursive: true })],
+    ["an entry with no folder", (id) => rm(folder(id), { recursive: true })],
+    [
+      "an empty entry with no folder",
+      async (id) => {
+        await rm(folder(id), { recursive: true });
+        await empty(entry(id));
       },
     ],
     [
-      "a nested repository in an unfinished checkout",
-      /nested/u,
+      "a locked entry with no HEAD",
       async (id) => {
-        await unfinished(id);
-        await nestedRepository(join(folder(id), "nested"));
+        await empty(folder(id), [".git"]);
+        await empty(entry(id), ["commondir", "gitdir"]);
+        await lock(id);
       },
     ],
     [
-      "files Git has no entry for",
-      /answer\.txt|crlf\.txt|\.gitattributes/u,
-      (id) => rm(entry(id), { recursive: true }),
+      "a branch alone",
+      async (id) => {
+        await rm(folder(id), { recursive: true });
+        await rm(entry(id), { recursive: true });
+      },
     ],
     [
-      "another Git directory's worktree",
-      /another Git directory/u,
-      (id) => writeFile(join(folder(id), ".git"), `gitdir: ${join(root, "elsewhere")}\n`),
+      "a branch holding a commit",
+      async (id) => {
+        await commitIn(id);
+        await fixtureGit(clone, "worktree", "remove", folder(id));
+      },
     ],
   ];
 
-  it("keeps a leftover that holds anything its base does not, and says why", async () => {
-    const snapshot = async (id: string) =>
-      Promise.all(
-        (await readdir(folder(id), { recursive: true, withFileTypes: true }))
-          .filter((file) => file.isFile())
-          .map(async (file) => {
-            const path = join(file.parentPath, file.name);
-            return [path, await readFile(path, "utf8")];
-          }),
-      );
-    for (const [index, [label, reason, change]] of work.entries()) {
-      const threadId = `work-${index}`;
-      const added = await git.addBranchWorktree(
-        clone,
-        `thread-${threadId}`,
-        `spi/${threadId}`,
-        "refs/remotes/origin/main",
-      );
+  it("starts beside every kind of leftover and leaves each byte of it alone", async () => {
+    for (const [index, [label, change]] of leftovers.entries()) {
+      const threadId = `left-${index}`;
+      const held = `spi/${threadId}`;
+      const base = await fixtureGit(clone, "rev-parse", "refs/remotes/origin/main");
+      expect(await git.createBranch(clone, held, base)).toMatchObject({ ok: true });
+      const added = await git.addBranchWorktree(clone, `thread-${threadId}`, held);
       if (!added.ok) throw new Error(added.error);
       await change(threadId);
-      const before = await snapshot(threadId);
-      const head = await fixtureGit(clone, "rev-parse", `spi/${threadId}`);
-      const cleared = await git.clearStoppedWorktree(clone, `thread-${threadId}`);
-      expect(cleared, label).toMatchObject({ ok: false, error: expect.stringMatching(reason) });
-      expect(await snapshot(threadId), label).toEqual(before);
-      expect(await fixtureGit(clone, "rev-parse", `spi/${threadId}`), label).toBe(head);
+      const before = [await files(folder(threadId), entry(threadId)), await refs(held)];
+      const landed = await service.land(
+        db,
+        scope,
+        threadId,
+        { target: "fork-main" },
+        { name: threadId },
+      );
+      if (!landed.ok || landed.landsIn.target === "asking")
+        throw new Error(`${label}: ${landed.ok ? "Expected a worktree" : landed.error}`);
+      expect(landed.landsIn.branch, label).not.toBe(held);
+      // What reads the thread's worktree later goes by the recorded id and path.
+      const prepared = await service.prepareThread(db, scope, threadId, landed.landsIn);
+      if (!prepared.ok || prepared.workspace.kind !== "worktree")
+        throw new Error(`${label}: expected the recorded worktree`);
+      const { cwd, worktreeId } = prepared.workspace;
+      expect(cwd, label).toBe(landed.landsIn.worktree);
+      expect(await git.head({ clone, worktree: { id: worktreeId, cwd } }), label).toMatchObject({
+        data: expect.stringContaining(base),
+      });
+      await service.rollbackLanding(db, threadId);
+      expect([await files(folder(threadId), entry(threadId)), await refs(held)], label).toEqual(
+        before,
+      );
     }
-    expect(await land("work-0")).toEqual({
-      ok: false,
-      error: expect.stringMatching(/was kept: new\.txt/u),
-    });
-  }, 120_000);
+  }, 180_000);
 
-  it("never touches a recorded worktree or a branch in use or with commits", async () => {
-    const kept = await land("kept");
-    if (!kept.ok || kept.landsIn.target === "asking") throw new Error("Expected a worktree");
-    service.keepWorktree(db, "kept");
-    expect(await land("kept")).toMatchObject({ ok: false, error: /deleted.*kept/u });
-    expect((await lstat(kept.landsIn.worktree)).isDirectory()).toBe(true);
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ["a file was saved", (id) => writeFile(join(folder(id), "new.txt"), "work")],
+    ["a change was staged", stage],
+    [
+      "a row names the folder",
+      async (id) =>
+        db
+          .prepare(
+            `INSERT INTO thread_workspaces
+               (thread_id, repository, clone_path, path, worktree_id, branch, base_ref, head_sha, target, created_at)
+             VALUES ('other', 'r', 'c', ?, 'w', 'b', 'ref', 'sha', 'fork-main', 0)`,
+          )
+          .run(folder(id)),
+    ],
+  ])(
+    "keeps what a stopped start made when %s, and the next start goes round it",
+    async (_label, change) => {
+      const kept = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stop = new AbortController();
+      const add = git.addBranchWorktree.bind(git);
+      vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
+        const added = await add(...args);
+        await change("t1");
+        stop.abort();
+        return added;
+      });
+      try {
+        expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+        expect(kept).toHaveBeenCalledOnce();
+      } finally {
+        kept.mockRestore();
+      }
+      const before = [await files(folder("t1"), entry("t1")), await refs(branch)];
+      expect(before[0]).toHaveProperty([join(folder("t1"), "answer.txt")]);
+      const landed = await land("t1");
+      expect(landed).toMatchObject({ ok: true, landsIn: { branch: `${branch}-t1` } });
+      expect([await files(folder("t1"), entry("t1")), await refs(branch)]).toEqual(before);
+    },
+    60_000,
+  );
 
-    db.prepare("DELETE FROM thread_workspaces").run();
-    expect(await land("aaaaaaaa-1")).toMatchObject({
-      ok: true,
-      landsIn: { branch: `${branch}-aaaaaa` },
+  it("keeps a branch that moved while its start was stopped", async () => {
+    const kept = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stop = new AbortController();
+    const add = git.addBranchWorktree.bind(git);
+    let head = "";
+    vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
+      const added = await add(...args);
+      await commitIn("t1");
+      head = await fixtureGit(folder("t1"), "rev-parse", "HEAD");
+      stop.abort();
+      return added;
     });
-    expect(await fixtureGit(folder("kept"), "branch", "--show-current")).toBe(branch);
-
-    await commitIn("kept");
-    const head = await fixtureGit(folder("kept"), "rev-parse", "HEAD");
-    await fixtureGit(clone, "worktree", "remove", folder("kept"));
-    expect(await land("bbbbbbbb-2")).toMatchObject({
-      ok: true,
-      landsIn: { branch: `${branch}-bbbbbb` },
-    });
+    try {
+      expect(await land("t1", stop.signal)).toMatchObject({ ok: false });
+    } finally {
+      kept.mockRestore();
+    }
+    expect(await land("t1")).toMatchObject({ ok: true, landsIn: { branch: `${branch}-t1` } });
     expect(await fixtureGit(clone, "rev-parse", branch)).toBe(head);
   }, 60_000);
 
@@ -609,9 +633,76 @@ describe("a stopped branch start", () => {
     });
     expect(
       await service.land(db, scope, "cccccccc-3", { target: "fork-main" }, { name: "…" }),
-    ).toMatchObject({ ok: true, landsIn: { branch: "spi/cccccccc-3-2" } });
+    ).toMatchObject({
+      ok: true,
+      landsIn: { branch: expect.stringMatching(/^spi\/cccccccc-3-[0-9a-f]{8}$/u) },
+    });
     expect(await readFile(lockOf(branch), "utf8")).toBe("");
   }, 60_000);
+
+  describe("on a request's own branch", () => {
+    const request = {
+      target: "request" as const,
+      forge: "github" as const,
+      repository: scope.origin.repo,
+      requestNumber: 42,
+      branch: "contributor/port-42",
+      head: "",
+    };
+    beforeEach(async () => {
+      request.head = await fixtureGit(seed, "rev-parse", "HEAD");
+      await fixtureGit(seed, "push", origin, "HEAD:refs/pull/42/head");
+    });
+
+    it.each([
+      ["keeps the branch that was there", true],
+      ["removes the branch it made", false],
+    ])(
+      "%s, after a stop and when the landing cannot be recorded",
+      async (_label, existed) => {
+        if (existed)
+          expect(await git.createBranch(clone, request.branch, request.head)).toMatchObject({
+            ok: true,
+          });
+        const before = await refs(request.branch);
+        const stop = new AbortController();
+        const add = git.addBranchWorktree.bind(git);
+        vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
+          const added = await add(...args);
+          stop.abort();
+          return added;
+        });
+        expect(await service.land(db, scope, "t1", request, { signal: stop.signal })).toEqual({
+          ok: false,
+          error: "Command aborted.",
+        });
+        await missing(folder("t1"));
+        expect(await refs(request.branch)).toBe(before);
+
+        const landed = await service.land(db, scope, "t1", request);
+        if (!landed.ok) throw new Error(landed.error);
+        await landed.undo?.();
+        await missing(folder("t1"));
+        expect(await refs(request.branch)).toBe(before);
+        expect(await service.land(db, scope, "t1", request)).toMatchObject({ ok: true });
+      },
+      60_000,
+    );
+
+    it("refuses a branch a leftover has checked out and names its folder", async () => {
+      await git.createBranch(clone, request.branch, request.head);
+      await git.addBranchWorktree(clone, "thread-old", request.branch);
+      await writeFile(join(folder("old"), "new.txt"), "work");
+      const before = await files(folder("old"), entry("old"));
+      const landed = await service.land(db, scope, "t1", request);
+      expect(landed).toMatchObject({ ok: false });
+      expect(landed.ok ? "" : landed.error.replaceAll("\\", "/")).toContain(
+        folder("old").replaceAll("\\", "/"),
+      );
+      expect(await files(folder("old"), entry("old"))).toEqual(before);
+      await missing(folder("t1"));
+    }, 60_000);
+  });
 });
 
 describe("thread worktrees", () => {
@@ -2047,12 +2138,8 @@ exec ${shellQuote(realGit.trim())} "$@"
     const workspace = await checkout(git);
     const base = await fixtureGit(seed, "rev-parse", "HEAD");
     await fixtureGit(seed, "push", origin, "HEAD:refs/heads/spi/race");
-    const added = await git.addBranchWorktree(
-      workspace.cwd,
-      "race",
-      "spi/race",
-      "refs/remotes/origin/main",
-    );
+    await git.createBranch(workspace.cwd, "spi/race", base);
+    const added = await git.addBranchWorktree(workspace.cwd, "race", "spi/race");
     if (!added.ok) throw new Error(added.error);
     const moved = await commit("remote moved");
     const local = await commit("local after remote");
@@ -2144,9 +2231,9 @@ exec ${shellQuote(realGit.trim())} "$@"
       [`numstat against ${name}`, ref, (git: PrivilegedGit) => git.numstat(target, name)],
       [`checkout of ${name}`, ref, (git: PrivilegedGit) => git.checkoutDetached(target, name)],
       [
-        `worktree at ${name}`,
-        ref,
-        (git: PrivilegedGit) => git.addBranchWorktree(target.clone, "t", "t", name),
+        `branch at ${name}`,
+        /Invalid object id/u,
+        (git: PrivilegedGit) => git.createBranch(target.clone, "t", name),
       ],
       [
         `push of ${name}`,
@@ -2171,7 +2258,7 @@ exec ${shellQuote(realGit.trim())} "$@"
     ...["..", "a/b", ""].map((name) => [
       `worktree id ${name}`,
       id,
-      (git: PrivilegedGit) => git.addBranchWorktree(target.clone, name, "t", "HEAD"),
+      (git: PrivilegedGit) => git.addBranchWorktree(target.clone, name, "t"),
     ]),
     ...[
       "",
@@ -2268,11 +2355,10 @@ exec ${shellQuote(realGit.trim())} "$@"
         "blob",
         "changedPaths",
         "checkoutDetached",
-        "clearStoppedWorktree",
         "clone",
         "commit",
-        "commitsBeyondBases",
         "constructor",
+        "createBranch",
         "dataRoot",
         "deleteBranch",
         "diff",
@@ -2281,7 +2367,6 @@ exec ${shellQuote(realGit.trim())} "$@"
         "hashFiles",
         "head",
         "isAncestor",
-        "localBranch",
         "numstat",
         "push",
         "remoteHead",
@@ -2290,6 +2375,7 @@ exec ${shellQuote(realGit.trim())} "$@"
         "rollbackWorktree",
         "status",
         "statusAll",
+        "worktrees",
       ].sort(),
     );
   });

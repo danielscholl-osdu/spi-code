@@ -288,7 +288,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       try {
         engine.landInTurn(threadId, turnId, result.landsIn);
       } catch (error) {
-        await workspaces.rollbackLanding(db, threadId);
+        await result.undo?.();
         throw error;
       }
       branched.add(turnId);
@@ -1222,7 +1222,7 @@ export function openThreadHost(options: ThreadHostOptions) {
                 : undefined;
             engine.land(id, result.landsIn, landingRequest);
           } catch (error) {
-            await workspaces.rollbackLanding(db, id);
+            await result.undo?.();
             throw error;
           }
           return result;
