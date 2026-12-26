@@ -24,7 +24,9 @@ it.each([0, 70, 140])(
         if (mode === 7) last.otherCommit = true;
         if (mode === 8) last.auto = true;
         sim.read();
-        for (let minute = 0; minute < 50; minute++) {
+        // Only the scheduled fleet waits: every other one has sent its last merge by minute 14.
+        const minutes = mode === 4 ? 50 : 25;
+        for (let minute = 0; minute < minutes; minute++) {
           await sim.drive();
           sim.tick();
         }
