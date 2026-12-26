@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { buildModel } from "../src/model/index.js";
+import { deepFreeze } from "./deep-freeze.js";
 import { UPSTREAM_NOW, UPSTREAM_SERVICES, upstreamFacts } from "./upstream-states.js";
 
 const context = createContext({ fleet: fleetOf(builtInFleet(UPSTREAM_SERVICES)) });
@@ -29,7 +30,8 @@ function greenFacts() {
   return facts;
 }
 
-const read = (facts: ReturnType<typeof greenFacts>) => buildModel(facts, UPSTREAM_NOW, {}, context);
+const read = (facts: ReturnType<typeof greenFacts>) =>
+  buildModel(deepFreeze(facts), UPSTREAM_NOW, {}, context);
 
 describe("stopped forks", () => {
   test("counts a failed Sync Upstream and a red main once each, as the strip does", () => {

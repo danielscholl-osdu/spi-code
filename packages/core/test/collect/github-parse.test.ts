@@ -153,15 +153,25 @@ describe("GraphQL query", () => {
       ]),
     });
     const empty = createContext({ fleet: fleetOf([]) });
-    const data = { p_0: null, p_1: { nameWithOwner: "custom/future-a" }, p_2: null };
-    for (const ctx of [other, context, empty, other, context]) {
-      expect(parseGithub(data, ctx).planned).toEqual(
-        ctx === other
-          ? { "future-b": false, "future-a": true }
-          : ctx === empty
-            ? {}
-            : { storage: false, indexer: true, search: false },
-      );
+    const responses = [
+      {
+        rateLimit: { remaining: 4900, resetAt: "2026-10-12T22:19:00Z" },
+        p_0: null,
+        p_1: { nameWithOwner: "Azure/osdu-spi-indexer" },
+        p_2: null,
+      },
+      { p_0: null, p_1: { nameWithOwner: "custom/future-a" }, p_2: null },
+    ];
+    for (const data of responses) {
+      for (const ctx of [other, context, empty, other, context]) {
+        expect(parseGithub(data, ctx).planned).toEqual(
+          ctx === other
+            ? { "future-b": false, "future-a": true }
+            : ctx === empty
+              ? {}
+              : { storage: false, indexer: true, search: false },
+        );
+      }
     }
   });
 });

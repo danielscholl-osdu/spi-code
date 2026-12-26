@@ -15,6 +15,7 @@ import { TEMPLATE_REPO } from "../src/config";
 import type { DeploymentFact, Facts, IssueFact, PastPrFact, PrFact, RunFact } from "../src/facts";
 import type { DismissEntry } from "../src/model/dismiss";
 import { buildModel } from "../src/model/index";
+import { deepFreeze } from "./deep-freeze";
 import {
   sweep1116Context as context,
   SWEEP_1116_NOW as sweep,
@@ -151,8 +152,8 @@ function project(
   };
 }
 
-/** Search's hand-built sweep with no edit, projected once; no test writes to it. */
-const unedited = project(handBuilt().facts);
+/** Search's hand-built sweep with no edit, projected once and frozen, so no test can write to it. */
+const unedited = deepFreeze(project(deepFreeze(handBuilt().facts)));
 
 /** A projected sweep's fleet, with the lines and reads given in place of its own. */
 const fleetFrom = (
@@ -210,6 +211,7 @@ test("stations and doors partition open pull request identities", () => {
     title: release.title,
     age: "0s",
   });
+  expect(home.next).toBeUndefined();
 });
 
 test("a failed or capped open-PR listing keeps counts unread, but cut checks still leave a known PR", () => {
