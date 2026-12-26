@@ -411,6 +411,16 @@ describe("a stopped branch start", () => {
       { name, ...(signal ? { signal } : {}) },
     );
   const missing = (path: string) => expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+  /** Waits in the repository's queue for what a stopped start left running. */
+  const settled = async () => getClone(await service.prepareAsking(scope));
+  const rows = () => db.prepare("SELECT thread_id FROM thread_workspaces").all();
+  const gate = () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { held, release: () => release() };
+  };
 
   beforeEach(async () => {
     await writeFile(join(seed, ".gitattributes"), "crlf.txt text eol=crlf\n");
@@ -451,6 +461,7 @@ describe("a stopped branch start", () => {
           return adding;
         });
       expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+      await settled();
       await missing(folder("t1"));
       await missing(entry("t1"));
       expect(await fixtureGit(clone, "branch", "--list", "spi/*")).toBe("");
@@ -637,6 +648,7 @@ describe("a stopped branch start", () => {
       });
       try {
         expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+        await settled();
         expect(kept).toHaveBeenCalledOnce();
       } finally {
         kept.mockRestore();
@@ -664,11 +676,196 @@ describe("a stopped branch start", () => {
     });
     try {
       expect(await land("t1", stop.signal)).toMatchObject({ ok: false });
+      await settled();
     } finally {
       kept.mockRestore();
     }
     expect(await land("t1")).toMatchObject({ ok: true, landsIn: { branch: `${branch}-t1` } });
     expect(await fixtureGit(clone, "rev-parse", branch)).toBe(head);
+    expect(await fixtureGit(folder("t1"), "rev-parse", "HEAD")).toBe(head);
+  }, 60_000);
+
+  it.each<[string, "createBranch" | "addBranchWorktree" | "head", boolean]>([
+    ["a branch is made", "createBranch", true],
+    ["a branch name fails", "createBranch", false],
+    ["a worktree is added", "addBranchWorktree", true],
+    ["a worktree fails to be added", "addBranchWorktree", false],
+    ["its commit is read", "head", true],
+  ])(
+    "stops at once while %s, and undoes it before the next thread starts",
+    async (_label, step, works) => {
+      const calls = (["createBranch", "addBranchWorktree"] as const).map((name) =>
+        vi.spyOn(git, name),
+      );
+      const [reached, end] = [gate(), gate()];
+      const run = git[step].bind(git) as (...args: unknown[]) => Promise<ExecResult<never>>;
+      vi.spyOn(git, step).mockImplementationOnce(async (...args: unknown[]) => {
+        const result = works
+          ? await run(...args)
+          : { ok: false as const, error: "Late failure.", code: 1 };
+        reached.release();
+        await end.held;
+        return result;
+      });
+      const kept = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stop = new AbortController();
+      const log: string[] = [];
+      const drop = git.deleteBranch.bind(git);
+      vi.spyOn(git, "deleteBranch").mockImplementation(async (...args) => {
+        const dropped = await drop(...args);
+        log.push("undone");
+        return dropped;
+      });
+      try {
+        const stopped = land("t1", stop.signal);
+        await reached.held;
+        const next = service.land(
+          db,
+          scope,
+          "t2",
+          { target: "fork-main" },
+          { name, onPrepare: ({ phase }) => log.push(phase) },
+        );
+        stop.abort();
+        expect(await stopped).toEqual({ ok: false, error: "Command aborted." });
+        expect(log).toEqual([]);
+        const begun = calls.map((call) => call.mock.calls.length);
+        end.release();
+        expect(await next).toMatchObject({ ok: true, landsIn: { branch } });
+        const undone = step === "createBranch" && !works ? [] : ["undone"];
+        expect(log).toEqual([...undone, "started", "finished"]);
+        // The next thread's own branch and worktree, and nothing more for the stopped one.
+        expect(calls.map((call) => call.mock.calls.length)).toEqual(begun.map((n) => n + 1));
+        expect(kept).not.toHaveBeenCalled();
+      } finally {
+        end.release();
+        kept.mockRestore();
+      }
+      await missing(folder("t1"));
+      await missing(entry("t1"));
+      expect(rows()).toEqual([{ thread_id: "t2" }]);
+    },
+    60_000,
+  );
+
+  it("returns the landing whole when the stop comes with its row", async () => {
+    const stop = new AbortController();
+    service.keepWorktree(db, "t1");
+    db.function("stop", () => {
+      stop.abort();
+      return null;
+    });
+    db.exec("CREATE TRIGGER stopping AFTER INSERT ON thread_workspaces BEGIN SELECT stop(); END");
+    const landed = await land("t1", stop.signal);
+    expect(stop.signal.aborted).toBe(true);
+    expect(landed).toMatchObject({ ok: true, landsIn: { branch, worktree: folder("t1") } });
+    expect(rows()).toEqual([{ thread_id: "t1" }]);
+    expect(await files(folder("t1"))).toHaveProperty([join(folder("t1"), "answer.txt")]);
+  }, 60_000);
+
+  /** Another operation's worktree at a thread's folder, on no branch. */
+  const detached = (id: string) =>
+    fixtureGit(clone, "worktree", "add", "--detach", folder(id), "refs/remotes/origin/main");
+  const foreign = async (id: string) => {
+    await detached(id);
+    await commitIn(id);
+  };
+
+  it.each<[string, (id: string) => Promise<unknown>, boolean]>([
+    ["came first", foreign, false],
+    [
+      "came after its own add failed, on the branch it made",
+      (id) => fixtureGit(clone, "worktree", "add", folder(id), branch),
+      true,
+    ],
+  ])(
+    "leaves a worktree it did not add when one %s",
+    async (_label, change, onBranch) => {
+      const add = git.addBranchWorktree.bind(git);
+      let before: unknown;
+      vi.spyOn(git, "addBranchWorktree").mockImplementationOnce(async (...args) => {
+        const failed = { ok: false as const, error: "Git failed.", code: 128 };
+        await change("t1");
+        const result = onBranch ? failed : await add(...args);
+        before = await files(folder("t1"), entry("t1"));
+        return result;
+      });
+      const landed = await land("t1");
+      expect(landed).toMatchObject({
+        ok: false,
+        error: onBranch ? "Git failed." : expect.stringContaining("already exists"),
+      });
+      expect(await files(folder("t1"), entry("t1"))).toEqual(before);
+      expect((await refs(branch)) !== "").toBe(onBranch);
+      expect(await land("t1")).toMatchObject({ ok: true });
+      expect(await files(folder("t1"), entry("t1"))).toEqual(before);
+    },
+    60_000,
+  );
+
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ["holding a commit", foreign],
+    ["at the same commit", detached],
+  ])(
+    "leaves a worktree %s that took its own's place while its undo waited",
+    async (_label, change) => {
+      const landed = await land("t1");
+      if (!landed.ok) throw new Error(landed.error);
+      const [reached, end] = [gate(), gate()];
+      const fetch = git.fetch.bind(git);
+      vi.spyOn(git, "fetch").mockImplementationOnce(async (...args) => {
+        reached.release();
+        await end.held;
+        return fetch(...args);
+      });
+      const other = service.prepareAsking(scope);
+      await reached.held;
+      const undone = landed.undo?.();
+      await fixtureGit(clone, "worktree", "remove", folder("t1"));
+      await change("t1");
+      const before = await files(folder("t1"), entry("t1"));
+      end.release();
+      await undone;
+      getClone(await other);
+      expect(await files(folder("t1"), entry("t1"))).toEqual(before);
+      expect(await refs(branch)).toBe("");
+    },
+    60_000,
+  );
+
+  it("neither deletes nor creates a branch through a symbolic ref", async () => {
+    const point = (held: string, to: string) =>
+      fixtureGit(clone, "symbolic-ref", `refs/heads/${held}`, `refs/heads/${to}`);
+    const pointsAt = (held: string) => fixtureGit(clone, "symbolic-ref", `refs/heads/${held}`);
+    const base = await fixtureGit(clone, "rev-parse", "refs/remotes/origin/main");
+    await fixtureGit(clone, "branch", "work/other", base);
+    const kept = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const stop = new AbortController();
+      const create = git.createBranch.bind(git);
+      vi.spyOn(git, "createBranch").mockImplementationOnce(async (...args) => {
+        const created = await create(...args);
+        await point(branch, "work/other");
+        stop.abort();
+        return created;
+      });
+      expect(await land("t1", stop.signal)).toEqual({ ok: false, error: "Command aborted." });
+      await settled();
+      expect(await pointsAt(branch)).toBe("refs/heads/work/other");
+      expect(await refs("work/other")).toBe(`refs/heads/work/other ${base}`);
+
+      expect(await land("t2")).toMatchObject({ ok: true, landsIn: { branch: `${branch}-t2` } });
+      await point(`${branch}-t2`, "work/other");
+      await service.rollbackLanding(db, "t2");
+      expect(await pointsAt(`${branch}-t2`)).toBe("refs/heads/work/other");
+      expect(await refs("work/other")).toBe(`refs/heads/work/other ${base}`);
+      expect(kept).toHaveBeenCalledTimes(2);
+    } finally {
+      kept.mockRestore();
+    }
+    await point("spi/ahead", "work/none");
+    expect(await git.createBranch(clone, "spi/ahead", base)).toMatchObject({ ok: false });
+    expect(await refs("work/none")).toBe("");
   }, 60_000);
 
   it("steps past a branch whose lock a killed Git left", async () => {
@@ -724,6 +921,7 @@ describe("a stopped branch start", () => {
           ok: false,
           error: "Command aborted.",
         });
+        await settled();
         await missing(folder("t1"));
         expect(await refs(request.branch)).toBe(before);
 
@@ -817,9 +1015,7 @@ describe("a stopped branch start", () => {
         await missing(folder("t1"));
         await missing(entry("t1"));
         expect(await refs(request.branch)).toBe("");
-        expect(db.prepare("SELECT thread_id FROM thread_workspaces").all()).toEqual([
-          { thread_id: "t2" },
-        ]);
+        expect(rows()).toEqual([{ thread_id: "t2" }]);
       },
       60_000,
     );

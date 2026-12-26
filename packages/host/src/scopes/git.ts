@@ -81,6 +81,7 @@ export type WorktreeTarget = Required<GitTarget>;
 
 export interface RecordedWorktree {
   readonly path: string;
+  readonly head?: string;
   readonly branch?: string;
 }
 
@@ -1026,7 +1027,7 @@ export class PrivilegedGit {
     );
   }
 
-  /** Every worktree Git has recorded for a managed clone, with the branch it has checked out. */
+  /** Every worktree Git has recorded for a managed clone, with its commit and the branch it has out. */
   async worktrees(clone: string): Promise<ExecResult<RecordedWorktree[]>> {
     const listed = await this.#run({ clone }, ["worktree", "list", "--porcelain", "-z"], {});
     if (!listed.ok) return listed;
@@ -1035,8 +1036,10 @@ export class PrivilegedGit {
       const value = (name: string) =>
         lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1);
       const path = value("worktree");
+      const head = value("HEAD");
       const branch = value("branch")?.replace(/^refs\/heads\//u, "");
-      return path === undefined ? [] : [{ path, ...(branch === undefined ? {} : { branch }) }];
+      if (path === undefined) return [];
+      return [{ path, ...(head ? { head } : {}), ...(branch === undefined ? {} : { branch }) }];
     });
     return { ...listed, data };
   }
@@ -1044,7 +1047,7 @@ export class PrivilegedGit {
   /** Creates a local branch; Git refuses a name that a ref or a ref's lock already holds. */
   async createBranch(clone: string, branch: string, commit: string): Promise<ExecResult<string>> {
     const ref = `refs/heads/${branchName(branch)}`;
-    return this.#run({ clone }, ["update-ref", ref, objectId(commit), ""], {});
+    return this.#run({ clone }, ["update-ref", "--no-deref", ref, objectId(commit), ""], {});
   }
 
   /** Adds a managed worktree on an existing branch. */
@@ -1076,13 +1079,13 @@ export class PrivilegedGit {
     );
   }
 
-  /** Drops a managed clone's local branch, only while it is where it was last read. */
+  /** Drops a managed clone's local branch, only while it is where it was last read and no link. */
   async deleteBranch(clone: string, branch: string, head: string): Promise<ExecResult<string>> {
-    return this.#run(
-      { clone },
-      ["update-ref", "-d", `refs/heads/${branchName(branch)}`, revision(head)],
-      {},
-    );
+    const ref = `refs/heads/${branchName(branch)}`;
+    const link = await this.#run({ clone }, ["symbolic-ref", "--quiet", ref], {});
+    if (link.ok) return { ok: false, error: `Branch ${branch} is a symbolic ref.`, code: 1 };
+    if (link.code !== 1) return link;
+    return this.#run({ clone }, ["update-ref", "--no-deref", "-d", ref, revision(head)], {});
   }
 
   /** Includes ignored and untracked entries, for the operator's delete confirmation. */

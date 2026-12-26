@@ -75,6 +75,13 @@ interface PrepareOptions {
  */
 type ChangeClone = <T>(change: () => Promise<T>) => Promise<T>;
 
+interface BranchStart {
+  readonly clone: string;
+  readonly commit: string;
+  readonly recorded: readonly RecordedWorktree[];
+  readonly signal: AbortSignal | undefined;
+}
+
 interface LandOptions extends PrepareOptions {
   /** Words the branch is named from; the thread's id names it when they give no free name. */
   readonly name?: string | undefined;
@@ -106,7 +113,8 @@ async function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined
   if (!signal) return work;
   let stop = () => {};
   const stopped = new Promise<never>((_, reject) => {
-    stop = () => reject(new Error("Command aborted."));
+    // One step late, so that work ending in the stop's own step still gives its result.
+    stop = () => queueMicrotask(() => reject(new Error("Command aborted.")));
   });
   signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) stop();
@@ -338,70 +346,66 @@ export class ScopeWorkspaces {
     const commit = check(base).trim();
     if (request.target === "request" && commit !== request.head)
       return { ok: false, error: "The fetched request head does not match the observed head." };
-    const recorded = check(await this.git.worktrees(clone));
-    const target = await this.freeWorktree(db, clone, threadId, recorded);
-    throwIfStopped(options.signal);
-    // From here a stop waits, so that what this start made is taken back before the turn passes on.
-    const { branch, made } =
-      request.target === "request"
-        ? await this.requestBranch(db, repository, clone, request.branch, commit, recorded)
-        : await this.newBranch(db, repository, clone, threadId, options.name, commit, recorded);
-    const undo = () => this.undoStart(db, target, made ? { branch, commit } : undefined);
-    let head: string;
-    try {
-      throwIfStopped(options.signal);
-      check(await this.git.addBranchWorktree(clone, target.worktree.id, branch));
-      head = check(await this.git.head(target, options)).trim();
-      db.prepare(
-        `INSERT INTO thread_workspaces
+    return change(async () => {
+      const recorded = check(await this.git.worktrees(clone));
+      const target = await this.freeWorktree(db, clone, threadId, recorded);
+      const start = { clone, commit, recorded, signal: options.signal };
+      const { branch, made } =
+        request.target === "request"
+          ? await this.requestBranch(db, repository, request.branch, start)
+          : await this.newBranch(db, repository, threadId, options.name, start);
+      let added = false;
+      const undo = () => this.undoStart(db, target, { branch, commit, made, added });
+      let head: string;
+      try {
+        throwIfStopped(options.signal);
+        check(await this.git.addBranchWorktree(clone, target.worktree.id, branch));
+        added = true;
+        head = check(await this.git.head(target, options)).trim();
+        // The last stop that counts: once the row is written, the landing is returned.
+        throwIfStopped(options.signal);
+        db.prepare(
+          `INSERT INTO thread_workspaces
              (thread_id, repository, clone_path, path, worktree_id, branch, base_ref, head_sha, target, source_repository, source_branch, created_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        threadId,
-        repository,
-        clone,
-        target.worktree.cwd,
-        target.worktree.id,
-        branch,
-        baseRef,
-        head,
-        request.target,
-        sourceRepository ?? null,
-        sourceBranch ?? null,
-        Date.now(),
-      );
-    } catch (error) {
-      await undo();
-      return { ok: false, error: this.databaseError(db, repository, branch, error) };
-    }
-    const landed: ThreadLanding =
-      request.target === "request"
-        ? {
-            target: request.target,
-            branch,
-            baseRef,
-            worktree: target.worktree.cwd,
-            head,
-            forge: request.forge,
-            repository: request.repository,
-            requestNumber: request.requestNumber,
-            sourceBranch: request.branch,
-          }
-        : {
-            target: request.target,
-            branch,
-            baseRef,
-            worktree: target.worktree.cwd,
-            head,
-          };
-    return {
-      ok: true,
-      landsIn: landed,
-      undo: async () => {
-        db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
-        await this.inTurn(scope, undefined, undo);
-      },
-    };
+        ).run(
+          threadId,
+          repository,
+          clone,
+          target.worktree.cwd,
+          target.worktree.id,
+          branch,
+          baseRef,
+          head,
+          request.target,
+          sourceRepository ?? null,
+          sourceBranch ?? null,
+          Date.now(),
+        );
+      } catch (error) {
+        await undo();
+        return { ok: false, error: this.databaseError(db, repository, branch, error) };
+      }
+      const landed = { branch, baseRef, worktree: target.worktree.cwd, head };
+      return {
+        ok: true,
+        landsIn:
+          request.target === "request"
+            ? {
+                ...landed,
+                target: request.target,
+                forge: request.forge,
+                repository: request.repository,
+                requestNumber: request.requestNumber,
+                sourceBranch: request.branch,
+              }
+            : { ...landed, target: request.target },
+        undo: async () => {
+          db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
+          await this.inTurn(scope, undefined, undo);
+        },
+      };
+    });
   }
 
   /** A worktree nothing holds: no row, no folder and no entry in Git. */
@@ -433,11 +437,9 @@ export class ScopeWorkspaces {
   private async newBranch(
     db: DatabaseSync,
     repository: string,
-    clone: string,
     threadId: string,
     name: string | undefined,
-    commit: string,
-    recorded: readonly RecordedWorktree[],
+    { clone, commit, recorded, signal }: BranchStart,
   ): Promise<{ branch: string; made: true }> {
     const slug = branchSlug(name);
     const own = `spi/${threadId}`;
@@ -450,6 +452,7 @@ export class ScopeWorkspaces {
       if (held || recorded.some((worktree) => worktree.branch === branch)) continue;
       const published = await this.git.resolveRef({ clone }, `refs/remotes/origin/${branch}`);
       if (!noSuchRef(published)) continue;
+      throwIfStopped(signal);
       const created = await this.git.createBranch(clone, branch, commit);
       if (created.ok) return { branch, made: true };
       error = created.error;
@@ -461,35 +464,49 @@ export class ScopeWorkspaces {
   private async requestBranch(
     db: DatabaseSync,
     repository: string,
-    clone: string,
     branch: string,
-    commit: string,
-    recorded: readonly RecordedWorktree[],
+    { clone, commit, recorded, signal }: BranchStart,
   ): Promise<{ branch: string; made: boolean }> {
     const holder = this.branchHolder(db, repository, branch);
     if (holder) throw new Error(holder);
     const worktree = recorded.find((entry) => entry.branch === branch);
     if (worktree) throw new Error(`Branch ${branch} is already checked out in ${worktree.path}.`);
     const existing = await this.git.resolveRef({ clone }, `refs/heads/${branch}`);
-    if (noSuchRef(existing)) check(await this.git.createBranch(clone, branch, commit));
-    else if (check(existing).trim() !== commit)
+    if (noSuchRef(existing)) {
+      throwIfStopped(signal);
+      check(await this.git.createBranch(clone, branch, commit));
+    } else if (check(existing).trim() !== commit)
       throw new Error(`Branch ${branch} no longer points at the observed request head.`);
     return { branch, made: !existing.ok };
   }
 
-  /** Removes what one start made. What a row names or Git refuses stays; the next start avoids it. */
+  /**
+   * Removes what one start made, while Git still has it as that start left it. The rest stays, and
+   * the next start goes round it.
+   */
   private async undoStart(
     db: DatabaseSync,
     target: WorktreeTarget,
-    made: { readonly branch: string; readonly commit: string } | undefined,
+    start: {
+      readonly branch: string;
+      readonly commit: string;
+      readonly made: boolean;
+      readonly added: boolean;
+    },
   ): Promise<void> {
     const { clone, worktree } = target;
     try {
-      if (this.namesPath(db, worktree.cwd)) throw new Error("A thread names the worktree.");
-      if (await exists(worktree.cwd)) check(await this.git.rollbackWorktree(target, false));
+      const own = check(await this.git.worktrees(clone)).some(
+        ({ path, branch, head }) =>
+          !relative(path, worktree.cwd) && branch === start.branch && head === start.commit,
+      );
+      if (start.added && own) {
+        if (this.namesPath(db, worktree.cwd)) throw new Error("A thread names the worktree.");
+        check(await this.git.rollbackWorktree(target, false));
+      }
       const recorded = check(await this.git.worktrees(clone));
-      if (made && !recorded.some(({ branch }) => branch === made.branch))
-        check(await this.git.deleteBranch(clone, made.branch, made.commit));
+      if (start.made && !recorded.some(({ branch }) => branch === start.branch))
+        check(await this.git.deleteBranch(clone, start.branch, start.commit));
     } catch {
       console.error("What a stopped start made was kept.");
     }
