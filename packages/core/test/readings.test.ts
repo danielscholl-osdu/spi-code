@@ -299,6 +299,9 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
   it("reads entitlements in well under 150 words with a release review", () => {
     const reading = service("entitlements");
     if (!reading) throw new Error("no entitlements reading");
+    const words = readingText(reading).reduce((sum, line) => sum + wordCount(line), 0);
+    expect(words).toBeGreaterThanOrEqual(60);
+    expect(words).toBeLessThanOrEqual(150);
     expect(reading.headline).toBe("Cascade stopped on a merge conflict.");
     expect(reading.tiles.map((tile) => tile.label)).toEqual(["Upstream", "Line", "Release review"]);
     expect(reading.items[0]).toMatchObject({ rung: 0, group: "Stopped" });
@@ -322,7 +325,9 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
   it("shows only service-local items, leaving fleet aggregates to Today", () => {
     for (const id of services) {
       const reading = service(id);
-      for (const item of reading?.items ?? []) expect(item.scope, id).toBe(id);
+      if (!reading) throw new Error(`no reading for ${id}`);
+      for (const item of reading.items) expect(item.scope, id).toBe(id);
+      expect(readingText(reading).join(" "), id).not.toMatch(/12 forks/);
     }
   });
 

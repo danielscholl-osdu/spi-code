@@ -467,7 +467,7 @@ it("sends the closed row shape and a Today member id, with shared changes only",
           link: { kind: "mr", label: "!1252", url: "https://gitlab.example/merge_requests/1252" },
           deadline: { at, reason: "Queue deadline" },
           status: [
-            { count: exact(1), word: "running", tone: "ok", title: "hover" },
+            { count: exact(1), word: "running", tone: "ok", title: "hover", member: lead.id },
             { count: { n: 3, atLeast: true }, word: "waiting" },
           ],
           gaps: [
@@ -1716,8 +1716,7 @@ const githubUnread = {
 };
 
 function realSweep(input = projected([]), ctx = context) {
-  const saved = { ...input, releases: { ...input.releases, records: [] } };
-  const sweep = latestSweep(() => saved, { ctx, appData: base.appData })();
+  const sweep = latestSweep(() => input, { ctx, appData: base.appData })();
   if (!sweep) throw new Error("Fixture sweep is missing");
   return sweep;
 }

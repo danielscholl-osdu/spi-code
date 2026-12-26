@@ -445,6 +445,7 @@ describe("the timeline", () => {
       rollout: { head: { sha: head.sha }, target: { sha: head.sha, at: "", label: "", url: "" } },
     });
     const nodes = required(built.timeline).nodes;
+    expect(nodes.length).toBeLessThanOrEqual(8);
     expect(nodes.map(({ kind, label }) => `${kind}:${label}`)).toEqual([
       "release:v1.5.0",
       "fold:5 commits",

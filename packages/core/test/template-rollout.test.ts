@@ -862,6 +862,7 @@ describe("template rollout move", () => {
 
   test.each([
     ["review", 1, { n: 1, word: "to review" }],
+    ["one review alone", 1, { n: 0, word: "waiting" }],
     ["stopped", 1, { n: 1, word: "blocked" }],
     ["held", 4, { n: 0, word: "held" }],
   ] as const)("briefing rollout Status matches the Template move for %s", (state, n, status) => {
@@ -871,10 +872,10 @@ describe("template rollout move", () => {
         merged(facts, service);
       }
     }
-    if (state === "review") {
+    if (state === "review" || state === "one review alone") {
       ready(facts, "legal");
       templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
-      draftReviewPeer(facts);
+      if (state === "review") draftReviewPeer(facts);
     } else if (state === "stopped") {
       merged(facts, "legal", { conclusion: "failure", jobs: [job([])] }, 45);
     }
