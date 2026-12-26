@@ -173,7 +173,6 @@ export async function readUpstreamPins(
         ...(headRecord.failure ? { failure: headRecord.failure } : {}),
         ...(headRecord.retainedFrom ? { retainedFrom: headRecord.retainedFrom } : {}) }
       : { ...known.record, observedAt: ctx.clock.now().toISOString() };
-    state.upstreamPoms[key] = { ...known, record };
     return { pins: known.value, reads: [record] };
   }
   const path = `projects/${encodeURIComponent(project)}/repository/files/pom.xml?ref=${encodeURIComponent(head)}`;

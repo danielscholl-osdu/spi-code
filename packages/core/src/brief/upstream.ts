@@ -3,6 +3,8 @@
 
 import type { CoreContext } from "../context.js";
 import type { DetectedCampaign } from "../model/campaigns.js";
+import { CASCADE_MONITOR } from "../model/cascade-monitor.js";
+import { laneWait } from "../model/lanes.js";
 import type { CellTone } from "../model/rollout.js";
 import {
   planStep,
@@ -270,7 +272,7 @@ function stepTitle(u: UpstreamModel, step: ReturnType<typeof planStep>): string 
       return u.reviews.length > 0
         ? `Review ${names(u.reviews.map((f) => f.service))} on GitHub`
         : u.startWaits.length > 0
-          ? `Wait for a lane: ${names(u.startWaits.map((f) => f.service))} ${u.startWaits.length === 1 ? "is" : "are"} ready`
+          ? `${u.lanes.unread ? cap(laneWait(u.lanes)) : "Wait for a lane"}: ${names(u.startWaits.map((f) => f.service))} ${u.startWaits.length === 1 ? "is" : "are"} ready`
           : "Nothing waits on you";
   }
 }
@@ -287,7 +289,7 @@ export function stepWhy(
   const at = stamp(u.schedule.upstream, now, context);
   switch (step.kind) {
     case "start":
-      return `${step.forks.length === 1 ? "Its sync PR is" : "Their sync PRs are"} green. Merging starts the cascade at once; ${voice.name} dispatches it with the tracking issue instead of waiting up to 6 hours for the monitor.`;
+      return `${step.forks.length === 1 ? "Its sync PR is" : "Their sync PRs are"} green. Merging starts the cascade at once; ${voice.name} dispatches it with the tracking issue instead of waiting for the ${CASCADE_MONITOR.every} monitor.`;
     case "dispatch":
       return "The sync PR merged and no cascade ran. Nothing moves until the cascade runs.";
     case "prepare":
@@ -343,6 +345,11 @@ function planCard(u: UpstreamModel): UpstreamView["plan"] {
   };
 }
 
+/** What the next Sync Upstream run does with sync PRs already open. */
+export function updatesInPlace(n: number): string {
+  return `${plural(n, "prepared PR")} ${n === 1 ? "updates" : "update"} in place.`;
+}
+
 function scheduleCard(u: UpstreamModel, now: Date, voice: Voice, context?: Pick<CoreContext, "timeStyle">): UpstreamView["schedule"] {
   const at = stamp(u.schedule.upstream, now, context);
   if (!at) return undefined;
@@ -356,7 +363,7 @@ function scheduleCard(u: UpstreamModel, now: Date, voice: Voice, context?: Pick<
   }
   const text =
     parts.length > 0
-      ? `${parts.join(" ")}. They wait for you; ${voice.name} adopts them into the plan.${s.updates.length > 0 ? ` ${plural(s.updates.length, "prepared PR")} update in place.` : ""}`
+      ? `${parts.join(" ")}. They wait for you; ${voice.name} adopts them into the plan.${s.updates.length > 0 ? ` ${updatesInPlace(s.updates.length)}` : ""}`
       : s.updates.length > 0
         ? `Sync Upstream updates ${plural(s.updates.length, "prepared PR")} in place.`
         : "Sync Upstream has nothing queued.";

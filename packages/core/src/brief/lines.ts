@@ -886,7 +886,8 @@ export function todayProjection(
       members.length === 1 && (line.what === "Sync PRs" || line.what === "Integration PRs")
         ? line.what.slice(0, -1)
         : line.what;
-    if (line.subject.match(/^\d+ forks$/)) line.subject = plural(members.length, "fork");
+    if (line.subject.match(/^\d+ forks$/) && members.every(({ id }) => id !== "rollout"))
+      line.subject = plural(members.length, "fork");
     return [
       {
         ...line,

@@ -12,6 +12,7 @@ import { buildModel, type Model } from "../../src/model/index.js";
 import { parseRollout } from "../../src/rollout.js";
 import { RIB_VOICE } from "../../src/voice.js";
 import {
+  cascading,
   planReadyFacts,
   UPSTREAM_NOW,
   UPSTREAM_SERVICES,
@@ -57,10 +58,10 @@ const states: Record<string, { facts: () => Facts; opts?: UpstreamBoardOptions }
 // Captured from the pinned rib's upstreamForkBoard for every fork, in fork order, from identical Facts.
 const hashes: Record<string, string> = {
   "plan-ready": "7e5fb4a8fca5d51f5c5691c5804dda350a470e40f0ffd4fc8debea7587930bff",
-  "pilot-cascade": "e9126d1c1150de43418b17a3ae8b1bb585a154a9a02e463ef22a3c4d706f839b",
-  "wave-gates": "d1387012add5b904f7db38f05aa19dd53561c7515798ddcb878a76c9a06ed257",
-  "fork-stopped": "cd83ea533d129fd55d8deb0a3d366d2c2ab1923bbb9834a8c41edd0e4562649a",
-  "same-cause": "bf1bc3af7041a14632a25bb14ec579dedd51ee5a0f245796c1e703dde89aabb0",
+  "pilot-cascade": "f9ec3898760311f9690687f44fac2bb6e774e3794a4f324685c39de648d1b9be",
+  "wave-gates": "051ace78206c799bb06c0ba246b079da7337bd55d3b2f64ef45c016f83ede2fd",
+  "fork-stopped": "6ac9bd98e0c519165014208e480c9f30df93ef18c7c984935f683545457a3a69",
+  "same-cause": "2f36bd237b1f73a23b1d660b1dcdd2fbd4934c0aeb55f4912e616c2805b132d6",
   "env-held": "02f8d1a065c9a45fd289980cefbf81e1e5b33d2b8258e8a35d56ba56b1bc29d3",
   "upstream-unread": "9efb0aeeed2e8a6d7ffc4da8485180833f98d2ec1cedb9b0d3fc0a2d16517bd7",
   "current-and-unread": "cc8f7545a67d08849483f86caa93474e5b0da3b24013bdeb1ed237bc776749f8",
@@ -124,6 +125,22 @@ describe("pinned rib upstream-fork parity", () => {
         },
       ],
     });
+  });
+
+  test("a merged sync PR with no cascade names the hourly monitor", () => {
+    const facts = waveFacts();
+    cascading(facts, "file");
+    const file = "Azure/osdu-spi-file";
+    const runs = facts.runs.data?.[file];
+    const tracking = facts.github.data?.repos[file]?.issues.find((i) =>
+      i.labels.includes("cascade-active"),
+    );
+    if (!runs || !tracking) throw new Error("fixture has a file cascade");
+    runs.cascade = [];
+    tracking.labels = ["upstream-sync"];
+    expect(JSON.stringify(inspectUpstreamFork(modelOf(facts), "file", UPSTREAM_NOW))).toContain(
+      "The hourly monitor would dispatch it; this runs it now.",
+    );
   });
 
   test("current and unread forks read as such", () => {

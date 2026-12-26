@@ -231,6 +231,11 @@ test("cached pins carry the head read's retained evidence rather than making a s
     retainedFrom: START,
     failure: "head unread",
   });
+  // The branch head stays unread for another sweep, then answers with the same commit.
+  await readUpstreamPins(h.glab, "upstream/one", "head", state, h.ctx, head);
+  const { failure: _failure, retainedFrom: _from, ...read } = head;
+  const after = await readUpstreamPins(h.glab, "upstream/one", "head", state, h.ctx, read);
+  expect(after.reads[0]).not.toHaveProperty("failure");
   expect(h.calls).toHaveLength(1);
 });
 

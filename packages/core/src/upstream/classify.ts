@@ -15,7 +15,6 @@ import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "@s
 import { diffRead, openRead, queueRead, runsRead, type SourceRead, sourceRead } from "./source-read.js";
 
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;
-export const MR_LIST = mergeRequestListObject("master");
 
 export type Readiness = "draft" | "quiet" | "not read" | "in conflict" | "near merge" | "in review";
 /** What the next sync does with a change; "not read" when its diff or the fork's filter was not. */

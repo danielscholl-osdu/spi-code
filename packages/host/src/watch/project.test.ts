@@ -36,7 +36,12 @@ function settingsReach(briefing: unknown): unknown {
       "1 alert in SPI-owned shipped code at repository settings, found by Scorecard.",
       "1 alert in SPI-owned repository settings, found by Scorecard.",
     )
-    .replaceAll("SPI · shipped · repository settings", "SPI · repository settings");
+    .replaceAll("SPI · shipped · repository settings", "SPI · repository settings")
+    // SPI Code counts an open sync PR as updated, not opened.
+    .replace(
+      "Upstream sync at 10-22 00:00 opens 1 PR (entitlements halts instead) that share these lanes.",
+      "Upstream sync at 10-22 00:00 opens no PR (entitlements halts instead). 1 prepared PR updates in place.",
+    );
   const out = JSON.parse(text);
   const fact = out.repositories.facts.find(
     (f: { label: string }) => f.label === "Code scanning · ours",

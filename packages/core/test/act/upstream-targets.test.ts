@@ -114,7 +114,7 @@ describe("upstream target buttons", () => {
       subject: "2",
       label: "Type 2: the number of sync PRs this merges",
       body: [
-        `Merges file #${file.number} and workflow #${workflow.number} into fork_upstream with a merge commit, then dispatches Cascade Integration with each tracking issue at once instead of waiting up to 6 hours for the monitor. The cascade merges main and upstream into fork_integration and builds core and azure on GitHub runners. A green one opens a Sync to Main PR that borrows a lane, and its push to main borrows another. Lanes are shared with the template rollout: 1 of 5 in flight (schema), 2 cascades claiming one. A press only tops up to 5. file starts only after storage is on main (dependency). workflow starts only after storage and indexer are on main. Wave first.`,
+        `Merges file #${file.number} and workflow #${workflow.number} into fork_upstream with a merge commit, then dispatches Cascade Integration with each tracking issue at once instead of waiting for the hourly monitor. The cascade merges main and upstream into fork_integration and builds core and azure on GitHub runners. A green one opens a Sync to Main PR that borrows a lane, and its push to main borrows another. Lanes are shared with the template rollout: 1 of 5 in flight (schema), 2 cascades claiming one. A press only tops up to 5. file starts only after storage is on main (dependency). workflow starts only after storage and indexer are on main. Wave first.`,
         `Calls: ${command}; gh pr merge ${workflow.number} -R Azure/osdu-spi-workflow --merge && gh workflow run cascade.yml -R Azure/osdu-spi-workflow -f issue_number=${workflow.issue}.`,
         recheck,
       ].join("\n\n"),

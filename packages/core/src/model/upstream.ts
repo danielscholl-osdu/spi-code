@@ -15,7 +15,7 @@ import type {
 import type { OrderRule } from "../rollout.js";
 import { type DetectedCampaign, toolchainCampaigns } from "./campaigns.js";
 import { latestChecks, prVerdict } from "./checks.js";
-import { type LaneLoad, laneRoom } from "./lanes.js";
+import { type LaneLoad, laneRoom, laneWait } from "./lanes.js";
 import type { LineModel } from "./lines.js";
 import { type RadarModel, toolchainValues, type Verdict } from "./radar.js";
 import type { Cell, CellTone } from "./rollout.js";
@@ -695,15 +695,12 @@ export function buildUpstream(input: {
   const claims = (lanes.claims ?? []).length;
   // A green cascade opens a Sync to Main that borrows a lane, so every cascade press shares the room.
   let room = laneRoom(lanes);
-  const laneWait = lanes.unread
-    ? `lanes unknown until ${lanes.unread} are read`
-    : "waits for a lane";
   const fits = (f: UpFork): boolean => {
     if (room > 0) {
       room--;
       return true;
     }
-    f.planWait = laneWait;
+    f.planWait = laneWait(lanes);
     return false;
   };
   const dispatches = forks.filter((f) => f.verb === "dispatch" && !f.wait).filter(fits);

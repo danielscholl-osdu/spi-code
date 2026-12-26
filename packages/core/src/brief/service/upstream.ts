@@ -4,8 +4,9 @@
 import type { ServiceRow, ServiceSection, ServiceView, UpstreamGap } from "@spi-code/contracts";
 import { GITLAB_HOST } from "../../config.js";
 import { plainText } from "../../readings/index.js";
-import { count, distinct, gapOf, MR_LIST, newestFirst, type Readiness, type UpstreamMember } from "../../upstream/classify.js";
+import { count, distinct, gapOf, newestFirst, type Readiness, type UpstreamMember } from "../../upstream/classify.js";
 import { EFFECTS, SHOWN } from "../../upstream/open.js";
+import { isMergeRequestListObject } from "../../upstream/branch.js";
 import { queuedGroups } from "../../upstream/queued-opened.js";
 import { rangeGroups } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
@@ -210,7 +211,7 @@ function openSection(input: ViewInput): TabSection | undefined {
   const kept = rowsOf(members.filter(({ read }) => !read));
   const whole = at.read.list === "read";
   if (whole && !rows.length) return undefined;
-  const { at: from } = readOf(facts.radar, reads.radar, ({ source, object }) => source === upstream && object === MR_LIST, true);
+  const { at: from } = readOf(facts.radar, reads.radar, ({ source, object }) => source === upstream && isMergeRequestListObject(object), true);
   return {
     id: "open", label: "Open upstream", rows,
     ...(whole || kept.length ? {} : { gap: gapOf(fork, "list").text }),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { CoreContext } from "../context.js";
-import { type LaneLoad, laneRoom } from "../model/lanes.js";
+import { type LaneLoad, laneRoom, laneWait } from "../model/lanes.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import {
   planStep,
@@ -130,19 +130,21 @@ export function planActions(
   }
   if (!primary) {
     const why =
-      u.startWaits.length > 0
-        ? `${services(u.startWaits)} ${u.startWaits.length === 1 ? "waits" : "wait"} for a lane`
-        : u.reviews.length > 0
-          ? `review ${services(u.reviews)} on GitHub`
-          : u.forks.some((f) => f.phase === "cascading")
-            ? "cascades are running"
-            : "nothing waits on a press";
+      opts.load.unread && u.forks.some((f) => !f.wait && f.planWait === laneWait(opts.load))
+        ? laneWait(opts.load)
+        : u.startWaits.length > 0
+          ? `${services(u.startWaits)} ${u.startWaits.length === 1 ? "waits" : "wait"} for a lane`
+          : u.reviews.length > 0
+            ? `review ${services(u.reviews)} on GitHub`
+            : u.forks.some((f) => f.phase === "cascading")
+              ? "cascades are running"
+              : "nothing waits on a press";
     primary = disabled(`Nothing to press yet · ${why}`, why);
   }
 
   if (primary.binding?.verb !== START.id && u.startWaits.length > 0) {
     secondary.push(
-      waiting(`Start ${services(u.startWaits)}`, "waits for a lane"),
+      waiting(`Start ${services(u.startWaits)}`, laneWait(opts.load)),
     );
   }
   const early = (list: readonly UpFork[]) =>
@@ -213,12 +215,7 @@ export function forkActions(
       primary = f.wait
         ? waiting("Start", f.wait)
         : room <= 0
-          ? waiting(
-              "Start",
-              opts.load.unread
-                ? `lanes unknown until ${opts.load.unread} are read`
-                : "waits for a lane",
-            )
+          ? waiting("Start", laneWait(opts.load))
           : startAction(u, [f], {
               ...base,
               load: opts.load,
@@ -236,14 +233,14 @@ export function forkActions(
       primary = f.wait
         ? waiting("Dispatch cascade", f.wait)
         : room <= 0
-          ? waiting("Dispatch cascade", "waits for a lane")
+          ? waiting("Dispatch cascade", laneWait(opts.load))
           : cascadeAction(DISPATCH_CASCADE, u, [f], { ...base, now: opts.now, primary: true });
       break;
     case "rerun":
       primary = f.wait
         ? waiting("Re-run the cascade", f.wait)
         : room <= 0
-          ? waiting("Re-run the cascade", "waits for a lane")
+          ? waiting("Re-run the cascade", laneWait(opts.load))
           : cascadeAction(RERUN_CASCADE, u, [f], {
               ...base,
               now: opts.now,
