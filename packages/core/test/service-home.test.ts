@@ -151,6 +151,9 @@ function project(
   };
 }
 
+/** Search's hand-built sweep with no edit, projected once; no test writes to it. */
+const unedited = project(handBuilt().facts);
+
 test("stations and doors partition open pull request identities", () => {
   const { facts, github } = handBuilt();
   const release = pr(3, "release-please--branches--main");
@@ -969,8 +972,7 @@ test("a review requirement says No reviewer only after reading both reviewer lis
 });
 
 test("the Template door opens its filter while Yours holds a Template row, even with no PR to review", () => {
-  const { facts } = handBuilt();
-  const { fleet, lines, homes, briefing, causes, model } = project(facts);
+  const { fleet, lines, homes, briefing, causes, model } = unedited;
   const held = fleetLines(lines, "template").flatMap(({ members }) => members);
   expect(held.map(({ fork }) => fork)).toEqual(["fleet", "osdu-spi", "osdu-spi"]);
   const door = fleet.doors.find(({ id }) => id === "template");
@@ -987,8 +989,7 @@ test("the Template door opens its filter while Yours holds a Template row, even 
 });
 
 test("Template coverage is complete only when every rollout fork was read and merged", () => {
-  const { facts } = handBuilt();
-  const { homes, briefing, causes, lines, model } = project(facts);
+  const { homes, briefing, causes, lines, model } = unedited;
   if (!model.rollout) throw new Error("recorded rollout");
   const fleet = (rollout = model.rollout) =>
     todayFleet(
@@ -1071,8 +1072,7 @@ test.each([
   ["one template row not read", "unread", false, false],
   ["no template read on record", "no records", false, false],
 ] as const)("steady Template coverage: %s", (_label, state, complete, read) => {
-  const { facts } = handBuilt();
-  const { homes, briefing, causes, lines, model } = project(facts);
+  const { homes, briefing, causes, lines, model } = unedited;
   const template = structuredClone(model.template);
   template.head ??= { sha: "template-head", at: sweep.toISOString() };
   for (const row of template.rows) {
@@ -1122,7 +1122,7 @@ test.each([
   ["template main", { head: undefined }],
   ["the fleet's template rows", { rows: [] }],
 ])("with no rollout and %s not read, Template sends no count to dispatch", (_case, unread) => {
-  const { homes, briefing, causes, lines, model } = project(handBuilt().facts);
+  const { homes, briefing, causes, lines, model } = unedited;
   const fleet = todayFleet(
     [...homes].map(([service, home]) => ({ service, home })),
     briefing.environment,
@@ -1175,8 +1175,7 @@ test.each(["main", "cascade"] as const)(
 );
 
 test("a station's red forks are its stopped forks holding a PR, never a stopped cascade", () => {
-  const { facts } = handBuilt();
-  const { homes, briefing, causes } = project(facts);
+  const { homes, briefing, causes } = unedited;
   const [base] = homes.values();
   const reads = { upstream: [], deployments: [], sources: [] };
   if (!base) throw new Error("a home");
@@ -1213,7 +1212,7 @@ test("a station's red forks are its stopped forks holding a PR, never a stopped 
 });
 
 describe("the fleet's behind, lanes and not-read names", () => {
-  const { homes, briefing, causes } = project(handBuilt().facts);
+  const { homes, briefing, causes } = unedited;
   const [base] = homes.values();
   if (!base) throw new Error("a home");
   type Station = (typeof base.stations)[number];

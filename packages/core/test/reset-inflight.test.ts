@@ -112,8 +112,7 @@ function project(facts: Facts, context = app) {
   return { model, briefing, items, env: briefing.environment };
 }
 
-function today(facts: Facts) {
-  const { model, items, env } = project(facts);
+function today({ model, items, env }: ReturnType<typeof project>) {
   const lines = todayLines(model, items, NOW, app);
   const fleet = todayFleet([], env, undefined, { rows: [] } as never, lines, {
     upstream: [],
@@ -176,7 +175,8 @@ describe("a reset in flight", () => {
     ["tearing down", runningReset(), "teardown", "teardown \u203a spi down"],
   ])("%s, it is the run in flight and the gates refuse", (_, run, job, where) => {
     const facts = withResets([run]);
-    const { model, briefing, env } = project(facts);
+    const projected = project(facts);
+    const { model, briefing, env } = projected;
     const { stack } = model;
     expect(stack.inflight?.run.kind).toBe("reset");
     expect(stack.inflight?.current).toBe(job);
@@ -201,7 +201,7 @@ describe("a reset in flight", () => {
       sub: expect.stringMatching(job ? `^reset running · at ${job}` : "^reset running"),
     });
     expect(headline(model, facts)).toMatch(/ is in maintenance while a reset runs\.$/);
-    const { lines, fleet } = today(facts);
+    const { lines, fleet } = today(projected);
     expect(environmentLines(lines)).toEqual([]);
     expect(fleet.environment.state).toBe("maintenance");
     expect(fleet.environment).not.toHaveProperty("resetsNotRead");
@@ -320,11 +320,12 @@ describe("a reset in flight", () => {
           conclusion: "failure",
         }),
       ]);
-    const { items, env } = project(failed());
+    const projected = project(failed());
+    const { items, env } = projected;
     expect(env.status).not.toHaveProperty("reason");
     const where = "teardown › spi down";
     const step = `Fix the cause in ${where}, then re-dispatch Reset.`;
-    const { lines } = today(failed());
+    const { lines } = today(projected);
     const line = lines.find(({ members }) => members.some(({ id }) => id === "stack:maintenance"));
     expect(line).toMatchObject({
       section: "blocked",
@@ -370,7 +371,8 @@ function stuck(resets: LifecycleRun[] | undefined): Facts {
 
 describe("maintenance with nothing running", () => {
   test("Today says what it means, with the hold's age and no time in its words", () => {
-    const { lines, fleet } = today(stuck([]));
+    const projected = project(stuck([]));
+    const { lines, fleet } = today(projected);
     const line = lines.find(({ members }) => members.some(({ id }) => id === "stack:maintenance"));
     expect(line).toMatchObject({
       section: "blocked",
@@ -382,7 +384,7 @@ describe("maintenance with nothing running", () => {
     });
     expect(line?.members[0]?.since).toBe(at(0));
     expect(fleet.environment).not.toHaveProperty("resetsNotRead");
-    const { items, env } = project(stuck([]));
+    const { items, env } = projected;
     const item = items.find(({ id }) => id === "stack:maintenance");
     expect(item?.next).toBe(
       "Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance.",
@@ -394,10 +396,11 @@ describe("maintenance with nothing running", () => {
 
   test("with resets not read it files nothing and claims no run is absent", () => {
     const facts = stuck(undefined);
-    const { model, briefing, env } = project(facts);
+    const projected = project(facts);
+    const { model, briefing, env } = projected;
     expect(model.stack.maintenance.state).toBe("set");
     expect(maintenanceItem(model)).toBeUndefined();
-    const { lines, fleet } = today(facts);
+    const { lines, fleet } = today(projected);
     expect(environmentLines(lines)).toEqual([]);
     expect(fleet.environment).toMatchObject({ state: "maintenance", resetsNotRead: true });
     expect(headline(model, facts)).toMatch(/ in maintenance for 12\u00a0min\.$/);
@@ -458,7 +461,8 @@ describe("resets not read", () => {
     ["a cancelled refresh", () => refreshEnded(undefined, "cancelled")],
   ])("%s is not proven ready: unknown, with the resets as the gap", (_, build) => {
     const facts = build();
-    const { model, env } = project(facts);
+    const projected = project(facts);
+    const { model, env } = projected;
     expect(model.stack.deployable).toEqual({ state: "unknown", reason: "resets not read" });
     expect(model.queue.items.filter(({ kind }) => kind === "stack")).toEqual([]);
     expect(env.headline).toBe("Readiness is unknown; resets not read.");
@@ -467,21 +471,22 @@ describe("resets not read", () => {
       sub: expect.stringMatching(/^readiness unread/),
     });
     expect(headline(model, facts)).toMatch(/: resets not read, so readiness is unclear\.$/);
-    const { lines, fleet } = today(facts);
+    const { lines, fleet } = today(projected);
     expect(environmentLines(lines)).toEqual([]);
     expect(fleet.environment).toMatchObject({ state: "unread", resetsNotRead: true });
     expect(heldText(model.stack)).toBe("resets not read");
   });
 
   test("a refresh that failed stays a known failure, and Blocked", () => {
-    const facts = refreshEnded(undefined, "failure");
-    const { model } = project(facts);
+    const projected = project(refreshEnded(undefined, "failure"));
+    const { model } = projected;
     expect(model.stack.deployable).toEqual(
       project(refreshEnded([], "failure")).model.stack.deployable,
     );
     expect(model.queue.items.filter(({ kind }) => kind === "stack")).toHaveLength(1);
-    expect(environmentLines(today(facts).lines)).toMatchObject([{ section: "blocked" }]);
-    expect(today(facts).fleet.environment).not.toHaveProperty("resetsNotRead");
+    const { lines, fleet } = today(projected);
+    expect(environmentLines(lines)).toMatchObject([{ section: "blocked" }]);
+    expect(fleet.environment).not.toHaveProperty("resetsNotRead");
     expect(heldText(model.stack)).toBe("resets not read");
   });
 
@@ -559,7 +564,8 @@ function failedThen(
 }
 
 function failedItem(facts: Facts) {
-  const { model, items, env } = project(facts);
+  const projected = project(facts);
+  const { model, items, env } = projected;
   const item = items.find(({ id }) => id === "stack:900");
   const queued = model.queue.items.find(({ id }) => id === "stack:900");
   return {
@@ -569,7 +575,7 @@ function failedItem(facts: Facts) {
     queued,
     inspected: queued && inspectItem(model, queued, NOW, app),
     attention: item && attentionOf(item, model, { now: NOW, leadTimeMs: LEAD_TIME_MS }).attention,
-    rows: environmentLines(today(facts).lines),
+    rows: environmentLines(today(projected).lines),
   };
 }
 
@@ -765,12 +771,12 @@ describe("a failed refresh while a run is in flight", () => {
   ])(
     "%s proves nothing: it stays the operator's, with no re-dispatch advice",
     (_, words, build) => {
-      const { model } = project(build());
+      const projected = project(build());
+      const { model, items } = projected;
       const queued = model.queue.items.find(({ kind }) => kind === "stack");
-      const { items } = project(build());
       const item = items.find(({ id }) => id === queued?.id);
       const inspected = queued && inspectItem(model, queued, NOW, app);
-      const rows = environmentLines(today(build()).lines);
+      const rows = environmentLines(today(projected).lines);
       expect(queued?.text).toContain(words);
       expect(rows).toMatchObject([{ section: "blocked", members: [{ id: queued?.id }] }]);
       expect(rows[0]?.members[0]?.steps).toEqual(["Wait for the run in flight."]);
@@ -828,11 +834,12 @@ const clearedReset = (
   });
 
 function recovery(facts: Facts) {
-  const { model, items } = project(facts);
+  const projected = project(facts);
+  const { model, items } = projected;
   return {
     stack: model.stack,
     item: items.find(({ id }) => id === "stack:900"),
-    rows: environmentLines(today(facts).lines),
+    rows: environmentLines(today(projected).lines),
   };
 }
 
