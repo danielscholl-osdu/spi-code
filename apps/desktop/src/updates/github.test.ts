@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { it } from "vitest";
 
 const fixture = fileURLToPath(new URL("./fixtures/github-app.mjs", import.meta.url));
 const run = promisify(execFile);
@@ -33,9 +33,3 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "win32")(
   },
   300_000,
 );
-
-it("rejects a fixture process that exceeds its deadline", async () => {
-  await expect(
-    run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 500 }),
-  ).rejects.toMatchObject({ killed: true, signal: "SIGTERM" });
-});

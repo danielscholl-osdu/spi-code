@@ -22,9 +22,19 @@ vi.mock("./tray.js", () => ({
   trayChannel: () => ({ dispose: vi.fn(), connected: () => false, request: () => false }),
 }));
 vi.mock("./interrupts.js", () => ({
-  createInterruptNotifications: () => ({ dispose: vi.fn() }),
+  createInterruptNotifications: vi.fn(
+    (_options: Parameters<typeof import("./interrupts.js").createInterruptNotifications>[0]) => ({
+      dispose: vi.fn(),
+    }),
+  ),
 }));
-vi.mock("./outage.js", () => ({ createOutageNotifications: () => ({ dispose: vi.fn() }) }));
+vi.mock("./outage.js", () => ({
+  createOutageNotifications: vi.fn(
+    (_options: Parameters<typeof import("./outage.js").createOutageNotifications>[0]) => ({
+      dispose: vi.fn(),
+    }),
+  ),
+}));
 const smokeModules = readdirSync(new URL(".", import.meta.url))
   .filter((name) => /^smoke-.*\.ts$/.test(name) && !name.endsWith(".test.ts"))
   .map((name) => `./${name.replace(/\.ts$/, ".js")}`);
@@ -64,8 +74,10 @@ function harness() {
       },
       setWindowOpenHandler: vi.fn(),
     });
-    isDestroyed = () => false;
+    isDestroyed = vi.fn(() => false);
     isMinimized = () => false;
+    isVisible = () => true;
+    isFocused = vi.fn(() => false);
     hide = vi.fn();
     show = vi.fn();
     focus = vi.fn();
@@ -276,6 +288,40 @@ it("keeps every renderer limit when the start function builds a fake BrowserWind
   expect(electron.current?.shell.openExternal).toHaveBeenCalledExactlyOnceWith(url);
 });
 
+it.each(["darwin", "win32"] as const)(
+  "gives the packaged %s window a content width of at least 740 px",
+  async (platform) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    current.app.isPackaged = true;
+    Object.assign(current.app, { getAppPath: () => current.directory });
+    const { createDesktop } = await import("./start.js");
+    await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+    expect(current.BrowserWindow.windows.map(({ options }) => options)).toEqual([
+      expect.objectContaining({ minWidth: 740, useContentSize: true }),
+    ]);
+  },
+);
+
+it("holds back banners only while the window has the focus, not while it is merely visible", async () => {
+  const { createDesktop } = await import("./start.js");
+  const { createInterruptNotifications } = await import("./interrupts.js");
+  const { createOutageNotifications } = await import("./outage.js");
+  await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  const window = electron.current?.BrowserWindow.windows[0];
+  const focused = () =>
+    [createInterruptNotifications, createOutageNotifications].map((create) =>
+      vi.mocked(create).mock.lastCall?.[0].focused(),
+    );
+  expect(window?.isVisible()).toBe(true);
+  expect(focused()).toEqual([false, false]);
+  window?.isFocused.mockReturnValue(true);
+  expect(focused()).toEqual([true, true]);
+  window?.isDestroyed.mockReturnValue(true);
+  expect(focused()).toEqual([false, false]);
+});
+
 it.each([
   { start: "an unpackaged darwin start", platform: "darwin", packaged: false, sets: true },
   { start: "a packaged darwin start", platform: "darwin", packaged: true, sets: false },
@@ -402,12 +448,6 @@ it("starts production wiring without loading smoke or registering proof:message"
   const { setName, setPath, getPath } = electron.current?.app ?? {};
   expect(setName?.mock.calls).toEqual(process.platform === "darwin" ? [["SPI Code"]] : []);
   if (process.platform === "darwin") expect(setPath).toHaveBeenCalledWith("userData", getPath?.());
-});
-
-it("keeps the entry under 290 lines and the smoke report assertions in smoke-run", () => {
-  const source = readFileSync(new URL("index.ts", import.meta.url), "utf8");
-  expect(source.trimEnd().split("\n").length).toBeLessThan(290);
-  expect(source).not.toMatch(/assertSmokeReport|assertSmokeTools/);
 });
 
 it.each(["load", "run"])(

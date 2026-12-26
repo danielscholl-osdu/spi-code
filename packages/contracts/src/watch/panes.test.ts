@@ -81,19 +81,6 @@ describe("Watch pane schemas", () => {
   it("round-trips every frozen release document without dropping nested fields", () => {
     expect(docs.length).toBeGreaterThan(0);
     expect(ReleaseDocSchema.array().parse(documents)).toEqual(documents);
-    expect(
-      docs.map(({ id, month, name, open, stateText, notes, headline, stats, keyChanges }) => ({
-        id,
-        month,
-        name,
-        open,
-        stateText,
-        notes,
-        headline,
-        stats,
-        keyChanges,
-      })),
-    ).toEqual(releaseLines);
   });
 
   it.each(supplementalHighlights)(

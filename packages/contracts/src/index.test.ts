@@ -36,6 +36,8 @@ const messages = [
     type: "error",
     payload: { code: "TURN_FAILED", message: "The turn failed" },
   },
+  { ...envelope, kind: "event", type: "signin.state", payload: { signedIn: true, mode: "gh" } },
+  { ...envelope, kind: "event", type: "session.ended", payload: { reason: "credential_changed" } },
 ] satisfies Message[];
 
 describe("M0 message contract", () => {
@@ -167,6 +169,93 @@ describe("M0 message contract", () => {
       Reflect.deleteProperty(payload, field);
       expect(parseMessage({ ...message, payload }).ok).toBe(false);
     }
+  });
+
+  const model = {
+    id: "model-1",
+    name: "Model One",
+    multiplier: 1,
+    reasoning: { supported: true, levels: ["low", "high"], defaultLevel: "low" },
+    policy: { state: "enabled", reason: "not known" },
+  };
+  const usage = { used: 10, entitlement: "unlimited", resetAt: "2026-12-01T00:00:00Z" };
+  const catalog = { models: [model], account: { login: "octocat" }, usage };
+
+  it.each([
+    ["models.result", "response", catalog],
+    ["models.result", "response", { models: [], account: "not known", usage: "not known" }],
+    ["signin.state", "event", { signedIn: false, mode: "stub" }],
+    ["error", "response", { code: "refused", message: "Not sent", recorded: true }],
+    ["tool.call", "event", { callId: "c", name: "brief", arguments: {}, outcome: "refused" }],
+  ])("round-trips %s with its optional fields: %#", (type, kind, payload) => {
+    const message = { ...envelope, kind, type, payload };
+    expect(parseMessage(message)).toEqual({ ok: true, message });
+  });
+
+  it.each([
+    ["a stub that claims a gh sign-in", "signin.state", { signedIn: true, mode: "stub" }],
+    ["a sign-in token", "signin.state", { signedIn: true, mode: "gh", token: "x" }],
+    ["a token at a session's end", "session.ended", { reason: "credential_changed", token: "x" }],
+    [
+      "a token on a tool call",
+      "tool.call",
+      { callId: "c", name: "brief", arguments: {}, token: "x" },
+    ],
+    ["an unknown sign-in mode", "signin.state", { signedIn: true, mode: "token" }],
+    ["an unknown session ending", "session.ended", { reason: "expired" }],
+    ["an unknown turn ending", "turn.end", { reason: "stopped" }],
+    ["a turn with no prompt", "turn.start", { modelId: "model-1", prompt: "" }],
+    ["a turn with no model", "turn.start", { modelId: "", prompt: "Hello" }],
+    ["an error with no code", "error", { code: "", message: "Not sent" }],
+    ["an error with no message", "error", { code: "refused", message: "" }],
+    [
+      "an unknown tool outcome",
+      "tool.call",
+      { callId: "c", name: "brief", arguments: {}, outcome: "cancelled" },
+    ],
+    [
+      "more of the account than its login",
+      "models.result",
+      { ...catalog, account: { login: "octocat", email: "x" } },
+    ],
+    ["an account with no login", "models.result", { ...catalog, account: { login: "" } }],
+    ["an extra usage field", "models.result", { ...catalog, usage: { ...usage, plan: "pro" } }],
+    ["usage below zero", "models.result", { ...catalog, usage: { ...usage, used: -1 } }],
+    [
+      "a reset time without a zone",
+      "models.result",
+      { ...catalog, usage: { ...usage, resetAt: "2026-12-01T00:00:00" } },
+    ],
+    [
+      "an extra reasoning field",
+      "models.result",
+      { models: [{ ...model, reasoning: { ...model.reasoning, effort: "low" } }] },
+    ],
+    [
+      "an extra policy field",
+      "models.result",
+      { models: [{ ...model, policy: { ...model.policy, terms: "x" } }] },
+    ],
+    [
+      "an unknown policy state",
+      "models.result",
+      { models: [{ ...model, policy: { ...model.policy, state: "blocked" } }] },
+    ],
+    ["a multiplier below zero", "models.result", { models: [{ ...model, multiplier: -1 }] }],
+  ])("rejects %s", (_name, type, payload) => {
+    const kind = { "turn.start": "request", error: "response", "models.result": "response" }[type];
+    expect(parseMessage({ ...envelope, kind: kind ?? "event", type, payload })).toMatchObject({
+      ok: false,
+      rejection: {
+        issues: expect.arrayContaining([
+          {
+            code: expect.any(String),
+            path: expect.arrayContaining(["payload"]),
+            message: expect.any(String),
+          },
+        ]),
+      },
+    });
   });
 
   it("rejects invalid nested model fields and non-JSON tool arguments", () => {

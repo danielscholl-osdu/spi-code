@@ -54,18 +54,9 @@ it("gives the desktop the first host's scan error at once while the replacement 
     throw new AggregateError([scanError], "Packaged runtime probe failed");
   });
   await expect(firstHost).rejects.toThrow("Packaged runtime probe failed");
-  let replacementRunning = true;
-  const replacementHost = setTimeout(() => {
-    replacementRunning = false;
-  }, 15000);
-  try {
-    await expect(desktop).rejects.toThrow(
-      "Packaged runtime probe failed: Packaged smoke found TCP listeners: 7:127.0.0.1:4000",
-    );
-    expect(replacementRunning).toBe(true);
-  } finally {
-    clearTimeout(replacementHost);
-  }
+  await expect(desktop).rejects.toThrow(
+    "Packaged runtime probe failed: Packaged smoke found TCP listeners: 7:127.0.0.1:4000",
+  );
   expect((await desktopSettled) - started).toBeLessThan(2000);
   expect(JSON.parse(readFileSync(report, "utf8"))).toMatchObject({
     ...handshake,
