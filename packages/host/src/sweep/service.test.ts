@@ -246,7 +246,7 @@ it("reads a needed rollout each minute, stops while unneeded, and preserves the 
   expect(readRollout).toHaveBeenCalledTimes(3);
 });
 
-it("backs off a failed rollout read and never overlaps itself or a full sweep", async () => {
+it("never overlaps a rollout read with itself or a full sweep", async () => {
   let release: (() => void) | undefined;
   let active = 0;
   const committed = vi.fn();

@@ -1137,6 +1137,7 @@ describe("thread worktrees", () => {
         ["integration-thread", "fork-integration", integration],
         ["upstream-thread", "upstream", upstreamHead],
       ] as const;
+      const worktrees = new Set<string>();
       for (const [threadId, target, expected] of cases) {
         const landed = await service.land(db, scope, threadId, { target });
         expect(landed).toMatchObject({
@@ -1148,9 +1149,10 @@ describe("thread worktrees", () => {
         expect(await fixtureGit(landed.landsIn.worktree, "branch", "--show-current")).toBe(
           `spi/${threadId}`,
         );
+        worktrees.add(landed.landsIn.worktree);
       }
       expect(db.prepare("SELECT COUNT(*) AS count FROM thread_workspaces").get()?.count).toBe(3);
-      expect(new Set(cases.map(([id]) => `thread-${id}`)).size).toBe(3);
+      expect(worktrees.size).toBe(3);
       const clone = getClone(await service.prepareAsking(scope));
       expect(await readFile(join(clone.gitDirectory, "config"))).toEqual(
         await readFile(join(dirname(clone.cwd), "clone.config")),
@@ -1894,14 +1896,14 @@ describe("privileged Git", () => {
       }
       const target = { clone: workspace.cwd };
       const ancestor = await git.isAncestor(target, remoteHead, localHead);
-      if (ancestor.ok && ancestor.data)
-        await git.push(target, {
-          remote: "origin",
-          source: localHead,
-          destination: "refs/heads/spi/replace-guard",
-          expectedHead: remoteHead,
-        });
+      const pushed = await git.push(target, {
+        remote: "origin",
+        source: localHead,
+        destination: "refs/heads/spi/replace-guard",
+        expectedHead: remoteHead,
+      });
       expect(ancestor).toEqual({ ok: true, data: false });
+      expect(pushed).toMatchObject({ ok: false, ancestryRefused: true });
       expect(
         await fixtureGit(root, "--git-dir", origin, "rev-parse", "refs/heads/spi/replace-guard"),
       ).toBe(remoteHead);
@@ -1971,17 +1973,14 @@ describe("privileged Git", () => {
     await writeFile(file, graph);
 
     const ancestor = await git.isAncestor(target, remoteHead, localHead);
-    const pushed =
-      ancestor.ok && ancestor.data
-        ? await git.push(target, {
-            remote: "origin",
-            source: localHead,
-            destination: "refs/heads/spi/graph-guard",
-            expectedHead: remoteHead,
-          })
-        : undefined;
+    const pushed = await git.push(target, {
+      remote: "origin",
+      source: localHead,
+      destination: "refs/heads/spi/graph-guard",
+      expectedHead: remoteHead,
+    });
     expect(ancestor).toEqual({ ok: true, data: false });
-    expect(pushed).toBeUndefined();
+    expect(pushed).toMatchObject({ ok: false, ancestryRefused: true });
     expect(
       await fixtureGit(root, "--git-dir", origin, "rev-parse", "refs/heads/spi/graph-guard"),
     ).toBe(remoteHead);

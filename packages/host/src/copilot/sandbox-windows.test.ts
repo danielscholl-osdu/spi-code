@@ -1111,6 +1111,10 @@ it("gives up on a compile read that outlasts the proof's deadline", async () => 
   const proof = run({});
   await expect(proof.result).resolves.toBe("preflight-failed");
   expect(proof.reports).toEqual([]);
+  const read = vi
+    .mocked(readFile)
+    .mock.calls.filter(([path]) => /[\\/]policies[\\/]/u.test(String(path)));
+  expect(read).toHaveLength(1);
 });
 
 it("reads a compile folder the probe cannot list as missing", async () => {
@@ -1488,15 +1492,19 @@ describe("the compiles a session writes after its proof", () => {
       await delay(200);
       return fs.stat(path);
     }) as typeof stat);
+    vi.mocked(readdir).mockImplementation((async (path: string) => {
+      await delay(200);
+      return fs.readdir(path);
+    }) as typeof readdir);
     const started: number[] = [];
     vi.mocked(readFile).mockImplementation(((path: string, options: never) => {
       started.push(performance.now());
       return fs.readFile(path, options);
     }) as typeof readFile);
     const deadline = performance.now() + 100;
-    await checkWindowsTurnCompiles(proven, deadline).catch((error: unknown) => {
-      expect(error).toBeInstanceOf(WindowsCompileDeadline);
-    });
+    await expect(checkWindowsTurnCompiles(proven, deadline)).rejects.toBeInstanceOf(
+      WindowsCompileDeadline,
+    );
     await delay(300);
     expect(started.every((at) => at < deadline)).toBe(true);
   });

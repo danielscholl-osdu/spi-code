@@ -652,6 +652,9 @@ const cleared =
     return then(entry);
   };
 
+const uncompared: Edit = ({ input, github }) =>
+  void delete input.facts.template.data?.compares[github.marker ?? ""];
+
 describe("what a page claims stands on its own reads", () => {
   it.each<
     [
@@ -928,13 +931,7 @@ describe("what a page claims stands on its own reads", () => {
           "template",
           "0+",
         ],
-        [
-          "the fork's template coverage was not read",
-          ({ input, github }) =>
-            void delete input.facts.template.data?.compares[github.marker ?? ""],
-          "template",
-          "0+",
-        ],
+        ["template coverage was not read, on a fork at the target", uncompared, "template", "0+"],
         [
           "approvals failed",
           ({ input }) => void Object.assign(input.facts.approvals, { error: "HTTP 504" }),
@@ -954,7 +951,7 @@ describe("what a page claims stands on its own reads", () => {
         "file",
         cleared(edit),
         ["template"],
-        state === "the fork's template coverage was not read"
+        state === "template coverage was not read, on a fork at the target"
           ? {
               cells: ["template · 0 · ok · "],
               rows: [],
@@ -973,6 +970,19 @@ describe("what a page claims stands on its own reads", () => {
             },
       ],
     ),
+    [
+      "the fork's template coverage was not read",
+      "search",
+      uncompared,
+      ["template"],
+      {
+        cells: ["template · ? ·  · search's template"],
+        rows: ["sync-run:search", "gate2:search", "gate1:search"],
+        chips: ["1+", "2+"],
+        mark: "3 error",
+        gaps: ["template"],
+      },
+    ],
     [
       "template failed on a kept dispatch",
       "search",
