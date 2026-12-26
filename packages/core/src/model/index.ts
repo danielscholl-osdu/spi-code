@@ -35,6 +35,7 @@ import { buildUpstream, type UpstreamModel } from "./upstream.js";
 import { latestTemplateMerge, verifiedForks } from "./verified.js";
 import { buildWork, type WorkModel } from "./work.js";
 import type { SweepReads } from "../sweep/index.js";
+import { nextSyncReads } from "../upstream/classify.js";
 
 export interface ForkDeployments {
   fork: string;
@@ -233,6 +234,10 @@ export function buildModel(
     lanes,
     ordering: context.rollout?.ordering,
     held: heldText(stack),
+    sources: Object.fromEntries(forks.map((fork) => [
+      fork.id,
+      { issues: repos[fork.repo]?.issues ?? [], ...nextSyncReads(facts, opts.reads, fork) },
+    ])),
     now,
   });
   const rollout = buildRollout({
@@ -251,7 +256,7 @@ export function buildModel(
         })()
       : {}),
     radar,
-    upstream,
+    upstream: upstream.schedule,
     borrows,
     ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
     ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),

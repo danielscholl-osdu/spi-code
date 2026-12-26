@@ -37,7 +37,7 @@ import {
 // upstream sync counted an open sync PR as updated, not opened (spicode-s5b9.2).
 // Re-record only models with SPI_RECORD_MODEL_DIGEST=1.
 const RECORDED = {
-  models: "52667565175fb173ba8cc2521e3a5ee9698e62b20d1db2e19b03aff859a1f996",
+  models: "929fd07ba5ec1bce4d23c5a91b482d353df7f8ac1b2667011c8148bb644a597c",
   inspections: "66920d78da60d02b8be8e1e7daec6e06cb41896e5644669535d27854bea7dcf5",
   actions: "3d3bbf5ed4989d1a15e01d92a6259e13fb436bb6a2658a4814fdec473e41f9ab",
   filters: "a3bf2be2d43ccad1cc0367a70a25b6c9cdea8392b2c684ae8f8a8dd90b298cc4",

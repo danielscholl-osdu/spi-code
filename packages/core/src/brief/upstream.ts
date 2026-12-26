@@ -354,8 +354,8 @@ export function updatesInPlace(n: number, unproved = 0): string {
 function scheduleCard(u: UpstreamModel, now: Date, voice: Voice, context?: Pick<CoreContext, "timeStyle">): UpstreamView["schedule"] {
   const at = stamp(u.schedule.upstream, now, context);
   if (!at) return undefined;
-  const { opens, updates, unproved, halts } = u.schedule;
-  const failing = halts.filter(({ open }) => !open).map(({ service }) => service);
+  const { opens, updates, unproved, halts, unread } = u.schedule;
+  const failing = halts.filter(({ files }) => files).map(({ service }) => service);
   const opened = [
     ...(opens.length ? [plural(opens.length, "sync PR")] : []),
     ...(failing.length ? [`a sync-failed issue on ${names(failing)}`] : []),
@@ -364,9 +364,9 @@ function scheduleCard(u: UpstreamModel, now: Date, voice: Voice, context?: Pick<
     ...(opened ? [`Sync Upstream opens ${opened}. They wait for you; ${voice.name} adopts them into the plan.`] : []),
     ...(updates.length ? [updatesInPlace(updates.length, unproved)] : []),
   ];
-  if (!text.length && !(u.unread && u.unread === u.forks.length))
+  if (!text.length && !(unread && unread === u.forks.length))
     text.push("Sync Upstream has nothing new to open or update.");
-  if (u.unread) text.push(`${plural(u.unread, "fork")} unread.`);
+  if (unread) text.push(`${plural(unread, "fork")} unread.`);
   return { title: `At ${at} if you do nothing`, text: text.join(" ") };
 }
 

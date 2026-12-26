@@ -3,13 +3,17 @@
 
 import { describe, expect, test } from "vitest";
 import { flowStatement, upstreamView } from "../src/brief/upstream";
-import { builtInFleet, fleetOf } from "../src/config";
+import { FILTER_PATH } from "../src/collect/filters";
+import { builtInFleet, fleetOf, TEMPLATE_REPO } from "../src/config";
 import { createContext } from "../src/context";
+import type { ReadRecord } from "../src/evidence/index";
 import type { Facts } from "../src/facts";
 import { buildModel, type Model } from "../src/model/index";
 import { errorKey, type UpPhase, wavesOf } from "../src/model/upstream";
 import { parseRollout } from "../src/rollout";
-import { SWEEP_1116_NOW, sweep1116Facts, sweep1116Model } from "./sweep-1116";
+import type { SweepReads } from "../src/sweep/index";
+import reads1116 from "./fixtures/upstream-1116-reads.json";
+import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 import {
   cascading,
   heldFacts,
@@ -29,12 +33,12 @@ import {
 
 const fleet = fleetOf(builtInFleet(UPSTREAM_SERVICES));
 
-function modelOf(f: Facts): Model {
+function modelOf(f: Facts, reads?: SweepReads): Model {
   const context = createContext({
     fleet,
     rollout: parseRollout(f.fleet.data?.rollout as string).rollout,
   });
-  return buildModel(f, UPSTREAM_NOW, {}, context);
+  return buildModel(f, UPSTREAM_NOW, reads ? { reads } : {}, context);
 }
 
 function fork(m: Model, service: string) {
@@ -276,20 +280,58 @@ describe("what the next sync does on each fork", () => {
     delete run.conclusion;
   };
 
+  const ok = (source: string, object: string): ReadRecord => ({
+    source,
+    object,
+    observedAt: "2026-11-04T23:40:00Z",
+    completeness: { kind: "complete" },
+  });
+  const diffOf = (sha: string) => `repository/commits/${sha}/diff`;
+  // Every fork's queue, lists, runs, filter and queued diffs, each read whole.
+  const wholeReads = (f: Facts) => ({
+    upstream: fleet.forks.flatMap(({ id, upstream }) => {
+      const up = f.upstream.data?.[id];
+      const compare = `repository/compare?from=${up?.synced}&to=${up?.head?.sha}`;
+      return [ok(upstream, "repository/branches/master"), ok(upstream, compare)];
+    }),
+    github: [TEMPLATE_REPO, ...fleet.forks.map(({ repo: name }) => name)].map((name) =>
+      ok("github", name),
+    ),
+    runs: fleet.forks.map(({ repo: name }) => ok(name, "fork-runs")),
+    radar: fleet.forks.flatMap(({ id, repo: name, upstream }) => [
+      ok(name, FILTER_PATH),
+      ...(f.upstream.data?.[id]?.commits ?? []).map(({ sha }) => ok(upstream, diffOf(sha))),
+    ]),
+  });
+  type Reads = ReturnType<typeof wholeReads>;
+  // The read failed, so the sweep kept what an earlier one read.
+  const kept = { failure: "HTTP 502", retainedFrom: "2026-11-04T22:40:00Z" };
+  const failed = (records: ReadRecord[], key: string) => {
+    for (const record of records)
+      if (record.source === key || record.object === key) Object.assign(record, kept);
+  };
+
   test("16 Nov updates no PR, since each holds its fork's queue, and names crs-conversion's open halt", () => {
-    const says1116 = (f: Facts) => {
-      const m = sweep1116Model(f);
+    const says1116 = (f: Facts, reads?: SweepReads) => {
+      const m = buildModel(f, SWEEP_1116_NOW, reads ? { reads } : {}, sweep1116Context);
       expect(plan(m)).toEqual({
         opens: [],
         updates: [],
-        halts: [{ service: "crs-conversion", open: true }],
+        halts: [{ service: "crs-conversion", files: false }],
       });
       return says(m, SWEEP_1116_NOW);
     };
-    const [read, some] = [sweep1116Facts(), sweep1116Facts()];
+    const nothing = "Sync Upstream has nothing new to open or update.";
+    expect(says1116(sweep1116Facts(), reads1116 as SweepReads)).toBe(nothing);
+    const some = sweep1116Facts();
     unread(some, "crs-conversion");
-    expect(says1116(read)).toBe("Sync Upstream has nothing new to open or update.");
-    expect(says1116(some)).toBe("Sync Upstream has nothing new to open or update. 1 fork unread.");
+    expect(says1116(some, reads1116 as SweepReads)).toBe(`${nothing} 1 fork unread.`);
+    // Older sweeps hold no records, or one for a whole area.
+    expect(says1116(sweep1116Facts())).toBe(nothing);
+    expect(says1116(sweep1116Facts(), { runs: [ok("runs", "runs")] })).toBe(nothing);
+    expect(says1116(sweep1116Facts(), { runs: [{ ...ok("runs", "runs"), ...kept }] })).toBe(
+      "13 forks unread.",
+    );
   });
 
   test("with every fork unread the schedule claims nothing", () => {
@@ -319,125 +361,295 @@ describe("what the next sync does on each fork", () => {
     expect(text(["file"], ["legal", "schema"])).toBe("Up to 3 prepared PRs update in place.");
   });
 
-  // The next sync halts on crs-catalog; file has five commits queued.
-  const cases: [
-    string,
-    string,
-    (f: Facts) => void,
-    UpPhase,
-    "opens" | "updates" | "halts" | undefined,
-  ][] = [
-    ["idle", "file", () => {}, "idle", "opens"],
-    ["idle and unread", "file", (f) => unread(f, "file"), "unread", undefined],
-    ["syncing now", "file", (f) => runAgain(f, "file", "sync"), "preparing", undefined],
-    ["halts and unread", "crs-catalog", (f) => unread(f, "crs-catalog"), "unread", "halts"],
-    ["prepared, its PR lacks some", "file", (f) => holding(f, "file", 3), "prepared", "updates"],
-    ["prepared, its PR holds all", "file", (f) => holding(f, "file", 5), "prepared", undefined],
-    ["prepared and halts", "crs-catalog", (f) => holding(f, "crs-catalog", 3), "prepared", "halts"],
-    [
-      "prepared and unread",
-      "file",
-      (f) => {
+  interface Row {
+    name: string;
+    // The next sync halts on crs-catalog; file, the default, has five commits queued.
+    on?: "crs-catalog";
+    change?: (f: Facts, reads: Reads) => void;
+    phase: UpPhase;
+    does?: "opens" | "updates" | "halts";
+    unread?: true;
+    // crs-catalog's halt opens no issue.
+    noIssue?: true;
+    says?: string;
+  }
+  const FILE = "Azure/osdu-spi-file";
+  const FILE_UPSTREAM = "osdu/platform/system/file";
+  const queued = (f: Facts) => {
+    const commit = f.radar.data?.services.file?.queued[0];
+    if (!commit) throw new Error("fixture queues commits on file");
+    return commit;
+  };
+  const rows: Row[] = [
+    { name: "idle", phase: "idle", does: "opens" },
+    { name: "idle and unread", change: (f) => unread(f, "file"), phase: "unread", unread: true },
+    { name: "syncing now", change: (f) => runAgain(f, "file", "sync"), phase: "preparing" },
+    {
+      name: "halts and unread",
+      on: "crs-catalog",
+      change: (f) => unread(f, "crs-catalog"),
+      phase: "unread",
+      unread: true,
+    },
+    {
+      name: "halts with a sync-failed issue open that names no halt",
+      on: "crs-catalog",
+      change: (f) => {
+        const of = repo(f, "crs-catalog");
+        const [issue] = Object.values(f.github.data?.repos ?? {}).flatMap(({ issues }) => issues);
+        if (!issue) throw new Error("fixture has an issue");
+        const { halt: _halt, ...plain } = issue;
+        of.issues.push({ ...plain, repo: of.repo, number: 799, labels: ["sync-failed"] });
+      },
+      phase: "halted",
+      does: "halts",
+      noIssue: true,
+    },
+    {
+      name: "prepared, its PR lacks some",
+      change: (f) => holding(f, "file", 3),
+      phase: "prepared",
+      does: "updates",
+    },
+    { name: "prepared, its PR holds all", change: (f) => holding(f, "file", 5), phase: "prepared" },
+    {
+      name: "prepared and halts",
+      on: "crs-catalog",
+      change: (f) => holding(f, "crs-catalog", 3),
+      phase: "prepared",
+      does: "halts",
+    },
+    {
+      name: "prepared and halts, its PR titled with a tag",
+      on: "crs-catalog",
+      change: (f) => prepared(f, "crs-catalog"),
+      phase: "prepared",
+      unread: true,
+    },
+    {
+      name: "prepared and unread",
+      change: (f) => {
         holding(f, "file", 3);
         unread(f, "file");
       },
-      "prepared",
-      undefined,
-    ],
-    ["stopped with new commits", "file", (f) => stop(f, "file"), "stopped", "opens"],
-    [
-      "stopped with none",
-      "file",
-      (f) => stopped(f, "file", "COMPILATION ERROR"),
-      "stopped",
-      undefined,
-    ],
-    ["stopped and halts", "crs-catalog", (f) => stop(f, "crs-catalog"), "stopped", "halts"],
-    [
-      "stopped with a new PR",
-      "file",
-      (f) => {
+      phase: "prepared",
+      unread: true,
+    },
+    {
+      name: "stopped with new commits",
+      change: (f) => stop(f, "file"),
+      phase: "stopped",
+      does: "opens",
+      says: "Sync Upstream opens 12 sync PRs and a sync-failed issue on crs-catalog. They wait for you; SPI Code adopts them into the plan.",
+    },
+    {
+      name: "stopped with none",
+      change: (f) => stopped(f, "file", "COMPILATION ERROR"),
+      phase: "stopped",
+    },
+    {
+      name: "stopped and halts",
+      on: "crs-catalog",
+      change: (f) => stop(f, "crs-catalog"),
+      phase: "stopped",
+      does: "halts",
+    },
+    {
+      name: "stopped with a new PR",
+      change: (f) => {
         stop(f, "file");
         holding(f, "file", 3);
       },
-      "stopped",
-      "updates",
-    ],
-    [
-      "stopped and active",
-      "file",
-      (f) => {
+      phase: "stopped",
+      does: "updates",
+    },
+    {
+      name: "stopped and syncing now",
+      change: (f) => {
+        stop(f, "file");
+        runAgain(f, "file", "sync");
+      },
+      phase: "stopped",
+    },
+    {
+      name: "stopped and active",
+      change: (f) => {
         stop(f, "file");
         track(f, "file", ["upstream-sync", "cascade-active"]);
       },
-      "stopped",
-      undefined,
-    ],
-    [
-      "stopped and running again",
-      "file",
-      (f) => {
+      phase: "stopped",
+    },
+    {
+      name: "stopped, active on a second tracking issue under another title",
+      change: (f) => {
+        stop(f, "file");
+        const { issues } = repo(f, "file");
+        const [issue] = issues;
+        if (!issue) throw new Error("stopped opens an issue");
+        const labels = ["human-required", "cascade-active", "upstream-sync"];
+        issues.push({ ...issue, number: 799, title: "Sync of file", labels });
+      },
+      phase: "stopped",
+    },
+    {
+      name: "stopped and running again",
+      change: (f) => {
         stop(f, "file");
         runAgain(f, "file", "cascade");
       },
-      "stopped",
-      undefined,
-    ],
-    [
-      "merged, its cascade not started",
-      "file",
-      (f) => {
+      phase: "stopped",
+    },
+    {
+      name: "merged, its cascade not started",
+      change: (f) => {
         cascading(f, "file");
         requeue(f, "file");
         track(f, "file", ["upstream-sync"]);
-        f.runs.data?.["Azure/osdu-spi-file"]?.cascade.shift();
+        f.runs.data?.[FILE]?.cascade.shift();
       },
-      "merged",
-      undefined,
-    ],
-    [
-      "in review with new commits",
-      "file",
-      (f) => {
+      phase: "merged",
+    },
+    {
+      name: "in review with new commits",
+      change: (f) => {
         toMain(f, "file", "review");
         requeue(f, "file");
       },
-      "review",
-      "opens",
-    ],
-    [
-      "in review with a new PR",
-      "file",
-      (f) => {
+      phase: "review",
+      does: "opens",
+    },
+    {
+      name: "in review and syncing now",
+      change: (f) => {
+        toMain(f, "file", "review");
+        requeue(f, "file");
+        runAgain(f, "file", "sync");
+      },
+      phase: "review",
+    },
+    {
+      name: "in review with a new PR",
+      change: (f) => {
         toMain(f, "file", "review");
         requeue(f, "file");
         holding(f, "file", 3);
       },
-      "review",
-      "updates",
-    ],
+      phase: "review",
+      does: "updates",
+    },
+    {
+      name: "its queue kept from an earlier sweep",
+      change: (_f, reads) => failed(reads.upstream, FILE_UPSTREAM),
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "prepared, its queue kept from an earlier sweep",
+      change: (f, reads) => {
+        holding(f, "file", 3);
+        failed(reads.upstream, FILE_UPSTREAM);
+      },
+      phase: "prepared",
+      unread: true,
+    },
+    {
+      name: "its runs not read",
+      change: (_f, reads) => failed(reads.runs, FILE),
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "its filter not read",
+      change: (_f, reads) => failed(reads.radar, FILE),
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "a queued commit's diff not read",
+      change: (f, reads) => failed(reads.radar, diffOf(queued(f).sha)),
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "a queued commit's diff cut",
+      change: (f) => {
+        queued(f).cut = true;
+      },
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "prepared, its PR holds all, a diff not read",
+      change: (f, reads) => {
+        holding(f, "file", 5);
+        failed(reads.radar, diffOf(queued(f).sha));
+      },
+      phase: "prepared",
+    },
+    {
+      name: "its PR list read in part",
+      change: (f) => {
+        repo(f, "file").openPrs = repo(f, "file").prs.length + 1;
+      },
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "its issue list not read",
+      change: (f) => {
+        repo(f, "file").issuesUnread = true;
+      },
+      phase: "idle",
+      unread: true,
+    },
+    {
+      name: "a new PR in lists read beside the older rows",
+      change: (f, reads) => {
+        const now = structuredClone(f);
+        prepared(now, "file");
+        const { prs, issues } = repo(now, "file");
+        const list = <T>(name: string, data: T[]) => ({
+          read: ok("github-list", `${FILE}@${name}`),
+          data: { rows: data, total: data.length },
+        });
+        const lists = {
+          pullRequests: list("pullRequests", prs),
+          issues: list("issues", issues),
+          pastPrs: list("pastPrs", []),
+          closedIssues: list("closedIssues", []),
+        };
+        if (f.github.data) f.github.data.lists = { [FILE]: lists };
+        failed(reads.github, FILE);
+        reads.github.push(...Object.values(lists).map(({ read }) => read));
+      },
+      phase: "idle",
+      unread: true,
+    },
   ];
-  test.each(cases)("%s", (_name, service, change, phase, list) => {
+  test.each(rows)("$name", ({ on: service = "file", change, phase, does, ...row }) => {
     const f = upstreamFacts();
-    change(f);
-    const m = modelOf(f);
+    const reads = wholeReads(f);
+    change?.(f, reads);
+    const m = modelOf(f, reads);
     expect(fork(m, service).phase).toBe(phase);
     const { opens, updates, halts } = plan(m);
     expect({
       opens: opens.includes(service),
       updates: updates.includes(service),
       halts: halts.some((halt) => halt.service === service),
-    }).toEqual({ opens: list === "opens", updates: list === "updates", halts: list === "halts" });
-    // Only a halt whose issue is not open yet is one the sync opens.
-    expect(halts).toEqual([{ service: "crs-catalog", open: false }]);
-    expect(says(m, UPSTREAM_NOW)).toContain("a sync-failed issue on crs-catalog.");
-  });
-
-  test("a failed cascade with commits queued still gets its sync PR", () => {
-    const f = upstreamFacts();
-    stop(f, "file");
-    expect(says(modelOf(f), UPSTREAM_NOW)).toBe(
-      "Sync Upstream opens 12 sync PRs and a sync-failed issue on crs-catalog. They wait for you; SPI Code adopts them into the plan.",
-    );
+      unread: m.upstream.schedule.unread,
+    }).toEqual({
+      opens: does === "opens",
+      updates: does === "updates",
+      halts: does === "halts",
+      unread: row.unread ? 1 : undefined,
+    });
+    const halted = service !== "crs-catalog" || does === "halts";
+    const files = halted && !row.noIssue;
+    expect(halts).toEqual(halted ? [{ service: "crs-catalog", files }] : []);
+    const text = says(m, UPSTREAM_NOW) ?? "";
+    expect(text.includes("a sync-failed issue on crs-catalog.")).toBe(files);
+    expect(text.endsWith(" 1 fork unread.")).toBe(!!row.unread);
+    if (row.says) expect(text).toBe(row.says);
   });
 });

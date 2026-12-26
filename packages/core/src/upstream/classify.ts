@@ -186,11 +186,49 @@ function once<T>(items: readonly T[], key: (item: T) => string | number): T[] {
   return items.filter((item) => !seen.has(key(item)) && seen.add(key(item)));
 }
 
+type Fork = CoreContext["fleet"]["forks"][number];
+const diffObject = (sha: string) => `repository/commits/${sha}/diff`;
+
+/** How the sources that decide a fork's next sync were read. */
+function syncReads(facts: Facts, reads: SweepReads, { id, repo, upstream }: Fork) {
+  const lists = facts.github.data?.lists?.[repo];
+  const github = facts.github.data?.repos[repo];
+  return {
+    filter: sourceRead(reads.radar, repo, [FILTER_PATH], !!facts.radar.data?.filters[id]),
+    queue: queueRead(reads.upstream, upstream, facts.upstream.data?.[id]),
+    prs: openRead(reads.github, "pullRequests", repo, github, lists?.pullRequests),
+    issues: openRead(reads.github, "issues", repo, github, lists?.issues),
+    runs: runsRead(reads.runs, repo, !!facts.runs.data?.[repo]),
+  };
+}
+
+/**
+ * Whether the sources Sync Upstream decides from were each read whole, and whether what it does
+ * with every queued commit was.
+ */
+export function nextSyncReads(facts: Facts, reads: SweepReads = {}, fork: Fork): { read: boolean; judged: boolean } {
+  const records = [...(reads.upstream ?? []), ...(reads.github ?? []), ...(reads.runs ?? [])];
+  // A sweep saved before sources kept their own records holds none, or one good read for a whole area: take it at its word.
+  if (!records.length || records.some(({ source, object, failure }) => source === object && failure === undefined))
+    return { read: true, judged: true };
+  const { filter, ...sources } = syncReads(facts, reads, fork);
+  const diffs = new Map(facts.radar.data?.services[fork.id]?.queued.map((commit) => [commit.sha, commit]));
+  return {
+    // A failed read of the repository keeps its older rows, even beside a list that was read.
+    read: sourceRead(reads.github, "github", [fork.repo], true) !== "not read" &&
+      Object.values(sources).every((read) => read === "read"),
+    judged: filter === "read" && (facts.upstream.data?.[fork.id]?.commits ?? []).every(
+      ({ sha }) => diffRead(reads.radar, fork.upstream, diffObject(sha), diffs.get(sha)) === "read",
+    ),
+  };
+}
+
 /** Every open merge request and queued commit once, in one stage, with what was read for each fork. */
 export function classifyUpstream(source: UpstreamSource): UpstreamInput {
   const { facts, reads, context } = source;
   const members: UpstreamMember[] = [];
-  const forks = context.fleet.forks.map(({ id, repo, upstream }): UpstreamFork => {
+  const forks = context.fleet.forks.map((fork): UpstreamFork => {
+    const { id, repo, upstream } = fork;
     const radar = facts.radar.data?.services[id];
     const file = facts.radar.data?.filters[id];
     const queue = facts.upstream.data?.[id];
@@ -199,15 +237,9 @@ export function classifyUpstream(source: UpstreamSource): UpstreamInput {
       upstream,
       queue?.branch,
     );
-    const github = facts.github.data?.repos[repo];
-    const lists = facts.github.data?.lists?.[repo];
     const read = {
       list: sourceRead(reads.radar, upstream, [mergeRequestListObject(branch)], !!radar && !!branch),
-      filter: sourceRead(reads.radar, repo, [FILTER_PATH], !!file),
-      queue: queueRead(reads.upstream, upstream, queue),
-      prs: openRead(reads.github, "pullRequests", repo, github, lists?.pullRequests),
-      issues: openRead(reads.github, "issues", repo, github, lists?.issues),
-      runs: runsRead(reads.runs, repo, !!facts.runs.data?.[repo]),
+      ...syncReads(facts, reads, fork),
     };
     const filter = read.filter === "read" && file ? parseFilter(file.text) : undefined;
     const judged = (title: string, object: string, fact: Pick<DiffFact, "paths" | "hunks" | "cut"> | undefined) => {
@@ -239,7 +271,7 @@ export function classifyUpstream(source: UpstreamSource): UpstreamInput {
         link: { kind: "commit", label: commit.sha.slice(0, 7), url: commit.url },
         read: read.queue !== "not read",
         ...(commit.merge === undefined ? {} : { merge: commit.merge }),
-        ...judged(commit.title, `repository/commits/${commit.sha}/diff`, diffs.get(commit.sha)),
+        ...judged(commit.title, diffObject(commit.sha), diffs.get(commit.sha)),
       });
     }
     return { id, repo, upstream, read };

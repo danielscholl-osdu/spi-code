@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { InspectResult, ReadRecord, ViewSnapshot } from "@spi-code/contracts";
+import type { InspectResult, ViewSnapshot } from "@spi-code/contracts";
 import {
   buildModel,
   type CoreContext,
@@ -23,10 +23,12 @@ import {
   releaseDoc,
   type ServiceDef,
   STEP_PREFIX,
+  type SweepReads,
   syncRunFailure,
   UPSTREAM_ITEM,
   UPSTREAM_PREFIX,
 } from "@spi-code/core";
+import type { CollectorReads } from "../threads/context/sweep.js";
 import { snapshotContext } from "../watch/context.js";
 import { readNotes } from "../watch/project.js";
 import { holdResult } from "./hold.js";
@@ -54,8 +56,8 @@ export interface InspectSnapshot {
   readonly releases: unknown;
   readonly resolvedServices?: readonly ServiceDef[] | undefined;
   readonly resolvedRollout?: Rollout | null | undefined;
-  /** The sweep's own read records, which a failed run cites. */
-  readonly reads?: { readonly runs?: readonly ReadRecord[] | undefined };
+  /** The sweep's own read records, which the model is built from and a failed run cites. */
+  readonly reads?: CollectorReads;
 }
 
 export interface InspectDependencies {
@@ -238,7 +240,13 @@ export const INSPECT_TABLE: readonly InspectRow[] = [
 export function inspectScope(snapshot: InspectSnapshot, deps: InspectDependencies): InspectScope {
   const ctx = snapshotContext(deps.ctx, snapshot.resolvedServices, snapshot.resolvedRollout);
   const now = ctx.clock.now();
-  return { snapshot, deps: { ...deps, ctx }, now, model: buildModel(snapshot.facts, now, {}, ctx) };
+  const model = buildModel(
+    snapshot.facts,
+    now,
+    { reads: (snapshot.reads ?? {}) as SweepReads },
+    ctx,
+  );
+  return { snapshot, deps: { ...deps, ctx }, now, model };
 }
 
 /** Only the first row that claims the id answers: a row that finds nothing never falls through. */

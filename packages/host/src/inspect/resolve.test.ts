@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,15 +12,18 @@ import {
   emptyCache,
   inspectUpstreamFork,
   mrTitle,
+  type ReadRecord,
   STEP_PREFIX,
 } from "@spi-code/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fixtureInput, withWholeLists } from "../../test/watch/snapshot-fixture.js";
+import { clear, forkOf, sweep1116Input } from "../../test/watch/service-fixture.js";
+import { fixtureInput, recordedRoot, withWholeLists } from "../../test/watch/snapshot-fixture.js";
 import { WatchRoutes, watchFleet } from "../process/routes.js";
 import { createLeaseStore } from "../store/leases.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { openRunStore } from "../store/store.js";
 import { projectWatch } from "../watch/project.js";
+import { sinceFromSweep } from "../watch/seen.js";
 import { inspectResult } from "./item.js";
 import {
   INSPECT_TABLE,
@@ -146,6 +149,58 @@ describe("the inspect table", () => {
   ])("has a row for the chain's %s branch (%s)", (kind, id) => {
     expect(claimedBy(id)).toBe(kind);
   });
+});
+
+describe("a fork whose queue was kept from an earlier sweep", () => {
+  const said = async (kept: boolean) => {
+    const input = sweep1116Input();
+    const reads: Record<string, ReadRecord[]> = JSON.parse(
+      readFileSync(`${recordedRoot}/upstream-1116-reads.json`, "utf8"),
+    );
+    // With its PR gone, the sweep has workflow's queue open a new one.
+    clear(forkOf(input, "workflow"));
+    const at = input.context.fleet.forks.findIndex(({ id }) => id === "workflow");
+    for (const record of reads.upstream ?? [])
+      if (kept && record.source === input.context.fleet.forks[at]?.upstream)
+        Object.assign(record, { failure: "HTTP 502", retainedFrom: "2026-11-16T22:00:00Z" });
+    const { facts, releases, context } = input;
+    const view = projectWatch({ ...input, reads });
+    const plan = await resolveInspect({ view, facts, releases, reads }, "upstream", {
+      ctx: context,
+      appData: "",
+    });
+    const stored = { facts, cache: emptyCache(), reads };
+    const since = [
+      view.briefing.since,
+      sinceFromSweep(view, stored, context, "2026-11-16T14:02:00.133Z"),
+    ];
+    return {
+      place: view.briefing.flow?.schedule?.text,
+      inspector: JSON.stringify(plan),
+      since: since.map((s) => s?.rows.find((r) => r.workflow === "sync")?.slots[at]?.text),
+    };
+  };
+
+  it.each([
+    [
+      false,
+      "Sync Upstream opens 1 sync PR. They wait for you; SPI Code adopts them into the plan.",
+      "Sync Upstream on workflow is due at the next scheduled sync.",
+    ],
+    [
+      true,
+      "Sync Upstream has nothing new to open or update. 1 fork unread.",
+      "Sync Upstream on workflow ran, effect unknown.",
+    ],
+  ])(
+    "reads the same in the inspector, the Upstream place and since (kept: %s)",
+    async (kept, text, slot) => {
+      const { place, inspector, since } = await said(kept);
+      expect(place).toBe(text);
+      expect(inspector).toContain(`${text}"`);
+      expect(since).toEqual([slot, slot]);
+    },
+  );
 });
 
 describe("an id the latest sweep cannot answer", () => {

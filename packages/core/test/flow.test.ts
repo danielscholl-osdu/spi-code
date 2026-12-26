@@ -161,8 +161,8 @@ describe("the words around a rollout", () => {
         legal: { state: "clean" as const, queued: 1, mrs: 1, certain, possible },
       },
     });
-    const schedule = { opens: ["legal"], updates: [], unproved: 0, halts: [] };
-    expect(upstreamOpens({ schedule, unread: 0 }, radar([filtered], [shared]))).toEqual({
+    const next = { opens: ["legal"], updates: [], halts: [] };
+    expect(upstreamOpens(next, radar([filtered], [shared]))).toEqual({
       upstreamForks: 1,
       upstreamMaybe: 1,
       upstreamHalts: [],
@@ -220,6 +220,11 @@ describe("the words around a rollout", () => {
     ).toBe(
       "Upstream sync at 10-13 00:00 opens 1 PR (entitlements halts instead) that share these lanes.",
     );
+    expect(
+      says((facts) => {
+        facts.upstream.data = {};
+      }),
+    ).toBe("Upstream sync at 10-13 00:00: entitlements halts. 5 forks unread.");
     const settle = (facts: Facts) => {
       const repo = facts.github.data?.repos["Azure/osdu-spi-entitlements"];
       if (!repo) throw new Error("fixture has entitlements");
