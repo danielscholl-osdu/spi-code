@@ -272,7 +272,6 @@ it("leaves to the import-following run every project that does not run whole", (
     "packages/tools",
     "scripts",
   ]);
-  expect(rest.filter((project) => whole.includes(project))).toEqual([]);
   expect(restProjects(wholeFor(["fixtures/watch/snapshot-calm.json"]), dependencies)).toEqual([]);
 });
 

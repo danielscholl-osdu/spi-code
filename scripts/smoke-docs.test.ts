@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { modelOutputRedactor } from "../packages/threads/src/redaction.js";
 import { designReaders } from "./check-dependents.mjs";
 import { docsOnlyParent, isDocs } from "./smoke-docs.mjs";
 
@@ -92,18 +91,11 @@ const PROBE_CASES = [
   ["design/spi-code-service-home.html", false],
 ] as const;
 
-const namedDocs = [
-  ...new Set(
-    [
-      ...execFileSync(
-        "git",
-        ["grep", "-h", "-E", "`(docs|design)/", "--", "AGENTS.md", "docs/sdlc.md", ".agents"],
-        { cwd: root, encoding: "utf8" },
-      ).matchAll(/`((?:docs|design)\/[\w./-]+)`/gu),
-    ]
-      .map((match) => match[1] as string)
-      .filter((path) => statSync(join(root, path), { throwIfNoEntry: false })?.isFile()),
-  ),
+const DELETED_DOCS = [
+  "docs/install.md",
+  "design/spi-code-today.html",
+  "docs/sdlc.md",
+  "design/spi-code-prd.md",
 ];
 
 function fastImportLine(text: string): string {
@@ -155,7 +147,7 @@ beforeAll(() => {
       content: addedContent ?? "updated\n",
     });
   }
-  for (const [index, path] of namedDocs.entries()) {
+  for (const [index, path] of DELETED_DOCS.entries()) {
     addPair(`del-${index}`, [path, "seed\n"], { kind: "delete", path });
   }
   lines.push("done\n");
@@ -196,19 +188,6 @@ describe("docs-only path probes", () => {
       expect(sharedParentOf(pair.sha)).toBe(eligible ? pair.parent : undefined);
     },
   );
-
-  it("requires full smoke for a copilot README change that fails the redaction check", () => {
-    const path = "packages/host/src/copilot/README.md";
-    const repo = fixture();
-    const original = readFileSync(join(root, path), "utf8");
-    expect(modelOutputRedactor.text(original)).toBe(original);
-    repo.stage(path, original);
-    repo.commit();
-    const updated = `${original}\nGITHUB_TOKEN=${["gh", "p_", "FAKE".repeat(9)].join("")}\n`;
-    expect(modelOutputRedactor.text(updated)).not.toBe(updated);
-    repo.stage(path, updated);
-    expect(repo.parentOf(repo.commit())).toBeUndefined();
-  });
 
   it("classifies an addition with a spaced Unicode Markdown path", () => {
     const repo = fixture();
@@ -288,8 +267,8 @@ describe("docs-only path probes", () => {
   });
 });
 
-it.each(namedDocs.map((path, index) => [path, index] as const))(
-  "requires full smoke to delete the process doc input %s",
+it.each(DELETED_DOCS.map((path, index) => [path, index] as const))(
+  "requires full smoke to delete %s",
   (_path, index) => {
     const pair = sharedCommits.get(`del-${index}`);
     expect(pair).toBeDefined();

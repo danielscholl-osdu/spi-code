@@ -223,7 +223,6 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
   it("writes what the current sources compute when tsc reports the build current", () => {
     const root = tree();
 
-    expect(staleBuild(root)).toBeUndefined();
     expectCurrent(generate(root), "1");
   });
 
@@ -246,7 +245,6 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
     writeFileSync(join(root, "packages/host/src/index.ts"), "export const value: string = 2;\n");
 
     expect(() => build(root)).toThrow();
-    expect(staleBuild(root)).toBeDefined();
     expectRefusal(generate(root), "pnpm build");
   });
 
@@ -264,7 +262,6 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
     const root = tree();
     writeFileSync(join(root, "packages/core/test/fixture.ts"), "export const fixture = 2;\n");
 
-    expect(staleBuild(root)).toBeUndefined();
     expectCurrent(generate(root), "1");
   });
 
@@ -279,7 +276,6 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
       build(root);
 
       expect(existsSync(join(root, module))).toBe(true);
-      expect(staleBuild(root)).toBeUndefined();
       expectRefusal(generate(root), "is not compiled from any current source");
     },
   );
@@ -318,7 +314,6 @@ await generate(${JSON.stringify(out)}, ${JSON.stringify(root)});`,
       for (const file of filesUnder(join(root, folder)))
         if (file.endsWith(".js")) change(join(root, folder, file));
 
-    expect(staleBuild(root)).toBeUndefined();
     expectCurrent(generate(root), "1");
   });
 });

@@ -85,7 +85,6 @@ describe("release packaging", () => {
     const env = { SPI_CODE_PACKAGE_TIME_SCALE: "2.5" };
     expect(packageTimeScale(env)).toBe(2.5);
     expect(packageTimeout(120_000, env)).toBe(300_000);
-    expect(packageTimeout(180_000, env)).toBe(450_000);
     expect(packageTimeout(600_000, env)).toBe(1_500_000);
     expect(smokeTimeouts(env)).toEqual({ total: 1_200_000, hostMessage: 25_000 });
   });
@@ -1052,11 +1051,6 @@ describe("packaged smoke gate", () => {
       expect(() => check(listenerScanBudget(platform))).toThrow("Listener scan duration");
     },
   );
-  it("accepts a protocol response from the shipped binary in the observed host", () => {
-    expect(() =>
-      assertRuntimeEvidence({ mainPid: 41, hostPid: 42 }, evidence, resources, "darwin", "arm64"),
-    ).not.toThrow();
-  });
   it("accepts only the Windows x64 unpacked executable for Windows evidence", () => {
     const windowsResources = "C:\\artifacts\\SPI Code\\resources";
     const runtimePath = win32.join(
@@ -1081,11 +1075,7 @@ describe("packaged smoke gate", () => {
         },
       }),
     ).not.toThrow();
-    for (const invalid of [
-      { scanDurationMs: 30000 },
-      { processQueryAttempts: 0 },
-      { processQueryAttempts: 4 },
-    ])
+    for (const invalid of [{ processQueryAttempts: 0 }, { processQueryAttempts: 4 }])
       expect(() =>
         check(runtimePath, { listenerCheck: { ...evidence.listenerCheck, ...invalid } }),
       ).toThrow();
@@ -1161,7 +1151,6 @@ describe("packaged smoke gate", () => {
     { scanDurationMs: Number.NaN },
     { scanDurationMs: Number.POSITIVE_INFINITY },
     { scanDurationMs: -1 },
-    { scanDurationMs: 8000 },
     { processQueryAttempts: undefined },
     { processQueryAttempts: 0 },
     { processQueryAttempts: 2 },

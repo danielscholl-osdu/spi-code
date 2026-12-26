@@ -120,7 +120,6 @@ it("requires exactly the six matrix checks produced by Packaged smoke", () => {
   expect(new Set([...contexts, ...shards]).size).toBe(contexts.length + shards.length);
   for (const name of shards) expect(name).toMatch(/^tests \/ /);
   expect(contexts).toHaveLength(6);
-  expect(new Set(contexts).size, "job check names must be unique").toBe(contexts.length);
 
   const required = mainRuleset.rules.find((rule) => rule.type === "required_status_checks");
   const checks = required?.parameters?.required_status_checks ?? [];

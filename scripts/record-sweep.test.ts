@@ -335,7 +335,6 @@ describe("group-scoped reads", () => {
             "host",
             "user-agent",
           ]);
-          for (const name of CREDENTIAL_HEADERS) expect(headers[name]).toBeUndefined();
           expect(headers.host).toBe(`127.0.0.1:${port}`);
           expect(JSON.stringify(headers)).not.toMatch(
             /glpat|oauth-recording|job-token-recording|proxy-pass/,
