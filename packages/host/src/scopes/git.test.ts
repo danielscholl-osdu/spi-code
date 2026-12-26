@@ -90,21 +90,25 @@ const scope = firstScope;
 const identity = { name: "Fixture Operator", email: "operator@example.invalid" };
 const helperToken = "fixture-helper-secret";
 
+function fixtureEnvironment(): NodeJS.ProcessEnv {
+  return {
+    PATH: capturedPath,
+    ...(process.platform === "win32"
+      ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }
+      : {}),
+    HOME: root,
+    USERPROFILE: root,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(root, "empty-config"),
+    GIT_ALLOW_PROTOCOL: "file",
+  };
+}
+
 async function fixtureGit(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await exec("git", ["-c", "core.logAllRefUpdates=false", ...args], {
     cwd,
     windowsHide: true,
-    env: {
-      PATH: capturedPath,
-      ...(process.platform === "win32"
-        ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }
-        : {}),
-      HOME: root,
-      USERPROFILE: root,
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: join(root, "empty-config"),
-      GIT_ALLOW_PROTOCOL: "file",
-    },
+    env: fixtureEnvironment(),
   });
   return stdout.trim();
 }
@@ -129,6 +133,25 @@ function workspaces(git = gitRunner()): ScopeWorkspaces {
   );
 }
 
+/** Commits the files on a bare repository's main in one Git process. */
+async function commitFiles(bare: string, files: Record<string, string>): Promise<void> {
+  const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`;
+  const running = exec("git", ["--git-dir", bare, "fast-import", "--quiet"], {
+    windowsHide: true,
+    env: fixtureEnvironment(),
+  });
+  running.child.stdin?.end(
+    [
+      "commit refs/heads/main\n",
+      "committer Fixture <fixture@example.invalid> 0 +0000\n",
+      data("Fixture files"),
+      "from refs/heads/main^0\n",
+      ...Object.entries(files).map(([path, text]) => `M 100644 inline ${path}\n${data(text)}`),
+    ].join(""),
+  );
+  await running;
+}
+
 async function commit(text: string): Promise<string> {
   await writeFile(join(seed, "answer.txt"), text);
   await fixtureGit(seed, "add", "--", "answer.txt");
@@ -145,17 +168,44 @@ async function commit(text: string): Promise<string> {
   return fixtureGit(seed, "rev-parse", "HEAD");
 }
 
+/** What every test starts from, copied from the template its describe block names. */
+const repositories = ["seed", "github.git", "gitlab.git"];
+let template: "first" | "second" = "first";
+let nestedHead: string;
+
+function enter(directory: string): void {
+  root = directory;
+  appData = join(root, "app data");
+  seed = join(root, "seed");
+  origin = join(root, "github.git");
+  upstream = join(root, "gitlab.git");
+}
+
 beforeAll(async () => {
   templateRoot = await realpath(await mkdtemp(join(tmpdir(), "spi-scope-template-")));
-  root = templateRoot;
-  seed = join(templateRoot, "seed");
-  origin = join(templateRoot, "github.git");
-  upstream = join(templateRoot, "gitlab.git");
-  await fixtureGit(templateRoot, "init", "--initial-branch", "main", seed);
+  enter(join(templateRoot, "first"));
+  await mkdir(root);
+  // No sample hooks: every test copies these folders file by file.
+  await fixtureGit(root, "init", "--template=", "--initial-branch", "main", seed);
   await commit("first");
   for (const bare of [origin, upstream]) {
-    await fixtureGit(templateRoot, "clone", "--bare", seed, bare);
+    await fixtureGit(root, "clone", "--template=", "--bare", seed, bare);
   }
+  nestedHead = await initNested(join(templateRoot, "nested"));
+  await checkout(gitRunner());
+
+  enter(join(templateRoot, "second"));
+  await Promise.all(
+    repositories.map((name) =>
+      cp(join(templateRoot, "first", name), join(root, name), { recursive: true }),
+    ),
+  );
+  await writeFile(join(seed, ".gitattributes"), "crlf.txt text eol=crlf\n");
+  await writeFile(join(seed, "crlf.txt"), "one\ntwo\n");
+  await fixtureGit(seed, "add", "--", ".gitattributes", "crlf.txt");
+  await commit("second");
+  await fixtureGit(seed, "push", origin, "HEAD:refs/heads/main");
+  await checkout(gitRunner());
 });
 
 afterAll(async () => {
@@ -163,14 +213,10 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  root = await realpath(await mkdtemp(join(tmpdir(), "spi-scope-test-")));
-  appData = join(root, "app data");
-  seed = join(root, "seed");
-  origin = join(root, "github.git");
-  upstream = join(root, "gitlab.git");
+  enter(await realpath(await mkdtemp(join(tmpdir(), "spi-scope-test-"))));
   await Promise.all(
-    ["seed", "github.git", "gitlab.git"].map((name) =>
-      cp(join(templateRoot, name), join(root, name), { recursive: true }),
+    repositories.map((name) =>
+      cp(join(templateRoot, template, name), join(root, name), { recursive: true }),
     ),
   );
 });
@@ -187,6 +233,34 @@ function getClone(result: WorkspaceResult) {
 
 async function checkout(git: PrivilegedGit) {
   return getClone(await workspaces(git).prepareAsking(scope));
+}
+
+/**
+ * The checkout the app made for this template, copied. It is what checkout() makes, but this runner did
+ * not make it: a test of the clone itself, or of what a clone was made from, calls checkout().
+ */
+async function copiedCheckout(git: PrivilegedGit) {
+  const from = join(templateRoot, template);
+  await cp(join(from, "app data", "repos"), join(appData, "repos"), { recursive: true });
+  const [owner = "", repo = ""] = scope.origin.repo.toLowerCase().split("/");
+  const directory = join(await realpath(appData), "repos", owner, repo);
+  const cwd = join(directory, "checkout");
+  const gitDirectory = join(cwd, ".git");
+  for (const file of [
+    join(gitDirectory, "config"),
+    join(gitDirectory, "FETCH_HEAD"),
+    join(directory, "clone.config"),
+  ]) {
+    const text = await readFile(file, "utf8");
+    await writeFile(file, text.replaceAll(pathToFileURL(from).href, pathToFileURL(root).href));
+  }
+  // The index holds each file's times and inode, which the copy changed.
+  await fixtureGit(cwd, "update-index", "--refresh");
+  expect(await git.remoteUrl({ clone: cwd }, "origin")).toMatchObject({
+    ok: true,
+    data: `${pathToFileURL(origin).href}\n`,
+  });
+  return { cwd, gitDirectory };
 }
 
 async function linkedWorktree(git: PrivilegedGit, clone: string, id = "thread-1") {
@@ -431,19 +505,21 @@ describe("a stopped branch start", () => {
   };
   const offerRequest = async () => {
     request.head = await fixtureGit(seed, "rev-parse", "HEAD");
-    await fixtureGit(seed, "push", origin, "HEAD:refs/pull/42/head");
+    // Origin has the commit already, so the ref is all a push would add.
+    await fixtureGit(root, "--git-dir", origin, "update-ref", "refs/pull/42/head", request.head);
   };
 
+  beforeAll(() => {
+    template = "second";
+  });
+  afterAll(() => {
+    template = "first";
+  });
   beforeEach(async () => {
-    await writeFile(join(seed, ".gitattributes"), "crlf.txt text eol=crlf\n");
-    await writeFile(join(seed, "crlf.txt"), "one\ntwo\n");
-    await fixtureGit(seed, "add", "--", ".gitattributes", "crlf.txt");
-    await commit("second");
-    await fixtureGit(seed, "push", origin, "HEAD:refs/heads/main");
     db = new DatabaseSync(":memory:");
     git = gitRunner();
     service = workspaces(git);
-    clone = (await checkout(git)).cwd;
+    clone = (await copiedCheckout(git)).cwd;
   });
   afterEach(() => db.close());
 
@@ -486,12 +562,13 @@ describe("a stopped branch start", () => {
   );
 
   it("lets the checkout every thread shares finish, so another thread starts after a stop", async () => {
-    await mkdir(join(seed, "many"));
-    for (let file = 0; file < 400; file += 1)
-      await writeFile(join(seed, "many", `${file}.txt`), `${file}\n`);
-    await fixtureGit(seed, "add", "--", "many");
-    await commit("third");
-    await fixtureGit(seed, "push", origin, "HEAD:refs/heads/main");
+    await commitFiles(
+      origin,
+      Object.fromEntries([
+        ["answer.txt", "third"],
+        ...Array.from({ length: 400 }, (_, file) => [`many/${file}.txt`, `${file}\n`]),
+      ]),
+    );
     const stop = new AbortController();
     const detach = git.checkoutDetached.bind(git);
     vi.spyOn(git, "checkoutDetached").mockImplementationOnce(async (...args) => {
@@ -1326,7 +1403,12 @@ async function expectCanary(marker: string, skip: TestContext["skip"], label?: s
 }
 
 async function nestedRepository(directory: string): Promise<string> {
-  await fixtureGit(root, "init", "--initial-branch", "main", directory);
+  await cp(join(templateRoot, "nested"), directory, { recursive: true });
+  return nestedHead;
+}
+
+async function initNested(directory: string): Promise<string> {
+  await fixtureGit(root, "init", "--template=", "--initial-branch", "main", directory);
   await writeFile(join(directory, "f"), "x");
   await fixtureGit(directory, "add", "--", "f");
   await fixtureGit(
@@ -1476,7 +1558,7 @@ describe("privileged Git", () => {
 
   it("ignores hostile worktree config and refuses attempts to enable it", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const script = join(root, "program.sh");
     const marker = join(root, "worktree-config-ran");
@@ -1504,7 +1586,7 @@ describe("privileged Git", () => {
 
   it("refuses a worktree whose .git file points to another valid worktree", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const other = await linkedWorktree(git, workspace.cwd, "thread-2");
     const dotGit = join(target.worktree.cwd, ".git");
@@ -1526,7 +1608,7 @@ describe("privileged Git", () => {
 
   it("pins the common directory when a worktree's commondir is repointed", async ({ skip }) => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const script = join(root, "program.sh");
     const marker = join(root, "commondir-ran");
@@ -1550,7 +1632,7 @@ describe("privileged Git", () => {
 
   it("never looks inside a nested repository in a worktree", async ({ skip }) => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const script = join(root, "program.sh");
     const marker = join(root, "nested-ran");
@@ -1682,7 +1764,7 @@ describe("privileged Git", () => {
 
   it("pushes one ref as a dry run without changing the remote", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const result = await git.push(
       { clone: workspace.cwd },
       { remote: "origin", source: "HEAD", destination: "refs/heads/spi-dry-run", dryRun: true },
@@ -1698,7 +1780,7 @@ describe("privileged Git", () => {
 
   it("lists changed paths between commits and keeps both sides of a rename out of .github/", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const id = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
     await mkdir(join(target.worktree.cwd, ".github", "workflows"), { recursive: true });
@@ -1758,7 +1840,7 @@ describe("privileged Git", () => {
     "ignores a planted %s when checking the remote ancestor",
     async (kind) => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const base = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
       await writeFile(join(workspace.cwd, "remote.txt"), "remote");
       await fixtureGit(workspace.cwd, "add", "--", "remote.txt");
@@ -1828,7 +1910,7 @@ describe("privileged Git", () => {
 
   it("ignores a forged commit-graph when checking the remote ancestor", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const id = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
     const base = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
     await writeFile(join(workspace.cwd, "remote.txt"), "remote");
@@ -1909,7 +1991,7 @@ describe("privileged Git", () => {
     "refuses a forged base object from %s",
     async (how) => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const id = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
       const base = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
       await writeFile(join(workspace.cwd, "remote.txt"), "remote");
@@ -2001,7 +2083,7 @@ describe("privileged Git", () => {
     "refuses a late parent on a %s remote without pushing",
     async (mode) => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const base = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
       await writeFile(join(workspace.cwd, "remote.txt"), "remote");
       await fixtureGit(workspace.cwd, "add", "--", "remote.txt");
@@ -2160,7 +2242,7 @@ committer A <a@example.invalid> 0 +0000
 
   it("pushes a verified fast-forward with several commits", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const base = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
     await fixtureGit(workspace.cwd, "push", origin, `${base}:refs/heads/spi/verified-forward`);
     const target = { clone: workspace.cwd };
@@ -2195,7 +2277,7 @@ committer A <a@example.invalid> 0 +0000
 
   it("walks both parents of a merge before a leased push", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const base = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
     const identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
     await writeFile(join(workspace.cwd, "left.txt"), "left");
@@ -2239,7 +2321,7 @@ committer A <a@example.invalid> 0 +0000
     "refuses a %s parent object",
     async (kind) => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const tree = await fixtureGit(workspace.cwd, "rev-parse", "HEAD^{tree}");
       const blobFile = join(root, `${kind}.blob`);
       await writeFile(blobFile, "not a commit");
@@ -2380,7 +2462,7 @@ committer A <a@example.invalid> 0 +0000
     "refuses a legacy .git/%s file for the remote being added",
     async (directory) => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const target = { clone: workspace.cwd };
       const url = "https://gitlab.example.invalid/operator/partition.git";
       await mkdir(join(workspace.gitDirectory, directory), { recursive: true });
@@ -2402,7 +2484,7 @@ committer A <a@example.invalid> 0 +0000
   ] as const)("scopes the push credential helper to %s through managed %s", async (host, tool) => {
     if (process.platform === "win32") return;
     const setup = gitRunner();
-    const workspace = await checkout(setup);
+    const workspace = await copiedCheckout(setup);
     const target = { clone: workspace.cwd };
     const remote = "credential";
     const url = `https://${host}/fixture/repository.git`;
@@ -2474,7 +2556,7 @@ exec ${shellQuote(realGit.trim())} "$@"
 
   it("leases an existing branch to the observed head so a move between check and push is refused", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const base = await fixtureGit(seed, "rev-parse", "HEAD");
     await fixtureGit(seed, "push", origin, "HEAD:refs/heads/spi/race");
     await git.createBranch(workspace.cwd, "spi/race", base);
@@ -2775,7 +2857,7 @@ async function plainGit(cwd: string, ...args: string[]): Promise<void> {
 
 /** A nested repository in a linked worktree whose config names a program that tries to escape. */
 async function plantCanary(git: PrivilegedGit, kind: "fsmonitor" | "filter"): Promise<Canary> {
-  const workspace = await checkout(git);
+  const workspace = await copiedCheckout(git);
   const target = await linkedWorktree(git, workspace.cwd);
   const worktree = target.worktree.cwd;
   const elsewhere = join(root, "elsewhere");
@@ -2868,7 +2950,7 @@ describe("confined add and commit", () => {
     "reports a Git failure as having run, with what happens after unknown",
     async () => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const target = await linkedWorktree(git, workspace.cwd);
       expect(await git.commit(target, "Nothing", identity)).toMatchObject({
         ok: false,
@@ -3016,7 +3098,7 @@ describe("confined add and commit", () => {
   ];
 
   async function fsmonitorFixture(git: PrivilegedGit) {
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const worktree = target.worktree.cwd;
     const script = join(root, "program.sh");
@@ -3163,7 +3245,7 @@ describe("confined add and commit", () => {
     "keeps the entry Git was found in when an earlier one gains a git: %s",
     async (kind) => {
       const setup = gitRunner();
-      const { worktree, clone } = await linkedWorktree(setup, (await checkout(setup)).cwd);
+      const { worktree, clone } = await linkedWorktree(setup, (await copiedCheckout(setup)).cwd);
       const log = join(root, "ran");
       const [alias, kept, recaptured] = ["alias", "kept", "recaptured"].map((name) =>
         join(root, name),
@@ -3275,7 +3357,7 @@ describe("confined add and commit", () => {
     "reports add and commit as uncertain when the sandbox rejects after running them",
     async () => {
       const git = gitRunner();
-      const workspace = await checkout(git);
+      const workspace = await copiedCheckout(git);
       const target = await linkedWorktree(git, workspace.cwd);
       const worktree = target.worktree.cwd;
       const real = await loadMxc();
@@ -3312,7 +3394,7 @@ describe("confined add and commit", () => {
 
   it("refuses a result missing or mistyping any field of the SDK's result", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const accepted = await gitRunner(undefined, sandbox(proven((genuine) => genuine))).add(target, [
       ".",
@@ -3340,7 +3422,7 @@ describe("confined add and commit", () => {
 
   it.skipIf(macOnly)("refuses a genuine MXC result with its warnings removed", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const real = await loadMxc();
     const runner = gitRunner(
@@ -3356,7 +3438,7 @@ describe("confined add and commit", () => {
 
   it("keeps the run's outcome and reports a scratch folder it could not remove", async () => {
     const git = gitRunner();
-    const workspace = await checkout(git);
+    const workspace = await copiedCheckout(git);
     const target = await linkedWorktree(git, workspace.cwd);
     const scratch = join(await realpath(appData), "scope-git");
     const cases: [string, MxcApi["run"], object][] = [
