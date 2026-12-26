@@ -207,17 +207,22 @@ function syncReads(facts: Facts, reads: SweepReads, { id, repo, upstream }: Fork
  * with every queued commit was.
  */
 export function nextSyncReads(facts: Facts, reads: SweepReads = {}, fork: Fork): { read: boolean; judged: boolean } {
+  // An area put off or failed whole says so in its own record, beside the older records it kept.
+  const missed = (area: "upstream" | "github" | "runs" | "radar") =>
+    reads[area]?.some(({ source, object, failure }) => source === area && object === area && failure !== undefined);
+  const read = !missed("upstream") && !missed("github") && !missed("runs");
+  const judged = !missed("radar");
   const records = [...(reads.upstream ?? []), ...(reads.github ?? []), ...(reads.runs ?? [])];
   // A sweep saved before sources kept their own records holds none, or one good read for a whole area: take it at its word.
   if (!records.length || records.some(({ source, object, failure }) => source === object && failure === undefined))
-    return { read: true, judged: true };
+    return { read, judged };
   const { filter, ...sources } = syncReads(facts, reads, fork);
   const diffs = new Map(facts.radar.data?.services[fork.id]?.queued.map((commit) => [commit.sha, commit]));
   return {
     // A failed read of the repository keeps its older rows, even beside a list that was read.
-    read: sourceRead(reads.github, "github", [fork.repo], true) !== "not read" &&
+    read: read && sourceRead(reads.github, "github", [fork.repo], true) !== "not read" &&
       Object.values(sources).every((read) => read === "read"),
-    judged: filter === "read" && (facts.upstream.data?.[fork.id]?.commits ?? []).every(
+    judged: judged && filter === "read" && (facts.upstream.data?.[fork.id]?.commits ?? []).every(
       ({ sha }) => diffRead(reads.radar, fork.upstream, diffObject(sha), diffs.get(sha)) === "read",
     ),
   };
