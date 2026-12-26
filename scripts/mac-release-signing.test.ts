@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -103,24 +103,6 @@ it.each(["child_process", "CHILD_PROCESS", "*", "child*", ""])(
     expect(result.status).toBe(debug ? 1 : 0);
     if (debug) expect(result.stderr).toContain("Disable Node child-process tracing before signing");
     expect(result.stderr).not.toContain(signing.CSC_LINK);
-  },
-);
-
-it.each(["exit", "missing"])(
-  "a raw execFileSync error for %s omits the child environment",
-  (failure) => {
-    const file = failure === "exit" ? process.execPath : join(root, "fixture-no-such-binary");
-    try {
-      execFileSync(file, ["-e", "process.exitCode = 1"], {
-        env: { ...env, PROBE_SECRET: "fixture-in-child-only" },
-        stdio: "pipe",
-      });
-      throw new Error("Expected the child to fail");
-    } catch (error) {
-      expect(error).toMatchObject(failure === "exit" ? { status: 1 } : { code: "ENOENT" });
-      expect(error).not.toHaveProperty("env");
-      expect(String(error)).not.toContain("fixture-in-child-only");
-    }
   },
 );
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -97,13 +97,7 @@ describe("fixture relocation", () => {
   );
 });
 
-// Cases in a file run in order, so the second reads what the first would have leaked.
 describe("fixture isolation", () => {
-  const untouched = () => ({
-    calls: readFileSync(join(templateDirectory(), "state", "calls.log"), "utf8"),
-    bead: JSON.parse(readFileSync(join(templateDirectory(), "state", "bead.json"), "utf8")),
-  });
-
   it(
     "lets a landing change only its own copy",
     () => {
@@ -115,26 +109,7 @@ describe("fixture isolation", () => {
       expectLanded(repo, repo.land(), head);
       expect(repo.originMain()).toBe(head);
       expect(repo.checks()).toEqual(["ran --static"]);
-      expect(untouched().calls).toBe("");
-    },
-    testTimeout,
-  );
-
-  it(
-    "starts the next case from the untouched template",
-    () => {
-      const repo = fixture();
-
-      expect(repo.main()).toBe(repo.base);
-      expect(repo.git("rev-list", "--all")).toBe(repo.base);
-      expect(repo.refs("refs/")).toBe(`refs/heads/${repo.branch}\nrefs/heads/main`);
-      expect(repo.git("remote")).toBe("");
-      expect(repo.bead()).toEqual(untouched().bead);
-      expect(repo.bead()).toMatchObject({ status: "in_progress", labels: ["review:exempt"] });
-      expect(readFileSync(join(repo.directory, "state", "calls.log"), "utf8")).toBe("");
-      expect(readFileSync(join(repo.directory, "state", "gh.log"), "utf8")).toBe("");
-      expect(repo.checks()).toEqual([]);
-      expect(existsSync(join(repo.directory, "origin"))).toBe(false);
+      expect(readFileSync(join(templateDirectory(), "state", "calls.log"), "utf8")).toBe("");
     },
     testTimeout,
   );

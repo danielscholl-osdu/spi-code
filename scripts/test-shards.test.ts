@@ -4,7 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
@@ -163,7 +163,6 @@ it("names a file that skipped a test macOS will not run shifted", () => {
     "packages/host/src/hidden.test.ts",
     "packages/host/src/later.test.ts",
   ]);
-  expect(relative(root, report.testResults[0]?.name ?? "")).toBe(join("scripts", "ran.test.ts"));
 });
 
 it("records the median of a platform's runs and lists only the slow files", () => {

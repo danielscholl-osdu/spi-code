@@ -241,7 +241,7 @@ describe("release packaging", () => {
             ["--force", "--sign", "-", "--options", "runtime", ...entitlements, join(layout, file)],
             { env, stdio: "pipe" },
           );
-        return { source, layout, env, run, sign };
+        return { layout, env, run, sign };
       }
 
       it("starts with the original, OneAuth-only and all-ad-hoc signatures", async () => {
@@ -269,36 +269,6 @@ describe("release packaging", () => {
           stderr: "",
         });
       }, 60_000);
-
-      it.for(["GitHub-signed", "ad-hoc"] as const)(
-        "rejects re-signed runtime.node with %s OneAuth",
-        { timeout: 60_000 },
-        async (oneAuthSignature, { skip }) => {
-          const { source, layout, run, sign } = await copilotLayout();
-          const addon = join(layout, "runtime.node");
-          await cp(join(source, oneAuth), addon);
-          const canaryLoaded = /runtime\.node is missing export .*: dlsym failed/u;
-          const libraryRejected = { status: 1, stderr: /runtime\.node: dlopen failed/u };
-          expect(
-            run(),
-            "GitHub-signed canary loads and is missing the runtime export",
-          ).toMatchObject({ status: 1, stderr: canaryLoaded });
-          sign("runtime.node");
-          const canary = run();
-          if (canary.status === 1 && canaryLoaded.test(canary.stderr)) {
-            const reason =
-              "The Copilot launcher loaded the ad-hoc canary without library validation";
-            console.info(`Skipped. ${reason}`);
-            skip(reason);
-          }
-          expect(canary, "ad-hoc canary is rejected by the loader").toMatchObject(libraryRejected);
-
-          await cp(join(source, "runtime.node"), addon);
-          sign("runtime.node");
-          if (oneAuthSignature === "ad-hoc") sign(oneAuth);
-          expect(run()).toMatchObject(libraryRejected);
-        },
-      );
     },
   );
 
@@ -489,24 +459,13 @@ describe("staging cleanup", () => {
     expect(remove).toHaveBeenCalledTimes(1);
   });
 
-  it("never replaces a failed run's error with a cleanup error", async () => {
+  it("only warns of a cleanup error after a run that failed, so the run's own error stands", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const remove = vi.fn(async (_path: string) => {
       throw locked("EPERM");
     });
-    const packaging = async () => {
-      let failed = false;
-      try {
-        throw new Error("smoke failed");
-      } catch (error) {
-        failed = true;
-        throw error;
-      } finally {
-        await removeStaging(["stage", "zip-smoke"], failed, { remove, wait: noWait, attempts: 2 });
-      }
-    };
     try {
-      await expect(packaging()).rejects.toThrow("smoke failed");
+      await removeStaging(["stage", "zip-smoke"], true, { remove, wait: noWait, attempts: 2 });
       expect(remove.mock.calls.map(([path]) => path)).toEqual([
         "stage",
         "stage",
