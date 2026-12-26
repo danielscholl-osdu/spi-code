@@ -45,7 +45,8 @@ function workspace() {
   writeFileSync(join(worktreePath, "src.ts"), "before");
   writeFileSync(join(worktreePath, "other.ts"), "other");
   writeFileSync(join(outsidePath, "secret.txt"), "outside");
-  linkSync(join(outsidePath, "secret.txt"), join(worktreePath, "hard.txt"));
+  writeFileSync(join(outsidePath, "linked.txt"), "outside");
+  linkSync(join(outsidePath, "linked.txt"), join(worktreePath, "hard.txt"));
   symlinkSync(outsidePath, join(worktreePath, "outside-link"), "dir");
   return { root, clonePath, worktreePath, tempPath, outsidePath, cloneGitPath };
 }
@@ -265,7 +266,7 @@ it("shows and journals the exact edit path and diff before a supervised approval
 it("refuses a redacted write without applying it", async () => {
   const paths = workspace();
   let applied = false;
-  const requestApproval = vi.fn(async (_request: object, _decision?: boolean) => false);
+  const requestApproval = vi.fn(async (_request: object, decision?: boolean) => decision !== false);
   const events = {
     requestApproval,
     thinking() {},
@@ -288,6 +289,7 @@ it("refuses a redacted write without applying it", async () => {
   expect(requestApproval.mock.calls[0]?.[0]).toMatchObject({
     reason: "This edit contains redacted text and cannot be written back.",
   });
+  expect(requestApproval.mock.calls[0]?.[1]).toBe(false);
 });
 
 const modes = ["supervised", "auto-accept-edits"] as const;

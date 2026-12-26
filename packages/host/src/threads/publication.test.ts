@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import type { Exec, ExecOptions, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HostExec, type HostExecLog } from "../exec/host-exec.js";
 import { PrivilegedGit, type PushResult } from "../scopes/git.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { spiReadTools } from "../tools/spi-reads.js";
@@ -31,6 +32,8 @@ const TOKEN = "fixture-glab-secret";
 const GITHUB = "Azure/osdu-spi-partition";
 const GITLAB = "osdu/platform/system/partition";
 const GITLAB_HOST = "community.opengroup.org";
+/** A draft request being opened, as the fixture records a command: `gh ["pr","create",...]`. */
+const CREATES_REQUEST = /"[pm]r","create"/u;
 
 let root: string;
 let forgeCwd: string;
@@ -40,7 +43,6 @@ type ForgeMode =
   | "direct"
   | "fork"
   | "none"
-  | "token"
   | "unparsed"
   | "timeout"
   | "bad-url"
@@ -167,7 +169,6 @@ class ForgeExec implements Exec {
       if (args.includes("--source-project"))
         return { ok: false, error: "unknown flag: --source-project", code: 2 };
       if (!args.includes("--head")) return { ok: false, error: "missing --head", code: 2 };
-      if (this.mode === "token") return { ok: false, error: "<redacted>", code: 1 };
       return {
         ok: true,
         data:
@@ -428,7 +429,7 @@ describe("publication destinations", () => {
       destination: `refs/heads/${branchOf(thread)}`,
       expectedHead: BASE,
     });
-    await expect(readFile(record, "utf8").catch(() => "")).resolves.not.toContain("pr create");
+    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
   });
 
   it("pushes a newly created request again without opening a duplicate", async () => {
@@ -463,7 +464,7 @@ describe("publication destinations", () => {
         forgeCwd,
       ),
     ).resolves.toMatchObject({ publication: { outcome: "pushed", head: HEAD } });
-    await expect(readFile(record, "utf8").catch(() => "")).resolves.not.toContain("pr create");
+    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
   });
 
   it.each(["direct", "fork"] as const)(
@@ -541,7 +542,7 @@ describe("publication destinations", () => {
     );
     expect(result.publication).toMatchObject({ outcome: "not known" });
     expect(result).not.toHaveProperty("request");
-    expect(await readFile(record, "utf8")).not.toMatch(/pr create|mr create/u);
+    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
   });
 
   it.each([
@@ -574,7 +575,7 @@ describe("publication destinations", () => {
     const commands = await readFile(record, "utf8");
     if (target === "fork-main")
       expect(commands).toContain('"--json","url,number,isCrossRepository,headRepositoryOwner"');
-    expect(commands).not.toMatch(/pr create|mr create/u);
+    expect(commands).not.toMatch(CREATES_REQUEST);
   });
 
   it.each([
@@ -604,7 +605,7 @@ describe("publication destinations", () => {
       publication: { outcome: "published", request: { requestNumber: 667 } },
       request: { requestNumber: 667 },
     });
-    expect(await readFile(record, "utf8")).not.toMatch(/pr create|mr create/u);
+    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
   });
 
   it("runs every forge command from the host-owned empty directory", async () => {
@@ -1024,7 +1025,27 @@ describe("publication gates", () => {
     const thread = landing("upstream");
     const prepared = await preparePublication(forge("direct"), scope, thread, forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
-    const exec = forge("token");
+    const script = join(root, "fake-glab.cjs");
+    await writeFile(
+      script,
+      `process.stderr.write("POST https://oauth2:${TOKEN}@${GITLAB_HOST}: 401\\n"); process.exit(1);`,
+    );
+    const logs: HostExecLog[] = [];
+    const host = new HostExec({
+      appData: root,
+      capturedPath: process.env.PATH ?? "",
+      installer: { binDir: async () => undefined },
+      env: { ...process.env, GITLAB_TOKEN: TOKEN },
+      log: (entry) => logs.push(entry),
+    });
+    const recorder = forge("direct");
+    const exec: Exec = {
+      runJSON: (cmd, args, opts) => recorder.runJSON(cmd, args, opts),
+      runText: async (cmd, args, opts) => {
+        await recorder.runText(cmd, args, opts);
+        return host.runText(process.execPath, [script, ...args], opts);
+      },
+    };
     const { git } = runner();
     const result = await publishChanges(
       exec,
@@ -1039,9 +1060,14 @@ describe("publication gates", () => {
       forgeCwd,
     );
     const commands = await readFile(record, "utf8");
-    const recorded = JSON.stringify({ result, commands });
+    expect(commands).toMatch(CREATES_REQUEST);
+    const recorded = JSON.stringify({ result, commands, logs });
     expect(recorded).not.toContain(TOKEN);
-    expect(result.publication).toMatchObject({ outcome: "failed" });
+    expect(result.publication).toEqual({
+      outcome: "failed",
+      reason: expect.stringContaining(`@${GITLAB_HOST}: 401`),
+    });
+    expect(logs).toEqual([expect.objectContaining({ exit: 1 })]);
   });
 
   it("rejects merge request URLs with another host or userinfo", async () => {
@@ -1068,10 +1094,11 @@ describe("publication gates", () => {
 
   it("does not offer a publication or push tool to Copilot", () => {
     const tools = spiReadTools(() => undefined, { value: (value) => value });
-    expect(tools.map(({ name }) => name)).not.toEqual(
-      expect.arrayContaining(["thread.publish", "thread.push", "publish", "push_branch"]),
-    );
-    expect(JSON.stringify(tools.map(({ name }) => name))).not.toMatch(/publish|push/u);
+    const names = tools.map(({ name }) => name);
+    expect(names).not.toHaveLength(0);
+    for (const name of ["thread.publish", "thread.push", "publish", "push_branch"])
+      expect(names).not.toContain(name);
+    expect(JSON.stringify(names)).not.toMatch(/publish|push/u);
   });
 });
 

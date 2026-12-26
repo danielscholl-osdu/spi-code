@@ -576,9 +576,9 @@ it("removes quota state encoded inside a JSON string", () => {
 it.each([
   "Copilot request failed after quotaSnapshots was returned",
   String.raw`Copilot request failed: {\"quotaSnapshots\":{\"remainingPercentage\":12}}`,
-])("redacts a plain-text error containing a quota carrier: %s", (error) => {
-  const redact = (text: string) => (findLeaks(text).length ? "[redacted]" : text);
-  expect(redact(error)).toBe("[redacted]");
+])("finds a quota carrier in a plain-text error: %s", (error) => {
+  expect(findLeaks(error)).toEqual(["an account quota figure"]);
+  expect(findLeaks(error.replace("quotaSnapshots", "quotaSnapshotsUrl"))).toEqual([]);
 });
 
 it("finds quota carriers in one line of a multi-line trace", () => {

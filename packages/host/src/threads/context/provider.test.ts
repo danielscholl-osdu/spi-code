@@ -96,6 +96,7 @@ describe("scope instructions", () => {
       "Program operations (sync, merge) are not offered in this thread. When the operator asks for one, name the thread that can raise its card: All services, the Template thread, or the affected fork's own thread, as appropriate. The app runs an approved card; it is not a reason to use a forge by hand, and you never claim the action was taken.",
     );
     expect(instructions).not.toContain("You have no sign-in");
+    expect(instructions).not.toContain("Offered program operations");
   });
 
   it("does not describe an offered card tool as changing nothing", () => {
@@ -111,6 +112,7 @@ describe("scope instructions", () => {
       "Offered program operations: sync_template. Calling one raises a card for the operator to decide; it does not take the action.",
     );
     expect(instructions).not.toContain("change nothing");
+    expect(instructions).not.toContain("are not offered in this thread");
   });
 
   it("makes a Template thread read once and card every ready rollout row", () => {

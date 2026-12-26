@@ -339,6 +339,7 @@ it("binds the default ref and template main while reserving a pending card once 
     state: "pending",
     threadId: card?.threadId,
     count: 1,
+    reason: "This fork already has a live card.",
   });
 });
 
@@ -391,6 +392,7 @@ it("returns the newest live card and the live count when recovery left several c
     state: "unknown",
     threadId: "previous-thread",
     count: 2,
+    reason: "This fork already has a live card.",
   });
   expect(Object.keys(refusal as object)).toEqual([
     "raised",

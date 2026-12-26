@@ -746,7 +746,7 @@ describe("thread rollout boards", () => {
     const [board] = f.project(first, context.fleet.forks, true, target);
     const row = required(board?.rows.find(({ repo }) => repo === catalog));
     expect(row).toMatchObject({ group: "Not read", reason: "can't read CI" });
-    expect(row.verify?.text).not.toBe("green");
+    expect(row).not.toHaveProperty("verify.text");
   });
 
   it("keeps a confirmed merge on an old board after the fork moves to a newer target", () => {

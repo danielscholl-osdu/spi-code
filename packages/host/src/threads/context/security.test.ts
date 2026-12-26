@@ -325,17 +325,25 @@ describe("trimming Security's chips", () => {
     },
   );
 
-  it("cuts a rule chip's where lines from the last, the same way twice", async () => {
-    const { pane, sweep } = scenario("partial");
-    const rule = mostWhere(pane);
-    if (!rule) throw new Error("The partial scenario has no rule");
-    const first = await chip(sweep, `security-rule:${rule.key}`);
-    expect((await chip(sweep, `security-rule:${rule.key}`)).content).toBe(first.content);
-    const where = (first.chip.reading as { where: { repository: string }[] }).where;
-    const lines = rule.opened.where.map(({ repository }) => repository);
-    expect(where.map(({ repository }) => repository)).toEqual(lines.slice(0, where.length));
-    expect(first.trimmed).toBe(where.length < lines.length);
-  });
+  it.each([
+    { name: "partial", help: HELP.none, cut: false },
+    { name: "1116", help: HELP.wide, cut: true },
+  ] as const)(
+    "cuts a $name rule chip's where lines from the last, the same way twice",
+    async ({ name, help, cut }) => {
+      const { pane, sweep } = scenario(name, withHelp(help));
+      const rule = mostWhere(pane);
+      if (!rule) throw new Error(`The ${name} scenario has no rule`);
+      const first = await chip(sweep, `security-rule:${rule.key}`);
+      expect((await chip(sweep, `security-rule:${rule.key}`)).content).toBe(first.content);
+      const where = (first.chip.reading as { where: { repository: string }[] }).where;
+      const lines = rule.opened.where.map(({ repository }) => repository);
+      expect(where.map(({ repository }) => repository)).toEqual(lines.slice(0, where.length));
+      expect(where.length).toBeGreaterThan(0);
+      expect(where.length < lines.length).toBe(cut);
+      expect(first.trimmed).toBe(cut);
+    },
+  );
 
   it("keeps whole rules in the tool's 12,000 bytes and counts those left out", async () => {
     const { pane, sweep } = scenario("partial");
