@@ -31,7 +31,6 @@ import {
   assertReach,
   bad,
   busySnapshot,
-  calmSnapshot,
   cases,
   click,
   container,
@@ -179,13 +178,7 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
 });
 
 describe("the fleet flow, Automation, Backlog and Activity, on every morning", () => {
-  const MORNINGS = {
-    "6 Nov": fixture,
-    calm: () => structuredClone(calmSnapshot),
-    busy: () => structuredClone(busySnapshot),
-    bad,
-  };
-  it.each(Object.entries(MORNINGS))(
+  it.each(Object.entries(ITEM_MORNINGS))(
     "has a case or a named exemption for every summary leaf on the %s morning, each within one click",
     async (_name, morning) => {
       const body = morning();
@@ -276,10 +269,7 @@ const READING_ROUTES: Readonly<Record<string, (id?: string) => Route>> = {
 describe("every item a removed Today block carried keeps one home on Today or its place (PS-19)", () => {
   const MORNINGS = {
     "16 Nov": () => ViewSnapshotSchema.parse(JSON.parse(snapshot1116)),
-    "6 Nov": fixture,
-    calm: () => structuredClone(calmSnapshot),
-    busy: () => structuredClone(busySnapshot),
-    bad,
+    ...ITEM_MORNINGS,
     "59d6895": () => fixtureLoader(readFixture)("snapshot-59d6895.json"),
   };
   it.each(Object.entries(MORNINGS))("on the %s morning", async (name, morning) => {
