@@ -42,7 +42,7 @@ const tabState = `(() => {
       ? [...body.querySelectorAll("*")]
           .filter((element) => /absolute|fixed/.test(getComputedStyle(element).position) && element.getBoundingClientRect().right > body.getBoundingClientRect().right + 1)
           .slice(0, 6)
-          .map((element) => element.tagName.toLowerCase() + "." + String(element.className).replace(/s+/g, ".") + " " + Math.round(element.getBoundingClientRect().right))
+          .map((element) => element.tagName.toLowerCase() + "." + String(element.className).replace(/\\s+/g, ".") + " " + Math.round(element.getBoundingClientRect().right))
       : [],
     inView: !!(s && t && t.left >= s.left - 1 && t.right <= s.right + 1),
     newThreadRight: document.querySelector(".today .today-tabrow .ask-in")?.getBoundingClientRect().right ?? null,

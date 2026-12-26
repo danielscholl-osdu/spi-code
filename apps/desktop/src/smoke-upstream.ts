@@ -148,7 +148,7 @@ function queuedStates(stage: Stage, now: number): Record<string, Stage> {
       ...(current.length ? [pill("Up to date", current, "ok")] : []),
     ];
     const [n, word, tone, atLeast = false] = value;
-    const gaps = [...(rows.next ?? []), ...next].flatMap((each) => each.gaps ?? []);
+    const gaps = next.flatMap((each) => each.gaps ?? []);
     const { blocked = [], todo = [], progress = [] } = rows;
     return {
       ...stage,
