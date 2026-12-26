@@ -29,6 +29,26 @@ const model = sweep1116Model(facts);
 const items = sweep1116Items(model);
 const lines = todayLines(model, items, now, context);
 const since = sinceOf(model, facts, now, 300_000);
+const pull = (
+  repo: string,
+  number: number,
+  head: string,
+  change: Partial<PrFact> = {},
+): PrFact => ({
+  repo,
+  number,
+  head,
+  base: "main",
+  labels: [],
+  checks: [],
+  draft: false,
+  headSha: "abc",
+  title: `PR ${number}`,
+  createdAt: now.toISOString(),
+  updatedAt: now.toISOString(),
+  url: `https://github.com/${repo}/pull/${number}`,
+  ...change,
+});
 const summary = () => todaySummary({ model, facts, items, lines, since, now, context });
 const objectsIn = (row: ReturnType<typeof summary>["causes"]["rows"][number]) =>
   row.forks.flatMap(({ objects }) => objects);
@@ -239,25 +259,14 @@ test("classifies a second release and a labeled station PR, and exposes pulls he
   const repo = "Azure/osdu-spi-search";
   const github = input.github.data?.repos[repo];
   if (!github || !input.github.data) throw new Error("Missing recorded search repository");
-  const pull = (number: number, head: string, base = "main", labels: string[] = []): PrFact => ({
-    repo,
-    number,
-    head,
-    base,
-    labels,
-    url: `https://github.com/${repo}/pull/${number}`,
-    title: `PR ${number}`,
-    createdAt: now.toISOString(),
-    updatedAt: now.toISOString(),
-    draft: false,
-    headSha: "abc",
-    checks: [],
-  });
   const [release, second, station, dependabot] = [
-    pull(501, "release-please--branches--main"),
-    pull(502, "release-please--second"),
-    pull(503, "sync/upstream-new", "fork_upstream", ["autorelease: pending"]),
-    pull(504, "dependabot/maven/sample"),
+    pull(repo, 501, "release-please--branches--main"),
+    pull(repo, 502, "release-please--second"),
+    pull(repo, 503, "sync/upstream-new", {
+      base: "fork_upstream",
+      labels: ["autorelease: pending"],
+    }),
+    pull(repo, 504, "dependabot/maven/sample"),
   ] as const;
   github.prs = [release, second, station, dependabot];
   github.openPrs = 4;
@@ -378,23 +387,12 @@ test("program-only Can wait causes count their PRs without adding forks or door 
   const stack = repos[STACK_REPO];
   if (!template || !stack) throw new Error("Recorded program repositories are missing");
   for (const repo of Object.values(repos)) Object.assign(repo, { prs: [], openPrs: 0 });
-  const pull = (repo: string, number: number, head: string, title: string): PrFact => ({
-    repo,
-    number,
-    head,
-    title,
-    base: "main",
-    labels: [],
-    checks: [],
-    draft: false,
-    headSha: "abc",
-    createdAt: now.toISOString(),
-    updatedAt: now.toISOString(),
-    url: `https://github.com/${repo}/pull/${number}`,
+  const release = pull(TEMPLATE_REPO, 501, "release-please--branches--main", {
+    title: "Release 2.0.0",
   });
-  const release = pull(TEMPLATE_REPO, 501, "release-please--branches--main", "Release 2.0.0");
-  const templateChore = pull(TEMPLATE_REPO, 502, "human/template", "Chore: audit manifests");
-  const stackChore = pull(STACK_REPO, 501, "human/stack", templateChore.title);
+  const chore = { title: "Chore: audit manifests" };
+  const templateChore = pull(TEMPLATE_REPO, 502, "human/template", chore);
+  const stackChore = pull(STACK_REPO, 501, "human/stack", chore);
   Object.assign(template, { prs: [release, templateChore], openPrs: 2 });
   Object.assign(stack, { prs: [stackChore], openPrs: 1 });
   const model = sweep1116Model(input);
@@ -654,34 +652,21 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     forks.slice(0, 8).forEach(({ repo, id }, index) => {
       const found = repos[repo];
       if (!found) throw new Error(`Missing ${id}`);
-      const pull = (number: number, title: string, head = "human/work", createdAt = later) => {
-        const url = `https://github.com/${repo}/pull/${number}`;
-        ids.push(url);
-        found.prs.push({
-          repo,
-          number,
-          title,
-          head,
-          url,
-          createdAt,
-          updatedAt: later,
-          base: "main",
-          draft: false,
-          headSha: "abc",
-          labels: [],
-          checks: [],
-        });
+      const add = (number: number, title: string, head = "human/work", createdAt = later) => {
+        const made = pull(repo, number, head, { title, createdAt, updatedAt: later });
+        ids.push(made.url);
+        found.prs.push(made);
       };
       if (index < 7)
-        pull(1, index % 2 ? "  chore:   Rotate\tcertificates  " : "Chore: rotate certificates");
+        add(1, index % 2 ? "  chore:   Rotate\tcertificates  " : "Chore: rotate certificates");
       if (index < 4)
-        pull(2, `Bump library from 1 to ${index + 2}`, `dependabot/maven/library-${index + 2}`);
+        add(2, `Bump library from 1 to ${index + 2}`, `dependabot/maven/library-${index + 2}`);
       if (index === 0) {
-        pull(3, "chore: audit manifests", "human/audit", earlier);
-        pull(4, "chore: clean tests");
-        pull(5, " chore: rotate CERTIFICATES ");
-        pull(6, "release 2.0.0", "release-please--branches--main", earlier);
-        pull(7, "Bump library from 1 to 4", "dependabot/npm/library-4");
+        add(3, "chore: audit manifests", "human/audit", earlier);
+        add(4, "chore: clean tests");
+        add(5, " chore: rotate CERTIFICATES ");
+        add(6, "release 2.0.0", "release-please--branches--main", earlier);
+        add(7, "Bump library from 1 to 4", "dependabot/npm/library-4");
       }
       const issue = `https://github.com/${repo}/issues/8`;
       ids.push(issue);
@@ -1094,8 +1079,6 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     (workflow) => {
       const complete = maintainerHistory();
       const service = "partition";
-      const line = complete.model.lines.find(({ fork }) => fork.id === service);
-      if (!line) throw new Error("partition");
       if (workflow === "template" && complete.model.rollout) {
         complete.model.rollout.schedule.template = "2026-11-17T18:00:00Z";
         const fork = complete.model.rollout.forks.find((entry) => entry.service === service);
@@ -1112,13 +1095,9 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
           .rows.find((row) => row.workflow === workflow)
           ?.counts.find(({ kind }) => kind === "due")?.label,
       ).toBe("sync due");
-      line.upstream = { ...line.upstream, lag: 1 } as typeof line.upstream;
       complete.model.upstream.schedule.opens = [];
-      if (workflow === "template" && complete.model.rollout) {
+      if (workflow === "template" && complete.model.rollout)
         complete.model.rollout.schedule.template = "2026-11-16T00:00:00Z";
-        const fork = complete.model.rollout.forks.find((entry) => entry.service === service);
-        if (fork) Object.assign(fork, { onTarget: false, carries: false, pr: undefined });
-      }
       const recorded = sinceOf(
         complete.model,
         complete.facts,

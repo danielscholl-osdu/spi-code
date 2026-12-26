@@ -713,18 +713,7 @@ describe("the environment", () => {
   });
 
   test("a failed attempt after maintenance cleared says the environment is not ready", () => {
-    const facts = finished();
-    const upgrade = facts.lifecycle.data?.upgrade ?? [];
-    const green = upgrade.find((r) => r.id === IN_FLIGHT);
-    if (!green) throw new Error("fixture lost its in-flight upgrade");
-    upgrade.push({
-      ...green,
-      id: 99_000_002,
-      createdAt: "2026-10-12T22:30:00Z",
-      updatedAt: "2026-10-12T22:40:00Z",
-      conclusion: "failure",
-      jobs: undefined,
-    });
+    const facts = failedAfterClear();
     const { env } = envOf(facts);
     expect(env.headline).toMatch(
       /^The environment is not deployable: env-upgrade v0\.28\.2 failed/,
@@ -759,12 +748,7 @@ describe("the environment", () => {
   });
 
   test("a day of green runs says so", () => {
-    const facts = finished();
-    const lc = facts.lifecycle.data;
-    const keep = (r: LifecycleRun) =>
-      r.conclusion === "success" || Date.parse(r.createdAt) < WINDOW_FROM;
-    if (lc?.upgrade) lc.upgrade = lc.upgrade.filter(keep);
-    if (lc?.refresh) lc.refresh = lc.refresh.filter(keep);
+    const facts = withoutFailures(false);
     const { env } = envOf(facts);
     expect(env.headline).toBe("Deployable on v0.28.2; every run in the last day was green.");
     expect(envOf(facts, appWords).env.headline).toBe(

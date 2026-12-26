@@ -16,10 +16,10 @@ import { fleetOf, MARKER_PATH, plannedRepo, STACK_REPO, TEMPLATE_REPO } from "..
 import { createContext } from "../../src/context.js";
 import { envelopeOf, type ReadRecord } from "../../src/evidence/index.js";
 import { type Exec, RecordingExec, ReplayExec } from "../../src/exec/index.js";
-import { emptyFacts } from "../../src/facts.js";
+import { emptyFacts, type GithubFacts } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, Gh, type GqlError, GraphqlBudget } from "../../src/forge.js";
-import { buildModel } from "../../src/model/index.js";
+import { buildModel, type Model } from "../../src/model/index.js";
 import { sweepReadProgress } from "../../src/sweep/sweeper.js";
 import deploymentsCapture from "../fixtures/deployments-inactive-1223.json";
 import rolloutCapture from "../fixtures/rollout-fork-missing-marker.json";
@@ -898,6 +898,30 @@ it("marks labels and checks GitHub held more of than the page read, and leaves w
   expect(repo?.issues.map(({ labelsCut }) => labelsCut)).toEqual([true, undefined]);
 });
 
+/** One fork's deployment history, read by the collector, stored as Facts and put in the model. */
+const readDeployments = (
+  connection: unknown,
+  check: (facts: GithubFacts, history: Model["forkDeployments"][number] | undefined) => void,
+) => {
+  const one = context(1);
+  const fork = {
+    nameWithOwner: "example/fork0",
+    url: "https://github.com/example/fork0",
+    deployments: connection,
+  };
+  const repos = {
+    ...base,
+    r_template: { ...base.r_template, url: `https://github.com/${TEMPLATE_REPO}` },
+    r_stack: { ...base.r_stack, url: `https://github.com/${STACK_REPO}` },
+  };
+  return replay([response(repos, 1, 99), response({ r_fork0: fork }, 1, 98)], async (exec) => {
+    const gh = new Gh(exec, undefined, new GraphqlBudget(clock));
+    const { facts } = await readGithub(gh, one, parseGithub);
+    const decoded = factsSchema.parse({ ...emptyFacts(), github: { data: facts } });
+    check(facts, buildModel(decoded, clock.now(), {}, one).forkDeployments[0]);
+  });
+};
+
 it.each([
   { read: "unread", connection: undefined },
   { read: "complete", connection: { pageInfo: { hasNextPage: false }, nodes: [] } },
@@ -931,33 +955,15 @@ it.each([
 ])(
   "replays a $read deployment history through the collector, Facts and model",
   async ({ read, connection }) => {
-    const one = context(1);
-    const fork = {
-      nameWithOwner: "example/fork0",
-      url: "https://github.com/example/fork0",
-      deployments: connection,
-    };
-    const repos = {
-      ...base,
-      r_template: { ...base.r_template, url: `https://github.com/${TEMPLATE_REPO}` },
-      r_stack: { ...base.r_stack, url: `https://github.com/${STACK_REPO}` },
-    };
-    const query = buildQueries(one).at(-1);
+    const query = buildQueries(context(1)).at(-1);
     expect(query).toContain("pageInfo { hasNextPage }");
     expect(query).toContain(
       "nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } statuses(first: 4) { nodes { state createdAt } } }",
     );
-    await replay([response(repos, 1, 99), response({ r_fork0: fork }, 1, 98)], async (exec) => {
-      const { facts } = await readGithub(
-        new Gh(exec, undefined, new GraphqlBudget(clock)),
-        one,
-        parseGithub,
-      );
+    await readDeployments(connection, (facts, history) => {
       expect(facts.repos["example/fork0"]?.deploymentRead).toBe(read);
-      const decoded = factsSchema.parse({ ...emptyFacts(), github: { data: facts } });
-      const model = buildModel(decoded, clock.now(), {}, one);
-      expect(model.forkDeployments[0]?.read).toBe(read);
-      const deployments = model.forkDeployments[0]?.deployments;
+      expect(history?.read).toBe(read);
+      const deployments = history?.deployments;
       if (read === "capped") {
         expect(deployments).toMatchObject([
           {
@@ -991,26 +997,8 @@ it.each([
 ])(
   "reads an inactive deployment's end from its statuses when they are $statuses",
   async ({ statuses, connection }) => {
-    const one = context(1);
-    const fork = {
-      nameWithOwner: "example/fork0",
-      url: "https://github.com/example/fork0",
-      deployments: connection,
-    };
-    const repos = {
-      ...base,
-      r_template: { ...base.r_template, url: `https://github.com/${TEMPLATE_REPO}` },
-      r_stack: { ...base.r_stack, url: `https://github.com/${STACK_REPO}` },
-    };
-    await replay([response(repos, 1, 99), response({ r_fork0: fork }, 1, 98)], async (exec) => {
-      const { facts } = await readGithub(
-        new Gh(exec, undefined, new GraphqlBudget(clock)),
-        one,
-        parseGithub,
-      );
-      const decoded = factsSchema.parse({ ...emptyFacts(), github: { data: facts } });
-      const deployments =
-        buildModel(decoded, clock.now(), {}, one).forkDeployments[0]?.deployments ?? [];
+    await readDeployments(connection, (_facts, history) => {
+      const deployments = history?.deployments ?? [];
       const ends = deployments.map(({ state, endState, endedAt }) => ({
         state,
         endState,

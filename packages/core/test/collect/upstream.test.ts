@@ -260,40 +260,7 @@ test("equal head and synced SHAs need no compare; a missing trailer leaves lag u
 });
 
 test("an evaluated head is caught up without comparing the old trailer's commits", async () => {
-  const commits = expected.commits.slice(-2);
-  const calls: string[] = [];
-  const exec: Exec = {
-    runText: async () => {
-      throw new Error("Unexpected text command");
-    },
-    runJSON: async <T>(_cmd: string, args: string[]) => {
-      const path = args.at(-1) ?? "";
-      calls.push(path);
-      if (path.startsWith("query=")) {
-        return {
-          ok: true,
-          data: { data: { p0: { repository: { rootRef: "master" } } } } as T,
-        };
-      }
-      const data = path.includes("/compare?")
-        ? {
-            commits: commits.map((c) => ({
-              id: c.sha,
-              title: c.title,
-              created_at: c.at,
-              web_url: c.url,
-            })),
-          }
-        : {
-            commit: {
-              id: expected.head.sha,
-              committed_date: expected.head.at,
-              web_url: expected.head.url,
-            },
-          };
-      return { ok: true, data: data as T };
-    },
-  };
+  const { exec, calls } = recording();
   const result = await readUpstream(new Glab(exec), repos, {}, ctx, {
     [fork.repo]: expected.head.sha,
   });

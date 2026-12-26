@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import type { PrFact, RepoFact, TemplateSyncEvidence } from "../src/facts.js";
+import type { PrFact, RepoFact, RunFact, TemplateSyncEvidence } from "../src/facts.js";
 import { dependabotChanged, type NextSyncInput, predictNextSync } from "../src/model/next-sync.js";
 import type { TemplateRow } from "../src/model/template.js";
 
@@ -61,6 +61,22 @@ const pr = (service: string): PrFact => ({
   reviewDecision: "APPROVED",
   labels: ["template-sync"],
   checks: [],
+});
+
+/** A Sync Template run in progress since `now`. */
+const syncRun = (change: Partial<RunFact> = {}): RunFact => ({
+  id: 1,
+  name: "Sync Template",
+  path: "",
+  event: "schedule",
+  status: "in_progress",
+  createdAt: "2026-12-10T07:00:00Z",
+  updatedAt: "2026-12-10T07:00:00Z",
+  sha: "run",
+  title: "",
+  url: "",
+  attempt: 1,
+  ...change,
 });
 
 function input(
@@ -224,19 +240,7 @@ it("an open PR keeps an in-flight or unchanged clock hot with its PR reason", ()
       current.rows = [
         {
           ...(current.rows[0] as TemplateRow),
-          syncing: {
-            id: 1,
-            name: "Sync Template",
-            path: "",
-            event: "schedule",
-            status: "in_progress",
-            createdAt: "2026-12-10T07:00:00Z",
-            updatedAt: "2026-12-10T07:00:00Z",
-            sha: "run",
-            title: "",
-            url: "",
-            attempt: 1,
-          },
+          syncing: syncRun(),
         },
       ];
     }
@@ -313,19 +317,7 @@ it("in-flight and stale rows never count as openers", () => {
   const flyingRows = [
     {
       ...(flying.rows[0] as TemplateRow),
-      syncing: {
-        id: 1,
-        name: "Sync Template",
-        path: "",
-        event: "schedule",
-        status: "in_progress",
-        createdAt: "2026-12-10T07:00:00Z",
-        updatedAt: "2026-12-10T07:00:00Z",
-        sha: "run",
-        title: "",
-        url: "",
-        attempt: 1,
-      },
+      syncing: syncRun(),
     },
   ];
   expect(predictNextSync({ ...flying, rows: flyingRows }).forks[0]?.state).toBe("in-flight");
@@ -349,20 +341,12 @@ it("a completed run stays stale until a current fork read covers its outcome", (
   completed.runs = {
     "Azure/osdu-spi-partition": {
       template: [
-        {
-          id: 1,
-          name: "Sync Template",
-          path: "",
-          event: "schedule",
+        syncRun({
           status: "completed",
           conclusion: "success",
           createdAt: "2026-12-10T08:00:00Z",
           updatedAt: "2026-12-10T08:05:00Z",
-          sha: "run",
-          title: "",
-          url: "",
-          attempt: 1,
-        },
+        }),
       ],
     },
   };
@@ -434,19 +418,7 @@ describe("scheduled row proof", () => {
     value.rows = [
       {
         ...(value.rows[0] as TemplateRow),
-        syncing: {
-          id: 1,
-          name: "Sync Template",
-          path: "",
-          event: "schedule",
-          status: "in_progress",
-          createdAt: "2026-12-10T07:00:00Z",
-          updatedAt: "2026-12-10T07:00:00Z",
-          sha: "run",
-          title: "",
-          url: "",
-          attempt: 1,
-        },
+        syncing: syncRun(),
       },
     ];
     if (!runRead) value.runReads = { "Azure/osdu-spi-partition": false };

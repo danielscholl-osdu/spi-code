@@ -154,6 +154,26 @@ function project(
 /** Search's hand-built sweep with no edit, projected once; no test writes to it. */
 const unedited = project(handBuilt().facts);
 
+/** A projected sweep's fleet, with the lines and reads given in place of its own. */
+const fleetFrom = (
+  { homes, briefing, causes, model, lines }: ReturnType<typeof project>,
+  reads: Partial<Parameters<typeof todayFleet>[5]> = {},
+  drawn = lines,
+) =>
+  todayFleet(
+    [...homes].map(([service, home]) => ({ service, home })),
+    briefing.environment,
+    briefing.nextSyncAt,
+    causes,
+    drawn,
+    {
+      upstream: model.upstream.forks,
+      deployments: model.forkDeployments,
+      sources: [],
+      ...reads,
+    },
+  );
+
 test("stations and doors partition open pull request identities", () => {
   const { facts, github } = handBuilt();
   const release = pr(3, "release-please--branches--main");
@@ -972,39 +992,24 @@ test("a review requirement says No reviewer only after reading both reviewer lis
 });
 
 test("the Template door opens its filter while Yours holds a Template row, even with no PR to review", () => {
-  const { fleet, lines, homes, briefing, causes, model } = unedited;
+  const { fleet, lines } = unedited;
   const held = fleetLines(lines, "template").flatMap(({ members }) => members);
   expect(held.map(({ fork }) => fork)).toEqual(["fleet", "osdu-spi", "osdu-spi"]);
   const door = fleet.doors.find(({ id }) => id === "template");
   expect(door).toMatchObject({ count: 0, target: { kind: "station", station: "template" } });
-  const quiet = todayFleet(
-    [...homes].map(([service, home]) => ({ service, home })),
-    briefing.environment,
-    briefing.nextSyncAt,
-    causes,
+  const quiet = fleetFrom(
+    unedited,
+    {},
     lines.filter(({ members }) => !members.some(({ station }) => station === "template")),
-    { upstream: model.upstream.forks, deployments: model.forkDeployments, sources: [] },
   );
   expect(quiet.doors.find(({ id }) => id === "template")).not.toHaveProperty("target");
 });
 
 test("Template coverage is complete only when every rollout fork was read and merged", () => {
-  const { homes, briefing, causes, lines, model } = unedited;
+  const { model } = unedited;
   if (!model.rollout) throw new Error("recorded rollout");
   const fleet = (rollout = model.rollout) =>
-    todayFleet(
-      [...homes].map(([service, home]) => ({ service, home })),
-      briefing.environment,
-      briefing.nextSyncAt,
-      causes,
-      lines,
-      {
-        upstream: model.upstream.forks,
-        deployments: model.forkDeployments,
-        sources: [],
-        rollout,
-      },
-    ).doors.find(({ id }) => id === "template")?.coverage;
+    fleetFrom(unedited, { rollout }).doors.find(({ id }) => id === "template")?.coverage;
   const merged = structuredClone(model.rollout);
   merged.forks = merged.forks.map((fork) => ({
     ...fork,
@@ -1049,20 +1054,9 @@ test("Template coverage is complete only when every rollout fork was read and me
     read: false,
     complete: false,
   });
-  expect(
-    todayFleet(
-      [...homes].map(([service, home]) => ({ service, home })),
-      briefing.environment,
-      briefing.nextSyncAt,
-      causes,
-      lines,
-      {
-        upstream: model.upstream.forks,
-        deployments: model.forkDeployments,
-        sources: [],
-      },
-    ).doors.find(({ id }) => id === "template"),
-  ).not.toHaveProperty("coverage");
+  expect(fleetFrom(unedited).doors.find(({ id }) => id === "template")).not.toHaveProperty(
+    "coverage",
+  );
 });
 
 test.each([
@@ -1072,8 +1066,7 @@ test.each([
   ["one template row not read", "unread", false, false],
   ["no template read on record", "no records", false, false],
 ] as const)("steady Template coverage: %s", (_label, state, complete, read) => {
-  const { homes, briefing, causes, lines, model } = unedited;
-  const template = structuredClone(model.template);
+  const template = structuredClone(unedited.model.template);
   template.head ??= { sha: "template-head", at: sweep.toISOString() };
   for (const row of template.rows) {
     row.behind = 0;
@@ -1084,30 +1077,20 @@ test.each([
   if (state === "open") first.pr = pr(900, "sync-template");
   if (state === "behind") first.behind = 3;
   if (state === "unread") first.behind = undefined;
-  const fleet = todayFleet(
-    [...homes].map(([service, home]) => ({ service, home })),
-    briefing.environment,
-    briefing.nextSyncAt,
-    causes,
-    lines,
-    {
-      upstream: model.upstream.forks,
-      deployments: model.forkDeployments,
-      sources: [],
-      template,
-      templateReads:
-        state === "no records"
-          ? []
-          : [
-              {
-                source: TEMPLATE_REPO,
-                object: `repos/${TEMPLATE_REPO}/compare/marker...head`,
-                observedAt: sweep.toISOString(),
-                completeness: { kind: "complete" },
-              },
-            ],
-    },
-  );
+  const fleet = fleetFrom(unedited, {
+    template,
+    templateReads:
+      state === "no records"
+        ? []
+        : [
+            {
+              source: TEMPLATE_REPO,
+              object: `repos/${TEMPLATE_REPO}/compare/marker...head`,
+              observedAt: sweep.toISOString(),
+              completeness: { kind: "complete" },
+            },
+          ],
+  });
   const door = fleet.doors.find(({ id }) => id === "template");
   expect(door?.coverage).toMatchObject({
     merged: template.rows.length - (state === "unread" || state === "behind" ? 1 : 0),
@@ -1122,20 +1105,7 @@ test.each([
   ["template main", { head: undefined }],
   ["the fleet's template rows", { rows: [] }],
 ])("with no rollout and %s not read, Template sends no count to dispatch", (_case, unread) => {
-  const { homes, briefing, causes, lines, model } = unedited;
-  const fleet = todayFleet(
-    [...homes].map(([service, home]) => ({ service, home })),
-    briefing.environment,
-    briefing.nextSyncAt,
-    causes,
-    lines,
-    {
-      upstream: model.upstream.forks,
-      deployments: model.forkDeployments,
-      sources: [],
-      template: { ...model.template, ...unread },
-    },
-  );
+  const fleet = fleetFrom(unedited, { template: { ...unedited.model.template, ...unread } });
   expect(fleet.doors.find(({ id }) => id === "template")).not.toHaveProperty("owed");
 });
 

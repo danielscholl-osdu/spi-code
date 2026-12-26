@@ -469,8 +469,6 @@ test("persistence failures produce failure records and save failures reject", as
   replay.assertExhausted();
 });
 
-const treeCalls = (calls: string[]) => calls.filter((call) => call.includes("git/trees")).length;
-
 test("legacy state without evidence records refreshes cached pins into records", async () => {
   const h = harness();
   h.store({
@@ -486,19 +484,19 @@ test("legacy state without evidence records refreshes cached pins into records",
   expect(
     h.reader.records.find((r) => r.source === "github-pins" && r.object === h.key),
   ).toBeDefined();
-  const count = treeCalls(h.calls);
+  const count = callsOf(h.calls, "git/trees");
   h.advance(RELEASES_EVERY_MS);
   await h.reader.read();
-  expect(treeCalls(h.calls)).toBe(count);
+  expect(callsOf(h.calls, "git/trees")).toBe(count);
 });
 
 test("force re-reads cached pins only when refreshPins is asked for", async () => {
   const h = harness();
   await h.reader.read();
   await h.reader.read({ force: true });
-  expect(treeCalls(h.calls)).toBe(1);
+  expect(callsOf(h.calls, "git/trees")).toBe(1);
   await h.reader.read({ force: true, refreshPins: true });
-  expect(treeCalls(h.calls)).toBe(2);
+  expect(callsOf(h.calls, "git/trees")).toBe(2);
 });
 
 test("a load failure record does not outlive a later successful load", async () => {

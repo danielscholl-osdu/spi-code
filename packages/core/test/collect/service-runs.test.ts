@@ -279,7 +279,6 @@ test("30 cancelled runs only prove coverage back to the oldest run and no decisi
 });
 
 test("a failed main read keeps held history; on a cold read it never proves off main", async () => {
-  const forbidden = new Error("HTTP 403 Forbidden");
   const cold = await sweep({ recent: empty, main: forbidden });
   expect(cold.paths).toEqual([listPath, mainPath]);
   expect(cold.workflow).toMatchObject({ unread: true });

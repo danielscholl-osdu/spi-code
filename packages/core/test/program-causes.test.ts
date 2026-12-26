@@ -98,6 +98,12 @@ type GateCase = {
   edit: (facts: Facts, pr: PrFact) => void;
 };
 
+const templatePr = (facts: Facts): PrFact => {
+  const pr = facts.github.data?.repos[TEMPLATE_REPO]?.prs[0];
+  if (!pr) throw new Error("The template PR fixture is present");
+  return pr;
+};
+
 const failedCheck = (
   facts: Facts,
   pr: PrFact,
@@ -286,8 +292,7 @@ describe("the agreed program PR gate table", () => {
     "$row is projected on Backlog and every action path",
     ({ row, expected, queued, later, edit }) => {
       const facts = facts1208([release309()]);
-      const pr = facts.github.data?.repos[TEMPLATE_REPO]?.prs[0];
-      if (!pr) throw new Error("The template PR fixture is present");
+      const pr = templatePr(facts);
       pr.reviewDecision = "APPROVED";
       pr.mergeState = "CLEAN";
       edit(facts, pr);
@@ -581,22 +586,8 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
 
     test("an own red check moves #309 to Blocked", () => {
       const release = release309();
-      const check = release.checks[0];
-      if (!check) throw new Error("#309 has checks");
-      check.conclusion = "FAILURE";
       const facts = facts1208([release]);
-      const data = facts.details.data;
-      if (!data) throw new Error("The fixture reads check details");
-      data[`${release.repo}#${check.id}`] = {
-        id: check.id,
-        name: check.name,
-        status: "completed",
-        conclusion: "failure",
-        url: check.url ?? "https://github.com/Azure/osdu-spi/actions",
-        steps: [],
-        failedStep: "Build",
-        reason: "unit test failed",
-      };
+      failedCheck(facts, templatePr(facts), "red");
       const { lines, causes } = project(facts);
       expect(holding(lines, release.url)?.section).toBe("blocked");
       expect(causes.rows.flatMap(objects)).not.toContain(release.url);
@@ -621,26 +612,8 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     test("an environment check follows its gate instead of becoming its own failure", () => {
       const release = release309();
       release.reviewDecision = "REVIEW_REQUIRED";
-      const check = release.checks[0];
-      if (!check) throw new Error("#309 has checks");
-      Object.assign(check, {
-        name: "Deploy and Test",
-        workflow: "Validation",
-        conclusion: "FAILURE",
-      });
       const facts = facts1208([release]);
-      const data = facts.details.data;
-      if (!data) throw new Error("The fixture reads check details");
-      data[`${release.repo}#${check.id}`] = {
-        id: check.id,
-        name: check.name,
-        status: "completed",
-        conclusion: "failure",
-        url: check.url ?? "https://github.com/Azure/osdu-spi/actions",
-        steps: [],
-        failedStep: "Borrow",
-        reason: "shared stack is not deployable",
-      };
+      failedCheck(facts, templatePr(facts), "environment");
       const member = holding(project(facts).lines, release.url)?.members.find(
         ({ primary }) => primary?.url === release.url,
       );
