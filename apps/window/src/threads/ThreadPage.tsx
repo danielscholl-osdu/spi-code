@@ -149,6 +149,7 @@ function DraftPage() {
           context={[]}
           onRemoveContext={() => {}}
           onSend={() => {}}
+          initialText={draft.sending.typed}
           onType={state.typeWhileStarting}
           onStop={state.stopDraft}
         />

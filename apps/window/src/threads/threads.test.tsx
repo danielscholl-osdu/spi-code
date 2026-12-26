@@ -2215,6 +2215,34 @@ describe("a start held until the host port arrives", () => {
   });
 
   it.each([
+    ["starts the thread", "Also the lag. And the release."],
+    ["refuses the start", "Why did the last sync stop?\nAlso the lag. And the release."],
+  ])(
+    "shows the words typed since after Back, and keeps them when the host %s",
+    async (_, words) => {
+      host.silent.add("thread.start");
+      await act(async () => host.hello());
+      await go("#upstream");
+      expect(container.querySelector("textarea")).toBeNull();
+      await act(async () => {
+        goBack();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(phase()).toBe("Waiting to start");
+      await type(`${box()} And the release.`);
+
+      const starts = words.startsWith("Also");
+      await act(async () =>
+        starts
+          ? host.release("thread.start")
+          : host.fail(host.sent("thread.start").at(-1)?.id ?? ""),
+      );
+      expect(window.location.hash).toBe(starts ? "#thread/t1" : "#thread/new");
+      expect(box()).toBe(words);
+    },
+  );
+
+  it.each([
     ["the host that got it restarts too", "The host restarted before the thread started."],
     ["no host comes up", "Host stopped after repeated crashes."],
   ])("puts every word back when %s", async (_, reason) => {
