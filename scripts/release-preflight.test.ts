@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { preflight } from "./release-preflight.mjs";
 import { classify } from "./smoke-evidence.mjs";
 
@@ -97,63 +97,30 @@ const inheritedStep = (source: string) => ({
 });
 const skippedSteps = (job: JobRow) => job.steps.map((step) => ({ ...step, conclusion: "skipped" }));
 
-// One repository holds every test's commits. A commit is made once for its parent and paths.
-let repository = "";
-let source = "";
-let checkedOut = "";
-const commits = new Map<string, string>();
-const reads = new Map<string, string>();
-const runGit = (...args: string[]) =>
-  execFileSync("git", args, { cwd: repository, encoding: "utf8" });
-const remembered = (known: Map<string, string>, key: string, make: () => string) => {
-  const value = known.get(key) ?? make();
-  known.set(key, value);
-  return value;
-};
-function checkOut(commit: string) {
-  if (checkedOut !== commit) runGit("switch", "--quiet", "--detach", commit);
-  checkedOut = commit;
-}
-// What git says of one commit, or between two, named in full can never change. Anything else it is
-// asked may depend on the checkout, so it is asked afresh, with the test's own last commit out.
-function read(head: string, args: string[]) {
-  const [command = "", ...names] = args.filter((arg) => !arg.startsWith("-"));
-  const ends = { show: 1, diff: 2 }[command];
-  if (names.length === ends && names.every((name) => /^[0-9a-f]{40}$/.test(name)))
-    return remembered(reads, args.join("\n"), () => runGit(...args));
-  checkOut(head);
-  return runGit(...args);
-}
-function commitOn(parent: string, paths: string[]) {
-  return remembered(commits, [parent, ...paths].join("\n"), () => {
-    checkOut(parent);
+const directories: string[] = [];
+afterEach(() => {
+  for (const directory of directories.splice(0))
+    rmSync(directory, { recursive: true, force: true });
+});
+
+function history() {
+  const cwd = mkdtempSync(join(tmpdir(), "spi-smoke-"));
+  directories.push(cwd);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
+  git("init", "--quiet");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.com");
+  const commit = (...paths: string[]) => {
     for (const path of paths) {
-      const target = join(repository, path);
+      const target = join(cwd, path);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, `change to ${path}\n`);
     }
-    runGit("add", ".");
-    runGit("commit", "--quiet", "--no-gpg-sign", "-m", paths.join(", "));
-    checkedOut = runGit("rev-parse", "HEAD").trim();
-    return checkedOut;
-  });
-}
-beforeAll(() => {
-  repository = mkdtempSync(join(tmpdir(), "spi-smoke-"));
-  runGit("init", "--quiet", "--template=");
-  runGit("config", "user.name", "Fixture");
-  runGit("config", "user.email", "fixture@example.com");
-  runGit("config", "maintenance.auto", "false");
-  source = commitOn("", ["src/app.ts"]);
-});
-afterAll(() => rmSync(repository, { recursive: true, force: true }));
-
-function history() {
-  let head = source;
-  const commit = (...paths: string[]) => {
-    head = commitOn(head, paths);
-    return head;
+    git("add", ".");
+    git("commit", "--quiet", "--no-gpg-sign", "-m", paths.join(", "));
+    return git("rev-parse", "HEAD").trim();
   };
+  const source = commit("src/app.ts");
   const attempts: Record<string, () => string> = {
     [`${runsPath}@${source}`]: () =>
       response(counted("workflow_runs", [{ ...run, head_sha: source }])),
@@ -204,35 +171,16 @@ function history() {
       ],
     ]);
   };
-  const execute = (main: string, overrides: Record<string, () => string> = {}) => {
+  const execute = (head: string, overrides: Record<string, () => string> = {}) => {
     const gh = github({
       "git/ref/heads/main": () =>
-        response({ ref: input.ref, object: { sha: main, type: "commit" } }),
+        response({ ref: input.ref, object: { sha: head, type: "commit" } }),
       ...attempts,
       ...overrides,
     });
-    return (file: string, args: string[]) => (file === "git" ? read(head, args) : gh(file, args));
+    return (file: string, args: string[]) => (file === "git" ? git(...args) : gh(file, args));
   };
-  return {
-    source,
-    commit,
-    // The next commit goes on top of this one.
-    switchTo: (at: string) => {
-      head = at;
-    },
-    revert() {
-      const reverted = head;
-      head = remembered(commits, `revert ${reverted}`, () => {
-        checkOut(reverted);
-        runGit("revert", "--no-edit", "--no-gpg-sign", "HEAD");
-        checkedOut = runGit("rev-parse", "HEAD").trim();
-        return checkedOut;
-      });
-    },
-    inherited,
-    full,
-    execute,
-  };
+  return { source, commit, inherited, full, execute, git };
 }
 
 const passThrough = (rows: JobRow[]) => rows;
@@ -425,7 +373,7 @@ describe("Packaged smoke classification", () => {
       if (state === "sibling") {
         sibling = repo.commit("docs/sibling.md");
         repo.full(sibling, run.id + 2);
-        repo.switchTo(repo.source);
+        repo.git("switch", "--detach", repo.source);
       }
       const code =
         state === "across code" || state === "verified" ? repo.commit("src/other.ts") : undefined;
@@ -641,7 +589,7 @@ describe("release preflight", () => {
   it("refuses inherited smoke even when an intervening code commit was reverted", () => {
     const repo = history();
     repo.commit("src/other.ts");
-    repo.revert();
+    repo.git("revert", "--no-edit", "--no-gpg-sign", "HEAD");
     const head = repo.commit("README.md");
     repo.inherited(head, repo.source, run.id + 1);
     expect(() => preflight({ ...input, sha: head }, repo.execute(head))).toThrow(
@@ -666,7 +614,7 @@ describe("release preflight", () => {
       const head = repo.commit("README.md");
       repo.inherited(head, repo.source, run.id + 1);
       if (state === "inherited from a sibling") {
-        repo.switchTo(repo.source);
+        repo.git("switch", "--detach", repo.source);
         const sibling = repo.commit("docs/sibling.md");
         repo.full(sibling, run.id + 2);
         repo.inherited(repo.source, sibling, run.id);
