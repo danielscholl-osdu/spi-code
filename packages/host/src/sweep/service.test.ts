@@ -697,6 +697,9 @@ it.each([false, true])(
           areas: [],
           cacheSchema,
           emptyCache,
+          beforeSweep: ({ cache }) => {
+            cache.budget.deferred = [];
+          },
           afterAreas: async ({ cache }) => {
             if (fail) throw failure;
             cache.budget = {
@@ -1388,6 +1391,7 @@ it("reports malformed budget evidence without replacing the log", async () => {
 
 it("polls in-flight work between sweeps without overlapping a full sweep", async () => {
   const poll = vi.fn(async () => ({ changed: false, settled: false }));
+  let charge = true;
   const first = service([], {
     createSweeper: (options) =>
       new Sweeper({
@@ -1396,9 +1400,13 @@ it("polls in-flight work between sweeps without overlapping a full sweep", async
         cacheSchema,
         emptyCache,
         inflight: { has: () => true, poll },
+        afterAreas: async ({ cache }) => {
+          if (charge) cache.budget = { ...cache.budget, cost: 7, calls: 3 };
+        },
       }),
   });
   await first.start();
+  charge = false;
   await vi.advanceTimersByTimeAsync(INFLIGHT_POLL_MS);
   expect(poll).toHaveBeenCalledTimes(1);
   expect(budgets()).toHaveLength(1);
@@ -1406,7 +1414,10 @@ it("polls in-flight work between sweeps without overlapping a full sweep", async
   poll.mockResolvedValueOnce({ changed: true, settled: true });
   await vi.advanceTimersByTimeAsync(INFLIGHT_POLL_MS);
   expect(poll).toHaveBeenCalledTimes(2);
-  expect(budgets()).toHaveLength(2);
+  expect(budgets().map(({ cost, calls }) => [cost, calls])).toEqual([
+    [7, 3],
+    [0, 0],
+  ]);
   expect(first.latest()?.cursor).toBe(2);
 });
 

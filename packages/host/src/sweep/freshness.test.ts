@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,16 +11,31 @@ import {
   type Exec,
   factsSchema,
   fleetOf,
+  INFLIGHT_POLL_MS,
   RecordingExec,
   ReplayExec,
   SWEEP_MS,
 } from "@spi-code/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { WatchRoutes } from "../process/routes.js";
 import { openRunStore } from "../store/store.js";
-import { SweepService } from "./service.js";
+import { SweepService, type SweepServiceOptions } from "./service.js";
 
 const START = "2026-10-14T00:00:00.000Z";
 const REPO = "owner/partition";
+const ONE_SYNC =
+  "Sync Upstream opens 1 sync PR. They wait for you; SPI Code adopts them into the plan.";
+const QUEUE = {
+  commits: [
+    {
+      id: "head",
+      title: "docs: a",
+      created_at: START,
+      web_url: "https://community.opengroup.org/osdu/partition/-/commit/head",
+      parent_ids: ["bbbbbbbb"],
+    },
+  ],
+};
 let directory: string;
 const databases: DatabaseSync[] = [];
 const services: SweepService[] = [];
@@ -38,11 +53,20 @@ afterEach(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-function service(exec: Exec, name: string) {
+function database(name: string) {
   const path = join(directory, `${name}.sqlite`);
   openRunStore(path).close();
   const db = new DatabaseSync(path);
   databases.push(db);
+  return db;
+}
+
+function service(
+  exec: Exec,
+  name: string,
+  overrides: Partial<SweepServiceOptions> = {},
+  db = database(name),
+) {
   const instance = new SweepService({
     db,
     fleet: name,
@@ -62,6 +86,7 @@ function service(exec: Exec, name: string) {
     onError: (error) => {
       throw error;
     },
+    ...overrides,
   });
   services.push(instance);
   return instance;
@@ -71,6 +96,7 @@ function recording(queue?: Record<string, unknown>) {
   let remaining = 4000;
   let githubOffline = false;
   let cutJobs = false;
+  let upgrading = false;
   const log: string[] = [];
   const unexpected: string[] = [];
   const run = {
@@ -88,6 +114,7 @@ function recording(queue?: Record<string, unknown>) {
     html_url: "https://github.com/Azure/osdu-spi-stack/actions/runs/5",
     run_attempt: 1,
   };
+  const upgrade = () => (upgrading ? { ...run, status: "in_progress", conclusion: null } : run);
   const exec = new RecordingExec(
     async (cmd, args) => {
       const path = args.find((arg) => /^(repos|projects|groups)\//.test(arg)) ?? "";
@@ -226,10 +253,11 @@ function recording(queue?: Record<string, unknown>) {
           steps: [],
           run_attempt: 1,
         };
-      } else if (
-        path.includes("/workflows/validate.yml/") ||
-        path.includes("/workflows/env-upgrade.yml/")
-      ) {
+      } else if (path.endsWith("/actions/runs/5")) {
+        data = upgrade();
+      } else if (path.includes("/workflows/env-upgrade.yml/")) {
+        data = { total: 1, runs: [upgrade()] };
+      } else if (path.includes("/workflows/validate.yml/")) {
         data = { total: 1, runs: [run] };
       } else if (path.endsWith("/actions/workflows?per_page=100")) {
         data = { total: 0, workflows: [] };
@@ -318,6 +346,9 @@ function recording(queue?: Record<string, unknown>) {
     cutJobs: () => {
       cutJobs = true;
     },
+    setUpgrading: (value: boolean) => {
+      upgrading = value;
+    },
   };
 }
 
@@ -393,14 +424,7 @@ it("exposes a due area's budget skip reason without refreshing its last good obs
 });
 
 it("promises no sync PR once GitHub is put off, though the older reads were whole", async () => {
-  const commit = {
-    id: "head",
-    title: "docs: a",
-    created_at: START,
-    web_url: "https://community.opengroup.org/osdu/partition/-/commit/head",
-    parent_ids: ["bbbbbbbb"],
-  };
-  const fixture = recording({ commits: [commit] });
+  const fixture = recording(QUEUE);
   const instance = service(fixture.exec, "put-off");
   const sweepAt = async (minutes: number) => {
     vi.setSystemTime(Date.parse(START) + minutes * 60_000);
@@ -409,9 +433,7 @@ it("promises no sync PR once GitHub is put off, though the older reads were whol
   };
   await instance.start();
   // GitLab is not due yet, so this sweep keeps the queue, the filter and the diffs it holds.
-  expect(await sweepAt(5)).toBe(
-    "Sync Upstream opens 1 sync PR. They wait for you; SPI Code adopts them into the plan.",
-  );
+  expect(await sweepAt(5)).toBe(ONE_SYNC);
   fixture.setBudget(50);
   expect(await sweepAt(10)).toBe("1 fork unread.");
   expect(instance.latest()?.reads).toContainEqual(
@@ -422,6 +444,130 @@ it("promises no sync PR once GitHub is put off, though the older reads were whol
     }),
   );
   expect(fixture.unexpected).toEqual([]);
+});
+
+/** A service whose fork has one queued commit and whose stack has an upgrade in flight, put off at minute 10. */
+async function putOff(name: string) {
+  const fixture = recording(QUEUE);
+  const db = database(name);
+  const armed = new Map<number, () => void>();
+  const rearmed = new Map<number, () => void>();
+  const options: Partial<SweepServiceOptions> = {
+    needsRolloutRead: () => true,
+    timers: {
+      after: (ms, callback) => {
+        armed.set(ms, callback);
+        rearmed.get(ms)?.();
+        return () => {};
+      },
+    },
+  };
+  const instance = service(fixture.exec, name, options, db);
+  const watch = new WatchRoutes({
+    db: () => db,
+    fleet: name,
+    ctx: createContext(),
+    appData: directory,
+    exec: fixture.exec,
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const at = (minutes: number) => vi.setSystemTime(Date.parse(START) + minutes * 60_000);
+  /** Runs the in-flight poll and waits for the service to arm the next one. */
+  const poll = async () => {
+    const next = new Promise<void>((resolve) => rearmed.set(INFLIGHT_POLL_MS, resolve));
+    armed.get(INFLIGHT_POLL_MS)?.();
+    await next;
+    rearmed.clear();
+  };
+  const shown = () => {
+    const latest = instance.latest();
+    return {
+      sentence: latest?.briefing.flow?.schedule?.text,
+      github: latest?.areas.find(({ area }) => area === "github")?.envelope.state,
+      // A rollout read lists its own wait beside the areas a sweep put off.
+      settings: watch.status.deferredAreas
+        .map(({ area }) => area)
+        .filter((area) => area !== "rollout"),
+    };
+  };
+  fixture.setUpgrading(true);
+  await instance.start();
+  at(5);
+  await instance.sweep();
+  expect(shown()).toEqual({ sentence: ONE_SYNC, github: "fresh", settings: [] });
+  fixture.setBudget(50);
+  at(10);
+  await instance.sweep();
+  return { fixture, db, options, instance, at, poll, shown };
+}
+
+const PUT_OFF = {
+  sentence: "1 fork unread.",
+  github: "failed",
+  settings: ["github", "runs", "approvals", "lifecycle", "template", "details"],
+};
+
+function budgetLog() {
+  return readFileSync(join(directory, "sweep-budget.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+it("keeps an area put off through polls and rollout reads until a full sweep reads it", async () => {
+  const { fixture, instance, at, poll, shown } = await putOff("kept");
+  expect(shown()).toEqual(PUT_OFF);
+  const queriesSince = (mark: number) =>
+    fixture.log.slice(mark).filter((line) => line.includes("spicodeBudget")).length;
+  // At minute 11 the budget holds the rollout read back too; by 61 it has reset and the read runs.
+  for (const [minute, reads] of [
+    [11, false],
+    [61, true],
+  ] as const) {
+    if (reads) fixture.setBudget(4000);
+    at(minute);
+    const mark = fixture.log.length;
+    const cursor = instance.latest()?.cursor ?? 0;
+    const lines = budgetLog().length;
+    await poll();
+    expect(fixture.log.length).toBeGreaterThan(mark);
+    expect(budgetLog()).toHaveLength(lines);
+    await instance.scopedRead();
+    expect(instance.latest()?.cursor).toBe(cursor + 1);
+    const queries = queriesSince(mark);
+    expect(queries > 0).toBe(reads);
+    expect(budgetLog().at(-1)).toMatchObject({ cost: 2 * queries, calls: queries });
+    expect(shown()).toEqual(PUT_OFF);
+  }
+
+  // The settled upgrade makes the poll itself run the full sweep that reads everything again.
+  fixture.setUpgrading(false);
+  at(65);
+  const mark = fixture.log.length;
+  await poll();
+  const queries = queriesSince(mark);
+  expect(queries).toBeGreaterThan(0);
+  expect(budgetLog().at(-1)).toMatchObject({ calls: queries, cost: 2 * queries, deferred: [] });
+  expect(shown()).toMatchObject({ github: "fresh", settings: [] });
+  expect(fixture.unexpected).toEqual([]);
+});
+
+it("keeps an area put off through a restart whose first sweep fails before it reads", async () => {
+  const { fixture, db, options, instance, at, shown } = await putOff("restarted");
+  await instance.stop();
+  const restarted = service(fixture.exec, "restarted", options, db);
+  at(11);
+  const cursor = vi.spyOn(restarted["snapshots"], "latestCursor").mockImplementationOnce(() => {
+    throw new Error("database is locked");
+  });
+  await expect(restarted.start()).rejects.toThrow("database is locked");
+  cursor.mockRestore();
+  const before = restarted.latest()?.cursor ?? 0;
+  await restarted.scopedRead();
+  expect(restarted.latest()?.cursor).toBe(before + 1);
+  expect(shown()).toEqual(PUT_OFF);
 });
 
 it("does not confirm cached template or detail reads from failed GitHub selectors, or stop later areas", async () => {
