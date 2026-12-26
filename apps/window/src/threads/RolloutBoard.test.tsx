@@ -346,12 +346,15 @@ it("ends with the host's words and a link to the rollout that replaced it", asyn
   const container = await draw({
     phase: phase({
       chip: "Superseded",
+      read: { at: "2026-12-20T09:55:00.000Z" },
       end: { words: "Superseded by 8be41d0. 4 forks took 77e1a05.", supersededBy: newer },
     }),
   });
   const end = container.querySelector(".rollout-end");
   expect(end?.textContent).toContain("Superseded by 8be41d0. 4 forks took 77e1a05.");
   expect(end?.querySelector("button")?.textContent).toBe("Rollout 8be41d0 ›");
+  const read = container.querySelector(".rollout-read > span:last-child")?.textContent;
+  expect(read).toMatch(/^read (\d\d-\d\d )?\d\d:\d\d$/);
   const done = await draw({
     board: { ...board, rows: rows.map((row) => ({ ...row, group: "Done" as const })) },
     phase: phase({ chip: "Done", end: { words: "All 6 forks are green on 77e1a05." } }),

@@ -9,6 +9,7 @@
 .pin-notice-body { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-sm); line-height: 1.4; white-space: nowrap; }
 .pin-notice-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
 .pin-notice[data-placement="window"] .pin-notice-text { color: var(--text); }
+.settle-toast .pin-notice-body { white-space: normal; overflow-wrap: anywhere; }
 .pin-notice-dot { flex: none; color: var(--text-muted); }
 .pin-notice-undo { flex: none; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: var(--accent-text); font: inherit; font-weight: 600; cursor: default; }
 .pin-notice-undo:hover { text-decoration: underline; }

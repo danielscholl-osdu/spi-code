@@ -16,6 +16,7 @@ import {
 } from "@spi-code/contracts";
 import { cardStateWords, threadCards } from "./cards.js";
 import { effortWords, modelName } from "./models.js";
+import { scopeLabel } from "./scopes.js";
 import type {
   AgentEntry,
   Approval,
@@ -40,8 +41,6 @@ export interface PendingSend {
   /** How it was sent into a running turn. */
   mode?: "steer" | "next";
 }
-
-export const scopeLabel = (scope: string) => (scope === "program" ? "Program" : scope);
 
 const CHIP_PREFIX = "context:";
 const CANCELLED: Record<string, string> = {

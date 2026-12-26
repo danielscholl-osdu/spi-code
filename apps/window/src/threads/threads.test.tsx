@@ -1229,7 +1229,7 @@ describe("deleting a done thread", () => {
     await ask("other");
     await answer("Delete");
     expect(threadStore.getState().undo?.id).toBe("open");
-    expect(threadStore.getState().notDeleted).toContain("Not deleted: Other.");
+    expect(threadStore.getState().refused).toContain("Not deleted: Other.");
   });
 
   it("keeps the row and says why when the host refuses", async () => {
@@ -1242,6 +1242,42 @@ describe("deleting a done thread", () => {
     );
     expect(window.location.hash).toBe("#thread/gone");
   });
+});
+
+it.each<[string, Request["type"], string | RegExp, string]>([
+  ["Settle", "thread.settle", "Settle Still open", "Not settled: Still open."],
+  ["Reopen", "thread.unsettle", "Reopen Landed", "Not reopened: Landed."],
+  ["Undo", "thread.unsettle", "Undo", "Not reopened: Landed."],
+  ["rollout link", "thread.rollout", "Rollout 7d269b5 ›", "Not opened: Rollout 7d269b5."],
+])(
+  "says at the window's bottom left why a refused %s did nothing",
+  async (_, type, name, words) => {
+    host.addThread("open", { scope: "legal", title: "Still open" }, "Open");
+    host.addThread("done", { scope: "legal", title: "Landed" }, "Settled");
+    await act(async () => {
+      host.relist();
+      threadStore.setState({ undo: { id: "done", title: "Landed" } });
+    });
+    await go("#today/template");
+    await click(buttonNamed(/^Settled 1/));
+    host.failing.add(type);
+    await click(buttonNamed(name));
+    expect(document.querySelector(".settle-toast")?.textContent).toBe(
+      `${words} Host request failed`,
+    );
+    expect(threadStore.getState().undo?.id).toBe("done");
+    expect(window.location.hash).toBe("#today/template");
+  },
+);
+
+it("says a refused Settle in the open thread's own title menu in that thread", async () => {
+  host.addThread("open", { scope: "legal", title: "Still open" }, "Open");
+  await act(async () => host.relist());
+  await go("#thread/open");
+  host.failing.add("thread.settle");
+  await click(await titleItem("Settle"));
+  expect(notice()).toBe("Host request failed");
+  expect(document.querySelector(".settle-toast")?.textContent).toBe("");
 });
 
 it("chooses from the refreshed list after settling and does not override newer navigation", async () => {
@@ -2142,6 +2178,57 @@ it.each([
     ["thread.send", "t1"],
     ["thread.stop", "t1"],
   ]);
+});
+
+describe("a start held until the host port arrives", () => {
+  const box = () => container.querySelector("textarea")?.value;
+  const phase = () => container.querySelector(".thread-live-phase")?.textContent;
+
+  beforeEach(async () => {
+    await go("#service/partition");
+    await click(buttonNamed("New thread in partition"));
+    await type("Why did the last sync stop?");
+    host.disconnect();
+    await click(buttonNamed("Send"));
+    await type("Also the lag.");
+  });
+
+  it("keeps its draft starting, and the words typed since, when a hello posts it", async () => {
+    host.silent.add("thread.start");
+    await act(async () => host.hello());
+    expect(phase()).toBe("Waiting to start");
+    expect(notice()).toBeNull();
+    expect(box()).toBe("Also the lag.");
+    await act(async () =>
+      threadStore.getState().sendDraft({ words: "Also the lag.", chipOnly: false }, () => {}),
+    );
+    expect(host.sent("thread.start")).toHaveLength(1);
+
+    await act(async () => host.release("thread.start"));
+    expect(window.location.hash).toBe("#thread/t1");
+    expect(box()).toBe("Also the lag.");
+    expect(
+      host
+        .sent("thread.send")
+        .map(({ payload }) => "message" in payload && [payload.threadId, payload.message.prompt]),
+    ).toEqual([["t1", "Why did the last sync stop?"]]);
+  });
+
+  it.each([
+    ["the host that got it restarts too", "The host restarted before the thread started."],
+    ["no host comes up", "Host stopped after repeated crashes."],
+  ])("puts every word back when %s", async (_, reason) => {
+    host.silent.add("thread.start");
+    if (reason.startsWith("Host stopped")) await act(async () => host.unavailable(reason));
+    else {
+      await act(async () => host.hello());
+      await act(async () => host.hello());
+      expect(host.sent("thread.start")).toHaveLength(1);
+    }
+    expect(notice()).toBe(reason);
+    expect(box()).toBe("Why did the last sync stop?\nAlso the lag.");
+    expect(buttonNamed("Send").hasAttribute("disabled")).toBe(false);
+  });
 });
 
 it("marks an Open thread's sidebar row Working as soon as a message is sent", async () => {

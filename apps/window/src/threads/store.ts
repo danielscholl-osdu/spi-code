@@ -117,8 +117,8 @@ type ThreadsState = {
   /** The row or popover open now, which ⌘N carries. */
   target: AskTarget | null;
   undo: { id: string; title: string } | null;
-  /** Why the last delete was refused. */
-  notDeleted: string | null;
+  /** Why the last press in the sidebar, or on a control that opens a rollout, was refused. */
+  refused: string | null;
   /** Card decisions sent from this window, by thread and card, until the host answers or refuses. */
   cardDecisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
   /** A branch being started, or why it did not start. */
@@ -185,13 +185,19 @@ type ThreadsState = {
   openRollout(sha: string, onOpened: (threadId: string) => void): void;
   /** Asks the host for every proved rollout commit starting with the prefix, past the newest twenty. */
   searchRollouts(prefix: string): void;
-  settle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
-  unsettle(threadId: string, options?: { restore?: boolean }): void;
+  /** A refusal reads at the window's bottom left; `inThread` puts it in the thread instead. */
+  settle(
+    thread: ThreadSummary,
+    onSettled?: (threads: readonly ThreadSummary[]) => void,
+    options?: { inThread?: boolean },
+  ): void;
+  unsettle(threadId: string, options?: { restore?: boolean; inThread?: boolean }): void;
+  /** Settles or reopens the open thread from its own controls. */
   toggle(thread: ThreadSummary, onSettled?: (threads: readonly ThreadSummary[]) => void): void;
   /** Deletes a thread for good; its worktree and branch stay. */
   remove(thread: ThreadSummary, onRemoved?: (threads: readonly ThreadSummary[]) => void): void;
   dismissUndo(): void;
-  dismissNotDeleted(): void;
+  dismissRefused(): void;
   choose(key: string, choice: ModelChoice): void;
   listModels(): void;
   receive(reply: Message): void;
@@ -219,6 +225,9 @@ const STATUS_EVENTS = new Set([
 ]);
 const failed = (message: Message) =>
   message.type === "error" ? message.payload.message : undefined;
+
+const refusal = (what: string, title: string | undefined, reason: string) =>
+  `Not ${what}: ${title ?? "Untitled thread"}. ${reason}`;
 
 /** The model and effort a thread's last message used, which its next one keeps unless changed. */
 function lastChoice(events: readonly ThreadWireEvent[] | undefined): ModelChoice | null {
@@ -565,7 +574,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
     const lose = (gone: string | null, replayed: ReadonlySet<number> = new Set()) => {
       const { draft } = get();
       let next = draft;
-      if (next?.sending !== undefined)
+      const starting = gone === null && replayed.has(draftSerial);
+      if (next?.sending !== undefined && !starting)
         next = failDraft(next, gone ?? "The host restarted before the thread started.");
       if (gone && next?.chip?.state === "packing" && next.subject)
         next = { ...next, chip: { state: "done", ok: false, id: next.subject.id, reason: gone } };
@@ -605,7 +615,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       draft: null,
       target: null,
       undo: null,
-      notDeleted: null,
+      refused: null,
       cardDecisions: {},
       landing: {},
       discarding: {},
@@ -934,7 +944,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       },
       openRollout(sha, onOpened) {
         request("thread.rollout", { sha }, (reply) => {
-          if (reply.type !== "thread.rollout.result") return;
+          if (reply.type !== "thread.rollout.result") {
+            const reason = failed(reply) ?? "The host gave no result.";
+            set({ refused: refusal("opened", `Rollout ${sha.slice(0, 7)}`, reason) });
+            return;
+          }
           const { threadId, thread } = reply.payload;
           set(({ started, listed }) => ({
             started: { ...started, [threadId]: thread },
@@ -950,11 +964,15 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             set({ foundRollouts: reply.payload.rollouts });
         });
       },
-      settle(thread, onSettled) {
+      settle(thread, onSettled, { inThread } = {}) {
         request("thread.settle", { threadId: thread.id }, (reply) => {
           const reason = failed(reply);
           if (reason) {
-            set(({ failures }) => ({ failures: { ...failures, [thread.id]: reason } }));
+            set(({ failures }) =>
+              inThread
+                ? { failures: { ...failures, [thread.id]: reason } }
+                : { refused: refusal("settled", thread.thread.title, reason) },
+            );
             return;
           }
           set({ undo: { id: thread.id, title: thread.thread.title ?? "Untitled thread" } });
@@ -968,7 +986,17 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           (reply) => {
             const reason = failed(reply);
             if (reason) {
-              set(({ failures }) => ({ failures: { ...failures, [threadId]: reason } }));
+              set(({ failures, threads }) =>
+                options.inThread
+                  ? { failures: { ...failures, [threadId]: reason } }
+                  : {
+                      refused: refusal(
+                        "reopened",
+                        threads?.find(({ id }) => id === threadId)?.thread.title,
+                        reason,
+                      ),
+                    },
+              );
               return;
             }
             set((state) => ({ undo: state.undo?.id === threadId ? null : state.undo }));
@@ -977,16 +1005,14 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         );
       },
       toggle(thread, onSettled) {
-        if (thread.status === "Settled") get().unsettle(thread.id);
-        else get().settle(thread, onSettled);
+        if (thread.status === "Settled") get().unsettle(thread.id, { inThread: true });
+        else get().settle(thread, onSettled, { inThread: true });
       },
       remove(thread, onRemoved) {
         request("thread.delete", { threadId: thread.id }, (reply) => {
           const reason = failed(reply);
           if (reason) {
-            set({
-              notDeleted: `Not deleted: ${thread.thread.title ?? "Untitled thread"}. ${reason}`,
-            });
+            set({ refused: refusal("deleted", thread.thread.title, reason) });
             list();
             return;
           }
@@ -999,7 +1025,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         });
       },
       dismissUndo: () => set({ undo: null }),
-      dismissNotDeleted: () => set({ notDeleted: null }),
+      dismissRefused: () => set({ refused: null }),
       choose: (key, choice) => set(({ choices }) => ({ choices: { ...choices, [key]: choice } })),
       listModels: () =>
         request("models.list", {}, (reply) => set({ catalogFailure: failed(reply) ?? null })),

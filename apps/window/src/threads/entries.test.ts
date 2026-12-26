@@ -434,6 +434,14 @@ it.each<[string, ThreadWireEvent[], string | undefined]>([
     "Getting indexer ready",
   ],
   [
+    "the Stack's workspace being prepared",
+    [
+      { ...created, thread: { scope: "environment" } },
+      event("u1", { type: "workspace.started", operation: "clone" }),
+    ],
+    "Getting Stack ready",
+  ],
+  [
     "a prepared workspace",
     [
       event("u1", { type: "workspace.started", operation: "fetch" }),

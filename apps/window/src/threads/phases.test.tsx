@@ -437,6 +437,30 @@ it("never lets an older read draw over a newer one, even of the same phase", () 
   expect(port.store.getState().phases.t1?.read?.phaseId).toBe("p3");
 });
 
+it("takes a stop card away with the read it came from, and draws it again when a read brings it back", () => {
+  const port = storeOnPort();
+  const raised = { ...result(phase(merge, "paused"), mergeWords), raised: { card: stopCard } };
+  const cards = () => port.store.getState().phaseCards.t1?.map(({ card }) => card.id);
+  port.store.getState().readPhase("t1");
+  port.answer(port.reads()[0], raised);
+  expect(cards()).toEqual(["stop1"]);
+
+  port.events([changed(1, "p2")]);
+  port.receive({
+    id: port.reads().at(-1)?.id ?? "",
+    kind: "response",
+    type: "error",
+    payload: { code: "host_failed", message: "Host request failed" },
+  } as Omit<Message, "version">);
+  expect(cards()).toEqual([]);
+
+  port.events([changed(2, "p2")]);
+  port.answer(port.reads().at(-1), raised);
+  expect(cards()).toEqual(["stop1"]);
+  port.store.getState().takePhaseWay("t1", stopCard, "hold");
+  expect(port.posted.at(-1)?.type).toBe("thread.phase.hold");
+});
+
 it("drops a decision a lost port could not post, and gives the control back after the next read", () => {
   const port = storeOnPort();
   port.store.getState().readPhase("t1");

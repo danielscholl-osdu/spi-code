@@ -454,6 +454,7 @@ export function RolloutBoard({
     );
   };
 
+  const readAt = phase ? phase.read.at : board.readAt;
   return (
     <section className="rollout-board" aria-label={title}>
       <header>
@@ -485,11 +486,9 @@ export function RolloutBoard({
           {board.compare && <LinkPill link={{ kind: "compare", label: "", url: board.compare }} />}
           {lanes && <span>{lanes}</span>}
           <span>
-            {phase
-              ? `${phase.read.at ? `read ${clockTime(phase.read.at, { hint: false })}` : "not read"} · ${phase.read.each === "minute" ? "each minute" : "every 5 min"}`
-              : board.readAt
-                ? `read ${clockTime(board.readAt, { hint: false })}`
-                : "not read"}
+            {readAt ? `read ${clockTime(readAt, { hint: false })}` : "not read"}
+            {phase?.read.each &&
+              ` · ${phase.read.each === "minute" ? "each minute" : "every 5 min"}`}
           </span>
           {brief && open && (
             <button type="button" className="rollout-open" onClick={open}>

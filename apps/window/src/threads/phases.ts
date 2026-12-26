@@ -126,7 +126,10 @@ export function phaseActions(
                   : [],
             },
           }));
-        } else if (reply.type === "error") put(threadId, { read: undefined, refused: undefined });
+        } else if (reply.type === "error") {
+          put(threadId, { read: undefined, refused: undefined });
+          set(({ phaseCards }) => ({ phaseCards: { ...phaseCards, [threadId]: [] } }));
+        }
       }
       then?.();
     });
