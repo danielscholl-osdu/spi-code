@@ -21,6 +21,7 @@ import {
 
 export interface PrivilegedGitOptions {
   readonly appData: string;
+  /** Read on every call. */
   readonly capturedPath: string;
   /** Supply Setup's installed Git bin directory on Windows. */
   readonly managedGitBinDir?: () => Promise<string | undefined>;
@@ -266,6 +267,12 @@ async function directFile(path: string): Promise<Buffer> {
   return readFile(path);
 }
 
+class GitUnavailable extends Error {
+  constructor() {
+    super("Git is unavailable. Check Setup before opening a repository.");
+  }
+}
+
 async function resolveGit(capturedPath: string, managedDir?: string): Promise<string> {
   const executable = process.platform === "win32" ? "git.exe" : "git";
   for (const entry of [managedDir, ...capturedPath.split(delimiter)]) {
@@ -285,7 +292,7 @@ async function resolveGit(capturedPath: string, managedDir?: string): Promise<st
       }
     }
   }
-  throw new Error("Git is unavailable. Check Setup before opening a repository.");
+  throw new GitUnavailable();
 }
 
 interface Runtime {
@@ -317,8 +324,7 @@ export function privilegedGitEnvironment(
   };
 }
 
-async function createRuntime(options: PrivilegedGitOptions): Promise<Runtime> {
-  const binary = await resolveGit(options.capturedPath, await options.managedGitBinDir?.());
+async function createRuntime(options: PrivilegedGitOptions, binary: string): Promise<Runtime> {
   await mkdir(options.appData, { recursive: true });
   const appData = await realpath(options.appData);
   const cwd = join(appData, "scope-git");
@@ -606,19 +612,26 @@ class GitBatchReader {
 // Each operation fixes its own arguments: a nested repository's config names programs
 // that Git runs whenever an option lets it look inside one.
 export class PrivilegedGit {
-  #runtime: Promise<Runtime> | undefined;
+  #runtime: { readonly binary: string; readonly ready: Promise<Runtime> } | undefined;
   readonly #options: PrivilegedGitOptions;
 
   constructor(options: PrivilegedGitOptions) {
     this.#options = options;
   }
 
-  #getRuntime(): Promise<Runtime> {
-    this.#runtime ??= createRuntime(this.#options).catch((error: unknown) => {
-      this.#runtime = undefined;
+  /** Finds Git on every call: an upgrade can delete the folder the last one ran from. */
+  async #getRuntime(): Promise<Runtime> {
+    const managed = await this.#options.managedGitBinDir?.();
+    const binary = await resolveGit(this.#options.capturedPath, managed);
+    if (this.#runtime?.binary === binary) return this.#runtime.ready;
+    const runtime = { binary, ready: createRuntime(this.#options, binary) };
+    this.#runtime = runtime;
+    try {
+      return await runtime.ready;
+    } catch (error) {
+      if (this.#runtime === runtime) this.#runtime = undefined;
       throw error;
-    });
-    return this.#runtime;
+    }
   }
 
   async dataRoot(): Promise<string> {
@@ -1211,8 +1224,8 @@ export class PrivilegedGit {
     let resolved: { admin: string; common: string };
     try {
       runtime = await this.#getRuntime();
-    } catch {
-      return refuse("setup-failed");
+    } catch (error) {
+      return refuse("setup-failed", error instanceof GitUnavailable ? error.message : undefined);
     }
     try {
       resolved = await this.#resolve(runtime, target);

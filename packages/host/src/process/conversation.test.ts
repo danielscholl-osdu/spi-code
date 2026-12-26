@@ -31,8 +31,10 @@ const turn: Message = {
 
 it("runs every appendix A tool through the real gates and refuses the built-in", async () => {
   const observations: { name: string; outcome: string }[] = [];
-  const backend = await createConversationBackend("/tmp/unused", true, (event) =>
-    observations.push(event),
+  const backend = await createConversationBackend(
+    { appDataDir: "/tmp/unused", capturedPath: "" },
+    true,
+    (event) => observations.push(event),
   );
   const messages: Message[] = [];
   await conversationHandler(backend, (message) => messages.push(message))(turn);

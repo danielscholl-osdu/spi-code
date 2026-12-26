@@ -37,6 +37,12 @@ deferred areas, next sweep, schedule and last sweep. Failed budget probes report
 ones. Older state fixtures may omit the timestamp; tests use fixture tools and
 never a live credential or Copilot seat.
 
+`setup.check` also reads the login-shell PATH again when the last read failed; a read that
+worked is kept for the session. Holders take `capturedPath` as a getter over the host's one
+`LoginPath`, so copying those options with a spread freezes the old value. A Copilot runtime
+already running keeps the PATH it was spawned with until it next starts; its gh token
+reads use the new one at once.
+
 The first readiness read of a host run starts the sweep once git and gh pass, before glab
 or the Copilot seat answers, so `sweep.progress` can precede the first `setup.state`. A
 sweep saved before glab was read has a partial doctor, and one more sweep runs once glab

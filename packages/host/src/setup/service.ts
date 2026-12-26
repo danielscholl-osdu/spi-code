@@ -62,6 +62,8 @@ export interface SetupServiceOptions {
   readonly exec: Exec;
   readonly tools: () => Promise<SetupTools>;
   readonly git: () => Promise<SetupGit>;
+  /** Reads the login-shell PATH again when the last read failed. */
+  readonly retryPath?: () => Promise<void>;
   readonly probeSeat: () => Promise<SeatResult>;
   readonly refreshBudget: (
     signal: AbortSignal,
@@ -302,7 +304,9 @@ export class SetupService {
   }
 
   private check(): Promise<SetupState> {
-    this.checking ??= this.refresh(true)
+    this.checking ??= Promise.resolve(this.options.retryPath?.())
+      .catch(this.options.onError)
+      .then(() => this.refresh(true))
       .then(async (next) => {
         const gh = next.tools.find((row) => row.tool === "gh");
         if (gh && GH_USABLE.has(gh.state)) await this.refreshBudget();

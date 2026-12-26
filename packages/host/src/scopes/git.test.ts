@@ -13,10 +13,11 @@ import {
   realpath,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, delimiter, dirname, join, relative, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -2294,6 +2295,105 @@ describe("confined add and commit", () => {
       expect(await gitRunner().add(target, ["."])).toMatchObject(refused("unsupported-platform"));
     }
   });
+
+  it.skipIf(process.platform === "win32")(
+    "finds a Git that an upgrade moved, says when none is there and never takes one from a worktree",
+    async () => {
+      const real = await exec("/bin/sh", ["-c", "command -v git"], { env: { PATH: capturedPath } });
+      const linked = join(root, "brew", "bin", "git");
+      const ran = join(root, "ran");
+      const install = async (version: string) => {
+        const bin = join(root, "brew", "Cellar", "git", version, "bin");
+        await mkdir(bin, { recursive: true });
+        await writeFile(
+          join(bin, "git"),
+          `#!/bin/sh\necho ${version} >> ${shellQuote(ran)}\nexec ${shellQuote(real.stdout.trim())} "$@"\n`,
+          { mode: 0o755 },
+        );
+        await rm(linked, { force: true });
+        await symlink(join("..", "Cellar", "git", version, "bin", "git"), linked);
+      };
+      const remove = (version: string) =>
+        rm(join(root, "brew", "Cellar", "git", version), { recursive: true });
+      const versions = async () => {
+        const seen = new Set((await readFile(ran, "utf8")).trim().split("\n"));
+        await rm(ran);
+        return [...seen];
+      };
+      await mkdir(dirname(linked), { recursive: true });
+      await install("1");
+      const commands: string[] = [];
+      const planted = join(await realpath(root), "app data", "worktrees", "thread-1", "planted");
+      let managed: string | undefined;
+      const git = new PrivilegedGit({
+        appData,
+        // A relative entry that reaches the git planted in the worktree below.
+        capturedPath: [relative(process.cwd(), planted), dirname(linked)].join(delimiter),
+        managedGitBinDir: async () => managed,
+        allowLocalRemotes: true,
+        ...sandbox(async (request) => {
+          commands.push(request.command);
+          return result();
+        }),
+      });
+      const service = workspaces(git);
+      const workspace = await checkout(git);
+      const target = await linkedWorktree(git, workspace.cwd);
+      const head = await fixtureGit(workspace.cwd, "rev-parse", "HEAD");
+      expect(await versions()).toEqual(["1"]);
+      expect(dirname(planted)).toBe(target.worktree.cwd);
+      for (const directory of [target.worktree.cwd, planted]) {
+        await mkdir(directory, { recursive: true });
+        await markerScript(join(directory, "git"), join(root, "worktree-git-ran"));
+      }
+
+      const uses: [string, () => Promise<unknown>][] = [
+        ["fetch", () => git.fetch(target, { remote: "origin", tags: false })],
+        ["ancestry", () => git.isAncestor(target, head, head)],
+        [
+          "push",
+          () =>
+            git.push(target, {
+              remote: "origin",
+              source: "HEAD",
+              destination: "refs/heads/spi/upgraded",
+              expectedHead: null,
+            }),
+        ],
+        ["clone", () => service.prepareAsking(scope)],
+      ];
+      let version = 1;
+      for (const [name, use] of uses) {
+        await remove(String(version));
+        await install(String(++version));
+        if (name === "clone") await rm(join(appData, "repos"), { recursive: true });
+        expect(await use(), name).toMatchObject({ ok: true });
+        expect(await versions(), name).toEqual([String(version)]);
+      }
+
+      const again = await linkedWorktree(git, (await checkout(git)).cwd, "thread-2");
+      expect(await versions()).toEqual([String(version)]);
+      await remove(String(version));
+      const missing = "Git is unavailable. Check Setup before opening a repository.";
+      await expect(git.status(again)).rejects.toThrow(missing);
+      expect(await git.commit(again, "Missing", identity)).toMatchObject({
+        ok: false,
+        error: missing,
+      });
+      expect(commands).toEqual([]);
+      await install("next");
+      await git.commit(again, "Found", identity);
+      expect(commands.join()).toContain(join("Cellar", "git", "next", "bin", "git"));
+      expect(await git.status(again)).toMatchObject({ ok: true });
+      expect(await versions()).toEqual(["next"]);
+      await install("managed");
+      managed = join(root, "brew", "Cellar", "git", "managed", "bin");
+      await install("on-path");
+      expect(await git.status(again)).toMatchObject({ ok: true });
+      expect(await versions()).toEqual(["managed"]);
+      expect(await readdir(root)).not.toContain("worktree-git-ran");
+    },
+  );
 
   it("refuses add and commit before launch when setup fails, leaving no scratch folder", async () => {
     const git = gitRunner();

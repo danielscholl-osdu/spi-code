@@ -305,7 +305,11 @@ describe("Copilot runtime boundary", () => {
           kind: "seat-ok",
           models: ["seat-model"],
         });
-        const backend = await createConversationBackend(appDataDir, false, () => {}, tools);
+        const backend = await createConversationBackend(
+          { appDataDir, capturedPath: "", installer: tools },
+          false,
+          () => {},
+        );
         try {
           expect(await backend.models()).toEqual({
             models: [],

@@ -23,9 +23,9 @@ import {
   type ToolInstaller,
 } from "@spi-code/tools";
 import { z } from "zod";
-import { CopilotRuntime } from "./copilot/runtime.js";
+import { CopilotRuntime, type RuntimeOptions } from "./copilot/runtime.js";
 import { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
-import { captureLoginShellPath } from "./env/shell-environment.js";
+import { captureLoginShellPath, LoginPath } from "./env/shell-environment.js";
 import { HostExec } from "./exec/host-exec.js";
 import { attachHostConnections, type HostConnection } from "./process/connections.js";
 import {
@@ -98,8 +98,18 @@ export function startHost(options: HostOptions) {
       return value;
     };
   }
-  const capturedPath = memo(async () => (await captureLoginShellPath()).path);
+  const loginPath = new LoginPath(captureLoginShellPath, console.error);
   const toolInstaller = memo(() => createToolInstaller(appData));
+  const copilotOptions = async (): Promise<RuntimeOptions> => {
+    await loginPath.ready();
+    return {
+      appDataDir: appData,
+      get capturedPath() {
+        return loginPath.path;
+      },
+      installer: await toolInstaller(),
+    };
+  };
   const gitInstaller = memo<SetupGit & { binDir?: () => Promise<string | undefined> }>(async () =>
     platform === "win32" ? createWindowsGitInstaller(appData) : new MacGitInstaller(),
   );
@@ -110,10 +120,13 @@ export function startHost(options: HostOptions) {
     const managed: Pick<ToolInstaller, "binDir"> = {
       binDir: async (tool) => (tool === "git" ? git?.binDir?.() : installer.binDir(tool)),
     };
+    await loginPath.ready();
     return new HostExec({
       appData,
       env,
-      capturedPath: await capturedPath(),
+      get capturedPath() {
+        return loginPath.path;
+      },
       installer: managed,
       ...(git ? { managedTools: ["gh", "glab", "git"] } : {}),
     });
@@ -152,12 +165,8 @@ export function startHost(options: HostOptions) {
     tools: toolInstaller,
     git: gitInstaller,
     clock: ctx.clock,
-    probeSeat: async () =>
-      probeCopilotSeat({
-        appDataDir: appData,
-        capturedPath: await capturedPath(),
-        installer: await toolInstaller(),
-      }),
+    retryPath: () => loginPath.retry(),
+    probeSeat: async () => probeCopilotSeat(await copilotOptions()),
     sweepStatus: () => watch.status,
     refreshBudget: async (signal) => {
       const result = await exec.runJSON("gh", ["api", "rate_limit"], { timeoutMs: 5000, signal });
@@ -222,7 +231,7 @@ export function startHost(options: HostOptions) {
   const conversation = async (message: Message) => {
     if (!handler) {
       activeBackend ??= await createConversationBackend(
-        appData,
+        stub ? { appDataDir: appData, capturedPath: "" } : await copilotOptions(),
         stub,
         (event) => {
           if (!observeTurn) {
@@ -231,7 +240,6 @@ export function startHost(options: HostOptions) {
           }
           observeTurn(event);
         },
-        stub ? undefined : await toolInstaller(),
       );
       const backend = activeBackend;
       async function whileRunning<T>(run: () => Promise<T>): Promise<T> {
@@ -311,9 +319,12 @@ export function startHost(options: HostOptions) {
     requestSweep: () => setup.requestSweep({ now: true }),
     git: memo(async () => {
       if (stub) throw new Error("Threads are unavailable in stub mode.");
+      await loginPath.ready();
       return new PrivilegedGit({
         appData,
-        capturedPath: await capturedPath(),
+        get capturedPath() {
+          return loginPath.path;
+        },
         env,
         managedToolBinDir: async (tool) => (await toolInstaller()).binDir(tool),
         ...(platform === "win32"
@@ -331,9 +342,12 @@ export function startHost(options: HostOptions) {
         true,
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) => {
+      await loginPath.ready();
       const runtime = new CopilotRuntime({
         appDataDir: threadRuntime,
-        capturedPath: await capturedPath(),
+        get capturedPath() {
+          return loginPath.path;
+        },
         installer: await toolInstaller(),
         env,
         onCredential,

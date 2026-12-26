@@ -25,6 +25,7 @@ import {
   Sweeper,
 } from "@spi-code/core";
 import { expect, it, vi } from "vitest";
+import type { LoginShellPath } from "./env/shell-environment.js";
 import { startHost } from "./host.js";
 import type { HostConnection } from "./process/connections.js";
 import type { ConversationBackend } from "./process/conversation.js";
@@ -33,12 +34,15 @@ import type { SetupService, SetupServiceOptions } from "./setup/service.js";
 import { createSnapshotStore } from "./store/snapshots.js";
 import type { SweepServiceOptions } from "./sweep/service.js";
 import { emptySweepStatus } from "./sweep/status.js";
+import type { ThreadRoutes } from "./threads/routes.js";
 
 const mocks = vi.hoisted(() => ({
   createBackend: vi.fn(),
   close: vi.fn(),
   realSetup: false,
   capturedPath: "/usr/bin:/bin",
+  captures: [] as LoginShellPath[],
+  threadOptions: [] as ConstructorParameters<typeof ThreadRoutes>[0][],
   setupConnect: vi.fn(),
   setupRoute: vi.fn(),
   setupOptions: [] as SetupServiceOptions[],
@@ -69,6 +73,7 @@ vi.mock("./threads/routes.js", async (original) => {
         private readonly fixtureOptions: ConstructorParameters<typeof actual.ThreadRoutes>[0],
       ) {
         super(fixtureOptions);
+        mocks.threadOptions.push(fixtureOptions);
       }
 
       override start(): void {
@@ -107,7 +112,8 @@ vi.mock("./setup/seat.js", () => ({
 }));
 vi.mock("./env/shell-environment.js", async (original) => ({
   ...(await original<typeof import("./env/shell-environment.js")>()),
-  captureLoginShellPath: async () => ({ path: mocks.capturedPath, captured: true, failures: [] }),
+  captureLoginShellPath: async () =>
+    mocks.captures.shift() ?? { path: mocks.capturedPath, captured: true, failures: [] },
 }));
 vi.mock("@spi-code/tools", async (original) => {
   const actual = await original<typeof import("@spi-code/tools")>();
@@ -264,7 +270,7 @@ it("serializes backend startup and in-flight turns across reloads with correct e
       installer: { binDir: expect.any(Function) },
     });
     expect(probeOptions).not.toHaveProperty("readToken");
-    expect(mocks.createBackend.mock.calls[0]?.[3]).toBe(probeOptions.installer);
+    expect(mocks.createBackend.mock.calls[0]?.[0].installer).toBe(probeOptions.installer);
 
     expect(mocks.setupConnect).toHaveBeenCalledTimes(3);
     const toWindow = mocks.setupConnect.mock.calls.at(-1)?.[0] as (message: Message) => void;
@@ -630,6 +636,124 @@ it.skipIf(process.platform === "win32")(
       stop.mockRestore();
       status.mockRestore();
       rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "gives every holder of the PATH the one a Readiness check reads after a slow login shell",
+  async () => {
+    const wait = { timeout: 15_000, interval: 10 };
+    const root = await mkdtemp(join(tmpdir(), "spi-login-path-"));
+    const bare = join(root, "bare");
+    const shell = join(root, "shell");
+    await mkdir(shell);
+    await writeFile(
+      join(shell, "gh"),
+      '#!/bin/sh\ncase "$1 $2" in\n"auth token") echo gho_fixture;;\n"--version ") echo "gh version 2.74.0";;\n*) exit 1;;\nesac\n',
+      { mode: 0o755 },
+    );
+    await writeFile(join(shell, "git"), '#!/bin/sh\necho "git version 2.50.0"\n', { mode: 0o755 });
+    const captured = `${shell}:/usr/bin:/bin`;
+    const spare: LoginShellPath = { path: "/spare", captured: true, failures: [] };
+    mocks.captures = [
+      { path: bare, captured: false, failures: ["timeout"] },
+      { path: captured, captured: true, failures: [] },
+      spare,
+    ];
+    mocks.fakeStore = join(root, "runs.sqlite");
+    mocks.realSetup = true;
+    mocks.createBackend.mockReset().mockResolvedValue({
+      mode: "gh",
+      generation: 1,
+      models: async () => ({ models: [] }),
+      stop: async () => {},
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let connect: (event: HostConnection) => void = () => {};
+    let receive: (event: { data: unknown }) => void = () => {};
+    const sent: Message[] = [];
+    const host = startHost({
+      storePath: mocks.fakeStore,
+      stub: false,
+      smoke: false,
+      parentPort: { on: (_event, listener) => (connect = listener) },
+      env: { HOME: root },
+      platform: process.platform,
+      pid: 123,
+      lifecycle: { once: vi.fn().mockReturnThis(), exit: vi.fn<() => never>() },
+    });
+    const message = (id: string, type: string) => ({
+      version: PROTOCOL_VERSION,
+      id,
+      kind: "request",
+      type,
+      payload: {},
+    });
+    const ghAfter = async (id: string) => {
+      receive({ data: message(id, "setup.check") });
+      const state = await vi.waitFor(() => {
+        const found = sent.find((entry) => entry.id === id && entry.type === "setup.state");
+        if (found?.type !== "setup.state") throw new Error("No state yet.");
+        return found.payload;
+      }, wait);
+      return state.tools.find(({ tool }) => tool === "gh");
+    };
+    try {
+      const { exec } = mocks.setupOptions.at(-1) ?? {};
+      const threads = mocks.threadOptions.at(-1);
+      if (!exec || !threads) throw new Error("Host did not wire its tools");
+      const tokens: string[] = [];
+      const runtime = await threads.runtime((token) => {
+        tokens.push(token);
+        throw new Error("Stopped before the client starts.");
+      });
+      const git = await threads.git();
+      const clone = join(root, "outside");
+      expect((await exec.runText("gh", ["--version"])).ok).toBe(false);
+      await expect(git.remoteUrl({ clone }, "origin")).rejects.toThrow("Git is unavailable.");
+      await expect(runtime.listModelCatalog()).rejects.toThrow("gh auth token failed.");
+      expect(logged.mock.calls.flat().join()).toContain("login shell (timeout)");
+      expect(logged.mock.calls.flat().join()).not.toContain(root);
+
+      connect({
+        data: message("connect", "ping"),
+        ports: [
+          {
+            on(event: string, listener: typeof receive) {
+              if (event === "message") receive = listener;
+            },
+            postMessage: (entry: Message) => sent.push(entry),
+            start() {},
+            close() {},
+          },
+        ],
+      });
+      receive({ data: message("models", "models.list") });
+      await vi.waitFor(() => expect(mocks.createBackend).toHaveBeenCalledOnce(), wait);
+      const backend = mocks.createBackend.mock.calls[0]?.[0];
+      expect(backend.capturedPath).toBe(bare);
+
+      expect(await ghAfter("first-check")).toMatchObject({
+        state: "signed-out",
+        version: "2.74.0",
+      });
+      expect(await exec.runText("gh", ["--version"])).toMatchObject({ ok: true });
+      await expect(git.remoteUrl({ clone }, "origin")).rejects.toThrow("Clone is outside");
+      await expect(runtime.listModelCatalog()).rejects.toThrow("Stopped before the client starts.");
+      expect(tokens).toEqual(["gho_fixture"]);
+      expect(backend.capturedPath).toBe(captured);
+
+      expect(await ghAfter("second-check")).toMatchObject({ version: "2.74.0" });
+      expect(mocks.captures).toEqual([spare]);
+    } finally {
+      await host.stop();
+      logged.mockRestore();
+      mocks.realSetup = false;
+      mocks.captures = [];
+      mocks.fakeStore = "/tmp/unused.sqlite";
+      await rm(root, { recursive: true, force: true });
     }
   },
   60_000,

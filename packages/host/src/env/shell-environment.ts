@@ -266,6 +266,50 @@ export async function captureLoginShellPath(
   return { path: baseline, captured: false, failures };
 }
 
+function captureFailed({ captured, failures }: LoginShellPath): boolean {
+  return !captured && failures.length > 0;
+}
+
+/** Holders read `path` on every use: Readiness's check replaces the value of a failed capture. */
+export class LoginPath {
+  #value: LoginShellPath | undefined;
+  #running: Promise<void> | undefined;
+
+  constructor(
+    private readonly capture: () => Promise<LoginShellPath>,
+    private readonly log: (message: string) => void,
+  ) {}
+
+  get path(): string {
+    if (!this.#value) throw new Error("The login-shell PATH was not captured.");
+    return this.#value.path;
+  }
+
+  async ready(): Promise<void> {
+    if (!this.#value) await this.#read();
+  }
+
+  /** Captures again after a failure; a capture that worked is kept. */
+  async retry(): Promise<void> {
+    if (!this.#value || captureFailed(this.#value)) await this.#read();
+  }
+
+  #read(): Promise<void> {
+    this.#running ??= this.capture()
+      .then((value) => {
+        this.#value = value;
+        if (captureFailed(value))
+          this.log(
+            `Could not read PATH from the login shell (${value.failures.join(", ")}). Tools it adds are missing until a check in Readiness reads it.`,
+          );
+      })
+      .finally(() => {
+        this.#running = undefined;
+      });
+    return this.#running;
+  }
+}
+
 export function buildToolEnvironment(options: ToolEnvironmentOptions): NodeJS.ProcessEnv {
   const platform = options.platform ?? process.platform;
   const env = scrubEnvironment(options.env ?? process.env);

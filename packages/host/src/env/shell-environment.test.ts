@@ -11,6 +11,8 @@ import {
   buildToolEnvironment,
   captureLoginShellPath,
   ghAuthToken,
+  LoginPath,
+  type LoginShellPath,
   parseLoginShellPath,
 } from "./shell-environment.js";
 
@@ -193,6 +195,61 @@ describe("login-shell PATH", () => {
       await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), PROCESS_WAIT);
     },
   );
+});
+
+describe("LoginPath", () => {
+  const failed: LoginShellPath = {
+    path: `/bare/${secret}`,
+    captured: false,
+    failures: ["timeout", "invalid-output"],
+  };
+  const worked: LoginShellPath = { path: "/captured/bin", captured: true, failures: ["timeout"] };
+  const windows: LoginShellPath = { path: "C:\\Tools", captured: false, failures: [] };
+
+  function loginPath(...results: LoginShellPath[]) {
+    const capture = vi.fn(async () => results.shift() ?? Promise.reject(new Error("No capture.")));
+    const log = vi.fn<(message: string) => void>();
+    return { capture, log, login: new LoginPath(capture, log) };
+  }
+
+  it("reads a failed capture again on retry and says why without the PATH", async () => {
+    const { capture, log, login } = loginPath(failed, failed, worked);
+    expect(() => login.path).toThrow("was not captured");
+    await Promise.all([login.ready(), login.ready()]);
+    await login.ready();
+    expect(capture).toHaveBeenCalledOnce();
+    expect(login.path).toBe(failed.path);
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("login shell (timeout, invalid-output)"),
+    );
+    expect(log.mock.calls.join()).not.toContain(secret);
+    await login.retry();
+    expect(login.path).toBe(failed.path);
+    const retries = [login.retry(), login.retry()];
+    expect(login.path).toBe(failed.path);
+    await Promise.all(retries);
+    expect(capture).toHaveBeenCalledTimes(3);
+    expect(login.path).toBe(worked.path);
+  });
+
+  it.each([
+    ["a later shell answered", worked],
+    ["Windows needs no shell", windows],
+  ])("keeps the first capture when %s", async (_label, value) => {
+    const { capture, log, login } = loginPath(value);
+    await login.ready();
+    await login.retry();
+    expect(capture).toHaveBeenCalledOnce();
+    expect(login.path).toBe(value.path);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last PATH when a retry cannot run", async () => {
+    const { login } = loginPath(failed);
+    await login.ready();
+    await expect(login.retry()).rejects.toThrow("No capture.");
+    expect(login.path).toBe(failed.path);
+  });
 });
 
 describe("tool environment", () => {
