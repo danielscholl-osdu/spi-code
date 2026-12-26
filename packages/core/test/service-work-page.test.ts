@@ -38,7 +38,8 @@ interface Entry {
 }
 type Edit = (entry: Entry) => void;
 
-function factsOf(sweep: "6 Nov" | "16 Nov"): Facts {
+type Sweep = "6 Nov" | "16 Nov";
+function factsOf(sweep: Sweep): Facts {
   const facts =
     sweep === "16 Nov"
       ? sweep1116Facts()
@@ -48,7 +49,15 @@ function factsOf(sweep: "6 Nov" | "16 Nov"): Facts {
 }
 const clockOf = (facts: Facts) => new Date(facts.sweep?.at ?? NOW);
 
-function pages(sweep: "6 Nov" | "16 Nov", fork: string, edits: readonly Edit[]) {
+/** Each sweep's unedited pages, projected once; no test writes to them. */
+const unedited = new Map<Sweep, ReturnType<typeof project>>();
+function pages(sweep: Sweep, fork: string, edits: readonly Edit[]) {
+  if (edits.length) return project(sweep, fork, edits);
+  const made = unedited.get(sweep) ?? project(sweep, fork, edits);
+  unedited.set(sweep, made);
+  return made;
+}
+function project(sweep: Sweep, fork: string, edits: readonly Edit[]) {
   const facts = factsOf(sweep);
   const repo = sweep1116Context.fleet.forks.find(({ id }) => id === fork)?.repo ?? "";
   const github = facts.github.data?.repos[repo];
@@ -60,7 +69,7 @@ function pages(sweep: "6 Nov" | "16 Nov", fork: string, edits: readonly Edit[]) 
   const context = { ...sweep1116Context, words: "app" as const, clock: { now: () => now } };
   return servicePages(facts, entry.reads, now, context);
 }
-function page(sweep: "6 Nov" | "16 Nov", fork: string, ...edits: Edit[]): ServiceView {
+function page(sweep: Sweep, fork: string, ...edits: Edit[]): ServiceView {
   const view = pages(sweep, fork, edits).views.get(fork);
   if (!view) throw new Error(`No page for ${fork}`);
   return view;
@@ -194,7 +203,7 @@ const check = (sections: string[]) => (_: string, edits: Edit[], expected: strin
 };
 
 describe("each open request is counted once, where its member or nothing puts it", () => {
-  test.each<[string, "6 Nov" | "16 Nov", string, string[]]>([
+  test.each<[string, Sweep, string, string[]]>([
     [
       "search: its member's pair, and the tracker no sync PR carries",
       "16 Nov",
@@ -1159,7 +1168,7 @@ describe("Overview's Backlog holds what Today's does", () => {
       .flatMap(({ ids = [] }) => ids)
       .filter((id) => !id.startsWith("can:"))
       .sort();
-  const compare = (sweep: "6 Nov" | "16 Nov", edits: Edit[] = [], at = "search") => {
+  const compare = (sweep: Sweep, edits: Edit[] = [], at = "search") => {
     const { views, causes } = pages(sweep, at, edits);
     return [...views].map(([fork, view]) => ({
       fork,

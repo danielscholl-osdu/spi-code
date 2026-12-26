@@ -1,7 +1,6 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parsePr } from "../../src/collect/github-parse.js";
@@ -47,21 +46,13 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
     [`${checkRuns}?filter=all&per_page=100&page=1`]: allAttempts,
     [`${prefix}/commits/${pr.headSha}/status?per_page=100&page=1`]: capture.statuses,
   };
+  // As gh would send them: a route with no value is one GitHub does not serve.
+  const served: Record<string, unknown> = JSON.parse(JSON.stringify(routes));
   const exec = new RecordingExec(
-    async (command, args) => {
-      const response = spawnSync(
-        process.execPath,
-        [
-          "-e",
-          'const [cmd, verb, path] = process.argv.slice(1); const routes = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (cmd !== "gh" || verb !== "api" || !(path in routes)) process.exit(1); process.stdout.write(JSON.stringify(routes[path]));',
-          "--",
-          command,
-          ...args,
-        ],
-        { input: JSON.stringify(routes), encoding: "utf8", windowsHide: true },
-      );
-      return { stdout: response.stdout, stderr: response.stderr, exit: response.status };
-    },
+    async (command, [verb, path = ""]) =>
+      command === "gh" && verb === "api" && path in served
+        ? { stdout: JSON.stringify(served[path]), stderr: "", exit: 0 }
+        : { stdout: "", stderr: "", exit: 1 },
     () => {},
   );
   const { proof, reads: proofReads } = await readTemplateMergeProof(new Gh(exec), repo, pr, now);
