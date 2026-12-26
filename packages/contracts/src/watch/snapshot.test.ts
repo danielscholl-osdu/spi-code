@@ -186,6 +186,7 @@ describe("window reading contract", () => {
     });
     const valid = withAdoption(verifiedTemplate);
     expect(ViewSnapshotSchema.parse(valid)).toEqual(valid);
+    expect(ViewSnapshotSchema.parse(populated)).toEqual(populated);
     for (const invalid of [
       null,
       { ...verifiedTemplate, verified: "1" },
