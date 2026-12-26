@@ -2131,9 +2131,25 @@ describe("inspect.request", () => {
       ...tree
         .filter((node) => node.id.startsWith("service:"))
         .map((node): [string, string] => ["tree", node.id]),
+      ...[
+        ...Object.values(input.facts.runs.data ?? {}).flatMap(({ sync, template, cascade, main }) =>
+          [sync, template, cascade, main].flat(),
+        ),
+        ...Object.values(input.facts.lifecycle.data ?? {}).flatMap((runs) =>
+          Array.isArray(runs) ? runs : [],
+        ),
+        ...Object.values(input.facts.approvals.data ?? {}).flat(),
+      ].map(({ id }): [string, string] => ["recorded run", `run:${id}`]),
     ];
     const where = new Set(selections.map(([view]) => view.split(" ")[0]));
-    expect([...where].sort()).toEqual(["environment", "flow", "horizon", "repositories", "tree"]);
+    expect([...where].sort()).toEqual([
+      "environment",
+      "flow",
+      "horizon",
+      "recorded",
+      "repositories",
+      "tree",
+    ]);
     expect(selections.some(([, id]) => id.startsWith("service:"))).toBe(true);
     expect(selections.some(([, id]) => id.startsWith("theme:"))).toBe(true);
     const port = host(routes());

@@ -64,6 +64,21 @@ describe("typed station substates", () => {
     ).toBe("ready");
   });
 
+  test("a stopped upstream and a waiting cascade keep their own state with no run read", () => {
+    const facts = fixtureFacts();
+    const line = buildModel(facts, FIXTURE_NOW, {}, fixtureContext).lines.find(
+      (line) => line.fork.id === "partition",
+    );
+    if (!line) throw new Error("Missing fixture line");
+    delete facts.runs.data?.[line.fork.repo];
+    line.cascadeStop = false;
+    line.upstream = { lag: 2 } as NonNullable<typeof line.upstream>;
+    const at = (id: StationId, state: "stopped" | "waiting") =>
+      stationSubstateOf({ id, state, text: "" }, line, facts);
+    expect(at("upstream", "stopped")).toBe("stopped");
+    expect(at("cascade", "waiting")).toBe("waiting-on-person");
+  });
+
   describe("lane validation substates", () => {
     const context = createContext({
       fleet: fleetOf(builtInFleet(UPSTREAM_SERVICES)),

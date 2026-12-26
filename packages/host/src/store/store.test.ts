@@ -223,6 +223,7 @@ describe("file-backed run store", () => {
     const db = inspect();
     expect(() => db.exec("UPDATE run_events SET seq = 2")).toThrow("append-only");
     expect(() => db.exec("DELETE FROM run_events")).toThrow("append-only");
+    expect(store.listEvents("a", 0).map((event) => event.seq)).toEqual([1]);
   });
 
   it("rejects invalid cursors and limits instead of silently truncating reads", () => {

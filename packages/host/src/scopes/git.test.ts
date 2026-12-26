@@ -465,9 +465,13 @@ describe("thread worktrees", () => {
       expect((await lstat(path)).isDirectory()).toBe(true);
       expect(
         db
-          .prepare("SELECT deleted_at, reason FROM thread_workspaces WHERE thread_id = ?")
+          .prepare(
+            "SELECT branch, path, deleted_at, reason FROM thread_workspaces WHERE thread_id = ?",
+          )
           .get("delete-ignored"),
       ).toMatchObject({
+        branch: "spi/delete-ignored",
+        path,
         deleted_at: expect.any(Number),
         reason: expect.stringContaining("kept"),
       });
