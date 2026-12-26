@@ -929,6 +929,23 @@ describe("the Sweep section", () => {
     }
   });
 
+  it("keeps Next sweep while Watch stays on through a gh check that could not be made", async () => {
+    watchStore.setState({
+      setup: {
+        ...tools(["ready", "ready", "failed", "ready"]),
+        watchReady: true,
+        disabledReason: null,
+      },
+    });
+    const shell = await mountShell();
+    try {
+      await openSweep();
+      expect(tiles()).toContain("Next sweep");
+    } finally {
+      await shell.cleanup();
+    }
+  });
+
   it("takes both times down when the clock jumps past them and the host repeats its status", async () => {
     const shell = await mountShell();
     try {

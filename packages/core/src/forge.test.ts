@@ -16,8 +16,8 @@ import {
   GraphqlBudget,
   type GraphqlThrottle,
   THROTTLE_WAIT_ALLOWANCE_MS,
-  tokenScopes,
 } from "./forge.js";
+import { tokenScopes } from "./signin.js";
 
 const resetAt = "2026-11-05T08:00:00Z";
 const query = "{viewer{login}}";
@@ -350,31 +350,45 @@ describe("forge replay", () => {
   });
 
   it("ports the status-scope case, including a fine-grained token without scopes", async () => {
-    const status = "  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'\n";
+    const status =
+      "  ✓ Logged in to github.com account someone (keyring)\n  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'\n";
+    const none = "You are not logged into any accounts on github.com\n";
+    const gitlab = "  ✓ Logged in to community.opengroup.org as someone (keyring)\n";
     expect(tokenScopes(status)).toEqual(["gist", "read:org", "repo", "workflow"]);
     expect(tokenScopes("  ✓ Logged in to github.com account someone (GH_TOKEN)\n")).toBeUndefined();
-    await replay([output(status), output("someone\n"), output("", 1), output("")], async (exec) => {
-      const gh = new Gh(exec);
-      expect(await gh.status()).toEqual({
-        ok: true,
-        detail: "signed in as someone",
-        scopes: ["gist", "read:org", "repo", "workflow"],
-      });
-      expect((await gh.status()).ok).toBe(false);
-      expect((await new Glab(exec).status()).ok).toBe(true);
-    });
+    await replay(
+      [output(status), output("someone\n"), output(none, 1), output(gitlab)],
+      async (exec) => {
+        const gh = new Gh(exec);
+        expect(await gh.status()).toEqual({
+          ok: true,
+          detail: "signed in as someone",
+          scopes: ["gist", "read:org", "repo", "workflow"],
+        });
+        expect((await gh.status()).ok).toBe(false);
+        expect((await new Glab(exec).status()).ok).toBe(true);
+      },
+    );
   });
 
   it.each([
     { error: "spawn glab ENOENT", signin: true, detail: "glab is not installed" },
-    { error: "Command timed out after 15000ms.", signin: false },
-    { error: "sign in or retry after a timeout", signin: false },
+    {
+      error: "Command timed out after 15000ms.",
+      signin: false,
+      detail: "glab sign-in could not be checked: glab timed out.",
+    },
+    {
+      error: "sign in or retry",
+      signin: false,
+      detail: "glab sign-in could not be checked: glab did not finish.",
+    },
   ])("classifies glab status execution failure: $error", async ({ error, signin, detail }) => {
     await replay([{ ...output("", null), error }], async (exec) => {
       const onSigninFailure = vi.fn();
       expect(await new Glab(exec).status(onSigninFailure)).toEqual({
         ok: false,
-        detail: detail ?? error,
+        detail,
       });
       expect(onSigninFailure).toHaveBeenCalledTimes(signin ? 1 : 0);
     });
@@ -486,6 +500,33 @@ describe("GraphQL reply classification", () => {
         );
       },
     );
+  });
+
+  it.each([
+    [
+      "a cut, then a 502",
+      output("", 1),
+      failed(NGINX_502, "gh: HTTP 502\n"),
+      "answered HTTP 502 (",
+    ],
+    ["a 502, then a cut", failed(NGINX_502, "gh: HTTP 502\n"), output("", 1), "response short ("],
+    [
+      "a 502, then a 504",
+      failed(NGINX_502, "gh: HTTP 502\n"),
+      failed(NGINX_502, "gh: HTTP 504\n"),
+      "answered HTTP 504 (",
+    ],
+    [
+      "a throttle, then a cut",
+      failed(SECONDARY_LIMIT, "gh: HTTP 403\n"),
+      output("", 1),
+      "response short (",
+    ],
+  ])("does not say twice after %s", async (_case, first, second, words) => {
+    await replay([first, second], async (exec) => {
+      const gh = new Gh(exec, undefined, new GraphqlBudget(undefined, async () => {}));
+      await expect(gh.graphql(query)).rejects.toThrow(words);
+    });
   });
 
   it("waits out a throttle on the shared budget before retrying", async () => {

@@ -3,7 +3,6 @@
 
 import { Popover } from "@base-ui/react/popover";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { blocksWatch } from "@spi-code/contracts";
 import { useId, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { openEvidence } from "../../app/navigation.js";
@@ -66,7 +65,6 @@ function SweepPopover({ now, onClose }: { now: number; onClose(): void }) {
   const blocked =
     sweep === null ||
     !setup?.watchReady ||
-    setup.tools.some(blocksWatch) ||
     sweepRequest !== null ||
     (sweep.forceCooldownUntil ?? 0) > now;
   return (

@@ -1,12 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import {
-  blocksWatch,
-  type Envelope,
-  type SweepSourceProgress,
-  type SweepStatus,
-} from "@spi-code/contracts";
+import type { Envelope, SweepSourceProgress, SweepStatus } from "@spi-code/contracts";
 import { type ReactNode, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { plain, sourceName, sweepSources } from "../components/evidence/words.js";
@@ -207,7 +202,7 @@ export function SweepSection({
   const now = useClock([sweep?.nextSweepAt, sweep?.resetAt]);
   const last = sweep?.lastSweep ?? null;
   const running = progress?.outcome === "running";
-  const watchReady = !!setup?.watchReady && !setup.tools.some(blocksWatch);
+  const watchReady = !!setup?.watchReady;
   const next =
     watchReady && !running && sweep?.nextSweepAt && Date.parse(sweep.nextSweepAt) > now
       ? sweep.nextSweepAt

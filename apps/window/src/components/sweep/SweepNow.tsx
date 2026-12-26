@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { blocksWatch, type SweepProgress } from "@spi-code/contracts";
+import type { SweepProgress } from "@spi-code/contracts";
 import { useEffect, useId, useState } from "react";
 import { useStore } from "zustand";
 import { hasSweepSnapshot, watchStore } from "../../store/watch.js";
@@ -36,7 +36,7 @@ function useSweepAction(store: typeof watchStore) {
   const { sweep, progress, snapshot, sweepRequest, sweepRequestError, setup } = state;
   const now = useSweepClock(sweep?.forceCooldownUntil, sweep?.nextSweepAt);
   const disconnected = sweep === null;
-  const notReady = !setup?.watchReady || setup.tools.some(blocksWatch);
+  const notReady = !setup?.watchReady;
   const running = progress?.outcome === "running" ? progress : null;
   const last = sweep?.lastSweep;
   const requested = last?.requested ? last : null;

@@ -1,11 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SetupToolSchema } from "@spi-code/contracts";
-import type { Exec, ExecOptions, ExecResult } from "@spi-code/core";
-import { expect, it } from "vitest";
-import { ghStatus, glabStatus, isClassicGhToken, parseGhScopes } from "./status.js";
+import { type Exec, type ExecOptions, type ExecResult, Gh, Glab } from "@spi-code/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HostExec } from "../exec/host-exec.js";
+import { ghStatus, glabStatus } from "./status.js";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
@@ -69,25 +73,6 @@ it("explains a classic ghp_ token instead of the OAuth sign-in", async () => {
   expect(status.reason).toMatch(/classic ghp_ personal access token/);
   expect(status.reason).toMatch(/gh auth login --web/);
   expect(SetupToolSchema.safeParse({ tool: "gh", ...status }).success).toBe(true);
-  expect(isClassicGhToken(fixture("gh-status-ok.txt"))).toBe(false);
-});
-
-it("reports gh as signed out, and failed when gh cannot run", async () => {
-  const out = await ghStatus(gh("gh-status-signed-out.txt", 1, "stderr"));
-  expect(out).toMatchObject({ state: "signed-out", action: "signin" });
-  const broken = await ghStatus(fakeExec({ "gh auth status": { error: "spawn gh ENOENT" } }));
-  expect(broken).toMatchObject({ state: "failed", action: "attention" });
-  expect(JSON.stringify(broken)).not.toContain("ENOENT");
-});
-
-it("parses scopes from gh status text", () => {
-  expect(parseGhScopes(fixture("gh-status-ok.txt"))).toEqual([
-    "gist",
-    "read:org",
-    "repo",
-    "workflow",
-  ]);
-  expect(parseGhScopes(fixture("gh-status-signed-out.txt"))).toBeUndefined();
 });
 
 const glabReplies = (status: Reply, pat: Reply): Record<string, Reply> => ({
@@ -119,21 +104,6 @@ it("parses glab status and the token scopes", async () => {
     scopes: ["read_repository"],
   });
   expect(SetupToolSchema.safeParse({ tool: "glab", ...noApi }).success).toBe(true);
-});
-
-it("never treats an unverifiable scope probe as ready", async () => {
-  for (const pat of [
-    { stdout: '{"message":"404 Not Found"}', exit: 1 },
-    { stdout: fixture("glab-pat-self.json"), exit: 1 },
-    { stdout: "{}" },
-    { stdout: "<html>proxy login</html>" },
-    { error: "spawn glab ENOENT" },
-  ]) {
-    const status = await glabStatus(
-      fakeExec(glabReplies({ stdout: fixture("glab-status-ok.txt") }, pat)),
-    );
-    expect(status).toMatchObject({ state: "signed-out", action: "signin" });
-  }
 });
 
 it("blanks stray GitLab tokens on every glab status call", async () => {
@@ -171,8 +141,6 @@ it("says which glab scopes are needed", async () => {
 });
 
 it("flags a classic ghp_ token only on the active gh account", async () => {
-  const inactive = fixture("gh-status-inactive-classic.txt");
-  expect(isClassicGhToken(inactive)).toBe(false);
   const status = await ghStatus(gh("gh-status-inactive-classic.txt"));
   expect(status).toMatchObject({
     state: "scope-missing",
@@ -182,21 +150,437 @@ it("flags a classic ghp_ token only on the active gh account", async () => {
   });
 });
 
-it("reports glab as signed out when unauthenticated or its token is rejected", async () => {
-  for (const [name, stream] of [
-    ["glab-status-signed-out.txt", "stderr"],
-    ["glab-status-rejected.txt", "stdout"],
-  ] as const) {
-    const status = await glabStatus(
-      fakeExec(
-        glabReplies(
-          stream === "stderr"
-            ? { stderr: fixture(name), exit: 1 }
-            : { stdout: fixture(name), exit: 1 },
-          {},
+// The lines gh 2.108.0 and glab 1.140.0 print, from pkg/cmd/auth/status and
+// internal/commands/auth/status; `error` is absent before gh 2.104.
+const failedAccount = (error?: string, { active = true, source = "keyring" } = {}) =>
+  `  X Failed to log in to github.com account octocat (${source})
+  - Active account: ${active}
+  - The token in ${source} is invalid.
+  - To re-authenticate, run: gh auth login -h github.com
+  - To forget about this account, run: gh auth logout -h github.com -u octocat
+${error === undefined ? "" : `  - Error: ${error}\n`}`;
+const timedOutAccount = (active: boolean) =>
+  `  X Timeout trying to log in to github.com account octocat (keyring)
+  - Active account: ${active}
+  - Error: Get "https://api.github.com/": context deadline exceeded
+`;
+const REFRESH_REJECTED = `github.com
+  X Refresh token for github.com account octocat was rejected
+  - Active account: true
+  - The stored expiring credential was removed because its refresh token is no longer valid.
+  - To re-authenticate, run: gh auth login -h github.com
+  - Error: refresh token for github.com was rejected; the stored credential was removed
+`;
+const UNAUTHORIZED = "HTTP 401: Bad credentials (https://api.github.com/)";
+const NO_REASON = `github.com\n${failedAccount()}`;
+const gitlab = (error: string, token = "✓ Token found in operating system keyring: ****") =>
+  `community.opengroup.org
+  x community.opengroup.org: ${error}
+  ✓ Git operations for community.opengroup.org configured to use https protocol.
+  ✓ REST API Endpoint: https://community.opengroup.org/api/v4/
+  ${token}
+
+   ERROR
+
+  X could not authenticate to one or more of the configured GitLab instances.
+`;
+const called = (error: string) => gitlab(`API call failed: ${error}`);
+const USER_URL = "https://community.opengroup.org/api/v4/user";
+const GLAB_OK: Said = { stderr: fixture("glab-status-ok.txt") };
+
+interface Said {
+  stdout?: string;
+  stderr?: string;
+  exit?: number | "killed" | "hung";
+}
+interface Script {
+  status: Said;
+  user?: Said;
+  scopes?: Said;
+  /** What the second `auth status` prints. */
+  then?: Said;
+}
+type Expected = { state: string; why?: string };
+const READY = { state: "ready" };
+const OUT = { state: "signed-out" };
+const failed = (why: string) => ({ state: "failed", why });
+
+const ghRows: [string, Script, Expected][] = [
+  ["accepted", { status: { stdout: fixture("gh-status-ok.txt") } }, READY],
+  ["a 401", { status: { stderr: `github.com\n${failedAccount(UNAUTHORIZED)}`, exit: 1 } }, OUT],
+  ["a rejected refresh token", { status: { stderr: REFRESH_REJECTED, exit: 1 } }, OUT],
+  ["no account", { status: { stderr: fixture("gh-status-signed-out.txt"), exit: 1 } }, OUT],
+  [
+    "no account on this host",
+    { status: { stderr: "You are not logged into any accounts on github.com\n", exit: 1 } },
+    OUT,
+  ],
+  [
+    "no account on this host, in the words of gh 2.31",
+    {
+      status: {
+        stderr: 'Hostname "github.com" not found among authenticated GitHub hosts\n',
+        exit: 1,
+      },
+    },
+    OUT,
+  ],
+  [
+    "a timeout",
+    { status: { stderr: `github.com\n${timedOutAccount(true)}`, exit: 1 } },
+    failed("github.com timed out"),
+  ],
+  [
+    "no DNS",
+    {
+      status: {
+        stderr: `github.com\n${failedAccount('Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host')}`,
+        exit: 1,
+      },
+    },
+    failed("github.com could not be reached"),
+  ],
+  ...[403, 429, 503].map((status): [string, Script, Expected] => [
+    `HTTP ${status}`,
+    {
+      status: {
+        stderr: `github.com\n${failedAccount(`HTTP ${status}: Refused (https://api.github.com/)`)}`,
+        exit: 1,
+      },
+    },
+    failed(`github.com answered HTTP ${status}`),
+  ]),
+  [
+    "a locked keyring, whose empty token GitHub answers 401",
+    {
+      status: {
+        stderr: `github.com\n${failedAccount(UNAUTHORIZED, { source: "default" })}`,
+        exit: 1,
+      },
+    },
+    failed("gh could not read its stored token"),
+  ],
+  ["gh killed", { status: { exit: "killed" } }, failed("gh did not finish")],
+  ["gh hung", { status: { exit: "hung" } }, failed("gh timed out")],
+  [
+    "output that cannot be parsed",
+    { status: { stderr: "opaque\n", exit: 1 }, user: { stderr: "opaque\n", exit: 1 } },
+    failed("gh did not say why"),
+  ],
+  [
+    "accepted beside an account GitHub rejects",
+    {
+      status: {
+        stderr: `${fixture("gh-status-ok.txt")}\n${failedAccount(UNAUTHORIZED, { active: false })}`,
+        exit: 1,
+      },
+    },
+    READY,
+  ],
+  [
+    "accepted beside an account that timed out",
+    {
+      status: { stderr: `${fixture("gh-status-ok.txt")}\n${timedOutAccount(false)}`, exit: 1 },
+    },
+    READY,
+  ],
+  [
+    "a classic token beside an account GitHub rejects",
+    {
+      status: {
+        stderr: `${fixture("gh-status-classic-token.txt")}\n${failedAccount(UNAUTHORIZED, { active: false })}`,
+        exit: 1,
+      },
+    },
+    { state: "classic-token" },
+  ],
+  [
+    "an outage beside an account GitHub rejects",
+    {
+      status: {
+        stderr: `github.com\n${failedAccount("HTTP 503 (https://api.github.com/)")}\n${failedAccount(UNAUTHORIZED, { active: false })}`,
+        exit: 1,
+      },
+    },
+    failed("github.com answered HTTP 503"),
+  ],
+  [
+    "no reason given, then a 401",
+    {
+      status: { stderr: NO_REASON, exit: 1 },
+      user: { stderr: "gh: Bad credentials (HTTP 401)\n", exit: 1 },
+    },
+    OUT,
+  ],
+  [
+    "no reason given, then an outage",
+    {
+      status: { stderr: NO_REASON, exit: 1 },
+      user: { stderr: "gh: HTTP 502\n", exit: 1 },
+    },
+    failed("github.com answered HTTP 502"),
+  ],
+  [
+    "no reason given, then no token to send",
+    {
+      status: { stderr: NO_REASON, exit: 1 },
+      user: { stderr: "To get started with GitHub CLI, please run:  gh auth login\n", exit: 4 },
+    },
+    failed("gh could not read its stored token"),
+  ],
+  [
+    "no reason given, then accepted with a classic token",
+    {
+      status: { stderr: NO_REASON, exit: 1 },
+      user: { stdout: "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n" },
+      // biome-ignore lint/suspicious/noThenProperty: a script's second answer, never awaited
+      then: { stdout: fixture("gh-status-classic-token.txt") },
+    },
+    { state: "classic-token" },
+  ],
+  [
+    "an unsupported flag, then accepted",
+    {
+      status: { stderr: "unknown flag: --hostname\n", exit: 1 },
+      user: { stdout: "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, workflow\r\n\r\n" },
+    },
+    READY,
+  ],
+  [
+    "an unsupported flag, then accepted without the workflow scope",
+    {
+      status: { stderr: "unknown flag: --hostname\n", exit: 1 },
+      user: { stdout: "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo\r\n\r\n" },
+    },
+    { state: "scope-missing" },
+  ],
+];
+
+const PAT: Said = { stdout: fixture("glab-pat-self.json") };
+const glabRows: [string, Script, Expected][] = [
+  ["accepted", { status: GLAB_OK, scopes: PAT }, READY],
+  ["a 401", { status: { stderr: fixture("glab-status-rejected.txt"), exit: 1 } }, OUT],
+  [
+    "a rejected refresh token",
+    {
+      status: {
+        stderr: called(
+          `Get "${USER_URL}": oauth2: "invalid_grant" "The provided authorization grant is invalid"`,
         ),
-      ),
+        exit: 1,
+      },
+    },
+    OUT,
+  ],
+  ["no account", { status: { stderr: fixture("glab-status-signed-out.txt"), exit: 1 } }, OUT],
+  [
+    "no token while offline",
+    {
+      status: {
+        stderr: gitlab(
+          `API call failed: Get "${USER_URL}": dial tcp: no such host`,
+          "! No token found (checked config file, keyring, and environment variables).",
+        ),
+        exit: 1,
+      },
+    },
+    OUT,
+  ],
+  [
+    "a timeout on port 443",
+    {
+      status: {
+        stderr: called(`Get "${USER_URL}": dial tcp 10.0.0.1:443: i/o timeout`),
+        exit: 1,
+      },
+    },
+    failed("community.opengroup.org timed out"),
+  ],
+  [
+    "a refused connection",
+    {
+      status: {
+        stderr: called(`Get "${USER_URL}": dial tcp 10.0.0.1:443: connect: connection refused`),
+        exit: 1,
+      },
+    },
+    failed("community.opengroup.org could not be reached"),
+  ],
+  ...[403, 429, 503].map((status): [string, Script, Expected] => [
+    `HTTP ${status}`,
+    { status: { stderr: called(`GET ${USER_URL}: ${status} {message: Refused}`), exit: 1 } },
+    failed(`community.opengroup.org answered HTTP ${status}`),
+  ]),
+  [
+    "an outage while refreshing",
+    {
+      status: {
+        stderr: called(`Get "${USER_URL}": oauth2: cannot fetch token: 500 Internal Server Error`),
+        exit: 1,
+      },
+    },
+    failed("community.opengroup.org answered HTTP 500"),
+  ],
+  [
+    "a locked keyring",
+    { status: { stderr: gitlab("could not read the token: exit status 36", ""), exit: 1 } },
+    failed("glab could not read its stored token"),
+  ],
+  ["glab killed", { status: { exit: "killed" } }, failed("glab did not finish")],
+  [
+    "output that cannot be parsed",
+    { status: { stderr: "opaque\n", exit: 1 }, user: { stderr: "opaque\n", exit: 1 } },
+    failed("glab did not say why"),
+  ],
+  [
+    "output that cannot be parsed, then a 401",
+    {
+      status: { stderr: "opaque\n", exit: 1 },
+      user: { stderr: "glab: 401 Unauthorized (HTTP 401)\n", exit: 1 },
+    },
+    OUT,
+  ],
+];
+const scopeRows: [string, Said, Expected][] = [
+  ["a 401", { stderr: "glab: 401 Unauthorized (HTTP 401)\n", exit: 1 }, OUT],
+  ["a 404", { stderr: "glab: 404 Not Found (HTTP 404)\n", exit: 1 }, OUT],
+  [
+    "a 429",
+    { stderr: "glab: HTTP 429\n", exit: 1 },
+    failed("community.opengroup.org answered HTTP 429"),
+  ],
+  [
+    "a 502",
+    { stderr: "glab: HTTP 502\n", exit: 1 },
+    failed("community.opengroup.org answered HTTP 502"),
+  ],
+  [
+    "a timeout",
+    { stderr: `Get "${USER_URL}": context deadline exceeded\n`, exit: 1 },
+    failed("community.opengroup.org timed out"),
+  ],
+  [
+    "no DNS",
+    { stderr: `Get "${USER_URL}": dial tcp: no such host\n`, exit: 1 },
+    failed("community.opengroup.org could not be reached"),
+  ],
+  [
+    "a proxy's page",
+    { stdout: "<html>proxy login</html>" },
+    failed("community.opengroup.org sent an answer that could not be read"),
+  ],
+  ["glab killed", { exit: "killed" }, failed("glab did not finish")],
+];
+
+describe.skipIf(process.platform === "win32")("fixture gh and glab through HostExec", () => {
+  let directory: string;
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "spi-signin-"));
+  });
+  afterEach(() => rm(directory, { recursive: true, force: true }));
+
+  function tool(name: "gh" | "glab", script: Script): Exec {
+    const answer = ({ stdout = "", stderr = "", exit = 0 }: Said, key: string) => {
+      writeFileSync(join(directory, `${key}.out`), stdout);
+      writeFileSync(join(directory, `${key}.err`), stderr);
+      const end = { killed: "kill -9 $$", hung: "exec sleep 30" };
+      return `cat "$here/${key}.out"; cat "$here/${key}.err" >&2; ${
+        typeof exit === "number" ? `exit ${exit}` : end[exit]
+      }`;
+    };
+    writeFileSync(
+      join(directory, name),
+      `#!/bin/sh
+here="$(dirname "$0")"
+echo "$*" >> "$here/calls"
+case "$1 $2" in
+"auth status")
+  if [ -f "$here/asked" ]; then ${answer(script.then ?? script.status, "then")}; fi
+  ${script.then ? ': > "$here/asked"' : ":"}
+  ${answer(script.status, "status")};;
+"api user") ${answer(script.user ?? { exit: 99 }, "user")};;
+"api personal_access_tokens/self") ${answer(script.scopes ?? { exit: 99 }, "scopes")};;
+esac
+`,
+      { mode: 0o755 },
     );
-    expect(status).toMatchObject({ state: "signed-out", action: "signin" });
+    const exec = new HostExec({
+      appData: directory,
+      installer: { binDir: async () => undefined },
+      capturedPath: `${directory}:/usr/bin:/bin`,
+      env: { HOME: directory, PATH: "/usr/bin:/bin" },
+    });
+    const limit = (opts?: ExecOptions) =>
+      script.status.exit === "hung" ? { ...opts, timeoutMs: 300 } : opts;
+    return {
+      runText: (cmd, args, opts) => exec.runText(cmd, args, limit(opts)),
+      runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, limit(opts)),
+    };
   }
+  const calls = () => readFileSync(join(directory, "calls"), "utf8").trim().split("\n");
+
+  async function reads(name: "gh" | "glab", exec: Exec, { state, why }: Expected) {
+    const row = await (name === "gh" ? ghStatus : glabStatus)(exec);
+    expect(row).toMatchObject({
+      state,
+      ...(state === "failed" ? { action: "attention" } : {}),
+      ...(state === "signed-out" ? { action: "signin" } : {}),
+      ...(why ? { reason: `${name} sign-in could not be checked: ${why}.` } : {}),
+    });
+    expect(SetupToolSchema.safeParse({ tool: name, ...row }).success).toBe(true);
+    expect(JSON.stringify(row)).not.toMatch(/octocat|\*\*|https:/);
+    return row;
+  }
+
+  it.each([
+    ...ghRows.map(([name, script, expected]) => ["gh", name, script, expected] as const),
+    ...glabRows.map(([name, script, expected]) => ["glab", name, script, expected] as const),
+  ])(
+    "reads %s with %s the same in Readiness and the sweep",
+    async (name, _case, script, expected) => {
+      const exec = tool(name, script);
+      const row = await reads(name, exec, expected);
+
+      rmSync(join(directory, "asked"), { force: true });
+      const signedOut = vi.fn();
+      const swept = await (name === "gh" ? new Gh(exec) : new Glab(exec)).status(signedOut);
+      expect(swept.ok).toBe(row.state !== "failed" && row.state !== "signed-out");
+      expect(signedOut).toHaveBeenCalledTimes(row.state === "signed-out" ? 1 : 0);
+      if (row.state === "failed") expect(swept.detail).toBe(row.reason);
+    },
+  );
+
+  it.each(scopeRows)(
+    "reads glab with %s from the scope lookup",
+    async (_case, scopes, expected) => {
+      await reads("glab", tool("glab", { status: GLAB_OK, scopes }), expected);
+    },
+  );
+
+  it("asks nothing more once the status output says", async () => {
+    await ghStatus(tool("gh", { status: { stdout: fixture("gh-status-ok.txt") } }));
+    await glabStatus(tool("glab", { status: GLAB_OK, scopes: PAT }));
+    expect(calls()).toEqual([
+      "auth status --hostname github.com",
+      "auth status --hostname community.opengroup.org",
+      "api personal_access_tokens/self --hostname community.opengroup.org",
+    ]);
+  });
+
+  it.each(["gh", "glab"] as const)(
+    "says %s is not installed when it cannot start",
+    async (name) => {
+      const exec = tool(name, { status: {} });
+      rmSync(join(directory, name));
+      expect(await (name === "gh" ? ghStatus : glabStatus)(exec)).toEqual({
+        state: "failed",
+        action: "attention",
+        reason: `${name} is not installed.`,
+      });
+      expect(await (name === "gh" ? new Gh(exec) : new Glab(exec)).status()).toEqual({
+        ok: false,
+        detail: `${name} is not installed`,
+      });
+    },
+  );
 });

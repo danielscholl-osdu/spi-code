@@ -651,7 +651,7 @@ it.skipIf(process.platform === "win32")(
     await mkdir(shell);
     await writeFile(
       join(shell, "gh"),
-      '#!/bin/sh\ncase "$1 $2" in\n"auth token") echo gho_fixture;;\n"--version ") echo "gh version 2.74.0";;\n*) exit 1;;\nesac\n',
+      '#!/bin/sh\ncase "$1 $2" in\n"auth token") echo gho_fixture;;\n"auth status") echo "You are not logged into any GitHub hosts." >&2; exit 1;;\n"--version ") echo "gh version 2.74.0";;\n*) exit 1;;\nesac\n',
       { mode: 0o755 },
     );
     await writeFile(join(shell, "git"), '#!/bin/sh\necho "git version 2.50.0"\n', { mode: 0o755 });

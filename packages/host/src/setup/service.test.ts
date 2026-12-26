@@ -68,6 +68,9 @@ echo "spi-fixture-gh $*"
 `;
 const GH_STATUS_OK =
   "github.com\n  Logged in to github.com account fixture (keyring)\n  - Active account: true\n  - Token: gho_****\n  - Token scopes: 'repo', 'workflow'\n";
+const GH_SIGNED_OUT = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n";
+const GH_TIMED_OUT =
+  "github.com\n  X Timeout trying to log in to github.com account fixture (keyring)\n  - Active account: true\n";
 
 let directory: string;
 let appData: string;
@@ -547,7 +550,7 @@ it.each(["missing", "signed-out"] as const)("skips budget reads when gh is %s", 
   const refreshBudget = vi.fn();
   const onError = vi.fn();
   const { service } = setup({
-    exec: fakeExec(() => (state === "signed-out" ? "" : undefined)),
+    exec: fakeExec(() => (state === "signed-out" ? GH_SIGNED_OUT : undefined)),
     tools: async () =>
       state === "missing"
         ? { ...managedGh, readiness: async () => ({ state: "missing" as const }) }
@@ -771,7 +774,7 @@ it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only S
   const start = vi.fn(async () => true);
   const { service } = setup({
     exec: fakeExec((cmd, args) => {
-      if (cmd === "gh" && args[1] === "status" && signedIn) return GH_STATUS_OK;
+      if (cmd === "gh" && args[1] === "status") return signedIn ? GH_STATUS_OK : GH_SIGNED_OUT;
       if (cmd === "gh" && args[1] === "token" && signedIn) return "gho_fixture";
       return undefined;
     }),
@@ -998,7 +1001,7 @@ it("re-reads on its interval, stops the sweep after an outside sign-out, and re-
   let signedIn = true;
   let token = "gho_first";
   const exec = fakeExec((cmd, args) => {
-    if (cmd === "gh" && args[1] === "status") return signedIn ? GH_STATUS_OK : undefined;
+    if (cmd === "gh" && args[1] === "status") return signedIn ? GH_STATUS_OK : GH_SIGNED_OUT;
     if (cmd === "gh" && args[1] === "token") return signedIn ? token : undefined;
     return undefined;
   });
@@ -1020,6 +1023,70 @@ it("re-reads on its interval, stops the sweep after an outside sign-out, and re-
   signedIn = false;
   await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
   expect(states().at(-1)).toMatchObject({ watchReady: false });
+});
+
+it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
+  [
+    "keeps Watch on after a good check, until gh is signed out",
+    [
+      [GH_STATUS_OK, true, "ready"],
+      [GH_TIMED_OUT, true, "ready"],
+      [GH_TIMED_OUT, true, "ready"],
+      [GH_SIGNED_OUT, false, "signed-out"],
+      [GH_TIMED_OUT, false, "failed"],
+      [GH_STATUS_OK, true, "ready"],
+    ],
+  ],
+  [
+    "keeps Watch off from the first check until a good one",
+    [
+      [GH_TIMED_OUT, false, "failed"],
+      [GH_TIMED_OUT, false, "failed"],
+      [GH_STATUS_OK, true, "ready"],
+    ],
+  ],
+  [
+    "keeps Watch off after a missing scope",
+    [
+      [GH_STATUS_OK, true, "ready"],
+      [GH_STATUS_OK.replace(", 'workflow'", ""), false, "ready"],
+      [GH_TIMED_OUT, false, "ready"],
+    ],
+  ],
+])("a gh check that could not be made %s", async (_case, steps) => {
+  let gh = steps[0]?.[0];
+  let running = 0;
+  const { service } = setup({
+    exec: fakeExec((cmd, args) => {
+      if (cmd !== "gh") return undefined;
+      return args[1] === "status" ? gh : args[1] === "token" ? "gho_fixture" : undefined;
+    }),
+    tools: async () => managedGh,
+    createSweep: () => ({
+      start: async () => {
+        running++;
+        return true;
+      },
+      sweep: async () => true,
+      stop: async () => {
+        running--;
+      },
+    }),
+  });
+  for (const [index, [answer, watch, copilot]] of steps.entries()) {
+    gh = answer;
+    const state = await service.refresh();
+    const at = `step ${index + 1}`;
+    expect(state.watchReady, at).toBe(watch);
+    expect(running, at).toBe(watch ? 1 : 0);
+    expect(row(state, "copilot")?.state, at).toBe(copilot);
+    const requested = service.requestSweep({ now: true });
+    if (watch) await expect(requested, at).resolves.toBe(true);
+    else await expect(requested, at).rejects.toThrow("Readiness");
+    if (answer !== GH_TIMED_OUT) continue;
+    expect(row(state, "gh"), at).toMatchObject({ state: "failed", action: "attention" });
+    if (!watch) expect(state.disabledReason, at).toContain("github.com timed out");
+  }
 });
 
 it("starts a sweep again at the next ready read after its start rejected", async () => {

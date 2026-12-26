@@ -85,6 +85,8 @@ const GLAB_TOKEN_NEEDED = "Paste a GitLab token to sign in glab.";
 const SEAT_FAILED = "The Copilot seat check did not complete.";
 const BUDGET_FAILED = "The GitHub API budget check did not complete.";
 const COPILOT_NEEDS_GH = "Copilot signs in through gh. Install gh and sign in first.";
+const COPILOT_GH_UNCHECKED =
+  "Copilot signs in through gh, and the gh sign-in could not be checked.";
 const WATCH_OFF = "Watch is off:";
 const REFRESH_MS = 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
@@ -137,6 +139,11 @@ function seatRow(result: SeatResult): ToolRow {
   }
 }
 
+/** The sign-in check could not be made, which says nothing about the account. */
+function signinUnchecked(row: ToolRow): boolean {
+  return row.state === "failed" && row.action === "attention";
+}
+
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -153,6 +160,8 @@ export class SetupService {
   private checking: Promise<SetupState> | undefined;
   private seat: { key: string; row: ToolRow } | undefined;
   private glab: ToolRow | undefined;
+  /** gh's last proven answer let Watch run; a check that could not be made leaves it as it was. */
+  private ghProven = false;
   /** A sweep took its doctor before glab was read, so glab's first answer owes it a correction. */
   private glabOwed = false;
   private doctorReads = 0;
@@ -213,7 +222,7 @@ export class SetupService {
     now?: boolean | undefined;
     scope?: "rollout" | undefined;
   } = {}): Promise<boolean> {
-    if (this.stopped || !this.sweep || this.state?.tools.some(blocksWatch)) {
+    if (this.stopped || !this.sweep || this.state?.tools.some((row) => this.blocks(row))) {
       return Promise.reject(new Error("Watch is blocked by Readiness"));
     }
     return scope === "rollout"
@@ -462,7 +471,8 @@ export class SetupService {
     // Awaited below; a git or gh failure must not leave this one unhandled.
     glabRead.catch(() => {});
     const [git, gh] = await blockers;
-    if (early && !blocksWatch(git) && !blocksWatch(gh)) {
+    if (!signinUnchecked(gh)) this.ghProven = !blocksWatch(gh);
+    if (early && !this.blocks(git) && !this.blocks(gh)) {
       early.gated = true;
       await this.gate(true).catch(this.options.onError);
     }
@@ -474,7 +484,7 @@ export class SetupService {
     this.correctUnread();
     const copilot = await this.copilotRow(gh, force);
     const tools = [copilot, git, gh, glab];
-    const blocking = tools.find(blocksWatch);
+    const blocking = tools.find((row) => this.blocks(row));
     const disabledReason = blocking
       ? `${WATCH_OFF} ${blocking.reason ?? `${blocking.tool} is not ready.`}`
       : null;
@@ -483,6 +493,10 @@ export class SetupService {
       watchReady: disabledReason === null,
       disabledReason,
     });
+  }
+
+  private blocks(row: ToolRow): boolean {
+    return blocksWatch(row) && !(row.tool === "gh" && this.ghProven && signinUnchecked(row));
   }
 
   /**
@@ -555,6 +569,16 @@ export class SetupService {
 
   /** Probes a usable gh credential on change or an explicit check; otherwise uses the cached seat. */
   private async copilotRow(gh: ToolRow, force: boolean): Promise<ToolRow> {
+    if (signinUnchecked(gh)) {
+      return (
+        this.seat?.row ?? {
+          tool: "copilot",
+          state: "failed",
+          action: "attention",
+          reason: COPILOT_GH_UNCHECKED,
+        }
+      );
+    }
     if (!GH_USABLE.has(gh.state)) {
       this.seat = undefined;
       return { tool: "copilot", state: "signed-out", action: "signin", reason: COPILOT_NEEDS_GH };
