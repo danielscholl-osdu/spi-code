@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi, type SnapshotName } from "../test-utils/harness.js";
+import { withState } from "../views/template/states.test-helper.js";
 import { Shell } from "./Shell.js";
 
 const loadFixture = fixtureLoader(readFixture);
@@ -18,8 +19,7 @@ const previousWatch = watchStore.getState();
 let harness: ReturnType<typeof installSpi>;
 let unmount: (() => Promise<void>) | undefined;
 
-async function mount(name: SnapshotName, hash: string) {
-  const body = loadFixture(name);
+async function mount(name: SnapshotName, hash: string, body = loadFixture(name)) {
   watchStore.setState({ snapshot: { cursor: body.cursor, body }, setup: null });
   window.location.hash = hash;
   const container = document.createElement("div");
@@ -40,6 +40,13 @@ async function mount(name: SnapshotName, hash: string) {
     behind: [...container.querySelectorAll<HTMLElement>(".todo-row--member")].map(
       ({ dataset }) => dataset.member,
     ),
+    offLine: names(".tl-notread .tl-fork-name"),
+    /** The Timeline's forks by the tone of the group that holds them. */
+    placed: (tone: string) =>
+      [...container.querySelectorAll<HTMLElement>(".tl-node .tl-hover")]
+        .filter((group) => group.querySelector(`.tl-group[data-tone="${tone}"]`))
+        .flatMap((group) => [...group.querySelectorAll<HTMLElement>(".tl-fork")])
+        .map(({ dataset }) => dataset.fork),
   };
 }
 
@@ -91,3 +98,18 @@ it("keeps a fork on 7d269b5 whose main is red on a row of its own", async () => 
   );
   expect(place.notRead).toEqual([]);
 });
+
+it.each([unread, unverified])(
+  "keeps an unread fork off the Timeline's line and one with a red main out of current: %s",
+  async (name) => {
+    // The recorded sweeps read no template history, so the Timeline comes from a recorded state.
+    const place = await mount(name, "#engineering-system", withState(loadFixture(name), "broke"));
+    expect(place.offLine).toEqual(["register"]);
+    expect(place.placed("failed")).toEqual(["schema", "indexer-queue"]);
+    expect(place.placed("current")).toHaveLength(12);
+    for (const fork of ["register", "indexer-queue"])
+      expect(place.placed("current")).not.toContain(fork);
+    for (const tone of ["behind", "verifying", "failed"])
+      expect(place.placed(tone)).not.toContain("register");
+  },
+);
