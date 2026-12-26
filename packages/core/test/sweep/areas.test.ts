@@ -49,6 +49,14 @@ import {
 import { servicePages, tabLines } from "../service-page";
 
 const START = "2026-10-14T00:00:00.000Z";
+const SIGNED_OUT = {
+  gh: { stdout: "", stderr: "You are not logged into any accounts on github.com\n", exit: 1 },
+  glab: {
+    stdout: "",
+    stderr: "X community.opengroup.org has not been authenticated with glab.\n",
+    exit: 1,
+  },
+};
 const aliases = (query: string, pattern: RegExp, value: unknown) =>
   Object.fromEntries([...query.matchAll(pattern)].map(([alias]) => [alias, value]));
 
@@ -134,7 +142,8 @@ function harness(repo = "owner/partition", remaining = 4000) {
                 mergeRequests: { nodes: [], pageInfo: { hasNextPage: false } },
               }),
             };
-      else if (args.includes("status")) return { stdout: "", stderr: "", exit: 0 };
+      else if (args.includes("status"))
+        return { stdout: `  ✓ Logged in to ${cmd} fixture host\n`, stderr: "", exit: 0 };
       else if (path.endsWith("SYNC_LAST_EVALUATED_SHA"))
         return { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 };
       else if (path.endsWith("actions/variables?per_page=100&page=1"))
@@ -392,14 +401,10 @@ test.each(["read", "deferred", "throttled"] as const)(
 );
 
 test.each(["gh", "glab"] as const)(
-  "the factory identifies %s sign-in failures from status, not text",
+  "the factory carries signin when %s is signed out",
   async (tool) => {
     const h = harness();
-    h.setRoute((cmd, args) =>
-      cmd === tool && args[0] === "auth"
-        ? { stdout: "opaque status", stderr: "opaque status", exit: 1 }
-        : undefined,
-    );
+    h.setRoute((cmd, args) => (cmd === tool && args[0] === "auth" ? SIGNED_OUT[tool] : undefined));
     const events: SweepProgress[] = [];
     const sweeper = createSweeper({ ...h.options, progress: (event) => events.push(event) });
     await sweeper.sweep();
@@ -423,7 +428,7 @@ test.each([
   },
   {
     state: "signed out",
-    failure: { stdout: "", stderr: "opaque status or API failure", exit: 1 },
+    failure: SIGNED_OUT.glab,
   },
 ])("GitLab source failures carry signin when glab is $state, then recover", async ({ failure }) => {
   const h = harness();
@@ -498,7 +503,7 @@ test("an unclassified auth transport failure reports other instead of guessing s
   const h = harness();
   h.setRoute((cmd, args) =>
     cmd === "gh" && args[0] === "auth"
-      ? { stdout: "", stderr: "", exit: null, error: "sign in or retry after a timeout" }
+      ? { stdout: "", stderr: "", exit: null, error: "sign in or retry" }
       : undefined,
   );
   const events: SweepProgress[] = [];
@@ -507,7 +512,7 @@ test("an unclassified auth transport failure reports other instead of guessing s
     events.find(
       (event) => event.kind === "source" && event.source === "auth" && event.state === "failed",
     ),
-  ).toMatchObject({ code: "other", reason: "sign in or retry after a timeout" });
+  ).toMatchObject({ code: "other", reason: "gh sign-in could not be checked: gh did not finish." });
 });
 
 test.each(["gh", "glab"] as const)(
@@ -517,7 +522,7 @@ test.each(["gh", "glab"] as const)(
     h.setRoute((cmd, args) => {
       if (args[0] !== "auth") return undefined;
       return cmd === tool
-        ? { stdout: "opaque status", stderr: "opaque status", exit: 1 }
+        ? SIGNED_OUT[tool]
         : { stdout: "", stderr: "", exit: null, error: `${cmd} transport unavailable` };
     });
     const calls: SweepProgress[] = [];
@@ -529,7 +534,7 @@ test.each(["gh", "glab"] as const)(
       ),
     ).toMatchObject({ code: "signin", reason: sweeper.facts.auth.data?.[tool].detail });
     expect(sweeper.reads.auth?.find((record) => record.source !== tool)?.failure).toContain(
-      "transport unavailable",
+      "could not be checked",
     );
   },
 );

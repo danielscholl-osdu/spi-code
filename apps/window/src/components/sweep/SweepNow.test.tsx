@@ -391,6 +391,16 @@ it("disables for Watch readiness and opens Readiness without a request", async (
   expect(h.send).not.toHaveBeenCalled();
 });
 
+it("still sweeps while the host keeps Watch on through a gh check that could not be made", async () => {
+  const h = await harness();
+  await h.receive("setup.state", {
+    tools: [{ tool: "gh", state: "failed", action: "attention" }],
+    watchReady: true,
+    disabledReason: null,
+  });
+  expect(h.button()?.disabled).toBe(false);
+});
+
 it("keeps the button disabled with no feedback until the first readiness state arrives", async () => {
   const h = await harness({
     knownSetup: false,

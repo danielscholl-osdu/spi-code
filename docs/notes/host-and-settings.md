@@ -37,6 +37,11 @@ deferred areas, next sweep, schedule and last sweep. Failed budget probes report
 ones. Older state fixtures may omit the timestamp; tests use fixture tools and
 never a live credential or Copilot seat.
 
+Readiness and the sweep judge a sign-in in one place, core's `signin.ts`. GitHub answers 401 to
+an empty token, and gh asks with one when it can read none (source `default`), so that 401 does
+not prove a sign-out. gh prints the same after it removes a credential whose refresh token was
+rejected: only the check that met the rejection reads signed out.
+
 `setup.check` also reads the login-shell PATH again when the last read failed; a read that
 worked is kept for the session. Holders take `capturedPath` as a getter over the host's one
 `LoginPath`, so copying those options with a spread freezes the old value. A Copilot runtime
@@ -103,7 +108,8 @@ gate. Its banner names only blocking git and gh states; tools that need an updat
 remain usable, and Copilot or glab attention does not block Watch. The gate offers
 Open Settings after the dialog closes. Host readiness, the banner and the window's
 test fixtures share the contracts' `blocksWatch` predicate, whose tests pin usable
-updates. If Watch becomes ready while Settings is open, the
+updates. The host's `watchReady` alone says whether Watch runs: it stays true over a
+failed gh row while gh's last proven answer was good. If Watch becomes ready while Settings is open, the
 banner turns green with Go to Today; Settings stays open, and either that button
 or closing the dialog lands on Today. A later readiness loss opens nothing, and
 ordinary Settings visits preserve the place behind them.

@@ -151,10 +151,9 @@ export class MacGitInstaller {
   async install(signal?: AbortSignal): Promise<void> {
     if (this.state?.state === "installing") throw new Error("Git install already running");
     this.state = { state: "installing" };
-    const bounded = AbortSignal.any([
-      AbortSignal.timeout(this.deadlineMs),
-      ...(signal ? [signal] : []),
-    ]);
+    const deadline = AbortSignal.timeout(this.deadlineMs);
+    const bounded = AbortSignal.any([deadline, ...(signal ? [signal] : [])]);
+    const timedOut = "Timed out waiting for Command Line Tools Git";
     const end = this.clock.now() + this.deadlineMs;
     try {
       bounded.throwIfAborted();
@@ -176,8 +175,11 @@ export class MacGitInstaller {
         if (this.clock.now() >= end) break;
         await this.clock.sleep(Math.min(1000, end - this.clock.now()), bounded);
       }
-      throw new Error("Timed out waiting for Command Line Tools Git");
-    } catch (error) {
+      throw new Error(timedOut);
+    } catch (caught) {
+      // The deadline's own abort can end a pending probe or sleep before the loop sees the time.
+      const expired = deadline.aborted && bounded.reason === deadline.reason;
+      const error = expired ? new Error(timedOut) : caught;
       this.state = {
         state: "failed",
         error: error instanceof Error ? error.message : String(error),

@@ -253,7 +253,11 @@ it.each([
   "sends Settings' Sweep now request from the popover, alerts safely on %s, and reads Sweeping while one runs",
   async (failure, alert) => {
     await mount();
-    await receive("setup.state", { tools: [], watchReady: true, disabledReason: null });
+    await receive("setup.state", {
+      tools: [{ tool: "gh", state: "failed", action: "attention" }],
+      watchReady: true,
+      disabledReason: null,
+    });
     await receive("sweep.status", sweepStatus());
     await openPopover();
     const now = () => popover()?.querySelector<HTMLButtonElement>(".capsule-sweep-now");

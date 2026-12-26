@@ -633,7 +633,7 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
       statusTimeout = 800;
       replies["auth status --hostname github.com"] = { wait: 5000, stderr: ready };
     },
-    /did not report its sign-in state/u,
+    /gh sign-in could not be checked: gh timed out/u,
   ],
   [
     "account id not read",

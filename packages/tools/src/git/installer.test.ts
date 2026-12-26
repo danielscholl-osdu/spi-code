@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -216,6 +217,25 @@ test("macOS late completion recovers after timeout, including a nonzero install 
   available = false;
   expect(await installer.readiness()).toEqual({ state: "missing" });
   await expect(installer.install(AbortSignal.abort())).rejects.toThrow();
+});
+
+test("a macOS deadline that ends a pending sleep says it timed out, and a cancel does not", async () => {
+  const waiting = (deadlineMs: number) =>
+    new MacGitInstaller(
+      async () => ({ code: 1, stdout: "" }),
+      {
+        now: Date.now,
+        sleep: async (_ms, signal) => {
+          await setTimeout(60_000, undefined, { signal });
+        },
+      },
+      deadlineMs,
+    );
+  const expired = waiting(50);
+  const error = "Timed out waiting for Command Line Tools Git";
+  await expect(expired.install()).rejects.toThrow(error);
+  expect(await expired.readiness()).toEqual({ state: "failed", error });
+  await expect(waiting(60_000).install(AbortSignal.timeout(50))).rejects.not.toThrow("Timed out");
 });
 
 test("macOS skips the prompt for working git and rejects empty probe output", async () => {

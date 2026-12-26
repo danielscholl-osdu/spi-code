@@ -5,6 +5,9 @@ import { z } from "zod";
 import { type Clock, systemClock } from "./clock.js";
 import { GITLAB_HOST } from "./config.js";
 import type { Exec } from "./exec/index.js";
+import {
+  checkGhSignin, checkGlabScopes, checkGlabSignin, type SigninCheck, type SigninOptions,
+} from "./signin.js";
 
 export type ForgeFailure = "throttle" | "gateway" | "cut" | "signin";
 
@@ -380,6 +383,7 @@ export class Gh {
     let exitCode: number | null = null;
     let failed: Exclude<GraphqlReply, { kind: "json" }> = { kind: "cut", detail: "empty response" };
     let sent = 0;
+    let repeated = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (failed.kind === "gateway" && !(await this.budget.pause(GATEWAY_RETRY_WAIT_MS))) break;
       sent++;
@@ -401,6 +405,8 @@ export class Gh {
         return { value: reply, ...(rate.success ? { rate: rate.data } : {}) };
       });
       if (reply.kind !== "json") {
+        repeated = sent > 1 && reply.kind === failed.kind &&
+          !(reply.kind === "gateway" && failed.kind === "gateway" && reply.status !== failed.status);
         failed = reply;
         if ((reply.kind === "cut" || reply.kind === "gateway") && !resend) break;
         continue;
@@ -421,26 +427,30 @@ export class Gh {
     }
     if (failed.kind === "gateway") {
       throw new ForgeError(
-        `gh api graphql: GitHub answered HTTP ${failed.status}${sent > 1 ? " twice" : ""} (${failed.detail}, a gateway error rather than a GraphQL reply${resend && sent < 2 ? "; no wait left in this sweep to resend it" : ""})`,
+        `gh api graphql: GitHub answered HTTP ${failed.status}${repeated ? " twice" : ""} (${failed.detail}, a gateway error rather than a GraphQL reply${resend && sent < 2 ? "; no wait left in this sweep to resend it" : ""})`,
         exitCode, "gateway",
       );
     }
     throw new ForgeError(
-      `gh api graphql: GitHub cut the response short${sent > 1 ? " twice" : ""} (exit ${exitCode}, ${failed.detail})`,
+      `gh api graphql: GitHub cut the response short${repeated ? " twice" : ""} (exit ${exitCode}, ${failed.detail})`,
       exitCode, "cut",
     );
   }
 
+  /** Whether GitHub accepts the active account, for the sweep and Readiness alike. */
+  signin(): Promise<SigninCheck> {
+    return checkGhSignin(this.exec);
+  }
+
   async status(onSigninFailure?: () => void): Promise<{ ok: boolean; detail: string; scopes?: string[] }> {
-    const res = await this.exec.runText("gh", ["auth", "status", "--hostname", "github.com"], {
-      timeoutMs: 15_000, acceptNonZeroExit: true,
-    });
-    if (!res.ok) return { ok: false, detail: res.error };
-    if (res.exitCode !== 0) {
+    const check = await this.signin();
+    if (check.state === "missing") return { ok: false, detail: "gh is not installed" };
+    if (check.state === "unchecked") return { ok: false, detail: check.reason };
+    if (check.state === "signed-out") {
       onSigninFailure?.();
       return { ok: false, detail: "gh is not signed in to github.com" };
     }
-    const scopes = tokenScopes(res.data);
+    const { scopes } = check;
     const user = await this.exec.runText("gh", ["api", "user", "--jq", ".login"], { timeoutMs: 15_000 });
     return { ok: true, detail: user.ok ? `signed in as ${user.data.trim()}` : "signed in", ...(scopes ? { scopes } : {}) };
   }
@@ -476,29 +486,25 @@ export class Glab {
     }
   }
 
-  async status(onSigninFailure?: () => void): Promise<{ ok: boolean; detail: string }> {
-    const res = await this.exec.runText("glab", ["auth", "status", "--hostname", GITLAB_HOST], {
-      timeoutMs: 15_000, acceptNonZeroExit: true,
-    });
-    if (!res.ok) {
-      if (res.code === null && res.error === "spawn glab ENOENT") {
-        onSigninFailure?.();
-        return { ok: false, detail: "glab is not installed" };
-      }
-      return { ok: false, detail: res.error };
-    }
-    if (res.exitCode !== 0) onSigninFailure?.();
-    return res.exitCode === 0
-      ? { ok: true, detail: `signed in to ${GITLAB_HOST}` }
-      : { ok: false, detail: `glab is not signed in to ${GITLAB_HOST}` };
+  /** Whether GitLab accepts the stored account, for the sweep and Readiness alike. */
+  signin(options?: SigninOptions): Promise<SigninCheck> {
+    return checkGlabSignin(this.exec, options);
   }
-}
 
-export function tokenScopes(statusText: string): string[] | undefined {
-  const line = /Token scopes:\s*(.*)$/m.exec(statusText)?.[1];
-  if (!line) return undefined;
-  const scopes = [...line.matchAll(/'([^']+)'/g)].map((match) => match[1] ?? "").filter(Boolean);
-  return scopes.length > 0 ? scopes : undefined;
+  scopes(options?: SigninOptions): Promise<SigninCheck> {
+    return checkGlabScopes(this.exec, options);
+  }
+
+  async status(onSigninFailure?: () => void): Promise<{ ok: boolean; detail: string }> {
+    const check = await this.signin();
+    if (check.state === "accepted") return { ok: true, detail: `signed in to ${GITLAB_HOST}` };
+    if (check.state === "unchecked") return { ok: false, detail: check.reason };
+    onSigninFailure?.();
+    return {
+      ok: false,
+      detail: check.state === "missing" ? "glab is not installed" : `glab is not signed in to ${GITLAB_HOST}`,
+    };
+  }
 }
 
 export function encodeProject(path: string): string {

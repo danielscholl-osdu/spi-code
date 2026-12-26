@@ -477,6 +477,16 @@ export const REST_SHAPES: readonly RestShape[] = [
 export const FIXED_SHAPES: readonly { cmd: string; args: readonly string[]; id: string }[] = [
   { cmd: "gh", args: ["auth", "status", "--hostname", GITHUB_HOST], id: "gh auth status" },
   { cmd: "glab", args: ["auth", "status", "--hostname", GITLAB_HOST], id: "glab auth status" },
+  {
+    cmd: "gh",
+    args: ["api", "user", "--hostname", GITHUB_HOST, "--silent", "--include"],
+    id: "gh sign-in",
+  },
+  {
+    cmd: "glab",
+    args: ["api", "user", "--hostname", GITLAB_HOST, "--silent"],
+    id: "glab sign-in",
+  },
 ];
 
 // GraphQL: each block of a document matches one template over its canonical text (comments,
