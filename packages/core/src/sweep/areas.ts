@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { z } from "zod";
 import { type FleetFileReader, type FleetFiles, type FleetView, fleetView, readFleet } from "../collect/fleet.js";
 import { parseGithub } from "../collect/github-parse.js";
-import { CLOSED_ISSUE_PAGE, GITHUB_LIST_SOURCE, githubListKey, readGithub } from "../collect/github-read.js";
+import { CLOSED_ISSUE_PAGE, GITHUB_LIST_SOURCE, githubListKey, historySince, readGithub } from "../collect/github-read.js";
 import { jobsKey, settledJobReads, readFailedRun, readJob, readLifecycle, readRunJobs } from "../collect/lifecycle.js";
 import { readMainRepair } from "../collect/main-repair.js";
 import { readRadar } from "../collect/radar.js";
@@ -88,12 +88,6 @@ function retain<T>(data: Record<string, T>, previous: Record<string, T> | undefi
     return { ...r, ...(retainedFrom ? { retainedFrom } : {}) };
   });
   return { data, reads: records };
-}
-
-function historySince(rows: readonly { updatedAt?: string }[], size: number) {
-  if (rows.length < size) return null;
-  if (rows.some(({ updatedAt }) => !updatedAt || !Number.isFinite(Date.parse(updatedAt)))) return undefined;
-  return new Date(Math.min(...rows.map(({ updatedAt }) => Date.parse(updatedAt ?? "")))).toISOString();
 }
 
 function retainGithubLists(

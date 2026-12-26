@@ -215,6 +215,7 @@ export async function readRolloutScope(
             [fork.repo]: {
               ...previousLists,
               pullRequests: pullRead.pullRequests,
+              pastPrs: pullRead.pastPrs,
             },
           },
         },

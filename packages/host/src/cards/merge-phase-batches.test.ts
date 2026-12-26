@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PrFact } from "@spi-code/core";
+import type { PastPrFact, PrFact } from "@spi-code/core";
 import { expect, it, vi } from "vitest";
 import {
   check,
@@ -122,6 +122,8 @@ it.each([
     push: true,
   },
   { change: "sibling PR lost approval", sends: 2, ownMerge: true, behind: true, push: true },
+  { change: "another fork merged by hand", sends: 2, ownMerge: true },
+  { change: "own merge on another commit", sends: 2, ownMerge: true },
   { change: "changed sent fork", sends: 1 },
   { change: "environment", sends: 1 },
 ])(
@@ -142,6 +144,39 @@ it.each([
         row.prs = prs;
         row.openPrs = prs.length;
         need(github.lists?.[repo]).pullRequests.data = { rows: prs, total: prs.length };
+      };
+      const pastPullRequests = (
+        evidence: NonNullable<PhaseEvidence>,
+        repo: string,
+        rows: PastPrFact[],
+      ) => {
+        const github = need(evidence.source.facts.github.data);
+        need(github.repos[repo]).pastPrs = rows;
+        const lists = need(github.lists?.[repo]);
+        lists.pastPrs = {
+          ...lists.pastPrs,
+          data: { rows, wholeSince: rows[0]?.updatedAt ?? null },
+        };
+      };
+      const mergePast = (evidence: NonNullable<PhaseEvidence>, row: (typeof sim.rows)[number]) => {
+        const at = new Date(sim.t).toISOString();
+        pastPullRequests(evidence, row.repo, [
+          {
+            number: row.number,
+            title: row.pr.title,
+            url: row.pr.url,
+            head: row.pr.head,
+            base: "main",
+            createdAt: row.pr.createdAt,
+            updatedAt: at,
+            mergedAt: at,
+            mergeSha: row.mergeSha,
+            templateCommit: sim.draft.commit.sha,
+          },
+          ...(need(evidence.source.facts.github.data?.repos[row.repo]).pastPrs ?? []).map(
+            (past) => ({ ...past, updatedAt: at }),
+          ),
+        ]);
       };
       const mainRun = (
         evidence: NonNullable<PhaseEvidence>,
@@ -180,6 +215,8 @@ it.each([
         const { repo, mergeSha, number } = row;
         const github = need(evidence.source.facts.github.data?.repos[repo]);
         github.head = { sha: mergeSha, at: new Date(sim.t).toISOString() };
+        github.marker = sim.draft.commit.sha;
+        mergePast(evidence, row);
         pullRequests(
           evidence,
           repo,
@@ -232,6 +269,15 @@ it.each([
             if (change === "sibling PR head moved")
               alterSibling(refreshed, last.repo, { headSha: "8".repeat(40) });
             else if (change === "push run at another SHA") mainRun(refreshed, last, "a".repeat(40));
+            else if (change === "own merge on another commit") {
+              const github = need(refreshed.source.facts.github.data?.repos[last.repo]);
+              github.head = { ...need(github.head), sha: "7".repeat(40) };
+              github.marker = "6".repeat(40);
+            } else if (change === "another fork merged by hand")
+              mergePast(
+                refreshed,
+                need(sim.rows.find(({ service }) => !sim.log.includes(service))),
+              );
             else if (change === "another fork's sibling PR behind") {
               const unsent = need(sim.rows.find(({ service }) => !sim.log.includes(service)));
               alterSibling(refreshed, unsent.repo, { mergeState: "BEHIND" });
@@ -247,6 +293,19 @@ it.each([
         const runs = committed.source.facts.runs.data;
         for (const { repo, pr } of sim.rows) {
           runs[repo] = { sync: [], template: [], cascade: [], main: [] };
+          pastPullRequests(committed, repo, [
+            {
+              number: 2,
+              title: pr.title,
+              url: `https://github.com/${repo}/pull/2`,
+              head: pr.head,
+              base: "main",
+              createdAt: "2026-11-01T08:00:00.000Z",
+              updatedAt: "2026-11-01T09:00:20.000Z",
+              mergedAt: "2026-11-01T09:00:00.000Z",
+              mergeSha: "5".repeat(40),
+            },
+          ]);
           const { headMarker: _headMarker, ...sibling } = pr;
           pullRequests(committed, repo, [
             pr,
@@ -922,6 +981,24 @@ it("records an outside merge without claiming its author or sending the PR", asy
     const notes = notesOf(sim);
     expect(notes).toContain(`${last.service} #${last.number} was merged on GitHub.`);
     expect(notes.some((note) => note.startsWith(`${last.service} left out:`))).toBe(false);
+  } finally {
+    await sim.close();
+  }
+});
+
+it("raises one stop for a merge by hand whose main run is red", async () => {
+  const sim = mergeSimulation(await validSweep(), 9);
+  try {
+    const last = need(sim.rows.at(-1));
+    last.mergedAt = sim.t - 60_000;
+    last.red = true;
+    await driveMerge(sim, 5);
+    expect(sim.log).toEqual([]);
+    expect(sim.plan).toMatchObject({
+      word: "stopped",
+      stops: [{ code: "main-failed", service: last.service }],
+    });
+    expect(stopsOf(sim)).toHaveLength(1);
   } finally {
     await sim.close();
   }

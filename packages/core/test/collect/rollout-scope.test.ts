@@ -2,23 +2,37 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { checksEnded, type RawCheck, type RawPr } from "../../src/collect/github-parse.js";
+import {
+  checksEnded,
+  type RawCheck,
+  type RawPr,
+  type RawRepo,
+} from "../../src/collect/github-parse.js";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../../src/collect/github-read.js";
 import { readRolloutScope } from "../../src/collect/rollout-scope.js";
-import { fleetOf, TEMPLATE_REPO } from "../../src/config.js";
+import { fleetOf, MARKER_PATH, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import type { Exec } from "../../src/exec/index.js";
 import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { BUDGET_KEY } from "../../src/forge.js";
 import { buildModel } from "../../src/model/index.js";
+import { planRolloutPhase } from "../../src/model/phase-plan.js";
 import { projectTemplateMerges } from "../../src/model/template-merge.js";
 import { emptyCache } from "../../src/sweep/cache.js";
 import { readRecordSchema } from "../../src/sweep/record.js";
 import type { SweepReads } from "../../src/sweep/sweeper.js";
 import captures from "../fixtures/template-merge-1219.json";
 import capturedMergeSweep from "../fixtures/template-merge-sweep-1219.json";
-import { capturedLiveFacts, LIVE_NOW, liveServices, required } from "../live-template.js";
+import {
+  capturedLiveFacts,
+  githubEvidence,
+  LIVE_NOW,
+  liveContext,
+  liveServices,
+  required,
+  templateEvidence,
+} from "../live-template.js";
 
 const repo = "Azure/osdu-spi-crs-catalog";
 const pr = structuredClone(captures["crs-catalog-94"].pr) as RawPr;
@@ -66,6 +80,28 @@ interface ExecOptions {
   failRun?: "scheduled" | "sync" | "main";
   /** How many runs GitHub holds past those each of the sync and main lists returns. */
   older?: { sync: number; main: number };
+  mainRuns?: object[];
+  /** What the fork's own answer says in place of the usual one. */
+  fork?: object;
+  errors?: object[];
+}
+
+type RawPast = NonNullable<NonNullable<NonNullable<RawRepo["pastPrs"]>["nodes"]>[number]>;
+
+function rawPast(overrides: Partial<RawPast> = {}): RawPast {
+  return {
+    number: 93,
+    title: "chore: sync template",
+    url: `https://github.com/${repo}/pull/93`,
+    headRefName: "template-sync/previous",
+    baseRefName: "main",
+    createdAt: "2026-12-18T08:00:00Z",
+    updatedAt: "2026-12-18T09:00:20Z",
+    mergedAt: "2026-12-18T09:00:00Z",
+    closedAt: "2026-12-18T09:00:00Z",
+    mergeCommit: { oid: "merge-93", file: { object: { text: "marker-93\n" } } },
+    ...overrides,
+  };
 }
 
 function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
@@ -92,6 +128,11 @@ function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
         }));
         return { ok: true, data: { total: size + older, runs } as T };
       }
+      if (kind === "main" && options.mainRuns)
+        return {
+          ok: true,
+          data: { total: options.mainRuns.length, runs: options.mainRuns } as T,
+        };
       const hasScheduled = options.scheduled !== "none";
       return {
         ok: true,
@@ -128,6 +169,9 @@ function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
                 totalCount: options.openPrs ?? pulls.length,
                 nodes: pulls,
               },
+              marker: { text: "marker-93\n" },
+              pastPrs: { nodes: [rawPast()] },
+              ...options.fork,
             },
           };
       return {
@@ -141,6 +185,7 @@ function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
               resetAt: "2026-12-20T03:00:00Z",
             },
           },
+          ...(options.errors && "fork" in data ? { errors: options.errors } : {}),
         }),
         stderr: "",
       };
@@ -380,16 +425,6 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
       state: "SUCCESS",
     },
   ];
-  previous.pastPrs = [
-    {
-      number: 6,
-      title: "kept past PR",
-      url: `https://github.com/${repo}/pull/6`,
-      head: "old",
-      base: "main",
-      createdAt: "2026-12-18T00:00:00Z",
-    },
-  ];
   const oldLists = structuredClone(required(state.facts.github.data?.lists?.[repo]));
   await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
   expect(state.facts.rolloutRead).toEqual({
@@ -413,7 +448,8 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
   expect(state.facts.github.data?.repos[repo]).toMatchObject({
     issues: previous.issues,
     deployments: previous.deployments,
-    pastPrs: previous.pastPrs,
+    marker: "marker-93",
+    pastPrs: [{ number: 93, mergeSha: "merge-93", templateCommit: "marker-93" }],
   });
   expect(state.facts.github.data?.lists?.[repo]?.pullRequests).toMatchObject({
     read: {
@@ -425,7 +461,10 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
     data: { rows: [{ number: pr.number, reviewDecision: "APPROVED" }], total: 1 },
   });
   expect(state.facts.github.data?.lists?.[repo]?.issues).toEqual(oldLists.issues);
-  expect(state.facts.github.data?.lists?.[repo]?.pastPrs).toEqual(oldLists.pastPrs);
+  expect(state.facts.github.data?.lists?.[repo]?.pastPrs).toEqual({
+    read: { ...oldLists.pastPrs.read, observedAt: now.toISOString() },
+    data: { rows: state.facts.github.data?.repos[repo]?.pastPrs, wholeSince: null },
+  });
   expect(state.facts.github.data?.lists?.[repo]?.closedIssues).toEqual(oldLists.closedIssues);
   expect(state.facts.runs.data?.[repo]?.sync).toEqual([]);
   expect(state.facts.runs.data?.[repo]?.main).toEqual([]);
@@ -445,6 +484,76 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
       },
     },
   });
+});
+
+const missing = (...path: (string | number)[]) => ({
+  type: "NOT_FOUND",
+  message: `Could not resolve file for path '${MARKER_PATH}'.`,
+  path: ["fork", ...path],
+});
+const pastFile = ["pastPrs", "nodes", 0, "mergeCommit", "file"];
+const failedPart = (field: string) => ({
+  type: "INTERNAL",
+  message: "Something went wrong",
+  path: ["fork", field],
+});
+
+it.each<[string, Pick<ExecOptions, "fork" | "errors">]>([
+  ["a marker GitHub failed to read", { fork: { marker: null }, errors: [failedPart("marker")] }],
+  ["an answer with no marker field", { fork: { marker: undefined } }],
+  ["a missing-marker error beside a marker", { errors: [missing("marker")] }],
+  [
+    "a past list GitHub failed to read",
+    { fork: { pastPrs: null }, errors: [failedPart("pastPrs")] },
+  ],
+  ["a past list with no error and no rows", { fork: { pastPrs: null } }],
+  ["an answer with no past list field", { fork: { pastPrs: undefined } }],
+  ["a null row in the past list", { fork: { pastPrs: { nodes: [rawPast(), null] } } }],
+  ["a missing-marker error beside a past row's marker", { errors: [missing(...pastFile)] }],
+])("replaces no marker, open list or past list for %s", async (_label, answer) => {
+  const options: ExecOptions = {};
+  const state = input(exec(() => false, options));
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
+  const before = structuredClone(required(state.facts.github.data));
+  const failed = input(exec(() => false, { pulls: [], ...answer }));
+  failed.facts = state.facts;
+  await expect(readRolloutScope(failed)).resolves.toEqual({ failed: true });
+  const after = required(failed.facts.github.data);
+  expect(after.repos[repo]).toEqual(before.repos[repo]);
+  expect(after.lists?.[repo]?.pastPrs).toEqual(before.lists?.[repo]?.pastPrs);
+  expect(after.lists?.[repo]?.pullRequests.data).toEqual(before.lists?.[repo]?.pullRequests.data);
+  expect(after.lists?.[repo]?.pullRequests.read.failure).toBeDefined();
+  expect(failed.facts.rolloutRead?.forks[repo]?.readAt).toBeNull();
+});
+
+it("reads a fork whose main and past merge never carried a marker", async () => {
+  const state = input(
+    exec(() => false, {
+      fork: {
+        marker: null,
+        pastPrs: { nodes: [rawPast({ mergeCommit: { oid: "merge-93", file: null } })] },
+      },
+      errors: [missing("marker"), missing(...pastFile)],
+    }),
+  );
+  required(state.facts.github.data?.repos[repo]).marker = "old-marker";
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
+  const read = required(state.facts.github.data?.repos[repo]);
+  expect(read.marker).toBeUndefined();
+  expect(read.pastPrs?.[0]).toMatchObject({ number: 93, mergeSha: "merge-93" });
+  expect(read.pastPrs?.[0]).not.toHaveProperty("templateCommit");
+  expect(factsSchema.parse(JSON.parse(JSON.stringify(state.facts)))).toBeDefined();
+});
+
+it("dates a full past page by its oldest update", async () => {
+  const nodes = Array.from({ length: 100 }, (_, i) =>
+    rawPast({ number: 200 - i, updatedAt: new Date(Date.UTC(2026, 11, 18, 0, -i)).toISOString() }),
+  );
+  const state = input(exec(() => false, { fork: { pastPrs: { nodes } } }));
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
+  expect(state.facts.github.data?.lists?.[repo]?.pastPrs.data?.wholeSince).toBe(
+    "2026-12-17T22:21:00.000Z",
+  );
 });
 
 it.each([
@@ -608,6 +717,8 @@ it("keeps out-of-order fork evidence and each fork's retained failure", async ()
                 totalCount: 1,
                 nodes: [pulls[forkRepo]],
               },
+              marker: { text: "marker-93\n" },
+              pastPrs: { nodes: [rawPast()] },
             },
             [BUDGET_KEY]: {
               cost: 1,
@@ -871,7 +982,9 @@ it("projects an approval read after the last full sweep through the template mer
   ];
   const state = {
     ctx: context,
-    exec: exec(() => false),
+    exec: exec(() => false, {
+      fork: { marker: { text: required(facts.github.data?.repos[repo]).marker } },
+    }),
     clock: context.clock,
     force: false,
     facts,
@@ -954,4 +1067,236 @@ it.each([
   const state = input(exec(() => false, { scheduled }));
   await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
   expect(state.facts.rolloutRead?.forks[repo]?.scheduledRun).toBe(expected);
+});
+
+describe("a template pull request merged by hand between sweeps", () => {
+  const service = "storage";
+  const storage = `Azure/osdu-spi-${service}`;
+  const others = ["file", "search"].map((id) => `Azure/osdu-spi-${id}`);
+  const mergeSha = "e".repeat(40);
+  const mergedAt = new Date(LIVE_NOW.getTime() - 60_000).toISOString();
+
+  function live() {
+    const facts = capturedLiveFacts();
+    const reads: SweepReads = {
+      github: githubEvidence(facts),
+      template: templateEvidence(facts),
+      runs: liveServices.map(({ repo: name }) => ({
+        source: name,
+        object: "fork-runs",
+        observedAt: LIVE_NOW.toISOString(),
+        completeness: complete,
+      })),
+    };
+    const github = required(facts.github.data);
+    github.lists = Object.fromEntries(
+      Object.values(github.repos).map(({ repo: name, prs, pastPrs }) => {
+        const read = (field: keyof GithubLists) => ({
+          source: GITHUB_LIST_SOURCE,
+          object: githubListKey(name, field),
+          observedAt: LIVE_NOW.toISOString(),
+          completeness: complete,
+        });
+        return [
+          name,
+          {
+            pullRequests: { read: read("pullRequests"), data: { rows: prs, total: prs.length } },
+            issues: { read: read("issues"), data: { rows: [], total: 0 } },
+            pastPrs: { read: read("pastPrs"), data: { rows: pastPrs ?? [], wholeSince: null } },
+            closedIssues: { read: read("closedIssues"), data: { rows: [], wholeSince: null } },
+          },
+        ];
+      }),
+    );
+    for (const name of others)
+      required(required(github.repos[name]).prs[0]).reviewDecision = "APPROVED";
+    return { facts, reads, pull: required(required(github.repos[storage]).prs[0]) };
+  }
+
+  const validation = (status: string, conclusion: string | null) => ({
+    ...rawRun(),
+    id: 41,
+    name: "Validation",
+    path: ".github/workflows/validate.yml",
+    event: "push",
+    status,
+    conclusion,
+    created_at: mergedAt,
+    updated_at: LIVE_NOW.toISOString(),
+    head_branch: "main",
+    head_sha: mergeSha,
+  });
+
+  function read(state: ReturnType<typeof live>, options: ExecOptions) {
+    const context = createContext({
+      fleet: fleetOf(liveServices.filter(({ id }) => id === service)),
+      clock: { now: () => LIVE_NOW },
+    });
+    return readRolloutScope({
+      ctx: context,
+      exec: exec(() => false, options),
+      clock: context.clock,
+      force: false,
+      facts: state.facts,
+      cache: emptyCache(),
+      reads: state.reads,
+    });
+  }
+
+  const merged = ({ pull }: ReturnType<typeof live>, mainRuns: object[] = []): ExecOptions => ({
+    pulls: [],
+    mainRuns,
+    fork: {
+      nameWithOwner: storage,
+      url: `https://github.com/${storage}`,
+      main: { target: { oid: mergeSha, committedDate: mergedAt } },
+      marker: { text: `${pull.headMarker}\n` },
+      pastPrs: {
+        nodes: [
+          rawPast({
+            number: pull.number,
+            url: pull.url,
+            headRefName: pull.head,
+            createdAt: pull.createdAt,
+            updatedAt: mergedAt,
+            mergedAt,
+            mergeCommit: {
+              oid: mergeSha,
+              file: { object: { text: `${pull.headMarker}\n` } },
+            },
+          }),
+        ],
+      },
+    },
+  });
+
+  function rolloutOf({ facts, reads }: ReturnType<typeof live>) {
+    const rollout = required(
+      buildModel(facts, LIVE_NOW, { reads, rolloutPhaseEvidence: true }, liveContext).rollout,
+    );
+    return {
+      rollout,
+      fork: required(rollout.forks.find(({ repo: name }) => name === storage)),
+      offered: [...rollout.dispatchNext, ...rollout.dispatchWaits].some(
+        ({ repo: name }) => name === storage,
+      ),
+    };
+  }
+
+  function planOf(state: ReturnType<typeof live>) {
+    const { rollout } = rolloutOf(state);
+    // Past its first merge, which is green, so only storage can hold file and search.
+    rollout.forks = ["dataset", service, "file", "search"].map((id) =>
+      required(rollout.forks.find((fork) => fork.service === id)),
+    );
+    rollout.ordering = [{ service: "search", after: [service] }];
+    rollout.lanes = { ...rollout.lanes, cap: 5, busy: 0 };
+    required(rollout.phaseEvidence).laneLoad = { cap: 5, inflight: [] };
+    for (const { repo: name, phaseEvidence } of rollout.forks)
+      if (others.includes(name)) required(phaseEvidence).autoMerge = false;
+    return planRolloutPhase({
+      model: rollout,
+      targetRead: true,
+      environment: "free",
+      otherRollout: false,
+      now: LIVE_NOW,
+      schedule: { crons: [] },
+      phase: {
+        kind: "merge",
+        state: "active",
+        commit: rollout.target,
+        targets: others.map((name) => {
+          const pull = required(required(state.facts.github.data?.repos[name]).prs[0]);
+          return {
+            service: name.replace("Azure/osdu-spi-", ""),
+            repo: name,
+            number: pull.number,
+            headSha: pull.headSha,
+          };
+        }),
+        ledger: { file: { state: "pending" }, search: { state: "pending" } },
+      },
+    });
+  }
+
+  it("shows the fork as Verify and never offers it for Sync Template", async () => {
+    const state = live();
+    expect(rolloutOf(state).fork.stage).toBe("Review");
+    await expect(read(state, merged(state))).resolves.toEqual({ failed: false });
+    const { fork, offered } = rolloutOf(state);
+    expect(fork).toMatchObject({
+      stage: "Verify",
+      unread: false,
+      onTarget: true,
+      settle: { state: "pending" },
+      merged: { number: state.pull.number },
+    });
+    expect(offered).toBe(false);
+  });
+
+  it("does not read a fresh open list beside the marker of an older read as Deliver", async () => {
+    const state = live();
+    const old = structuredClone(required(state.facts.github.data?.repos[storage]));
+    await read(state, merged(state));
+    const row = required(state.facts.github.data?.repos[storage]);
+    row.marker = old.marker as string;
+    row.pastPrs = old.pastPrs ?? [];
+    required(state.facts.github.data?.lists?.[storage]).pastPrs.data = {
+      rows: row.pastPrs,
+      wholeSince: null,
+    };
+    const { fork, offered } = rolloutOf(state);
+    expect(fork).toMatchObject({ stage: "Not read", unread: true });
+    expect(offered).toBe(false);
+  });
+
+  it.each<[string, object[], string, string[], string[]]>([
+    ["not seen", [], "Verify", [], []],
+    ["running", [validation("in_progress", null)], "Verify", [], []],
+    ["red", [validation("completed", "failure")], "Not read", [], ["main-failed"]],
+    ["green", [validation("completed", "success")], "Not read", ["file"], []],
+  ])(
+    "holds the forks behind it while its main run is %s",
+    async (_label, runs, stage, send, stops) => {
+      const state = live();
+      expect(planOf(state).send.map((target) => target.service)).toEqual(["file"]);
+      await expect(read(state, merged(state, runs))).resolves.toEqual({ failed: false });
+      expect(rolloutOf(state).fork.stage).toBe(stage);
+      const plan = planOf(state);
+      expect(plan.send.map((target) => target.service)).toEqual(send);
+      expect(plan.stops.map(({ code }) => code)).toEqual(stops);
+      expect(plan.waiting.map(({ target }) => target.service)).toContain("search");
+    },
+  );
+
+  it.each<[string, string, (options: ExecOptions) => ExecOptions]>([
+    ["its main runs", "Verify", (options) => ({ ...options, failRun: "main" })],
+    [
+      "main's marker",
+      "Not read",
+      ({ fork, ...options }) => ({
+        ...options,
+        fork: { ...fork, marker: null },
+        errors: [failedPart("marker")],
+      }),
+    ],
+  ])("holds the forks behind it when GitHub fails to read %s", async (_label, stage, change) => {
+    const state = live();
+    await expect(read(state, change(merged(state)))).resolves.toEqual({ failed: true });
+    const { fork, offered } = rolloutOf(state);
+    expect(fork).toMatchObject({ stage, settle: { state: "held", atLeast: true } });
+    expect(offered).toBe(false);
+    expect(planOf(state)).toMatchObject({ send: [], stops: [], mergeBatch: [service] });
+  });
+
+  it("releases the ordered fork once a sweep proves nothing is left to take", async () => {
+    const state = live();
+    await read(state, merged(state, [validation("completed", "success")]));
+    Object.assign(required(state.facts.template.data?.syncs?.[storage]), {
+      forkHead: mergeSha,
+      marker: state.pull.headMarker,
+    });
+    expect(rolloutOf(state).fork.stage).toBe("Current");
+    expect(planOf(state).send.map((target) => target.service)).toEqual(["file", "search"]);
+  });
 });
