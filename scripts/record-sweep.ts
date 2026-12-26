@@ -37,6 +37,7 @@ import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import {
   CORE_LIB_REPO,
@@ -521,6 +522,18 @@ async function publicFleet(check: CheckVisibility): Promise<{
   return { services: KNOWN_SERVICES.filter((s) => !s.repo || seen[s.repo] === "public"), excluded };
 }
 
+/** `gh api --include` prints every response header. Keeps the two lines the sign-in check reads,
+ * the status and the scopes, and the body after them; without a whole header block, nothing. */
+function signinHeaders(stdout: string): string {
+  const block = /^(HTTP\/\S+ \d{3}\b[^\r\n]*\r?\n)((?:[^\r\n]+\r?\n)*)(?=\r?\n)/.exec(stdout);
+  if (!block) return "";
+  const [head, status = "", headers = ""] = block;
+  const scopes = headers
+    .split(/(?<=\n)/)
+    .filter((line) => /^x-oauth-scopes:/i.test(stripVTControlCharacters(line)));
+  return status + scopes.join("") + stdout.slice(head.length);
+}
+
 /** Makes the output directory, refusing one that already holds anything: a recording never
  * deletes what it did not write. */
 export function prepareOut(out: string): void {
@@ -571,8 +584,10 @@ export async function recordSweep(options: RecordOptions): Promise<{
   const exec = new RecordingExec(
     fence(runner, check, refused),
     (jsonl) => {
-      // gh's sign-in request prints every response header.
-      const line = jsonl.replace(/\n$/, "").replace(/(set-cookie: )[^"\\]*/gi, "$1<redacted>");
+      const entry = JSON.parse(jsonl) as ExecLogEntry;
+      if (entry.cmd === "gh" && entry.args.includes("--include"))
+        entry.stdout = signinHeaders(entry.stdout);
+      const line = JSON.stringify(entry);
       const emails = scrubEmails(line);
       if (emails !== line) counts.emails++;
       const jwts = scrubJwts(emails);

@@ -18,8 +18,8 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE_LIB_REPO, TEMPLATE_REPO } from "../packages/core/src/config.js";
 import type { ExecOptions, ExecOutput } from "../packages/core/src/exec/port.js";
-import type { ExecLogEntry } from "../packages/core/src/exec/recording.js";
-import { BUDGET_KEY } from "../packages/core/src/forge.js";
+import { type ExecLogEntry, ReplayExec } from "../packages/core/src/exec/recording.js";
+import { BUDGET_KEY, Gh } from "../packages/core/src/forge.js";
 import { callTargets, fenced, GITLAB_HOST, type Visibility } from "./audit-exec-log.js";
 import {
   anonymousGroupRead,
@@ -213,20 +213,58 @@ describe("recordSweep", () => {
     expect(naming(open.entries, CORE_LIB_REPO).length).toBeGreaterThan(0);
   });
 
-  it("holds no response header of a glab request, nor a cookie in one of gh's", async () => {
-    const headers =
-      "HTTP/2.0 200 OK\nSet-Cookie: _session=planted; path=/; secure\r\nX-Oauth-Scopes: repo\r\n\r\n";
-    const { entries, log } = await record(visibility(), ({ args }) =>
-      args[0] === "api" && args[1] === "user"
-        ? { stdout: args.includes("--include") ? headers : "", stderr: "", exit: 0 }
-        : undefined,
-    );
-    const asked = (cmd: string) =>
-      entries.filter((e) => e.cmd === cmd && e.args.includes("--silent")).map((e) => e.stdout);
-    expect(asked("glab")).toEqual([""]);
-    expect(asked("gh")).toEqual([headers.replace(/_session.*secure/, "<redacted>")]);
-    expect(log).not.toContain("planted");
-  });
+  // gh joins repeated headers with ", " and can color their names (pkg/cmd/api/api.go v2.108.0).
+  const HEADERS = [
+    'Set-Cookie: lang="planted"; Path=/, _sid=planted; HttpOnly',
+    "\u001b[1;34mSet-Cookie\u001b[m: _sid=planted; secure",
+    "X-Not-Thought-Of: planted",
+    "X-Oauth-Scopes-Not: planted",
+    " folded=planted",
+  ];
+  const SCOPES = "X-Oauth-Scopes: repo, workflow";
+  const COLORED = "\u001b[1;34mX-Oauth-Scopes\u001b[m: repo, workflow";
+  const block = (eol: string, ...lines: string[]) => `${lines.join(eol)}${eol}${eol}`;
+  const refused = (status: number) => `gh: Refused (HTTP ${status})\n`;
+  const OUTAGE = {
+    state: "unchecked",
+    reason: "gh sign-in could not be checked: github.com answered HTTP 502.",
+  };
+  const accepted = { state: "accepted", scopes: ["repo", "workflow"] };
+  it.each([
+    ["LF", "\n", "200 OK", SCOPES, "", accepted],
+    ["CRLF", "\r\n", "200 OK", SCOPES, "", accepted],
+    ["colored names", "\r\n", "200 OK", COLORED, "", { state: "accepted" }],
+    ["a 401", "\r\n", "401 Unauthorized", SCOPES, refused(401), { state: "signed-out" }],
+    ["a 502", "\r\n", "502 Bad Gateway", SCOPES, refused(502), OUTAGE],
+    ["no whole header block", "", "200 OK", SCOPES, "", { state: "accepted" }],
+  ])(
+    "holds only the status and scopes of gh's sign-in answer, and no header of glab's: %s",
+    async (_case, eol, status, scopes, stderr, judged) => {
+      const line = `HTTP/2.0 ${status}`;
+      const { entries, log } = await record(visibility(), ({ args }) =>
+        args[0] === "api" && args[1] === "user"
+          ? {
+              stdout: args.includes("--include")
+                ? block(eol, line, ...HEADERS, scopes, ...HEADERS)
+                : "",
+              stderr,
+              exit: stderr ? 1 : 0,
+            }
+          : undefined,
+      );
+      const asked = (cmd: string) =>
+        entries.filter((e) => e.cmd === cmd && e.args.includes("--silent")).map((e) => e.stdout);
+      expect(asked("glab")).toEqual([""]);
+      expect(asked("gh")).toEqual([eol && block(eol, line, scopes)]);
+      expect(log).not.toMatch(/planted|cookie/i);
+
+      const signin = entries.filter(
+        ({ cmd, args }) => cmd === "gh" && (args[1] === "status" || args.includes("--include")),
+      );
+      const replay = new ReplayExec(signin.map((entry) => JSON.stringify(entry)).join("\n"));
+      expect(await new Gh(replay).signin()).toEqual(judged);
+    },
+  );
 
   it("fences a GitLab project that is not public and records the refusal", async () => {
     const open = await record(visibility({ github: [CORE_LIB_REPO] }));
