@@ -1931,9 +1931,9 @@ export async function captureSmokeViews(
             (condition) => rendered(window, condition),
             (body) => fixture(window, "view.snapshot", body),
           );
+          section(`template states ${appearance}`);
           await captureThreadHostNotes(window, output, appearance);
           section(`thread host notes ${appearance}`);
-          section(`template states ${appearance}`);
           fixture(window, "sweep.progress", progress.committed);
           await captureStatusStates(
             window,
