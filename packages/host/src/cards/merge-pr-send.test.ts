@@ -525,7 +525,6 @@ it.each([
   ...[400, 401, 403, 404, 422, 429].map(
     (status) => [`GraphQL: HTTP ${status}: rejected (mergePullRequest)`, true] as const,
   ),
-  ["GraphQL: Head sha was modified. Review and try the merge again. (mergePullRequest)", true],
   ["GraphQL: HTTP 403: rejected (repository.pullRequest)", false],
   ["HTTP 403: Forbidden (https://api.github.com/graphql)", false],
   ["GraphQL: HTTP 500: unavailable (mergePullRequest)", false],

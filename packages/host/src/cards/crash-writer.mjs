@@ -47,7 +47,6 @@ store.register("sync_template", async (_card, writes) => {
   await checkpoint("sent");
   writes.attachReceipt({ exitCode: 0, runUrl: "https://github.com/Azure/search/actions/runs/12" });
   await checkpoint("receipt");
-  await checkpoint("before close");
   writes.close({
     state: "applied",
     outcome: { runUrl: "https://github.com/Azure/search/actions/runs/12" },

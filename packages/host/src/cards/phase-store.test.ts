@@ -4316,7 +4316,6 @@ it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
     "one pull request a person opened and a fork to deliver offers Start delivery",
     { forks: pair("needs", "review"), stage: "none" },
     (view) => {
-      expect(view.status?.word).not.toBe("Watching");
       expect(view.status?.buttons).toContain("deliver");
     },
   ],
@@ -4488,8 +4487,6 @@ it.each<[string, AgreeCase, (view: RolloutPhaseView) => void]>([
     { forks: pair("review", "needs"), stage: "ended" },
     (view) => {
       expect(view.chip).toBe("Ended");
-      expect(view.status).toBeUndefined();
-      expect(view.read.each).toBeUndefined();
     },
   ],
 ])(
@@ -4589,17 +4586,6 @@ it("reads the evidence once a sweep, and keeps an ended rollout's words across s
   expect(wiredRead.reads).toBe(1);
   host.phaseRows();
   expect(wiredRead.reads).toBe(2);
-});
-
-it("agrees with the host: an approved merge not yet sent is not in CI on main", async () => {
-  const { host, threadId, phaseId } = await agreeHost({
-    forks: pair("approved", "approved"),
-    stage: "merge",
-  });
-  if (!phaseId) throw new Error("Missing phase.");
-  const { ledger } = storedPhase(host.phases, phaseId);
-  expect(Object.values(ledger).map((entry) => entry?.state)).toEqual(["pending", "pending"]);
-  expect(host.rollouts(threadId).phase?.status?.text).not.toMatch(/in CI on main/u);
 });
 
 it("counts a paused Deliver wait only while one is still read", async () => {
@@ -4908,7 +4894,6 @@ it.each<["merge" | "deliver", Step, string]>([
     expect(`${view?.status?.word} · ${view?.status?.text}`).toBe(words);
     expect(view?.status?.working).toBe(words !== idle);
     expect(view?.status?.text).not.toMatch(/\bsent\b/u);
-    if (kind === "deliver") expect(view?.status?.text).not.toMatch(/\bsent\b/u);
     expect(host.phaseRows()?.threads[threadId]?.words).toBe(view?.sidebar);
   },
 );

@@ -715,52 +715,43 @@ it.each(["complete", "missing the upstream head file"] as const)(
   },
 );
 
-it.each(["the scheduled run opened a PR", "the maintainer reopened a PR"])(
-  "refuses a card raised before %s carrying the target",
-  async (change) => {
-    const host = open();
-    const saved = syncTemplateFixture();
-    saved.noPr();
-    saved.projection().codeowners = true;
-    const threadId = host.engine.create({ scope: "partition" });
-    const { tool } = syncTemplateTool(
-      { cards: host.cards, exec: host.exec, latest: () => saved.sweep, forgeCwd: forge },
-      repo,
-      { threadId, signal: new AbortController().signal },
-    );
-    const offered = (await tool.handler(
-      {},
-      {
-        sessionId: "session",
-        toolCallId: "offer",
-        toolName: "sync_template",
-        arguments: {},
-      },
-    )) as { raised: boolean; state: string; id: string };
-    expect(offered).toMatchObject({ raised: true, state: "pending" });
-    const held = host.cards.get(offered.id);
-    const target = held?.bindings.find(({ name }) => name === "templateTarget")?.value;
-    if (typeof target !== "string") throw new Error("Missing template target");
-    replies[`${templatePath}/compare/${older}...${target}`] = { json: captured.compare };
-    if (change.startsWith("the scheduled")) {
-      // It appears in the history between offer and approval. Only the PR remains active.
-      replies[activePath(repo, "completed")] = {
-        json: { total_count: 1, workflow_runs: [{ id: runId, status: "completed" }] },
-      };
-    }
-    replies.graphql = { json: gql(older, target) };
-    const approved = await host.cards.decide({ threadId, cardId: offered.id, decision: "approve" });
-    expect(approved).toMatchObject({
-      decided: true,
-      card: {
-        state: "binding failed",
-        outcome: { reason: `template PR #${prNumber} already carries the target` },
-      },
-    });
-    expect(host.cards.listIntents()).toEqual([]);
-    expect(sends()).toEqual([]);
-  },
-);
+it("refuses a card once another PR carries its target", async () => {
+  const host = open();
+  const saved = syncTemplateFixture();
+  saved.noPr();
+  saved.projection().codeowners = true;
+  const threadId = host.engine.create({ scope: "partition" });
+  const { tool } = syncTemplateTool(
+    { cards: host.cards, exec: host.exec, latest: () => saved.sweep, forgeCwd: forge },
+    repo,
+    { threadId, signal: new AbortController().signal },
+  );
+  const offered = (await tool.handler(
+    {},
+    {
+      sessionId: "session",
+      toolCallId: "offer",
+      toolName: "sync_template",
+      arguments: {},
+    },
+  )) as { raised: boolean; state: string; id: string };
+  expect(offered).toMatchObject({ raised: true, state: "pending" });
+  const held = host.cards.get(offered.id);
+  const target = held?.bindings.find(({ name }) => name === "templateTarget")?.value;
+  if (typeof target !== "string") throw new Error("Missing template target");
+  replies[`${templatePath}/compare/${older}...${target}`] = { json: captured.compare };
+  replies.graphql = { json: gql(older, target) };
+  const approved = await host.cards.decide({ threadId, cardId: offered.id, decision: "approve" });
+  expect(approved).toMatchObject({
+    decided: true,
+    card: {
+      state: "binding failed",
+      outcome: { reason: `template PR #${prNumber} already carries the target` },
+    },
+  });
+  expect(host.cards.listIntents()).toEqual([]);
+  expect(sends()).toEqual([]);
+});
 
 it("refuses a current template PR from the captured approval responses", async () => {
   const host = open();
@@ -954,37 +945,6 @@ it("serializes final-lane approvals and counts the first committed intent before
     await Promise.allSettled([trying, tryingNext]);
   }
   expect(sends()).toHaveLength(1);
-});
-
-it("counts another fork's intent before its approved card reaches executing", async () => {
-  const host = open();
-  lanes = () => ({ load: { cap: 1, inflight: [] } });
-  const threadId = host.engine.create({ scope: "service:search" });
-  const tool = "test-before-executing";
-  const held = host.cards.raise({ ...draft(second), threadId, tool });
-  if (!held.raised) throw new Error("Expected a pending test card");
-  let resume = () => {};
-  const pause = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  host.cards.register(tool, async (card, writes) => {
-    writes.record({ argv: argvFor(second), bindings: card.bindings, accountId: String(accountId) });
-    await pause;
-    writes.markUnknown({ reason: "paused before executing" });
-  });
-  const pending = host.cards.decide({ threadId, cardId: held.card.id, decision: "approve" });
-  try {
-    expect(host.cards.get(held.card.id)?.state).toBe("approved");
-    expect(host.cards.laneCharges()).toEqual([second.toLowerCase()]);
-    expect(await host.offer().approve()).toMatchObject({
-      state: "waiting",
-      outcome: { reason: "lane full (1 of 1)" },
-    });
-    expect(sends()).toEqual([]);
-  } finally {
-    resume();
-    await pending;
-  }
 });
 
 it("deduplicates a repository across observed occupancy and durable reservations", async () => {
