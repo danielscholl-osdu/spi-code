@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { command } from "./github-api.mjs";
 import { assetNames, checksumName, checksumText, measure, signingName } from "./release-assets.mjs";
 import { draftRelease } from "./release-draft.mjs";
 
@@ -247,6 +248,19 @@ describe("draft release", () => {
     await expect(draft(gh.run)).rejects.toThrow(recovery);
     await expect(draft(gh.run)).rejects.toThrow('Draft "v0.1.0" already exists');
     expect(gh.releases).toHaveLength(1);
+  });
+
+  it("says why gh could not create the release", async () => {
+    const gh = machine();
+    const said = "HTTP 422: Validation Failed\ntarget_commitish is invalid";
+    const attempt = draftRelease({ ...input, directory }, (file, args) => {
+      if (args[1] !== "create") return gh.run(file, args);
+      return command(process.execPath, [
+        "-e",
+        `console.error(${JSON.stringify(said)}); process.exit(1)`,
+      ]);
+    });
+    await expect(attempt).rejects.toThrow(`\n${said} If a partial draft`);
   });
 
   it.each([
