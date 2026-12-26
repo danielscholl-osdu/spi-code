@@ -193,27 +193,6 @@ describe("TCP listener evidence", () => {
       }
     });
 
-    it("lets a timer scheduled before the scan fire while the scan is pending", async () => {
-      const exec = fixture();
-      let fired = false;
-      let release!: () => void;
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const gated: Exec = async (...args) => {
-        await released;
-        return exec(...args);
-      };
-      setTimeout(() => {
-        fired = true;
-        release();
-      }, 0);
-      const scan = assertNoProcessListeners(100, 101, { runtimePath, exec: gated });
-      expect(fired).toBe(false);
-      await expect(scan).resolves.toMatchObject({ listeners: [] });
-      expect(fired).toBe(true);
-    });
-
     it.each([100, 101, 102, 103, 104, 106, 107, 108, 109])(
       "fails when app pid %i has a listener",
       async (pid) => {

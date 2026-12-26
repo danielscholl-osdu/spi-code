@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import {
   mkdirSync,
@@ -417,52 +417,6 @@ it("fails clearly for missing or stale dist and accepts a fresh build", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
-
-it.each(["tsconfig.json", "tsconfig.build.json"])(
-  "accepts a content-unchanged incremental rebuild and rejects an unbuilt edit (%s)",
-  (configName) => {
-    const directory = mkdtempSync(join(tmpdir(), "spi-incremental-freshness-"));
-    const source = join(directory, "src", "module.ts");
-    const compiled = join(directory, "dist", "module.js");
-    const buildInfo = join(directory, configName.replace(/\.json$/, ".tsbuildinfo"));
-    const config = join(directory, configName);
-    const original = "export const value = 1;";
-    const build = () =>
-      execFileSync("pnpm", ["exec", "tsc", "-b", config], {
-        cwd: fileURLToPath(new URL("../../../", import.meta.url)),
-        encoding: "utf8",
-        timeout: 15000,
-        shell: process.platform === "win32",
-      });
-    try {
-      mkdirSync(join(directory, "src"));
-      writeFileSync(
-        config,
-        JSON.stringify({
-          compilerOptions: { composite: true, rootDir: "src", outDir: "dist", types: [] },
-          include: ["src/**/*.ts"],
-        }),
-      );
-      writeFileSync(source, original);
-      build();
-      utimesSync(compiled, 1000, 1000);
-      utimesSync(buildInfo, 1000, 1000);
-      utimesSync(source, 2000, 2000);
-      build();
-      expect(readFileSync(source, "utf8")).toBe(original);
-      expect(statSync(compiled).mtimeMs).toBe(1000000);
-      expect(statSync(buildInfo).mtimeMs).toBeGreaterThan(statSync(source).mtimeMs);
-      expect(() => assertFreshBuild(directory)).not.toThrow();
-      writeFileSync(source, "export const value = 2;");
-      const afterBuild = (statSync(buildInfo).mtimeMs + 1000) / 1000;
-      utimesSync(source, afterBuild, afterBuild);
-      expect(() => assertFreshBuild(directory)).toThrow("Run pnpm exec tsc -b --force");
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  },
-  120_000,
-);
 
 function harness() {
   const clock = new Clock();

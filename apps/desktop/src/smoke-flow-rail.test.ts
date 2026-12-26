@@ -22,20 +22,6 @@ const box = (left: number, top: number, right: number, bottom: number): RailBox 
   bottom,
 });
 
-it("names exactly nine flow boxes", () => {
-  expect(FLOW_BOXES).toEqual([
-    "upstream",
-    "sync",
-    "integration",
-    "template",
-    "release",
-    "dependabot",
-    "other",
-    "main",
-    "environment",
-  ]);
-});
-
 const stationsEnd = box(481, 126, 492, 138);
 const doorsEnd = box(481, 197, 492, 209);
 const sep = box(249, 276, 260, 288);

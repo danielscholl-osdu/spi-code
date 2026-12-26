@@ -111,7 +111,6 @@ afterEach(async () => {
   fsHooks.rename = undefined;
   fsHooks.readdir = undefined;
   fsHooks.readdirCallback = undefined;
-  vi.unstubAllEnvs();
   vi.useRealTimers();
   const listening = server;
   if (listening)
@@ -197,7 +196,6 @@ test.each(["win32", "darwin"])(
 );
 
 test("installs without admin under a temporary home and reports each readiness transition", async () => {
-  vi.stubEnv("HOME", home);
   const appData = join(home, "Library", "Application Support", "SPI Code");
   const installer = new ToolInstaller(appData, manifest(), platform);
   expect(await installer.readiness("gh")).toEqual({ state: "missing" });
@@ -355,27 +353,33 @@ async function quarantines(root: string): Promise<string[]> {
 }
 
 test.skipIf(process.platform === "win32").each(["current", "quarantine", "nested"])(
-  "a torn directory swapped for an outside symlink at the %s never loses outside data",
+  "a torn directory swapped for an outside symlink at the %s is never listed or followed",
   async (location) => {
-    const { current, outside, installer } = await plantTornDirectory(`race-${location}`);
+    const { root, current, outside, installer } = await plantTornDirectory(`race-${location}`);
     let staged = "";
-    let swapped = false;
-    fsHooks.rename = (from, to) => {
-      if (from === current && !staged) staged = to;
-    };
+    let swapped = "";
     const swap = (path: string) => {
-      const target =
-        location === "current"
-          ? current
-          : staged && join(staged, location === "nested" ? "bin" : "");
-      if (swapped || !target || path !== target) return;
-      swapped = true;
       renameSync(path, join(home, `displaced-${location}`));
       symlinkSync(outside, path);
+      swapped = path;
     };
-    fsHooks.readdir = swap;
-    fsHooks.readdirCallback = swap;
-    await installer.install("gh").catch(() => undefined);
+    // The install renames its payload, then the torn directory, then the new pointer.
+    fsHooks.rename = (from, to) => {
+      if (from === current) staged = to;
+      else if (location === "current" && !swapped) swap(current);
+      else if (location !== "current" && to === current)
+        swap(location === "nested" ? join(staged, "bin") : staged);
+    };
+    const listed: string[] = [];
+    const list = (path: string) => listed.push(path);
+    fsHooks.readdir = list;
+    fsHooks.readdirCallback = list;
+    await installer.install("gh");
+    expect(swapped).not.toBe("");
+    expect(listed).toContain(root);
+    expect(listed.filter((path) => path.startsWith(current) || path.includes(".torn-"))).toEqual(
+      [],
+    );
     expect(await readFile(join(outside, "sentinel"), "utf8")).toBe("keep");
     expect(await installer.readiness("gh")).toEqual({ state: "ready", version: "1.0.0" });
   },

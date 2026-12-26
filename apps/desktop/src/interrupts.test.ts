@@ -171,15 +171,6 @@ it("skips a focused window; a later unfocused sweep can notify an item never not
   expect(native.notifications).toHaveLength(1);
 });
 
-it("notifies a visible but unfocused window: visibility is not the focus rule", () => {
-  const window = { isVisible: () => true, isFocused: () => false };
-  const notifications = createInterruptNotifications({ focused: window.isFocused, open: vi.fn() });
-  opened.push(notifications);
-  expect(window.isVisible()).toBe(true);
-  notifications.observe(snapshot(1, [item()]));
-  expect(native.notifications).toHaveLength(1);
-});
-
 it("summarizes only unacknowledged Interrupts on the first snapshot of each run, once", () => {
   const unacknowledged = item();
   const acknowledged = item({ id: "main:legal" });

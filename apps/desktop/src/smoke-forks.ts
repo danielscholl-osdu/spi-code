@@ -139,6 +139,13 @@ async function captureStickyForks(
       `[...${target}.querySelectorAll(".row-card-trigger")].at(-1).click()`,
     );
     await rendered(`${target}.querySelector(".row-card[data-pinned][data-shown]")`);
+    assert.equal(
+      await window.webContents.executeJavaScript(
+        `[...document.querySelectorAll(".forks-scroll tbody tr")].every(row => row.dataset.fork)`,
+      ),
+      true,
+      "a fork's pinned card opens no row under it",
+    );
   }
   assert.deepEqual(
     await window.webContents.executeJavaScript(geometry),
@@ -223,13 +230,6 @@ export async function captureForks(
       await window.webContents.executeJavaScript(rows('tbody[data-fork-group="quiet"]')),
       quiet,
       "the quiet forks go last, each on its own row",
-    );
-    assert.equal(
-      await window.webContents.executeJavaScript(
-        `${sheet}.querySelector(".forks-fold, .forks-toggle, .forks-open") === null`,
-      ),
-      true,
-      "no Forks row opens in place",
     );
     const spans = await window.webContents.executeJavaScript(`(() => {
       const frame = document.querySelector(".today-frame");

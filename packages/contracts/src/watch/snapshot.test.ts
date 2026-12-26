@@ -49,7 +49,7 @@ describe("ViewSnapshot areas and provenance", () => {
   });
 
   it("rejects a provenance path that does not resolve", () => {
-    for (const path of ["/briefing/facts/99/figure", "/stations/01", "/briefing/nothing"]) {
+    for (const path of ["/areas/99", "/stations/01", "/briefing/nothing"]) {
       const provenance = [...snapshot.provenance, { path, areas: ["github"] }];
       expect(messages({ ...snapshot, provenance })).toContain(
         `Provenance path ${path} does not resolve`,
