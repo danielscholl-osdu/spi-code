@@ -145,6 +145,25 @@ it("knows a test file Windows may skip part of", () => {
   for (const file of files) expect(testFiles).toContain(file);
 });
 
+it("lists past a deleted test file and stops at one it cannot read", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spi code shifted-"));
+  try {
+    execFileSync("git", ["init", "--quiet", directory]);
+    for (const file of ["deleted.test.ts", "kept.test.ts", "unread.test.ts"])
+      writeFileSync(join(directory, file), 'it.skip("later", () => {});\n');
+    execFileSync("git", ["-C", directory, "add", "."]);
+    rmSync(join(directory, "deleted.test.ts"));
+    expect(macShiftedFiles(directory)).toEqual(["kept.test.ts", "unread.test.ts"]);
+
+    // A folder under the file's name fails to read on every platform, whoever runs the test.
+    rmSync(join(directory, "unread.test.ts"));
+    mkdirSync(join(directory, "unread.test.ts"));
+    expect(() => macShiftedFiles(directory)).toThrow();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it("names a file that skipped a test macOS will not run shifted", () => {
   const file = (name: string, ...statuses: string[]) => ({
     name: `${root.replace(/[\\/]$/, "")}${sep}${name.replaceAll("/", sep)}`,

@@ -103,8 +103,9 @@ export function macShiftedFiles(directory = root) {
 function readTest(path) {
   try {
     return readFileSync(path, "utf8");
-  } catch {
-    return "";
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
+    throw error;
   }
 }
 

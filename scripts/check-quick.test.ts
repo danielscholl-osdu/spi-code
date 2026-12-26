@@ -409,6 +409,18 @@ it("--shifted-mac runs only the test files Windows may skip part of, with the cl
   ]);
 }, 90_000);
 
+it("--shifted-mac fails and runs no test when the test files cannot be listed", () => {
+  const repo = fixture();
+
+  const result = repo.checkWith({ RECORD_FAILS: "test-shards" }, "--shifted-mac", "--shard", "1/3");
+
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(repo.calls()).toEqual([
+    ...unchecked,
+    { args: ["test-shards", "mac-shifted"], shifted: "" },
+  ]);
+}, 90_000);
+
 it("the first as-is shard alone type-checks and runs what is not a test", () => {
   const repo = fixture();
 
