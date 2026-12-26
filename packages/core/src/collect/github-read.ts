@@ -180,9 +180,7 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
     !fork.main.target.committedDate ||
     !Array.isArray(fork.pullRequests?.nodes) ||
     fork.marker === undefined ||
-    !past ||
-    !Array.isArray(fork.pastPrs?.nodes) ||
-    past.length !== fork.pastPrs.nodes.length
+    !past
   ) {
     throw new ForgeError(
       failure?.message ?? "GitHub returned an incomplete rollout fork read",
@@ -196,6 +194,10 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
   if (openPrs === undefined || openPrs < rawPrs.length) {
     throw new ForgeError("GitHub returned an inconsistent rollout pull list", null, "cut");
   }
+  const openRead = listRecord(fork, repo, "pullRequests", [], now.toISOString());
+  const pastRead = listRecord(fork, repo, "pastPrs", [], now.toISOString());
+  const unread = openRead.failure ?? pastRead.failure;
+  if (unread) throw new ForgeError(unread, null, "cut");
   return {
     repo: {
       repo,
@@ -211,11 +213,11 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
     },
     checks: Object.fromEntries(rawPrs.map((pr) => [pr.number, checksEnded(pr)])),
     pullRequests: {
-      read: listRecord(fork, repo, "pullRequests", [], now.toISOString()),
+      read: openRead,
       data: { rows: prs, total: openPrs },
     },
     pastPrs: {
-      read: listRecord(fork, repo, "pastPrs", [], now.toISOString()),
+      read: pastRead,
       data: { rows: past, wholeSince: historySince(past, PAST_PR_PAGE) },
     },
     at: now.toISOString(),
