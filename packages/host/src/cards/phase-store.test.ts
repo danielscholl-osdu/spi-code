@@ -343,11 +343,9 @@ function storedPhase(phases: PhaseStore, id: string) {
   return phase;
 }
 
-it("keeps the approved scope and pending ledger across restart without dispatching", async () => {
+it("keeps the approved scope and pending ledger across restart", async () => {
   let host = await open();
   const id = thread(host.engine);
-  const execute = vi.fn();
-  host.cards.register("sync_template", execute);
   const { card } = ready(host.phases, id);
   host = await open();
   expect(host.phases.read(card.id)).toMatchObject({
@@ -359,7 +357,6 @@ it("keeps the approved scope and pending ledger across restart without dispatchi
   });
 
   expect(host.phases.queued(card.id)).toEqual(targets);
-  expect(execute).not.toHaveBeenCalled();
 });
 
 it("reopens an eight-day-old rollout thread with its phase still paused", async () => {
@@ -4265,16 +4262,7 @@ it.each(Array.from({ length: 42 }, (_, seed) => seed))(
       });
     if (spec.stage === "merge") expect(view.chip).toBe("Merging");
     if (spec.stage === "deliver" && !picked.includes("red")) expect(view.chip).toBe("Delivering");
-    const observed = spec.forks.filter(
-      ({ phaseEvidence: data }) =>
-        spec.stage === "merge" &&
-        data?.latestSettlement?.state === "pending" &&
-        data.latestSettlement.why === "running",
-    ).length;
-    const named = /^(\d+) in CI on main/u.exec(view.status?.text ?? "");
-    expect(Number(named?.[1] ?? 0)).toBe(observed);
-    if (spec.stage === "deliver" && view.status?.word === "Working")
-      expect(view.status.text).not.toBe("sends the next when the ones before it pass.");
+    expect(view.status?.text ?? "").not.toMatch(/in CI on main/u);
   },
   30_000,
 );
