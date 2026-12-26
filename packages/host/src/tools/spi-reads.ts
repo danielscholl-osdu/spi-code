@@ -232,7 +232,7 @@ function unseenMerge(
   target: string | undefined,
   open: readonly { number: number }[],
 ): Card | undefined {
-  // The one-minute rollout read leaves this list alone, so only its own record dates it.
+  // A failed one-minute rollout read keeps the older list, so only the list's own record dates it.
   const past = facts.github.data?.lists?.[repo]?.pastPrs;
   const { retainedFrom, failure, observedAt } = past?.read ?? {};
   const readAt = Date.parse(retainedFrom ?? (failure === undefined ? observedAt : undefined) ?? "");

@@ -63,6 +63,27 @@
             "headRef": { "target": { "file": null } }
           }
         ]
+      },
+      "marker": { "text": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n" },
+      "pastPrs": {
+        "nodes": [
+          {
+            "number": 11,
+            "title": "Sync Template",
+            "url": "https://github.com/example/fork0/pull/11",
+            "headRefName": "template-sync/previous",
+            "baseRefName": "main",
+            "createdAt": "2026-12-18T08:00:00Z",
+            "updatedAt": "2026-12-18T09:00:20Z",
+            "mergedAt": "2026-12-18T09:00:00Z",
+            "closedAt": "2026-12-18T09:00:00Z",
+            "author": { "login": "example-bot" },
+            "mergeCommit": {
+              "oid": "1111111111111111111111111111111111111111",
+              "file": { "object": { "text": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n" } }
+            }
+          }
+        ]
       }
     }
   },

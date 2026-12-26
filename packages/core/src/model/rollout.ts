@@ -492,14 +492,6 @@ export function buildRollout(input: {
     const prediction = t.nextSyncProjection?.forks.find(
       (candidate) => candidate.service === row.service,
     );
-    const predictionUnread =
-      !!t.nextSyncProjection &&
-      (!prediction || prediction.state === "unknown" || prediction.state === "stale");
-    const onTarget =
-      row.behind === 0 &&
-      !row.pr &&
-      !row.prsIncomplete &&
-      (!t.nextSyncProjection || prediction?.state === "nothing");
     const past = input.past && row.repo in input.past ? input.past[row.repo] : line?.past;
     const merge = latestTemplateMerge(past);
     const borrow = input.borrows?.[row.repo] ?? forkBorrow(undefined, undefined);
@@ -533,6 +525,16 @@ export function buildRollout(input: {
       (Date.parse(campaign.at) >= from || (recent && judged?.state === "red"))
         ? judged
         : undefined;
+    // A merge moves main past what the next sync was read from, but its own CI is still what the fork waits on.
+    const unsettledMerge = prediction?.state === "stale" && !!found && !settledDone(found);
+    const predictionUnread =
+      !!t.nextSyncProjection &&
+      (!prediction || prediction.state === "unknown" || (prediction.state === "stale" && !unsettledMerge));
+    const onTarget =
+      row.behind === 0 &&
+      !row.pr &&
+      !row.prsIncomplete &&
+      (!t.nextSyncProjection || prediction?.state === "nothing" || unsettledMerge);
     // An absent or green merge settles only when the history reaches back to the campaign start, behind
     // or on target: a newer merge, red or green, may have fallen off the page.
     const historyUnread =

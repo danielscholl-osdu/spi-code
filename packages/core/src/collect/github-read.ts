@@ -19,7 +19,7 @@ import type { GithubLists } from "../facts.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import { ForgeError, type Gh, type GqlError } from "../forge.js";
 import { pool } from "../util.js";
-import { checksEnded, parsePr, type RawPr } from "./github-parse.js";
+import { checksEnded, parsePastPrs, parsePr, type RawPr, type RawRepo } from "./github-parse.js";
 
 const PULL_FIELDS = `
   number title url createdAt updatedAt isDraft headRefName baseRefName headRefOid mergeStateStatus reviewDecision
@@ -133,37 +133,56 @@ export function rolloutForkQuery(repo: string): string {
 fragment RolloutFork on Repository {
     nameWithOwner url
     main: ref(qualifiedName: "refs/heads/main") { target { ... on Commit { oid committedDate } } }
+    marker: object(expression: "main:${MARKER_PATH}") { ... on Blob { text } }
     pullRequests(states: OPEN, first: 40, orderBy: {field: CREATED_AT, direction: DESC}) {
       totalCount nodes { ${PULL_FIELDS} }
     }
+    ${pastPulls(true)}
 }`;
   return `query { ${field} }\n${fragment}`;
 }
 
+/** When the oldest row of a full page was last updated: null for a short page, undefined when a row has no time. */
+export function historySince(rows: readonly { updatedAt?: string }[], size: number) {
+  if (rows.length < size) return null;
+  if (rows.some(({ updatedAt }) => !updatedAt || !Number.isFinite(Date.parse(updatedAt)))) return undefined;
+  return new Date(Math.min(...rows.map(({ updatedAt }) => Date.parse(updatedAt ?? "")))).toISOString();
+}
+
+/** One answer holds main's marker, the open list and the past list, or the fork is not read: each judges the others. */
 export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
   const { data, errors } = await gh.graphql<{
     fork?: {
       nameWithOwner?: string;
       url?: string;
       main?: { target?: { oid?: string; committedDate?: string } | null } | null;
+      marker?: { text?: string } | null;
       pullRequests?: { totalCount?: number; nodes?: (RawPr | null)[] };
+      pastPrs?: RawRepo["pastPrs"] | null;
     } | null;
   }>(rolloutForkQuery(repo), 1, { resend: false });
   const fork = data.fork;
   const failure = errors.find((error) => {
     const [alias, field, , index] = error.path ?? [];
-    return !(
-      alias === "fork" && field === "pullRequests" && typeof index === "number" &&
-      missingMarker(error) && fork?.pullRequests?.nodes?.[index]?.headRef?.target?.file === null
-    );
+    if (alias !== "fork" || !missingMarker(error)) return true;
+    if (field === "marker") return fork?.marker !== null;
+    if (typeof index !== "number") return true;
+    return field === "pastPrs"
+      ? fork?.pastPrs?.nodes?.[index]?.mergeCommit?.file !== null
+      : fork?.pullRequests?.nodes?.[index]?.headRef?.target?.file !== null;
   });
+  const past = parsePastPrs(fork?.pastPrs ?? undefined);
   if (
     failure ||
     fork?.nameWithOwner?.toLowerCase() !== repo.toLowerCase() ||
     !fork.url ||
     !fork.main?.target?.oid ||
     !fork.main.target.committedDate ||
-    !Array.isArray(fork.pullRequests?.nodes)
+    !Array.isArray(fork.pullRequests?.nodes) ||
+    fork.marker === undefined ||
+    !past ||
+    !Array.isArray(fork.pastPrs?.nodes) ||
+    past.length !== fork.pastPrs.nodes.length
   ) {
     throw new ForgeError(
       failure?.message ?? "GitHub returned an incomplete rollout fork read",
@@ -182,6 +201,8 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
       repo,
       url: fork.url,
       head: { sha: fork.main.target.oid, at: fork.main.target.committedDate },
+      marker: fork.marker?.text?.trim() || undefined,
+      pastPrs: past,
       prs,
       issues: [],
       deployments: [],
@@ -192,6 +213,10 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
     pullRequests: {
       read: listRecord(fork, repo, "pullRequests", [], now.toISOString()),
       data: { rows: prs, total: openPrs },
+    },
+    pastPrs: {
+      read: listRecord(fork, repo, "pastPrs", [], now.toISOString()),
+      data: { rows: past, wholeSince: historySince(past, PAST_PR_PAGE) },
     },
     at: now.toISOString(),
   };

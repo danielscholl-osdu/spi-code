@@ -1214,6 +1214,28 @@ export function mergeSimulation(
                     target: { oid: row.mergedAt ? row.mergeSha : baseSha, committedDate: stamp(t) },
                   },
                   pullRequests: { totalCount: pulls.length, nodes: pulls },
+                  marker: { text: `${row.mergedAt ? headMarker : baseMarker}\n` },
+                  pastPrs: {
+                    nodes: row.mergedAt
+                      ? [
+                          {
+                            number: row.number,
+                            title: row.pr.title,
+                            url: row.pr.url,
+                            headRefName: row.pr.head,
+                            baseRefName: "main",
+                            createdAt: row.pr.createdAt,
+                            updatedAt: stamp(row.mergedAt),
+                            mergedAt: stamp(row.mergedAt),
+                            closedAt: stamp(row.mergedAt),
+                            mergeCommit: {
+                              oid: row.mergeSha,
+                              file: { object: { text: `${headMarker}\n` } },
+                            },
+                          },
+                        ]
+                      : [],
+                  },
                 },
               },
               errors:

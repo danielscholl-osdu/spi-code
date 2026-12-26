@@ -64,6 +64,7 @@ export {
   templateProofKey,
 } from "./model/template-proof.js";
 export * from "./model/upstream.js";
+export { latestTemplateMerge } from "./model/verified.js";
 export * from "./model/work.js";
 export * from "./brief/index.js";
 export * from "./brief/release.js";

@@ -629,6 +629,7 @@ export const FRAGMENT_HASHES: Readonly<Record<string, readonly string[]>> = {
   RolloutFork: [
     "b7956a0513433e29226ed575e99a4bdaa32a3db1e0a4c4d4b2b276d03e3249da",
     "28dd5f07ee432cfbc3336765e34ca8270d553cc42230dafbd5d1dbde84e1aac3",
+    "55d96444d7224a37acf3f7451ef39840d436ac75b4898b01b8147438bcadddad",
   ],
 };
 

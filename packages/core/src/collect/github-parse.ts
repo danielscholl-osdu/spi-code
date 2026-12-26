@@ -119,7 +119,7 @@ interface RawIssue {
   closedAt?: string | null;
 }
 
-interface RawRepo {
+export interface RawRepo {
   nameWithOwner: string;
   url: string;
   autoMergeAllowed?: boolean;
@@ -387,7 +387,7 @@ export function parseCrons(text: string | undefined): string[] {
   );
 }
 
-function parsePastPrs(raw: RawRepo["pastPrs"]): PastPrFact[] | undefined {
+export function parsePastPrs(raw: RawRepo["pastPrs"]): PastPrFact[] | undefined {
   if (!raw) return undefined;
   return (raw.nodes ?? []).filter((p) => p !== null).map((p) => ({
     number: p.number,

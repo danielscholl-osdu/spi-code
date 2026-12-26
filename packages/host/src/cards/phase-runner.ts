@@ -8,8 +8,10 @@ import {
   carriesTemplateTarget,
   type Exec,
   Gh,
+  latestTemplateMerge,
   median,
   nextFire,
+  type PastPrFact,
   type PhasePlan,
   type PhaseWait,
   type PrFact,
@@ -97,6 +99,11 @@ function batchFacts(
       total: total === undefined ? undefined : total - (prs.length - left.length),
     };
   };
+  const pastMerge = (repo: string, past: readonly PastPrFact[] | undefined) => {
+    const own = ownMerges.get(repo);
+    const last = latestTemplateMerge(past?.filter(({ number }) => number !== own?.number));
+    return past && { number: last?.number, at: last?.mergedAt, sha: last?.mergeSha };
+  };
   const githubFacts = {
     ...githubRead,
     data: data && {
@@ -104,11 +111,11 @@ function batchFacts(
       repos: Object.fromEntries(
         Object.entries(repos ?? {}).map(([repo, row]) => {
           const { prs, total } = withoutMerge(repo, row.prs, row.openPrs);
-          const head =
-            prs.length !== row.prs.length
-              ? next?.source.facts.github.data?.repos[repo]?.head
-              : row.head;
-          return [repo, { ...row, head, prs, openPrs: total }];
+          const main =
+            prs.length !== row.prs.length ? next?.source.facts.github.data?.repos[repo] : row;
+          const { head, marker } = main ?? {};
+          const pastPrs = pastMerge(repo, row.pastPrs);
+          return [repo, { ...row, head, marker, prs, openPrs: total, pastPrs }];
         }),
       ),
       lists:
@@ -125,7 +132,8 @@ function batchFacts(
                   (sweep && at >= sweepStart && at <= sweepStart + sweep.ms)
                     ? null
                     : observedAt;
-                let data = list.data;
+                let data: unknown = list.data;
+                if (kind === "pastPrs") data = pastMerge(repo, entries.pastPrs.data?.rows);
                 if (kind === "pullRequests" && entries.pullRequests.data) {
                   const { rows, total, ...rest } = entries.pullRequests.data;
                   const kept = withoutMerge(repo, rows, total);
