@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -97,76 +98,65 @@ const inheritedStep = (source: string) => ({
 });
 const skippedSteps = (job: JobRow) => job.steps.map((step) => ({ ...step, conclusion: "skipped" }));
 
-/** The repository after one series of steps, shared by the cases that take them and never written to again. */
-type Stage = { cwd: string; head?: string; next: Map<string, Stage>; reads: Map<string, string> };
+/** The repository after one series of steps. Once built it is only copied, for a next step or for a case. */
+type Stage = { cwd: string; head?: string; next: Map<string, Stage> };
 let directory = "";
+let date = "";
 let blank: Stage;
 beforeAll(() => {
   directory = mkdtempSync(join(tmpdir(), "spi-smoke-"));
-  blank = { cwd: mkdtempSync(join(directory, "stage-")), next: new Map(), reads: new Map() };
-  runGit(blank.cwd, "init", "--quiet", "-b", "main");
-  runGit(blank.cwd, "config", "user.name", "Fixture");
-  runGit(blank.cwd, "config", "user.email", "fixture@example.com");
-});
-afterAll(() => rmSync(directory, { recursive: true, force: true }));
-
-// Background maintenance would write to a repository while it is copied.
-const runGit = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "maintenance.auto=false", ...args], { cwd, encoding: "utf8" });
-
-function copyOf({ cwd: from }: Stage) {
   const cwd = mkdtempSync(join(directory, "stage-"));
-  cpSync(from, cwd, { recursive: true, preserveTimestamps: true });
-  // The index records inodes, which a copy changes.
-  runGit(cwd, "update-index", "-q", "--refresh");
+  build(cwd, "init", "--quiet", "-b", "main");
+  build(cwd, "config", "user.name", "Fixture");
+  build(cwd, "config", "user.email", "fixture@example.com");
+  date = `@${build(cwd, "var", "GIT_COMMITTER_IDENT").split("> ")[1]?.trim()}`;
+  blank = { cwd, next: new Map() };
+});
+afterAll(() => rm(directory, { recursive: true, force: true }));
+
+// Commits share one date, as commits made within a second do. Maintenance would write during a copy.
+const build = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "maintenance.auto=false", ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ...(date && { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }) },
+  });
+
+function copyOf(stage: Stage) {
+  const cwd = mkdtempSync(join(directory, "stage-"));
+  cpSync(stage.cwd, cwd, { recursive: true, preserveTimestamps: true });
   return cwd;
 }
 
-// Only these answers are kept: no ref, index or file can change them. They are matched whole, since a
-// flag such as --format=%D reads refs. Every other read runs in the case's own copy.
-const fixedReads = new Set([
-  "--no-replace-objects show -s --format=%P SHA --",
-  "--no-replace-objects diff --raw --no-renames --no-abbrev --no-ext-diff --ignore-submodules=none -z SHA SHA --",
-]);
-const isFixedRead = (args: string[]) =>
-  fixedReads.has(args.map((arg) => (/^[0-9a-f]{40}$/.test(arg) ? "SHA" : arg)).join(" "));
-
 function history() {
   let stage = blank;
-  let own: string | undefined;
-  const step = (args: string[], change: (cwd: string) => void) => {
+  const step = (change: (cwd: string) => void, ...args: string[]) => {
     const key = JSON.stringify(args);
     let after = stage.next.get(key);
     if (!after) {
-      after = { cwd: copyOf(stage), next: new Map(), reads: new Map() };
-      change(after.cwd);
+      const cwd = copyOf(stage);
+      change(cwd);
+      after = { cwd, next: new Map() };
       stage.next.set(key, after);
     }
     stage = after;
-    own = undefined;
   };
-  const git = (...args: string[]) => step(["git", ...args], (cwd) => runGit(cwd, ...args));
-  const read = (args: string[]) => {
-    if (!isFixedRead(args)) {
-      own ??= copyOf(stage);
-      return runGit(own, ...args);
-    }
-    const key = JSON.stringify(args);
-    const answer = stage.reads.get(key) ?? runGit(stage.cwd, ...args);
-    stage.reads.set(key, answer);
-    return answer;
-  };
+  const git = (...args: string[]) => step((cwd) => build(cwd, ...args), "git", ...args);
   const commit = (...paths: string[]) => {
-    step(["commit", ...paths], (cwd) => {
-      for (const path of paths) {
-        const target = join(cwd, path);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, `change to ${path}\n`);
-      }
-      runGit(cwd, "add", ".");
-      runGit(cwd, "commit", "--quiet", "--no-gpg-sign", "-m", paths.join(", "));
-    });
-    stage.head ??= runGit(stage.cwd, "rev-parse", "HEAD").trim();
+    step(
+      (cwd) => {
+        for (const path of paths) {
+          const target = join(cwd, path);
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, `change to ${path}\n`);
+        }
+        build(cwd, "add", ".");
+        build(cwd, "commit", "--quiet", "--no-gpg-sign", "-m", paths.join(", "));
+      },
+      "commit",
+      ...paths,
+    );
+    stage.head ??= build(stage.cwd, "rev-parse", "HEAD").trim();
     return stage.head;
   };
   const source = commit("src/app.ts");
@@ -227,7 +217,11 @@ function history() {
       ...attempts,
       ...overrides,
     });
-    return (file: string, args: string[]) => (file === "git" ? read(args) : gh(file, args));
+    const cwd = copyOf(stage);
+    // The index records inodes, which a copy changes.
+    build(cwd, "update-index", "-q", "--refresh");
+    return (file: string, args: string[]) =>
+      file === "git" ? execFileSync("git", args, { cwd, encoding: "utf8" }) : gh(file, args);
   };
   return { source, commit, inherited, full, execute, git };
 }
