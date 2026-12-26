@@ -714,7 +714,7 @@ describe("release preflight", () => {
   });
 
   it.each(["v0.1.0", "v0.2.0"])("refuses standalone tag %s", (name) => {
-    expect(() => preflight(input, github({ tags: () => response([{ name }]) }))).toThrow(/tag/i);
+    expect(() => preflight(input, github({ tags: () => response([{ name }]) }))).toThrow(/Tag v/);
   });
 
   it("compares versions beyond Number.MAX_SAFE_INTEGER", () => {

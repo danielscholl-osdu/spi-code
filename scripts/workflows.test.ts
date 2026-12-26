@@ -44,6 +44,7 @@ type Job = {
     if?: string;
     run?: string;
     env?: Record<string, string>;
+    with?: Record<string, unknown>;
   }[];
 };
 
@@ -288,6 +289,14 @@ it("packs the smoke fast, and a release checked and fully compressed", () => {
   expect(packaging).toHaveLength(2);
   for (const step of packaging ?? [])
     expect(step.env).toMatchObject({ ELECTRON_BUILDER_COMPRESSION_LEVEL: "1" });
+  const [unversioned, versioned] = packaging ?? [];
+  expect(unversioned?.if).toBe("env.SPI_SMOKE_SOURCE == '' && !inputs.version");
+  expect(unversioned?.env).not.toHaveProperty("SPI_CODE_VERSION");
+  expect(versioned?.if).toBe("env.SPI_SMOKE_SOURCE == '' && inputs.version");
+  expect(versioned?.env).toMatchObject({ SPI_CODE_VERSION: `\${{ inputs.version }}` });
+  expect(smoke.getIn(["on", "workflow_dispatch", "inputs", "version", "required"])).toBe(false);
+  const upload = jobs.package?.steps?.find(({ name }) => name === "Upload packages");
+  expect(upload?.with?.path).toContain("artifacts/latest*.yml");
   expect(jobs.package?.env).toMatchObject({ SPI_UNCHECKED_BUILD: "1" });
   expect(release.toString()).not.toMatch(/compression|SPI_UNCHECKED_BUILD/i);
 });

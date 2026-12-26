@@ -3,7 +3,6 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
@@ -341,9 +340,14 @@ releaseDate: '2026-12-04T00:00:00.000Z'
   });
 
   it.each([
-    ["wrong version", (metadata: string) => metadata.replace("version: 0.1.0", "version: 0.2.0")],
+    [
+      "wrong version",
+      "version differs from the package",
+      (metadata: string) => metadata.replace("version: 0.1.0", "version: 0.2.0"),
+    ],
     [
       "missing required artifact",
+      "does not list the .zip artifact",
       (metadata: string) =>
         metadata
           .replace("url: SPI-Code-0.1.0-arm64.zip", "url: SPI-Code-0.1.0-arm64.dmg")
@@ -351,19 +355,29 @@ releaseDate: '2026-12-04T00:00:00.000Z'
     ],
     [
       "missing artifact path",
-      (metadata: string) =>
-        metadata.replace("  - url: SPI-Code-0.1.0-arm64.zip", "  - url: absent.zip"),
+      "names a missing artifact: absent.zip",
+      (metadata: string) => metadata.replaceAll("SPI-Code-0.1.0-arm64.zip", "absent.zip"),
     ],
-    ["wrong sha512", (metadata: string) => metadata.replace(/sha512: .+/u, "sha512: wrong")],
-    ["wrong size", (metadata: string) => metadata.replace(/size: \d+/u, "size: 999")],
-  ])("refuses update metadata with %s", async (_case, change) => {
+    [
+      "wrong sha512",
+      "sha512 differs for SPI-Code-0.1.0-arm64.zip",
+      (metadata: string) => metadata.replace(/sha512: .+/u, "sha512: wrong"),
+    ],
+    [
+      "wrong size",
+      "size differs for SPI-Code-0.1.0-arm64.zip",
+      (metadata: string) => metadata.replace(/size: \d+/u, "size: 999"),
+    ],
+  ])("refuses update metadata with %s", async (_case, reason, change) => {
     const fixture = await updateFixture("darwin");
     await writeFile(fixture.metadataPath, change(fixture.metadata));
     if (_case === "missing required artifact") {
       const alternative = join(fixture.artifacts, "SPI-Code-0.1.0-arm64.dmg");
       await writeFile(alternative, fixture.contents);
     }
-    await expect(assertUpdateMetadata(fixture.artifacts, "darwin", "0.1.0")).rejects.toThrow();
+    await expect(assertUpdateMetadata(fixture.artifacts, "darwin", "0.1.0")).rejects.toThrow(
+      reason,
+    );
   });
 
   it("refuses a Windows metadata file that leaves out the installer", async () => {
@@ -386,19 +400,6 @@ releaseDate: '2026-12-04T00:00:00.000Z'
       "provider: github\nowner: danielscholl-osdu\nrepo: spi-code\n",
     );
     await expect(assertPackagedUpdateConfig(resources)).resolves.toBeUndefined();
-  });
-
-  it("keeps the package job unversioned unless an optional input is supplied", () => {
-    const workflow = readFileSync(
-      join(fileURLToPath(new URL("..", import.meta.url)), ".github/workflows/packaged-smoke.yml"),
-      "utf8",
-    );
-    expect(workflow).toContain("workflow_dispatch:");
-    expect(workflow).toMatch(/inputs:\s*\n\s+version:\s*\n[\s\S]+?required: false/u);
-    expect(workflow).toMatch(/^ +if: env\.SPI_SMOKE_SOURCE == '' && !inputs\.version$/mu);
-    expect(workflow).toMatch(/^ +if: env\.SPI_SMOKE_SOURCE == '' && inputs\.version$/mu);
-    expect(workflow).toMatch(/SPI_CODE_VERSION: \$\{\{ inputs\.version \}\}/u);
-    expect(workflow).toContain("*.yml");
   });
 });
 

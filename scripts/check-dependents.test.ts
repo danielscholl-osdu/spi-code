@@ -13,7 +13,6 @@ import {
   diskReaders,
   extraTestFiles,
   restProjects,
-  watchFixtureReaders,
   wholeProjects,
   workspaceDependencies,
 } from "./check-dependents.mjs";
@@ -123,6 +122,7 @@ it("narrows workspace generator inputs to dependents, the window and watch-fixtu
       expect.arrayContaining([
         "packages/contracts/src/watch/today.test.ts",
         "packages/core/test/readings.test.ts",
+        "packages/host/src/cards/merge-pr-send.test.ts",
         "packages/host/src/watch/snapshot-1106.test.ts",
         "scripts/land-generated.test.ts",
         "scripts/watch-generated.test.ts",
@@ -178,10 +178,6 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
       "scripts/workspace-imports.test.ts",
     ]),
   );
-  expect(watchFixtureReaders(fileURLToPath(new URL("..", import.meta.url))).length).toBeGreaterThan(
-    50,
-  );
-  expect(diskReaders(fileURLToPath(new URL("..", import.meta.url))).size).toBeGreaterThan(15);
 });
 
 it("keeps direct disk readers matchable when their target file is deleted", () => {
