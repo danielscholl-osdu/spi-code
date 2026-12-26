@@ -114,7 +114,19 @@ class BudgetLedger extends GraphqlBudget {
   unpriced = { calls: 0, reserved: 0 };
 
   override run<T>(estimate: number, call: () => Promise<{ value: T; rate?: Rate }>) {
-    return super.run(estimate, async () => {
+    return super.run(estimate, this.counted(estimate, call));
+  }
+
+  // A scope charges this account without going through its run.
+  override scope(...args: Parameters<GraphqlBudget["scope"]>) {
+    const scoped = super.scope(...args);
+    const run = scoped.run.bind(scoped);
+    scoped.run = (estimate, call) => run(estimate, this.counted(estimate, call));
+    return scoped;
+  }
+
+  private counted<T>(estimate: number, call: () => Promise<{ value: T; rate?: Rate }>) {
+    return async () => {
       try {
         const value = await call();
         if (value.rate) this.reported += value.rate.cost;
@@ -131,7 +143,7 @@ class BudgetLedger extends GraphqlBudget {
         };
         throw error;
       }
-    });
+    };
   }
 }
 
@@ -151,165 +163,9 @@ function recordedCosts(entries: readonly ExecLogEntry[]) {
   return { cost, unpriced };
 }
 
-type PortFacts = {
-  radar?: {
-    data?: {
-      portRead?: { prs: number; commits: number };
-      services?: Record<string, { forkPrs?: { state: string; url?: string }[] }>;
-    };
-  };
-};
-
-// The rib reads one page of a fork's port PRs and, past it, leaves the fork out of forkPrs and
-// portRead; core pages on (spicode-cp9).
-const RIB_PORT_PAGE = 100;
-
-/** The forks core read past the rib's page: forkPrs on core's side only, with more open or
- * merged PRs than one page holds. */
-function pagedPastRib(core: PortFacts, rib: PortFacts): string[] {
-  const ribServices = rib.radar?.data?.services ?? {};
-  return Object.entries(core.radar?.data?.services ?? {}).flatMap(([id, service]) => {
-    const prs = service.forkPrs;
-    if (!prs || ribServices[id]?.forkPrs) return [];
-    const open = prs.filter((pr) => pr.state === "open").length;
-    return open > RIB_PORT_PAGE || prs.length - open > RIB_PORT_PAGE ? [id] : [];
-  });
-}
-
-/** Facts both sides read differently by design, each named with its reason. */
-function comparable(facts: Record<string, unknown>, side: "core" | "rib", paged: string[] = []) {
-  const copy = structuredClone(facts) as {
-    github: { data?: Record<string, unknown> };
-    sweep: Record<string, unknown>;
-  } & PortFacts;
-  // A fork core paged past the rib's page is compared by count, with portRead, on its own.
-  for (const id of paged) {
-    const service = copy.radar?.data?.services?.[id];
-    if (side === "core" && service) delete service.forkPrs;
-  }
-  if (paged.length) delete copy.radar?.data?.portRead;
-  // The rib reports GitHub's rate limit in Facts; core accounts it in the sweep's budget
-  // account (cache.budget), which this test checks against the log on its own.
-  if (side === "rib" && copy.github.data) delete copy.github.data.rate;
-  // How many calls a sweep makes: core pages lists in full, reads releases and pins, and
-  // counts each read; the rib reads first pages. Core's count is checked against the log.
-  delete copy.sweep.calls;
-  return copy;
-}
-
-type SearchNode = {
-  number?: number;
-  commits?: {
-    totalCount: number;
-    pageInfo?: { hasNextPage?: boolean };
-    nodes?: unknown[];
-  };
-};
-
-function queryOf(entry: ExecLogEntry): string {
-  return entry.args.find((arg) => arg.startsWith("query="))?.slice("query=".length) ?? "";
-}
-
-function searchData(entry: ExecLogEntry): Record<string, { nodes?: (SearchNode | null)[] } | null> {
-  try {
-    return JSON.parse(entry.stdout)?.data ?? {};
-  } catch {
-    return {};
-  }
-}
-
-/** What core read of these forks' port PRs, from the log: each PR node its searches returned
- * (the batch's port_o/port_m aliases for the fork and its port_page pages), with the commit
- * messages it counted for each, inline or, for a node whose commits were cut, from the REST
- * pages it then read. */
-function portReadOf(entries: readonly ExecLogEntry[], repos: readonly string[]) {
-  const read = { prs: 0, commits: 0 };
-  const rest = (repo: string, number: number) =>
-    entries.find(
-      (entry) =>
-        entry.cmd === "gh" &&
-        entry.exit === 0 &&
-        entry.args.some((arg) => arg.startsWith(`repos/${repo}/pulls/${number}/commits?`)),
-    );
-  for (const repo of repos) {
-    const search = (alias: string) =>
-      new RegExp(
-        `\\b(${alias}): search\\(query: "repo:${repo.replace(/[.]/g, "\\.")} is:pr[ "]`,
-        "g",
-      );
-    for (const entry of entries) {
-      if (entry.cmd !== "gh" || entry.exit !== 0) continue;
-      const query = queryOf(entry);
-      const aliases = [...query.matchAll(search("port_[om]\\d+|port_page"))].map((m) => m[1]);
-      for (const alias of aliases) {
-        for (const node of searchData(entry)[alias as string]?.nodes ?? []) {
-          if (!node) continue;
-          read.prs++;
-          const inline = node.commits?.nodes?.length ?? 0;
-          const whole =
-            node.commits?.nodes &&
-            node.commits.pageInfo?.hasNextPage === false &&
-            node.commits.totalCount <= inline;
-          const paged = whole ? undefined : rest(repo, node.number ?? 0);
-          read.commits += paged ? paged.stdout.split("\n").filter((l) => l.trim()).length : inline;
-        }
-      }
-    }
-  }
-  return read;
-}
-
-/** A fork core paged past the rib's page adds exactly what core read of it to portRead. */
-function expectPagedPortRead(
-  core: PortFacts,
-  rib: PortFacts,
-  paged: readonly string[],
-  entries: readonly ExecLogEntry[],
-): void {
-  const read = (facts: PortFacts) => facts.radar?.data?.portRead ?? { prs: 0, commits: 0 };
-  const services = core.radar?.data?.services ?? {};
-  const prs = paged.flatMap((id) => services[id]?.forkPrs ?? []);
-  const repos = [
-    ...new Set(
-      prs.flatMap((pr) => /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(pr.url ?? "")?.[1] ?? []),
-    ),
-  ];
-  const delta = portReadOf(entries, repos);
-  expect(delta.prs).toBe(prs.length);
-  expect(read(core)).toEqual({
-    prs: read(rib).prs + delta.prs,
-    commits: read(rib).commits + delta.commits,
-  });
-}
-
-test.skipIf(!sweep)("fails the recorded rib portRead with any other commit count", () => {
-  const dir = sweep as string;
-  const load = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8")) as PortFacts;
-  const core = load("core-facts.json");
-  const rib = load("rib-facts.json");
-  const logged = readFileSync(join(dir, "exec.jsonl"), "utf8")
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as ExecLogEntry);
-  const paged = pagedPastRib(core, rib);
-  expect(paged.length).toBeGreaterThan(0);
-  expectPagedPortRead(core, rib, paged, logged);
-  const commits = rib.radar?.data?.portRead?.commits ?? 0;
-  for (const wrong of [
-    0,
-    commits - 1,
-    commits + 1,
-    (core.radar?.data?.portRead?.commits ?? 0) - 3,
-  ]) {
-    const mutated = structuredClone(rib);
-    if (mutated.radar?.data?.portRead) mutated.radar.data.portRead.commits = wrong;
-    expect(() => expectPagedPortRead(core, mutated, paged, logged)).toThrow();
-  }
-});
-
 /** Core's Facts from the live sweep that wrote the log, as the replay must read them: the log
  * holds redacted output, so live strings are redacted the same way, and the live count of calls
- * is the log's length, which the replay's own count is checked against with the shared read allowed. */
+ * is the log's length, as the replay's is. */
 function asLogged(value: unknown): unknown {
   if (typeof value === "string") return redact(value);
   if (Array.isArray(value)) return value.map(asLogged);
@@ -320,8 +176,8 @@ function asLogged(value: unknown): unknown {
 
 test.skipIf(!sweep)(
   sweep
-    ? `a recorded public sweep replays through core to the rib's Facts (${relative(ROOT, sweep)})`
-    : "a recorded public sweep replays through core to the rib's Facts " +
+    ? `a recorded public sweep replays through core to the Facts its live sweep read (${relative(ROOT, sweep)})`
+    : "a recorded public sweep replays through core to the Facts its live sweep read " +
         "(skipped: no fixtures/exec/sweep-*/ or fixtures/exec/local/sweep-*/; run bun scripts/record-sweep.ts " +
         "or set SPICODE_SWEEP_LOG)",
   async () => {
@@ -336,15 +192,7 @@ test.skipIf(!sweep)(
       .split("\n")
       .filter((line) => line.trim())
       .map((line) => JSON.parse(line) as ExecLogEntry);
-    const rib = JSON.parse(readFileSync(join(dir, "rib-facts.json"), "utf8")) as Record<
-      string,
-      unknown
-    > &
-      PortFacts;
-    const live = asLogged(JSON.parse(readFileSync(join(dir, "core-facts.json"), "utf8"))) as Record<
-      string,
-      unknown
-    > & { sweep: { calls?: number } };
+    const live = asLogged(JSON.parse(readFileSync(join(dir, "core-facts.json"), "utf8")));
     const now = new Date(meta.recordedAt);
     const exec = new SweepReplay(jsonl);
     const budget = new BudgetLedger({ now: () => now });
@@ -368,16 +216,9 @@ test.skipIf(!sweep)(
 
     expect(exec.unexpected).toEqual([]);
     exec.assertExhausted();
-    expect(sweeper.facts.sweep?.calls).toBe(exec.served);
-    expect(live.sweep.calls).toBe(entries.length);
     expect(exec.served).toBe(entries.length);
-    expect(comparable(sweeper.facts as unknown as Record<string, unknown>, "core")).toEqual(
-      comparable(live, "core"),
-    );
-    const core = sweeper.facts as unknown as Record<string, unknown> & PortFacts;
-    const paged = pagedPastRib(core, rib);
-    expect(comparable(core, "core", paged)).toEqual(comparable(rib, "rib", paged));
-    if (paged.length) expectPagedPortRead(core, rib, paged, entries);
+    expect(sweeper.facts.sweep?.calls).toBe(entries.length);
+    expect(sweeper.facts).toEqual(live);
     const recorded = recordedCosts(entries);
     expect(budget.reported).toBe(recorded.cost);
     expect(budget.unpriced.calls).toBe(recorded.unpriced);

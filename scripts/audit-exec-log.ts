@@ -81,7 +81,7 @@ export const CREDENTIAL_ASSIGNMENT = {
 };
 
 /** Files derived only from reads the audit passed: their text is public repository content. */
-export const FACTS_FILES: ReadonlySet<string> = new Set(["core-facts.json", "rib-facts.json"]);
+export const FACTS_FILES: ReadonlySet<string> = new Set(["core-facts.json"]);
 
 // An address starts where a local part can; git@<forge> is a clone address, not a person's.
 const EMAIL =
@@ -109,16 +109,6 @@ export function fenceMessage(what: string, why: string): string {
 }
 
 export const NOT_PUBLIC = "is not public";
-
-/** A call the recorder refused without running: it returned no output. */
-export function fenced(entry: { stdout?: unknown; stderr?: unknown; exit?: unknown }): boolean {
-  return (
-    entry.stdout === "" &&
-    entry.exit === 1 &&
-    typeof entry.stderr === "string" &&
-    entry.stderr.startsWith(FENCE_MARK)
-  );
-}
 
 export interface References {
   github: Set<string>;
@@ -199,8 +189,10 @@ const SERVICE_WORKFLOW_LIST_JQ =
   "{total: .total_count, workflows: [.workflows[] | {id, name, path, state}]}";
 const JOB_JQ =
   "{id, name, status, conclusion, started_at, completed_at, html_url, run_attempt, steps: [(.steps // [])[] | {number, name, status, conclusion, started_at, completed_at}]}";
-const COMPARE_JQ =
-  "{status, ahead_by, behind_by, total_commits, commits: [.commits[] | {sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}]}";
+const COMMIT_FIELDS =
+  "{sha, parents: [.parents[].sha], message: .commit.message, date: .commit.committer.date, url: .html_url}";
+const COMPARE_JQ = `{status, ahead_by, behind_by, total_commits, files: [.files[]?.filename], base_commit: .base_commit | ${COMMIT_FIELDS}, commits: [.commits[] | ${COMMIT_FIELDS}]}`;
+const TAG_JQ = "{sha: .object.sha, type: .object.type}";
 const SYNC_CONFIG_JQ =
   '.content | gsub("\\n"; "") | @base64d | fromjson | .sync_rules | {dirs: [.directories[]?.path], files: ([.files[]?.path] + [.workflows.template_workflows[]?.path])}';
 const DEPENDABOT_JQ =
@@ -315,6 +307,13 @@ export const REST_SHAPES: readonly RestShape[] = [
   shape("job", "gh", "rest", `${REPO}actions/jobs/${N}`, JOB_JQ),
   shape("job log", "gh", "text", `${REPO}actions/jobs/${N}/logs`),
   shape(
+    "repair jobs",
+    "gh",
+    "rest",
+    `${REPO}actions/runs/${N}/attempts/${N}/jobs\\?per_page=${N}`,
+    "{total_count, jobs: [.jobs[] | {id, name, run_id, run_attempt, head_sha, status, conclusion}]}",
+  ),
+  shape(
     "annotations",
     "gh",
     "pages",
@@ -350,6 +349,23 @@ export const REST_SHAPES: readonly RestShape[] = [
     "{changed: .changed_files, additions, deletions, sha: .head.sha}",
   ),
   shape(
+    "release pull",
+    "gh",
+    "rest",
+    `${REPO}pulls/${N}`,
+    '{state, sha: .head.sha, body: (.body // "")}',
+  ),
+  shape("proof pull", "gh", "rest", `${REPO}pulls/${N}`),
+  shape("pull reviews", "gh", "rest", `${REPO}pulls/${N}/reviews\\?per_page=${N}&page=${N}`),
+  shape("branch rules", "gh", "rest", `${REPO}rules/branches/${REF}\\?per_page=${N}&page=${N}`),
+  shape(
+    "check runs",
+    "gh",
+    "rest",
+    `${REPO}commits/${SHA}/check-runs\\?filter=latest&per_page=${N}&page=${N}`,
+  ),
+  shape("commit statuses", "gh", "rest", `${REPO}commits/${SHA}/status\\?per_page=${N}&page=${N}`),
+  shape(
     "pull commits",
     "gh",
     "pages",
@@ -378,6 +394,36 @@ export const REST_SHAPES: readonly RestShape[] = [
     `${REPO}compare/${REF}\\.\\.\\.${REF}`,
     "[.files[]?.filename]",
   ),
+  shape("proof compare", "gh", "rest", `${REPO}compare/${SHA}\\.\\.\\.${SHA}`),
+  shape(
+    "repair compare",
+    "gh",
+    "rest",
+    `${REPO}compare/${SHA}\\.\\.\\.${SHA}\\?per_page=1`,
+    "{status, ahead_by, behind_by, base_commit: {sha: .base_commit.sha}, merge_base_commit: {sha: .merge_base_commit.sha}}",
+  ),
+  shape("main head", "gh", "rest", `${REPO}commits/main\\?per_page=1`, "{sha}"),
+  shape(
+    "merge commit",
+    "gh",
+    "rest",
+    `${REPO}commits/${SHA}`,
+    "{parents: [.parents[].sha], files: [.files[]? | {path: .filename, status, previous: .previous_filename}]}",
+  ),
+  shape(
+    "file text",
+    "gh",
+    "rest",
+    `${REPO}contents/\\.github/(?:workflows/validate\\.yml|\\.template-sync-commit|upstream-filter\\.yml|fork-resources/dependabot\\.yml|dependabot\\.yml|CODEOWNERS)\\?ref=${SHA}`,
+    '{text: (.content | gsub("\\n"; "") | @base64d)}',
+  ),
+  shape(
+    "sync marker",
+    "gh",
+    "rest",
+    `${REPO}contents/\\.github/\\.template-sync-commit\\?ref=${SHA}`,
+    "{encoding, content}",
+  ),
   shape(
     "sync config",
     "gh",
@@ -394,6 +440,16 @@ export const REST_SHAPES: readonly RestShape[] = [
     `${REPO}git/trees/${REF}\\?recursive=1`,
     "{paths: [.tree[].path], truncated: .truncated}",
   ),
+  shape(
+    "synced tree",
+    "gh",
+    "rest",
+    `${REPO}git/trees/${SHA}\\?recursive=1`,
+    "{truncated: (.truncated // false), paths: [.tree[]? | .path]}",
+  ),
+  shape("proof tree", "gh", "rest", `${REPO}git/trees/${SHA}\\?recursive=1`),
+  shape("tag ref", "gh", "rest", `${REPO}git/ref/tags/${REF}`, TAG_JQ),
+  shape("tag object", "gh", "rest", `${REPO}git/tags/${SHA}`, TAG_JQ),
   shape(
     "tag refs",
     "gh",
@@ -439,7 +495,24 @@ export const REST_SHAPES: readonly RestShape[] = [
     undefined,
     "operator",
   ),
+  shape(
+    "evaluated upstream",
+    "gh",
+    "rest",
+    `${REPO}actions/variables/SYNC_LAST_EVALUATED_SHA`,
+    undefined,
+    "operator",
+  ),
   shape("user", "gh", "rest", "user", ".login", "operator"),
+  shape("viewer", "gh", "rest", "user", undefined, "operator"),
+  shape(
+    "team membership",
+    "gh",
+    "rest",
+    `orgs/${NAME}/teams/${NAME}/memberships/${NAME}`,
+    undefined,
+    "operator",
+  ),
   shape("upstream branch", "glab", "rest", `${PROJECT}repository/branches/${ENCODED}`),
   shape("upstream compare", "glab", "rest", `${PROJECT}repository/compare\\?from=${SHA}&to=${SHA}`),
   shape(
@@ -453,6 +526,12 @@ export const REST_SHAPES: readonly RestShape[] = [
     "glab",
     "rest",
     `${PROJECT}merge_requests/${N}/diffs\\?${GITLAB_PAGE}`,
+  ),
+  shape(
+    "whole merge request diffs",
+    "glab",
+    "rest",
+    `${PROJECT}merge_requests/${N}/changes\\?access_raw_diffs=true`,
   ),
   shape("commit diff", "glab", "rest", `${PROJECT}repository/commits/${SHA}/diff\\?${GITLAB_PAGE}`),
   shape("upstream pom", "glab", "rest", `${PROJECT}repository/files/pom\\.xml\\?ref=${SHA}`),
@@ -1027,8 +1106,8 @@ function canonicalBase64(content: unknown): Buffer | undefined {
   return bytes.toString("base64") === raw ? bytes : undefined;
 }
 
-// The shapes whose stdout is a file-content envelope as the forge returns it, with no jq.
-const FILE_CONTENT_SHAPES = new Set(["upstream filter", "blob", "upstream pom"]);
+// The shapes whose stdout is a file-content envelope as the forge returns it.
+const FILE_CONTENT_SHAPES = new Set(["upstream filter", "blob", "upstream pom", "sync marker"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);

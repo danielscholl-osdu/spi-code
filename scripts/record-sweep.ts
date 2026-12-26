@@ -1,8 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-/** Record one live sweep of the public Azure fleet and its rib oracle:
- *   pnpm build && bun scripts/record-sweep.ts [--rib /tmp/rib-record] [--out <directory>]
+/** Record one live sweep of the public Azure fleet:
+ *   pnpm build && bun scripts/record-sweep.ts [--out <directory>]
  * The core Sweeper runs over HostExec with RecordingExec, a fixed clock and an empty cache, on
  * the fleet's public forks only: services.json pins them, and the core library joins the fleet's
  * release reads only when it is public. A fence refuses, without running it, any call that names
@@ -13,11 +13,8 @@
  * cookie, no proxy, no dispatcher, nothing from the environment) and records glab's output for it. Every item it
  * returns must declare `confidential: false` and belong to a project verified public whose
  * issues are open to everyone; one that does not aborts the recording before anything is
- * written. The same log then replays through the
- * rib's Sweeper in a scratch checkout of keelson-rib-spi at RIB_REVISION, in a child bun
- * process with a clean environment, to give rib-facts.json. Every repository, project and group
- * a recorded call targets, and every project a group read returned an item of, then has its
- * visibility checked now, and the audit runs last.
+ * written. Every repository, project and group a recorded call targets, and every project a
+ * group read returned an item of, then has its visibility checked now, and the audit runs last.
  * Output goes to fixtures/exec/local/sweep-<date>/, which git ignores until D2 is decided; an
  * output directory that already holds anything is refused, never cleared.
  */
@@ -36,7 +33,7 @@ import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
 import {
@@ -57,7 +54,6 @@ import {
   auditSweep,
   callTargets,
   confidentiality,
-  fenced,
   fenceMessage,
   GITHUB_HOST,
   groupItems,
@@ -74,17 +70,13 @@ import {
   type VisibilityFile,
 } from "./audit-exec-log.js";
 
-export const RIB_REVISION = "59d6895";
 export const META_FILE = "meta.json";
-export const RIB_FACTS_FILE = "rib-facts.json";
-export const ORACLE_FILE = "oracle.json";
 export const SERVICES_FILE = "services.json";
 const GITLAB = "community.opengroup.org";
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 export interface SweepMeta {
   recordedAt: string;
-  ribRevision: string;
   bun: string;
   entries: number;
   emailsScrubbed: number;
@@ -522,16 +514,56 @@ async function publicFleet(check: CheckVisibility): Promise<{
   return { services: KNOWN_SERVICES.filter((s) => !s.repo || seen[s.repo] === "public"), excluded };
 }
 
-/** `gh api --include` prints every response header. Keeps the two lines the sign-in check reads,
- * the status and the scopes, and the body after them; without a whole header block, nothing. */
+const STATUS_LINE = /^HTTP\/[\d.]+ \d{3}\b/;
+const SCOPES_LINE = /^x-oauth-scopes:/i;
+/** A line without its colors and the mark gh's and glab's debug logs put before a header. */
+const headerText = (line: string) => stripVTControlCharacters(line).replace(/^[<>] ?/, "");
+
+/** `gh api --include` prints every response header, once for each page it reads. Keeps the two
+ * lines the sign-in check reads, the status and the scopes, of every header block, and the
+ * bodies; without a whole header block first, nothing. */
 function signinHeaders(stdout: string): string {
-  const block = /^(HTTP\/\S+ \d{3}\b[^\r\n]*\r?\n)((?:[^\r\n]+\r?\n)*)(?=\r?\n)/.exec(stdout);
-  if (!block) return "";
-  const [head, status = "", headers = ""] = block;
-  const scopes = headers
-    .split(/(?<=\n)/)
-    .filter((line) => /^x-oauth-scopes:/i.test(stripVTControlCharacters(line)));
-  return status + scopes.join("") + stdout.slice(head.length);
+  if (!/^HTTP\/\S+ \d{3}\b[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n/.test(stdout)) return "";
+  let headers = false;
+  let kept = "";
+  for (const line of stdout.split(/(?<=\n)/)) {
+    if (headers) {
+      headers = line.trim() !== "";
+      if (!headers || SCOPES_LINE.test(headerText(line))) kept += line;
+      continue;
+    }
+    // A page's headers can follow the last page's body on its line; JSON text would close a quote.
+    headers = /(?:^HTTP\/|HTTP\/[\d.]+ \d{3}\b[^"\r\n]*\r?\n?$)/.test(line);
+    kept += line;
+  }
+  return kept;
+}
+
+/** GH_DEBUG or DEBUG=api has a CLI log its requests on stderr, headers and bodies included. Such
+ * text keeps only each answer's status and scopes and the CLI's own error lines. */
+function withoutHttpLog(text: string): string {
+  const lines = text.split(/(?<=\n)/);
+  const logged = lines.some((line) => {
+    const plain = stripVTControlCharacters(line);
+    return /^[<>] /.test(plain) || STATUS_LINE.test(plain);
+  });
+  if (!logged) return text;
+  return lines
+    .filter((line) => {
+      const plain = headerText(line);
+      return STATUS_LINE.test(plain) || SCOPES_LINE.test(plain) || /^(?:gh|glab): /.test(plain);
+    })
+    .join("");
+}
+
+/** `gh api user` answers with the operator's whole profile; the sweep reads the login alone. */
+function loginOnly(stdout: string): string {
+  try {
+    const { login } = JSON.parse(stdout) as { login?: unknown };
+    return JSON.stringify({ login });
+  } catch {
+    return "";
+  }
 }
 
 /** Makes the output directory, refusing one that already holds anything: a recording never
@@ -587,6 +619,10 @@ export async function recordSweep(options: RecordOptions): Promise<{
       const entry = JSON.parse(jsonl) as ExecLogEntry;
       if (entry.cmd === "gh" && entry.args.includes("--include"))
         entry.stdout = signinHeaders(entry.stdout);
+      if (entry.cmd === "gh" && entry.args.join(" ") === "api user")
+        entry.stdout = loginOnly(entry.stdout);
+      entry.stderr = withoutHttpLog(entry.stderr);
+      if (entry.error !== undefined) entry.error = withoutHttpLog(entry.error);
       const line = JSON.stringify(entry);
       const emails = scrubEmails(line);
       if (emails !== line) counts.emails++;
@@ -614,7 +650,6 @@ export async function recordSweep(options: RecordOptions): Promise<{
   const entries = lines.map((line) => JSON.parse(line) as ExecLogEntry);
   const meta: SweepMeta = {
     recordedAt: now.toISOString(),
-    ribRevision: RIB_REVISION,
     bun: options.bun,
     entries: entries.length,
     emailsScrubbed: counts.emails,
@@ -629,7 +664,7 @@ export async function recordSweep(options: RecordOptions): Promise<{
   return { meta, ctx, facts: sweeper.facts };
 }
 
-async function record(out: string, rib: string): Promise<void> {
+async function record(out: string): Promise<void> {
   const now = new Date(Math.floor(Date.now() / 1000) * 1000);
   const appData = mkdtempSync(join(tmpdir(), "spi-code-record-"));
   try {
@@ -656,298 +691,14 @@ async function record(out: string, rib: string): Promise<void> {
   } finally {
     rmSync(appData, { recursive: true, force: true });
   }
-  oracle(out, rib);
   writeJson(join(out, VISIBILITY_FILE), await checkVisibility(out, now));
   const result = auditSweep(out);
   console.log(report(out, result));
   if (result.findings.length) process.exitCode = 1;
 }
 
-function oracle(out: string, rib: string): void {
-  const revision = execFileSync("git", ["-C", rib, "rev-parse", "HEAD"], {
-    encoding: "utf8",
-  }).trim();
-  if (!revision.startsWith(RIB_REVISION))
-    throw new Error(`${rib} is at ${revision}, not ${RIB_REVISION}`);
-  if (execFileSync("git", ["-C", rib, "status", "--porcelain"], { encoding: "utf8" }).trim())
-    throw new Error(`${rib} has local changes`);
-  const temporary = mkdtempSync(join(tmpdir(), "spi-code-rib-record-"));
-  try {
-    const env = { ...process.env };
-    for (const key of Object.keys(env)) {
-      if (key.startsWith("RIB_SPI_") || key.startsWith("KEELSON_")) delete env[key];
-    }
-    execFileSync("bun", [fileURLToPath(import.meta.url), "--oracle", rib, out], {
-      cwd: out,
-      stdio: "inherit",
-      env: { ...env, KEELSON_HOME: join(temporary, "home"), TZ: "UTC" },
-    });
-  } finally {
-    rmSync(temporary, { recursive: true, force: true });
-  }
-}
-
-const RUNS_WRAPPER = /^\{total: \.total_count, (\w+): (.*)\}$/s;
-const QUERY_ADDITIONS = [
-  /spicodeBudget:rateLimit\{costremainingresetAt\}/g,
-  /rateLimit\{costremainingresetAt\}/g,
-  /pageInfo\{hasNextPage(?:endCursor)?\}/g,
-  /totalCount/g,
-  /merged:<=\d{4}-\d{2}-\d{2}/g,
-];
-const PATH = /^(?:repos|projects)\//;
-const VARIABLES = /\/actions\/variables\?/;
-const NO_COMMITS = ", commits: []}";
-const TOTAL_COMMITS = "total_commits, ";
-
-function pathOf(args: readonly string[]): string | undefined {
-  return args.find((arg) => PATH.test(arg));
-}
-
-function perPage(args: readonly string[]): number | undefined {
-  const value = /[?&]per_page=(\d+)/.exec(pathOf(args) ?? "")?.[1];
-  return value === undefined ? undefined : Number(value);
-}
-
-/** One call as either side asks it, with core's changes since the rib taken out, so both
- * sides key the same read the same way. Each rule names a read that returns the same data:
- * - GraphQL: the budget alias core adds to every GitHub query and the rib's own rateLimit
- *   (both read the same rateLimit object), the page and total fields core reads to mark a
- *   cut connection, and the merged-before bound that ends a ledger window today.
- * - REST lists: page size, `page=1`, `--paginate` and the `{total, <list>}` jq core uses to
- *   page; the rib reads the first page of the same list (ribStdout cuts it to the rib's size).
- * - Run jobs: core names the run's attempt, the rib's default filter is its latest attempt.
- * - Repository variables: core reads them whole, the rib selects two (ribStdout selects them).
- * - Compare: the rib asks an empty `commits` it never reads; core leaves it out. Core pages a
- *   full compare and reads `total_commits` to know when to stop; when one page holds every
- *   commit, it is the rib's unpaged compare (ribStdout refuses a longer one).
- * Later pages and core-only reads stay unused: they carry nothing the rib asks for. */
-export function canonicalCall(cmd: string, args: readonly string[], stdin?: string | null): string {
-  const out: string[] = [];
-  const variables = VARIABLES.test(pathOf(args) ?? "");
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i] as string;
-    if (arg === "--paginate") continue;
-    if (arg === "--jq" && variables) {
-      i++;
-      continue;
-    }
-    if (arg.startsWith("query=")) {
-      let query = arg.slice("query=".length).replace(/\s+/g, "");
-      for (const addition of QUERY_ADDITIONS) query = query.replace(addition, "");
-      out.push(`query=${query}`);
-      continue;
-    }
-    if (PATH.test(arg)) {
-      out.push(
-        arg
-          .replace(/\/attempts\/\d+\/jobs\?/, "/jobs?")
-          .replace(/([?&])(?:per_page=\d+|page=1)(?=&|$)/g, "$1")
-          .replace(/&{2,}/g, "&")
-          .replace(/\?&/, "?")
-          .replace(/[?&]$/, ""),
-      );
-      continue;
-    }
-    if (args[i - 1] === "--jq") {
-      const wrapped = RUNS_WRAPPER.exec(arg);
-      let jq = wrapped ? (wrapped[2] as string) : arg;
-      if (jq.endsWith(NO_COMMITS)) jq = `${jq.slice(0, -NO_COMMITS.length)}}`;
-      jq = jq.replace(TOTAL_COMMITS, "");
-      if (args.includes("--paginate") && !jq.startsWith("[")) jq = `[${jq}]`;
-      out.push(jq);
-      continue;
-    }
-    out.push(arg);
-  }
-  return JSON.stringify([cmd, out, stdin ?? null]);
-}
-
-/** The recorded output as the rib would have read it for its own form of the call. */
-export function ribStdout(entry: ExecLogEntry, ribArgs: readonly string[]): string {
-  if (entry.cmd !== "gh") return entry.stdout;
-  const jq = entry.args.includes("--jq") ? entry.args[entry.args.indexOf("--jq") + 1] : undefined;
-  if (entry.args.some((arg) => arg.startsWith("query="))) return ribGraphql(entry.stdout, ribArgs);
-  if (VARIABLES.test(pathOf(entry.args) ?? "")) {
-    const body = JSON.parse(entry.stdout) as { variables: { name: string; value: string }[] };
-    return JSON.stringify(
-      body.variables
-        .filter((v) => v.name === "UPSTREAM_REPO_URL" || v.name === "SYNC_MODE")
-        .map(({ name, value }) => ({ name, value })),
-    );
-  }
-  if (jq?.includes(TOTAL_COMMITS) && !ribArgs.some((arg) => arg.includes(TOTAL_COMMITS))) {
-    const body = JSON.parse(entry.stdout) as { total_commits: number; commits: unknown[] };
-    if (body.total_commits > body.commits.length)
-      throw new Error(
-        `${pathOf(entry.args)}: core read ${body.commits.length} of ${body.total_commits} commits`,
-      );
-    const { total_commits: _total, ...rest } = body;
-    return JSON.stringify(rest);
-  }
-  if (ribArgs.includes("--paginate")) return entry.stdout;
-  let data: unknown;
-  if (entry.args.includes("--paginate")) {
-    data = entry.stdout
-      .split("\n")
-      .filter((line) => line.trim())
-      .flatMap((line) => {
-        const page = JSON.parse(line) as unknown;
-        return jq?.startsWith("[") ? (page as unknown[]) : [page];
-      });
-  } else {
-    const wrapped = jq === undefined ? null : RUNS_WRAPPER.exec(jq);
-    if (!wrapped && !ribArgs.some((arg) => arg.endsWith(NO_COMMITS))) return entry.stdout;
-    data = JSON.parse(entry.stdout) as unknown;
-    if (wrapped) data = (data as Record<string, unknown>)[wrapped[1] as string];
-    if (ribArgs.some((arg) => arg.endsWith(NO_COMMITS)))
-      data = { ...(data as object), commits: [] };
-  }
-  if (Array.isArray(data)) {
-    const ribSize = perPage(ribArgs) ?? 30;
-    const coreSize = perPage(entry.args) ?? 30;
-    // A complete core read is longer than one rib page only when core asked bigger pages.
-    if (data.length > ribSize) {
-      if (coreSize < ribSize && !entry.args.includes("--paginate"))
-        throw new Error(`${pathOf(entry.args)}: core page is smaller than the rib's`);
-      data = data.slice(0, ribSize);
-    }
-  }
-  return JSON.stringify(data);
-}
-
-function ribGraphql(stdout: string, ribArgs: readonly string[]): string {
-  try {
-    const body = JSON.parse(stdout) as { data?: Record<string, unknown> };
-    if (!body.data || !("spicodeBudget" in body.data)) return stdout;
-    const asksRate = ribArgs.some(
-      (arg) => arg.startsWith("query=") && /\brateLimit\s*\{/.test(arg),
-    );
-    if (asksRate && !("rateLimit" in body.data)) body.data.rateLimit = body.data.spicodeBudget;
-    delete body.data.spicodeBudget;
-    return JSON.stringify(body);
-  } catch {
-    return stdout;
-  }
-}
-
-type RibResult<T> =
-  | { ok: true; data: T; exitCode?: number | null }
-  | { ok: false; error: string; code: number | null };
-
-// Calls are matched by what they ask, first in first out: the rib reads areas concurrently.
-async function replayRib(rib: string, out: string): Promise<void> {
-  const meta = JSON.parse(readFileSync(join(out, META_FILE), "utf8")) as SweepMeta;
-  const entries = readFileSync(join(out, LOG_FILE), "utf8")
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as ExecLogEntry);
-  const queues = new Map<string, number[]>();
-  entries.forEach((entry, index) => {
-    const key = canonicalCall(entry.cmd, entry.args, entry.stdin);
-    queues.set(key, [...(queues.get(key) ?? []), index]);
-  });
-  const used = new Set<number>();
-  const served = new Map<string, number>();
-  const missing: string[] = [];
-  let repeated = 0;
-  function runText(
-    cmd: string,
-    args: string[],
-    opts: { acceptNonZeroExit?: boolean } = {},
-  ): RibResult<string> {
-    const key = canonicalCall(cmd, args);
-    let index = queues.get(key)?.shift();
-    // Both sides cache some reads per sweep and fill the cache from a pool, so how often a
-    // read repeats depends on timing; a repeat at the same fixed instant returns the same data.
-    if (index === undefined && served.has(key)) {
-      index = served.get(key);
-      repeated++;
-    }
-    if (index === undefined) {
-      missing.push(`${cmd} ${JSON.stringify(args)}`.slice(0, 400));
-      return { ok: false, error: `${cmd} not recorded`, code: null };
-    }
-    used.add(index);
-    served.set(key, index);
-    const entry = entries[index] as ExecLogEntry;
-    if (entry.error !== undefined) return { ok: false, error: entry.error, code: entry.exit };
-    const stdout = ribStdout(entry, args);
-    if (entry.exit !== 0) {
-      if (opts.acceptNonZeroExit && entry.exit !== null)
-        return { ok: true, data: stdout, exitCode: entry.exit };
-      const reason = entry.stderr
-        .split("\n")
-        .map((line) => line.trim())
-        .find((line) => line.length > 0);
-      return { ok: false, error: (reason ?? `exit ${entry.exit}`).slice(0, 200), code: entry.exit };
-    }
-    return { ok: true, data: stdout, exitCode: 0 };
-  }
-  const exec = {
-    runText: async (cmd: string, args: string[], opts?: { acceptNonZeroExit?: boolean }) =>
-      runText(cmd, args, opts),
-    runJSON: async <T>(
-      cmd: string,
-      args: string[],
-      opts?: { acceptNonZeroExit?: boolean },
-    ): Promise<RibResult<T>> => {
-      const result = runText(cmd, args, opts);
-      if (!result.ok) return result;
-      const start = [...result.data].findIndex((ch) => ch === "{" || ch === "[");
-      if (start < 0) return { ok: false, error: "no JSON found in output", code: null };
-      try {
-        return {
-          ok: true,
-          data: JSON.parse(result.data.slice(start)) as T,
-          exitCode: result.exitCode ?? null,
-        };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return { ok: false, error: `invalid JSON: ${message}`.slice(0, 200), code: null };
-      }
-    },
-  };
-  const { Sweeper } = await import(pathToFileURL(join(rib, "src/sweep.ts")).href);
-  const { Store } = await import(pathToFileURL(join(rib, "src/store.ts")).href);
-  const now = new Date(meta.recordedAt);
-  const sweeper = new Sweeper({
-    exec,
-    store: new Store(undefined),
-    onChange() {},
-    now: () => now,
-    fleetFiles: meta.fleetFiles,
-  });
-  await sweeper.sweep({ force: true });
-  writeJson(join(out, RIB_FACTS_FILE), sweeper.facts);
-  // A fenced call read nothing; listing it would name the repository it refused.
-  const refused = entries.filter((entry, index) => !used.has(index) && fenced(entry)).length;
-  const unused = entries.flatMap((entry, index) =>
-    used.has(index) || fenced(entry) ? [] : [`${entry.cmd} ${entry.args.join(" ")}`.slice(0, 200)],
-  );
-  writeJson(join(out, ORACLE_FILE), {
-    ribRevision: RIB_REVISION,
-    used: used.size,
-    repeated,
-    unused,
-    fenced: refused,
-    missing,
-  });
-  console.log(
-    `rib oracle: ${used.size} of ${entries.length} recorded calls used, ` +
-      `${repeated} repeated, ${unused.length} unused, ${refused} fenced and unused, ${missing.length} not recorded`,
-  );
-}
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   isolateFromProxies();
-  if (process.argv[2] === "--oracle") {
-    const [rib, out] = process.argv.slice(3);
-    if (!rib || !out) throw new Error("usage: --oracle <rib checkout> <sweep directory>");
-    await replayRib(resolve(rib), resolve(out));
-  } else {
-    const date = new Date().toISOString().slice(0, 10);
-    const out = resolve(option("--out") ?? join(root, "fixtures/exec/local", `sweep-${date}`));
-    await record(out, resolve(option("--rib") ?? "/tmp/rib-record"));
-  }
+  const date = new Date().toISOString().slice(0, 10);
+  await record(resolve(option("--out") ?? join(root, "fixtures/exec/local", `sweep-${date}`)));
 }
