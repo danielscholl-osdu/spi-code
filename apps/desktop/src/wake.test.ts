@@ -197,6 +197,7 @@ it("clears the pending timer on suspend and on dispose", () => {
   vi.advanceTimersByTime(WAKE_DELAY_MS);
   expect(request).not.toHaveBeenCalled();
   power.emit("unlock-screen");
+  expect(vi.getTimerCount()).toBe(1);
   sweep.dispose();
   expect(vi.getTimerCount()).toBe(0);
   expect(power.listenerCount("resume")).toBe(0);
