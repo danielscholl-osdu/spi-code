@@ -18,6 +18,8 @@ export interface ForkMember {
 
 const isPort = ({ ids }: TodayMember) => ids.some((id) => id.startsWith("port:"));
 
+export const isAlert = ({ id }: { id: string }) => id.startsWith("security:");
+
 /** A fork's part of Today: its own members, its dispatch, and what one fleet count names it in; less what the page reads finished. */
 export function forkMembers(
   lines: readonly TodayLine[], fork: string, { heldFrom }: Pick<ForkEvidence, "heldFrom">,

@@ -25,7 +25,7 @@ import { linkKind } from "./move.js";
 import { gateOf } from "./pr-gate.js";
 import { rolloutVisual } from "./place-visuals.js";
 import { failedRead, forkEvidence } from "./service/evidence.js";
-import { forkMembers, statusSums } from "./service/members.js";
+import { forkMembers, isAlert, statusSums } from "./service/members.js";
 import type { TodayPile } from "./today-summary.js";
 
 const VERSION = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
@@ -365,11 +365,15 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
     const { pulls: complete, runs: runsRead, upstream: upstreamRead } = sources;
     const evidence = forkEvidence(input, line, sources);
     const rows = overviewOf(input, line, flights);
-    const { blocked, waiting } = statusSums(forkMembers(input.lines, id, evidence));
+    const members = forkMembers(input.lines, id, evidence);
+    const { blocked, waiting } = statusSums(members);
     const mark: ServiceHome["mark"] = blocked + waiting > 0
       ? { kind: "count", count: blocked + waiting, tone: blocked > 0 ? "error" : "warning" }
       : { kind: evidence.gaps.length > 0 ? "unread" : "check" };
-    const forks = rows.some(({ section }) => section === "blocked" || section === "waiting") ? "count"
+    // An alert row shows neither the other forks that share it nor that its list was held.
+    const alerts = statusSums(members.filter(isAlert));
+    const works = rows.some((row) => !isAlert(row) && (row.section === "blocked" || row.section === "waiting"));
+    const forks = works || alerts.blocked + alerts.waiting > 0 ? "count"
       : evidence.forksRead ? "check" : "unread";
     const slot = slots.find((candidate) => candidate.service === id);
     const template = !slot || slot.state === "unknown" ? "unknown" : slot.state === "done" ? "current" : "behind";
