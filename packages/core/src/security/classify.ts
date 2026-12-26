@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import type { SecurityCount, SecurityLaneId, SecurityList, SecurityUnread } from "@spi-code/contracts";
-import { readOf } from "../brief/read-of.js";
 import { closedFix, groupOf, NO_FILE } from "../brief/service-security.js";
 import type { CoreContext } from "../context.js";
 import type {
@@ -14,6 +13,7 @@ import type {
   Severity,
 } from "../facts.js";
 import type { Model } from "../model/index.js";
+import { alertLists, openAlerts, readNow } from "../model/read-freshness.js";
 import { type DependencyPr, forkPaths, ownerOf, type Paths } from "../model/repos.js";
 import type { SweepReads } from "../sweep/index.js";
 
@@ -52,7 +52,10 @@ export interface SecurityRepository {
   repo: string;
   program: boolean;
   url: string;
+  /** Whether each list was read whole this sweep. */
   read: Readonly<Record<SecurityList, boolean>>;
+  /** Whether each list's alerts are this sweep's, though more may be open. */
+  part: Readonly<Record<SecurityList, boolean>>;
   /** Open Dependabot PRs. */
   openPrs: readonly DependencyPr[];
 }
@@ -63,6 +66,8 @@ export interface SecurityInput {
   alerts: readonly SecurityAlert[];
   repositories: readonly SecurityRepository[];
   unread: readonly SecurityUnread[];
+  /** Whether any list was read this sweep: whole, or in part with alerts to show. */
+  current: boolean;
   totals: Readonly<Record<SecurityLaneId, { total: SecurityCount; high: SecurityCount }>>;
 }
 
@@ -138,7 +143,7 @@ function alertsOf(
   return out;
 }
 
-/** Every repository on the page with its alerts classified, and the lists not read this sweep. */
+/** Every repository on the page with its alerts classified, and the lists not read whole this sweep. */
 export function classify(source: SecuritySource): Omit<SecurityInput, "totals"> {
   const { model, facts, reads, context, now } = source;
   const rows = model.repositories.rows;
@@ -146,40 +151,41 @@ export function classify(source: SecuritySource): Omit<SecurityInput, "totals"> 
   const alerts: SecurityAlert[] = [];
   const repositories: SecurityRepository[] = [];
   const unread: SecurityUnread[] = [];
+  let current = false;
   for (const row of ordered) {
     const fork = context.fleet.forks.find((f) => f.repo === row.repo);
     const paths: Paths = fork
       ? forkPaths(fork, facts.radar.data?.filters, facts.template.data?.synced)
       : { owned: [], program: true };
-    const lists = facts.security.data?.[row.repo];
-    const records = reads.security?.filter((r) => r.source === row.repo && r.object === "security");
-    const state = Object.fromEntries(
-      LISTS.map((list) => {
-        const held = lists?.[list] !== undefined;
-        return [list, { held, ...readOf(facts.security, records, () => true, held) }];
-      }),
-    ) as Record<SecurityList, { held: boolean; read: boolean; at?: string }>;
-    alerts.push(...alertsOf(row.name, lists, paths, facts.github.data?.repos[row.repo]?.pastPrs ?? []));
+    const lists = alertLists(row.repo, facts, now, reads);
+    const part = (list: SecurityList) => lists[list].read === "capped";
+    alerts.push(...alertsOf(row.name, openAlerts(lists), paths, facts.github.data?.repos[row.repo]?.pastPrs ?? []));
     repositories.push({
       name: row.name,
       repo: row.repo,
       program: row.group === "program",
       url: row.url,
-      read: { dependabot: state.dependabot.read, code: state.code.read },
+      read: { dependabot: lists.dependabot.read === "complete", code: lists.code.read === "complete" },
+      part: { dependabot: part("dependabot"), code: part("code") },
       openPrs: row.dependabot,
     });
-    const missed = LISTS.filter((list) => !state[list].read);
-    if (missed.length === 0) continue;
-    const [only] = missed;
-    const at = missed.map((list) => state[list].at).find((time) => time !== undefined);
-    const [record] = records ?? [];
-    unread.push({
-      repository: row.name,
-      ...(missed.length === 1 && only ? { list: only } : {}),
-      retained: missed.some((list) => state[list].held),
-      ...(at ? { at } : {}),
-      ...(record ? { record } : {}),
-    });
+    current ||= LISTS.some((list) => lists[list].read === "complete" || (part(list) && !!lists[list].rows?.length));
+    // A list read in part is named apart from one not read, so each entry says one thing of the lists it names.
+    for (const missed of [LISTS.filter(part), LISTS.filter((list) => !readNow(lists[list].read))]) {
+      const [first, second] = missed;
+      if (!first) continue;
+      const { at } = lists[first];
+      const record = second
+        ? reads.security?.find(({ source, object }) => source === row.repo && object === "security")
+        : lists[first].record;
+      unread.push({
+        repository: row.name,
+        ...(second ? {} : { list: first }),
+        retained: missed.some((list) => !part(list) && !!lists[list].rows?.length),
+        ...(at && (!second || lists[second].at === at) ? { at } : {}),
+        ...(record ? { record } : {}),
+      });
+    }
   }
-  return { now, alerts, repositories, unread };
+  return { now, alerts, repositories, unread, current };
 }

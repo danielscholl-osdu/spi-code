@@ -22,6 +22,7 @@ import {
   type ReadRecord,
   type ReleaseBody,
   type ReleaseReads,
+  type RepoAlerts,
   type RepoFact,
   releaseBodyKey,
   runsObservedAt,
@@ -147,10 +148,24 @@ export function withWholeLists(facts: Facts, readAt?: string): Facts {
   const { data: alerts } = facts.security;
   const alertsAt = readAt ?? facts.security.at;
   if (!alertsAt || !alerts) return facts;
-  facts.securitySources = Object.fromEntries(
+  facts.securitySources = alertSources(alerts, () => ({ observedAt: alertsAt }));
+  return facts;
+}
+
+/** Each scanner's list as a sweep writes it, from a combined record's rows: absent is hidden, whole unless said. */
+export const alertSources = (
+  alerts: Record<string, RepoAlerts>,
+  read: (repo: string) => Pick<ReadRecord, "observedAt"> & Partial<ReadRecord>,
+): NonNullable<Facts["securitySources"]> =>
+  Object.fromEntries(
     Object.entries(alerts).map(([repo, { dependabot, code }]) => {
       const source = <T>(object: string, rows: T[] | undefined) => ({
-        read: { ...listRead(repo, "", alertsAt), source: repo, object },
+        read: {
+          source: repo,
+          object,
+          completeness: { kind: "complete" as const },
+          ...read(repo),
+        },
         ...(rows ? { rows } : { hidden: true as const }),
       });
       return [
@@ -162,8 +177,6 @@ export function withWholeLists(facts: Facts, readAt?: string): Facts {
       ];
     }),
   );
-  return facts;
-}
 
 export function fixtureInput(): WatchInput {
   const { now } = json<{ now: string }>(join(fixtureRoot, "render.json"));

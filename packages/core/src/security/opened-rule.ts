@@ -209,7 +209,10 @@ function where(
         first: !retained,
         read: false,
         count: [],
-        files: [retained ? `${LIST_WORD[list]} not read this sweep; those shown are from the last read` : `${LIST_WORD[list]} not read`],
+        files: [
+          repo.part[list] ? `${LIST_WORD[list]} read in part this sweep`
+            : retained ? `${LIST_WORD[list]} not read this sweep; those shown are from the last read` : `${LIST_WORD[list]} not read`,
+        ],
         needs: [],
         alerts: [],
         prs: [],

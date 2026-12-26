@@ -17,6 +17,7 @@ import type {
 } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import reads1116 from "./fixtures/upstream-1116-reads.json";
+import { withAlertSources } from "./harness";
 import { servicePages } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
@@ -53,7 +54,7 @@ type Edit = (entry: Entry) => void;
 
 /** One fork's page on the 16 Nov sweep after an edit. */
 function page(fork: string, ...edits: Edit[]) {
-  const facts = sweep1116Facts();
+  const facts = withAlertSources(sweep1116Facts());
   const found = sweep1116Context.fleet.forks.find(({ id }) => id === fork);
   const repo = found?.repo ?? "";
   const github = facts.github.data?.repos[repo];

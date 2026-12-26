@@ -185,6 +185,76 @@ it("keeps the current Security count partial when another list is retained", () 
   expect(countWords(tabCounts(snapshot, "security"))).toEqual([{ tone: "warn", text: "1+ to do" }]);
 });
 
+/** A critical alert Today draws, open in these forks, with these lists not read. */
+function alert(
+  scanner: "dependabot" | "code",
+  forks: string[],
+  unread: NonNullable<ViewSnapshot["security"]>["unread"],
+) {
+  const snapshot = complete();
+  if (!snapshot.security) throw new Error("The fixture has Security");
+  snapshot.security.unread = unread;
+  const own = line("waiting", ["security"], [{ n: 1, word: "critical" }]);
+  const [member] = own.members;
+  const [fork = ""] = forks;
+  if (!member) throw new Error("The Security line has a member");
+  member.id = `security:${scanner}:sample`;
+  member.fork = forks.length > 1 ? `${forks.length} forks` : fork;
+  snapshot.briefing.lines = [{ ...own, what: "Alert", forks }];
+  return countWords(tabCounts(snapshot, "security")).map(({ text }) => text);
+}
+
+const kept = (repository: string, list?: "dependabot" | "code") => ({
+  repository,
+  retained: true,
+  ...(list ? { list } : {}),
+});
+
+it.each([
+  [
+    "beside a held code list",
+    "dependabot",
+    ["partition"],
+    [kept("partition", "code")],
+    ["1+ to do"],
+  ],
+  [
+    "beside a held Dependabot list",
+    "code",
+    ["partition"],
+    [kept("partition", "dependabot")],
+    ["1+ to do"],
+  ],
+  ["of its own held list", "dependabot", ["partition"], [kept("partition", "dependabot")], []],
+  ["of a repository not read", "code", ["partition"], [kept("partition")], []],
+  [
+    "of a list read in part beside a held one",
+    "dependabot",
+    ["partition"],
+    [{ repository: "partition", list: "dependabot", retained: false }, kept("partition", "code")],
+    ["1+ to do"],
+  ],
+  [
+    "over two forks, both lists held",
+    "dependabot",
+    ["partition", "legal"],
+    [kept("partition", "dependabot"), kept("legal")],
+    [],
+  ],
+  [
+    "over two forks, one list held",
+    "dependabot",
+    ["partition", "legal"],
+    [kept("partition", "dependabot")],
+    ["1+ to do"],
+  ],
+] as const)(
+  "counts an alert by its own scanner's read: %s",
+  (_, scanner, forks, unread, expected) => {
+    expect(alert(scanner, [...forks], [...unread])).toEqual(expected);
+  },
+);
+
 it("gives a multi-home line no number and marks each tab it touches unknown", () => {
   const snapshot = complete();
   snapshot.briefing.lines = [

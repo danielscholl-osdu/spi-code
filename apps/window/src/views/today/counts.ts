@@ -108,11 +108,22 @@ export function tabCounts(snapshot: ViewSnapshot, tab: Exclude<TodayTab, "forks"
   const home = TAB_HOME[tab as keyof typeof TAB_HOME];
   const matching: TodayLine[] = [];
   const partial = new Set<CountSection>();
-  const retainedSecurity = new Set(
-    snapshot.security?.unread
-      .filter(({ retained }) => retained)
-      .map(({ repository }) => repository) ?? [],
-  );
+  const { security } = snapshot;
+  /** Whether an action's own scanner was read, whole or in part, on a fork it is open in. */
+  const provedAlert = (line: TodayLine, { id, fork }: TodayLine["members"][number]) => {
+    const scanner = /^security:(dependabot|code):/.exec(id)?.[1];
+    const forks = line.members.length === 1 ? (line.forks ?? [fork]) : [fork];
+    return (
+      security?.read === true &&
+      forks.some(
+        (name) =>
+          !security.unread.some(
+            ({ repository, list, retained }) =>
+              retained && repository === name && (!list || !scanner || list === scanner),
+          ),
+      )
+    );
+  };
   if (home) {
     for (const line of snapshot.briefing.lines ?? []) {
       const homes = new Set(line.members.map(({ home: memberHome }) => memberHome));
@@ -123,9 +134,7 @@ export function tabCounts(snapshot: ViewSnapshot, tab: Exclude<TodayTab, "forks"
       }
       let proved = line;
       if (home === "security") {
-        const members = line.members.filter(
-          ({ fork }) => snapshot.security?.read === true && !retainedSecurity.has(fork),
-        );
+        const members = line.members.filter((member) => provedAlert(line, member));
         if (members.length !== line.members.length) partial.add(line.section);
         if (members.length === 0) continue;
         if (members.length !== line.members.length) {

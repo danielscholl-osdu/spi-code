@@ -72,6 +72,15 @@ export function withWholeLists(facts: Facts, at = facts.github.at): Facts {
         ];
       }),
   );
+  return withAlertSources(facts, at);
+}
+
+/** Each scanner's list as a sweep writes it, from the combined rows the facts hold now: absent is hidden, whole unless said. */
+export function withAlertSources(
+  facts: Facts,
+  at = "",
+  read: (repo: string) => Partial<ReadRecord> = () => ({}),
+): Facts {
   facts.securitySources = Object.fromEntries(
     Object.entries(facts.security.data ?? {}).map(([repo, { dependabot, code }]) => {
       const source = <T>(object: string, rows: T[] | undefined) => ({
@@ -80,6 +89,7 @@ export function withWholeLists(facts: Facts, at = facts.github.at): Facts {
           object,
           observedAt: facts.security.at ?? at,
           completeness: { kind: "complete" as const },
+          ...read(repo),
         },
         ...(rows ? { rows } : { hidden: true as const }),
       });

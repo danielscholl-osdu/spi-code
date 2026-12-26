@@ -7,6 +7,7 @@ import type { CoreContext } from "../../context.js";
 import type { Facts, ForkRuns, RepoAlerts } from "../../facts.js";
 import type { Model } from "../../model/index.js";
 import type { LineModel } from "../../model/lines.js";
+import { openAlerts } from "../../model/read-freshness.js";
 import type { Forming } from "../../model/releases.js";
 import type { QueueItem } from "../../model/queue.js";
 import type { UpFork } from "../../model/upstream.js";
@@ -63,7 +64,7 @@ export type ViewInput = Pick<Source, "model" | "facts" | "reads" | "now" | "flee
   sources: ReturnType<typeof forkReads>;
   evidence: ForkEvidence;
   requests: Requests;
-  alerts: RepoAlerts | undefined;
+  alerts: RepoAlerts;
   /** The fork on the Upstream place, its part of the place's one classification, and that whole. */
   place: ReturnType<typeof classifyUpstream>;
   at: UpstreamFork;
@@ -113,7 +114,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       fork, line, upFork, home, queue: model.queue.items,
       runs: facts.runs.data?.[repo], schedule: model.upstream.schedule.upstream, target: model.rollout?.target.sha,
       place, at, changes, syncs, waits,
-      sources, evidence, requests, alerts: facts.security.data?.[repo],
+      sources, evidence, requests, alerts: openAlerts(evidence.alerts),
       templateRunning: source.moving.some((row) => row.place === "engineering" && !row.at && row.fork === fork),
       shown: new Set([...members, ...flights].flatMap(({ member }) => member?.primary?.url ?? [])),
     };

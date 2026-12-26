@@ -3,7 +3,7 @@
 
 import { SECURITY_EVERY_MS, SWEEP_MS } from "../config.js";
 import type { ReadRecord } from "../evidence/index.js";
-import type { AlertSource, Facts, RepoAlerts } from "../facts.js";
+import type { AlertSource, CodeAlertFact, DependencyAlertFact, Facts, RepoAlerts } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
 
 export function inFlightReadFresh(
@@ -73,21 +73,45 @@ export type OpenReads = Readonly<Record<OpenList, OpenRead>>;
 export const mayBeNone = (reads: OpenReads, ...lists: readonly OpenList[]): boolean =>
   lists.every((list) => reads[list] === "complete");
 
-/** A repository's alerts by scanner, each with its own read; rows held with none still show, and prove nothing of the rest. */
-export function alertLists(
-  repo: string, facts: Pick<Facts, "security" | "securitySources" | "sweep">, now: Date,
-): { rows: RepoAlerts; reads: Pick<OpenReads, "dependabot" | "code"> } {
-  const own = facts.securitySources?.[repo];
-  const of = (source: AlertSource<unknown> | undefined): OpenRead => {
-    if (!source) return "unread";
-    if (source.hidden) return "hidden";
-    if (!source.rows) return "unread";
-    if (source.read.failure !== undefined) return source.read.retainedFrom ? "retained" : "capped";
-    if (old(source.read, SECURITY_EVERY_MS, facts, now)) return "retained";
-    return source.read.completeness.kind === "complete" ? "complete" : "capped";
-  };
-  const reads = { dependabot: of(own?.dependabot), code: of(own?.code) };
-  if (!own) return { rows: facts.security.data?.[repo] ?? {}, reads };
-  const [dependabot, code] = [own.dependabot.rows, own.code.rows];
-  return { rows: { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) }, reads };
+/** One scanner's list in one repository: its open alerts, how they were read, and when, for rows kept from an earlier read. */
+export interface AlertList<T> {
+  read: OpenRead;
+  rows?: T[];
+  record?: ReadRecord;
+  at?: string;
 }
+
+export interface AlertLists {
+  dependabot: AlertList<DependencyAlertFact>;
+  code: AlertList<CodeAlertFact>;
+}
+
+/** Whether a list's rows are this sweep's, whole or in part; rows held in any other state are an earlier read's. */
+export const readNow = (read: OpenRead): boolean => read === "complete" || read === "capped";
+
+/** A repository's alert lists, each by its own read; a store with none holds the combined rows as history. */
+export function alertLists(
+  repo: string, facts: Pick<Facts, "security" | "securitySources" | "sweep">, now: Date, reads?: SweepReads,
+): AlertLists {
+  const own = facts.securitySources?.[repo];
+  if (!own) {
+    const held = facts.security.data?.[repo];
+    const record = reads?.security?.find(({ source, object }) => source === repo && object === "security");
+    const at = record ? record.retainedFrom ?? (record.failure === undefined ? record.observedAt : undefined) : facts.security.at;
+    const history = <T>(rows: T[] | undefined): AlertList<T> =>
+      ({ read: "unread", ...(record ? { record } : {}), ...(rows ? { rows, ...(at ? { at } : {}) } : {}) });
+    return { dependabot: history(held?.dependabot), code: history(held?.code) };
+  }
+  const list = <T>({ read: record, hidden, rows }: AlertSource<T>): AlertList<T> => {
+    if (hidden || !rows) return { read: hidden ? "hidden" : "unread", record };
+    const kept = record.retainedFrom ?? (old(record, SECURITY_EVERY_MS, facts, now) ? record.observedAt : undefined);
+    if (kept) return { read: "retained", rows, record, at: kept };
+    return { read: record.failure === undefined && record.completeness.kind === "complete" ? "complete" : "capped", rows, record };
+  };
+  return { dependabot: list(own.dependabot), code: list(own.code) };
+}
+
+/** The alerts to draw from a repository's lists, whatever their read. */
+export const openAlerts = ({ dependabot, code }: AlertLists): RepoAlerts => ({
+  ...(dependabot.rows ? { dependabot: dependabot.rows } : {}), ...(code.rows ? { code: code.rows } : {}),
+});

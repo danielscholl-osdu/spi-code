@@ -14,6 +14,7 @@ import type {
 } from "../src/facts";
 import { factsSchema } from "../src/facts-schema";
 import type { SweepReads } from "../src/sweep/index";
+import { withAlertSources } from "./harness";
 import { servicePages } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
@@ -82,7 +83,7 @@ function withAlerts(alerts: Alerts, pastPrs?: PastPrFact[]): Facts {
   if (!facts.security.data || !github) throw new Error("Search facts missing");
   facts.security.data[repoOf("search")] = alerts;
   if (pastPrs) github.pastPrs = pastPrs;
-  return facts;
+  return withAlertSources(facts);
 }
 
 function viewOf(facts: Facts, fork = "search", reads: SweepReads = {}) {
@@ -104,7 +105,7 @@ const line = ({ part, what, notes = [], closed: shut = [], status, link, held }:
     [...notes, ...shut.map(({ label }) => ({ text: `(${label})` }))]
       .map(({ text }) => text)
       .join(" · "),
-    `${status[0]?.count.n} ${status[0]?.word}`,
+    `${status[0]?.count.n}${status[0]?.count.atLeast ? "+" : ""} ${status[0]?.word}`,
     link?.label,
   ]
     .filter(Boolean)
@@ -139,7 +140,7 @@ const items = (row: ServiceRow | undefined) =>
   );
 
 test("16 Nov: legal's mixed Guava group opens to each, and partition's #77 opens to its rule and path beside PR #115", () => {
-  const legal = page(sweep1116Facts(), "legal");
+  const legal = page(withAlertSources(sweep1116Facts()), "legal");
   expect(legal.chip).toEqual({ open: { n: 3, atLeast: false } });
   expect(lines(legal)).toEqual([
     "Shipped SPI code",
@@ -158,7 +159,7 @@ test("16 Nov: legal's mixed Guava group opens to each, and partition's #77 opens
     `Dependabot #2 | Low · ${manifest} | 2026-09-17`,
   ]);
   const bump = rowOf(
-    page(sweep1116Facts(), "partition"),
+    page(withAlertSources(sweep1116Facts()), "partition"),
     "tests:dep:org.apache.httpcomponents.client5:httpclient5",
   );
   expect(bump?.closed?.map(({ url }) => url)).toEqual([
@@ -321,7 +322,10 @@ test("alerts share an Advisory heading only under one GHSA, and each of several 
   ]);
   expect(group("")).toEqual([same.summary, `Advisory | ${same.summary}`, "Path | pom.xml"]);
 
-  const cryptography = rowOf(page(sweep1116Facts(), "crs-catalog"), "tests:dep:cryptography");
+  const cryptography = rowOf(
+    page(withAlertSources(sweep1116Facts()), "crs-catalog"),
+    "tests:dep:cryptography",
+  );
   const own = said(cryptography).filter((text) => text?.includes("Vulnerable OpenSSL included in"));
   expect(own.map((text) => text?.split(" | ").at(-1)?.split(" · ").at(-1)).sort()).toEqual([
     "GHSA-537c-gmf6-5ccf",
@@ -444,7 +448,41 @@ const DEP_SPI =
 const DEP_UP = "High | guava → 2.0.0 | Advisory 1 · search-core/pom.xml | 1 open | Dependabot #1";
 const CODE_UP = "High | Rule java/csrf | search-core · A.java | 1 open | CodeQL #3";
 const DEP_HELD = "  Dependabot alerts not read 22:14";
+const cut = {
+  ...read,
+  completeness: { kind: "cut" as const, reason: "malformed alerts", read: 2, total: 3 },
+};
 test.each([
+  [
+    "Dependabot read now with a malformed row",
+    apart({ read: cut, rows: DEP }, { read, rows: [] }),
+    { n: 2, atLeast: true },
+    [
+      "Shipped SPI code",
+      `  ${DEP_SPI.replace("1 open", "1+ open")}`,
+      "Shipped upstream code",
+      `  ${DEP_UP.replace("1 open", "1+ open")}`,
+    ],
+  ],
+  [
+    "Dependabot older than two reads",
+    apart({ read: { ...read, observedAt: KEPT }, rows: DEP }, { read, rows: [] }),
+    { n: 0, atLeast: true },
+    [
+      "Shipped SPI code",
+      DEP_HELD,
+      `  ~${DEP_SPI}`,
+      "Shipped upstream code",
+      DEP_HELD,
+      `  ~${DEP_UP}`,
+    ],
+  ],
+  [
+    "no alert of a partial list could be read",
+    apart({ read: cut, rows: [] }, { read, rows: [] }),
+    { n: 0, atLeast: true },
+    ["Dependabot alerts △ search's Dependabot alerts"],
+  ],
   [
     "Dependabot failed with rows kept",
     apart({ ...failed, rows: DEP }, { read, rows: CODE }),
@@ -494,8 +532,25 @@ const CRITICAL = [
 ];
 const lost = { ...failed, rows: CODE };
 test.each([
-  ["code scanning failed", CRITICAL, { read, rows: CRITICAL }, lost, 1, "warn", [true]],
-  ["code scanning failed, the alert new", [], { read, rows: CRITICAL }, lost, 1, "warn", [true]],
+  [
+    "read now in part, code scanning failed",
+    [],
+    { read: cut, rows: CRITICAL },
+    lost,
+    1,
+    "warn",
+    [undefined],
+  ],
+  ["code scanning failed", CRITICAL, { read, rows: CRITICAL }, lost, 1, "warn", [undefined]],
+  [
+    "code scanning failed, the alert new",
+    [],
+    { read, rows: CRITICAL },
+    lost,
+    1,
+    "warn",
+    [undefined],
+  ],
   [
     "its own list failed",
     CRITICAL,
@@ -513,9 +568,29 @@ test.each([
     const view = viewOf(facts, "search", { security: [{ ...failed.read, object: "security" }] });
     expect(view.security?.chip).toEqual({ open: { n, atLeast: true }, ...(tone ? { tone } : {}) });
     const rows = view.overview.sections.flatMap((section) => section.rows);
-    expect(rows.filter(({ icon }) => icon === "shield").map(({ held }) => held)).toEqual(overview);
+    const alerts = rows.filter(({ icon }) => icon === "shield");
+    expect(alerts.map(({ held }) => held)).toEqual(overview);
+    expect(alerts.map(items)).toEqual([["Rule | GHSA-1", "Path | provider/search-azure/pom.xml"]]);
+    expect(view.chips.todo.atLeast).toBe(true);
+    const [held] = view.overview.sections.flatMap((section) => section.held ?? []);
+    expect(held).toEqual(
+      overview[0] ? { text: "Dependabot alerts not read", at: KEPT } : undefined,
+    );
   },
 );
+
+test("a fork's mark counts a fresh critical beside a failed list, and never says all read while one failed", () => {
+  const mark = (dependabot: Source<DependencyAlertFact>, scanning: Source<CodeAlertFact>) => {
+    const facts = apart(dependabot, scanning);
+    const now = SWEEP_1116_NOW;
+    const { homes } = servicePages(facts, {}, now, sweep1116Context);
+    return homes.get("search")?.mark;
+  };
+  const count = (own: ReturnType<typeof mark>) => (own?.kind === "count" ? own.count : 0);
+  const none = count(mark({ read, rows: [] }, { read, rows: [] }));
+  expect(count(mark({ read, rows: CRITICAL }, lost)) - none).toBe(1);
+  expect(count(mark({ ...failed, rows: CRITICAL }, { read, rows: [] })) - none).toBe(0);
+});
 
 test("a held critical shipped SPI row follows the current critical ones and leads the current rest", () => {
   const spi = "provider/search-azure/pom.xml";
@@ -563,7 +638,8 @@ test("a held critical shipped SPI row follows the current critical ones and lead
 
 test("a store from before the lists were kept apart still reads: one repository read for both", () => {
   const facts = withAlerts({ dependabot: DEP, code: CODE });
-  const { securitySources: _, ...shipped } = facts;
+  delete facts.securitySources;
+  const shipped = facts;
   expect(factsSchema.parse(shipped)).toEqual(shipped);
   const record = { ...failed.read, object: "security" };
   const security = page(facts, "search", { security: [record] });

@@ -1,10 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { AlertSource, CodeAlertFact, DependencyAlertFact, PastPrFact } from "../../facts.js";
+import type { PastPrFact } from "../../facts.js";
+import { openAlerts, readNow } from "../../model/read-freshness.js";
 import { forkPaths, openedAt, SEVERITY_ORDER } from "../../model/repos.js";
 import { plainText } from "../../readings/index.js";
-import { readOf } from "../read-of.js";
 import { type AlertRow, alertRows } from "../service-security.js";
 import type { ServicePart, ServiceRow, ServiceSection, ServiceView } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
@@ -13,7 +13,6 @@ import { oldestOf, type TabSection } from "./request-rows.js";
 type Page = NonNullable<ServiceView["security"]>;
 type Source = AlertRow["source"];
 type Alert = AlertRow["alerts"][number];
-type Read<T> = { read: boolean; at?: string | undefined; rows?: T[] | undefined };
 
 const NAMES: Readonly<Record<Source, string>> = Object.freeze({ dependabot: "Dependabot alerts", code: "Code scanning alerts" });
 const SOURCES = Object.freeze(Object.keys(NAMES)) as readonly Source[];
@@ -28,18 +27,6 @@ const word = (text: string | undefined) => (text ? `${text.charAt(0).toUpperCase
 const note = (text: string | undefined): ServicePart[] => (text ? [{ text }] : []);
 const nameOf = ({ tool, number }: Alert) => `${tool} #${number}`;
 const linkOf = (alert: Alert): NonNullable<ServiceRow["link"]> => ({ kind: "other", label: nameOf(alert), url: alert.url });
-
-/** Each list's own read; a store saved before they were kept apart has the repository's one read for both. */
-function alertReads({ facts, reads, line }: ViewInput): { dependabot: Read<DependencyAlertFact>; code: Read<CodeAlertFact> } {
-  const { repo } = line.fork;
-  const own = facts.securitySources?.[repo];
-  const list = <T>(source: AlertSource<T> | undefined, rows: T[] | undefined): Read<T> =>
-    source
-      ? { read: !source.hidden && source.read.failure === undefined, at: source.read.retainedFrom, rows: source.rows }
-      : { ...readOf(facts.security, reads.security, (r) => r.source === repo && r.object === "security", !!rows), rows };
-  const alerts = facts.security.data?.[repo];
-  return { dependabot: list(own?.dependabot, alerts?.dependabot), code: list(own?.code, alerts?.code) };
-}
 
 /** The severities of a row that has more than one, the alerts with none said so. */
 function splitOf(alerts: readonly Alert[]): string | undefined {
@@ -94,7 +81,7 @@ function groupsOf({ alerts, detail, source }: AlertRow): NonNullable<ServiceRow[
   ];
 }
 
-function rowOf(row: AlertRow, held: boolean): ServiceRow {
+function rowOf(row: AlertRow, held: boolean, atLeast: boolean): ServiceRow {
   const { alerts, source, fix } = row;
   const [first] = alerts;
   const closed = new Map(alerts.flatMap(({ closedPr }) => (closedPr ? [[closedPr.url, closedPr] as const] : [])));
@@ -109,7 +96,7 @@ function rowOf(row: AlertRow, held: boolean): ServiceRow {
     id: row.id, part: word(row.severity), icon: "shield", what: fix ? `${name} → ${fix}` : name,
     ...(notes.length ? { notes } : {}),
     ...(closed.size ? { closed: [...closed.values()].map(({ number, url }) => ({ kind: "pr" as const, label: `PR #${number} closed`, url })) } : {}),
-    status: [{ count: { n: alerts.length, atLeast: false }, word: "open" }],
+    status: [{ count: { n: alerts.length, atLeast }, word: "open" }],
     ...(first && alerts.length === 1 ? { link: linkOf(first) } : {}),
     ...(at ? { at } : {}),
     groups: groupsOf(row),
@@ -119,19 +106,16 @@ function rowOf(row: AlertRow, held: boolean): ServiceRow {
 
 /** Security: every open alert by package or rule, shipped SPI code first, each list on its own read. */
 export function securityPage(input: ViewInput, needs: readonly ServiceSection[]): Page {
-  const { fork, facts, line, requests } = input;
-  const lists = alertReads(input);
+  const { fork, facts, line, requests, evidence: { alerts: lists } } = input;
+  const current = ({ source }: Pick<AlertRow, "source">) => readNow(lists[source].read);
   const past = requests.past.rows.flatMap(({ fact }): PastPrFact[] => ("head" in fact ? [fact] : []));
   const paths = forkPaths(line.fork, facts.radar.data?.filters, facts.template.data?.synced);
-  const rows = alertRows(
-    { ...(lists.dependabot.rows ? { dependabot: lists.dependabot.rows } : {}), ...(lists.code.rows ? { code: lists.code.rows } : {}) },
-    paths, past,
-  );
+  const rows = alertRows(openAlerts(lists), paths, past);
   const claimed = new Set<string>();
   let tone: "bad" | "warn" | undefined;
   /** A critical shipped SPI row whose list was read tones the chip; it is Overview's where Overview's row is current. */
   const drawn = (row: AlertRow): ServiceRow => {
-    const own = rowOf(row, !lists[row.source].read);
+    const own = rowOf(row, !current(row), lists[row.source].read === "capped");
     if (row.group !== "spi" || row.severity !== "critical" || own.held) return own;
     const id = `security:${row.source}:${row.title.toLowerCase()}`;
     const section = needs.find((need) => need.rows.some((need) => need.id === id && !need.held));
@@ -144,11 +128,11 @@ export function securityPage(input: ViewInput, needs: readonly ServiceSection[])
   const sections = GROUPS.flatMap(({ id, label }): TabSection[] => {
     const members = rows.filter((row) => row.group === id);
     if (!members.length) return [];
-    const current = members.filter((row) => lists[row.source].read);
-    const kept = members.filter((row) => !lists[row.source].read);
+    const now = members.filter(current);
+    const kept = members.filter((row) => !current(row));
     const leads = (row: AlertRow) => id === "spi" && row.severity === "critical";
-    const after = current.filter(leads).length;
-    const leading = after < current.length ? kept.filter(leads) : [];
+    const after = now.filter(leads).length;
+    const leading = after < now.length ? kept.filter(leads) : [];
     const bands = (band: readonly AlertRow[]) => SOURCES.flatMap((source) => {
       const own = band.filter((row) => row.source === source).map(drawn);
       const { at } = lists[source];
@@ -160,15 +144,15 @@ export function securityPage(input: ViewInput, needs: readonly ServiceSection[])
     ];
     return [{
       id, label: members.some(({ tooling }) => tooling) ? `${label} and tooling` : label,
-      rows: current.map(drawn),
+      rows: now.map(drawn),
       ...(held.length ? { held } : {}),
     }];
   });
-  const unread = SOURCES.filter((source) => !lists[source].read && !lists[source].rows?.length)
+  const unread = SOURCES.filter((source) => lists[source].read !== "complete" && !lists[source].rows?.length)
     .map((source): TabSection => ({ id: source, label: NAMES[source], gap: `${fork}'s ${NAMES[source]}`, rows: [] }));
-  const n = rows.filter((row) => row.group !== "tests" && lists[row.source].read).reduce((sum, row) => sum + row.alerts.length, 0);
+  const n = rows.filter((row) => row.group !== "tests" && current(row)).reduce((sum, row) => sum + row.alerts.length, 0);
   return {
-    chip: { open: { n, atLeast: SOURCES.some((source) => !lists[source].read) }, ...(tone ? { tone } : {}) },
+    chip: { open: { n, atLeast: SOURCES.some((source) => lists[source].read !== "complete") }, ...(tone ? { tone } : {}) },
     sections: [...sections, ...unread],
   };
 }

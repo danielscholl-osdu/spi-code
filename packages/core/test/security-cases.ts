@@ -7,6 +7,7 @@ import { parseCodeAlert } from "../src/collect/security";
 import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, RepoAlerts } from "../src/facts";
 import type { SecuritySource } from "../src/security/index";
+import { withAlertSources } from "./harness";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116";
 
 type List = keyof RepoAlerts;
@@ -57,20 +58,27 @@ export function securityCase(name: SecurityCase): SecuritySource {
   }
   const failing = (repo: string) =>
     spec.failed ?? (spec.retained?.includes(repo) ? "HTTP 502: Bad Gateway" : undefined);
-  const security: ReadRecord[] = Object.keys(data).map((repo) => {
+  const read = (repo: string) => {
     const failure = failing(repo);
     return {
-      source: repo,
-      object: "security",
       observedAt: SWEEP_1116_NOW.toISOString(),
-      completeness: { kind: "complete" },
       ...(failure ? { failure, retainedFrom: at } : {}),
     };
-  });
-  const facts: Facts = {
-    ...base,
-    security: { ...base.security, data, ...(spec.failed ? { error: spec.failed } : {}) },
   };
+  const security: ReadRecord[] = Object.keys(data).map((repo) => ({
+    source: repo,
+    object: "security",
+    completeness: { kind: "complete" },
+    ...read(repo),
+  }));
+  const facts: Facts = withAlertSources(
+    {
+      ...base,
+      security: { ...base.security, data, ...(spec.failed ? { error: spec.failed } : {}) },
+    },
+    at,
+    read,
+  );
   return {
     model: sweep1116Model(facts),
     facts,
@@ -81,7 +89,7 @@ export function securityCase(name: SecurityCase): SecuritySource {
 }
 
 export function sweep1116Source(): SecuritySource {
-  const facts = sweep1116Facts();
+  const facts = withAlertSources(sweep1116Facts());
   return {
     model: sweep1116Model(facts),
     facts,
