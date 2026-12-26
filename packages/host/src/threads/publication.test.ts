@@ -43,6 +43,7 @@ type ForgeMode =
   | "direct"
   | "fork"
   | "none"
+  | "token"
   | "unparsed"
   | "timeout"
   | "bad-url"
@@ -169,6 +170,7 @@ class ForgeExec implements Exec {
       if (args.includes("--source-project"))
         return { ok: false, error: "unknown flag: --source-project", code: 2 };
       if (!args.includes("--head")) return { ok: false, error: "missing --head", code: 2 };
+      if (this.mode === "token") return { ok: false, error: "<redacted>", code: 1 };
       return {
         ok: true,
         data:
@@ -1020,6 +1022,32 @@ describe("publication gates", () => {
   });
 
   it("keeps credentials out of logs and the recorded failure", async () => {
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const thread = landing("upstream");
+    const prepared = await preparePublication(forge("direct"), scope, thread, forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    const exec = forge("token");
+    const { git } = runner();
+    const result = await publishChanges(
+      exec,
+      git,
+      gitTarget(),
+      "thread-1",
+      thread.title,
+      BASE,
+      HEAD,
+      null,
+      prepared,
+      forgeCwd,
+    );
+    const commands = await readFile(record, "utf8");
+    const recorded = JSON.stringify({ result, commands });
+    expect(recorded).not.toContain(TOKEN);
+    expect(result.publication).toMatchObject({ outcome: "failed" });
+  });
+
+  it("keeps a token the forge prints out of the result, the commands and the log", async () => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
     const thread = landing("upstream");

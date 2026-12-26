@@ -45,8 +45,8 @@ function workspace() {
   writeFileSync(join(worktreePath, "src.ts"), "before");
   writeFileSync(join(worktreePath, "other.ts"), "other");
   writeFileSync(join(outsidePath, "secret.txt"), "outside");
-  writeFileSync(join(outsidePath, "linked.txt"), "outside");
-  linkSync(join(outsidePath, "linked.txt"), join(worktreePath, "hard.txt"));
+  linkSync(join(outsidePath, "secret.txt"), join(worktreePath, "hard.txt"));
+  writeFileSync(join(outsidePath, "unlinked.txt"), "outside");
   symlinkSync(outsidePath, join(worktreePath, "outside-link"), "dir");
   return { root, clonePath, worktreePath, tempPath, outsidePath, cloneGitPath };
 }
@@ -360,6 +360,52 @@ const boundaryRows = [
       ({
         ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
         fileName: join(paths.worktreePath, "outside-link", "secret.txt"),
+      }) as PermissionRequest,
+    gateDenied: false,
+    reason: "This thread is not allowed to edit this path.",
+  },
+  {
+    name: "a relative dot-dot path to a file with no hard link",
+    request: (_paths: ReturnType<typeof workspace>) =>
+      ({
+        ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
+        fileName: "../outside/unlinked.txt",
+      }) as PermissionRequest,
+    gateDenied: false,
+    reason: "This thread is not allowed to edit this path.",
+  },
+  {
+    name: "an absolute outside path to a file with no hard link",
+    request: (paths: ReturnType<typeof workspace>) =>
+      ({
+        ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
+        fileName: join(paths.outsidePath, "unlinked.txt"),
+      }) as PermissionRequest,
+    gateDenied: false,
+    reason: "This thread is not allowed to edit this path.",
+  },
+  {
+    name: "a symlink to an outside file with no hard link",
+    request: (paths: ReturnType<typeof workspace>) =>
+      ({
+        ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
+        fileName: join(paths.worktreePath, "outside-link", "unlinked.txt"),
+      }) as PermissionRequest,
+    gateDenied: false,
+    reason: "This thread is not allowed to edit this path.",
+  },
+  {
+    name: "an outside fileEdits path to a file with no hard link",
+    request: (paths: ReturnType<typeof workspace>) =>
+      ({
+        ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
+        fileName: join(paths.worktreePath, "src.ts"),
+        fileEdits: [
+          {
+            before: { path: join(paths.worktreePath, "src.ts"), content: "before" },
+            after: { path: join(paths.outsidePath, "unlinked.txt"), content: "after" },
+          },
+        ],
       }) as PermissionRequest,
     gateDenied: false,
     reason: "This thread is not allowed to edit this path.",
