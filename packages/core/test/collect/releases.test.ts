@@ -182,13 +182,18 @@ test("cadence includes the exact boundary, coalesces in-flight reads and caches 
   expect(h.reader.busy).toBe(false);
 });
 
-test("a due re-read stamps cached pins with its own time, so Release lines read fresh", async () => {
+const callsOf = (calls: string[], part: string) =>
+  calls.filter((call) => call.includes(part)).length;
+
+test("a due re-read stamps an unchanged tag's pin with its own time once the tag's SHA is confirmed", async () => {
   const h = harness();
   await h.reader.read();
   h.advance(14 * RELEASES_EVERY_MS);
   await h.reader.read();
   const now = h.ctx.clock.now();
-  expect(h.calls.filter((call) => call.includes("git/trees"))).toHaveLength(1);
+  expect(callsOf(h.calls, "git/matching-refs/tags/")).toBe(2);
+  expect(callsOf(h.calls, "git/trees")).toBe(1);
+  expect(h.reader.data.shas[h.key]).toBe(SHA_A);
   expect(h.reader.records.find((r) => r.object === h.key)).toMatchObject({
     source: "github-pins",
     observedAt: now.toISOString(),
@@ -196,22 +201,6 @@ test("a due re-read stamps cached pins with its own time, so Release lines read 
   expect(
     envelopeOf(h.reader.records, { intervalMs: RELEASES_EVERY_MS, now: now.getTime() }),
   ).toMatchObject({ state: "fresh", observedAt: now.toISOString() });
-});
-
-const callsOf = (calls: string[], part: string) =>
-  calls.filter((call) => call.includes(part)).length;
-
-test("an unchanged tag's pin is restamped only after its tag lookup confirms the SHA", async () => {
-  const h = harness();
-  await h.reader.read();
-  h.advance(14 * RELEASES_EVERY_MS);
-  await h.reader.read();
-  expect(callsOf(h.calls, "git/matching-refs/tags/")).toBe(2);
-  expect(callsOf(h.calls, "git/trees")).toBe(1);
-  expect(h.reader.records.find((r) => r.object === h.key)).toMatchObject({
-    observedAt: h.ctx.clock.now().toISOString(),
-  });
-  expect(h.reader.data.shas[h.key]).toBe(SHA_A);
 });
 
 test("a moved tag is re-read, not restamped", async () => {

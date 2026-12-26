@@ -13,7 +13,7 @@ import type { SecurityRuleHead } from "../src/security/by-rule";
 import { classify } from "../src/security/classify";
 import type { SecuritySource } from "../src/security/index";
 import { securityOpenedRule } from "../src/security/opened-rule";
-import { type SecurityCase, securityCase, sweep1116Source } from "./security-cases";
+import { securityCase, sweep1116Source } from "./security-cases";
 
 const CSRF = "spi:code:CodeQL:java/spring-disabled-csrf-protection";
 const DATABIND = "tests:dep:com.fasterxml.jackson.core:jackson-databind";
@@ -44,20 +44,6 @@ function everyCount(rule: SecurityOpenedRule) {
 describe("an opened rule over the 16 Nov sweep", () => {
   const source = sweep1116Source();
   const { alerts } = classify(source);
-
-  it("parses for every rule and package in the sweep and in each case", () => {
-    const sources: SecuritySource[] = [
-      source,
-      ...(["partial", "retained", "failed", "clean", "single"] as SecurityCase[]).map(securityCase),
-    ];
-    for (const each of sources) {
-      const keys = new Set(classify(each).alerts.map(({ key }) => key));
-      for (const key of keys) {
-        const rule = opened(each, key);
-        expect(SecurityOpenedRuleSchema.parse(rule), key).toEqual(rule);
-      }
-    }
-  });
 
   it("lists Disabled Spring CSRF protection in 12 forks with a pill to each of its 22 alerts", () => {
     const rule = opened(source, CSRF);

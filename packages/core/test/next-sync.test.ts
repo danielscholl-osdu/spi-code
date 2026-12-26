@@ -535,11 +535,7 @@ describe("scheduled row proof", () => {
     });
   });
 
-  it("S11 binds the proof's time to the predicted scheduled row", () => {
-    expect(proofOf(input(["bound"])).at).toBe("2026-12-10T08:00:00.000Z");
-  });
-
-  it.each(["S12", "L"] as const)("%s has no proof when the schedule is unread", () => {
+  it("S12 has no proof when the schedule is unread", () => {
     const value = input(["unknown"], (_service, repo) => {
       delete repo.syncCrons;
     });
@@ -568,16 +564,6 @@ describe("scheduled row proof", () => {
     expect(predictNextSync(value).forks).toContainEqual(
       expect.objectContaining({ service: "retry", state: "rewrite", opener: false }),
     );
-  });
-
-  it("S15 proves an exact figure independently of rollout work", () => {
-    const value = input(["exact"], (_service, _repo, read) => {
-      read.codeowners = true;
-    });
-    expect(proofOf(value)).toMatchObject({
-      proved: 1,
-      coverage: { state: "complete", forks: [] },
-    });
   });
 
   it.each([

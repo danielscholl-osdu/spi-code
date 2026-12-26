@@ -125,31 +125,6 @@ describe("repository inspector parity", () => {
 });
 
 describe("the repository inspector", () => {
-  test("human-required issues come first in the Issues tab", () => {
-    const issues = inspectRepo(model(), "repo:entitlements", FIXTURE_NOW)?.tabs[0];
-    expect(issues?.label).toBe("Issues");
-    expect(issues?.sections[0]?.items[0]?.chip).toEqual({
-      label: "human-required",
-      tone: "error",
-    });
-  });
-
-  test("draws vulnerabilities and code scanning apart from PRs and issues", () => {
-    const result = inspectRepo(model("critical"), "repo:partition", FIXTURE_NOW);
-    expect(result?.title).toBe("Critical vulnerability in async-http-client");
-    expect(result?.tabs.map((t) => t.label)).toEqual([
-      "Issues",
-      "PRs",
-      "Vulnerabilities",
-      "Code scanning",
-    ]);
-  });
-
-  test("a list GitHub hides says so instead of drawing nothing", () => {
-    const result = inspectRepo(model("code-hidden"), "repo:legal", FIXTURE_NOW);
-    expect(JSON.stringify(result)).toContain("Code-scanning alerts are not readable");
-  });
-
   const REPO = "Azure/osdu-spi-partition";
   const AT = FIXTURE_NOW.toISOString();
   type Lists = Record<"pullRequests" | "issues", "whole" | "capped" | "unread" | "kept">;

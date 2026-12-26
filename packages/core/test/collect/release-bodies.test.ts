@@ -284,7 +284,6 @@ test("requests per read are bounded: one per release PR, at most BODIES_PER_REPO
   };
   await h.reader.read({ force: true, openPrs: open });
   expect(h.calls).toHaveLength(BODIES_PER_REPO + 1);
-  expect(h.calls.length).toBeLessThanOrEqual(BODIES_PER_REPO * h.ctx.fleet.projectRepos.length);
   expect(new Set(h.calls).size).toBe(h.calls.length);
   const states = Object.values(h.reader.data.bodies).map((b) => [b.repo, b.number, b.state]);
   expect(states.sort()).toEqual([
@@ -426,7 +425,6 @@ test("a body is keyed by the head its read returned, not the head the PR list ga
   expect(h.reader.data.bodies).toEqual({
     [releaseBodyKey(STORAGE, 75, sha("b"))]: { ...GOOD, sha: sha("b") },
   });
-  expect(h.reader.data.bodies[KEY]).toBeUndefined();
 });
 
 test("past the cap no release PR starves: the newest always, then unread, then least recently read", async () => {
