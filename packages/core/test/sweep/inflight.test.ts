@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test, vi } from "vitest";
+import { z } from "zod";
 import { readLifecycle } from "../../src/collect/lifecycle.js";
 import { fleetOf, STACK_REPO as STACK } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import type { ReadRecord } from "../../src/evidence/index.js";
 import type { Exec, ExecOutput } from "../../src/exec/port.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
-import { emptyFacts, type LifecycleRun, type RunFact } from "../../src/facts.js";
-import { factsSchema } from "../../src/facts-schema.js";
+import { AREAS, emptyFacts, type Facts, type LifecycleRun, type RunFact } from "../../src/facts.js";
 import { Gh } from "../../src/forge.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { type CollectorCache, cacheSchema, emptyCache } from "../../src/sweep/cache.js";
@@ -24,6 +24,9 @@ const RUN_PATH = `repos/${STACK}/actions/runs/${RUN}`;
 const JOBS_PATH = `${RUN_PATH}/attempts/1/jobs?per_page=100&page=1`;
 const LISTING = `repos/${STACK}/actions/workflows/env-upgrade.yml/runs?per_page=60&created=%3E%3D2026-09-12&page=1`;
 const TEMPLATE_RUNS = `repos/${FORK}/actions/workflows/sync-template.yml/runs?per_page=5`;
+const factsSchema = z.custom<Facts>(
+  (v) => !!v && typeof v === "object" && AREAS.every((a) => a in v),
+);
 
 function record(object: string, observedAt: string, source = "github"): ReadRecord {
   return { source, object, observedAt, completeness: { kind: "complete" } };

@@ -447,7 +447,9 @@ test("the four-fork overlay pins list, per-workflow and retry requests across tw
       failure: expect.stringContaining("rate limit"),
     }),
   );
-  expect(factsSchema.parse({ ...sweep1116Facts(), serviceRuns: first }).serviceRuns).toEqual(first);
+  const again = await readServiceRuns(actionGh(serviceViewsResponse), serviceViewsContext);
+  expect(again).toEqual(first);
+  expect(factsSchema.parse({ ...sweep1116Facts(), serviceRuns: again }).serviceRuns).toEqual(first);
 });
 
 test("stored lists parse as they were written, whole, failed or absent", () => {

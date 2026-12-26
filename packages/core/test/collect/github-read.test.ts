@@ -902,8 +902,8 @@ it("marks labels and checks GitHub held more of than the page read, and leaves w
 const readDeployments = (
   connection: unknown,
   check: (facts: GithubFacts, history: Model["forkDeployments"][number] | undefined) => void,
+  one = context(1),
 ) => {
-  const one = context(1);
   const fork = {
     nameWithOwner: "example/fork0",
     url: "https://github.com/example/fork0",
@@ -955,33 +955,38 @@ it.each([
 ])(
   "replays a $read deployment history through the collector, Facts and model",
   async ({ read, connection }) => {
-    const query = buildQueries(context(1)).at(-1);
+    const one = context(1);
+    const query = buildQueries(one).at(-1);
     expect(query).toContain("pageInfo { hasNextPage }");
     expect(query).toContain(
       "nodes { id databaseId createdAt commitOid ref { name } latestStatus { state createdAt logUrl } statuses(first: 4) { nodes { state createdAt } } }",
     );
-    await readDeployments(connection, (facts, history) => {
-      expect(facts.repos["example/fork0"]?.deploymentRead).toBe(read);
-      expect(history?.read).toBe(read);
-      const deployments = history?.deployments;
-      if (read === "capped") {
-        expect(deployments).toMatchObject([
-          {
-            id: "DEP_7",
-            ref: "main",
-            runUrl: "https://github.com/example/fork0/actions/runs/12",
-            jobId: 34,
-            deploymentUrl: "https://github.com/example/fork0/deployments/spi-stack",
-          },
-          { id: "DEP_8" },
-        ]);
-        expect(deployments?.[1]).not.toHaveProperty("runUrl");
-        expect(deployments?.[1]).not.toHaveProperty("jobId");
-        expect(deployments?.[1]).not.toHaveProperty("deploymentUrl");
-      } else {
-        expect(deployments).toEqual([]);
-      }
-    });
+    await readDeployments(
+      connection,
+      (facts, history) => {
+        expect(facts.repos["example/fork0"]?.deploymentRead).toBe(read);
+        expect(history?.read).toBe(read);
+        const deployments = history?.deployments;
+        if (read === "capped") {
+          expect(deployments).toMatchObject([
+            {
+              id: "DEP_7",
+              ref: "main",
+              runUrl: "https://github.com/example/fork0/actions/runs/12",
+              jobId: 34,
+              deploymentUrl: "https://github.com/example/fork0/deployments/spi-stack",
+            },
+            { id: "DEP_8" },
+          ]);
+          expect(deployments?.[1]).not.toHaveProperty("runUrl");
+          expect(deployments?.[1]).not.toHaveProperty("jobId");
+          expect(deployments?.[1]).not.toHaveProperty("deploymentUrl");
+        } else {
+          expect(deployments).toEqual([]);
+        }
+      },
+      one,
+    );
   },
 );
 

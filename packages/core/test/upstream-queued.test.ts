@@ -447,6 +447,12 @@ describe("a fork Today says nothing of", () => {
       ["unit", "2026-11-04T20:12:24Z"],
       ["workflow", "2026-10-31T02:37:55Z"],
     ];
+    const past = sweep1116Facts().github.data?.repos[forkOf("search").repo]?.pastPrs ?? [];
+    expect(past.length).toBeGreaterThan(0);
+    const merged = sweep1116Model(sweep.facts).upstream.forks.filter(
+      ({ syncMerged }) => syncMerged,
+    );
+    expect(merged.map(({ service }) => service).sort()).toEqual(held.map(([fork]) => fork));
     expect(dates()).toEqual(held);
     const unit = sweep.facts.github.data?.repos[forkOf("unit").repo];
     if (!unit) throw new Error("No unit");

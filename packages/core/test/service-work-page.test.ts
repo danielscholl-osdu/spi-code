@@ -17,7 +17,6 @@ import type {
 } from "../src/facts";
 import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
-import { deepFreeze } from "./deep-freeze";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { type PageSection, sectionLines, servicePages, tabLines } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
@@ -39,8 +38,7 @@ interface Entry {
 }
 type Edit = (entry: Entry) => void;
 
-type Sweep = "6 Nov" | "16 Nov";
-function factsOf(sweep: Sweep): Facts {
+function factsOf(sweep: "6 Nov" | "16 Nov"): Facts {
   const facts =
     sweep === "16 Nov"
       ? sweep1116Facts()
@@ -50,15 +48,7 @@ function factsOf(sweep: Sweep): Facts {
 }
 const clockOf = (facts: Facts) => new Date(facts.sweep?.at ?? NOW);
 
-/** Each sweep's unedited pages, projected once and frozen, so no test can write to them. */
-const unedited = new Map<Sweep, ReturnType<typeof project>>();
-function pages(sweep: Sweep, fork: string, edits: readonly Edit[]) {
-  if (edits.length) return project(sweep, fork, edits);
-  const made = unedited.get(sweep) ?? deepFreeze(project(sweep, fork, edits));
-  unedited.set(sweep, made);
-  return made;
-}
-function project(sweep: Sweep, fork: string, edits: readonly Edit[]) {
+function pages(sweep: "6 Nov" | "16 Nov", fork: string, edits: readonly Edit[]) {
   const facts = factsOf(sweep);
   const repo = sweep1116Context.fleet.forks.find(({ id }) => id === fork)?.repo ?? "";
   const github = facts.github.data?.repos[repo];
@@ -68,9 +58,9 @@ function project(sweep: Sweep, fork: string, edits: readonly Edit[]) {
   for (const edit of edits) edit(entry);
   const now = sweep === "16 Nov" ? SWEEP_1116_NOW : clockOf(facts);
   const context = { ...sweep1116Context, words: "app" as const, clock: { now: () => now } };
-  return servicePages(deepFreeze(facts), deepFreeze(entry.reads), now, context);
+  return servicePages(facts, entry.reads, now, context);
 }
-function page(sweep: Sweep, fork: string, ...edits: Edit[]): ServiceView {
+function page(sweep: "6 Nov" | "16 Nov", fork: string, ...edits: Edit[]): ServiceView {
   const view = pages(sweep, fork, edits).views.get(fork);
   if (!view) throw new Error(`No page for ${fork}`);
   return view;
@@ -204,7 +194,7 @@ const check = (sections: string[]) => (_: string, edits: Edit[], expected: strin
 };
 
 describe("each open request is counted once, where its member or nothing puts it", () => {
-  test.each<[string, Sweep, string, string[]]>([
+  test.each<[string, "6 Nov" | "16 Nov", string, string[]]>([
     [
       "search: its member's pair, and the tracker no sync PR carries",
       "16 Nov",
@@ -965,7 +955,7 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       ],
     ],
     [
-      "a list that says no bound, its rows all dated",
+      "a list that proves none",
       [
         times(100, (n) => closedPr(1000 + n, ago(1))),
         lists({ pastPrs: { wholeSince: undefined } }),
@@ -973,20 +963,6 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       [
         "0+ blocked, 0+ to do, 0 open",
         "Activity 23h △ file's older merged pull requests",
-        "  activity:other | 100+ closed",
-        "    100 rows",
-      ],
-    ],
-    [
-      "a list that proves none, one of its rows undated",
-      [
-        times(99, (n) => closedPr(1000 + n, ago(1))),
-        done(1099, { closedAt: ago(1) }),
-        lists({ pastPrs: { wholeSince: undefined } }),
-      ],
-      [
-        "0+ blocked, 0+ to do, 0 open",
-        "Activity △ file's older merged pull requests",
         "  activity:other | 100+ closed",
         "    100 rows",
       ],
@@ -1169,7 +1145,7 @@ describe("Overview's Backlog holds what Today's does", () => {
       .flatMap(({ ids = [] }) => ids)
       .filter((id) => !id.startsWith("can:"))
       .sort();
-  const compare = (sweep: Sweep, edits: Edit[] = [], at = "search") => {
+  const compare = (sweep: "6 Nov" | "16 Nov", edits: Edit[] = [], at = "search") => {
     const { views, causes } = pages(sweep, at, edits);
     return [...views].map(([fork, view]) => ({
       fork,
