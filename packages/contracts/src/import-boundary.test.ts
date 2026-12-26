@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
@@ -129,14 +129,21 @@ it("places every workspace in the graph", () => {
 it.each(Object.keys(graph) as Package[])(
   "enforces the D3 package graph for %s runtime imports and manifests",
   (owner) => {
-    const sourceRoot = resolve(root, graph[owner].path, "src");
-    const violations = readdirSync(sourceRoot, { recursive: true })
-      .filter((file): file is string => typeof file === "string" && /\.[cm]?[jt]sx?$/.test(file))
+    const packageRoot = resolve(root, graph[owner].path);
+    const violations = ["src", "test"]
+      .filter((folder) => existsSync(resolve(packageRoot, folder)))
+      .flatMap((folder) =>
+        readdirSync(resolve(packageRoot, folder), { recursive: true }).map((file) =>
+          join(folder, String(file)),
+        ),
+      )
+      .filter((file) => /\.[cm]?[jt]sx?$/.test(file))
       .flatMap((file) => {
-        const path = resolve(sourceRoot, file);
+        const path = resolve(packageRoot, file);
         const source = readFileSync(path, "utf8");
         const specifiers = new Set(foreignDistImports(source, path));
-        if (owner === "desktop" || !/\.test\.[cm]?[jt]sx?$/.test(file))
+        const test = file.startsWith(`test${sep}`) || /\.test\.[cm]?[jt]sx?$/.test(file);
+        if (owner === "desktop" || !test)
           for (const specifier of forbiddenImports(source, owner, path)) specifiers.add(specifier);
         return [...specifiers].map((specifier) => `${file}: ${specifier}`);
       });
