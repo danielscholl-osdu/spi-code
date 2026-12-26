@@ -61,7 +61,7 @@ export interface TemplateTodo {
 }
 
 /** The most nodes the line draws before runs of commits no fork sits on fold into one. */
-export const TIMELINE_NODES = 8;
+const TIMELINE_NODES = 8;
 
 const FLEET_RELEASE = githubUrl(TEMPLATE_REPO, "/actions/workflows/fleet-release.yml");
 

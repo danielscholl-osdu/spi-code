@@ -44,9 +44,9 @@ export const mergeDeltaSchema = z.object({
 export const releaseMarkerSchema = z.object({ marker: z.string().nullable() });
 const tagSchema = z.object({ sha: z.string(), type: z.string() });
 
-export const rulesObject = (repo: string, sha: string) => `borrow:${repo}:rules:${sha}`;
-export const mergeObject = (repo: string, sha: string) => `borrow:${repo}:merge:${sha}`;
-export const releaseObject = (repo: string, tag: string) => `borrow:${repo}:release:${tag}`;
+const rulesObject = (repo: string, sha: string) => `borrow:${repo}:rules:${sha}`;
+const mergeObject = (repo: string, sha: string) => `borrow:${repo}:merge:${sha}`;
+const releaseObject = (repo: string, tag: string) => `borrow:${repo}:release:${tag}`;
 
 function rules(read: Reader, gh: Gh, repo: string, sha: string): Promise<ValidationRules | null | undefined> {
   const object = rulesObject(repo, sha);

@@ -11,7 +11,6 @@ import {
   releasesReading,
   securityPlace,
   serviceReading,
-  upstreamReading,
 } from "@spi-code/core";
 import type { WatchInput } from "./project.js";
 
@@ -23,7 +22,7 @@ export interface ReadingContext {
   readonly campaigns: readonly Campaign[];
 }
 type PlaceReader = (anchor: Anchor, context: ReadingContext) => Reading["content"];
-type Drawn = Exclude<Anchor["kind"], "security">;
+type Drawn = Exclude<Anchor["kind"], "security" | "upstream">;
 
 // The current month's document is drawn from the calendar before any release read, so months
 // reach a reading only once a release read came back whole or kept an earlier one. A cut or
@@ -43,16 +42,6 @@ export const readingFor: Record<Drawn, PlaceReader> = {
       facts: input.facts,
       items: [...briefing.focus, ...briefing.rest],
       reads: input.envelopeReads ?? input.reads,
-    }),
-  upstream: (_anchor, { model, input, briefing, campaigns }) =>
-    upstreamReading({
-      model,
-      items: [...briefing.focus, ...briefing.rest],
-      radar: (input.envelopeReads ?? input.reads).radar ?? [],
-      fleet: input.context.fleet,
-      campaigns,
-      ...(briefing.horizon.counts ? { surfaceItems: briefing.horizon.counts.surfaceItems } : {}),
-      ...(briefing.horizon.cards ? { cards: briefing.horizon.cards } : {}),
     }),
   service: (anchor, { model, input, briefing }) =>
     anchor.kind === "service"
@@ -129,7 +118,7 @@ export function placeReadings(
   campaigns: readonly Campaign[],
 ): Reading[] {
   const anchors: (Anchor & { kind: Drawn })[] = [
-    ...(["program", "upstream", "environment", "engineering", "releases"] as const).map((kind) => ({
+    ...(["program", "environment", "engineering", "releases"] as const).map((kind) => ({
       kind,
     })),
     ...model.lines.map((line) => ({

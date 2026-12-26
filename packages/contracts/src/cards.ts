@@ -7,7 +7,7 @@ const id = z.string().min(1);
 const https = z.url({ protocol: /^https$/ });
 const commitSha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
 const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
-export const CardStateSchema = z.enum([
+const CardStateSchema = z.enum([
   "pending",
   "approved",
   "waiting",
@@ -136,7 +136,7 @@ export const PhaseStopSchema = z.discriminatedUnion("code", [
   z.strictObject({ ...phaseStop, code: z.literal("local-refusal"), reason: id }),
 ]);
 
-export const PhaseCardSchema = z.union([
+const PhaseCardSchema = z.union([
   PhaseStartCardSchema,
   z.strictObject({
     ...phaseCard,
@@ -200,7 +200,7 @@ export const PhaseReplySchema = z.strictObject({
 
 const notRead = z.literal("not-read");
 const countOrUnread = z.union([z.int().nonnegative(), notRead]);
-export const RaisedPhaseCardSchema = z.strictObject({
+const RaisedPhaseCardSchema = z.strictObject({
   card: PhaseCardSchema,
   stop: z
     .strictObject({
@@ -229,7 +229,7 @@ export const PhaseRetirementSchema = z.union([
 ]);
 const phaseEdge = z.strictObject({ service: id, after: z.array(id).min(1) });
 /** What a start card says from the live plan: worked out by the host, never by the window. */
-export const PhaseWordsSchema = z.strictObject({
+const PhaseWordsSchema = z.strictObject({
   order: z.union([
     notRead,
     z.strictObject({

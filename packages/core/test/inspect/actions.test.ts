@@ -8,12 +8,11 @@ import { bindingSchema } from "../../src/act/verbs.js";
 import { createContext } from "../../src/context.js";
 import {
   approvalSection,
-  createInspectRegistry,
   type InspectOptions,
   rolloutActionItems,
   verbsOf,
 } from "../../src/inspect/actions.js";
-import { inspectStep, ladderSection, STEP_PREFIX, stepTitle } from "../../src/inspect/step.js";
+import { inspectStep, STEP_PREFIX, stepTitle } from "../../src/inspect/step.js";
 import type { FailureClass } from "../../src/model/attribution.js";
 import { buildModel } from "../../src/model/index.js";
 import type { QueueItem } from "../../src/model/queue.js";
@@ -50,8 +49,6 @@ const extra = oracle<{
     actions: ActionItem[];
     approvals?: Section;
   }[];
-  ladder: Section;
-  shaLadder: Section;
   steps: {
     id: string;
     board: {
@@ -181,56 +178,9 @@ describe("rib inspector action parity before app policy", () => {
       expect(blocked?.confirm).toBeUndefined();
     },
   );
-
-  test("each registry independently holds every executable rib verb", () => {
-    const ids = [
-      "approve-runs",
-      "rerun",
-      "dispatch-env-refresh",
-      "dispatch-env-upgrade",
-      "sync-template",
-      "roll-out",
-      "sync-upstream",
-      "start-upstream",
-      "dispatch-cascade",
-      "rerun-cascade",
-      "fleet-release",
-    ];
-    const first = createInspectRegistry();
-    const second = createInspectRegistry();
-    for (const id of ids) {
-      expect(first.verbOf(id)?.id).toBe(id);
-      expect(second.verbOf(id)?.id).toBe(id);
-    }
-    for (const c of extra.cases) {
-      for (const action of [
-        ...c.actions,
-        ...(c.approvals?.items.flatMap((i) => i.actions ?? []) ?? []),
-      ]) {
-        const binding = bindingSchema.parse(action.binding);
-        expect(first.verbOf(binding.verb)).toBeDefined();
-      }
-    }
-    first.registerVerb({ id: "isolated", label: "Isolated", command: () => [] });
-    expect(second.verbOf("isolated")).toBeUndefined();
-  });
 });
 
 describe("template ladder and step data", () => {
-  test.each([false, true])(
-    "ladder labels, spread, navigation and summaries match rib (bySha=%s)",
-    (bySha) => {
-      const expected = bySha ? extra.shaLadder : extra.ladder;
-      expect(ladderSection(model, bySha)).toEqual({
-        title: expected.title,
-        items: expected.items.map(({ action, ...row }) => ({
-          ...row,
-          inspect: action?.payload.id,
-        })),
-      });
-    },
-  );
-
   test.each(extra.steps)(
     "$id retains the step status, changes, fork order and evidence",
     ({ id, board }) => {
@@ -252,9 +202,8 @@ describe("template ladder and step data", () => {
     },
   );
 
-  test("an empty ladder has no section and a moved selection stays explicit", () => {
+  test("a moved selection stays explicit", () => {
     const empty = { ...model, template: { ...model.template, steps: [] } };
-    expect(ladderSection(empty)).toBeUndefined();
     expect(inspectStep(empty, "step:gone", context).status.label).toBe("MOVED");
   });
 });

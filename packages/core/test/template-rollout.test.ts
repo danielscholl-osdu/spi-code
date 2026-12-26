@@ -4,16 +4,14 @@
 import { fileURLToPath } from "node:url";
 import { todayCounts } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
-import { flowActions } from "../src/act/flow.js";
 import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
-import { rolloutVisual } from "../src/brief/place-visuals.js";
-import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
+import { rolloutMove, rolloutProjection, verifyWait } from "../src/brief/rollout.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { emptyFacts, type Facts, type RunFact } from "../src/facts.js";
 import { buildModel } from "../src/model/index.js";
-import type { ReachingChange, RolloutFork, RolloutModel } from "../src/model/rollout.js";
+import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
 import type { Settlement } from "../src/model/settled.js";
 import { heldBecause, heldGates } from "../src/model/template.js";
 import { fixtureContext } from "./briefing-setup.js";
@@ -305,8 +303,9 @@ describe("template rollout stages and gates", () => {
 });
 
 describe("template rollout move", () => {
-  test("6 Nov projects readable status, head and changes without guessing unread timing", () => {
-    const projection = rolloutProjection(novemberRollout());
+  test("6 Nov projects readable status and head without guessing unread timing", () => {
+    const november = novemberRollout();
+    const projection = rolloutProjection(november);
 
     expect(projection).toMatchObject({
       status: { state: "not-read" },
@@ -315,40 +314,20 @@ describe("template rollout move", () => {
         tag: "v1.4.0",
         ahead: 80,
       },
-      changes: [
-        {
-          step: "+80",
-          title: "feat(governance): register forks with Component Governance and generate NOTICE",
-          pr: {
-            number: 291,
-            url: "https://github.com/Azure/osdu-spi/pull/291",
-          },
-          target: true,
-          reaches: [
-            { text: "actions", tone: "hot" },
-            { text: "workflows", tone: "hot" },
-            { text: "settings", tone: "quiet" },
-          ],
-        },
-      ],
-      sections: [{ stage: "Review", note: "from v1.4.0 +72 → +80" }],
     });
-    expect(projection.rows).toHaveLength(13);
+    expect(november.forks).toHaveLength(13);
     expect(
-      projection.rows.every(
-        ({ tag }) => tag?.text === "not read" && tag.reason === "template proof not read",
+      november.forks.every(
+        ({ gateReasons }) => gateReasons?.["not read"] === "template proof not read",
       ),
     ).toBe(true);
     expect(projection.status).not.toHaveProperty("since");
     expect(projection.status).not.toHaveProperty("last");
   });
 
-  test.each([
-    ["v1.5.0 +3", "from +3"],
-    ["v1.3.0 +5", "from v1.3.0 +5"],
-  ])(
-    "6 Nov keys review sections, rows and links to each fork's marker position, from %s",
-    (label, text) => {
+  test.each(["v1.5.0 +3", "v1.3.0 +5"])(
+    "6 Nov keeps each fork's own marker position, from %s",
+    (label) => {
       const facts = novemberFacts();
       for (const repo of Object.values(facts.github.data?.repos ?? {})) {
         for (const pr of repo.prs) {
@@ -400,63 +379,19 @@ describe("template rollout move", () => {
         started: "2026-11-01T18:00:00Z",
       });
       // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
-      // a campaign merge fell outside it: the wave holds and no PR links are offered.
+      // a campaign merge fell outside it: the wave holds.
       expect(reviewed.hold).toEqual([
         { service: "partition", reason: "merge history not read", atLeast: true },
       ]);
-      expect(projection.move).toMatchObject({
+      expect(rolloutMove(reviewed)).toMatchObject({
         next: "wait",
         headline: "Held: partition, merge history not read",
         atLeast: true,
       });
-      expect(projection.move.links).toBeUndefined();
-      expect(projection.sections).toEqual([{ stage: "Review", note: "from v1.5.0 +11 → +80" }]);
-      expect(projection.rows).toEqual([
-        {
-          service: "partition",
-          tag: {
-            text,
-            reason: `Moves from ${label}: reviewed on its own`,
-            off: false,
-          },
-        },
-      ]);
+      expect(reviewed.reviewPosition?.label).toBe("v1.5.0 +11");
+      expect(fork(reviewed, "partition").position?.label).toBe(label);
     },
   );
-
-  test("Compare names the full positions when their tags differ", () => {
-    const rollout = structuredClone(novemberRollout());
-    rollout.next = "start";
-    rollout.from = { sha: "from-sha", label: "v1.5.0 +11" };
-    rollout.target.label = "v2.0.0 +8";
-
-    const projection = rolloutProjection(rollout);
-    expect(projection.head).toEqual({
-      sha: "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
-      tag: "v1.4.0",
-      ahead: 80,
-      label: "v1.4.0+7d269b5",
-    });
-    expect(projection.move.links).toEqual([
-      {
-        label: "Compare v1.5.0 +11…v2.0.0 +8",
-        url: "https://github.com/Azure/osdu-spi/compare/from-sha...7d269b57e9b114711a7de9d0052b5ae4fd261e97",
-        kind: "compare",
-      },
-    ]);
-  });
-
-  test("core supplies the row tag for a gate the window does not rule on", () => {
-    const facts = exactMain();
-    ready(facts, "legal");
-    templatePr(facts, "legal").draft = true;
-
-    expect(
-      rolloutProjection(rollout(facts)).rows.find(({ service }) => service === "legal"),
-    ).toMatchObject({
-      tag: { text: "draft", reason: "draft", off: true },
-    });
-  });
 
   test.each([
     [
@@ -468,7 +403,6 @@ describe("template rollout move", () => {
       (projection: ReturnType<typeof rolloutProjection>) => {
         expect(projection.head).not.toHaveProperty("tag");
         expect(projection.head).not.toHaveProperty("ahead");
-        expect(projection).not.toHaveProperty("changes");
       },
     ],
     [
@@ -493,48 +427,7 @@ describe("template rollout move", () => {
     verify(rolloutProjection(value));
   });
 
-  test("folds each run of template-only changes below the target into the change before it", () => {
-    const rollout = structuredClone(novemberRollout());
-    const [target] = rollout.changes;
-    if (!target || !rollout.head) throw new Error("6 Nov has a target change and a head");
-    const change = (n: number, consequences: ReachingChange["consequences"]): ReachingChange => ({
-      change: {
-        ...target.change,
-        sha: `change-${n}`,
-        title: `change ${n}`,
-        label: `v1.4.0 +${n}`,
-        pr: n,
-      },
-      consequences,
-      paths: [],
-    });
-    rollout.head.ahead = 81;
-    rollout.changes = [
-      change(81, []),
-      target,
-      change(79, []),
-      change(78, []),
-      change(77, ["workflows"]),
-      change(76, []),
-      change(75, ["images"]),
-    ];
-
-    expect(
-      rolloutProjection(rollout).changes?.map(({ step, title, target, more }) => ({
-        step,
-        title,
-        ...(target ? { target } : {}),
-        ...(more ? { more } : {}),
-      })),
-    ).toEqual([
-      { step: "+81", title: "change 81" },
-      { step: "+80", title: target.change.title, target: true, more: "+2 template only" },
-      { step: "+77", title: "change 77", more: "+1 template only" },
-      { step: "+75", title: "change 75" },
-    ]);
-  });
-
-  test("uses a collected target label for the status line and its change step", () => {
+  test("uses a collected target label for the status line", () => {
     const facts = exactMain();
     const template = facts.template.data;
     if (!template) throw new Error("fixture has template facts");
@@ -543,41 +436,6 @@ describe("template rollout move", () => {
 
     const projection = rolloutProjection(rollout(facts));
     expect(projection.target.label).toBe("v1.2.0 +9");
-    expect(projection.changes?.find(({ target }) => target)?.step).toBe("+9");
-  });
-
-  test("orders known change labels by position and leaves unknown positions in today's order", () => {
-    const value = structuredClone(novemberRollout());
-    const [source] = value.changes;
-    if (!source) throw new Error("6 Nov has a target change");
-    const change = (sha: string, title: string, label?: string): ReachingChange => ({
-      change: {
-        ...source.change,
-        sha,
-        title,
-        label: undefined,
-        ...(label ? { label } : {}),
-      },
-      consequences: ["workflows"],
-      paths: [],
-    });
-    value.changes = [
-      change("unknown-a", "unknown a"),
-      change("other-tag", "other tag", "v2.0.0 +90"),
-      change("change-79", "change 79", "v1.4.0 +79"),
-      { ...change(source.change.sha, source.change.title, "v1.4.0 +80") },
-      change("change-81", "change 81", "v1.4.0 +81"),
-      change("unknown-b", "unknown b"),
-    ];
-
-    expect(rolloutProjection(value).changes?.map(({ step, title }) => ({ step, title }))).toEqual([
-      { step: "+81", title: "change 81" },
-      { step: "+80", title: source.change.title },
-      { step: "+79", title: "change 79" },
-      { step: undefined, title: "unknown a" },
-      { step: undefined, title: "other tag" },
-      { step: undefined, title: "unknown b" },
-    ]);
   });
 
   test("uses first-parent labels despite tied, out-of-order fork compare changes", () => {
@@ -609,34 +467,10 @@ describe("template rollout move", () => {
 
     const value = rollout(facts);
     expect(value.changes.map(({ change }) => change.title)).toEqual(todayTitles);
-    const projection = rolloutProjection(value);
-    const today = new Map(value.changes.map(({ change }) => [change.title, change.label]));
-    const shown = projection.changes?.map(({ step, title }) => ({
-      title,
-      step,
-      label: today.get(title),
-    }));
-    expect(shown?.map(({ step }) => step)).toEqual(
-      shown
-        ?.map(({ label }) => Number(/ \+(\d+)$/.exec(label ?? "")?.[1]))
-        .sort((a, b) => b - a)
-        .map((position) => `+${position}`),
+    const steps = value.changes.map(({ change }) =>
+      Number(/ \+(\d+)$/.exec(change.label ?? "")?.[1]),
     );
-    expect(projection.changes?.find(({ target }) => target)?.step).toBe(
-      `+${/ \+(\d+)$/.exec(projection.target.label)?.[1]}`,
-    );
-    expect(projection.changes?.map(({ title }) => title)).not.toContain(
-      "no fork reaches this change",
-    );
-  });
-
-  test("6 Nov leaves changes absent when their paths are not read", () => {
-    const rollout = novemberRollout();
-    rollout.changes[0] = {
-      ...(rollout.changes[0] as (typeof rollout.changes)[number]),
-      consequences: null,
-    };
-    expect(rolloutProjection(rollout)).not.toHaveProperty("changes");
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
   });
 
   test("review-only becomes the next move and offers no new write before M4", () => {
@@ -650,14 +484,6 @@ describe("template rollout move", () => {
     const found = rollout(facts);
     expect(found.next).toBe("review");
     expect(found.reviewNext.map(({ service }) => service)).toEqual(["legal"]);
-    const reviewOnly = { ...found, mergeNext: [], mergeWaits: found.mergeNext };
-    const action = flowActions(reviewOnly, {
-      swept: FIXTURE_NOW.toISOString(),
-      item: "rollout",
-      load: { cap: null, inflight: [] },
-      now: FIXTURE_NOW,
-    }).primary;
-    expect(action).toMatchObject({ disabled: true, label: "Approve 1 template PR on GitHub" });
   });
 
   test("move priority is stopped and env, then merge, review and dispatch", () => {
@@ -717,17 +543,6 @@ describe("template rollout move", () => {
       count: 2,
       forks: ["legal", "schema"],
       status: { n: 2, word: "to review" },
-    });
-    expect(rolloutProjection(mixed)).toMatchObject({
-      stages: expect.arrayContaining([
-        { service: "legal", stage: review.stage, ...(review.note ? { note: review.note } : {}) },
-        { service: "schema", stage: merge.stage, ...(merge.note ? { note: merge.note } : {}) },
-      ]),
-      gates: expect.arrayContaining([
-        { service: "legal", gates: review.gates },
-        { service: "schema", gates: merge.gates },
-      ]),
-      move: { count: 2, forks: ["legal", "schema"] },
     });
   });
 
@@ -817,45 +632,22 @@ describe("template rollout move", () => {
     const UNTIL = "2026-12-10T12:10:00.000Z";
 
     test.each([
-      [
-        "every merge filtered",
-        [filtered, filtered],
-        "2 forks count as current",
-        { word: "at", at: UNTIL },
-      ],
-      ["one merge filtered", [filtered], "1 fork counts as current", { word: "at", at: UNTIL }],
-      [
-        "a merge awaiting its run",
-        [filtered, awaiting],
-        "Waiting on CI",
-        { word: "until", at: UNTIL },
-      ],
-      ["a run in flight", [filtered, running], "Waiting on CI", undefined],
-      ["a held merge", [running, held], "Can't check CI", undefined],
-      ["a failed run beside a filtered merge", [filtered, red], "CI failed on main", undefined],
-    ] as const)("titles the wait card when %s", (_name, settles, headline, clock) => {
-      const move = rolloutMove(verifying(settles));
-      expect(move.headline).toBe(headline);
-      expect(move.clock).toEqual(clock);
-    });
-
-    test("ends the wait on the latest merge's grace", () => {
-      const move = rolloutMove(
-        verifying([filtered, filtered], (entry, at) => {
-          if (at === 1 && entry.merged) entry.merged.at = "2026-12-10T12:05:00.000Z";
-        }),
-      );
-      expect(move.clock).toEqual({ word: "at", at: "2026-12-10T12:15:00.000Z" });
+      ["every merge filtered", [filtered, filtered], "2 forks count as current"],
+      ["one merge filtered", [filtered], "1 fork counts as current"],
+      ["a merge awaiting its run", [filtered, awaiting], "Waiting on CI"],
+      ["a run in flight", [filtered, running], "Waiting on CI"],
+      ["a held merge", [running, held], "Can't check CI"],
+      ["a failed run beside a filtered merge", [filtered, red], "CI failed on main"],
+    ] as const)("titles the wait card when %s", (_name, settles, headline) => {
+      expect(rolloutMove(verifying(settles)).headline).toBe(headline);
     });
 
     test("names no time when the merge time was not read", () => {
-      const move = rolloutMove(
-        verifying([filtered], (entry) => {
-          delete entry.merged;
-        }),
-      );
-      expect(move).toMatchObject({ headline: "1 fork counts as current" });
-      expect(move.clock).toBeUndefined();
+      const found = verifying([filtered], (entry) => {
+        delete entry.merged;
+      });
+      expect(rolloutMove(found).headline).toBe("1 fork counts as current");
+      expect(verifyWait(found.forks[0] as RolloutFork)).toEqual({ state: "filtered" });
     });
 
     test("another fork's unproved hold keeps its name over a Verify hold", () => {
@@ -870,33 +662,21 @@ describe("template rollout move", () => {
       expect(rolloutMove(found).headline).toBe("Can't check CI");
     });
 
-    test("each Verify row carries its merged PR and what it waits on", () => {
+    test("each Verify fork says what it waits on", () => {
       const found = verifying([filtered, running, held], (entry, at) => {
         if (at === 0) entry.borrow.push = { ...entry.borrow.push, folders: [".github/"] } as never;
       });
-      const [first, second, third] = found.forks;
-      const { rows } = rolloutProjection(found);
-      const row = (service?: string) => rows.find((candidate) => candidate.service === service);
-      expect(row(first?.service)).toMatchObject({
-        merged: { number: 80, at: MERGED },
-        verify: { state: "filtered", until: UNTIL, folders: [".github/"] },
-      });
-      expect(row(second?.service)?.verify).toEqual({
-        state: "running",
-        run: "https://github.com/x/actions/runs/9",
-      });
-      expect(row(third?.service)?.verify).toEqual({
-        state: "held",
-        reason: "Main's run history ends before the merge",
-      });
-      const current = found.forks.find(({ stage }) => stage === "Current");
-      expect(row(current?.service)?.verify).toBeUndefined();
-      expect(row(current?.service)?.merged).toBeUndefined();
+      expect(found.forks.slice(0, 4).map(verifyWait)).toEqual([
+        { state: "filtered", until: UNTIL, folders: [".github/"] },
+        { state: "running", run: "https://github.com/x/actions/runs/9" },
+        { state: "held", reason: "Main's run history ends before the merge" },
+        undefined,
+      ]);
     });
 
     test("a failed run on a Verify fork carries its run", () => {
       const found = verifying([red]);
-      expect(rolloutProjection(found).rows[0]?.verify).toEqual({
+      expect(verifyWait(found.forks[0] as RolloutFork)).toEqual({
         state: "failed",
         run: "https://github.com/x/actions/runs/8",
       });
@@ -909,7 +689,7 @@ describe("template rollout move", () => {
         { service: first?.service ?? "", reason: "merge history not read", atLeast: true },
       ];
       expect(rolloutMove(found).headline).toBe("Can't check CI");
-      expect(rolloutProjection(found).rows[0]?.verify).toEqual({
+      expect(verifyWait(found.forks[0] as RolloutFork)).toEqual({
         state: "held",
         reason: "The fork's merge history was not read",
       });
@@ -941,7 +721,6 @@ describe("template rollout move", () => {
     ["start", "to dispatch"],
     ["dispatch", "to dispatch"],
     ["retarget", "to dispatch"],
-    ["stopped", "blocked"],
   ] as const)("the %s move names its action while keeping its count", (next, word) => {
     const base = rollout();
     const move = fork(base, "legal");
@@ -951,7 +730,7 @@ describe("template rollout move", () => {
       reviewNext: next === "review" ? [move] : [],
       mergeNext: next === "merge" ? [move] : [],
       dispatchNext: ["start", "dispatch", "retarget"].includes(next) ? [move] : [],
-      stops: next === "stopped" ? [move] : [],
+      stops: [],
     };
     expect(rolloutMove(candidate).status).toEqual({ n: 1, word });
   });
@@ -1069,58 +848,42 @@ describe("template rollout move", () => {
     });
   });
 
-  test.each(["review", "stopped", "held"] as const)(
-    "briefing rollout Status matches the Template move for %s",
-    (state) => {
-      const facts = exactMain(state === "held" ? heldFacts() : undefined);
-      if (state !== "held") {
-        for (const service of ["partition", "entitlements", "schema", "file"]) {
-          merged(facts, service);
-        }
+  test.each([
+    ["review", 1, { n: 1, word: "to review" }],
+    ["stopped", 1, { n: 1, word: "blocked" }],
+    ["held", 4, { n: 0, word: "held" }],
+  ] as const)("briefing rollout Status matches the Template move for %s", (state, n, status) => {
+    const facts = exactMain(state === "held" ? heldFacts() : undefined);
+    if (state !== "held") {
+      for (const service of ["partition", "entitlements", "schema", "file"]) {
+        merged(facts, service);
       }
-      if (state === "review") {
-        ready(facts, "legal");
-        templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
-      } else if (state === "stopped") {
-        merged(facts, "legal", { conclusion: "failure", jobs: [job([])] }, 45);
-      }
-      const found = model(facts);
-      if (!found.rollout) throw new Error(`${state} has a rollout`);
-      const briefing = buildBriefing(
-        found,
-        { state: "clear", problems: [] },
-        FIXTURE_NOW,
-        fixtureContext,
-      );
-      const rolloutItem = [...briefing.focus, ...briefing.rest].find(({ id }) => id === "rollout");
-      if (!rolloutItem) throw new Error(`${state} has a rollout item`);
-      const [line] = todayLines(
-        found,
-        [{ ...rolloutItem, actor: "operator" }],
-        FIXTURE_NOW,
-        fixtureContext,
-        { facts },
-      );
-      const projection = rolloutVisual({
-        model: found,
-        facts,
-        context: fixtureContext,
-      })?.projection;
-      if (!projection?.move) throw new Error(`${state} has a Template move`);
-      const status = projection.move.status;
-      expect(line?.status).toEqual(
-        status
-          ? [
-              {
-                ...status,
-                n:
-                  status.word === "waiting" || status.word === "held"
-                    ? (line?.members.length ?? 0)
-                    : status.n,
-              },
-            ]
-          : undefined,
-      );
-    },
-  );
+    }
+    if (state === "review") {
+      ready(facts, "legal");
+      templatePr(facts, "legal").reviewDecision = "REVIEW_REQUIRED";
+      draftReviewPeer(facts);
+    } else if (state === "stopped") {
+      merged(facts, "legal", { conclusion: "failure", jobs: [job([])] }, 45);
+    }
+    const found = model(facts);
+    if (!found.rollout) throw new Error(`${state} has a rollout`);
+    const briefing = buildBriefing(
+      found,
+      { state: "clear", problems: [] },
+      FIXTURE_NOW,
+      fixtureContext,
+    );
+    const rolloutItem = [...briefing.focus, ...briefing.rest].find(({ id }) => id === "rollout");
+    if (!rolloutItem) throw new Error(`${state} has a rollout item`);
+    const [line] = todayLines(
+      found,
+      [{ ...rolloutItem, actor: "operator" }],
+      FIXTURE_NOW,
+      fixtureContext,
+      { facts },
+    );
+    expect(line?.status).toEqual([{ ...status, n }]);
+    expect(rolloutMove(found.rollout).status).toEqual(status);
+  });
 });

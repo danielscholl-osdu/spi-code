@@ -6,7 +6,6 @@ import {
   type Binding,
   bindingSchema,
   commandText,
-  createRegistry,
   type Target,
   targetSchema,
   type Verb,
@@ -129,24 +128,6 @@ test("targets validate identities and optional dispatch fields without requiring
   ]) {
     expect(targetSchema.safeParse(invalid).success).toBe(false);
   }
-});
-
-test("registries isolate verbs, reject duplicates and unregister without disturbing replacements", () => {
-  const first = createRegistry();
-  const second = createRegistry();
-  const remove = first.registerVerb(verb);
-  expect(first.verbOf(verb.id)).toBe(verb);
-  expect(second.verbOf(verb.id)).toBeUndefined();
-  const other = { ...verb, label: "Other" };
-  second.registerVerb(other);
-  expect(second.verbOf(verb.id)).toBe(other);
-  expect(() => first.registerVerb(other)).toThrow("verb poke is already registered");
-  remove();
-  expect(first.verbOf(verb.id)).toBeUndefined();
-  first.registerVerb(other);
-  remove();
-  expect(first.verbOf(verb.id)).toBe(other);
-  expect(second.verbOf(verb.id)).toBe(other);
 });
 
 test("command text quotes shell arguments and joins a follow-up only after success", () => {

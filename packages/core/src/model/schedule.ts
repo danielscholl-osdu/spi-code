@@ -91,12 +91,6 @@ export function firesOn(cron: Cron, dayStart: number): boolean {
   return true;
 }
 
-// The first time the cron fires on that UTC day, or undefined.
-export function firstFire(cron: Cron, dayStart: number): number | undefined {
-  if (!firesOn(cron, dayStart)) return undefined;
-  return dayStart + ((cron.hours[0] ?? 0) * 60 + (cron.minutes[0] ?? 0)) * 60_000;
-}
-
 const DAY_MS = 86_400_000;
 
 export function nextFire(crons: readonly Cron[], now: Date): number | undefined {

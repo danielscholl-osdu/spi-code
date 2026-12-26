@@ -14,7 +14,7 @@ const HIDES: Readonly<Record<"blocked" | "todo", ReadonlySet<string>>> = Object.
   todo: new Set(["pull requests", "issues", "checks", "template", "approvals"]),
 });
 
-export const pastLists = ({ past, closed }: Requests): { merges: Past; closes: Past } => ({
+const pastLists = ({ past, closed }: Requests): { merges: Past; closes: Past } => ({
   merges: { ...past, source: "merged pull requests", heldAs: "Merged pull requests" },
   closes: { ...closed, source: "closed issues", heldAs: "Closed issues" },
 });

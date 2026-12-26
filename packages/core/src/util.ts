@@ -105,10 +105,6 @@ export function zoned(iso: string | undefined, now: Date): string | undefined {
   return zone ? `${s} ${zone}` : s;
 }
 
-export function dayOf(iso: string | undefined): string | undefined {
-  return iso ? iso.slice(5, 10) : undefined;
-}
-
 export function short(sha: string | undefined, n = 7): string {
   return sha ? sha.slice(0, n) : "?";
 }
@@ -120,19 +116,6 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
-}
-
-export function newest<T>(items: readonly T[], at: (item: T) => string | undefined): T | undefined {
-  let best: T | undefined;
-  let bestAt = Number.NEGATIVE_INFINITY;
-  for (const item of items) {
-    const t = Date.parse(at(item) ?? "");
-    if (Number.isFinite(t) && t > bestAt) {
-      best = item;
-      bestAt = t;
-    }
-  }
-  return best;
 }
 
 // Runs `fn` over `items` with at most `limit` in flight, keeping input order.
@@ -168,22 +151,6 @@ export function span(ms: number | undefined): string | undefined {
   }
   const h = Math.floor((ms % DAY) / HOUR);
   return `${timeUnit(Math.floor(ms / DAY), "d")}${h > 0 ? ` ${timeUnit(h, "h")}` : ""}`;
-}
-
-// "7 min, usually 2": a duration beside its usual, the unit said once when both are minutes.
-export function againstUsual(
-  ms: number | undefined,
-  usual: number | undefined,
-  after = "",
-): string | undefined {
-  const now = span(ms);
-  if (!now) return undefined;
-  const typical = span(usual);
-  if (!typical || typical === now) return `${now}${after}`;
-  const minutes = /^\d+\u00a0min$/;
-  return minutes.test(now) && minutes.test(typical)
-    ? `${now}${after}, usually ${typical.replace(/\u00a0min$/, "")}`
-    : `${now}${after}, usually ${typical}`;
 }
 
 export function names(list: readonly string[]): string {

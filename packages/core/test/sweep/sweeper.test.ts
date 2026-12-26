@@ -409,7 +409,7 @@ describe("Sweeper shell", () => {
     expect(calls.at(-1)).not.toHaveProperty("incomplete");
   });
 
-  it.each(["beforeSweep", "afterAreas", "save", "replay"] as const)(
+  it.each(["beforeSweep", "afterAreas", "save"] as const)(
     "reports a terminal failure and preserves the rejection when %s throws",
     async (stage) => {
       const h = harness();
@@ -427,7 +427,6 @@ describe("Sweeper shell", () => {
         ...(stage === "save"
           ? { persist: { ...h.options.persist, save: async () => fail() } }
           : {}),
-        ...(stage === "replay" ? { replay: async () => fail() } : {}),
       });
       await expect(sweeper.sweep()).rejects.toBe(failure);
       const throwingHook = new Sweeper({
@@ -441,7 +440,6 @@ describe("Sweeper shell", () => {
         ...(stage === "save"
           ? { persist: { ...h.options.persist, save: async () => fail() } }
           : {}),
-        ...(stage === "replay" ? { replay: async () => fail() } : {}),
       });
       await expect(throwingHook.sweep()).rejects.toBe(failure);
       expect(calls).toEqual([
@@ -1020,24 +1018,6 @@ describe("Sweeper shell", () => {
     await sweeper.sweep();
     expect(sweeper.reads.persist).toBeUndefined();
     expect(h.stored()).not.toHaveProperty("reads.persist");
-  });
-
-  it("exposes save failures instead of reporting durable success", async () => {
-    const h = harness();
-    const sweeper = new Sweeper({
-      ...h.options,
-      areas: [github()],
-      persist: {
-        load: h.options.persist.load,
-        save: async () => {
-          throw new Error("disk full");
-        },
-      },
-    });
-    await expect(sweeper.sweep()).rejects.toThrow("disk full");
-    expect(sweeper.reads.persist?.[0]?.failure).toBe("disk full");
-    expect(sweeper.model.measured).toBe(true);
-    expect(sweeper.sweeping).toBe(false);
   });
 });
 

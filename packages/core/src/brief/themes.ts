@@ -38,9 +38,7 @@ export interface HorizonCard {
 
 export interface HorizonCounts {
   needYouCards: number;
-  toWatchCards: number;
   surfaceItems: number;
-  text: string;
 }
 
 export interface DecisionGroup {
@@ -256,7 +254,6 @@ export function horizonCards(input: HorizonCardsInput): {
       .map(([service]) => service),
   ]);
   let surfaceItems = 0;
-  let partial = false;
   const cards = built.map(({ card, map }): HorizonCard => {
     const tiers = card.itemIds.map((id) => tierOf.get(id));
     const surface = tiers.filter((tier) => tier === "surface").length;
@@ -268,7 +265,6 @@ export function horizonCards(input: HorizonCardsInput): {
     const missing = card.services
       .filter((s) => unread.has(s.service))
       .map((s) => s.service);
-    if (missing.length > 0) partial = true;
     return {
       ...card,
       needsYou,
@@ -279,20 +275,9 @@ export function horizonCards(input: HorizonCardsInput): {
   });
   const ordered = [...cards.filter((c) => c.needsYou), ...cards.filter((c) => !c.needsYou)];
   const needYou = ordered.filter((c) => c.needsYou).length;
-  const toWatch = ordered.length - needYou;
-  const watch = toWatch > 0 ? ` · ${toWatch} to watch` : "";
-  const behindUnread = model.upstream.forks.filter(
-    (f) => unread.has(f.service) && (f.behind === undefined || f.behind > 0),
-  ).length;
-  const text =
-    needYou > 0
-      ? `${needYou} ${needYou === 1 ? "needs you before it lands" : "need you before they land"}${watch}`
-      : behindUnread > 0 || partial
-        ? `Nothing read needs you before it lands${watch} · ${plural(Math.max(behindUnread, 1), "fork")} not fully read`
-        : `Nothing needs you before it lands${watch}`;
   return {
     cards: ordered,
-    counts: { needYouCards: needYou, toWatchCards: toWatch, surfaceItems, text },
+    counts: { needYouCards: needYou, surfaceItems },
     owed: {
       ...upstreamHorizon(model).owed,
       itemIds: items.filter((item) => model.queue.items.some((q) =>

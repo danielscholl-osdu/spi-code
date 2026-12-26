@@ -132,7 +132,6 @@ describe("explicit core context", () => {
         { id: "future", upstream: "custom/future" },
       ]),
       paths: {
-        factsFile: "/b/facts.json",
         servicesFile: "/b/services.json",
         rolloutFile: "/b/rollout.json",
         lanesOverride: 1,
@@ -202,14 +201,12 @@ describe("explicit core context", () => {
 
   test("environment adapters snapshot paths and contexts detach mutable fleet and rollout inputs", () => {
     const env = {
-      RIB_SPI_FACTS_FILE: "/a/facts.json",
       RIB_SPI_ROLLOUT_FILE: "/a/rollout.json",
       RIB_SPI_LANES: "3",
     };
     const context = contextFromEnv(env, { now: () => new Date(FIXTURE_NOW) });
     env.RIB_SPI_LANES = "9";
     expect(context.paths).toEqual({
-      factsFile: "/a/facts.json",
       rolloutFile: "/a/rollout.json",
       servicesFile: undefined,
       lanesOverride: 3,

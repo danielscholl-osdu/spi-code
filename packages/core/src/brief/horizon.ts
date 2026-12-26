@@ -1,7 +1,6 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { heldRadar } from "../attention.js";
 import type { AttentionTier } from "../attention.js";
 import type { Model } from "../model/index.js";
 import type { QueueItem } from "../model/queue.js";
@@ -35,15 +34,6 @@ export interface Horizon {
   };
   stages: HorizonStages;
   owed: { count: number; services: { service: string; count: number }[]; text: string };
-}
-
-// Only the fork's own open Gate-1 item can carry a held radar item's decision.
-export function radarSyncPr(model: Model, item: QueueItem): QueueItem | undefined {
-  if (!heldRadar(item)) return undefined;
-  const fork = model.upstream.forks.find((f) => f.service === item.scope);
-  return model.queue.items.find(
-    (q) => q.kind === "gate1" && q.scope === item.scope && q.url === fork?.syncPr?.url,
-  );
 }
 
 export function itemOrigin(item: QueueItem): Origin {

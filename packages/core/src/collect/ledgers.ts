@@ -39,17 +39,6 @@ export function emptyLedgerState(): LedgerState {
   return { merged: {}, portPrs: {}, observed: {} };
 }
 
-export function loadLedgerState(raw: unknown, ctx: CoreContext): { state: LedgerState; reads: ReadRecord[] } {
-  const parsed = ledgerSchema.safeParse(raw);
-  return parsed.success ? { state: parsed.data, reads: [] } : {
-    state: emptyLedgerState(),
-    reads: [{
-      source: "ledger-state", object: "load", observedAt: ctx.clock.now().toISOString(),
-      completeness: { kind: "complete" }, failure: `Invalid ledger state: ${parsed.error.message}`,
-    }],
-  };
-}
-
 function seedOf(fork: ForkDef): string | undefined {
   return fork.seeded ? `${fork.seeded}T00:00:00Z` : undefined;
 }

@@ -9,7 +9,6 @@ import type { Facts } from "../src/facts";
 import { buildModel } from "../src/model/index";
 import { upstreamOpens } from "../src/model/rollout";
 import { parseRollout } from "../src/rollout";
-import { plural } from "../src/util";
 import { RIB_VOICE } from "../src/voice";
 import { fixtureContext } from "./briefing-setup";
 import {
@@ -186,9 +185,7 @@ describe("the words around a rollout", () => {
   test("the upstream sync counts only the forks it opens a PR on", () => {
     const r = buildModel(readyFacts(), FIXTURE_NOW, {}, context).rollout;
     expect(r?.schedule).toMatchObject({ upstreamHalts: ["entitlements"] });
-    expect(upstreamPrs(r as NonNullable<typeof r>)).toBe(
-      `${plural(r?.schedule.upstreamForks ?? 0, "PR")} (entitlements halts instead)`,
-    );
+    expect(upstreamPrs(r as NonNullable<typeof r>)).toBe("1 PR (entitlements halts instead)");
   });
 
   test("the evidence leads with main's sha and how far the forks trail it", () => {

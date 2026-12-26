@@ -78,16 +78,6 @@ export const SweepStatusSchema = z.strictObject({
   schedule: SweepScheduleSchema,
   lastSweep: LastSweepSchema.nullable(),
 });
-export const SweepSourceStateSchema = z.enum([
-  "waiting",
-  "reading",
-  "throttled",
-  "read",
-  "cut",
-  "deferred",
-  "skipped",
-  "failed",
-]);
 const sourceBase = { source: IdentifierSchema, startedAt: ObservedAtSchema.optional() };
 const ended = { ...sourceBase, endedAt: ObservedAtSchema.optional() };
 const reasoned = { code: SweepReasonCodeSchema, reason: SweepReasonSchema };
@@ -337,7 +327,6 @@ export type WatchMessage = z.infer<typeof WatchMessageSchema>;
 export type SweepStatus = z.infer<typeof SweepStatusSchema>;
 export type SweepSchedule = z.infer<typeof SweepScheduleSchema>;
 export type LastSweep = z.infer<typeof LastSweepSchema>;
-export type SweepSourceState = z.infer<typeof SweepSourceStateSchema>;
 export type SweepReasonCode = z.infer<typeof SweepReasonCodeSchema>;
 export type SweepSourceProgress = z.infer<typeof SweepSourceProgressSchema>;
 export type SweepProgress = z.infer<typeof SweepProgressSchema>;

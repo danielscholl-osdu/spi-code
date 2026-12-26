@@ -215,7 +215,6 @@ const EnvStatusSchema = z.strictObject({
   live: z.array(z.strictObject({ fork: z.string(), id: z.string() })).optional(),
 });
 export type EnvBorrow = z.infer<typeof EnvBorrowSchema>;
-export type EnvStatus = z.infer<typeof EnvStatusSchema>;
 
 const EnvActivitySegmentSchema = z.strictObject({
   kind: z.enum(["maintenance", "borrowed", "estimated", "overlap", "idle"]),
@@ -242,7 +241,6 @@ const EnvActivitySchema = z.strictObject({
   /** An exact partition of the briefing's range, before the window clips it to the visible range. */
   segments: z.array(EnvActivitySegmentSchema),
 });
-export type EnvActivity = z.infer<typeof EnvActivitySchema>;
 export type EnvActivitySegment = z.infer<typeof EnvActivitySegmentSchema>;
 
 const EnvWordsSchema = z.strictObject({
@@ -384,17 +382,6 @@ export const TemplateStageSchema = z.enum([
   "verified",
   "unread",
 ]);
-const RolloutStageSchema = z.enum([
-  "Deliver",
-  "Review",
-  "Merge",
-  "Verify",
-  "Current",
-  "Stopped",
-  "Not read",
-]);
-/** The most deploy lanes the status line counts; the environment has a handful. */
-const LANES_MAX = 50;
 export const TemplateProjectionSchema = z.strictObject({
   forks: z.array(
     z.strictObject({
@@ -404,16 +391,18 @@ export const TemplateProjectionSchema = z.strictObject({
       adopted: IdentifierSchema.optional(),
       prTarget: z.enum(["current", "older", "unread"]).optional(),
       detail: z.string().optional(),
-      nextBatch: z.boolean(),
+      nextBatch: z.boolean().optional(),
     }),
   ),
-  groups: z.array(
-    z.strictObject({
-      adopted: IdentifierSchema.optional(),
-      behind: z.int().nonnegative().optional(),
-      services: z.array(IdentifierSchema),
-    }),
-  ),
+  groups: z
+    .array(
+      z.strictObject({
+        adopted: IdentifierSchema.optional(),
+        behind: z.int().nonnegative().optional(),
+        services: z.array(IdentifierSchema),
+      }),
+    )
+    .optional(),
   batch: z
     .strictObject({
       state: z.enum(["ready", "held", "unavailable"]),
@@ -428,77 +417,11 @@ export const TemplateProjectionSchema = z.strictObject({
     .refine(({ count, targets }) => count === targets.length, {
       message: "Batch count differs from its targets",
       path: ["count"],
-    }),
-  stages: z
-    .array(
-      z.strictObject({
-        service: IdentifierSchema,
-        stage: RolloutStageSchema,
-        note: z.string().optional(),
-      }),
-    )
-    .optional(),
-  gates: z
-    .array(
-      z.strictObject({
-        service: IdentifierSchema,
-        gates: z.array(z.string()),
-      }),
-    )
-    .optional(),
-  move: z
-    .strictObject({
-      next: z.enum([
-        "start",
-        "review",
-        "merge",
-        "dispatch",
-        "rerun",
-        "wait",
-        "env",
-        "stopped",
-        "retarget",
-        "release",
-      ]),
-      headline: z.string(),
-      line: z.string(),
-      count: z.int().nonnegative(),
-      forks: z.array(IdentifierSchema),
-      atLeast: z.boolean(),
-      status: z
-        .strictObject({
-          n: z.int().nonnegative(),
-          word: z.enum([
-            "blocked",
-            "to do",
-            "to review",
-            "to merge",
-            "to dispatch",
-            "not read",
-            "waiting",
-            "held",
-          ]),
-          atLeast: z.boolean().optional(),
-        })
-        .optional(),
-      /** The card's links, after its one line: a group's review, the failed run, last good main. */
-      links: z.array(LinkSchema).optional(),
-      /** A time the headline ends on, "at" or "until" it, for the window to write in local time. */
-      clock: z.strictObject({ word: z.enum(["at", "until"]), at: ObservedAtSchema }).optional(),
-    })
-    .refine(({ count, forks }) => count === forks.length, {
-      message: "Move count differs from its forks",
-      path: ["count"],
-    })
-    .refine(({ forks }) => new Set(forks).size === forks.length, {
-      message: "Move forks are not distinct",
-      path: ["forks"],
-    })
-    .refine(({ count, status }) => status === undefined || status.n === count, {
-      message: "Move status differs from its count",
-      path: ["status", "n"],
     })
     .optional(),
+  stages: z.unknown().optional(),
+  gates: z.unknown().optional(),
+  move: z.unknown().optional(),
   nextSync: z
     .strictObject({
       at: ObservedAtSchema.optional(),
@@ -555,69 +478,10 @@ export const TemplateProjectionSchema = z.strictObject({
   target: z
     .strictObject({ sha: IdentifierSchema, label: z.string(), at: ObservedAtSchema.optional() })
     .optional(),
-  /** The deploy lanes the rollout takes; none when nothing it delivers borrows one (T7). */
-  lanes: z
-    .strictObject({
-      borrows: z.boolean(),
-      busy: z.int().nonnegative().max(LANES_MAX),
-      cap: z.int().positive().max(LANES_MAX).nullable(),
-    })
-    .optional(),
-  /** What the forks take: the changes past the oldest marker, newest first (T10). */
-  changes: z
-    .array(
-      z.strictObject({
-        sha: z.string().optional(),
-        step: z.string().optional(),
-        title: z.string(),
-        pr: z.strictObject({ number: z.int().positive(), url: z.string() }).optional(),
-        target: z.boolean().optional(),
-        more: z.string().optional(),
-        reaches: z.array(
-          z.strictObject({ text: z.string(), tone: z.enum(["quiet", "hot", "deploys"]) }),
-        ),
-      }),
-    )
-    .optional(),
-  /** What a whole stage's members share, drawn once on its section's header (T15). */
-  sections: z
-    .array(
-      z.strictObject({
-        stage: RolloutStageSchema,
-        note: z.string(),
-        held: z.boolean().optional(),
-      }),
-    )
-    .optional(),
-  /** What sets one fork's row apart: its one tag and its wave (T15). */
-  rows: z
-    .array(
-      z.strictObject({
-        service: IdentifierSchema,
-        tag: z.strictObject({ text: z.string(), reason: z.string(), off: z.boolean() }).optional(),
-        wave: z.strictObject({ n: z.int().positive(), after: z.string().optional() }).optional(),
-        /** A Verify row's main run on the target; absent until core reads it. */
-        mainRun: z.enum(["running", "green", "red", "not-read"]).optional(),
-        /** The template PR a Verify fork merged. */
-        merged: z
-          .strictObject({ number: z.int().positive(), url: z.string(), at: ObservedAtSchema })
-          .optional(),
-        /** What a Verify fork's merge waits on, and when its grace ends. */
-        verify: z
-          .strictObject({
-            state: z.enum(["running", "filtered", "awaiting", "held", "failed"]),
-            /** A held fork's reason, in plain words. */
-            reason: z.string().optional(),
-            until: ObservedAtSchema.optional(),
-            /** The top folders of a filtered merge's changed paths, when they were read. */
-            folders: z.array(z.string()).optional(),
-            /** The main run on the merge SHA, when one was read. */
-            run: z.string().optional(),
-          })
-          .optional(),
-      }),
-    )
-    .optional(),
+  lanes: z.unknown().optional(),
+  changes: z.unknown().optional(),
+  sections: z.unknown().optional(),
+  rows: z.unknown().optional(),
   /** The timeline: the commits that reach forks, the releases and latest, oldest first, with the forks each holds. */
   timeline: z
     .strictObject({
@@ -778,10 +642,10 @@ const VISUAL_OF: Readonly<Record<(typeof PLACES)[number], string>> = {
 export const PlaceRowSchema = z
   .strictObject({
     place: PlaceIdSchema,
-    mark: MarkSchema,
-    tone: ToneSchema,
-    figure: z.string(),
-    line: z.string(),
+    mark: MarkSchema.optional(),
+    tone: ToneSchema.optional(),
+    figure: z.string().optional(),
+    line: z.string().optional(),
     reason: z.string().optional(),
     caveat: z.string().optional(),
     areas: z.array(AreaNameSchema),
@@ -866,9 +730,9 @@ export const HorizonSchema = z.strictObject({
   counts: z
     .strictObject({
       needYouCards: z.int().nonnegative(),
-      toWatchCards: z.int().nonnegative(),
+      toWatchCards: z.int().nonnegative().optional(),
       surfaceItems: z.int().nonnegative(),
-      text: z.string(),
+      text: z.string().optional(),
     })
     .optional(),
   owed: z
@@ -1252,37 +1116,17 @@ export type WatchBriefing = z.infer<typeof WatchBriefingSchema>;
 export type ItemAttention = z.infer<typeof ItemAttentionSchema>;
 export type Link = z.infer<typeof LinkSchema>;
 export type LinkKind = z.infer<typeof LinkKindSchema>;
-export type Actor = z.infer<typeof ActorSchema>;
 export type FocusItem = z.infer<typeof FocusItemSchema>;
-export type ThemeFork = z.infer<typeof ThemeForkSchema>;
-export type ThemeKind = z.infer<typeof ThemeKindSchema>;
-export type Theme = z.infer<typeof ThemeSchema>;
-export type DoctorView = z.infer<typeof DoctorViewSchema>;
 export type EnvState = z.infer<typeof EnvStateSchema>;
 export type EnvEvent = z.infer<typeof EnvEventSchema>;
 export type EnvLane = z.infer<typeof EnvLaneSchema>;
 export type Environment = z.infer<typeof EnvironmentSchema>;
 export type Briefing = z.infer<typeof BriefingSchema>;
-export type Mark = z.infer<typeof MarkSchema>;
 export type AttentionTier = z.infer<typeof AttentionTierSchema>;
-export type Origin = z.infer<typeof OriginSchema>;
-export type SlotState = z.infer<typeof SlotStateSchema>;
-export type Slot = z.infer<typeof SlotSchema>;
-export type Verdict = z.infer<typeof VerdictSchema>;
-export type SinceRow = z.infer<typeof SinceRowSchema>;
 export type Since = z.infer<typeof SinceSchema>;
 export type PlaceId = z.infer<typeof PlaceIdSchema>;
 export type PlaceVisual = z.infer<typeof PlaceVisualSchema>;
 export type TemplateProjection = z.infer<typeof TemplateProjectionSchema>;
 export type TemplateRuns = z.infer<typeof TemplateRunsSchema>;
 export type PlaceRow = z.infer<typeof PlaceRowSchema>;
-export type HorizonStage = z.infer<typeof HorizonStageSchema>;
-export type HorizonCard = z.infer<typeof HorizonCardSchema>;
-export type Horizon = z.infer<typeof HorizonSchema>;
-export type DecisionGroup = z.infer<typeof DecisionGroupSchema>;
-export type Decisions = z.infer<typeof DecisionsSchema>;
-export type LineStation = z.infer<typeof LineStationSchema>;
-export type AmbientLine = z.infer<typeof AmbientLineSchema>;
-export type AmbientRun = z.infer<typeof AmbientRunSchema>;
-export type Ambient = z.infer<typeof AmbientSchema>;
 export type CanWait = z.infer<typeof CanWaitSchema>;

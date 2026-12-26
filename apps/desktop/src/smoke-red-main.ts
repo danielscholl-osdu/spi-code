@@ -70,6 +70,7 @@ export function withRedMain(snapshot: ViewSnapshot, service: string): ViewSnapsh
       ...redMainCell(entry.view, id),
       chips: { ...chips, blocked: { ...chips.blocked, n: chips.blocked.n + 1 } },
       overview: {
+        ...overview,
         sections: [
           {
             id: "blocked",

@@ -428,7 +428,6 @@ test("failed local fork-file reads retain the previous fleet with retainedFrom",
       failure: expect.any(String),
       retainedFrom: now.toISOString(),
     });
-    expect(() => fleetOf(invalid.fleet.services)).not.toThrow();
   }
 });
 

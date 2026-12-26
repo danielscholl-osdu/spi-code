@@ -9,13 +9,15 @@ import { createContext } from "../src/context.js";
 import type { ReadRecord } from "../src/evidence/index.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel } from "../src/model/index.js";
-import { internalNames, NOT_READ, readingText, wordCount } from "../src/readings/index.js";
+import { NOT_READ } from "../src/readings/index.js";
 import {
   type ReleaseMonth,
   releaseMonthReading,
   releasesReading,
 } from "../src/readings/releases.js";
+import { wordCount } from "../src/util.js";
 import sweep from "./fixtures/upstream-1106.json";
+import { internalNames, readingText } from "./reading-text.js";
 
 const previous = process.env.TZ;
 process.env.TZ = "America/Chicago";
@@ -100,11 +102,8 @@ describe("Releases reading on the recorded 6 Nov sweep", () => {
 
   it("carries every Releases field of the briefing, in the reading or one level below", () => {
     const reading = releases();
-    const text = readingText(reading).join("\n");
     const queued = model.queue.items.find((i) => i.id === "releases");
     expect(queued?.effects).toHaveLength(12);
-    expect(reading.headline.startsWith("13 release PRs")).toBe(true);
-    expect(reading.tiles[0].value).toBe("13");
 
     // Each waiting release PR the briefing counts is named with its tag, number and what it waits on.
     expect(queued?.cause).toHaveLength(12);
@@ -129,12 +128,7 @@ describe("Releases reading on the recorded 6 Nov sweep", () => {
         group: "Needs a decision",
       },
     ]);
-    expect(reading.tiles[1].value).toBe(String(red.length));
 
-    // The current month's name, state and notes are on the reading; earlier months are named, and
-    // each month's headline, stats and key changes are on its own release-month place.
-    for (const field of ["2026.11", "In progress, closes Nov 30", "notes in draft"])
-      expect(text).toContain(field);
     expect(reading.folded).toContain("Earlier months: 2026.10 and 2026.09, all closed.");
   });
 

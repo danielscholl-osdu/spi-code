@@ -123,7 +123,6 @@ export const GITLAB_HOST = "community.opengroup.org";
 export const DECLARATION_PATH = "ops/environments/shared.yaml";
 export const MARKER_PATH = ".github/.template-sync-commit";
 export const SYNC_TEMPLATE_WORKFLOW = "sync-template.yml";
-export const FLEET_RELEASE_WORKFLOW = "fleet-release.yml";
 // Sync Upstream runs daily at 00:00 UTC on every fork; the sweep does not read its cron.
 export const SYNC_UPSTREAM_CRON = "0 0 * * *";
 export const SYNC_UPSTREAM_WORKFLOW = "sync.yml";
@@ -218,12 +217,6 @@ export function builtInFleet(file: string | null = DEFAULT_PATHS.servicesFile ??
 }
 
 export const DEFAULT_FLEET = fleetOf(builtInFleet());
-export const SERVICES = DEFAULT_FLEET.services;
-export const FORKS = DEFAULT_FLEET.forks;
-export const PLANNED = DEFAULT_FLEET.planned;
-export const REPOS = DEFAULT_FLEET.repos;
-export const RELEASE_REPOS = DEFAULT_FLEET.releaseRepos;
-export const PROJECT_REPOS = DEFAULT_FLEET.projectRepos;
 
 export const SWEEP_MS = 5 * 60_000;
 export const ROLLOUT_READ_MS = 60_000;

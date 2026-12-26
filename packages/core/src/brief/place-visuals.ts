@@ -3,18 +3,15 @@
 
 import type { AttentionTier } from "../attention.js";
 import { syncTargets } from "../act/rollout.js";
-import { writeBlocked } from "../act/verbs.js";
 import { TEMPLATE_REPO } from "../config.js";
 import { type CoreContext, defaultContext } from "../context.js";
 import type { Facts } from "../facts.js";
 import type { ReadRecord } from "../evidence/index.js";
-import { rolloutActionItems } from "../inspect/actions.js";
 import type { Model } from "../model/index.js";
 import type { AlertGroup } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { verifiedForks } from "../model/verified.js";
 import { templateMergeRolloutReads } from "../model/template-merge.js";
-import { carriesTemplateTarget, templatePosition } from "../model/template.js";
 import type { SweepReads } from "../sweep/sweeper.js";
 import { horizonWaitServices } from "./horizon.js";
 import { groupName } from "./repos.js";
@@ -44,40 +41,14 @@ interface TemplateProjectionFork {
   service: string;
   stage: TemplateStage;
   behind?: number;
-  adopted?: string;
-  prTarget?: "current" | "older" | "unread";
   detail?: string;
-  nextBatch: boolean;
-}
-interface TemplateProjectionGroup {
-  adopted?: string;
-  behind?: number;
-  services: string[];
-}
-interface TemplateProjectionBatch {
-  state: "ready" | "held" | "unavailable";
-  verb: "sync-template";
-  label?: string;
-  count: number;
-  targets: string[];
-  excludedUnread: number;
-  unreadTargets: number;
-  reason?: string;
 }
 interface TemplateProjection {
   forks: TemplateProjectionFork[];
-  groups: TemplateProjectionGroup[];
-  batch: TemplateProjectionBatch;
   status?: ReturnType<typeof rolloutProjection>["status"];
   progress?: ReturnType<typeof rolloutProjection>["progress"];
   head?: ReturnType<typeof rolloutProjection>["head"];
   target?: ReturnType<typeof rolloutProjection>["target"];
-  stages?: ReturnType<typeof rolloutProjection>["stages"];
-  gates?: ReturnType<typeof rolloutProjection>["gates"];
-  move?: ReturnType<typeof rolloutProjection>["move"];
-  changes?: ReturnType<typeof rolloutProjection>["changes"];
-  sections?: ReturnType<typeof rolloutProjection>["sections"];
-  rows?: ReturnType<typeof rolloutProjection>["rows"];
   nextSync?: {
     at?: string;
     hot: boolean;
@@ -282,40 +253,6 @@ function present(
   return !!read && (read.failure === undefined || read.retainedFrom !== undefined);
 }
 
-function templateBatch(
-  model: Model,
-  context: CoreContext,
-): Omit<TemplateProjectionBatch, "excludedUnread" | "unreadTargets"> & { waiting: string[] } {
-  const verb = "sync-template" as const;
-  const actions = rolloutActionItems(
-    model,
-    { ...context, clock: { now: () => new Date(0) } },
-    writeBlocked(model.sweptAt, undefined),
-  );
-  const action = actions[0];
-  const sync = syncTargets(model.template, context.fleet.forks, model.lanes);
-  if (!action) {
-    return {
-      state: "unavailable",
-      verb,
-      count: 0,
-      targets: [],
-      waiting: [],
-      reason: "Sync all forks action unavailable",
-    };
-  }
-  const targets = sync.targets.map(({ label }) => label);
-  return {
-    state: action.disabled ? (targets.length > 0 ? "held" : "unavailable") : "ready",
-    verb,
-    label: action.label,
-    count: targets.length,
-    targets,
-    waiting: sync.waiting.map(({ label }) => label),
-    ...(action.disabled && action.reason ? { reason: action.reason } : {}),
-  };
-}
-
 function templateImpact(
   model: Model,
   row: Model["template"]["rows"][number],
@@ -409,9 +346,9 @@ export function rolloutVisual({
   });
   const headRead = current(reads.github, "github", TEMPLATE_REPO);
   const headPresent = present(reads.github, "github", TEMPLATE_REPO);
-  const { waiting, ...batch } = templateBatch(model, context);
-  const targetServices = new Set(batch.targets);
-  const waitingServices = new Set(waiting);
+  const { targets, waiting } = syncTargets(model.template, context.fleet.forks, model.lanes);
+  const targetServices = new Set(targets.map(({ label }) => label));
+  const waitingServices = new Set(waiting.map(({ label }) => label));
   const forks: TemplateProjectionFork[] = model.template.rows.map((row) => {
     const line = model.lines.find((candidate) => candidate.fork.id === row.service);
     const fork = model.rollout?.forks.find((candidate) => candidate.service === row.service);
@@ -471,61 +408,13 @@ export function rolloutVisual({
     } else if (markerRead) {
       detail = "template position not read";
     }
-    const prTarget = repoRead && row.pr
-      ? row.pr.headMarker
-        ? model.template.target && carriesTemplateTarget(
-            {
-              target: model.template.target,
-              history: model.template.history,
-              ahead: model.template.ahead,
-            },
-            row.pr.headMarker,
-          )
-          ? "current"
-          : templatePosition(
-              {
-                target: model.template.target,
-                history: model.template.history,
-                ahead: model.template.ahead,
-              },
-              row.pr.headMarker,
-            ) !== undefined
-            ? "older"
-            : "unread"
-        : "unread"
-      : undefined;
     return {
       service: row.service,
       stage,
       ...(behind !== undefined ? { behind } : {}),
-      ...(markerRead ? { adopted: row.marker } : {}),
-      ...(prTarget ? { prTarget } : {}),
       ...(detail ? { detail } : {}),
-      nextBatch: targetServices.has(row.service),
     };
   });
-  const unreadTargets = forks
-    .filter(({ stage, service }) => stage === "unread" && targetServices.has(service))
-    .map(({ service }) => service);
-  const excludedUnread = forks.filter(
-    ({ stage, service }) => stage === "unread" && !targetServices.has(service),
-  ).length;
-  const groups: TemplateProjectionGroup[] = [];
-  const grouped = new Map<string, TemplateProjectionGroup>();
-  for (const fork of forks) {
-    const key = fork.adopted ? `marker:${fork.adopted}` : "unread";
-    let group = grouped.get(key);
-    if (!group) {
-      group = {
-        ...(fork.adopted ? { adopted: fork.adopted } : {}),
-        ...(fork.behind !== undefined ? { behind: fork.behind } : {}),
-        services: [],
-      };
-      grouped.set(key, group);
-      groups.push(group);
-    }
-    group.services.push(fork.service);
-  }
   const prediction = model.template.nextSyncProjection;
   const nextSync = prediction
     ? {
@@ -585,12 +474,6 @@ export function rolloutVisual({
     slots,
     projection: {
       forks,
-      groups,
-      batch: {
-        ...batch,
-        excludedUnread,
-        unreadTargets: unreadTargets.length,
-      },
       ...projection,
       ...(templateHead ? { head: templateHead } : {}),
       ...(templateTarget ? { target: templateTarget } : {}),

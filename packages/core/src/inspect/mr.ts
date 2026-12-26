@@ -8,7 +8,6 @@ import type { Bucket } from "../model/radar.js";
 import type { CanvasTone } from "../tone.js";
 import { clip, names, plural, timeClause, whose } from "../util.js";
 
-export const MR_PREFIX = "mr:";
 const FILTER_BLOB = "/blob/main/.github/upstream-filter.yml";
 const BUCKET_ORDER: readonly Bucket[] = [
   "Halt", "Toolchain", "Port", "Interface", "Shared", "Filtered",

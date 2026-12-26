@@ -151,7 +151,7 @@ const contentSchema = z.object({ text: z.string() });
 const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const LABEL_TAGS = 5;
 // The releases the timeline can draw: the newest, and two before it for a fleet that lags.
-export const TIMELINE_RELEASES = 3;
+const TIMELINE_RELEASES = 3;
 const BORROW_WINDOW_MS = 7 * 86_400_000;
 export const TEMPLATE_COMPARE_PAGES = 10;
 

@@ -15,7 +15,6 @@ import type { RolloutCommit } from "./store.js";
 
 const SHA = "77e1a05c3b6f8e2d9a4b1c0d7e6f5a4b3c2d1e0f";
 const OLDER = "5f0e1d2c3b4a59687706f5e4d3c2b1a098765432";
-type Stage = NonNullable<TemplateProjection["stages"]>[number]["stage"];
 
 function sweep(projection: Partial<TemplateProjection> | undefined) {
   return {
@@ -29,10 +28,6 @@ function sweep(projection: Partial<TemplateProjection> | undefined) {
     },
   } as unknown as Pick<ViewSnapshot, "briefing">;
 }
-const stages = (counts: Partial<Record<Stage, number>>) =>
-  Object.entries(counts).flatMap(([stage, n]) =>
-    Array.from({ length: n }, (_, at) => ({ service: `${stage}-${at}`, stage: stage as Stage })),
-  );
 const target = { sha: SHA, label: "v2.1.0" };
 const progress = (counts: Partial<RolloutProgress>): RolloutProgress => ({
   total: 17,
@@ -68,12 +63,10 @@ it.each([
 });
 
 it("counts by the model, not by stage: a fork stopped after its merge is merged, an approved draft needs no review", () => {
-  const drawn = stages({ Verify: 1, Stopped: 1, Review: 15 });
   const read = rolloutOf(
     sweep({
       status: { state: "stopped" },
       target,
-      stages: drawn,
       progress: progress({ merged: 2, stopped: 1, review: 14 }),
     }),
   );
@@ -82,7 +75,6 @@ it("counts by the model, not by stage: a fork stopped after its merge is merged,
     sweep({
       status: { state: "rolling" },
       target,
-      stages: stages({ Review: 17 }),
       progress: progress({}),
     }),
   );
@@ -99,9 +91,7 @@ it("is done only when the rollout model says so, never on a current status alone
       }),
     ),
   ).toMatchObject({ progress: "17 of 17 merged", done: true });
-  expect(
-    rolloutOf(sweep({ status: { state: "current" }, target, stages: stages({ Current: 17 }) })),
-  ).toEqual({
+  expect(rolloutOf(sweep({ status: { state: "current" }, target }))).toEqual({
     sha: SHA,
     title: "Rollout 77e1a05",
     progress: "Not read",

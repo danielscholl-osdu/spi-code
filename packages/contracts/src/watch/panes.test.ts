@@ -8,7 +8,6 @@ import {
   ReleaseLineSchema,
   RepoLineSchema,
   RepositoriesSchema,
-  RolloutWordsSchema,
   UpstreamViewSchema,
 } from "./panes.js";
 
@@ -39,8 +38,6 @@ const documents = oracle("release-doc");
 const docs = ReleaseDocSchema.array().parse(documents);
 const doc = docs[0];
 if (!doc) throw new Error("The release document oracle must include a document");
-const rolloutWords = oracle("rollout-words");
-const words = RolloutWordsSchema.parse(rolloutWords);
 
 // The pinned facts and notes produce only coverage visuals.
 const supplementalHighlights = [
@@ -65,43 +62,9 @@ describe("Watch pane schemas", () => {
     expect(RepoLineSchema.safeParse({ ...identified, url: "file:///tmp/x" }).success).toBe(false);
     expect(RepoLineSchema.safeParse({ ...identified, extra: true }).success).toBe(false);
   });
-  it("round-trips the frozen repositories section without dropping nested fields", () => {
-    expect(RepositoriesSchema.parse(section(briefing, "repositories"))).toEqual(
-      section(briefing, "repositories"),
-    );
-  });
-  it("round-trips the frozen upstream section and its independently frozen lanes", () => {
-    expect(UpstreamViewSchema.parse(section(briefing, "flow"))).toEqual(section(briefing, "flow"));
-    expect(flow.rows.map(({ fork, line }) => ({ fork, line }))).toEqual(
-      section(oracle("lines"), "flow"),
-    );
-  });
-  it("round-trips every frozen release summary", () => {
-    expect(ReleaseLineSchema.array().parse(section(releases, "lines"))).toEqual(
-      section(releases, "lines"),
-    );
-  });
   it("round-trips every frozen release document without dropping nested fields", () => {
     expect(docs.length).toBeGreaterThan(0);
     expect(ReleaseDocSchema.array().parse(documents)).toEqual(documents);
-    expect(
-      docs.map(({ id, month, name, open, stateText, notes, headline, stats, keyChanges }) => ({
-        id,
-        month,
-        name,
-        open,
-        stateText,
-        notes,
-        headline,
-        stats,
-        keyChanges,
-      })),
-    ).toEqual(releaseLines);
-  });
-  it("round-trips frozen rollout words and rejects missing or extra fields", () => {
-    expect(RolloutWordsSchema.parse(rolloutWords)).toEqual(rolloutWords);
-    expect(RolloutWordsSchema.safeParse({ ...words, cause: undefined }).success).toBe(false);
-    expect(RolloutWordsSchema.safeParse({ ...words, extra: true }).success).toBe(false);
   });
   it.each(supplementalHighlights)(
     "round-trips the supplemental $visual.kind visual and rejects extra keys",

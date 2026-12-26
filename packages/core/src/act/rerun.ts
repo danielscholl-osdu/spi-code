@@ -7,9 +7,7 @@ import type { LaneLoad } from "../model/lanes.js";
 import type { LaneRun, QueueItem } from "../model/queue.js";
 import { RESETS_UNREAD, runName, type StackModel, stoppedAttempts } from "../model/stack.js";
 import { plural, stamp } from "../util.js";
-import type { AreaName } from "../facts.js";
 import { APP_VOICE, type Voice } from "../voice.js";
-import { JUDGEMENT_SOURCES, loadSources, sourced } from "./reason-sources.js";
 import { paced, paceText, waitSuffix } from "./rollout.js";
 import { type ActionItem, type Target, type Verb, verbAction } from "./verbs.js";
 
@@ -33,7 +31,6 @@ export const DISPATCH_UPGRADE: Verb = Object.freeze<Verb>({
 });
 
 export const WAIT_ACTION = "rerun-when-deployable";
-export const NO_OPS = APP_VOICE.noOps;
 
 function names(list: readonly string[]): string {
   return list.length <= 1
@@ -112,7 +109,6 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
       ? `stop the line${item.judgement.note ? ` (${item.judgement.note})` : ""}: fix it forward in the template, no re-run`
       : undefined;
   const opts = stop && !given.blocked ? { ...given, blocked: stop } : given;
-  const blockedFrom: readonly AreaName[] = given.blocked ? [] : JUDGEMENT_SOURCES;
   if (stack.deployable.state === "yes") {
     const since = stamp(stack.lastGreen?.updatedAt, opts.now, opts.context);
     const busy = new Set(opts.load?.inflight.map((l) => l.repo));
@@ -128,9 +124,8 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
         : k === 0 && opts.load?.cap
           ? `${opts.load.inflight.length} of ${opts.load.cap} lanes in flight; ${plural(n, "lane")} ${n === 1 ? "waits" : "wait"} for the next press`
           : undefined;
-    const from = opts.blocked ? blockedFrom : opts.load && loadSources(opts.load);
     return [
-      sourced(verbAction(
+      verbAction(
         RERUN_LANES,
         { ...binding, targets: k > 0 ? now.targets : targets },
         {
@@ -145,7 +140,7 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
           ],
           ...((opts.blocked ?? full) ? { disabled: opts.blocked ?? full } : {}),
         },
-      ), from),
+      ),
     ];
   }
   const unseen = unseenRun(stack);
@@ -157,8 +152,7 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
       : opts.waiting
         ? `already waiting${waitedSince(opts.waiting.at, opts)} as op ${opts.waiting.id}${voice.existingWaitSuffix ?? ""}`
         : undefined);
-  const wait = (action: ActionItem) =>
-    sourced({ ...action, type: WAIT_ACTION }, opts.blocked ? blockedFrom : unseen ? ["lifecycle"] : []);
+  const wait = (action: ActionItem): ActionItem => ({ ...action, type: WAIT_ACTION });
   return [
     wait(
       verbAction(RERUN_LANES, binding, {
@@ -199,7 +193,6 @@ export function dispatchActions(
     ? `${runName(stack.inflight.run)} is ${stack.inflight.run.status === "queued" ? "queued" : "running"} in concurrency group env-shared`
     : unseenRun(stack);
   const disabled = opts.blocked ?? busy;
-  const from: AreaName[] = opts.blocked ? [] : ["lifecycle"];
   const primary = primaryKind(item, stack);
   const shared =
     "env-refresh and env-upgrade share concurrency group env-shared, so this is refused while either one is queued or running.";
@@ -209,7 +202,7 @@ export function dispatchActions(
     state: "idle",
     label,
   });
-  const refresh = sourced(verbAction(
+  const refresh = verbAction(
     DISPATCH_REFRESH,
     { item: item.id, swept: opts.swept, targets: [target("env-refresh")] },
     {
@@ -223,8 +216,8 @@ export function dispatchActions(
       ],
       ...(disabled ? { disabled } : {}),
     },
-  ), from);
-  const upgrade = sourced(verbAction(
+  );
+  const upgrade = verbAction(
     DISPATCH_UPGRADE,
     { item: item.id, swept: opts.swept, targets: [target("env-upgrade")] },
     {
@@ -238,6 +231,6 @@ export function dispatchActions(
       ],
       ...(disabled ? { disabled } : {}),
     },
-  ), from);
+  );
   return primary === "upgrade" ? [upgrade, refresh] : [refresh, upgrade];
 }

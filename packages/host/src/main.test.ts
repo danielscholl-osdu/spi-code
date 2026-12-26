@@ -600,26 +600,13 @@ it.skipIf(process.platform === "win32")(
         error.mockRestore();
       }
       const core = await import("@spi-code/core");
-      const replay = new core.Sweeper({
-        ctx: wired.ctx,
-        exec: wired.exec,
-        factsSchema: wired.factsSchema,
-        cacheSchema: core.cacheSchema,
-        emptyCache: core.emptyCache,
-        areas: [],
-        persist: { load: async () => undefined, save: async () => {} },
-        replay: async () => ({
-          facts: { ...core.emptyFacts(), auth: { data: { gh: { ok: "yes" }, glab: {} } } },
-          cache: core.emptyCache(),
-          reads: {},
-        }),
+      const malformed = wired.factsSchema.safeParse({
+        ...core.emptyFacts(),
+        auth: { data: { gh: { ok: "yes" }, glab: {} } },
       });
-      await expect(replay.sweep()).rejects.toMatchObject({
-        issues: expect.arrayContaining([
-          expect.objectContaining({ path: ["facts", "auth", "data", "gh", "ok"] }),
-        ]),
-      });
-      expect(replay.facts).toEqual(core.emptyFacts());
+      expect(malformed.error?.issues).toContainEqual(
+        expect.objectContaining({ path: ["auth", "data", "gh", "ok"] }),
+      );
 
       rmSync(join(directory, "signed-in"));
       const second = port();

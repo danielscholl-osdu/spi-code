@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
-import { flowActions } from "../src/act/flow.js";
 import { laneActions } from "../src/act/rerun.js";
-import { ROLLOUT_ITEM, rolloutActions } from "../src/act/rollout.js";
+import { rolloutActions } from "../src/act/rollout.js";
 import { forkActions, planActions } from "../src/act/upstream.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { type CoreContext, createContext } from "../src/context.js";
@@ -17,7 +16,7 @@ import { inspectUpstreamPlan } from "../src/inspect/upstream-plan.js";
 import { buildModel, type Model } from "../src/model/index.js";
 import { parseRollout } from "../src/rollout.js";
 import { fixtureContext } from "./briefing-setup.js";
-import { readyFacts, settled } from "./flow-states.js";
+import { settled } from "./flow-states.js";
 import { FIXTURE_NOW, fixtureFacts, laneFacts, releasedFacts } from "./harness.js";
 import {
   planReadyFacts,
@@ -103,8 +102,7 @@ describe("an upstream fork stopped in its cascade", () => {
     const board = inspectUpstreamFork(model, "storage", UPSTREAM_NOW, { context });
     expect(board?.sections.some((s) => s.title?.startsWith("Before"))).toBe(false);
     const plan = inspectUpstreamPlan(model, UPSTREAM_NOW, { context });
-    const schedule = plan.sections.find((s) => s.title === "Schedule");
-    if (schedule?.kind === "rows") expect(schedule.items[0]?.chip).toBeUndefined();
+    expect(plan.sections.some((s) => s.title === "Schedule")).toBe(false);
     expect(JSON.stringify([board, plan])).not.toMatch(junk);
     const ready = upstream("instant", planReadyFacts);
     ready.model.upstream.schedule.upstream = at;
@@ -191,44 +189,6 @@ describe("the template rollout", () => {
     expect(text).not.toMatch(junk);
     if (said) expect(text).toContain(said);
     else expect(text).not.toContain("instead of at");
-  });
-
-  it("states the flow's schedule as instants, and leaves out what it cannot read", () => {
-    const ctx = createContext({
-      ...context,
-      rollout: { lanes: 2, ordering: [{ service: "file", after: ["legal", "schema"] }] },
-    });
-    const start = (edit: (m: Model) => void = () => {}) => {
-      const model = buildModel(readyFacts(), FIXTURE_NOW, {}, ctx);
-      if (!model.rollout) throw new Error("fixture has a rollout");
-      edit(model);
-      const opts = {
-        swept: "s",
-        item: ROLLOUT_ITEM,
-        load: model.lanes,
-        now: FIXTURE_NOW,
-        context: ctx,
-      };
-      return flowActions(model.rollout, opts).primary.confirm?.body ?? "";
-    };
-    expect(start()).toMatch(/Upstream sync at \d{4}-\d{2}-\d{2}T[^ ]+Z opens/);
-    expect(
-      start((m) => {
-        if (m.rollout) m.rollout.schedule.template = "2026-10-12T23:00:00Z";
-      }),
-    ).toContain("The 2026-10-12T23:00:00.000Z template sync opens");
-    for (const at of UNKNOWN) {
-      const text = start((m) => {
-        if (m.rollout) m.rollout.schedule.template = at;
-      });
-      expect(text).not.toContain("template sync opens");
-      expect(text).not.toMatch(junk);
-    }
-    const unread = start((m) => {
-      if (m.rollout) m.rollout.schedule = { ...m.rollout.schedule, upstream: "not-a-time" };
-    });
-    expect(unread).not.toContain("Upstream sync at");
-    expect(unread).not.toMatch(junk);
   });
 });
 

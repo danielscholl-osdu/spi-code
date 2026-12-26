@@ -5,28 +5,17 @@ import { timeUnit } from "@spi-code/contracts";
 import { HISTORY_DAYS, type LifecycleData, type LifecycleKind } from "../config.js";
 import type {
   Declaration,
-  DeploymentFact,
   JobDetail,
   LifecycleRun,
   PrFact,
-  ReleaseFact,
   RepoFact,
   StepFact,
 } from "../facts.js";
 import { clip, took } from "../util.js";
 import {
-  type BehindDay,
-  behindDays,
-  type Day,
-  type DeployDay,
-  deployDays,
-  deployResult,
   type Hold,
   type HoldDay,
   holdDays,
-  median,
-  type RunDay,
-  runDays,
   windowDays,
 } from "./history.js";
 import { summarizeReason } from "./reason.js";
@@ -73,7 +62,6 @@ export interface StackModel {
   declaration?: Declaration;
   declared?: string;
   latest?: string;
-  latestAt?: string;
   running?: { version: string; source: string; at: string };
   maintenance: { state: "set" | "clear" | "unknown"; since?: string; run?: LifecycleRun };
   deployable: { state: "yes" | "no" | "unknown"; reason: string };
@@ -101,14 +89,8 @@ export interface StackModel {
   // Undefined while the workflow files are unread; a workflow whose file is unread is absent.
   schedules?: Partial<Record<LifecycleKind, Cron[]>>;
   history: {
-    days: Day[];
-    runs: Record<LifecycleKind, RunDay[]>;
-    // Undefined while the releases are unread.
-    behind?: BehindDay[];
     // Undefined while no lifecycle run is read.
     held?: HoldDay[];
-    // Undefined while no fork's deployments are read.
-    deploys?: DeployDay[];
   };
   // How much of the window the environment was not held in maintenance.
   availability?: {
@@ -120,28 +102,6 @@ export interface StackModel {
     // The newest clear; with heldNow, when the current hold began.
     since?: number;
   };
-  // Each fork's newest finished deploy to the lane environment.
-  forks?: {
-    newest: { fork: string; passed: boolean; at: string }[];
-    // Forks read that have never deployed in the window.
-    noLane: string[];
-    sinceBack?: { passed: number; failed: number };
-    window: { passed: number; failed: number };
-  };
-  // The green upgrade that put the running version in place, and how long after its release.
-  landed?: { at: string; release?: ReleaseFact; lagMs?: number };
-  usualLagMs?: number;
-  // greenMs is every green run's span in the window, oldest first; grew is the step
-  // that moved most against its own usual on a slow green last run.
-  durations: Record<
-    "smoke" | "refresh",
-    {
-      lastMs?: number;
-      usualMs?: number;
-      greenMs: number[];
-      grew?: { step: string; ms: number; usualMs: number };
-    }
-  >;
 }
 
 /** Why readiness is unknown, and the environment held, while the resets were not read. */
@@ -455,42 +415,6 @@ function availability(
   };
 }
 
-function forkDeploys(
-  deploys: readonly { fork: string; deployments: readonly DeploymentFact[] }[],
-  cutoff: number,
-  back: number | undefined,
-): NonNullable<StackModel["forks"]> {
-  const newest: NonNullable<StackModel["forks"]>["newest"] = [];
-  const noLane: string[] = [];
-  const count = (from: number) => {
-    const all = deploys.flatMap((d) =>
-      d.deployments.filter((x) => Date.parse(x.createdAt) >= from),
-    );
-    return {
-      passed: all.filter((x) => deployResult(x.state) === "passed").length,
-      failed: all.filter((x) => deployResult(x.state) === "failed").length,
-    };
-  };
-  for (const { fork, deployments } of deploys) {
-    const done = deployments
-      .filter((d) => deployResult(d.state) && Date.parse(d.createdAt) >= cutoff)
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-    if (!done) noLane.push(fork);
-    else
-      newest.push({
-        fork,
-        passed: deployResult(done.state) === "passed",
-        at: done.statusAt ?? done.createdAt,
-      });
-  }
-  return {
-    newest,
-    noLane,
-    ...(back !== undefined ? { sinceBack: count(back) } : {}),
-    window: count(cutoff),
-  };
-}
-
 const DRIFT = /deployed ref \((v[\d.]+)\) drifted from declared stackVersion/;
 
 // The running version is the newest proof: a green upgrade or refresh proves
@@ -587,100 +511,10 @@ export function semverCmp(a: string, b: string): number {
   return 0;
 }
 
-function spanMs(run: LifecycleRun): number | undefined {
-  const ms = Date.parse(run.updatedAt) - Date.parse(run.createdAt);
-  return Number.isFinite(ms) && ms >= 0 ? ms : undefined;
-}
-
-function stepSpans(run: LifecycleRun): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const { step } of steps(run.jobs)) {
-    if (!step.startedAt || !step.completedAt) continue;
-    const ms = Date.parse(step.completedAt) - Date.parse(step.startedAt);
-    if (Number.isFinite(ms) && ms >= 0) out.set(step.name, (out.get(step.name) ?? 0) + ms);
-  }
-  return out;
-}
-
-// The step of the last run that moved most against its own median on the other green runs.
-function grewMost(
-  last: LifecycleRun,
-  others: readonly LifecycleRun[],
-): StackModel["durations"]["smoke"]["grew"] {
-  const spans = others.map(stepSpans);
-  let best: StackModel["durations"]["smoke"]["grew"];
-  for (const [step, ms] of stepSpans(last)) {
-    const usualMs = median(spans.flatMap((m) => m.get(step) ?? []));
-    if (usualMs === undefined) continue;
-    if (ms - usualMs > (best ? best.ms - best.usualMs : 0)) best = { step, ms, usualMs };
-  }
-  return best;
-}
-
-const MINUTE_MS = 60_000;
-
-function durations(
-  runs: readonly LifecycleRun[],
-  cutoff: number,
-): StackModel["durations"]["smoke"] {
-  const done = runs
-    .filter((r) => r.status === "completed" && r.conclusion !== "skipped")
-    .sort((a, b) => byCreated(b, a));
-  const last = done[0];
-  const greenRuns = done.filter(
-    (r) => r.conclusion === "success" && Date.parse(r.createdAt) >= cutoff,
-  );
-  const green = greenRuns.flatMap((r) => spanMs(r) ?? []);
-  const lastMs = last ? spanMs(last) : undefined;
-  const usualMs = median(green);
-  const slow =
-    last?.conclusion === "success" &&
-    lastMs !== undefined &&
-    usualMs !== undefined &&
-    lastMs - usualMs > MINUTE_MS;
-  const grew = slow
-    ? grewMost(
-        last,
-        greenRuns.filter((r) => r !== last),
-      )
-    : undefined;
-  return {
-    lastMs,
-    usualMs,
-    greenMs: green.reverse(),
-    ...(grew ? { grew } : {}),
-  };
-}
-
-// Each version's first green upgrade, against the release that published it.
-function landings(
-  upgrades: readonly LifecycleRun[],
-  releases: readonly ReleaseFact[],
-): { target: string; at: string; release?: ReleaseFact; lagMs?: number }[] {
-  const seen = new Set<string>();
-  const out: { target: string; at: string; release?: ReleaseFact; lagMs?: number }[] = [];
-  for (const run of [...upgrades].sort(byCreated)) {
-    if (run.status !== "completed" || run.conclusion !== "success" || !run.target) continue;
-    if (seen.has(run.target)) continue;
-    seen.add(run.target);
-    const release = releases.find((r) => r.tag === run.target);
-    const lag = release ? Date.parse(run.updatedAt) - Date.parse(release.at) : undefined;
-    out.push({
-      target: run.target,
-      at: run.updatedAt,
-      release,
-      lagMs: lag !== undefined && lag >= 0 ? lag : undefined,
-    });
-  }
-  return out;
-}
-
 export function buildStack(
   stackRepo: RepoFact | undefined,
   lifecycle: Partial<LifecycleData<LifecycleRun[]>> | undefined,
   now: Date,
-  // Each fork whose repository was read, with its deploys to the lane environment.
-  deploys?: readonly { fork: string; deployments: readonly DeploymentFact[] }[],
   // The rib does not read resets, so only the app replays them into maintenance.
   opts: { reset?: boolean } = {},
 ): StackModel {
@@ -744,21 +578,14 @@ export function buildStack(
       )
     : undefined;
   const days = windowDays(now);
-  const runsOf = (kind: LifecycleKind) =>
-    runDays((kind === "reset" ? reset : lifecycle?.[kind]) ?? [], schedules?.[kind] ?? [], days, now);
-  const releases = stackRepo?.releases;
-  const landed = releases ? landings(upgrade, releases) : [];
   const cutoff = now.getTime() - HISTORY_DAYS * 86_400_000;
-  const current = running ? landed.filter((l) => l.target === running.version).at(-1) : undefined;
   const replay = held.length > 0 ? replayHolds(held) : undefined;
   const from = days[0]?.start ?? cutoff;
   const avail = replay ? availability(replay.holds, from, now) : undefined;
-  const allDeploys = deploys?.flatMap((d) => d.deployments);
   return {
     declaration: stackRepo?.declaration,
     declared: stackRepo?.declaration?.stackVersion,
     latest: stackRepo?.release?.tag,
-    latestAt: stackRepo?.release?.at,
     running,
     maintenance,
     deployable,
@@ -783,32 +610,9 @@ export function buildStack(
     ...(lifecycle?.retainedFrom ? { retainedFrom: lifecycle.retainedFrom } : {}),
     schedules,
     history: {
-      days,
-      runs: {
-        refresh: runsOf("refresh"),
-        reset: runsOf("reset"),
-        upgrade: runsOf("upgrade"),
-        smoke: runsOf("smoke"),
-        sweeper: runsOf("sweeper"),
-      },
-      behind: releases ? behindDays(releases, both, days) : undefined,
       held: replay ? holdDays(replay.holds, replay.unreadAt, days, now) : undefined,
-      deploys: allDeploys && deploys?.length ? deployDays(allDeploys, days) : undefined,
     },
     ...(avail ? { availability: avail } : {}),
-    ...(deploys?.length
-      ? { forks: forkDeploys(deploys, from, avail && !avail.heldNow ? avail.since : undefined) }
-      : {}),
-    landed: current
-      ? { at: current.at, release: current.release, lagMs: current.lagMs }
-      : undefined,
-    usualLagMs: median(
-      landed.flatMap((l) => (l.lagMs !== undefined && Date.parse(l.at) >= cutoff ? [l.lagMs] : [])),
-    ),
-    durations: {
-      smoke: durations(lifecycle?.smoke ?? [], cutoff),
-      refresh: durations(refresh, cutoff),
-    },
   };
 }
 

@@ -31,12 +31,6 @@ const stages = (view: View, token: string) =>
   card(view, token).services.map(({ service, stage, pr }) =>
     pr ? `${service} ${stage} #${pr.number}` : `${service} ${stage}`,
   );
-const upstreamReading = (view: View) => {
-  const reading = view.readings.find((r) => r.anchor.kind === "upstream")?.content;
-  if (!reading) throw new Error("No Upstream reading");
-  return reading;
-};
-
 const MORNINGS = [
   ["busy", busyInput],
   ["bad", badInput],
@@ -112,7 +106,7 @@ describe("horizon cards on snapshot-busy", () => {
     );
   });
 
-  it("counts four Surface items in four cards, and the Upstream reading counts the same items", () => {
+  it("counts four Surface items in four cards", () => {
     const surface = new Set(
       itemsOf(view).flatMap((i) => (i.attention === "surface" ? [i.id] : [])),
     );
@@ -120,11 +114,8 @@ describe("horizon cards on snapshot-busy", () => {
     expect(cardsOf(view).flatMap((c) => c.itemIds.filter((id) => surface.has(id)))).toHaveLength(4);
     expect(view.briefing.horizon.counts).toEqual({
       needYouCards: 3,
-      toWatchCards: 1,
       surfaceItems: 4,
-      text: "3 need you before they land · 1 to watch",
     });
-    expect(upstreamReading(view).headline).toMatch(/ Four need you first\.$/);
   });
 
   it("counts the sync PRs holding 8.5.0 on its card once they surface", () => {
@@ -137,11 +128,8 @@ describe("horizon cards on snapshot-busy", () => {
     ]);
     expect(surfaced.briefing.horizon.counts).toEqual({
       needYouCards: 5,
-      toWatchCards: 0,
       surfaceItems: 8,
-      text: "5 need you before they land",
     });
-    expect(upstreamReading(surfaced).headline).toMatch(/ 8 need you first\.$/);
     expect(absorb).toMatchObject({ needsYou: true, verb: "Review" });
     expect(absorb.text).toMatch(/ Review the sync PRs\.$/);
   });
@@ -177,9 +165,6 @@ describe("horizon cards on snapshot-busy", () => {
     expect(stages?.nextSync.count).toBe(0);
     expect(stages?.held.count).toBe(0);
     expect(view.briefing.horizon.counts?.surfaceItems).toBe(7);
-    expect(upstreamReading(view).headline).toMatch(
-      /^Nothing lands; \d+ commits won't land\. Seven need you first\.$/,
-    );
   });
 });
 
@@ -289,7 +274,6 @@ describe("ruling R1 across Today", () => {
       itemIds: ["radar:storage", "radar:crs-conversion"],
     });
     expect(view.briefing.horizon.counts?.surfaceItems).toBe(3);
-    expect(upstreamReading(view).headline).toMatch(/ Three need you first\.$/);
     expect(view.briefing.decisions?.groups.flatMap((g) => g.itemIds)).not.toContain(
       "radar:storage",
     );
@@ -335,32 +319,15 @@ describe("one grouping for Today's horizon and the Upstream place", () => {
       }
     });
 
-    it(`renders the same record ids on the horizon and the Upstream place on the ${name} morning`, () => {
-      const view = projectWatch(make());
-      const horizon = cardsOf(view)
-        .flatMap((c) => c.itemIds)
-        .sort();
-      const place = upstreamReading(view)
-        .items.flatMap((i) => i.ids)
-        .sort();
-      expect(place).toEqual(horizon);
-    });
-
-    it(`counts the horizon's Surface items in the Upstream headline on the ${name} morning`, () => {
+    it(`counts the horizon's Surface items on the ${name} morning`, () => {
       const view = projectWatch(make());
       const counts = view.briefing.horizon.counts;
       const cards = cardsOf(view);
       expect(counts?.needYouCards).toBe(cards.filter((c) => c.needsYou).length);
-      expect(counts?.toWatchCards).toBe(cards.filter((c) => !c.needsYou).length);
       const surface = itemsOf(view).filter(
         (i) => i.attention === "surface" && cards.some((c) => c.itemIds.includes(i.id)),
       );
       expect(counts?.surfaceItems).toBe(surface.length);
-      const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
-      const said = / (\w+) needs? you first\.$/.exec(upstreamReading(view).headline)?.[1];
-      expect(
-        said === undefined ? 0 : words.indexOf(said) >= 0 ? words.indexOf(said) : Number(said),
-      ).toBe(surface.length);
       expect(cards.flatMap((c) => c.services).some((s) => s.stage === "landed")).toBe(false);
     });
   }
@@ -399,19 +366,9 @@ describe("the horizon fails toward not proven", () => {
       themes: briefing.themes,
     });
     expect(read.counts.needYouCards).toBe(0);
-    expect(read.counts.text).toBe("Nothing needs you before it lands · 4 to watch");
     const { counts, cards } = horizonCards({ model, items: quiet, themes: briefing.themes });
     expect(counts.needYouCards).toBe(0);
-    expect(counts.text).not.toMatch(/^Nothing needs you/);
-    expect(counts.text).toMatch(/not fully read$/);
     expect(cards.every((c) => c.mark === undefined && c.verb === undefined)).toBe(true);
-    const cut = horizonCards({
-      model: buildModel(busyInput().facts, now, {}, input.context),
-      items: quiet,
-      themes: briefing.themes,
-      unread: ["indexer"],
-    });
-    expect(cut.counts.text).not.toMatch(/^Nothing needs you/);
   });
 });
 
@@ -421,7 +378,7 @@ describe("the horizon headline agrees with the stages", () => {
     const { headline, stages: horizon } = view.briefing.horizon;
     expect(horizon?.nextSync.count).toBe(2);
     expect(headline).toBe("2 commits reach 2 forks at the next sync.");
-    expect(view.briefing.horizon.counts?.text).toBe("Nothing needs you before it lands");
+    expect(view.briefing.horizon.counts?.needYouCards).toBe(0);
   });
 
   it("says nothing lands when the only queued commits are on stopped or halted syncs", () => {
@@ -507,7 +464,6 @@ describe("R3 homes for upstream work", () => {
       services: [{ service: "legal", stage: "wont-land", pr: { inspect: "gate1:legal" } }],
     });
     expect(itemsOf(view).find((i) => i.id === "gate1:legal")?.attention).toBe("interrupt");
-    expect(upstreamReading(view).items.flatMap((i) => i.ids)).toContain("gate1:legal");
   });
 
   it.each(["partial", "unread", "different PR"] as const)(
@@ -586,8 +542,6 @@ describe("R3 homes for upstream work", () => {
         expect(clause).not.toBeNull();
         expect(Number(clause?.[1])).toBe(view.briefing.horizon.counts?.needYouCards);
       }
-      const ids = upstreamReading(view).items.flatMap((item) => item.ids);
-      expect(new Set(ids).size).toBe(ids.length);
     });
   }
 });

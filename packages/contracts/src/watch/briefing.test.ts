@@ -61,9 +61,9 @@ describe("Briefing contract", () => {
     };
     expect(BriefingSchema.parse(withChips)).toEqual(withChips);
   });
-  it("keeps older Template move words valid and accepts rollout stages, gates and new words", () => {
+  it("keeps the retired Template parts of a saved sweep valid", () => {
     expect(TemplateProjectionSchema.parse(templateProjection)).toEqual(templateProjection);
-    const current = {
+    const drawn = {
       ...templateProjection,
       stages: [{ service: "legal", stage: "Review" }],
       gates: [{ service: "legal", gates: ["needs review"] }],
@@ -75,26 +75,8 @@ describe("Briefing contract", () => {
         forks: ["legal"],
         atLeast: false,
         status: { n: 1, word: "to do" },
+        links: [{ label: "legal #110 files", url: "https://x/110" }],
       },
-    };
-    expect(TemplateProjectionSchema.parse(current)).toEqual(current);
-    for (const word of [
-      "to review",
-      "to merge",
-      "to dispatch",
-      "not read",
-      "waiting",
-      "held",
-    ] as const) {
-      const next = {
-        ...current,
-        move: { ...current.move, status: { ...current.move.status, word } },
-      };
-      expect(TemplateProjectionSchema.parse(next)).toEqual(next);
-    }
-    const drawn = {
-      ...current,
-      move: { ...current.move, links: [{ label: "legal #110 files", url: "https://x/110" }] },
       status: { state: "rolling", since: "2026-12-09T02:00:00Z" },
       head: { sha: "abc1234", tag: "v2.0.0", ahead: 8 },
       target: { sha: "abc1233", label: "v2.0.0 +7" },
@@ -107,29 +89,6 @@ describe("Briefing contract", () => {
       ],
     };
     expect(TemplateProjectionSchema.parse(drawn)).toEqual(drawn);
-  });
-  it.each([
-    { borrows: true, busy: 0, cap: 4294967296 },
-    { borrows: true, busy: 4294967296, cap: null },
-  ])("bounds a Template projection's lanes: %o", (lanes) => {
-    expect(TemplateProjectionSchema.safeParse({ ...templateProjection, lanes }).success).toBe(
-      false,
-    );
-  });
-  it("rejects a Template move whose count disagrees with its forks", () => {
-    expect(
-      TemplateProjectionSchema.safeParse({
-        ...templateProjection,
-        move: {
-          next: "merge",
-          headline: "Merge 2 approved template PRs",
-          line: "All checks green",
-          count: 2,
-          forks: ["legal"],
-          atLeast: false,
-        },
-      }).success,
-    ).toBe(false);
   });
   it.each([
     { ...focus, blocks: { count: 0, text: "blocks 0" } },

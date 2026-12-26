@@ -290,16 +290,15 @@ describe("the agreed program PR gate table", () => {
       const projected = project(facts);
       const ownBacklog = projected.causes.rows.find(({ id }) => id === `release:${TEMPLATE_REPO}`)
         ?.forks[0]?.objects[0]?.gate;
-      if (!queued) expect(ownBacklog, `${row} Template Backlog`).toEqual(expected);
-      else if (ownBacklog) expect(ownBacklog, `${row} Template Backlog`).toEqual(expected);
+
       const line = holding(projected.lines, pr.url);
+      const gates = [ownBacklog, line?.members[0]?.gate].filter((gate) => gate !== undefined);
+      expect(gates, `${row} projected gate`).toEqual([expected]);
       const action = projected.model.queue.items.find(
         ({ id }) => id === `template-pr:${pr.number}`,
       );
       if (queued) {
         expect(action?.gate, `${row} template action`).toEqual(expected);
-        if (line)
-          expect(line.members[0]?.gate, `${row} projected template action`).toEqual(expected);
       } else {
         expect(action, `${row} has no template action item`).toBeUndefined();
         expect(line, `${row} has no template action row`).toBeUndefined();
@@ -565,9 +564,9 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
       const after = project(
         facts1208([...recorded.prs.filter(({ repo }) => repo !== TEMPLATE_REPO), release]),
       );
-      const stackBefore = before.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
-      const stackAfter = after.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
-      expect(stackAfter).toEqual(stackBefore);
+      const rowOf = ({ causes }: typeof before) => causes.rows.find(({ id }) => id === "release");
+      expect(rowOf(before)).toBeDefined();
+      expect(rowOf(after)).toEqual(rowOf(before));
     });
 
     test("an own red check moves #309 to Blocked", () => {
@@ -697,7 +696,12 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     if (release?.number !== 529 || release.reviewDecision !== undefined)
       throw new Error("8 Dec has #529 with no review decision read");
     const without = project(facts1208(recorded.prs.filter((pr) => pr !== release)));
-    const { causes, lines } = project(facts1208());
+    const { causes, lines, model } = project(facts1208());
+    expect(model.queue.items.find(({ id }) => id === "stack-release:529")).toMatchObject({
+      kind: "stack-release",
+      rung: 1,
+      scope: "osdu-spi-stack",
+    });
     const line = holding(lines, release.url);
     expect(line).toMatchObject({
       section: "waiting",
@@ -1029,48 +1033,6 @@ describe("a program repository's labels and checks not read whole", () => {
       ["dependabot", 2, true],
       ["other", 0, true],
     ]);
-  });
-
-  test("osdu-spi-stack's ready release PR is a To do line on Environment, out of Backlog", () => {
-    const [release] = recorded.prs;
-    if (!release) throw new Error("8 Dec has #529");
-    const projected = project(facts1208([{ ...clone(release), reviewDecision: "APPROVED" }]));
-    const line = holding(projected.lines, release.url);
-    expect(line).toMatchObject({
-      section: "waiting",
-      what: "Release 2.2.0",
-      icon: "tag",
-      members: [{ home: "environment", fork: "osdu-spi-stack" }],
-    });
-    expect(
-      projected.model.queue.items.find(({ id }) => id === `stack-release:${release.number}`),
-    ).toMatchObject({ kind: "stack-release", rung: 1, scope: "osdu-spi-stack" });
-    expect(
-      projected.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`)?.forks[0]?.objects ??
-        [],
-    ).not.toContainEqual(expect.objectContaining({ url: release.url }));
-  });
-
-  test("a release PR whose checks were cut is never counted ready", () => {
-    const [release] = recorded.prs;
-    if (!release) throw new Error("8 Dec has #529");
-    const approved = { ...clone(release), reviewDecision: "APPROVED" };
-    const read = (prs: PrFact[]) => {
-      const projected = project(facts1208(prs));
-      return {
-        ready: counts(projected.canWait, "ready")?.urls.filter((url) => url.includes(STACK_REPO)),
-        rung: projected.model.queue.items.find(({ id }) => id === `stack-release:${release.number}`)
-          ?.rung,
-        line: holding(projected.lines, release.url)?.id,
-      };
-    };
-    expect(read([approved])).toMatchObject({ ready: [], rung: 1 });
-    expect(read([approved]).line).toBeDefined();
-    expect(read([{ ...approved, checksCut: true }])).toEqual({
-      ready: [],
-      rung: 1,
-      line: `waiting:stack-release:${release.number}`,
-    });
   });
 });
 

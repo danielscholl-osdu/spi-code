@@ -408,30 +408,6 @@ test("nothing is polled when nothing is in flight", async () => {
   expect(h.saves()).toBe(0);
   expect(h.sweeper.model).toBe(model);
   expect({ facts: h.sweeper.facts, reads: h.sweeper.reads }).toEqual(loaded);
-
-  const snapshot = seeded({});
-  let snapshotCalls = 0;
-  const replayed = createSweeper({
-    ctx: createContext({ clock: { now: () => new Date(T0) } }),
-    exec: {
-      runJSON: async () => {
-        snapshotCalls++;
-        return { ok: false, error: "offline", code: null };
-      },
-      runText: async () => {
-        snapshotCalls++;
-        return { ok: false, error: "offline", code: null };
-      },
-    },
-    persist: { load: async () => undefined, save: async () => {} },
-    factsSchema,
-    replay: async () => structuredClone(snapshot),
-  });
-  await replayed.sweep();
-  expect(replayed.facts.lifecycle.data?.upgrade[0]?.status).toBe("in_progress");
-  expect(replayed.hasInflight()).toBe(false);
-  await replayed.pollInflight();
-  expect(snapshotCalls).toBe(0);
 });
 
 test("the collector sweeper loads persisted in-flight runs and polls them", async () => {

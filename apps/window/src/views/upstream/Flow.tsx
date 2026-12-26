@@ -9,7 +9,7 @@ import { type BoxCell, Cell, Track } from "../today/FleetFlow.js";
 import { relative } from "../today/parts.js";
 import { figureText, gapSelection, gapText, shown } from "./words.js";
 
-export const STAGES: readonly UpstreamStageId[] = ["open", "queued", "synced"];
+const STAGES: readonly UpstreamStageId[] = ["open", "queued", "synced"];
 const ICONS: Readonly<Record<UpstreamStageId, IconName>> = {
   open: "pr",
   queued: "upstream",

@@ -11,7 +11,7 @@ export {
   type ClassifiedRolloutFork,
   type RolloutForkState,
 } from "./rollout.js";
-export { repositoryToday, syncCompanions, type RepoToday } from "./repo-today.js";
+export { repositoryToday, type RepoToday } from "./repo-today.js";
 
 export { todayLines, todayProjection, type TodayFlight, type TodayLine, type TodayMember, type TodayDeadline } from "./lines.js";
 

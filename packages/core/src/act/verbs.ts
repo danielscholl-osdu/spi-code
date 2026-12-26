@@ -52,30 +52,6 @@ export function writeBlocked(sweptAt: string | undefined, scopes: string[] | und
   return undefined;
 }
 
-export interface VerbRegistry {
-  registerVerb(verb: Verb): () => void;
-  verbOf(id: string): Verb | undefined;
-}
-
-export function createRegistry(): VerbRegistry {
-  const verbs = new Map<string, Verb>();
-  return {
-    registerVerb(verb) {
-      if (verbs.has(verb.id)) throw new Error(`verb ${verb.id} is already registered`);
-      verbs.set(verb.id, verb);
-      let registered = true;
-      return () => {
-        if (!registered) return;
-        registered = false;
-        verbs.delete(verb.id);
-      };
-    },
-    verbOf(id) {
-      return verbs.get(id);
-    },
-  };
-}
-
 function quote(arg: string): string {
   return /^[\w./:=@#-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
 }

@@ -269,12 +269,6 @@ export function buildQueries(ctx: CoreContext): string[] {
   return batches(ctx).map(query);
 }
 
-export function mergeReads(reads: Record<string, unknown>[]): Record<string, unknown> {
-  const merged: Record<string, unknown> = {};
-  for (const { rateLimit: _rateLimit, ...rest } of reads) Object.assign(merged, rest);
-  return merged;
-}
-
 type Cut = Extract<ReadCompleteness, { kind: "cut" }>;
 
 export const GITHUB_LIST_SOURCE = "github-list";
@@ -392,7 +386,7 @@ export async function readGithub<T>(
     }
   }
   const reads = (await pool(batches(ctx), GITHUB_READS_AT_ONCE, (b) => read(b, false))).flat();
-  const data = mergeReads(reads.map((read) => read.data));
+  const data: Record<string, unknown> = Object.assign({}, ...reads.map((read) => read.data));
   const records = reads.flatMap((result) => result.fields.flatMap(({ alias, repo }): ReadRecord[] => {
     const raw = result.data[alias];
     const errors = result.errors.filter(

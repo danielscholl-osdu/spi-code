@@ -198,10 +198,6 @@ describe("the recorded sweep", () => {
     const ids = new Set(fixtureModel().queue.items.map((i) => i.id));
     for (const t of b.themes) if (t.inspect) expect(ids.has(t.inspect)).toBe(true);
   });
-
-  test("ready work is never ranked into focus", () => {
-    expect(b.focus.some((f) => f.rung === 2)).toBe(false);
-  });
 });
 
 describe("other days", () => {
@@ -1110,14 +1106,7 @@ describe("Environment borrow status in the app context", () => {
       length: expect.any(String),
     });
     expect(env.line).toBeUndefined();
-    const inflight = model.stack.inflight;
-    if (!inflight) throw new Error("The fixture has a run in flight");
-    const named = `${inflight.run.kind.charAt(0).toUpperCase()}${inflight.run.kind.slice(1)}${inflight.run.target ? ` ${inflight.run.target}` : ""}`;
-    expect(env.status?.reason).toBe(
-      inflight.current
-        ? `${named} at ${inflight.current}`
-        : `${named} ${inflight.run.status === "in_progress" ? "running" : inflight.run.status === "waiting" ? "waiting" : "queued"}`,
-    );
+    expect(env.status?.reason).toBe("Upgrade v0.28.2 at verify");
     expect(env.status).not.toHaveProperty("reasonParts");
 
     delete model.stack.inflight;

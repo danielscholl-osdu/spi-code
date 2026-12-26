@@ -79,7 +79,7 @@ const timers: SweepTimers = {
   },
 };
 
-export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | "replay"> {
+export interface SweepServiceOptions extends Omit<CollectorOptions, "persist"> {
   /** Migrated file-backed connection; also used for leases, snapshots and pruning. */
   readonly db: DatabaseSync;
   readonly fleet: string;

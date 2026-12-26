@@ -120,7 +120,6 @@ describe("detected campaigns", () => {
         previous.id,
       );
     const campaign = detectCampaigns(model).find((item) => item.fact === "Java 25");
-    expect(campaign).toBeDefined();
     if (!campaign) throw new Error("Missing Java campaign");
     expect(campaignItemText(campaign)).toBe("Detected: Java 25 on 2 forks");
   });
@@ -140,9 +139,6 @@ describe("detected campaigns", () => {
         expect(row?.carries).not.toContain(campaign.fact);
         if (campaign.fact === "os-core-common 8.5.0" && !["legal", "partition"].includes(fork))
           expect(row?.detail.lines.join(" ")).toContain(campaign.fact);
-        expect(model.radar.services[fork]?.certain.some((v) => v.value === campaign.fact)).toBe(
-          true,
-        );
         expect(line?.stations[0]?.text).toMatch(new RegExp(`^${line?.upstream?.lag} behind`));
       }
     }

@@ -35,7 +35,6 @@ import {
   inspectStep,
   inspectUpstreamFork,
   inspectUpstreamPlan,
-  interruptCount,
   type QueueItem,
   REPO_PREFIX,
   STEP_PREFIX,
@@ -1189,7 +1188,7 @@ describe("view.acknowledge", () => {
     expect(baseline()).toBe(fourth);
   });
 
-  it("never clears a stopped station or lowers the Interrupt count", async () => {
+  it("never clears a stopped station or changes the briefing", async () => {
     const watch = routes();
     const first = writeSnapshot();
     const fresh = p0((await subscribe(watch)).view);
@@ -1200,15 +1199,12 @@ describe("view.acknowledge", () => {
       s.stations.filter((station) => station.substate === "stopped"),
     );
     expect(stopped.length).toBeGreaterThan(0);
-    const count = interruptCount(items(before.view.briefing));
-    expect(count).toBeGreaterThan(0);
     await before.acknowledge(second);
     const after = await subscribe(routes());
     expect(after.view.cursor).toBe(second);
     expect(after.view.seen).toMatchObject({ cursor: second, since: [] });
     expect(after.view.stations).toEqual(before.view.stations);
     expect(after.view.briefing).toEqual(before.view.briefing);
-    expect(interruptCount(items(after.view.briefing))).toBe(count);
   });
 });
 

@@ -1997,9 +1997,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
         "itemIds/#",
         "text",
       ].map((leaf) => `/briefing/horizon/cards/#/${leaf}`),
-      ...["needYouCards", "toWatchCards", "surfaceItems", "text"].map(
-        (leaf) => `/briefing/horizon/counts/${leaf}`,
-      ),
+      ...["needYouCards", "surfaceItems"].map((leaf) => `/briefing/horizon/counts/${leaf}`),
       ...["itemIds/#", "count", "services/#/service", "services/#/count", "text"].map(
         (leaf) => `/briefing/horizon/owed/${leaf}`,
       ),
@@ -2009,10 +2007,9 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   },
   "today-place-cards": {
     patterns: [
-      ...["place", "mark", "tone", "figure", "line", "reason", "caveat", "areas/#"].map(
+      ...["place", "areas/#", "unread/areas/#", "itemIds/#"].map(
         (leaf) => `/briefing/places/#/${leaf}`,
       ),
-      ...["unread/areas/#", "itemIds/#"].map((leaf) => `/briefing/places/#/${leaf}`),
       ...[
         "kind",
         "slots/#/service",

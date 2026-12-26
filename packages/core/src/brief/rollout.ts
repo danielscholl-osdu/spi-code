@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import type { CoreContext } from "../context.js";
-import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
 import { campaignFrom } from "../model/rollout-stop.js";
-import { PATH_FILTER_GRACE_MS, settledDone } from "../model/settled.js";
+import { PATH_FILTER_GRACE_MS } from "../model/settled.js";
 import { SINGLETON_REASON } from "../model/template-proof.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
@@ -184,7 +183,6 @@ export interface RolloutMove {
       | "held";
     atLeast?: boolean;
   };
-  clock?: { word: "at" | "until"; at: string };
 }
 
 const HELD_WORDS: Readonly<Record<string, string>> = Object.freeze({
@@ -231,24 +229,19 @@ export function verifyWait(fork: RolloutFork): VerifyWait | undefined {
     : { state: "awaiting", ...until };
 }
 
-const latest = (waits: readonly VerifyWait[]) =>
-  waits.flatMap(({ until }) => (until ? [until] : [])).sort().at(-1);
 
-// The wait card's title while merges verify on main, and the time it ends on.
-function verifyHeadline(waits: readonly VerifyWait[]): Pick<RolloutMove, "headline" | "clock"> {
+// The wait card's title while merges verify on main.
+function verifyHeadline(waits: readonly VerifyWait[]): Pick<RolloutMove, "headline"> {
   if (waits.some(({ state }) => state === "failed")) return { headline: "CI failed on main" };
   if (waits.some(({ state }) => state === "held")) return { headline: "Can't check CI" };
   if (waits.length === 0 || waits.some(({ state }) => state === "running"))
     return { headline: "Waiting on CI" };
-  const at = latest(waits);
   if (waits.every(({ state }) => state === "filtered")) {
     const n = waits.length;
     const headline = `${n} ${n === 1 ? "fork counts" : "forks count"} as current`;
-    return at ? { headline, clock: { word: "at", at } } : { headline };
+    return { headline };
   }
-  return at
-    ? { headline: "Waiting on CI", clock: { word: "until", at } }
-    : { headline: "Waiting on CI" };
+  return { headline: "Waiting on CI" };
 }
 
 function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[] {
@@ -439,20 +432,12 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     count: 0,
     forks: [],
     atLeast,
-    ...(verify?.clock && headline === verify.headline ? { clock: verify.clock } : {}),
     ...withStatus(r, 0, r.next === "env" ? "held" : "waiting"),
   };
 }
 
 export function releasedText(r: RolloutModel): string {
   return `${r.released}${r.releasedAtLeast ? "+" : ""}`;
-}
-
-function labelPosition(label: string): { tag: string; ahead: number } | undefined {
-  const found = /^(v?\d+\.\d+\.\d+)(?: \+(\d+))?$/.exec(label);
-  return found
-    ? { tag: found[1] as string, ahead: Number(found[2] ?? 0) }
-    : undefined;
 }
 
 function rolloutStatus(r: RolloutModel) {
@@ -529,292 +514,7 @@ function rolloutHead(r: RolloutModel) {
   });
 }
 
-function rolloutChanges(r: RolloutModel) {
-  const tag = r.head?.tag;
-  if (!tag) return undefined;
-  if (r.changes.length === 0) return [];
-  if (
-    !r.changes.some(({ change }) => change.sha === r.target.sha) ||
-    r.changes.some(({ consequences }) => consequences === null)
-  )
-    return undefined;
-  const ordered = r.changes.map(({ change, consequences }, today) => {
-    const prefix = `${tag} +`;
-    const raw = change.label?.startsWith(prefix) ? change.label.slice(prefix.length) : "";
-    const step = /^\d+$/.test(raw) ? Number(raw) : undefined;
-    const reaches: { text: string; tone: "quiet" | "hot" | "deploys" }[] = (
-      consequences ?? []
-    ).map((text) => ({
-      text,
-      tone: text === "images" || text === "actions" || text === "workflows"
-        ? "hot"
-        : "quiet",
-    }));
-    if (consequences?.includes("images"))
-      reaches.push({ text: "deploys", tone: "deploys" });
-    if (reaches.length === 0) reaches.push({ text: "template only", tone: "quiet" });
-    return {
-      today,
-      step,
-      row: {
-        sha: change.sha,
-        ...(step !== undefined ? { step: `+${step}` } : {}),
-        title: change.title,
-        ...(change.pr !== undefined
-          ? { pr: { number: change.pr, url: change.url } }
-          : {}),
-        ...(change.sha === r.target.sha ? { target: true } : {}),
-        reaches,
-        templateOnly: consequences?.length === 0,
-      },
-    };
-  });
-  ordered.sort((a, b) => {
-    if (a.step === undefined && b.step === undefined) return a.today - b.today;
-    if (a.step === undefined) return 1;
-    if (b.step === undefined) return -1;
-    return b.step - a.step || a.today - b.today;
-  });
-  const rows = ordered.map(({ row }) => row);
-  const targetAt = rows.findIndex(({ target }) => target);
-  // Below the target, a run of template-only changes folds into the change before it, as "+n template only".
-  const shown: (Omit<(typeof rows)[number], "templateOnly"> & { folded?: number; more?: string })[] = [];
-  for (const [at, { templateOnly, ...row }] of rows.entries()) {
-    const anchor = shown.at(-1);
-    if (at > targetAt && templateOnly && anchor) anchor.folded = (anchor.folded ?? 0) + 1;
-    else shown.push(row);
-  }
-  return shown.map(({ folded, ...row }) =>
-    folded ? { ...row, more: `+${folded} template only` } : row,
-  );
-}
-
-function rolloutSections(r: RolloutModel) {
-  const review = r.reviewPosition;
-  const target = labelPosition(r.target.label);
-  return r.forks.flatMap((fork) => {
-    const members = r.forks.filter(({ stage }) => stage === fork.stage);
-    if (
-      members[0]?.service !== fork.service ||
-      fork.stage === "Current" ||
-      fork.stage === "Verify" ||
-      fork.stage === "Not read"
-    )
-      return [];
-    if (r.phase === "stopped" && fork.stage !== "Stopped" && members.every(({ stop }) => !stop))
-      return [{ stage: fork.stage, note: "held by the stop", held: true }];
-    if (fork.stage === "Review" && review?.label && target)
-      return [{
-        stage: fork.stage,
-        note: `from ${review.label} → +${target.ahead}`,
-      }];
-    if (!fork.note || !members.every(({ note }) => note === fork.note)) return [];
-    return [{ stage: fork.stage, note: fork.note }];
-  });
-}
-
-function markerTag(r: RolloutModel, fork: RolloutFork) {
-  const review = r.reviewPosition;
-  if (fork.stage === "Review" && fork.position && review) {
-    if (
-      fork.position.marker !== review.marker ||
-      fork.position.label !== review.label
-    ) {
-      const position = labelPosition(fork.position.label);
-      if (!position) return undefined;
-      const reviewed = labelPosition(review.label);
-      const marker =
-        reviewed && reviewed.tag !== position.tag ? fork.position.label : `+${position.ahead}`;
-      return {
-        text: `from ${marker}`,
-        reason: `Moves from ${fork.position.label}: reviewed on its own`,
-        off: false,
-      };
-    }
-  }
-  const carried = /^PR carries (.+)$/.exec(fork.note ?? "")?.[1];
-  if (carried)
-    return {
-      text: `PR carries ${carried}`,
-      reason: `The PR carries ${carried}, not the rollout target`,
-      off: true,
-    };
-  return undefined;
-}
-
-const DRAWN_GATES =
-  /^(fails |checks |environment failure$|changes requested$|needs review$|review not read$)/;
-const AMBER_GATES: readonly string[] = Object.freeze([
-  "draft",
-  "conflicts",
-  "behind main",
-  "changes requested",
-  "own diff",
-  "auto-merge on",
-  "not the sync branch",
-]);
-const PROOF_GATES: readonly string[] = Object.freeze([
-  "not read",
-  "stale",
-  "own diff",
-  "rules not read",
-  "not strict",
-  "rules not safe",
-  "checks not read",
-  "checks not green",
-  "auto-merge on",
-  "not the sync branch",
-]);
-
-function gateTag(fork: RolloutFork) {
-  const text =
-    fork.gates.find((gate) => AMBER_GATES.includes(gate)) ??
-    fork.gates.find((gate) => PROOF_GATES.includes(gate) || !DRAWN_GATES.test(gate));
-  return text
-    ? {
-        text,
-        reason: fork.gateReasons?.[text] ?? fork.gates.join(", "),
-        off: !text.endsWith("not read"),
-      }
-    : undefined;
-}
-
-function mainRun(fork: RolloutFork): "running" | "green" | "red" | "not-read" | undefined {
-  const settle = fork.settle;
-  if (!settle) return undefined;
-  if (settle.state === "settled") return settle.how === "green" ? "green" : undefined;
-  if (settle.state === "red") return "red";
-  if (settle.state === "pending") return settle.why === "running" ? "running" : undefined;
-  return fork.onTarget ? "not-read" : undefined;
-}
-
-function rolloutRows(r: RolloutModel) {
-  const sections = rolloutSections(r);
-  return r.forks.flatMap((fork) => {
-    const gate = gateTag(fork);
-    const found =
-      gate && AMBER_GATES.includes(gate.text) ? gate : markerTag(r, fork) ?? gate;
-    const section = sections.find(({ stage }) => stage === fork.stage);
-    const tag = found && found.text !== section?.note ? found : undefined;
-    const run = mainRun(fork);
-    const verifying = fork.stage === "Verify";
-    const merged = verifying ? fork.merged : undefined;
-    const verify = verifyWait(fork);
-    return tag || run || fork.wave || merged || verify
-      ? [
-          {
-            service: fork.service,
-            ...(tag ? { tag } : {}),
-            ...(fork.wave ? { wave: fork.wave } : {}),
-            ...(run ? { mainRun: run } : {}),
-            ...(merged ? { merged } : {}),
-            ...(verify ? { verify } : {}),
-          },
-        ]
-      : [];
-  });
-}
-
-function prGroup(fork: RolloutFork): string {
-  return fork.position
-    ? `${fork.position.marker}\0${fork.position.label}`
-    : `unknown:${fork.service}`;
-}
-
-function rolloutMoveLinks(r: RolloutModel, move: RolloutMove) {
-  if (move.next === "review" || move.next === "merge") {
-    const groups = new Map<string, RolloutFork>();
-    for (const service of move.forks) {
-      const fork = r.forks.find((candidate) => candidate.service === service);
-      if (fork?.pr && !groups.has(prGroup(fork))) groups.set(prGroup(fork), fork);
-    }
-    return [...groups.values()].map((fork) => ({
-      label: `${fork.service} #${fork.pr?.number} files`,
-      url: `${fork.pr?.url}/files`,
-      kind: "pr" as const,
-    }));
-  }
-  if ((move.next === "start" || move.next === "dispatch" || move.next === "retarget") && r.from) {
-    const from = labelPosition(r.from.label);
-    const to = labelPosition(r.target.label);
-    const differentTags = from && to && from.tag !== to.tag;
-    const comparison = differentTags
-      ? `${r.from.label}…${r.target.label}`
-      : `${from === undefined ? short(r.from.sha) : `+${from.ahead}`}…${
-          to === undefined ? short(r.target.sha) : `+${to.ahead}`
-        }`;
-    return [
-      {
-        label: `Compare ${comparison}`,
-        url: githubUrl(TEMPLATE_REPO, `/compare/${r.from.sha}...${r.target.sha}`),
-        kind: "compare" as const,
-      },
-    ];
-  }
-  if (move.next === "stopped") {
-    const stop = r.stops[0];
-    const failed = stop?.stop?.url ?? stop?.red?.job?.url ?? stop?.red?.run.url;
-    return [
-      ...(failed
-        ? [
-            {
-              label: "Failed run",
-              url: failed,
-              kind: stop?.stop?.url?.includes("/job/") || stop?.red?.job?.url
-                ? ("job" as const)
-                : ("run" as const),
-            },
-          ]
-        : []),
-      ...(stop?.lastGood
-        ? [
-            {
-              label: "Last good main",
-              url: stop.lastGood.url,
-              kind: "commit" as const,
-            },
-          ]
-        : []),
-    ];
-  }
-  const lone = move.next === "wait" ? loneRecovery(r) : undefined;
-  if (lone && move.headline === loneHeadline(lone))
-    return [{ label: `${lone.service} #${lone.pr.number} files`, url: `${lone.pr.url}/files`, kind: "pr" as const }];
-  if (move.next === "rerun") {
-    const failed = r.envReruns[0]?.url;
-    return failed
-      ? [{ label: "Failed run", url: failed, kind: "run" as const }]
-      : [];
-  }
-  return [];
-}
-
-const LANES_MAX = 50;
-
-// Whether a fork's lane facts were not read: a PR still to merge needs its PR and merge read, a merge
-// still to settle needs the merge read.
-function laneFactsUnread({ onTarget, skip, settle, borrow }: RolloutFork): boolean {
-  if (skip) return false;
-  if (!onTarget) return !(borrow.proved.pr && borrow.proved.merge);
-  return !settledDone(settle) && !borrow.proved.merge;
-}
-
-// The lanes fact, left out while the lanes cannot be counted, a fork's lane facts were not read, or
-// the count sits past what the contract draws.
-function rolloutLanes(r: RolloutModel) {
-  const { cap, busy, unread } = r.lanes;
-  if (unread || r.forks.some(laneFactsUnread)) return undefined;
-  if (busy > LANES_MAX || (cap !== null && (cap < 1 || cap > LANES_MAX))) return undefined;
-  return { borrows: r.borrows, busy, cap };
-}
-
 export function rolloutProjection(r: RolloutModel) {
-  const move = rolloutMove(r);
-  const lanes = rolloutLanes(r);
-  const links = rolloutMoveLinks(r, move);
-  const changes = rolloutChanges(r);
-  const sections = rolloutSections(r);
-  const rows = rolloutRows(r);
   const status = rolloutStatus(r);
   return {
     status,
@@ -829,20 +529,6 @@ export function rolloutProjection(r: RolloutModel) {
     },
     head: rolloutHead(r),
     target: { sha: r.target.sha, label: r.target.label, at: r.target.at },
-    stages: r.forks.map((fork) => ({
-      service: fork.service,
-      stage: fork.stage,
-      ...(fork.note ? { note: fork.note } : {}),
-    })),
-    gates: r.forks.map((fork) => ({ service: fork.service, gates: fork.gates })),
-    ...(lanes ? { lanes } : {}),
-    move: {
-      ...move,
-      ...(links.length > 0 ? { links } : {}),
-    },
-    ...(changes ? { changes } : {}),
-    sections,
-    rows,
   };
 }
 

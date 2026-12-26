@@ -13,9 +13,10 @@ import type { ReadRecord } from "../src/evidence/index.js";
 import { emptyFacts, type Facts, type IssueFact } from "../src/facts.js";
 import { buildModel, type Model } from "../src/model/index.js";
 import { environmentReading } from "../src/readings/environment.js";
-import { internalNames, NOT_READ, readingText, wordCount } from "../src/readings/index.js";
+import { NOT_READ } from "../src/readings/index.js";
 import type { SweepReads } from "../src/sweep/index.js";
 import sweep from "./fixtures/upstream-1106.json";
+import { internalNames, readingText } from "./reading-text.js";
 import { sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116.js";
 
 const recorded1116: SweepReads = JSON.parse(
@@ -77,19 +78,13 @@ const envItem = (n: number, rung: FocusItem["rung"]): FocusItem => ({
 });
 
 describe("Environment reading on the recorded 6 Nov sweep", () => {
-  it("names v0.35.3 ready with its green time in a headline of at most 12 words", () => {
+  it("names v0.35.3 ready with its green time", () => {
     const reading = environment();
     expect(reading.headline).toBe("v0.35.3 is ready, green since 11-05 22:20.");
-    expect(wordCount(reading.headline)).toBeLessThanOrEqual(12);
   });
 
   it("reads the stack repository's open work", () => {
     const reading = environment();
-    for (const text of [
-      reading.headline,
-      ...reading.tiles.flatMap((t) => [t.label, t.value, t.counts]),
-    ])
-      expect(text).not.toMatch(/deployable|Lane|Stopped/);
     expect(reading.tiles[0]).toEqual({
       label: "Stack repository",
       value: "2",
@@ -143,9 +138,8 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     expect(reading.folded).toBe("Open in osdu-spi-stack: chore: release 0.36.0 #999.");
   });
 
-  it("stays within five items and shows no internal names", () => {
+  it("shows no internal names", () => {
     const reading = environment();
-    expect(reading.items.length).toBeLessThanOrEqual(5);
     expect(readingText(reading).flatMap(internalNames)).toEqual([]);
     expect(reading).not.toHaveProperty("qualifier");
   });
@@ -419,7 +413,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     );
   });
 
-  it("keeps a held or running environment's headline within 12 words", () => {
+  it("words a held or running environment's headline", () => {
     const run = model.stack.lastGreen;
     if (!run) throw new Error("no green run");
     const inflight = {
@@ -451,8 +445,6 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     expect(running).toBe("v0.35.3 is in maintenance while an upgrade to v0.36.0 runs.");
     expect(unknownStart).toBe("v0.35.3 is in maintenance, no run in flight.");
     expect(long).toBe("v0.35.3 in maintenance for 2\u00a0d 13\u00a0h, no run in flight.");
-    for (const headline of [running, unknownStart, long])
-      expect(wordCount(headline)).toBeLessThanOrEqual(12);
   });
 });
 

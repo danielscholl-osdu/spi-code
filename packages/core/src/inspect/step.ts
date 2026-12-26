@@ -5,19 +5,9 @@ import type { CoreContext } from "../context.js";
 import type { Model } from "../model/index.js";
 import type { TemplateStep } from "../model/template.js";
 import type { CanvasTone } from "../tone.js";
-import { clip, plural, short, stamp } from "../util.js";
+import { plural, stamp } from "../util.js";
 
 export const STEP_PREFIX = "step:";
-const CHANGE_PREFIX = /^(\w+)(\([^)]*\))?!?:\s*/;
-const ROUTINE = Object.freeze([/^(build|chore)\(deps/, /^Bump /, /^chore(\([^)]*\))?: release /]);
-
-function notable(step: TemplateStep): string | undefined {
-  const pick = step.changes.find((c) => !ROUTINE.some((r) => r.test(c.title))) ?? step.changes[0];
-  return pick
-    ? clip(pick.title.replace(CHANGE_PREFIX, "").replace(/\s*\(#\d+\)$/, ""), 48)
-    : undefined;
-}
-
 export function spreadText(step: TemplateStep, total: number): string {
   const parts = [`${step.adopted.length} of ${total}`];
   const behind = total - step.adopted.length - step.unmeasured.length;
@@ -29,41 +19,6 @@ export function spreadText(step: TemplateStep, total: number): string {
   }
   if (step.unmeasured.length) parts.push(`${step.unmeasured.length} unread`);
   return parts.join(" · ");
-}
-
-function stepText(step: TemplateStep): string {
-  if (step.changes.length === 0) return "the oldest fork position";
-  const reach =
-    step.consequences.length > 0
-      ? step.consequences.join(", ")
-      : step.unread === step.changes.length
-        ? "reach unread"
-        : "template only";
-  return [plural(step.changes.length, "change"), reach, notable(step)].filter(Boolean).join(" · ");
-}
-
-export interface LadderSection {
-  title: string;
-  items: {
-    chip: { label: string; tone: CanvasTone };
-    text: string;
-    trailing: string;
-    inspect: string;
-  }[];
-}
-
-export function ladderSection(model: Model, bySha = false): LadderSection | undefined {
-  const t = model.template;
-  if (t.steps.length === 0) return undefined;
-  return {
-    title: "Release ladder · newest first",
-    items: t.steps.map((step) => ({
-      chip: { label: bySha ? short(step.marker) : step.label, tone: step.head ? "info" : "neutral" },
-      text: bySha ? `${step.label} · ${stepText(step)}` : stepText(step),
-      trailing: spreadText(step, t.rows.length),
-      inspect: `${STEP_PREFIX}${step.marker}`,
-    })),
-  };
 }
 
 export function stepTitle(model: Model, id: string): string | undefined {

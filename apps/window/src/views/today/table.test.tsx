@@ -2090,12 +2090,17 @@ describe("Forks on the 16 Nov sweep", () => {
         const status = [{ n: 1, word: "didn't start" }];
         body.briefing.lines?.push({ ...line, id: own.id, status, members: [own] });
       }
+      const none = { n: 0, atLeast: false };
       file.view = {
         upstream: "osdu/platform/system/file",
         cells: [{ id: "integration", value, ...(unread ? { unread } : {}) }],
-        chips: { blocked: { n: 0, atLeast: false }, todo: { n: 0, atLeast: false } },
+        chips: { blocked: none, todo: none },
         gaps: [],
-        overview: { sections: [] },
+        overview: { sections: [], after: [] },
+        runs: { chip: { blocked: 0, other: 0, atLeast: false }, sections: [] },
+        work: { chip: { blocked: none, todo: none, open: none }, sections: [] },
+        security: { chip: { open: none }, sections: [] },
+        sync: { chip: { blocked: none, todo: none, queued: none }, sections: [] },
       };
       await render(body, "#today/forks");
       const cell = fork("file")?.querySelector('[data-column="integration"]');

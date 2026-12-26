@@ -154,32 +154,3 @@ export function attentionOf(item: AttentionSubject, model: Model, opts: Attentio
   const attention: AttentionTier = interrupt ? "interrupt" : surface ? "surface" : "ambient";
   return due ? { attention, owned, due } : { attention, owned };
 }
-
-export interface AttentionSource {
-  id: string;
-  ids?: readonly string[];
-  attention: AttentionTier;
-}
-
-// The number of distinct things interrupting: sources that share any id are one,
-// so a card, the thread waiting on it and the P0 it owns count once.
-export function interruptCount(sources: readonly AttentionSource[]): number {
-  const parent = new Map<string, string>();
-  const find = (x: string): string => {
-    let root = x;
-    while (parent.get(root) !== root) root = parent.get(root) ?? root;
-    parent.set(x, root);
-    return root;
-  };
-  const add = (x: string) => {
-    if (!parent.has(x)) parent.set(x, x);
-  };
-  for (const s of sources) {
-    const ids = idsOf(s);
-    for (const id of ids) add(id);
-    for (const id of ids.slice(1)) parent.set(find(id), find(s.id));
-  }
-  const roots = new Set<string>();
-  for (const s of sources) if (s.attention === "interrupt") roots.add(find(s.id));
-  return roots.size;
-}

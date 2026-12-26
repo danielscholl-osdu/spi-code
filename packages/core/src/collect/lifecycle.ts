@@ -79,15 +79,10 @@ function record(ctx: CoreContext, source: string, object: string): ReadRecord {
   return { source, object, observedAt: ctx.clock.now().toISOString(), completeness: { kind: "complete" } };
 }
 const JOB_LOG_CUT = "Job log character limit";
-const reusableJobReads = (reads: readonly ReadRecord[]) =>
+/** Failure-free complete reads and job-log cuts. */
+export const settledJobReads = (reads: readonly ReadRecord[]) =>
   reads.every((r) => r.failure === undefined &&
     (r.completeness.kind === "complete" || r.completeness.reason === JOB_LOG_CUT));
-const obsoleteLogCut = (read: ReadRecord) =>
-  read.completeness.kind === "cut" && read.completeness.reason === JOB_LOG_CUT &&
-  read.completeness.read < JOB_LOG_LIMIT && read.completeness.total <= JOB_LOG_LIMIT;
-/** Failure-free complete reads and job-log cuts that a current-limit read cannot complete. */
-export const settledJobReads = (reads: readonly ReadRecord[]) =>
-  reusableJobReads(reads) && !reads.some(obsoleteLogCut);
 
 export function loadDetailCache(state: unknown): { cache: DetailCache; dropped: string[] } {
   const cache: DetailCache = {};
@@ -97,7 +92,7 @@ export function loadDetailCache(state: unknown): { cache: DetailCache; dropped: 
   for (const [key, value] of Object.entries(parsed.data)) {
     const entry = saved(jobSchema).safeParse(value);
     if (entry.success && entry.data.data.status === "completed" &&
-        key.endsWith(`#${entry.data.data.id}`) && reusableJobReads(entry.data.reads)) cache[key] = entry.data;
+        key.endsWith(`#${entry.data.data.id}`) && settledJobReads(entry.data.reads)) cache[key] = entry.data;
     else dropped.push(key);
   }
   return { cache, dropped };
@@ -195,25 +190,6 @@ async function readJobLog(gh: Gh, repo: string, job: JobDetail, ctx: CoreContext
   return reads;
 }
 
-async function refreshJobLog(
-  gh: Gh, repo: string, known: LifecycleRead<JobDetail>, ctx: CoreContext,
-): Promise<LifecycleRead<JobDetail>> {
-  const path = `repos/${repo}/actions/jobs/${known.data.id}/logs`;
-  const isLog = (r: ReadRecord) => r.source === "github" && r.object === path;
-  const prior = known.reads.find((r) => isLog(r) && obsoleteLogCut(r));
-  if (!prior) return known;
-  const data = { ...known.data };
-  const fresh = await readJobLog(gh, repo, data, ctx);
-  const failed = fresh.some((r) => r.failure !== undefined);
-  return {
-    data: failed ? known.data : data,
-    reads: [
-      ...known.reads.filter((r) => !isLog(r) || (failed && r.failure === undefined)),
-      ...fresh.map((r) => failed ? { ...r, retainedFrom: prior.retainedFrom ?? prior.observedAt } : r),
-    ],
-  };
-}
-
 function put(cache: DetailCache, repo: string, data: JobDetail, reads: ReadRecord[]) {
   if (data.status === "completed" && settledJobReads(reads)) cache[`${repo}#${data.id}`] = { data, reads };
 }
@@ -222,11 +198,7 @@ export async function readJob(
 ) {
   const { cache, reads } = details(state, ctx);
   const known = cache[`${repo}#${id}`];
-  if (known) {
-    const refreshed = await refreshJobLog(gh, repo, known, ctx);
-    put(cache, repo, refreshed.data, refreshed.reads);
-    return { data: refreshed.data, cache, reads: [...reads, ...refreshed.reads] };
-  }
+  if (known) return { data: known.data, cache, reads: [...reads, ...known.reads] };
   const path = `repos/${repo}/actions/jobs/${id}`;
   const raw = await observe(ctx, reads, path, () => gh.rest<RawJob>(path, JOB_JQ));
   if (!raw) return { data: undefined, cache, reads };
@@ -236,9 +208,6 @@ export async function readJob(
   return { data, cache, reads: [...reads, ...explanation] };
 }
 
-function timed(job: JobDetail): boolean {
-  return job.steps.length === 0 || job.steps.some((s) => s.startedAt !== undefined);
-}
 export function jobsKey(run: Pick<RunFact, "id" | "attempt">): string {
   return `${run.id}#${run.attempt}`;
 }
@@ -299,17 +268,11 @@ export async function readRunJobs(
     if (syncBuild && !ofAttempt(job, run.attempt)) return { data: job, reads: [] };
     const annotations = `repos/${repo}/check-runs/${job.id}/annotations`;
     const log = `repos/${repo}/actions/jobs/${job.id}/logs`;
-    const previousReads = previous?.reads.filter((r) => r.source === "github" &&
-      (r.object.split("?")[0] === annotations || r.object === log)) ?? [];
-    const previousJob = previous?.data.find((j) => j.id === job.id);
-    const known = cache[`${repo}#${job.id}`] ??
-      (previousJob && previousReads.some(obsoleteLogCut)
-        ? { data: previousJob, reads: previousReads } : undefined);
+    const known = cache[`${repo}#${job.id}`];
     if (known && !(syncBuild && logUnread(known.data)) && known.data.status === job.status && known.data.conclusion === job.conclusion &&
-        known.data.attempt === job.attempt && timed(known.data)) {
-      const refreshed = await refreshJobLog(gh, repo, known, ctx);
-      const kept = { ...refreshed.data, ...job, reason: refreshed.data.reason, environment: refreshed.data.environment };
-      const explanation = refreshed.reads.filter((r) => r.source === "github" &&
+        known.data.attempt === job.attempt) {
+      const kept = { ...known.data, ...job, reason: known.data.reason, environment: known.data.environment };
+      const explanation = known.reads.filter((r) => r.source === "github" &&
         (r.object.split("?")[0] === annotations || r.object === log));
       put(cache, repo, kept, [...listing.filter((r) => r.source !== "persist"), ...explanation]);
       return { data: kept, reads: explanation };
@@ -412,7 +375,7 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
         const known = state.runJobs[jobsKey(run)];
         const settled = run.status === "completed" && known &&
           known.run?.status === "completed" && known.run.updatedAt === run.updatedAt &&
-          settledJobReads(known.reads) && known.data.every((j) => j.status === "completed" && timed(j));
+          settledJobReads(known.reads) && known.data.every((j) => j.status === "completed");
         if (settled) { entry.jobs = known.data; runReads.push(...known.reads); }
         else {
           const jobs = await readRunJobs(gh, detail.cache, ctx.stackRepo, run, ctx, known);

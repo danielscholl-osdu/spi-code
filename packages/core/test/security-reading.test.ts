@@ -9,11 +9,13 @@ import type { ReadRecord } from "../src/evidence/index.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { detectCampaigns } from "../src/model/campaigns.js";
 import { buildModel } from "../src/model/index.js";
-import { internalNames, NOT_READ, serviceReading, wordCount } from "../src/readings/index.js";
+import { NOT_READ, serviceReading } from "../src/readings/index.js";
 import { type SecurityReadingItem, securityPlace } from "../src/readings/security.js";
+import { wordCount } from "../src/util.js";
 import novemberSweep from "./fixtures/upstream-1106.json";
 import { FIXTURE_NOW, fixtureFacts } from "./harness.js";
 import { fixtureContext } from "./model-fleet.js";
+import { internalNames } from "./reading-text.js";
 
 function recorded(facts: Facts = fixtureFacts(), now = FIXTURE_NOW) {
   const model = buildModel(facts, now, {}, fixtureContext);

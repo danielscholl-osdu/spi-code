@@ -35,7 +35,6 @@ export { forkBorrow } from "./model/borrow.js";
 export * from "./model/checks.js";
 export * from "./model/dismiss.js";
 export * from "./model/filter.js";
-export * from "./model/gates.js";
 export * from "./model/history.js";
 export * from "./model/lanes.js";
 export * from "./model/lines.js";
@@ -46,7 +45,6 @@ export * from "./model/phase-plan.js";
 export * from "./model/queue.js";
 export * from "./model/radar.js";
 export type { Verdict } from "./model/radar.js";
-export type { Verdict as QueueVerdict } from "./model/queue.js";
 export * from "./model/reason.js";
 export * from "./model/releases.js";
 export * from "./model/repos.js";
@@ -57,14 +55,11 @@ export * from "./model/template.js";
 export {
   evaluateTemplateMerge,
   projectTemplateMerges,
-  templateMergeRolloutHolds,
-  templateMergeRolloutReads,
   type TemplateMergeBinding,
   type TemplateMergeInput,
   type TemplateMergeRolloutReads,
 } from "./model/template-merge.js";
 export {
-  assessTemplateProofs,
   type TemplateProofAssessment,
   templateProofKey,
 } from "./model/template-proof.js";

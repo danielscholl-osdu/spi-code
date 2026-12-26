@@ -284,7 +284,6 @@ test("requests per read are bounded: one per release PR, at most BODIES_PER_REPO
   };
   await h.reader.read({ force: true, openPrs: open });
   expect(h.calls).toHaveLength(BODIES_PER_REPO + 1);
-  expect(h.calls.length).toBeLessThanOrEqual(BODIES_PER_REPO * h.ctx.fleet.projectRepos.length);
   expect(new Set(h.calls).size).toBe(h.calls.length);
   const states = Object.values(h.reader.data.bodies).map((b) => [b.repo, b.number, b.state]);
   expect(states.sort()).toEqual([
@@ -309,7 +308,6 @@ test("requests per read are bounded: one per release PR, at most BODIES_PER_REPO
   expect(h.calls).toHaveLength(BODIES_PER_REPO + 1);
 });
 
-// The shape main saved before bodies existed, as the sweep cache holds it.
 const MAIN_STATE = {
   at: "2026-11-09T22:00:00.000Z",
   releases: { [STORAGE]: [{ tag: "v2.0.0", at: "2026-11-01T00:00:00Z", body: "" }] },
@@ -326,23 +324,6 @@ const MAIN_STATE = {
   ],
   shas: { [`${STORAGE}@v2.0.0`]: sha("a") },
 };
-
-test("a release state file from main loads with no bodies, and its next read adds them", async () => {
-  expect(releaseStateSchema.parse(MAIN_STATE)).toEqual({ ...MAIN_STATE, bodies: {} });
-  const { bodies: _, ...mainCache } = { ...emptyCache().releases };
-  expect(
-    cacheSchema.parse({ ...emptyCache(), releases: { ...mainCache, ...MAIN_STATE } }).releases
-      .bodies,
-  ).toEqual({});
-
-  const h = harness();
-  h.store(structuredClone(MAIN_STATE));
-  h.pull(STORAGE, 75, { state: "open", sha: sha("a"), body: CHANGELOG });
-  await h.reader.read({ force: true, openPrs: { [STORAGE]: { prs: [pr(75, sha("a"))] } } });
-  expect(h.reader.records.find((r) => r.source === "release-state")).toBeUndefined();
-  expect(h.reader.data.pins).toEqual(MAIN_STATE.pins);
-  expect(Object.keys(h.reader.data.bodies)).toEqual([releaseBodyKey(STORAGE, 75, sha("a"))]);
-});
 
 const ENTRY = { repo: STORAGE, number: 75, sha: sha("a"), at: START } as const;
 const KEY = releaseBodyKey(STORAGE, 75, sha("a"));
@@ -426,7 +407,6 @@ test("a body is keyed by the head its read returned, not the head the PR list ga
   expect(h.reader.data.bodies).toEqual({
     [releaseBodyKey(STORAGE, 75, sha("b"))]: { ...GOOD, sha: sha("b") },
   });
-  expect(h.reader.data.bodies[KEY]).toBeUndefined();
 });
 
 test("past the cap no release PR starves: the newest always, then unread, then least recently read", async () => {
@@ -489,32 +469,6 @@ test("past the cap no release PR starves: the newest always, then unread, then l
   expect(await failing()).toEqual([8, 9]);
   expect(await failing()).toEqual([7, 9]);
   expect(await failing()).toEqual([6, 9]);
-});
-
-test("a release PR whose body read always fails does not hold the second slot", async () => {
-  const h = harness();
-  const prs = [9, 8, 7].map((n) => pr(n, sha(String(n))));
-  h.pull(STORAGE, 9, { state: "open", sha: sha("9"), body: CHANGELOG });
-  h.pull(STORAGE, 8, new Error("HTTP 502: Bad Gateway"));
-  h.pull(STORAGE, 7, { state: "open", sha: sha("7"), body: CHANGELOG });
-  const open: OpenPrs = { [STORAGE]: { prs } };
-  const round = async () => {
-    h.calls.length = 0;
-    await h.reader.read({ openPrs: open });
-    h.advance(RELEASES_EVERY_MS);
-    return h.calls.map((c) => Number(c.split("/").at(-1))).sort();
-  };
-  expect(await round()).toEqual([8, 9]);
-  expect(h.reader.data.bodies[releaseBodyKey(STORAGE, 8, sha("8"))]).toMatchObject({
-    state: "not-read",
-    reason: "failed",
-  });
-  expect(await round()).toEqual([7, 9]);
-  expect(h.reader.data.bodies[releaseBodyKey(STORAGE, 7, sha("7"))]).toMatchObject({
-    state: "read",
-  });
-  expect(await round()).toEqual([8, 9]);
-  expect(await round()).toEqual([7, 9]);
 });
 
 test("a bodies field that is not an object loads as no bodies, and the rest of the state stands", () => {

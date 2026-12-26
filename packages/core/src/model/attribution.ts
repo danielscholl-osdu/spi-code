@@ -191,16 +191,3 @@ export function toolchainText(reason: string | undefined): string | undefined {
   const m = /JDK (\d+)[^ ]* is outside the allowed range \[(\d+)/.exec(reason ?? "");
   return m ? `upstream requires Java ${m[2]}, the fork builds on ${m[1]}` : undefined;
 }
-
-export const CLASS_TONE: Readonly<Record<FailureClass, "error" | "warn" | "caution" | "info" | "neutral">> = Object.freeze({
-  ENV: "info",
-  ACCESS: "error",
-  TEST: "error",
-  HALT: "error",
-  TOOLCHAIN: "caution",
-  CONFLICT: "error",
-  POLICY: "neutral",
-  INFRA: "warn",
-  BUILD: "error",
-  UNREAD: "neutral",
-});

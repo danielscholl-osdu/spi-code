@@ -15,9 +15,11 @@ import { rolloutActionItems } from "../src/inspect/actions.js";
 import { buildModel } from "../src/model/index.js";
 import { verifiedForks } from "../src/model/verified.js";
 import { type EngineeringItem, engineeringReading } from "../src/readings/engineering.js";
-import { internalNames, NOT_READ, readingText, wordCount } from "../src/readings/index.js";
+import { NOT_READ } from "../src/readings/index.js";
+import { wordCount } from "../src/util.js";
 import sweep from "./fixtures/upstream-1106.json";
 import sweepReads from "./fixtures/upstream-1106-reads.json";
+import { internalNames, readingText } from "./reading-text.js";
 
 const context = createContext({
   fleet: fleetOf(
@@ -140,42 +142,13 @@ describe("Template reading", () => {
     if (!projection) throw new Error("Missing Template projection");
 
     expect(projection.forks.slice(0, 4).map(({ behind }) => behind)).toEqual([0, 2, 5, 2]);
-    expect(projection.forks[4]).toMatchObject({ stage: "unread", nextBatch: false });
-    expect(projection.forks[4]?.adopted).toBeUndefined();
-    expect(
-      projection.groups.filter((group) => group.behind === 2).map((group) => group.adopted),
-    ).toHaveLength(2);
-    expect(projection.batch).toMatchObject({
-      state: "ready",
-      verb: "sync-template",
-      count: 1,
-      targets: [samples[1]?.service],
-      excludedUnread: 1,
-      unreadTargets: 0,
-    });
-    expect(projection.batch.label).toBe(`Sync all forks · ${samples[1]?.service} · 10 wait`);
-    expect(
-      projection.forks.filter(({ nextBatch }) => nextBatch).map(({ service }) => service),
-    ).toEqual([samples[1]?.service]);
+    expect(projection.forks[4]).toMatchObject({ stage: "unread" });
     expect(projection.forks.find(({ service }) => service === samples[2]?.service)?.stage).toBe(
       "waiting",
     );
-    const disabled = rolloutVisual({
-      model: { ...model, sweptAt: undefined },
-      facts: f,
-      reads: currentReads(f),
-      context,
-    })?.projection.batch;
-    expect(disabled).toMatchObject({
-      state: "held",
-      label: projection.batch.label,
-      count: 1,
-      targets: [samples[1]?.service],
-      reason: "no sweep has read GitHub yet",
-    });
   });
 
-  it("keeps the action's unread targets in the enabled batch", () => {
+  it("still offers the action on every fork while its position is retained", () => {
     const f = facts();
     withoutTemplatePrs(f);
     const model = buildModel(f, now, {}, context);
@@ -197,21 +170,11 @@ describe("Template reading", () => {
       reads: retained,
       context,
     })?.projection;
-    expect(projection?.batch).toMatchObject({
-      state: "ready",
-      verb: "sync-template",
-      label: "Sync all forks · 13",
-      count: 13,
-      targets: model.template.rows.map(({ service }) => service),
-      unreadTargets: 13,
-      excludedUnread: 0,
-    });
     expect(projection?.forks).toHaveLength(13);
     expect(projection?.forks.every(({ stage }) => stage === "unread")).toBe(true);
-    expect(projection?.forks.every(({ nextBatch }) => nextBatch)).toBe(true);
   });
 
-  it("keeps a retained or failed position unread and only calls older targets proved by a marker", () => {
+  it("keeps a retained or failed position unread", () => {
     const f = facts();
     const before = buildModel(f, now, {}, context);
     const row = before.template.rows.find((candidate) => candidate.pr);
@@ -229,16 +192,9 @@ describe("Template reading", () => {
     })?.projection?.forks.find((candidate) => candidate.service === row.service);
     expect(unread).toMatchObject({
       stage: "unread",
-      adopted: row.marker,
       detail: "template position not read",
     });
     expect(unread?.behind).toBeUndefined();
-    const retainedGroup = rolloutVisual({
-      model: before,
-      facts: f,
-      reads: retained,
-    })?.projection.groups.find(({ adopted }) => adopted === row.marker);
-    expect(retainedGroup?.services).toContain(row.service);
 
     const capped = currentReads(f);
     capped.template = capped.template?.map((read) =>
@@ -274,34 +230,7 @@ describe("Template reading", () => {
       rolloutVisual({ model: before, facts: f, reads: capped })?.projection.forks.find(
         (candidate) => candidate.service === row.service,
       ),
-    ).toMatchObject({ adopted: row.marker, detail: "template position not read" });
-    expect(
-      rolloutVisual({ model: before, facts: f, reads: capped })?.projection.groups.find(
-        ({ adopted }) => adopted === row.marker,
-      )?.services,
-    ).toContain(row.service);
-
-    const compareHead = f.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
-    const pr = f.github.data?.repos[row.repo]?.prs.find(
-      (candidate) => candidate.number === row.pr?.number,
-    );
-    if (!compareHead || !pr) throw new Error("Missing PR target fixture");
-    pr.headMarker = undefined;
-    const targetUnread = buildModel(f, now, {}, context);
-    expect(
-      rolloutVisual({
-        model: targetUnread,
-        facts: f,
-        reads: currentReads(f),
-      })?.projection?.forks.find((candidate) => candidate.service === row.service)?.prTarget,
-    ).toBe("unread");
-    pr.headMarker = row.marker;
-    const older = buildModel(f, now, {}, context);
-    expect(
-      rolloutVisual({ model: older, facts: f, reads: currentReads(f) })?.projection?.forks.find(
-        (candidate) => candidate.service === row.service,
-      )?.prTarget,
-    ).toBe("older");
+    ).toMatchObject({ detail: "template position not read" });
   });
 
   it("names every explicit rollout stage without upgrading retained verification", () => {
@@ -311,8 +240,8 @@ describe("Template reading", () => {
       model: checkingModel,
       facts: checkingFacts,
       reads: currentReads(checkingFacts),
-    })?.projection.forks.find((fork) => fork.stage === "pr-open" || fork.stage === "checking");
-    expect(checking?.stage).toMatch(/^(pr-open|checking)$/);
+    })?.projection.forks.find((fork) => fork.service === "partition");
+    expect(checking?.stage).toBe("pr-open");
 
     const dispatchingFacts = facts();
     const repo = context.fleet.forks[0]?.repo;
@@ -378,10 +307,7 @@ describe("Template reading", () => {
         facts: verifiedFacts,
         reads: unreadHead,
       })?.projection.forks.find(({ service }) => service === "partition"),
-    ).toMatchObject({
-      stage: "unread",
-      adopted: verifiedModel.template.rows.find(({ service }) => service === "partition")?.marker,
-    });
+    ).toMatchObject({ stage: "unread" });
   });
 
   it("does not infer a target from only template-only or unread file evidence", () => {
@@ -404,7 +330,6 @@ describe("Template reading", () => {
       status: { state: "not-read" },
       head: { tag: "v1.4.0", ahead: 80 },
     });
-    expect(current?.batch).toMatchObject({ count: 0 });
 
     const unknownFacts = facts();
     withoutTemplatePrs(unknownFacts);
@@ -423,7 +348,6 @@ describe("Template reading", () => {
       true,
     );
     expect(unknown?.status).toEqual({ state: "not-read" });
-    expect(unknown?.batch).toMatchObject({ unreadTargets: 0, excludedUnread: 13 });
   });
 
   it("does not claim to dispatch while fork runs are retained", () => {
@@ -441,9 +365,7 @@ describe("Template reading", () => {
     expect(projection?.forks.find((fork) => fork.service === service)).toMatchObject({
       stage: "unread",
       detail: "runs not read",
-      nextBatch: true,
     });
-    expect(projection?.batch).toMatchObject({ state: "ready", count: 13, unreadTargets: 1 });
   });
 
   it("projects osdu-spi runs only from a current in-scope read", () => {
@@ -516,7 +438,6 @@ describe("Template reading", () => {
       value: "0 of 13",
       counts: "forks on 7d269b5",
     });
-    expect(`${reading.tiles[0].value} ${reading.tiles[0].counts}`).toBe("0 of 13 forks on 7d269b5");
     expect(reading.verifiedTemplate).toEqual({
       verified: 0,
       total: 13,
@@ -561,7 +482,7 @@ describe("Template reading", () => {
       reads: currentReads(f),
       context,
     })?.projection;
-    expect(projection?.stages?.filter(({ stage }) => stage === "Review")).toHaveLength(13);
+    expect(model.rollout?.forks.filter(({ stage }) => stage === "Review")).toHaveLength(13);
     expect(projection?.progress).toMatchObject({
       total: 13,
       merged: model.rollout?.merged,

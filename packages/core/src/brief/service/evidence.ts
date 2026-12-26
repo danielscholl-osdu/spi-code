@@ -19,7 +19,7 @@ import { forkRequests } from "./requests.js";
 /** What a held row was kept from; "record" is the repository's, older than its own fresh lists. */
 export type HeldSource = "pulls" | "issues" | "record" | "runs" | "security" | "radar" | "template";
 
-export type Sources = Readonly<Record<"pulls" | "runs" | "upstream", boolean>>;
+type Sources = Readonly<Record<"pulls" | "runs" | "upstream", boolean>>;
 type EvidenceInput = { model: Model; facts: Facts; reads: SweepReads };
 
 const STANDS_ON: Partial<Record<ItemKind, readonly HeldSource[]>> = Object.freeze({

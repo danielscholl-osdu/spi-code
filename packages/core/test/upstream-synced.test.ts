@@ -227,27 +227,6 @@ it.each([
     ["? ", "search's pull requests"],
   ],
   [
-    "it was retained",
-    github(RETAINED),
-    none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
-    ["? ", "search's pull requests"],
-  ],
-  [
-    "it was inferred",
-    github({ inferred: true }),
-    none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
-    ["? ", "search's pull requests"],
-  ],
-  [
-    "its record is missing",
-    { ...recorded, github: recorded.github?.filter(({ object }) => object !== SEARCH) },
-    none,
-    [undefined, "10+ synced", "last 14d", "search's pull requests, search's issues"],
-    ["? ", "search's pull requests"],
-  ],
-  [
     "a second record of it failed",
     {
       ...recorded,

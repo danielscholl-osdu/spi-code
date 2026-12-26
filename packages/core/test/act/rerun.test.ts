@@ -110,20 +110,6 @@ describe("the environment verbs", () => {
     );
   });
 
-  test("an existing wait defaults to app wording without a cancel tool", () => {
-    const m = model(true);
-    const [held] = laneActions(m.item, m.stack, {
-      ...opts,
-      waiting: { id: "op-7", at: "2026-10-12T21:45:00Z" },
-    });
-    expect(held).toMatchObject({
-      type: WAIT_ACTION,
-      disabled: true,
-      reason: "already waiting since 21:45 as op op-7",
-    });
-    expect(held?.confirm).toBeUndefined();
-  });
-
   test.each([
     {
       name: "app",

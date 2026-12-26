@@ -3,7 +3,6 @@
 
 import { describe, expect, test } from "vitest";
 import "./utc";
-import { flowActions } from "../src/act/flow";
 import { dispatchActions, laneActions } from "../src/act/rerun";
 import { attentionOf, LEAD_TIME_MS } from "../src/attention";
 import { buildBriefing, todayFleet } from "../src/brief/index";
@@ -519,16 +518,6 @@ describe("resets not read", () => {
     expect(model.rollout).toMatchObject({ next: "env", held: "resets not read" });
     expect(model.upstream.envHeld).toBe("resets not read");
     if (!model.rollout) throw new Error("fixture has a rollout");
-    const flow = flowActions(model.rollout, {
-      swept: "s",
-      item: "rollout",
-      load: model.lanes,
-      now: NOW,
-    });
-    expect(flow.primary).toMatchObject({
-      disabled: true,
-      reason: expect.stringMatching(/^resets not read;/),
-    });
     const read = project(withResets([])).model;
     expect(read.rollout?.held).toBeUndefined();
     expect(read.upstream.envHeld).toBeUndefined();

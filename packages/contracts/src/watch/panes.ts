@@ -109,18 +109,6 @@ export const UpstreamViewSchema = z.strictObject({
   also: z.array(z.strictObject({ text: z.string(), inspect: z.string().optional() })),
   inspect: z.string(),
 });
-export const RolloutWordsSchema = z.strictObject({
-  title: z.string(),
-  sub: z.string(),
-  cause: z.string(),
-  effect: z.string(),
-  next: z.string(),
-  verb: z.string(),
-  plan: z.string(),
-  watch: z.string(),
-  reaches: z.string(),
-});
-
 export const NotesStateSchema = z.enum(["approved", "draft", "none", "invalid"]);
 export const DocStatSchema = z.strictObject({
   figure: z.string(),
@@ -356,33 +344,12 @@ export const ReleaseDocSchema = ReleaseLineSchema.extend({
 
 export type Tone = z.infer<typeof ToneSchema>;
 export type BriefFact = z.infer<typeof BriefFactSchema>;
-export type RepoCell = z.infer<typeof RepoCellSchema>;
 export type RepoLine = z.infer<typeof RepoLineSchema>;
-export type RepoSection = z.infer<typeof RepoSectionSchema>;
 export type RepoEntry = z.infer<typeof RepoEntrySchema>;
-export type Repositories = z.infer<typeof RepositoriesSchema>;
-export type UpTone = z.infer<typeof UpToneSchema>;
-export type UpText = z.infer<typeof UpTextSchema>;
-export type UpTile = z.infer<typeof UpTileSchema>;
-export type UpRow = z.infer<typeof UpRowSchema>;
-export type UpstreamView = z.infer<typeof UpstreamViewSchema>;
-export type RolloutWords = z.infer<typeof RolloutWordsSchema>;
 export type NotesState = z.infer<typeof NotesStateSchema>;
-export type DocStat = z.infer<typeof DocStatSchema>;
-export type DocAction = z.infer<typeof DocActionSchema>;
-export type LibShare = z.infer<typeof LibShareSchema>;
-export type DocVisual = z.infer<typeof DocVisualSchema>;
-export type DocHighlight = z.infer<typeof DocHighlightSchema>;
-export type ChangeType = z.infer<typeof ChangeTypeSchema>;
-export type DocArea = z.infer<typeof DocAreaSchema>;
-export type DocChip = z.infer<typeof DocChipSchema>;
-export type DocRow = z.infer<typeof DocRowSchema>;
 export type ReleaseLine = z.infer<typeof ReleaseLineSchema>;
 export type ReleaseDoc = z.infer<typeof ReleaseDocSchema>;
 export type PrRef = z.infer<typeof PrRefSchema>;
 export type ReleaseVersion = z.infer<typeof ReleaseVersionSchema>;
 export type ReleasesToday = z.infer<typeof ReleasesTodaySchema>;
-export type FormingKind = z.infer<typeof FormingKindSchema>;
-export type FormingEntry = z.infer<typeof FormingEntrySchema>;
-export type FormingPr = z.infer<typeof FormingPrSchema>;
 export type Forming = z.infer<typeof FormingSchema>;

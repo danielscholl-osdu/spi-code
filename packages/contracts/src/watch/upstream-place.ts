@@ -27,8 +27,6 @@ export const UpstreamPairSchema = UpstreamFigureSchema.extend({
   section: z.enum(["blocked", "waiting"]).optional(),
   /** Drawn as one word in this weight, with no count: "Review" outlined, "Failing" filled. */
   chip: z.enum(["bad", "warn", "line", "work", "quiet"]).optional(),
-  /** In snapshots saved before rows named their `members`. */
-  member: IdentifierSchema.optional(),
 });
 
 /** One change in an opened row. */

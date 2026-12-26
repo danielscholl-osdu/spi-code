@@ -66,7 +66,3 @@ export function contextFromEnv(
   const paths = environmentFromEnv(env);
   return createContext({ paths, fleet: fleetOf(builtInFleet(paths.servicesFile ?? null)), clock });
 }
-
-export function replayFile(context: CoreContext): string | undefined {
-  return context.paths.factsFile;
-}

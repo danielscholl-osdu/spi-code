@@ -37,7 +37,6 @@ export const SecurityPillSchema = z.strictObject({
 
 export type SecurityLaneId = z.infer<typeof SecurityLaneIdSchema>;
 export type SecurityList = z.infer<typeof SecurityListSchema>;
-export type SecuritySeverity = z.infer<typeof SecuritySeveritySchema>;
 export type SecurityCount = z.infer<typeof SecurityCountSchema>;
 export type SecurityWords = z.infer<typeof SecurityWordsSchema>;
 export type SecurityRuleKey = z.infer<typeof SecurityRuleKeySchema>;

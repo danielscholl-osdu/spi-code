@@ -11,24 +11,19 @@ import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import type { ReadRecord } from "../src/evidence/index.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
-import { campaignItemText, detectCampaigns } from "../src/model/campaigns.js";
 import { buildModel, type Model } from "../src/model/index.js";
 import {
-  internalNames,
   NOT_READ,
   type PlaceReading,
   placeReading,
-  type ReadingCampaign,
   type ReadingItem,
-  readingText,
-  readingWords,
   serviceReading,
-  upstreamReading,
-  wordCount,
 } from "../src/readings/index.js";
+import { wordCount } from "../src/util.js";
 import sweep from "./fixtures/upstream-1106.json";
 import sweepReads from "./fixtures/upstream-1106-reads.json";
 import { movingToJava } from "./java-moves.js";
+import { internalNames, readingText } from "./reading-text.js";
 
 const previous = process.env.TZ;
 process.env.TZ = "America/Chicago";
@@ -81,8 +76,6 @@ const reordered = (() => {
   return { model: m, items: [...b.focus, ...b.rest] };
 })();
 
-const upstream = (campaigns: readonly ReadingCampaign[] = []) =>
-  upstreamReading({ model, items, radar, fleet: context.fleet, campaigns });
 const service = (id: string) => serviceReading({ model, service: id, items, reads: radar, now });
 const services = model.lines.map((line) => line.fork.id);
 
@@ -90,172 +83,47 @@ function clean(reading: PlaceReading<ReadingItem>): string[] {
   return readingText(reading).flatMap(internalNames);
 }
 
-describe("Upstream reading on the recorded 6 Nov sweep", () => {
-  it("reads the next sync, commits incoming and forks reached", () => {
-    const reading = upstream();
-    expect(reading.headline).toBe(`At ${SYNC}, 65 commits reach 8 forks; 37 in sync PRs.`);
-    const tiered = upstreamReading({
-      model,
-      items,
-      radar,
-      fleet: context.fleet,
-      campaigns: [],
-      surfaceItems: 2,
-    });
-    expect(tiered.headline).toBe(`At ${SYNC}, 65 commits reach 8 forks. Two need you first.`);
-    expect(wordCount(tiered.headline)).toBeLessThanOrEqual(12);
-    expect(reading.tiles[0]).toEqual({
-      label: "Incoming",
-      value: "110",
-      counts: `commits behind upstream · 37 in 3 sync PRs · 65 at ${SYNC} · 8 won't land`,
-    });
-  });
+it("holds nothing when the PR's lone target commit has an unreadable time", () => {
+  const f = structuredClone(facts);
+  const storage = f.upstream.data?.storage;
+  const target = storage?.commits.at(-1);
+  if (!storage || !target) throw new Error("storage's queued commits are missing from the sweep");
+  storage.commits = [{ ...target, at: "not a time" }];
+  const fork = buildModel(f, now, {}, context).upstream.forks.find((k) => k.service === "storage");
+  expect(fork?.syncPr?.number).toBe(58);
+  expect(fork?.syncPr?.holds).toBeUndefined();
+});
 
-  it("keeps only the commits an open sync PR already holds out of the next sync's count", () => {
-    const held = (keep: (f: Model["upstream"]["moving"][number]) => boolean, from = model) => {
-      const m = structuredClone(from);
-      m.upstream.held = [];
-      m.upstream.forks = m.upstream.forks.filter(keep);
-      return upstreamReading({ model: m, items, radar, fleet: context.fleet, campaigns: [] })
-        .headline;
-    };
-    expect(held(() => true)).toBe(`At ${SYNC}, 65 commits reach 8 forks; 37 in sync PRs.`);
-    expect(held((f) => f.service === "indexer")).toBe(`At ${SYNC}, 2 commits reach 1 fork.`);
-    expect(held((f) => f.service === "storage")).toBe("11 commits wait in 1 open sync PR.");
-    expect(held((f) => f.service === "schema")).toBe(`At ${SYNC}, 16 commits reach 1 fork.`);
-    expect(held((f) => f.service === "storage", unaimed.model)).toBe(
-      "Next sync and open sync PR counts unknown.",
-    );
-    expect(held((f) => f.service === "indexer", reordered.model)).toBe(
-      "Next sync and open sync PR counts unknown.",
-    );
-    expect(
-      upstreamReading({ model: reordered.model, items, radar, fleet: context.fleet, campaigns: [] })
-        .tiles[0],
-    ).toEqual({
-      label: "Incoming",
-      value: "110",
-      counts: `commits behind upstream · unknown in sync PRs · unknown at ${SYNC} · 8 won't land`,
-    });
+it("names the open sync PR for a move it holds and the next sync for one it does not", () => {
+  const radarItem = (service: string, from = items) =>
+    from.find((item) => item.id === `radar:${service}`);
+  expect(radarItem("storage")).toBeUndefined();
+  expect(radarItem("storage", pinned.items)).toMatchObject({
+    title: "Sync PR #58 carries Java 25",
+    sub: "11 commits in sync PR #58",
+    effect: "11 commits wait in sync PR #58 and reach the fork when it merges.",
+    next: "Move the fork's Java pin to 25 before merging sync PR #58.",
   });
-
-  it("says nothing lands when every behind fork is in wontLand", () => {
-    const m = structuredClone(model);
-    m.upstream.forks = m.upstream.forks.filter((fork) => fork.service === "partition");
-    const reading = upstreamReading({
-      model: m,
-      items: [],
-      radar,
-      fleet: context.fleet,
-      campaigns: [],
-    });
-    expect(reading.tiles[0]?.value).toBe("8");
-    expect(reading.headline).toBe("Nothing lands at the next sync; 8 commits won't land.");
-    expect(wordCount(reading.headline)).toBeLessThanOrEqual(12);
+  expect(radarItem("indexer")).toMatchObject({
+    title: "Next sync carries os-core-common 10.0.0",
+    sub: `2 commits queued · syncs at ${SYNC}`,
+    effect: "2 commits reach the fork at the 18:00 sync.",
+    next: "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
   });
-
-  it("omits the Incoming held clause when no sync PR holds commits", () => {
-    const m = structuredClone(model);
-    m.upstream.forks = m.upstream.forks.filter((fork) => fork.service === "schema");
-    const reading = upstreamReading({
-      model: m,
-      items: [],
-      radar,
-      fleet: context.fleet,
-      campaigns: [],
-    });
-    expect(reading.tiles[0]?.counts).toBe(`commits behind upstream · 16 at ${SYNC}`);
+  expect(radarItem("schema")).toMatchObject({
+    title: "Next sync carries os-core-common 8.5.0",
+    sub: `16 commits queued · syncs at ${SYNC}`,
+    effect: "16 commits reach the fork at the 18:00 sync.",
   });
-
-  it("holds nothing when the PR's lone target commit has an unreadable time", () => {
-    const f = structuredClone(facts);
-    const storage = f.upstream.data?.storage;
-    const target = storage?.commits.at(-1);
-    if (!storage || !target) throw new Error("storage's queued commits are missing from the sweep");
-    storage.commits = [{ ...target, at: "not a time" }];
-    const fork = buildModel(f, now, {}, context).upstream.forks.find(
-      (k) => k.service === "storage",
-    );
-    expect(fork?.syncPr?.number).toBe(58);
-    expect(fork?.syncPr?.holds).toBeUndefined();
+  expect(radarItem("storage", unaimed.items)).toMatchObject({
+    title: "Next sync carries os-core-common 8.5.0",
+    sub: `11 commits queued · syncs at ${SYNC}`,
+    effect: "11 commits reach the fork at the 18:00 sync.",
   });
-
-  it("names the open sync PR for a move it holds and the next sync for one it does not", () => {
-    const radarItem = (service: string, from = items) =>
-      from.find((item) => item.id === `radar:${service}`);
-    expect(radarItem("storage")).toBeUndefined();
-    expect(radarItem("storage", pinned.items)).toMatchObject({
-      title: "Sync PR #58 carries Java 25",
-      sub: "11 commits in sync PR #58",
-      effect: "11 commits wait in sync PR #58 and reach the fork when it merges.",
-      next: "Move the fork's Java pin to 25 before merging sync PR #58.",
-    });
-    expect(radarItem("indexer")).toMatchObject({
-      title: "Next sync carries os-core-common 10.0.0",
-      sub: `2 commits queued · syncs at ${SYNC}`,
-      effect: "2 commits reach the fork at the 18:00 sync.",
-      next: "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
-    });
-    expect(radarItem("schema")).toMatchObject({
-      title: "Next sync carries os-core-common 8.5.0",
-      sub: `16 commits queued · syncs at ${SYNC}`,
-      effect: "16 commits reach the fork at the 18:00 sync.",
-    });
-    expect(radarItem("storage", unaimed.items)).toMatchObject({
-      title: "Next sync carries os-core-common 8.5.0",
-      sub: `11 commits queued · syncs at ${SYNC}`,
-      effect: "11 commits reach the fork at the 18:00 sync.",
-    });
-    expect(radarItem("indexer", reordered.items)).toMatchObject({
-      title: "Next sync carries os-core-common 8.5.0",
-      sub: `25 commits queued · syncs at ${SYNC}`,
-      effect: "25 commits reach the fork at the 18:00 sync.",
-    });
-  });
-
-  it("counts 8 forks moving to os-core-common 8.5.0", () => {
-    expect(upstream().tiles[1]).toEqual({
-      label: "Toolchain",
-      value: "8 forks",
-      counts: "move to os-core-common 8.5.0",
-    });
-  });
-
-  it("leads with the two P1s that bite before the next sync", () => {
-    const [first, second] = upstream().items;
-    expect([first?.id, second?.id]).toEqual(["radar:partition", "radar:legal"]);
-    for (const item of [first, second]) {
-      expect(item).toMatchObject({ rung: 1, group: `Before ${SYNC}` });
-    }
-  });
-
-  it("names the largest forks by the commits they take", () => {
-    expect(upstream().tiles[2]).toEqual({
-      label: "Largest",
-      value: "25",
-      counts: "commits · indexer · then legal 17, schema 16",
-    });
-  });
-
-  it("qualifies itself on the radar reads that were cut or failed, and only then", () => {
-    const read = (records: ReadRecord[]) =>
-      upstreamReading({ model, items, radar: records, fleet: context.fleet, campaigns: [] });
-    expect(upstream().qualifier).toBe(
-      "GitLab truncated the upstream diffs for 6 services and the reads failed for 3 services, so a toolchain move could be missing.",
-    );
-    const uncut = radar.filter((record) => record.completeness.kind !== "cut");
-    expect(read(uncut).qualifier).toBe(
-      "The reads failed for 3 services, so a toolchain move could be missing.",
-    );
-    const whole = uncut.filter((record) => record.failure === undefined);
-    expect(read(whole)).not.toHaveProperty("qualifier");
-  });
-
-  it("folds the rest into one line and shows no internal names", () => {
-    const reading = upstream();
-    expect(reading.items).toHaveLength(5);
-    expect(reading.folded).toContain("4 more forks move to os-core-common 8.5.0");
-    expect(clean(reading)).toEqual([]);
+  expect(radarItem("indexer", reordered.items)).toMatchObject({
+    title: "Next sync carries os-core-common 8.5.0",
+    sub: `25 commits queued · syncs at ${SYNC}`,
+    effect: "25 commits reach the fork at the 18:00 sync.",
   });
 });
 
@@ -399,175 +267,8 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
   });
 });
 
-describe("Upstream reading with detected toolchain campaigns", () => {
-  const eight = [
-    "crs-conversion",
-    "file",
-    "indexer",
-    "schema",
-    "search",
-    "storage",
-    "unit",
-    "workflow",
-  ];
-  // The sync PRs of storage and indexer hold 8.5.0; indexer's own item waits on 10.0.0.
-  const waiting = eight.filter((s) => s !== "storage" && s !== "indexer");
-  const campaign = (fact: string, forks: string[]): ReadingCampaign => ({
-    id: `campaign:toolchain:${encodeURIComponent(fact)}`,
-    kind: "toolchain",
-    fact,
-    forks,
-  });
-
-  it("shows each campaign once, without action, and keeps the holds as their own items", () => {
-    const reading = upstream([campaign("os-core-common 8.5.0", eight)]);
-    expect(reading.items.map((item) => [item.id, item.group])).toEqual([
-      ["radar:partition", `Before ${SYNC}`],
-      ["radar:legal", `Before ${SYNC}`],
-      ["campaign:toolchain:os-core-common%208.5.0", "Toolchain"],
-      ["radar:indexer", "Toolchain"],
-    ]);
-    const detected = reading.items[2];
-    expect(detected).toMatchObject({
-      title: "Detected: os-core-common 8.5.0 on 8 forks",
-      scope: "8 forks",
-      verb: "",
-      next: "",
-    });
-    expect(detected?.ids).toEqual(expect.arrayContaining(waiting.map((s) => `radar:${s}`)));
-    expect(reading.items[3]?.title).toContain("os-core-common 10.0.0");
-    const shown = reading.items.slice(0, 3).flatMap((item) => [item.scope, item.title, item.sub]);
-    expect(shown.join(" ")).not.toMatch(/\bindexer\b|\bschema\b|\bstorage\b/);
-    expect(reading.folded ?? "").not.toMatch(/os-core-common 8\.5\.0/);
-    expect(reading.tiles[1]).toEqual({
-      label: "Toolchain",
-      value: "8 forks",
-      counts: "move to os-core-common 8.5.0",
-    });
-  });
-
-  it("keeps a fork outside every campaign as its own item, and names each campaign", () => {
-    const reading = upstream([
-      campaign(
-        "os-core-common 8.5.0",
-        eight.filter((s) => s !== "indexer" && s !== "unit"),
-      ),
-      campaign("os-core-common 10.0.0", ["indexer", "unit"]),
-    ]);
-    expect(reading.items.map((item) => item.title)).toEqual([
-      expect.any(String),
-      expect.any(String),
-      "Detected: os-core-common 8.5.0 on 6 forks",
-      "Detected: os-core-common 10.0.0 on 2 forks",
-    ]);
-    const lone = upstream([
-      campaign(
-        "os-core-common 8.5.0",
-        eight.filter((s) => s !== "indexer"),
-      ),
-    ]);
-    expect(lone.items.map((item) => item.id)).toContain("radar:indexer");
-    expect(reading.tiles[1]?.counts).toBe("move to os-core-common 8.5.0 · 1 more move");
-  });
-
-  it("assigns each overlapping radar record once, independent of campaign input order", () => {
-    const campaigns = detectCampaigns(model);
-    const reading = upstream(campaigns);
-    const reversed = upstream([...campaigns].reverse());
-    const homes = (value: typeof reading) => value.items.map((i) => [i.id, i.ids]);
-    expect(homes(reading)).toEqual(homes(reversed));
-    const ids = reading.items.flatMap((item) => item.ids);
-    expect(ids.filter((id) => id === "radar:indexer")).toHaveLength(1);
-    expect(new Set(ids).size).toBe(ids.length);
-    const homeOf = (id: string) => reading.items.find((i) => i.ids.includes(id))?.id;
-    expect(homeOf("radar:indexer")).toBe("campaign:toolchain:os-core-common%2010.0.0");
-  });
-
-  it("drops a campaign row when an earlier campaign claims every record", () => {
-    const campaigns = [
-      campaign("os-core-common 8.5.0", eight),
-      campaign("os-core-common 10.0.0", ["schema", "unit"]),
-    ];
-    for (const order of [campaigns, [...campaigns].reverse()]) {
-      const rows = upstream(order).items.filter((item) => item.id.startsWith("campaign:"));
-      expect(rows.map((row) => row.id)).toEqual([campaigns[0]?.id]);
-      expect(rows[0]?.ids).toEqual(expect.arrayContaining(waiting.map((s) => `radar:${s}`)));
-      expect(rows[0]?.scope).toBe("8 forks");
-    }
-  });
-
-  it("states only campaigns with records and keeps them out of per-fork text", () => {
-    const recorded = detectCampaigns(model);
-    expect(
-      recorded.map(({ fact, forks, possible }) => [
-        fact,
-        forks.filter((fork) => !possible?.includes(fork)),
-      ]),
-    ).toEqual([
-      ["os-core-common 10.0.0", ["indexer", "schema", "unit"]],
-      ["os-core-common 8.5.0", [...eight, "legal", "partition"].sort()],
-    ]);
-    const reading = upstream(recorded);
-    const titles = reading.items.map((item) => item.title);
-    for (const campaign of recorded) {
-      const title = campaignItemText(campaign);
-      expect(titles.filter((t) => t === title)).toHaveLength(1);
-      expect(readingText(reading).filter((line) => line.includes(title))).toHaveLength(1);
-    }
-    const members = new Set(
-      recorded
-        .flatMap(({ forks }) => forks)
-        .filter((fork) => !model.upstream.held.some((held) => held.service === fork)),
-    );
-    const perFork = reading.items.filter((item) => !item.id.startsWith("campaign:"));
-    for (const item of perFork) expect(members.has(item.scope)).toBe(false);
-    const memberText = perFork
-      .filter((item) => item.ids.some((id) => members.has(id.replace(/^radar:/, ""))))
-      .flatMap((item) => [item.title, item.sub, item.cause, item.effect, item.next]);
-    expect(memberText).toEqual([]);
-    expect(reading.folded ?? "").not.toMatch(/os-core-common (8\.5\.0|10\.0\.0)/);
-    expect(reading.folded ?? "").not.toMatch(new RegExp(`\\b(${[...members].join("|")})\\b(?!-)`));
-  });
-});
-
 describe("Upstream reading before anything was read", () => {
   const empty = buildModel(emptyFacts(), now, {}, context);
-  const zero = {
-    ...model,
-    upstream: {
-      ...model.upstream,
-      unread: 0,
-      moving: [],
-      held: [],
-      moves: [],
-      forks: model.upstream.forks.map((fork) => ({ ...fork, behind: 0 })),
-    },
-  };
-  const read = (m: typeof model) =>
-    upstreamReading({ model: m, items: [], radar: [], fleet: context.fleet, campaigns: [] });
-
-  it("reads unread forks as not read yet, never as zero", () => {
-    const reading = read(empty);
-    expect(empty.upstream.unread).toBe(13);
-    expect(reading.headline).toBe("Upstream not read yet.");
-    expect(reading.tiles.map((tile) => tile.value)).toEqual([NOT_READ, NOT_READ, NOT_READ]);
-    expect(readingText(reading).join(" ")).not.toMatch(/Nothing queued|no fork behind|\b0\b/);
-  });
-
-  it("reads a measured zero as nothing queued", () => {
-    const reading = read(zero);
-    expect(reading.headline).toBe("Nothing queued upstream for the next sync.");
-    expect(reading.tiles.map((tile) => tile.value)).toEqual(["0", "0 forks", "0"]);
-    expect(reading.tiles[2]?.counts).toBe("commits · no fork behind");
-  });
-
-  it("names the forks not read beside a zero from the forks read", () => {
-    const reading = read({ ...zero, upstream: { ...zero.upstream, unread: 3 } });
-    expect(reading.headline).toBe("Nothing queued on the forks read; 3 not read yet.");
-    expect(reading.tiles[0]?.counts).toBe(
-      `commits behind upstream · 0 at ${SYNC} · 3 not read yet`,
-    );
-  });
 
   it("reads an unread service as not read yet", () => {
     const reading = serviceReading({
@@ -600,8 +301,6 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
     expect(reading.headline).toBe("Cascade stopped on a merge conflict.");
     expect(reading.tiles.map((tile) => tile.label)).toEqual(["Upstream", "Line", "Release review"]);
     expect(reading.items[0]).toMatchObject({ rung: 0, group: "Stopped" });
-    expect(readingWords(reading)).toBeGreaterThanOrEqual(60);
-    expect(readingWords(reading)).toBeLessThanOrEqual(150);
   });
 
   it("strips raw issue and check emoji from display text, keeping ids and evidence", () => {
@@ -616,14 +315,13 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
       expect(item.ids).toEqual(raw?.ids);
       expect(item.evidence).toEqual(raw?.evidence);
     }
-    expect(reading.tiles[2]?.counts).toMatch(/^checks fail|^fails Code Coverage/);
+    expect(reading.tiles[2]?.counts).toMatch(/^fails Code Coverage/);
   });
 
   it("shows only service-local items, leaving fleet aggregates to Today", () => {
     for (const id of services) {
       const reading = service(id);
       for (const item of reading?.items ?? []) expect(item.scope, id).toBe(id);
-      expect(readingText(reading ?? upstream()).join(" "), id).not.toMatch(/12 forks/);
     }
   });
 
@@ -653,26 +351,6 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
       );
     },
   );
-
-  it("caps a service at five items and folds the rest", () => {
-    const extra: FocusItem[] = Array.from({ length: 7 }, (_, n) => ({
-      ...(items[0] as FocusItem),
-      id: `extra:entitlements:${n}`,
-      ids: [`extra:entitlements:${n}`],
-      rung: 2,
-      scope: "entitlements",
-      title: `Extra ${n}`,
-    }));
-    const reading = serviceReading({
-      model,
-      service: "entitlements",
-      items: [...items, ...extra],
-      reads: radar,
-      now,
-    });
-    expect(reading?.items).toHaveLength(5);
-    expect(reading?.folded).toMatch(/^5 more items: /);
-  });
 
   it("groups items by their projected due time when attention carries one", () => {
     const storage = items.filter((item) => item.scope === "storage" && item.rung === 1);

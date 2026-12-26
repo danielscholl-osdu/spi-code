@@ -9,15 +9,7 @@ import { securityFigure } from "./figure.js";
 import { securityOpenedRule } from "./opened-rule.js";
 import { securityPage, securityUnreadPage } from "./page.js";
 
-export {
-  count,
-  LANES,
-  type SecurityAlert,
-  type SecurityInput,
-  type SecurityRepository,
-  type SecuritySource,
-  unreadList,
-} from "./classify.js";
+export type { SecuritySource } from "./classify.js";
 
 const EMPTY_LANE = {
   figure: { label: "", who: "", high: [], blocks: [], empty: [] },

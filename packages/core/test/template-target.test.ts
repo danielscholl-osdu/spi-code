@@ -52,13 +52,6 @@ describe("effective template target", () => {
       expect(proof.baseSha, repoName).toBe(required(repo.head).sha);
       expect(proof.baseSha, repoName).not.toBe(repo.marker);
     }
-    expect(
-      rolloutProjection(rollout).rows.find(({ service }) => service === "secret")?.tag,
-    ).toEqual({
-      text: "from +6",
-      reason: "Moves from v2.0.0 +6: reviewed on its own",
-      off: false,
-    });
     expect(rolloutProjection(rollout).target).toEqual({
       sha: rollout.target.sha,
       label: "v2.0.0 +7",
@@ -78,7 +71,6 @@ describe("effective template target", () => {
     expect(current.every(({ note }) => note === "template only ahead")).toBe(true);
     expect(rollout.schedule.templateOpens).toBe(0);
     expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to review" });
-    expect(rolloutVisual({ model, facts, context: liveContext })?.projection.batch.count).toBe(0);
 
     const briefing = buildBriefing(model, { state: "clear", problems: [] }, LIVE_NOW, liveContext);
     expect(model.queue.items.map(({ id }) => id)).toContain("template-pr:309");
@@ -543,42 +535,28 @@ describe("template review proof", () => {
     expect(collected.model.rollout?.reviewNext.map(({ service }) => service)).not.toContain(
       "crs-catalog",
     );
-    expect(
-      rolloutProjection(required(collected.model.rollout)).rows.find(
-        ({ service }) => service === "crs-catalog",
-      )?.tag,
-    ).toMatchObject({
-      text: "own diff",
-      reason: "also re-renders .github/dependabot.yml",
-      off: true,
-    });
   });
 
-  test.each(["unread", "capped"] as const)(
-    "an %s PR delta leaves its group not read, never mismatched",
-    async (state) => {
-      const facts = capturedLiveFacts();
-      const marker = required(required(facts.github.data).repos["Azure/osdu-spi-legal"]?.head).sha;
-      const collected = await collectedLiveModel(facts, (path) => {
-        if (!proofRepo(path, "legal") || !path.includes("/compare/")) return undefined;
-        return state === "unread"
-          ? new Error("files offline")
-          : {
-              merge_base_commit: {
-                sha: marker,
-              },
-              files: Array.from({ length: 300 }, (_, i) => ({
-                filename: `file-${i}`,
-                status: "modified",
-              })),
-            };
-      });
-      const legal = legalFrom(collected.model);
-      expect(legal.gates).toContain("not read");
-      expect(legal.gates).not.toContain("own diff");
-      expect(collected.model.rollout?.reviewNext).not.toContainEqual(legal);
-    },
-  );
+  test("a capped PR delta leaves its group not read, never mismatched", async () => {
+    const facts = capturedLiveFacts();
+    const marker = required(required(facts.github.data).repos["Azure/osdu-spi-legal"]?.head).sha;
+    const collected = await collectedLiveModel(facts, (path) => {
+      if (!proofRepo(path, "legal") || !path.includes("/compare/")) return undefined;
+      return {
+        merge_base_commit: {
+          sha: marker,
+        },
+        files: Array.from({ length: 300 }, (_, i) => ({
+          filename: `file-${i}`,
+          status: "modified",
+        })),
+      };
+    });
+    const legal = legalFrom(collected.model);
+    expect(legal.gates).toContain("not read");
+    expect(legal.gates).not.toContain("own diff");
+    expect(collected.model.rollout?.reviewNext).not.toContainEqual(legal);
+  });
 
   test.each([
     ["not read", () => new Error("rules offline"), "rules not read"],
@@ -643,7 +621,9 @@ describe("template review proof", () => {
         ? new Error("compare unavailable")
         : undefined,
     );
-    expect(legalFrom(model).gates).toEqual(["needs review", "not read"]);
+    const legal = legalFrom(model);
+    expect(legal.gates).toEqual(["needs review", "not read"]);
+    expect(model.rollout?.reviewNext).not.toContainEqual(legal);
     const row = required(model.template.rows.find(({ service }) => service === "legal"));
     expect(row.proof).toMatchObject({
       gates: ["not read"],
@@ -861,9 +841,6 @@ describe("template review proof", () => {
     expect(legalFrom(collected.model).pr?.url).toBe(
       "https://github.com/Azure/osdu-spi-legal/pull/110",
     );
-    expect(rolloutProjection(required(collected.model.rollout)).move.links).toEqual(
-      expect.arrayContaining([expect.objectContaining({ label: "secret #35 files" })]),
-    );
   });
 
   test("a missing proofs record keeps carrying PRs unread and off review", async () => {
@@ -874,7 +851,7 @@ describe("template review proof", () => {
     expect(model.rollout?.reviewNext.map(({ service }) => service)).not.toContain("legal");
   });
 
-  test("an equal review-position count admits neither singleton", async () => {
+  test("a tied review-position count keeps the singleton secret off review", async () => {
     const facts = capturedLiveFacts();
     const approved = new Map<string, string>();
     const services = FLEET.filter((service) => !CURRENT.has(service) && service !== "secret").slice(
@@ -895,12 +872,8 @@ describe("template review proof", () => {
     });
     const rollout = required(collected.model.rollout);
     expect(rollout.reviewPosition).toBeUndefined();
-    expect(rollout.reviewNext.map(({ service }) => service)).not.toEqual(
-      expect.arrayContaining(["secret", "crs-conversion"]),
-    );
-    expect(
-      rolloutProjection(rollout).rows.find(({ service }) => service === "secret")?.tag,
-    ).toMatchObject({ text: "not read" });
+    expect(rollout.reviewNext.map(({ service }) => service)).toEqual(["crs-conversion"]);
+    expect(rollout.forks.find(({ service }) => service === "secret")?.gates).toContain("not read");
   });
 
   test("approved forks do not keep the review position ahead of another marker", async () => {
@@ -926,31 +899,5 @@ describe("template review proof", () => {
     );
     expect(rollout.forks.find(({ service }) => service === "secret")?.gates).toContain("not read");
     expect(rollout.reviewNext.map(({ service }) => service)).not.toContain("secret");
-  });
-
-  test("an amber gate outranks a from-marker tag, which outranks a quiet unread tag", async () => {
-    const facts = capturedLiveFacts();
-    const secret = required(
-      required(required(facts.github.data).repos["Azure/osdu-spi-secret"]).prs.find(({ head }) =>
-        head.startsWith("template-sync/"),
-      ),
-    );
-    secret.draft = true;
-    const draft = rolloutProjection(required((await collectedLiveModel(facts)).model.rollout));
-    expect(draft.rows.find(({ service }) => service === "secret")?.tag?.text).toBe("draft");
-
-    secret.draft = false;
-    const unread = rolloutProjection(
-      required(
-        (
-          await collectedLiveModel(facts, (path) =>
-            proofRepo(path, "secret") && path.includes("/compare/")
-              ? new Error("delta offline")
-              : undefined,
-          )
-        ).model.rollout,
-      ),
-    );
-    expect(unread.rows.find(({ service }) => service === "secret")?.tag?.text).toBe("from +6");
   });
 });

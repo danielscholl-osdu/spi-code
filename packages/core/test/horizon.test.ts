@@ -4,15 +4,13 @@
 import { fileURLToPath } from "node:url";
 import { BriefingSchema, HorizonSchema } from "@spi-code/contracts";
 import { describe, expect, it } from "vitest";
-import { horizonStages, radarSyncPr } from "../src/brief/horizon.js";
+import { horizonStages } from "../src/brief/horizon.js";
 import { buildBriefing } from "../src/brief/index.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel, type Model } from "../src/model/index.js";
-import { upstreamReading } from "../src/readings/index.js";
 import sweep from "./fixtures/upstream-1106.json";
-import { movingToJava } from "./java-moves.js";
 
 const context = createContext({
   fleet: fleetOf(
@@ -107,18 +105,6 @@ describe("upstream horizon", () => {
     },
   );
 
-  it("joins only the same fork's Gate-1 item and never calls a will-halt item held", () => {
-    const m = model(movingToJava(facts, ["storage"]));
-    const q = m.queue.items.find((q) => q.id === "radar:storage");
-    if (!q) throw new Error("No storage radar item");
-    expect(radarSyncPr(m, q)?.id).toBe("gate1:storage");
-    expect(
-      radarSyncPr(m, { ...q, halt: { fork: "storage", code: "HALT", entries: ["pom.xml"] } }),
-    ).toBeUndefined();
-    m.queue.items = m.queue.items.filter((q) => q.id !== "gate1:storage");
-    expect(radarSyncPr(m, q)).toBeUndefined();
-  });
-
   it("keeps stopped and halted forks in the uncounted wontLand row", () => {
     const m = model();
     const storage = m.lines.find((l) => l.fork.id === "storage");
@@ -199,18 +185,6 @@ describe("upstream horizon", () => {
         (stages.held.count ?? 0) +
         stages.wontLand.reduce((sum, f) => sum + f.count, 0),
     ).toBe(total);
-    const reading = upstreamReading({
-      model: m,
-      items: [],
-      radar: [],
-      fleet: context.fleet,
-      campaigns: [],
-    });
-    expect(reading.tiles[0]).toEqual({
-      label: "Incoming",
-      value: String(total),
-      counts: `commits behind upstream · ${stages.held.count} in ${stages.held.prs.length} sync PRs · ${stages.nextSync.count} at ${stages.nextSync.at} · 8 won't land`,
-    });
     expect(stages.forks.services).toEqual(["entitlements", "crs-catalog"]);
   });
 

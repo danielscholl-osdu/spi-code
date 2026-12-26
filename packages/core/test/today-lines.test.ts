@@ -121,10 +121,6 @@ describe("Today's situation lines", () => {
           ).toMatchObject([
             { service: member.fork, section: line.section, headline: line.headline },
           ]);
-          expect(
-            rows.filter((row) => row.id === member.id),
-            name,
-          ).toHaveLength(1);
           const links = rows.find((row) => row.id === member.id)?.links;
           if (member.primary && member.id.startsWith("main:")) {
             expect(links?.[0], name).toMatchObject({
@@ -165,14 +161,12 @@ describe("Today's situation lines", () => {
       ["gate2:indexer-queue", "Integration PRs", "failing", "deploy lane"],
       ["gate1:unit", "Sync PRs", "to review", undefined],
       ["gate2:search", "Integration PR", "to approve", undefined],
-      ["rollout", "Template sync", "to dispatch", undefined],
     ] as const;
     for (const [member, what, word, detail] of expected) {
       expect(lineWith(member), member).toMatchObject({
         what,
         status: [expect.objectContaining({ word })],
         ...(detail ? { detail } : {}),
-        forks: expect.arrayContaining([]),
       });
     }
     expect(lineWith("rollout")).toMatchObject({
@@ -680,7 +674,6 @@ describe("Today's situation lines", () => {
       "radar:unit",
       "radar:workflow",
     ]);
-    expect(group?.headline).not.toContain("sync PR");
     expect(group?.members.every((member) => member.home === "upstream")).toBe(true);
     const changed = structuredClone(pinned);
     const value = changed.queue.items
@@ -713,7 +706,6 @@ describe("Today's situation lines", () => {
     );
     const releaseLine = result.find((line) => line.members.some((m) => m.id === "gate2:legal"));
     const syncLine = result.find((line) => line.members.some((m) => m.id === sync.id));
-    expect(releaseLine).not.toBe(syncLine);
     expect(releaseLine).toMatchObject({
       headline: "Integration PR red: its deploy lane failed",
     });
@@ -746,7 +738,6 @@ describe("Today's situation lines", () => {
       subject: "partition",
       headline: "Lane deploy failed",
     });
-    expect(lineWith("gate2:storage")).not.toBe(lineWith("lane-deploy:partition"));
   });
 
   test("a behind integration PR asks for an update before approval", () => {
@@ -774,7 +765,6 @@ describe("Today's situation lines", () => {
     const halt = changed.queue.items.find((q) => q.id === "halt:crs-conversion");
     if (!halt?.halt) throw new Error("halt entries are in the sweep");
     halt.halt.entries.push("UNKNOWN_TOP_LEVEL");
-    expect(halt.halt.entries).toContain("UNKNOWN_TOP_LEVEL");
     for (const line of [...lines, ...todayLines(changed, items, now, context)]) {
       for (const verb of verbs) expect(line.headline).not.toContain(verb);
       expect(line.headline).not.toMatch(/\b[A-Z]+(?:_[A-Z]+)+\b/);

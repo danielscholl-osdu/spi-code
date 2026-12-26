@@ -18,7 +18,7 @@ const pageSchema = z.object({
 });
 const countSchema = z.int().nonnegative();
 
-export type TemplateActiveRun = { id: number; status: ActiveStatus; url: string };
+type TemplateActiveRun = { id: number; status: ActiveStatus; url: string };
 export type TemplateActiveRuns =
   | { ok: true; runs: TemplateActiveRun[] }
   | { ok: false; runs: TemplateActiveRun[]; unread: ActiveStatus[] };

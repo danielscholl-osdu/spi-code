@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 export * from "./action-item.js";
-export { reasonSources } from "./reason-sources.js";
 export {
   heldBecause,
   heldText as rolloutHeldText,
@@ -12,7 +11,7 @@ export {
   ROLL_OUT,
   ROLLOUT_ITEM,
   rolloutActions,
-  rolloutTargets,
+  rolloutPlan,
   SYNC_FORKS,
   syncTargets,
   waitSuffix,

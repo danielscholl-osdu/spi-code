@@ -29,7 +29,6 @@ import {
   type TemplateProofAssessment,
   type TemplateReviewPosition,
 } from "./template-proof.js";
-import { verifiedForks } from "./verified.js";
 
 export interface TemplateRow {
   service: string;
@@ -638,8 +637,7 @@ export function buildTemplate(
     rows,
     ...(reviewPosition ? { reviewPosition } : {}),
     current: rows.filter((r) => r.behind === 0).length,
-    // buildModel counts again against the rollout once it is built.
-    verified: verifiedForks(lines),
+    verified: 0,
     waiting: rows.filter((r) => (r.behind ?? 0) > 0 && r.pr).length,
     behindNoPr: rows.filter((r) => (r.behind ?? 0) > 0 && !r.pr).length,
     unmeasured: rows.filter((r) => r.behind === undefined).length,

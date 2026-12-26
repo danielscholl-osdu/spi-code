@@ -39,12 +39,6 @@ describe("pinned rib upstream-plan parity", () => {
     "$name matches the whole rib board from identical recorded Facts",
     ({ name, board }) => {
       expect(createHash("sha256").update(JSON.stringify(board)).digest("hex")).toBe(hashes[name]);
-      expect(board.sections.some((section) => section.title === "Schedule")).toBe(true);
-      expect(board.sections.some((section) => section.title === "Lanes")).toBe(true);
-      expect(board.sections.some((section) => section.title === "Waves")).toBe(true);
-      expect(board.header.status.label).toBe(
-        name === "same-cause" ? "UPSTREAM PLAN PAUSED" : "UPSTREAM PLAN",
-      );
     },
   );
 

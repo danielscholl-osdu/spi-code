@@ -40,7 +40,6 @@ export const cacheSchema = z.object({
   }),
 });
 export type CollectorCache = z.infer<typeof cacheSchema>;
-export type SweepBudget = CollectorCache["budget"];
 
 export function emptyCache(): CollectorCache {
   return {

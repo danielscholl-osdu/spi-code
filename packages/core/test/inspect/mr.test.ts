@@ -82,22 +82,6 @@ describe("MR inspector parity with keelson-rib-spi@59d6895", () => {
     );
   });
 
-  test("keeps the rib's bucket order, distinct path counts and cross-fork reach", () => {
-    const board = mrBoard(model, "mr:legal:756", now, fixtureContext);
-    expect(board.header.status).toEqual({ label: "HALT", tone: "warn" });
-    expect(board.sections.flatMap((section) => section.title ?? [])).toEqual([
-      "Halt · 5 paths",
-      "Toolchain · 1 path",
-      "Shared · 53 paths",
-      "Filtered · 5 paths",
-      "Forks it reaches",
-      "Evidence",
-    ]);
-    expect(
-      board.sections.find((s) => s.title === "Forks it reaches")?.items.map((r) => r.text),
-    ).toEqual(["legal", "partition, entitlements, schema and file"]);
-  });
-
   test("filter links use the supplied fleet rather than the built-in repository", () => {
     const context = createContext({
       fleet: fleetOf(

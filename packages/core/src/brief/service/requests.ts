@@ -29,7 +29,7 @@ export const PART_ORDER = Object.freeze(Object.keys(LOOKS)) as readonly RequestP
 const PART_OF: Partial<Record<PrClass, RequestPart>> = Object.freeze({
   release: "release", dependabot: "dependabot", sync: "sync", cascade: "cascade", template: "template",
 });
-export const partOf = (pr: Parameters<typeof classifyPr>[0]): RequestPart => PART_OF[classifyPr(pr)] ?? "other";
+const partOf = (pr: Parameters<typeof classifyPr>[0]): RequestPart => PART_OF[classifyPr(pr)] ?? "other";
 
 /** An open request and how the window's old tabs address it. */
 export type Open = { route: string; url: string; number: number; title: string; part: RequestPart } &

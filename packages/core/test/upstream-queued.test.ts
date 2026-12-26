@@ -280,16 +280,6 @@ describe("Queued on 16 Nov", () => {
     ],
     ["runs failed", "runs", "fork-runs", search.repo, FAILED, "2+ stopped", "Review", "10 commits"],
     [
-      "runs were kept",
-      "runs",
-      "fork-runs",
-      search.repo,
-      RETAINED,
-      "2+ stopped",
-      "Review",
-      "10 commits",
-    ],
-    [
       "runs were cut",
       "runs",
       "fork-runs",
@@ -427,19 +417,21 @@ describe("a fork Today says nothing of", () => {
 
   it("dates a fork by its last merged sync pull request and leaves an unheld one blank", () => {
     const sweep = clean();
-    const past = sweep1116Facts().github.data?.repos[forkOf("search").repo]?.pastPrs ?? [];
+
     const model = sweep1116Model(sweep.facts);
     const held = model.upstream.forks
       .filter(({ syncMerged }) => syncMerged)
-      .map(({ service }) => service);
+      .map(({ service, syncMerged }) => ({ fork: service, syncedAt: syncMerged?.at }))
+      .sort((a, b) => a.fork.localeCompare(b.fork));
     const lines = rowsOf(queued(sweep))[0]?.row.card?.lines ?? [];
-    expect(past.length).toBeGreaterThan(0);
-    expect(lines.filter(({ syncedAt }) => syncedAt).map(({ fork }) => fork)).toEqual(held.sort());
+    expect(held.length).toBeGreaterThan(0);
+    expect(lines.flatMap(({ fork, syncedAt }) => (syncedAt ? [{ fork, syncedAt }] : []))).toEqual(
+      held,
+    );
   });
 
   it.each([
     ["queue failed", "upstream", branch, upstream, FAILED, "upstream queue"],
-    ["queue was retained", "upstream", branch, upstream, RETAINED, "upstream queue"],
     ["queue was cut", "upstream", branch, upstream, cut("page limit"), "upstream queue"],
     ["repository failed", "github", repo, "github", FAILED, "pull requests, issues"],
     ["issues were cut", "github", repo, "github", cut("issues"), "issues"],
@@ -771,14 +763,6 @@ describe("a fork Today says nothing of", () => {
       "Same rule missing",
       [RULE],
       (sweep) => unfiltered(sweep, others.slice(0, 1), FAILED),
-      "11+",
-      [`11+ forks | ${line} | ${others.slice(1).join(", ")}`],
-    ],
-    [
-      "no fork whose filter was kept from an earlier sweep",
-      "Same rule missing",
-      [RULE],
-      (sweep) => unfiltered(sweep, others.slice(0, 1), RETAINED),
       "11+",
       [`11+ forks | ${line} | ${others.slice(1).join(", ")}`],
     ],

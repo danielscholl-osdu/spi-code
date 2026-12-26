@@ -195,7 +195,6 @@ export interface SweeperOptions<C> {
   readonly context?: (facts: Facts, cache: C) => CoreContext;
   readonly beforeSweep?: (state: SweepState<C>) => void;
   readonly afterAreas?: (input: SweepInput<C>) => Promise<void>;
-  readonly replay?: () => Promise<unknown>;
   readonly inflight?: SweepInflight<C>;
   readonly dispatched?: (facts: Facts, reads: SweepReads) => Record<string, string>;
   readonly progress?: SweepProgressHook;
@@ -266,7 +265,7 @@ export class Sweeper<C> {
 
   /** Whether a run is in flight that pollInflight would follow. */
   hasInflight(): boolean {
-    return !this.opts.replay && !!this.opts.inflight?.has(this.facts, this.context());
+    return !!this.opts.inflight?.has(this.facts, this.context());
   }
 
   /**
@@ -274,7 +273,7 @@ export class Sweeper<C> {
    * and sweeps once one settles. A sweep in progress wins: polling yields to it.
    */
   pollInflight(): Promise<void> {
-    if (this.running || !this.opts.inflight || this.opts.replay) return Promise.resolve();
+    if (this.running || !this.opts.inflight) return Promise.resolve();
     this.polling ??= this.poll(this.opts.inflight).finally(() => {
       this.polling = undefined;
     });
@@ -484,14 +483,6 @@ export class Sweeper<C> {
 
   private async run(force: boolean): Promise<void> {
     const previousPersistFailure = this.reads.persist;
-    if (this.opts.replay) {
-      const state = this.schema.parse(await this.opts.replay());
-      this.facts = state.facts;
-      this.cache = state.cache;
-      this.reads = state.reads;
-      this.rebuild();
-      return;
-    }
     await this.load();
     this.opts.beforeSweep?.({ facts: this.facts, cache: this.cache, reads: this.reads });
     const started = this.clock.now();

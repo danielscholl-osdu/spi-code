@@ -2,13 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import type { ActionItem } from "../act/action-item.js";
-import { APPROVE_RUNS, approveAction } from "../act/approve.js";
-import { FLEET_RELEASE } from "../act/flow.js";
-import { reasonSources, sourced } from "../act/reason-sources.js";
-import { DISPATCH_REFRESH, DISPATCH_UPGRADE, dispatchActions, laneActions, RERUN_LANES } from "../act/rerun.js";
-import { ROLL_OUT, rolloutActions, SYNC_FORKS, syncTargets, waitSuffix } from "../act/rollout.js";
-import { upstreamVerbs } from "../act/upstream.js";
-import { createRegistry, type VerbRegistry, writeBlocked } from "../act/verbs.js";
+import { approveAction } from "../act/approve.js";
+import { dispatchActions, laneActions } from "../act/rerun.js";
+import { rolloutActions, syncTargets, waitSuffix } from "../act/rollout.js";
+import { writeBlocked } from "../act/verbs.js";
 import type { CoreContext } from "../context.js";
 import type { Model } from "../model/index.js";
 import { associationText, diffText, type QueueItem } from "../model/queue.js";
@@ -31,15 +28,6 @@ export interface ApprovalSection {
     fields: InspectField[];
     actions: ActionItem[];
   }[];
-}
-
-export function createInspectRegistry(): VerbRegistry {
-  const registry = createRegistry();
-  for (const verb of [APPROVE_RUNS, RERUN_LANES, DISPATCH_REFRESH, DISPATCH_UPGRADE, SYNC_FORKS, ROLL_OUT, FLEET_RELEASE]) {
-    registry.registerVerb(verb);
-  }
-  upstreamVerbs(registry);
-  return registry;
 }
 
 export function approvalSection(
@@ -69,7 +57,7 @@ export function approvalSection(
           { label: "diff", value: diffText(a.pr) },
           { label: "waiting", value: plural(a.runs.length, "run") },
         ],
-        actions: [sourced(approveAction(a, { item: item.id, swept }, disabled), [])],
+        actions: [approveAction(a, { item: item.id, swept }, disabled)],
       };
     }),
   };
@@ -80,14 +68,11 @@ function syncNamed(action: ActionItem, model: Model, context: CoreContext): Acti
   const forks = sync.targets.map((t) => t.label);
   if (forks.length === 0) return action;
   const label = `Sync all forks · ${forks.length <= 3 ? forks.join(", ") : forks.length}${waitSuffix(sync.waiting)}`;
-  return sourced(
-    {
-      ...action,
-      label,
-      ...(action.confirm ? { confirm: { ...action.confirm, confirmLabel: label } } : {}),
-    },
-    reasonSources(action),
-  );
+  return {
+    ...action,
+    label,
+    ...(action.confirm ? { confirm: { ...action.confirm, confirmLabel: label } } : {}),
+  };
 }
 
 export function rolloutActionItems(

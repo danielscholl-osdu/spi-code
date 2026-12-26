@@ -1053,41 +1053,6 @@ test("a total outage keeps last-good radar and per-fork/approval evidence throug
   }
 });
 
-test("snapshot replay performs no reads or writes and keeps recorded envelopes", async () => {
-  const h = harness();
-  const facts = emptyFacts();
-  facts.sweep = { at: START, calls: 17, errors: 0, ms: 42 };
-  facts.github = { at: START, data: { repos: {}, planned: { recorded: true } } };
-  const frame: SweepState<ReturnType<typeof emptyCache>> = {
-    facts,
-    cache: emptyCache(),
-    reads: {
-      github: [
-        {
-          source: "github",
-          object: "recorded",
-          observedAt: START,
-          completeness: { kind: "cut", read: 1, total: 2, reason: "recorded cut" },
-        },
-      ],
-    },
-  };
-  const sweeper = createSweeper({
-    ...h.options,
-    replay: async () => frame,
-    persist: {
-      load: async () => undefined,
-      save: async () => {
-        throw new Error("must not save");
-      },
-    },
-  });
-  await sweeper.sweep();
-  expect(h.log).toHaveLength(0);
-  expect(sweeper.facts).toEqual(frame.facts);
-  expect(sweeper.reads).toEqual(frame.reads);
-});
-
 test("commits the dedicated fork history separately from the four Line feeds", async () => {
   const h = harness();
   const repo = "owner/partition";
@@ -2821,21 +2786,6 @@ test("recent closed and past lists are whole only as far back as a full page pro
   expect(
     h.sweeper.reads.github?.find((record) => record.object === partitionRepo)?.completeness.kind,
   ).toBe("complete");
-});
-
-test("a proven legacy list observation can be held on the first new read", async () => {
-  const h = listHarness();
-  await h.sweeper.sweep();
-  const github = h.sweeper.facts.github.data;
-  if (!github) throw new Error("Missing prior GitHub facts");
-  delete github.lists;
-  h.fail("pullRequests");
-  h.next();
-  await h.sweeper.sweep();
-  expect(h.sweeper.facts.github.data?.lists?.[partitionRepo]?.pullRequests).toMatchObject({
-    read: { failure: "list unavailable", retainedFrom: START },
-    data: { total: 1, rows: [{ number: 1 }] },
-  });
 });
 
 test("a program repository's PR list that fails keeps its last read while its issue list reads fresh", async () => {

@@ -24,7 +24,7 @@ function Routed({ registry }: { registry: Registry }) {
 
 async function mount(
   fork: string,
-  edit: (page: Page) => Page | undefined = (page) => page,
+  edit: (page: Page) => Page = (page) => page,
   hash = `#service/${fork}/upstream`,
 ) {
   const body = swept();
@@ -97,15 +97,6 @@ it.each<[string, Page["chip"], string, boolean]>([
   await mount("search", (page) => ({ ...page, chip }));
   expect(tab()?.textContent).toBe(text);
   expect(tab()?.querySelector(".service-tab-gap") !== null).toBe(partial);
-});
-
-it("says a sweep saved before the tab was not read, and draws no row or count", async () => {
-  await mount("search", () => undefined);
-  expect(sections()).toEqual(["open"]);
-  expect(container.querySelector('[data-section="open"] .today-gap')).not.toBeNull();
-  expect(all("[data-row]")).toEqual([]);
-  expect(tab()?.textContent).toBe("Upstream");
-  expect(tab()?.querySelector(".service-tab-gap")).not.toBeNull();
 });
 
 const commitGroup = {

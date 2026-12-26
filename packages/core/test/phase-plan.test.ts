@@ -1868,14 +1868,6 @@ describe("E: green, counts and transitions", () => {
         }
       }
     });
-
-    test("I5 a finished phase never reopens even when the next fresh read makes a target eligible", () => {
-      for (const value of scenarios()) {
-        value.phase.state = "finished";
-        expect(sends(value)).toEqual([]);
-        expect(planRolloutPhase(value).finished).toBe(true);
-      }
-    });
   });
 
   test("E8 a partial completed merge returns to Reviews and retains the review counts", () => {

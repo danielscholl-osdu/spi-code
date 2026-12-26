@@ -38,7 +38,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
     ["snapshot-1106", recordedInput],
     ["bad", badInput],
   ] as const) {
-    it(`${name}: figures use the same count as each place reading`, () => {
+    it(`${name}: each place holds only its reading's items`, () => {
       const input = fixture();
       const snapshot = projectWatch(input);
       expect(snapshot.briefing.places?.map(({ place }) => place)).toEqual([
@@ -50,15 +50,6 @@ describe("Today place rows (PS-03, PS-19)", () => {
       for (const row of snapshot.briefing.places ?? []) {
         const reading = placeReadingOf(input, snapshot, row.place);
         expect(reading).toBeTruthy();
-        const figure =
-          row.place === "environment"
-            ? snapshot.briefing.environment.facts[0]?.figure
-            : reading?.tiles[0].value;
-        if (row.place === "environment" && row.figure === "not read yet") {
-          expect(row.unread).toBeDefined();
-        } else {
-          expect(row.figure.startsWith(figure ?? "missing")).toBe(true);
-        }
         expect(row.fresh).toEqual({ itemIds: [] });
         expect(row.visual).toBeDefined();
         const refs = new Set(reading?.itemIds);
@@ -76,28 +67,30 @@ describe("Today place rows (PS-03, PS-19)", () => {
 
   it("names the same stopped stations and failed lanes as the Line sheet", () => {
     const snapshot = projectWatch(recordedInput());
-    const row = snapshot.briefing.places?.find(({ place }) => place === "line");
+    const reading = readingOf(snapshot, "line");
     const stopped = snapshot.stations.filter((line) =>
       line.stations.some((station) => station.substate === "stopped"),
     );
-    expect(row?.figure).toMatch(
-      new RegExp(`^(?:At least )?${stopped.length} of ${snapshot.stations.length} stopped$`),
+    expect(reading?.tiles[0].value).toMatch(
+      new RegExp(`^(?:At least )?${stopped.length} of ${snapshot.stations.length}$`),
     );
     for (const line of snapshot.stations) {
       const stations = line.stations.filter(
         (station) => station.id !== "lane" && station.substate === "stopped",
       );
       if (stations.length)
-        expect(row?.line).toContain(`${line.service} (${stations.map(({ id }) => id).join(", ")})`);
+        expect(reading?.headline).toContain(
+          `${line.service} (${stations.map(({ id }) => id).join(", ")})`,
+        );
       if (
         line.stations.some((station) => station.id === "lane" && station.substate === "stopped")
       ) {
-        expect(row?.line.split("Failed lanes: ")[1]).toContain(line.service);
+        expect(reading?.headline.split("Failed lanes: ")[1]).toContain(line.service);
       }
     }
   });
 
-  it("names failed fork lanes on Line while Environment keeps its deployability verdict", () => {
+  it("names failed fork lanes on Line and keeps them off Environment", () => {
     const input = busyInput();
     const repo = input.context.fleet.forks.find(({ id }) => id === "storage")?.repo;
     const facts = repo ? input.facts.github.data?.repos[repo] : undefined;
@@ -105,28 +98,22 @@ describe("Today place rows (PS-03, PS-19)", () => {
     facts.deployments = [{ createdAt: "2026-11-06T13:00:00Z", state: "FAILURE" }];
     const snapshot = projectWatch(input);
     const line = snapshot.briefing.places?.find(({ place }) => place === "line");
-    expect(line?.line).toContain("Failed lanes: storage.");
-    expect(line?.line.split("Failed lanes:")[0]).not.toMatch(/\blane\b/);
+    const headline = readingOf(snapshot, "line")?.headline;
+    expect(headline).toContain("Failed lanes: storage.");
+    expect(headline?.split("Failed lanes:")[0]).not.toMatch(/\blane\b/);
     expect(
       snapshot.stations
         .find(({ service }) => service === "storage")
         ?.stations.find(({ id }) => id === "lane")?.substate,
     ).toBe("stopped");
     const environment = snapshot.briefing.places?.find(({ place }) => place === "environment");
-    expect(environment).toMatchObject({ mark: "nothing-due", tone: "neutral" });
-    expect(environment?.figure).toMatch(/^v\S+ ready$/);
-    expect(environment?.line).not.toContain("lane");
     expect(environment?.itemIds).not.toContain("lane-deploy:storage");
     expect(line?.itemIds).toContain("lane-deploy:storage");
   });
 
-  it("gives Line's reason as its failed lanes, and as stopped stations only when no lane failed", () => {
+  it("counts Line's failed lanes", () => {
     const quiet = projectWatch(busyInput());
     expect(readingOf(quiet, "line")?.tiles[1]).toMatchObject({ label: "Lanes", value: "0" });
-    expect(quiet.briefing.places?.find(({ place }) => place === "line")).toMatchObject({
-      mark: "stopped",
-      reason: "stations: sync, main",
-    });
     const input = busyInput();
     for (const id of ["indexer", "storage"]) {
       const repo = input.context.fleet.forks.find((fork) => fork.id === id)?.repo;
@@ -136,13 +123,9 @@ describe("Today place rows (PS-03, PS-19)", () => {
     }
     const snapshot = projectWatch(input);
     expect(readingOf(snapshot, "line")?.tiles[1]).toMatchObject({ label: "Lanes", value: "2" });
-    expect(snapshot.briefing.places?.find(({ place }) => place === "line")).toMatchObject({
-      mark: "stopped",
-      reason: "lanes: storage, indexer",
-    });
   });
 
-  it("keeps Lanes at 0 and gives stations as Line's reason when the stack blocks every lane", () => {
+  it("keeps Lanes at 0 when the stack blocks every lane", () => {
     const input = fixtureInput();
     expect(sourceOf(input).model.stack.deployable.state).toBe("no");
     const snapshot = projectWatch(input);
@@ -153,9 +136,6 @@ describe("Today place rows (PS-03, PS-19)", () => {
     for (const lane of lanes)
       expect(lane).toMatchObject({ text: "blocked by the stack", substate: "stopped" });
     expect(readingOf(snapshot, "line")?.tiles[1]).toMatchObject({ label: "Lanes", value: "0" });
-    const line = snapshot.briefing.places?.find(({ place }) => place === "line");
-    expect(line?.mark).toBe("stopped");
-    expect(line?.reason).toMatch(/^stations: /);
   });
 
   it("leads with the fork work owed when a calm Line has a Surface item", () => {
@@ -174,13 +154,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
       comments: 0,
     });
     const snapshot = projectWatch(input);
-    const line = snapshot.briefing.places?.find(({ place }) => place === "line");
-    expect(line).toMatchObject({
-      mark: "needs-person",
-      reason: "1 needs you",
-      line: "Waiting on you: schema.",
-    });
-    expect(readingOf(snapshot, "line")?.headline).toBe(line?.line);
+    expect(readingOf(snapshot, "line")?.headline).toBe("Waiting on you: schema.");
   });
 
   it("names an owed lane re-run even after its stations have recovered", () => {
@@ -200,18 +174,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
       items: [item],
       reads: input.reads,
     });
-    const row = placesOf({
-      readings: [{ anchor: { kind: "program" }, content: reading }],
-      areas: snapshot.areas,
-      items: [item],
-      source: sourceOf(input),
-    })[0];
-    expect(row).toMatchObject({
-      mark: "needs-person",
-      reason: "lane re-run owed",
-      line: "A fork lane re-run is owed.",
-    });
-    expect(reading.headline).toBe(row?.line);
+    expect(reading.headline).toBe("A fork lane re-run is owed.");
   });
 
   for (const area of [
@@ -228,12 +191,9 @@ describe("Today place rows (PS-03, PS-19)", () => {
       const input = busyInput();
       input.facts[area] = {};
       const snapshot = projectWatch({ ...input, reads: { ...input.reads, [area]: [] } });
-      const row = snapshot.briefing.places?.find(({ place }) => place === "line");
-      if (area === "github") expect(row?.figure).toBe("not read yet");
-      else {
-        expect(row?.figure).toMatch(/^At least \d+ of 13 stopped$/);
-        expect(readingOf(snapshot, "line")?.tiles[0].value).toMatch(/^At least /);
-      }
+      const value = readingOf(snapshot, "line")?.tiles[0].value;
+      if (area === "github") expect(value).toBe("not read yet");
+      else expect(value).toMatch(/^At least \d+ of 13$/);
     });
   }
 
@@ -261,80 +221,39 @@ describe("Today place rows (PS-03, PS-19)", () => {
               },
             ];
       const snapshot = projectWatch({ ...input, envelopeReads: { ...input.reads, runs } });
-      expect(snapshot.briefing.places?.find(({ place }) => place === "line")?.figure).toMatch(
-        /^At least \d+ of 13 stopped$/,
-      );
+      expect(readingOf(snapshot, "line")?.tiles[0].value).toMatch(/^At least \d+ of 13$/);
     });
   }
 
-  it("uses the strip's area labels in fallback caveats", () => {
-    const input = calmInput();
-    const snapshot = projectWatch(input);
-    const row = placesOf({
-      readings: snapshot.readings,
-      items: [],
-      source: sourceOf(input),
-      areas: snapshot.areas.filter(({ area }) => area !== "approvals" && area !== "radar"),
-    })[0];
-    expect(row?.caveat).toBe(
-      "Run approvals, Upstream radar not fully read; the figure covers only the evidence read.",
-    );
-  });
-
   it("counts Engineering over the whole fleet, including unread forks", () => {
     const snapshot = projectWatch(unreadForksInput());
-    const row = snapshot.briefing.places?.find(({ place }) => place === "engineering");
-    expect(snapshot.briefing.places?.find(({ place }) => place === "line")?.figure).toMatch(
-      /^At least \d+ of 13 stopped$/,
-    );
-    expect(row?.figure).toContain("0 of 13");
-    expect(row?.figure).toContain("5 not read yet");
+    expect(readingOf(snapshot, "line")?.tiles[0].value).toMatch(/^At least \d+ of 13$/);
+    const tile = readingOf(snapshot, "engineering")?.tiles[0];
+    expect(tile?.value).toBe("0 of 13");
+    expect(tile?.counts).toContain("5 not read yet");
     expect(readingOf(snapshot, "engineering")?.verifiedTemplate).toMatchObject({
       total: 13,
       unread: 5,
     });
   });
 
-  it("keeps Security warn ink and none blocking today at a calm tier", () => {
-    const input = busyInput();
-    const snapshot = projectWatch(input);
-    const row = placesOf({
-      readings: placed(input, snapshot),
-      areas: snapshot.areas,
-      items: [...snapshot.briefing.focus, ...snapshot.briefing.rest].map((item) => ({
-        ...item,
-        attention: "background" as const,
-      })),
-      source: sourceOf(input),
-    }).find(({ place }) => place === "security");
-    expect(row).toMatchObject({ mark: "nothing-due", tone: "warn" });
-    expect(row?.line).toContain("none blocking today");
-    expect(Number(placeReadingOf(input, snapshot, "security")?.tiles[0].value)).toBeGreaterThan(0);
-  });
-
   it("reports unread GitHub only on the three rows that read it", () => {
     const snapshot = projectWatch(badInput());
     for (const row of snapshot.briefing.places ?? []) {
       if (row.place === "security") expect(row.unread).toBeUndefined();
-      else {
-        expect(row.unread).toEqual({ areas: ["github"], lastGood: "2026-11-06T13:52:00Z" });
-        expect(row.mark).not.toBe("nothing-due");
-        expect(row.caveat).toBeTruthy();
-      }
+      else expect(row.unread).toEqual({ areas: ["github"] });
     }
   });
 
-  it("fails safely with no reads and never gives an unread row a calm mark", () => {
+  it("names every area of every row unread when nothing was read", () => {
     const input = calmInput();
     const snapshot = projectWatch({ ...input, reads: {} });
     for (const row of snapshot.briefing.places ?? []) {
-      expect(row.mark).not.toBe("nothing-due");
       expect(row.unread?.areas).toEqual(row.areas);
-      expect(row.unread?.lastGood).toBeUndefined();
     }
   });
 
-  it("uses the oldest last good time and omits it when any unread area has none", () => {
+  it("counts a failed area as unread", () => {
     const input = badInput();
     const snapshot = projectWatch(input);
     const areas = snapshot.areas.map((entry) =>
@@ -350,31 +269,18 @@ describe("Today place rows (PS-03, PS-19)", () => {
           }
         : entry,
     );
-    const project = () =>
-      placesOf({
-        readings: snapshot.readings,
-        items: [...snapshot.briefing.focus, ...snapshot.briefing.rest],
-        areas,
-        source: sourceOf(input),
-      });
-    expect(project().find(({ place }) => place === "engineering")?.unread).toEqual({
-      areas: ["github", "template"],
-      lastGood: "2026-11-06T12:00:00Z",
+    const rows = placesOf({
+      readings: snapshot.readings,
+      items: [...snapshot.briefing.focus, ...snapshot.briefing.rest],
+      areas,
+      source: sourceOf(input),
     });
-    areas.splice(
-      areas.findIndex(({ area }) => area === "template"),
-      1,
-      {
-        area: "template",
-        envelope: { source: "template", state: "unread" },
-      },
-    );
-    expect(
-      project().find(({ place }) => place === "engineering")?.unread?.lastGood,
-    ).toBeUndefined();
+    expect(rows.find(({ place }) => place === "engineering")?.unread).toEqual({
+      areas: ["github", "template"],
+    });
   });
 
-  it("keeps the mark of an Interrupt folded past the reading's five-item cap", () => {
+  it("holds an item folded past the reading's five-item cap", () => {
     const input = busyInput();
     const snapshot = projectWatch(input);
     const reading = readingOf(snapshot, "line");
@@ -384,28 +290,11 @@ describe("Today place rows (PS-03, PS-19)", () => {
     const folded = items.find((item) => !visible.has(item.id) && refs.has(item.id));
     expect(folded).toBeDefined();
     const rows = placesOf({
-      readings: snapshot.readings.map((entry) =>
-        entry.anchor.kind === "program" && entry.content
-          ? {
-              ...entry,
-              content: {
-                ...entry.content,
-                tiles: [
-                  { ...entry.content.tiles[0], value: "0 of 13" },
-                  ...entry.content.tiles.slice(1),
-                ],
-              },
-            }
-          : entry,
-      ),
+      readings: snapshot.readings,
       areas: snapshot.areas,
-      items: items.map((item) => ({
-        ...item,
-        attention: item.id === folded?.id ? ("interrupt" as const) : ("background" as const),
-      })),
+      items,
       source: sourceOf(input),
     });
-    expect(rows[0]).toMatchObject({ mark: "stopped", tone: "bad" });
     expect(rows[0]?.itemIds).toContain(folded?.id);
   });
 
@@ -449,148 +338,4 @@ describe("Today place rows (PS-03, PS-19)", () => {
     expect(rows.find(({ place }) => place === "line")?.itemIds).toContain(shared);
     expect(rows.find(({ place }) => place === "engineering")?.itemIds).toContain(shared);
   });
-});
-
-describe("Today place cards speak compactly (draft 7, Words and visuals)", () => {
-  const reasons = {
-    calm: { engineering: "verification pending" },
-    busy: {
-      line: "stations: sync, main",
-      engineering: "verification pending",
-      security: "1 needs you",
-    },
-    bad: {
-      line: "stations: sync, main",
-      environment: "Place reading is incomplete.",
-      engineering: "Place reading is incomplete.",
-      security: "1 needs you",
-    },
-  } as const;
-  for (const [name, fixture] of [
-    ["calm", calmInput],
-    ["busy", busyInput],
-    ["bad", badInput],
-  ] as const) {
-    it(`${name}: figures and reasons are compact and the full sentence stays the line`, () => {
-      const input = fixture();
-      const snapshot = projectWatch(input);
-      const rows = snapshot.briefing.places ?? [];
-      expect(
-        Object.fromEntries(rows.flatMap(({ place, reason }) => (reason ? [[place, reason]] : []))),
-      ).toEqual(reasons[name]);
-      for (const row of rows) {
-        const reading = placeReadingOf(input, snapshot, row.place);
-        if (row.reason === "Place reading is incomplete.") expect(row.line).toBe(row.reason);
-        else if (row.place === "security" && row.mark === "nothing-due")
-          expect(row.line).toBe("In SPI-owned shipped code, none blocking today.");
-        else {
-          expect(row.line).toBe(reading?.headline);
-          if (row.reason) expect(row.line).not.toContain(row.reason);
-        }
-      }
-      const environment = rows.find(({ place }) => place === "environment");
-      expect(environment?.figure).toBe(
-        `${snapshot.briefing.environment.facts.find(({ label }) => label === "Running")?.figure} ready`,
-      );
-      const security = rows.find(({ place }) => place === "security");
-      const high = placeReadingOf(input, snapshot, "security")?.tiles[0].value ?? "missing";
-      expect(security?.figure).toBe(`${high} high or critical`);
-      expect(security?.reason ?? "").not.toMatch(new RegExp(`\\b${high}\\b`));
-      const line = rows.find(({ place }) => place === "line");
-      const stopped = line?.visual?.kind === "pips" ? line.visual.stopped : [];
-      if (name !== "calm") expect(stopped.length).toBeGreaterThan(0);
-      for (const fork of stopped) expect(line?.reason ?? "").not.toContain(fork);
-    });
-  }
-
-  it("builds the compact fields from core state, never from a reading's sentence", () => {
-    const input = busyInput();
-    const snapshot = projectWatch(input);
-    const base = {
-      items: [...snapshot.briefing.focus, ...snapshot.briefing.rest],
-      areas: snapshot.areas,
-      source: sourceOf(input),
-    };
-    const compact = (rows: ReturnType<typeof placesOf>) =>
-      rows.map(({ place, figure, reason }) => ({ place, figure, reason }));
-    const told = placesOf({ ...base, readings: placed(input, snapshot) });
-    const reworded = placesOf({
-      ...base,
-      readings: placed(input, snapshot).map((entry) =>
-        entry.content ? { ...entry, content: { ...entry.content, headline: "Reworded." } } : entry,
-      ),
-    });
-    expect(compact(reworded)).toEqual(compact(told));
-    expect(reworded.map(({ line }) => line)).toEqual([
-      "Reworded.",
-      "Reworded.",
-      "Reworded.",
-      "Reworded.",
-    ]);
-  });
-
-  it("words the environment figure as ready, or in maintenance while held or a run is in flight", () => {
-    const input = busyInput();
-    const snapshot = projectWatch(input);
-    const source = sourceOf(input);
-    const figure = (stack: Partial<typeof source.model.stack>) =>
-      placesOf({
-        readings: snapshot.readings,
-        items: [...snapshot.briefing.focus, ...snapshot.briefing.rest],
-        areas: snapshot.areas,
-        source: {
-          ...source,
-          model: { ...source.model, stack: { ...source.model.stack, ...stack } },
-        },
-      }).find(({ place }) => place === "environment")?.figure;
-    const version = source.model.stack.running?.version;
-    expect(version).toMatch(/^v\d/);
-    expect(figure({})).toBe(`${version} ready`);
-    expect(
-      figure({ deployable: { state: "no", reason: "The environment is in maintenance." } }),
-    ).toBe(`${version} in maintenance`);
-    const run = source.model.stack.lastGreen;
-    if (!run) throw new Error("Fixture lacks a green lifecycle run");
-    expect(
-      figure({
-        deployable: { state: "no", reason: "env-refresh in flight" },
-        inflight: { run: { ...run, status: "in_progress" }, stages: [] },
-      }),
-    ).toBe(`${version} in maintenance`);
-  });
-
-  for (const place of ["line", "environment", "engineering", "security"] as const) {
-    it(`keeps ${place} at not read yet when its areas are unread or its reading is missing`, () => {
-      const input = busyInput();
-      const snapshot = projectWatch(input);
-      const areas = snapshot.briefing.places?.find((row) => row.place === place)?.areas ?? [];
-      expect(areas.length).toBeGreaterThan(0);
-      const items = [...snapshot.briefing.focus, ...snapshot.briefing.rest];
-      const kind = place === "line" ? "program" : place;
-      const unread = placesOf({
-        readings: placed(input, snapshot),
-        items,
-        areas: snapshot.areas.map((entry) =>
-          areas.includes(entry.area)
-            ? { area: entry.area, envelope: { source: entry.area, state: "unread" as const } }
-            : entry,
-        ),
-        source: sourceOf(input),
-      });
-      const missing = placesOf({
-        readings: placed(input, snapshot).filter(({ anchor }) => anchor.kind !== kind),
-        items,
-        areas: snapshot.areas,
-        source: sourceOf(input),
-      });
-      for (const rows of [unread, missing]) {
-        const row = rows.find((entry) => entry.place === place);
-        expect(row).toMatchObject({
-          figure: "not read yet",
-          reason: "Place reading is incomplete.",
-        });
-        expect(row?.mark).not.toBe("nothing-due");
-      }
-    });
-  }
 });

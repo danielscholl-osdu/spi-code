@@ -2,16 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import type { LifecycleRun } from "../src/facts";
-import {
-  behindDays,
-  deployDays,
-  holdDays,
-  lineHistory,
-  median,
-  runDays,
-  windowDays,
-} from "../src/model/history";
+import { holdDays, lineHistory, median, windowDays } from "../src/model/history";
 import { cadence, firesOn, nextFire, parseCron, toCrons } from "../src/model/schedule";
 import "./utc";
 
@@ -26,25 +17,6 @@ function inZone(zone: string, fn: () => void) {
   } finally {
     process.env.TZ = was;
   }
-}
-
-function run(over: Partial<LifecycleRun>): LifecycleRun {
-  return {
-    id: 1,
-    name: "Environment Refresh",
-    path: ".github/workflows/env-refresh.yml",
-    event: "schedule",
-    status: "completed",
-    conclusion: "success",
-    createdAt: "2026-10-12T04:10:00Z",
-    updatedAt: "2026-10-12T04:13:00Z",
-    sha: "abc",
-    title: "Environment Refresh",
-    url: "https://example.test/run",
-    attempt: 1,
-    kind: "refresh",
-    ...over,
-  };
 }
 
 describe("schedules", () => {
@@ -100,61 +72,12 @@ describe("day history", () => {
     expect(first.end).toBe(first.start + DAY);
   });
 
-  test("a day takes its newest run; a scheduled day with no run is missed, a weekend is idle", () => {
-    const crons = toCrons(["0 4 * * 1-5"]);
-    const out = runDays(
-      [
-        run({ createdAt: "2026-10-12T04:10:00Z", conclusion: "failure" }),
-        run({ createdAt: "2026-10-12T09:00:00Z", conclusion: "success" }),
-      ],
-      crons,
-      days,
-      now,
-    );
-    expect(out.map((d) => [d.state, d.slots.length])).toEqual([
-      ["idle", 0],
-      ["ok", 1],
-      ["missed", 1],
-    ]);
-  });
-
-  test("a slot not reached yet, or only just passed, is due and not missed", () => {
-    const early = new Date("2026-10-13T03:00:00Z");
-    expect(runDays([], toCrons(["0 4 * * 1-5"]), windowDays(early, 1), early)[0]?.state).toBe(
-      "due",
-    );
-    const after = new Date("2026-10-13T05:00:00Z");
-    expect(runDays([], toCrons(["0 4 * * 1-5"]), windowDays(after, 1), after)[0]?.state).toBe(
-      "due",
-    );
-  });
-
-  test("a scheduled run counts toward the slot it answers, a dispatched one toward its own day", () => {
+  test("the window's days are the zone's own", () => {
     inZone("America/Chicago", () => {
-      // 23:00 CDT slots; the 10-11 run started 00:34 on 10-12, a dispatch ran 10-12 16:00.
       const now = new Date("2026-10-13T12:00:00Z");
       const local = windowDays(now, 3);
       expect(local.map((d) => d.key)).toEqual(["10-11", "10-12", "10-13"]);
       expect(local[0]?.start).toBe(Date.parse("2026-10-11T05:00:00Z"));
-      const out = runDays(
-        [
-          run({ createdAt: "2026-10-12T05:34:00Z" }),
-          run({
-            createdAt: "2026-10-12T21:00:00Z",
-            event: "workflow_dispatch",
-            conclusion: "failure",
-          }),
-          run({ createdAt: "2026-10-13T04:05:00Z" }),
-        ],
-        toCrons(["0 4 * * *"]),
-        local,
-        now,
-      );
-      expect(out.map((d) => [d.state, d.runs.length])).toEqual([
-        ["ok", 1],
-        ["ok", 2],
-        ["due", 0],
-      ]);
     });
   });
 
@@ -173,39 +96,6 @@ describe("day history", () => {
       [2, true],
       [2, false],
     ]);
-  });
-
-  test("deploys count per day as passed or failed; a deploy still running counts as neither", () => {
-    const out = deployDays(
-      [
-        { createdAt: "2026-10-12T01:00:00Z", state: "SUCCESS" },
-        { createdAt: "2026-10-12T02:00:00Z", state: "INACTIVE" },
-        { createdAt: "2026-10-12T03:00:00Z", state: "FAILURE" },
-        { createdAt: "2026-10-13T03:00:00Z", state: "ERROR" },
-        { createdAt: "2026-10-13T04:00:00Z", state: "IN_PROGRESS" },
-      ],
-      days,
-    );
-    expect(out.map((d) => [d.passed, d.failed])).toEqual([
-      [0, 0],
-      [2, 1],
-      [0, 1],
-    ]);
-  });
-
-  test("behind counts releases newer than what the newest green run proved by day end", () => {
-    const out = behindDays(
-      [
-        { tag: "v0.28.0", at: "2026-10-06T02:00:00Z", url: "" },
-        { tag: "v0.28.1", at: "2026-10-11T22:00:00Z", url: "" },
-        { tag: "v0.28.2", at: "2026-10-12T21:00:00Z", url: "" },
-      ],
-      [run({ target: "v0.28.0", updatedAt: "2026-10-06T03:00:00Z" })],
-      days,
-    );
-    expect(out.map((d) => d.behind)).toEqual([1, 2, 2]);
-    expect(out[1]?.newest).toBe("v0.28.2");
-    expect(behindDays([], [], days)[0]?.behind).toBeNull();
   });
 
   test("a line's track is waiting while a gate PR is open and halted while a sync-failed issue is", () => {

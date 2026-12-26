@@ -100,6 +100,7 @@ describe("failure class from the annotation title", () => {
     });
     expect(judgeRun([job([TIMEOUT]), job([])])?.class).toBe("environment");
     expect(judgeRun([job([]), job(undefined)])).toBeUndefined();
+    expect(judgeRun([job([TIMEOUT]), job(undefined)])).toBeUndefined();
     expect(judgeRun([])).toBeUndefined();
   });
 
@@ -225,20 +226,5 @@ describe("review fixes", () => {
       (i) => i.id === "template-pr:248",
     );
     expect(after?.fingerprint).not.toBe(before.fingerprint);
-  });
-
-  test("a run with an Environment job and an unread failed job is not judged yet", () => {
-    const job = (environment?: string[]): JobDetail => ({
-      id: 1,
-      name: "x",
-      status: "completed",
-      conclusion: "failure",
-      url: "",
-      steps: [],
-      ...(environment ? { environment } : {}),
-    });
-    expect(
-      judgeRun([job(["environment is not deployable after 10 minutes"]), job()]),
-    ).toBeUndefined();
   });
 });

@@ -8,7 +8,7 @@ import { classifyPr } from "../model/attribution.js";
 import type { Model } from "../model/index.js";
 import type { LineModel } from "../model/lines.js";
 
-export interface SinceSlot {
+interface SinceSlot {
   service: string;
   state:
     | "empty"
@@ -24,7 +24,7 @@ export interface SinceSlot {
   text: string;
 }
 
-export interface SinceRow {
+interface SinceRow {
   workflow: string;
   label: string;
   countText: string;

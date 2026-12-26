@@ -194,7 +194,6 @@ describe("remote-mode inference", () => {
       { ...repo, schedules: { refresh: ["0 4 * * 1-5"], smoke: [] } },
       { refresh: [], upgrade: [], sweeper: [], reset: [] },
       new Date("2026-10-12T21:00:00Z"),
-      undefined,
       { reset: true },
     );
     expect(Object.keys(stack.schedules ?? {}).sort()).toEqual(["refresh", "smoke"]);
@@ -312,26 +311,6 @@ describe("availability and fork lanes", () => {
         upgrade: [failedUpgrade("2026-10-11T22:44:00Z")],
       },
       now,
-      [
-        {
-          fork: "partition",
-          deployments: [
-            { createdAt: "2026-10-13T01:00:00Z", state: "SUCCESS" },
-            { createdAt: "2026-10-12T01:00:00Z", state: "FAILURE" },
-          ],
-        },
-        {
-          fork: "legal",
-          deployments: [
-            {
-              createdAt: "2026-10-13T02:00:00Z",
-              state: "FAILURE",
-              statusAt: "2026-10-13T02:05:00Z",
-            },
-          ],
-        },
-        { fork: "storage", deployments: [] },
-      ],
     );
     const a = stack.availability;
     expect(a?.long).toBe(1);
@@ -340,15 +319,5 @@ describe("availability and fork lanes", () => {
     expect(a?.since).toBe(Date.parse("2026-10-12T19:44:00Z"));
     expect(a?.share).toBeGreaterThan(0.95);
     expect(stack.history.held?.at(-2)?.heldMs).toBe(19 * H + 44 * 60_000);
-    expect(stack.forks).toEqual({
-      newest: [
-        { fork: "partition", passed: true, at: "2026-10-13T01:00:00Z" },
-        { fork: "legal", passed: false, at: "2026-10-13T02:05:00Z" },
-      ],
-      noLane: ["storage"],
-      sinceBack: { passed: 1, failed: 1 },
-      window: { passed: 1, failed: 2 },
-    });
-    expect(stack.history.deploys?.at(-1)).toMatchObject({ passed: 1, failed: 1 });
   });
 });

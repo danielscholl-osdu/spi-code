@@ -35,15 +35,11 @@ describe("Today's verdict (decision.md: Headline, Calm and bad mornings)", () =>
     expect(
       items.filter((item) => item.attention === "interrupt").map((item) => item.origin),
     ).toEqual(["system"]);
-    const heading = view.briefing.horizon.counts?.text ?? "";
-    expect(heading).toMatch(/^3 need you before they land/);
+    expect(view.briefing.horizon.counts?.needYouCards).toBe(3);
     expect(view.briefing.verdict).toEqual({
       text: "1 thing needs you; 2 forks are stopped; 3 upstream changes need you before they land.",
       mark: "stopped",
     });
-    const count = (text: string) =>
-      /(\d+) (?:upstream changes? )?needs? you before/.exec(text)?.[1];
-    expect(count(view.briefing.verdict?.text ?? "")).toBe(count(heading));
   });
 
   it("bad: counts every Interrupt once, names the strip's stopped forks and the unread area", () => {

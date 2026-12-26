@@ -26,6 +26,7 @@ import { journalOutputRedactor } from "@spi-code/threads";
 import { expect, it } from "vitest";
 import {
   appStyle,
+  beforeUpstreamPane,
   recordedInput,
   recordedSnapshotPath,
 } from "../../../test/watch/snapshot-fixture.js";
@@ -139,8 +140,7 @@ const legend = "+ means at least. Ages and at are as of sweptAt.";
 const forksFigure = (n: number, atLeast = false) => ({
   figure: { count: { n, atLeast }, word: "forks" },
 });
-const older = structuredClone(recorded);
-delete older.upstreamPlace;
+const older = beforeUpstreamPane(recorded);
 
 it.each([
   {
@@ -467,7 +467,7 @@ it("sends the closed row shape and a Today member id, with shared changes only",
           link: { kind: "mr", label: "!1252", url: "https://gitlab.example/merge_requests/1252" },
           deadline: { at, reason: "Queue deadline" },
           status: [
-            { count: exact(1), word: "running", tone: "ok", title: "hover", member: lead.id },
+            { count: exact(1), word: "running", tone: "ok", title: "hover" },
             { count: { n: 3, atLeast: true }, word: "waiting" },
           ],
           gaps: [
@@ -1716,7 +1716,8 @@ const githubUnread = {
 };
 
 function realSweep(input = projected([]), ctx = context) {
-  const sweep = latestSweep(() => input, { ctx, appData: base.appData })();
+  const saved = { ...input, releases: { ...input.releases, records: [] } };
+  const sweep = latestSweep(() => saved, { ctx, appData: base.appData })();
   if (!sweep) throw new Error("Fixture sweep is missing");
   return sweep;
 }

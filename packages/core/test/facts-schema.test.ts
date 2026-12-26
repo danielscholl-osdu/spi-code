@@ -36,9 +36,7 @@ function malformed(): Record<string, [string, unknown, (string | number)[]]> {
   };
 }
 
-function sweeper(
-  options: { areas?: SweepArea<Cache>[]; replay?: () => Promise<unknown>; stored?: unknown } = {},
-) {
+function sweeper(options: { areas?: SweepArea<Cache>[]; stored?: unknown } = {}) {
   const saved: SweepState<Cache>[] = [];
   const instance = new Sweeper<Cache>({
     ctx: createContext({ clock: { now: () => new Date("2026-11-05T07:00:00Z") } }),
@@ -53,7 +51,6 @@ function sweeper(
     factsSchema,
     cacheSchema,
     emptyCache: () => ({}),
-    ...(options.replay ? { replay: options.replay } : {}),
   });
   return { instance, saved };
 }
@@ -116,25 +113,6 @@ describe("factsSchema", () => {
         expect(issue).toMatchObject({ code: "unrecognized_keys", keys: [key] });
     },
   );
-
-  it("rejects a malformed replay and keeps the facts it had", async () => {
-    const good: SweepState<Cache> = { facts: fixtureFacts(), cache: {}, reads: {} };
-    let next: unknown = good;
-    const { instance, saved } = sweeper({ replay: async () => structuredClone(next) });
-    await instance.sweep();
-    expect(instance.facts).toEqual(good.facts);
-    for (const [, [, facts, path]] of Object.entries(malformed())) {
-      next = { ...good, facts };
-      const error = await instance.sweep().then(
-        () => undefined,
-        (reason: unknown) => reason,
-      );
-      expect(error).toBeInstanceOf(z.ZodError);
-      expect((error as z.ZodError).issues[0]?.path).toEqual(["facts", ...path]);
-      expect(instance.facts).toEqual(good.facts);
-    }
-    expect(saved).toEqual([]);
-  });
 
   it("refuses a malformed commit, keeps the last good area data and saves only valid state", async () => {
     let data: unknown = auth;

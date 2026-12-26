@@ -13,8 +13,6 @@ import { fleetOf, GITLAB_HOST } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { type ExecLogEntry, ReplayExec } from "../../src/exec/recording.js";
 import { encodeProject, Gh, Glab } from "../../src/forge.js";
-import { sameEntryReads } from "../../src/inspect/item.js";
-import type { QueueItem } from "../../src/model/queue.js";
 
 const NOW = "2026-11-05T08:00:00.000Z";
 const FILTER = `# comment
@@ -145,17 +143,6 @@ describe("filter reads", () => {
       expect(entry.reads).toEqual(entry.state === "absent" ? [tree] : [filter, tree]);
     }
     exec.assertExhausted();
-
-    const item = { id: "halt", halt } as QueueItem;
-    const state = { others: { id: item.id, entries: out } };
-    const used = (id: string) => out.find((e) => e.fork === id)?.reads;
-    expect(sameEntryReads(item, state)).toEqual([
-      used("schema"),
-      used("legal"),
-      used("file"),
-      [...(used("partition") ?? []), ...(used("gone") ?? [])],
-    ]);
-    expect(JSON.stringify(sameEntryReads(item, state)?.[3])).not.toContain("failure");
   });
 
   test.each(["CONFIG_INVALID", "constructor", "toString"])(

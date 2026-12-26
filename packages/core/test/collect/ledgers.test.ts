@@ -4,7 +4,7 @@
 import { expect, test } from "vitest";
 import {
   emptyLedgerState,
-  loadLedgerState,
+  ledgerSchema,
   mrRefs,
   readMerged,
   readPortPrs,
@@ -430,7 +430,7 @@ test("failed commit paging does not freeze other PRs or lose retries behind the 
       ?.completeness.kind,
   ).toBe("cut");
   expect(state.observed["port:partition"]).toBeUndefined();
-  const restored = loadLedgerState(JSON.parse(JSON.stringify(state)), ctx).state;
+  const restored = ledgerSchema.parse(JSON.parse(JSON.stringify(state)));
   for (const response of [new Error("still unavailable"), fullMessages]) {
     const calls = exec({ port_o0: search(), port_m0: search() }, [], response);
     const result = await readPortPrs(
@@ -512,7 +512,7 @@ test("the 250-commit REST cap preserves read references and persists a cut witho
     observedAt: FIXTURE_NOW.toISOString(),
     completeness: expect.objectContaining({ kind: "cut", read: 250, total: 251 }),
   });
-  const restored = loadLedgerState(JSON.parse(JSON.stringify(state)), ctx).state;
+  const restored = ledgerSchema.parse(JSON.parse(JSON.stringify(state)));
   for (const nodes of [[capped], []]) {
     const laterCalls = exec(
       { port_o0: search(), port_m0: search(nodes) },
@@ -578,21 +578,6 @@ test("ledger GraphQL cost is charged to the shared forge account and commit mess
   });
   expect(result.prs.partition?.[0]?.refs).toEqual([`${ENT}!956`]);
   expect(result.read).toEqual({ prs: 1, commits: 1 });
-});
-
-test("persisted ledger state round-trips; invalid JSON values are discarded with evidence", () => {
-  const state = emptyLedgerState();
-  state.observed["merged:partition"] = FIXTURE_NOW.toISOString();
-  expect(loadLedgerState(JSON.parse(JSON.stringify(state)), ctx)).toEqual({ state, reads: [] });
-  for (const invalid of [
-    null,
-    { merged: [], portPrs: {} },
-    { ...state, observed: { bad: "yesterday" } },
-  ]) {
-    const loaded = loadLedgerState(invalid, ctx);
-    expect(loaded.state).toEqual(emptyLedgerState());
-    expect(loaded.reads[0]?.failure).toContain("Invalid ledger state");
-  }
 });
 
 test("an unseeded fleet makes no ledger queries", async () => {

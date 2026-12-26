@@ -137,7 +137,6 @@ describe("Watch projection", () => {
     const handlers = (
       [
         "program",
-        "upstream",
         "environment",
         "engineering",
         "releases",

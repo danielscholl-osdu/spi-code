@@ -171,7 +171,7 @@ export async function readRadar(
     const recordKey = `${prefix}:${key}`;
     const known = cache[key];
     const prior = state.records[recordKey];
-    if (known && prior && known.deleted) {
+    if (known && prior) {
       const read = record(source, object);
       state.records[recordKey] = read;
       out.reads.push(read);

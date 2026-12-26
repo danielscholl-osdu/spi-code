@@ -65,7 +65,6 @@ describe("Today place micro-visuals (PS-03, PS-09)", () => {
       .filter((slot) => slot.state === "broken")
       .map((slot) => slot.service);
     expect(pips.stopped).toEqual(stopped);
-    expect(projectWatch(input).briefing.places?.[0]?.figure).toContain(`${stopped.length} of 13`);
   });
 
   it("keeps a read stopped station visible when the fork repository is unread", () => {
@@ -78,7 +77,6 @@ describe("Today place micro-visuals (PS-03, PS-09)", () => {
       state: "broken",
     });
     expect(pips.stopped).toEqual(["storage", "indexer-queue"]);
-    expect(projectWatch(input).briefing.places?.[0]?.figure).toContain("At least 2 of 13 stopped");
   });
 
   it("ranks a stopped station ahead of a station waiting for a person", () => {

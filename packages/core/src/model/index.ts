@@ -10,7 +10,6 @@ import type { CoreContext } from "../context.js";
 import type { DeploymentFact, DeploymentRead, Facts } from "../facts.js";
 import { toolchainCampaigns } from "./campaigns.js";
 import type { DismissEntry } from "./dismiss.js";
-import { buildGates, type Gates } from "./gates.js";
 import { borrowOf, releaseOf } from "./borrow.js";
 import { type LaneLoad, laneLoad } from "./lanes.js";
 import { buildLine, type LineModel, upstreamStation } from "./lines.js";
@@ -54,7 +53,6 @@ export interface Model {
   stoppedForks: string[];
   planned: { service: ServiceDef; exists: boolean }[];
   template: TemplateModel;
-  gates: Gates;
   queue: Queue;
   // What the next Sync Upstream does with the queued commits, per fork.
   radar: RadarModel;
@@ -94,10 +92,6 @@ export function buildModel(
     repos[context.stackRepo],
     facts.lifecycle.data,
     now,
-    forks.flatMap((f) => {
-      const repo = repos[f.repo];
-      return repo ? [{ fork: f.id, deployments: repo.deployments }] : [];
-    }),
     { reset: context.words === "app" },
   );
   const next = upgradeNext(
@@ -367,7 +361,6 @@ export function buildModel(
       exists: facts.github.data?.planned[service.id] ?? false,
     })),
     template,
-    gates: buildGates(lines, now),
     queue,
     radar,
     work: buildWork(repos, context),

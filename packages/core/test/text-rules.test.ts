@@ -8,14 +8,10 @@ import { buildBriefing } from "../src/brief/index.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { buildModel } from "../src/model/index.js";
-import {
-  internalNames,
-  readingText,
-  serviceReading,
-  upstreamReading,
-  wordCount,
-} from "../src/readings/index.js";
+import { serviceReading } from "../src/readings/index.js";
 import { parseRollout } from "../src/rollout.js";
+import { wordCount } from "../src/util.js";
+import { internalNames, readingText } from "./reading-text.js";
 import { UPSTREAM_NOW, UPSTREAM_SERVICES, UPSTREAM_STATES } from "./upstream-states.js";
 
 const fixtures = [
@@ -115,7 +111,6 @@ const states = Object.entries(UPSTREAM_STATES).map(([name, make]) => {
   const briefing = buildBriefing(model, { state: "clear", problems: [] }, UPSTREAM_NOW, context);
   const items = [...briefing.focus, ...briefing.rest];
   const readings = [
-    upstreamReading({ model, items, radar: [], fleet: context.fleet, campaigns: [] }),
     ...model.lines.map((line) =>
       serviceReading({ model, service: line.fork.id, items, reads: [], now: UPSTREAM_NOW }),
     ),

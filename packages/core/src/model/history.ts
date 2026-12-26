@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { HISTORY_DAYS } from "../config.js";
-import type { LifecycleRun, PastIssueFact, PastPrFact, ReleaseFact } from "../facts.js";
+import type { PastIssueFact, PastPrFact } from "../facts.js";
 import { classifyPr } from "./attribution.js";
 import type { LinePr } from "./lines.js";
-import { type Cron, firesBetween } from "./schedule.js";
 
-const DAY_MS = 86_400_000;
 // A scheduled run that has not started this long after its slot counts as missed,
 // and a scheduled run that starts within it answers that slot.
 export const MISSED_AFTER_MS = 3 * 3_600_000;
@@ -51,59 +49,6 @@ export function median(values: readonly number[]): number | undefined {
 
 // --- environment ---------------------------------------------------------
 
-export type RunDayState = "ok" | "failed" | "cancelled" | "running" | "idle" | "missed" | "due";
-
-export interface RunDay {
-  day: Day;
-  state: RunDayState;
-  runs: LifecycleRun[];
-  // The schedule's slots on this day.
-  slots: number[];
-}
-
-function runState(run: LifecycleRun): RunDayState {
-  if (run.status !== "completed") return "running";
-  if (run.conclusion === "success") return "ok";
-  return run.conclusion === "cancelled" ? "cancelled" : "failed";
-}
-
-// A scheduled run counts toward the slot it answers, so a 23:00 run GitHub
-// starts after midnight still fills its own day; any other run counts on the
-// day it started. Each day takes its newest run; a slot long past with no run
-// is missed, and one not yet reached is due.
-export function runDays(
-  runs: readonly LifecycleRun[],
-  crons: readonly Cron[],
-  days: readonly Day[],
-  now: Date,
-): RunDay[] {
-  const first = days[0];
-  const last = days[days.length - 1];
-  if (!first || !last) return [];
-  const slots = firesBetween(crons, first.start - MISSED_AFTER_MS, last.stop);
-  const dayOf = (t: number) => days.findIndex((d) => t >= d.start && t < d.stop);
-  const on: LifecycleRun[][] = days.map(() => []);
-  for (const run of runs) {
-    if (run.conclusion === "skipped") continue;
-    const t = Date.parse(run.createdAt);
-    const slot =
-      run.event === "schedule"
-        ? slots.filter((s) => s <= t && t - s <= MISSED_AFTER_MS).at(-1)
-        : undefined;
-    const i = dayOf(slot ?? t);
-    if (i >= 0) on[i]?.push(run);
-  }
-  return days.map((day, i) => {
-    const mine = (on[i] ?? []).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-    const own = slots.filter((s) => s >= day.start && s < day.stop);
-    const newest = mine[mine.length - 1];
-    if (newest) return { day, state: runState(newest), runs: mine, slots: own };
-    const missed = own.some((s) => now.getTime() - s > MISSED_AFTER_MS);
-    const state = own.length === 0 ? "idle" : missed ? "missed" : "due";
-    return { day, state, runs: mine, slots: own };
-  });
-}
-
 // A span the environment was held in maintenance; `to` is open while it still is.
 export interface Hold {
   from: number;
@@ -134,88 +79,6 @@ export function holdDays(
   }));
 }
 
-const PASSED: ReadonlySet<string> = new Set(["SUCCESS", "INACTIVE"]);
-const FAILED: ReadonlySet<string> = new Set(["FAILURE", "ERROR"]);
-
-export function deployResult(state: string | undefined): "passed" | "failed" | undefined {
-  if (!state) return undefined;
-  if (PASSED.has(state)) return "passed";
-  return FAILED.has(state) ? "failed" : undefined;
-}
-
-export interface DeployDay {
-  day: Day;
-  passed: number;
-  failed: number;
-}
-
-export function deployDays(
-  deployments: readonly { createdAt: string; state?: string }[],
-  days: readonly Day[],
-): DeployDay[] {
-  return days.map((day) => {
-    const on = deployments.filter((d) => {
-      const t = Date.parse(d.createdAt);
-      return t >= day.start && t < day.stop;
-    });
-    return {
-      day,
-      passed: on.filter((d) => deployResult(d.state) === "passed").length,
-      failed: on.filter((d) => deployResult(d.state) === "failed").length,
-    };
-  });
-}
-
-export interface BehindDay {
-  day: Day;
-  // Releases newer than the running version at the end of the day; null when unknown.
-  behind: number | null;
-  running?: string;
-  newest?: string;
-}
-
-function semver(tag: string): number[] {
-  return tag
-    .replace(/^v/, "")
-    .split(".")
-    .map((n) => Number.parseInt(n, 10) || 0);
-}
-
-function newer(a: string, b: string): boolean {
-  const pa = semver(a);
-  const pb = semver(b);
-  for (let i = 0; i < 3; i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d > 0;
-  }
-  return false;
-}
-
-// The running version at a moment is the target of the newest green lifecycle
-// run finished by then.
-export function behindDays(
-  releases: readonly ReleaseFact[],
-  lifecycle: readonly LifecycleRun[],
-  days: readonly Day[],
-): BehindDay[] {
-  const proofs = lifecycle
-    .filter((r) => r.status === "completed" && r.conclusion === "success" && r.target)
-    .map((r) => ({ at: Date.parse(r.updatedAt), version: r.target as string }))
-    .sort((a, b) => a.at - b.at);
-  return days.map((day) => {
-    let running: string | undefined;
-    for (const p of proofs) if (p.at <= day.end) running = p.version;
-    const out = releases.filter((r) => Date.parse(r.at) <= day.end);
-    const newest = out.reduce<string | undefined>(
-      (best, r) => (best === undefined || newer(r.tag, best) ? r.tag : best),
-      undefined,
-    );
-    if (!running || releases.length === 0) return { day, behind: null, running, newest };
-    const v = running;
-    return { day, behind: out.filter((r) => newer(r.tag, v)).length, running, newest };
-  });
-}
-
 // --- service lines -------------------------------------------------------
 
 export type TrackState = "ok" | "waiting" | "failing" | "halted" | "none";
@@ -232,10 +95,6 @@ export interface LineHistory {
 }
 
 const RANK: Readonly<Record<TrackState, number>> = Object.freeze({ none: 0, ok: 1, waiting: 2, failing: 3, halted: 4 });
-
-export function worse(a: TrackState, b: TrackState): TrackState {
-  return RANK[a] >= RANK[b] ? a : b;
-}
 
 interface Span {
   from: number;
@@ -387,39 +246,5 @@ export function lineHistory(input: {
   return {
     upstream: trackDays(upstream, input.days, seeded),
     template: trackDays(template, input.days, seeded),
-  };
-}
-
-// --- gates ---------------------------------------------------------------
-
-export interface GateWaits {
-  // Upstream change reaches main: sync PR opened to the integration PR merged after it.
-  upstreamMs: number[];
-  templateMs: number[];
-  releases: number;
-}
-
-export function gateWaits(past: readonly PastPrFact[], now: Date): GateWaits {
-  const cutoff = now.getTime() - HISTORY_DAYS * DAY_MS;
-  const merged = past.filter((p) => p.mergedAt && Date.parse(p.mergedAt) >= cutoff);
-  const cls = (p: PastPrFact) => classifyPr(p);
-  const integrations = past
-    .filter((p) => p.mergedAt && cls(p) === "cascade")
-    .map((p) => Date.parse(p.mergedAt as string))
-    .sort((a, b) => a - b);
-  const upstreamMs: number[] = [];
-  for (const p of merged) {
-    if (cls(p) !== "sync") continue;
-    const syncMerged = Date.parse(p.mergedAt as string);
-    const landed = integrations.find((t) => t >= syncMerged);
-    if (landed !== undefined && landed >= cutoff) upstreamMs.push(landed - Date.parse(p.createdAt));
-  }
-  const templateMs = merged
-    .filter((p) => cls(p) === "template")
-    .map((p) => Date.parse(p.mergedAt as string) - Date.parse(p.createdAt));
-  return {
-    upstreamMs,
-    templateMs,
-    releases: merged.filter((p) => cls(p) === "release").length,
   };
 }

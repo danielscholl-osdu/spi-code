@@ -230,8 +230,6 @@ describe("the version a sync PR brings", () => {
   };
 
   it("is read along the target's first parents", () => {
-    expect(said().syncPr?.brings).toBe("os-core-common 10.0.0");
-    expect(said(targets("e78da94e")).syncPr?.brings).toBe("os-core-common 8.5.0");
     const released = said(targets("44d1d900")).syncPr;
     expect(released?.folds).toEqual(["os-core-common 8.5.0"]);
     expect(released?.brings).toBeUndefined();

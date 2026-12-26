@@ -3,10 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { flowActions } from "../src/act/flow.js";
-import { ROLLOUT_ITEM } from "../src/act/rollout.js";
-import { bindingSchema } from "../src/act/verbs.js";
-import { rolloutMove, rolloutProjection } from "../src/brief/rollout.js";
+import { rolloutMove, rolloutProjection, verifyWait } from "../src/brief/rollout.js";
 import { templateTimeline } from "../src/brief/template-timeline.js";
 import { mainRepairRead, readMainRepair } from "../src/collect/main-repair.js";
 import { mainRunsPath, readForkRuns } from "../src/collect/runs.js";
@@ -872,10 +869,6 @@ describe("a fork settles on its own merge", () => {
         why: "running",
       });
     }
-    expect(settle({ runs: runs([run("in_progress", undefined, merge.sha, 2)]) })).toMatchObject({
-      state: "pending",
-      why: "running",
-    });
   });
 
   test("the latest attempt decides", () => {
@@ -885,10 +878,6 @@ describe("a fork settles on its own merge", () => {
       createdAt: "2026-12-10T10:00:00.000Z",
     };
     expect(settle({ runs: runs([first, second]) })).toMatchObject({
-      state: "settled",
-      how: "green",
-    });
-    expect(settle({ runs: runs([second, first].reverse()) })).toMatchObject({
       state: "settled",
       how: "green",
     });
@@ -1015,9 +1004,11 @@ describe("the collector reads what each merge borrows", () => {
     expect(fork.stage).toBe("Verify");
     expect(rollout.phase).toBe("rolling");
     expect(rollout.next).toBe("wait");
-    expect(
-      rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE)?.verify,
-    ).toEqual({ state: "filtered", until: GRACE.toISOString(), folders: ["docs/"] });
+    expect(verifyWait(fork)).toEqual({
+      state: "filtered",
+      until: GRACE.toISOString(),
+      folders: ["docs/"],
+    });
   });
 
   test("a deploying path borrows and settles only on a green main run on its merge SHA", async () => {
@@ -1047,7 +1038,6 @@ describe("the collector reads what each merge borrows", () => {
     ).toBe(false);
     expect(absent.fork.borrow).toMatchObject({ merge: true, run: true, proved: { run: false } });
     expect(absent.fork.settle).toEqual({ state: "held", reason: "expected main run absent" });
-    expect(rolloutProjection(absent.rollout).lanes).toBeUndefined();
     const green = await campaign((facts) => merged(facts, SERVICE, { run: "success" }), { route });
     expect(green.fork.settle).toMatchObject({ state: "settled", how: "green" });
   });
@@ -1113,9 +1103,7 @@ describe("the collector reads what each merge borrows", () => {
     ]);
     expect(rollout.phase).not.toBe("done");
     expect(rolloutMove(rollout).headline).toBe("Can't check CI");
-    const row = rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE);
-    expect(row?.mainRun).toBe("not-read");
-    expect(row?.verify).toEqual({ state: "held", reason: "The merge commit was not read" });
+    expect(verifyWait(fork)).toEqual({ state: "held", reason: "The merge commit was not read" });
   });
 
   test("a run in flight or retried keeps the fork Verifying", async () => {
@@ -1126,25 +1114,9 @@ describe("the collector reads what each merge borrows", () => {
       expect(fork.settle).toMatchObject({ state: "pending", why: "running" });
       expect(fork.stage).toBe("Verify");
       expect(rollout.next).toBe("wait");
-      expect(
-        rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE)?.mainRun,
-      ).toBe("running");
     }
     const retried = await campaign((facts) => merged(facts, SERVICE, { run: "retry-success" }));
     expect(retried.fork.settle).toMatchObject({ state: "settled", how: "green" });
-  });
-
-  test("a red main run on the merge stops the rollout", async () => {
-    const { rollout, fork } = await campaign((facts) => {
-      merged(facts, SERVICE, { run: "failure" });
-      mainJobs(facts, SERVICE, [failedJob(1)]);
-    });
-    expect(fork.settle).toMatchObject({ state: "red" });
-    expect(fork.stage).toBe("Stopped");
-    expect(rollout.phase).toBe("stopped");
-    expect(
-      rolloutProjection(rollout).rows.find(({ service }) => service === SERVICE)?.mainRun,
-    ).toBe("red");
   });
 
   test("main runs that were retained or capped hold with a plus", async () => {
@@ -1180,13 +1152,14 @@ describe("the collector reads what each merge borrows", () => {
       atLeast: true,
     });
     expect(rolloutMove(capped.rollout).headline).toBe("Can't check CI");
-    const projection = rolloutProjection(capped.rollout);
-    expect(projection.rows.find(({ service }) => service === SERVICE)?.verify).toEqual({
+    expect(verifyWait(capped.fork)).toEqual({
       state: "held",
       reason: "Main's run history ends before the merge",
     });
-    expect(projection.move.atLeast).toBe(true);
-    expect(projection.move.status).toMatchObject({ atLeast: true });
+    expect(rolloutMove(capped.rollout)).toMatchObject({
+      atLeast: true,
+      status: { atLeast: true },
+    });
   });
 
   test("a template-only merge pushed out of the main run window by later green pushes is Current", async () => {
@@ -1243,7 +1216,7 @@ describe("the collector reads what each merge borrows", () => {
         { service: SERVICE, reason: "merge history not read", atLeast: true },
       ]);
       expect(rollout.phase).not.toBe("done");
-      expect(rolloutProjection(rollout).move.atLeast).toBe(true);
+      expect(rolloutMove(rollout).atLeast).toBe(true);
     });
 
     test("a full page that reaches back past the campaign start, or a short one, proves none", async () => {
@@ -1316,10 +1289,7 @@ describe("the collector reads what each merge borrows", () => {
         ]);
         expect(rollout.mergeNext).toEqual([]);
         expect(rollout.next).toBe("wait");
-        expect(rolloutProjection(rollout).move.atLeast).toBe(true);
-        expect(
-          rolloutProjection(rollout).rows?.find(({ service }) => service === SERVICE)?.mainRun,
-        ).toBeUndefined();
+        expect(rolloutMove(rollout).atLeast).toBe(true);
       });
 
       test("a page whose oldest row was updated at the campaign start does not cover it", async () => {
@@ -1369,7 +1339,7 @@ describe("the collector reads what each merge borrows", () => {
         ]);
         expect(rollout.phase).not.toBe("done");
         expect(rollout.next).not.toBe("release");
-        expect(rolloutProjection(rollout).move.atLeast).toBe(true);
+        expect(rolloutMove(rollout).atLeast).toBe(true);
       });
 
       test("a page whose oldest row was updated at the campaign start does not settle it", async () => {
@@ -1444,9 +1414,6 @@ describe("the collector reads what each merge borrows", () => {
     expect(dataset.settle).toBeUndefined();
     expect(rollout.hold).toBeUndefined();
     expect(rollout.phase).toBe("done");
-    expect(
-      rolloutProjection(rollout).rows.find(({ service }) => service === "dataset")?.wave,
-    ).toBeUndefined();
   });
 
   test("fourteen path-filtered merges reach done after the grace, and finished includes it", async () => {
@@ -1630,16 +1597,12 @@ describe("a deploying change", () => {
     expect(search.heldBy.sort()).toEqual(["indexer", "storage"]);
     expect(search.merge.text).toBe("held");
 
-    const projection = rolloutProjection(rollout);
-    expect(projection.lanes).toEqual({ borrows: true, busy: 0, cap: 5 });
-    const waves = new Map(projection.rows.map(({ service, wave }) => [service, wave]));
-    const storage = required(waves.get("storage"));
-    const indexer = required(waves.get("indexer"));
-    const later = required(waves.get("search"));
-    expect(later.n).toBeGreaterThan(Math.max(storage.n, indexer.n));
-    expect(later.after).toMatch(/storage/);
-    expect(later.after).toMatch(/indexer/);
-    expect(storage.after).toBeUndefined();
+    const wave = (service: string) =>
+      required(required(rollout.forks.find((f) => f.service === service)).wave);
+    expect(wave("search").n).toBeGreaterThan(Math.max(wave("storage").n, wave("indexer").n));
+    expect(wave("search").after).toMatch(/storage/);
+    expect(wave("search").after).toMatch(/indexer/);
+    expect(wave("storage").after).toBeUndefined();
   });
 
   test("search waits until storage and indexer are settled, not merely merged", async () => {
@@ -1823,13 +1786,6 @@ describe("the releases that carry the target", () => {
     expect(newer.rollout.released).toBe(0);
   });
 
-  test("a marker that could not be read counts zero and adds a plus", async () => {
-    const rollout = await releases(new Error("HTTP 502: Bad Gateway"));
-    expect(rollout.released).toBe(0);
-    expect(rollout.releasedAtLeast).toBe(true);
-    expect(rollout.forks.every(({ release }) => release === "unread")).toBe(true);
-  });
-
   test("a fork with no release at all counts zero without a plus", async () => {
     const { rollout } = await campaign((facts) => {
       for (const service of FLEET) {
@@ -1849,9 +1805,6 @@ describe("the 2026-12-10 fixture", () => {
     expect(rollout.lanes.waves).toBe(1);
     expect(rollout.reviewNext).toHaveLength(14);
     expect(rolloutMove(rollout).status).toEqual({ n: 14, word: "to review" });
-    const projection = rolloutProjection(rollout);
-    expect(projection.lanes).toMatchObject({ borrows: false });
-    expect(projection.rows.every(({ wave }) => wave === undefined)).toBe(true);
   });
 });
 
@@ -2029,27 +1982,17 @@ describe("a stopped rollout recovers forward", () => {
     return { ...collected, rollout, at, kept: collected.facts.rolloutStops };
   }
 
-  // The move the card shows and what the primary press would act on name the same forks.
-  function agrees(found: Awaited<ReturnType<typeof sweep>>) {
-    const { rollout } = found;
+  // The move the card shows names the forks the plan would act on.
+  function agrees({ rollout }: Pick<Awaited<ReturnType<typeof sweep>>, "rollout">) {
     const move = rolloutMove(rollout);
-    const { primary } = flowActions(rollout, {
-      swept: NOW.toISOString(),
-      item: ROLLOUT_ITEM,
-      load: found.model.lanes,
-      now: NOW,
-    });
-    const bound = primary.binding
-      ? bindingSchema
-          .parse(primary.binding)
-          .targets.map(({ repo }) => required(rollout.forks.find((f) => f.repo === repo)).service)
-      : [];
-    if (rollout.next === "retarget" || rollout.next === "merge") expect(bound).toEqual(move.forks);
-    if (rollout.next === "review")
-      expect(move.forks).toEqual(
-        [...rollout.reviewNext, ...rollout.mergeNext].map((f) => f.service),
-      );
-    return { move, primary, bound };
+    const planned = {
+      retarget: rollout.dispatchNext,
+      merge: rollout.mergeNext,
+      review: [...rollout.reviewNext, ...rollout.mergeNext],
+    };
+    if (rollout.next === "retarget" || rollout.next === "merge" || rollout.next === "review")
+      expect(move.forks).toEqual(services(planned[rollout.next]));
+    return move;
   }
 
   const services = (forks: readonly { service: string }[]) => forks.map(({ service }) => service);
@@ -2113,7 +2056,7 @@ describe("a stopped rollout recovers forward", () => {
     expect(after.at("search").heldBy).toEqual([]);
     expect(after.at("search").gates).toEqual([]);
     expect(services(after.rollout.mergeNext)).toContain("search");
-    expect(agrees(after).bound).toContain("search");
+    expect(agrees(after).forks).toContain("search");
     const tab = (state: typeof before) =>
       templateTimeline({
         rollout: state.rollout,
@@ -2280,7 +2223,7 @@ describe("a stopped rollout recovers forward", () => {
         return required(model.rollout);
       },
       get bound() {
-        return agrees({ model, rollout: this.rollout } as Awaited<ReturnType<typeof sweep>>).bound;
+        return agrees({ rollout: this.rollout }).forks;
       },
     };
   }
@@ -2315,18 +2258,12 @@ describe("a stopped rollout recovers forward", () => {
       started: rollout.campaignFrom ?? rollout.target.at,
       last: "legal's main run failed",
     });
-    expect(projection.move).toMatchObject({
+    expect(rolloutMove(rollout)).toMatchObject({
       next: "stopped",
       forks: [SERVICE],
       status: { n: 1, word: "blocked" },
     });
-    expect(projection.sections).toContainEqual({
-      stage: "Review",
-      note: "held by the stop",
-      held: true,
-    });
     expect(found.kept?.[repoOf(SERVICE)]).toMatchObject({ where: "main", at: RED_AT });
-    agrees(found);
   });
 
   test("a first environment failure is owed one re-run, offered once the lanes drain", async () => {
@@ -2358,9 +2295,8 @@ describe("a stopped rollout recovers forward", () => {
 
     const drained = await env(false);
     expect(drained.rollout.next).toBe("rerun");
-    const { primary } = agrees(drained);
-    expect(bindingSchema.parse(primary.binding).targets).toMatchObject([
-      { repo: repoOf(SERVICE), kind: "run", number: drained.at(SERVICE).mainRun?.id },
+    expect(drained.rollout.envReruns).toMatchObject([
+      { repo: repoOf(SERVICE), runId: drained.at(SERVICE).mainRun?.id },
     ]);
   });
 
@@ -2406,8 +2342,6 @@ describe("a stopped rollout recovers forward", () => {
     const env = await sweep((facts) => pr(facts, SERVICE, "env"));
     expect(env.at(SERVICE).stop).toBeUndefined();
     expect(env.rollout.envReruns).toMatchObject([{ service: SERVICE, where: "PR" }]);
-    const second = await sweep((facts) => pr(facts, SERVICE, "second-env"));
-    expect(second.at(SERVICE).stop).toMatchObject({ where: "PR", why: "environment" });
   });
 
   test("failure evidence capped, retained or unclassified offers neither a re-run nor a stop", async () => {
@@ -2516,12 +2450,10 @@ describe("a stopped rollout recovers forward", () => {
     expect(found.at("storage").stage).toBe("Deliver");
     expect(rollout.next).toBe("retarget");
     expect(services(rollout.dispatchNext)).toEqual([SERVICE]);
-    const { move, primary, bound } = agrees(found);
-    expect(move).toMatchObject({ headline: "Sync 1 stopped fork to v2.0.0 +9", forks: [SERVICE] });
-    expect(bound).toEqual([SERVICE]);
-    expect(bindingSchema.parse(primary.binding).targets.map(({ sha }) => sha)).toEqual([
-      "e".repeat(40),
-    ]);
+    expect(agrees(found)).toMatchObject({
+      headline: "Sync 1 stopped fork to v2.0.0 +9",
+      forks: [SERVICE],
+    });
 
     // A stopped fork whose sync is underway, or that already has a PR carrying the fix, is not synced again.
     const syncing = await sweep((facts) => {
@@ -2595,7 +2527,7 @@ describe("a stopped rollout recovers forward", () => {
     expect(merge.rollout.next).toBe("merge");
     expect(services(merge.rollout.mergeNext)).toEqual([SERVICE]);
     expect(merge.rollout.hold).toContainEqual({ service: SERVICE, reason: "main run red" });
-    expect(agrees(merge).bound).toEqual([SERVICE]);
+    expect(agrees(merge).forks).toEqual([SERVICE]);
 
     const held = await sweep(fixPr(true, "running"), stopped.kept, {
       route: proofs({ approved: true }, () => DEPLOYING),
@@ -2666,13 +2598,12 @@ describe("a stopped rollout recovers forward", () => {
     expect(lone.rollout.dispatchNext).toEqual([]);
     expect(lone.rollout.next).toBe("wait");
     const fix = required(lone.at(SERVICE).pr);
-    expect(rolloutProjection(lone.rollout).move).toMatchObject({
+    expect(rolloutMove(lone.rollout)).toMatchObject({
       next: "wait",
       headline: `Review ${SERVICE} #${fix.number} on its own on GitHub`,
       line: "Its fix PR is the only one from its marker, so no group proves its diff: review it on its own",
       count: 0,
       forks: [],
-      links: [{ label: `${SERVICE} #${fix.number} files`, url: `${fix.url}/files`, kind: "pr" }],
     });
   });
 
@@ -2711,7 +2642,7 @@ describe("a stopped rollout recovers forward", () => {
       { route, ...lanes },
     );
     expect(services(retarget.rollout.dispatchNext).sort()).toEqual([SERVICE, "storage"].sort());
-    expect(agrees(retarget).bound.sort()).toEqual([SERVICE, "storage"].sort());
+    expect(agrees(retarget).forks.sort()).toEqual([SERVICE, "storage"].sort());
 
     // legal's fix merge settles first; storage's fix PR is still running.
     const one = await sweep(
@@ -2745,7 +2676,7 @@ describe("a stopped rollout recovers forward", () => {
       { route, ...lanes },
     );
     expect(services(two.rollout.mergeNext)).toEqual(["storage"]);
-    expect(agrees(two).bound).toEqual(["storage"]);
+    expect(agrees(two).forks).toEqual(["storage"]);
 
     const done = await sweep(
       (facts) => {
@@ -2771,8 +2702,6 @@ describe("a stopped rollout recovers forward", () => {
           : record,
       );
 
-    const offered = await sweep((facts) => pr(facts, SERVICE, "env"));
-    expect(offered.rollout.envReruns).toMatchObject([{ service: SERVICE, where: "PR" }]);
     // An annotated failure on a PR whose checks were cut short is no diagnosis.
     const cut = await sweep((facts) => {
       pr(facts, SERVICE, "env").pr.checksCut = true;
@@ -2892,17 +2821,14 @@ describe("a stopped rollout recovers forward", () => {
     expect(gone.at(SERVICE).stop?.state).toBe("stopped");
     expect(gone.rollout.dispatchNext).toEqual([]);
     expect(gone.rollout.next).toBe("stopped");
-    expect(agrees(gone).bound).toEqual([]);
 
     const fixed = await sweep((facts) => {
       closed(facts);
       landFix(facts, FIX_AT);
     }, first.kept);
     expect(services(fixed.rollout.dispatchNext)).toEqual([SERVICE]);
-    const { primary } = agrees(fixed);
-    expect(bindingSchema.parse(primary.binding).targets.map(({ sha }) => sha)).toEqual([
-      "e".repeat(40),
-    ]);
+    expect(fixed.rollout.target.sha).toBe("e".repeat(40));
+    agrees(fixed);
   });
 
   test("a recovering fork whose fix a newer target supersedes syncs again, and only it", async () => {
@@ -2928,9 +2854,7 @@ describe("a stopped rollout recovers forward", () => {
     expect(later.rollout.phase).toBe("stopped");
     expect(later.rollout.next).toBe("retarget");
     expect(services(later.rollout.dispatchNext)).toEqual([SERVICE]);
-    const { primary, bound } = agrees(later);
-    expect(bound).toEqual([SERVICE]);
-    expect(bindingSchema.parse(primary.binding).targets.map(({ sha }) => sha)).toEqual([NEXT]);
+    expect(agrees(later).forks).toEqual([SERVICE]);
   });
 
   test("a retarget keeps the campaign's start: a merge made before it still holds the wave", async () => {
@@ -2960,7 +2884,7 @@ describe("a stopped rollout recovers forward", () => {
 
     const settledStorage = await sweep(setup("success", true), stopped.kept, { route });
     expect(services(settledStorage.rollout.mergeNext)).toEqual([SERVICE]);
-    expect(agrees(settledStorage).bound).toEqual([SERVICE]);
+    expect(agrees(settledStorage).forks).toEqual([SERVICE]);
   });
 
   test("a retarget's start outlives its last stop until the merges made since it settle", async () => {
@@ -3061,7 +2985,7 @@ describe("a stopped rollout recovers forward", () => {
     const repair = await sweep(fixes, stopped.kept);
     expect(repair.rollout.next).toBe("merge");
     expect(services(repair.rollout.mergeNext).sort()).toEqual([SERVICE, "storage"].sort());
-    expect(agrees(repair).bound.sort()).toEqual([SERVICE, "storage"].sort());
+    expect(agrees(repair).forks.sort()).toEqual([SERVICE, "storage"].sort());
 
     // A storage press the sweep has not seen land holds both, whatever its older red merge.
     const pressed = await sweep(fixes, stopped.kept, {

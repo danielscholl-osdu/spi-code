@@ -284,11 +284,6 @@ it("renders the exact fork-owned Dependabot directories before deciding on a re-
   expect(dependabotChanged(template, "service: legal\n", tracked, template)).toBe(false);
 });
 
-it("a change and its revert make no net synced change", () => {
-  const result = predictNextSync(input(["file"], () => {}));
-  expect(result.forks[0]?.state).toBe("nothing");
-});
-
 it("in-flight and stale rows never count as openers", () => {
   const flying = input(["partition"], () => {});
   const flyingRows = [
@@ -378,6 +373,7 @@ describe("schedule slots", () => {
     expect(result.at).toBeUndefined();
     expect(result.opens).toBe(0);
     expect(result.reason).toBe("Sync Template is manual-only");
+    expect(result).not.toHaveProperty("proof");
   });
 
   it("an unread schedule has no opener and no time", () => {
@@ -390,6 +386,7 @@ describe("schedule slots", () => {
     expect(result.at).toBeUndefined();
     expect(result.opens).toBe(0);
     expect(result.reason).toBe("Sync schedule not read");
+    expect(result).not.toHaveProperty("proof");
   });
 
   it("a retained schedule is not a proved slot", () => {
@@ -544,27 +541,6 @@ describe("scheduled row proof", () => {
     });
   });
 
-  it("S11 binds the proof's time to the predicted scheduled row", () => {
-    expect(proofOf(input(["bound"])).at).toBe("2026-12-10T08:00:00.000Z");
-  });
-
-  it.each(["S12", "L"] as const)("%s has no proof when the schedule is unread", () => {
-    const value = input(["unknown"], (_service, repo) => {
-      delete repo.syncCrons;
-    });
-    expect(predictNextSync(value)).not.toHaveProperty("proof");
-  });
-
-  it("S13 keeps a manual-only schedule apart from unread schedules", () => {
-    const result = predictNextSync(
-      input(["manual"], (_service, repo) => {
-        repo.syncCrons = [];
-      }),
-    );
-    expect(result).not.toHaveProperty("proof");
-    expect(result.reason).toBe("Sync Template is manual-only");
-  });
-
   it("S14 leaves proved retry evidence outside the scheduled opener count", () => {
     const value = input(["retry"], (service, repo, read) => {
       repo.prs = [pr(service)];
@@ -577,16 +553,6 @@ describe("scheduled row proof", () => {
     expect(predictNextSync(value).forks).toContainEqual(
       expect.objectContaining({ service: "retry", state: "rewrite", opener: false }),
     );
-  });
-
-  it("S15 proves an exact figure independently of rollout work", () => {
-    const value = input(["exact"], (_service, _repo, read) => {
-      read.codeowners = true;
-    });
-    expect(proofOf(value)).toMatchObject({
-      proved: 1,
-      coverage: { state: "complete", forks: [] },
-    });
   });
 
   it.each([

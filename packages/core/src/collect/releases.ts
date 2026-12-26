@@ -73,7 +73,7 @@ export const releaseStateSchema = z.object({
   created: z.record(z.string(), z.string()),
   pins: z.record(z.string(), z.object({ lib: z.string().nullable(), java: z.string().nullable() })),
   errors: z.record(z.string(), z.string()),
-  records: z.array(recordSchema).default([]),
+  records: z.array(recordSchema),
   shas: z.record(z.string(), z.string()).default({}),
   bodies: bodiesSchema.catch({}),
 });

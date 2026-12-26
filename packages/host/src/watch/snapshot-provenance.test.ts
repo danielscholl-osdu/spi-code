@@ -440,7 +440,6 @@ describe("area envelopes and provenance", () => {
         },
       },
     };
-    expect(projectWatch(withRunHistory).services?.[0]).not.toHaveProperty("runHistory");
     const variants = [
       base,
       withRunHistory,

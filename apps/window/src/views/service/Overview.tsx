@@ -9,7 +9,6 @@ import { Pending } from "./Pending.js";
 import type { RowContext } from "./Row.js";
 import { TabSections } from "./TabSection.js";
 import type { TabProps } from "./tabs.js";
-import { SAVED_AFTER } from "./work.logic.js";
 
 /** The fork's rows under Today's columns: what needs someone, what runs and what waits. */
 export function Overview(props: TabProps) {
@@ -25,7 +24,7 @@ export function Overview(props: TabProps) {
           <Pending snapshot={snapshot} id={id} />
           <Automation view={view} context={context} />
           <TabSections
-            sections={(view.overview.after ?? SAVED_AFTER).filter(({ id }) => id !== "history")}
+            sections={view.overview.after.filter(({ id }) => id !== "history")}
             head={view.overview.sections.length === 0}
             context={context}
           />

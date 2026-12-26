@@ -51,8 +51,8 @@ per-poll clock observations. All tests are in the core Vitest project.
   actual/read character counts, never complete evidence. This bounds parsing's
   additional line arrays, not the download: `Gh.text` already holds the log.
   Test fakes emit log text raw, matching real gh output.
-- Active run jobs are also kept for failure retention, but only completed,
-  timed jobs fetched against the same completed run status and updatedAt settle
+- Active run jobs are also kept for failure retention, but only completed
+  jobs fetched against the same completed run status and updatedAt settle
   a run's attempt cache. Legacy snapshots without that metadata are refreshed.
   Other cuts and failures prevent settlement. A job-log character cut settles
   only if its total still exceeds the current parsing bound or it was already
@@ -79,24 +79,6 @@ a final `##[error]` line, exercising all five search passes, rather than an
 early-returning error. This is well below the five-minute sweep interval.
 `reasonFromLog` recognizes JDK-range failures, deployment failures, Maven errors
 and generic error lines, stripping timestamps and ANSI escapes first.
-
-## Cached job-log cuts (spicode-t1k.304)
-
-A saved job-log cut is obsolete when its read count is below `JOB_LOG_LIMIT`
-and its total fits within that limit. Both DetailCache and LifecycleState.runJobs
-refresh those logs once, retaining unrelated cached explanations and their
-original observation times. Obsolete cuts remain valid persisted data, not
-corrupt cache entries. Run-job refreshes read the affected run's job listing;
-only obsolete job logs need another explanation request. Logs whose total still
-exceeds the current bound remain settled, including cuts made at a lower bound.
-
-A failed refresh keeps the old reason and cut at its real observation time.
-The failed attempt carries its current observation and `retainedFrom` pointing
-to the retained cut; the next sweep retries it. A successful refresh replaces
-the log's cut and any failed-attempt evidence, and settles both caches.
-The sweep regression seeds both caches with an impersonal 64,000-of-92,438
-cut, round-trips the saved state through JSON, and verifies that one sweep
-reports the lifecycle area complete with no incomplete-read count.
 
 [workflow-logs]: https://docs.github.com/en/actions/how-tos/monitor-workflows/use-workflow-run-logs
 [actions-limits]: https://docs.github.com/en/actions/reference/limits

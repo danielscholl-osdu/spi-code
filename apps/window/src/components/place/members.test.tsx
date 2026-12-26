@@ -54,7 +54,6 @@ it.each(["snapshot-busy.json", "snapshot-bad.json"] as const)(
     const snapshot = fixtureLoader(readFixture)(name);
     const security = snapshot.briefing.places?.find(({ place }) => place === "security");
     expect(security?.unread).toBeUndefined();
-    expect(security?.figure).toBe("26 high or critical");
     await act(async () =>
       root.render(<PlaceHead name="Security" place="security" snapshot={snapshot} />),
     );

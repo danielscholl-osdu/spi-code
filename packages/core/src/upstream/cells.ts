@@ -35,15 +35,6 @@ const LABELS: Readonly<Record<UpstreamStageId, string>> = Object.freeze({
   synced: "Synced",
 });
 
-/** A stage nothing was read for: "?" and the mark, with no row to stand in for one. */
-export function notReadSection(gap: UpstreamGap): UpstreamSectionResult {
-  return {
-    cell: { value: { count: count(0, true), word: "" }, sub: [], gaps: [gap] },
-    complete: false,
-    fork: { calm: "partial", sections: [] },
-  };
-}
-
 function chip(result: UpstreamSectionResult, section: "blocked" | "waiting"): UpstreamCount {
   const all = result.pairs ?? result.fork.sections.flatMap(({ rows }) => rows.flatMap(({ status }) => status));
   const pairs = all.filter((pair) => pair.section === section);

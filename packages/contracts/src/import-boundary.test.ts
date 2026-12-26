@@ -141,7 +141,6 @@ it.each([
 });
 
 it.each([
-  ["contracts", "core"],
   ["contracts", "tools"],
   ["core", "host"],
   ["tools", "core"],

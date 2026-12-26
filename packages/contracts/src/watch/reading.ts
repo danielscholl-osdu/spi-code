@@ -87,4 +87,3 @@ export type Campaign = z.infer<typeof CampaignSchema>;
 export type Anchor = z.infer<typeof AnchorSchema>;
 export type Reading = z.infer<typeof ReadingSchema>;
 export type SeenState = z.infer<typeof SeenStateSchema>;
-export type ViewAcknowledge = z.infer<typeof ViewAcknowledgeSchema>;

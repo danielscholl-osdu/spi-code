@@ -57,4 +57,3 @@ export const ServiceStationsSchema = z.strictObject({
 });
 export const StationsSchema = z.array(ServiceStationsSchema);
 export type Station = z.infer<typeof StationSchema>;
-export type ServiceStations = z.infer<typeof ServiceStationsSchema>;

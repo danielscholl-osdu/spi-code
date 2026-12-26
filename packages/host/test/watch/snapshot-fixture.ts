@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ViewSnapshot } from "@spi-code/contracts";
 import {
   AREAS,
   builtInFleet,
@@ -848,5 +849,32 @@ export function badInput(): WatchInput {
       previous: input.attention?.previous ?? [],
       cards: new Set(["gate2:entitlements", "gate1:legal"]),
     },
+  };
+}
+
+/** A sweep saved before the Upstream pane: the place answers from this stored reading. */
+export function beforeUpstreamPane(view: ViewSnapshot): ViewSnapshot {
+  const { upstreamPlace: _pane, ...rest } = structuredClone(view);
+  return {
+    ...rest,
+    readings: [
+      ...rest.readings,
+      {
+        anchor: { kind: "upstream" },
+        content: {
+          headline: "At 2026-11-07T00:00:00.000Z, 65 commits reach 8 forks. 12 need you first.",
+          tiles: [
+            { label: "Incoming", value: "110", counts: "commits behind upstream" },
+            { label: "Toolchain", value: "10 forks", counts: "move to os-core-common 8.5.0" },
+            { label: "Largest", value: "25", counts: "commits · indexer" },
+          ],
+          items: [...rest.briefing.focus, ...rest.briefing.rest]
+            .filter(({ origin }) => origin === "upstream")
+            .slice(0, 5)
+            .map((item) => ({ ...item, group: "Before the next sync" })),
+          folded: "7 more items.",
+        },
+      },
+    ],
   };
 }

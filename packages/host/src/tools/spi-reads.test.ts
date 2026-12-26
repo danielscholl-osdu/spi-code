@@ -23,6 +23,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   appStyle,
+  beforeUpstreamPane,
   detailFeedPath,
   fixtureInput,
   mixedFixtureInput,
@@ -591,8 +592,11 @@ describe("SPI read tools over the saved sweep", () => {
       facts: { ...recorded.facts, radar: emptyFacts().radar },
       reads,
     });
-    delete sweep.view.upstreamPlace;
-    const upstream = await call("spi_radar", {}, sweep);
+    const upstream = await call(
+      "spi_radar",
+      {},
+      { ...sweep, view: beforeUpstreamPane(sweep.view) },
+    );
     expect(upstream).toMatchObject({ read: "partly read", notRead: ["radar"] });
     const tiles = Object.fromEntries(
       upstream.reading.tiles.map(({ label, value }: { label: string; value: string }) => [

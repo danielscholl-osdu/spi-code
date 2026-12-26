@@ -21,7 +21,7 @@ function Routed({ registry }: { registry: Registry }) {
   return <>{registry.views[route.kind]?.(route as never)}</>;
 }
 
-async function mount(fork: string, edit: (page: Page) => Page | undefined = (page) => page) {
+async function mount(fork: string, edit: (page: Page) => Page = (page) => page) {
   const body = swept();
   const view = body.services?.find(({ service }) => service === fork)?.view;
   if (!view?.security) throw new Error(`No Security for ${fork}`);
@@ -154,12 +154,4 @@ it.each([
   expect(container.textContent?.includes("No open alerts.")).toBe(!triangle);
   expect(tab()?.textContent).toBe(label);
   expect(!!tab()?.querySelector(".service-tab-gap")).toBe(triangle);
-});
-
-it("claims nothing on a sweep saved before core gave the tab", async () => {
-  await mount("legal", () => undefined);
-  expect(heads()).toEqual(["Security alerts not read"]);
-  expect(container.textContent).not.toContain("No open alerts.");
-  expect(tab()?.querySelector(".service-tab-count")).toBeNull();
-  expect(tab()?.querySelector(".service-tab-gap")).not.toBeNull();
 });

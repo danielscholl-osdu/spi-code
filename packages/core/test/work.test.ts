@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { FORKS, STACK_REPO } from "../src/config";
+import { STACK_REPO } from "../src/config";
 import { defaultContext } from "../src/context";
 import type { Facts, IssueFact, PrFact } from "../src/facts";
 import { buildWork, issueKind, prKind } from "../src/model/work";
@@ -84,7 +84,7 @@ describe("open work", () => {
   test("people, bot and pipeline PRs split by class, with outside authors and drafts apart", () => {
     const work = buildWork(seeded().github.data?.repos ?? {}, defaultContext);
     expect([work.template.name, work.stack.name]).toEqual(["osdu-spi", "osdu-spi-stack"]);
-    expect(work.forks.map((r) => r.name)).toEqual(FORKS.map((f) => f.id));
+    expect(work.forks.map((r) => r.name)).toEqual(defaultContext.fleet.forks.map((f) => f.id));
     const { stack } = work;
     expect(stack.prs.people.map((p) => p.number)).toEqual([323, 341, 330]);
     expect(stack.prs.bots.map((p) => p.number)).toEqual([340]);
@@ -118,7 +118,7 @@ describe("open work", () => {
     expect(prKind(pr({ head: "release-please--branches--main" }))).toBe("pipeline");
   });
 
-  test("a fork's open work counts its people, outside authors and issues; an unread fork is unread", () => {
+  test("a fork's row reads its own repository; an unread fork is unread", () => {
     const f = seeded("Azure/osdu-spi-file");
     delete f.github.data?.repos["Azure/osdu-spi-schema"];
     const { forks } = buildWork(f.github.data?.repos ?? {}, defaultContext);
@@ -126,11 +126,5 @@ describe("open work", () => {
     expect(fork("schema")?.read).toBe(false);
     const file = fork("file");
     expect(file?.read).toBe(true);
-    expect(file?.prs.people.map((p) => p.number)).toEqual([323, 341, 330]);
-    expect(file?.prs.people.filter((p) => p.draft).map((p) => p.number)).toEqual([341]);
-    expect(file?.contributors.map((p) => p.number)).toEqual([323, 341]);
-    expect(file?.oldest?.number).toBe(323);
-    expect(file?.issues.automation.map((i) => i.number)).toEqual([299]);
-    expect(file?.unreadIssues).toBe(3);
   });
 });

@@ -489,20 +489,9 @@ export function parseGithub(data: Record<string, unknown>, context: CoreContext)
   context.fleet.planned.forEach((p, i) => {
     planned[p.id] = !!data[`p_${i}`];
   });
-  const rate = data.rateLimit as
-    | { cost?: number; remaining?: number; resetAt?: string }
-    | undefined;
   return {
     repos,
     planned,
-    rate:
-      rate?.remaining !== undefined && rate.resetAt
-        ? {
-            remaining: rate.remaining,
-            resetAt: rate.resetAt,
-            ...(rate.cost !== undefined ? { cost: rate.cost } : {}),
-          }
-        : undefined,
   };
 }
 

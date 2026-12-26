@@ -686,7 +686,6 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     ["draft null", { pr: { isDraft: null } }, "draft state not read"],
     ["needs review", { pr: { reviewDecision: "REVIEW_REQUIRED" } }, "needs review"],
     ["changes requested", { pr: { reviewDecision: "CHANGES_REQUESTED" } }, "changes requested"],
-    ["review decision null", { pr: { reviewDecision: null } }, "review decision not read"],
     ["older approvals", { reviews: [review(older)] }, "no approval at the bound head"],
     [
       "approval superseded by same reviewer",
@@ -853,14 +852,12 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     ["merge state null", { pr: { mergeStateStatus: null } }, "merge state not read"],
     ["pull request list cut", { cut: true }, "pull request not read"],
     ["fork issues list cut", { issuesCut: true }, "issues list cut (50 of 60)"],
-    ["queue field returned with a GraphQL error", { queueError: true }, "pull request not read"],
     ["fork main moved", { forkHead: older }, "head or base moved"],
     [
       "merge base differs from bound base",
       { mergeBase: older },
       "merge base is not at the bound base",
     ],
-    ["delta unread", { compareText: "unavailable" }, "template delta not read"],
     ["mirror", { mirror: true }, "mirror fork"],
     ["variables unread", { noVariables: true }, "sync mode not read"],
   ] as [string, Case, string][])("holds %s", async (_name, input, reason) => {

@@ -9,7 +9,6 @@ import { createContext } from "../src/context.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { campaignItemText, detectCampaigns } from "../src/model/campaigns.js";
 import { buildModel } from "../src/model/index.js";
-import { upstreamReading } from "../src/readings/index.js";
 
 const now = new Date("2026-11-06T08:00:00Z");
 const context = createContext({
@@ -76,8 +75,6 @@ test("one toolchain prediction set preserves two certain forks and one possible 
     (theme) => theme.title === "os-core-common 8.5.0",
   );
   const campaign = detectCampaigns(model).find((campaign) => campaign.fact === theme?.title);
-  expect(theme).toBeDefined();
-  expect(campaign).toBeDefined();
   if (!theme || !campaign) throw new Error("Missing predicted toolchain move");
   expect(theme.certain.map(({ fork }) => fork).sort()).toEqual(["indexer", "unit"]);
   expect(theme.possible.map(({ fork }) => fork)).toEqual(["workflow"]);
@@ -86,20 +83,6 @@ test("one toolchain prediction set preserves two certain forks and one possible 
   expect(campaignItemText(campaign)).toBe(
     "Detected: os-core-common 8.5.0 on 2 forks; possible on 1 fork",
   );
-  const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, context);
-  model.upstream.unread = 0;
-  const reading = upstreamReading({
-    model,
-    items: [...briefing.focus, ...briefing.rest],
-    radar: [],
-    fleet: context.fleet,
-    campaigns: [campaign],
-  });
-  expect(reading.items.find((item) => item.id === campaign.id)?.sub).toBe(
-    "Certain: indexer, unit · Possible: workflow",
-  );
-  expect(reading.tiles[1].value).toBe("2 forks");
-  expect(reading.tiles[1].counts).toBe("os-core-common 8.5.0 · 2 certain, 1 possible");
 });
 
 test("delivery state never removes a predicted fork from a toolchain campaign", () => {
@@ -134,34 +117,6 @@ test("unmerged moves remain possible even when none is certain", () => {
   );
 });
 
-test("certain toolchain moves lead the tile and claim records before larger MR-only moves", () => {
-  const facts = predictedMove();
-  for (const service of Object.values(facts.radar.data?.services ?? {})) {
-    for (const mr of service.mrs)
-      mr.hunks = { "pom.xml": ["+<os-core-common.version>10.0.0</os-core-common.version>"] };
-  }
-  const model = buildModel(facts, now, {}, context);
-  model.upstream.unread = 0;
-  const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, context);
-  const campaigns = detectCampaigns(model);
-  expect(campaigns.find((c) => c.fact === "os-core-common 10.0.0")?.possible).toHaveLength(3);
-  const reading = upstreamReading({
-    model,
-    items: [...briefing.focus, ...briefing.rest],
-    radar: [],
-    fleet: context.fleet,
-    campaigns,
-  });
-  expect(reading.tiles[1]).toEqual({
-    label: "Toolchain",
-    value: "2 forks",
-    counts: "move to os-core-common 8.5.0",
-  });
-  expect(reading.items.filter((item) => item.group === "Toolchain").map((item) => item.id)).toEqual(
-    ["campaign:toolchain:os-core-common%208.5.0"],
-  );
-});
-
 test.each(["8.5.0", "8.5.0-SNAPSHOT"])(
   "toolchain advice makes no next-sync claim for held or possible-only %s moves",
   (version) => {
@@ -182,7 +137,6 @@ test.each(["8.5.0", "8.5.0-SNAPSHOT"])(
         now,
         context,
       ).themes.find((theme) => theme.title === `os-core-common ${version}`);
-      expect(theme).toBeDefined();
       expect(theme?.certain).toHaveLength(delivery === "held" ? 2 : 0);
       expect(theme?.possible).toHaveLength(delivery === "held" ? 1 : 3);
       if (delivery === "held")

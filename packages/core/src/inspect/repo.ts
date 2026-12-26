@@ -205,11 +205,6 @@ function find(model: Model, id: string): RepoRow | undefined {
   return model.repositories.rows.find((r) => `${REPO_PREFIX}${r.name}` === id);
 }
 
-export function repoTitle(model: Model, id: string): string | undefined {
-  const r = find(model, id);
-  return r ? r.repo.split("/")[1] : undefined;
-}
-
 /** A watched repository's detail; undefined when the id names no watched repository. */
 export function inspectRepo(
   model: Model,
