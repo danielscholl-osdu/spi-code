@@ -47,7 +47,7 @@ const previousZone = process.env.TZ;
 /** The 16 Nov lines and summary over a recorded snapshot's forks; the table reads nothing else from it. */
 function nov16(): ViewSnapshot {
   const body = loadFixture("snapshot-busy.json");
-  body.briefing.lines = lines;
+  body.briefing.lines = structuredClone(lines);
   body.briefing.today = structuredClone(summary1116);
   body.briefing.focus = items.map((item) => ({ ...item, attention: "surface", owned: true }));
   body.briefing.rest = [];
@@ -1505,6 +1505,7 @@ describe("the fleet flow filters Yours", () => {
     expect(station("upstream")?.className).toContain("fleet-cell--unknown");
     expect(chip("upstream")?.getAttribute("data-tip")).toBe("Not read: indexer's upstream sync");
     expect(container.querySelector(".today-not-read")).toBeNull();
+    expect(container.textContent).not.toMatch(/not read on|indexer's upstream/i);
     expect(container.querySelector(".today-calm")).toBeNull();
     expect(container.querySelector("[role=tabpanel]")?.textContent).not.toMatch(
       /\bNone\b|Nothing|fine|\b0\b/,
@@ -1524,6 +1525,7 @@ describe("the fleet flow filters Yours", () => {
       await render(body, hash);
       expect(chip("upstream")?.getAttribute("data-tip")).toBe("Not read: indexer's upstream sync");
       expect(container.querySelector(".today-not-read")).toBeNull();
+      expect(container.textContent).not.toMatch(/not read on|indexer's upstream/i);
     },
   );
 
