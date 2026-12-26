@@ -152,7 +152,6 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
       "apps/window/src/app/time-sources.test.ts",
       "apps/window/src/views/today/upstream-boundary.test.tsx",
       "packages/contracts/src/import-boundary.test.ts",
-      "scripts/workspace-imports.test.ts",
     ]),
   );
   expect(extraFor(css)).not.toContain("scripts/package-mac.test.ts");
@@ -178,14 +177,12 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
       "packages/contracts/src/import-boundary.test.ts",
       "packages/core/src/dependencies.test.ts",
       "packages/core/test/context-boundary.test.ts",
-      "scripts/workspace-imports.test.ts",
     ]),
   );
   expect(extraFor(["packages/threads/src/new-unimported.ts"])).toEqual(
     expect.arrayContaining([
       "packages/contracts/src/import-boundary.test.ts",
       "packages/threads/src/import-boundary.test.ts",
-      "scripts/workspace-imports.test.ts",
     ]),
   );
 });

@@ -116,7 +116,7 @@ describe("landing gates", () => {
       expect(result.stderr).toContain("local main has commits origin/main lacks");
       expect(repo.originMain()).toBe(repo.base);
       expect(repo.bead().status).toBe("in_progress");
-      expect(repo.checkRuns()).toBe(0);
+      expect(repo.checks()).toHaveLength(0);
     },
     testTimeout,
   );

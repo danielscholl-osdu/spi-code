@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
@@ -59,11 +59,7 @@ function forbiddenSpecifier(owner: Package, specifier: string, file: string): bo
   return target !== undefined && !allows.includes(target);
 }
 
-function forbiddenImports(
-  source: string,
-  owner: Package = "contracts",
-  file = resolve(root, graph[owner].path, "src/index.ts"),
-): string[] {
+function importSpecifiers(source: string): string[] {
   const tokens = (
     source.match(
       /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[\w$]+|[^\s]/g,
@@ -77,11 +73,26 @@ function forbiddenImports(
     if ((token === "import" || token === "require") && tokens[index + 1] === "(") {
       specifier = tokens[index + 2];
     }
-    if (!specifier || !/^["'`]/.test(specifier)) {
-      return [];
-    }
-    const value = specifier.slice(1, -1);
-    return forbiddenSpecifier(owner, value, file) ? [value] : [];
+    return specifier && /^["'`]/.test(specifier) ? [specifier.slice(1, -1)] : [];
+  });
+}
+
+function forbiddenImports(
+  source: string,
+  owner: Package = "contracts",
+  file = resolve(root, graph[owner].path, "src/index.ts"),
+): string[] {
+  return importSpecifiers(source).filter((specifier) => forbiddenSpecifier(owner, specifier, file));
+}
+
+function foreignDistImports(source: string, owner: Package, file: string): string[] {
+  return importSpecifiers(source).filter((specifier) => {
+    if (!/^\.\.?\//.test(specifier)) return false;
+    const path = resolve(dirname(file), specifier);
+    return Object.entries(graph).some(([name, config]) => {
+      const dist = resolve(root, config.path, "dist");
+      return name !== owner && (path === dist || path.startsWith(`${dist}${sep}`));
+    });
   });
 }
 
@@ -98,24 +109,33 @@ function forbiddenDependencies(owner: Package, manifest: Manifest): string[] {
   );
 }
 
+it("places every workspace in the graph", () => {
+  const workspaces = ["apps", "packages"].flatMap((group) =>
+    readdirSync(resolve(root, group))
+      .filter((name) => existsSync(resolve(root, group, name, "src")))
+      .map((name) => `${group}/${name}`),
+  );
+  expect(workspaces.sort()).toEqual(
+    Object.values(graph)
+      .map(({ path }) => path)
+      .sort(),
+  );
+});
+
 it.each(Object.keys(graph) as Package[])(
   "enforces the D3 package graph for %s runtime imports and manifests",
   (owner) => {
     const sourceRoot = resolve(root, graph[owner].path, "src");
     const violations = readdirSync(sourceRoot, { recursive: true })
-      .filter(
-        (file): file is string =>
-          typeof file === "string" &&
-          /\.[cm]?[jt]sx?$/.test(file) &&
-          (owner === "desktop" || !/\.test\.[cm]?[jt]sx?$/.test(file)),
-      )
-      .flatMap((file) =>
-        forbiddenImports(
-          readFileSync(`${sourceRoot}/${file}`, "utf8"),
-          owner,
-          resolve(sourceRoot, file),
-        ).map((specifier) => `${file}: ${specifier}`),
-      );
+      .filter((file): file is string => typeof file === "string" && /\.[cm]?[jt]sx?$/.test(file))
+      .flatMap((file) => {
+        const path = resolve(sourceRoot, file);
+        const source = readFileSync(path, "utf8");
+        const specifiers = new Set(foreignDistImports(source, owner, path));
+        if (owner === "desktop" || !/\.test\.[cm]?[jt]sx?$/.test(file))
+          for (const specifier of forbiddenImports(source, owner, path)) specifiers.add(specifier);
+        return [...specifiers].map((specifier) => `${file}: ${specifier}`);
+      });
     expect(violations).toEqual([]);
 
     const manifest: Manifest = JSON.parse(
@@ -195,6 +215,17 @@ it("allows exactly the D3 edges, including relative imports", () => {
   expect(forbiddenImports('import "./watch/index.js";')).toEqual([]);
   expect(forbiddenImports('import "node:fs";', "core")).toEqual([]);
   expect(forbiddenDependencies("core", { dependencies: { "node:fs": "*" } })).toEqual([]);
+});
+
+it("rejects relative imports into another workspace's dist, even on an allowed edge", () => {
+  const file = resolve(root, "packages/host/src/sweep/service.test.ts");
+  const planted = (specifier: string) =>
+    foreignDistImports(`import "${specifier}";`, "host", file).length;
+  expect(planted("../../../core/dist/forge.js")).toBe(1);
+  expect(planted("../../../../apps/window/dist/index.js")).toBe(1);
+  expect(planted("../../dist/sweep/service.js")).toBe(0);
+  expect(planted("../../../core/src/forge.js")).toBe(0);
+  expect(planted("@spi-code/core")).toBe(0);
 });
 
 it("does not mistake comments or strings for imports", () => {

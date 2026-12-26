@@ -181,7 +181,7 @@ describe("landing gates", () => {
       const head = repo.write("bead", "fixtures/watch/snapshot-1106.json", "{}\n");
 
       expectLanded(repo, repo.land(), head);
-      expect(repo.checkRuns()).toBe(1);
+      expect(repo.checks()).toHaveLength(1);
     },
     testTimeout,
   );

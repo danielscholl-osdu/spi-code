@@ -241,7 +241,7 @@ describe("landing gates", () => {
 
       expectRefused(repo, result, "main is broken (spicode-broken");
       expect(result.stderr).toContain("only its fix may land");
-      expect(repo.checkRuns()).toBe(0);
+      expect(repo.checks()).toHaveLength(0);
       expect(repo.calls("merge-slot release")).toEqual([
         expect.stringMatching(new RegExp(`^merge-slot release --holder land:${id}:\\d+$`)),
       ]);
@@ -259,7 +259,7 @@ describe("landing gates", () => {
       const result = repo.land();
 
       expectRefused(repo, result, "main is broken (spicode-broken", true);
-      expect(repo.checkRuns()).toBe(1);
+      expect(repo.checks()).toHaveLength(1);
       expect(repo.calls("list")).toHaveLength(2);
     },
     testTimeout,
@@ -290,7 +290,7 @@ describe("landing gates", () => {
       expect(repo.calls("merge-slot release")).toEqual([]);
       expect(repo.slotHolder()).toBe("land:spicode-other:1");
       expect(repo.calls("list")).toEqual([]);
-      expect(repo.checkRuns()).toBe(0);
+      expect(repo.checks()).toHaveLength(0);
     },
     testTimeout,
   );

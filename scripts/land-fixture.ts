@@ -537,10 +537,6 @@ exec "${real}" "$@"
       readFileSync(join(state, "calls.log"), "utf8")
         .split("\n")
         .filter((line) => line === command || line.startsWith(`${command} `)),
-    checkRuns: () =>
-      existsSync(join(state, "checks.log"))
-        ? readFileSync(join(state, "checks.log"), "utf8").split("\n").filter(Boolean).length
-        : 0,
     rejectPushes(reject: boolean) {
       if (reject) linkHook(remote, "pre-receive");
       else unlinkSync(join(remote, "hooks", "pre-receive"));
