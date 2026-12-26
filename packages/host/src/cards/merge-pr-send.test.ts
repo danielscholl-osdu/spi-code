@@ -63,15 +63,17 @@ it("says why the raise was refused if another card wins it", async () => {
     threadId: "other-thread",
     count: 1,
   });
-  const refusal = await raise();
-  expect(refusal).toEqual({
-    raised: false,
-    id: "other-card",
-    state: "pending",
-    threadId: "other-thread",
-    count: 1,
-    reason: "This fork already has a live card.",
-  });
+  // Copilot reads this as text, so the order counts too.
+  expect(JSON.stringify(await raise())).toBe(
+    JSON.stringify({
+      raised: false,
+      id: "other-card",
+      state: "pending",
+      threadId: "other-thread",
+      count: 1,
+      reason: "This fork already has a live card.",
+    }),
+  );
 });
 
 it.each([
@@ -216,7 +218,9 @@ it.each([
 );
 
 it("records the bound merge and charge before sending once, then looks up the receipt", async () => {
-  world.saved = await validSweep();
+  // The one merge whose reads all run a real process, from its sweep to its receipt.
+  world.spawnReads = true;
+  world.saved = await collect(fixtureExec());
   const { host, db, threadId, raise, requestSweep } = open();
   const templateThread = host.engine.create({ scope: "template" });
   const rollout = host.rollouts(templateThread);
@@ -525,6 +529,7 @@ it.each([
   ...[400, 401, 403, 404, 422, 429].map(
     (status) => [`GraphQL: HTTP ${status}: rejected (mergePullRequest)`, true] as const,
   ),
+  ["GraphQL: Head sha was modified. Review and try the merge again. (mergePullRequest)", true],
   ["GraphQL: HTTP 403: rejected (repository.pullRequest)", false],
   ["HTTP 403: Forbidden (https://api.github.com/graphql)", false],
   ["GraphQL: HTTP 500: unavailable (mergePullRequest)", false],
@@ -633,20 +638,27 @@ it("admits one write when merge and Sync Template race for the last lane", async
     ],
   });
   if (!sync.raised) throw new Error("Could not raise fixture Sync Template card.");
-  let syncReads = () => {};
+  let readStarted = () => {};
   const syncRead = new Promise<void>((resolve) => {
-    syncReads = resolve;
+    readStarted = resolve;
   });
+  const readWhileSending = vi.fn(readStarted);
+  let sending = false;
   world.beforeCommand = async ([command]) => {
-    if (command === "auth") syncReads();
+    if (command === "auth" && sending) readWhileSending();
+    if (command !== "pr") return;
+    sending = true;
     // The send ends only once the other card reads, so a lock held through the send hangs here.
-    if (command === "pr") await syncRead;
+    await Promise.race([syncRead, waiting]);
   };
   const approve = (cardId: string) => host.decideCard({ threadId, cardId, decision: "approve" });
-  const [, lost] = await Promise.all([approve(mergeId), approve(sync.card.id)]);
+  const merging = approve(mergeId);
+  const waiting = approve(sync.card.id);
+  const [, lost] = await Promise.all([merging, waiting]);
   expect(lost).toMatchObject({
     card: { state: "waiting", outcome: { reason: "lane full (1 of 1)" } },
   });
+  expect(readWhileSending).toHaveBeenCalledOnce();
   expect(sends()).toEqual([mergeArgv]);
   expect(host.cards.laneCharges()).toEqual([repo.toLowerCase()]);
 });

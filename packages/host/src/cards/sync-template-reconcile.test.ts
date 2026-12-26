@@ -303,6 +303,16 @@ it.each([
     { error: "gh: To get started with GitHub CLI, please run:  gh auth login" },
     "signed out of GitHub",
   ],
+  [
+    "authentication error",
+    { error: "gh: Bad credentials (HTTP 401)" },
+    "gh: Bad credentials (HTTP 401)",
+  ],
+  [
+    "network failure",
+    { error: "error connecting to api.github.com" },
+    "error connecting to api.github.com",
+  ],
   ["server failure", { error: "gh: HTTP 502", raw: "<html>Bad Gateway</html>" }, "gh: HTTP 502"],
   ["unparseable response", { raw: "<html>Incomplete response</html>" }, "no JSON found in output"],
   ["missing actor", { body: { ...run, actor: null } }, "invalid workflow run"],
@@ -373,6 +383,7 @@ it.each([
   ["another actor", [{ ...run, actor: { id: accountId + 1 } }], []],
   ["a candidate in the intent's second", [{ ...run, created_at: "2026-11-30T19:25:35Z" }], [runId]],
   ["before the intent", [{ ...run, created_at: "2026-11-30T19:25:34Z" }], []],
+  ["a scheduled run", [{ ...run, event: "schedule" }], []],
   ["no runs", [], []],
 ] as const)(
   "keeps the fork and lane held with %s and no receipt URL",
@@ -393,6 +404,11 @@ it.each([
 
 it.each([
   ["changed account", { body: { id: accountId + 1 } }, "account changed"],
+  [
+    "signed out",
+    { error: "gh: To get started with GitHub CLI, please run:  gh auth login" },
+    "account not read",
+  ],
   ["account error", { error: "gh: HTTP 502" }, "account not read"],
   ["no account ID", { body: { id: null } }, "account not read"],
 ])("avoids candidate search with %s and clears stale evidence", async (_kind, reply, reason) => {

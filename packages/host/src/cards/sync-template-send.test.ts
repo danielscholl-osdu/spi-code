@@ -202,6 +202,7 @@ let beforeCommand: ((args: string[]) => void | Promise<void>) | undefined;
 let sendTimeout: number | undefined;
 let statusTimeout: number | undefined;
 let graphqlTimeout: number | undefined;
+let spawnReads: boolean;
 
 beforeEach(() => {
   directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-send-")));
@@ -238,6 +239,7 @@ beforeEach(() => {
   sendTimeout = undefined;
   statusTimeout = undefined;
   graphqlTimeout = undefined;
+  spawnReads = false;
   createHostSweep = undefined;
 });
 
@@ -278,7 +280,9 @@ function fakeExec(): Exec {
   });
   const fake = fakeForge({
     replyTo: (argv) => replyTo(argv, { replies, dispatch }),
+    everyRead: () => spawnReads,
     answered(argv, { cwd, env = {} }) {
+      expect(cwd).toBe(forge);
       expect(Object.keys(env).filter((key) => forbidden.includes(key.toUpperCase()))).toEqual([]);
       appendFileSync(log, `${JSON.stringify({ argv, cwd })}\n`);
     },
@@ -710,6 +714,8 @@ it.each(["complete", "missing the upstream head file"] as const)(
             },
           }
         : entitlementsReply;
+    // The Sync Template approvals whose reads all run a real process.
+    spawnReads = true;
     expect(await card.approve()).toMatchObject({ state: "executing", outcome: { runUrl } });
     expect(sends()).toEqual([{ argv: argvFor(entitlements), cwd: forge }]);
   },

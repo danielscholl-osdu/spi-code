@@ -3,14 +3,25 @@
 
 import { execOutputDelivery, jsonResult, textResult } from "@spi-code/core";
 
+// No read has a limit this short, so one that does is a mistake HostExec must see.
+const SHORTEST_LIMIT_MS = 1_000;
+
 /**
- * Answers a gh read in this process. A send, and a reply that waits or dies, goes to `spawned`,
- * because only a real process shows an environment, a timeout or a signal.
+ * Answers an ordinary, successful gh read in this process. Everything else goes to `spawned`,
+ * because only a real process shows an environment, an exit, a time limit or a signal.
  */
-export function fakeForge({ replyTo, answered, spawned }) {
+export function fakeForge({ replyTo, answered, spawned, everyRead = () => false }) {
   const runText = async (args, opts = {}) => {
     const reply = replyTo(args);
-    if (!reply || reply.wait || reply.kill || !["api", "auth"].includes(args[0]))
+    if (
+      everyRead() ||
+      !reply ||
+      reply.wait ||
+      reply.kill ||
+      reply.exit ||
+      !["api", "auth"].includes(args[0]) ||
+      !((opts.timeoutMs ?? SHORTEST_LIMIT_MS) >= SHORTEST_LIMIT_MS)
+    )
       return spawned(args, opts);
     if (opts.signal?.aborted)
       return textResult({ stdout: "", stderr: "", exit: null, error: "Command aborted." }, opts);
@@ -23,7 +34,7 @@ export function fakeForge({ replyTo, answered, spawned }) {
     delivery.push("stderr", stderr);
     delivery.finish();
     opts.onExit?.();
-    return textResult({ stdout, stderr, exit: reply.exit ?? 0 }, opts);
+    return textResult({ stdout, stderr, exit: 0 }, opts);
   };
   return { runText, runJSON: async (args, opts) => jsonResult(await runText(args, opts)) };
 }

@@ -198,6 +198,7 @@ export const world = {
   replies: {} as Record<string, Reply>,
   saved: undefined as SavedSweep | undefined,
   beforeCommand: undefined as ((args: string[]) => void | Promise<void>) | undefined,
+  spawnReads: false,
   dispose: undefined as (() => Promise<void>) | undefined,
 };
 let path: string;
@@ -381,6 +382,7 @@ export function useMergeFixture() {
     };
     world.saved = undefined;
     world.beforeCommand = undefined;
+    world.spawnReads = false;
   });
 
   afterEach(async () => {
@@ -422,6 +424,7 @@ export function fixtureExec(): Exec {
   });
   const forge = fakeForge({
     replyTo: (args) => replyTo(args, world),
+    everyRead: () => world.spawnReads,
     answered(args, opts) {
       expect(opts.cwd ?? world.forge).toBe(world.forge);
       expect(

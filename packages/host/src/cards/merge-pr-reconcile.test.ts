@@ -402,6 +402,7 @@ it.each([
 
 it.each([
   ["another head", [baseSha, otherHead]],
+  ["bound head first", [headSha, otherHead]],
   ["reversed parents", [headSha, baseSha]],
   ["one parent", [headSha]],
   ["three parents", [baseSha, headSha, otherHead]],
@@ -552,6 +553,18 @@ it("leaves an in-flight send executing and does not read while it can still land
   await reconciler.reconcileCard(id);
   expect(cards.get(id)?.state).toBe("executing");
   expect(calls).toEqual([]);
+});
+
+it("cannot prove not applied after recovering without the end of a send", async () => {
+  readOpen();
+  const { cards, id, reconciler } = await recorded(receipt({ sendEndedAt: undefined }));
+  now += 2 * MERGE_VISIBILITY_MS;
+  await reconciler.reconcileCard(id);
+  expect(cards.get(id)).toMatchObject({
+    state: "unknown",
+    outcome: { reason: expect.stringContaining("send end time") },
+  });
+  expect(cards.laneCharges()).toEqual([repo.toLowerCase()]);
 });
 
 it.each([

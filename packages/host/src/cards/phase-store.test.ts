@@ -4186,6 +4186,8 @@ it.each(Array.from({ length: 42 }, (_, seed) => seed))(
     if (spec.stage === "merge") expect(view.chip).toBe("Merging");
     if (spec.stage === "deliver" && !picked.includes("red")) expect(view.chip).toBe("Delivering");
     expect(view.status?.text ?? "").not.toMatch(/in CI on main/u);
+    if (spec.stage === "deliver" && view.status?.word === "Working")
+      expect(view.status.text).not.toBe("sends the next when the ones before it pass.");
   },
   30_000,
 );
