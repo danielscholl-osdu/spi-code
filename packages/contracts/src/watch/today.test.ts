@@ -471,6 +471,18 @@ describe("Today's contract", () => {
     expect(ViewSnapshotSchema.safeParse(plant(pointer, value)).success).toBe(false);
   });
 
+  it("carries Background items untiered to a place row's count or Can wait", () => {
+    const parsed = ViewSnapshotSchema.parse(full).briefing;
+    const quiet = parsed.rest.filter(({ attention }) => attention === "background");
+    expect(quiet.map(({ id }) => id)).toEqual(["security:storage", "security:upstream"]);
+    const counted = new Set(parsed.places?.flatMap(({ itemIds }) => itemIds));
+    const waiting = new Set(parsed.canWait?.items.flatMap(({ itemIds }) => itemIds));
+    expect(quiet.map(({ id }) => [counted.has(id), waiting.has(id)])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
+
   it("reads an unread forming release as not read, never as zero kinds", () => {
     const unread = { state: "not-read", prs: [], notable: [], text: "not read this sweep" };
     expect(ViewSnapshotSchema.safeParse(plant("/releases/forming", unread)).success).toBe(true);

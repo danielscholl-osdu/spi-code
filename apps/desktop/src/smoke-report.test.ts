@@ -61,12 +61,12 @@ const firstSweepQualifiers: Record<string, string[]> = {
     "GitLab reads failed.",
   ],
 };
-const snapshot1106 = ViewSnapshotSchema.parse(
+const acknowledgedSnapshot = ViewSnapshotSchema.parse(
   JSON.parse(
     readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
   ),
 );
-const acknowledgedExpectedCount = snapshotTodayCount(snapshot1106.briefing.lines);
+const acknowledgedExpectedCount = snapshotTodayCount(acknowledgedSnapshot.briefing.lines);
 const acknowledgedSidebarCount = expectedSidebarCount(acknowledgedExpectedCount, true);
 const acknowledgedQualifiers = [
   "last read 08:02 · 1 failed",
@@ -108,8 +108,13 @@ const scheduledQualifiers: Record<string, string[]> = {
 };
 
 it("pins scheduled fixtures before their promises and commits exactly one failed source", () => {
+  const snapshot = ViewSnapshotSchema.parse(
+    JSON.parse(
+      readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
+    ),
+  );
   for (const state of ["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const) {
-    const fixture = smokeScheduledSweep(snapshot1106, state);
+    const fixture = smokeScheduledSweep(snapshot, state);
     expect(Date.parse(fixture.status.resetAt ?? "")).toBeGreaterThan(fixture.now);
     if (fixture.status.nextSweepAt)
       expect(Date.parse(fixture.status.nextSweepAt)).toBeGreaterThan(fixture.now);
@@ -130,7 +135,15 @@ it("pins scheduled fixtures before their promises and commits exactly one failed
 it.each(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const)(
   "keeps progress, committed areas, read records and provenance consistent in %s",
   (state) => {
-    const fixture = smokeScheduledSweep(snapshot1106, state);
+    const snapshot = ViewSnapshotSchema.parse(
+      JSON.parse(
+        readFileSync(
+          new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
+    const fixture = smokeScheduledSweep(snapshot, state);
     const completed =
       fixture.progress.outcome === "committed" ? fixture.progress : fixture.completed;
     expect(completed.outcome).toBe("committed");
@@ -201,14 +214,19 @@ it.each(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const)(
     } else {
       expect(fixture.completed).toEqual(fixture.progress);
     }
-    expect(snapshot1106.sweptAt).toBe("2026-11-06T14:02:00.133Z");
+    expect(snapshot.sweptAt).toBe("2026-11-06T14:02:00.133Z");
   },
 );
 
 it("keeps the retained first-sweep failure line consistent with the snapshot's failed services", () => {
+  const snapshot = ViewSnapshotSchema.parse(
+    JSON.parse(
+      readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
+    ),
+  );
   const services = [
     ...new Set(
-      snapshot1106.reads
+      snapshot.reads
         .filter((record) => record.failure !== undefined)
         .map(({ source }) => (source.split("/").at(-1) ?? source).replace(/^osdu-spi-/, "")),
     ),
@@ -1404,6 +1422,26 @@ it("compares the sidebar with core membership when a morning regroups", () => {
       ...evidence(regrouped, { coreTodayCount: busyExpected + 1 }),
     }),
   ).toThrow("Core Today count differs from snapshot Status");
+});
+
+it("names the settled Today design's rulings per morning, width and pinned row card", () => {
+  expect(morningSections("calm", false, 1440)).toEqual([
+    "Today, Fleet flow and D6: Upstream, Sync PR, Integration and Main with the four doors and Environment",
+    "Today, Yours: Blocked, To do, pending, Automation, Backlog and Activity, in the shared six-column rows; no On Today chip or place link",
+    "X4: Today uses icon, Where, What, Status, Open and When",
+  ]);
+  expect(morningSections("busy", false, 1440, "sync")).toContain(
+    "Today, Filter: Sync PR pressed keeps its rows and group members in Yours, names its scope and count on the tab row, and hides every other section",
+  );
+  expect(morningSections("bad", false, 740)).toEqual(
+    expect.arrayContaining([
+      "Z4: what the sweep did not read opens Evidence",
+      "Today's six-column rows at a narrow centre",
+    ]),
+  );
+  expect(morningSections("busy", true, 1440)).toContain(
+    "Today, Yours: a row's What or Where opens its card; no row opens in place",
+  );
 });
 
 it("logs each smoke section's own seconds and the run's seconds since launch", () => {
