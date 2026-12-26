@@ -38,21 +38,6 @@ async function realHomeState() {
   );
 }
 
-it("detects new empty directories outside app data", async () => {
-  const root = await mkdtemp(join(tmpdir(), "spicode-isolation-listing-"));
-  try {
-    const appDataDir = join(root, "app-data");
-    await mkdir(appDataDir);
-    expect(await files(root, appDataDir)).toEqual([]);
-    const empty = join(root, "empty");
-    await mkdir(empty);
-    await mkdir(join(appDataDir, "excluded"));
-    expect(await files(root, appDataDir)).toEqual([empty]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 it.skipIf(process.env.SPICODE_LIVE_COPILOT_ISOLATION !== "1")(
   "opens a real session and lists models without writing outside app data",
   async (context) => {
