@@ -4497,12 +4497,6 @@ it("agrees with the host: Plan rollout after an ended rollout opens a new thread
 
 it("reads the evidence once a sweep, and keeps an ended rollout's words across sweeps", async () => {
   const { host, threadId } = await agreeHost({ forks: pair("review", "needs"), stage: "ended" });
-  const swept = Date.now() + 1;
-  wiredRead.value = agreeRead({
-    forks: pair("review", "needs"),
-    stage: "none",
-    adjust: (read) => Object.assign(read, evidence(read.model.forks, swept, swept + 1)),
-  });
   const other = host.engine.create({ scope: "template", rollout: commit.sha });
   wiredRead.reads = 0;
   agreeSweep.value = { view: {} };

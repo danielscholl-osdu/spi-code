@@ -19,12 +19,7 @@ import {
   type StartedRolloutPhase,
 } from "@spi-code/core";
 import type { ThreadEvent, ThreadSummary } from "@spi-code/threads";
-import {
-  afterRolloutReturn,
-  forkReadAfter,
-  phaseDraft,
-  phaseEvidence,
-} from "../cards/phase-evidence.js";
+import { afterRolloutReturn, phaseDraft, phaseEvidence } from "../cards/phase-evidence.js";
 import type { PhaseDraft, PhaseStore } from "../cards/phase-store.js";
 import type { LatestSweep } from "./context/sweep.js";
 import { allApproved, nextSync, shownCounts } from "./phase-words.js";
@@ -836,42 +831,6 @@ function scheduledOnly(read: NonNullable<Evidence>, forks: readonly RolloutFork[
   );
 }
 
-/** Whether a whole sweep read GitHub after a closed rollout's last act and judged every merge it made. */
-function closedRead(
-  read: Evidence,
-  { id, commit, targets }: StoredPhase,
-  { counts }: PhasePlan,
-  closedAt: number | undefined,
-  store: PhaseStore,
-): boolean {
-  const model = read?.model;
-  if (!model || !read.targetRead || counts.notRead > 0 || closedAt === undefined) return false;
-  const attempts = new Map(targets.map(({ service }) => [service, store.attempt(id, service)]));
-  const last = Math.max(
-    closedAt,
-    ...[...attempts.values()].map((attempt) => {
-      if (attempt?.state === "sending") return Number.POSITIVE_INFINITY;
-      const intent = attempt?.intent;
-      return intent ? (intent.receipt?.sendEndedAt ?? intent.intentAt) : 0;
-    }),
-  );
-  return model.forks
-    .filter(({ skip }) => skip !== "mirror")
-    .every(({ service, repo, phaseEvidence: fork }) => {
-      if (!forkReadAfter(read, repo, last)) return false;
-      const { latestMerge: merge, latestSettlement: result } = fork ?? {};
-      const attempt = attempts.get(service);
-      const own =
-        (!!merge && Date.parse(merge.at) >= Date.parse(commit.at)) ||
-        (attempt?.state === "applied" && attempt.intent?.tool === "merge_pr");
-      return (
-        !own ||
-        result?.state === "settled" ||
-        (result?.state === "red" && !result.repairUnread && !result.newerMainRunning)
-      );
-    });
-}
-
 /** The thread's phase view from the latest sweep, the phase store and the thread's own lines. */
 export function phaseViews(source: PhaseViewSource) {
   let cached: { saved: unknown; evidence: Evidence } | undefined;
@@ -971,7 +930,6 @@ export function phaseViews(source: PhaseViewSource) {
     const single =
       phase && plan?.singleFirst && source.singles(read, phase).get(plan.singleFirst)?.state;
     const readAt = latestIso(source.savedSweep()?.view.sweptAt, read?.source.facts.rolloutRead?.at);
-    const lines = history(threadId, phase?.id);
     const shown = rolloutPhaseView({
       commit: {
         sha,
@@ -1000,7 +958,7 @@ export function phaseViews(source: PhaseViewSource) {
       sync: nextSync(crons, new Date(Math.max(read?.now?.getTime() ?? 0, Date.now()))),
       ...(readAt ? { readAt } : {}),
       fast: !quitting && (!!read || returning) && source.needsRead(read),
-      history: lines,
+      history: history(threadId, phase?.id),
       clock: source.clock ?? hhmm,
       ...(source.off?.().length ? { off: source.off() } : {}),
       stopping: (source.off?.() ?? []).filter((name) =>
@@ -1008,8 +966,7 @@ export function phaseViews(source: PhaseViewSource) {
       ),
     });
     const result = { view: shown, ...(plan ? { plan } : {}) };
-    if (key && phase && plan && closedRead(read, phase, plan, lines.finished, source.store))
-      closed.set(key, result);
+    if (key && !blocked) closed.set(key, result);
     return result;
   };
   const view = (threadId: string, sha: string) => snapshot(threadId, sha)?.view;

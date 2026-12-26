@@ -8,25 +8,18 @@ import {
   type PhasePlan,
   RecordingExec,
   type RolloutFork,
-  type RunFact,
-  TEMPLATE_REPO,
 } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
 import {
   approve,
   legalMergedUnread,
-  merged77e,
   mergedWithoutRun,
   readAt,
-  recordMain,
-  recordMerge,
   required,
   rollout77e,
   rolloutHarness,
   target,
-  templateMoved,
-  wholeSweep,
 } from "../../test/rollout-1219.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
@@ -1266,203 +1259,6 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       f.facts.sweep = { at: new Date(minutes(2)).toISOString(), ms: 90_000, calls: 1, errors: 0 };
       expect(h.view().count).toEqual({ green: 5, taking: 17, notRead: 0, noRun: 5 });
     }));
-
-  const PARTITION = "Azure/osdu-spi-partition";
-  const LEGAL = "Azure/osdu-spi-legal";
-  /** End rollout, with the journal's line written at that minute. */
-  const end = (h: ReturnType<typeof rolloutHarness>, phaseId: string, ago: number) => {
-    const clock = vi.spyOn(Date, "now").mockReturnValue(minutes(ago));
-    try {
-      h.store.operate("end", { threadId: h.threadId, phaseId, confirmation: "" }, "You");
-    } finally {
-      clock.mockRestore();
-    }
-  };
-  it.each<[string, (f: ReturnType<typeof rollout77e>) => () => void]>([
-    [
-      "the target was not read",
-      (f) => {
-        const { github } = f.reads;
-        f.reads.github = github.filter(({ object }) => object !== TEMPLATE_REPO);
-        return () => {
-          f.reads.github = github;
-        };
-      },
-    ],
-    [
-      "a fork was not read",
-      (f) => {
-        const partition = required(f.github.repos[PARTITION]);
-        partition.prsUnread = true;
-        return () => {
-          delete partition.prsUnread;
-        };
-      },
-    ],
-    [
-      "a fork's main runs were not read",
-      (f) => {
-        const { runs } = f.facts;
-        const { borrow } = f.template;
-        const { [PARTITION]: _runs, ...others } = runs.data ?? {};
-        const { [PARTITION]: _borrow, ...proved } = borrow ?? {};
-        f.facts.runs = { ...runs, data: others };
-        f.template.borrow = proved;
-        return () => {
-          f.facts.runs = runs;
-          f.template.borrow = borrow ?? {};
-        };
-      },
-    ],
-    [
-      "the one-minute read found another target",
-      (f) => {
-        const scoped = required(f.facts.rolloutRead);
-        f.facts.rolloutRead = { ...scoped, templateMain: "f".repeat(40) };
-        return () => {
-          f.facts.rolloutRead = scoped;
-        };
-      },
-    ],
-    [
-      "no whole sweep began since it closed",
-      (f) => {
-        const { sweep } = f.facts;
-        f.facts.sweep = { ...required(sweep), at: new Date(minutes(5)).toISOString(), ms: 270_000 };
-        return () => {
-          f.facts.sweep = required(sweep);
-        };
-      },
-    ],
-    [
-      "a merge has no run on main and no proof that none was due",
-      (f) => {
-        const { borrow } = f.template;
-        const { [PARTITION]: _borrow, ...proved } = borrow ?? {};
-        f.template.borrow = proved;
-        return () => {
-          f.template.borrow = borrow ?? {};
-        };
-      },
-    ],
-    [
-      "a newer commit reaches the forks",
-      (f) => {
-        const { compares, files } = f.template;
-        const main = required(f.github.repos[TEMPLATE_REPO]);
-        const { head } = main;
-        const scoped = required(f.facts.rolloutRead);
-        f.facts.rolloutRead = { ...scoped };
-        templateMoved(
-          f,
-          [".github/template-workflows/build.yml"],
-          new Date(minutes(3)).toISOString(),
-        );
-        return () => {
-          Object.assign(f.template, { compares, files });
-          main.head = required(head);
-          f.facts.rolloutRead = scoped;
-        };
-      },
-    ],
-  ])("works a closed rollout out again while %s, then keeps what it read", (_name, lose) =>
-    rollout((h, f) => {
-      end(h, h.startMerge(), 4);
-      wholeSweep(f, minutes(2));
-      const read = { green: 4, taking: 17, notRead: 0, noRun: 4 };
-      const restore = lose(f);
-      const unread = h.view();
-      restore();
-      const kept = h.view();
-      expect(kept).not.toBe(unread);
-      expect(kept.count).toEqual(read);
-      lose(f);
-      expect(h.view()).toBe(kept);
-    }),
-  );
-
-  it.each([
-    ["before its last send", 6, 5, 6.5],
-    ["before it closed", 6, 4, 4.5],
-    ["before a send that ended after it closed", 4, 5, 4.5],
-  ])(
-    "counts a merge of a closed rollout that the kept sweep began %s",
-    (_name, sent, closed, swept) =>
-      rollout((h, f) => {
-        const id = h.startMerge();
-        h.merged(id, "legal", minutes(sent));
-        end(h, id, closed);
-        wholeSweep(f, minutes(swept));
-        const before = h.view();
-        expect(before.count).toEqual({ green: 4, taking: 17, notRead: 0, noRun: 4 });
-        expect(before.rows.legal?.status).toBe("merged · not read yet");
-
-        wholeSweep(f, minutes(3.5));
-        expect(h.view().rows.legal?.status).toBe("merged · not read yet");
-
-        recordMerge(f, LEGAL, merged77e.legal, new Date(minutes(sent)).toISOString());
-        recordMain(f, LEGAL, merged77e.legal, "in_progress");
-        wholeSweep(f, minutes(3));
-        expect(h.view().count).toMatchObject({ green: 4 });
-
-        recordMain(f, LEGAL, merged77e.legal, "completed", "success");
-        wholeSweep(f, minutes(2));
-        const kept = h.view();
-        expect(kept.count).toMatchObject({ green: 5, taking: 17, notRead: 0, noRun: 4 });
-        recordMain(f, LEGAL, merged77e.legal, "completed", "failure");
-        expect(h.view()).toBe(kept);
-      }),
-  );
-
-  it("keeps no view of a closed rollout before a sweep that began after its send ended", () =>
-    rollout((h, f) => {
-      const id = h.startMerge();
-      h.sending(id, "legal", minutes(6));
-      end(h, id, 5);
-      wholeSweep(f, minutes(4));
-      const under = h.view();
-      h.merged(id, "legal", minutes(3), "sent");
-      const sent = h.view();
-      expect(sent).not.toBe(under);
-      expect(h.view()).not.toBe(sent);
-      wholeSweep(f, minutes(2));
-      const kept = h.view();
-      expect(h.view()).toBe(kept);
-    }));
-
-  it.each<[string, Partial<RunFact>]>([
-    ["is running", { status: "in_progress" }],
-    ["passed and its repair was not read", { conclusion: "success" }],
-  ])("keeps a merge's failed run only once no newer run on main %s", (_name, newer) =>
-    rollout((h, f) => {
-      const id = h.startMerge();
-      h.merged(id, "legal", minutes(9));
-      end(h, id, 8);
-      recordMerge(f, LEGAL, merged77e.legal, new Date(minutes(9)).toISOString());
-      const run = {
-        ...recordMain(f, LEGAL, merged77e.legal, "completed", "failure"),
-        name: "Validation",
-        path: ".github/workflows/validate.yml",
-        createdAt: new Date(minutes(9)).toISOString(),
-        updatedAt: new Date(minutes(7)).toISOString(),
-      };
-      const later = {
-        ...run,
-        id: 124,
-        sha: "a".repeat(40),
-        createdAt: new Date(minutes(6)).toISOString(),
-        updatedAt: new Date(minutes(4)).toISOString(),
-      };
-      const { main } = required(f.facts.runs.data?.[LEGAL]);
-      main.splice(0, main.length, { ...later, ...newer }, run);
-      wholeSweep(f, minutes(3));
-      const early = h.view();
-      main.splice(0, 1, later);
-      const kept = h.view();
-      expect(kept).not.toBe(early);
-      expect(h.view()).toBe(kept);
-    }),
-  );
 
   it("says legal's approval no longer holds only when one that counted stood before Start", () => {
     const legal = "Azure/osdu-spi-legal";
