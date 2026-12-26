@@ -76,6 +76,7 @@ export * from "./attention.js";
 
 export * from "./model/substate.js";
 export * from "./model/campaigns.js";
+export { CASCADE_MONITOR } from "./model/cascade-monitor.js";
 export * from "./readings/index.js";
 
 export * from "./readings/security.js";

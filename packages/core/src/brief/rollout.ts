@@ -8,6 +8,7 @@ import { PATH_FILTER_GRACE_MS } from "../model/settled.js";
 import { SINGLETON_REASON } from "../model/template-proof.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
+import { updatesInPlace } from "./upstream.js";
 
 export type RolloutForkState =
   | "merged"
@@ -125,7 +126,7 @@ export function planText(r: RolloutModel): string {
 
 // Whether the next upstream sync does anything a rollout should know about.
 export function upstreamSays(r: RolloutModel): boolean {
-  return r.schedule.upstreamForks > 0 || r.schedule.upstreamHalts.length > 0;
+  return r.schedule.upstreamForks > 0 || !!r.schedule.upstreamUpdates || r.schedule.upstreamHalts.length > 0;
 }
 
 // "12 PRs", "up to 12 PRs" or "no PR", and the forks that halt instead.
@@ -145,7 +146,7 @@ export function watchText(r: RolloutModel, now: Date, context?: Pick<CoreContext
   const up = stamp(r.schedule.upstream, now, context);
   if (up && upstreamSays(r)) {
     out.push(
-      `Upstream sync at ${up} opens ${upstreamPrs(r)}${r.borrows && r.schedule.upstreamForks > 0 ? " that share these lanes" : ""}.`,
+      `Upstream sync at ${up} opens ${upstreamPrs(r)}${r.borrows && r.schedule.upstreamForks > 0 ? " that share these lanes" : ""}.${r.schedule.upstreamUpdates ? ` ${updatesInPlace(r.schedule.upstreamUpdates)}` : ""}`,
     );
   }
   const tmpl = stamp(r.schedule.template, now, context);
@@ -644,7 +645,7 @@ export function rolloutWords(r: RolloutModel, now: Date, context?: Pick<CoreCont
     : "no PR borrows a deploy lane";
   const reach = r.consequences.length > 0 ? names(r.consequences) : "files the forks sync";
   if (r.phase === "ready") {
-    const one = r.from && r.forks.every((f) => !f.unread);
+    const one = r.forks.every((f) => !f.unread && f.position && f.position.marker === r.from?.sha);
     return {
       ...base,
       title: `${plural(r.reaching, "change")} on main ${r.reaching === 1 ? "reaches" : "reach"} all ${r.total} forks`,

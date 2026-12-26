@@ -15,6 +15,7 @@ import type {
 } from "../src/facts";
 import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
+import { branchObject, mergeRequestListObject } from "../src/upstream/branch";
 import { classifyUpstream } from "../src/upstream/classify";
 import { upstreamPlace } from "../src/upstream/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
@@ -1044,6 +1045,22 @@ describe("Open upstream", () => {
       "the list failed, rows held",
       "file",
       [list(FAILED)],
+      `
+      0 blocked, 0 to do, 0 queued
+      Open upstream
+        ~ Merge requests not read 00:20
+        ~ mr:osdu/platform/system/file!767 | Fix null dataset metadata responses | merge status not read | 1 open, 1 to upgrade | △ file's merge status
+        ~ open:draft | drafts | 2 open
+        ~   !762 !736
+    `,
+    ],
+    [
+      "the list failed, rows held, on an upstream whose branch is main",
+      "file",
+      [
+        read("upstream", BRANCH, { object: branchObject("main") }),
+        list({ ...FAILED, object: mergeRequestListObject("main") }),
+      ],
       `
       0 blocked, 0 to do, 0 queued
       Open upstream

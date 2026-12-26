@@ -192,9 +192,11 @@ describe("Today place rows (PS-03, PS-19)", () => {
       const input = busyInput();
       input.facts[area] = {};
       const snapshot = projectWatch({ ...input, reads: { ...input.reads, [area]: [] } });
-      const value = readingOf(snapshot, "line")?.tiles[0].value;
-      if (area === "github") expect(value).toBe("not read yet");
-      else expect(value).toMatch(/^At least \d+ of 13$/);
+      const [line, lanes] = readingOf(snapshot, "line")?.tiles ?? [];
+      if (area === "github") {
+        expect(line?.value).toBe("not read yet");
+        expect(lanes).toMatchObject({ label: "Lanes", value: "not read yet" });
+      } else expect(line?.value).toMatch(/^At least \d+ of 13$/);
     });
   }
 
@@ -225,6 +227,19 @@ describe("Today place rows (PS-03, PS-19)", () => {
       expect(readingOf(snapshot, "line")?.tiles[0].value).toMatch(/^At least \d+ of 13$/);
     });
   }
+
+  it("counts the failed lanes of the forks that were read, and names how many were not", () => {
+    const five = readingOf(projectWatch(unreadForksInput()), "line");
+    expect(five?.tiles[1]).toMatchObject({ label: "Lanes", value: "At least 0" });
+    expect(five?.qualifier).toBe("5 forks' repository stations not read yet.");
+    const input = busyInput();
+    const repo = input.context.fleet.forks.find(({ id }) => id === "storage")?.repo;
+    if (!repo || !input.facts.github.data?.repos[repo]) throw new Error("Fixture lacks storage");
+    delete input.facts.github.data.repos[repo];
+    const one = readingOf(projectWatch(input), "line");
+    expect(one?.tiles[1]).toMatchObject({ label: "Lanes", value: "At least 0" });
+    expect(one?.qualifier).toBe("1 fork's repository stations not read yet.");
+  });
 
   it("counts Engineering over the whole fleet, including unread forks", () => {
     const snapshot = projectWatch(unreadForksInput());

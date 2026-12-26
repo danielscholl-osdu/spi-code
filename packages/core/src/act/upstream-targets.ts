@@ -3,6 +3,7 @@
 
 import { CASCADE_WORKFLOW, SYNC_UPSTREAM_WORKFLOW } from "../config.js";
 import type { CoreContext } from "../context.js";
+import { CASCADE_MONITOR } from "../model/cascade-monitor.js";
 import type { LaneLoad } from "../model/lanes.js";
 import type { UpFork, UpstreamModel } from "../model/upstream.js";
 import { names, plural, stamp } from "../util.js";
@@ -149,7 +150,7 @@ export function startAction(
       pending: `Starting ${n}…`,
       title: `Start · merge ${plural(n, "sync PR")} and dispatch the cascade`,
       detail: [
-        `Merges ${names(forks.map((f) => `${f.service} #${f.syncPr?.number}`))} into fork_upstream with a merge commit, then dispatches Cascade Integration with each tracking issue at once instead of waiting up to 6 hours for the monitor.`,
+        `Merges ${names(forks.map((f) => `${f.service} #${f.syncPr?.number}`))} into fork_upstream with a merge commit, then dispatches Cascade Integration with each tracking issue at once instead of waiting for the ${CASCADE_MONITOR.every} monitor.`,
         "The cascade merges main and upstream into fork_integration and builds core and azure on GitHub runners. A green one opens a Sync to Main PR that borrows a lane, and its push to main borrows another.",
         ...laneText(u),
         ...orderText(u, forks),

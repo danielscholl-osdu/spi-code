@@ -12,6 +12,7 @@ import {
   upstreamView,
 } from "../brief/upstream.js";
 import type { CoreContext } from "../context.js";
+import { CASCADE_MONITOR } from "../model/cascade-monitor.js";
 import type { Model } from "../model/index.js";
 import type { Cell, CellTone } from "../model/rollout.js";
 import { planStep, UPSTREAM_PREFIX, type UpFork, type UpstreamModel } from "../model/upstream.js";
@@ -109,7 +110,7 @@ function stepsSection(voice: Voice): Section {
       {
         chip: { label: `you · ${voice.label}`, tone: "ok" },
         text: "Start",
-        trailing: `Merge the sync PR. ${actor(voice)} dispatches the cascade at once, no 6 hour wait.`,
+        trailing: `Merge the sync PR. ${actor(voice)} dispatches the cascade at once, no wait for the ${CASCADE_MONITOR.every} monitor.`,
       },
       {
         chip: { label: "automatic", tone: "neutral" },

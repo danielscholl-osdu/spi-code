@@ -22,8 +22,12 @@ import {
 import { classifyRolloutForks, rolloutTally } from "../src/brief/rollout";
 import { emptyFacts, type Facts } from "../src/facts";
 import { itemEvidence } from "../src/inspect/item-evidence";
+import { buildModel } from "../src/model/index";
 import { CLASS_VERB } from "../src/model/next";
+import { fixtureContext } from "./briefing-setup";
 import sweep1106 from "./fixtures/upstream-1106.json";
+import { job, merged, settled } from "./flow-states";
+import { FIXTURE_NOW, fixtureFacts } from "./harness";
 import { movingToJava } from "./java-moves";
 import {
   sweep1116Context as context,
@@ -853,6 +857,25 @@ describe("Today's situation lines", () => {
       cases.map(({ service }) => service).sort(),
     );
     expect(rolloutTally(classifyRolloutForks({ ...rollout, forks: [] }))).toEqual([]);
+  });
+
+  test("a stopped rollout's subject counts its forks, not its one row", () => {
+    const facts = settled(fixtureFacts());
+    const services = ["partition", "entitlements", "legal"];
+    for (const service of services)
+      merged(facts, service, { conclusion: "failure", jobs: [job([])] });
+    const stopped = buildModel(facts, FIXTURE_NOW, {}, fixtureContext);
+    const { focus, rest } = buildBriefing(
+      stopped,
+      { state: "clear", problems: [] },
+      FIXTURE_NOW,
+      fixtureContext,
+    );
+    const line = todayLines(stopped, [...focus, ...rest], FIXTURE_NOW, fixtureContext).find(
+      ({ members }) => members.some(({ id }) => id === "rollout"),
+    );
+    expect(line).toMatchObject({ section: "blocked", forks: services, subject: "3 forks" });
+    expect(line?.members).toHaveLength(1);
   });
 
   test("a rollout can owe review and dispatch at once, while checking forks leave Yours", () => {

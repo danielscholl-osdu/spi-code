@@ -83,6 +83,11 @@ export function laneLoad(input: {
   return { ...laneCap(context), inflight, claims, ...(unread ? { unread } : {}) };
 }
 
+/** Why no lane is free for a press: they are full, or not read, which says nothing about room. */
+export function laneWait(load: Pick<LaneLoad, "unread">): string {
+  return load.unread ? `lanes unknown until ${load.unread} are read` : "waits for a lane";
+}
+
 // How many more forks a press may start, once every running cascade has taken the lane its
 // Sync to Main will borrow.
 export function laneRoom(load: LaneLoad): number {

@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { CASCADE_MONITOR } from "@spi-code/core";
 import type { Scope } from "../../scopes/registry.js";
 
 export type ScopeKind = Scope["kind"];
@@ -118,7 +119,7 @@ const GUIDES: readonly Guide[] = [
         "2. On fork_integration, merge origin/main first, then origin/fork_upstream. Skipping main lets the upstream merge delete a file the fork owns without a conflict.",
         "3. A modify/delete conflict on a file the filter now strips, such as README.md or NOTICE, is expected once after that filter change. Keep the fork's copy. It does not recur.",
         "4. Push fork_integration, then close the conflict issue before any retry: an open one still reads as busy.",
-        "5. Retry by dispatching Cascade Integration with the tracking issue's number. Removing human-required from a tracking issue that still carries cascade-failed lets the hourly Cascade Monitor retry instead.",
+        `5. Retry by dispatching Cascade Integration with the tracking issue's number. Removing human-required from a tracking issue that still carries cascade-failed lets the ${CASCADE_MONITOR.every} Cascade Monitor retry instead.`,
       ].join("\n"),
       "An open Sync to Main PR that needs a newer upstream fix cannot receive it, because that open pull request holds the cascade. Close it, dispatch Integration Branch Cleanup to reset fork_integration, merge the waiting sync pull request into fork_upstream, then run the cascade. The new Sync to Main PR carries both changes.",
       'A Sync to Main PR that is approved but does not merge: look for "Could not arm auto-merge" in the Cascade Integration log. The repository\'s auto-merge setting is off, and the weekly Settings Apply turns it back on.',

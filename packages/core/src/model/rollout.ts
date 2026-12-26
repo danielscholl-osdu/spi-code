@@ -22,6 +22,7 @@ import type { LineModel } from "./lines.js";
 import type { NextSyncState } from "./next-sync.js";
 import type { RadarModel } from "./radar.js";
 import { nextFire, toCrons } from "./schedule.js";
+import type { UpstreamModel } from "./upstream.js";
 import {
   carriesTemplateTarget,
   type Consequence,
@@ -212,8 +213,10 @@ export interface RolloutModel {
   schedule: {
     upstream?: string;
     // Forks whose next upstream sync opens a PR; `upstreamMaybe` of them carry only filtered paths
-    // and may open none, and `upstreamHalts` open a sync-failed issue instead.
+    // and may open none, `upstreamUpdates` update the one they have open, and `upstreamHalts` open a
+    // sync-failed issue instead.
     upstreamForks: number;
+    upstreamUpdates?: number;
     upstreamMaybe: number;
     upstreamHalts: string[];
     template?: string;
@@ -357,7 +360,9 @@ function reviewCell(row: TemplateRow): Cell {
 export function upstreamOpens(
   queued: readonly LineModel[],
   radar: RadarModel | undefined,
-): { upstreamForks: number; upstreamMaybe: number; upstreamHalts: string[] } {
+  // The Upstream model's own answer to which forks the next run opens a PR on, and which it updates.
+  next: Pick<UpstreamModel["schedule"], "opens" | "updates">,
+): Pick<RolloutModel["schedule"], "upstreamForks" | "upstreamUpdates" | "upstreamMaybe" | "upstreamHalts"> {
   const halts: string[] = [];
   let forks = 0;
   let maybe = 0;
@@ -367,11 +372,13 @@ export function upstreamOpens(
       halts.push(l.fork.id);
       continue;
     }
+    if (!next.opens.includes(l.fork.id)) continue;
     forks++;
     const queuedOnly = svc?.certain ?? [];
     if (queuedOnly.length > 0 && queuedOnly.every((v) => v.bucket === "Filtered")) maybe++;
   }
-  return { upstreamForks: forks, upstreamMaybe: maybe, upstreamHalts: halts };
+  const updates = next.updates.filter((service) => !halts.includes(service)).length;
+  return { upstreamForks: forks, ...(updates ? { upstreamUpdates: updates } : {}), upstreamMaybe: maybe, upstreamHalts: halts };
 }
 
 // Each change past the oldest fork position, with what it reaches in a fork.
@@ -440,6 +447,7 @@ export function buildRollout(input: {
   held?: string;
   heldSince?: string;
   radar?: RadarModel;
+  upstream: Pick<UpstreamModel["schedule"], "opens" | "updates">;
   // The stops the last sweep proved, by fork repository.
   stops?: Record<string, StopRecord>;
   // The campaign start the last sweep kept for a wave still unsettled when its stops cleared.
@@ -1107,7 +1115,7 @@ export function buildRollout(input: {
       .map((f) => f.service),
     schedule: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
-      ...upstreamOpens(lines.filter(sync), input.radar),
+      ...upstreamOpens(lines.filter(sync), input.radar, input.upstream),
       ...(t.nextSync ? { template: t.nextSync } : {}),
       templateOpens:
         t.nextSyncProjection?.opens ??

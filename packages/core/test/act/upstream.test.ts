@@ -9,9 +9,11 @@ import { type ActionItem, bindingSchema, commandText } from "../../src/act/verbs
 import { builtInFleet, fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import type { Facts } from "../../src/facts.js";
+import { inspectUpstreamPlan } from "../../src/inspect/upstream-plan.js";
 import { buildModel, type Model } from "../../src/model/index.js";
 import { parseRollout } from "../../src/rollout.js";
 import {
+  cascading,
   envHeld,
   heldFacts,
   pausedFacts,
@@ -197,11 +199,51 @@ describe("upstream reason sources", () => {
     expect(paused.label).toMatch(/^Paused · /);
   });
 
-  test("a lane wait names the unread lane", () => {
-    const m = modelOf(waveFacts());
-    const unread = { ...m.lanes, unread: "fork workflow runs" };
-    const own = forkActions(m.upstream, fork(m, "file"), { ...opts(m), load: unread }).primary;
-    expect(own.reason).toBe("lanes unknown until fork workflow runs are read");
+  test("a lane wait names the unread lane on Start, Dispatch and Re-run", () => {
+    const f = stoppedFacts();
+    cascading(f, "workflow");
+    const workflow = "Azure/osdu-spi-workflow";
+    const runs = f.runs.data?.[workflow];
+    const tracking = f.github.data?.repos[workflow]?.issues.find((i) =>
+      i.labels.includes("cascade-active"),
+    );
+    if (!runs || !tracking) throw new Error("fixture has a workflow cascade");
+    runs.cascade = [];
+    tracking.labels = ["upstream-sync"];
+    const m = modelOf(f);
+    const reasons = (unread?: string) =>
+      ["file", "workflow", "storage"].map((service) => {
+        const load = { ...m.lanes, cap: 0, ...(unread ? { unread } : {}) };
+        const { label, reason } = forkActions(m.upstream, fork(m, service), {
+          ...opts(m),
+          load,
+        }).primary;
+        return [label, reason];
+      });
+    for (const [why, unread] of [
+      ["waits for a lane"],
+      ["lanes unknown until fork workflow runs are read", "fork workflow runs"],
+    ] as const)
+      expect(reasons(unread)).toEqual([
+        [`Start · ${why}`, why],
+        [`Dispatch cascade · ${why}`, why],
+        [`Re-run the cascade · ${why}`, why],
+      ]);
+  });
+
+  test("the plan says the lanes are unknown, not full, until the runs are read", () => {
+    const f = waveFacts();
+    for (const pr of f.github.data?.repos["Azure/osdu-spi-schema"]?.prs ?? [])
+      pr.reviewDecision = "APPROVED";
+    f.runs = {};
+    const m = modelOf(f);
+    const why = "lanes unknown until fork workflow runs are read";
+    const { primary, secondary } = planActions(m.upstream, opts(m));
+    expect(primary).toMatchObject({ label: `Nothing to press yet · ${why}`, reason: why });
+    expect(secondary[0]).toMatchObject({ label: `Start file · ${why}`, reason: why });
+    const plan = JSON.stringify(inspectUpstreamPlan(m, UPSTREAM_NOW));
+    expect(plan).toContain("Lanes unknown until fork workflow runs are read: file is ready");
+    expect(plan).not.toMatch(/waits? for a lane/i);
   });
 
   test("a scope block leaves existing waits their own reason", () => {

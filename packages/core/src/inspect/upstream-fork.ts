@@ -4,6 +4,7 @@
 import { forkActions } from "../act/upstream.js";
 import { carriesText, LINE_COLUMNS, tag } from "../brief/upstream.js";
 import type { CoreContext } from "../context.js";
+import { CASCADE_MONITOR } from "../model/cascade-monitor.js";
 import type { Model } from "../model/index.js";
 import type { Cell } from "../model/rollout.js";
 import {
@@ -104,7 +105,7 @@ function forkNext(u: UpstreamModel, f: UpFork, voice: Voice): { title: string; w
     case "dispatch":
       return {
         title: "Dispatch the cascade",
-        why: "The sync PR merged and no cascade ran. The monitor would dispatch it within 6 hours; this runs it now.",
+        why: `The sync PR merged and no cascade ran. The ${CASCADE_MONITOR.every} monitor would dispatch it; this runs it now.`,
       };
     case "rerun":
       return f.wait

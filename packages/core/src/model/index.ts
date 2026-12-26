@@ -225,6 +225,16 @@ export function buildModel(
     pressed: opts.pressed,
     borrows,
   }, context);
+  const upstream = buildUpstream({
+    lines,
+    radar,
+    runs: facts.runs.data,
+    ...(facts.radar.data ? { queued: facts.radar.data.services } : {}),
+    lanes,
+    ordering: context.rollout?.ordering,
+    held: heldText(stack),
+    now,
+  });
   const rollout = buildRollout({
     template,
     lines,
@@ -241,6 +251,7 @@ export function buildModel(
         })()
       : {}),
     radar,
+    upstream: upstream.schedule,
     borrows,
     ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
     ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),
@@ -291,16 +302,6 @@ export function buildModel(
     : template.target
       ? verifiedForks(lines)
       : 0;
-  const upstream = buildUpstream({
-    lines,
-    radar,
-    runs: facts.runs.data,
-    ...(facts.radar.data ? { queued: facts.radar.data.services } : {}),
-    lanes,
-    ordering: context.rollout?.ordering,
-    held: heldText(stack),
-    now,
-  });
   const campaigns = toolchainCampaigns(radar);
   for (const line of lines) {
     const shared = new Set(

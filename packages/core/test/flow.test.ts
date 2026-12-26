@@ -3,13 +3,12 @@
 
 import { afterEach, describe, expect, test } from "vitest";
 import { buildBriefing } from "../src/brief/index";
-import { nextWhy, upstreamPrs, watchText } from "../src/brief/rollout";
+import { nextWhy, rolloutWords, upstreamPrs, watchText } from "../src/brief/rollout";
 import { createContext } from "../src/context";
 import type { Facts } from "../src/facts";
 import { buildModel } from "../src/model/index";
 import { upstreamOpens } from "../src/model/rollout";
 import { parseRollout } from "../src/rollout";
-import { plural } from "../src/util";
 import { RIB_VOICE } from "../src/voice";
 import { fixtureContext } from "./briefing-setup";
 import {
@@ -165,7 +164,8 @@ describe("the words around a rollout", () => {
         legal: { state: "clean" as const, queued: 1, mrs: 1, certain, possible },
       },
     });
-    expect(upstreamOpens([line], radar([filtered], [shared]))).toEqual({
+    const next = { opens: ["legal"], updates: [] };
+    expect(upstreamOpens([line], radar([filtered], [shared]), next)).toEqual({
       upstreamForks: 1,
       upstreamMaybe: 1,
       upstreamHalts: [],
@@ -184,10 +184,14 @@ describe("the words around a rollout", () => {
   });
 
   test("the upstream sync counts only the forks it opens a PR on", () => {
-    const recorded = buildModel(readyFacts(), FIXTURE_NOW, {}, context).rollout;
-    expect(recorded?.schedule).toMatchObject({ upstreamHalts: ["entitlements"] });
-    expect(upstreamPrs(recorded as NonNullable<typeof recorded>)).toBe(
-      `${plural(recorded?.schedule.upstreamForks ?? 0, "PR")} (entitlements halts instead)`,
+    const open = buildModel(readyFacts(), FIXTURE_NOW, {}, context);
+    const line = open.lines.find(({ fork }) => fork.id === "legal");
+    expect([line?.syncPr?.pr.number, line?.upstream?.lag]).toEqual([31, 4]);
+    expect(open.upstream.schedule).toMatchObject({ opens: [], updates: ["legal"] });
+    const recorded = open.rollout as NonNullable<typeof open.rollout>;
+    expect(upstreamPrs(recorded)).toBe("no PR (entitlements halts instead)");
+    expect(watchText(recorded, FIXTURE_NOW)).toMatch(
+      /^Upstream sync at 10-13 00:00 opens no PR \(entitlements halts instead\)\. 1 prepared PR updates in place\. /,
     );
     const facts = readyFacts();
     const legal = facts.github.data?.repos["Azure/osdu-spi-legal"];
@@ -204,6 +208,21 @@ describe("the words around a rollout", () => {
     const b = buildBriefing(m, { state: "clear", problems: [] }, FIXTURE_NOW, context);
     const evidence = b.focus.find((f) => f.id === "rollout")?.evidence.map((e) => e.label);
     expect(evidence?.slice(0, 2)).toEqual(["main c0de000", "forks on ea9a2e1"]);
+  });
+
+  test("a Ready rollout names the oldest commit unless every fork runs it", () => {
+    const cause = (f: Facts) => {
+      const { rollout } = buildModel(f, FIXTURE_NOW, {}, context);
+      expect(rollout?.phase).toBe("ready");
+      return rollout && rolloutWords(rollout, FIXTURE_NOW).cause;
+    };
+    const facts = readyFacts();
+    expect(cause(facts)).toContain("past what the oldest fork runs (ea9a2e1)");
+    const repos = Object.values(facts.github.data?.repos ?? {}).filter(({ marker }) => marker);
+    const oldest = repos.find(({ marker }) => marker?.startsWith("ea9a2e1"))?.marker;
+    expect(new Set(repos.map(({ marker }) => marker)).size).toBeGreaterThan(1);
+    for (const repo of repos) repo.marker = oldest;
+    expect(cause(facts)).toContain("past what every fork runs (ea9a2e1)");
   });
 
   test("a fork whose name ends in s takes a bare apostrophe", () => {

@@ -5,7 +5,9 @@ import type { AttentionTier } from "../attention.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { Facts } from "../facts.js";
 import type { Model } from "../model/index.js";
+import { inFlightReadFresh } from "../model/read-freshness.js";
 import { stationSubstateOf } from "../model/substate.js";
+import { plural, whose } from "../util.js";
 import { type PlaceReading, placeReading, type ReadingItem } from "./index.js";
 
 interface ProgramItem extends ReadingItem {
@@ -37,10 +39,14 @@ export function programReading<T extends ProgramItem>(input: ProgramReadingInput
     stationSubstateOf(station, line, facts) === "waiting-on-person",
   )).map((line) => line.fork.id);
   const unread = model.lines.filter((line) => !line.repoRead).length;
+  const history = new Map(model.forkDeployments.map(({ fork, read }) => [fork, read]));
+  const lanesHeld = model.lines.filter(({ fork }) => (history.get(fork.id) ?? "unread") !== "unread");
+  const lanesWhole = lanesHeld.length === model.lines.length &&
+    lanesHeld.every(({ fork }) => inFlightReadFresh("github", fork.repo, facts, input.reads));
   const services = new Set(model.lines.map((line) => line.fork.id));
   const own = items.filter((item) => item.id === "stack:lanes" || item.id.startsWith("lane-deploy:") ||
     (services.has(item.scope) && item.cls !== "SECURITY" && !item.id.startsWith("radar:") && !item.id.startsWith("template-pr:")));
-  const incomplete = unread > 0 || (["github", "runs", "approvals", "lifecycle", "details", "upstream", "radar", "template"] as const)
+  const incomplete = unread > 0 || !lanesWhole || (["github", "runs", "approvals", "lifecycle", "details", "upstream", "radar", "template"] as const)
     .some((area) => !facts[area].data || facts[area].error || !input.reads[area]?.length ||
       input.reads[area]?.some((read) => read.failure !== undefined || read.completeness.kind === "cut")) || model.lines.some((line) => !line.runsRead);
   const asking = own.filter((item) => item.attention === "interrupt" || item.attention === "surface");
@@ -59,10 +65,10 @@ export function programReading<T extends ProgramItem>(input: ProgramReadingInput
   return placeReading({
     membership: true,
     headline,
-    ...(unread ? { qualifier: `${unread} forks' repository stations not read yet.` } : {}),
+    ...(unread ? { qualifier: `${whose(plural(unread, "fork"))} repository stations not read yet.` } : {}),
     tiles: [
       { label: "Line", value: unread === model.lines.length ? "not read yet" : `${incomplete ? "At least " : ""}${stoppedForks} of ${model.lines.length}`, counts: "forks stopped" },
-      { label: "Lanes", value: String(lanes.length), counts: "failed fork lanes" },
+      { label: "Lanes", value: lanesHeld.length === 0 ? "not read yet" : `${lanesWhole ? "" : "At least "}${lanes.length}`, counts: "failed fork lanes" },
       { label: "Read", value: `${model.lines.length - unread} of ${model.lines.length}`, counts: "fork repositories read" },
     ],
     groups: [{ group: "On the line", items: own }],
