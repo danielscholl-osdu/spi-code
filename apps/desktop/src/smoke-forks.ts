@@ -81,6 +81,11 @@ function stickyFaults(
   });
 }
 
+/** Every body row is one fork's own, none twice. */
+const ONE_ROW_A_FORK = `(rows => rows.every(row => row.dataset.fork) &&
+  new Set(rows.map(row => row.dataset.fork)).size === rows.length)(
+  [...document.querySelectorAll(".forks-scroll tbody tr")])`;
+
 async function captureStickyForks(
   { window, output, rendered }: Pick<TodayCaptureContext, "window" | "output" | "rendered">,
   theme: string,
@@ -140,9 +145,7 @@ async function captureStickyForks(
     );
     await rendered(`${target}.querySelector(".row-card[data-pinned][data-shown]")`);
     assert.equal(
-      await window.webContents.executeJavaScript(
-        `[...document.querySelectorAll(".forks-scroll tbody tr")].every(row => row.dataset.fork)`,
-      ),
+      await window.webContents.executeJavaScript(ONE_ROW_A_FORK),
       true,
       "a fork's pinned card opens no row under it",
     );
@@ -230,6 +233,21 @@ export async function captureForks(
       await window.webContents.executeJavaScript(rows('tbody[data-fork-group="quiet"]')),
       quiet,
       "the quiet forks go last, each on its own row",
+    );
+    assert.equal(
+      await window.webContents.executeJavaScript(ONE_ROW_A_FORK),
+      true,
+      "every Forks row belongs to one fork",
+    );
+    assert.deepEqual(
+      await window.webContents.executeJavaScript(
+        `[...document.querySelectorAll('[data-section="forks"] :is(button, summary, [role=button], [aria-expanded])')]
+          .filter(control => !control.closest("tr[data-fork]") ||
+            (control.matches("summary, [aria-expanded]") && !control.matches(".row-card-trigger")))
+          .map(control => control.outerHTML)`,
+      ),
+      [],
+      "the Forks sheet has no fold control",
     );
     const spans = await window.webContents.executeJavaScript(`(() => {
       const frame = document.querySelector(".today-frame");
