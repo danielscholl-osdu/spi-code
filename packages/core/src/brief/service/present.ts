@@ -7,7 +7,7 @@ import type { FormingEntry } from "../../model/releases.js";
 import { SUMMARY_JOB } from "../../model/rerun-rule.js";
 import { plainText } from "../../readings/index.js";
 import { gateOf } from "../pr-gate.js";
-import type { ServiceRow, ServiceSection } from "./contract.js";
+import type { ServiceRow, ServiceSection } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
 
 type State = NonNullable<ServiceRow["states"]>[number];

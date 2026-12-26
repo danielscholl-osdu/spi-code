@@ -1,9 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow, ServiceView } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import type { TodayLine } from "../src/brief/lines";
-import type { ServiceRow, ServiceView } from "../src/brief/service/contract";
 import type {
   ClosedIssueFact,
   Facts,

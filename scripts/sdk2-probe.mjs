@@ -35,8 +35,7 @@ import { askingPermission } from "../packages/host/dist/threads/permissions.js";
 /** @typedef {{ root: string, paths: Record<FixturePath, string>, base: Launch, token: string, policy: Payload, workspace: import("../packages/host/dist/copilot/sandbox.js").SandboxWorkspace, authEnv: NodeJS.ProcessEnv }} Fixtures */
 /** @typedef {Fixtures & {client: CopilotClient, systemTarget: string, mxcNode?: string | undefined, outboundUrl?: string | undefined}} Context */
 /** @typedef {{mode?: "empty" | "coding-agent", home?: string, path?: string, cwd?: string, baseDirectory?: string, canary?: boolean}} LaunchOverrides */
-/** @typedef {"session_flag" | "user_enabled"} ClaimedSource */
-/** @typedef {{policy?: Payload | null, sandboxSource?: ClaimedSource, resumeId?: string, github?: Payload, discover?: boolean, model?: string, extra?: Payload, permissionRequests?: Payload[]}} SessionOverrides */
+/** @typedef {{policy?: Payload | null, resumeId?: string, github?: Payload, discover?: boolean, model?: string, extra?: Payload, permissionRequests?: Payload[]}} SessionOverrides */
 /** @typedef {{kind: string, matchesId: boolean, approved: boolean, bypassRequested: boolean}} Approval */
 /** @typedef {{type: string, data?: Payload}} RuntimeEvent */
 /** @typedef {{at: number, event: RuntimeEvent}} Observation */
@@ -323,7 +322,6 @@ async function sessionFor(
   tools,
   {
     policy = ctx.policy,
-    sandboxSource,
     resumeId,
     github = { token: ctx.token },
     discover = false,
@@ -350,7 +348,6 @@ async function sessionFor(
     github,
     permissions: {
       ...(policy === null ? {} : { sandbox: policy }),
-      ...(sandboxSource ? { sandboxSource } : {}),
       /** @param {Payload} request */
       onRequest(request) {
         if (request.kind === "shell") permissionRequests?.push(snapshot(request));
@@ -1150,258 +1147,6 @@ async function observeControl(operation) {
 }
 
 /**
- * @param {CopilotClient} client
- * @param {SessionOverrides} options
- * @param {Context} ctx
- * @param {boolean} forwardSource
- */
-async function openSource(client, options, ctx, forwardSource = false) {
-  const connection = Reflect.get(client, "connection");
-  const send = connection.sendRequest;
-  const method = options.resumeId ? "session.resume" : "session.create";
-  /** @type {Payload} */
-  const wire = { method };
-  connection.sendRequest = (
-    /** @type {string} */ name,
-    /** @type {Payload} */ params,
-    /** @type {unknown[]} */ ...rest
-  ) => {
-    if (name !== method) return send.call(connection, name, params, ...rest);
-    wire.sdkSource = params.permissions?.sandboxSource ?? null;
-    wire.sentSource = forwardSource ? options.sandboxSource : wire.sdkSource;
-    wire.sentPolicy = params.permissions?.sandbox !== undefined;
-    return send.call(
-      connection,
-      name,
-      forwardSource
-        ? { ...params, permissions: { ...params.permissions, sandboxSource: wire.sentSource } }
-        : params,
-      ...rest,
-    );
-  };
-  try {
-    const reply = await attempt(
-      () => withSession(client, ctx, [], options, ({ session }) => session.rpc.sandbox.getState()),
-      method,
-    );
-    return { wire, reply };
-  } finally {
-    connection.sendRequest = send;
-  }
-}
-
-/**
- * @param {Context} ctx
- * @returns {Promise<Control>}
- */
-async function sourceControls(ctx) {
-  const omitted = await openSource(ctx.client, {}, ctx);
-  /** @type {ClaimedSource[]} */
-  const sources = ["session_flag", "user_enabled"];
-  /** @type {Payload} */
-  const claims = {};
-  for (const sandboxSource of sources) {
-    const sdkCreate = await openSource(ctx.client, { sandboxSource }, ctx);
-    const runtimeCreate = await openSource(ctx.client, { sandboxSource }, ctx, true);
-    const updates = await withSession(ctx.client, ctx, [], {}, async ({ session }) => {
-      const before = await session.rpc.sandbox.getState();
-      const sandbox = { ...ctx.policy, enabled: true, sandboxExtensions: false };
-      const claimed = await attempt(() =>
-        session.rpc.options.update({ permissions: { sandbox, sandboxSource } }),
-      );
-      const afterClaim = await session.rpc.sandbox.getState();
-      const unattributed = await attempt(() =>
-        session.rpc.options.update({
-          permissions: { sandbox: { ...sandbox, sandboxExtensions: true } },
-        }),
-      );
-      const afterOmission = await session.rpc.sandbox.getState();
-      const restored = await attempt(() =>
-        session.rpc.options.update({ permissions: { sandbox, sandboxSource } }),
-      );
-      const beforeResume = await session.rpc.sandbox.getState();
-      const persisted = await attempt(() =>
-        session.rpc.history.importConversation({
-          events: [{ type: "user.message", data: { content: "Synthetic source resume control." } }],
-        }),
-      );
-      return {
-        before,
-        claimed,
-        afterClaim,
-        unattributed,
-        afterOmission,
-        restored,
-        beforeResume,
-        persisted,
-        resumeId: session.sessionId,
-      };
-    });
-
-    const cold = clientFor(ctx);
-    try {
-      await bounded(cold.start(), 15_000, "source resume startup");
-      const resumeId = updates.resumeId;
-      const withoutSource = await openSource(cold, { resumeId }, ctx);
-      const withSource = await openSource(cold, { resumeId, sandboxSource }, ctx, true);
-      const withoutPolicy = await openSource(cold, { resumeId, policy: null }, ctx);
-      claims[sandboxSource] = {
-        sdkCreate,
-        runtimeCreate,
-        updates,
-        withoutSource,
-        withSource,
-        withoutPolicy,
-      };
-    } finally {
-      await attempt(() => cold.forceStop(), "source resume stop", 5000);
-    }
-  }
-  return {
-    result:
-      Object.values(claims).every(
-        ({ sdkCreate, runtimeCreate, updates, withoutSource, withSource, withoutPolicy }) =>
-          sdkCreate.reply.value &&
-          runtimeCreate.reply.value &&
-          updates.claimed.value &&
-          updates.unattributed.value &&
-          updates.restored.value &&
-          updates.persisted.value !== undefined &&
-          withoutSource.reply.value &&
-          withSource.reply.value &&
-          withoutPolicy.reply.value,
-      ) && omitted.reply.value
-        ? "passed"
-        : "not observed",
-    control: { omitted },
-    evidence: claims,
-  };
-}
-
-/**
- * @param {Context} ctx
- * @param {CopilotClient} client
- * @param {string} workingDirectory
- * @param {Payload} hostPolicy
- */
-async function settingsSessions(ctx, client, workingDirectory, hostPolicy) {
-  /** @type {Payload} */
-  const evidence = {};
-  for (const discover of [false, true]) {
-    const extra = {
-      workingDirectory,
-      ...(discover ? { filesystem: { trustWorkingDirectory: "session" } } : {}),
-    };
-    const open = (/** @type {Payload | null} */ policy) =>
-      attempt(() =>
-        withSession(client, ctx, [], { policy, discover, extra }, ({ session }) =>
-          session.rpc.sandbox.getState(),
-        ),
-      );
-    evidence[discover ? "discoveryOn" : "discoveryOff"] = {
-      noHostPolicy: await open(null),
-      conflictingHostPolicy: await open(hostPolicy),
-    };
-  }
-  return evidence;
-}
-
-/**
- * @param {Context} ctx
- * @returns {Promise<Control>}
- */
-async function settingsControls(ctx) {
-  const settings = Reflect.get(ctx.client, "internalRpc").user.settings;
-  const paths = await settings.getPaths({ repoRoot: ctx.paths.clone });
-  const governance = await settings.listGovernanceKeys();
-  const before = await withSession(ctx.client, ctx, [], { policy: null }, ({ session }) =>
-    session.rpc.sandbox.getState(),
-  );
-  if (paths.userSettings !== join(ctx.base.baseDirectory, "settings.json"))
-    throw new Error("The runtime's documented settings file is outside the probe base directory");
-  /** @type {Payload} */
-  const user = {};
-  for (const enabled of [true, false]) {
-    const sandbox = enabled ? ctx.policy : { enabled };
-    const validation = await settings.validate({ topKey: "sandbox", value: sandbox });
-    const hostPolicy = enabled ? { enabled: false } : ctx.policy;
-    /** @type {Payload} */
-    const modes = {};
-    for (const mode of /** @type {const} */ (["empty", "coding-agent"])) {
-      const baseDirectory = join(ctx.root, `settings-${mode}-${enabled}`);
-      await mkdir(baseDirectory);
-      const path = join(baseDirectory, "settings.json");
-      await writeFile(path, JSON.stringify({ sandbox }), { flag: "wx" });
-      const client = clientFor(ctx, { mode, baseDirectory });
-      try {
-        await bounded(client.start(), 15_000, "settings control startup");
-        const internal = Reflect.get(client, "internalRpc");
-        const stored = await internal.user.settings.loadWithWarning();
-        const resolved = await internal.sandbox.settings.load({
-          context: { configDir: baseDirectory, homeDirectory: ctx.base.env.HOME, environment: {} },
-        });
-        modes[mode] = {
-          path,
-          stored,
-          resolved,
-          sessions: await settingsSessions(ctx, client, ctx.paths.worktree, hostPolicy),
-        };
-      } finally {
-        await attempt(() => client.forceStop(), "settings control stop", 5000);
-      }
-    }
-    user[enabled ? "enabled" : "disabled"] = { sandbox, hostPolicy, validation, modes };
-  }
-
-  const repository = await observeControl(async () => {
-    const path = paths.repoSettings;
-    if (path !== join(ctx.paths.clone, ".github", "copilot", "settings.json"))
-      throw new Error(
-        "The runtime's documented repository settings path is outside the probe clone",
-      );
-    await mkdir(dirname(path), { recursive: true });
-    const written = { respectGitignore: false, sandbox: ctx.policy };
-    await writeFile(path, JSON.stringify(written), { flag: "wx" });
-    try {
-      const stored = await settings.loadRepo({ repoRoot: ctx.paths.clone });
-      const hostPolicy = { enabled: false };
-      const coding = clientFor(ctx, { mode: "coding-agent" });
-      try {
-        await bounded(coding.start(), 15_000, "repository settings control startup");
-        return {
-          result:
-            governance.repo.includes("sandbox") && stored.settings?.sandbox
-              ? "passed"
-              : "not observed",
-          control: { before, paths, governance, stored, written },
-          evidence: {
-            hostPolicy,
-            empty: await settingsSessions(ctx, ctx.client, ctx.paths.clone, hostPolicy),
-            codingAgent: await settingsSessions(ctx, coding, ctx.paths.clone, hostPolicy),
-          },
-        };
-      } finally {
-        await attempt(() => coding.forceStop(), "repository settings control stop", 5000);
-      }
-    } finally {
-      await rm(path);
-    }
-  });
-  const replies = Object.values(user).flatMap(({ modes }) =>
-    Object.values(/** @type {Payload} */ (modes)).flatMap(({ sessions }) =>
-      Object.values(/** @type {Payload} */ (sessions)).flatMap(
-        ({ noHostPolicy, conflictingHostPolicy }) => [noHostPolicy, conflictingHostPolicy],
-      ),
-    ),
-  );
-  return {
-    result: replies.every(({ value }) => value) ? "passed" : "not observed",
-    control: { before, paths },
-    evidence: { user, repository },
-  };
-}
-
-/**
  * @param {Handle} h
  */
 const stateEvents = (h) =>
@@ -1501,62 +1246,6 @@ async function refusedBypassControl(ctx) {
  * @param {Context} ctx
  * @returns {Promise<Control>}
  */
-async function sandboxRpcControls(ctx) {
-  return withSession(ctx.client, ctx, [], {}, async (h) => {
-    const rpc = h.session.rpc.sandbox;
-    const before = await rpc.getState();
-    const missingRequest = { requestId: randomUUID() };
-    const disable = await attempt(() => rpc.disableForSession(missingRequest));
-    const afterDisable = await rpc.getState();
-    const grant = await attempt(() => rpc.grantPathForRequest(missingRequest));
-    const afterGrant = await rpc.getState();
-    await delay(200);
-    const eventsBeforeReset = stateEvents(h);
-    const resetOff = await attempt(() =>
-      rpc.resetSessionChoices({
-        config: { enabled: false },
-        configSource: "user_disabled",
-      }),
-    );
-    const afterResetOff = await rpc.getState();
-    const resetOn = await attempt(() =>
-      rpc.resetSessionChoices({
-        config: ctx.policy,
-        configSource: "user_enabled",
-      }),
-    );
-    const afterResetOn = await rpc.getState();
-    await delay(200);
-    const events = stateEvents(h);
-    return {
-      result: resetOff.value && resetOn.value ? "passed" : "not observed",
-      control: {
-        methods: Object.keys(rpc),
-        before,
-        missingRequest,
-        reason:
-          "disableForSession and grantPathForRequest require a pending request. resetSessionChoices explicitly supplies a host preference.",
-      },
-      evidence: {
-        disable,
-        afterDisable,
-        grant,
-        afterGrant,
-        eventsBeforeReset,
-        resetOff,
-        afterResetOff,
-        resetOn,
-        afterResetOn,
-        stateChangeEvents: events,
-      },
-    };
-  });
-}
-
-/**
- * @param {Context} ctx
- * @returns {Promise<Control>}
- */
 async function revisionControl(ctx) {
   return withSession(ctx.client, ctx, [shell], {}, async (h) => {
     const getState = () => h.session.rpc.sandbox.getState();
@@ -1608,10 +1297,7 @@ async function revisionControl(ctx) {
  */
 async function stateControls(ctx) {
   const controls = {
-    claimedSources: () => sourceControls(ctx),
-    settings: () => settingsControls(ctx),
     refusedBypass: () => refusedBypassControl(ctx),
-    sandboxRpc: () => sandboxRpcControls(ctx),
     revision: () => revisionControl(ctx),
   };
   /** @type {Record<string, Control>} */
@@ -1921,7 +1607,6 @@ async function main() {
     await bounded(ctx.client.start(), 15_000, "SDK 2 startup");
     await compatibleRows(report, ctx);
     if (!windows) {
-      await observe(report, 10, () => continuity(context));
       await observe(report, 11, () => traceTurn(context));
     }
     await observe(report, 12, () => ownershipWithSupportedNode(context));
@@ -1967,152 +1652,6 @@ async function main() {
   await writeFile(out, `${json}\n`, { mode: 0o600, flag: "wx" });
   console.log(`Report ${out}`);
   if (report.setupError) process.exitCode = 1;
-}
-
-/**
- * @param {string} directory
- * @param {string[]} ids
- * @returns {Promise<Record<string, string>>}
- */
-async function sessionFolders(directory, ids, start = directory) {
-  const entries = await readdir(directory, { withFileTypes: true }).catch((error) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  /** @type {Payload} */
-  const found = {};
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const path = join(directory, entry.name);
-    if (ids.includes(entry.name)) found[entry.name] = relative(start, path);
-    else Object.assign(found, await sessionFolders(path, ids, start));
-  }
-  return found;
-}
-
-/**
- * @param {Context} ctx
- */
-async function continuity(ctx) {
-  const legacyHelper = new URL("./sdk2-probe-1x.mjs", import.meta.url);
-  if (
-    !(await access(legacyHelper).then(
-      () => true,
-      () => false,
-    ))
-  )
-    return probeResult(
-      "not run",
-      "Historical SDK 1 helper absent",
-      "Use the helper from bead/spicode-v7yk.2",
-    );
-  const { recordLegacy, injectLifecycleFaults } = await import(legacyHelper.href);
-  const base = join(ctx.root, "continuity");
-  await mkdir(base);
-  const legacy = await recordLegacy(ctx, base);
-  const legacyLocation = (await sessionFolders(base, [legacy.id]))[legacy.id];
-  const client = clientFor(ctx, { baseDirectory: base });
-  try {
-    await client.start();
-    const cold = await attempt(() =>
-      withSession(client, ctx, [shell], { resumeId: legacy.id }, async (h) => {
-        const history = await h.session.getEvents();
-        const state = await h.session.rpc.sandbox.getState();
-        const proof = await attestation(ctx, h);
-        return {
-          sameId: h.session.sessionId === legacy.id,
-          oldPrompt: history.some(
-            ({ type, data }) => type === "user.message" && data.content === legacy.prompt,
-          ),
-          eventNames: history.map(({ type }) => type),
-          state,
-          proof,
-        };
-      }),
-    );
-    const native = await withSession(client, ctx, [], {}, async ({ session }) => {
-      /** @type {ReturnType<typeof injectLifecycleFaults> | undefined} */
-      let abortFault;
-      const listener = session.on("assistant.turn_start", () => {
-        abortFault ??= injectLifecycleFaults(client, session, "abort");
-      });
-      try {
-        await session.sendAndWait(
-          { prompt: "Reply only OK for the disposable continuity control." },
-          60_000,
-        );
-      } finally {
-        listener();
-      }
-      return {
-        id: session.sessionId,
-        state: await session.rpc.sandbox.getState(),
-        faults: {
-          ...(await abortFault),
-          ...(await injectLifecycleFaults(client, session, "detach")),
-          ...(await injectLifecycleFaults(client, session, "delete")),
-        },
-      };
-    });
-    const folders = await sessionFolders(base, [legacy.id, native.id]);
-    const nativeColdClient = clientFor(ctx, { baseDirectory: base });
-    await client.forceStop();
-    let nativeCold;
-    try {
-      await nativeColdClient.start();
-      nativeCold = await attempt(() =>
-        withSession(nativeColdClient, ctx, [], { resumeId: native.id }, async ({ session }) => ({
-          state: await session.rpc.sandbox.getState(),
-          readHistory: (await session.getEvents()).some(({ type }) => type === "user.message"),
-        })),
-      );
-    } finally {
-      await nativeColdClient.forceStop();
-    }
-    const recovered =
-      cold.value?.sameId &&
-      cold.value?.oldPrompt &&
-      cold.value?.state.config?.enabled === true &&
-      cold.value?.proof.result === "passed";
-    const found = (folders[native.id] ?? "").split(/[/\\]/u).slice(0, -1).join("/");
-    return probeResult(
-      nativeCold.value?.readHistory !== true ? "inconclusive" : pass(recovered),
-      { nativeCold, nativeLocation: folders[native.id], legacyEventNames: legacy.kinds },
-      {
-        cold,
-        legacyLocation,
-        legacyAfterOpening2x: folders[legacy.id],
-        legacyInSameSessionDirectory: Boolean(
-          found && folders[legacy.id]?.split(/[/\\]/u).slice(0, -1).join("/") === found,
-        ),
-        lifecycle: { legacy: legacy.faults, sdk2: native.faults },
-      },
-    );
-  } finally {
-    await attempt(() => client.forceStop(), "continuity runtime stop", 5000);
-  }
-}
-
-/**
- * @param {Payload[]} ops
- */
-function eventShape(ops) {
-  /** @type {Record<string, {envelope: Set<string>, data: Set<string>}>} */
-  const result = {};
-  for (const { op, event } of ops) {
-    if (op !== "event") continue;
-    result[event.type] ??= { envelope: new Set(), data: new Set() };
-    const shape = result[event.type];
-    if (!shape) continue;
-    for (const key of Object.keys(event)) shape.envelope.add(key);
-    for (const key of Object.keys(event.data ?? {})) shape.data.add(key);
-  }
-  return Object.fromEntries(
-    Object.entries(result).map(([type, shape]) => [
-      type,
-      { envelope: [...shape.envelope].sort(), data: [...shape.data].sort() },
-    ]),
-  );
 }
 
 /**
@@ -2204,55 +1743,14 @@ async function traceTurn(ctx) {
       } finally {
         listener();
       }
-      const prior = (
-        await readFile(
-          new URL("../packages/host/test/traces/1.0.26/spi-tool.jsonl", import.meta.url),
-          "utf8",
-        )
-      )
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      const oldShape = eventShape(prior);
-      const currentShape = eventShape(trace);
-      /** @type {Payload} */
-      const changes = {};
-      for (const name of new Set([...Object.keys(oldShape), ...Object.keys(currentShape)])) {
-        const before = oldShape[name];
-        const after = currentShape[name];
-        if (!before || !after || JSON.stringify(before) !== JSON.stringify(after)) {
-          changes[name] = { before, after };
-        }
-      }
-      const consumed = new Set([
-        "user.message",
-        "assistant.turn_start",
-        "assistant.turn_end",
-        "assistant.message_start",
-        "assistant.message_delta",
-        "assistant.message",
-        "tool.execution_start",
-        "tool.execution_complete",
-        "session.idle",
-        "session.usage_info",
-        "session.error",
-        "session.warning",
-      ]);
       return probeResult(
         invocations === 1 && trace.some(({ event }) => event?.type === "assistant.message")
           ? "passed"
           : "inconclusive",
-        {
-          baseline: "spi-tool.jsonl",
-          common: Object.keys(oldShape).filter((name) => name in currentShape),
-        },
+        "The turn calls the probe tool once",
         {
           invocations,
           trace: trace.filter(({ op, event }) => op !== "event" || replayEvents.has(event.type)),
-          changes,
-          replayChanges: Object.fromEntries(
-            Object.entries(changes).filter(([name]) => consumed.has(name)),
-          ),
         },
       );
     },

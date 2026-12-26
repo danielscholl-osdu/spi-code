@@ -7,7 +7,7 @@ import type {
   SecurityLaneId,
   SecurityList,
   SecurityWords,
-} from "./contract.js";
+} from "@spi-code/contracts";
 import { count, LANES, type SecurityAlert, type SecurityInput, unreadList } from "./classify.js";
 
 const LANE_WORDS: Readonly<Record<SecurityLaneId, { label: string; who: string }>> = Object.freeze({

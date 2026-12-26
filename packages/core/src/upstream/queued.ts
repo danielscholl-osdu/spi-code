@@ -8,7 +8,7 @@ import { syncSplit } from "../model/upstream.js";
 import { short } from "../util.js";
 import type { UpstreamSectionResult } from "./cells.js";
 import { count, counted, distinct, forks as forksFigure, unreadOf, type UpstreamInput } from "./classify.js";
-import type { UpstreamCard, UpstreamCell, UpstreamCount, UpstreamFigure, UpstreamPair, UpstreamRow, UpstreamSection } from "./contract.js";
+import type { UpstreamCard, UpstreamCell, UpstreamCount, UpstreamFigure, UpstreamPair, UpstreamRow, UpstreamSection } from "@spi-code/contracts";
 import { alsoOf, FORGE, missing, type Move, movesOf, passes, type Queue, queueOf, type State, stateOf } from "./queued-moves.js";
 import { queuedGroups, queuedSplit } from "./queued-opened.js";
 

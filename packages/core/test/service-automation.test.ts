@@ -1,8 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
-import type { ServiceRow } from "../src/brief/service/contract";
 import type { ReadRecord } from "../src/evidence/index";
 import type {
   AreaName,

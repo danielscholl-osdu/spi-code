@@ -3,7 +3,7 @@
 
 import type { UpstreamSectionResult } from "./cells.js";
 import { count, counted as prose, distinct, forks as forksFigure, gapOf, newestFirst, type Readiness, type UpstreamFork, type UpstreamInput, type UpstreamMember } from "./classify.js";
-import type { UpstreamGap, UpstreamItem, UpstreamPair, UpstreamRow, UpstreamSection } from "./contract.js";
+import type { UpstreamGap, UpstreamItem, UpstreamPair, UpstreamRow, UpstreamSection } from "@spi-code/contracts";
 
 export const SHOWN: readonly Readiness[] = Object.freeze(["near merge", "in review", "in conflict", "not read"]);
 const ACTIONS = Object.freeze(["to rule", "to upgrade", "to adapt"] as const);

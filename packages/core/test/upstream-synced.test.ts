@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
+import type { UpstreamCount, UpstreamRow } from "@spi-code/contracts";
 import { describe, expect, it } from "vitest";
 import { type TodayLine, type TodayMember, todayLines } from "../src/brief/lines";
 import type { ReadRecord } from "../src/evidence/index";
@@ -9,7 +10,6 @@ import type { Facts, PastPrFact, RepoFact } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import { upstreamStage } from "../src/upstream/cells";
 import { classifyUpstream, type UpstreamSource } from "../src/upstream/classify";
-import type { UpstreamCount, UpstreamRow } from "../src/upstream/contract";
 import { syncedSection } from "../src/upstream/synced";
 import { upstream1116Overlay } from "./fixtures/upstream-1116-overlay";
 import {

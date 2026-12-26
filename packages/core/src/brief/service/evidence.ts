@@ -9,7 +9,7 @@ import type { LineModel } from "../../model/lines.js";
 import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { templateReads } from "../../readings/engineering.js";
 import type { SweepReads } from "../../sweep/index.js";
-import type { UpstreamGap } from "../../upstream/contract.js";
+import type { UpstreamGap } from "@spi-code/contracts";
 import { diffRead, runsRead } from "../../upstream/source-read.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";

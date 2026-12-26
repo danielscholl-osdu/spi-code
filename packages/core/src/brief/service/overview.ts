@@ -11,7 +11,7 @@ import type { Link } from "../index.js";
 import { todayLineFailing } from "../lines.js";
 import { causeBeside } from "../service-home.js";
 import { attemptUrl } from "./runs.js";
-import type { ServicePart, ServiceRow, ServiceSection } from "./contract.js";
+import type { ServicePart, ServiceRow, ServiceSection } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
 

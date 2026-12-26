@@ -80,7 +80,6 @@
     "packages/core/test/engineering-reading.test.ts": [3.7, 4.9],
     "packages/core/test/horizon.test.ts": [2.2, 2],
     "packages/core/test/model-time.test.ts": [3, 3.8],
-    "packages/core/test/pack.test.ts": [28.1, 59.8],
     "packages/core/test/phase-plan.test.ts": [6.7, 7.6],
     "packages/core/test/program-causes.test.ts": [7.4, 12.2],
     "packages/core/test/reset-inflight.test.ts": [7.3, 9.5],

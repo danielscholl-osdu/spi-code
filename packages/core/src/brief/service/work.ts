@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ServiceRow, ServiceSection, ServiceView } from "./contract.js";
+import type { ServiceRow, ServiceSection, ServiceView } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
 import { activity, DAY, heldGroups, inOrder, openRow, type Past, type TabSection, within } from "./request-rows.js";

@@ -104,7 +104,6 @@ export function wakeSweep(
         watchReady = message.payload.watchReady;
       }
     },
-    pending: () => pending !== undefined,
     dispose() {
       cancel();
       power.off("resume", woke);

@@ -11,7 +11,7 @@ import { diffVerdicts } from "../model/radar.js";
 import { newerVersion } from "../model/repos.js";
 import type { SweepReads } from "../sweep/index.js";
 import { mergeRequestListObject, upstreamBranch } from "./branch.js";
-import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "./contract.js";
+import type { UpstreamCount, UpstreamFigure, UpstreamGap, UpstreamRow } from "@spi-code/contracts";
 import { diffRead, openRead, queueRead, runsRead, type SourceRead, sourceRead } from "./source-read.js";
 
 const IDLE_MS = 30 * 24 * 60 * 60 * 1000;

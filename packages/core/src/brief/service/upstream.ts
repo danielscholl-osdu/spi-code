@@ -1,17 +1,16 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow, ServiceSection, ServiceView, UpstreamGap } from "@spi-code/contracts";
 import { GITLAB_HOST } from "../../config.js";
 import { plainText } from "../../readings/index.js";
 import { count, distinct, gapOf, MR_LIST, newestFirst, type Readiness, type UpstreamMember } from "../../upstream/classify.js";
-import type { UpstreamGap } from "../../upstream/contract.js";
 import { EFFECTS, SHOWN } from "../../upstream/open.js";
 import { queuedGroups } from "../../upstream/queued-opened.js";
 import { rangeGroups } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
 import { readOf } from "../read-of.js";
 import { STATIONS, type Work } from "./automation.js";
-import type { ServiceRow, ServiceSection, ServiceView } from "./contract.js";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
 import { heldBand, UPSTREAM } from "./overview.js";

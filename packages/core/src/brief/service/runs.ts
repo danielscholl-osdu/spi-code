@@ -11,7 +11,7 @@ import {
   type ServiceRunsFact, unfinishedRun, WINDOW_MS, type WorkflowHistory, workflowPath,
 } from "../../service-runs.js";
 import { plural } from "../../util.js";
-import type { ServiceRow, ServiceSection, ServiceView } from "./contract.js";
+import type { ServiceRow, ServiceSection, ServiceView } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
 
 type Page = NonNullable<ServiceView["runs"]>;

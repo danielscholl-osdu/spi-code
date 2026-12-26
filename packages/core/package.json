@@ -1,13 +1,8 @@
 {
   "name": "@spi-code/core",
-  "version": "0.1.2",
-  "license": "MIT",
+  "version": "0.0.0",
+  "private": true,
   "type": "module",
-  "files": [
-    "dist",
-    "LICENSE",
-    "README.md"
-  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -15,8 +10,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b",
-    "pack": "node scripts/pack.mjs"
+    "build": "tsc -b"
   },
   "dependencies": {
     "@spi-code/contracts": "workspace:*",

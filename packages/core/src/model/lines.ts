@@ -28,7 +28,6 @@ import {
 import { javaBuilt, provingRun, prVerdict } from "./checks.js";
 import { failedJobs, type RerunJudgement, rerunRule, SUMMARY_JOB } from "./rerun-rule.js";
 import { runFailedAt, syncItselfFailed } from "./workflow-failure.js";
-import { type LineHistory, lineHistory, windowDays } from "./history.js";
 import { certainText, type Prediction, type Verdict } from "./radar.js";
 import type { StackModel } from "./stack.js";
 import {
@@ -157,7 +156,6 @@ export interface LineModel {
   prs: LinePr[];
   // Merged and closed PRs; undefined when the history was not read.
   past?: PastPrFact[];
-  history?: LineHistory;
 }
 
 export function upstreamStation(
@@ -481,18 +479,6 @@ export function buildLine(input: {
     pill = pillOf("current", "current");
   }
   const current = pill.kind === "current";
-  const history = repo?.pastPrs
-    ? lineHistory({
-        seeded: fork.seeded,
-        past: repo.pastPrs,
-        pastIssues: repo.pastIssues ?? [],
-        openPrs: prs,
-        openIssues: issues,
-        templateDeliveryFailedAt:
-          templateDelivery.state === "failed" ? templateDelivery.run?.createdAt : undefined,
-        days: windowDays(now),
-      })
-    : undefined;
 
   return {
     fork,
@@ -542,6 +528,5 @@ export function buildLine(input: {
     why,
     prs,
     past: repo?.pastPrs,
-    history,
   };
 }

@@ -11,7 +11,7 @@ import type {
   UpstreamPlace,
   UpstreamStage,
   UpstreamStageId,
-} from "./contract.js";
+} from "@spi-code/contracts";
 
 /** What one stage's section gives: its cell, its rows by fork, and whether every source it draws on was read. */
 export interface UpstreamSectionResult {

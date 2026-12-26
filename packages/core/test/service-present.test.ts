@@ -1,8 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow } from "@spi-code/contracts";
 import { expect, test } from "vitest";
-import type { ServiceRow } from "../src/brief/service/contract";
 import type { ViewInput } from "../src/brief/service/index";
 import { backlogRow, movingRow, needRow } from "../src/brief/service/present";
 import type { FormingEntry } from "../src/model/releases";

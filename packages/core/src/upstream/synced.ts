@@ -9,7 +9,7 @@ import { cascadeMonitor } from "../model/cascade-monitor.js";
 import type { SweepReads } from "../sweep/index.js";
 import type { UpstreamSectionResult } from "./cells.js";
 import { count, distinct, forks as forksFigure, gapOf, newestFirst, titleKey, type UpstreamInput, type UpstreamMember } from "./classify.js";
-import type { UpstreamCell, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamPair, UpstreamRow, UpstreamSection } from "./contract.js";
+import type { UpstreamCell, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamPair, UpstreamRow, UpstreamSection } from "@spi-code/contracts";
 import { alsoOf, type Held, heldOf } from "./queued-moves.js";
 import { type SourceRead, sourceRead } from "./source-read.js";
 import { branchObject, upstreamBranch } from "./branch.js";

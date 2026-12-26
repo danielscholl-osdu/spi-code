@@ -36,7 +36,7 @@ vi.mock("electron", () => ({
 }));
 
 import { createInterruptNotifications } from "./interrupts.js";
-import { interruptions, trayChannel } from "./tray.js";
+import { trayChannel } from "./tray.js";
 import { showDestination } from "./window-navigation.js";
 
 const fixture = ViewSnapshotSchema.parse(
@@ -250,8 +250,6 @@ it("observes outgoing acknowledgement on the real relay, closing covered banners
     channels[0]?.port2.emit("message", { data: acknowledge(2), ports: [] });
     expect(native.notifications[1]?.close).toHaveBeenCalledOnce();
     expect(second).toEqual(before);
-    if (second.type !== "view.snapshot") throw new Error("Expected snapshot");
-    expect(interruptions(second.payload.briefing)).toBe(2);
     notifications.observe(snapshot(3, [item(), item({ id: "main:legal" })], []));
     expect(native.notifications).toHaveLength(2);
   } finally {

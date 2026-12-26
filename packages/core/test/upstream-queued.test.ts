@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
+import type { UpstreamCount, UpstreamRow, UpstreamStage } from "@spi-code/contracts";
 import { describe, expect, it } from "vitest";
 import { nextSyncAt } from "../src/attention";
 import { todayLines } from "../src/brief/lines";
 import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, RunFact } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
-import type { UpstreamCount, UpstreamRow, UpstreamStage } from "../src/upstream/contract";
 import { upstreamPlace } from "../src/upstream/index";
 import { openRead } from "../src/upstream/source-read";
 import {

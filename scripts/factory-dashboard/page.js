@@ -1309,9 +1309,7 @@ function back() {
         class: "button",
         onclick: () => {
           trail.pop();
-          const previous = trail.pop();
-          if (typeof previous === "string") openBead(previous);
-          else openList(previous);
+          openBead(trail.pop());
         },
       },
       "‹ Back",
@@ -1322,20 +1320,6 @@ function show(children) {
   drawer.replaceChildren(...children.flat(Infinity).filter(Boolean));
   drawer.scrollTop = 0;
   if (!drawer.open) drawer.showModal();
-}
-function openList(list) {
-  trail.push(list);
-  show([
-    h(
-      "div",
-      { class: "head" },
-      back(),
-      h("span", { class: "grow" }),
-      h("button", { type: "button", class: "button", onclick: () => drawer.close() }, "Close"),
-    ),
-    h("h2", { id: "drawer-title" }, list.title),
-    askList(list.ids),
-  ]);
 }
 function openBead(id) {
   const item = bead(id);

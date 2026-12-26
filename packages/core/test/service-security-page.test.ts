@@ -1,9 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow } from "@spi-code/contracts";
 import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { expect, test } from "vitest";
-import type { ServiceRow } from "../src/brief/service/contract";
 import { closedFix } from "../src/brief/service-security";
 import type {
   AlertSource,

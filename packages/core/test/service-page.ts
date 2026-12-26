@@ -1,10 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { ServiceRow, ServiceView } from "@spi-code/contracts";
 import { todayFleet } from "../src/brief/fleet";
 import { buildBriefing, serviceViews } from "../src/brief/index";
 import { type TodayLine, todayLines } from "../src/brief/lines";
-import type { ServiceRow, ServiceView } from "../src/brief/service/contract";
 import { forkReads, serviceHome } from "../src/brief/service-home";
 import { todaySummary } from "../src/brief/today-summary";
 import type { CoreContext } from "../src/context";

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { SECURITY_NOT_READ } from "@spi-code/contracts";
-import type { SecurityLaneId, SecurityList, SecurityPage, SecurityWords } from "./contract.js";
+import type { SecurityLaneId, SecurityList, SecurityPage, SecurityWords } from "@spi-code/contracts";
 import { count, LANES, type SecurityInput, unreadList } from "./classify.js";
 import { repositoryWords, securityBarMax, securityTallies, severeWords, word } from "./figure.js";
 

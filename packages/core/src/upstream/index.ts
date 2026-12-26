@@ -4,7 +4,7 @@
 import { byChange } from "./by-change.js";
 import { openingStage, placeGaps, upstreamStage } from "./cells.js";
 import { classifyUpstream, type UpstreamSource } from "./classify.js";
-import type { UpstreamPlace } from "./contract.js";
+import type { UpstreamPlace } from "@spi-code/contracts";
 import { openSection } from "./open.js";
 import { queuedSection } from "./queued.js";
 import { syncedSection } from "./synced.js";

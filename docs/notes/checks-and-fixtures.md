@@ -2,8 +2,8 @@
 
 How the checks are put together, the window's text rules, time formatting, fixture regeneration, the shifted-clock pass and the license notices.
 
-The local rib tools use Bun 1.4.5. When Bun is on PATH, `scripts/check` still
-requires Bun 1.3.13 or newer for the record-sweep proxy tests.
+When Bun is on PATH, `scripts/check` requires Bun 1.3.13 or newer for the
+record-sweep proxy tests.
 
 Development requires Node 24 or newer, matching `engines` in `package.json`, and pnpm 12 (the exact pnpm version is in `package.json`).
 
@@ -129,9 +129,8 @@ Watch fixtures use instant text through briefing and place readers; oracle input
 
 Desktop's boundary scan includes tests. Package imports use their public entry points;
 the one named tooling exception is `scripts/watch-generated.mjs`, in desktop tests only.
-`core-diff-rib.sh` is a historical extraction audit against 59d6895, not a current parity gate.
 
-`CoreContext.words` is the wording twin of `timeStyle`: the default `"boards"` keeps the rib oracle's words, and the host and `appStyle` set `"app"` (ready, in maintenance). A changed string in code the rib also runs (brief/index.ts, brief/words.ts, model/queue.ts) goes behind it, with a paired test of both words; brief/places.ts, brief/verdict.ts and the readings are app-only.
+`CoreContext.words` is the wording twin of `timeStyle`: the default `"boards"` keeps the words of the retired rib, which core's older tests still read, and the host and `appStyle` set `"app"` (ready, in maintenance). The app draws only the `"app"` words, so a changed string goes there; brief/places.ts, brief/verdict.ts and the readings are app-only.
 
 Happy DOM binds Storage methods on each instance: a spy on `Storage.prototype.setItem` does not
 refuse writes. Stub `localStorage` itself and assert the stored list before Undo as well as after it.

@@ -6,7 +6,7 @@ import { forkPaths, openedAt, SEVERITY_ORDER } from "../../model/repos.js";
 import { plainText } from "../../readings/index.js";
 import { readOf } from "../read-of.js";
 import { type AlertRow, alertRows } from "../service-security.js";
-import type { ServicePart, ServiceRow, ServiceSection, ServiceView } from "./contract.js";
+import type { ServicePart, ServiceRow, ServiceSection, ServiceView } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
 import { oldestOf, type TabSection } from "./request-rows.js";
 

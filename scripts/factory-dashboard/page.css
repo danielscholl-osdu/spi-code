@@ -40,10 +40,8 @@ h1 { flex: 1; margin: 0; font-size: 20px; letter-spacing: -.01em; }
 .icon:hover { background: var(--soft); color: var(--teal); }
 .icon:disabled { opacity: .5; cursor: default; }
 .main::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-.main:empty { display: none; }
 .button, select { padding: 3px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--card); font-size: 12.5px; }
 .button:hover { border-color: var(--teal); color: var(--teal); }
-.button[disabled] { opacity: .6; cursor: progress; }
 #error { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--red-soft); color: var(--red); }
 .bar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-top: 6px; border-bottom: 1px solid var(--line); }
 nav { display: flex; flex: 1; gap: 22px; }
@@ -71,7 +69,6 @@ main > a:first-child { display: block; }
 .title { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
 .title:hover { color: var(--teal); text-decoration-color: currentColor; }
 .go { color: var(--teal) !important; font-weight: 600; }
-.warn { color: var(--amber-fg) !important; font-weight: 600; }
 button.row { border-left: 0; border-right: 0; border-bottom: 0; background: none; text-align: left; cursor: pointer; }
 button.row:hover { background: var(--page); }
 button.row:hover .name { color: var(--teal); text-decoration: underline; text-underline-offset: 3px; }
@@ -81,8 +78,6 @@ button.row:hover .name { color: var(--teal); text-decoration: underline; text-un
 .ask small { font-size: 12px; }
 .ask .old { color: var(--amber-fg); font-weight: 650; }
 .asks .held { flex: 0 0 auto; padding-top: 1px; color: var(--amber-fg); font-size: 13px; font-weight: 600; }
-.group + .group { margin-top: 18px; }
-.group h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 2px; color: var(--amber-fg); font-size: 13.5px; }
 .icon-line { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .more { margin-top: 8px; color: var(--teal); font-size: 13px; font-weight: 600; }
 .you { color: var(--amber-fg); }
@@ -132,8 +127,6 @@ button.row:hover .name { color: var(--teal); text-decoration: underline; text-un
 .t td.num, .t th.num { padding-left: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .t tbody tr:last-child td { border-bottom: 0; }
 .t td.code { color: var(--muted); }
-.t .parts { height: 6px; margin: 0; }
-.t .none { color: var(--grey); }
 .chip { margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
 .chip.back { background: var(--amber-soft); color: var(--amber-fg); }
 .well { margin: 30px -22px -26px; padding: 16px 22px 14px; border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; background: var(--page); }
@@ -141,7 +134,6 @@ button.row:hover .name { color: var(--teal); text-decoration: underline; text-un
 .well summary { color: var(--fg); cursor: pointer; font-size: 15px; font-weight: 650; }
 .well summary small { margin-left: 6px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
 .box { margin-top: 8px; padding: 4px 12px; overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-.box .t { min-width: 640px; }
 .box > .row:first-child { border-top: 0; }
 .parts { display: flex; gap: 2px; height: 10px; margin: 7px 0 6px; }
 .parts i { flex-basis: 0; min-width: 4px; border-radius: 2px; }
@@ -219,7 +211,6 @@ td.num, th.num { padding-left: 14px; }
   .find, .filters select { width: 100%; max-width: none; }
   .figures { grid-template-columns: 1fr; gap: 20px; }
   .days { grid-template-columns: minmax(0, 110px) minmax(0, 1fr); }
-  .wide-only { display: none; }
   .well { margin-inline: -14px; padding-inline: 14px; }
 }
 
@@ -246,8 +237,6 @@ td.num, th.num { padding-left: 14px; }
 .nearly { border-top: 1px solid var(--soft); }
 .nearly .row:first-child { border-top: 0; }
 .nearly .row > .code { flex: 0 0 52px; padding-top: 2px; color: var(--muted); }
-.code-link { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--fg); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
-.code-link:hover { color: var(--teal); }
 .well > h2 { margin: 0 0 10px; }
 .well .row > .code { flex: 0 0 52px; padding-top: 2px; color: var(--muted); }
 .loose { margin: 14px 0 0; font-size: 13px; }

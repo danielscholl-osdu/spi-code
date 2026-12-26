@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
-import { holdDays, lineHistory, median, windowDays } from "../src/model/history";
+import { holdDays, median, windowDays } from "../src/model/history";
 import { cadence, firesOn, nextFire, parseCron, toCrons } from "../src/model/schedule";
 import "./utc";
 
@@ -96,30 +96,6 @@ describe("day history", () => {
       [2, true],
       [2, false],
     ]);
-  });
-
-  test("a line's track is waiting while a gate PR is open and halted while a sync-failed issue is", () => {
-    const h = lineHistory({
-      seeded: "2026-10-11",
-      past: [
-        {
-          number: 5,
-          title: "Sync",
-          url: "",
-          head: "sync/upstream-1",
-          base: "fork_upstream",
-          createdAt: "2026-10-11T01:00:00Z",
-          mergedAt: "2026-10-12T02:00:00Z",
-        },
-      ],
-      pastIssues: [],
-      openPrs: [],
-      openIssues: [{ number: 7, createdAt: "2026-10-13T00:20:00Z", labels: ["sync-failed"] }],
-      days,
-    });
-    expect(h.upstream.map((d) => d.state)).toEqual(["waiting", "ok", "halted"]);
-    expect(h.template.map((d) => d.state)).toEqual(["ok", "ok", "ok"]);
-    expect(h.upstream[0]?.why).toBe("sync PR #5 waits");
   });
 
   test("median of an even count is the mean of the middle two", () => {

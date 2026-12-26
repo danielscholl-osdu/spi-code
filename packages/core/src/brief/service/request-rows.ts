@@ -9,7 +9,7 @@ import { needsHuman } from "../../model/work.js";
 import { plainText } from "../../readings/index.js";
 import { gateOf } from "../pr-gate.js";
 import { branchWord } from "../service-work.js";
-import type { ServiceRow, ServiceView } from "./contract.js";
+import type { ServiceRow, ServiceView } from "@spi-code/contracts";
 import type { HeldSource } from "./evidence.js";
 import type { ViewInput } from "./index.js";
 import { type Done, type DoneList, LOOKS, type Open, PART_ORDER } from "./requests.js";

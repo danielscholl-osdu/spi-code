@@ -78,7 +78,6 @@ const PROBE_CASES = [
   ["apps/window/src/prompt.md", false, "# Prompt\n"],
   ["apps/window/src/components/place/members-1116.md", false],
   ["packages/host/src/copilot/README.md", false],
-  ["scripts/rib-baseline/README.md", false],
   ["packages/core/README.md", false],
   ["Packages/Core/README.md", false],
   ["DOCS/release-notes-limits.md", false],

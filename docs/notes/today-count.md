@@ -8,7 +8,7 @@ A member leaves its line only when its own re-run is proven in flight or its own
 
 The hidden sidebar toggle's dot still counts Interrupts (`countInterrupts` in `apps/window/src/views/today/selectors.ts`): its label is "Something needs you now", and the packaged smoke asserts that a mid-sweep calm snapshot shows only the sweep's tone.
 
-The "Today is ready" hand-over notification shares the tray's Today count (maintainer Q4, spicode-djg.29): zero members or missing Today lines give no body. `interruptions` has no product caller and is used only by tests; the tray tests' `briefed` and 16 Nov brief set Interrupts and members apart so a surface that counts the wrong one fails.
+The "Today is ready" hand-over notification shares the tray's Today count (maintainer Q4, spicode-djg.29): zero members or missing Today lines give no body. The tray tests' `briefed` and 16 Nov brief set Interrupts and members apart so a surface that counts the wrong one fails.
 
 A snapshot's provenance points into `/briefing/lines/…`; a test that rewrites `lines` drops those entries, or the schema rejects the message and the tray silently ignores it.
 

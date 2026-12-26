@@ -52,7 +52,7 @@ it("runs a dependent whole even when it has changes of its own", () => {
 
 it("runs nothing whole for a change no other package depends on", () => {
   expect(wholeProjects(["apps/window/src/views/today/Band.tsx"], dependencies)).toEqual([]);
-  expect(wholeProjects(["scripts/rib-oracle.ts", "docs/sdlc.md"], dependencies)).toEqual([]);
+  expect(wholeProjects(["scripts/record-sweep.ts", "docs/sdlc.md"], dependencies)).toEqual([]);
 });
 
 it("runs the script tests whole when a script that is not TypeScript changes", () => {
@@ -182,18 +182,6 @@ it("selects disk-reading tests for changed CSS, source, doc and workflow files",
     50,
   );
   expect(diskReaders(fileURLToPath(new URL("..", import.meta.url))).size).toBeGreaterThan(15);
-});
-
-it("selects the test that pins the core tarball for every change that goes into it", () => {
-  const select = (path: string, whole: string[] = []) =>
-    extraTestFiles([path], whole, () => false, new Map(), []);
-  const pack = ["packages/core/test/pack.test.ts"];
-  expect(select("packages/core/src/forge.ts")).toEqual(pack);
-  expect(select("packages/core/README.md")).toEqual(pack);
-  expect(select("packages/core/scripts/pack.mjs")).toEqual(pack);
-  expect(select("packages/core/src/forge.test.ts")).toEqual([]);
-  expect(select("packages/core/test/repos.test.ts")).toEqual([]);
-  expect(select("packages/core/src/forge.ts", ["packages/core"])).toEqual([]);
 });
 
 it("keeps direct disk readers matchable when their target file is deleted", () => {

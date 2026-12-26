@@ -5,7 +5,7 @@ import type { TodayLine, TodayMember } from "../brief/lines.js";
 import type { RunFact } from "../facts.js";
 import type { UpFork } from "../model/upstream.js";
 import { count, gapOf, type UpstreamFork, type UpstreamInput, type UpstreamMember } from "./classify.js";
-import type { UpstreamCount, UpstreamGap } from "./contract.js";
+import type { UpstreamCount, UpstreamGap } from "@spi-code/contracts";
 
 export type Held = { line: TodayLine; member: TodayMember };
 /** Something the fork needs from the operator, most urgent first. */

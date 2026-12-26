@@ -11,7 +11,7 @@ import { plainText } from "../../readings/index.js";
 import { isSyncTracker, syncPair } from "../repo-today.js";
 import { readOf } from "../read-of.js";
 import { listRead, listReads } from "../service-work.js";
-import type { ServiceRow } from "./contract.js";
+import type { ServiceRow } from "@spi-code/contracts";
 
 type RequestPart = "release" | "dependabot" | "sync" | "cascade" | "template" | "other" | "issue";
 type Look = { one: string; many: string; icon: ServiceRow["icon"] };

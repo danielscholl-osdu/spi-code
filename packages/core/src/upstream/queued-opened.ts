@@ -5,7 +5,7 @@ import { parseFilter } from "../model/filter.js";
 import { diffVerdicts } from "../model/radar.js";
 import { plural } from "../util.js";
 import { count, counted, forks, type UpstreamEffect, type UpstreamInput, type UpstreamMember } from "./classify.js";
-import type { UpstreamCount, UpstreamGroup, UpstreamItem } from "./contract.js";
+import type { UpstreamCount, UpstreamGroup, UpstreamItem } from "@spi-code/contracts";
 
 const LEADS: Readonly<Partial<Record<UpstreamMember["effect"], string>>> = Object.freeze({
   "to rule": "To rule",

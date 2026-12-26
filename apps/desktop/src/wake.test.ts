@@ -193,12 +193,12 @@ it("clears the pending timer on suspend and on dispose", () => {
   sweep.observe(status(5 * MINUTE, START - 20 * MINUTE));
   power.emit("resume");
   power.emit("suspend");
-  expect(sweep.pending()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
   vi.advanceTimersByTime(WAKE_DELAY_MS);
   expect(request).not.toHaveBeenCalled();
   power.emit("unlock-screen");
   sweep.dispose();
-  expect(sweep.pending()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
   expect(power.listenerCount("resume")).toBe(0);
   expect(power.listenerCount("unlock-screen")).toBe(0);
   expect(power.listenerCount("suspend")).toBe(0);

@@ -57,13 +57,7 @@ import { readGenerated } from "../../../scripts/watch-generated.mjs";
 import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave } from "./leave.js";
 import { createOutageNotifications } from "./outage.js";
-import {
-  ACTIVE_COUNT_WAIT_MS,
-  createSweepTray,
-  dockBadge,
-  interruptions,
-  trayChannel,
-} from "./tray.js";
+import { ACTIVE_COUNT_WAIT_MS, createSweepTray, dockBadge, trayChannel } from "./tray.js";
 import { wakeSweep } from "./wake.js";
 
 const sweepSchedule = {
@@ -847,7 +841,6 @@ it("badges and tips the 16 Nov brief with its Status count, never its Interrupts
   const brief = nov16();
   if (brief.type !== "view.snapshot") throw new Error("expected a snapshot");
   expect(todayMembers(brief.payload.briefing)).toHaveLength(18);
-  expect(interruptions(brief.payload.briefing)).toBe(2);
   tray.observe(brief);
   expect(badge.mock.calls).toEqual([[dockBadge(24)]]);
   expect(tip()).toBe("SPI Code - 24 need you · swept 08:02");

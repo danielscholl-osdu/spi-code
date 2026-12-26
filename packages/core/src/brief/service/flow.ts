@@ -4,7 +4,7 @@
 import type { Environment } from "../index.js";
 import type { PrFact, RunFact } from "../../facts.js";
 import { cascadeMonitor } from "../../model/cascade-monitor.js";
-import type { ServiceCell, ServicePart, ServiceRow } from "./contract.js";
+import type { ServiceCell, ServicePart, ServiceRow } from "@spi-code/contracts";
 import type { ForkMember } from "./members.js";
 import type { ViewInput } from "./index.js";
 

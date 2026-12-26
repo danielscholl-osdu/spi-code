@@ -8,7 +8,7 @@ import { encodeProject } from "../../forge.js";
 import type { LineModel } from "../../model/lines.js";
 import type { UpFork } from "../../model/upstream.js";
 import type { UpstreamFork, UpstreamMember } from "../../upstream/classify.js";
-import type { UpstreamCount } from "../../upstream/contract.js";
+import type { UpstreamCount } from "@spi-code/contracts";
 import type { SourceRead } from "../../upstream/source-read.js";
 import { rangeRead } from "../../upstream/synced.js";
 import { covers } from "./request-rows.js";

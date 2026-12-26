@@ -2,13 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { randomUUID } from "node:crypto";
-import {
-  type Message,
-  PROTOCOL_VERSION,
-  parseMessage,
-  todayCounts,
-  type WatchBriefing,
-} from "@spi-code/contracts";
+import { type Message, PROTOCOL_VERSION, parseMessage, todayCounts } from "@spi-code/contracts";
 import { Menu, Notification, nativeImage, nativeTheme, Tray } from "electron";
 
 type Dot = "fresh" | "warning" | "failed" | "unread";
@@ -38,22 +32,6 @@ function dotImage(dot: Dot) {
     }
   }
   return nativeImage.createFromBitmap(pixels, { width: 32, height: 32, scaleFactor: 2 });
-}
-
-/** Distinct interruptions in a brief, one per item however many ids it carries. */
-export function interruptions(briefing: Pick<WatchBriefing, "focus" | "rest">) {
-  const all = [...briefing.focus, ...briefing.rest];
-  const identities = new Map<string, Set<string>>();
-  for (const item of all) {
-    const ids = new Set([item.id, ...item.ids]);
-    for (const id of ids) {
-      for (const alias of identities.get(id) ?? []) ids.add(alias);
-    }
-    for (const id of ids) identities.set(id, ids);
-  }
-  return new Set(
-    all.filter(({ attention }) => attention === "interrupt").map(({ id }) => identities.get(id)),
-  ).size;
 }
 
 function notifyNative(open: () => void) {

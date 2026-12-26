@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ServiceHome } from "@spi-code/contracts";
+import type { ServiceHome, ServiceView } from "@spi-code/contracts";
 import { GITLAB_HOST } from "../../config.js";
 import type { CoreContext } from "../../context.js";
 import type { Facts, ForkRuns, RepoAlerts } from "../../facts.js";
@@ -20,7 +20,6 @@ import { emptySyncRuns } from "../since.js";
 import type { TodayMoving } from "../today-summary.js";
 import { backlogSection, type Causes } from "./after.js";
 import { automation } from "./automation.js";
-import type { ServiceView } from "./contract.js";
 import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
 import { forkMembers, statusSums } from "./members.js";

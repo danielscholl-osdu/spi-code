@@ -4,7 +4,7 @@
 import { plainText } from "../../readings/index.js";
 import { bumpOf } from "../can-wait-causes.js";
 import type { todaySummary } from "../today-summary.js";
-import type { ServiceRow } from "./contract.js";
+import type { ServiceRow } from "@spi-code/contracts";
 import type { HeldSource } from "./evidence.js";
 import type { ViewInput } from "./index.js";
 import { foldRow, foldWhat, heldGroups, inOrder, ONE, openRow, oldestOf, type TabSection } from "./request-rows.js";

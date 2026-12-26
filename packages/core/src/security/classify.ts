@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { SecurityCount, SecurityLaneId, SecurityList, SecurityUnread } from "./contract.js";
+import type { SecurityCount, SecurityLaneId, SecurityList, SecurityUnread } from "@spi-code/contracts";
 import { readOf } from "../brief/read-of.js";
 import { closedFix, groupOf, NO_FILE } from "../brief/service-security.js";
 import type { CoreContext } from "../context.js";

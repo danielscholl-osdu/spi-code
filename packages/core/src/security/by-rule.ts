@@ -9,7 +9,7 @@ import type {
   SecurityRuleRow,
   SecurityTick,
   SecurityWords,
-} from "./contract.js";
+} from "@spi-code/contracts";
 import { count, type SecurityAlert, type SecurityInput, unreadList } from "./classify.js";
 import { newerVersion, SEVERITY_ORDER } from "../model/repos.js";
 

@@ -3,8 +3,8 @@
 
 import type { Issue, Tracker } from "./read.ts";
 
-export const DAY = 864e5;
-export const WEEKS = 8;
+const DAY = 864e5;
+const WEEKS = 8;
 const WEEK = 7 * DAY;
 /** A claim with nothing recorded for this long reads quiet. */
 const QUIET = DAY;
@@ -87,7 +87,7 @@ const latest = (values: (string | null | undefined)[]): string | null => {
   const times = values.map(time).filter((at) => at !== null);
   return times.length ? new Date(Math.max(...times)).toISOString() : null;
 };
-export function median(values: number[]): number | null {
+function median(values: number[]): number | null {
   if (!values.length) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = sorted.length >> 1;

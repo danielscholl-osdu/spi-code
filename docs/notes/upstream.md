@@ -1,6 +1,5 @@
 # Upstream place
 
-- Core's upstream files take contract types only from `packages/core/src/upstream/contract.ts`. Its one `export type` line is matched by its exact text in `packages/core/scripts/pack.mjs`, so a new type is added to both, on one line.
 - `classify.ts` gives each open merge request and queued commit once. The queue is the upstream area's compare; the radar holds only its diffs, so a failed merge request list does not lose a fork's queue. A member with `read: false` was held from an earlier sweep and is outside every count.
 - `source-read.ts` says what a source's own records prove: read, partial (a fresh read that was cut) or not read. Each list, filter, queue and diff goes through it with the fact it holds, and a fact without its record is not read: `radar.ts` can hold a filter and leave it no record. Age does not count, since an area not due keeps its records. A partial list or queue is counted with "+"; a filter or a diff that is anything but read gives no effect and keys by title.
 - Upstream discovers every due project's default ref in one batched GitLab `repository.rootRef` query, so this costs one extra request for the subset of forks, not one per project. The existing branch REST read and all MR records use that name; an unknown ref yields a failed read and no wrong-branch request.

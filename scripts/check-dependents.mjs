@@ -3,8 +3,7 @@
 
 // Reads changed paths on stdin and prints the vitest projects scripts/check --quick runs whole,
 // with --rest the projects it leaves to vitest --changed, and with --files the extra test files
-// that read changed source, style, docs, workflows or generated watch fixtures from disk, or pin
-// the hash of the core tarball.
+// that read changed source, style, docs, workflows or generated watch fixtures from disk.
 // Packages import each other's built output, which vitest --changed does not follow, and tests
 // read fixtures, styles, docs and shell scripts from disk.
 import { execFileSync } from "node:child_process";
@@ -41,18 +40,6 @@ const LITERAL = /["'`]([^"'`\n]{2,120})["'`]/g;
 
 /** Most of this project's tests read the generated watch fixtures. */
 const WATCH_HEAVY = "apps/window";
-
-const PACK_TEST = "packages/core/test/pack.test.ts";
-
-/**
- * Whether a change to the path can change the tarball whose bytes PACK_TEST checks. The test
- * imports nothing it packs.
- * @param {string} path
- */
-const isPacked = (path) =>
-  path.startsWith("packages/core/") &&
-  !path.startsWith("packages/core/test/") &&
-  !/\.test\.tsx?$/.test(path);
 
 /** @param {string} path */
 function projectOf(path) {
@@ -310,8 +297,8 @@ export function restProjects(whole, dependencies) {
 
 /**
  * Individual test files outside whole projects that scripts/check --quick must run because they
- * read a changed file/directory from disk, read generated watch fixtures when a generator input
- * changed, or pin the hash of a tarball the change goes into.
+ * read a changed file/directory from disk, or read generated watch fixtures when a generator input
+ * changed.
  * @param {string[]} changed
  * @param {string[]} whole
  * @param {(path: string) => boolean} [isGeneratorInput]
@@ -346,12 +333,6 @@ export function extraTestFiles(
       if (!wholeSet.has(projectOf(test))) selected.add(test);
     }
   }
-  if (
-    changed.some(isPacked) &&
-    !wholeSet.has(projectOf(PACK_TEST)) &&
-    existsSync(join(repository, PACK_TEST))
-  )
-    selected.add(PACK_TEST);
   return [...selected].sort();
 }
 

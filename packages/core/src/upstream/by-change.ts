@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { forks as forksFigure, count, distinct, gapOf, newestFirst, type Readiness, type UpstreamEffect, undrafted, type UpstreamInput, type UpstreamMember } from "./classify.js";
-import type { UpstreamGap, UpstreamItem, UpstreamLens, UpstreamPair, UpstreamRow, UpstreamSection, UpstreamStageId } from "./contract.js";
+import type { UpstreamGap, UpstreamItem, UpstreamLens, UpstreamPair, UpstreamRow, UpstreamSection, UpstreamStageId } from "@spi-code/contracts";
 import { openSection } from "./open.js";
 import { queuedSection } from "./queued.js";
 import { type SyncedMember, syncForks, syncedMembers, syncedSection } from "./synced.js";

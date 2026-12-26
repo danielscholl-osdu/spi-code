@@ -13,7 +13,7 @@ import { rangeRead } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
 import { readOf } from "../read-of.js";
 import { classifyRolloutForks } from "../rollout.js";
-import type { ServiceCell, ServiceRow, ServiceSection } from "./contract.js";
+import type { ServiceCell, ServiceRow, ServiceSection } from "@spi-code/contracts";
 import { activeRun, coveredPr, environmentGap, gapOf } from "./flow.js";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";

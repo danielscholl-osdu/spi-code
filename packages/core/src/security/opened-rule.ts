@@ -9,7 +9,7 @@ import type {
   SecurityPill,
   SecurityWhere,
   SecurityWords,
-} from "./contract.js";
+} from "@spi-code/contracts";
 import type { SecurityRuleHead } from "./by-rule.js";
 import { count, LANES, type SecurityAlert, type SecurityInput, type SecurityRepository, unreadList } from "./classify.js";
 import { compareVersions } from "../model/releases.js";
