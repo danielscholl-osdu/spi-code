@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 // Splits a test pass over CI runners by recorded seconds.
-//   node scripts/test-shards.mjs mac-shifted      print the test files Windows may skip part of
+//   node scripts/test-shards.mjs mac-shifted      print the test files macOS runs with the clock shifted
 //   node scripts/test-shards.mjs skipped <report> fail when a vitest JSON report has a skipped test
-//                                                 in any other file
+//                                                 that neither they nor clockFree name
 //   node scripts/test-shards.mjs record <folder>  rewrite test-weights.json from a run's timings:
 //                      gh run download <run> --pattern 'timings-*' --dir <folder>
 import { execFileSync } from "node:child_process";
@@ -87,7 +87,17 @@ export function deal(
 export const windowsMaySkip = (source) =>
   /process\.platform|\b(?:skipIf|runIf|skip|todo)\(/.test(source);
 
-/** @param {string} [directory] @returns {string[]} the test files Windows may skip part of */
+/**
+ * Test files Windows skips whole that no CI runner repeats with the clock shifted. The shift moves
+ * Date and the zone of the test process alone: these tests read neither, and scripts/land and the
+ * commands it runs get an environment without the zone and read the machine's own clock.
+ */
+export const clockFree = ["scripts/land-keeps.test.ts", "scripts/land-together.test.ts"];
+
+/**
+ * @param {string} [directory]
+ * @returns {string[]} the test files Windows may skip part of, but for clockFree
+ */
 export function macShiftedFiles(directory = root) {
   return execFileSync(
     "git",
@@ -95,7 +105,8 @@ export function macShiftedFiles(directory = root) {
     { cwd: directory, encoding: "utf8" },
   )
     .split("\0")
-    .filter((file) => file && windowsMaySkip(readTest(join(directory, file))))
+    .filter((file) => file && !clockFree.includes(file))
+    .filter((file) => windowsMaySkip(readTest(join(directory, file))))
     .sort();
 }
 
@@ -180,7 +191,10 @@ function main([command, argument, ...extra]) {
     return;
   }
   if (command === "skipped" && argument && !extra.length) {
-    const files = uncoveredSkips(JSON.parse(readFileSync(argument, "utf8")), macShiftedFiles());
+    const files = uncoveredSkips(JSON.parse(readFileSync(argument, "utf8")), [
+      ...macShiftedFiles(),
+      ...clockFree,
+    ]);
     if (!files.length) return;
     console.error(
       `These files skip a test here, and no runner would run it with the clock shifted:\n${files.map((file) => `  ${file}`).join("\n")}\nName process.platform or call skipIf in the test file itself.`,

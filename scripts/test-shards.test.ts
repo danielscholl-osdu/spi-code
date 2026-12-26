@@ -2,12 +2,21 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
+  clockFree,
   deal,
   longestFirst,
   macShiftedFiles,
@@ -143,6 +152,45 @@ it("knows a test file Windows may skip part of", () => {
   expect(files).toContain("packages/host/src/scopes/git.test.ts");
   expect(files.length).toBeLessThan(testFiles.length / 4);
   for (const file of files) expect(testFiles).toContain(file);
+});
+
+it("leaves only the two landing files out of the shifted pass on macOS", () => {
+  const read = (file: string) => readFileSync(join(root, file), "utf8");
+  const present = testFiles.filter((file) => existsSync(join(root, file)));
+
+  expect(clockFree).toEqual(["scripts/land-keeps.test.ts", "scripts/land-together.test.ts"]);
+  expect([...macShiftedFiles(), ...clockFree].sort()).toEqual(
+    present.filter((file) => windowsMaySkip(read(file))).sort(),
+  );
+  // What the shift changes. A landing test that starts to use it belongs in the shifted pass.
+  for (const file of [...clockFree, "scripts/land-fixture.ts"])
+    expect(read(file), file).not.toMatch(/\bDate\b|\bTZ\b|\bSPI_TEST_|useFakeTimers|\bIntl\b/);
+});
+
+it("fails a shifted pass on Windows over a skip in any file but those macOS runs or clockFree names", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spi code skipped-"));
+  const report = join(directory, "pass.json");
+  const skipped = (...files: string[]) => {
+    const testResults = files.map((file) => ({
+      name: join(root, file),
+      assertionResults: [{ status: "skipped" }],
+    }));
+    writeFileSync(report, JSON.stringify({ testResults }));
+    return spawnSync(process.execPath, [join(root, "scripts/test-shards.mjs"), "skipped", report], {
+      encoding: "utf8",
+    });
+  };
+  try {
+    const covered = skipped(...clockFree, "packages/host/src/scopes/git.test.ts");
+    expect(covered.status, covered.stderr).toBe(0);
+
+    const uncovered = skipped(...clockFree, "scripts/land-other.test.ts");
+    expect(uncovered.status).toBe(1);
+    expect(uncovered.stderr).toContain("  scripts/land-other.test.ts\n");
+    expect(uncovered.stderr).not.toContain("land-keeps");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 it("lists past a deleted test file and stops at one it cannot read", () => {

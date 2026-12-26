@@ -82,6 +82,9 @@ node scripts/test-shards.mjs record <scratch dir>
 On macOS the second pass is `--shifted-mac`. It covers only the test files Windows may skip
 part of: those that name `process.platform` or call `skipIf`, `runIf`, `skip` or `todo`.
 Windows runs every file with the clock shifted, and fails when any other file skips a test.
+The exceptions are the two files `clockFree` in `scripts/test-shards.mjs` names. They run
+`scripts/land` in an environment of its own, which the shift does not reach, and Windows skips
+them, so CI runs them on macOS as they are and in no shifted pass.
 
 GitHub's limit is [five macOS jobs at once](https://docs.github.com/en/actions/reference/limits)
 for an account. A Packaged smoke run takes four, the package job and three shards, so when two
