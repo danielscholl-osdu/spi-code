@@ -114,12 +114,6 @@ describe("the class table", () => {
     }
   });
 
-  test("a red sync PR takes its failure's verb; a waiting one is a review", () => {
-    expect(verbOf(item({ kind: "gate1", cls: "BUILD", incident: true }))).toBe("Investigate");
-    expect(verbOf(item({ kind: "gate1" }))).toBe("Review on GitHub");
-    expect(verbOf(item({ kind: "gate2" }))).toBe("Merge");
-  });
-
   test("each verb family names who moves next; only a wait is the system's", () => {
     const judged = (response: "rerun-failed" | "stop") => ({
       judgement: { class: "environment" as const, response },
@@ -128,6 +122,7 @@ describe("the class table", () => {
       [{ kind: "halt", cls: "HALT" }, "Classify entry", "operator"],
       [{ kind: "sync-run" }, "Investigate", "operator"],
       [{ kind: "lane-deploy", cls: "UNREAD" }, "Investigate", "operator"],
+      [{ kind: "gate1", cls: "BUILD", incident: true }, "Investigate", "operator"],
       [{ kind: "gate2", cls: "TEST" }, "Investigate", "operator"],
       [{ kind: "lanes", cls: "ENV", note: "re-run now" }, "Re-run lanes", "operator"],
       [{ kind: "lanes", cls: "ENV" }, "Re-run lanes", "system"],

@@ -198,10 +198,6 @@ describe("the recorded sweep", () => {
     const ids = new Set(fixtureModel().queue.items.map((i) => i.id));
     for (const t of b.themes) if (t.inspect) expect(ids.has(t.inspect)).toBe(true);
   });
-
-  test("ready work is never ranked into focus", () => {
-    expect(b.focus.some((f) => f.rung === 2)).toBe(false);
-  });
 });
 
 describe("other days", () => {

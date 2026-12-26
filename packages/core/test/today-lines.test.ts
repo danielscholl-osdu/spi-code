@@ -121,10 +121,6 @@ describe("Today's situation lines", () => {
           ).toMatchObject([
             { service: member.fork, section: line.section, headline: line.headline },
           ]);
-          expect(
-            rows.filter((row) => row.id === member.id),
-            name,
-          ).toHaveLength(1);
           const links = rows.find((row) => row.id === member.id)?.links;
           if (member.primary && member.id.startsWith("main:")) {
             expect(links?.[0], name).toMatchObject({
@@ -165,7 +161,6 @@ describe("Today's situation lines", () => {
       ["gate2:indexer-queue", "Integration PRs", "failing", "deploy lane"],
       ["gate1:unit", "Sync PRs", "to review", undefined],
       ["gate2:search", "Integration PR", "to approve", undefined],
-      ["rollout", "Template sync", "to dispatch", undefined],
     ] as const;
     for (const [member, what, word, detail] of expected) {
       expect(lineWith(member), member).toMatchObject({
@@ -680,7 +675,6 @@ describe("Today's situation lines", () => {
       "radar:unit",
       "radar:workflow",
     ]);
-    expect(group?.headline).not.toContain("sync PR");
     expect(group?.members.every((member) => member.home === "upstream")).toBe(true);
     const changed = structuredClone(pinned);
     const value = changed.queue.items

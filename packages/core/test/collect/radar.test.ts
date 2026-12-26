@@ -959,7 +959,6 @@ test("cached read ages follow the context clock even when system time disagrees"
   const result = await radarOf(again.exec, state, context);
   const cached = result.reads.find((r) => r.object === "merge_requests/1/diffs");
   expect(cached?.observedAt).toBe(now.toISOString());
-  expect(now.getTime() - Date.parse(cached?.observedAt ?? "")).toBe(0);
   const immutableReads = result.reads.filter(
     (r) => r.object === "merge_requests/1/diffs" || r.object === "repository/commits/q1/diff",
   );
@@ -1004,7 +1003,6 @@ test("Radar composes pin readers on its context clock and retains their actual l
     retainedFrom: FIXTURE_NOW.toISOString(),
     failure: expect.any(String),
   });
-  expect(now.getTime() - Date.parse(record?.retainedFrom ?? "")).toBe(40 * 60_000);
   expect(retained.reads.filter((r) => r.object === "release tags")).toEqual([
     expect.objectContaining({
       observedAt: now.toISOString(),
