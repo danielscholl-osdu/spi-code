@@ -155,7 +155,7 @@ function errorText(error: unknown): string {
 export class SetupService {
   private sender: HostSend | undefined;
   private state: SetupState | undefined;
-  private refreshing: Promise<SetupState> | undefined;
+  private refreshing: Promise<SetupState | undefined> | undefined;
   private queued: { force: boolean; promise: Promise<SetupState> } | undefined;
   private checking: Promise<SetupState> | undefined;
   private seat: { key: string; row: ToolRow } | undefined;
@@ -165,7 +165,7 @@ export class SetupService {
    * could not be made leaves it as it was, unless that check names another account.
    */
   private ghProof: { account: string | undefined; watch: boolean } | undefined;
-  /** Counts finished gh sign-ins, so a read begun before one proves nothing after it. */
+  /** Counts finished gh sign-ins, so a read begun before one is dropped after it. */
   private ghSignins = 0;
   /** A sweep took its doctor before glab was read, so glab's first answer owes it a correction. */
   private glabOwed = false;
@@ -294,7 +294,12 @@ export class SetupService {
     this.firstRead = false;
     const run = (async () => {
       try {
+        const signins = this.ghSignins;
         const computed = await this.compute(force, early);
+        if (signins !== this.ghSignins) {
+          this.seat = undefined;
+          return undefined;
+        }
         const { checkedAt: _checkedAt, ...previous } = this.state ?? {};
         const changed = JSON.stringify(computed) !== JSON.stringify(previous);
         const checkedAt = force
@@ -314,7 +319,7 @@ export class SetupService {
       }
     })();
     this.refreshing = run;
-    return run;
+    return run.then((state) => state ?? this.refresh(force));
   }
 
   private check(): Promise<SetupState> {
@@ -489,13 +494,14 @@ export class SetupService {
     // Awaited below; a git or gh failure must not leave this one unhandled.
     glabRead.catch(() => {});
     const [git, gh] = await blockers;
+    const current = signins === this.ghSignins;
     if (!signinUnchecked(gh)) {
-      if (signins === this.ghSignins) this.ghProof = { account, watch: !blocksWatch(gh) };
+      if (current) this.ghProof = { account, watch: !blocksWatch(gh) };
     } else if (account !== undefined && account !== this.ghProof?.account) {
       this.ghProof = undefined;
       this.seat = undefined;
     }
-    if (early && !this.blocks(git) && !this.blocks(gh)) {
+    if (early && current && !this.blocks(git) && !this.blocks(gh)) {
       early.gated = true;
       await this.gate(true).catch(this.options.onError);
     }
@@ -505,7 +511,7 @@ export class SetupService {
     }
     this.glab = glab;
     this.correctUnread();
-    const copilot = await this.copilotRow(gh, force, signins);
+    const copilot = await this.copilotRow(gh, force);
     const tools = [copilot, git, gh, glab];
     const blocking = tools.find((row) => this.blocks(row));
     const disabledReason = blocking
@@ -591,7 +597,7 @@ export class SetupService {
   }
 
   /** Probes a usable gh credential on change or an explicit check; otherwise uses the cached seat. */
-  private async copilotRow(gh: ToolRow, force: boolean, signins: number): Promise<ToolRow> {
+  private async copilotRow(gh: ToolRow, force: boolean): Promise<ToolRow> {
     if (signinUnchecked(gh)) {
       return (
         this.seat?.row ?? {
@@ -614,7 +620,7 @@ export class SetupService {
     } catch {
       row = { tool: "copilot", state: "failed", action: "attention", reason: SEAT_FAILED };
     }
-    if (signins === this.ghSignins) this.seat = { key, row };
+    this.seat = { key, row };
     return row;
   }
 

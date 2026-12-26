@@ -263,7 +263,7 @@ it("checks every tool and auth scope, bypasses the cached seat, and publishes a 
       "gh auth status --hostname github.com",
       "gh auth token --hostname github.com",
       "glab auth status --hostname community.opengroup.org",
-      "glab api personal_access_tokens/self --hostname community.opengroup.org --include",
+      "glab api personal_access_tokens/self --hostname community.opengroup.org",
     ]),
   );
   expect(probeSeat).toHaveBeenCalledTimes(2);
@@ -1181,31 +1181,52 @@ it.each<[string, GhStep[]]>([
   expect(JSON.stringify(sent)).not.toMatch(/alice|bob/);
 });
 
-it("takes no proof from a check that began before a sign-in finished", async () => {
-  let gh: string | undefined = ALICE;
+it.each([
+  ["the first check", "status", true],
+  ["a later check", "status", false],
+  ["a check at its Copilot probe", "token", false],
+])("drops %s once a sign-in that began after it has finished", async (_case, call, first) => {
+  let gh: string | undefined = first ? ALICE : GH_SIGNED_OUT;
   let release = () => {};
   let held: Promise<void> | undefined;
+  const hold = () => {
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  if (first) hold();
   const answers = fakeExec((cmd, args) => {
     if (cmd !== "gh") return undefined;
     return args[1] === "status" ? gh : args[1] === "token" ? "gho_fixture" : "";
   });
-  const { service, progress } = setup({
+  const reached = vi.fn();
+  const createSweep = vi.fn(() => ({
+    start: async () => true,
+    sweep: async () => true,
+    stop: async () => {},
+  }));
+  const { service, progress, states } = setup({
     exec: {
       ...answers,
       runText: async (cmd, args, options) => {
         const answer = answers.runText(cmd, args, options);
-        if (cmd === "gh" && args[1] === "status") await held;
+        if (cmd === "gh" && args[1] === call && held) {
+          reached();
+          await held;
+        }
         return answer;
       },
     },
     tools: async () => managedGh,
+    createSweep,
   });
-  await service.settled();
-  held = new Promise((resolve) => {
-    release = resolve;
-  });
-  const before = service.refresh();
-  await ticks();
+  if (!first) {
+    await service.settled();
+    gh = ALICE;
+    hold();
+  }
+  const before = first ? undefined : service.refresh();
+  await vi.waitFor(() => expect(reached).toHaveBeenCalled());
   gh = KILLED;
   const signin = service.routes["setup.signin"]?.(
     request("setup.signin", { tool: "gh" }),
@@ -1213,10 +1234,14 @@ it("takes no proof from a check that began before a sign-in finished", async () 
   );
   await vi.waitFor(() => expect(progress().at(-1)?.state).toBe("completed"));
   release();
-  await before;
   await signin;
-  expect(service.current).toMatchObject({ watchReady: false });
-  expect(row(service.current, "copilot")?.state).toBe("failed");
+  await service.settled();
+  if (before) expect(await before).toEqual(service.current);
+  expect(createSweep).not.toHaveBeenCalled();
+  expect(states().map((state) => state.watchReady)).toEqual(first ? [false] : [false, false]);
+  expect(states().map((state) => row(state, "copilot")?.state)).toEqual(
+    first ? ["failed"] : ["signed-out", "failed"],
+  );
 });
 
 it("starts a sweep again at the next ready read after its start rejected", async () => {
