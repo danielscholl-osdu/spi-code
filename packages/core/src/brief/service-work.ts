@@ -6,6 +6,7 @@ import type { ServiceIssue, ServicePull, ServiceWork } from "@spi-code/contracts
 import { ISSUE_LABEL_PAGE } from "../config.js";
 import type { Facts, GithubList, GithubLists, IssueFact, PrFact } from "../facts.js";
 import type { Model } from "../model/index.js";
+import { noiseRule } from "../model/noise.js";
 import { needsHuman, SYNC_LABEL } from "../model/work.js";
 import { plainText } from "../readings/index.js";
 import type { SweepReads } from "../sweep/index.js";
@@ -60,6 +61,9 @@ export function listReads(facts: Facts, reads: SweepReads, repo: string) {
     (record) => record.source === repo || record.object === repo, !!github);
   return {
     lists,
+    // The held rows still carry the checks the model's rows leave out.
+    openPulls: lists?.pullRequests.data?.rows.map((pr) =>
+      ({ ...pr, checks: pr.checks.filter((check) => !noiseRule(pr, check)) })),
     pulls: lists ? listRead(facts.github, lists.pullRequests) : read,
     issues: lists ? listRead(facts.github, lists.issues) : read,
   };
@@ -75,7 +79,7 @@ export function serviceWork(
   return new Map(model.lines.map((line) => {
     const { id, repo } = line.fork;
     const github = facts.github.data?.repos[repo];
-    const { lists, pulls: pullsRead, issues: issuesRead } = listReads(facts, reads, repo);
+    const { lists, openPulls, pulls: pullsRead, issues: issuesRead } = listReads(facts, reads, repo);
     const home = homes.get(id);
     const past = lists ? lists.pastPrs.data?.rows : github ? line.past : undefined;
     const pastState = lists && listRead(facts.github, lists.pastPrs);
@@ -83,7 +87,7 @@ export function serviceWork(
     const pastCoversHeld = pastState?.at && pullsRead.at && Date.parse(pastState.at) >= Date.parse(pullsRead.at);
     const merged = new Set(lists && !pullsRead.read && (pastRead || pastCoversHeld)
       ? past?.filter((pr) => pr.mergedAt).map((pr) => pr.number) : []);
-    const open = (lists ? lists.pullRequests.data?.rows : github && !github.prsUnread
+    const open = (lists ? openPulls : github && !github.prsUnread
       ? line.prs.map(({ pr }) => pr) : undefined)?.filter((pr) => !merged.has(pr.number));
     const issues = lists ? lists.issues.data?.rows : github && !github.issuesUnread ? github.issues : undefined;
     const closedFailed = (reads.github ?? []).some((record) =>
