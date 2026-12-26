@@ -68,7 +68,12 @@ async function until(window: BrowserWindow, condition: string, want: string): Pr
       clearTimeout(timer);
       resolve();
     });
-    observer.observe(document.body, { attributes: true, childList: true, subtree: true });
+    observer.observe(document.body, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
   })`);
 }
 
@@ -78,35 +83,14 @@ async function displayed(
   text: string,
   gone?: string,
 ): Promise<void> {
-  const shown = JSON.stringify(text);
-  const hidden = JSON.stringify(gone ?? null);
-  const where = JSON.stringify(selector);
-  const want = JSON.stringify(
+  const rendered = `(document.querySelector(${JSON.stringify(selector)})?.innerText ?? "")`;
+  const shown = `${rendered}.includes(${JSON.stringify(text)})`;
+  const hidden = `!${rendered}.includes(${JSON.stringify(gone)})`;
+  await until(
+    window,
+    gone === undefined ? shown : `${shown} && ${hidden}`,
     `${selector} showing ${JSON.stringify(text)}${gone === undefined ? "" : ` without ${JSON.stringify(gone)}`}`,
   );
-  await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
-    const matches = () => {
-      const rendered = document.querySelector(${where})?.innerText ?? "";
-      return rendered.includes(${shown}) && (${hidden} === null || !rendered.includes(${hidden}));
-    };
-    if (matches()) return resolve();
-    const timer = setTimeout(() => {
-      observer.disconnect();
-      reject(new Error("Timed out waiting for rendered smoke evidence: " + ${want}));
-    }, 10000);
-    const observer = new MutationObserver(() => {
-      if (!matches()) return;
-      observer.disconnect();
-      clearTimeout(timer);
-      resolve();
-    });
-    observer.observe(document.body, {
-      attributes: true,
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-  })`);
 }
 
 export async function exerciseSupervision(options: {

@@ -340,11 +340,9 @@ async function plantTornDirectory(name: string) {
   const appData = join(home, name);
   const root = join(appData, "tools", "gh");
   const current = join(root, "current");
-  const outside = join(home, `${name}-outside`);
   await mkdir(join(current, "bin"), { recursive: true });
   await writeFile(join(current, "bin", "gh"), "torn");
-  await mkdir(outside);
-  await writeFile(join(outside, "sentinel"), "keep");
+  const outside = await plantOutside(name);
   return { root, current, outside, installer: new ToolInstaller(appData, manifest(), platform) };
 }
 

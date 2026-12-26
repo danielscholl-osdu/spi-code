@@ -202,6 +202,20 @@ export async function captureSidebarPins(
     })()`);
   const capture = async (file: string, box: Box) =>
     writeFileSync(join(output, file), (await window.webContents.capturePage(box)).toPNG());
+  const captureMenu = async (service: string, file: string) => {
+    const menu = await js<Box>(`(() => {
+      const sidebar = document.querySelector("#app-sidebar[data-state=expanded]").getBoundingClientRect();
+      const menu = document.querySelector('[data-pin-menu="${service}"]').getBoundingClientRect();
+      const x = Math.floor(Math.min(sidebar.x, menu.x));
+      const y = Math.floor(Math.min(sidebar.y, menu.y));
+      return { x, y, width: Math.ceil(Math.max(sidebar.right, menu.right + 8)) - x, height: Math.ceil(Math.max(sidebar.bottom, menu.bottom + 8)) - y };
+    })()`);
+    await capture(file, menu);
+    await js(
+      `document.querySelector('[data-pin-menu="${service}"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+    );
+    await rendered(`!document.querySelector('[data-pin-menu="${service}"]')`);
+  };
 
   await debug.sendCommand("DOM.enable");
   await debug.sendCommand("CSS.enable");
@@ -275,18 +289,7 @@ export async function captureSidebarPins(
       button.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left + 24, clientY: box.bottom }));
     }`);
     await rendered(`document.querySelector('[data-pin-menu="${HOVERED}"]')`);
-    const menu = await js<Box>(`(() => {
-      const sidebar = document.querySelector("#app-sidebar[data-state=expanded]").getBoundingClientRect();
-      const menu = document.querySelector('[data-pin-menu="${HOVERED}"]').getBoundingClientRect();
-      const x = Math.floor(Math.min(sidebar.x, menu.x));
-      const y = Math.floor(Math.min(sidebar.y, menu.y));
-      return { x, y, width: Math.ceil(Math.max(sidebar.right, menu.right + 8)) - x, height: Math.ceil(Math.max(sidebar.bottom, menu.bottom + 8)) - y };
-    })()`);
-    await capture(`sidebar-pins-menu-${appearance}.png`, menu);
-    await js(
-      `document.querySelector('[data-pin-menu="${HOVERED}"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
-    );
-    await rendered(`!document.querySelector('[data-pin-menu="${HOVERED}"]')`);
+    await captureMenu(HOVERED, `sidebar-pins-menu-${appearance}.png`);
     const hash = await js<string>("location.hash");
     threads([sidebarThread(Date.now())]);
     await js(`location.hash = "#service/${OPENED}"`);
@@ -338,18 +341,7 @@ export async function captureSidebarPins(
       ],
       "An unpinned row's menu holds New thread, Open, Pin and its repository's links",
     );
-    const unpinnedMenu = await js<Box>(`(() => {
-      const sidebar = document.querySelector("#app-sidebar[data-state=expanded]").getBoundingClientRect();
-      const menu = document.querySelector('[data-pin-menu="${THREADED}"]').getBoundingClientRect();
-      const x = Math.floor(Math.min(sidebar.x, menu.x));
-      const y = Math.floor(Math.min(sidebar.y, menu.y));
-      return { x, y, width: Math.ceil(Math.max(sidebar.right, menu.right + 8)) - x, height: Math.ceil(Math.max(sidebar.bottom, menu.bottom + 8)) - y };
-    })()`);
-    await capture(`sidebar-services-menu-${appearance}.png`, unpinnedMenu);
-    await js(
-      `document.querySelector('[data-pin-menu="${THREADED}"]').dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
-    );
-    await rendered(`!document.querySelector('[data-pin-menu="${THREADED}"]')`);
+    await captureMenu(THREADED, `sidebar-services-menu-${appearance}.png`);
     threads([]);
     await js(`location.hash = ${JSON.stringify(hash)}`);
     await rendered(

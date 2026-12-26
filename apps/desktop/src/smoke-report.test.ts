@@ -61,12 +61,12 @@ const firstSweepQualifiers: Record<string, string[]> = {
     "GitLab reads failed.",
   ],
 };
-const acknowledgedSnapshot = ViewSnapshotSchema.parse(
+const snapshot1106 = ViewSnapshotSchema.parse(
   JSON.parse(
     readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
   ),
 );
-const acknowledgedExpectedCount = snapshotTodayCount(acknowledgedSnapshot.briefing.lines);
+const acknowledgedExpectedCount = snapshotTodayCount(snapshot1106.briefing.lines);
 const acknowledgedSidebarCount = expectedSidebarCount(acknowledgedExpectedCount, true);
 const acknowledgedQualifiers = [
   "last read 08:02 · 1 failed",
@@ -108,13 +108,8 @@ const scheduledQualifiers: Record<string, string[]> = {
 };
 
 it("pins scheduled fixtures before their promises and commits exactly one failed source", () => {
-  const snapshot = ViewSnapshotSchema.parse(
-    JSON.parse(
-      readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
-    ),
-  );
   for (const state of ["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const) {
-    const fixture = smokeScheduledSweep(snapshot, state);
+    const fixture = smokeScheduledSweep(snapshot1106, state);
     expect(Date.parse(fixture.status.resetAt ?? "")).toBeGreaterThan(fixture.now);
     if (fixture.status.nextSweepAt)
       expect(Date.parse(fixture.status.nextSweepAt)).toBeGreaterThan(fixture.now);
@@ -135,15 +130,7 @@ it("pins scheduled fixtures before their promises and commits exactly one failed
 it.each(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const)(
   "keeps progress, committed areas, read records and provenance consistent in %s",
   (state) => {
-    const snapshot = ViewSnapshotSchema.parse(
-      JSON.parse(
-        readFileSync(
-          new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
-    const fixture = smokeScheduledSweep(snapshot, state);
+    const fixture = smokeScheduledSweep(snapshot1106, state);
     const completed =
       fixture.progress.outcome === "committed" ? fixture.progress : fixture.completed;
     expect(completed.outcome).toBe("committed");
@@ -214,19 +201,14 @@ it.each(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const)(
     } else {
       expect(fixture.completed).toEqual(fixture.progress);
     }
-    expect(snapshot.sweptAt).toBe("2026-11-06T14:02:00.133Z");
+    expect(snapshot1106.sweptAt).toBe("2026-11-06T14:02:00.133Z");
   },
 );
 
 it("keeps the retained first-sweep failure line consistent with the snapshot's failed services", () => {
-  const snapshot = ViewSnapshotSchema.parse(
-    JSON.parse(
-      readFileSync(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url), "utf8"),
-    ),
-  );
   const services = [
     ...new Set(
-      snapshot.reads
+      snapshot1106.reads
         .filter((record) => record.failure !== undefined)
         .map(({ source }) => (source.split("/").at(-1) ?? source).replace(/^osdu-spi-/, "")),
     ),

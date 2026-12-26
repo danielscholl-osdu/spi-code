@@ -54,20 +54,15 @@ it("shows the window and routes View sweep through the preload to the renderer",
   expect(listener).toHaveBeenCalledOnce();
 });
 
-it("routes the can't-read banner's Readiness through the preload to the renderer", () => {
+it.each([
+  ["the can't-read banner's Readiness", "readiness"],
+  ["About for Check for Updates", "about"],
+] as const)("routes %s through the preload to the renderer", (_name, to) => {
   const { bridge, contents } = preload();
   const listener = vi.fn();
   bridge.onNavigate(listener);
-  showDestination(vi.fn(), contents, { to: "readiness" });
-  expect(listener).toHaveBeenCalledExactlyOnceWith({ to: "readiness" });
-});
-
-it("routes About through preload for Check for Updates", () => {
-  const { bridge, contents } = preload();
-  const listener = vi.fn();
-  bridge.onNavigate(listener);
-  showDestination(vi.fn(), contents, { to: "about" });
-  expect(listener).toHaveBeenCalledExactlyOnceWith({ to: "about" });
+  showDestination(vi.fn(), contents, { to });
+  expect(listener).toHaveBeenCalledExactlyOnceWith({ to });
 });
 
 it("routes Today item identifiers through preload, never paths, URLs or extra fields", () => {
