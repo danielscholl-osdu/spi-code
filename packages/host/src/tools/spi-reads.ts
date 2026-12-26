@@ -2,9 +2,19 @@
 // SPDX-License-Identifier: MIT
 
 import { type Card, resolvePointer, type ViewSnapshot } from "@spi-code/contracts";
-import { buildModel, projectTemplateMerges } from "@spi-code/core";
+import {
+  buildModel,
+  envelopeOf,
+  type Facts,
+  type Model,
+  projectTemplateMerges,
+  SWEEP_MS,
+  TEMPLATE_REPO,
+} from "@spi-code/core";
 import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
+import { phaseEvidence } from "../cards/phase-evidence.js";
+import type { CardStore } from "../cards/store.js";
 import { scopeIds } from "../inspect/refs.js";
 import { cutReading } from "../threads/context/chip.js";
 import { type PlaceRead, type ReadingList, readPlace } from "../threads/context/places.js";
@@ -70,7 +80,12 @@ interface SpiRead<A> {
   readonly metadata: ToolMetadata;
   readonly description: string;
   readonly args: z.ZodType<A>;
-  read(sweep: SavedSweep, args: A, cards: readonly Card[], scope: string): Answer | Promise<Answer>;
+  read(
+    sweep: SavedSweep,
+    args: A,
+    cards: readonly EndedCard[],
+    scope: string,
+  ): Answer | Promise<Answer>;
 }
 const define = <A>(read: SpiRead<A>) => read as unknown as SpiRead<Fields>;
 
@@ -123,9 +138,7 @@ function templatePullRequestState(
   read: unknown,
   bindingHolds: readonly { readonly unread: boolean }[],
   evidence: unknown,
-  applied: Card | undefined,
 ): TemplatePullRequestState {
-  if (applied) return "merged";
   if (read === NOT_READ || evidence === NOT_READ || bindingHolds.some(({ unread }) => unread))
     return "not read";
   if (eligible) return "ready";
@@ -187,32 +200,115 @@ function templatePullRequestCountKey(state: TemplatePullRequestState) {
   }
 }
 
-function appliedMergeCard(
-  cards: readonly Card[],
+/** A card, with when its send ended: that stands in for a merge time GitHub did not give. */
+export type EndedCard = Card & { readonly endedAt?: number };
+
+export function endedCards(
+  cards: Pick<CardStore, "listCards" | "listIntents"> | undefined,
+): EndedCard[] {
+  const ended = new Map(
+    cards?.listIntents().map(({ card, intent }) => [card.id, intent.receipt?.sendEndedAt]),
+  );
+  return (cards?.listCards() ?? []).map((card) => {
+    const endedAt = ended.get(card.id);
+    return endedAt === undefined ? card : { ...card, endedAt };
+  });
+}
+
+/** The template commit GitHub was read to be rolling out; undefined unless this sweep proved it. */
+function targetRead(sweep: SavedSweep, model: Model): string | undefined {
+  const source = sweep.actionEvidence;
+  const evidence = phaseEvidence(sweep);
+  if (!source || !evidence) return;
+  if (model.rollout) return evidence.targetRead ? model.rollout.target.sha : undefined;
+  // With nothing rolling out there is no rollout to prove, only the template read itself.
+  const { facts, reads } = source;
+  const { currentReadAt, read } = evidence.schedule;
+  const own = (reads.github ?? []).filter(
+    (record) => record.source === "github" && record.object === TEMPLATE_REPO,
+  );
+  const fresh =
+    facts.github.error === undefined &&
+    facts.template.error === undefined &&
+    own.every((record) => !record.inferred && record.retainedFrom === undefined) &&
+    envelopeOf(own, { now: +evidence.now, intervalMs: SWEEP_MS }).state === "fresh" &&
+    (currentReadAt === undefined || read?.templateMain === model.template.head?.sha);
+  return fresh ? model.template.target?.sha : undefined;
+}
+
+/** The applied merge of a fork's pull request on the target that GitHub's past pull requests do not show yet. */
+function unseenMerge(
+  cards: readonly EndedCard[],
+  facts: Facts,
   repo: string,
-  number?: number,
-  headSha?: string,
-  templateCommit?: string,
-): Card | undefined {
-  return [...cards]
-    .reverse()
-    .find(
-      (card) =>
-        card.tool === "merge_pr" &&
-        card.state === "applied" &&
-        card.target.repo.toLowerCase() === repo.toLowerCase() &&
-        card.outcome?.mergeSha !== undefined &&
-        card.args !== null &&
-        typeof card.args === "object" &&
-        !Array.isArray(card.args) &&
-        (number === undefined || card.args.number === number) &&
-        (headSha === undefined ||
-          card.bindings.some(({ name, value }) => name === "headSha" && value === headSha)) &&
-        (templateCommit === undefined ||
-          card.bindings.some(
-            ({ name, value }) => name === "templateCommit" && value === templateCommit,
-          )),
-    );
+  target: string | undefined,
+  rows: readonly { number: number; templateCommit?: string | undefined; headSha: string }[],
+): EndedCard | undefined {
+  if (target === undefined) return;
+  // The one-minute rollout read leaves this list alone, so only its own record dates it.
+  const past = facts.github.data?.lists?.[repo]?.pastPrs.read;
+  const readAt =
+    past &&
+    past.failure === undefined &&
+    past.retainedFrom === undefined &&
+    past.completeness.kind === "complete"
+      ? Date.parse(past.observedAt)
+      : Number.NaN;
+  const open = rows.filter(({ templateCommit }) => templateCommit === target);
+  const unseen = cards.filter((card) => {
+    const bound = (name: string, value: string) =>
+      card.bindings.some((binding) => binding.name === name && binding.value === value);
+    if (
+      card.tool !== "merge_pr" ||
+      card.state !== "applied" ||
+      card.outcome?.mergeSha === undefined ||
+      card.target.repo.toLowerCase() !== repo.toLowerCase() ||
+      !bound("templateCommit", target) ||
+      (open.length > 0 && !open.some((row) => mergedBy(card, row)))
+    )
+      return false;
+    const mergedAt = card.outcome.mergedAt ? Date.parse(card.outcome.mergedAt) : card.endedAt;
+    return !(mergedAt !== undefined && readAt >= mergedAt);
+  });
+  return unseen.at(-1);
+}
+
+const mergedBy = (card: Card, row: { number: number; headSha: string }) =>
+  card.args !== null &&
+  typeof card.args === "object" &&
+  !Array.isArray(card.args) &&
+  card.args.number === row.number &&
+  (row.headSha === NOT_READ ||
+    card.bindings.some(({ name, value }) => name === "headSha" && value === row.headSha));
+
+/** A fork's one state, by where the Template tab puts it; undefined leaves it to its pull request. */
+function forkState(
+  model: Model,
+  repo: string,
+  target: string | undefined,
+  listRead: boolean,
+): TemplatePullRequestState | undefined {
+  if (target === undefined) return "not read";
+  if (!model.rollout) {
+    const row = model.template.rows.find((entry) => entry.repo === repo);
+    return row?.pr ? undefined : row?.behind === 0 ? "verified" : "not read";
+  }
+  const fork = model.rollout.forks.find((entry) => entry.repo === repo);
+  if (!fork || fork.unread) return "not read";
+  switch (fork.stage) {
+    case "Stopped":
+      return "held";
+    case "Verify":
+      return "merged";
+    case "Current":
+      return "verified";
+    case "Deliver":
+      return listRead ? "held" : "not read";
+    case "Not read":
+      return "not read";
+    default:
+      return undefined;
+  }
 }
 
 const READS: readonly SpiRead<Fields>[] = [
@@ -281,9 +377,10 @@ const READS: readonly SpiRead<Fields>[] = [
   define({
     metadata: metadata("spi_template"),
     description:
-      "Template: rollout counts, open template pull requests in action order, merge order, and what holds each merge. Counts are complete even when rows are cut. Use service for one fork's merge evidence if the answer was cut.",
+      "Template: every fork counted once, open template PRs in action order, merge order, and what holds each merge. Held includes stopped. Verified is not green: CI on main may not have run. Use service for one fork's merge evidence if cut.",
     args: z.strictObject({ service: z.string().min(1).optional() }),
-    read: ({ view, actionEvidence }, { service }, cards) => {
+    read: (sweep, { service }, cards) => {
+      const { view, actionEvidence } = sweep;
       const found = readPlace(view, "place:engineering-system");
       if (!found) return { found: false, reason: "The saved sweep has no Template place." };
       const answer = placeAnswer(found);
@@ -314,28 +411,43 @@ const READS: readonly SpiRead<Fields>[] = [
       if (service !== undefined && actionEvidence && !fork) {
         return { found: false, reason: `The saved sweep has no service ${service}.` };
       }
+      const target = model && targetRead(sweep, model);
+      const forks = new Map(
+        actionEvidence && model
+          ? actionEvidence.context.fleet.forks
+              .filter(({ repo }) => fork === undefined || repo === fork.repo)
+              .map(({ repo }) => {
+                const open = (merges?.pullRequests ?? [])
+                  .filter((row) => row.repo === repo && row.read !== NOT_READ)
+                  .map(({ number, templateCommit, evidence: { headSha } }) => ({
+                    number,
+                    templateCommit,
+                    headSha,
+                  }));
+                const card = unseenMerge(cards, actionEvidence.facts, repo, target, open);
+                const listRead = !merges?.forksNotRead.includes(repo);
+                return [
+                  repo,
+                  { card, state: card ? undefined : forkState(model, repo, target, listRead) },
+                ] as const;
+              })
+          : [],
+      );
       const projected = merges?.pullRequests
-        .filter((row) => fork === undefined || row.repo === fork.repo)
+        .filter((row) => forks.has(row.repo))
         .map(({ held: _held, bindingHolds, rolloutHolds: _rolloutHolds, ...row }) => {
-          const applied = appliedMergeCard(
-            cards,
-            row.repo,
-            row.number,
-            row.evidence.headSha,
-            row.templateCommit,
-          );
+          const { card, state } = forks.get(row.repo) ?? {};
+          const applied =
+            card && mergedBy(card, { number: row.number, headSha: row.evidence.headSha })
+              ? card
+              : undefined;
           const evidence = row.read === NOT_READ ? NOT_READ : row.evidence;
-          const state = templatePullRequestState(
-            row.eligible,
-            row.read,
-            bindingHolds,
-            evidence,
-            applied,
-          );
           return {
             ...row,
             evidence,
-            state,
+            state: applied
+              ? "merged"
+              : (state ?? templatePullRequestState(row.eligible, row.read, bindingHolds, evidence)),
             ...(applied
               ? {
                   eligible: false,
@@ -351,53 +463,23 @@ const READS: readonly SpiRead<Fields>[] = [
           (left, right) =>
             templatePullRequestPriority(left.state) - templatePullRequestPriority(right.state),
         );
-      const rolloutForks = model?.rollout?.forks;
       const counts = actionEvidence
-        ? actionEvidence.context.fleet.forks
-            .filter(({ repo }) => fork === undefined || repo === fork.repo)
-            .reduce(
-              (all, fleetFork) => {
-                const rollout = rolloutForks?.find(
-                  ({ repo }) => repo.toLowerCase() === fleetFork.repo.toLowerCase(),
-                );
-                const row = projected?.find(
-                  ({ repo }) => repo.toLowerCase() === fleetFork.repo.toLowerCase(),
-                );
-                const card = appliedMergeCard(
-                  cards,
-                  fleetFork.repo,
-                  undefined,
-                  undefined,
-                  model?.rollout?.target.sha ?? model?.template.target?.sha,
-                );
-                const unread = merges?.forksNotRead.includes(fleetFork.repo);
-                const state: TemplatePullRequestState = card
-                  ? "merged"
-                  : rollout?.stage === "Verify"
-                    ? "merged"
-                    : rollout?.stage === "Current"
-                      ? "verified"
-                      : rollout?.stage === "Not read" || unread
-                        ? "not read"
-                        : !rollout
-                          ? (row?.state ?? "not read")
-                          : rollout.stage === "Review" || rollout.stage === "Merge"
-                            ? (row?.state ?? "not read")
-                            : "held";
-                const key = templatePullRequestCountKey(state);
-                all[key]++;
-                return all;
-              },
-              {
-                merged: 0,
-                verified: 0,
-                ready: 0,
-                needsReview: 0,
-                held: 0,
-                running: 0,
-                notRead: 0,
-              },
-            )
+        ? [...forks].reduce(
+            (all, [repo, { card, state }]) => {
+              const own = projected?.find((row) => row.repo === repo)?.state;
+              all[templatePullRequestCountKey(card ? "merged" : (state ?? own ?? "not read"))]++;
+              return all;
+            },
+            {
+              merged: 0,
+              verified: 0,
+              ready: 0,
+              needsReview: 0,
+              held: 0,
+              running: 0,
+              notRead: 0,
+            },
+          )
         : NOT_READ;
       const unread = merges?.forksNotRead.filter(
         (repo) => fork === undefined || repo === fork.repo,
@@ -697,7 +779,7 @@ export function spiReadTools(
   latest: LatestSweep,
   journal: SpiRedactor,
   check: TierCheck = checkStubTier,
-  cardStore: () => readonly Card[] = () => [],
+  cardStore: () => readonly EndedCard[] = () => [],
   scope = "program",
 ): GatedTool[] {
   return READS.map(({ metadata: meta, description, args, read }) => {

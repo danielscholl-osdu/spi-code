@@ -15,7 +15,7 @@ import {
   type StartedRolloutPhase,
 } from "../src/model/phase-plan.js";
 import type { RolloutFork, RolloutModel } from "../src/model/rollout.js";
-import type { Settlement } from "../src/model/settled.js";
+import { type Settlement, settleMerge } from "../src/model/settled.js";
 import { fixtureContext } from "./briefing-setup.js";
 import { ready, settled } from "./flow-states.js";
 import { FIXTURE_NOW, fixtureFacts, proveTemplateFacts } from "./harness.js";
@@ -58,6 +58,7 @@ function pr(s: string, overrides: Partial<PrFact> = {}): PrFact {
     ...overrides,
   };
 }
+const whole = { sync: { complete: true }, template: { complete: true } };
 const mergeTarget = (s: string): MergeTarget => ({
   ...target(s),
   number: 31,
@@ -1092,6 +1093,36 @@ describe("C and D: local admission", () => {
     value.phase.ledger = { ...value.phase.ledger, a: { state: "sent" } };
     patchFork(value, "a", { latestMerge: later });
     expect(sends(value)).toEqual(["b"]);
+  });
+
+  test("C7 a merge whose run may sit past a capped list holds the next batch until the list covers it", () => {
+    const a = merged("a");
+    const merge = a.phaseEvidence?.latestMerge;
+    if (!merge) throw new Error("expected a campaign merge");
+    const read = (from: string) => {
+      const settle = settleMerge({
+        merge,
+        runs: {
+          main: [],
+          sync: [],
+          template: [],
+          cascade: [],
+          history: { ...whole, main: { from, complete: false } },
+        },
+        runsRead: true,
+        now: new Date(Date.parse(merge.at) + 60_000),
+      });
+      const value = input([firstGreen(), { ...a, settle }, mergeFork("b")], "merge", ["a", "b"]);
+      patchFork(value, "a", { latestSettlement: settle });
+      value.phase.ledger = { ...value.phase.ledger, a: { state: "sent" } };
+      value.mergeAttempts = [{ ...mergeTarget("a"), covered: true, inBatch: true }];
+      return value;
+    };
+    for (const from of [at(-39), merge.at]) {
+      expect(sends(read(from))).toEqual([]);
+      expect(reason(read(from), "b")).toEqual({ code: "batch", forks: ["a"] });
+    }
+    expect(sends(read(at(-41)))).toEqual(["b"]);
   });
 
   test("C7 past evidence of a merge does not release the batch when its settlement is missing", () => {

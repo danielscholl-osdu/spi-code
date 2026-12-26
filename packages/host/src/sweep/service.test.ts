@@ -1834,7 +1834,7 @@ it("reports the last sweep committed, failed and cancelled, and whether it was r
 type SourceEvent = Parameters<NonNullable<SweepServiceOptions["progress"]>>[0];
 
 /** A real collector over one fork whose GitLab, Security and Releases reads are fresh. */
-function fresh(remaining: number) {
+function fresh(remaining: number, overrides: Partial<SweepServiceOptions> = {}) {
   const at = new Date(epoch).toISOString();
   const stored = {
     facts: {
@@ -1843,7 +1843,11 @@ function fresh(remaining: number) {
       radar: { at, data: { services: {}, filters: {} } },
       security: { at, data: {} },
     },
-    cache: { ...emptyCache(), releases: { ...emptyCache().releases, at } },
+    cache: {
+      ...emptyCache(),
+      releases: { ...emptyCache().releases, at },
+      history: [{ area: "rollout" as const, cost: 7 }],
+    },
     reads: {},
   };
   // GitLab API reads only; glab auth status runs on every sweep.
@@ -1851,6 +1855,7 @@ function fresh(remaining: number) {
   // GitHub REST reads; GraphQL carries the budget itself.
   const gh: string[] = [];
   const outcomes = new Map<string, string>();
+  let sweeper: ReturnType<typeof createSweeper> | undefined;
   const instance = service([], {
     ctx: createContext({
       fleet: fleetOf([
@@ -1863,8 +1868,13 @@ function fresh(remaining: number) {
       if (event.kind !== "source" || event.state === "reading") return;
       outcomes.set(event.source, `${event.state}${"code" in event ? `:${event.code}` : ""}`);
     },
-    createSweeper: (options) =>
-      createSweeper({ ...options, persist: { ...options.persist, load: async () => stored } }),
+    createSweeper: (options) => {
+      sweeper = createSweeper({
+        ...options,
+        persist: { ...options.persist, load: async () => stored },
+      });
+      return sweeper;
+    },
     exec: {
       runJSON: async (cmd, args) => {
         if (cmd === "glab" && args[0] === "api") glab.push(args.join(" "));
@@ -1885,13 +1895,14 @@ function fresh(remaining: number) {
         };
       },
     },
+    ...overrides,
   });
   const read = (sources: readonly string[]) => {
     const seen = Object.fromEntries(sources.map((source) => [source, outcomes.get(source)]));
     outcomes.clear();
     return seen;
   };
-  return { instance, glab, gh, read };
+  return { instance, glab, gh, read, cache: () => structuredClone(sweeper?.cache) };
 }
 
 const slow = ["upstream", "radar", "security", "releases"] as const;
@@ -1953,6 +1964,20 @@ it("below the budget floor the first sweep shows core GitHub sources waiting, an
       ...Object.fromEntries(["fleet", ...core].map((source) => [source, "deferred:budget"])),
     });
   }
+});
+
+it("logs no charge for a rollout read the budget put off, and keeps its cost history", async () => {
+  const readRollout = vi.fn();
+  const { instance, cache } = fresh(50, { needsRolloutRead: () => true, readRollout });
+  await instance.start();
+  expect(budgets().at(-1)).toMatchObject({ calls: 1, cost: 1 });
+  const before = cache();
+  expect(before?.history).toContainEqual({ area: "rollout", cost: 7 });
+  await expect(instance.scopedRead()).resolves.toBe(false);
+  expect(readRollout).not.toHaveBeenCalled();
+  expect(budgets()).toHaveLength(2);
+  expect(budgets().at(-1)).toMatchObject({ calls: 0, cost: 0, remaining: 50 });
+  expect(cache()?.history).toEqual(before?.history);
 });
 
 it("drops force within the cooldown after a forced sweep ends, and when joining a running sweep", async () => {

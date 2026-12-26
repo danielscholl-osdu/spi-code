@@ -53,12 +53,19 @@ function rollupOf(raw: RawPr) {
   return rollup;
 }
 
+const RUN_AT: Record<string, string> = {
+  sync: "2026-12-20T00:10:00.000Z",
+  main: "2026-12-20T00:20:00.000Z",
+};
+
 interface ExecOptions {
   pulls?: RawPr[];
   openPrs?: number;
   scheduled?: "completed" | "running" | "none";
   afterScheduled?: RawPr[];
   failRun?: "scheduled" | "sync" | "main";
+  /** How many runs GitHub holds past those each of the sync and main lists returns. */
+  older?: { sync: number; main: number };
 }
 
 function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
@@ -74,6 +81,17 @@ function exec(fail: () => boolean, options: ExecOptions = {}): Exec {
       }
       if (fail() || options.failRun === kind)
         return { ok: false, code: 1, error: `${kind} offline` };
+      const older = kind === "scheduled" ? undefined : options.older?.[kind];
+      if (older !== undefined) {
+        const size = older ? Number(/per_page=(\d+)/.exec(endpoint)?.[1]) : 1;
+        const runs = Array.from({ length: size }, (_, id) => ({
+          ...rawRun(),
+          id,
+          event: "push",
+          created_at: RUN_AT[kind],
+        }));
+        return { ok: true, data: { total: size + older, runs } as T };
+      }
       const hasScheduled = options.scheduled !== "none";
       return {
         ok: true,
@@ -427,6 +445,67 @@ it("refreshes captured PR and nightly-run evidence, then replaces it with not re
       },
     },
   });
+});
+
+it.each([
+  { sync: 0, main: 40 },
+  { sync: 40, main: 0 },
+])(
+  "stores each run list with its own bounds: $sync older sync, $main older main",
+  async (older) => {
+    const state = input(exec(() => false, { older }));
+    const template = { from: "2026-12-01T00:00:00.000Z", complete: true };
+    state.facts.runs = {
+      data: {
+        [repo]: {
+          sync: [],
+          template: [],
+          cascade: [],
+          main: [],
+          history: { sync: { complete: true }, template, main: { complete: true } },
+        },
+      },
+    };
+    await expect(readRolloutScope(state)).resolves.toEqual({ failed: false });
+    expect(state.facts.runs.data?.[repo]).toMatchObject({
+      sync: expect.arrayContaining([expect.objectContaining({ createdAt: RUN_AT.sync })]),
+      main: expect.arrayContaining([expect.objectContaining({ createdAt: RUN_AT.main })]),
+      history: {
+        sync: { from: RUN_AT.sync, complete: older.sync === 0 },
+        template,
+        main: { from: RUN_AT.main, complete: older.main === 0 },
+      },
+    });
+  },
+);
+
+it("keeps the run lists and their bounds together when one list cannot be read", async () => {
+  const state = input(exec(() => false, { older: { sync: 0, main: 40 }, failRun: "main" }));
+  const kept = {
+    sync: [],
+    template: [],
+    cascade: [],
+    main: [],
+    history: { sync: { complete: true }, template: { complete: true }, main: { complete: true } },
+  };
+  state.facts.runs = { data: { [repo]: structuredClone(kept) } };
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: true });
+  expect(state.facts.runs.data?.[repo]).toEqual(kept);
+});
+
+it("defers the rollout once while a part fails, and not once all of it is read", async () => {
+  let offline = true;
+  const state = input(exec(() => offline));
+  const security = { area: "security" as const, reason: "budget floor" };
+  state.cache.budget.deferred = [security];
+  const rollout = { area: "rollout", reason: "rollout read incomplete" };
+  for (const _ of [1, 2]) {
+    await readRolloutScope(state);
+    expect(state.cache.budget.deferred).toEqual([security, rollout]);
+  }
+  offline = false;
+  await readRolloutScope(state);
+  expect(state.cache.budget.deferred).toEqual([security]);
 });
 
 it("keeps out-of-order fork evidence and each fork's retained failure", async () => {

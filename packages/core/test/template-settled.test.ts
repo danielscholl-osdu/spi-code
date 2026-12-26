@@ -910,9 +910,13 @@ describe("a fork settles on its own merge", () => {
       state: "held",
       reason: "main runs not read",
     });
-    expect(
-      settle({ runs: runs([], { from: "2026-12-10T11:00:00.000Z", complete: false }) }),
-    ).toEqual({ state: "held", reason: "main run history capped", atLeast: true });
+    for (const from of ["2026-12-10T11:00:00.000Z", MERGED_AT])
+      for (const now of [BEFORE_GRACE, AFTER_GRACE])
+        expect(settle({ runs: runs([], { from, complete: false }), now })).toEqual({
+          state: "held",
+          reason: "main run history capped",
+          atLeast: true,
+        });
   });
 
   test("a proved filtered push settles even when the history does not reach back to the merge", () => {

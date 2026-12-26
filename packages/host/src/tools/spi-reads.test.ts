@@ -22,6 +22,20 @@ import {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  approve,
+  captured,
+  type Fixture,
+  mergeCard,
+  mergedWithoutRun,
+  old,
+  readAt,
+  readContext,
+  recordMain,
+  recordMerge,
+  required,
+  rollout77e,
+} from "../../test/rollout-1219.js";
+import {
   appStyle,
   beforeUpstreamPane,
   detailFeedPath,
@@ -36,7 +50,13 @@ import { type CollectorReads, latestSweep, type SavedSweep } from "../threads/co
 import { projectWatch, type WatchInput } from "../watch/project.js";
 import { buildPermissionGate } from "./permission-gate.js";
 import { buildGatedTool, type TierCheck } from "./registry.js";
-import { SPI_RESULT_BYTE_BUDGET, spiReadTools, spiToolProvider } from "./spi-reads.js";
+import {
+  type EndedCard,
+  endedCards,
+  SPI_RESULT_BYTE_BUDGET,
+  spiReadTools,
+  spiToolProvider,
+} from "./spi-reads.js";
 
 const view: ViewSnapshot = JSON.parse(readFileSync(recordedSnapshotPath, "utf8"));
 const feed: InspectResult[] = JSON.parse(readFileSync(detailFeedPath, "utf8"));
@@ -62,7 +82,7 @@ function session(
   sweep: SavedSweep | undefined,
   redactor: typeof plain = journalOutputRedactor,
   check?: TierCheck,
-  cards?: () => readonly Card[],
+  cards?: () => readonly EndedCard[],
 ) {
   const tools = spiToolProvider(spiReadTools(() => sweep, redactor, check, cards)).offer();
   return new FakeSession({
@@ -80,7 +100,7 @@ async function callWithCards(
   name: string,
   args: object,
   sweep: SavedSweep,
-  cards: () => readonly Card[],
+  cards: () => readonly EndedCard[],
 ) {
   const output = await session(sweep, plain, undefined, cards).callTool(name, args);
   if (typeof output !== "string") throw new Error(`${name} answered ${typeof output}`);
@@ -451,6 +471,15 @@ it("counts every fleet fork when merged and unread PRs are absent from open rows
   const github = input.facts.github.data;
   if (!github) throw new Error("Expected GitHub facts");
   delete github.repos[unread.repo];
+  input.reads.github = [
+    ...(input.reads.github ?? []).filter(({ object }) => object !== TEMPLATE_REPO),
+    {
+      source: "github",
+      object: TEMPLATE_REPO,
+      observedAt: input.context.clock.now().toISOString(),
+      completeness: { kind: "complete" },
+    },
+  ];
 
   const mergeProjection = projectTemplateMerges(input.facts, input.context, input.reads);
   const cardRow = mergeProjection.pullRequests.find(
@@ -508,6 +537,237 @@ it("counts every fleet fork when merged and unread PRs are absent from open rows
     ),
   ).toBe(input.context.fleet.forks.length);
   expect(out.templateMergeOrder).toEqual(rollout.ordering);
+});
+
+describe("spi_template counts each fork once, as the Template tab shows it", () => {
+  const legal = "Azure/osdu-spi-legal";
+  const sha = "cd20848".padEnd(40, "0");
+  const ago = (minutes: number) => new Date(+readAt - minutes * 60_000).toISOString();
+  const pastReadAt = (f: Fixture, minutes: number, more: Partial<ReadRecord> = {}) =>
+    Object.assign(required(f.github.lists?.[legal]).pastPrs.read, {
+      observedAt: ago(minutes),
+      ...more,
+    });
+  const targetReads = (f: Fixture, change: Partial<ReadRecord>) => {
+    for (const read of f.reads.github)
+      if (read.object === TEMPLATE_REPO) Object.assign(read, change);
+  };
+  /** Every fork's past pull requests read whole twenty minutes ago, before any merge below. */
+  const rollout = () => {
+    const f = rollout77e();
+    for (const { repo } of captured.services) {
+      const lists = required(f.github.lists?.[repo]);
+      const { data } = lists.pastPrs ?? {};
+      lists.pastPrs = {
+        read: {
+          source: "github-list",
+          object: `${repo}@pastPrs`,
+          observedAt: ago(20),
+          completeness: { kind: "complete" },
+        },
+        data: data ?? { rows: [] },
+      };
+    }
+    return f;
+  };
+  /** Legal's applied merge of ten minutes ago. */
+  const applied = (f: Fixture, change: Partial<EndedCard> = {}): EndedCard => ({
+    ...mergeCard(f, legal),
+    state: "applied",
+    outcome: { mergeSha: sha, mergedAt: ago(10) },
+    ...change,
+  });
+  const ask = (f: Fixture, cards: readonly EndedCard[], args: object = { service: "legal" }) =>
+    callWithCards(
+      "spi_template",
+      args,
+      { ...saved(), actionEvidence: { facts: f.facts, context: readContext, reads: f.reads } },
+      () => cards,
+    );
+  /** The one count legal is in, after checking that its open row says the same. */
+  const legalIs = async (f: Fixture, cards: readonly EndedCard[]) => {
+    const out = await ask(f, cards);
+    const counted = Object.entries(out.templatePullRequestCounts).filter(([, count]) => count);
+    expect(counted).toHaveLength(1);
+    expect(counted[0]?.[1]).toBe(1);
+    const state = required(counted[0])[0];
+    const words: Record<string, string> = { needsReview: "needs review", notRead: "not read" };
+    for (const row of out.templatePullRequests) expect(row.state).toBe(words[state] ?? state);
+    return state;
+  };
+  const gone = (f: Fixture) => Object.assign(f.pull(legal), { rows: [], total: 0 });
+
+  it.each<[string, (f: Fixture) => void, Partial<EndedCard>?]>([
+    ["read before the merge", () => {}],
+    [
+      "read before the merge, and a newer one-minute read no longer lists it as open",
+      (f) => {
+        gone(f);
+        expect(Date.parse(required(f.facts.rolloutRead).at)).toBeGreaterThan(+new Date(ago(10)));
+      },
+    ],
+    ["read after the merge, but the read failed", (f) => pastReadAt(f, 5, { failure: "offline" })],
+    ["kept from an earlier read", (f) => pastReadAt(f, 5, { retainedFrom: ago(20) })],
+    [
+      "read before the send ended, with no merge time on the card",
+      () => {},
+      { outcome: { mergeSha: sha }, endedAt: +new Date(ago(10)) },
+    ],
+  ])("counts an applied merge while past pull requests were %s", async (_name, change, card) => {
+    const f = rollout();
+    change(f);
+    expect(await legalIs(f, [])).not.toBe("merged");
+    expect(await legalIs(f, [applied(f, card)])).toBe("merged");
+  });
+
+  it.each<[string, (f: Fixture) => EndedCard]>([
+    [
+      "for another commit",
+      (f) => ({ ...applied(f), bindings: mergeCard(f, legal, "f".repeat(40)).bindings }),
+    ],
+    [
+      "for another repository",
+      (f) => applied(f, { target: { repo: "Azure/osdu-spi-other", label: "other" } }),
+    ],
+    ["for another pull request", (f) => applied(f, { args: { number: 1 } })],
+    [
+      "GitHub has read past, by its merge time",
+      (f) => {
+        pastReadAt(f, 10);
+        return applied(f);
+      },
+    ],
+    [
+      "GitHub has read past, by when its send ended",
+      (f) => {
+        pastReadAt(f, 5);
+        return applied(f, { outcome: { mergeSha: sha }, endedAt: +new Date(ago(10)) });
+      },
+    ],
+  ])("never counts a card %s", async (_name, make) => {
+    const f = rollout();
+    approve(f, "legal");
+    const card = make(f);
+    expect(await legalIs(f, [card])).toBe("ready");
+  });
+
+  it.each<[string, string, (f: Fixture) => void]>([
+    ["Current with no run on main", "verified", (f) => mergedWithoutRun(f, "legal", 10)],
+    [
+      "Verify",
+      "merged",
+      (f) => {
+        recordMerge(f, legal, sha, ago(10));
+        recordMain(f, legal, sha, "in_progress");
+      },
+    ],
+    [
+      "Stopped",
+      "held",
+      (f) => {
+        recordMerge(f, legal, sha, ago(10));
+        const run = recordMain(f, legal, sha, "completed", "failure");
+        f.facts.rolloutStops = { [legal]: { why: "real", where: "main", run: run.id, at: ago(8) } };
+      },
+    ],
+    [
+      "Stopped with its main's template commit not read",
+      "notRead",
+      (f) => {
+        recordMerge(f, legal, sha, ago(10));
+        delete required(f.github.repos[legal]).marker;
+        f.facts.rolloutStops = { [legal]: { why: "real", where: "main", run: 1, at: ago(8) } };
+      },
+    ],
+    [
+      "held on its replacement pull request after a revert",
+      "held",
+      (f) => {
+        const repository = required(f.github.repos[legal]);
+        const { marker } = repository;
+        const next = { ...f.pullFor(legal), number: 999, createdAt: ago(7) };
+        required(f.template.proofs)[`${legal}#999`] = { ...f.proof(legal), number: 999 };
+        recordMerge(f, legal, sha, ago(10));
+        Object.assign(repository, { marker });
+        Object.assign(f.pull(legal), { rows: [next], total: 1 });
+      },
+    ],
+  ])(
+    "says what GitHub says once past pull requests cover the merge: %s",
+    async (_n, state, set) => {
+      const f = rollout();
+      set(f);
+      pastReadAt(f, 1);
+      expect(await legalIs(f, [])).toBe(state);
+      expect(await legalIs(f, [applied(f)])).toBe(state);
+    },
+  );
+
+  it("counts a Current fork that was not read as not read", async () => {
+    const f = rollout();
+    expect((await ask(f, [], {})).templatePullRequestCounts).toMatchObject({
+      verified: 4,
+      notRead: 0,
+    });
+    required(f.github.repos["Azure/osdu-spi-partition"]).prsUnread = true;
+    expect((await ask(f, [], {})).templatePullRequestCounts).toMatchObject({
+      verified: 3,
+      notRead: 1,
+    });
+  });
+
+  it("tells Copilot that verified is not green", () => {
+    const tools = spiToolProvider(spiReadTools(() => undefined, plain)).offer();
+    const tool = tools.find(({ name }) => name === "spi_template");
+    expect(tool?.description).toContain("Verified is not green: CI on main may not have run.");
+  });
+
+  it.each<[string, (f: Fixture) => void]>([
+    [
+      "never read",
+      (f) => {
+        f.reads.github = f.reads.github.filter(({ object }) => object !== TEMPLATE_REPO);
+      },
+    ],
+    ["kept from an earlier read", (f) => targetReads(f, { retainedFrom: old })],
+    ["stale", (f) => targetReads(f, { observedAt: old })],
+    [
+      "contradicted by the one-minute read",
+      (f) => {
+        required(f.facts.rolloutRead).templateMain = "f".repeat(40);
+      },
+    ],
+    [
+      "absent",
+      (f) => {
+        delete f.facts.template.data;
+        f.facts.template.error = "offline";
+      },
+    ],
+  ])("counts nothing, card or not, when the target was %s", async (_name, change) => {
+    const f = rollout();
+    change(f);
+    const none = { merged: 0, verified: 0, ready: 0, needsReview: 0, held: 0, running: 0 };
+    for (const cards of [[], [applied(f)]]) {
+      expect((await ask(f, cards)).templatePullRequestCounts).toEqual({ ...none, notRead: 1 });
+      expect((await ask(f, cards, {})).templatePullRequestCounts).toEqual({
+        ...none,
+        notRead: captured.services.length,
+      });
+    }
+  });
+
+  it("reads when a card's send ended from its receipt", () => {
+    const f = rollout();
+    const [sent, waiting] = [applied(f), { ...mergeCard(f, legal), id: "waiting" }];
+    expect(
+      endedCards({
+        listCards: () => [sent, waiting],
+        listIntents: () => [{ card: sent, intent: { receipt: { sendEndedAt: 7 } } }] as never,
+      }),
+    ).toEqual([{ ...sent, endedAt: 7 }, waiting]);
+    expect(endedCards(undefined)).toEqual([]);
+  });
 });
 
 describe("SPI read tools over the saved sweep", () => {

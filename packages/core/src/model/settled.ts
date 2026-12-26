@@ -72,10 +72,11 @@ export function repairCandidate(runs: ForkRuns, merge: CampaignMerge, red: RunFa
 }
 
 // Every run created after the merge is in the list when the list is whole, or reaches back past the merge.
+// A run created with the merge does not prove it: the merge's own run may sit just past the list's end.
 function covers(runs: ForkRuns, mergedAt: string): boolean {
   const history = runs.history?.main;
   if (history?.complete) return true;
-  if (history?.from !== undefined) return Date.parse(history.from) <= Date.parse(mergedAt);
+  if (history?.from !== undefined) return Date.parse(history.from) < Date.parse(mergedAt);
   return !history && runs.main.length < MAIN_RUNS_READ;
 }
 

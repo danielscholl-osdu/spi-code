@@ -890,6 +890,7 @@ export class SweepService {
     try {
       const outcome = await holder.sweeper.scoped(async (input) => {
         if (planned?.kind !== "run") {
+          input.cache.budget = { ...input.cache.budget, cost: 0, calls: 0 };
           return unreadRolloutScope(
             input,
             planned?.reason ?? "budget unknown",

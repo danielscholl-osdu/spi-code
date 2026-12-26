@@ -116,10 +116,12 @@ async function runs(gh: Gh, path: string, window?: number, strictMain = false) {
   };
 }
 
+type RunList = Pick<Awaited<ReturnType<typeof runs>>, "data" | "history">;
+
 export interface RolloutForkRuns {
-  sync?: RunFact[];
-  main?: RunFact[];
-  scheduled?: RunFact[];
+  sync?: RunList;
+  main?: RunList;
+  scheduled?: RunList;
   failures: string[];
 }
 
@@ -135,13 +137,13 @@ export async function readRolloutForkRuns(
     path: string,
     limit: number,
   ): Promise<
-    { name: typeof name; data: RunFact[] } |
+    { name: typeof name; list: RunList } |
     { name: typeof name; failure: string }
   > => {
     try {
       const result = await runs(gh, path, limit);
       if (result.completeness.kind === "cut") throw new Error(result.completeness.reason);
-      return { name, data: result.data };
+      return { name, list: { data: result.data, history: result.history } };
     } catch (error) {
       return { name, failure: errorText(error) };
     }
@@ -167,7 +169,7 @@ export async function readRolloutForkRuns(
   const output: RolloutForkRuns = { failures: [] };
   for (const result of results) {
     if ("failure" in result) output.failures.push(result.failure);
-    else output[result.name] = result.data;
+    else output[result.name] = result.list;
   }
   return output;
 }

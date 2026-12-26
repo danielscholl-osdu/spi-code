@@ -8,6 +8,7 @@ import {
   type PhasePlan,
   RecordingExec,
   type RolloutFork,
+  TEMPLATE_REPO,
 } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
@@ -1259,6 +1260,69 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       f.facts.sweep = { at: new Date(minutes(2)).toISOString(), ms: 90_000, calls: 1, errors: 0 };
       expect(h.view().count).toEqual({ green: 5, taking: 17, notRead: 0, noRun: 5 });
     }));
+
+  const PARTITION = "Azure/osdu-spi-partition";
+  it.each<[string, (f: ReturnType<typeof rollout77e>) => () => void]>([
+    [
+      "the target was not read",
+      (f) => {
+        const { github } = f.reads;
+        f.reads.github = github.filter(({ object }) => object !== TEMPLATE_REPO);
+        return () => {
+          f.reads.github = github;
+        };
+      },
+    ],
+    [
+      "a fork was not read",
+      (f) => {
+        const partition = required(f.github.repos[PARTITION]);
+        partition.prsUnread = true;
+        return () => {
+          delete partition.prsUnread;
+        };
+      },
+    ],
+    [
+      "a fork's main runs were not read",
+      (f) => {
+        const { runs } = f.facts;
+        const { borrow } = f.template;
+        const { [PARTITION]: _runs, ...others } = runs.data ?? {};
+        const { [PARTITION]: _borrow, ...proved } = borrow ?? {};
+        f.facts.runs = { ...runs, data: others };
+        f.template.borrow = proved;
+        return () => {
+          f.facts.runs = runs;
+          f.template.borrow = borrow ?? {};
+        };
+      },
+    ],
+    [
+      "the one-minute read found another target",
+      (f) => {
+        const scoped = required(f.facts.rolloutRead);
+        f.facts.rolloutRead = { ...scoped, templateMain: "f".repeat(40) };
+        return () => {
+          f.facts.rolloutRead = scoped;
+        };
+      },
+    ],
+  ])("works a closed rollout out again while %s, then keeps what it read", (_name, lose) =>
+    rollout((h, f) => {
+      const phaseId = h.startMerge();
+      h.store.operate("end", { threadId: h.threadId, phaseId, confirmation: "" }, "You");
+      const read = { green: 4, taking: 17, notRead: 0, noRun: 4 };
+      const restore = lose(f);
+      const unread = h.view();
+      restore();
+      const kept = h.view();
+      expect(kept).not.toBe(unread);
+      expect(kept.count).toEqual(read);
+      lose(f);
+      expect(h.view()).toBe(kept);
+    }),
+  );
 
   it("says legal's approval no longer holds only when one that counted stood before Start", () => {
     const legal = "Azure/osdu-spi-legal";

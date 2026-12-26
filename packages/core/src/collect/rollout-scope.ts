@@ -222,18 +222,22 @@ export async function readRolloutScope(
     }
 
     const oldRuns = facts.runs.data?.[fork.repo];
-    if (runRead.failures.length === 0 &&
-      (runRead.sync !== undefined || runRead.main !== undefined)) {
+    if (runRead.failures.length === 0 && runRead.sync && runRead.main) {
       facts.runs = {
         ...facts.runs,
         data: {
           ...facts.runs.data,
           [fork.repo]: {
             ...oldRuns,
-            sync: runRead.sync ?? oldRuns?.sync ?? [],
+            sync: runRead.sync.data,
             template: oldRuns?.template ?? [],
             cascade: oldRuns?.cascade ?? [],
-            main: runRead.main ?? oldRuns?.main ?? [],
+            main: runRead.main.data,
+            history: {
+              sync: runRead.sync.history,
+              template: oldRuns?.history?.template ?? { complete: false },
+              main: runRead.main.history,
+            },
           },
         },
       };
@@ -253,7 +257,7 @@ export async function readRolloutScope(
         pullRead && runRead.failures.length === 0 && runRead.scheduled !== undefined
           ? now.toISOString()
           : null,
-      scheduledRun: runState(runRead.scheduled),
+      scheduledRun: runState(runRead.scheduled?.data),
       checksEnded: checksEnded === true,
     };
     return row;
@@ -264,9 +268,7 @@ export async function readRolloutScope(
     templateMain,
     forks: Object.fromEntries(rows.map((row) => [row.repo, row])),
   };
-  if (failed) {
-    cache.budget.deferred = cache.budget.deferred.filter(({ area }) => area !== "rollout");
-    cache.budget.deferred.push({ area: "rollout", reason: "rollout read incomplete" });
-  }
+  cache.budget.deferred = cache.budget.deferred.filter(({ area }) => area !== "rollout");
+  if (failed) cache.budget.deferred.push({ area: "rollout", reason: "rollout read incomplete" });
   return { failed, ...(retryAt ? { retryAt } : {}) };
 }

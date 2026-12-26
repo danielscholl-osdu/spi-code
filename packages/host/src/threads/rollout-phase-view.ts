@@ -831,6 +831,22 @@ function scheduledOnly(read: NonNullable<Evidence>, forks: readonly RolloutFork[
   );
 }
 
+/** Whether this read proved a rollout's commit and what every fork in it counts as. */
+function countRead(read: Evidence, { commit }: StoredPhase, { counts }: PhasePlan): boolean {
+  const model = read?.model;
+  return (
+    !!model &&
+    read.targetRead &&
+    model.phaseEvidence?.history.includes(commit.sha) === true &&
+    counts.notRead === 0 &&
+    model.forks.every(({ phaseEvidence: fork }) => {
+      const { latestMerge: merge, latestSettlement: settled } = fork ?? {};
+      const own = !!merge && Date.parse(merge.at) >= Date.parse(commit.at);
+      return !own || !(settled?.state === "held" && settled.atLeast);
+    })
+  );
+}
+
 /** The thread's phase view from the latest sweep, the phase store and the thread's own lines. */
 export function phaseViews(source: PhaseViewSource) {
   let cached: { saved: unknown; evidence: Evidence } | undefined;
@@ -966,7 +982,7 @@ export function phaseViews(source: PhaseViewSource) {
       ),
     });
     const result = { view: shown, ...(plan ? { plan } : {}) };
-    if (key && !blocked) closed.set(key, result);
+    if (key && phase && plan && countRead(read, phase, plan)) closed.set(key, result);
     return result;
   };
   const view = (threadId: string, sha: string) => snapshot(threadId, sha)?.view;
