@@ -718,6 +718,48 @@ it("reads each designed tooltip after the first sweep, keeping the committed dot
   expect(tip()).toBe("SPI Code - All fresh · swept 08:02");
 });
 
+it.each([
+  ["gh signed out", "signed-out", "Can't read: gh signed out"],
+  ["Watch off", "missing", "Watch is off"],
+] as const)(
+  "keeps saying %s when a reload or a host restart sends the last snapshot again",
+  (_label, gh, text) => {
+    const badge = vi.fn();
+    const tray = createSweepTray(vi.fn(), vi.fn(), { badge });
+    const tip = () => electron.trays[0]?.setToolTip.mock.calls.at(-1)?.[0];
+    const dot = () => electron.bitmap.mock.calls.at(-1)?.[0];
+    const swept = snapshot(["fresh"], { members: 2 });
+    const replay = () => {
+      tray.observe(swept);
+      tray.observe(scheduled(null));
+    };
+    tray.observe(setup("ready"));
+    replay();
+    expect(badge).toHaveBeenLastCalledWith("2");
+
+    tray.observe(setup(gh));
+    const halted = dot();
+    // A connection starts with the setup state, then the window's subscription brings the snapshot.
+    tray.observe(setup(gh));
+    replay();
+    expect(tip()).toBe(`SPI Code - ${text}`);
+    expect(dot()).toEqual(halted);
+    expect(menu()[0]?.label).toBe(text);
+    expect(item("Sweep now")?.enabled).toBe(false);
+    expect(badge).toHaveBeenLastCalledWith("");
+
+    tray.disconnected();
+    expect(tip()).toBe("SPI Code - Host reconnecting");
+    replay();
+    expect(tip()).toBe(`SPI Code - ${text}`);
+
+    tray.observe(setup("ready"));
+    expect(tip()).toBe("SPI Code - 2 need you · swept 08:02");
+    expect(item("Sweep now")?.enabled).toBe(true);
+    expect(badge).toHaveBeenLastCalledWith("2");
+  },
+);
+
 it("shows the next sweep in the menu's status line only while it is ahead, and Sweeping while one runs", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   vi.setSystemTime(new Date(2026, 10, 9, 8, 4));

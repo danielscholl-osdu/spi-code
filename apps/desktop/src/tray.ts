@@ -132,8 +132,10 @@ export function createSweepTray(
   let handedOver = false;
   /** The first sweep's running, stopped or ready text, kept over budget updates until it moves on. */
   let phase: { text: string; dot?: Dot } | null = null;
-  /** Watch off, a signed-out gh or a lost host: shown until the host reports again. */
+  /** A lost host: shown until the host reports again. */
   let halt: { text: string; dot: Dot } | null = null;
+  /** Watch off or gh signed out: shown until setup says Watch is ready, whatever snapshot arrives. */
+  let unready: { text: string; dot: Dot } | null = null;
   /** A later sweep in flight, read for its count while the dot keeps the committed tone. */
   let running: Progress | undefined;
   let sweeping = false;
@@ -141,7 +143,6 @@ export function createSweepTray(
   let signin: (string | null)[] = [];
   /** Each tool's state as setup last validated it. */
   let tools: ToolStates = new Map();
-  let watchReady = true;
   let nextSweepAt: string | null = null;
   let shownMenu = "";
   let shownBadge = "";
@@ -161,11 +162,12 @@ export function createSweepTray(
     if (latest.areas.every(({ envelope }) => envelope.inferred)) return ["unread", "Inferred"];
     return ["fresh", "All fresh"];
   };
-  /** The Today count, or null where core sent no Today lines and so proved no zero. */
+  /** The Today count, or null where Watch is not ready or core sent no Today lines, so no zero is proved. */
   const today = () =>
-    latest?.briefing.lines === undefined ? null : todayCounts(latest.briefing).total;
+    unready || latest?.briefing.lines === undefined ? null : todayCounts(latest.briefing).total;
   const tooltip = (): [Dot, string] => {
-    if (halt) return [halt.dot, halt.text];
+    const stopped = halt ?? unready;
+    if (stopped) return [stopped.dot, stopped.text];
     const [dot, text] = state();
     if (phase) return [phase.dot ?? dot, phase.text];
     if (!latest) return [dot, text];
@@ -188,7 +190,7 @@ export function createSweepTray(
   };
   const statusLine = (fallback: string) => {
     if (running) return `Sweeping · ${settled(running)} of ${running.sources.length}`;
-    if (halt || !latest) return fallback;
+    if (halt || unready || !latest) return fallback;
     const ahead = nextSweepAt !== null && Date.parse(nextSweepAt) > now();
     return `Swept ${clockTime(latest.sweptAt)}${ahead && nextSweepAt ? ` · next ${clockTime(nextSweepAt)}` : ""}`;
   };
@@ -207,7 +209,7 @@ export function createSweepTray(
     tray.setImage(dotImage(dot));
     tray.setToolTip(`SPI Code - ${text}`);
     const status = statusLine(text);
-    const enabled = !halt && watchReady && !sweeping;
+    const enabled = !halt && !unready && !sweeping;
     const key = JSON.stringify([status, enabled]);
     if (key !== shownMenu) {
       shownMenu = key;
@@ -232,7 +234,7 @@ export function createSweepTray(
     expiry = undefined;
     const left = nextSweepAt === null ? 0 : Date.parse(nextSweepAt) - now();
     // Capped: setTimeout fires at once past 2^31 - 1 ms, and a re-render re-arms it.
-    if (left > 0 && !running && latest && !halt)
+    if (left > 0 && !running && latest && !halt && !unready)
       expiry = setTimeout(render, Math.min(left + 1, 2 ** 31 - 1));
   };
   const reset = () => {
@@ -296,17 +298,16 @@ export function createSweepTray(
         nextSweepAt = message.payload.nextSweepAt;
         render();
       } else if (message.type === "setup.state") {
-        watchReady = message.payload.watchReady;
         tools = new Map(message.payload.tools.map(({ tool, state }) => [tool, state]));
-        if (watchReady) {
-          if (halt?.text !== "Host stopped") halt = null;
+        if (message.payload.watchReady) {
+          unready = null;
           render();
           return;
         }
         reset();
-        const gh = message.payload.tools.find(({ tool }) => tool === "gh");
-        halt =
-          gh?.state === "signed-out"
+        halt = null;
+        unready =
+          tools.get("gh") === "signed-out"
             ? { text: "Can't read: gh signed out", dot: "failed" }
             : { text: "Watch is off", dot: "unread" };
         render();
