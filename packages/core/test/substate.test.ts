@@ -98,10 +98,7 @@ describe("typed station substates", () => {
       "%s keeps deploying despite a pending PR review or draft",
       (service) => {
         const facts = upstreamFacts();
-        const pr = facts.github.data?.repos[`Azure/osdu-spi-${service}`]?.prs.find((pr) =>
-          pendingChecks(pr).some((check) => check.workflow === "Validation"),
-        );
-        if (!pr) throw new Error("Missing recorded Validation PR");
+        const pr = validating(facts, service);
         pr.reviewDecision = "REVIEW_REQUIRED";
         expect(lane(facts, service)).toBe("in-progress");
         pr.draft = true;
@@ -112,12 +109,10 @@ describe("typed station substates", () => {
     test("a lane waits for Validation approval, not PR review", () => {
       const facts = upstreamFacts();
       const repository = facts.github.data?.repos["Azure/osdu-spi-file"];
-      const pr = repository?.prs.find((pr) =>
-        pendingChecks(pr).some((check) => check.workflow === "Validation"),
-      );
-      const check = pr && pendingChecks(pr).find((check) => check.workflow === "Validation");
+      const pr = validating(facts, "file");
+      const check = pendingChecks(pr).find((check) => check.workflow === "Validation");
       const recordedRun = facts.runs.data?.["Azure/osdu-spi-file"]?.main[0];
-      if (!repository || !pr || !check || !recordedRun) throw new Error("Missing recorded lane");
+      if (!repository || !check || !recordedRun) throw new Error("Missing recorded lane");
       check.status = "WAITING";
       expect(lane(facts, "file")).toBe("waiting-on-person");
       check.status = "IN_PROGRESS";

@@ -436,11 +436,11 @@ test("past the cap no release PR starves: the newest always, then unread, then l
     h.pull(STORAGE, number, { state: "open", sha: headSha, body: `${CHANGELOG}#${number}` });
   const open: OpenPrs = { [STORAGE]: { prs } };
   const key = (n: number) => releaseBodyKey(STORAGE, n, sha(String(n)));
-  const round = async () => {
-    h.calls.length = 0;
-    await h.reader.read({ openPrs: open });
-    h.advance(RELEASES_EVERY_MS);
-    return h.calls.map((c) => Number(c.split("/").at(-1))).sort();
+  const round = async (on = h) => {
+    on.calls.length = 0;
+    await on.reader.read({ openPrs: open });
+    on.advance(RELEASES_EVERY_MS);
+    return on.calls.map((c) => Number(c.split("/").at(-1))).sort();
   };
 
   const first = h.now();
@@ -470,25 +470,19 @@ test("past the cap no release PR starves: the newest always, then unread, then l
   f.pull(STORAGE, 8, new Error("HTTP 502: Bad Gateway"));
   f.pull(STORAGE, 7, new Error("HTTP 502: Bad Gateway"));
   f.pull(STORAGE, 6, { state: "open", sha: sha("6"), body: CHANGELOG });
-  const failing = async () => {
-    f.calls.length = 0;
-    await f.reader.read({ openPrs: open });
-    f.advance(RELEASES_EVERY_MS);
-    return f.calls.map((c) => Number(c.split("/").at(-1))).sort();
-  };
   const failedAt = f.now();
-  expect(await failing()).toEqual([8, 9]);
-  expect(await failing()).toEqual([7, 9]);
+  expect(await round(f)).toEqual([8, 9]);
+  expect(await round(f)).toEqual([7, 9]);
   expect(f.reader.data.bodies[key(8)]).toMatchObject({
     state: "not-read",
     reason: "failed",
     at: failedAt,
   });
-  expect(await failing()).toEqual([6, 9]);
+  expect(await round(f)).toEqual([6, 9]);
   expect(f.reader.data.bodies[key(6)]).toMatchObject({ state: "read" });
-  expect(await failing()).toEqual([8, 9]);
-  expect(await failing()).toEqual([7, 9]);
-  expect(await failing()).toEqual([6, 9]);
+  expect(await round(f)).toEqual([8, 9]);
+  expect(await round(f)).toEqual([7, 9]);
+  expect(await round(f)).toEqual([6, 9]);
 });
 
 test("a release PR whose body read always fails does not hold the second slot", async () => {

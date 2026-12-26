@@ -4,6 +4,7 @@
 import { expect, test } from "vitest";
 import {
   emptyLedgerState,
+  type LedgerState,
   ledgerSchema,
   mrRefs,
   readMerged,
@@ -11,6 +12,7 @@ import {
 } from "../../src/collect/ledgers.js";
 import { fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
+import type { Exec } from "../../src/exec/port.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/recording.js";
 import { Gh, Glab, GraphqlBudget } from "../../src/forge.js";
 import { FIXTURE_NOW } from "../harness.js";
@@ -88,6 +90,9 @@ function exec(data: unknown, errors: unknown[] = [], commits: string[] | Error =
   };
 }
 
+const portPrs = (gh: Exec, state: LedgerState, context = ctx) =>
+  readPortPrs(new Gh(gh, undefined, new GraphqlBudget(ctx.clock)), state, context);
+
 test("a fork PR cites an upstream MR URL, not a bare GitLab reference, without duplicates", () => {
   expect(
     mrRefs([
@@ -110,11 +115,7 @@ test("merged fork PRs are kept by number and later reads ask only since the newe
       ),
     ]),
   });
-  const result = await readPortPrs(
-    new Gh(first.exec, undefined, new GraphqlBudget(ctx.clock)),
-    state,
-    ctx,
-  );
+  const result = await portPrs(first.exec, state);
   expect(result.prs.partition?.map((p) => [p.number, p.state, p.refs])).toEqual([
     [3, "open", []],
     [2, "merged", ["osdu/platform/system/partition!826"]],
@@ -122,11 +123,7 @@ test("merged fork PRs are kept by number and later reads ask only since the newe
   expect(result.read).toEqual({ prs: 2, commits: 0 });
   expect(first.queries[0]).toContain("merged:>=2026-08-04");
   const second = exec({ port_o0: search(), port_m0: search() });
-  const again = await readPortPrs(
-    new Gh(second.exec, undefined, new GraphqlBudget(ctx.clock)),
-    state,
-    ctx,
-  );
+  const again = await portPrs(second.exec, state);
   expect(second.queries[0]).toContain("merged:>=2026-09-01");
   expect(again.prs.partition?.map((p) => p.number)).toEqual([2]);
   const failed = async () =>
@@ -414,11 +411,7 @@ test("failed commit paging does not freeze other PRs or lose retries behind the 
     [],
     new Error("HTTP 502"),
   );
-  const failed = await readPortPrs(
-    new Gh(first.exec, undefined, new GraphqlBudget(ctx.clock)),
-    state,
-    ctx,
-  );
+  const failed = await portPrs(first.exec, state);
   expect(failed.prs.partition?.map((p) => p.number)).toEqual([37, 39]);
   expect(state.portPrs.partition?.watermark).toBe(complete.mergedAt);
   expect(failed.reads.find((r) => r.object === "pulls/37/commits")).toMatchObject({
@@ -433,11 +426,7 @@ test("failed commit paging does not freeze other PRs or lose retries behind the 
   const restored = ledgerSchema.parse(JSON.parse(JSON.stringify(state)));
   for (const response of [new Error("still unavailable"), fullMessages]) {
     const calls = exec({ port_o0: search(), port_m0: search() }, [], response);
-    const result = await readPortPrs(
-      new Gh(calls.exec, undefined, new GraphqlBudget(ctx.clock)),
-      restored,
-      later,
-    );
+    const result = await portPrs(calls.exec, restored, later);
     expect(calls.queries[0]).toContain("merged:>=2026-10-01");
     expect(calls.queries[1]).toContain("/pulls/37/commits");
     expect(result.prs.partition?.map((p) => p.number)).toEqual([37, 39]);
@@ -455,11 +444,7 @@ test("a short REST commit read keeps its references before reporting failure", a
   const truncated = { ...longPr, commits: { ...longPr.commits, totalCount: 60 } };
   const state = emptyLedgerState();
   const calls = exec({ port_o0: search(), port_m0: search([truncated]) }, [], fullMessages);
-  const result = await readPortPrs(
-    new Gh(calls.exec, undefined, new GraphqlBudget(ctx.clock)),
-    state,
-    ctx,
-  );
+  const result = await portPrs(calls.exec, state);
   expect(result.prs.partition?.[0]?.refs).toEqual([`${ENT}!955`, `${ENT}!956`]);
   expect(result.read).toEqual({ prs: 1, commits: 51 });
   expect(result.reads.find((r) => r.object === "pulls/37/commits")).toMatchObject({
@@ -473,11 +458,7 @@ test("a short REST commit read keeps its references before reporting failure", a
     [],
     new Error("HTTP 502"),
   );
-  const failed = await readPortPrs(
-    new Gh(retry.exec, undefined, new GraphqlBudget(ctx.clock)),
-    state,
-    later,
-  );
+  const failed = await portPrs(retry.exec, state, later);
   expect(failed.prs.partition?.[0]?.refs).toEqual([`${ENT}!955`, `${ENT}!956`]);
 });
 
@@ -487,11 +468,7 @@ test("the 250-commit REST cap preserves read references and persists a cut witho
   const state = emptyLedgerState();
   state.observed["port:partition"] = "2026-10-01T00:00:00Z";
   const calls = exec({ port_o0: search(), port_m0: search([capped]) }, [], messages);
-  const result = await readPortPrs(
-    new Gh(calls.exec, undefined, new GraphqlBudget(ctx.clock)),
-    state,
-    ctx,
-  );
+  const result = await portPrs(calls.exec, state);
   expect(result.prs.partition?.[0]?.refs).toEqual([`${ENT}!955`, `${ENT}!956`]);
   expect(result.read).toEqual({ prs: 1, commits: 250 });
   expect(result.reads.find((r) => r.object === "pulls/37/commits")).toMatchObject({
@@ -519,11 +496,7 @@ test("the 250-commit REST cap preserves read references and persists a cut witho
       [],
       new Error("must not retry"),
     );
-    const laterResult = await readPortPrs(
-      new Gh(laterCalls.exec, undefined, new GraphqlBudget(ctx.clock)),
-      restored,
-      later,
-    );
+    const laterResult = await portPrs(laterCalls.exec, restored, later);
     expect(laterCalls.queries).toHaveLength(2);
     expect(laterResult.prs.partition?.[0]?.refs).toEqual([`${ENT}!955`, `${ENT}!956`]);
     expect(

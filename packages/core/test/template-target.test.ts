@@ -734,36 +734,21 @@ describe("template review proof", () => {
       const collected = await collectedLiveModel(capturedLiveFacts(), (path) => {
         if (!proofRepo(path, "legal") || !path.includes("/check-runs?")) return undefined;
         if (state === "unread") return new Error("checks offline");
-        const runs =
-          state === "pending"
-            ? [
-                {
-                  name: "Validation Summary",
-                  status: "IN_PROGRESS",
-                  conclusion: null,
-                  app: { id: 101 },
-                },
-                {
-                  name: "CodeQL",
-                  status: "COMPLETED",
-                  conclusion: "SUCCESS",
-                  app: { id: 202 },
-                },
-              ]
-            : [
-                {
-                  name: "Validation Summary",
-                  status: "completed",
-                  conclusion: "success",
-                  app: { id: state === "wrong source" ? 999 : 101 },
-                },
-                {
-                  name: "CodeQL",
-                  status: "completed",
-                  conclusion: "success",
-                  app: { id: 202 },
-                },
-              ];
+        if (state === "pending") return pendingChecks(path, "legal");
+        const runs = [
+          {
+            name: "Validation Summary",
+            status: "completed",
+            conclusion: "success",
+            app: { id: state === "wrong source" ? 999 : 101 },
+          },
+          {
+            name: "CodeQL",
+            status: "completed",
+            conclusion: "success",
+            app: { id: 202 },
+          },
+        ];
         return { total_count: state === "capped" ? 101 : runs.length, check_runs: runs };
       });
       expect(legalFrom(collected.model).gates).toContain(

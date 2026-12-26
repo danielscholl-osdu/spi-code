@@ -97,6 +97,14 @@ function lifecycle(facts: Facts) {
   return facts.lifecycle.data;
 }
 
+/** Puts a changed copy of the newest refresh in front of the others. */
+function prependRefresh(facts: Facts, change: Partial<LifecycleRun>) {
+  const runs = lifecycle(facts);
+  const [refresh] = runs.refresh;
+  if (!refresh) throw new Error("fixture has a refresh");
+  runs.refresh = [{ ...refresh, ...change }, ...runs.refresh];
+}
+
 /** A settled environment, with the resets given; undefined leaves them unread. */
 function withResets(resets: LifecycleRun[] | undefined): Facts {
   const facts = settled(fixtureFacts());
@@ -214,18 +222,12 @@ describe("a reset in flight", () => {
       reason: "Reset at teardown",
     });
     const facts = withResets([runningReset()]);
-    const [refresh] = lifecycle(facts).refresh;
-    if (!refresh) throw new Error("fixture has a refresh");
-    lifecycle(facts).refresh = [
-      {
-        ...refresh,
-        createdAt: at(-200),
-        updatedAt: at(-100),
-        conclusion: "failure",
-        jobs: [job("refresh", -190, -100, [["Quiesce (set maintenance)", "success", -180, -170]])],
-      },
-      ...lifecycle(facts).refresh,
-    ];
+    prependRefresh(facts, {
+      createdAt: at(-200),
+      updatedAt: at(-100),
+      conclusion: "failure",
+      jobs: [job("refresh", -190, -100, [["Quiesce (set maintenance)", "success", -180, -170]])],
+    });
     const { model, env } = project(facts);
     expect(model.stack.maintenance.run?.kind).toBe("refresh");
     expect(env.status?.reason).toBe("Reset at teardown");
@@ -354,18 +356,12 @@ describe("a reset in flight", () => {
 /** The refresh that set maintenance is green by its conclusion, so no stopped attempt explains the hold. */
 function stuck(resets: LifecycleRun[] | undefined): Facts {
   const facts = withResets(resets);
-  const [refresh] = lifecycle(facts).refresh;
-  if (!refresh) throw new Error("fixture has a refresh");
-  lifecycle(facts).refresh = [
-    {
-      ...refresh,
-      createdAt: at(0),
-      updatedAt: at(120),
-      conclusion: "success",
-      jobs: [job("refresh", 10, 120, [["Quiesce (set maintenance)", "success", 20, 30]])],
-    },
-    ...lifecycle(facts).refresh,
-  ];
+  prependRefresh(facts, {
+    createdAt: at(0),
+    updatedAt: at(120),
+    conclusion: "success",
+    jobs: [job("refresh", 10, 120, [["Quiesce (set maintenance)", "success", 20, 30]])],
+  });
   return facts;
 }
 
@@ -419,19 +415,13 @@ describe("maintenance with nothing running", () => {
 /** A refresh that ended as given, after the newest green run, without setting maintenance. */
 function refreshEnded(resets: LifecycleRun[] | undefined, conclusion: string): Facts {
   const facts = withResets(resets);
-  const [refresh] = lifecycle(facts).refresh;
-  if (!refresh) throw new Error("fixture has a refresh");
-  lifecycle(facts).refresh = [
-    {
-      ...refresh,
-      createdAt: at(0),
-      updatedAt: at(120),
-      status: "completed",
-      conclusion,
-      jobs: [job("refresh", 10, 120, [["Wait for Flux", conclusion, 20, 30]])],
-    },
-    ...lifecycle(facts).refresh,
-  ];
+  prependRefresh(facts, {
+    createdAt: at(0),
+    updatedAt: at(120),
+    status: "completed",
+    conclusion,
+    jobs: [job("refresh", 10, 120, [["Wait for Flux", conclusion, 20, 30]])],
+  });
   return facts;
 }
 
@@ -505,12 +495,7 @@ describe("resets not read", () => {
 
   test("a run known to be in flight keeps its own reason", () => {
     const facts = withResets(undefined);
-    const [refresh] = lifecycle(facts).refresh;
-    if (!refresh) throw new Error("fixture has a refresh");
-    lifecycle(facts).refresh = [
-      { ...refresh, status: "in_progress", createdAt: at(0), jobs: [] },
-      ...lifecycle(facts).refresh,
-    ];
+    prependRefresh(facts, { status: "in_progress", createdAt: at(0), jobs: [] });
     const { stack } = project(facts).model;
     expect(stack.deployable).toEqual({ state: "no", reason: "env-refresh in flight" });
     expect(heldText(stack)).toBe("env-refresh in flight");

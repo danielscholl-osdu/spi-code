@@ -42,21 +42,14 @@ function line(...names: string[]): TemplateChange[] {
   });
 }
 
+const MAIN = ["v0", "v1:300", "a:301", "b:302", "v2:303", "c:311", "d:313", "e:314"];
+
 /**
  * Main as v1 ← a ← b ← v2 ← c ← d ← e: v1 and v2 are releases, a, c and d reach forks, b and e
  * change only osdu-spi. The newest change that reaches forks is d.
  */
 function history(over: Partial<TemplateFacts> = {}): TemplateFacts {
-  const [v0, v1, a, b, v2, c, d, e] = line(
-    "v0",
-    "v1:300",
-    "a:301",
-    "b:302",
-    "v2:303",
-    "c:311",
-    "d:313",
-    "e:314",
-  ) as [
+  const [v0, v1, a, b, v2, c, d, e] = line(...MAIN) as [
     TemplateChange,
     TemplateChange,
     TemplateChange,
@@ -334,17 +327,7 @@ describe("the timeline", () => {
   });
 
   test("a fork older than the releases read still starts the line from its own compare", () => {
-    const [older, v0, v1, a, b, v2, c, d, e] = line(
-      "older",
-      "v0",
-      "v1:300",
-      "a:301",
-      "b:302",
-      "v2:303",
-      "c:311",
-      "d:313",
-      "e:314",
-    ) as TemplateChange[];
+    const [older, v0, v1, a, b, v2, c, d, e] = line("older", ...MAIN) as TemplateChange[];
     const facts = history({
       markers: { [required(older).sha]: required(older) },
       compares: {
@@ -366,16 +349,7 @@ describe("the timeline", () => {
   });
 
   test("a marker that is not the first parent of the change past it never joins the line", () => {
-    const [v0, v1, a, b, v2, c, d, e] = line(
-      "v0",
-      "v1:300",
-      "a:301",
-      "b:302",
-      "v2:303",
-      "c:311",
-      "d:313",
-      "e:314",
-    );
+    const [v0, v1, a, b, v2, c, d, e] = line(...MAIN);
     const side: TemplateChange = { ...required(v0), sha: sha("side") };
     const facts = history({
       markers: { [side.sha]: side },

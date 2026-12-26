@@ -52,6 +52,9 @@ const mr = (iid: number) => ({
   web_url: `https://gitlab/mr/${iid}`,
 });
 
+const radarOf = (exec: Exec, state = emptyRadarState(), context = ctx) =>
+  readRadar(new Gh(exec), new Glab(exec), upstream, state, context);
+
 function recording(
   options: {
     many?: boolean;
@@ -198,16 +201,16 @@ afterEach(() => vi.useRealTimers());
 test("cached diff envelopes replay unchanged and a failed filter keeps its last-good text and age", async () => {
   const state = emptyRadarState();
   const first = recording();
-  await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
+  await radarOf(first.exec, state);
   const stored = structuredClone(state);
   const next = recording({ failFilter: true });
   const later = createContext({
     fleet: ctx.fleet,
     clock: { now: () => new Date(FIXTURE_NOW.getTime() + 60_000) },
   });
-  const live = await readRadar(new Gh(next.exec), new Glab(next.exec), upstream, state, later);
+  const live = await radarOf(next.exec, state, later);
   const replay = next.replay();
-  const recorded = await readRadar(new Gh(replay), new Glab(replay), upstream, stored, later);
+  const recorded = await radarOf(replay, stored, later);
   expect(recorded.reads).toEqual(live.reads);
   expect(recorded.filters.partition).toEqual({
     sha: "blob1",
@@ -225,7 +228,7 @@ test("cached diff envelopes replay unchanged and a failed filter keeps its last-
 
 test("MR fields, paths and pom lines survive replay; failed diffs stay unread, not empty", async () => {
   const run = async (exec: Exec) => {
-    const result = await readRadar(new Gh(exec), new Glab(exec), upstream, emptyRadarState(), ctx);
+    const result = await radarOf(exec);
     expect(result.services.partition?.mrs[0]).toEqual({
       iid: 1,
       title: "MR 1",
@@ -306,13 +309,7 @@ test.each([
       mr(2),
     ],
   });
-  const result = await readRadar(
-    new Gh(source.exec),
-    new Glab(source.exec),
-    upstream,
-    emptyRadarState(),
-    ctx,
-  );
+  const result = await radarOf(source.exec);
   const [read, missing] = result.services.partition?.mrs ?? [];
   expect(read?.mergeStatus).toBe(expected);
   expect(read?.hasConflicts).toBe(expected === undefined ? undefined : raw === "conflict");
@@ -323,9 +320,9 @@ test.each([
 test("each diff is cached by immutable head or commit; failed reads are retried", async () => {
   const state = emptyRadarState();
   const first = recording();
-  await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
+  await radarOf(first.exec, state);
   const again = recording();
-  await readRadar(new Gh(again.exec), new Glab(again.exec), upstream, state, ctx);
+  await radarOf(again.exec, state);
   const diffs = (paths: string[]) => paths.filter((p) => /\/diffs?\?/.test(p));
   expect(diffs(first.paths)).toHaveLength(3);
   expect(diffs(again.paths)).toEqual([
@@ -336,18 +333,12 @@ test("each diff is cached by immutable head or commit; failed reads are retried"
 test("a radar reread after 40 minutes is fresh when every unchanged diff is cached", async () => {
   const state = emptyRadarState();
   const first = recording({ pins: true, allDiffs: true });
-  const before = await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
+  const before = await radarOf(first.exec, state);
   expect(before.reads.every((r) => !r.failure && r.completeness.kind === "complete")).toBe(true);
   const now = new Date(FIXTURE_NOW.getTime() + 40 * 60_000);
   const context = createContext({ fleet: ctx.fleet, clock: { now: () => now } });
   const second = recording({ pins: true, allDiffs: true });
-  const result = await readRadar(
-    new Gh(second.exec),
-    new Glab(second.exec),
-    upstream,
-    state,
-    context,
-  );
+  const result = await radarOf(second.exec, state, context);
   expect(second.paths.filter((p) => /\/diffs?\?/.test(p))).toEqual([]);
   expect(result.services).toEqual(before.services);
   expect(result.reads.every((r) => !r.failure && r.completeness.kind === "complete")).toBe(true);
@@ -376,9 +367,9 @@ test("a radar reread after 40 minutes is fresh when every unchanged diff is cach
 test("a changed MR head rereads its diff while unchanged MR and commit diffs stay cached", async () => {
   const state = emptyRadarState();
   const first = recording({ pins: true, allDiffs: true });
-  await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
+  await radarOf(first.exec, state);
   const second = recording({ pins: true, allDiffs: true, headSha: "changed-head" });
-  const result = await readRadar(new Gh(second.exec), new Glab(second.exec), upstream, state, ctx);
+  const result = await radarOf(second.exec, state);
   expect(second.paths.filter((p) => /\/diffs?\?/.test(p))).toEqual([
     "projects/osdu%2Fpartition/merge_requests/1/diffs?per_page=100&page=1",
   ]);
@@ -401,13 +392,7 @@ test("merged MR caches without deletion information are refreshed", async () => 
     completeness: { kind: "complete" },
   };
   const recorded = recording({ merged: true });
-  const result = await readRadar(
-    new Gh(recorded.exec),
-    new Glab(recorded.exec),
-    upstream,
-    state,
-    context,
-  );
+  const result = await radarOf(recorded.exec, state, context);
   expect(result.services.partition?.merged?.[0]).toMatchObject({
     paths: ["provider/obsolete"],
     deleted: ["provider/obsolete"],
@@ -469,13 +454,7 @@ test("an open MR with a null head keeps normal MRs and parses as radar facts", a
       },
     ],
   });
-  const result = await readRadar(
-    new Gh(recorded.exec),
-    new Glab(recorded.exec),
-    upstream,
-    emptyRadarState(),
-    ctx,
-  );
+  const result = await radarOf(recorded.exec);
   expect(result.services.partition?.mrs).toHaveLength(2);
   expect(result.services.partition?.mrs[0]).toMatchObject({ iid: 1, headSha: "head1" });
   expect(result.services.partition?.mrs[1]).toMatchObject({
@@ -492,13 +471,7 @@ test("an open MR with a null head keeps normal MRs and parses as radar facts", a
 
 test("MR lists paginate through the forge until the short page", async () => {
   const recorded = recording({ many: true });
-  const result = await readRadar(
-    new Gh(recorded.exec),
-    new Glab(recorded.exec),
-    upstream,
-    emptyRadarState(),
-    ctx,
-  );
+  const result = await radarOf(recorded.exec);
   expect(result.services.partition?.mrs).toHaveLength(103);
   expect(recorded.paths.filter((p) => p.includes("/merge_requests?"))).toEqual([
     "projects/osdu%2Fpartition/merge_requests?state=opened&target_branch=master&per_page=100&page=1",
@@ -575,13 +548,7 @@ test("a failed MR list or filter is explicit and does not lose another fork's re
 
 test("a failed MR list keeps the last good list with the time it was read", async () => {
   const state = emptyRadarState();
-  const first = await readRadar(
-    new Gh(recording().exec),
-    new Glab(recording().exec),
-    upstream,
-    state,
-    ctx,
-  );
+  const first = await radarOf(recording().exec, state);
   const later = new Date(FIXTURE_NOW.getTime() + 40 * 60_000);
   const context = createContext({ fleet: ctx.fleet, clock: { now: () => later } });
   const failing = recording({ failList: true });
@@ -691,13 +658,7 @@ test.each(["too_large", "collapsed"] as const)(
   async (flag) => {
     const state = emptyRadarState();
     const recorded = recording({ excluded: { path: "unlisted/run.sh", flag } });
-    const result = await readRadar(
-      new Gh(recorded.exec),
-      new Glab(recorded.exec),
-      upstream,
-      state,
-      ctx,
-    );
+    const result = await radarOf(recorded.exec, state);
     const service = result.services.partition;
     for (const diff of [service?.mrs[0], service?.queued[0]]) {
       expect(diff?.paths).toContain("unlisted/run.sh");
@@ -712,7 +673,7 @@ test.each(["too_large", "collapsed"] as const)(
     expect(state.mrDiffs[mrKey(fork.upstream, 1, "head1")]?.deleted).toContain("unlisted/run.sh");
     expect(state.commitDiffs.q1?.deleted).toContain("unlisted/run.sh");
     const warm = recording();
-    await readRadar(new Gh(warm.exec), new Glab(warm.exec), upstream, state, ctx);
+    await radarOf(warm.exec, state);
     expect(warm.paths.filter((p) => /\/diffs?\?/.test(p))).toEqual([
       "projects/osdu%2Fpartition/merge_requests/2/diffs?per_page=100&page=1",
     ]);
@@ -787,7 +748,7 @@ function collapsedSweep(
 test("a too_large pom.xml and a collapsed .fossa.yml are classified from the full change and cached", async () => {
   const state = emptyRadarState();
   const sweep = collapsedSweep("ok");
-  const result = await readRadar(new Gh(sweep.exec), new Glab(sweep.exec), upstream, state, ctx);
+  const result = await radarOf(sweep.exec, state);
   const [pomMr, fossaMr] = result.services.partition?.mrs ?? [];
   const filter = parseFilter(collapsedFilter);
   expect(pomMr?.hunks).toEqual({
@@ -811,7 +772,7 @@ test("a too_large pom.xml and a collapsed .fossa.yml are classified from the ful
     expect(state.mrDiffs[mrKey(fork.upstream, iid, `head${iid}`)]?.hunks).toBeDefined();
   }
   const next = collapsedSweep("ok");
-  const again = await readRadar(new Gh(next.exec), new Glab(next.exec), upstream, state, ctx);
+  const again = await radarOf(next.exec, state);
   expect(next.paths.filter((p) => /merge_requests\/\d+\//.test(p))).toEqual([]);
   expect(again.services.partition?.mrs.map((m) => m.hunks)).toEqual([pomMr?.hunks, fossaMr?.hunks]);
 });
@@ -821,7 +782,7 @@ test.each(["fails", "answers for another head", "still collapses", "omits the di
   async (full) => {
     const state = emptyRadarState();
     const sweep = collapsedSweep(full);
-    const result = await readRadar(new Gh(sweep.exec), new Glab(sweep.exec), upstream, state, ctx);
+    const result = await radarOf(sweep.exec, state);
     for (const iid of [11, 12]) {
       expect(result.reads.find((r) => r.object === `merge_requests/${iid}/diffs`)).toMatchObject({
         completeness: { kind: "cut", reason: CUT_REASON, read: 1, total: 2 },
@@ -831,15 +792,16 @@ test.each(["fails", "answers for another head", "still collapses", "omits the di
     expect(result.services.partition?.mrs[0]?.paths).toEqual(["pom.xml", "core/a.java"]);
     expect(state.mrDiffs).toEqual({});
     const retry = collapsedSweep(full);
-    await readRadar(new Gh(retry.exec), new Glab(retry.exec), upstream, state, ctx);
+    await radarOf(retry.exec, state);
     expect(retry.paths.filter((p) => /merge_requests\/\d+\//.test(p))).toHaveLength(4);
   },
 );
 
 const storage = { id: "storage", repo: "owner/storage", upstream: storage1090.project };
-const storageFilter =
-  (sweep as { radar: { data: { filters: Record<string, { text: string }> } } }).radar.data.filters
-    .storage?.text ?? "";
+const { filters: recordedFilters } = (
+  sweep as { radar: { data: { filters: Record<string, { text: string }> } } }
+).radar.data;
+const storageFilter = recordedFilters.storage?.text ?? "";
 
 function storageSweep() {
   const project = encodeURIComponent(storage1090.project);
@@ -923,13 +885,7 @@ test.each(["too_large", "collapsed"] as const)(
   async (flag) => {
     const state = emptyRadarState();
     const recorded = recording({ excluded: { path: "pom.xml", flag } });
-    const result = await readRadar(
-      new Gh(recorded.exec),
-      new Glab(recorded.exec),
-      upstream,
-      state,
-      ctx,
-    );
+    const result = await radarOf(recorded.exec, state);
     expect(result.services.partition?.mrs[0]?.paths).toEqual([
       "core/a.java",
       "old/a.java",
@@ -953,7 +909,7 @@ test.each(["too_large", "collapsed"] as const)(
       );
     }
     const retry = recording();
-    await readRadar(new Gh(retry.exec), new Glab(retry.exec), upstream, state, ctx);
+    await radarOf(retry.exec, state);
     expect(retry.paths.filter((p) => /\/diffs?\?/.test(p))).toHaveLength(3);
   },
 );
@@ -996,17 +952,11 @@ test("cached read ages follow the context clock even when system time disagrees"
   vi.setSystemTime(new Date("2040-01-01T00:00:00Z"));
   const state = emptyRadarState();
   const first = recording();
-  await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
+  await radarOf(first.exec, state);
   const now = new Date(FIXTURE_NOW.getTime() + 3 * 60_000);
   const context = createContext({ fleet: ctx.fleet, clock: { now: () => now } });
   const again = recording();
-  const result = await readRadar(
-    new Gh(again.exec),
-    new Glab(again.exec),
-    upstream,
-    state,
-    context,
-  );
+  const result = await radarOf(again.exec, state, context);
   const cached = result.reads.find((r) => r.object === "merge_requests/1/diffs");
   expect(cached?.observedAt).toBe(now.toISOString());
   expect(now.getTime() - Date.parse(cached?.observedAt ?? "")).toBe(0);
@@ -1032,7 +982,7 @@ test("Radar composes pin readers on its context clock and retains their actual l
   vi.setSystemTime(new Date("2040-01-01T00:00:00Z"));
   const state = emptyRadarState();
   const first = recording({ pins: true });
-  const result = await readRadar(new Gh(first.exec), new Glab(first.exec), upstream, state, ctx);
+  const result = await radarOf(first.exec, state);
   expect(result.services.partition?.pins?.fork).toEqual({
     osCoreCommon: "3.0.0",
     coreLibAzure: "2.0.0",
@@ -1045,13 +995,7 @@ test("Radar composes pin readers on its context clock and retains their actual l
   const now = new Date(FIXTURE_NOW.getTime() + 40 * 60_000);
   const context = createContext({ fleet: ctx.fleet, clock: { now: () => now } });
   const failure = recording();
-  const retained = await readRadar(
-    new Gh(failure.exec),
-    new Glab(failure.exec),
-    upstream,
-    state,
-    context,
-  );
+  const retained = await radarOf(failure.exec, state, context);
   expect(retained.latest).toEqual(result.latest);
   expect(retained.removal).toEqual(result.removal);
   const record = retained.reads.find((r) => r.object === "removal issues");
@@ -1136,10 +1080,8 @@ test("the recorded frame names no upstream author", () => {
 });
 
 test("each recorded fork's Azure pom lives in the module its injected azure profile builds", () => {
-  const filters = (sweep as { radar: { data: { filters: Record<string, { text: string }> } } })
-    .radar.data.filters;
   const modules = Object.fromEntries(
-    Object.entries(filters).map(([id, f]) => [id, azureModule(f.text)]),
+    Object.entries(recordedFilters).map(([id, f]) => [id, azureModule(f.text)]),
   );
   expect(modules).toMatchObject({
     unit: "provider/unit-azure/unit-aks",
@@ -1151,9 +1093,7 @@ test("each recorded fork's Azure pom lives in the module its injected azure prof
 });
 
 test("a commented-out module never chooses the Azure pom", () => {
-  const filters = (sweep as { radar: { data: { filters: Record<string, { text: string }> } } })
-    .radar.data.filters;
-  const unit = filters.unit?.text ?? "";
+  const unit = recordedFilters.unit?.text ?? "";
   const nested = "<module>provider/unit-azure/unit-aks</module>";
   expect(unit).toContain(nested);
   const parent = unit.replace(nested, `<!-- <module>provider/unit-azure</module> -->${nested}`);
@@ -1168,9 +1108,7 @@ test("a commented-out module never chooses the Azure pom", () => {
 test("a nested Azure reactor reads its pin from the nested module, not a missing tree pom", async () => {
   const unit = { id: "unit", repo: "Azure/osdu-spi-unit", upstream: "osdu/unit-service" };
   const context = createContext({ fleet: fleetOf([unit]), clock: { now: () => FIXTURE_NOW } });
-  const text =
-    (sweep as { radar: { data: { filters: Record<string, { text: string }> } } }).radar.data.filters
-      .unit?.text ?? "";
+  const text = recordedFilters.unit?.text ?? "";
   const exec = new RecordingExec(
     async (cmd, args) => {
       const path = args.at(-1) ?? "";
