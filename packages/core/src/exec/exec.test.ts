@@ -30,6 +30,9 @@ describe("exec recording and replay", () => {
   it("replays a call recorded twice with the same answer exactly twice", async () => {
     const args = ["api", "rate_limit"];
     const entry = JSON.stringify({ cmd: "gh", args, stdin: null, stdout: "{}", stderr: "", exit: 0, ms: 1 });
+    const once = new ReplayExec(`${entry}\n`);
+    await once.runText("gh", args);
+    once.assertExhausted();
     const replay = new ReplayExec(`${entry}\n${entry}\n`);
     await replay.runText("gh", args);
     expect(() => replay.assertExhausted()).toThrow(/Unconsumed exec entry/);
@@ -58,6 +61,23 @@ describe("exec recording and replay", () => {
     expect(chunks.join("")).toBe(execRedactor({})(`${header}${value}\nDone!\n`));
     expect(chunks.join("")).not.toContain("opaque-value");
   });
+
+  it.each(["Bearer\n", "Authorization:\r\n", "Authorization:\n\n", "bEaReR \r\n ",
+    "Authorization\n:", "Authorization \r\n = ",
+  ])(
+    "holds a multiline credential introducer %j until its value is redacted",
+    (header) => {
+      const chunks: string[] = [];
+      const delivery = execOutputDelivery({ onOutput: (_stream, text) => chunks.push(text) });
+      delivery.push("stderr", header);
+      expect(chunks).toEqual([]);
+      delivery.push("stderr", "opaque-value");
+      delivery.push("stderr", "\nDone!\n");
+      delivery.finish();
+      expect(chunks.join("")).toBe(execRedactor({})(`${header}opaque-value\nDone!\n`));
+      expect(chunks.join("")).not.toContain("opaque-value");
+    },
+  );
 
   it.each([
     "line\nbearer\topaque-credential\\ tail",

@@ -136,6 +136,7 @@ describe("the 16 Nov sweep", () => {
   });
 
   test("every evidence link carries the kind its URL names", () => {
+    expect(items.flatMap((i) => i.evidence).filter((l) => l.kind !== linkKind(l.url))).toEqual([]);
     const shape = (url: string) =>
       url
         .replace(/^https:\/\/github\.com\/Azure\/osdu-spi[a-z-]*/, "")
