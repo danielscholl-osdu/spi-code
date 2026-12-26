@@ -83,6 +83,50 @@ it("offers a model with no policy, and only the levels a message can carry", () 
   expect(models).toMatchObject([{ policy: "enabled", reasoningEfforts: ["none", "xhigh"] }]);
 });
 
+it.each([
+  [
+    "none used",
+    { used: 0, entitlement: 1500, resetAt: "not known" },
+    { login: "operator", usedPercent: 0 },
+  ],
+  [
+    "some used",
+    { used: 615, entitlement: 1500, resetAt: "not known" },
+    { login: "operator", usedPercent: 41 },
+  ],
+  [
+    "use not read",
+    { used: "not known", entitlement: 1500, resetAt: "not known" },
+    { login: "operator" },
+  ],
+  [
+    "no share to work out",
+    { used: 12, entitlement: "unlimited", resetAt: "not known" },
+    { login: "operator" },
+  ],
+  ["nothing read", "not known", { login: "operator" }],
+] as const)("says the share of premium requests used with %s", (_name, usage, account) => {
+  const read = catalogModels({ ...catalog("a"), account: { login: "operator" }, usage });
+  expect(read.account).toEqual(account);
+});
+
+it("keeps a multiplier of 0 or a part of 1, and leaves out one Copilot did not say", () => {
+  const { models } = catalogModels(
+    catalog(
+      { id: "a", name: "a", multiplier: 0.33 },
+      { id: "b", name: "b", multiplier: 0 },
+      { id: "c", name: "c", multiplier: "not known" },
+      "d",
+    ),
+  );
+  expect(models.map((model) => [model.id, "multiplier" in model, model.multiplier])).toEqual([
+    ["a", true, 0.33],
+    ["b", true, 0],
+    ["c", false, undefined],
+    ["d", false, undefined],
+  ]);
+});
+
 it("groups the picker and Settings from the same choices, with what the account can't use apart", () => {
   const { models } = catalogModels(
     catalog(

@@ -1112,6 +1112,12 @@ it("leaves a fork whose pull request only fails out of the Forks tab's blocked b
   expect(failing("blocked")).toHaveLength(1);
 });
 
+/** The forks whose row on the Forks tab draws a red cell. */
+const redForks = () =>
+  [...container.querySelectorAll<HTMLElement>("[data-section=forks] tr[data-fork]")]
+    .filter((tr) => tr.querySelector('.yours-chip[data-tone="bad"]'))
+    .map(({ dataset }) => dataset.fork);
+
 it("names the forks with a red cell on the Forks chip, and draws none when none has one", async () => {
   const body = whole();
   const fleet = body.briefing.today?.fleet;
@@ -1122,6 +1128,11 @@ it("names the forks with a red cell on the Forks chip, and draws none when none 
   const chip = tab("forks")?.querySelector(".today-tab-count");
   expect(chip?.textContent).toBe(`${blocked.length} blocked`);
   expect(chip?.getAttribute("title")).toBe(blocked.join(", "));
+  await act(async () => navigate({ kind: "today", tab: "forks" }));
+  const badge = () => tab("forks")?.querySelector(".today-tab-count");
+  expect(redForks().length).toBeGreaterThan(0);
+  expect(badge()?.textContent).toBe(`${redForks().length} blocked`);
+  expect(badge()?.getAttribute("title")?.split(", ").sort()).toEqual(redForks().sort());
   await unmount();
   container.remove();
 
@@ -1131,6 +1142,12 @@ it("names the forks with a red cell on the Forks chip, and draws none when none 
   body.briefing.lines = (body.briefing.lines ?? []).filter(({ section }) => section !== "blocked");
   await render(body);
   expect(tab("forks")?.querySelector(".today-tab-count")).toBeNull();
+  await act(async () => navigate({ kind: "today", tab: "forks" }));
+  expect(container.querySelectorAll("[data-section=forks] tr[data-fork]").length).toBeGreaterThan(
+    0,
+  );
+  expect(redForks()).toEqual([]);
+  expect(badge()).toBeNull();
 });
 
 const sections = () =>
@@ -1494,6 +1511,21 @@ describe("the fleet flow filters Yours", () => {
     );
     expect(memberIds()).toEqual([]);
   });
+
+  it.each(["#today", "#today/yours/upstream", "#today/forks"])(
+    "at %s keeps what was not read beside its figure, with no line of its own",
+    async (hash) => {
+      const body = whole();
+      const fleet = body.briefing.today?.fleet;
+      const upstream = fleet?.stations.find(({ id }) => id === "upstream");
+      if (!fleet || !upstream) throw new Error("16 Nov has its Upstream figure");
+      upstream.notRead = ["indexer"];
+      fleet.notRead = ["indexer's upstream"];
+      await render(body, hash);
+      expect(chip("upstream")?.getAttribute("data-tip")).toBe("Not read: indexer's upstream sync");
+      expect(container.querySelector(".today-not-read")).toBeNull();
+    },
+  );
 
   it("a known empty filter says nothing waits there", async () => {
     const body = whole();
