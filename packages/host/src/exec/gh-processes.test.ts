@@ -357,11 +357,11 @@ it("counts the three siblings a failed read leaves running", async () => {
   const four = Array.from({ length: 4 }, () => read({ signal: controller.signal }));
   await spawned(4);
   end(children[0], 1);
-  expect(await four[0]).toMatchObject({ ok: false, code: 1 });
+  // Calls made together spawn in any order, so the child that failed may be any call's.
+  expect(await Promise.race(four)).toMatchObject({ ok: false, code: 1 });
   controller.abort();
-  for (const result of await Promise.all(four.slice(1))) {
-    expect(result).toMatchObject({ ok: false, error: "Command aborted." });
-  }
+  const given = (await Promise.all(four)).map((result) => !result.ok && result.error);
+  expect(given.filter((error) => error === "Command aborted.")).toHaveLength(3);
   const rest = Array.from({ length: GH_LIMIT - 3 }, () => read());
   await spawned(GH_LIMIT + 1);
   expect(await read({ timeoutMs: 50 })).toMatchObject({ ok: false, error: FULL });
