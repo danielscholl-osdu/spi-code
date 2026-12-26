@@ -62,7 +62,7 @@ import { mergePrDescription, mergePrTool } from "../tools/merge-pr.js";
 import { rolloutHostFacts, rolloutToolOffers } from "../tools/rollout-phases.js";
 import { runLogOffers } from "../tools/run-log.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
-import { endedCards, spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
+import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
@@ -247,7 +247,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     let workspaces: ScopeWorkspaces | undefined;
     let cards: CardStore | undefined;
     const tools = (scope?: string) => [
-      ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => endedCards(cards), scope),
+      ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => cards, scope),
       spiGuideTool(),
     ];
     const turnTools = spiToolProvider(tools, (thread) => [

@@ -426,6 +426,58 @@ export function rollout77e() {
   return f;
 }
 
+/** osdu-spi's main one commit past the rollout's, as a sweep reads it; `files` say whether it reaches forks. */
+export function templateMoved(f: Fixture, files: string[], at: string, sha = "9".repeat(40)) {
+  const { template } = f;
+  const change = {
+    sha,
+    parent: target,
+    title: "Next",
+    url: `https://github.com/${TEMPLATE_REPO}/commit/${sha}`,
+    at,
+  };
+  const past = Object.values(template.compares);
+  template.compares = Object.fromEntries(
+    past.map((compare) => [
+      compare.marker,
+      {
+        ...compare,
+        head: sha,
+        aheadBy: compare.aheadBy + 1,
+        shas: [sha, ...compare.shas],
+        changes: [change, ...compare.changes],
+      },
+    ]),
+  );
+  template.files = { ...template.files, [sha]: files };
+  required(f.github.repos[TEMPLATE_REPO]).head = { sha, at };
+  required(f.facts.rolloutRead).templateMain = sha;
+  f.reads.template = [
+    ...f.reads.template,
+    ...past.map(({ marker }) => templateRead(`repos/${TEMPLATE_REPO}/compare/${marker}...${sha}`)),
+    templateRead(`files:repos/${TEMPLATE_REPO}/compare/${target}...${sha}`),
+    templateRead(`repos/${TEMPLATE_REPO}/contents/.github/sync-config.json?ref=${sha}`),
+  ];
+  return sha;
+}
+
+/** A whole sweep that began at `start` and read every fork half a minute later. */
+export function wholeSweep(f: Fixture, start: number) {
+  f.facts.sweep = { at: new Date(start).toISOString(), ms: 60_000, calls: 1, errors: 0 };
+  const observedAt = new Date(start + 30_000).toISOString();
+  const whole = { observedAt, completeness: { kind: "complete" as const } };
+  const forks = context.fleet.forks.map(({ repo }) => repo);
+  for (const repo of forks) {
+    const { pullRequests, pastPrs } = required(f.github.lists?.[repo]);
+    pullRequests.read = { ...pullRequests.read, observedAt };
+    if (pastPrs) pastPrs.read = { ...pastPrs.read, observedAt };
+  }
+  f.reads.github = f.reads.github.map((read) =>
+    forks.includes(read.object) ? { ...read, observedAt } : read,
+  );
+  f.reads.runs = forks.map((source) => ({ source, object: "fork-runs", ...whole }));
+}
+
 /** An approval at the pull request's head by a member, as GitHub records it. */
 export function approve(f: Fixture, service: string) {
   const repo = repoOf(service);
@@ -547,8 +599,8 @@ export function rolloutHarness(f: Fixture) {
     );
     return card.id;
   };
-  /** The send the phase runner records for one named pull request, and GitHub's answer. */
-  const merged = (phaseId: string, service: string, sendEndedAt: number) => {
+  /** The send the phase runner records for one named pull request, before GitHub answers. */
+  const sending = (phaseId: string, service: string, intentAt: number) => {
     const card = required(store.get(phaseId));
     if (card.kind !== "merge") throw new Error("Not a merge phase.");
     const named = required(card.targets.find((t) => t.service === service));
@@ -562,14 +614,24 @@ export function rolloutHarness(f: Fixture) {
     store.recordIntent(phaseId, service, {
       tool: "merge_pr",
       templateMain: target,
-      intentAt: sendEndedAt - 1_000,
+      intentAt,
       accountId: "26447046",
       argv: mergeArgv(mergePr),
       bindings: [{ name: "templateCommit", value: target }],
       mergePr,
     });
+  };
+  /** That send, and GitHub's answer. */
+  const merged = (
+    phaseId: string,
+    service: string,
+    sendEndedAt: number,
+    state: "applied" | "sent" = "applied",
+  ) => {
+    if (store.attempt(phaseId, service)?.state !== "sending")
+      sending(phaseId, service, sendEndedAt - 1_000);
     store.recordResult(phaseId, service, {
-      state: "applied",
+      state,
       receipt: { exitCode: 0, sendEndedAt },
     });
   };
@@ -584,6 +646,7 @@ export function rolloutHarness(f: Fixture) {
     engine,
     raiseMerge,
     startMerge,
+    sending,
     merged,
     view: () => required(views.view(threadId, target)),
     rows: () => views.rows(),

@@ -8,6 +8,7 @@ import {
   buildModel,
   emptyFacts,
   fleetOf,
+  placesOf,
   projectTemplateMerges,
   type ReadRecord,
   SWEEP_MS,
@@ -34,6 +35,8 @@ import {
   recordMerge,
   required,
   rollout77e,
+  target as rolloutTarget,
+  templateMoved,
 } from "../../test/rollout-1219.js";
 import {
   appStyle,
@@ -45,18 +48,13 @@ import {
   recordedSnapshotPath,
   unverifiedForkInput,
 } from "../../test/watch/snapshot-fixture.js";
+import type { CardStore } from "../cards/store.js";
 import { FakeSession } from "../testing/fake-session.js";
 import { type CollectorReads, latestSweep, type SavedSweep } from "../threads/context/sweep.js";
 import { projectWatch, type WatchInput } from "../watch/project.js";
 import { buildPermissionGate } from "./permission-gate.js";
 import { buildGatedTool, type TierCheck } from "./registry.js";
-import {
-  type EndedCard,
-  endedCards,
-  SPI_RESULT_BYTE_BUDGET,
-  spiReadTools,
-  spiToolProvider,
-} from "./spi-reads.js";
+import { SPI_RESULT_BYTE_BUDGET, spiReadTools, spiToolProvider } from "./spi-reads.js";
 
 const view: ViewSnapshot = JSON.parse(readFileSync(recordedSnapshotPath, "utf8"));
 const feed: InspectResult[] = JSON.parse(readFileSync(detailFeedPath, "utf8"));
@@ -78,13 +76,34 @@ const saved = (snapshot: ViewSnapshot = view, reads = collected(recorded)): Save
 });
 const projected = (input: WatchInput) => saved(projectWatch(input), collected(input));
 
+/** A card, with when its receipt says the send ended. */
+type EndedCard = Card & { readonly endedAt?: number };
+const stored = (cards: () => readonly EndedCard[] = () => [], read = () => {}) => ({
+  listCards: () => cards().map(({ endedAt: _endedAt, ...card }) => card),
+  listIntents: () => {
+    read();
+    return cards().map(({ endedAt, ...card }) => ({
+      card,
+      intent: { receipt: endedAt === undefined ? undefined : { sendEndedAt: endedAt } },
+    })) as unknown as ReturnType<CardStore["listIntents"]>;
+  },
+});
+
 function session(
   sweep: SavedSweep | undefined,
   redactor: typeof plain = journalOutputRedactor,
   check?: TierCheck,
   cards?: () => readonly EndedCard[],
+  receipts = () => {},
 ) {
-  const tools = spiToolProvider(spiReadTools(() => sweep, redactor, check, cards)).offer();
+  const tools = spiToolProvider(
+    spiReadTools(
+      () => sweep,
+      redactor,
+      check,
+      () => stored(cards, receipts),
+    ),
+  ).offer();
   return new FakeSession({
     tools,
     availableTools: tools.map(({ name }) => `custom:${name}`),
@@ -101,8 +120,9 @@ async function callWithCards(
   args: object,
   sweep: SavedSweep,
   cards: () => readonly EndedCard[],
+  receipts?: () => void,
 ) {
-  const output = await session(sweep, plain, undefined, cards).callTool(name, args);
+  const output = await session(sweep, plain, undefined, cards, receipts).callTool(name, args);
   if (typeof output !== "string") throw new Error(`${name} answered ${typeof output}`);
   return JSON.parse(output);
 }
@@ -416,7 +436,7 @@ it("overlays an applied merge card on an older template sweep", async () => {
     target: { repo: fork.repo, label: `${fork.repo}#${row.number} → main` },
     args: { number: row.number },
     bindings: [
-      { name: "templateCommit", value: row.templateCommit },
+      { name: "templateTarget", value: row.templateCommit },
       { name: "headSha", value: row.evidence.headSha },
     ],
     state: "applied",
@@ -436,20 +456,11 @@ it("overlays an applied merge card on an older template sweep", async () => {
   );
   expect(out.templatePullRequestCounts).toMatchObject({ merged: 1, ready: 1 });
 
-  const movedHead = await callWithCards("spi_template", {}, sweep, () => [
-    {
-      ...card,
-      bindings: [
-        { name: "templateCommit", value: row.templateCommit },
-        { name: "headSha", value: "f".repeat(40) },
-      ],
-    },
+  const otherTarget = await callWithCards("spi_template", {}, sweep, () => [
+    { ...card, bindings: [{ name: "templateTarget", value: "f".repeat(40) }] },
   ]);
-  expect(movedHead.templatePullRequests).toContainEqual(
+  expect(otherTarget.templatePullRequests).toContainEqual(
     expect.objectContaining({ repo: fork.repo, state: "ready", eligible: true }),
-  );
-  expect(movedHead.templatePullRequests).not.toContainEqual(
-    expect.objectContaining({ repo: fork.repo, mergedByCard: card.id }),
   );
 });
 
@@ -503,7 +514,7 @@ it("counts every fleet fork when merged and unread PRs are absent from open rows
     tier: "change",
     target: { repo: cardRow.repo, label: `${cardRow.repo}#${cardRow.number} → main` },
     args: { number: cardRow.number },
-    bindings: [{ name: "templateCommit", value: cardRow.templateCommit }],
+    bindings: [{ name: "templateTarget", value: cardRow.templateCommit }],
     state: "applied",
     outcome: { mergeSha: "e".repeat(40) },
   };
@@ -570,6 +581,13 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     }
     return f;
   };
+  /** Legal's pull request gone, and its next one open on `headMarker`. */
+  const replaced = (f: Fixture, headMarker: string | undefined) => {
+    const { headMarker: _headMarker, ...pr } = f.pullFor(legal);
+    const next = { ...pr, number: 999, createdAt: ago(7), ...(headMarker ? { headMarker } : {}) };
+    required(f.template.proofs)[`${legal}#999`] = { ...f.proof(legal), number: 999 };
+    Object.assign(f.pull(legal), { rows: [next], total: 1 });
+  };
   /** Legal's applied merge of ten minutes ago. */
   const applied = (f: Fixture, change: Partial<EndedCard> = {}): EndedCard => ({
     ...mergeCard(f, legal),
@@ -577,13 +595,29 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     outcome: { mergeSha: sha, mergedAt: ago(10) },
     ...change,
   });
-  const ask = (f: Fixture, cards: readonly EndedCard[], args: object = { service: "legal" }) =>
-    callWithCards(
+  const ask = (
+    f: Fixture,
+    cards: readonly EndedCard[],
+    args: object = { service: "legal" },
+    receipts?: () => void,
+  ) => {
+    const { facts, reads } = f;
+    const model = buildModel(facts, readAt, { reads }, readContext);
+    const places = placesOf({
+      readings: [],
+      items: [],
+      areas: [],
+      source: { model, facts, reads, context: readContext },
+    }) as unknown as ViewSnapshot["briefing"]["places"];
+    const sweep = saved({ ...view, briefing: { ...view.briefing, places } });
+    return callWithCards(
       "spi_template",
       args,
-      { ...saved(), actionEvidence: { facts: f.facts, context: readContext, reads: f.reads } },
+      { ...sweep, actionEvidence: { facts, context: readContext, reads } },
       () => cards,
+      receipts,
     );
+  };
   /** The one count legal is in, after checking that its open row says the same. */
   const legalIs = async (f: Fixture, cards: readonly EndedCard[]) => {
     const out = await ask(f, cards);
@@ -596,6 +630,11 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     return state;
   };
   const gone = (f: Fixture) => Object.assign(f.pull(legal), { rows: [], total: 0 });
+  /** The past list, naming legal's pull request as merged. */
+  const listed = (f: Fixture) => {
+    const past = required(f.github.lists?.[legal]).pastPrs;
+    past.data = { rows: [{ ...f.pullFor(legal), mergedAt: ago(10), mergeSha: sha }] };
+  };
 
   it.each<[string, (f: Fixture) => void, Partial<EndedCard>?]>([
     ["read before the merge", () => {}],
@@ -612,6 +651,28 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
       "read before the send ended, with no merge time on the card",
       () => {},
       { outcome: { mergeSha: sha }, endedAt: +new Date(ago(10)) },
+    ],
+    [
+      "read, with neither a merge time nor a send end time to place the merge by",
+      (f) => pastReadAt(f, 1),
+      { outcome: { mergeSha: sha } },
+    ],
+    [
+      "read before the merge of a pull request built on a newer commit that reaches no fork",
+      (f) => {
+        const main = templateMoved(f, ["docs/adr/index.md"], ago(15));
+        const row = required(f.pull(legal).rows[0]);
+        row.headMarker = main;
+        const model = buildModel(f.facts, readAt, { reads: f.reads }, readContext);
+        expect(model.template.head?.sha).toBe(main);
+        expect(model.template.target?.sha).toBe(rolloutTarget);
+      },
+      {
+        bindings: [
+          { name: "templateCommit", value: "9".repeat(40) },
+          { name: "templateTarget", value: rolloutTarget },
+        ],
+      },
     ],
   ])("counts an applied merge while past pull requests were %s", async (_name, change, card) => {
     const f = rollout();
@@ -644,11 +705,27 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
         return applied(f, { outcome: { mergeSha: sha }, endedAt: +new Date(ago(10)) });
       },
     ],
+    [
+      "GitHub covered in the read a failed one kept",
+      (f) => {
+        pastReadAt(f, 1, { failure: "offline", retainedFrom: ago(5) });
+        return applied(f);
+      },
+    ],
+    [
+      "without any time once past pull requests name its merge",
+      (f) => {
+        listed(f);
+        return applied(f, { outcome: { mergeSha: sha } });
+      },
+    ],
   ])("never counts a card %s", async (_name, make) => {
     const f = rollout();
     approve(f, "legal");
     const card = make(f);
-    expect(await legalIs(f, [card])).toBe("ready");
+    const state = await legalIs(f, []);
+    expect(state).not.toBe("merged");
+    expect(await legalIs(f, [card])).toBe(state);
   });
 
   it.each<[string, string, (f: Fixture) => void]>([
@@ -685,23 +762,79 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
       (f) => {
         const repository = required(f.github.repos[legal]);
         const { marker } = repository;
-        const next = { ...f.pullFor(legal), number: 999, createdAt: ago(7) };
-        required(f.template.proofs)[`${legal}#999`] = { ...f.proof(legal), number: 999 };
+        const next = f.pullFor(legal).headMarker;
         recordMerge(f, legal, sha, ago(10));
         Object.assign(repository, { marker });
-        Object.assign(f.pull(legal), { rows: [next], total: 1 });
+        replaced(f, next);
       },
     ],
   ])(
     "says what GitHub says once past pull requests cover the merge: %s",
     async (_n, state, set) => {
       const f = rollout();
+      const card = applied(f);
       set(f);
       pastReadAt(f, 1);
       expect(await legalIs(f, [])).toBe(state);
-      expect(await legalIs(f, [applied(f)])).toBe(state);
+      expect(await legalIs(f, [card])).toBe(state);
     },
   );
+
+  it.each<[string, (f: Fixture) => void]>([
+    ["an older commit", (f) => replaced(f, required(f.github.repos[legal]).marker)],
+    ["a commit not read", (f) => replaced(f, undefined)],
+    [
+      "a commit not read, in a list kept from an earlier read",
+      (f) => {
+        replaced(f, undefined);
+        Object.assign(required(f.github.lists?.[legal]).pullRequests.read, {
+          failure: "offline",
+          retainedFrom: ago(2),
+        });
+      },
+    ],
+  ])("leaves a fork to the model once its next pull request is open on %s", async (_name, set) => {
+    const f = rollout();
+    const card = applied(f);
+    set(f);
+    const state = await legalIs(f, []);
+    expect(state).not.toBe("merged");
+    expect(await legalIs(f, [card])).toBe(state);
+  });
+
+  it("calls a fork verified with no rollout under way only when the tab proved it current", async () => {
+    const f = rollout();
+    f.template.compares = {
+      [rolloutTarget]: {
+        marker: rolloutTarget,
+        head: rolloutTarget,
+        label: "v2.0.0 +10",
+        aheadBy: 0,
+        shas: [],
+        changes: [],
+      },
+    };
+    for (const { repo } of captured.services) {
+      Object.assign(f.pull(repo), { rows: [], total: 0 });
+      Object.assign(required(f.github.repos[repo]), { marker: rolloutTarget, prs: [], openPrs: 0 });
+      required(f.github.lists?.[repo]).pastPrs.data = { rows: [] };
+    }
+    const compare: ReadRecord = {
+      source: TEMPLATE_REPO,
+      object: `repos/${TEMPLATE_REPO}/compare/${rolloutTarget}...${rolloutTarget}`,
+      observedAt: captured.sweptAt,
+      completeness: { kind: "complete" },
+    };
+    const { template } = f.reads;
+    f.reads.template = [...template, compare];
+    expect(buildModel(f.facts, readAt, { reads: f.reads }, readContext).rollout).toBeUndefined();
+    expect((await ask(f, [], {})).templatePullRequestCounts).toMatchObject({ verified: 17 });
+    f.reads.template = [...template, { ...compare, failure: "offline" }];
+    expect((await ask(f, [], {})).templatePullRequestCounts).toMatchObject({
+      verified: 0,
+      notRead: 17,
+    });
+  });
 
   it("counts a Current fork that was not read as not read", async () => {
     const f = rollout();
@@ -746,10 +879,14 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     ],
   ])("counts nothing, card or not, when the target was %s", async (_name, change) => {
     const f = rollout();
+    approve(f, "legal");
+    expect((await ask(f, [])).templatePullRequests).toMatchObject([{ eligible: true }]);
     change(f);
     const none = { merged: 0, verified: 0, ready: 0, needsReview: 0, held: 0, running: 0 };
     for (const cards of [[], [applied(f)]]) {
-      expect((await ask(f, cards)).templatePullRequestCounts).toEqual({ ...none, notRead: 1 });
+      const out = await ask(f, cards);
+      expect(out.templatePullRequestCounts).toEqual({ ...none, notRead: 1 });
+      expect(out.templatePullRequests).toMatchObject([{ state: "not read", eligible: false }]);
       expect((await ask(f, cards, {})).templatePullRequestCounts).toEqual({
         ...none,
         notRead: captured.services.length,
@@ -757,16 +894,17 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     }
   });
 
-  it("reads when a card's send ended from its receipt", () => {
+  it("looks receipts up only for a merge with no time of its own", async () => {
     const f = rollout();
-    const [sent, waiting] = [applied(f), { ...mergeCard(f, legal), id: "waiting" }];
-    expect(
-      endedCards({
-        listCards: () => [sent, waiting],
-        listIntents: () => [{ card: sent, intent: { receipt: { sendEndedAt: 7 } } }] as never,
-      }),
-    ).toEqual([{ ...sent, endedAt: 7 }, waiting]);
-    expect(endedCards(undefined)).toEqual([]);
+    let looked = 0;
+    const look = () => {
+      looked++;
+    };
+    await ask(f, [applied(f)], {}, look);
+    await ask(f, [{ ...applied(f, { outcome: { mergeSha: sha } }), state: "pending" }], {}, look);
+    expect(looked).toBe(0);
+    await ask(f, [applied(f, { outcome: { mergeSha: sha } })], {}, look);
+    expect(looked).toBe(1);
   });
 });
 
