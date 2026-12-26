@@ -172,11 +172,11 @@ async function commandOutput(
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
     throw new Error("Invalid command timeout.");
   }
-  const tool = await admitTool(command, args, timeoutMs);
+  const tool = await admitTool(command, args, timeoutMs, undefined, env.PATH);
   return new Promise((resolve, reject) => {
     const child = tool.spawn(() => {
       try {
-        return spawn(command, args, {
+        return spawn(tool.command, args, {
           detached: process.platform !== "win32",
           ...tool.options,
           env: { ...env, ...tool.env },

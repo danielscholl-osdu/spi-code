@@ -283,16 +283,11 @@ export function createDesktop({
       stdio: "pipe",
     });
     child = host;
-    const running = new Map<number, GhProcess>();
-    hostGh.set(host, running);
-    host.on(
-      "message",
-      (value: (GhProcess & { type?: string; pid: number; running: boolean }) | null) => {
-        if (value?.type !== "gh-process") return;
-        if (value.running) running.set(value.pid, value);
-        else running.delete(value.pid);
-      },
-    );
+    const reported = new Map<number, GhProcess>();
+    hostGh.set(host, reported);
+    host.on("message", (value: (GhProcess & { type?: string; pid: number }) | null) => {
+      if (value?.type === "gh-process") reported.set(value.pid, value);
+    });
     if (phasesEnabled) {
       host.on("message", (value: unknown) => {
         if (

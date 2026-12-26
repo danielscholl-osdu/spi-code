@@ -251,9 +251,11 @@ const child = (over: Partial<HostDescendant> = {}): HostDescendant => ({
   gh: false,
   ...over,
 });
-const started = Date.parse(GH_START);
+const NEXT = "Fri Nov  6 01:00:02 2026";
+const started = Date.parse(`${GH_START} UTC`);
 const read: GhProcess = { started: started + 400, mayBeEnded: false };
 const send: GhProcess = { started: started + 400, mayBeEnded: true };
+const ended = started + 900;
 
 it.each<[string, HostDescendant[], [number, GhProcess][], number[]]>([
   ["a reported gh and its child", [child(), child({ pid: 30, ppid: 20 })], [[20, read]], [20, 30]],
@@ -262,6 +264,24 @@ it.each<[string, HostDescendant[], [number, GhProcess][], number[]]>([
     [child(), child({ pid: 30, ppid: 20, gh: true })],
     [[20, read]],
     [20, 30],
+  ],
+  [
+    "the gh a wrapper left when it ended after the capture",
+    [child(), child({ pid: 30, ppid: 20, gh: true })],
+    [[20, { ...read, ended }]],
+    [20, 30],
+  ],
+  [
+    "a gh soon in an ended send's pid",
+    [child({ gh: true, started: NEXT })],
+    [[20, { ...send, ended }]],
+    [20],
+  ],
+  [
+    "not another process soon in an ended read's pid",
+    [child({ started: NEXT })],
+    [[20, { ...read, ended }]],
+    [],
   ],
   ["a gh whose report was lost", [child({ gh: true })], [], [20]],
   ["a gh in a dead send's pid", [child({ gh: true, started: LATER })], [[20, send]], [20]],
@@ -273,9 +293,30 @@ it.each<[string, HostDescendant[], [number, GhProcess][], number[]]>([
   expect([...hostGhPids(10, descendants, new Map(reported))]).toEqual(left);
   const windows = descendants.map((one) => ({
     ...one,
-    started: String((BigInt(Date.parse(one.started)) + 11644473600000n) * 10000n),
+    started: String((BigInt(Date.parse(`${one.started} UTC`)) + 11644473600000n) * 10000n),
   }));
   expect([...hostGhPids(10, windows, new Map(reported))]).toEqual(left);
+});
+
+it("matches a report in the hour that local time repeats", () => {
+  vi.stubEnv("TZ", "America/New_York");
+  for (const hour of [5, 6]) {
+    const at = { started: Date.UTC(2026, 10, 1, hour, 30, 0, 400) };
+    const rows = [20, 21].map((pid) =>
+      child({ pid, gh: pid === 21, started: `Sun Nov  1 0${hour}:30:00 2026` }),
+    );
+    const reported = new Map([
+      [20, { ...at, mayBeEnded: false }],
+      [21, { ...at, mayBeEnded: true }],
+    ]);
+    expect([...hostGhPids(10, rows, reported)]).toEqual([20]);
+  }
+});
+
+it.skipIf(process.platform === "win32")("asks ps for start times in UTC", async () => {
+  vi.stubEnv("TZ", "America/New_York");
+  const own = (await identifyProcesses()([process.pid], 5000)).get(process.pid);
+  expect(Math.abs(Date.parse(`${own} UTC`) - performance.timeOrigin)).toBeLessThan(3000);
 });
 
 it("counts a report that arrives between the host's end and the kill", async () => {

@@ -163,7 +163,7 @@ async function processTree(
         line,
       );
       assert(match, "Invalid ps process row");
-      const startedAt = Date.parse(match[3] ?? "");
+      const startedAt = Date.parse(`${match[3]} UTC`);
       assert(Number.isFinite(startedAt), "Invalid ps process start time");
       return {
         pid: Number(match[1]),

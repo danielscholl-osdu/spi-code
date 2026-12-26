@@ -124,7 +124,10 @@ describe("TCP listener evidence", () => {
             pid: scanPid,
             stdout: processes
               .map(({ pid, parentPid, command, startedAt }) => {
-                const [weekday, month, day, year, time] = new Date(startedAt).toString().split(" ");
+                const [weekday, day, month, year, time] = new Date(startedAt)
+                  .toUTCString()
+                  .replace(",", "")
+                  .split(" ");
                 return `${pid} ${parentPid} ${weekday} ${month} ${day} ${time} ${year} ${command}`;
               })
               .join("\n"),

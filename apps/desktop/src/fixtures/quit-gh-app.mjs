@@ -21,10 +21,7 @@ async function quit() {
     { stdio: "inherit" },
   );
   const reported = new Map();
-  host.on("message", (value) => {
-    if (value.running) reported.set(value.pid, value);
-    else reported.delete(value.pid);
-  });
+  host.on("message", (value) => reported.set(value.pid, value));
   const deadline = Date.now() + 60_000;
   const ready = ({ dir }) => readdirSync(dir).some((file) => file.startsWith("exchanged-"));
   while (!calls.every(ready)) {

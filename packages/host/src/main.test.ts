@@ -752,7 +752,6 @@ it.skipIf(process.platform === "win32")(
         pid: expect.any(Number),
         started: expect.any(Number),
         mayBeEnded: false,
-        running: true,
       });
       expect(backend.capturedPath).toBe(captured);
 

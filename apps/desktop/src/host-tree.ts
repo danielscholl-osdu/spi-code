@@ -101,7 +101,8 @@ export async function queryWindowsProcesses(
 function commandEnvironment(): NodeJS.ProcessEnv {
   const { LC_ALL: _, ...env } = process.env;
   // English lstart day and month names, with command text kept as UTF-8 rather than vis-encoded.
-  return { ...env, LC_CTYPE: "UTF-8", LC_TIME: "C" };
+  // UTC, because local time repeats an hour when clocks go back.
+  return { ...env, LC_CTYPE: "UTF-8", LC_TIME: "C", TZ: "UTC0" };
 }
 
 export const execText: Exec = (file, args, timeout) =>
@@ -138,9 +139,10 @@ export interface HostDescendant extends ProcessIdentity {
   gh: boolean;
 }
 
-/** A gh the host said it started: when, by its clock, and whether ending it is safe. */
+/** A gh the host said it started: when it started and ended, by its clock, and whether ending it is safe. */
 export interface GhProcess {
   started: number;
+  ended?: number;
   mayBeEnded: boolean;
 }
 
@@ -383,16 +385,17 @@ export async function reapProcesses(
 
 const GH_START_TOLERANCE_MS = 2000;
 
-/** A process's start, as a FILETIME or as ps prints it in local time, on the host's clock. */
+/** A process's start, as a FILETIME or as ps prints it in UTC, on the host's clock. */
 function startedAt(started: string): number {
   return /^\d+$/.test(started)
     ? Number(BigInt(started) / 10_000n - 11_644_473_600_000n)
-    : Date.parse(started);
+    : Date.parse(`${started} UTC`);
 }
 
 /**
  * Each gh the host itself runs, with its children: ended while it stores a refreshed sign-in, it
- * loses it (docs/notes/gh-sign-in.md). A gh with another parent is a thread's or Git's.
+ * loses it (docs/notes/gh-sign-in.md). A gh with another parent is a thread's or Git's. A report
+ * outlives its process, whose children may still run, but not for a later process in the same pid.
  */
 export function hostGhPids(
   hostPid: number,
@@ -402,7 +405,11 @@ export function hostGhPids(
   const spared = new Set<number>();
   for (const { pid, ppid, started, gh } of descendants) {
     const report = reported.get(pid);
-    const same = report && Math.abs(startedAt(started) - report.started) <= GH_START_TOLERANCE_MS;
+    const start = startedAt(started);
+    const same =
+      report &&
+      Math.abs(start - report.started) <= GH_START_TOLERANCE_MS &&
+      start < (report.ended ?? Number.POSITIVE_INFINITY);
     if (spared.has(ppid) || (ppid === hostPid && (same ? !report.mayBeEnded : gh))) spared.add(pid);
   }
   return spared;

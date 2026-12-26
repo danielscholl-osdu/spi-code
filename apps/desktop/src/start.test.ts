@@ -520,21 +520,21 @@ function updateInstallSpy() {
 }
 
 it.each(["darwin", "win32"] as const)(
-  "tells a %s quit which gh the host still runs, up to the host's last message",
+  "tells a %s quit which gh the host ran and which have ended, up to the host's last message",
   async (platform) => {
     const current = electron.current;
     if (!current) throw new Error("Missing Electron harness");
     vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-    const gh = (pid: number, running = true) =>
+    const gh = (pid: number, ended?: number) =>
       current.host.emit("message", {
         type: "gh-process",
         pid,
         started: 5,
         mayBeEnded: pid === 22,
-        running,
+        ...(ended === undefined ? {} : { ended }),
       });
     const tree = treeSpy(async () => {
-      gh(21, false);
+      gh(21, 9);
       gh(23);
     });
     const { createDesktop } = await import("./start.js");
@@ -548,6 +548,7 @@ it.each(["darwin", "win32"] as const)(
     await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
     expect(tree).toHaveBeenCalledOnce();
     expect([...(tree.mock.calls[0]?.[2]?.reported ?? [])]).toEqual([
+      [21, expect.objectContaining({ started: 5, mayBeEnded: false, ended: 9 })],
       [22, expect.objectContaining({ started: 5, mayBeEnded: true })],
       [23, expect.objectContaining({ started: 5, mayBeEnded: false })],
     ]);
