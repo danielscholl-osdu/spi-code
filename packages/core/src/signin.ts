@@ -7,8 +7,9 @@ import type { Exec, ExecOptions } from "./exec/index.js";
 
 type Tool = "gh" | "glab";
 
-/** What one check of the account in use proved. Only a 401, a rejected refresh token or no account
- * proves a sign-out. A reason is fixed words and a status, never the tool's own output. */
+/** What one check of the account in use proved. Only a 401, a rejected refresh token, no account
+ * or a gh that holds no token it can read proves a sign-out. A reason is fixed words and a status,
+ * never the tool's own output. */
 export type SigninCheck =
   | { state: "accepted"; scopes?: string[]; classic?: true }
   | { state: "signed-out" }
@@ -61,8 +62,6 @@ function failure(tool: Tool, said: string): SigninCheck {
   return unchecked(tool, `${tool} did not say why`);
 }
 
-const noToken = (tool: Tool) => unchecked(tool, `${tool} could not read its stored token`);
-
 /** Settles a status output that names no reason, by the HTTP status of one current-user request. */
 async function currentUser(exec: Exec, tool: Tool, options?: SigninOptions): Promise<SigninCheck> {
   const said = await ask(exec, tool, [
@@ -74,8 +73,9 @@ async function currentUser(exec: Exec, tool: Tool, options?: SigninOptions): Pro
       ?.split(",").map((scope) => scope.trim()).filter(Boolean);
     return { state: "accepted", ...(scopes?.length ? { scopes } : {}) };
   }
-  // gh sends no request when it holds no token it can read, a locked keyring included.
-  if (tool === "gh" && /gh auth login/.test(said.stderr)) return noToken("gh");
+  // gh exits 4 when it has no login to send. Its text will not do: gh also names `gh auth login`
+  // in a warning about a token it can read but not renew.
+  if (tool === "gh" && said.exit === 4) return SIGNED_OUT;
   return failure(tool, said.stderr);
 }
 
@@ -100,9 +100,9 @@ function readGhStatus(text: string): SigninCheck | undefined {
     };
   }
   if (/Refresh token for /.test(head)) return SIGNED_OUT;
+  // Source "default" is no token found, whatever came of the request gh still makes without one.
+  if (/\(default\)\s*$/.test(head)) return SIGNED_OUT;
   if (/Timeout trying /.test(head)) return failure("gh", "timeout");
-  // Source "default" is no token read. gh still asks without one, and that 401 says nothing.
-  if (/\(default\)\s*$/.test(head)) return noToken("gh");
   const error = /^[ \t]*- Error:(.*)$/m.exec(account)?.[1];
   return error === undefined ? undefined : failure("gh", error);
 }
@@ -126,7 +126,7 @@ function readGlabStatus({ exit, stdout, stderr }: Said): SigninCheck | undefined
   // glab wraps its error box, so a phrase can break across lines.
   if (/\bnot (?:been )?authenticated\b|no GitLab instances have been authenticated|No token found/i
     .test(text.replace(/\s+/g, " "))) return SIGNED_OUT;
-  if (/could not read the token:/i.test(text)) return noToken("glab");
+  if (/could not read the token:/i.test(text)) return unchecked("glab", "glab could not read its stored token");
   const error = /(?:API call failed|failed to initialize api client):(.*)/i.exec(text)?.[1];
   if (error !== undefined) return failure("glab", error);
   return exit === 0 && /Logged in to /i.test(text) ? { state: "accepted" } : undefined;

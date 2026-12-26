@@ -37,10 +37,12 @@ deferred areas, next sweep, schedule and last sweep. Failed budget probes report
 ones. Older state fixtures may omit the timestamp; tests use fixture tools and
 never a live credential or Copilot seat.
 
-Readiness and the sweep judge a sign-in in one place, core's `signin.ts`. GitHub answers 401 to
-an empty token, and gh asks with one when it can read none (source `default`), so that 401 does
-not prove a sign-out. gh prints the same after it removes a credential whose refresh token was
-rejected: only the check that met the rejection reads signed out.
+Readiness and the sweep judge a sign-in in one place, core's `signin.ts`. gh prints the
+source `default` when it finds no token: after it removed a login whose refresh token was
+rejected, and while the keyring is locked. Both read signed out, since Sign in is the only way
+out of the first and the next good check ends the second. glab names a keyring it could not
+read, so that stays could not check. Never look for `gh auth login` in gh's stderr: gh 2.108
+also prints it in a warning about a token it can read but not renew. Exit 4 is the sign.
 
 `setup.check` also reads the login-shell PATH again when the last read failed; a read that
 worked is kept for the session. Holders take `capturedPath` as a getter over the host's one

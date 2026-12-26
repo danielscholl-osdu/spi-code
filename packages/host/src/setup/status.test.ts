@@ -159,8 +159,8 @@ const failedAccount = (error?: string, { active = true, source = "keyring" } = {
   - To re-authenticate, run: gh auth login -h github.com
   - To forget about this account, run: gh auth logout -h github.com -u octocat
 ${error === undefined ? "" : `  - Error: ${error}\n`}`;
-const timedOutAccount = (active: boolean) =>
-  `  X Timeout trying to log in to github.com account octocat (keyring)
+const timedOutAccount = (active: boolean, source = "keyring") =>
+  `  X Timeout trying to log in to github.com account octocat (${source})
   - Active account: ${active}
   - Error: Get "https://api.github.com/": context deadline exceeded
 `;
@@ -172,6 +172,8 @@ const REFRESH_REJECTED = `github.com
   - Error: refresh token for github.com was rejected; the stored credential was removed
 `;
 const UNAUTHORIZED = "HTTP 401: Bad credentials (https://api.github.com/)";
+const NOT_STORED =
+  "! Refreshed the token of account octocat on github.com but could not store it: keyring is locked. The stored token can no longer be refreshed, so run `gh auth login -h github.com` to sign in again.\n";
 const NO_REASON = `github.com\n${failedAccount()}`;
 const gitlab = (error: string, token = "✓ Token found in operating system keyring: ****") =>
   `community.opengroup.org
@@ -250,16 +252,16 @@ const ghRows: [string, Script, Expected][] = [
     },
     failed(`github.com answered HTTP ${status}`),
   ]),
-  [
-    "a locked keyring, whose empty token GitHub answers 401",
-    {
-      status: {
-        stderr: `github.com\n${failedAccount(UNAUTHORIZED, { source: "default" })}`,
-        exit: 1,
-      },
-    },
-    failed("gh could not read its stored token"),
-  ],
+  ...[
+    failedAccount(UNAUTHORIZED, { source: "default" }),
+    failedAccount(undefined, { source: "default" }),
+    failedAccount("HTTP 503 (https://api.github.com/)", { source: "default" }),
+    timedOutAccount(true, "default"),
+  ].map((account, index): [string, Script, Expected] => [
+    `no token it can read, after a removed login or a locked keyring (${["a 401", "no reason", "HTTP 503", "a timeout"][index]})`,
+    { status: { stderr: `github.com\n${account}`, exit: 1 } },
+    OUT,
+  ]),
   ["gh killed", { status: { exit: "killed" } }, failed("gh did not finish")],
   ["gh hung", { status: { exit: "hung" } }, failed("gh timed out")],
   [
@@ -326,7 +328,15 @@ const ghRows: [string, Script, Expected][] = [
       status: { stderr: NO_REASON, exit: 1 },
       user: { stderr: "To get started with GitHub CLI, please run:  gh auth login\n", exit: 4 },
     },
-    failed("gh could not read its stored token"),
+    OUT,
+  ],
+  [
+    "no reason given, then an outage with a token gh could read but not renew",
+    {
+      status: { stderr: NO_REASON, exit: 1 },
+      user: { stderr: `gh: HTTP 502\n${NOT_STORED}`, exit: 1 },
+    },
+    failed("github.com answered HTTP 502"),
   ],
   [
     "no reason given, then accepted with a classic token",

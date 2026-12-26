@@ -71,6 +71,10 @@ const GH_STATUS_OK =
 const GH_SIGNED_OUT = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n";
 const GH_TIMED_OUT =
   "github.com\n  X Timeout trying to log in to github.com account fixture (keyring)\n  - Active account: true\n";
+const GH_REFRESH_REJECTED =
+  "github.com\n  X Refresh token for github.com account fixture was rejected\n  - Active account: true\n";
+const GH_NO_TOKEN =
+  "github.com\n  X Failed to log in to github.com account fixture (default)\n  - Active account: true\n  - Error: HTTP 401: Bad credentials (https://api.github.com/)\n";
 
 let directory: string;
 let appData: string;
@@ -1053,7 +1057,32 @@ it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
       [GH_TIMED_OUT, false, "ready"],
     ],
   ],
-])("a gh check that could not be made %s", async (_case, steps) => {
+  [
+    "keeps Watch off after a rejected refresh token, whose login gh removed",
+    [
+      [GH_STATUS_OK, true, "ready"],
+      [GH_REFRESH_REJECTED, false, "signed-out"],
+      [GH_NO_TOKEN, false, "signed-out"],
+      [GH_NO_TOKEN, false, "signed-out"],
+      [GH_STATUS_OK, true, "ready"],
+    ],
+  ],
+  [
+    "offers Sign in from the first check after a restart, once gh removed the login",
+    [
+      [GH_NO_TOKEN, false, "signed-out"],
+      [GH_NO_TOKEN, false, "signed-out"],
+    ],
+  ],
+  [
+    "starts Watch again by itself once a locked keyring opens",
+    [
+      [GH_STATUS_OK, true, "ready"],
+      [GH_NO_TOKEN, false, "signed-out"],
+      [GH_STATUS_OK, true, "ready"],
+    ],
+  ],
+])("through a run of gh checks, %s", async (_case, steps) => {
   let gh = steps[0]?.[0];
   let running = 0;
   const { service } = setup({
@@ -1083,6 +1112,9 @@ it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
     const requested = service.requestSweep({ now: true });
     if (watch) await expect(requested, at).resolves.toBe(true);
     else await expect(requested, at).rejects.toThrow("Readiness");
+    if (copilot === "signed-out") {
+      expect(row(state, "gh"), at).toMatchObject({ state: "signed-out", action: "signin" });
+    }
     if (answer !== GH_TIMED_OUT) continue;
     expect(row(state, "gh"), at).toMatchObject({ state: "failed", action: "attention" });
     if (!watch) expect(state.disabledReason, at).toContain("github.com timed out");
