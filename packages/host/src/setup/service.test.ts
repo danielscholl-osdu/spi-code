@@ -263,7 +263,7 @@ it("checks every tool and auth scope, bypasses the cached seat, and publishes a 
       "gh auth status --hostname github.com",
       "gh auth token --hostname github.com",
       "glab auth status --hostname community.opengroup.org",
-      "glab api personal_access_tokens/self --hostname community.opengroup.org",
+      "glab api personal_access_tokens/self --hostname community.opengroup.org --include",
     ]),
   );
   expect(probeSeat).toHaveBeenCalledTimes(2);
@@ -1029,7 +1029,23 @@ it("re-reads on its interval, stops the sweep after an outside sign-out, and re-
   expect(states().at(-1)).toMatchObject({ watchReady: false });
 });
 
-it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
+const named = (text: string, account: string) =>
+  text.replace("account fixture", `account ${account}`);
+const ALICE = named(GH_STATUS_OK, "alice");
+const BOB = named(GH_STATUS_OK, "bob");
+const ALICE_TIMED_OUT = named(GH_TIMED_OUT, "alice");
+const BOB_TIMED_OUT = named(GH_TIMED_OUT, "bob");
+const KILLED = undefined;
+
+/** One check of gh, or the one that follows an in-app sign-in with the given end. */
+type GhStep = [
+  gh: string | undefined,
+  watch: boolean,
+  copilot: string,
+  signin?: "completed" | "failed",
+];
+
+it.each<[string, GhStep[]]>([
   [
     "keeps Watch on after a good check, until gh is signed out",
     [
@@ -1082,12 +1098,50 @@ it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
       [GH_STATUS_OK, true, "ready"],
     ],
   ],
+  [
+    "keeps Watch on for the account it was proved for, or when the check names none",
+    [
+      [ALICE, true, "ready"],
+      [ALICE_TIMED_OUT, true, "ready"],
+      [KILLED, true, "ready"],
+    ],
+  ],
+  [
+    "stops Watch once a check that could not be made names another account",
+    [
+      [ALICE, true, "ready"],
+      [BOB_TIMED_OUT, false, "failed"],
+      [KILLED, false, "failed"],
+      [ALICE_TIMED_OUT, false, "failed"],
+      [BOB, true, "ready"],
+      [BOB_TIMED_OUT, true, "ready"],
+    ],
+  ],
+  [
+    "stops Watch after a finished sign-in until a good check",
+    [
+      [ALICE, true, "ready"],
+      [KILLED, false, "failed", "completed"],
+      [ALICE_TIMED_OUT, false, "failed"],
+      [ALICE, true, "ready"],
+      [BOB_TIMED_OUT, false, "failed", "completed"],
+    ],
+  ],
+  [
+    "keeps Watch on after a sign-in that failed",
+    [
+      [ALICE, true, "ready"],
+      [ALICE_TIMED_OUT, true, "failed", "failed"],
+    ],
+  ],
 ])("through a run of gh checks, %s", async (_case, steps) => {
   let gh = steps[0]?.[0];
+  let login: GhStep[3];
   let running = 0;
-  const { service } = setup({
+  const { service, sent } = setup({
     exec: fakeExec((cmd, args) => {
       if (cmd !== "gh") return undefined;
+      if (args[1] === "login") return login === "completed" ? "" : undefined;
       return args[1] === "status" ? gh : args[1] === "token" ? "gho_fixture" : undefined;
     }),
     tools: async () => managedGh,
@@ -1102,9 +1156,14 @@ it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
       },
     }),
   });
-  for (const [index, [answer, watch, copilot]] of steps.entries()) {
+  for (const [index, [answer, watch, copilot, signin]] of steps.entries()) {
+    await service.settled();
     gh = answer;
-    const state = await service.refresh();
+    login = signin;
+    if (signin)
+      await service.routes["setup.signin"]?.(request("setup.signin", { tool: "gh" }), () => {});
+    const state = signin ? service.current : await service.refresh();
+    if (!state) throw new Error("no state");
     const at = `step ${index + 1}`;
     expect(state.watchReady, at).toBe(watch);
     expect(running, at).toBe(watch ? 1 : 0);
@@ -1115,10 +1174,49 @@ it.each<[string, [gh: string, watch: boolean, copilot: string][]]>([
     if (copilot === "signed-out") {
       expect(row(state, "gh"), at).toMatchObject({ state: "signed-out", action: "signin" });
     }
-    if (answer !== GH_TIMED_OUT) continue;
+    if (answer !== KILLED && !answer.includes("Timeout")) continue;
     expect(row(state, "gh"), at).toMatchObject({ state: "failed", action: "attention" });
-    if (!watch) expect(state.disabledReason, at).toContain("github.com timed out");
+    if (!watch) expect(state.disabledReason, at).toContain("gh sign-in could not be checked");
   }
+  expect(JSON.stringify(sent)).not.toMatch(/alice|bob/);
+});
+
+it("takes no proof from a check that began before a sign-in finished", async () => {
+  let gh: string | undefined = ALICE;
+  let release = () => {};
+  let held: Promise<void> | undefined;
+  const answers = fakeExec((cmd, args) => {
+    if (cmd !== "gh") return undefined;
+    return args[1] === "status" ? gh : args[1] === "token" ? "gho_fixture" : "";
+  });
+  const { service, progress } = setup({
+    exec: {
+      ...answers,
+      runText: async (cmd, args, options) => {
+        const answer = answers.runText(cmd, args, options);
+        if (cmd === "gh" && args[1] === "status") await held;
+        return answer;
+      },
+    },
+    tools: async () => managedGh,
+  });
+  await service.settled();
+  held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const before = service.refresh();
+  await ticks();
+  gh = KILLED;
+  const signin = service.routes["setup.signin"]?.(
+    request("setup.signin", { tool: "gh" }),
+    () => {},
+  );
+  await vi.waitFor(() => expect(progress().at(-1)?.state).toBe("completed"));
+  release();
+  await before;
+  await signin;
+  expect(service.current).toMatchObject({ watchReady: false });
+  expect(row(service.current, "copilot")?.state).toBe("failed");
 });
 
 it("starts a sweep again at the next ready read after its start rejected", async () => {

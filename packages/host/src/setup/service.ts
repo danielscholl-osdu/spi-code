@@ -25,7 +25,7 @@ import type { HostRoutes, HostSend } from "../process/port.js";
 import { emptySweepStatus } from "../sweep/status.js";
 import type { SeatResult } from "./seat.js";
 import { signinGh, signinGlab } from "./signin.js";
-import { GH_HOST, ghStatus, glabStatus } from "./status.js";
+import { GH_HOST, ghAccountStatus, glabStatus } from "./status.js";
 
 type ToolRow = z.infer<typeof SetupToolSchema>;
 type InstallTool = z.infer<typeof SetupInstallSchema>["tool"];
@@ -160,8 +160,13 @@ export class SetupService {
   private checking: Promise<SetupState> | undefined;
   private seat: { key: string; row: ToolRow } | undefined;
   private glab: ToolRow | undefined;
-  /** gh's last proven answer let Watch run; a check that could not be made leaves it as it was. */
-  private ghProven = false;
+  /**
+   * gh's last proven answer: the account it was for, and whether it let Watch run. A check that
+   * could not be made leaves it as it was, unless that check names another account.
+   */
+  private ghProof: { account: string | undefined; watch: boolean } | undefined;
+  /** Counts finished gh sign-ins, so a read begun before one proves nothing after it. */
+  private ghSignins = 0;
   /** A sweep took its doctor before glab was read, so glab's first answer owes it a correction. */
   private glabOwed = false;
   private doctorReads = 0;
@@ -456,8 +461,12 @@ export class SetupService {
           report({ tool: "glab", state: "failed", reason: GLAB_TOKEN_NEEDED });
         }
       } else {
-        await signinGh(this.options.exec, { report, signal });
+        const outcome = await signinGh(this.options.exec, { report, signal });
         this.seat = undefined;
+        if (outcome.state === "completed") {
+          this.ghSignins++;
+          this.ghProof = undefined;
+        }
       }
     } finally {
       if (this.flows.get(key) === flow) this.flows.delete(key);
@@ -466,12 +475,26 @@ export class SetupService {
   }
 
   private async compute(force: boolean, early?: { gated: boolean }): Promise<SetupState> {
-    const blockers = Promise.all([this.gitRow(), this.toolRow("gh")]);
-    const glabRead = this.toolRow("glab");
+    const signins = this.ghSignins;
+    let account: string | undefined;
+    const blockers = Promise.all([
+      this.gitRow(),
+      this.toolRow("gh", async (exec) => {
+        const read = await ghAccountStatus(exec);
+        account = read.account;
+        return read.status;
+      }),
+    ]);
+    const glabRead = this.toolRow("glab", glabStatus);
     // Awaited below; a git or gh failure must not leave this one unhandled.
     glabRead.catch(() => {});
     const [git, gh] = await blockers;
-    if (!signinUnchecked(gh)) this.ghProven = !blocksWatch(gh);
+    if (!signinUnchecked(gh)) {
+      if (signins === this.ghSignins) this.ghProof = { account, watch: !blocksWatch(gh) };
+    } else if (account !== undefined && account !== this.ghProof?.account) {
+      this.ghProof = undefined;
+      this.seat = undefined;
+    }
     if (early && !this.blocks(git) && !this.blocks(gh)) {
       early.gated = true;
       await this.gate(true).catch(this.options.onError);
@@ -482,7 +505,7 @@ export class SetupService {
     }
     this.glab = glab;
     this.correctUnread();
-    const copilot = await this.copilotRow(gh, force);
+    const copilot = await this.copilotRow(gh, force, signins);
     const tools = [copilot, git, gh, glab];
     const blocking = tools.find((row) => this.blocks(row));
     const disabledReason = blocking
@@ -496,7 +519,7 @@ export class SetupService {
   }
 
   private blocks(row: ToolRow): boolean {
-    return blocksWatch(row) && !(row.tool === "gh" && this.ghProven && signinUnchecked(row));
+    return blocksWatch(row) && !(row.tool === "gh" && this.ghProof?.watch && signinUnchecked(row));
   }
 
   /**
@@ -548,11 +571,11 @@ export class SetupService {
       : { tool: "git", state: "ready", action: null, reason, ...(version ? { version } : {}) };
   }
 
-  private async toolRow(tool: "gh" | "glab"): Promise<ToolRow> {
+  private async toolRow(tool: "gh" | "glab", read: typeof glabStatus): Promise<ToolRow> {
     const found = await this.find(tool);
     if ("pending" in found) return found.pending;
     const { source, version, outdated } = found;
-    const status = await (tool === "gh" ? ghStatus : glabStatus)(this.options.exec);
+    const status = await read(this.options.exec);
     const where = sourceText(tool, source, version);
     const row: ToolRow = {
       tool,
@@ -568,7 +591,7 @@ export class SetupService {
   }
 
   /** Probes a usable gh credential on change or an explicit check; otherwise uses the cached seat. */
-  private async copilotRow(gh: ToolRow, force: boolean): Promise<ToolRow> {
+  private async copilotRow(gh: ToolRow, force: boolean, signins: number): Promise<ToolRow> {
     if (signinUnchecked(gh)) {
       return (
         this.seat?.row ?? {
@@ -591,7 +614,7 @@ export class SetupService {
     } catch {
       row = { tool: "copilot", state: "failed", action: "attention", reason: SEAT_FAILED };
     }
-    this.seat = { key, row };
+    if (signins === this.ghSignins) this.seat = { key, row };
     return row;
   }
 
