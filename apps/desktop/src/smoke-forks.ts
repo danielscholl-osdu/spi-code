@@ -235,6 +235,13 @@ export async function captureForks(
       "the quiet forks go last, each on its own row",
     );
     assert.equal(
+      await window.webContents.executeJavaScript(
+        `${sheet}.querySelector(".forks-fold, .forks-toggle, .forks-open") === null`,
+      ),
+      true,
+      "no Forks row opens in place",
+    );
+    assert.equal(
       await window.webContents.executeJavaScript(ONE_ROW_A_FORK),
       true,
       "every Forks row belongs to one fork",
