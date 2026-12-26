@@ -127,7 +127,7 @@ interface QueuedSweep {
 }
 
 function resetBudget(cache: CollectorCache): void {
-  cache.budget = { ...cache.budget, cost: 0, calls: 0, deferred: [] };
+  cache.budget = { ...cache.budget, cost: 0, calls: 0 };
 }
 
 /** One owner per service lifetime, never a reusable PID or configured fleet id. */
