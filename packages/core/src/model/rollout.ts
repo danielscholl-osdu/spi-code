@@ -213,12 +213,15 @@ export interface RolloutModel {
   schedule: {
     upstream?: string;
     // Forks whose next upstream sync opens a PR; `upstreamMaybe` of them carry only filtered paths
-    // and may open none, `upstreamUpdates` update the one they have open, and `upstreamHalts` open a
-    // sync-failed issue instead.
+    // and may open none, `upstreamUpdates` update the one they have open, `upstreamUnproved` of which
+    // may already hold every commit, and `upstreamHalts` halt instead. The rest is unknown for
+    // `upstreamUnread` forks.
     upstreamForks: number;
     upstreamUpdates?: number;
+    upstreamUnproved?: number;
     upstreamMaybe: number;
     upstreamHalts: string[];
+    upstreamUnread?: number;
     template?: string;
     templateOpens: number;
     templateOpeners: string[];
@@ -358,27 +361,21 @@ function reviewCell(row: TemplateRow): Cell {
 }
 
 export function upstreamOpens(
-  queued: readonly LineModel[],
+  { schedule: next, unread }: Pick<UpstreamModel, "schedule" | "unread">,
   radar: RadarModel | undefined,
-  // The Upstream model's own answer to which forks the next run opens a PR on, and which it updates.
-  next: Pick<UpstreamModel["schedule"], "opens" | "updates">,
-): Pick<RolloutModel["schedule"], "upstreamForks" | "upstreamUpdates" | "upstreamMaybe" | "upstreamHalts"> {
-  const halts: string[] = [];
-  let forks = 0;
-  let maybe = 0;
-  for (const l of queued) {
-    const svc = radar?.services[l.fork.id];
-    if (l.halt || svc?.state === "halted" || svc?.state === "will-halt") {
-      halts.push(l.fork.id);
-      continue;
-    }
-    if (!next.opens.includes(l.fork.id)) continue;
-    forks++;
-    const queuedOnly = svc?.certain ?? [];
-    if (queuedOnly.length > 0 && queuedOnly.every((v) => v.bucket === "Filtered")) maybe++;
-  }
-  const updates = next.updates.filter((service) => !halts.includes(service)).length;
-  return { upstreamForks: forks, ...(updates ? { upstreamUpdates: updates } : {}), upstreamMaybe: maybe, upstreamHalts: halts };
+): Omit<RolloutModel["schedule"], "upstream" | `template${string}`> {
+  const filtered = (service: string) => {
+    const certain = radar?.services[service]?.certain ?? [];
+    return certain.length > 0 && certain.every((v) => v.bucket === "Filtered");
+  };
+  return {
+    upstreamForks: next.opens.length,
+    ...(next.updates.length ? { upstreamUpdates: next.updates.length } : {}),
+    ...(next.unproved ? { upstreamUnproved: next.unproved } : {}),
+    upstreamMaybe: next.opens.filter(filtered).length,
+    upstreamHalts: next.halts.map(({ service }) => service),
+    ...(unread ? { upstreamUnread: unread } : {}),
+  };
 }
 
 // Each change past the oldest fork position, with what it reaches in a fork.
@@ -447,7 +444,7 @@ export function buildRollout(input: {
   held?: string;
   heldSince?: string;
   radar?: RadarModel;
-  upstream: Pick<UpstreamModel["schedule"], "opens" | "updates">;
+  upstream: Pick<UpstreamModel, "schedule" | "unread">;
   // The stops the last sweep proved, by fork repository.
   stops?: Record<string, StopRecord>;
   // The campaign start the last sweep kept for a wave still unsettled when its stops cleared.
@@ -978,7 +975,6 @@ export function buildRollout(input: {
   );
   const fire = nextFire(toCrons([SYNC_UPSTREAM_CRON]), now);
   const stepFrom = t.steps[t.steps.length - 1];
-  const sync = (l: LineModel) => (l.upstream?.commits.length ?? 0) > 0;
 
   // An environment failure is re-run once, after the other lanes drain, on a deployable environment.
   const drained = lanes.inflight.length === 0 && !lanes.unread && !input.held;
@@ -1115,7 +1111,7 @@ export function buildRollout(input: {
       .map((f) => f.service),
     schedule: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
-      ...upstreamOpens(lines.filter(sync), input.radar, input.upstream),
+      ...upstreamOpens(input.upstream, input.radar),
       ...(t.nextSync ? { template: t.nextSync } : {}),
       templateOpens:
         t.nextSyncProjection?.opens ??

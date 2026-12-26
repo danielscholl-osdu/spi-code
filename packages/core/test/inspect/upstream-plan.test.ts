@@ -17,11 +17,11 @@ afterAll(() => vi.unstubAllEnvs());
 
 const hashes: Record<string, string> = {
   "plan-ready": "b63db6aeb4b7b502858c077984d355ba5c551a020b86179a919770f97830a8f9",
-  "pilot-cascade": "ff399d1bb11800c8e6367080e9b3215dcc29f599a4a9ac4972c5a2e2082d18ba",
-  "wave-gates": "3401bacf21e7fba498de84b7d7042d376a85f66612d1e361c3449b5d2efbff65",
-  "fork-stopped": "70a4c6d4dc281457f010745acc9205d44d463601bb2c0b2810ce03b7024154ba",
-  "same-cause": "4c08cc86012685f6e44837bdf79e0737d389a0b315d6fbde7e76e32fe9a322b2",
-  "env-held": "38d87a3bf582aed348af4e8edff4d2621a1c791224122fbd820df48f3db0c185",
+  "pilot-cascade": "693d74e0c493c9e4bf927f5ac6d7e4e7b2a146ba8b143097722b3deacfd1601c",
+  "wave-gates": "c45e8e806defe41964169e1f2b33c3af266be582f81361c5095edd58d4f51b8e",
+  "fork-stopped": "1589611b8793d702a0055ee0005370c4b1801315db20c2f5c6bb634a0da9097e",
+  "same-cause": "99feed13f773c393c9f4a7d0e41c687a7ff39123dca2f4bd58610e76eb7e5c1d",
+  "env-held": "a0fdbff49a0b619f3cd380cb97dc5666233cae440b44f4f5f5f44f29ef30c9b8",
 };
 const cases = Object.entries(UPSTREAM_STATES).map(([name, build]) => {
   const facts = build();

@@ -37,10 +37,14 @@ function settingsReach(briefing: unknown): unknown {
       "1 alert in SPI-owned repository settings, found by Scorecard.",
     )
     .replaceAll("SPI · shipped · repository settings", "SPI · repository settings")
-    // SPI Code counts an open sync PR as updated, not opened.
+    // legal's open sync PR already holds all its queued commits, so the next sync opens and updates none.
     .replace(
       "Upstream sync at 10-22 00:00 opens 1 PR (entitlements halts instead) that share these lanes.",
-      "Upstream sync at 10-22 00:00 opens no PR (entitlements halts instead). 1 prepared PR updates in place.",
+      "Upstream sync at 10-22 00:00 opens no PR (entitlements halts instead).",
+    )
+    .replace(
+      "Sync Upstream updates 1 prepared PR in place.",
+      "Sync Upstream has nothing new to open or update.",
     );
   const out = JSON.parse(text);
   const fact = out.repositories.facts.find(

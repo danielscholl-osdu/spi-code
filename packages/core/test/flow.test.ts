@@ -154,9 +154,6 @@ describe("the words around a rollout", () => {
   });
 
   test("a sync is filtered-only by its queued commits, not by open upstream MRs", () => {
-    const m = buildModel(readyFacts(), FIXTURE_NOW, {}, context);
-    const line = m.lines.find((l) => l.fork.id === "legal");
-    if (!line) throw new Error("legal line");
     const filtered = { bucket: "Filtered" as const, paths: ["docs/a.md"] };
     const shared = { bucket: "Shared" as const, paths: ["pom.xml"] };
     const radar = (certain: (typeof filtered)[], possible: (typeof shared)[]) => ({
@@ -164,8 +161,8 @@ describe("the words around a rollout", () => {
         legal: { state: "clean" as const, queued: 1, mrs: 1, certain, possible },
       },
     });
-    const next = { opens: ["legal"], updates: [] };
-    expect(upstreamOpens([line], radar([filtered], [shared]), next)).toEqual({
+    const schedule = { opens: ["legal"], updates: [], unproved: 0, halts: [] };
+    expect(upstreamOpens({ schedule, unread: 0 }, radar([filtered], [shared]))).toEqual({
       upstreamForks: 1,
       upstreamMaybe: 1,
       upstreamHalts: [],
@@ -183,24 +180,60 @@ describe("the words around a rollout", () => {
     expect(unjudged).toContain("Validation failed on the environment's own hold");
   });
 
-  test("the upstream sync counts only the forks it opens a PR on", () => {
-    const open = buildModel(readyFacts(), FIXTURE_NOW, {}, context);
-    const line = open.lines.find(({ fork }) => fork.id === "legal");
-    expect([line?.syncPr?.pr.number, line?.upstream?.lag]).toEqual([31, 4]);
-    expect(open.upstream.schedule).toMatchObject({ opens: [], updates: ["legal"] });
-    const recorded = open.rollout as NonNullable<typeof open.rollout>;
-    expect(upstreamPrs(recorded)).toBe("no PR (entitlements halts instead)");
-    expect(watchText(recorded, FIXTURE_NOW)).toMatch(
-      /^Upstream sync at 10-13 00:00 opens no PR \(entitlements halts instead\)\. 1 prepared PR updates in place\. /,
+  test("the upstream sync counts the PRs it opens and updates, and names what was not read", () => {
+    const says = (change: (facts: Facts) => void) => {
+      const facts = readyFacts();
+      change(facts);
+      const { rollout } = buildModel(facts, FIXTURE_NOW, {}, context);
+      if (!rollout) throw new Error("fixture has a rollout");
+      return watchText(rollout, FIXTURE_NOW).split(" The 10-13 08:00 template sync ")[0];
+    };
+    const syncPr = (facts: Facts) => {
+      const pr = facts.github.data?.repos["Azure/osdu-spi-legal"]?.prs.find(
+        ({ number }) => number === 31,
+      );
+      if (!pr) throw new Error("fixture has legal's sync PR");
+      return pr;
+    };
+    const commits = readyFacts().upstream.data?.legal?.commits ?? [];
+    const halts = "Upstream sync at 10-13 00:00 opens no PR (entitlements halts instead).";
+    expect(
+      says(() => {}),
+      "legal's PR holds all it has queued",
+    ).toBe(halts);
+    expect(
+      says((facts) => {
+        syncPr(facts).title = `Sync with upstream ${commits[0]?.sha.slice(0, 8)}`;
+      }),
+    ).toBe(`${halts} 1 prepared PR updates in place.`);
+    expect(
+      says((facts) => {
+        syncPr(facts).title = "Sync with upstream v0.29.1";
+      }),
+    ).toBe(`${halts} 1 prepared PR may update in place.`);
+    expect(
+      says((facts) => {
+        const pr = syncPr(facts);
+        const repo = facts.github.data?.repos["Azure/osdu-spi-legal"];
+        if (repo) repo.prs = repo.prs.filter((other) => other !== pr);
+      }),
+    ).toBe(
+      "Upstream sync at 10-13 00:00 opens 1 PR (entitlements halts instead) that share these lanes.",
     );
-    const facts = readyFacts();
-    const legal = facts.github.data?.repos["Azure/osdu-spi-legal"];
-    if (!legal) throw new Error("fixture has legal");
-    legal.prs = legal.prs.filter(({ base }) => base !== "fork_upstream");
-    const { rollout: r, upstream } = buildModel(facts, FIXTURE_NOW, {}, context);
-    expect(upstream.schedule.opens).toEqual(["legal"]);
-    expect(r?.schedule).toMatchObject({ upstreamHalts: ["entitlements"] });
-    expect(upstreamPrs(r as NonNullable<typeof r>)).toBe("1 PR (entitlements halts instead)");
+    const settle = (facts: Facts) => {
+      const repo = facts.github.data?.repos["Azure/osdu-spi-entitlements"];
+      if (!repo) throw new Error("fixture has entitlements");
+      repo.issues = repo.issues.filter(({ halt }) => !halt);
+      if (facts.radar.data) facts.radar.data.services = {};
+      delete facts.upstream.data?.entitlements;
+    };
+    expect(says(settle)).toBe("Upstream sync at 10-13 00:00 opens no PR. 1 fork unread.");
+    expect(
+      says((facts) => {
+        settle(facts);
+        facts.upstream.data = {};
+      }),
+    ).toBe("Upstream sync at 10-13 00:00: 5 forks unread.");
   });
 
   test("the evidence leads with main's sha and how far the forks trail it", () => {
