@@ -481,8 +481,8 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
     const { reads: records, ...data } = result;
     return { data, reads: records };
   });
-  area("security", false, 0, SECURITY_EVERY_MS, async ({ ctx, facts, reads }, gh) =>
-    readSecurity(gh, facts.security.data ? {
+  area("security", false, 0, SECURITY_EVERY_MS, async ({ ctx, exec, facts, reads }) =>
+    readSecurity(exec, facts.security.data ? {
       data: facts.security.data, reads: reads.security ?? [], at: facts.security.at,
     } : undefined, ctx, {
       kept: facts.securitySources, keep: (sources) => { securitySources = sources; },

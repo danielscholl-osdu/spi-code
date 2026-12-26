@@ -14,7 +14,7 @@ import {
   templatePrGate,
   templatePrGateRead,
 } from "../model/queue.js";
-import { type ListRead, programListRead } from "../model/read-freshness.js";
+import { type ListRead, openListRead } from "../model/read-freshness.js";
 import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { needsHuman } from "../model/work.js";
@@ -171,8 +171,8 @@ function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof tod
   releases: ReadonlyMap<string, ReleasePr>): ProgramHeld {
   const fact = withoutNoise(input.facts.github.data?.repos ?? {}).repos[r.repo];
   const details = input.facts.details.data ?? {};
-  const pulls = toRead(programListRead(r.repo, "pulls", input.facts, input.reads));
-  const issues = toRead(programListRead(r.repo, "issues", input.facts, input.reads));
+  const pulls = toRead(openListRead(r.repo, "pulls", input.facts, input.reads));
+  const issues = toRead(openListRead(r.repo, "issues", input.facts, input.reads));
   const objects: ProgramHeld["objects"] = { release: [], dependabot: [], other: [], issue: [] };
   const unproved = new Set<PrDoor | "issue">();
   const packages = new Map(r.dependabot.map(({ pr, package: pkg }) => [pr.url, pkg]));

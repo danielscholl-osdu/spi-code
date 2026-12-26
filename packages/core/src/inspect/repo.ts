@@ -5,14 +5,17 @@ import type { Tone } from "../brief/index.js";
 import {
   alertLine,
   changeLine,
+  countText,
   dependencyLine,
   KIND_LABEL,
+  READ_WORDS,
   REPO_PREFIX,
   type RepoLine,
   repositoriesOf,
 } from "../brief/repos.js";
 import type { CoreContext } from "../context.js";
 import type { Model } from "../model/index.js";
+import type { OpenRead } from "../model/read-freshness.js";
 import type { AlertGroup, RepoRow } from "../model/repos.js";
 import { needsHuman } from "../model/work.js";
 import type { CanvasTone } from "../tone.js";
@@ -93,6 +96,13 @@ function capped(title: string, items: RepoItem[], more: string): RepoRows | unde
   return { title: `${title} · ${items.length}`, items: shown };
 }
 
+/** Why a list cannot say it holds none; a mark of ok only where it was read whole. */
+function emptyItem(read: OpenRead, name: string, none: string): RepoItem {
+  return read === "complete"
+    ? { glyph: "ok", text: none }
+    : { glyph: "neutral", text: `${name} were ${READ_WORDS[read]}.` };
+}
+
 function alertsTab(r: RepoRow, source: AlertGroup["source"]): RepoTab {
   const groups = r.alerts.filter((g) => g.source === source);
   const rows = (keep: (g: AlertGroup) => boolean) =>
@@ -115,27 +125,22 @@ function alertsTab(r: RepoRow, source: AlertGroup["source"]): RepoTab {
       list,
     ),
   ].filter((s): s is RepoRows => s !== undefined);
-  const read = source === "dependabot" ? r.dependabotAlerts : r.codeAlerts;
-  if (read === undefined) {
+  const read = r.reads[source];
+  const name = source === "dependabot" ? "Dependabot alerts" : "Code-scanning alerts";
+  if (read === "hidden" || read === "unread") {
     sections.push({
       items: [
         {
           glyph: "neutral",
-          text: `${source === "dependabot" ? "Dependabot alerts" : "Code-scanning alerts"} are not readable with this token, or not read yet.`,
+          text: `${name} are not readable with this token, or not read yet.`,
         },
       ],
     });
-  } else if (sections.length === 0) {
-    sections.push({
-      items: [
-        {
-          glyph: "ok",
-          text: `No open ${source === "dependabot" ? "vulnerabilities" : "code-scanning alerts"}.`,
-        },
-      ],
-    });
+  } else if (sections.length === 0 || read !== "complete") {
+    const none = `No open ${source === "dependabot" ? "vulnerabilities" : "code-scanning alerts"}.`;
+    sections.push({ items: [emptyItem(read, name, none)] });
   }
-  return { label: KIND_LABEL[source], badge: String(groups.length), sections };
+  return { label: KIND_LABEL[source], badge: countText(groups.length, read), sections };
 }
 
 function prsTab(r: RepoRow, now: Date): RepoTab {
@@ -154,12 +159,12 @@ function prsTab(r: RepoRow, now: Date): RepoTab {
       text: `${plural(r.pipeline, "pipeline PR")} (sync, template, release), on Flow.`,
     });
   }
-  if (sections.length === 0 && notes.length === 0) {
-    notes.push({ glyph: "ok", text: "No pull requests or Dependabot bumps open." });
+  if (sections.length === 0 && (notes.length === 0 || r.reads.pulls !== "complete")) {
+    notes.push(emptyItem(r.reads.pulls, "Pull requests", "No pull requests or Dependabot bumps open."));
   }
   const all: RepoRows[] = [...sections];
   if (notes.length > 0) all.push({ items: notes });
-  return { label: "PRs", badge: String(r.changes.length + r.dependabot.length), sections: all };
+  return { label: "PRs", badge: countText(r.changes.length + r.dependabot.length, r.reads.pulls, r.unreadPrs > 0), sections: all };
 }
 
 function issuesTab(r: RepoRow, now: Date, context?: Pick<CoreContext, "timeStyle">): RepoTab {
@@ -196,8 +201,8 @@ function issuesTab(r: RepoRow, now: Date, context?: Pick<CoreContext, "timeStyle
   const list = capped("Open", items, `${r.url}/issues`);
   return {
     label: "Issues",
-    badge: String(items.length),
-    sections: [list ?? { items: [{ glyph: "ok", text: "No issues open." }] }],
+    badge: countText(items.length, r.reads.issues, r.unreadIssues > 0),
+    sections: [list ?? { items: [emptyItem(r.reads.issues, "Issues", "No issues open.")] }],
   };
 }
 

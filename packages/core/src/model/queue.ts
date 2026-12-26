@@ -22,7 +22,7 @@ import { type DismissEntry, fingerprintOf, quieted } from "./dismiss.js";
 import type { LineModel, LinePr } from "./lines.js";
 import type { RadarModel } from "./radar.js";
 import { summarizeReason } from "./reason.js";
-import type { AlertGroup, RepoRow, ReposModel } from "./repos.js";
+import { type AlertGroup, fixRange, patchedText, type RepoRow, type ReposModel } from "./repos.js";
 import type { RolloutModel } from "./rollout.js";
 import {
   attemptText,
@@ -1708,11 +1708,17 @@ function securityItems(repositories: ReposModel | undefined): QueueItem[] {
   return [...found.entries()].map(([key, { g, at }]) => {
     const name = g.source === "dependabot" ? (g.name.split(":").pop() ?? g.name) : g.name;
     const count = at.reduce((n, a) => n + a.g.count, 0);
-    const fixes = at.map((a) => a.g.fix);
-    const fix = fixes.every((f) => f) ? fixes[0] : undefined;
+    const fixes = fixRange(at.map((a) => a.g.fix));
+    const patched = fixes && patchedText(fixes);
     const prs = at.flatMap((a) => (a.g.pr ? [{ repo: a.repo, pr: a.g.pr }] : []));
     const fixWord =
-      g.source === "code" ? "found by code scanning" : fix ? `fixed in ${fix}` : "no fix published";
+      g.source === "code"
+        ? "found by code scanning"
+        : !fixes
+          ? "no fix published"
+          : fixes.lowest === fixes.highest
+            ? `fixed in ${fixes.lowest}`
+            : patched;
     const [noun, nouns] =
       g.source === "dependabot" ? ["vulnerability", "vulnerabilities"] : ["alert", "alerts"];
     return {
@@ -1732,22 +1738,21 @@ function securityItems(repositories: ReposModel | undefined): QueueItem[] {
           value: `${plural(count, `open ${noun}`, `open ${nouns}`)} ${g.source === "dependabot" ? "in" : "for"} ${name} in SPI-owned shipped code; ${
             g.source === "code"
               ? "code scanning rates it critical"
-              : fix
-                ? `${fix} fixes them`
-                : "no fixed release is published"
+              : (patched ?? "no fixed release is published")
           }`,
         },
         { label: g.source === "dependabot" ? "package" : "rule", value: g.name, url: g.url },
         { label: "where", value: at.map((a) => `${a.repo.name} ${a.g.where}`).join(", ") },
-        {
-          label: "fix",
-          value:
-            g.source === "code"
-              ? (g.tool ?? "code scanning")
-              : fix
-                ? fix
-                : "no fixed release published",
-        },
+        g.source === "code"
+          ? { label: "found by", value: g.tool || "code scanning" }
+          : {
+              label: "fix",
+              value: !fixes
+                ? "no fixed release published"
+                : fixes.lowest === fixes.highest
+                  ? fixes.lowest
+                  : patchedText(fixes),
+            },
         ...prs.map((p) => ({
           label: "PR",
           value: `${p.repo.name} #${p.pr}, opened by Dependabot`,

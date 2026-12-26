@@ -12,9 +12,8 @@ import {
 import { SECURITY_EVERY_MS } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { envelopeOf } from "../../src/evidence/index.js";
-import type { Exec, ExecResult } from "../../src/exec/port.js";
+import { type Exec, type ExecOutput, RecordingExec } from "../../src/exec/index.js";
 import type { AlertSources } from "../../src/facts.js";
-import { Gh, GraphqlBudget } from "../../src/forge.js";
 
 const DEP = {
   number: 82,
@@ -45,18 +44,31 @@ const NOW = "2026-11-05T08:00:00.000Z";
 const BEFORE = "2026-11-05T06:00:00.000Z";
 const ctx = createContext({ clock: { now: () => new Date(NOW) } });
 
-function gh(answer: (path: string) => ExecResult<string>): Gh {
-  const exec: Exec = {
-    runJSON: async () => ({ ok: false, error: "unused", code: 1 }),
-    runText: async (_cmd, args) => {
+/** A fake gh behind the real exec path: what it prints and how it exits. */
+function gh(answer: (path: string) => ExecOutput): Exec {
+  return new RecordingExec(
+    async (_cmd, args) => {
       expect(args[1]).toBe("--paginate");
       return answer(args[2] ?? "");
     },
-  };
-  return new Gh(exec, { calls: 0 }, new GraphqlBudget(ctx.clock));
+    () => {},
+  );
 }
-const empty = () => ({ ok: true as const, data: "" });
-const failed = () => ({ ok: false as const, error: "gh: Bad Gateway (HTTP 502)", code: 1 });
+const printed = (...rows: object[]): ExecOutput => ({
+  stdout: rows.map((row) => `${JSON.stringify(row)}\n`).join(""),
+  stderr: "",
+  exit: 0,
+});
+/** gh prints the error's body after the pages it read, and its message with the status on stderr. */
+const refused = (status: number, message: string, ...before: object[]): ExecOutput => ({
+  stdout: `${printed(...before).stdout}${JSON.stringify({ message, documentation_url: "https://docs.github.com/rest", status: String(status) })}`,
+  stderr: `gh: ${message} (HTTP ${status})\n`,
+  exit: 1,
+});
+const empty = () => printed();
+const failed = () => refused(502, "Bad Gateway");
+const LIMITED =
+  "API rate limit exceeded for user ID 1000001. If you reach out to GitHub Support for help, please include the request ID C0DE:1A2B:3C4D5E:6F7A8B:690B0000 and timestamp 2026-11-05 08:00:00 UTC. For more on scraping GitHub and how it may affect your rights, please review our Terms of Service (https://docs.github.com/en/site-policy/github-terms/github-terms-of-service)";
 const envelope = (reads: Parameters<typeof envelopeOf>[0]) =>
   envelopeOf(reads, { intervalMs: SECURITY_EVERY_MS, now: Date.parse(NOW) });
 
@@ -187,9 +199,7 @@ describe("readSecurity", () => {
     for (const status of [403, 404]) {
       const out = await readSecurity(
         gh((path) =>
-          path.includes("code-scanning")
-            ? { ok: false, error: `gh: hidden (HTTP ${status})`, code: 1 }
-            : { ok: true, data: `${JSON.stringify(DEP)}\n` },
+          path.includes("code-scanning") ? refused(status, "Not Found") : printed(DEP),
         ),
         undefined,
         ctx,
@@ -223,7 +233,7 @@ describe("readSecurity", () => {
     }
     const repeated = await readSecurity(client, out, ctx);
     expect(repeated.reads.find((r) => r.source === failing)?.retainedFrom).toBe(BEFORE);
-    const timeout = gh(() => ({ ok: false, error: "timeout", code: 1 }));
+    const timeout = gh(() => ({ stdout: "", stderr: "", exit: null, error: "timeout" }));
     await expect(readSecurity(timeout, undefined, ctx)).rejects.toThrow("timeout");
     await expect(readSecurity(timeout, out, ctx)).rejects.toThrow("timeout");
     const legacy = await readSecurity(client, { data: prev.data, reads: [], at: BEFORE }, ctx);
@@ -236,13 +246,9 @@ describe("readSecurity", () => {
 
   test("each list keeps its own result, failure and read time, and the sibling's success stands", async () => {
     const repo = ctx.fleet.repos[0] as string;
-    const at = (observed: string, dependabot: () => ExecResult<string>) => {
+    const at = (observed: string, dependabot: () => ExecOutput) => {
       const context = createContext({ clock: { now: () => new Date(observed) } });
-      const client = gh((path) =>
-        path.includes("dependabot")
-          ? dependabot()
-          : { ok: true, data: `${JSON.stringify(CODE)}\n` },
-      );
+      const client = gh((path) => (path.includes("dependabot") ? dependabot() : printed(CODE)));
       return async (prev?: SecurityRead, kept?: Record<string, AlertSources>) => {
         let sources: Record<string, AlertSources> = {};
         const keep = (read: Record<string, AlertSources>) => {
@@ -252,7 +258,7 @@ describe("readSecurity", () => {
         return { out, sources, own: sources[repo] };
       };
     };
-    const good = () => ({ ok: true as const, data: `${JSON.stringify(DEP)}\n` });
+    const good = () => printed(DEP);
     const first = await at(BEFORE, good)();
     expect(first.own?.dependabot).toMatchObject({ read: { observedAt: BEFORE }, rows: [{}] });
 
@@ -275,10 +281,9 @@ describe("readSecurity", () => {
     expect(cold.own?.dependabot.rows).toBeUndefined();
     expect(cold.own?.dependabot.read.retainedFrom).toBeUndefined();
 
-    const hidden = await at(NOW, () => ({ ok: false, error: "gh: hidden (HTTP 403)", code: 1 }))(
-      first.out,
-      first.sources,
-    );
+    const hidden = await at(NOW, () =>
+      refused(403, "Dependabot alerts are disabled for this repository."),
+    )(first.out, first.sources);
     expect(hidden.own?.dependabot.hidden).toBe(true);
     expect(hidden.own?.dependabot.read.failure).toBeUndefined();
     expect(hidden.own?.dependabot.rows).toBeUndefined();
@@ -292,7 +297,7 @@ describe("readSecurity", () => {
       const context = createContext({ clock: { now: () => new Date(observed) } });
       const client = gh((path) => {
         const [alert, number] = path.includes("dependabot") ? [DEP, dependabot] : [CODE, scanning];
-        return number ? { ok: true, data: `${JSON.stringify({ ...alert, number })}\n` } : failed();
+        return number ? printed({ ...alert, number }) : failed();
       });
       const last = kept;
       const apart = {
@@ -324,6 +329,114 @@ describe("readSecurity", () => {
     expect(await sweep("2026-11-05T09:00:00.000Z")).toEqual(last);
     expect(await sweep("2026-11-05T10:00:00.000Z")).toEqual(last);
     expect(prev?.data[repo]?.code?.map(({ number }) => number)).toEqual([2]);
+  });
+
+  const own = async (
+    answer: ExecOutput,
+    before?: Record<string, AlertSources>,
+    list: "dependabot" | "code" = "code",
+  ) => {
+    let sources: Record<string, AlertSources> = {};
+    const name = list === "code" ? "code-scanning" : "dependabot";
+    await readSecurity(
+      gh((path) => (path.includes(name) ? answer : empty())),
+      undefined,
+      ctx,
+      {
+        kept: before,
+        keep: (read) => {
+          sources = read;
+        },
+      },
+    ).catch(() => undefined);
+    return sources[ctx.fleet.repos[0] as string]?.[list];
+  };
+  const kept = Object.fromEntries(
+    ctx.fleet.repos.map((repo) => {
+      const read = {
+        source: repo,
+        observedAt: BEFORE,
+        completeness: { kind: "complete" as const },
+      };
+      return [
+        repo,
+        {
+          dependabot: { read: { ...read, object: "dependabot alerts" }, rows: [] },
+          code: {
+            read: { ...read, object: "code scanning alerts" },
+            rows: [parseCodeAlert({ ...CODE, severity: "critical" })].flatMap((a) => a ?? []),
+          },
+        },
+      ];
+    }),
+  );
+
+  test.each([
+    [404, "Not Found"],
+    [404, "no analysis found"],
+    [403, "Dependabot alerts are disabled for this repository."],
+    [403, "Dependabot alerts are not available for archived repositories."],
+    [403, "Advanced Security must be enabled for this repository to use code scanning."],
+    [403, "Code Security must be enabled for this repository to use code scanning."],
+    [
+      403,
+      "Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.",
+    ],
+    [403, "Resource not accessible by integration"],
+    [403, "Resource not accessible by personal access token"],
+    [403, "You are not authorized to read code scanning alerts."],
+    [403, "You are not authorized to perform this operation."],
+  ])("GitHub's %i %j is a list it does not show", async (status, message) => {
+    const source = await own(refused(status, message), kept);
+    expect(source).toMatchObject({ hidden: true });
+    expect(source).not.toHaveProperty("rows");
+    expect(source?.read.failure).toBeUndefined();
+  });
+
+  test.each([
+    ["a rate limit", refused(403, "API rate limit exceeded for user ID 1000001.")],
+    ["a rate limit past the 200 characters the port keeps", refused(403, LIMITED)],
+    [
+      "a secondary rate limit",
+      refused(
+        403,
+        "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+      ),
+    ],
+    [
+      "abuse detection",
+      refused(
+        403,
+        "You have triggered an abuse detection mechanism. Please wait a few minutes before you try again.",
+      ),
+    ],
+    ["an unrecognised 403", refused(403, "Something new is in the way.")],
+    ["a 403 with no message", { stdout: "<html>", stderr: "gh: HTTP 403\n", exit: 1 }],
+    ["a hidden list's words without its status", refused(500, "Not Found")],
+  ])("%s is a failed read, and the known alerts keep their time", async (_name, answer) => {
+    const source = await own(answer, kept);
+    expect(source).not.toHaveProperty("hidden");
+    expect(source?.read).toMatchObject({ failure: expect.any(String), retainedFrom: BEFORE });
+    expect(source?.rows).toMatchObject([{ number: CODE.number, severity: "critical" }]);
+  });
+
+  test("a page that failed after others keeps the rows it read beside the known ones, as a failed read", async () => {
+    const answer = refused(404, "Not Found", { ...CODE, number: 9 });
+    const cold = await own(answer);
+    expect(cold).toMatchObject({ read: { failure: expect.any(String) }, rows: [{ number: 9 }] });
+    expect(cold?.read.retainedFrom).toBeUndefined();
+    const beside = await own(answer, kept);
+    expect(beside?.rows?.map(({ number }) => number)).toEqual([9, CODE.number]);
+    expect(beside?.read.retainedFrom).toBe(BEFORE);
+  });
+
+  test("a malformed row is dropped and the read says it was not whole; a missing severity is not malformed", async () => {
+    expect((await own(printed(CODE)))?.read.completeness).toEqual({ kind: "complete" });
+    const cut = await own(printed(CODE, { ...CODE, rule: null }));
+    expect(cut?.rows).toHaveLength(1);
+    expect(cut?.read.completeness).toMatchObject({ kind: "cut", read: 1, total: 2 });
+    const dropped = await own(printed({ ...DEP, severity: null }), undefined, "dependabot");
+    expect(dropped).toMatchObject({ rows: [], read: { completeness: { kind: "cut" } } });
   });
 
   test("reads only the caller's fleet and keeps each fleet independent", async () => {

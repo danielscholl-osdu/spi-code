@@ -7,8 +7,8 @@ import type { CoreContext } from "../context.js";
 import type {
   CodeAlertFact,
   DependencyAlertFact,
+  Facts,
   IssueFact,
-  Measured,
   PrFact,
   RadarFacts,
   RepoAlerts,
@@ -16,9 +16,11 @@ import type {
   Severity,
   SyncedPaths,
 } from "../facts.js";
+import type { SweepReads } from "../sweep/index.js";
 import { prVerdict } from "./checks.js";
 import { parseFilter } from "./filter.js";
 import { forkOwned } from "./radar.js";
+import { alertLists, type OpenReads, openListRead } from "./read-freshness.js";
 import { type IssueKind, issueKind, outsider, prKind } from "./work.js";
 
 // Who fixes a file: the program, the template that syncs it, or the upstream project.
@@ -120,6 +122,8 @@ export interface RepoRow {
   codeScanning?: Tally;
   unreadPrs: number;
   unreadIssues: number;
+  // How each open list was read: only one read whole may say it holds none.
+  reads: OpenReads;
 }
 
 export interface ReposModel {
@@ -214,21 +218,43 @@ function dirOf(path: string): string {
   return at < 0 ? "" : path.slice(0, at);
 }
 
-// Numeric-aware: 2.21.10 is newer than 2.21.7.
+const PRE_RELEASE = /^(alpha|beta|milestone|rc|cr|pre|preview|dev|snapshot|canary|nightly|next)$/;
+// A lone letter is one only before a number: 5.0.0b1, not OpenSSL's 1.0.2a.
+const PRE_LETTER = /^[abcm]$/;
+
+// Numeric-aware: 2.21.10 is newer than 2.21.7, and a pre-release is older than its release.
 export function newerVersion(a: string, b: string): boolean {
-  const pa = a.split(/[^0-9A-Za-z]+/);
-  const pb = b.split(/[^0-9A-Za-z]+/);
+  const parts = (v: string) => v.toLowerCase().replace(/^v(?=\d)/, "").match(/\d+|[a-z]+/g) ?? [];
+  const pa = parts(a);
+  const pb = parts(b);
+  const pre = (p: string[], i: number) =>
+    PRE_RELEASE.test(p[i] ?? "") || (PRE_LETTER.test(p[i] ?? "") && /^\d/.test(p[i + 1] ?? ""));
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const x = pa[i] ?? "";
-    const y = pb[i] ?? "";
-    if (x === y) continue;
+    if (pre(pa, i) !== pre(pb, i)) return pre(pb, i);
+    const x = pa[i] ?? "0";
+    const y = pb[i] ?? "0";
     const nx = Number(x);
     const ny = Number(y);
-    if (Number.isFinite(nx) && Number.isFinite(ny) && x !== "" && y !== "") return nx > ny;
-    return x > y;
+    if (x === y || nx === ny) continue;
+    return Number.isNaN(nx) || Number.isNaN(ny) ? x > y : nx > ny;
   }
   return false;
 }
+
+/** The fixes of one package in several places: the lowest and highest first patched, or none where one has no fix. */
+export function fixRange(fixes: readonly (string | undefined)[]): { lowest: string; highest: string } | undefined {
+  const versions = fixes.filter((v): v is string => !!v);
+  const [first] = versions;
+  if (!first || versions.length < fixes.length) return undefined;
+  return {
+    lowest: versions.reduce((low, v) => (newerVersion(low, v) ? v : low), first),
+    highest: versions.reduce((high, v) => (newerVersion(v, high) ? v : high), first),
+  };
+}
+
+/** What patches them, in the Security page's words: never one version said to close them all. */
+export const patchedText = ({ lowest, highest }: { lowest: string; highest: string }): string =>
+  `first patched ${lowest === highest ? lowest : `${lowest} to ${highest}`}`;
 
 function worst(counts: Partial<Record<Severity, number>>): Severity | undefined {
   return SEVERITY_ORDER.find((s) => (counts[s] ?? 0) > 0);
@@ -378,7 +404,8 @@ interface RowInput {
   group: RepoRow["group"];
   fork?: ServiceDef;
   fact?: RepoFact;
-  alerts?: RepoAlerts;
+  alerts: RepoAlerts;
+  reads: OpenReads;
   paths: Paths;
 }
 
@@ -386,10 +413,10 @@ function buildRow(input: RowInput): RepoRow {
   const { fact, alerts, paths } = input;
   const issues: RepoRow["issues"] = { bug: [], enhancement: [], other: [], automation: [] };
   for (const issue of fact?.issues ?? []) issues[issueKind(issue)].push(issue);
-  const deps = alerts?.dependabot;
+  const deps = alerts.dependabot;
   const groups = [
     ...(deps ? dependencyGroups(deps, paths) : []),
-    ...(alerts?.code ? codeGroups(alerts.code, paths) : []),
+    ...(alerts.code ? codeGroups(alerts.code, paths) : []),
   ];
   const changes: ChangePr[] = [];
   const dependabot: DependencyPr[] = [];
@@ -448,17 +475,18 @@ function buildRow(input: RowInput): RepoRow {
     issues,
     alerts: groups,
     ...(deps ? { dependabotAlerts: deps.length } : {}),
-    ...(alerts?.code ? { codeAlerts: alerts.code.length } : {}),
+    ...(alerts.code ? { codeAlerts: alerts.code.length } : {}),
     ...(deps
       ? {
           vulnerabilities: tally(groups, (g) => g.source === "dependabot" && g.reach === "shipped"),
         }
       : {}),
-    ...(alerts?.code
+    ...(alerts.code
       ? { codeScanning: tally(groups, (g) => g.source === "code" && g.reach === "shipped") }
       : {}),
     unreadPrs: Math.max(0, (fact?.openPrs ?? 0) - (fact?.prs.length ?? 0)),
     unreadIssues: Math.max(0, (fact?.openIssues ?? 0) - (fact?.issues.length ?? 0)),
+    reads: input.reads,
   };
 }
 
@@ -506,19 +534,25 @@ export function forkPaths(f: ServiceDef, filters?: RadarFacts["filters"], synced
 // Every open PR, issue and alert per repository, sorted by who can fix it.
 export function buildRepos(input: {
   repos: Record<string, RepoFact>;
-  alerts: Measured<Record<string, RepoAlerts>>;
+  facts: Pick<Facts, "github" | "security" | "securitySources">;
+  reads?: SweepReads | undefined;
+  now: Date;
   filters?: RadarFacts["filters"];
   synced?: SyncedPaths;
 }, context: CoreContext): ReposModel {
   const FORKS = context.fleet.forks;
-  const alerts = input.alerts.data;
+  const lists = (repo: string): Pick<RowInput, "alerts" | "reads"> => {
+    const alerts = alertLists(repo, input.facts, input.now, input.reads);
+    const open = (list: "pulls" | "issues") => openListRead(repo, list, input.facts, input.reads).kind;
+    return { alerts: alerts.rows, reads: { ...alerts.reads, pulls: open("pulls"), issues: open("issues") } };
+  };
   const program = (repo: string, name: string): RepoRow =>
     buildRow({
       repo,
       name,
       group: "program",
       fact: input.repos[repo],
-      alerts: alerts?.[repo],
+      ...lists(repo),
       paths: { owned: [], program: true },
     });
   const forkMap = new Map(FORKS.map((f) => [f.repo, f] as const));
@@ -532,11 +566,12 @@ export function buildRepos(input: {
         group: "fork",
         fork: f,
         fact: input.repos[f.repo],
-        alerts: alerts?.[f.repo],
+        ...lists(f.repo),
         paths: forkPaths(f, input.filters, input.synced),
       }),
     ),
   ];
   link(rows, forkMap);
-  return { ...(input.alerts.at ? { alertsAt: input.alerts.at } : {}), rows };
+  const { at } = input.facts.security;
+  return { ...(at ? { alertsAt: at } : {}), rows };
 }

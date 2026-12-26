@@ -15,7 +15,7 @@ import { type LaneLoad, laneLoad } from "./lanes.js";
 import { buildLine, type LineModel, upstreamStation } from "./lines.js";
 import { withoutNoise } from "./noise.js";
 import { buildQueue, type Queue } from "./queue.js";
-import { inFlightReadFresh, programListRead } from "./read-freshness.js";
+import { inFlightReadFresh, openListRead } from "./read-freshness.js";
 import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
@@ -97,7 +97,7 @@ export function buildModel(
   const next = upgradeNext(
     repos[context.stackRepo]?.prs ?? [],
     stack.latest,
-    programListRead(context.stackRepo, "pulls", facts, opts.reads).kind,
+    openListRead(context.stackRepo, "pulls", facts, opts.reads).kind,
     stack.declared,
   );
   if (next) stack.next = next;
@@ -189,7 +189,9 @@ export function buildModel(
   }
   const repositories = buildRepos({
     repos,
-    alerts: facts.security,
+    facts,
+    reads: opts.reads,
+    now,
     filters: facts.radar.data?.filters,
     synced: facts.template.data?.synced,
   }, context);
@@ -331,7 +333,7 @@ export function buildModel(
     ...(facts.serviceRuns?.[TEMPLATE_REPO] ? { templateRuns: facts.serviceRuns[TEMPLATE_REPO] } : {}),
     dismissed: opts.dismissed ?? [],
     stale: new Set([TEMPLATE_REPO, context.stackRepo].filter((repo) =>
-      ["retained", "unread"].includes(programListRead(repo, "pulls", facts, opts.reads).kind))),
+      ["retained", "unread"].includes(openListRead(repo, "pulls", facts, opts.reads).kind))),
     now,
   }, context);
   return {

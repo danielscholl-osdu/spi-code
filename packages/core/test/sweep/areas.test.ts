@@ -29,7 +29,7 @@ import { itemEvidence } from "../../src/inspect/item-evidence.js";
 import { syncRunFailure } from "../../src/inspect/run-failure.js";
 import { buildModel } from "../../src/model/index.js";
 import { nextText } from "../../src/model/next.js";
-import { programListRead } from "../../src/model/read-freshness.js";
+import { openListRead } from "../../src/model/read-freshness.js";
 import { detailsRead, prEvidence } from "../../src/model/rollout-stop.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
@@ -2900,7 +2900,7 @@ test("a program repository's PR list that fails keeps its last read while its is
   expect(fact?.prs.map(({ number }) => number)).toEqual([1]);
   expect(fact?.issues.map(({ number }) => number)).toEqual([3]);
   const read = (list: "pulls" | "issues") =>
-    programListRead("Azure/osdu-spi", list, sweeper.facts, sweeper.reads);
+    openListRead("Azure/osdu-spi", list, sweeper.facts, sweeper.reads);
   expect(read("pulls")).toEqual({ kind: "retained", at: START });
   expect(read("issues")).toEqual({ kind: "complete" });
 });

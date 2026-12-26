@@ -115,6 +115,22 @@ describe("titles", () => {
     expect(newerVersion("2.21.10", "2.21.7")).toBe(true);
     expect(newerVersion("2.21.7", "2.21.10")).toBe(false);
     expect(newerVersion("32.0.0-android", "31.1")).toBe(true);
+    expect(newerVersion("v2.0.0", "1.9.0")).toBe(true);
+    expect(newerVersion("1.0.2b", "1.0.2")).toBe(true);
+  });
+
+  test.each([
+    ["5.0.0-beta.1", "5.0.0"],
+    ["5.0.0-beta.1", "5.0"],
+    ["5.0.0-rc1", "5.0.0"],
+    ["5.0.0rc1", "5.0.0"],
+    ["5.0.0b2", "5.0.0"],
+    ["5.0.0.M3", "5.0.0.RELEASE"],
+    ["5.0.0-SNAPSHOT", "5.0.0"],
+    ["5.0.0-alpha.2", "5.0.0-beta.1"],
+    ["4.9.9", "5.0.0-beta.1"],
+  ])("%s is older than %s", (older, newer) => {
+    expect([newerVersion(older, newer), newerVersion(newer, older)]).toEqual([false, true]);
   });
 });
 

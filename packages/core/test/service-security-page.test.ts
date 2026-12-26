@@ -495,7 +495,7 @@ const CRITICAL = [
 const lost = { ...failed, rows: CODE };
 test.each([
   ["code scanning failed", CRITICAL, { read, rows: CRITICAL }, lost, 1, "warn", [true]],
-  ["code scanning failed, the alert new", [], { read, rows: CRITICAL }, lost, 1, "warn", []],
+  ["code scanning failed, the alert new", [], { read, rows: CRITICAL }, lost, 1, "warn", [true]],
   [
     "its own list failed",
     CRITICAL,

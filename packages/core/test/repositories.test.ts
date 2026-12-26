@@ -3,8 +3,10 @@
 
 import { describe, expect, test } from "vitest";
 import { repositoriesOf } from "../src/brief/repos";
-import type { DependencyAlertFact, Facts, PrFact } from "../src/facts";
+import type { AlertSources, CodeAlertFact, DependencyAlertFact, Facts, PrFact } from "../src/facts";
+import { inspectRepo } from "../src/inspect/repo";
 import { buildModel } from "../src/model/index";
+import { nextText } from "../src/model/next";
 import { fixtureContext } from "./briefing-setup";
 import { FIXTURE_NOW, fixtureFacts } from "./harness";
 
@@ -186,5 +188,259 @@ describe("human-required issues", () => {
       tag: "human-required",
       tone: "bad",
     });
+  });
+});
+
+describe("a list says none only from its own whole read of this sweep", () => {
+  const REPO = "Azure/osdu-spi-partition";
+  const NOW = FIXTURE_NOW.toISOString();
+  const YESTERDAY = new Date(FIXTURE_NOW.getTime() - 24 * 3_600_000).toISOString();
+  const CODE: CodeAlertFact = {
+    number: 901,
+    severity: "critical",
+    rule: "java/unsafe-deserialization",
+    description: "Deserialization of user-controlled data",
+    tool: "CodeQL",
+    path: "provider/partition-azure/src/main/java/Config.java",
+    url: "https://github.com/Azure/osdu-spi-partition/security/code-scanning/901",
+    createdAt: "2026-10-01T00:00:00Z",
+  };
+  const read = (extra: object = {}) => ({
+    source: REPO,
+    object: "alerts",
+    observedAt: NOW,
+    completeness: { kind: "complete" as const },
+    ...extra,
+  });
+  const cut = {
+    completeness: { kind: "cut" as const, reason: "malformed alerts", read: 0, total: 1 },
+  };
+  const failed = { failure: "timeout" };
+  const kept = { ...failed, retainedFrom: YESTERDAY };
+  const whole = <T>(rows: T[] = []) => ({ read: read(), rows });
+
+  /** One repository with nothing else open and these two lists; every other one read whole and empty. */
+  function drawn(own: AlertSources, edit?: (f: Facts) => void) {
+    const built = model((f) => {
+      const repos = Object.keys(f.security.data ?? {});
+      // The combined record keeps yesterday's empty lists when either list fails.
+      f.security.data = Object.fromEntries(
+        repos.map((repo) => [repo, { dependabot: [], code: [] }]),
+      );
+      f.securitySources = Object.fromEntries(
+        repos.map((repo) => [repo, repo === REPO ? own : { dependabot: whole(), code: whole() }]),
+      );
+      const fact = f.github.data?.repos[REPO];
+      if (fact) Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
+      edit?.(f);
+    });
+    const r = repositoriesOf(built, FIXTURE_NOW);
+    const row = r.rows.find((x) => x.name === "partition");
+    const detail = inspectRepo(built, "repo:partition", FIXTURE_NOW);
+    if (!row || !detail) throw new Error("missing partition");
+    const { vulnerabilities, codeScanning } = row.cells;
+    return {
+      title: row.title,
+      sub: row.sub,
+      tone: row.tone,
+      cells: [vulnerabilities, codeScanning].map(({ text, rest }) => `${text}${rest ?? ""}`),
+      facts: r.facts.slice(3).map(({ figure, tone }) => [figure, tone]),
+      headline: r.headline,
+      detail,
+      counts: r.facts.slice(0, 3).map(({ figure, sub }) => [figure, sub]),
+      tabs: detail.tabs
+        .slice(2)
+        .map(({ badge, sections }) => [badge, sections.at(-1)?.items[0]?.text]),
+    };
+  }
+
+  test("both read whole and empty say none, in the ok tone", () => {
+    const d = drawn({ dependabot: whole(), code: whole() });
+    expect([d.title, d.tone]).toEqual(["Nothing open that is ours to fix", "ok"]);
+    expect(d.sub).toBe(
+      "No critical or high vulnerability or code-scanning alert in SPI-owned shipped code, and no pull request waiting.",
+    );
+    expect(d.cells).toEqual(["0 · 0", "0 · 0"]);
+    expect(d.facts).toEqual([
+      ["0", "ok"],
+      ["0", "ok"],
+    ]);
+    expect(d.headline).toBe(
+      "No critical or high vulnerability or code-scanning alert in SPI-owned shipped code.",
+    );
+    expect(d.tabs).toEqual([
+      ["0", "No open vulnerabilities."],
+      ["0", "No open code-scanning alerts."],
+    ]);
+  });
+
+  const UNREADABLE = "Code-scanning alerts are not readable with this token, or not read yet.";
+  test.each([
+    ["hidden", { read: read(), hidden: true as const }, "not readable", UNREADABLE],
+    ["failed with nothing kept", { read: read(failed) }, "not read", UNREADABLE],
+    [
+      "failed with an empty list kept",
+      { read: read(kept), rows: [] },
+      "not read this sweep",
+      "Code-scanning alerts were not read this sweep.",
+    ],
+    [
+      "read with every row malformed",
+      { read: read(cut), rows: [] },
+      "not read whole",
+      "Code-scanning alerts were not read whole.",
+    ],
+    [
+      "last read long before this sweep",
+      { read: read({ observedAt: YESTERDAY }), rows: [] },
+      "not read this sweep",
+      "Code-scanning alerts were not read this sweep.",
+    ],
+  ])("code scanning %s is never none beside a clean Dependabot list", (_name, code, words, tab) => {
+    const d = drawn({ dependabot: whole(), code });
+    expect([d.title, d.tone]).toEqual([`Code scanning ${words}`, "neutral"]);
+    expect(d.sub).toBe(
+      `Code scanning was ${words}. No critical or high vulnerability in SPI-owned shipped code, and no pull request waiting.`,
+    );
+    expect(d.cells).toEqual(["0 · 0", "?"]);
+    expect(d.facts).toEqual([
+      ["0", "ok"],
+      ["?", "neutral"],
+    ]);
+    expect(d.headline).toBe("Code scanning not read on partition.");
+    expect(d.tabs).toEqual([
+      ["0", "No open vulnerabilities."],
+      ["?", tab],
+    ]);
+  });
+
+  test("the other way round, code scanning alone says none", () => {
+    const d = drawn({ dependabot: { read: read(), hidden: true }, code: whole() });
+    expect(d.title).toBe("Vulnerabilities not readable");
+    expect(d.sub).toBe(
+      "Vulnerabilities were not readable. No critical or high code-scanning alert in SPI-owned shipped code, and no pull request waiting.",
+    );
+    expect(d.cells).toEqual(["?", "0 · 0"]);
+  });
+
+  test("yesterday both empty, today a critical and a code-scanning timeout: the critical shows", () => {
+    const d = drawn({ dependabot: whole([CRITICAL]), code: { read: read(kept), rows: [] } });
+    expect([d.title, d.tone]).toEqual(["Critical vulnerability in async-http-client", "bad"]);
+    expect(d.cells).toEqual(["1 · 0", "?"]);
+    expect(d.headline).toContain("Critical vulnerability in async-http-client");
+    expect(d.tabs[1]).toEqual(["?", "Code-scanning alerts were not read this sweep."]);
+    expect(JSON.stringify(d)).not.toMatch(/No (critical|open code)/);
+  });
+
+  test("alerts kept from an earlier read still show, and a partial list counts at least what it holds", () => {
+    const held = drawn({ dependabot: whole(), code: { read: read(kept), rows: [CODE] } });
+    expect(held.title).toBe(
+      "Critical code-scanning alert: Deserialization of user-controlled data",
+    );
+    expect(held.cells[1]).toBe("1 · ?");
+    expect(held.tabs[1]?.[1]).toBe("Code-scanning alerts were not read this sweep.");
+    const part = drawn({ dependabot: whole(), code: { read: read(cut), rows: [CODE] } });
+    expect(part.cells[1]).toBe("1+ · ?");
+  });
+
+  test("an unread issues or pull request list leaves no ok tone and no none of its own", () => {
+    const d = drawn({ dependabot: whole(), code: whole() }, (f) => {
+      for (const fact of Object.values(f.github.data?.repos ?? {}))
+        Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
+      Object.assign(f.github.data?.repos[REPO] ?? {}, { issuesUnread: true, prsUnread: true });
+    });
+    expect(d.counts).toEqual([
+      ["?", "1 unread"],
+      ["?", "1 unread"],
+      ["?", "1 unread"],
+    ]);
+    expect([d.title, d.tone]).toEqual(["Pull requests and issues not read", "neutral"]);
+    expect(d.sub).toBe(
+      "Pull requests were not read. Issues were not read. No critical or high vulnerability or code-scanning alert in SPI-owned shipped code.",
+    );
+  });
+
+  test("a snapshot saved before the lists were kept apart answers from its one read", () => {
+    const d = drawn({ dependabot: whole(), code: whole() }, (f) => {
+      delete f.securitySources;
+      const own = f.security.data?.[REPO];
+      if (own) delete own.code;
+    });
+    expect([d.title, d.tone]).toEqual(["Code scanning not readable", "neutral"]);
+    expect(d.cells).toEqual(["0 · 0", "?"]);
+  });
+});
+
+describe("a critical alert's next step on Today", () => {
+  const LEGAL = "Azure/osdu-spi-legal";
+  function critical(edit: (f: Facts) => void) {
+    const built = model(edit);
+    const item = built.queue.items.find(({ kind }) => kind === "security");
+    if (!item) throw new Error("no security item");
+    const headline = repositoriesOf(built, FIXTURE_NOW).headline;
+    const said = [item.text, nextText(item), ...item.cause.map(({ value }) => value), headline];
+    return { item, next: nextText(item), said: said.join("\n") };
+  }
+  const fixedIn = (partition?: string, legal?: string) =>
+    critical((f) => {
+      const add = (repo: string, dir: string, fixed?: string) =>
+        f.security.data?.[repo]?.dependabot?.push({
+          ...CRITICAL,
+          manifest: `provider/${dir}/pom.xml`,
+          ...(fixed ? { fixed } : {}),
+        });
+      add("Azure/osdu-spi-partition", "partition-azure", partition);
+      add(LEGAL, "legal-azure", legal);
+    });
+
+  test("a code-scanning alert is reviewed and fixed, never upgraded to its scanner", () => {
+    const { next, said } = critical((f) => {
+      f.security.data?.["Azure/osdu-spi-partition"]?.code?.push({
+        number: 901,
+        severity: "critical",
+        rule: "java/unsafe-deserialization",
+        description: "Deserialization of user-controlled data",
+        tool: "CodeQL",
+        path: "provider/partition-azure/src/main/java/Config.java",
+        url: "https://github.com/Azure/osdu-spi-partition/security/code-scanning/901",
+        createdAt: "2026-10-01T00:00:00Z",
+      });
+    });
+    expect(next).toBe("Review the flagged code and fix it");
+    expect(said).not.toContain("Upgrade");
+  });
+
+  test("one fix version everywhere is named", () => {
+    const { item, next, said } = fixedIn("4.1.118", "4.1.118");
+    expect(item.text).toMatch(/2 vulnerabilities, fixed in 4\.1\.118$/);
+    expect(next).toBe("Upgrade to 4.1.118 in the fork-owned manifest");
+    expect(said).not.toMatch(/fixes (it|them)/);
+    const alone = model((f) => {
+      f.security.data?.["Azure/osdu-spi-partition"]?.dependabot?.push({
+        ...CRITICAL,
+        fixed: "4.1.118",
+      });
+    });
+    expect(repositoriesOf(alone, FIXTURE_NOW).headline).toBe(
+      "Critical vulnerability in async-http-client, in SPI code on partition; first patched 4.1.118.",
+    );
+  });
+
+  test.each([
+    ["4.1.100", "4.1.118"],
+    ["4.1.118", "4.1.100"],
+  ])("differing fixes %s and %s are a range, and no one version is the step", (one, two) => {
+    const { item, next, said } = fixedIn(one, two);
+    expect(item.text).toMatch(/2 vulnerabilities, first patched 4\.1\.100 to 4\.1\.118$/);
+    expect(next).toBe(
+      "Upgrade it in each repository's fork-owned manifest; first patched 4.1.100 to 4.1.118",
+    );
+    expect(said).not.toMatch(/fixes (it|them)|Upgrade to 4/);
+  });
+
+  test("a repository with no fix leaves no version to name", () => {
+    const { item, next } = fixedIn("4.1.118");
+    expect(item.text).toMatch(/no fix published$/);
+    expect(next).toMatch(/^No fixed release is published/);
   });
 });

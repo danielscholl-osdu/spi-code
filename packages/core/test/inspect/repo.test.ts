@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import type { DependencyAlertFact, Facts } from "../../src/facts";
 import { inspectRepo, type RepoInspection } from "../../src/inspect/repo";
 import { buildModel } from "../../src/model/index";
+import { openListRead } from "../../src/model/read-freshness";
 import { fixtureContext } from "../briefing-setup";
 import { FIXTURE_NOW, fixtureFacts } from "../harness";
 
@@ -83,8 +84,15 @@ const oracle: Oracle = JSON.parse(
 );
 
 // The rib reaches a finding that names no file as shipped code; SPI Code reaches it as
-// repository settings.
+// repository settings. The rib counts 0 in a list GitHub hides; SPI Code says ?.
 function diverged(c: Oracle["cases"][number]): Oracle["cases"][number]["board"] {
+  if (c.variant === "code-hidden" && c.id === "repo:legal")
+    return JSON.parse(
+      JSON.stringify(c.board).replace(
+        /"label":"Code scanning","badge":"0"/,
+        '"label":"Code scanning","badge":"?"',
+      ),
+    );
   if (c.variant !== "fixture" || c.id !== "repo:osdu-spi") return c.board;
   const text = JSON.stringify(c.board)
     .replace(
@@ -140,5 +148,109 @@ describe("the repository inspector", () => {
   test("a list GitHub hides says so instead of drawing nothing", () => {
     const result = inspectRepo(model("code-hidden"), "repo:legal", FIXTURE_NOW);
     expect(JSON.stringify(result)).toContain("Code-scanning alerts are not readable");
+  });
+
+  const REPO = "Azure/osdu-spi-partition";
+  const AT = FIXTURE_NOW.toISOString();
+  type Lists = Record<"pullRequests" | "issues", "whole" | "capped" | "unread" | "kept">;
+  /** The repository with nothing open, and each list read as the case says: a fork's lists or a program repository's. */
+  function emptied(repo: string, lists: Lists) {
+    const f = fixtureFacts();
+    const github = f.github.data;
+    const fact = github?.repos[repo];
+    if (!github || !fact) throw new Error(`fixture lacks ${repo}`);
+    Object.assign(fact, { prs: [], issues: [], openPrs: 0, openIssues: 0 });
+    const read = (list: keyof Lists) => ({
+      source: "github-list",
+      object: `${repo}@${list}`,
+      observedAt: AT,
+      completeness: { kind: "complete" as const },
+      ...(["unread", "kept"].includes(lists[list]) ? { failure: "GitHub sent null" } : {}),
+      ...(lists[list] === "kept" ? { retainedFrom: AT } : {}),
+    });
+    const total = (list: keyof Lists) => (lists[list] === "capped" ? 3 : 0);
+    if (repo === REPO) {
+      const held = <T>(list: keyof Lists, rows: T[]) => ({
+        read: read(list),
+        ...(lists[list] === "unread" ? {} : { data: { rows, total: total(list) } }),
+      });
+      github.lists = {
+        [repo]: {
+          pullRequests: held("pullRequests", []),
+          issues: held("issues", []),
+          pastPrs: held("pullRequests", []),
+          closedIssues: held("issues", []),
+        },
+      };
+    } else {
+      github.programReads = {
+        [repo]: { pullRequests: read("pullRequests"), issues: read("issues") },
+      };
+    }
+    Object.assign(fact, { openPrs: total("pullRequests"), openIssues: total("issues") });
+    const result = inspectRepo(
+      buildModel(f, FIXTURE_NOW, {}, fixtureContext),
+      `repo:${repo.replace("Azure/osdu-spi-", "").replace("stack", "osdu-spi-stack")}`,
+      FIXTURE_NOW,
+    );
+    return (result?.tabs ?? []).slice(0, 2).map(({ badge, sections }) => {
+      const [first] = sections.flatMap(({ items }) => items);
+      return [badge, first?.glyph, first?.text];
+    });
+  }
+  const NO_ISSUES = ["0", "ok", "No issues open."];
+  const NO_PRS = ["0", "ok", "No pull requests or Dependabot bumps open."];
+
+  test.each([REPO, "Azure/osdu-spi-stack"])(
+    "%s says none open only of a list read whole and empty, each list apart",
+    (repo) => {
+      const read = (issues: Lists["issues"], pullRequests: Lists["issues"]) =>
+        emptied(repo, { issues, pullRequests });
+      expect(read("whole", "whole")).toEqual([NO_ISSUES, NO_PRS]);
+      expect(read("unread", "whole")).toEqual([["?", "neutral", "Issues were not read."], NO_PRS]);
+      expect(read("whole", "unread")).toEqual([
+        NO_ISSUES,
+        ["?", "neutral", "Pull requests were not read."],
+      ]);
+      expect(read("capped", "kept")).toEqual([
+        ["?", "neutral", "Issues were not read whole."],
+        ["?", "neutral", "Pull requests were not read this sweep."],
+      ]);
+    },
+  );
+
+  test("a fork's list read now says nothing of older rows it did not return", () => {
+    const f = fixtureFacts();
+    const github = f.github.data;
+    const fact = github?.repos[REPO];
+    if (!github || !fact) throw new Error("fixture lacks partition");
+    const read = {
+      source: "github-list",
+      object: REPO,
+      observedAt: AT,
+      completeness: { kind: "complete" as const },
+    };
+    const pr = Object.values(github.repos).flatMap(({ prs }) => prs)[0];
+    if (!pr) throw new Error("fixture lacks a pull request");
+    Object.assign(fact, { prs: [], openPrs: 0 });
+    github.lists = {
+      [REPO]: {
+        pullRequests: { read, data: { rows: [pr], total: 1 } },
+        issues: { read, data: { rows: fact.issues, total: fact.issues.length } },
+        pastPrs: { read },
+        closedIssues: { read },
+      },
+    };
+    const result = inspectRepo(
+      buildModel(f, FIXTURE_NOW, {}, fixtureContext),
+      "repo:partition",
+      FIXTURE_NOW,
+    );
+    expect(result?.tabs[1]?.badge).toBe("?");
+    expect(JSON.stringify(result?.tabs[1])).not.toContain("No pull requests");
+
+    Object.assign(fact, { prs: [pr], openPrs: 1 });
+    Object.assign(github.lists[REPO]?.pullRequests ?? {}, { data: { rows: [], total: 0 } });
+    expect(openListRead(REPO, "pulls", f)).toMatchObject({ kind: "retained" });
   });
 });

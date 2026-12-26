@@ -4,7 +4,7 @@
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
-import type { Gh } from "../forge.js";
+import type { Exec } from "../exec/index.js";
 import { errorText, pool } from "../util.js";
 
 const DEPENDABOT_JQ = `.[] | {number, severity: .security_advisory.severity, package: .dependency.package.name, ecosystem: .dependency.package.ecosystem, manifest: .dependency.manifest_path, scope: .dependency.scope, fixed: .security_vulnerability.first_patched_version.identifier, advisory: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, summary: .security_advisory.summary, url: .html_url, createdAt: .created_at}`;
@@ -101,23 +101,58 @@ export function parseCodeAlert(r: Raw): CodeAlertFact | undefined {
   };
 }
 
-// GitHub answers 404 or 403 when a list is off or hidden from this token.
-function hidden(err: unknown): boolean {
-  return /HTTP 40[34]\b/.test(errorText(err));
+/** GitHub's whole message for a list that is off, or that this token is not shown. */
+const NOT_SHOWN: ReadonlySet<string> = new Set([
+  "not found",
+  "no analysis found",
+  "dependabot alerts are disabled for this repository",
+  "dependabot alerts are not available for archived repositories",
+  "advanced security must be enabled for this repository to use code scanning",
+  "code security must be enabled for this repository to use code scanning",
+  "code scanning is not enabled for this repository",
+  "code scanning is not enabled for this repository. please enable code scanning in the repository settings",
+  "resource not accessible by integration",
+  "resource not accessible by personal access token",
+  "you are not authorized to read code scanning alerts",
+  "you are not authorized to perform this operation",
+]);
+
+function hidden(said: string): boolean {
+  const message = /^gh: (.+?)\.? \(HTTP 40[34]\)$/.exec(said)?.[1];
+  return message !== undefined && NOT_SHOWN.has(message.toLowerCase());
 }
 
-async function list<T>(
-  gh: Gh,
-  path: string,
-  jq: string,
-  parse: (r: Raw) => T | undefined,
-): Promise<T[] | undefined> {
+/** One list as gh answered it: a failure holds the rows of the pages before it. */
+type Listed<T> = { hidden: true } | { rows: T[]; raw: number; failure?: string };
+
+async function list<T>(exec: Exec, path: string, jq: string, parse: (r: Raw) => T | undefined): Promise<Listed<T>> {
   try {
-    const raw = await gh.pages<Raw>(`${path}?state=open&per_page=100`, jq);
-    return raw.flatMap((r) => parse(r) ?? []);
+    const url = `${path}?state=open&per_page=100`;
+    // Accepting the failure keeps gh's message whole: the port cuts a refused one at 200 characters.
+    const res = await exec.runText("gh", ["api", "--paginate", url, "--jq", jq], {
+      timeoutMs: 90_000, acceptNonZeroExit: true,
+    });
+    if (!res.ok) return { rows: [], raw: 0, failure: `gh api ${url}: ${res.error}` };
+    const lines = res.data.split("\n").filter((line) => line.trim());
+    if (!res.exitCode) {
+      const raw = lines.map((line) => JSON.parse(line) as Raw);
+      return { rows: raw.flatMap((r) => parse(r) ?? []), raw: raw.length };
+    }
+    const said = (res.stderr ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? `exit ${res.exitCode}`;
+    const rows = lines.flatMap((line) => parse(rowOf(line)) ?? []);
+    if (rows.length === 0 && hidden(said)) return { hidden: true };
+    return { rows, raw: rows.length, failure: `gh api ${url}: ${said.slice(0, 200)}` };
   } catch (err) {
-    if (hidden(err)) return undefined;
-    throw err;
+    return { rows: [], raw: 0, failure: errorText(err) || "Unknown error" };
+  }
+}
+
+/** A line gh printed before it failed; the last one is the error's own body, in any shape. */
+function rowOf(line: string): Raw {
+  try {
+    return Object(JSON.parse(line)) as Raw;
+  } catch {
+    return {};
   }
 }
 
@@ -136,23 +171,32 @@ function readAt(prev: SecurityRead | undefined, repo: string): string | undefine
     : prev?.at;
 }
 
-function sourceOf<T>(
-  record: ReadRecord, result: PromiseSettledResult<T[] | undefined>,
+function sourceOf<T extends { number: number }>(
+  record: ReadRecord, listed: Listed<T>,
   kept: AlertSource<T> | undefined, legacy: { rows?: T[] | undefined; at: string | undefined },
 ): AlertSource<T> {
-  if (result.status === "fulfilled")
-    return result.value ? { read: record, rows: result.value } : { read: record, hidden: true };
-  const rows = kept ? kept.rows : legacy.rows;
+  if ("hidden" in listed) return { read: record, hidden: true };
+  const { rows, raw, failure } = listed;
+  if (failure === undefined) {
+    if (rows.length === raw) return { read: record, rows };
+    return { read: { ...record, completeness: { kind: "cut", reason: "malformed alerts", read: rows.length, total: raw } }, rows };
+  }
+  const old = kept ? kept.rows : legacy.rows;
   const at = kept ? (kept.read.retainedFrom ?? (kept.read.failure === undefined ? kept.read.observedAt : undefined)) : legacy.at;
+  const read = new Set(rows.map(({ number }) => number));
+  const held = [...rows, ...(old ?? []).filter(({ number }) => !read.has(number))];
   return {
-    read: { ...record, failure: errorText(result.reason) || "Unknown error", ...(rows && at ? { retainedFrom: at } : {}) },
-    ...(rows ? { rows } : {}),
+    read: { ...record, failure, ...(old && at ? { retainedFrom: at } : {}) },
+    ...(old || held.length ? { rows: held } : {}),
   };
 }
 
+const failureOf = (listed: Listed<unknown>) => ("failure" in listed ? listed.failure : undefined);
+const rowsOf = <T>(listed: Listed<T>) => ("hidden" in listed ? undefined : listed.rows);
+
 /** The repositories' alerts, kept whole where either list failed, and each list's own read apart. */
 export async function readSecurity(
-  gh: Gh,
+  exec: Exec,
   prev: SecurityRead | undefined,
   ctx: CoreContext,
   apart?: { kept: Record<string, AlertSources> | undefined; keep: (sources: Record<string, AlertSources>) => void },
@@ -166,33 +210,25 @@ export async function readSecurity(
       observedAt: ctx.clock.now().toISOString(),
       completeness: { kind: "complete" },
     };
-    const lists = [
-      list(gh, `repos/${repo}/dependabot/alerts`, DEPENDABOT_JQ, parseDependencyAlert),
-      list(gh, `repos/${repo}/code-scanning/alerts`, CODE_JQ, parseCodeAlert),
-    ] as const;
-    const both = Promise.all(lists);
-    const [, dependency, scanning] = await Promise.allSettled([both, ...lists]);
+    const [dependency, scanning] = await Promise.all([
+      list(exec, `repos/${repo}/dependabot/alerts`, DEPENDABOT_JQ, parseDependencyAlert),
+      list(exec, `repos/${repo}/code-scanning/alerts`, CODE_JQ, parseCodeAlert),
+    ]);
     const own = apart?.kept?.[repo];
-    const old = prev?.data[repo];
+    const last = prev?.data[repo];
     const at = readAt(prev, repo);
     sources[repo] = {
-      dependabot: sourceOf({ ...record, object: "dependabot alerts" }, dependency, own?.dependabot, { rows: old?.dependabot, at }),
-      code: sourceOf({ ...record, object: "code scanning alerts" }, scanning, own?.code, { rows: old?.code, at }),
+      dependabot: sourceOf({ ...record, object: "dependabot alerts" }, dependency, own?.dependabot, { rows: last?.dependabot, at }),
+      code: sourceOf({ ...record, object: "code scanning alerts" }, scanning, own?.code, { rows: last?.code, at }),
     };
-    try {
-      const [dependabot, code] = await both;
+    const failure = failureOf(dependency) ?? failureOf(scanning);
+    if (failure === undefined) {
+      const [dependabot, code] = [rowsOf(dependency), rowsOf(scanning)];
       out[repo] = { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) };
       return record;
-    } catch (err) {
-      const last = prev?.data[repo];
-      if (last) out[repo] = last;
-      const retainedFrom = last ? readAt(prev, repo) : undefined;
-      return {
-        ...record,
-        failure: errorText(err),
-        ...(retainedFrom ? { retainedFrom } : {}),
-      };
     }
+    if (last) out[repo] = last;
+    return { ...record, failure, ...(last && at ? { retainedFrom: at } : {}) };
   });
   apart?.keep(sources);
   const failed = reads.find((r) => r.failure !== undefined);

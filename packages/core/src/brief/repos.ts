@@ -12,6 +12,8 @@ import type {
   RepoRow,
   Tally,
 } from "../model/repos.js";
+import { fixRange, patchedText } from "../model/repos.js";
+import { mayBeNone, type OpenList, type OpenRead } from "../model/read-freshness.js";
 import { needsHuman } from "../model/work.js";
 import { age, firstAndMore, fitHeadline, plural } from "../util.js";
 import type { BriefFact, Tone } from "./index.js";
@@ -233,15 +235,24 @@ function humanIssues(r: RepoRow): IssueFact[] {
   return allIssues(r).filter(needsHuman);
 }
 
+/** A list's count as far as its read goes: ? where it cannot say none, + where it holds more than was read. */
+export function countText(n: number, read: OpenRead, more = read === "capped"): string {
+  if (n === 0 && read !== "complete") return "?";
+  return more ? `${n}+` : String(n);
+}
+
+/** Two counts from one list; one ? where it can say none of either. */
+function splitCell(n: number, rest: number, read: OpenRead, tone: Tone, more?: boolean): RepoCell {
+  if (n + rest === 0 && read !== "complete") return { text: "?", tone: "neutral" };
+  return {
+    text: countText(n, read, more), tone: n > 0 ? tone : "neutral",
+    rest: ` · ${countText(rest, read, more)}`, fade: true,
+  };
+}
+
 function issueCell(r: RepoRow): RepoCell {
   const human = humanIssues(r).length;
-  const other = allIssues(r).length - human;
-  return {
-    text: String(human),
-    tone: human > 0 ? "bad" : "neutral",
-    rest: ` · ${other}${r.unreadIssues > 0 ? "+" : ""}`,
-    fade: true,
-  };
+  return splitCell(human, allIssues(r).length - human, r.reads.issues, "bad", r.unreadIssues > 0);
 }
 
 function issueLine(r: RepoRow, i: IssueFact, now: Date): RepoLine {
@@ -266,18 +277,13 @@ function issueLine(r: RepoRow, i: IssueFact, now: Date): RepoLine {
   };
 }
 
-function countCell(n: number, unread: number, tone: Tone = "neutral"): RepoCell {
-  return { text: unread > 0 ? `${n}+` : String(n), tone: n === 0 ? "neutral" : tone };
+function prCell(n: number, r: RepoRow): RepoCell {
+  return { text: countText(n, r.reads.pulls, r.unreadPrs > 0), tone: "neutral" };
 }
 
-function pairCell(t: Tally | undefined, critical: boolean): RepoCell {
+function pairCell(t: Tally | undefined, read: OpenRead, critical: boolean): RepoCell {
   if (!t) return { text: "?", tone: "neutral" };
-  return {
-    text: String(t.ours),
-    tone: critical ? "bad" : t.ours > 0 ? "warn" : "neutral",
-    rest: ` · ${t.upstream}`,
-    fade: true,
-  };
+  return splitCell(t.ours, t.upstream, read, critical ? "bad" : "warn");
 }
 
 function criticalOurs(r: RepoRow, source?: AlertGroup["source"]): AlertGroup[] {
@@ -384,14 +390,50 @@ function lead(r: RepoRow, now: Date): { title: string; sub: string; tone: Tone }
       tone: "neutral",
     };
   }
-  return {
-    title: "Nothing open that is ours to fix",
-    sub:
-      r.dependabotAlerts === undefined
-        ? "Vulnerabilities are not readable here."
-        : "No critical or high vulnerability or code-scanning alert in SPI-owned shipped code, and no pull request waiting.",
-    tone: "ok",
-  };
+  const missed = LISTS.filter((l) => !mayBeNone(r.reads, l));
+  if (missed.length > 0) {
+    const reads = missed.map((l) => READ_WORDS[r.reads[l] as Missed]);
+    return {
+      title: `${cap(list(missed.map((l) => LIST_NAMES[l]), LISTS.length))} ${reads.every((w) => w === reads[0]) ? reads[0] : "not read"}`,
+      sub: [...missed.map((l, i) => `${cap(LIST_NAMES[l])} ${l === "code" ? "was" : "were"} ${reads[i]}.`), noneText(r)]
+        .filter(Boolean)
+        .join(" "),
+      tone: "neutral",
+    };
+  }
+  return { title: "Nothing open that is ours to fix", sub: noneText(r) ?? "", tone: "ok" };
+}
+
+type Missed = Exclude<OpenRead, "complete">;
+const LISTS: readonly OpenList[] = Object.freeze(["dependabot", "code", "pulls", "issues"]);
+const LIST_NAMES: Readonly<Record<OpenList, string>> = Object.freeze({
+  dependabot: "vulnerabilities",
+  code: "code scanning",
+  pulls: "pull requests",
+  issues: "issues",
+});
+export const READ_WORDS: Readonly<Record<Missed, string>> = Object.freeze({
+  hidden: "not readable",
+  unread: "not read",
+  retained: "not read this sweep",
+  capped: "not read whole",
+});
+
+/** What the lists read whole prove absent, and nothing of the others. */
+function noneText(r: RepoRow): string | undefined {
+  const alerts = noAlerts((source) => mayBeNone(r.reads, source));
+  const pulls = mayBeNone(r.reads, "pulls") ? "no pull request waiting" : undefined;
+  if (alerts && pulls) return `${alerts}, and ${pulls}.`;
+  const only = alerts ?? pulls;
+  return only && `${cap(only)}.`;
+}
+
+function noAlerts(read: (source: AlertGroup["source"]) => boolean): string | undefined {
+  const kinds = [
+    ...(read("dependabot") ? ["vulnerability"] : []),
+    ...(read("code") ? ["code-scanning alert"] : []),
+  ];
+  return kinds.length > 0 ? `No critical or high ${kinds.join(" or ")} in SPI-owned shipped code` : undefined;
 }
 
 function section(
@@ -411,8 +453,9 @@ function alertSection(r: RepoRow, source: AlertGroup["source"]): RepoSection | u
     (g) => g.source === source && g.owner === "upstream" && g.reach === "shipped",
   );
   const shown = [...mine, ...inherited];
-  const s = section(KIND_LABEL[source], shown.map(alertLine), shown.length, `${mine.length} ours`);
-  return s ? { ...s, rest: ` · ${inherited.length} upstream`, weight: "quiet" } : undefined;
+  const count = (n: number) => countText(n, r.reads[source]);
+  const s = section(KIND_LABEL[source], shown.map(alertLine), shown.length, `${count(mine.length)} ours`);
+  return s ? { ...s, rest: ` · ${count(inherited.length)} upstream`, weight: "quiet" } : undefined;
 }
 
 const REACH_RANK: Readonly<Record<DependencyPr["reach"], number>> = Object.freeze({ shipped: 0, settings: 0, tooling: 1, tests: 2 });
@@ -478,11 +521,11 @@ function entryOf(r: RepoRow, now: Date): RepoEntry {
     repo: r.repo,
     group: r.group,
     cells: {
-      changes: countCell(r.changes.length, r.unreadPrs),
-      dependabot: countCell(r.dependabot.length, r.unreadPrs),
+      changes: prCell(r.changes.length, r),
+      dependabot: prCell(r.dependabot.length, r),
       issues: issueCell(r),
-      vulnerabilities: pairCell(r.vulnerabilities, criticalOurs(r, "dependabot").length > 0),
-      codeScanning: pairCell(r.codeScanning, criticalOurs(r, "code").length > 0),
+      vulnerabilities: pairCell(r.vulnerabilities, r.reads.dependabot, criticalOurs(r, "dependabot").length > 0),
+      codeScanning: pairCell(r.codeScanning, r.reads.code, criticalOurs(r, "code").length > 0),
     },
     title: head.title,
     tone: head.tone,
@@ -518,19 +561,23 @@ function alertFact(rows: readonly RepoRow[], source: AlertGroup["source"]): Brie
   const upstream = read.reduce((n, r) => n + (tally(r)?.upstream ?? 0), 0);
   const names = new Set(groups.map((g) => g.name.toLowerCase())).size;
   const what = source === "dependabot" ? plural(names, "package") : plural(names, "rule");
+  const unread = rows.filter((r) => !mayBeNone(r.reads, source)).length;
+  const none = count === 0 && unread === 0;
   return {
     label,
-    figure: String(count),
+    figure: count > 0 || none ? String(count) : "?",
     sub: [
       count > 0
         ? `critical or high in shipped code · ${what}`
-        : "no critical or high in shipped code",
-      `${upstream} more from upstream`,
-      read.length < rows.length ? `${rows.length - read.length} unread` : undefined,
+        : none
+          ? "no critical or high in shipped code"
+          : undefined,
+      upstream > 0 || unread === 0 ? `${upstream} more from upstream` : undefined,
+      unread > 0 ? `${unread} unread` : undefined,
     ]
       .filter(Boolean)
       .join(" · "),
-    tone: groups.some((g) => g.severity === "critical") ? "bad" : count > 0 ? "warn" : "ok",
+    tone: groups.some((g) => g.severity === "critical") ? "bad" : count > 0 ? "warn" : none ? "ok" : "neutral",
   };
 }
 
@@ -546,10 +593,16 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
   const enh = rows.reduce((n, r) => n + r.issues.enhancement.length, 0);
   const automation = rows.reduce((n, r) => n + r.issues.automation.length, 0);
   const human = rows.reduce((n, r) => n + humanIssues(r).length, 0);
+  const none = (l: OpenList) => {
+    const unread = rows.filter((r) => !mayBeNone(r.reads, l)).length;
+    return unread > 0 ? `${unread} unread` : "none open";
+  };
+  const figure = (n: number, l: OpenList) =>
+    n > 0 || rows.every((r) => mayBeNone(r.reads, l)) ? String(n) : "?";
   return [
     {
       label: "Issues",
-      figure: String(issues.length + automation),
+      figure: figure(issues.length + automation, "issues"),
       sub:
         [
           human > 0 ? `${human} human-required` : undefined,
@@ -558,21 +611,21 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
           automation > 0 ? `${automation} from the sync engine` : undefined,
         ]
           .filter(Boolean)
-          .join(" · ") || "none open",
+          .join(" · ") || none("issues"),
       tone: human > 0 ? "bad" : "neutral",
     },
     {
       label: "Pull Requests",
-      figure: String(changes.length),
+      figure: figure(changes.length, "pulls"),
       sub:
         [byType(changes), blocked > 0 ? `${blocked} with conflicts or red checks` : undefined]
           .filter(Boolean)
-          .join(" · ") || "none open",
+          .join(" · ") || none("pulls"),
       tone: blocked > 0 ? "warn" : "neutral",
     },
     {
       label: "Dependabot Bumps",
-      figure: String(deps.length),
+      figure: figure(deps.length, "pulls"),
       sub:
         [
           ...[...depStates.entries()]
@@ -582,7 +635,7 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
           closing > 0 ? `${closing} close vulnerabilities` : undefined,
         ]
           .filter(Boolean)
-          .join(" · ") || "none open",
+          .join(" · ") || none("pulls"),
       tone: "neutral",
     },
     alertFact(rows, "dependabot"),
@@ -593,23 +646,21 @@ function factsOf(rows: readonly RepoRow[]): BriefFact[] {
 function headlineOf(rows: readonly RepoRow[]): string {
   const read = rows.filter((r) => r.vulnerabilities || r.codeScanning);
   if (read.length === 0) return "Security alerts have not been read yet.";
-  const critical = new Map<string, { g: AlertGroup; repos: string[] }>();
+  const critical = new Map<string, { g: AlertGroup; repos: string[]; fixes: (string | undefined)[] }>();
   for (const r of rows) {
     for (const g of criticalOurs(r)) {
       const key = `${g.source}:${g.name.toLowerCase()}`;
-      const at = critical.get(key) ?? { g, repos: [] };
+      const at = critical.get(key) ?? { g, repos: [], fixes: [] };
       at.repos.push(r.name);
+      at.fixes.push(g.fix);
       critical.set(key, at);
     }
   }
   const first = [...critical.values()][0];
   if (first) {
+    const fixes = fixRange(first.fixes);
     const fix =
-      first.g.source === "code"
-        ? ""
-        : first.g.fix
-          ? `; ${first.g.fix} fixes it`
-          : "; no fix is published";
+      first.g.source === "code" ? "" : fixes ? `; ${patchedText(fixes)}` : "; no fix is published";
     const more = critical.size > 1 ? ` ${critical.size - 1} more critical in SPI code.` : "";
     const title = alertTitle(first.g);
     const on = firstAndMore(first.repos);
@@ -625,7 +676,18 @@ function headlineOf(rows: readonly RepoRow[]): string {
   const vulns = rows.reduce((n, r) => n + (r.vulnerabilities?.ours ?? 0), 0);
   const code = rows.reduce((n, r) => n + (r.codeScanning?.ours ?? 0), 0);
   if (vulns + code === 0) {
-    return "No critical or high vulnerability or code-scanning alert in SPI-owned shipped code.";
+    const sources = ["dependabot", "code"] as const;
+    const whole = (source: AlertGroup["source"]) => rows.every((r) => mayBeNone(r.reads, source));
+    const none = noAlerts(whole);
+    const missed = sources.filter((source) => !whole(source)).map((source) => {
+      const repos = rows.filter((r) => !mayBeNone(r.reads, source)).map((r) => r.name);
+      return `${KIND_LABEL[source]} not read on ${firstAndMore(repos)}.`;
+    });
+    return fitHeadline([
+      [...missed, ...(none ? [`${none}.`] : [])].join(" "),
+      missed.join(" "),
+      "Security alerts were not read everywhere.",
+    ]);
   }
   return `In SPI-owned shipped code: ${[
     vulns > 0 ? `${plural(vulns, "high vulnerability", "high vulnerabilities")}` : undefined,

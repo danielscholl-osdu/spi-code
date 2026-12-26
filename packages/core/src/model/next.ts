@@ -244,12 +244,15 @@ export function nextText(
     case "radar":
       return radarNext(item);
     case "security": {
-      const fix = fact(item, "fix") ?? "";
+      const fix = fact(item, "fix");
       const pr = item.cause.find((f) => f.label === "PR")?.value;
       if (pr)
         return `Review ${pr.replace(", opened by Dependabot", "")}, Dependabot's update for it`;
-      return /^no fixed release/.test(fix)
-        ? "No fixed release is published; replace the dependency or record the accepted risk"
+      if (fix === undefined) return "Review the flagged code and fix it";
+      if (/^no fixed release/.test(fix))
+        return "No fixed release is published; replace the dependency or record the accepted risk";
+      return /^first patched/.test(fix)
+        ? `Upgrade it in each repository's fork-owned manifest; ${fix}`
         : `Upgrade to ${fix} in the fork-owned manifest`;
     }
     case "port": {
