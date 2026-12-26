@@ -882,6 +882,41 @@ it("settles a stopped service only after the reconnect read it left running has 
   expect(existsSync(directory)).toBe(false);
 });
 
+it("probes no tool for a check still reading the PATH when Setup stops", async () => {
+  let release = () => {};
+  const retryPath = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const calls: string[] = [];
+  const refreshBudget = vi.fn(async () => ({ remaining: 1, resetAt: null }));
+  const { service, states } = setup({
+    exec: fakeExec((cmd) => {
+      calls.push(cmd);
+      return undefined;
+    }),
+    tools: async () => managedGh,
+    refreshBudget,
+    retryPath,
+  });
+  await vi.waitFor(() => expect(states()).toHaveLength(1));
+  await service.settled();
+  calls.length = 0;
+
+  const check = Promise.resolve(service.routes["setup.check"]?.(checkRequest, () => {}));
+  const refused = expect(check).rejects.toThrow("Setup is stopped.");
+  await vi.waitFor(() => expect(retryPath).toHaveBeenCalledOnce());
+  await service.stop();
+  release();
+  await refused;
+  await service.settled();
+  expect(calls).toEqual([]);
+  expect(refreshBudget).not.toHaveBeenCalled();
+  expect(states()).toHaveLength(1);
+});
+
 it("rejects settling after its bound, naming the reads a hung gh still holds", async () => {
   vi.useFakeTimers();
   let release = () => {};

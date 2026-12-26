@@ -306,7 +306,10 @@ export class SetupService {
   private check(): Promise<SetupState> {
     this.checking ??= Promise.resolve(this.options.retryPath?.())
       .catch(this.options.onError)
-      .then(() => this.refresh(true))
+      .then(() => {
+        if (this.stopped) throw new Error("Setup is stopped.");
+        return this.refresh(true);
+      })
       .then(async (next) => {
         const gh = next.tools.find((row) => row.tool === "gh");
         if (gh && GH_USABLE.has(gh.state)) await this.refreshBudget();

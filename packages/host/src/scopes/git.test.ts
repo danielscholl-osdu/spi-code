@@ -2395,6 +2395,115 @@ describe("confined add and commit", () => {
     },
   );
 
+  it.skipIf(process.platform === "win32")(
+    "never takes Git from a folder a thread can write, on the first lookup or a later one",
+    async () => {
+      const workspace = await checkout(gitRunner());
+      const { worktree, clone } = await linkedWorktree(gitRunner(), workspace.cwd);
+      const local = join(root, "Local");
+      const planted = join(root, "planted-git-ran");
+      const folders = {
+        worktree: worktree.cwd,
+        clone: join(clone, ".git"),
+        temp: join(appData, "thread-temp", "thread-1"),
+        runtime: join(appData, "thread-runtime", "copilot", "session-state"),
+        scratch: join(appData, "scope-git", "run-1"),
+        container: join(local, "Packages", "sandbox.{1}", "AC", "Temp"),
+      };
+      const alias = join(root, "alias");
+      await symlink(worktree.cwd, alias);
+      const dataAlias = join(root, "data-alias");
+      await symlink(appData, dataAlias);
+      const linkedFile = join(root, "linked-file");
+      await mkdir(linkedFile);
+      await symlink(join(alias, "git"), join(linkedFile, "git"));
+      const elsewhere = join(root, "elsewhere");
+      await mkdir(elsewhere);
+      await markerScript(join(elsewhere, "git"), planted);
+      const aimed = join(worktree.cwd, "aimed");
+      await mkdir(aimed);
+      await symlink(join(elsewhere, "git"), join(aimed, "git"));
+      await symlink(elsewhere, join(worktree.cwd, "aimed-folder"));
+      const looped = join(worktree.cwd, "looped");
+      await mkdir(looped);
+      await symlink("git", join(looped, "git"));
+      const entries: Record<string, string> = {
+        ...folders,
+        alias,
+        "an alias of app data": join(dataAlias, "worktrees", "thread-1"),
+        "a link to the file": linkedFile,
+        "a thread's link to a program elsewhere": aimed,
+        "a thread's link to a folder elsewhere": join(alias, "aimed-folder"),
+        "a thread's looping link": looped,
+        ...(process.platform === "darwin" ? { "another case": worktree.cwd.toUpperCase() } : {}),
+      };
+      const runner = (path: string, managed?: string) =>
+        new PrivilegedGit({
+          appData,
+          capturedPath: path,
+          env: { LOCALAPPDATA: local },
+          allowLocalRemotes: true,
+          managedGitBinDir: async () => managed,
+        });
+      const target = { clone };
+      const rows = Object.entries(entries).map(([name, entry]) => ({
+        name,
+        only: runner(entry),
+        first: runner([entry, capturedPath].join(delimiter)),
+      }));
+      const unavailable = "Git is unavailable. Check Setup before opening a repository.";
+      for (const { name, only, first } of rows) {
+        await expect(only.remoteUrl(target, "origin"), name).rejects.toThrow(unavailable);
+        expect(await first.remoteUrl(target, "origin"), name).toMatchObject({ ok: true });
+      }
+
+      for (const folder of Object.values(folders)) {
+        await mkdir(folder, { recursive: true });
+        await markerScript(join(folder, "git"), planted);
+      }
+      for (const { name, only, first } of rows) {
+        await expect(only.remoteUrl(target, "origin"), name).rejects.toThrow(unavailable);
+        await expect(runner(entries[name] ?? "").remoteUrl(target, "origin"), name).rejects.toThrow(
+          unavailable,
+        );
+        expect(await first.remoteUrl(target, "origin"), name).toMatchObject({ ok: true });
+      }
+      expect(await readdir(root)).not.toContain(basename(planted));
+
+      const tools = join(appData, "tools", "git", "2.50.0", "cmd");
+      await mkdir(tools, { recursive: true });
+      const real = await exec("/bin/sh", ["-c", "command -v git"], { env: { PATH: capturedPath } });
+      const ran = join(root, "managed-ran");
+      await writeFile(
+        join(tools, "git"),
+        `#!/bin/sh\n: > ${shellQuote(ran)}\nexec ${shellQuote(real.stdout.trim())} "$@"\n`,
+        { mode: 0o755 },
+      );
+      for (const git of [runner(worktree.cwd, tools), runner(tools)]) {
+        expect(await git.remoteUrl(target, "origin")).toMatchObject({ ok: true });
+        await rm(ran);
+      }
+    },
+  );
+
+  it("tells app data's tools folder from a thread's, in any spelling", async () => {
+    const worktree = join(appData, "worktrees", "thread-1");
+    const tools = join(appData, "tools", "git", "2.50.0", "cmd");
+    for (const folder of [worktree, tools]) {
+      await mkdir(folder, { recursive: true });
+      const name = process.platform === "win32" ? "git.exe" : "git";
+      await writeFile(join(folder, name), "never run", { mode: 0o755 });
+    }
+    const uses = (path: string) =>
+      new PrivilegedGit({ appData, capturedPath: path }).remoteUrl({ clone: root }, "origin");
+    const spellings = (path: string) =>
+      process.platform === "linux" ? [path] : [path, path.toUpperCase()];
+    for (const path of spellings(worktree))
+      await expect(uses(path), path).rejects.toThrow("Git is unavailable.");
+    for (const path of spellings(tools))
+      await expect(uses(path), path).rejects.toThrow("Clone is outside");
+  });
+
   it("refuses add and commit before launch when setup fails, leaving no scratch folder", async () => {
     const git = gitRunner();
     const { workspace, target, marker, before, state } = await fsmonitorFixture(git);
