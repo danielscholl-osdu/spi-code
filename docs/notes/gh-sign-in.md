@@ -1,0 +1,8 @@
+# gh and the stored sign-in
+
+- gh renews an expiring sign-in on any call that uses it. GitHub takes the old refresh token at the exchange, so a gh ended between the exchange and the store leaves a dead sign-in behind. On macOS the store is a child, `/usr/bin/security`, in gh's process group, so a signal to the group loses it too.
+- So the app ends no gh that may be renewing (`packages/host/src/exec/gh-processes.ts`): the caller gives up at its limit and the process runs to its own end. Only `auth login`, `pr merge`, `workflow run` and `pr create` are still ended. A new gh call is left alone unless it is added to that list.
+- In gh 2.107 and 2.108 `internal/config/refreshable.go` writes nothing to stdout or stderr between the exchange and the store: warnings are collected and the refresh log is a file. The HTTP log would write there, so reads start with `GH_DEBUG=""`, which also turns off gh's old `DEBUG` switch. The host reads both pipes for as long as it lives. After that, a gh that writes nothing cannot fail on a closed pipe. Check this again when the bundled gh changes.
+- 68 is a ceiling, not a peak: one collector was measured at 54, because a failed read leaves its siblings running. Nothing ends a gh that hangs for good, so 68 of those stop every GitHub read, with the reason, until the app restarts.
+- Quit leaves a direct child of the host that the host reported, or that is named `gh`, unless it was reported as one that may be ended. A gh under a thread or under Git has another parent and is ended. A gh behind a wrapper of another name is ended if its report is lost.
+- A child started without `detached` on Windows is in libuv's job, which ends it with the host.

@@ -7,8 +7,12 @@ import {
   DESCENDANT_KILL_MS,
   DESCENDANT_REAP_MS,
   execText,
+  type GhProcess,
+  type HostDescendant,
+  hostGhPids,
   identifyProcesses,
   reapProcesses,
+  stopHostTree,
   system32,
 } from "./host-tree.js";
 import type { ExecResult } from "./smoke-listeners.js";
@@ -48,25 +52,25 @@ it("walks the host's children with pgrep -P and reads their start times in one p
     if (file === "ps")
       return ok(
         [
-          "   10     1 Fri Nov  6 01:00:00 2026",
-          "   20    10 Fri Nov  6 01:00:01 2026",
-          "   21     1 Fri Nov  6 01:00:09 2026",
-          "   30    20 Fri Nov  6 01:00:02 2026",
+          "   10     1 Fri Nov  6 01:00:00 2026     /Applications/SPI Code.app/SPI Code",
+          "   20    10 Fri Nov  6 01:00:01 2026     /Users/x/Application Support/tools/gh",
+          "   21     1 Fri Nov  6 01:00:09 2026     /usr/bin/git",
+          "   30    20 Fri Nov  6 01:00:02 2026     /usr/bin/security",
         ].join("\n"),
       );
     const children = tree[args[1] ?? ""];
     return children ? ok(children) : none;
   });
   await expect(captureDescendants(10, { platform: "darwin", exec })).resolves.toEqual([
-    { pid: 20, started: "Fri Nov  6 01:00:01 2026" },
-    { pid: 30, started: "Fri Nov  6 01:00:02 2026" },
+    { pid: 20, started: "Fri Nov  6 01:00:01 2026", ppid: 10, gh: true },
+    { pid: 30, started: "Fri Nov  6 01:00:02 2026", ppid: 20, gh: false },
   ]);
   expect(calls(exec)).toEqual([
     ["pgrep", "-P", "10"],
     ["pgrep", "-P", "20"],
     ["pgrep", "-P", "21"],
     ["pgrep", "-P", "30"],
-    ["ps", "-o", "pid=,ppid=,lstart=", "-p", "10,20,21,30"],
+    ["ps", "-o", "pid=,ppid=,lstart=,comm=", "-p", "10,20,21,30"],
   ]);
 });
 
@@ -108,10 +112,12 @@ it.each([
 
 it("captures Windows descendants with their creation times from the host down", async () => {
   vi.stubEnv("SystemRoot", String.raw`D:\WinNT`);
-  const exec = vi.fn(async () => ok("20:134000000000000001,21:134000000000000002\r\n"));
+  const exec = vi.fn(async () =>
+    ok("20:134000000000000001:10:True,21:134000000000000002:20:False\r\n"),
+  );
   await expect(captureDescendants(10, { platform: "win32", exec })).resolves.toEqual([
-    { pid: 20, started: "134000000000000001" },
-    { pid: 21, started: "134000000000000002" },
+    { pid: 20, started: "134000000000000001", ppid: 10, gh: true },
+    { pid: 21, started: "134000000000000002", ppid: 20, gh: false },
   ]);
   expect(exec).toHaveBeenCalledOnce();
   const [[file, args]] = exec.mock.calls as unknown as [[string, string[]]];
@@ -119,7 +125,7 @@ it("captures Windows descendants with their creation times from the host down", 
   const script = args.at(-1) ?? "";
   expect(script.match(/Get-CimInstance/g)).toHaveLength(1);
   expect(script).toContain(
-    "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
+    "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name",
   );
   expect(script).toContain("if ($p.ProcessId -eq 10) { $queue = @($p) }");
   expect(script).toContain("$children[$p.ParentProcessId] += @($p)");
@@ -136,15 +142,15 @@ it.runIf(process.platform === "win32")(
     const tree = [
       [0, 0, "2026-11-06T00:00:00Z"],
       [10, 1, "2026-11-06T01:00:00Z"],
-      [20, 10, "2026-11-06T01:00:01Z"],
+      [20, 10, "2026-11-06T01:00:01Z", "gh.exe"],
       [30, 20, "2026-11-06T01:00:02Z"],
       [40, 1, "2026-11-06T01:00:03Z"],
       [50, 10, "2026-11-06T00:59:00Z"],
     ] as const;
     const synthetic = `@(${tree
       .map(
-        ([pid, ppid, time]) =>
-          `[pscustomobject]@{ ProcessId = ${pid}; ParentProcessId = ${ppid}; CreationDate = ${at(time)} }`,
+        ([pid, ppid, time, name = "other.exe"]) =>
+          `[pscustomobject]@{ ProcessId = ${pid}; ParentProcessId = ${ppid}; CreationDate = ${at(time)}; Name = "${name}" }`,
       )
       .join(", ")})`;
     // A loaded runner can take over 10 s to start its first PowerShell; the capture's limit has its own test.
@@ -154,7 +160,7 @@ it.runIf(process.platform === "win32")(
         [
           ...args.slice(0, -1),
           (args.at(-1) ?? "").replace(
-            "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate",
+            "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name",
             synthetic,
           ),
         ],
@@ -162,8 +168,8 @@ it.runIf(process.platform === "win32")(
       ),
     );
     await expect(captureDescendants(10, { platform: "win32", exec })).resolves.toEqual([
-      { pid: 20, started: fileTime("2026-11-06T01:00:01Z") },
-      { pid: 30, started: fileTime("2026-11-06T01:00:02Z") },
+      { pid: 20, started: fileTime("2026-11-06T01:00:01Z"), ppid: 10, gh: true },
+      { pid: 30, started: fileTime("2026-11-06T01:00:02Z"), ppid: 20, gh: false },
     ]);
     expect(exec).toHaveBeenCalledOnce();
     expect(exec.mock.calls[0]?.[1].at(-1)?.match(/Get-CimInstance Win32_Process/g)).toHaveLength(1);
@@ -177,7 +183,7 @@ it("runs the same capture on every retry", async () => {
     clock += 400;
     if (exec.mock.calls.length < 3)
       throw Object.assign(new Error("Command failed"), { signal: "SIGTERM" });
-    return ok("20:134000000000000001\r\n");
+    return ok("20:134000000000000001:10:False\r\n");
   });
   await expect(
     captureDescendants(10, {
@@ -188,7 +194,7 @@ it("runs the same capture on every retry", async () => {
         clock += ms;
       },
     }),
-  ).resolves.toEqual([{ pid: 20, started: "134000000000000001" }]);
+  ).resolves.toEqual([{ pid: 20, started: "134000000000000001", ppid: 10, gh: false }]);
   const [first, ...retries] = exec.mock.calls.map(([file, args]) => ({ file, args }));
   expect(first?.args.at(-1)).toContain("CreationDate -ge $p.CreationDate");
   expect(retries).toEqual([first, first]);
@@ -234,6 +240,68 @@ it("reads current identities with ps or CIM, leaving out pids that are gone", as
   const [[file, args]] = cim.mock.calls as unknown as [[string, string[]]];
   expect(file).toBe(system32PowerShell);
   expect(args.at(-1)).toContain('-Filter "ProcessId=20 OR ProcessId=21"');
+});
+
+const GH_START = "Fri Nov  6 01:00:01 2026";
+const LATER = "Fri Nov  6 01:00:08 2026";
+const child = (over: Partial<HostDescendant> = {}): HostDescendant => ({
+  pid: 20,
+  ppid: 10,
+  started: GH_START,
+  gh: false,
+  ...over,
+});
+const started = Date.parse(GH_START);
+const read: GhProcess = { started: started + 400, mayBeEnded: false };
+const send: GhProcess = { started: started + 400, mayBeEnded: true };
+
+it.each<[string, HostDescendant[], [number, GhProcess][], number[]]>([
+  ["a reported gh and its child", [child(), child({ pid: 30, ppid: 20 })], [[20, read]], [20, 30]],
+  [
+    "a reported wrapper and the gh under it",
+    [child(), child({ pid: 30, ppid: 20, gh: true })],
+    [[20, read]],
+    [20, 30],
+  ],
+  ["a gh whose report was lost", [child({ gh: true })], [], [20]],
+  ["a gh in a dead send's pid", [child({ gh: true, started: LATER })], [[20, send]], [20]],
+  ["not a send, though it is a gh", [child({ gh: true })], [[20, send]], []],
+  ["not a thread's gh", [child(), child({ pid: 30, ppid: 20, gh: true })], [], []],
+  ["not another process in a dead read's pid", [child({ started: LATER })], [[20, read]], []],
+  ["not anything else the host runs", [child()], [], []],
+])("quit leaves %s", (_what, descendants, reported, left) => {
+  expect([...hostGhPids(10, descendants, new Map(reported))]).toEqual(left);
+  const windows = descendants.map((one) => ({
+    ...one,
+    started: String((BigInt(Date.parse(one.started)) + 11644473600000n) * 10000n),
+  }));
+  expect([...hostGhPids(10, windows, new Map(reported))]).toEqual(left);
+});
+
+it("counts a report that arrives between the host's end and the kill", async () => {
+  const processes = fakeProcesses({ 20: GH_START, 21: GH_START });
+  const reported = new Map<number, GhProcess>();
+  const identify = vi.fn(async (pids: readonly number[]) => {
+    reported.set(20, read);
+    return processes.identify(pids);
+  });
+  await stopHostTree(10, async () => {}, {
+    capture: async () => [child(), child({ pid: 21 })],
+    reap: (targets, waitMs, spared) =>
+      reapProcesses(targets, { platform: "darwin", ...processes, identify, waitMs, spared }),
+    reported,
+  });
+  expect([...processes.live.keys()]).toEqual([20]);
+});
+
+it("ends nothing when the host was already gone", async () => {
+  const capture = vi.fn();
+  const reap = vi.fn();
+  const stop = vi.fn(async () => {});
+  await stopHostTree(undefined, stop, { capture, reap, reported: new Map([[20, read]]) });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(capture).not.toHaveBeenCalled();
+  expect(reap).not.toHaveBeenCalled();
 });
 
 it("kills a surviving descendant and confirms it is gone", async () => {

@@ -111,7 +111,7 @@ function harness() {
   };
 }
 
-type StopHostTree = (pid: number | undefined, stop: () => Promise<void>) => Promise<void>;
+type StopHostTree = typeof import("./host-tree.js").stopHostTree;
 /** One host-tree mock per test, so a test's spy never races a second registration of the module. */
 const hostTree: { stop?: StopHostTree | undefined } = {};
 
@@ -126,8 +126,8 @@ beforeEach(() => {
   vi.doMock("@spi-code/host", () => hostPackage);
   vi.doMock("./host-tree.js", async (original) => ({
     ...(await original<typeof import("./host-tree.js")>()),
-    stopHostTree: ((pid, stop) =>
-      hostTree.stop ? hostTree.stop(pid, stop) : stop()) as StopHostTree,
+    stopHostTree: ((pid, stop, options) =>
+      hostTree.stop ? hostTree.stop(pid, stop, options) : stop()) as StopHostTree,
   }));
   process.argv = ["electron", "."];
 });
@@ -519,6 +519,41 @@ function updateInstallSpy() {
   return { install, prepareInstall, stop, bind };
 }
 
+it.each(["darwin", "win32"] as const)(
+  "tells a %s quit which gh the host still runs, up to the host's last message",
+  async (platform) => {
+    const current = electron.current;
+    if (!current) throw new Error("Missing Electron harness");
+    vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+    const gh = (pid: number, running = true) =>
+      current.host.emit("message", {
+        type: "gh-process",
+        pid,
+        started: 5,
+        mayBeEnded: pid === 22,
+        running,
+      });
+    const tree = treeSpy(async () => {
+      gh(21, false);
+      gh(23);
+    });
+    const { createDesktop } = await import("./start.js");
+    const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+    handles?.startHost();
+    gh(21);
+    gh(22);
+    current.host.emit("message", null);
+    current.host.emit("message", "rollout-paused-for-quit");
+    current.app.emit("before-quit", { preventDefault: vi.fn() });
+    await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+    expect(tree).toHaveBeenCalledOnce();
+    expect([...(tree.mock.calls[0]?.[2]?.reported ?? [])]).toEqual([
+      [22, expect.objectContaining({ started: 5, mayBeEnded: true })],
+      [23, expect.objectContaining({ started: 5, mayBeEnded: false })],
+    ]);
+  },
+);
+
 it.each(["before quit", "during quit", "during Restart"] as const)(
   "skips the installer when macOS signals shutdown %s",
   async (when) => {
@@ -791,7 +826,9 @@ it.each([
     (await desktop.start())?.startHost();
     current.app.emit("before-quit", { preventDefault: vi.fn() });
     await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
-    expect(tree).toHaveBeenCalledExactlyOnceWith(41001, expect.any(Function));
+    expect(tree).toHaveBeenCalledExactlyOnceWith(41001, expect.any(Function), {
+      reported: new Map(),
+    });
     expect(current.utilityProcess.fork).toHaveBeenCalledTimes(forks);
     expect(onError).not.toHaveBeenCalled();
   },

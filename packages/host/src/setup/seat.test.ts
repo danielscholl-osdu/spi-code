@@ -115,6 +115,13 @@ describe("Copilot seat probe", () => {
     expect(client.createSession).not.toHaveBeenCalled();
   });
 
+  it("does not report sign-in when gh could not start", async () => {
+    const { options } = fixture();
+    const reason = "gh did not start: 68 gh commands have not finished.";
+    options.readToken.mockRejectedValue(new Error(reason));
+    expect(await probeCopilotSeat(options)).toEqual({ kind: "error", reason });
+  });
+
   it.each(["session", "models"])(
     "reports sign-in for rejected credentials at %s",
     async (phase) => {

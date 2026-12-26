@@ -26,6 +26,7 @@ import { z } from "zod";
 import { CopilotRuntime, type RuntimeOptions } from "./copilot/runtime.js";
 import { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
 import { captureLoginShellPath, LoginPath } from "./env/shell-environment.js";
+import { onGhProcess } from "./exec/gh-processes.js";
 import { HostExec } from "./exec/host-exec.js";
 import { attachHostConnections, type HostConnection } from "./process/connections.js";
 import {
@@ -76,6 +77,7 @@ export function startHost(options: HostOptions) {
   if (smoke && !stub) throw new Error("Smoke requires the stub model");
   if (!storePath) throw new Error("Host requires an app-data store path");
   if (!parentPort) throw new Error("Host must run inside an Electron utilityProcess");
+  onGhProcess((message) => parentPort.postMessage?.(message));
   const appData = dirname(storePath);
   const threadRuntime = join(appData, "thread-runtime");
   if (platform === "win32") clearStaleWindowsPackages(threadRuntime);

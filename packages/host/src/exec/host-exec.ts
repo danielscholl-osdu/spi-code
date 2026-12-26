@@ -21,6 +21,7 @@ import {
   createManagedToolEnvironment,
   type ManagedToolEnvironmentOptions,
 } from "../env/tool-environment.js";
+import { admitTool, leaveRunning } from "./gh-processes.js";
 
 export interface HostExecLog {
   cmd: string;
@@ -113,14 +114,18 @@ export class HostExec implements Exec {
         mkdir(join(this.options.appData, "azure"), { recursive: true }),
       ]);
       if (opts.signal?.aborted) throw new Error("Command aborted.");
+      const tool = await admitTool(cmd, args, timeoutMs, opts.signal);
       output = await new Promise<ExecOutput | HostExecRawOutput>((resolve) => {
-        const child = spawn(cmd, args, {
-          env,
-          cwd: opts.cwd,
-          shell: false,
-          detached: process.platform !== "win32",
-          stdio: ["pipe", "pipe", "pipe"],
-        });
+        const child = tool.spawn(() =>
+          spawn(cmd, args, {
+            detached: process.platform !== "win32",
+            ...tool.options,
+            env: { ...env, ...tool.env },
+            ...(opts.cwd === undefined ? {} : { cwd: opts.cwd }),
+            shell: false,
+            stdio: ["pipe", "pipe", "pipe"],
+          }),
+        );
         const stdoutDecoder = new StringDecoder("utf8");
         const stdoutBytes: Buffer[] = [];
         let stdout = "";
@@ -158,8 +163,16 @@ export class HostExec implements Exec {
           );
         };
         const fail = (message: string) => {
+          if (settled) return;
           interrupted = true;
           error ??= safe(message);
+          if (tool.leave) {
+            leaveRunning(child);
+            finish(child.exitCode);
+            stdoutBytes.length = 0;
+            stdout = stderr = "";
+            return;
+          }
           if (child.pid !== undefined && termination === undefined) {
             termination = killTree(child.pid)
               .catch((failure: unknown) => {
@@ -177,7 +190,7 @@ export class HostExec implements Exec {
         };
         const timer = setTimeout(() => {
           fail(`Command timed out after ${timeoutMs}ms.`);
-        }, timeoutMs);
+        }, tool.timeoutMs);
         const abort = () => fail("Command aborted.");
         opts.signal?.addEventListener("abort", abort, { once: true });
         if (opts.signal?.aborted) abort();
@@ -189,17 +202,20 @@ export class HostExec implements Exec {
           }
         };
         child.stdout.on("data", (chunk: Buffer) => {
+          if (settled) return;
           stdoutBytes.push(Buffer.from(chunk));
           const text = stdoutDecoder.write(chunk);
           stdout += text;
           deliver("stdout", text);
         });
         child.stdout.on("end", () => {
+          if (settled) return;
           const text = stdoutDecoder.end();
           stdout += text;
           deliver("stdout", text);
         });
         child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+          if (settled) return;
           stderr += chunk;
           deliver("stderr", chunk);
         });
@@ -213,6 +229,7 @@ export class HostExec implements Exec {
           error ??= safe(failure.message);
         });
         child.on("exit", () => {
+          if (settled && tool.leave) return;
           try {
             opts.onExit?.();
           } catch (failure) {

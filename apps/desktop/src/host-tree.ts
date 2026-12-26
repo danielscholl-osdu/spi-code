@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { execFile } from "node:child_process";
-import { win32 } from "node:path";
+import { posix, win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   HOST_KILL_WAIT_MS,
@@ -132,6 +132,18 @@ export interface ProcessIdentity {
   started: string;
 }
 
+/** A descendant with what decides whether quit may end it. */
+export interface HostDescendant extends ProcessIdentity {
+  ppid: number;
+  gh: boolean;
+}
+
+/** A gh the host said it started: when, by its clock, and whether ending it is safe. */
+export interface GhProcess {
+  started: number;
+  mayBeEnded: boolean;
+}
+
 export type Identify = (pids: readonly number[], timeoutMs: number) => Promise<Map<number, string>>;
 
 interface TreeOptions {
@@ -157,13 +169,26 @@ function windowsIdentities(text: string): ProcessIdentity[] {
     .map(([, pid, started]) => ({ pid: Number(pid), started: started ?? "" }));
 }
 
-function posixRows(text: string, columns: 2 | 3): { pid: number; ppid: number; started: string }[] {
-  const row = columns === 3 ? /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/ : /^\s*(\d+)\s+()(\S.*?)\s*$/;
+function windowsDescendants(text: string): HostDescendant[] {
+  return [...text.matchAll(/(\d+):(\d+):(\d+):(True|False)/g)].map(
+    ([, pid, started = "", ppid, gh]) => ({
+      pid: Number(pid),
+      started,
+      ppid: Number(ppid),
+      gh: gh === "True",
+    }),
+  );
+}
+
+/** Rows of a pid, the parent and command when asked for, and lstart, which is always five words. */
+function posixRows(text: string): HostDescendant[] {
   return text.split("\n").flatMap((line) => {
-    const match = row.exec(line);
+    const match = /^\s*(\d+)(?:\s+(\d+))?\s+([A-Z]\S*(?:\s+\S+){4})(?:\s+(\S.*?))?\s*$/.exec(line);
     if (!match) return [];
-    const [, pid, ppid, started = ""] = match;
-    return [{ pid: Number(pid), ppid: Number(ppid), started }];
+    const [, pid, ppid, started = "", command = ""] = match;
+    return [
+      { pid: Number(pid), ppid: Number(ppid), started, gh: posix.basename(command) === "gh" },
+    ];
   });
 }
 
@@ -196,7 +221,7 @@ export function identifyProcesses({
     const result = await exec("ps", ["-o", "pid=,lstart=", "-p", targets.join(",")], timeoutMs);
     if (result.status === 1 && !result.stdout.trim()) return new Map();
     if (result.status !== 0) throw new Error(`ps failed: ${result.stderr.trim()}`);
-    return new Map(posixRows(result.stdout, 2).map(({ pid, started }) => [pid, started]));
+    return new Map(posixRows(result.stdout).map(({ pid, started }) => [pid, started]));
   };
 }
 
@@ -210,7 +235,7 @@ export async function captureDescendants(
     sleep = (ms) => delay(ms),
     timeoutMs = DESCENDANT_CAPTURE_MS,
   }: TreeOptions & { timeoutMs?: number } = {},
-): Promise<ProcessIdentity[]> {
+): Promise<HostDescendant[]> {
   if (!Number.isSafeInteger(root) || root <= 0) throw new Error(`Invalid host pid: ${root}`);
   const deadline = now() + timeoutMs;
   const remaining = () => {
@@ -225,7 +250,7 @@ export async function captureDescendants(
       '$ErrorActionPreference = "Stop"',
       "$queue = @()",
       "$children = @{}",
-      "foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate) {",
+      "foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,Name) {",
       `  if ($p.ProcessId -eq ${root}) { $queue = @($p) }`,
       "  elseif ($p.ProcessId -ne $p.ParentProcessId) { $children[$p.ParentProcessId] += @($p) }",
       "}",
@@ -240,10 +265,10 @@ export async function captureDescendants(
       "  $found += $next",
       "  $queue = $next",
       "}",
-      `($found | ForEach-Object { ${windowsIdentity} }) -join ","`,
+      `($found | ForEach-Object { ${windowsIdentity} + ":$($_.ParentProcessId):$($_.Name -eq 'gh.exe')" }) -join ","`,
     ].join("\n");
     const result = await queryWindowsProcesses(exec, script, remaining, sleep);
-    return windowsIdentities(result.stdout);
+    return windowsDescendants(result.stdout);
   }
   const found: number[] = [];
   let frontier = [root];
@@ -262,20 +287,20 @@ export async function captureDescendants(
   // One ps call reads each start time with its parent, so a pid reused since pgrep is dropped.
   const result = await exec(
     "ps",
-    ["-o", "pid=,ppid=,lstart=", "-p", [root, ...found].join(",")],
+    ["-o", "pid=,ppid=,lstart=,comm=", "-p", [root, ...found].join(",")],
     remaining(),
   );
   if (result.status !== 0 && result.status !== 1)
     throw new Error(`ps failed: ${result.stderr.trim()}`);
-  const rows = posixRows(result.stdout, 3);
+  const rows = posixRows(result.stdout);
   const tree = new Set([root]);
-  const descendants: ProcessIdentity[] = [];
+  const descendants: HostDescendant[] = [];
   for (let grew = true; grew; ) {
     grew = false;
     for (const row of rows) {
       if (tree.has(row.pid) || !tree.has(row.ppid)) continue;
       tree.add(row.pid);
-      descendants.push({ pid: row.pid, started: row.started });
+      descendants.push(row);
       grew = true;
     }
   }
@@ -313,12 +338,15 @@ export async function reapProcesses(
     alive = isAlive,
     sleep = (ms: number) => delay(ms),
     waitMs = DESCENDANT_REAP_MS,
+    spared = () => new Set<number>(),
   }: TreeOptions & {
     identify?: Identify;
     kill?(pid: number, timeoutMs: number): void | Promise<void>;
     alive?(pid: number): boolean;
     sleep?(ms: number): Promise<unknown>;
     waitMs?: number;
+    /** Asked just before the kill, so what the host said while it stopped still counts. */
+    spared?(): ReadonlySet<number>;
   } = {},
 ): Promise<ProcessIdentity[]> {
   const deadline = now() + waitMs;
@@ -332,7 +360,9 @@ export async function reapProcesses(
     );
     return running.filter(({ pid, started }) => current.get(pid) === started);
   };
-  const confirmed = await unchanged(targets, DESCENDANT_KILL_MS);
+  const running = await unchanged(targets, DESCENDANT_KILL_MS);
+  const left = spared();
+  const confirmed = running.filter(({ pid }) => !left.has(pid));
   await Promise.all(
     confirmed.map(async ({ pid }) => {
       try {
@@ -351,6 +381,33 @@ export async function reapProcesses(
   return survivors;
 }
 
+const GH_START_TOLERANCE_MS = 2000;
+
+/** A process's start, as a FILETIME or as ps prints it in local time, on the host's clock. */
+function startedAt(started: string): number {
+  return /^\d+$/.test(started)
+    ? Number(BigInt(started) / 10_000n - 11_644_473_600_000n)
+    : Date.parse(started);
+}
+
+/**
+ * Each gh the host itself runs, with its children: ended while it stores a refreshed sign-in, it
+ * loses it (docs/notes/gh-sign-in.md). A gh with another parent is a thread's or Git's.
+ */
+export function hostGhPids(
+  hostPid: number,
+  descendants: readonly HostDescendant[],
+  reported: ReadonlyMap<number, GhProcess>,
+): Set<number> {
+  const spared = new Set<number>();
+  for (const { pid, ppid, started, gh } of descendants) {
+    const report = reported.get(pid);
+    const same = report && Math.abs(startedAt(started) - report.started) <= GH_START_TOLERANCE_MS;
+    if (spared.has(ppid) || (ppid === hostPid && (same ? !report.mayBeEnded : gh))) spared.add(pid);
+  }
+  return spared;
+}
+
 /**
  * Captures the host's descendants before stopping it, then kills any that outlive it, whether the
  * host exited on SIGTERM, a hard kill or Electron's own termination. The reap gets what is left of
@@ -362,18 +419,24 @@ export async function stopHostTree(
   stop: () => Promise<void>,
   {
     capture = captureDescendants,
-    reap = (targets, waitMs) => reapProcesses(targets, { waitMs }),
+    reap = (targets, waitMs, spared) => reapProcesses(targets, { waitMs, spared }),
     log = console.warn,
     now = () => performance.now(),
+    reported = new Map(),
   }: {
-    capture?(pid: number): Promise<ProcessIdentity[]>;
-    reap?(targets: readonly ProcessIdentity[], waitMs: number): Promise<ProcessIdentity[]>;
+    capture?(pid: number): Promise<HostDescendant[]>;
+    reap?(
+      targets: readonly HostDescendant[],
+      waitMs: number,
+      spared: () => ReadonlySet<number>,
+    ): Promise<ProcessIdentity[]>;
     log?(message: string): void;
     now?(): number;
+    reported?: ReadonlyMap<number, GhProcess> | undefined;
   } = {},
 ): Promise<void> {
   const started = now();
-  let descendants: ProcessIdentity[] = [];
+  let descendants: HostDescendant[] = [];
   if (hostPid !== undefined) {
     try {
       descendants = await capture(hostPid);
@@ -384,7 +447,7 @@ export async function stopHostTree(
   try {
     await stop();
   } finally {
-    if (descendants.length) {
+    if (hostPid !== undefined && descendants.length) {
       try {
         const waitMs = QUIT_BUDGET_MS - (now() - started);
         if (waitMs <= 0) {
@@ -392,7 +455,9 @@ export async function stopHostTree(
             `Host descendants not reaped: the ${QUIT_BUDGET_MS} ms quit budget is spent (${descendants.map(({ pid }) => pid).join(", ")})`,
           );
         } else {
-          const survivors = await reap(descendants, waitMs);
+          const survivors = await reap(descendants, waitMs, () =>
+            hostGhPids(hostPid, descendants, reported),
+          );
           if (survivors.length)
             log(`Host descendants survived quit: ${survivors.map(({ pid }) => pid).join(", ")}`);
         }

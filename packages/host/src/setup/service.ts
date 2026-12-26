@@ -18,7 +18,13 @@ import {
   SweepStatusSchema,
   signinRunningReason,
 } from "@spi-code/contracts";
-import { type Clock, type DoctorView, type Exec, systemClock } from "@spi-code/core";
+import {
+  type Clock,
+  type DoctorView,
+  type Exec,
+  GH_NOT_STARTED,
+  systemClock,
+} from "@spi-code/core";
 import type { Readiness } from "@spi-code/tools";
 import type { z } from "zod";
 import type { HostRoutes, HostSend } from "../process/port.js";
@@ -598,25 +604,24 @@ export class SetupService {
 
   /** Probes a usable gh credential on change or an explicit check; otherwise uses the cached seat. */
   private async copilotRow(gh: ToolRow, force: boolean): Promise<ToolRow> {
-    if (signinUnchecked(gh)) {
-      return (
-        this.seat?.row ?? {
-          tool: "copilot",
-          state: "failed",
-          action: "attention",
-          reason: COPILOT_GH_UNCHECKED,
-        }
-      );
-    }
+    const known = (reason: string): ToolRow =>
+      this.seat?.row ?? { tool: "copilot", state: "failed", action: "attention", reason };
+    if (signinUnchecked(gh)) return known(COPILOT_GH_UNCHECKED);
     if (!GH_USABLE.has(gh.state)) {
       this.seat = undefined;
       return { tool: "copilot", state: "signed-out", action: "signin", reason: COPILOT_NEEDS_GH };
     }
-    const key = `${gh.state}:${await this.credential()}`;
+    const credential = await this.credential();
+    if (credential.startsWith(GH_NOT_STARTED)) return known(credential);
+    const key = `${gh.state}:${credential}`;
     if (!force && this.seat?.key === key) return this.seat.row;
     let row: ToolRow;
     try {
-      row = seatRow(await this.options.probeSeat());
+      const seat = await this.options.probeSeat();
+      if (seat.kind === "error" && seat.reason.startsWith(GH_NOT_STARTED)) {
+        return known(seat.reason);
+      }
+      row = seatRow(seat);
     } catch {
       row = { tool: "copilot", state: "failed", action: "attention", reason: SEAT_FAILED };
     }
@@ -624,11 +629,12 @@ export class SetupService {
     return row;
   }
 
-  /** A fingerprint of gh's active credential, so an account switch re-probes the seat. */
+  /** A fingerprint of gh's active credential, so an account switch re-probes the seat, or why gh did not start. */
   private async credential(): Promise<string> {
     const result = await this.options.exec.runText("gh", ["auth", "token", "--hostname", GH_HOST], {
       timeoutMs: PROBE_TIMEOUT_MS,
     });
+    if (!result.ok && result.error.startsWith(GH_NOT_STARTED)) return result.error;
     const token = result.ok ? result.data.trim() : "";
     return token ? createHash("sha256").update(token).digest("hex") : "none";
   }

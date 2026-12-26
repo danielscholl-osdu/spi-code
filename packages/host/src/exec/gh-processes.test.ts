@@ -1,0 +1,413 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, parse } from "node:path";
+import { PassThrough } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import type { ExecOptions } from "@spi-code/core";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { ghAuthToken } from "../env/shell-environment.js";
+import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
+import { HostExec, type HostExecLog } from "./host-exec.js";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, spawn: vi.fn(actual.spawn) };
+});
+
+const windows = process.platform === "win32";
+const PROCESS_WAIT = { timeout: 15_000 };
+const FULL = "gh did not start: 68 gh commands have not finished.";
+
+// Never the real gh: Node under gh's name, which runs this before it looks at its arguments.
+const REFRESH = `
+const fs = require("node:fs");
+const { dir, bytes } = JSON.parse(process.env.GH_FIXTURE);
+const mark = (name, text) => {
+  fs.writeFileSync(dir + "/part-" + process.pid, text);
+  fs.renameSync(dir + "/part-" + process.pid, dir + "/" + name + "-" + process.pid);
+};
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+mark("exchanged", JSON.stringify({ cwd: process.cwd(), debug: process.env.GH_DEBUG }));
+const end = Date.now() + 60000;
+while (!fs.existsSync(dir + "/go") && Date.now() < end) pause();
+const chunk = Buffer.alloc(65536, "x");
+for (let left = bytes; left > 0; ) {
+  try {
+    left -= fs.writeSync(1, chunk);
+  } catch (error) {
+    if (error.code !== "EAGAIN") throw error;
+    pause();
+  }
+}
+mark("stored", "");
+process.exit(0);
+`;
+
+let bin = "";
+beforeAll(async () => {
+  bin = await mkdtemp(join(tmpdir(), "spi-gh-bin-"));
+  await writeFile(join(bin, "refresh.cjs"), REFRESH);
+  if (windows) await copyFile(process.execPath, join(bin, "gh.exe"));
+  else await symlink(process.execPath, join(bin, "gh"));
+}, 60_000);
+afterAll(() => rm(bin, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
+
+const directories: string[] = [];
+const messages: GhProcessMessage[] = [];
+const active = () => messages.filter((m) => m.running).length * 2 - messages.length;
+beforeEach(() => onGhProcess((message) => messages.push(message)));
+afterEach(async () => {
+  vi.useRealTimers();
+  for (const dir of directories) await writeFile(join(dir, "go"), "");
+  await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
+  onGhProcess(undefined);
+  messages.length = 0;
+  vi.mocked(spawn).mockReset();
+  await Promise.all(
+    directories
+      .splice(0)
+      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })),
+  );
+});
+
+async function refreshing(bytes = 0) {
+  const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
+  directories.push(dir);
+  const env = {
+    GH_FIXTURE: JSON.stringify({ dir: dir.replaceAll("\\", "/"), bytes }),
+    NODE_OPTIONS: `--require "${join(bin, "refresh.cjs").replaceAll("\\", "/")}"`,
+    GH_DEBUG: "api",
+  };
+  const marked = async (name: string) =>
+    (await readdir(dir))
+      .filter((file) => file.startsWith(`${name}-`))
+      .map((file) => Number(file.slice(name.length + 1)));
+  // Polls on the real clock: vi.waitFor would move fake timers and fire the limit early.
+  const reach = async (name: string, count = 1) => {
+    const deadline = Date.now() + PROCESS_WAIT.timeout;
+    for (;;) {
+      const pids = await marked(name);
+      if (pids.length >= count) return pids;
+      if (Date.now() > deadline) throw new Error(`${pids.length} of ${count} ${name}.`);
+      await delay(20);
+    }
+  };
+  const logs: HostExecLog[] = [];
+  const options = {
+    appData: dir,
+    capturedPath: bin,
+    installer: { binDir: async () => undefined },
+    log: (entry: HostExecLog) => logs.push(entry),
+  };
+  const exec = new HostExec(options);
+  return {
+    dir,
+    env,
+    logs,
+    marked,
+    reach,
+    options,
+    read: (opts: ExecOptions = {}, args = ["api", "user"]) =>
+      exec.runText("gh", args, { ...opts, env: { ...env, ...opts.env } }),
+    token: (timeoutMs: number) => ghAuthToken({ ...process.env, ...env, PATH: bin }, { timeoutMs }),
+    go: () => writeFile(join(dir, "go"), ""),
+  };
+}
+
+it.each([
+  ["its limit passes", "Command timed out after 5000ms."],
+  ["it is cancelled", "Command aborted."],
+  ["its output callback throws", "Error: no more"],
+])("lets a refreshing gh store its sign-in when %s", async (why, error) => {
+  const gh = await refreshing(why.startsWith("its output") ? 1 : 0);
+  const controller = new AbortController();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = gh.read({
+    timeoutMs: 5000,
+    signal: controller.signal,
+    onOutput: () => {
+      throw new Error("no more");
+    },
+  });
+  const [pid] = await gh.reach("exchanged");
+  expect(JSON.parse(await readFile(join(gh.dir, `exchanged-${pid}`), "utf8"))).toEqual({
+    cwd: parse(process.execPath).root,
+    debug: "",
+  });
+  if (why === "its limit passes") await vi.advanceTimersByTimeAsync(5000);
+  else if (why === "it is cancelled") controller.abort();
+  else await gh.go();
+  expect(await read).toEqual({ ok: false, error, code: null });
+  await gh.go();
+  expect(await gh.reach("stored")).toEqual([pid]);
+});
+
+it("lets a refreshing gh auth token store its sign-in when its limit passes", async () => {
+  const gh = await refreshing();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const refused = expect(gh.token(5000)).rejects.toThrow("gh auth token timed out.");
+  const [pid] = await gh.reach("exchanged");
+  await vi.advanceTimersByTimeAsync(5000);
+  await refused;
+  await gh.go();
+  expect(await gh.reach("stored")).toEqual([pid]);
+});
+
+it("reads what a left gh still writes, so it stores, and gives it to nobody", async () => {
+  const gh = await refreshing(8 * 1024 * 1024);
+  const controller = new AbortController();
+  const onOutput = vi.fn();
+  const onExit = vi.fn();
+  const read = gh.read({ signal: controller.signal, onOutput, onExit });
+  await gh.reach("exchanged");
+  controller.abort();
+  const result = await read;
+  await gh.go();
+  await gh.reach("stored");
+  await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
+  expect(result).toEqual({ ok: false, error: "Command aborted.", code: null });
+  expect(onOutput).not.toHaveBeenCalled();
+  expect(onExit).not.toHaveBeenCalled();
+  expect(gh.logs).toHaveLength(1);
+});
+
+it("lets all 17 calls given up together store", async () => {
+  const gh = await refreshing();
+  const controller = new AbortController();
+  const reads = Array.from({ length: 17 }, () => gh.read({ signal: controller.signal }));
+  const pids = await gh.reach("exchanged", 17);
+  controller.abort();
+  for (const result of await Promise.all(reads)) expect(result.ok).toBe(false);
+  await gh.go();
+  expect((await gh.reach("stored", 17)).sort()).toEqual(pids.sort());
+});
+
+it.each([
+  ["auth", "login", "--web"],
+  ["pr", "merge", "1"],
+  ["workflow", "run", "x.yml"],
+  ["pr", "create", "--draft"],
+])("still ends gh %s %s, and reports it as one quit may end", async (...args) => {
+  const gh = await refreshing();
+  const controller = new AbortController();
+  const send = gh.read({ signal: controller.signal }, args);
+  const [pid] = await gh.reach("exchanged");
+  expect(messages).toMatchObject([{ pid, mayBeEnded: true, running: true }]);
+  controller.abort();
+  expect(await send).toMatchObject({ ok: false, error: "Command aborted." });
+  await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
+  await gh.go();
+  await delay(200);
+  expect(await gh.marked("stored")).toEqual([]);
+});
+
+it("reports a read from its start to its real end, whatever its caller does", async () => {
+  const gh = await refreshing();
+  const controller = new AbortController();
+  const before = Date.now();
+  const read = gh.read({ signal: controller.signal });
+  const [pid] = await gh.reach("exchanged");
+  controller.abort();
+  await read;
+  const started = messages[0]?.started ?? 0;
+  expect(messages).toEqual([
+    { type: "gh-process", pid, started, mayBeEnded: false, running: true },
+  ]);
+  expect(started).toBeGreaterThanOrEqual(before);
+  expect(started).toBeLessThanOrEqual(Date.now());
+  await gh.go();
+  await vi.waitFor(() => expect(messages[1]).toMatchObject({ pid, running: false }), PROCESS_WAIT);
+});
+
+it.each(["ends by itself after giving up", "is killed"])(
+  "lets a refreshing gh store its sign-in when the host %s",
+  async (how) => {
+    const gh = await refreshing();
+    const killed = how === "is killed";
+    const { log: _, installer: __, ...options } = gh.options;
+    const host = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import { readdirSync } from "node:fs";
+        const { HostExec } = await import(${JSON.stringify(new URL("../../dist/exec/host-exec.js", import.meta.url).href)});
+        const controller = new AbortController();
+        const exec = new HostExec({ ...${JSON.stringify(options)}, installer: { binDir: async () => undefined } });
+        const read = exec.runText("gh", ["api", "user"], { signal: controller.signal, env: ${JSON.stringify(gh.env)} });
+        const look = setInterval(() => {
+          if (${killed} || !readdirSync(${JSON.stringify(gh.dir)}).some((f) => f.startsWith("exchanged-"))) return;
+          clearInterval(look);
+          controller.abort();
+        }, 20);
+        process.stdout.write((await read).error);
+        `,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let said = "";
+    host.stdout?.on("data", (chunk) => {
+      said += chunk;
+    });
+    const ended = once(host, "exit");
+    const [pid] = await gh.reach("exchanged");
+    if (killed) host.kill("SIGKILL");
+    const [code] = await ended;
+    if (!killed) expect([code, said]).toEqual([0, "Command aborted."]);
+    expect(await gh.marked("stored")).toEqual([]);
+    await gh.go();
+    expect(await gh.reach("stored")).toEqual([pid]);
+  },
+);
+
+it.skipIf(windows)("runs at most 68 of 69 reads at once over both runners", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
+  directories.push(dir);
+  const path = join(dir, "bin");
+  await mkdir(path);
+  await writeFile(
+    join(path, "gh"),
+    `#!/bin/sh\n[ "$1" = --version ] && exit 0\n: > '${dir}/started-'$$\nexec /bin/sleep 60\n`,
+    { mode: 0o700 },
+  );
+  const exec = new HostExec({
+    appData: dir,
+    capturedPath: path,
+    installer: { binDir: async () => undefined },
+  });
+  const started = async () =>
+    (await readdir(dir)).flatMap((f) => (f.startsWith("started-") ? [Number(f.slice(8))] : []));
+  const reads = [
+    ...Array.from({ length: 40 }, () => exec.runText("gh", ["api", "user"])),
+    ...Array.from({ length: 28 }, () =>
+      ghAuthToken({ PATH: path }, { timeoutMs: 60_000 }).catch(() => {}),
+    ),
+  ];
+  try {
+    await vi.waitFor(async () => expect(await started()).toHaveLength(GH_LIMIT), PROCESS_WAIT);
+    const refused = { ok: false, error: FULL, code: null };
+    expect(await exec.runText("gh", ["api", "user"], { timeoutMs: 100 })).toEqual(refused);
+    await expect(ghAuthToken({ PATH: path }, { timeoutMs: 100 })).rejects.toThrow(FULL);
+    expect(await exec.runText("gh", ["--version"])).toMatchObject({ ok: true });
+    reads.push(exec.runText("gh", ["api", "user"]));
+    await delay(200);
+    const pids = await started();
+    expect(pids).toHaveLength(GH_LIMIT);
+    process.kill(pids[0] ?? 0, "SIGKILL");
+    await vi.waitFor(async () => expect(await started()).toHaveLength(69), PROCESS_WAIT);
+  } finally {
+    for (const { pid } of messages) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    await Promise.all(reads);
+  }
+});
+
+/** Children that end only when told to, so the count can be seen on every system. */
+async function heldChildren() {
+  const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
+  directories.push(dir);
+  const children: ChildProcess[] = [];
+  vi.mocked(spawn).mockImplementation(() => {
+    const child = Object.assign(new ChildProcess(), {
+      pid: 1_000_000 + children.length,
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      unref: () => {},
+    });
+    children.push(child);
+    return child as unknown as ReturnType<typeof spawn>;
+  });
+  const exec = new HostExec({
+    appData: dir,
+    capturedPath: "",
+    installer: { binDir: async () => undefined },
+  });
+  const read = (opts?: ExecOptions) => exec.runText("gh", ["api", "user"], opts);
+  const end = (child: ChildProcess | undefined, code = 0) => {
+    child?.emit("exit", code, null);
+    child?.emit("close", code, null);
+  };
+  const spawned = (count: number) =>
+    vi.waitFor(() => expect(children).toHaveLength(count), PROCESS_WAIT);
+  return { children, read, end, spawned };
+}
+
+it("counts the three siblings a failed read leaves running", async () => {
+  const { children, read, end, spawned } = await heldChildren();
+  const controller = new AbortController();
+  const four = Array.from({ length: 4 }, () => read({ signal: controller.signal }));
+  await spawned(4);
+  end(children[0], 1);
+  expect(await four[0]).toMatchObject({ ok: false, code: 1 });
+  controller.abort();
+  for (const result of await Promise.all(four.slice(1))) {
+    expect(result).toMatchObject({ ok: false, error: "Command aborted." });
+  }
+  const rest = Array.from({ length: GH_LIMIT - 3 }, () => read());
+  await spawned(GH_LIMIT + 1);
+  expect(await read({ timeoutMs: 50 })).toMatchObject({ ok: false, error: FULL });
+  expect(children).toHaveLength(GH_LIMIT + 1);
+  for (const child of children.slice(1)) end(child);
+  await Promise.all(rest);
+});
+
+it("gives a place to the first call still waiting, and spends the wait from its limit", async () => {
+  const { children, read, end, spawned } = await heldChildren();
+  const held = Array.from({ length: GH_LIMIT }, () => read());
+  await spawned(GH_LIMIT);
+  const controller = new AbortController();
+  const cancelled = read({ signal: controller.signal });
+  const late = read({ timeoutMs: 50 });
+  const next = read({ timeoutMs: 25_000 });
+  expect(await late).toEqual({ ok: false, error: FULL, code: null });
+  controller.abort();
+  expect(await cancelled).toEqual({ ok: false, error: "Command aborted.", code: null });
+  await delay(300);
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  end(children[0]);
+  await spawned(GH_LIMIT + 1);
+  const limits = timers.mock.calls.map(([, ms = 0]) => ms).filter((ms) => ms > 1000);
+  timers.mockRestore();
+  expect(limits).toHaveLength(1);
+  expect(limits[0]).toBeLessThanOrEqual(24_700);
+  end(children.at(-1));
+  expect(await next).toMatchObject({ ok: true });
+  for (const child of children.slice(1)) end(child);
+  await Promise.all(held);
+});
+
+it("gives a place back when gh cannot start", async () => {
+  const { options } = await refreshing();
+  const exec = new HostExec({ ...options, capturedPath: options.appData });
+  for (let i = 0; i <= GH_LIMIT; i++) {
+    const result = await exec.runText("gh", ["api", "a\0b"], { timeoutMs: 2000 });
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining("null bytes") });
+  }
+  const missing = await Promise.all(
+    Array.from({ length: GH_LIMIT + 1 }, () =>
+      exec.runText("gh", ["api", "user"], { timeoutMs: 20_000 }),
+    ),
+  );
+  for (const result of missing) {
+    expect(result).toEqual({ ok: false, error: "spawn gh ENOENT", code: null });
+  }
+});

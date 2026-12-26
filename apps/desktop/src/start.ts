@@ -30,7 +30,7 @@ import {
 import { clipboardHandler } from "./clipboard.js";
 import { externalLinkHandlers } from "./external-links.js";
 import { hostLaunch } from "./host-launch.js";
-import { QUIT_BUDGET_MS, stopHostTree } from "./host-tree.js";
+import { type GhProcess, QUIT_BUDGET_MS, stopHostTree } from "./host-tree.js";
 import { createInterruptNotifications } from "./interrupts.js";
 import { windowLeave, windowLeaveSignal } from "./leave.js";
 import {
@@ -82,6 +82,7 @@ export function createDesktop({
   let leaving: ReturnType<typeof windowLeave> | undefined;
   const spawnedHosts = new WeakSet<UtilityProcess>();
   const exitedHosts = new WeakSet<UtilityProcess>();
+  const hostGh = new WeakMap<UtilityProcess, Map<number, GhProcess>>();
   const managesPackages = process.platform === "win32" && windowsConfinementEnabled();
   const leaseWindow = { claimed: false };
   /** The first Windows stop's end: its tree's budget and the lease release's wait. */
@@ -227,12 +228,15 @@ export function createDesktop({
       async () => {
         // A failed quit's cleanup stops again; a host whose exit was confirmed needs no new capture.
         if (host && host === exitConfirmed) return;
-        await stopHostTree(pid, () =>
-          stopWithin(
-            stop,
-            kill,
-            gone && reported ? { gone, reported, carry, graceMs } : { graceMs },
-          ),
+        await stopHostTree(
+          pid,
+          () =>
+            stopWithin(
+              stop,
+              kill,
+              gone && reported ? { gone, reported, carry, graceMs } : { graceMs },
+            ),
+          { reported: host && hostGh.get(host) },
         );
         clearPackages();
         exitConfirmed = host;
@@ -261,7 +265,10 @@ export function createDesktop({
       process.kill(host.pid, "SIGKILL");
     };
     await stopHostAndReleaseLeases(
-      () => stopHostTree(host?.pid, () => stopWithin(stop, kill)),
+      () =>
+        stopHostTree(host?.pid, () => stopWithin(stop, kill), {
+          reported: host && hostGh.get(host),
+        }),
       storePath,
       undefined,
       { window: leaseWindow },
@@ -276,6 +283,16 @@ export function createDesktop({
       stdio: "pipe",
     });
     child = host;
+    const running = new Map<number, GhProcess>();
+    hostGh.set(host, running);
+    host.on(
+      "message",
+      (value: (GhProcess & { type?: string; pid: number; running: boolean }) | null) => {
+        if (value?.type !== "gh-process") return;
+        if (value.running) running.set(value.pid, value);
+        else running.delete(value.pid);
+      },
+    );
     if (phasesEnabled) {
       host.on("message", (value: unknown) => {
         if (

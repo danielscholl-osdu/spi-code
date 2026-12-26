@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { GITLAB_HOST } from "./config.js";
-import type { Exec, ExecOptions } from "./exec/index.js";
+import { type Exec, type ExecOptions, GH_NOT_STARTED } from "./exec/index.js";
 
 type Tool = "gh" | "glab";
 
@@ -38,6 +38,9 @@ async function ask(
   });
   if (result.ok) return { exit: result.exitCode ?? null, stdout: result.data, stderr: result.stderr ?? stderr };
   if (result.code === null && result.error === `spawn ${tool} ENOENT`) return { state: "missing" };
+  if (result.error.startsWith(GH_NOT_STARTED)) {
+    return unchecked(tool, result.error.slice(GH_NOT_STARTED.length).replace(/\.$/, ""));
+  }
   return unchecked(tool, /timed out/i.test(result.error) ? `${tool} timed out` : `${tool} did not finish`);
 }
 

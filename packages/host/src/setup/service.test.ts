@@ -1029,6 +1029,49 @@ it("re-reads on its interval, stops the sweep after an outside sign-out, and re-
   expect(states().at(-1)).toMatchObject({ watchReady: false });
 });
 
+it.each(["auth status", "auth token", "the seat's own auth token"])(
+  "keeps what it knew of gh and Copilot while gh cannot start for %s, and says why when it knew nothing",
+  async (which) => {
+    const full = "gh did not start: 68 gh commands have not finished.";
+    let refused = true;
+    const answers = fakeExec((cmd, args) => {
+      if (cmd !== "gh") return undefined;
+      return args[1] === "status" ? GH_STATUS_OK : args[1] === "token" ? "gho_first" : undefined;
+    });
+    const { service, states } = setup({
+      exec: {
+        ...answers,
+        runText: async (cmd, args, opts) =>
+          refused && cmd === "gh" && `${args[0]} ${args[1]}` === which
+            ? { ok: false, error: full, code: null }
+            : answers.runText(cmd, args, opts),
+      },
+      tools: async () => managedGh,
+      probeSeat: async () =>
+        refused && which.startsWith("the seat")
+          ? { kind: "error", reason: full }
+          : { kind: "seat-ok", models: ["auto"] },
+    });
+    const check = async () => {
+      const seen = states().length;
+      await service.routes["setup.check"]?.(checkRequest, () => {});
+      await vi.waitFor(() => expect(states().length).toBeGreaterThan(seen));
+      return states().at(-1);
+    };
+    const unread = await check();
+    expect(row(unread, "copilot")).toMatchObject({ state: "failed", action: "attention" });
+    expect(row(unread, which === "auth status" ? "gh" : "copilot")?.reason).toContain(
+      "68 gh commands have not finished.",
+    );
+    refused = false;
+    expect(row(await check(), "copilot")).toMatchObject({ state: "ready" });
+    refused = true;
+    const kept = await check();
+    expect(row(kept, "copilot")).toMatchObject({ state: "ready" });
+    expect(kept?.watchReady).toBe(true);
+  },
+);
+
 const named = (text: string, account: string) =>
   text.replace("account fixture", `account ${account}`);
 const ALICE = named(GH_STATUS_OK, "alice");

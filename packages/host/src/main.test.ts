@@ -674,11 +674,15 @@ it.skipIf(process.platform === "win32")(
     let connect: (event: HostConnection) => void = () => {};
     let receive: (event: { data: unknown }) => void = () => {};
     const sent: Message[] = [];
+    const told: unknown[] = [];
     const host = startHost({
       storePath: mocks.fakeStore,
       stub: false,
       smoke: false,
-      parentPort: { on: (_event, listener) => (connect = listener) },
+      parentPort: {
+        on: (_event, listener) => (connect = listener),
+        postMessage: (entry) => told.push(entry),
+      },
       env: { HOME: root },
       platform: process.platform,
       pid: 123,
@@ -743,6 +747,13 @@ it.skipIf(process.platform === "win32")(
       await expect(git.remoteUrl({ clone }, "origin")).rejects.toThrow("Clone is outside");
       await expect(runtime.listModelCatalog()).rejects.toThrow("Stopped before the client starts.");
       expect(tokens).toEqual(["gho_fixture"]);
+      expect(told).toContainEqual({
+        type: "gh-process",
+        pid: expect.any(Number),
+        started: expect.any(Number),
+        mayBeEnded: false,
+        running: true,
+      });
       expect(backend.capturedPath).toBe(captured);
 
       expect(await ghAfter("second-check")).toMatchObject({ version: "2.74.0" });

@@ -1479,7 +1479,7 @@ it.each([
                   log: vi.fn(),
                 }),
               {
-                capture: async () => [{ pid: 508, started: "started-508" }],
+                capture: async () => [{ pid: 508, started: "started-508", ppid: 48, gh: false }],
                 reap,
                 log: vi.fn(),
                 now: clock.now,
@@ -1501,6 +1501,7 @@ it.each([
       expect(reap).toHaveBeenCalledWith(
         expect.anything(),
         QUIT_BUDGET_MS - HOST_STOP_GRACE_MS - 300,
+        expect.any(Function),
       );
       expect(result.at).toBe(endsAt);
       expect(result.error).toMatchObject({ errcode: SQLITE_BUSY });
@@ -1531,7 +1532,7 @@ function hostTree(...runtimes: number[]) {
     live.delete(pid);
   });
   const capture = vi.fn(async (_pid: number) =>
-    runtimes.map((pid) => ({ pid, started: `started-${pid}` })),
+    runtimes.map((pid) => ({ pid, started: `started-${pid}`, ppid: 0, gh: false })),
   );
   const log = vi.fn();
   return {
@@ -1717,7 +1718,12 @@ function budgetedTree(elapsedMs: number) {
     async () => {
       clock = elapsedMs;
     },
-    { capture: async () => [{ pid: 508, started: "started-508" }], reap, log, now: () => clock },
+    {
+      capture: async () => [{ pid: 508, started: "started-508", ppid: 48, gh: false }],
+      reap,
+      log,
+      now: () => clock,
+    },
   );
   return { reap, log, stopping, clock: () => clock };
 }
@@ -1740,7 +1746,11 @@ it("states quit's worst case as its window, tree and lease release: 9 s on Windo
 it.each([1200, 7350])("keeps quit within 7.5 s when %i ms are already spent", async (elapsedMs) => {
   const tree = budgetedTree(elapsedMs);
   await tree.stopping;
-  expect(tree.reap).toHaveBeenCalledWith(expect.anything(), QUIT_BUDGET_MS - elapsedMs);
+  expect(tree.reap).toHaveBeenCalledWith(
+    expect.anything(),
+    QUIT_BUDGET_MS - elapsedMs,
+    expect.any(Function),
+  );
   expect(tree.clock()).toBeLessThanOrEqual(QUIT_BUDGET_MS);
 });
 
@@ -1798,7 +1808,7 @@ it("verifies and taskkills both descendants when the host exits late after its h
     {
       capture: async () => {
         clock = 2950;
-        return [...live].map(([pid, started]) => ({ pid, started }));
+        return [...live].map(([pid, started]) => ({ pid, started, ppid: 49, gh: false }));
       },
       reap: (targets, waitMs) =>
         reapProcesses(targets, {

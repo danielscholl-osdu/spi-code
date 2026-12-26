@@ -8,6 +8,7 @@ import {
   type CopilotClientOptions,
   type CreateSessionOptions,
 } from "@microsoft/copilot-sdk";
+import { GH_NOT_STARTED } from "@spi-code/core";
 import {
   buildAuthEnvironment,
   buildClientOptions,
@@ -142,11 +143,12 @@ export async function probeCopilotSeat(options: SeatProbeOptions): Promise<SeatR
       ? { kind: "seat-ok", models: models.map((model) => model.id) }
       : { kind: "no-seat", reason: "Copilot returned no entitled models." };
   } catch (error) {
-    timedOut = error instanceof ProbeTimeout;
     const reason = errorText(error, token);
+    timedOut = error instanceof ProbeTimeout;
+    const unread = timedOut || reason.startsWith(GH_NOT_STARTED);
     const sessionOrModels = phase === "session" || phase === "models";
     const kind =
-      !timedOut && (phase === "credential" || (sessionOrModels && signInPattern.test(reason)))
+      !unread && (phase === "credential" || (sessionOrModels && signInPattern.test(reason)))
         ? "sign-in"
         : sessionOrModels && !timedOut && noSeatPattern.test(reason)
           ? "no-seat"

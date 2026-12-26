@@ -491,34 +491,31 @@ describe.skipIf(process.platform === "win32")("gh auth token", () => {
     expect(inspect(error).includes(secret)).toBe(false);
   });
 
-  it("kills gh on timeout even if it ignores SIGTERM", async () => {
+  it("stops waiting for gh at its limit and lets it finish, since it may be storing a sign-in", async () => {
     const directory = await fixture();
     const pidFile = join(directory, "pid");
+    const go = join(directory, "go");
+    const stored = join(directory, "stored");
     await script(
       directory,
       "gh",
       [
-        "trap '' TERM",
         `printf '%s' "$$" > '${pidFile}'`,
         `printf '${secret}'`,
-        "while :; do :; done",
+        "tries=0",
+        `while [ ! -e '${go}' ] && [ $tries -lt 600 ]; do /bin/sleep 0.05; tries=$((tries + 1)); done`,
+        `printf '%s' "$$" > '${stored}'`,
       ].join("\n"),
     );
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const rejected = expect(
       ghAuthToken(toolEnvironment(directory), { timeoutMs: 150 }),
     ).rejects.toThrow("gh auth token timed out.");
-    let pid: number;
-    try {
-      pid = await waitForPid(pidFile);
-      process.kill(pid, "SIGTERM");
-      await delay(10);
-      process.kill(pid, 0);
-    } finally {
-      await vi.advanceTimersByTimeAsync(150);
-    }
+    const pid = await waitForPid(pidFile);
+    await vi.advanceTimersByTimeAsync(150);
     await rejected;
     vi.useRealTimers();
-    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), PROCESS_WAIT);
+    await writeFile(go, "");
+    expect(await waitForPid(stored)).toBe(pid);
   });
 });

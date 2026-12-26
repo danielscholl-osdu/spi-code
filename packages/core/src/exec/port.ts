@@ -3,6 +3,9 @@
 
 import { MIN_SECRET_LENGTH, REDACTED, redact } from "./redact.js";
 
+/** Starts the error of a gh that never ran, because the most the app runs at once had not finished. */
+export const GH_NOT_STARTED = "gh did not start: ";
+
 export type ExecResult<T> =
   | { ok: true; data: T; exitCode?: number | null; stderr?: string }
   | { ok: false; error: string; code: number | null };

@@ -24,6 +24,7 @@
 import { spawn } from "node:child_process";
 import { userInfo } from "node:os";
 import { basename } from "node:path";
+import { admitTool, leaveRunning } from "../exec/gh-processes.js";
 
 const pathStart = "__SPICODE_ENV_PATH_START__";
 const pathEnd = "__SPICODE_ENV_PATH_END__";
@@ -162,29 +163,31 @@ class CommandError extends Error {
   }
 }
 
-function commandOutput(
+async function commandOutput(
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   timeoutMs: number,
 ): Promise<string> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
-    return Promise.reject(new Error("Invalid command timeout."));
+    throw new Error("Invalid command timeout.");
   }
+  const tool = await admitTool(command, args, timeoutMs);
   return new Promise((resolve, reject) => {
-    const child = (() => {
+    const child = tool.spawn(() => {
       try {
         return spawn(command, args, {
-          env,
-          shell: false,
           detached: process.platform !== "win32",
+          ...tool.options,
+          env: { ...env, ...tool.env },
+          shell: false,
           stdio: ["ignore", "pipe", "ignore"],
         });
       } catch {
         // Node validation errors can include an environment value.
         throw new CommandError("failed");
       }
-    })();
+    });
     let output = "";
     let bytes = 0;
     let settled = false;
@@ -208,10 +211,11 @@ function commandOutput(
       settled = true;
       clearTimeout(timer);
       output = "";
-      terminate();
+      if (tool.leave) leaveRunning(child);
+      else terminate();
       reject(new CommandError(reason));
     };
-    const timer = setTimeout(() => fail("timeout"), timeoutMs);
+    const timer = setTimeout(() => fail("timeout"), tool.timeoutMs);
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       if (settled) return;
