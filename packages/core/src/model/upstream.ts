@@ -165,7 +165,15 @@ export interface UpstreamModel {
   stops: UpFork[];
   done: UpFork[];
   ordering: OrderRule[];
-  schedule: { upstream?: string; opens: string[]; updates: string[]; halts: string[] };
+  // What the next Sync Upstream run does, each fork at most once. A halt is `open` when its issue already is.
+  schedule: {
+    upstream?: string;
+    opens: string[];
+    updates: string[];
+    // Updates whose PR names no commit in the queue, so it may already hold them all.
+    unproved?: number;
+    halts: { service: string; open: boolean }[];
+  };
 }
 
 // A merge to main this recent is this round's; its main run is the merge's own within 15 minutes.
@@ -518,6 +526,17 @@ function forkOf(
   return fork;
 }
 
+// What the next Sync Upstream run does on a fork: it stops on an active cascade, not on a failed one.
+function nextSync(f: UpFork): "open" | "update" | "halt" | undefined {
+  if (f.behind === 0) return undefined;
+  if (f.halt?.open) return "halt";
+  if (f.syncBlocked || f.phase === "merged" || (f.cascadeRun && f.cascadeRun.status !== "completed")) return undefined;
+  if (f.halt) return "halt";
+  // The sync already running opens the PR.
+  if (f.behind === undefined || f.phase === "preparing" || syncSplit(f).next === 0) return undefined;
+  return f.syncPr ? "update" : "open";
+}
+
 // The first error without the file and position it names, so the same break in two forks matches.
 export function errorKey(error: string): string {
   return error
@@ -740,6 +759,7 @@ export function buildUpstream(input: {
     (f) => STARTED.has(f.phase) || f.phase === "stopped" || f.phase === "red" || f.phase === "done",
   );
   const inPlan = forks.filter((f) => WAITING.has(f.phase) || STARTED.has(f.phase));
+  const unproved = forks.filter((f) => nextSync(f) === "update" && f.syncPr?.holds === undefined).length;
   return {
     toolchains: radar ? toolchainCampaigns(radar) : [],
     mode: moving.length > 0 ? "flight" : inPlan.length > 0 ? "planning" : "quiet",
@@ -791,9 +811,10 @@ export function buildUpstream(input: {
     ordering,
     schedule: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
-      opens: forks.filter((f) => f.phase === "idle" && !f.syncBlocked).map((f) => f.service),
-      updates: forks.filter((f) => f.phase === "prepared").map((f) => f.service),
-      halts: forks.filter((f) => f.phase === "halted" && !f.halt?.open).map((f) => f.service),
+      ...(unproved ? { unproved } : {}),
+      opens: forks.filter((f) => nextSync(f) === "open").map((f) => f.service),
+      updates: forks.filter((f) => nextSync(f) === "update").map((f) => f.service),
+      halts: forks.filter((f) => nextSync(f) === "halt").map((f) => ({ service: f.service, open: !!f.halt?.open })),
     },
   };
 }

@@ -345,29 +345,29 @@ function planCard(u: UpstreamModel): UpstreamView["plan"] {
   };
 }
 
-/** What the next Sync Upstream run does with sync PRs already open. */
-export function updatesInPlace(n: number): string {
-  return `${plural(n, "prepared PR")} ${n === 1 ? "updates" : "update"} in place.`;
+/** What the next Sync Upstream run does with sync PRs already open, `unproved` of which may lack nothing. */
+export function updatesInPlace(n: number, unproved = 0): string {
+  if (n === 1) return `1 prepared PR ${unproved ? "may update" : "updates"} in place.`;
+  return `${unproved ? "Up to " : ""}${n} prepared PRs update in place.`;
 }
 
 function scheduleCard(u: UpstreamModel, now: Date, voice: Voice, context?: Pick<CoreContext, "timeStyle">): UpstreamView["schedule"] {
   const at = stamp(u.schedule.upstream, now, context);
   if (!at) return undefined;
-  const s = u.schedule;
-  const parts: string[] = [];
-  if (s.opens.length > 0) parts.push(`Sync Upstream opens ${plural(s.opens.length, "sync PR")}`);
-  if (s.halts.length > 0) {
-    parts.push(
-      `${parts.length > 0 ? "and " : "Sync Upstream opens "}a sync-failed issue on ${names(s.halts)}`,
-    );
-  }
-  const text =
-    parts.length > 0
-      ? `${parts.join(" ")}. They wait for you; ${voice.name} adopts them into the plan.${s.updates.length > 0 ? ` ${updatesInPlace(s.updates.length)}` : ""}`
-      : s.updates.length > 0
-        ? `Sync Upstream updates ${plural(s.updates.length, "prepared PR")} in place.`
-        : "Sync Upstream has nothing queued.";
-  return { title: `At ${at} if you do nothing`, text };
+  const { opens, updates, unproved, halts } = u.schedule;
+  const failing = halts.filter(({ open }) => !open).map(({ service }) => service);
+  const opened = [
+    ...(opens.length ? [plural(opens.length, "sync PR")] : []),
+    ...(failing.length ? [`a sync-failed issue on ${names(failing)}`] : []),
+  ].join(" and ");
+  const text = [
+    ...(opened ? [`Sync Upstream opens ${opened}. They wait for you; ${voice.name} adopts them into the plan.`] : []),
+    ...(updates.length ? [updatesInPlace(updates.length, unproved)] : []),
+  ];
+  if (!text.length && !(u.unread && u.unread === u.forks.length))
+    text.push("Sync Upstream has nothing new to open or update.");
+  if (u.unread) text.push(`${plural(u.unread, "fork")} unread.`);
+  return { title: `At ${at} if you do nothing`, text: text.join(" ") };
 }
 
 function planningWords(u: UpstreamModel): { headline: string; pilot: string; sub: string } {

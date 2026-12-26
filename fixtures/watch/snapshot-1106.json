@@ -2097,7 +2097,7 @@
           },
           {
             "label": "Watch",
-            "text": "Upstream sync at 2026-11-07T00:00:00.000Z opens 7 PRs (partition halts instead) that share these lanes. 3 prepared PRs update in place. The 2026-11-07T08:00:00.000Z template sync opens nothing: every fork already has a PR or the change."
+            "text": "Upstream sync at 2026-11-07T00:00:00.000Z opens 7 PRs (partition halts instead) that share these lanes. 1 prepared PR updates in place. The 2026-11-07T08:00:00.000Z template sync opens nothing: every fork already has a PR or the change."
           },
           {
             "label": "Reaches",
@@ -3945,7 +3945,7 @@
       },
       "schedule": {
         "title": "At 2026-11-07T00:00:00.000Z if you do nothing",
-        "text": "Sync Upstream opens 7 sync PRs and a sync-failed issue on partition. They wait for you; SPI Code adopts them into the plan. 3 prepared PRs update in place."
+        "text": "Sync Upstream opens 7 sync PRs and a sync-failed issue on partition. They wait for you; SPI Code adopts them into the plan. 1 prepared PR updates in place."
       },
       "next": {
         "title": "Prepare schema, file and workflow early",
@@ -9742,7 +9742,7 @@
               },
               {
                 "label": "Watch",
-                "text": "Upstream sync at 2026-11-07T00:00:00.000Z opens 7 PRs (partition halts instead) that share these lanes. 3 prepared PRs update in place. The 2026-11-07T08:00:00.000Z template sync opens nothing: every fork already has a PR or the change."
+                "text": "Upstream sync at 2026-11-07T00:00:00.000Z opens 7 PRs (partition halts instead) that share these lanes. 1 prepared PR updates in place. The 2026-11-07T08:00:00.000Z template sync opens nothing: every fork already has a PR or the change."
               },
               {
                 "label": "Reaches",

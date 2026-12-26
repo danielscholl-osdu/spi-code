@@ -251,7 +251,7 @@ export function buildModel(
         })()
       : {}),
     radar,
-    upstream: upstream.schedule,
+    upstream,
     borrows,
     ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
     ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),

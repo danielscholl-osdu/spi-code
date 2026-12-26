@@ -124,11 +124,6 @@ export function planText(r: RolloutModel): string {
   return parts.join(" · ");
 }
 
-// Whether the next upstream sync does anything a rollout should know about.
-export function upstreamSays(r: RolloutModel): boolean {
-  return r.schedule.upstreamForks > 0 || !!r.schedule.upstreamUpdates || r.schedule.upstreamHalts.length > 0;
-}
-
 // "12 PRs", "up to 12 PRs" or "no PR", and the forks that halt instead.
 export function upstreamPrs(r: RolloutModel): string {
   const s = r.schedule;
@@ -144,10 +139,14 @@ export function upstreamPrs(r: RolloutModel): string {
 export function watchText(r: RolloutModel, now: Date, context?: Pick<CoreContext, "timeStyle">): string {
   const out: string[] = [];
   const up = stamp(r.schedule.upstream, now, context);
-  if (up && upstreamSays(r)) {
-    out.push(
-      `Upstream sync at ${up} opens ${upstreamPrs(r)}${r.borrows && r.schedule.upstreamForks > 0 ? " that share these lanes" : ""}.${r.schedule.upstreamUpdates ? ` ${updatesInPlace(r.schedule.upstreamUpdates)}` : ""}`,
-    );
+  const { upstreamForks: opens, upstreamUpdates: updates = 0, upstreamUnproved = 0, upstreamHalts, upstreamUnread = 0 } = r.schedule;
+  const known = opens > 0 || updates > 0 || upstreamHalts.length > 0;
+  const unread = upstreamUnread ? `${plural(upstreamUnread, "fork")} unread.` : "";
+  if (up && !known && upstreamUnread === r.forks.length) out.push(`Upstream sync at ${up}: ${unread}`);
+  else if (up && (known || unread)) {
+    out.push(`Upstream sync at ${up} opens ${upstreamPrs(r)}${r.borrows && opens > 0 ? " that share these lanes" : ""}.`);
+    if (updates) out.push(updatesInPlace(updates, upstreamUnproved));
+    if (unread) out.push(unread);
   }
   const tmpl = stamp(r.schedule.template, now, context);
   if (tmpl) {
