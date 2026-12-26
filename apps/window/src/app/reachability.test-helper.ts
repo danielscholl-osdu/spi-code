@@ -2427,15 +2427,24 @@ export function coverage(
 ) {
   const all = leaves(snapshot);
   const pointers = new Set(cases.filter(({ derived }) => !derived).map(({ pointer }) => pointer));
+  const rowsAt = new Map<string, Reach[]>();
+  for (const row of cases) {
+    const rows = rowsAt.get(row.pointer);
+    if (rows) rows.push(row);
+    else rowsAt.set(row.pointer, [row]);
+  }
+  /** Each pattern's exemptions, in the order they are named: the first that applies wins. */
+  const naming = new Map<string, [string, Exemption][]>();
+  for (const [name, exemption] of Object.entries(exemptions))
+    for (const pattern of exemption.patterns)
+      naming.set(pattern, [...(naming.get(pattern) ?? []), [name, exemption]]);
   const used = new Set<string>();
   const drawn: string[] = [];
   const uncovered = all
     .filter(({ pointer, pattern, value }) => {
-      const name = Object.entries(exemptions).find(
-        ([, exemption]) =>
-          exemption.patterns.includes(pattern) &&
-          (exemption.when?.(value, { pointer, snapshot }) ?? true),
-      )?.[0];
+      const name = naming
+        .get(pattern)
+        ?.find(([, exemption]) => exemption.when?.(value, { pointer, snapshot }) ?? true)?.[0];
       if (pointers.has(pointer)) {
         if (name) drawn.push(`${name} ${pointer}`);
         return false;
@@ -2446,7 +2455,7 @@ export function coverage(
     .map(({ pointer }) => pointer);
   const values = new Map(all.map(({ pointer, value }) => [pointer, String(value)]));
   const partial = [...pointers].flatMap((pointer) => {
-    const rows = cases.filter((row) => row.pointer === pointer);
+    const rows = rowsAt.get(pointer) ?? [];
     if (!rows.every(({ partial }) => partial)) return [];
     const parts = new Set(
       rows.map(({ value, partial }) => `${value}|${partial?.tail}|${partial?.reason}`),

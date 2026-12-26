@@ -1267,6 +1267,9 @@ it("says only what the planner does, over every small uncapped and capped plan",
   const now = new Date("2026-12-20T14:00:00Z");
   const at = (min: number) => new Date(now.getTime() + min * 60_000).toISOString();
   const target = { sha: "target", at: at(-3_000), label: "v2" };
+  const opened = at(-60);
+  const mergedAt = at(-40);
+  const settledAt = at(-25);
   const cell = { text: "", tone: "idle" };
   const borrow = (deploys: boolean) => ({
     pr: deploys,
@@ -1275,8 +1278,13 @@ it("says only what the planner does, over every small uncapped and capped plan",
     proved: { pr: true, merge: true, run: true },
   });
   const fork = (service: string, deploys: boolean, through: boolean) => {
-    const merged = { at: at(-40), number: 31, url: `https://x/${service}/31`, sha: `m-${service}` };
-    const settle = { state: "settled", how: "green", at: at(-25) };
+    const merged = {
+      at: mergedAt,
+      number: 31,
+      url: `https://x/${service}/31`,
+      sha: `m-${service}`,
+    };
+    const settle = { state: "settled", how: "green", at: settledAt };
     return {
       service,
       repo: `o/${service}`,
@@ -1309,7 +1317,7 @@ it("says only what the planner does, over every small uncapped and capped plan",
                 title: "Sync Template",
                 head: "template-sync/rollout",
                 base: "main",
-                createdAt: at(-60),
+                createdAt: opened,
               },
             ]
           : [],
