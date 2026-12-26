@@ -13,6 +13,7 @@ import {
 } from "./host-tree.js";
 import type { ExecResult } from "./smoke-listeners.js";
 
+const POWERSHELL_START_MS = 60_000;
 const powershell = String.raw`WindowsPowerShell\v1.0\powershell.exe`;
 const system32PowerShell = String.raw`D:\WinNT\System32\WindowsPowerShell\v1.0\powershell.exe`;
 const system32Taskkill = String.raw`D:\WinNT\System32\taskkill.exe`;
@@ -146,7 +147,8 @@ it.runIf(process.platform === "win32")(
           `[pscustomobject]@{ ProcessId = ${pid}; ParentProcessId = ${ppid}; CreationDate = ${at(time)} }`,
       )
       .join(", ")})`;
-    const exec = vi.fn((file: string, args: readonly string[], timeout: number) =>
+    // A loaded runner can take over 10 s to start its first PowerShell; the capture's limit has its own test.
+    const exec = vi.fn((file: string, args: readonly string[], _limit: number) =>
       execText(
         file,
         [
@@ -156,29 +158,24 @@ it.runIf(process.platform === "win32")(
             synthetic,
           ),
         ],
-        timeout,
+        POWERSHELL_START_MS,
       ),
     );
-    await expect(
-      captureDescendants(10, { platform: "win32", exec, timeoutMs: 15_000 }),
-    ).resolves.toEqual([
+    await expect(captureDescendants(10, { platform: "win32", exec })).resolves.toEqual([
       { pid: 20, started: fileTime("2026-11-06T01:00:01Z") },
       { pid: 30, started: fileTime("2026-11-06T01:00:02Z") },
     ]);
-    const executions = exec.mock.calls as unknown as [string, string[]][];
-    expect(executions.length).toBeGreaterThanOrEqual(1);
-    expect(executions.length).toBeLessThanOrEqual(3);
-    const first = executions[0];
-    if (!first) throw new Error("Windows capture did not execute");
-    const [file, args] = first;
-    const retries = executions.slice(1);
-    const script = args.at(-1) ?? "";
-    expect(
-      retries.every(([retryFile, retryArgs]) => retryFile === file && retryArgs.at(-1) === script),
-    ).toBe(true);
-    expect(script.match(/Get-CimInstance Win32_Process/g)).toHaveLength(1);
+    expect(exec).toHaveBeenCalledOnce();
+    expect(exec.mock.calls[0]?.[1].at(-1)?.match(/Get-CimInstance Win32_Process/g)).toHaveLength(1);
   },
+  POWERSHELL_START_MS + 15_000,
 );
+
+it("kills a command that outlives its time limit", async () => {
+  await expect(
+    execText(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], 300),
+  ).rejects.toMatchObject({ killed: true, signal: "SIGTERM" });
+});
 
 it("gives a Windows capture the measured 3 s and refuses one that overruns it", async () => {
   let clock = 0;

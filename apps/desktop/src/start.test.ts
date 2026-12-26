@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import * as contracts from "@spi-code/contracts";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
+import * as hostPackage from "@spi-code/host";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseAst } from "vitest/node";
 
@@ -119,6 +121,9 @@ beforeEach(() => {
   const current = harness();
   electron.current = current;
   vi.doMock("electron", () => current);
+  // Each test gets a fresh desktop, not a fresh copy of the packages under it.
+  vi.doMock("@spi-code/contracts", () => contracts);
+  vi.doMock("@spi-code/host", () => hostPackage);
   vi.doMock("./host-tree.js", async (original) => ({
     ...(await original<typeof import("./host-tree.js")>()),
     stopHostTree: ((pid, stop) =>
@@ -773,8 +778,9 @@ it.each([
         | undefined;
       if (!crashed) throw new Error("No host was forked");
       crashed.emit("exit", 1);
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await vi.advanceTimersByTimeAsync(700);
     });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { createDesktop } = await import("./start.js");
     const onError = vi.fn();
     const desktop = createDesktop({ smoke: false, proof: false, onError });

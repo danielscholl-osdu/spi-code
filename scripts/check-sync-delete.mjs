@@ -49,7 +49,7 @@ export const allowed = {
     [
       ["apps/desktop/src/lifecycle.test.ts", 5],
       ["apps/desktop/src/smoke-runtime-report.test.ts", 1],
-      ["apps/desktop/src/supervisor.test.ts", 3],
+      ["apps/desktop/src/supervisor.test.ts", 2],
       ["packages/host/src/inspect/resolve.test.ts", 1],
       ["packages/host/src/main-store.test.ts", 1],
       ["packages/host/src/main.test.ts", 1],
