@@ -762,7 +762,7 @@ describe("what a page claims stands on its own reads", () => {
       [],
       {
         cells: [],
-        rows: ["gate2:legal", `${ALERT} held`, `Security not read · ${AT}`],
+        rows: ["gate2:legal", `${ALERT} held`, `Dependabot alerts not read · ${AT}`],
         chips: ["0", "1+"],
         mark: "1 warning",
         gaps: ["security"],

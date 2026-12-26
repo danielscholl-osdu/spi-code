@@ -109,8 +109,8 @@ function alertGroup({ model, line, alerts }: ViewInput, queued: QueueItem): Word
     queued.id === `security:${group.source}:${group.name.toLowerCase()}` &&
     group.owner !== "upstream" && group.reach === "shipped" && group.severity === "critical");
   const url = own.length === 1 && own[0]?.count === 1 ? own[0].url : undefined;
-  const dependency = alerts?.dependabot?.find((alert) => alert.url === url);
-  const code = alerts?.code?.find((alert) => alert.url === url);
+  const dependency = alerts.dependabot?.find((alert) => alert.url === url);
+  const code = alerts.code?.find((alert) => alert.url === url);
   const rule = dependency?.advisory ?? code?.rule;
   const path = dependency?.manifest ?? code?.path;
   const items = [

@@ -121,9 +121,11 @@ function severityWords(alerts: readonly SecurityAlert[], short: boolean): Securi
   return [];
 }
 
-function missedWords(repository: SecurityRepository): string {
-  const missed = (["dependabot", "code"] as const).filter((list) => !repository.read[list]);
-  return missed.map((list) => LIST_WORDS[list]).join(" and ");
+/** The repository's lists not read, and the ones read in part, each by name. */
+function missedWords({ read, part }: SecurityRepository) {
+  const named = (missed: (list: SecurityList) => boolean) =>
+    (["dependabot", "code"] as const).filter(missed).map((list) => LIST_WORDS[list]).join(" and ");
+  return { part: named((list) => part[list]), unread: named((list) => !read[list] && !part[list]) };
 }
 
 function moreWords(rules: readonly SecurityRepoRule[], short: boolean): SecurityWords {
@@ -150,9 +152,12 @@ function topWords(rules: readonly SecurityRepoRule[], read: boolean): SecurityWo
 }
 
 function unreadLine(input: SecurityInput, repository: SecurityRepository): SecurityWords {
-  const entry = input.unread.find((u) => u.repository === repository.name);
-  const words = `${capital(missedWords(repository))} alerts not read this sweep`;
-  return [entry?.retained ? `${words}; counted from an earlier read.` : `${words}.`];
+  const retained = input.unread.some((u) => u.repository === repository.name && u.retained);
+  const { part, unread } = missedWords(repository);
+  return [[
+    ...(part ? [`${capital(part)} alerts read in part this sweep.`] : []),
+    ...(unread ? [`${capital(unread)} alerts not read this sweep${retained ? "; counted from an earlier read" : ""}.`] : []),
+  ].join(" ")];
 }
 
 function rowOf(input: SecurityInput, repository: SecurityRepository, lane: SecurityLaneId): SecurityRepoRow {
@@ -173,7 +178,8 @@ function rowOf(input: SecurityInput, repository: SecurityRepository, lane: Secur
     .map(({ rule }) => rule);
   const of = (list: SecurityList) => mine.filter((a) => a.list === list).length;
   const total = count(mine.length, !read);
-  const missed = read ? "" : `${missedWords(repository)} not read`;
+  const { part, unread } = missedWords(repository);
+  const missed = [...(part ? [`${part} read in part`] : []), ...(unread ? [`${unread} not read`] : [])].join(", ");
   const split = severityWords(here, !read);
   return {
     repository: repository.name,

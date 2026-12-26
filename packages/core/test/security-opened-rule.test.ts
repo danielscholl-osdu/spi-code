@@ -13,6 +13,7 @@ import type { SecurityRuleHead } from "../src/security/by-rule";
 import { classify } from "../src/security/classify";
 import type { SecuritySource } from "../src/security/index";
 import { securityOpenedRule } from "../src/security/opened-rule";
+import { withAlertSources } from "./harness";
 import { type SecurityCase, securityCase, sweep1116Source } from "./security-cases";
 
 const CSRF = "spi:code:CodeQL:java/spring-disabled-csrf-protection";
@@ -171,7 +172,7 @@ describe("an opened rule over the 16 Nov sweep", () => {
       );
     const unpatched = {
       ...source,
-      facts: { ...source.facts, security: { ...source.facts.security, data } },
+      facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
     };
     const lines = opened(unpatched, DATABIND).where;
     expect(lines.map(({ needs }) => needs[0])).toEqual([
@@ -192,7 +193,7 @@ describe("an opened rule over the 16 Nov sweep", () => {
         });
       const moved = {
         ...source,
-        facts: { ...source.facts, security: { ...source.facts.security, data } },
+        facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
       };
       return opened(moved, CSRF).facts.find(({ label }) => label === "Open since")?.words;
     };
@@ -318,7 +319,10 @@ describe("an opened rule's help and CWE", () => {
           ? (parseCodeAlert({ ...fact, ...raw }) as CodeAlertFact)
           : fact,
       );
-    return { ...source, facts: { ...source.facts, security: { ...source.facts.security, data } } };
+    return {
+      ...source,
+      facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
+    };
   }
   const HELP =
     "Disabling CSRF protection makes the application vulnerable to a cross-site request forgery attack.";
@@ -411,7 +415,7 @@ describe("an opened rule's CWE across its alerts", () => {
       });
     const both = {
       ...source,
-      facts: { ...source.facts, security: { ...source.facts.security, data } },
+      facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
     };
     expect(opened(both, CSRF).cwe).toBe("CWE-79, CWE-116");
   });
@@ -437,7 +441,7 @@ describe("what an opened rule says is as the scanner wrote it", () => {
       });
     const mixed = {
       ...source,
-      facts: { ...source.facts, security: { ...source.facts.security, data } },
+      facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
     };
     const what = opened(mixed, CSRF).facts.find(({ label }) => label === "What it is");
     expect(what).toEqual({ label: "What it is", words: [help] });
@@ -519,7 +523,7 @@ describe("what an opened rule says is as the scanner wrote it", () => {
     }
     const moved = {
       ...source,
-      facts: { ...source.facts, security: { ...source.facts.security, data } },
+      facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
     };
     const key = classify(moved).alerts.find(({ code }) => code?.rule === SYNTHETIC)?.key;
     if (!key) throw new Error("No alert carries the synthetic rule");

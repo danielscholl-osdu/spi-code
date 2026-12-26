@@ -19,7 +19,7 @@ import type {
 import { prVerdict } from "./checks.js";
 import { parseFilter } from "./filter.js";
 import { forkOwned } from "./radar.js";
-import { alertLists, type OpenReads, openListRead } from "./read-freshness.js";
+import { alertLists, openAlerts, type OpenReads, openListRead } from "./read-freshness.js";
 import { type IssueKind, issueKind, outsider, prKind } from "./work.js";
 
 // Who fixes a file: the program, the template that syncs it, or the upstream project.
@@ -542,7 +542,10 @@ export function buildRepos(input: {
   const lists = (repo: string): Pick<RowInput, "alerts" | "reads"> => {
     const alerts = alertLists(repo, input.facts, input.now);
     const open = (list: "pulls" | "issues") => openListRead(repo, list, input.facts, input.now).kind;
-    return { alerts: alerts.rows, reads: { ...alerts.reads, pulls: open("pulls"), issues: open("issues") } };
+    return {
+      alerts: openAlerts(alerts),
+      reads: { dependabot: alerts.dependabot.read, code: alerts.code.read, pulls: open("pulls"), issues: open("issues") },
+    };
   };
   const program = (repo: string, name: string): RepoRow =>
     buildRow({

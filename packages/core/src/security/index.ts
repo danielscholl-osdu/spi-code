@@ -63,11 +63,10 @@ export function securityPane(source: SecuritySource): SecurityPane {
       tests: tally(classified.alerts.filter((alert) => alert.lane === "tests")),
     },
   };
-  const read = classified.repositories.some(({ read: lists }) => lists.dependabot || lists.code);
   const by = (list: "dependabot" | "code") =>
     count(classified.alerts.filter((alert) => alert.list === list).length, unreadList(input, list));
   return {
-    read,
+    read: classified.current,
     repositories: classified.repositories.map(({ name, program, url, read: lists }) => {
       const mine = classified.alerts.filter((alert) => alert.repository === name);
       const short = !(lists.dependabot && lists.code);
@@ -85,8 +84,8 @@ export function securityPane(source: SecuritySource): SecurityPane {
       dependabot: by("dependabot"),
       code: by("code"),
     },
-    page: read ? securityPage(input) : { ...EMPTY_PAGE, ...securityUnreadPage(input) },
+    page: input.current ? securityPage(input) : { ...EMPTY_PAGE, ...securityUnreadPage(input) },
     views: VIEWS,
-    lanes: LANES.map((id) => (read ? lane(input, id) : { id, ...input.totals[id], ...EMPTY_LANE })),
+    lanes: LANES.map((id) => (input.current ? lane(input, id) : { id, ...input.totals[id], ...EMPTY_LANE })),
   };
 }

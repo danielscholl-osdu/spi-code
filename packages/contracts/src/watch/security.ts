@@ -16,23 +16,16 @@ export * from "./security/top.js";
 export * from "./security/words.js";
 
 /**
- * A repository whose lists were not all read this sweep.
- *
- * | The list this sweep                         | Its alerts         | Read |
- * |---------------------------------------------|--------------------|------|
- * | absent: hidden, 403 or 404, or never read   | none counted       | no   |
- * | retained from an earlier sweep: read failed | counted (retained) | no   |
- * | read and empty                              | zero               | yes  |
- *
- * Any unread list makes every lane total and the page's totals at least.
+ * A repository's lists not read whole this sweep: one read in part has an entry apart from one not read.
+ * "Not read" in design/spi-code-security.md has every state. Any entry makes every total at least.
  */
 export const SecurityUnreadSchema = z.strictObject({
   repository: z.string(),
-  /** The one list not read; absent when neither was, so the repository is named alone. */
+  /** The one list this entry is for; absent when it is for both, so the repository is named alone. */
   list: SecurityListSchema.optional(),
   /** Alerts from an earlier read are counted. */
   retained: z.boolean(),
-  /** When the alerts counted were read. */
+  /** When the lists were last read, if they were not read now and have one time. */
   at: ObservedAtSchema.optional(),
   record: ReadRecordSchema.optional(),
 });
@@ -51,7 +44,7 @@ const LANE_ORDER = SecurityLaneIdSchema.options;
 
 export const SecurityPaneSchema = z
   .strictObject({
-    /** False when no list was read this sweep; the sections are then empty. */
+    /** False when no list was read whole and none read in part gave an alert; the sections are then empty. */
     read: z.boolean(),
     /** Every repository on the page: the forks, then the program repositories. */
     repositories: z.array(

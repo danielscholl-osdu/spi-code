@@ -16,6 +16,7 @@ import type { ReadRecord } from "../src/evidence";
 import type { PrFact, RepoAlerts, RunFact } from "../src/facts";
 import { workflowEvidence } from "../src/inspect/item-evidence";
 import { groupUrl } from "../src/inspect/repo";
+import { withAlertSources } from "./harness";
 import {
   sweep1116Context as context,
   SWEEP_1116_NOW as now,
@@ -1260,37 +1261,32 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
   });
 
   test("High alerts carry only an exact split of two fully read lanes", () => {
-    const security = Object.keys(facts.security.data ?? {}).map((repo) => ({
-      source: repo,
-      object: "security",
-      observedAt: now.toISOString(),
-      completeness: { kind: "complete" as const },
-    }));
+    const whole = withAlertSources(structuredClone(facts));
     const exact = todaySummary({
       model,
-      facts,
+      facts: whole,
       items,
       lines,
       since,
       now,
       context,
-      reads: { security },
     }).causes.rows.find(({ kind }) => kind === "alert");
     expect(exact).toMatchObject({
       headline: "High alerts",
       split: { spi: 30, upstream: 109 },
     });
-    const [firstRead] = security;
-    if (!firstRead) throw new Error("security read");
+    const failed = structuredClone(whole);
+    const [first] = Object.values(failed.securitySources ?? {});
+    if (!first) throw new Error("security read");
+    first.code.read = { ...first.code.read, failure: "offline" };
     const partial = todaySummary({
       model,
-      facts,
+      facts: failed,
       items,
       lines,
       since,
       now,
       context,
-      reads: { security: [{ ...firstRead, failure: "offline" }] },
     }).causes.rows.find(({ kind }) => kind === "alert");
     expect(partial).not.toHaveProperty("split");
     const mismatchModel = structuredClone(model);
@@ -1304,13 +1300,12 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     shipped.reach = "tests";
     const mismatch = todaySummary({
       model: mismatchModel,
-      facts,
+      facts: whole,
       items,
       lines,
       since,
       now,
       context,
-      reads: { security },
     }).causes.rows.find(({ kind }) => kind === "alert");
     expect(mismatch).not.toHaveProperty("split");
   });

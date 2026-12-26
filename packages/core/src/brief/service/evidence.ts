@@ -6,6 +6,7 @@ import type { AreaName, Facts } from "../../facts.js";
 import type { ReadRecord } from "../../evidence/index.js";
 import type { Model } from "../../model/index.js";
 import type { LineModel } from "../../model/lines.js";
+import { alertLists, readNow } from "../../model/read-freshness.js";
 import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { templateReads } from "../../readings/engineering.js";
 import type { SweepReads } from "../../sweep/index.js";
@@ -17,16 +18,16 @@ import { readOf } from "../read-of.js";
 import { forkRequests } from "./requests.js";
 
 /** What a held row was kept from; "record" is the repository's, older than its own fresh lists. */
-export type HeldSource = "pulls" | "issues" | "record" | "runs" | "security" | "radar" | "template";
+export type HeldSource = "pulls" | "issues" | "record" | "runs" | "security" | "dependabot" | "code" | "radar" | "template";
 
 type Sources = Readonly<Record<"pulls" | "runs" | "upstream", boolean>>;
-type EvidenceInput = { model: Model; facts: Facts; reads: SweepReads };
+type EvidenceInput = { model: Model; facts: Facts; reads: SweepReads; now: Date };
 
 const STANDS_ON: Partial<Record<ItemKind, readonly HeldSource[]>> = Object.freeze({
   main: ["runs"], "sync-run": ["runs"], cascade: ["runs"], "template-run": ["runs"],
   "cascade-missed": ["pulls", "runs"], "lane-deploy": ["pulls"],
   halt: ["issues"], conflict: ["issues"], labels: ["issues"],
-  security: ["security"], radar: ["radar"], rollout: ["template"],
+  radar: ["radar"], rollout: ["template"],
 });
 
 export const failedRead = (reads: SweepReads, area: AreaName, source: string) =>
@@ -35,10 +36,10 @@ export const failedRead = (reads: SweepReads, area: AreaName, source: string) =>
   ) ?? false;
 
 /** What one fork's page may claim: each claim's own reads, down to the list a row is drawn from. */
-export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineModel, sources: Sources) {
+export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: LineModel, sources: Sources) {
   const { id, repo } = line.fork;
   const github = facts.github.data?.repos[repo];
-  const alerts = facts.security.data?.[repo];
+  const alerts = alertLists(repo, facts, now, reads);
   const { lists, pulls, issues } = listReads(facts, reads, repo);
   const failed = (area: AreaName) => failedRead(reads, area, repo);
   const past = !lists || pastRead(facts, lists);
@@ -60,7 +61,7 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     environment: !!facts.lifecycle.data && !facts.lifecycle.error,
     approvals: !!facts.approvals.data && !facts.approvals.error && !failed("approvals"),
     checks: !!facts.details.data && !facts.details.error,
-    security: !facts.security.error && !!alerts?.dependabot && !!alerts.code,
+    security: alerts.dependabot.read === "complete" && alerts.code.read === "complete",
     issues: issuesWhole,
   });
   const compared = templateReads("template", reads.template, [{ repo }]);
@@ -71,7 +72,6 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     runs: runs === "read",
     "merged pull requests": sources.pulls || !history,
     template: fork.template && !compared.failed && !compared.cut && covered,
-    security: fork.security && !failed("security"),
     issues: (listed ? listed.total === listed.rows.length : issuesWhole) && issues.read,
   };
   const record = history ? "merged pull requests" : issuesOnly ? "issues" : "pull requests";
@@ -83,6 +83,8 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     record: { read: false, word: record, at: at("github", repo) },
     runs: { read: runs !== "not read", word: "runs", at: at("runs", repo) },
     security: { read: !facts.security.error && !failed("security"), word: "security", at: at("security", repo) },
+    dependabot: { read: readNow(alerts.dependabot.read), word: "Dependabot alerts", at: alerts.dependabot.at },
+    code: { read: readNow(alerts.code.read), word: "code scanning alerts", at: alerts.code.at },
     radar: {
       read: sources.upstream && !facts.radar.error, word: sources.upstream ? "upstream radar" : "upstream",
       at: sources.upstream ? facts.radar.at : at("upstream", line.fork.upstream),
@@ -105,7 +107,7 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     const item = model.queue.items.find((item) => item.id === itemId);
     const kind = item?.kind ?? (member ? undefined : "rollout");
     const url = member?.subject ?? member?.primary?.url ?? "";
-    const own = kind && STANDS_ON[kind];
+    const own = kind === "security" ? [itemId.startsWith("security:code:") ? "code" : "dependabot"] as const : kind && STANDS_ON[kind];
     const object = new RegExp(`^https://github\\.com/${repo}/(pull|issues)/\\d+$`, "i").exec(url)?.[1];
     const stands = own ?? (object === "pull" ? ["pulls"] as const : object ? ["issues"] as const : []);
     const claim = item?.kind === "radar" ? item : kind === "gate1"
@@ -129,6 +131,8 @@ export function forkEvidence({ model, facts, reads }: EvidenceInput, line: LineM
     template: page.template,
     approvals: page.approvals,
     issues: issues.read,
+    /** Its alert lists, each by its own read. */
+    alerts,
     held,
     heldFrom,
     requests,

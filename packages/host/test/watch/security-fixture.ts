@@ -18,6 +18,7 @@ import {
   type RepoAlerts,
   securityPane,
 } from "@spi-code/core";
+import { alertSources } from "./snapshot-fixture.js";
 
 type List = keyof RepoAlerts;
 interface Case {
@@ -95,22 +96,26 @@ export function securitySweep(
   for (const alerts of Object.values(data)) if (alerts.code) alerts.code = alerts.code.map(scanned);
   const failing = (repo: string) =>
     spec.failed ?? (spec.retained?.includes(repo) ? "HTTP 502: Bad Gateway" : undefined);
+  const read = (repo: string) => {
+    const failure = failing(repo);
+    return {
+      observedAt: now.toISOString(),
+      ...(failure ? { failure, retainedFrom: at } : {}),
+    };
+  };
   const security: ReadRecord[] =
     name === "1116"
       ? []
-      : Object.keys(data).map((repo) => {
-          const failure = failing(repo);
-          return {
-            source: repo,
-            object: "security",
-            observedAt: now.toISOString(),
-            completeness: { kind: "complete" },
-            ...(failure ? { failure, retainedFrom: at } : {}),
-          };
-        });
+      : Object.keys(data).map((repo) => ({
+          source: repo,
+          object: "security",
+          completeness: { kind: "complete" },
+          ...read(repo),
+        }));
   const facts: Facts = {
     ...base,
     security: { ...base.security, data, ...(spec.failed ? { error: spec.failed } : {}) },
+    securitySources: alertSources(data, read),
   };
   const { rollout } = parseRollout(readFileSync(core("rib-59d6895/rollout.json"), "utf8"));
   const context = createContext({

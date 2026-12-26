@@ -33,29 +33,36 @@ A block gets its own block when it holds at least 4% of the longest bar's alerts
 
 ## Not read
 
-A list is one scanner's alerts in one repository. The sweep reads both lists of a repository at once and writes one read record for it.
+A list is one scanner's alerts in one repository. Each list has its own read, judged as it stood when the saved sweep ended, whatever became of the repository's other list. Only a list read whole proves there are no more alerts.
 
 | The list this sweep | Its alerts | Read |
 |---|---|---|
-| Absent: hidden, 403 or 404, or never read | None counted | No |
-| Retained from an earlier sweep because this read failed | Counted | No |
-| Read and empty | Zero | Yes |
+| Read whole, with alerts or empty | The new ones; the older ones go | Yes |
+| Read in part: some alerts could not be read, or a later page failed with nothing older kept | Those read, counted as this sweep's | In part |
+| A later page failed with older alerts kept beside the new | Both, counted from an earlier read | No |
+| Failed, with alerts kept from an earlier read | Those kept, counted from an earlier read | No |
+| Failed, with an empty list or nothing kept | None counted | No |
+| Read last more than two of its intervals ago | The last ones, counted from an earlier read | No |
+| Hidden or off: GitHub says so in a 403 or 404 it is known to give | None counted; the older ones go | No |
+| Saved before each list had its own read | The repository's older alerts, counted from an earlier read | No |
 
-The banner names a repository and its list when one list was not read, and the repository alone when its whole read failed. When no list was read at all (before the first security read, or every read failed) the page shows its title, "Security not read." and the banner naming each list not read, with no counts and no bars.
+A rate limit, or a 403 or 404 with any other message, is a failure. A repository no longer in the fleet is left out.
+
+The banner names a repository and its list when one list was not read, and the repository alone when neither was. A list read in part counts as not read there and says "(read in part)"; beside a list that was not read at all, each is named on its own. A repository named alone carries a time only when both its lists have the same one. When no list was read whole and none read in part gave an alert (before the first security read, or every read failed) the page shows its title, "Security not read." and the banner naming each list not read, with no counts and no bars. When lists read in part gave the only alerts, the page shows them with ≥.
 
 ≥ sits only on a number an unread list could change. A count is a number with that mark beside it, never a string with ≥ in it.
 
 | Number | Carries ≥ when |
 |---|---|
-| A bar's total and its high count, and the headline's counts | Any list was not read |
-| The totals line's total | Any list was not read |
-| The totals line's Dependabot or code scanning count | A list of that scanner was not read |
-| A rule's total, its fork count, its file count and its age | A list it draws on (Dependabot for a package, code scanning for a rule) was not read somewhere |
-| The grouped block's count | Any list was not read |
-| A repository's count from a list that was read | Never |
-| A repository's counts in By repository | That repository's list was not read; its top rules then say they are from the lists read |
+| A bar's total and its high count, and the headline's counts | Any list was not read whole |
+| The totals line's total | Any list was not read whole |
+| The totals line's Dependabot or code scanning count | A list of that scanner was not read whole |
+| A rule's total, its fork count, its file count and its age | A list it draws on (Dependabot for a package, code scanning for a rule) was not read whole somewhere |
+| The grouped block's count | Any list was not read whole |
+| A repository's count from a list read whole | Never |
+| A repository's counts in By repository | That repository's list was not read whole; its top rules then say they are from the lists read |
 
-The line under the strip names the repository that holds most of a rule only when every list the rule draws on was read. The line of repositories with nothing counts only repositories whose lists were all read.
+The line under the strip names the repository that holds most of a rule only when every list the rule draws on was read whole. The line of repositories with nothing counts only repositories whose lists were all read whole.
 
 ## Rulings
 

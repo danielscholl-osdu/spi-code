@@ -5,6 +5,7 @@ import type { SecurityCount, SecurityPane, SecurityWords } from "@spi-code/contr
 import { describe, expect, it } from "vitest";
 import { classify } from "../src/security/classify";
 import { type SecuritySource, securityPane } from "../src/security/index";
+import { withAlertSources } from "./harness";
 import { type SecurityCase, securityCase, sweep1116Source } from "./security-cases";
 
 const text = (words: SecurityWords) =>
@@ -25,7 +26,10 @@ function codeUnread(): SecuritySource {
   const source = sweep1116Source();
   const data = structuredClone(source.facts.security.data ?? {});
   delete data["Azure/osdu-spi-workflow"]?.code;
-  return { ...source, facts: { ...source.facts, security: { ...source.facts.security, data } } };
+  return {
+    ...source,
+    facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
+  };
 }
 
 const SOURCES: Record<"1116" | SecurityCase | "code unread", () => SecuritySource> = {
@@ -87,7 +91,10 @@ describe("the top of the Security page over the 16 Nov sweep", () => {
       const data = structuredClone(source.facts.security.data ?? {});
       for (const alerts of Object.values(data))
         alerts.code = alerts.code?.filter(({ url }) => !gone.has(url));
-      const facts = { ...source.facts, security: { ...source.facts.security, data } };
+      const facts = withAlertSources({
+        ...source.facts,
+        security: { ...source.facts.security, data },
+      });
       expect(text(securityPane({ ...source, facts }).page.headline)).toBe(said);
     },
   );
@@ -285,7 +292,7 @@ describe("a lane with nothing", () => {
     }
     const p = securityPane({
       ...source,
-      facts: { ...source.facts, security: { ...source.facts.security, data } },
+      facts: withAlertSources({ ...source.facts, security: { ...source.facts.security, data } }),
     });
     expect(p.lanes.map((l) => l.figure.empty)).toEqual([
       ["Nothing open in the lists read"],

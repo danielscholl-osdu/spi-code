@@ -66,10 +66,12 @@ function headlineWords(input: SecurityInput): SecurityWords {
 }
 
 function unreadNames(input: SecurityInput, retained: boolean): SecurityWords {
+  const part = ({ repository, list = "dependabot" }: SecurityInput["unread"][number]) =>
+    input.repositories.some(({ name, part }) => name === repository && part[list]);
   return input.unread.flatMap((entry, i): SecurityWords => [
     ...(i > 0 ? [", "] : []),
     entry.list ? `${LIST_WORDS[entry.list]} in ${entry.repository}` : entry.repository,
-    ...(retained && entry.retained ? [" (counted from an earlier read)"] : []),
+    ...(part(entry) ? [" (read in part)"] : retained && entry.retained ? [" (counted from an earlier read)"] : []),
   ]);
 }
 
@@ -79,7 +81,7 @@ function bannerWords(input: SecurityInput, end = ". Counts marked ≥ may be hig
   return [count(lists, false), ` ${word(lists, "list")} not read: `, ...unreadNames(input, true), end];
 }
 
-/** No list was read this sweep: the page says so and names each list, with no counts. */
+/** No list gave an alert or proved none this sweep: the page says so and names each list, with no counts. */
 export function securityUnreadPage(input: SecurityInput): Pick<SecurityPage, "headline" | "banner"> {
   return { headline: [...SECURITY_NOT_READ], banner: bannerWords(input, ".") };
 }
