@@ -14,7 +14,6 @@ import { inspectItem } from "../src/inspect/item";
 import { buildModel, type Model } from "../src/model/index";
 import { heldText, overdue, usualText } from "../src/model/stack";
 import { environmentReading } from "../src/readings/environment";
-import { deepFreeze } from "./deep-freeze";
 import { settled } from "./flow-states";
 import { FIXTURE_NOW, fixtureFacts } from "./harness";
 
@@ -98,14 +97,6 @@ function lifecycle(facts: Facts) {
   return facts.lifecycle.data;
 }
 
-/** Puts a changed copy of the newest refresh in front of the others. */
-function prependRefresh(facts: Facts, change: Partial<LifecycleRun>) {
-  const runs = lifecycle(facts);
-  const [refresh] = runs.refresh;
-  if (!refresh) throw new Error("fixture has a refresh");
-  runs.refresh = [{ ...refresh, ...change }, ...runs.refresh];
-}
-
 /** A settled environment, with the resets given; undefined leaves them unread. */
 function withResets(resets: LifecycleRun[] | undefined): Facts {
   const facts = settled(fixtureFacts());
@@ -115,13 +106,14 @@ function withResets(resets: LifecycleRun[] | undefined): Facts {
 }
 
 function project(facts: Facts, context = app) {
-  const model = buildModel(deepFreeze(facts), NOW, {}, context);
+  const model = buildModel(facts, NOW, {}, context);
   const briefing = buildBriefing(model, { state: "clear", problems: [] }, NOW, context);
   const items = [...briefing.focus, ...briefing.rest];
   return { model, briefing, items, env: briefing.environment };
 }
 
-function today({ model, items, env }: ReturnType<typeof project>) {
+function today(facts: Facts) {
+  const { model, items, env } = project(facts);
   const lines = todayLines(model, items, NOW, app);
   const fleet = todayFleet([], env, undefined, { rows: [] } as never, lines, {
     upstream: [],
@@ -184,8 +176,7 @@ describe("a reset in flight", () => {
     ["tearing down", runningReset(), "teardown", "teardown \u203a spi down"],
   ])("%s, it is the run in flight and the gates refuse", (_, run, job, where) => {
     const facts = withResets([run]);
-    const projected = project(facts);
-    const { model, briefing, env } = projected;
+    const { model, briefing, env } = project(facts);
     const { stack } = model;
     expect(stack.inflight?.run.kind).toBe("reset");
     expect(stack.inflight?.current).toBe(job);
@@ -210,7 +201,7 @@ describe("a reset in flight", () => {
       sub: expect.stringMatching(job ? `^reset running · at ${job}` : "^reset running"),
     });
     expect(headline(model, facts)).toMatch(/ is in maintenance while a reset runs\.$/);
-    const { lines, fleet } = today(projected);
+    const { lines, fleet } = today(facts);
     expect(environmentLines(lines)).toEqual([]);
     expect(fleet.environment.state).toBe("maintenance");
     expect(fleet.environment).not.toHaveProperty("resetsNotRead");
@@ -223,12 +214,18 @@ describe("a reset in flight", () => {
       reason: "Reset at teardown",
     });
     const facts = withResets([runningReset()]);
-    prependRefresh(facts, {
-      createdAt: at(-200),
-      updatedAt: at(-100),
-      conclusion: "failure",
-      jobs: [job("refresh", -190, -100, [["Quiesce (set maintenance)", "success", -180, -170]])],
-    });
+    const [refresh] = lifecycle(facts).refresh;
+    if (!refresh) throw new Error("fixture has a refresh");
+    lifecycle(facts).refresh = [
+      {
+        ...refresh,
+        createdAt: at(-200),
+        updatedAt: at(-100),
+        conclusion: "failure",
+        jobs: [job("refresh", -190, -100, [["Quiesce (set maintenance)", "success", -180, -170]])],
+      },
+      ...lifecycle(facts).refresh,
+    ];
     const { model, env } = project(facts);
     expect(model.stack.maintenance.run?.kind).toBe("refresh");
     expect(env.status?.reason).toBe("Reset at teardown");
@@ -251,12 +248,9 @@ describe("a reset in flight", () => {
     const { model, env } = project(facts);
     expect(model.stack.inflight?.run.kind).toBe(kind);
     if (kind === "reset") expect(env.status?.reason).toBe("Reset at teardown");
-    const queued = structuredClone(facts);
-    lifecycle(queued).reset = [reset(undefined, { status: "queued" })];
+    lifecycle(facts).reset = [reset(undefined, { status: "queued" })];
     if (status === "queued")
-      expect(project(queued).model.stack.inflight?.run.kind).toBe(
-        seconds > 0 ? "upgrade" : "reset",
-      );
+      expect(project(facts).model.stack.inflight?.run.kind).toBe(seconds > 0 ? "upgrade" : "reset");
   });
 
   test.each([
@@ -326,12 +320,11 @@ describe("a reset in flight", () => {
           conclusion: "failure",
         }),
       ]);
-    const projected = project(failed());
-    const { items, env } = projected;
+    const { items, env } = project(failed());
     expect(env.status).not.toHaveProperty("reason");
     const where = "teardown › spi down";
     const step = `Fix the cause in ${where}, then re-dispatch Reset.`;
-    const { lines } = today(projected);
+    const { lines } = today(failed());
     const line = lines.find(({ members }) => members.some(({ id }) => id === "stack:maintenance"));
     expect(line).toMatchObject({
       section: "blocked",
@@ -360,19 +353,24 @@ describe("a reset in flight", () => {
 /** The refresh that set maintenance is green by its conclusion, so no stopped attempt explains the hold. */
 function stuck(resets: LifecycleRun[] | undefined): Facts {
   const facts = withResets(resets);
-  prependRefresh(facts, {
-    createdAt: at(0),
-    updatedAt: at(120),
-    conclusion: "success",
-    jobs: [job("refresh", 10, 120, [["Quiesce (set maintenance)", "success", 20, 30]])],
-  });
+  const [refresh] = lifecycle(facts).refresh;
+  if (!refresh) throw new Error("fixture has a refresh");
+  lifecycle(facts).refresh = [
+    {
+      ...refresh,
+      createdAt: at(0),
+      updatedAt: at(120),
+      conclusion: "success",
+      jobs: [job("refresh", 10, 120, [["Quiesce (set maintenance)", "success", 20, 30]])],
+    },
+    ...lifecycle(facts).refresh,
+  ];
   return facts;
 }
 
 describe("maintenance with nothing running", () => {
   test("Today says what it means, with the hold's age and no time in its words", () => {
-    const projected = project(stuck([]));
-    const { lines, fleet } = today(projected);
+    const { lines, fleet } = today(stuck([]));
     const line = lines.find(({ members }) => members.some(({ id }) => id === "stack:maintenance"));
     expect(line).toMatchObject({
       section: "blocked",
@@ -384,7 +382,7 @@ describe("maintenance with nothing running", () => {
     });
     expect(line?.members[0]?.since).toBe(at(0));
     expect(fleet.environment).not.toHaveProperty("resetsNotRead");
-    const { items, env } = projected;
+    const { items, env } = project(stuck([]));
     const item = items.find(({ id }) => id === "stack:maintenance");
     expect(item?.next).toBe(
       "Re-dispatch the Refresh, Upgrade or Reset that left it in maintenance.",
@@ -396,11 +394,10 @@ describe("maintenance with nothing running", () => {
 
   test("with resets not read it files nothing and claims no run is absent", () => {
     const facts = stuck(undefined);
-    const projected = project(facts);
-    const { model, briefing, env } = projected;
+    const { model, briefing, env } = project(facts);
     expect(model.stack.maintenance.state).toBe("set");
     expect(maintenanceItem(model)).toBeUndefined();
-    const { lines, fleet } = today(projected);
+    const { lines, fleet } = today(facts);
     expect(environmentLines(lines)).toEqual([]);
     expect(fleet.environment).toMatchObject({ state: "maintenance", resetsNotRead: true });
     expect(headline(model, facts)).toMatch(/ in maintenance for 12\u00a0min\.$/);
@@ -419,13 +416,19 @@ describe("maintenance with nothing running", () => {
 /** A refresh that ended as given, after the newest green run, without setting maintenance. */
 function refreshEnded(resets: LifecycleRun[] | undefined, conclusion: string): Facts {
   const facts = withResets(resets);
-  prependRefresh(facts, {
-    createdAt: at(0),
-    updatedAt: at(120),
-    status: "completed",
-    conclusion,
-    jobs: [job("refresh", 10, 120, [["Wait for Flux", conclusion, 20, 30]])],
-  });
+  const [refresh] = lifecycle(facts).refresh;
+  if (!refresh) throw new Error("fixture has a refresh");
+  lifecycle(facts).refresh = [
+    {
+      ...refresh,
+      createdAt: at(0),
+      updatedAt: at(120),
+      status: "completed",
+      conclusion,
+      jobs: [job("refresh", 10, 120, [["Wait for Flux", conclusion, 20, 30]])],
+    },
+    ...lifecycle(facts).refresh,
+  ];
   return facts;
 }
 
@@ -455,8 +458,7 @@ describe("resets not read", () => {
     ["a cancelled refresh", () => refreshEnded(undefined, "cancelled")],
   ])("%s is not proven ready: unknown, with the resets as the gap", (_, build) => {
     const facts = build();
-    const projected = project(facts);
-    const { model, env } = projected;
+    const { model, env } = project(facts);
     expect(model.stack.deployable).toEqual({ state: "unknown", reason: "resets not read" });
     expect(model.queue.items.filter(({ kind }) => kind === "stack")).toEqual([]);
     expect(env.headline).toBe("Readiness is unknown; resets not read.");
@@ -465,22 +467,21 @@ describe("resets not read", () => {
       sub: expect.stringMatching(/^readiness unread/),
     });
     expect(headline(model, facts)).toMatch(/: resets not read, so readiness is unclear\.$/);
-    const { lines, fleet } = today(projected);
+    const { lines, fleet } = today(facts);
     expect(environmentLines(lines)).toEqual([]);
     expect(fleet.environment).toMatchObject({ state: "unread", resetsNotRead: true });
     expect(heldText(model.stack)).toBe("resets not read");
   });
 
   test("a refresh that failed stays a known failure, and Blocked", () => {
-    const projected = project(refreshEnded(undefined, "failure"));
-    const { model } = projected;
+    const facts = refreshEnded(undefined, "failure");
+    const { model } = project(facts);
     expect(model.stack.deployable).toEqual(
       project(refreshEnded([], "failure")).model.stack.deployable,
     );
     expect(model.queue.items.filter(({ kind }) => kind === "stack")).toHaveLength(1);
-    const { lines, fleet } = today(projected);
-    expect(environmentLines(lines)).toMatchObject([{ section: "blocked" }]);
-    expect(fleet.environment).not.toHaveProperty("resetsNotRead");
+    expect(environmentLines(today(facts).lines)).toMatchObject([{ section: "blocked" }]);
+    expect(today(facts).fleet.environment).not.toHaveProperty("resetsNotRead");
     expect(heldText(model.stack)).toBe("resets not read");
   });
 
@@ -499,7 +500,12 @@ describe("resets not read", () => {
 
   test("a run known to be in flight keeps its own reason", () => {
     const facts = withResets(undefined);
-    prependRefresh(facts, { status: "in_progress", createdAt: at(0), jobs: [] });
+    const [refresh] = lifecycle(facts).refresh;
+    if (!refresh) throw new Error("fixture has a refresh");
+    lifecycle(facts).refresh = [
+      { ...refresh, status: "in_progress", createdAt: at(0), jobs: [] },
+      ...lifecycle(facts).refresh,
+    ];
     const { stack } = project(facts).model;
     expect(stack.deployable).toEqual({ state: "no", reason: "env-refresh in flight" });
     expect(heldText(stack)).toBe("env-refresh in flight");
@@ -553,8 +559,7 @@ function failedThen(
 }
 
 function failedItem(facts: Facts) {
-  const projected = project(facts);
-  const { model, items, env } = projected;
+  const { model, items, env } = project(facts);
   const item = items.find(({ id }) => id === "stack:900");
   const queued = model.queue.items.find(({ id }) => id === "stack:900");
   return {
@@ -564,7 +569,7 @@ function failedItem(facts: Facts) {
     queued,
     inspected: queued && inspectItem(model, queued, NOW, app),
     attention: item && attentionOf(item, model, { now: NOW, leadTimeMs: LEAD_TIME_MS }).attention,
-    rows: environmentLines(today(projected).lines),
+    rows: environmentLines(today(facts).lines),
   };
 }
 
@@ -760,12 +765,12 @@ describe("a failed refresh while a run is in flight", () => {
   ])(
     "%s proves nothing: it stays the operator's, with no re-dispatch advice",
     (_, words, build) => {
-      const projected = project(build());
-      const { model, items } = projected;
+      const { model } = project(build());
       const queued = model.queue.items.find(({ kind }) => kind === "stack");
+      const { items } = project(build());
       const item = items.find(({ id }) => id === queued?.id);
       const inspected = queued && inspectItem(model, queued, NOW, app);
-      const rows = environmentLines(today(projected).lines);
+      const rows = environmentLines(today(build()).lines);
       expect(queued?.text).toContain(words);
       expect(rows).toMatchObject([{ section: "blocked", members: [{ id: queued?.id }] }]);
       expect(rows[0]?.members[0]?.steps).toEqual(["Wait for the run in flight."]);
@@ -823,12 +828,11 @@ const clearedReset = (
   });
 
 function recovery(facts: Facts) {
-  const projected = project(facts);
-  const { model, items } = projected;
+  const { model, items } = project(facts);
   return {
     stack: model.stack,
     item: items.find(({ id }) => id === "stack:900"),
-    rows: environmentLines(today(projected).lines),
+    rows: environmentLines(today(facts).lines),
   };
 }
 
