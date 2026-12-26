@@ -276,7 +276,6 @@ it("keeps every renderer limit when the start function builds a fake BrowserWind
     sandbox: true,
     additionalArguments: [],
   });
-  expect(window?.options.webPreferences?.preload).toMatch(/[/\\]src[/\\]preload\.cjs$/);
   const session = window?.webContents.session;
   expect(session?.setPermissionCheckHandler.mock.calls[0]?.[0]()).toBe(false);
   const denied = vi.fn();

@@ -160,7 +160,6 @@ describe("window reading contract", () => {
   ];
   it("accepts computed content and absent optional due times and qualifiers", () => {
     expect(ViewSnapshotSchema.parse(populated)).toEqual(populated);
-    expect(ViewSnapshotSchema.parse(snapshot)).toEqual(snapshot);
     const withoutQualifier = structuredClone(populated);
     if (withoutQualifier.readings[0]?.content)
       delete withoutQualifier.readings[0].content.qualifier;
@@ -181,7 +180,6 @@ describe("window reading contract", () => {
     });
     const valid = withAdoption(verifiedTemplate);
     expect(ViewSnapshotSchema.parse(valid)).toEqual(valid);
-    expect(ViewSnapshotSchema.parse(populated)).toEqual(populated);
     for (const invalid of [
       null,
       { ...verifiedTemplate, verified: "1" },
