@@ -289,7 +289,8 @@ function squares(item) {
         KEY.indexOf(a.state) - KEY.indexOf(b.state) ||
         Date.parse(a.closed ?? 0) - Date.parse(b.closed ?? 0),
     );
-  if (own.length > SQUARES) return h("div", { class: "parts tall" }, parts(item.counts).childNodes);
+  if (own.length > SQUARES)
+    return h("div", { class: "parts tall" }, [...parts(item.counts).childNodes]);
   return h(
     "div",
     { class: "strip" },
@@ -1379,8 +1380,9 @@ drawer.addEventListener("close", () => {
   trail.length = 0;
 });
 drawer.addEventListener("click", (event) => {
-  if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left)
-    drawer.close();
+  const outside = event.target === drawer && event.clientX < drawer.getBoundingClientRect().left;
+  // A link to the page already behind the drawer changes no hash, so nothing else would close it.
+  if (outside || event.target.closest("a")) drawer.close();
 });
 
 // ---------- find
@@ -1392,6 +1394,7 @@ function search() {
   hits.hidden = !words.length;
   if (!words.length) return;
   const open = (item) => !["landed", "closed"].includes(item.state);
+  const isCode = (item) => item.code.toLowerCase() === words[0];
   const found = [
     ...data.epics.map((item) => ({ ...item, isEpic: true })),
     ...Object.values(data.beads),
@@ -1401,11 +1404,7 @@ function search() {
         `${item.id} ${item.code} ${item.title} ${item.labels?.join(" ") ?? ""}`.toLowerCase();
       return words.every((word) => text.includes(word));
     })
-    .sort(
-      (a, b) =>
-        Number(b.code === words[0]) - Number(a.code === words[0]) ||
-        Number(open(b)) - Number(open(a)),
-    )
+    .sort((a, b) => Number(isCode(b)) - Number(isCode(a)) || Number(open(b)) - Number(open(a)))
     .slice(0, 14);
   const pick = (item) => {
     find.value = "";
