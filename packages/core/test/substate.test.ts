@@ -79,18 +79,20 @@ describe("typed station substates", () => {
       return stationSubstateOf(station, line, facts);
     }
 
-    test("a lane keeps deploying despite a pending PR review or draft", () => {
-      const service = "schema";
-      const facts = upstreamFacts();
-      const pr = facts.github.data?.repos[`Azure/osdu-spi-${service}`]?.prs.find((pr) =>
-        pendingChecks(pr).some((check) => check.workflow === "Validation"),
-      );
-      if (!pr) throw new Error("Missing recorded Validation PR");
-      pr.reviewDecision = "REVIEW_REQUIRED";
-      expect(lane(facts, service)).toBe("in-progress");
-      pr.draft = true;
-      expect(lane(facts, service)).toBe("in-progress");
-    });
+    test.each(["file", "schema", "partition"])(
+      "%s keeps deploying despite a pending PR review or draft",
+      (service) => {
+        const facts = upstreamFacts();
+        const pr = facts.github.data?.repos[`Azure/osdu-spi-${service}`]?.prs.find((pr) =>
+          pendingChecks(pr).some((check) => check.workflow === "Validation"),
+        );
+        if (!pr) throw new Error("Missing recorded Validation PR");
+        pr.reviewDecision = "REVIEW_REQUIRED";
+        expect(lane(facts, service)).toBe("in-progress");
+        pr.draft = true;
+        expect(lane(facts, service)).toBe("in-progress");
+      },
+    );
 
     test("a lane waits for Validation approval, not PR review", () => {
       const facts = upstreamFacts();
@@ -120,29 +122,31 @@ describe("typed station substates", () => {
       return pr;
     }
 
-    test("a lane stops on a failed check or a merge conflict while Validation still runs", () => {
-      const service = "schema";
-      const facts = upstreamFacts();
-      const pr = validating(facts, service);
-      expect(lane(facts, service)).toBe("in-progress");
+    test.each(["file", "schema", "partition"])(
+      "%s stops on a failed check or a merge conflict while Validation still runs",
+      (service) => {
+        const facts = upstreamFacts();
+        const pr = validating(facts, service);
+        expect(lane(facts, service)).toBe("in-progress");
 
-      const check = pendingChecks(pr).find((check) => check.workflow === "Validation");
-      if (!check) throw new Error("Missing recorded Validation check");
-      pr.checks.push({
-        ...check,
-        name: "Code Quality",
-        workflow: "Build",
-        status: "COMPLETED",
-        conclusion: "FAILURE",
-      });
-      expect(lane(facts, service)).toBe("stopped");
-      check.status = "WAITING";
-      expect(lane(facts, service)).toBe("stopped");
+        const check = pendingChecks(pr).find((check) => check.workflow === "Validation");
+        if (!check) throw new Error("Missing recorded Validation check");
+        pr.checks.push({
+          ...check,
+          name: "Code Quality",
+          workflow: "Build",
+          status: "COMPLETED",
+          conclusion: "FAILURE",
+        });
+        expect(lane(facts, service)).toBe("stopped");
+        check.status = "WAITING";
+        expect(lane(facts, service)).toBe("stopped");
 
-      const conflicted = upstreamFacts();
-      validating(conflicted, service).mergeState = "DIRTY";
-      expect(lane(conflicted, service)).toBe("stopped");
-    });
+        const conflicted = upstreamFacts();
+        validating(conflicted, service).mergeState = "DIRTY";
+        expect(lane(conflicted, service)).toBe("stopped");
+      },
+    );
   });
 
   test("queued upstream work waits for the daily sync, not for a person", () => {

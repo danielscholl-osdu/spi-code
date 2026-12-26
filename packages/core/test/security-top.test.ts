@@ -62,6 +62,16 @@ describe("the top of the Security page over the 16 Nov sweep", () => {
     expect([p.page.banner, p.page.stub, p.page.legend.unread]).toEqual([[], [], undefined]);
   });
 
+  it("concentrates on the SPI rule with the most high alerts, counted from the alerts", () => {
+    const csrf = classify(sweep1116Source()).alerts.filter(
+      (a) => a.lane === "spi" && a.key === "spi:code:CodeQL:java/spring-disabled-csrf-protection",
+    );
+    expect([
+      csrf.filter((a) => a.high).length,
+      new Set(csrf.map((a) => a.repository)).size,
+    ]).toEqual([22, 12]);
+  });
+
   it("names each bar, its total and its high count", () => {
     expect(
       p.lanes.map((l) => [l.figure.label, l.figure.who, l.total.n, l.high.n, text(l.figure.high)]),

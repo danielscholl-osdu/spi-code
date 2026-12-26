@@ -123,6 +123,8 @@ describe("alert parsing", () => {
     expect(long?.fullDescription?.endsWith("word…")).toBe(true);
     expect(long?.tags).toHaveLength(20);
     expect(long?.tags?.[0]).toBe("tag-0");
+    const exact = "y".repeat(HELP_MAX);
+    expect(parseCodeAlert({ ...CODE, fullDescription: exact })?.fullDescription).toBe(exact);
   });
 
   test("never cuts help inside a word, so a credential across the cap leaves nothing", () => {
@@ -267,6 +269,8 @@ describe("readSecurity", () => {
     expect(again.own?.dependabot.read.retainedFrom).toBe(BEFORE);
     expect(again.own?.code.read.observedAt).toBe(later);
 
+    const shipped = await at(NOW, failed)(first.out);
+    expect(shipped.own?.dependabot).toEqual(kept.own?.dependabot);
     const cold = await at(NOW, failed)();
     expect(cold.own?.dependabot.rows).toBeUndefined();
     expect(cold.own?.dependabot.read.retainedFrom).toBeUndefined();

@@ -117,7 +117,7 @@ export function syncTargets(
   return { ...paced(eligible, load), skipped };
 }
 
-export function rolloutPlan(
+export function rolloutTargets(
   t: TemplateModel,
   forks: readonly ForkDef[],
   load?: LaneLoad,
@@ -231,7 +231,7 @@ export function rolloutActions(
           ? `nothing to dispatch: ${names(sync.skipped)}`
           : `every fork is on ${head} or its PR carries it`))
       : undefined);
-  const roll = rolloutPlan(t, forks, load);
+  const roll = rolloutTargets(t, forks, load);
   const held = heldText(roll.held);
   const rollFull = roll.targets.length === 0 ? fullText(load, roll.waiting) : undefined;
   const rollDisabled =

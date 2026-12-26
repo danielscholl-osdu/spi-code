@@ -10,6 +10,7 @@ import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { emptyFacts, type Facts } from "../src/facts.js";
 import { buildModel, type Model } from "../src/model/index.js";
+
 import sweep from "./fixtures/upstream-1106.json";
 
 const context = createContext({

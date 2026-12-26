@@ -6,7 +6,12 @@ import { describe, expect, test } from "vitest";
 import { type ReleaseBody, releaseBodyKey } from "../src/collect/releases.js";
 import { fleetOf, TEMPLATE_REPO } from "../src/config.js";
 import { createContext } from "../src/context.js";
-import { type FormingInput, formingReleases, parseFormingBody } from "../src/model/releases.js";
+import {
+  type FormingInput,
+  formingReleases,
+  parseBody,
+  parseFormingBody,
+} from "../src/model/releases.js";
 
 const AT = "2026-11-10T06:00:00.000Z";
 const SERVICES = [
@@ -75,6 +80,17 @@ describe("parseFormingBody", () => {
     const body =
       "## 1.0.0\n\n### Dependencies\n\n* bump fixture-library to fix CVE-2026-0002\n\n### Other\n\n* rotate the synthetic advisory key\n* rename a synthetic file\n";
     expect(parseFormingBody(body).map((e) => e.kind)).toEqual(["security", "security", "other"]);
+  });
+
+  test("the published-release parse still drops untyped entries and types bumps", () => {
+    expect(parseBody(BODY).map(({ type, dep }) => [type, dep])).toEqual([
+      ["breaking", false],
+      ["new", false],
+      ["improved", false],
+      ["fixed", false],
+      ["fixed", true],
+      ["security", false],
+    ]);
   });
 });
 

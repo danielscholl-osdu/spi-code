@@ -38,7 +38,16 @@ test.each([
     "ci(spi): run the collaboration acceptance test",
     "ci(spi): run the collaboration acceptance test",
   ],
+  [
+    "fix(azure): reject x-collaboration unless the partition opts in",
+    "fix(azure): reject x-collaboration unless the partition opts in",
+  ],
+  [
+    "chore(notice): refresh NOTICE from Component Governance",
+    "chore(notice): refresh NOTICE from Component Governance",
+  ],
   ["feat!: drop the v1 route", "feat!: drop the v1 route"],
+  ["build(deps): bump log4j", "build(deps): bump log4j"],
   [
     "fix(core): one two three four five six seven eight nine ten eleven twelve",
     "fix(core): one two three four five six seven eight nine ten…",
@@ -513,6 +522,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       Array(8).fill(expect.stringContaining("CODEOWNERS")),
     );
     // The stack's open release PR is a To do line, so the pile holds none of it.
+    expect(piles[0]?.counts.find((c) => c.kind === "ready")?.names ?? []).toEqual([]);
     expect(
       lines.some((line) =>
         line.members.some(({ primary }) => primary?.url === release.ready[0]?.url),
@@ -1146,7 +1156,6 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       ];
       if (workflow === "template" && complete.model.rollout) {
         complete.model.rollout.schedule.template = "2026-11-17T18:00:00Z";
-        complete.model.rollout.schedule.templateOpeners = [service];
         const fork = complete.model.rollout.forks.find((entry) => entry.service === service);
         if (fork) Object.assign(fork, { onTarget: false, carries: false, pr: undefined });
       }

@@ -942,6 +942,49 @@ test("a security list read beside one that failed in every repository is saved, 
   }
 });
 
+test("a fork that leaves the fleet in an outage and returns still unread keeps its last alerts and their time", async () => {
+  const h = harness();
+  const alert = {
+    number: 82,
+    severity: "high",
+    package: "netty",
+    ecosystem: "maven",
+    manifest: "pom.xml",
+    url: "https://github.com/owner/partition/security/dependabot/82",
+    createdAt: START,
+  };
+  const sweep = async (services: string[], outage: boolean) => {
+    const forks = services.map((id) => ({ id, repo: `owner/${id}`, upstream: `osdu/${id}` }));
+    h.setRoute((cmd, args) => {
+      if (cmd !== "gh") return undefined;
+      if (args.some((arg) => arg.startsWith("query=") && arg.includes("stack: repository"))) {
+        const text = `forks:\n${forks.map(({ id, repo }) => `  - service: ${id}\n    repo: ${repo}\n`).join("")}`;
+        const data = { stack: { object: { text } }, template: { object: null } };
+        return { stdout: JSON.stringify({ data }), stderr: "", exit: 0 };
+      }
+      if (outage && args.some((arg) => /\/(dependabot|code-scanning)\//.test(arg)))
+        return { stdout: "", stderr: "GitHub timed out", exit: 1 };
+      return args.some((arg) => arg.includes("owner/partition/dependabot/"))
+        ? { stdout: JSON.stringify(alert), stderr: "", exit: 0 }
+        : undefined;
+    });
+    const ctx = createContext({ ...h.options.ctx, fleet: fleetOf(forks) });
+    const sweeper = createSweeper({ ...h.options, ctx });
+    await sweeper.sweep({ force: true });
+    h.advance(1);
+    return sweeper.facts.securitySources;
+  };
+  const read = h.options.ctx.clock.now().toISOString();
+  await sweep(["partition", "legal"], false);
+  expect(await sweep(["legal"], true)).not.toHaveProperty("owner/partition");
+  expect(
+    (await sweep(["partition", "legal"], true))?.["owner/partition"]?.dependabot,
+  ).toMatchObject({
+    read: { failure: expect.stringContaining("GitHub timed out"), retainedFrom: read },
+    rows: [{ number: 82, severity: "high" }],
+  });
+});
+
 test("two interleaved fleets keep facts, caches and budgets independent", async () => {
   const a = harness("owner/one");
   const b = harness("owner/two", 50);
@@ -2786,6 +2829,21 @@ test("recent closed and past lists are whole only as far back as a full page pro
   expect(
     h.sweeper.reads.github?.find((record) => record.object === partitionRepo)?.completeness.kind,
   ).toBe("complete");
+});
+
+test("a proven legacy list observation can be held on the first new read", async () => {
+  const h = listHarness();
+  await h.sweeper.sweep();
+  const github = h.sweeper.facts.github.data;
+  if (!github) throw new Error("Missing prior GitHub facts");
+  delete github.lists;
+  h.fail("pullRequests");
+  h.next();
+  await h.sweeper.sweep();
+  expect(h.sweeper.facts.github.data?.lists?.[partitionRepo]?.pullRequests).toMatchObject({
+    read: { failure: "list unavailable", retainedFrom: START },
+    data: { total: 1, rows: [{ number: 1 }] },
+  });
 });
 
 test("a program repository's PR list that fails keeps its last read while its issue list reads fresh", async () => {

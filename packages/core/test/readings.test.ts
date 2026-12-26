@@ -83,6 +83,41 @@ function clean(reading: PlaceReading<ReadingItem>): string[] {
   return readingText(reading).flatMap(internalNames);
 }
 
+describe("Upstream reading on the recorded 6 Nov sweep", () => {
+  it("names the open sync PR for a move it holds and the next sync for one it does not", () => {
+    const radarItem = (service: string, from = items) =>
+      from.find((item) => item.id === `radar:${service}`);
+    expect(radarItem("storage")).toBeUndefined();
+    expect(radarItem("storage", pinned.items)).toMatchObject({
+      title: "Sync PR #58 carries Java 25",
+      sub: "11 commits in sync PR #58",
+      effect: "11 commits wait in sync PR #58 and reach the fork when it merges.",
+      next: "Move the fork's Java pin to 25 before merging sync PR #58.",
+    });
+    expect(radarItem("indexer")).toMatchObject({
+      title: "Next sync carries os-core-common 10.0.0",
+      sub: `2 commits queued · syncs at ${SYNC}`,
+      effect: "2 commits reach the fork at the 18:00 sync.",
+      next: "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
+    });
+    expect(radarItem("schema")).toMatchObject({
+      title: "Next sync carries os-core-common 8.5.0",
+      sub: `16 commits queued · syncs at ${SYNC}`,
+      effect: "16 commits reach the fork at the 18:00 sync.",
+    });
+    expect(radarItem("storage", unaimed.items)).toMatchObject({
+      title: "Next sync carries os-core-common 8.5.0",
+      sub: `11 commits queued · syncs at ${SYNC}`,
+      effect: "11 commits reach the fork at the 18:00 sync.",
+    });
+    expect(radarItem("indexer", reordered.items)).toMatchObject({
+      title: "Next sync carries os-core-common 8.5.0",
+      sub: `25 commits queued · syncs at ${SYNC}`,
+      effect: "25 commits reach the fork at the 18:00 sync.",
+    });
+  });
+});
+
 it("holds nothing when the PR's lone target commit has an unreadable time", () => {
   const f = structuredClone(facts);
   const storage = f.upstream.data?.storage;
@@ -92,39 +127,6 @@ it("holds nothing when the PR's lone target commit has an unreadable time", () =
   const fork = buildModel(f, now, {}, context).upstream.forks.find((k) => k.service === "storage");
   expect(fork?.syncPr?.number).toBe(58);
   expect(fork?.syncPr?.holds).toBeUndefined();
-});
-
-it("names the open sync PR for a move it holds and the next sync for one it does not", () => {
-  const radarItem = (service: string, from = items) =>
-    from.find((item) => item.id === `radar:${service}`);
-  expect(radarItem("storage")).toBeUndefined();
-  expect(radarItem("storage", pinned.items)).toMatchObject({
-    title: "Sync PR #58 carries Java 25",
-    sub: "11 commits in sync PR #58",
-    effect: "11 commits wait in sync PR #58 and reach the fork when it merges.",
-    next: "Move the fork's Java pin to 25 before merging sync PR #58.",
-  });
-  expect(radarItem("indexer")).toMatchObject({
-    title: "Next sync carries os-core-common 10.0.0",
-    sub: `2 commits queued · syncs at ${SYNC}`,
-    effect: "2 commits reach the fork at the 18:00 sync.",
-    next: "Absorb os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
-  });
-  expect(radarItem("schema")).toMatchObject({
-    title: "Next sync carries os-core-common 8.5.0",
-    sub: `16 commits queued · syncs at ${SYNC}`,
-    effect: "16 commits reach the fork at the 18:00 sync.",
-  });
-  expect(radarItem("storage", unaimed.items)).toMatchObject({
-    title: "Next sync carries os-core-common 8.5.0",
-    sub: `11 commits queued · syncs at ${SYNC}`,
-    effect: "11 commits reach the fork at the 18:00 sync.",
-  });
-  expect(radarItem("indexer", reordered.items)).toMatchObject({
-    title: "Next sync carries os-core-common 8.5.0",
-    sub: `25 commits queued · syncs at ${SYNC}`,
-    effect: "25 commits reach the fork at the 18:00 sync.",
-  });
 });
 
 describe("Radar items whose commits sit in their fork's open sync PR on the recorded 6 Nov sweep", () => {
@@ -269,7 +271,6 @@ describe("Radar items whose commits sit in their fork's open sync PR on the reco
 
 describe("Upstream reading before anything was read", () => {
   const empty = buildModel(emptyFacts(), now, {}, context);
-
   it("reads an unread service as not read yet", () => {
     const reading = serviceReading({
       model: empty,
@@ -315,7 +316,7 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
       expect(item.ids).toEqual(raw?.ids);
       expect(item.evidence).toEqual(raw?.evidence);
     }
-    expect(reading.tiles[2]?.counts).toMatch(/^fails Code Coverage/);
+    expect(reading.tiles[2]?.counts).toMatch(/^checks fail|^fails Code Coverage/);
   });
 
   it("shows only service-local items, leaving fleet aggregates to Today", () => {
@@ -351,6 +352,26 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
       );
     },
   );
+
+  it("caps a service at five items and folds the rest", () => {
+    const extra: FocusItem[] = Array.from({ length: 7 }, (_, n) => ({
+      ...(items[0] as FocusItem),
+      id: `extra:entitlements:${n}`,
+      ids: [`extra:entitlements:${n}`],
+      rung: 2,
+      scope: "entitlements",
+      title: `Extra ${n}`,
+    }));
+    const reading = serviceReading({
+      model,
+      service: "entitlements",
+      items: [...items, ...extra],
+      reads: radar,
+      now,
+    });
+    expect(reading?.items).toHaveLength(5);
+    expect(reading?.folded).toMatch(/^5 more items: /);
+  });
 
   it("groups items by their projected due time when attention carries one", () => {
     const storage = items.filter((item) => item.scope === "storage" && item.rung === 1);

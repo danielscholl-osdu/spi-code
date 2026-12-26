@@ -558,6 +558,32 @@ describe("template review proof", () => {
     expect(collected.model.rollout?.reviewNext).not.toContainEqual(legal);
   });
 
+  test.each(["unread", "capped"] as const)(
+    "an %s PR delta leaves its group not read, never mismatched",
+    async (state) => {
+      const facts = capturedLiveFacts();
+      const marker = required(required(facts.github.data).repos["Azure/osdu-spi-legal"]?.head).sha;
+      const collected = await collectedLiveModel(facts, (path) => {
+        if (!proofRepo(path, "legal") || !path.includes("/compare/")) return undefined;
+        return state === "unread"
+          ? new Error("files offline")
+          : {
+              merge_base_commit: {
+                sha: marker,
+              },
+              files: Array.from({ length: 300 }, (_, i) => ({
+                filename: `file-${i}`,
+                status: "modified",
+              })),
+            };
+      });
+      const legal = legalFrom(collected.model);
+      expect(legal.gates).toContain("not read");
+      expect(legal.gates).not.toContain("own diff");
+      expect(collected.model.rollout?.reviewNext).not.toContainEqual(legal);
+    },
+  );
+
   test.each([
     ["not read", () => new Error("rules offline"), "rules not read"],
     [
@@ -621,9 +647,7 @@ describe("template review proof", () => {
         ? new Error("compare unavailable")
         : undefined,
     );
-    const legal = legalFrom(model);
-    expect(legal.gates).toEqual(["needs review", "not read"]);
-    expect(model.rollout?.reviewNext).not.toContainEqual(legal);
+    expect(legalFrom(model).gates).toEqual(["needs review", "not read"]);
     const row = required(model.template.rows.find(({ service }) => service === "legal"));
     expect(row.proof).toMatchObject({
       gates: ["not read"],

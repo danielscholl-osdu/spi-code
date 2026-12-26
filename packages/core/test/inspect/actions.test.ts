@@ -49,6 +49,8 @@ const extra = oracle<{
     actions: ActionItem[];
     approvals?: Section;
   }[];
+  ladder: Section;
+  shaLadder: Section;
   steps: {
     id: string;
     board: {

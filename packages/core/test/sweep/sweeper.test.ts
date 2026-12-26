@@ -1019,6 +1019,24 @@ describe("Sweeper shell", () => {
     expect(sweeper.reads.persist).toBeUndefined();
     expect(h.stored()).not.toHaveProperty("reads.persist");
   });
+
+  it("exposes save failures instead of reporting durable success", async () => {
+    const h = harness();
+    const sweeper = new Sweeper({
+      ...h.options,
+      areas: [github()],
+      persist: {
+        load: h.options.persist.load,
+        save: async () => {
+          throw new Error("disk full");
+        },
+      },
+    });
+    await expect(sweeper.sweep()).rejects.toThrow("disk full");
+    expect(sweeper.reads.persist?.[0]?.failure).toBe("disk full");
+    expect(sweeper.model.measured).toBe(true);
+    expect(sweeper.sweeping).toBe(false);
+  });
 });
 
 describe("sweepReadProgress", () => {

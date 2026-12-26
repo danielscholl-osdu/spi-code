@@ -51,6 +51,9 @@ export const ViewSnapshotSchema = z
           home: ServiceHomeSchema.optional(),
           view: ServiceViewSchema.optional(),
           work: ServiceWorkSchema.optional(),
+          /** What a sweep saved by an older version held; the fork's view has both now. */
+          runHistory: z.unknown().optional(),
+          upstreamSecurity: z.unknown().optional(),
           runs: z.array(ServiceRunSchema),
           releases: z.array(ServiceReleaseSchema),
           history: z
@@ -137,4 +140,5 @@ export const ViewSnapshotSchema = z
   });
 
 export type ReleasesPane = z.infer<typeof ReleasesPaneSchema>;
+export type RunHistory = z.infer<typeof RunHistorySchema>;
 export type ViewSnapshot = z.infer<typeof ViewSnapshotSchema>;

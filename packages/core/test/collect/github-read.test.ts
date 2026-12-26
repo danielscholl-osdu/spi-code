@@ -602,6 +602,9 @@ it("keeps recency windows out of cut detection so a healthy fork is complete", (
     pastPrs: { nodes: Array.from({ length: 100 }, () => ({})) },
   };
   expect(cutsOf(fork)).toEqual([]);
+  expect(cutsOf({ ...fork, pullRequests: { totalCount: 41, nodes: [{}] } })).toEqual([
+    { kind: "cut", reason: "pullRequests", read: 1, total: 41 },
+  ]);
 });
 
 it("encodes repository names so a malformed repo cannot alter the query", () => {

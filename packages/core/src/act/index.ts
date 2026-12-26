@@ -11,7 +11,7 @@ export {
   ROLL_OUT,
   ROLLOUT_ITEM,
   rolloutActions,
-  rolloutPlan,
+  rolloutTargets,
   SYNC_FORKS,
   syncTargets,
   waitSuffix,

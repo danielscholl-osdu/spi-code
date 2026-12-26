@@ -201,6 +201,19 @@ test("a due re-read stamps cached pins with its own time, so Release lines read 
 const callsOf = (calls: string[], part: string) =>
   calls.filter((call) => call.includes(part)).length;
 
+test("an unchanged tag's pin is restamped only after its tag lookup confirms the SHA", async () => {
+  const h = harness();
+  await h.reader.read();
+  h.advance(14 * RELEASES_EVERY_MS);
+  await h.reader.read();
+  expect(callsOf(h.calls, "git/matching-refs/tags/")).toBe(2);
+  expect(callsOf(h.calls, "git/trees")).toBe(1);
+  expect(h.reader.records.find((r) => r.object === h.key)).toMatchObject({
+    observedAt: h.ctx.clock.now().toISOString(),
+  });
+  expect(h.reader.data.shas[h.key]).toBe(SHA_A);
+});
+
 test("a moved tag is re-read, not restamped", async () => {
   const h = harness();
   await h.reader.read();
@@ -457,6 +470,27 @@ test("persistence failures produce failure records and save failures reject", as
 });
 
 const treeCalls = (calls: string[]) => calls.filter((call) => call.includes("git/trees")).length;
+
+test("legacy state without evidence records refreshes cached pins into records", async () => {
+  const h = harness();
+  h.store({
+    at: START,
+    releases: { [h.repo]: [RELEASE] },
+    created: {},
+    pins: { [h.key]: { lib: "old", java: "8" } },
+    errors: {},
+  });
+  h.advance(RELEASES_EVERY_MS);
+  await h.reader.read();
+  expect(h.reader.data.pins[h.key]).toEqual({ java: "25", lib: "3.0.1" });
+  expect(
+    h.reader.records.find((r) => r.source === "github-pins" && r.object === h.key),
+  ).toBeDefined();
+  const count = treeCalls(h.calls);
+  h.advance(RELEASES_EVERY_MS);
+  await h.reader.read();
+  expect(treeCalls(h.calls)).toBe(count);
+});
 
 test("force re-reads cached pins only when refreshPins is asked for", async () => {
   const h = harness();

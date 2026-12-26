@@ -9,7 +9,7 @@ import { type Exec, type ExecOutput, RecordingExec, ReplayExec } from "./exec/in
 import {
   classifyGraphqlReply,
   encodeProject,
-  type ForgeError,
+  ForgeError,
   GATEWAY_RETRY_WAIT_MS,
   Gh,
   Glab,
@@ -413,6 +413,7 @@ describe("GraphQL reply classification", () => {
   });
 
   it("names the failing radar reply a gateway error, not a throttle or a cut body", () => {
+    expect(NGINX_502).toHaveLength(150);
     expect(classifyGraphqlReply(NGINX_502, "gh: HTTP 502\n")).toEqual({
       kind: "gateway",
       status: 502,
@@ -470,6 +471,21 @@ describe("GraphQL reply classification", () => {
       kind: "cut",
       detail: "8 bytes that were not JSON",
     });
+  });
+
+  it("reports two gateway replies as a gateway error", async () => {
+    await replay(
+      [failed(NGINX_502, "gh: HTTP 502\n"), failed(NGINX_502, "gh: HTTP 502\n")],
+      async (exec) => {
+        const gh = new Gh(exec, undefined, new GraphqlBudget(undefined, async () => {}));
+        const error = await gh.graphql(query).catch((caught: unknown) => caught);
+        expect(error).toBeInstanceOf(ForgeError);
+        expect((error as ForgeError).kind).toBe("gateway");
+        expect((error as ForgeError).message).toBe(
+          "gh api graphql: GitHub answered HTTP 502 twice (150 bytes of HTML, a gateway error rather than a GraphQL reply)",
+        );
+      },
+    );
   });
 
   it("waits out a throttle on the shared budget before retrying", async () => {
@@ -539,6 +555,9 @@ describe("GraphQL throttle holds", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(start);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("holds a sibling scope queued behind the throttled probe until the stated wait passes", async () => {

@@ -100,6 +100,32 @@ describe("pinned rib upstream-fork parity", () => {
     },
   );
 
+  test("a stopped cascade says what failed, with no action on that card", () => {
+    const b = board("fork-stopped", "storage");
+    expect(b.header.status).toEqual({ label: "P1 · CASCADE STOPPED", tone: "error" });
+    const failed = b.sections.find((s) => s.title === "What failed");
+    if (failed?.kind !== "cards") throw new Error("Missing What failed");
+    expect(failed.items[0]?.actions).toBeUndefined();
+    expect(failed.items[0]?.fields.map((f) => f.label)).toContain("First error");
+  });
+
+  test("held forks name their hold, and the next step comes back to the plan", () => {
+    const legal = board("wave-gates", "legal");
+    expect(legal.header.status.label).toBe("PREPARED");
+    expect(legal.header.chip).toContain("legal");
+    const halted = board("plan-ready", "crs-catalog");
+    expect(halted.header.status).toEqual({ label: "SYNC HALTS", tone: "error" });
+    expect(halted.sections.at(-1)).toEqual({
+      kind: "rows",
+      items: [
+        {
+          text: "Back to the upstream plan",
+          action: { type: "inspect", payload: { id: "upstream" } },
+        },
+      ],
+    });
+  });
+
   test("current and unread forks read as such", () => {
     expect(board("current-and-unread", "partition").header.status.label).toBe("CURRENT");
     expect(board("current-and-unread", "legal").header.status.label).toBe("UNREAD");

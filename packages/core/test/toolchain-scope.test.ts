@@ -137,6 +137,7 @@ test.each(["8.5.0", "8.5.0-SNAPSHOT"])(
         now,
         context,
       ).themes.find((theme) => theme.title === `os-core-common ${version}`);
+      expect(theme).toBeDefined();
       expect(theme?.certain).toHaveLength(delivery === "held" ? 2 : 0);
       expect(theme?.possible).toHaveLength(delivery === "held" ? 1 : 3);
       if (delivery === "held")

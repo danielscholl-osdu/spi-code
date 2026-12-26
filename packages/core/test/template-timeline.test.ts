@@ -576,18 +576,21 @@ describe("Next move", () => {
     ]);
   });
 
-  test.each([["merge order", "merges after storage, indexer", false]])(
-    "an approved PR held by %s has no Merge move",
-    (_name, reason, unread) => {
-      const entry = open("one", 1, ["mergeability not read"], "2026-12-18T22:00:00Z");
-      entry.fork.mergeHolds = [{ reason, unread }];
-      const row = build([entry.fork], { rows: [entry.row] }).todo.rows[0];
-      expect(row?.verb).toBeUndefined();
-      expect(row?.tone).toBe("behind");
-      expect(row?.status).toContain(reason);
-      expect(row?.status).toContain("mergeability not read");
-    },
-  );
+  test.each([
+    ["merge order", "merges after storage, indexer", false],
+    ["an unsettled earlier merge", "merges after storage settles", true],
+    ["a stop elsewhere in the fleet", "merges paused: legal stopped on main", false],
+    ["rollout evidence not read", "storage: failed jobs not read", true],
+  ])("an approved PR held by %s has no Merge move", (_name, reason, unread) => {
+    const entry = open("one", 1, ["mergeability not read"], "2026-12-18T22:00:00Z");
+    entry.fork.mergeHolds = [{ reason, unread }];
+    const row = build([entry.fork], { rows: [entry.row] }).todo.rows[0];
+    expect(row?.verb).toBeUndefined();
+    expect(row?.tone).toBe("behind");
+    expect(row?.status).toContain(reason);
+    expect(row?.status).toContain("mergeability not read");
+    if (unread) expect(row?.status).not.toMatch(/^not read/);
+  });
 
   test("an unread rollout hold keeps Review and the checks words on a read fork", () => {
     const entry = open(
@@ -613,6 +616,14 @@ describe("Next move", () => {
       unread: true,
     });
   });
+
+  test.each([{ gates: [] }, { gates: ["mergeability not read"] }])(
+    "an approved PR with gates $gates still has the Merge move",
+    ({ gates }) => {
+      const entry = open("one", 1, gates, "2026-12-18T22:00:00Z");
+      expect(build([entry.fork], { rows: [entry.row] }).todo.rows[0]?.verb).toBe("Merge");
+    },
+  );
 
   test("a rollout hold on some approved forks stays on their lines and out of the Merge count", () => {
     const entries = [
@@ -714,6 +725,9 @@ describe("Next move", () => {
     [["checks not green", "needs review"], {}, "checks not green · review required"],
     [["not read", "own diff"], {}, "approved · checks passed"],
     [["changes requested"], {}, "checks passed · changes requested"],
+    [["needs review"], {}, "review required · checks passed"],
+    [["fails Validation", "needs review"], {}, "checks failing · review required"],
+    [["conflicts"], {}, "checks passed · approved · conflicts"],
     [
       ["merge blocked", "held by policy"],
       {},

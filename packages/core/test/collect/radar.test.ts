@@ -22,7 +22,7 @@ import { parseFilter } from "../../src/model/filter.js";
 import { diffVerdicts } from "../../src/model/radar.js";
 import storage1090 from "../fixtures/radar-storage-1090.json";
 import sweep from "../fixtures/upstream-1106.json";
-import { FIXTURE_NOW } from "../harness.js";
+import { FIXTURE_NOW, fixtureFacts } from "../harness.js";
 
 const fork = { id: "partition", repo: "owner/partition", upstream: "osdu/partition" };
 const ctx = createContext({ fleet: fleetOf([fork]), clock: { now: () => FIXTURE_NOW } });
@@ -270,7 +270,30 @@ test.each([
   ["unchecked", undefined],
   ["checking", undefined],
   ["preparing", undefined],
-  ...["conflict", "mergeable", "future_status"].map((status): [string, string] => [status, status]),
+  ...[
+    "approvals_syncing",
+    "ci_must_pass",
+    "ci_still_running",
+    "commits_status",
+    "conflict",
+    "discussions_not_resolved",
+    "draft_status",
+    "jira_association_missing",
+    "mergeable",
+    "merge_request_blocked",
+    "merge_time",
+    "need_rebase",
+    "not_approved",
+    "not_open",
+    "requested_changes",
+    "security_policy_pipeline_check",
+    "security_policy_violations",
+    "status_checks_must_pass",
+    "locked_paths",
+    "locked_lfs_files",
+    "title_regex",
+    "future_status",
+  ].map((status): [string, string] => [status, status]),
 ])("reads GitLab merge status %s as %s", async (raw, expected) => {
   const source = recording({
     mrs: [
@@ -278,6 +301,7 @@ test.each([
         ...mr(1),
         detailed_merge_status: raw,
         has_conflicts: raw === "conflict",
+        head_pipeline: { status: "success" },
       },
       mr(2),
     ],
@@ -292,6 +316,7 @@ test.each([
   const [read, missing] = result.services.partition?.mrs ?? [];
   expect(read?.mergeStatus).toBe(expected);
   expect(read?.hasConflicts).toBe(expected === undefined ? undefined : raw === "conflict");
+  expect(read).not.toHaveProperty("pipeline");
   expect(missing?.hasConflicts).toBeUndefined();
 });
 
@@ -361,12 +386,20 @@ test("a changed MR head rereads its diff while unchanged MR and commit diffs sta
   expect(state.mrDiffs[mrKey(fork.upstream, 1, "changed-head")]).toBeDefined();
 });
 
-test("a merged MR's deleted paths come from its diff", async () => {
+test("merged MR caches without deletion information are refreshed", async () => {
   const context = createContext({
     fleet: fleetOf([{ ...fork, seeded: "2026-10-01" }]),
     clock: ctx.clock,
   });
   const state = emptyRadarState();
+  const key = mrKey(fork.upstream, 3, "merged-head");
+  state.mrDiffs[key] = { paths: ["stale"] };
+  state.records[`mr:${key}`] = {
+    source: fork.upstream,
+    object: "merge_requests/3/diffs",
+    observedAt: FIXTURE_NOW.toISOString(),
+    completeness: { kind: "complete" },
+  };
   const recorded = recording({ merged: true });
   const result = await readRadar(
     new Gh(recorded.exec),
@@ -976,6 +1009,7 @@ test("cached read ages follow the context clock even when system time disagrees"
   );
   const cached = result.reads.find((r) => r.object === "merge_requests/1/diffs");
   expect(cached?.observedAt).toBe(now.toISOString());
+  expect(now.getTime() - Date.parse(cached?.observedAt ?? "")).toBe(0);
   const immutableReads = result.reads.filter(
     (r) => r.object === "merge_requests/1/diffs" || r.object === "repository/commits/q1/diff",
   );
@@ -1026,6 +1060,7 @@ test("Radar composes pin readers on its context clock and retains their actual l
     retainedFrom: FIXTURE_NOW.toISOString(),
     failure: expect.any(String),
   });
+  expect(now.getTime() - Date.parse(record?.retainedFrom ?? "")).toBe(40 * 60_000);
   expect(retained.reads.filter((r) => r.object === "release tags")).toEqual([
     expect.objectContaining({
       observedAt: now.toISOString(),
@@ -1090,6 +1125,28 @@ test("prune protects current MR, merged MR and queued diffs; unreferenced caches
   expect(Object.keys(state.pins.poms)).toHaveLength(60);
   pruneRadar(state, undefined, 2);
   expect(Object.keys(state.commitDiffs)).toEqual(["c249", "kept"]);
+});
+
+test("the recorded frame holds every fixture fork's filters and halt-producing diffs", () => {
+  const radar = fixtureFacts().radar.data;
+  expect(Object.keys(radar?.filters ?? {}).sort()).toEqual(
+    Object.keys(radar?.services ?? {}).sort(),
+  );
+  expect(
+    radar?.services.entitlements?.queued.some((c) =>
+      c.paths?.some((p) => p.startsWith("schemathesis-tests/")),
+    ),
+  ).toBe(true);
+  expect(
+    radar?.services.legal?.queued.some((c) =>
+      c.hunks?.["pom.xml"]?.includes("+    <java.version>25</java.version>"),
+    ),
+  ).toBe(true);
+  expect(
+    Object.values(radar?.services ?? {})
+      .flatMap((s) => s.mrs)
+      .every((m) => /^upstream-author-\d+$/.test(m.author)),
+  ).toBe(true);
 });
 
 test("each recorded fork's Azure pom lives in the module its injected azure profile builds", () => {

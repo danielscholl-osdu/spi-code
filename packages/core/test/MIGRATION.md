@@ -174,7 +174,7 @@ and `monthFacts` accept trailing context. `forkOf` accepts the explicit fork
 list. Omitted context uses the frozen default snapshot. The old fleet
 constant exports are immutable compatibility views of that default, not
 live sweep state. `setFleet` and `useRollout` are removed: make a new context
-instead.
+instead. `replayFile(context)` reads its facts path.
 
 Only signature-forced setup and argument changes were made to the ported
 tests; no assertion was removed or changed:

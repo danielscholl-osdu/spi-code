@@ -235,12 +235,16 @@ export const ServiceViewSchema = z.strictObject({
     calm: z.enum(["clear", "partial"]).optional(),
     sections: z.array(SectionSchema),
     /** Backlog; on a sweep saved before 0.20, Activity too. */
-    after: z.array(TabSectionSchema),
+    after: z.array(TabSectionSchema).optional(),
   }),
-  runs: RunsSchema,
-  work: WorkSchema,
-  security: SecuritySchema,
-  sync: UpstreamPageSchema,
+  /** Absent on a sweep saved before core gave it. */
+  runs: RunsSchema.optional(),
+  /** Absent on a sweep saved before core gave it. */
+  work: WorkSchema.optional(),
+  /** Absent on a sweep saved before core gave it. */
+  security: SecuritySchema.optional(),
+  /** Absent on a sweep saved before core gave it. */
+  sync: UpstreamPageSchema.optional(),
 });
 
 export type ServicePart = z.infer<typeof PartSchema>;

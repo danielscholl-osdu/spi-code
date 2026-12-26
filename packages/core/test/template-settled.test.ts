@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
+
 import { rolloutMove, rolloutProjection, verifyWait } from "../src/brief/rollout.js";
 import { templateTimeline } from "../src/brief/template-timeline.js";
 import { mainRepairRead, readMainRepair } from "../src/collect/main-repair.js";
@@ -869,6 +870,10 @@ describe("a fork settles on its own merge", () => {
         why: "running",
       });
     }
+    expect(settle({ runs: runs([run("in_progress", undefined, merge.sha, 2)]) })).toMatchObject({
+      state: "pending",
+      why: "running",
+    });
   });
 
   test("the latest attempt decides", () => {
@@ -878,6 +883,10 @@ describe("a fork settles on its own merge", () => {
       createdAt: "2026-12-10T10:00:00.000Z",
     };
     expect(settle({ runs: runs([first, second]) })).toMatchObject({
+      state: "settled",
+      how: "green",
+    });
+    expect(settle({ runs: runs([second, first].reverse()) })).toMatchObject({
       state: "settled",
       how: "green",
     });
@@ -1786,6 +1795,13 @@ describe("the releases that carry the target", () => {
     expect(newer.rollout.released).toBe(0);
   });
 
+  test("a marker that could not be read counts zero and adds a plus", async () => {
+    const rollout = await releases(new Error("HTTP 502: Bad Gateway"));
+    expect(rollout.released).toBe(0);
+    expect(rollout.releasedAtLeast).toBe(true);
+    expect(rollout.forks.every(({ release }) => release === "unread")).toBe(true);
+  });
+
   test("a fork with no release at all counts zero without a plus", async () => {
     const { rollout } = await campaign((facts) => {
       for (const service of FLEET) {
@@ -1982,7 +1998,7 @@ describe("a stopped rollout recovers forward", () => {
     return { ...collected, rollout, at, kept: collected.facts.rolloutStops };
   }
 
-  // The move the card shows names the forks the plan would act on.
+  // The move the card shows and what the primary press would act on name the same forks.
   function agrees({ rollout }: Pick<Awaited<ReturnType<typeof sweep>>, "rollout">) {
     const move = rolloutMove(rollout);
     const planned = {
@@ -2342,6 +2358,8 @@ describe("a stopped rollout recovers forward", () => {
     const env = await sweep((facts) => pr(facts, SERVICE, "env"));
     expect(env.at(SERVICE).stop).toBeUndefined();
     expect(env.rollout.envReruns).toMatchObject([{ service: SERVICE, where: "PR" }]);
+    const second = await sweep((facts) => pr(facts, SERVICE, "second-env"));
+    expect(second.at(SERVICE).stop).toMatchObject({ where: "PR", why: "environment" });
   });
 
   test("failure evidence capped, retained or unclassified offers neither a re-run nor a stop", async () => {
@@ -2702,6 +2720,8 @@ describe("a stopped rollout recovers forward", () => {
           : record,
       );
 
+    const offered = await sweep((facts) => pr(facts, SERVICE, "env"));
+    expect(offered.rollout.envReruns).toMatchObject([{ service: SERVICE, where: "PR" }]);
     // An annotated failure on a PR whose checks were cut short is no diagnosis.
     const cut = await sweep((facts) => {
       pr(facts, SERVICE, "env").pr.checksCut = true;

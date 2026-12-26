@@ -216,6 +216,20 @@ it("opens a saved tracker's number on the PR the saved sweep pairs it with", asy
   expect(openRows()).toEqual(["issues:78"]);
 });
 
+it.each([
+  "#service/search",
+  `#service/search/overview/${encodeURIComponent("can:releases:https://github.com/Azure/osdu-spi-search/pull/29")}`,
+])("says Backlog was not read on a view saved without it: %s", async (hash) => {
+  const body = current();
+  const view = body.services?.find(({ service }) => service === "search")?.view;
+  delete view?.overview.after;
+  await mount(body, hash);
+  expect(selected()).toBe("overview");
+  expect(openRows()).toEqual([]);
+  expect($('[data-section="can-wait"]')?.textContent).toBe("Backlog not read");
+  expect($('[data-section="can-wait"] .today-gap')).not.toBeNull();
+});
+
 it("keeps a saved open copy's people and checks out of a request that finished", async () => {
   const body = current();
   const work = body.services?.find(({ service }) => service === "search")?.work;

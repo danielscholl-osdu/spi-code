@@ -1203,6 +1203,12 @@ describe("Synced", () => {
         ],
         ["its fork's branch retained, no failure, no range kept", "2+", [queue(RETAINED)], false],
         [
+          "its fork's branch failed, a marker past the newest sync",
+          "2+",
+          [queue(FAILED), markerAt("deadbeef")],
+          false,
+        ],
+        [
           "its fork's branch failed, the marker at an older sync",
           "2+",
           [queue(FAILED), markerAt("4f474136")],
@@ -1455,12 +1461,40 @@ describe("Synced", () => {
     `,
     ],
     [
+      "past pull requests retained, no failure",
+      "search",
+      [lists({ pastPrs: "kept" })],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced
+        ~ Merged pull requests not read 00:20
+        ~ synced:72 | range not read | 1 synced | [range not asked for] | △ search's sync history
+        ~ synced:56 | range not read | 1 synced | [range not asked for] | △ search's sync history
+        ~ synced:52 | range not read | 1 synced | [range not asked for] | △ search's sync history
+    `,
+    ],
+    [
       "past pull requests failed, none held",
       "search",
       [lists({ pastPrs: "none" })],
       `
       1 blocked, 2 to do, 0 queued
       Synced △ search's merged pull requests
+    `,
+    ],
+    [
+      "a bound inside the window",
+      "search",
+      [
+        past((rows) => [...syncs(rows), ...padding(100)]),
+        lists({ pastPrs: { wholeSince: "2026-11-09T00:00:00Z" } }),
+      ],
+      `
+      1 blocked, 2 to do, 0 queued
+      Synced 3+ 8d △ search's older merged pull requests
+        synced:72 | range not read | 1 synced | [range not asked for]
+        synced:56 | range not read | 1 synced | [range not asked for]
+        synced:52 | range not read | 1 synced | [range not asked for]
     `,
     ],
     [
@@ -1868,6 +1902,8 @@ describe("what a saved route finds", () => {
         .flatMap(({ id, ids = [] }) => [id, ...ids].map((from) => [from, id])),
     );
   test.each<[fork: string, edits: Edit[], from: string, to: string | undefined]>([
+    ["search", [], "sync-run:search", "sync-run:search"],
+    ["search", [], "gate1:search", "gate1:search"],
     ["search", [], "upstream:queued:search", "sync-run:search"],
     ["search", [], "upstream:synced:search", "synced:72"],
     ["workflow", [], "upstream:workflow", "automation:sync:2026-11-18T00:00:00.000Z"],
@@ -1876,6 +1912,12 @@ describe("what a saved route finds", () => {
     ["workflow", [queue(), noQueue], "upstream:workflow", undefined],
     ["workflow", [queue(FAILED)], "upstream:queued:workflow", "upstream:queued:workflow"],
     ["workflow", [queue(FAILED)], "upstream:workflow", "upstream:queued:workflow"],
+    [
+      "entitlements",
+      [],
+      "mr:osdu/platform/security-and-compliance/entitlements!923",
+      "mr:osdu/platform/security-and-compliance/entitlements!923",
+    ],
     ["entitlements", [], "gate1:entitlements", undefined],
   ])("%s: %#", (fork, edits, from, to) => {
     expect(addressed(view("16 Nov", fork, ...edits))[from]).toBe(to);

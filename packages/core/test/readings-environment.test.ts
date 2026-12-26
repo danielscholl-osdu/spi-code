@@ -78,13 +78,13 @@ const envItem = (n: number, rung: FocusItem["rung"]): FocusItem => ({
 });
 
 describe("Environment reading on the recorded 6 Nov sweep", () => {
-  it("names v0.35.3 ready with its green time", () => {
-    const reading = environment();
-    expect(reading.headline).toBe("v0.35.3 is ready, green since 11-05 22:20.");
-  });
-
   it("reads the stack repository's open work", () => {
     const reading = environment();
+    for (const text of [
+      reading.headline,
+      ...reading.tiles.flatMap((t) => [t.label, t.value, t.counts]),
+    ])
+      expect(text).not.toMatch(/deployable|Lane|Stopped/);
     expect(reading.tiles[0]).toEqual({
       label: "Stack repository",
       value: "2",
@@ -140,6 +140,13 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
 
   it("shows no internal names", () => {
     const reading = environment();
+    expect(readingText(reading).flatMap(internalNames)).toEqual([]);
+    expect(reading).not.toHaveProperty("qualifier");
+  });
+
+  it("stays within five items and shows no internal names", () => {
+    const reading = environment();
+    expect(reading.items.length).toBeLessThanOrEqual(5);
     expect(readingText(reading).flatMap(internalNames)).toEqual([]);
     expect(reading).not.toHaveProperty("qualifier");
   });
@@ -379,6 +386,11 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       );
       expect(environmentOwnOpen(empty, proved, spoiled, stack)).toBeUndefined();
     }
+  });
+
+  it("names v0.35.3 ready with its green time", () => {
+    const reading = environment();
+    expect(reading.headline).toBe("v0.35.3 is ready, green since 11-05 22:20.");
   });
 
   it("qualifies itself only on failed or cut reads of the environment", () => {

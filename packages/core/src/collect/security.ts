@@ -138,12 +138,12 @@ function readAt(prev: SecurityRead | undefined, repo: string): string | undefine
 
 function sourceOf<T>(
   record: ReadRecord, result: PromiseSettledResult<T[] | undefined>,
-  kept: AlertSource<T> | undefined,
+  kept: AlertSource<T> | undefined, legacy: { rows?: T[] | undefined; at: string | undefined },
 ): AlertSource<T> {
   if (result.status === "fulfilled")
     return result.value ? { read: record, rows: result.value } : { read: record, hidden: true };
-  const rows = kept?.rows;
-  const at = kept && (kept.read.retainedFrom ?? (kept.read.failure === undefined ? kept.read.observedAt : undefined));
+  const rows = kept ? kept.rows : legacy.rows;
+  const at = kept ? (kept.read.retainedFrom ?? (kept.read.failure === undefined ? kept.read.observedAt : undefined)) : legacy.at;
   return {
     read: { ...record, failure: errorText(result.reason) || "Unknown error", ...(rows && at ? { retainedFrom: at } : {}) },
     ...(rows ? { rows } : {}),
@@ -173,9 +173,11 @@ export async function readSecurity(
     const both = Promise.all(lists);
     const [, dependency, scanning] = await Promise.allSettled([both, ...lists]);
     const own = apart?.kept?.[repo];
+    const old = prev?.data[repo];
+    const at = readAt(prev, repo);
     sources[repo] = {
-      dependabot: sourceOf({ ...record, object: "dependabot alerts" }, dependency, own?.dependabot),
-      code: sourceOf({ ...record, object: "code scanning alerts" }, scanning, own?.code),
+      dependabot: sourceOf({ ...record, object: "dependabot alerts" }, dependency, own?.dependabot, { rows: old?.dependabot, at }),
+      code: sourceOf({ ...record, object: "code scanning alerts" }, scanning, own?.code, { rows: old?.code, at }),
     };
     try {
       const [dependabot, code] = await both;

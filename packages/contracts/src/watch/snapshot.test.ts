@@ -49,7 +49,7 @@ describe("ViewSnapshot areas and provenance", () => {
   });
 
   it("rejects a provenance path that does not resolve", () => {
-    for (const path of ["/stations/01", "/briefing/nothing"]) {
+    for (const path of ["/briefing/facts/99/figure", "/stations/01", "/briefing/nothing"]) {
       const provenance = [...snapshot.provenance, { path, areas: ["github"] }];
       expect(messages({ ...snapshot, provenance })).toContain(
         `Provenance path ${path} does not resolve`,
@@ -160,6 +160,7 @@ describe("window reading contract", () => {
   ];
   it("accepts computed content and absent optional due times and qualifiers", () => {
     expect(ViewSnapshotSchema.parse(populated)).toEqual(populated);
+    expect(ViewSnapshotSchema.parse(snapshot)).toEqual(snapshot);
     const withoutQualifier = structuredClone(populated);
     if (withoutQualifier.readings[0]?.content)
       delete withoutQualifier.readings[0].content.qualifier;
@@ -180,6 +181,7 @@ describe("window reading contract", () => {
     });
     const valid = withAdoption(verifiedTemplate);
     expect(ViewSnapshotSchema.parse(valid)).toEqual(valid);
+    expect(ViewSnapshotSchema.parse(populated)).toEqual(populated);
     for (const invalid of [
       null,
       { ...verifiedTemplate, verified: "1" },
@@ -259,6 +261,20 @@ describe("window reading contract", () => {
     ])
       expect(ViewSnapshotSchema.safeParse(bad).success).toBe(false);
   });
+});
+
+it("loads a sweep saved with projections the service page no longer reads", () => {
+  const toPort = { read: true, at: "2026-11-06T14:03:10.309Z", mrs: [] };
+  const runHistory = { kind: "read", count: 0, cut: false, workflows: [], failing: [] };
+  const retired = { runHistory, upstreamSecurity: { upstream: { count: 0, toPort } } };
+  const services = snapshot.services?.map((service) => ({ ...service, ...retired }));
+  const [envelope] = snapshot.provenance;
+  const provenance = ["runHistory", "upstreamSecurity/upstream/toPort"].map((part) => ({
+    ...envelope,
+    path: `/services/0/${part}`,
+  }));
+  const saved = { ...snapshot, services, provenance: [...snapshot.provenance, ...provenance] };
+  expect(messages(saved)).toEqual([]);
 });
 
 describe("resolvePointer", () => {

@@ -3,7 +3,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { z } from "zod";
 import { DEFAULT_FLEET, fleetOf, STACK_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
@@ -106,6 +106,29 @@ class SweepReplay implements Exec {
     for (const call of this.calls.values()) call.exec.assertExhausted();
   }
 }
+
+describe("SweepReplay", () => {
+  const entry = (args: string[], stdout = "{}") =>
+    JSON.stringify({ cmd: "gh", args, stdin: null, stdout, stderr: "", exit: 0, ms: 1 });
+  const log = (...lines: string[]) => lines.join("\n");
+  const call = (exec: Exec, args: string[]) => exec.runText("gh", args);
+  const rate = ["api", "rate_limit"];
+
+  test("serves each recorded answer once", async () => {
+    const exec = new SweepReplay(log(entry(rate)));
+    await call(exec, rate);
+    await expect(call(exec, rate)).rejects.toThrow(/more often than recorded/);
+    expect(exec.unexpected).toHaveLength(1);
+  });
+
+  test("a call recorded twice with the same answer must be made twice", async () => {
+    const exec = new SweepReplay(log(entry(rate), entry(rate)));
+    await call(exec, rate);
+    expect(() => exec.assertExhausted()).toThrow(/Unconsumed exec entry/);
+    await call(exec, rate);
+    exec.assertExhausted();
+  });
+});
 
 /** Splits what the sweep's account charged into GitHub's reported costs and the reservations
  * of calls that reported none (a failed or fenced call keeps its reservation charged). */
@@ -281,6 +304,115 @@ function expectPagedPortRead(
     commits: read(rib).commits + delta.commits,
   });
 }
+
+describe("paged port reads", () => {
+  const node = (number: number, commits: number, cut = false): SearchNode => ({
+    number,
+    commits: {
+      totalCount: cut ? 60 : commits,
+      pageInfo: { hasNextPage: cut },
+      nodes: Array.from({ length: commits }, () => ({ commit: { message: "m" } })),
+    },
+  });
+  const search = (alias: string, query: string) =>
+    `${alias}: search(query: ${JSON.stringify(query)}, type: ISSUE, first: 100) { nodes }`;
+  const gh = (args: string[], stdout: string): ExecLogEntry => ({
+    cmd: "gh",
+    args,
+    stdin: null,
+    stdout,
+    stderr: "",
+    exit: 0,
+    ms: 1,
+  });
+  const repo = "acme/big";
+  const entries = [
+    gh(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=query { ${search("port_o0", "repo:acme/small is:pr is:open")} ${search("port_o1", `repo:${repo} is:pr is:open`)} ${search("port_m1", `repo:${repo} is:pr is:merged merged:>=2026-01-01`)} }`,
+      ],
+      JSON.stringify({
+        data: {
+          port_o0: { nodes: [node(9, 7)] },
+          port_o1: { nodes: [node(1, 2)] },
+          port_m1: { nodes: Array.from({ length: 100 }, (_, i) => node(i + 10, 1)) },
+        },
+      }),
+    ),
+    gh(
+      [
+        "api",
+        "graphql",
+        "-f",
+        `query=query { ${search("port_page", `repo:${repo} is:pr is:merged`)} }`,
+      ],
+      JSON.stringify({ data: { port_page: { nodes: [node(2, 3), node(3, 50, true)] } } }),
+    ),
+    gh(["api", `repos/${repo}/pulls/3/commits?per_page=100`, "--paginate"], '"a"\n"b"\n"c"\n"d"\n'),
+  ];
+  const facts = (prs: number, commits: number, forkPrs?: number): PortFacts => ({
+    radar: {
+      data: {
+        portRead: { prs, commits },
+        services: forkPrs
+          ? {
+              big: {
+                forkPrs: Array.from({ length: forkPrs }, (_, i) => ({
+                  state: "merged",
+                  url: `https://github.com/${repo}/pull/${i + 1}`,
+                })),
+              },
+            }
+          : {},
+      },
+    },
+  });
+
+  test("reads the paged fork's PRs and commits from the log", () => {
+    expect(portReadOf(entries, [repo])).toEqual({ prs: 103, commits: 2 + 100 + 3 + 4 });
+  });
+
+  test("passes a rib portRead short by exactly that read", () => {
+    expectPagedPortRead(facts(110, 119, 103), facts(7, 10), ["big"], entries);
+  });
+
+  test.each([0, 9, 11, 119])(
+    "fails a rib portRead of %i commits, not exactly short by it",
+    (commits) => {
+      expect(() =>
+        expectPagedPortRead(facts(110, 119, 103), facts(7, commits), ["big"], entries),
+      ).toThrow();
+    },
+  );
+
+  test.skipIf(!sweep)("fails the recorded rib portRead with any other commit count", () => {
+    const dir = sweep as string;
+    const load = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8")) as PortFacts;
+    const core = load("core-facts.json");
+    const rib = load("rib-facts.json");
+    const logged = readFileSync(join(dir, "exec.jsonl"), "utf8")
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line) as ExecLogEntry);
+    const paged = pagedPastRib(core, rib);
+    expect(paged.length).toBeGreaterThan(0);
+    expectPagedPortRead(core, rib, paged, logged);
+    const commits = rib.radar?.data?.portRead?.commits ?? 0;
+    for (const wrong of [
+      0,
+      commits - 1,
+      commits + 1,
+      (core.radar?.data?.portRead?.commits ?? 0) - 3,
+    ]) {
+      const mutated = structuredClone(rib);
+      if (mutated.radar?.data?.portRead) mutated.radar.data.portRead.commits = wrong;
+      expect(() => expectPagedPortRead(core, mutated, paged, logged)).toThrow();
+    }
+  });
+});
 
 /** Core's Facts from the live sweep that wrote the log, as the replay must read them: the log
  * holds redacted output, so live strings are redacted the same way, and the live count of calls

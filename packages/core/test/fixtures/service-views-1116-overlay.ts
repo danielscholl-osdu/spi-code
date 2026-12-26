@@ -1,14 +1,20 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { GITHUB_LIST_SOURCE, githubListKey } from "../../src/collect/github-read.js";
+import { readServiceRuns } from "../../src/collect/service-runs.js";
 import { fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { RecordingExec } from "../../src/exec/recording.js";
+import type { GithubList, GithubLists } from "../../src/facts.js";
 import { Gh } from "../../src/forge.js";
 import type { ServiceRun } from "../../src/service-runs.js";
-import { SWEEP_1116_NOW, sweep1116Context } from "../sweep-1116.js";
+import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "../sweep-1116.js";
 
 export const serviceViewsForks = ["search", "indexer", "storage", "file"] as const;
+const failedLists = ["pullRequests", "issues", "pastPrs", "closedIssues"] as const;
+const at = SWEEP_1116_NOW.toISOString();
+const heldAt = "2026-11-16T20:00:00Z";
 const forks = sweep1116Context.fleet.forks.filter(({ id }) =>
   serviceViewsForks.some((fork) => fork === id),
 );
@@ -116,4 +122,41 @@ export function actionGh(
       () => {},
     ),
   );
+}
+
+export async function serviceViews1116Overlay() {
+  const facts = sweep1116Facts();
+  const github = facts.github.data;
+  if (!github) throw new Error("Missing GitHub facts for the overlay");
+  github.lists = Object.fromEntries(
+    serviceViewsForks.map((id, index) => {
+      const repo = serviceViewRepo(id);
+      const fact = github.repos[repo];
+      if (!fact) throw new Error(`Missing recorded repo ${repo}`);
+      function list<T>(key: keyof GithubLists, rows: T[], total?: number): GithubList<T> {
+        const failure = key === failedLists[index] ? "Constructed unread list" : undefined;
+        return {
+          read: {
+            source: GITHUB_LIST_SOURCE,
+            object: githubListKey(repo, key),
+            observedAt: at,
+            completeness: { kind: "complete" },
+            ...(failure ? { failure, retainedFrom: heldAt } : {}),
+          },
+          data: { rows, total },
+        };
+      }
+      return [
+        repo,
+        {
+          pullRequests: list("pullRequests", fact.prs, fact.openPrs),
+          issues: list("issues", fact.issues, fact.openIssues),
+          pastPrs: list("pastPrs", fact.pastPrs ?? []),
+          closedIssues: list("closedIssues", fact.closedIssues ?? []),
+        },
+      ];
+    }),
+  );
+  facts.serviceRuns = await readServiceRuns(actionGh(serviceViewsResponse), serviceViewsContext);
+  return facts;
 }

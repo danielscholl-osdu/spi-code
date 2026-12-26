@@ -136,6 +136,7 @@ describe("the 16 Nov sweep", () => {
   });
 
   test("every evidence link carries the kind its URL names", () => {
+    expect(items.flatMap((i) => i.evidence).filter((l) => l.kind !== linkKind(l.url))).toEqual([]);
     expect(new Set(items.flatMap((i) => i.evidence.map((l) => l.kind)))).toEqual(
       new Set(["issue", "run", "commit", "compare", "job", "pr", "other", "deploy"]),
     );

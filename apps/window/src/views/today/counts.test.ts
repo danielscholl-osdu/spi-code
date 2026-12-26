@@ -5,7 +5,6 @@ import { type TodayLine, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code
 import { expect, it } from "vitest";
 import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { countWords, tabCounts } from "./counts.js";
-import { countInterrupts } from "./selectors.js";
 
 const SOURCE = ViewSnapshotSchema.parse(JSON.parse(recorded));
 
@@ -202,21 +201,4 @@ it("keeps a member without a home on Overview and not on a tab", () => {
   snapshot.briefing.lines = [line("waiting", [undefined], [{ n: 1, word: "to do" }])];
   expect(tabCounts(snapshot, "template").unknown).toBe(false);
   expect(countWords(tabCounts(snapshot, "template"))).toEqual([]);
-});
-
-it("counts a card, the thread waiting on it and the P0 it owns once", () => {
-  const [item] = [...SOURCE.briefing.focus, ...SOURCE.briefing.rest];
-  if (!item) throw new Error("6 Nov has an item");
-  const interrupt = (id: string, ids: string[]) => ({
-    ...item,
-    id,
-    ids,
-    attention: "interrupt" as const,
-  });
-  const focus = [
-    interrupt("halt:entitlements", []),
-    interrupt("card:1", ["halt:entitlements"]),
-    interrupt("thread:a", ["card:1", "halt:entitlements"]),
-  ];
-  expect(countInterrupts({ focus, rest: [interrupt("halt:legal", [])] })).toBe(2);
 });

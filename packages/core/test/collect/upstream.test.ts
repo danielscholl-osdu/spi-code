@@ -330,12 +330,9 @@ test("pruning keeps a reused compare and evicts the least recently used, legacy 
   );
   const cache = cacheSchema.parse({
     ...emptyCache(),
-    upstream: {
-      [live]: { commits: expected.commits, usedAt: stamp(0) },
-      ...fillers,
-      legacy: { commits: [] },
-    },
+    upstream: { [live]: { commits: expected.commits, usedAt: stamp(0) }, ...fillers, legacy: [] },
   });
+  expect(cache.upstream.legacy).toEqual({ commits: [] });
   const recorded = recording();
   const result = await readUpstream(new Glab(recorded.exec), repos, cache.upstream, ctx);
   expect(result.upstream.partition).toEqual(expected);
@@ -345,6 +342,7 @@ test("pruning keeps a reused compare and evicts the least recently used, legacy 
   expect(kept).toHaveLength(40);
   expect(kept).toContain(live);
   expect(cache.upstream[live]?.usedAt).toBe(FIXTURE_NOW.toISOString());
+  expect(kept).not.toContain("legacy");
   expect(kept.filter((k) => k.startsWith("old-"))).toEqual(
     Array.from({ length: 39 }, (_, i) => `old-${i + 6}`),
   );
@@ -354,7 +352,7 @@ test("a loaded compare without parent metadata is refreshed once, then reused", 
   const key = `${repos[fork.repo].upstreamSha.sha}...${expected.head.sha}`;
   const cache = cacheSchema.parse({
     ...emptyCache(),
-    upstream: { [key]: { commits: recordedFact.commits } },
+    upstream: { [key]: recordedFact.commits },
   });
   expect(cache.upstream[key]?.commits).toEqual(recordedFact.commits);
 

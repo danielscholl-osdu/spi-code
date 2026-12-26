@@ -644,7 +644,7 @@ const schema = z.strictObject({
         z.string(),
         z.object({
           repo: z.string(),
-          slot: z.string().nullable(),
+          slot: z.string().nullable().default(null),
           readAt: z.string().nullable(),
           scheduledRun: z.enum(["ended", "running", "never started", "not read"]),
           checksEnded: z.boolean(),

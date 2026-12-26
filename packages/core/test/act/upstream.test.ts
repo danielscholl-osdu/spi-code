@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
+
 import { forkActions, planActions } from "../../src/act/upstream.js";
 import { PREPARE, RERUN_CASCADE, START } from "../../src/act/upstream-targets.js";
-import { type ActionItem, bindingSchema } from "../../src/act/verbs.js";
+import { type ActionItem, bindingSchema, commandText } from "../../src/act/verbs.js";
 import { builtInFleet, fleetOf } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import type { Facts } from "../../src/facts.js";
@@ -60,6 +61,10 @@ describe("upstream planning", () => {
     expect(b.item).toBe("upstream");
     expect(b.verb).toBe(PREPARE.id);
     expect(b.targets.map((t) => t.label)).toEqual(["partition", "indexer-queue"]);
+    const t = b.targets[0];
+    if (!t) throw new Error("fixture has a pilot");
+    expect(commandText(PREPARE, t)).toBe("gh workflow run sync.yml -R Azure/osdu-spi-partition");
+    expect(a.primary.confirm?.body).toContain("Nothing merges, and no lane is taken.");
   });
 
   test("a template rollout PR still open keeps Start off the fork", () => {
@@ -75,6 +80,11 @@ describe("upstream planning", () => {
     const b = binding(planActions(m.upstream, opts(m)).primary);
     expect(b.verb).toBe(START.id);
     expect(b.targets.map((t) => t.label.split(" ")[0])).toEqual(["file", "workflow"]);
+    const t = b.targets[0];
+    if (!t) throw new Error("fixture has a Start target");
+    expect(commandText(START, t)).toBe(
+      `gh pr merge ${t.number} -R Azure/osdu-spi-file --merge && gh workflow run cascade.yml -R Azure/osdu-spi-file -f issue_number=${t.issue}`,
+    );
   });
 
   test("Review is a link, never a verb", () => {

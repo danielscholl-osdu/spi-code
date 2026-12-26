@@ -123,6 +123,10 @@ describe("securityPane over the 16 Nov sweep", () => {
       ).toBe(true);
     }
   });
+
+  it("finds Dependabot PRs closed unmerged for the fixture's alerts", () => {
+    expect(alerts.filter((a) => a.closedPr).length).toBeGreaterThan(0);
+  });
 });
 
 describe("a list not read", () => {
@@ -236,5 +240,16 @@ describe("a list not read", () => {
       " lists not read: ",
     ]);
     expect(pane.page.banner.at(-1)).toBe(".");
+  });
+});
+
+describe("the clean fixture", () => {
+  it("holds no SPI alert and leaves the other lanes as they were", () => {
+    const { lanes } = laneCounts(securityCase("clean"));
+    expect(lanes).toEqual([
+      ["spi", exact(0), exact(0)],
+      ["upstream", exact(155), exact(109)],
+      ["tests", exact(203), exact(87)],
+    ]);
   });
 });

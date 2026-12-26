@@ -27,8 +27,13 @@ interface RawCompare {
 }
 
 const commitsSchema = z.array(upstreamCommit);
-export const upstreamCompareSchema = z.object({ commits: commitsSchema, usedAt: usedAtSchema });
-export type UpstreamCompare = z.infer<typeof upstreamCompareSchema>;
+const compareEntrySchema = z.object({ commits: commitsSchema, usedAt: usedAtSchema });
+export type UpstreamCompare = z.infer<typeof compareEntrySchema>;
+// A bare commit array is the shape saved before recency was tracked; it loads as least recently used.
+export const upstreamCompareSchema = z.union([
+  compareEntrySchema,
+  commitsSchema.transform((commits): UpstreamCompare => ({ commits })),
+]);
 export type UpstreamCompares = Record<string, UpstreamCompare>;
 
 const SYNC_WINDOW_MS = 14 * 24 * 60 * 60_000;

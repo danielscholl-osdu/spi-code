@@ -22,10 +22,21 @@ it.each([
     "5\u00a0h 20\u00a0min ago",
   ],
   [
+    "usual minute range",
+    usualText({ min: minute, max: 12 * minute, n: 2 }),
+    "green runs 1–12\u00a0min",
+  ],
+  [
+    "usual minutes",
+    usualText({ min: 12 * minute, max: 12 * minute, n: 2 }),
+    "green runs 12\u00a0min",
+  ],
+  [
     "usual hours and minutes",
     usualText({ min: 90 * minute, max: 90 * minute, n: 2 }),
     "green runs 1\u00a0h 30\u00a0min",
   ],
 ])("keeps numbers and units inseparable in core's %s", (_, text, expected) => {
   expect(text).toBe(expected);
+  expect(text).not.toMatch(/\d[ \t]+(?:s|min|h|d)\b/);
 });

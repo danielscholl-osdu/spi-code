@@ -144,6 +144,19 @@ describe("GraphQL query", () => {
     expect(legal?.releases).toBeUndefined();
   });
 
+  test("a planned repository that does not exist reads as missing, not as an error", () => {
+    const facts = parseGithub(
+      {
+        rateLimit: { remaining: 4900, resetAt: "2026-10-12T22:19:00Z" },
+        p_0: null,
+        p_1: { nameWithOwner: "Azure/osdu-spi-indexer" },
+        p_2: null,
+      },
+      context,
+    );
+    expect(facts.planned).toEqual({ storage: false, indexer: true, search: false });
+  });
+
   test("planned aliases follow each supplied fleet independently, including an empty list", () => {
     const other = createContext({
       fleet: fleetOf([

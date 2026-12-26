@@ -36,6 +36,7 @@ test("Q3 raises and clears Sync failed from the dedicated sync read", () => {
 
   const run = serviceRun.parse({ ...failed, workflowId: 32 });
   facts.serviceRuns[repo] = fact({ cut: true, runs: [], failures: [{ run }] });
+  expect(q3()).toMatchObject({ text: "Sync failed", url: failed.url });
   forkRuns.sync = [
     { ...failed, id: failed.id + 1, conclusion: "success", createdAt: later },
     failed,

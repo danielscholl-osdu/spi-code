@@ -27,6 +27,7 @@ describe("release notes text", () => {
     const read = parseNotes(path, JSON.stringify({ status: "shipped" }));
     expect(read.state).toBe("invalid");
     expect(read.state === "invalid" ? read.error : "").toMatch(/^status:/);
+    expect(parseNotes("/notes/2026-09.json", "{").state).toBe("invalid");
   });
 
   it("reads YAML notes with the same defaults as JSON", () => {

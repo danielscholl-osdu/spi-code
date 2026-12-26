@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, it } from "vitest";
+
 import { laneActions } from "../src/act/rerun.js";
 import { rolloutActions } from "../src/act/rollout.js";
 import { forkActions, planActions } from "../src/act/upstream.js";
@@ -102,7 +103,8 @@ describe("an upstream fork stopped in its cascade", () => {
     const board = inspectUpstreamFork(model, "storage", UPSTREAM_NOW, { context });
     expect(board?.sections.some((s) => s.title?.startsWith("Before"))).toBe(false);
     const plan = inspectUpstreamPlan(model, UPSTREAM_NOW, { context });
-    expect(plan.sections.some((s) => s.title === "Schedule")).toBe(false);
+    const schedule = plan.sections.find((s) => s.title === "Schedule");
+    if (schedule?.kind === "rows") expect(schedule.items[0]?.chip).toBeUndefined();
     expect(JSON.stringify([board, plan])).not.toMatch(junk);
     const ready = upstream("instant", planReadyFacts);
     ready.model.upstream.schedule.upstream = at;

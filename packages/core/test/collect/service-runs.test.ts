@@ -19,6 +19,7 @@ import {
   actionRun,
   actionWorkflow,
   serviceViewRepo,
+  serviceViews1116Overlay,
   serviceViewsContext,
   serviceViewsForks,
   serviceViewsResponse,
@@ -447,7 +448,13 @@ test("the four-fork overlay pins list, per-workflow and retry requests across tw
       failure: expect.stringContaining("rate limit"),
     }),
   );
-  expect(factsSchema.parse({ ...sweep1116Facts(), serviceRuns: first }).serviceRuns).toEqual(first);
+  const overlay = factsSchema.parse(await serviceViews1116Overlay());
+  expect(
+    Object.values(overlay.github.data?.lists ?? {}).flatMap((lists) =>
+      Object.values(lists).filter(({ read }) => !!read.failure),
+    ),
+  ).toHaveLength(4);
+  expect(factsSchema.parse(sweep1116Facts()).github.data?.lists).toBeUndefined();
 });
 
 test("a held unfinished run is reread even when the recent page now shows it completed", async () => {
@@ -583,12 +590,34 @@ test.each<{
     wholeSince: fullWindow,
   },
   {
+    label: "a lets a later pass on the failing branch clear it",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [release(nextPass)],
+    read: pageRead(actionPage(release(nextPass))),
+    result: release(nextPass),
+    wholeSince: fullWindow,
+  },
+  {
     label: "a lets a later failure in scope replace a failure",
     prior: { scope: "off-main", result: release(red) },
     runs: [laterRed],
     read: pageRead(actionPage(laterRed)),
     result: laterRed,
     wholeSince: fullWindow,
+  },
+  {
+    label: "a keeps a failure through a gap",
+    prior: { result: red },
+    runs: [red, cancelled],
+    read: pageRead(gapPage),
+    result: red,
+    wholeSince: new Date(cancelled.createdAt).toISOString(),
+  },
+  {
+    label: "a removes a failure on 404",
+    prior: { result: red },
+    runs: [red],
+    read: { kind: "missing" },
   },
   {
     label: "b drops both the prior and a distinct retained pass across a gap",
@@ -616,6 +645,12 @@ test.each<{
     recent: empty,
     read: { kind: "skipped" },
     result: pass,
+    wholeSince: fullWindow,
+  },
+  {
+    label: "c suppresses an older pass while a retry's earlier attempt is missing",
+    runs: [pass, cancelledRetry],
+    read: pageRead(actionPage(cancelledRetry, pass)),
     wholeSince: fullWindow,
   },
   {
@@ -670,6 +705,23 @@ test.each<{
     wholeSince: fullWindow,
   },
   {
+    label: "d promotes a held off-main failure on a skipped read",
+    prior: { scope: "off-main", result: release(pass) },
+    runs: [release(pass), release(laterRed)],
+    recent: actionPage(release(laterRed)),
+    read: { kind: "skipped" },
+    result: release(laterRed),
+    wholeSince: fullWindow,
+  },
+  {
+    label: "d promotes a held main failure on a failed read",
+    runs: [pass, laterRed],
+    read: { kind: "failed" },
+    result: laterRed,
+    unread: true,
+    wholeSince: fullWindow,
+  },
+  {
     label: "d keeps the held pass on a failed read",
     runs: [pass, nextPass],
     read: { kind: "failed" },
@@ -711,12 +763,22 @@ test.each<{
     read: pageRead(actionPage(release(red)), true),
     result: release(red),
   },
+  {
+    label: "e cannot join a branch-only page without a recent read",
+    prior: { scope: "off-main", result: release(red) },
+    runs: [release(red)],
+    read: pageRead(actionPage(release(red)), true),
+    result: release(red),
+  },
 ])("workflow decision $label", ({ prior, runs, recent, read, result, unread, wholeSince }) => {
   const decided = decideWorkflow({ ...state, ...prior }, runs, recent, read, cutoff);
-  expect(decided).toBeDefined();
-  expect(decided?.result).toEqual(result);
-  expect(decided?.unread).toBe(unread);
-  expect(decided?.wholeSince).toBe(wholeSince);
+  if (read.kind === "missing") expect(decided).toBeUndefined();
+  else {
+    expect(decided).toBeDefined();
+    expect(decided?.result).toEqual(result);
+    expect(decided?.unread).toBe(unread);
+    expect(decided?.wholeSince).toBe(wholeSince);
+  }
 });
 
 test.each([

@@ -4,6 +4,7 @@
 import { fileURLToPath } from "node:url";
 import { todayCounts } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
+
 import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
 import { rolloutMove, rolloutProjection, verifyWait } from "../src/brief/rollout.js";
@@ -303,96 +304,6 @@ describe("template rollout stages and gates", () => {
 });
 
 describe("template rollout move", () => {
-  test("6 Nov projects readable status and head without guessing unread timing", () => {
-    const november = novemberRollout();
-    const projection = rolloutProjection(november);
-
-    expect(projection).toMatchObject({
-      status: { state: "not-read" },
-      head: {
-        sha: "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
-        tag: "v1.4.0",
-        ahead: 80,
-      },
-    });
-    expect(november.forks).toHaveLength(13);
-    expect(
-      november.forks.every(
-        ({ gateReasons }) => gateReasons?.["not read"] === "template proof not read",
-      ),
-    ).toBe(true);
-    expect(projection.status).not.toHaveProperty("since");
-    expect(projection.status).not.toHaveProperty("last");
-  });
-
-  test.each(["v1.5.0 +3", "v1.3.0 +5"])(
-    "6 Nov keeps each fork's own marker position, from %s",
-    (label) => {
-      const facts = novemberFacts();
-      for (const repo of Object.values(facts.github.data?.repos ?? {})) {
-        for (const pr of repo.prs) {
-          if (!pr.head.startsWith("template-sync/")) continue;
-          pr.reviewDecision = "REVIEW_REQUIRED";
-          pr.mergeState = "CLEAN";
-        }
-      }
-      const template = facts.template.data;
-      const marker = repo(facts, "partition").marker;
-      const compare = marker ? template?.compares[marker] : undefined;
-      if (!template || !marker || !compare) throw new Error("6 Nov has a template position");
-      template.latestTag = "v2.0.0";
-      template.mainAhead = 8;
-      compare.label = "v1.5.0 +11";
-      const otherMarker = "another-template-position";
-      template.compares[otherMarker] = {
-        ...structuredClone(compare),
-        marker: otherMarker,
-        label,
-        aheadBy: 11,
-      };
-      repo(facts, "partition").marker = otherMarker;
-      const reviewed = novemberRollout(facts, true);
-      const projection = rolloutProjection(reviewed);
-
-      expect(projection.status).toEqual({
-        state: "rolling",
-        since: "2026-11-06T08:03:42Z",
-        started: reviewed.target.at,
-        last: "The rollout started",
-      });
-      // One clock: the target landed the day before Sync Template opened the first PR.
-      expect(reviewed.target.at < "2026-11-06T08:03:42Z").toBe(true);
-      for (const hold of [
-        (value: RolloutModel) => Object.assign(value, { phase: "ready" }),
-        (value: RolloutModel) => Object.assign(value, { next: "env" }),
-        (value: RolloutModel) => Object.assign(value, { phase: "stopped" }),
-      ]) {
-        const held = hold(structuredClone(reviewed));
-        expect(rolloutProjection(held).status).toMatchObject({ started: reviewed.target.at });
-      }
-      // A stop proved under an older target keeps its start through the retarget.
-      const retargeted = Object.assign(structuredClone(reviewed), {
-        phase: "stopped",
-        stopRecords: { "Azure/osdu-spi-legal": { from: "2026-11-01T18:00:00Z" } },
-      });
-      expect(rolloutProjection(retargeted).status).toMatchObject({
-        started: "2026-11-01T18:00:00Z",
-      });
-      // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
-      // a campaign merge fell outside it: the wave holds.
-      expect(reviewed.hold).toEqual([
-        { service: "partition", reason: "merge history not read", atLeast: true },
-      ]);
-      expect(rolloutMove(reviewed)).toMatchObject({
-        next: "wait",
-        headline: "Held: partition, merge history not read",
-        atLeast: true,
-      });
-      expect(reviewed.reviewPosition?.label).toBe("v1.5.0 +11");
-      expect(fork(reviewed, "partition").position?.label).toBe(label);
-    },
-  );
-
   test.each([
     [
       "main label unread",
@@ -403,6 +314,7 @@ describe("template rollout move", () => {
       (projection: ReturnType<typeof rolloutProjection>) => {
         expect(projection.head).not.toHaveProperty("tag");
         expect(projection.head).not.toHaveProperty("ahead");
+        expect(projection).not.toHaveProperty("changes");
       },
     ],
     [
@@ -471,6 +383,15 @@ describe("template rollout move", () => {
       Number(/ \+(\d+)$/.exec(change.label ?? "")?.[1]),
     );
     expect(steps).toEqual([...steps].sort((a, b) => a - b));
+  });
+
+  test("6 Nov leaves changes absent when their paths are not read", () => {
+    const rollout = novemberRollout();
+    rollout.changes[0] = {
+      ...(rollout.changes[0] as (typeof rollout.changes)[number]),
+      consequences: null,
+    };
+    expect(rolloutProjection(rollout)).not.toHaveProperty("changes");
   });
 
   test("review-only becomes the next move and offers no new write before M4", () => {
@@ -721,6 +642,7 @@ describe("template rollout move", () => {
     ["start", "to dispatch"],
     ["dispatch", "to dispatch"],
     ["retarget", "to dispatch"],
+    ["stopped", "blocked"],
   ] as const)("the %s move names its action while keeping its count", (next, word) => {
     const base = rollout();
     const move = fork(base, "legal");
@@ -730,7 +652,7 @@ describe("template rollout move", () => {
       reviewNext: next === "review" ? [move] : [],
       mergeNext: next === "merge" ? [move] : [],
       dispatchNext: ["start", "dispatch", "retarget"].includes(next) ? [move] : [],
-      stops: [],
+      stops: next === "stopped" ? [move] : [],
     };
     expect(rolloutMove(candidate).status).toEqual({ n: 1, word });
   });
@@ -847,6 +769,96 @@ describe("template rollout move", () => {
       waiting: 0,
     });
   });
+
+  test("6 Nov projects readable status and head without guessing unread timing", () => {
+    const november = novemberRollout();
+    const projection = rolloutProjection(november);
+
+    expect(projection).toMatchObject({
+      status: { state: "not-read" },
+      head: {
+        sha: "7d269b57e9b114711a7de9d0052b5ae4fd261e97",
+        tag: "v1.4.0",
+        ahead: 80,
+      },
+    });
+    expect(november.forks).toHaveLength(13);
+    expect(
+      november.forks.every(
+        ({ gateReasons }) => gateReasons?.["not read"] === "template proof not read",
+      ),
+    ).toBe(true);
+    expect(projection.status).not.toHaveProperty("since");
+    expect(projection.status).not.toHaveProperty("last");
+  });
+
+  test.each(["v1.5.0 +3", "v1.3.0 +5"])(
+    "6 Nov keeps each fork's own marker position, from %s",
+    (label) => {
+      const facts = novemberFacts();
+      for (const repo of Object.values(facts.github.data?.repos ?? {})) {
+        for (const pr of repo.prs) {
+          if (!pr.head.startsWith("template-sync/")) continue;
+          pr.reviewDecision = "REVIEW_REQUIRED";
+          pr.mergeState = "CLEAN";
+        }
+      }
+      const template = facts.template.data;
+      const marker = repo(facts, "partition").marker;
+      const compare = marker ? template?.compares[marker] : undefined;
+      if (!template || !marker || !compare) throw new Error("6 Nov has a template position");
+      template.latestTag = "v2.0.0";
+      template.mainAhead = 8;
+      compare.label = "v1.5.0 +11";
+      const otherMarker = "another-template-position";
+      template.compares[otherMarker] = {
+        ...structuredClone(compare),
+        marker: otherMarker,
+        label,
+        aheadBy: 11,
+      };
+      repo(facts, "partition").marker = otherMarker;
+      const reviewed = novemberRollout(facts, true);
+      const projection = rolloutProjection(reviewed);
+
+      expect(projection.status).toEqual({
+        state: "rolling",
+        since: "2026-11-06T08:03:42Z",
+        started: reviewed.target.at,
+        last: "The rollout started",
+      });
+      // One clock: the target landed the day before Sync Template opened the first PR.
+      expect(reviewed.target.at < "2026-11-06T08:03:42Z").toBe(true);
+      for (const hold of [
+        (value: RolloutModel) => Object.assign(value, { phase: "ready" }),
+        (value: RolloutModel) => Object.assign(value, { next: "env" }),
+        (value: RolloutModel) => Object.assign(value, { phase: "stopped" }),
+      ]) {
+        const held = hold(structuredClone(reviewed));
+        expect(rolloutProjection(held).status).toMatchObject({ started: reviewed.target.at });
+      }
+      // A stop proved under an older target keeps its start through the retarget.
+      const retargeted = Object.assign(structuredClone(reviewed), {
+        phase: "stopped",
+        stopRecords: { "Azure/osdu-spi-legal": { from: "2026-11-01T18:00:00Z" } },
+      });
+      expect(rolloutProjection(retargeted).status).toMatchObject({
+        started: "2026-11-01T18:00:00Z",
+      });
+      // The recorded page of partition's past PRs is full and carries no update times, so it cannot say
+      // a campaign merge fell outside it: the wave holds.
+      expect(reviewed.hold).toEqual([
+        { service: "partition", reason: "merge history not read", atLeast: true },
+      ]);
+      expect(rolloutMove(reviewed)).toMatchObject({
+        next: "wait",
+        headline: "Held: partition, merge history not read",
+        atLeast: true,
+      });
+      expect(reviewed.reviewPosition?.label).toBe("v1.5.0 +11");
+      expect(fork(reviewed, "partition").position?.label).toBe(label);
+    },
+  );
 
   test.each([
     ["review", 1, { n: 1, word: "to review" }],

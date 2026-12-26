@@ -955,10 +955,13 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       ],
     ],
     [
-      "a full page whose list keeps no bound",
-      [times(100, (n) => closedPr(1000 + n, ago(1)))],
+      "a list that proves none",
       [
-        "0 blocked, 0 to do, 0 open",
+        times(100, (n) => closedPr(1000 + n, ago(1))),
+        lists({ pastPrs: { wholeSince: undefined } }),
+      ],
+      [
+        "0+ blocked, 0+ to do, 0 open",
         "Activity 23h △ file's older merged pull requests",
         "  activity:other | 100+ closed",
         "    100 rows",
@@ -1353,6 +1356,16 @@ test("a tracker's own address opens the merged PR that carries it, folded or not
     ).work?.sections.flatMap((found) => found.rows) ?? [];
   expect(rows()[0]?.ids).toContain("issues:6");
   expect(rows(merged(4, ago(5), SYNC))[0]?.fold?.[0]?.rows[0]?.ids).toContain("issues:6");
+});
+
+test("a half day short of a week is that many days back, in any zone", () => {
+  const view = page(
+    "16 Nov",
+    "file",
+    quiet,
+    times(100, (at) => closedPr(1000 + at, ago(at / 15))),
+  );
+  expect(view.work?.sections.at(-1)?.window).toBe("6d");
 });
 
 test("file's own fortnight", () => {

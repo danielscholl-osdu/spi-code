@@ -65,6 +65,10 @@ describe("tiers from the fixture state", () => {
   const gate = subject(model, "gate1:legal");
   const approvals = subject(model, "approvals:Azure/osdu-spi-stack");
 
+  test("the lead time defaults to two hours", () => {
+    expect(LEAD_TIME_MS).toBe(2 * 60 * 60 * 1000);
+  });
+
   test("a new P0 interrupts, and an unowned P0 keeps interrupting until it resolves", () => {
     expect(attentionOf(halt, model, opts())).toEqual({ attention: "interrupt", owned: false, due });
     const later = opts({ previous: [seen(halt, { attention: "interrupt" })] });
@@ -138,6 +142,13 @@ describe("tiers from the fixture state", () => {
     expect(next).toEqual({ attention: "ambient", owned: true });
   });
 
+  test("a thread done surfaces", () => {
+    const owners = new Map([[gate.id, "done" as const]]);
+    expect(attentionOf(gate, model, opts({ owners, previous: [seen(gate)] })).attention).toBe(
+      "surface",
+    );
+  });
+
   test("a card waiting on a decision interrupts, owned or not", () => {
     const cards = new Set([gate.id]);
     const owners = new Map([[gate.id, "waiting" as const]]);
@@ -174,6 +185,11 @@ describe("tiers from the fixture state", () => {
     for (const d of Object.values(facts.details.data ?? {})) d.attempt = 2;
     const again = buildModel(facts, FIXTURE_NOW, {}, fixtureContext);
     expect(attentionOf(item, again, opts({ previous })).attention).toBe("interrupt");
+  });
+
+  test("items that are moving normally are ambient", () => {
+    const previous = model.queue.items.map((q) => seen({ id: q.id, ids: [q.id], rung: q.rung }));
+    expect(attentionOf(gate, model, opts({ previous })).attention).toBe("ambient");
   });
 });
 

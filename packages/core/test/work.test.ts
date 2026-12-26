@@ -127,4 +127,20 @@ describe("open work", () => {
     const file = fork("file");
     expect(file?.read).toBe(true);
   });
+
+  test("a fork's open work counts its people, outside authors and issues; an unread fork is unread", () => {
+    const f = seeded("Azure/osdu-spi-file");
+    delete f.github.data?.repos["Azure/osdu-spi-schema"];
+    const { forks } = buildWork(f.github.data?.repos ?? {}, defaultContext);
+    const fork = (name: string) => forks.find((r) => r.name === name);
+    expect(fork("schema")?.read).toBe(false);
+    const file = fork("file");
+    expect(file?.read).toBe(true);
+    expect(file?.prs.people.map((p) => p.number)).toEqual([323, 341, 330]);
+    expect(file?.prs.people.filter((p) => p.draft).map((p) => p.number)).toEqual([341]);
+    expect(file?.contributors.map((p) => p.number)).toEqual([323, 341]);
+    expect(file?.oldest?.number).toBe(323);
+    expect(file?.issues.automation.map((i) => i.number)).toEqual([299]);
+    expect(file?.unreadIssues).toBe(3);
+  });
 });

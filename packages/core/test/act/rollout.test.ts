@@ -10,7 +10,7 @@ import {
   ROLL_OUT,
   ROLLOUT_ITEM,
   rolloutActions,
-  rolloutPlan,
+  rolloutTargets,
   SYNC_FORKS,
   syncTargets,
   waitSuffix,
@@ -101,7 +101,7 @@ describe("Sync all forks", () => {
 describe("Roll out", () => {
   test("nothing is ready while every PR needs review and is red on the stack", () => {
     const m = model();
-    const { targets, held } = rolloutPlan(m.template, FORKS);
+    const { targets, held } = rolloutTargets(m.template, FORKS);
     expect(targets).toEqual([]);
     expect(held.map((h) => h.why)).toEqual(Array(5).fill("is red on the stack; needs review"));
     const [, roll] = rolloutActions(m.template, SWEPT, FIXTURE_NOW, FORKS);
@@ -125,7 +125,7 @@ describe("Roll out", () => {
       );
       if (part) part.mergeState = "DIRTY";
     });
-    const { targets, held } = rolloutPlan(m.template, FORKS);
+    const { targets, held } = rolloutTargets(m.template, FORKS);
     expect(targets.map((t) => t.label)).toEqual(["legal #33", "schema #37"]);
     expect(targets[0]).toMatchObject({ kind: "pr", state: "open", number: 33 });
     const first = targets[0];
@@ -171,7 +171,7 @@ describe("Roll out", () => {
 
 describe("lane pacing and eligibility", () => {
   test("paces by distinct repo in board order, reserves claims, and leaves uncapped presses alone", () => {
-    const eligible = rolloutPlan(readyModel().template, FORKS).targets;
+    const eligible = rolloutTargets(readyModel().template, FORKS).targets;
     const first = eligible[0];
     if (!first) throw new Error("fixture has a merge target");
     const targets = [first, { ...first, label: "another PR" }, ...eligible.slice(1)];
@@ -222,7 +222,7 @@ describe("lane pacing and eligibility", () => {
       "partition (Sync Template dispatched)",
       "legal (main Validation running)",
     ]);
-    const roll = rolloutPlan(template, FORKS, load);
+    const roll = rolloutTargets(template, FORKS, load);
     expect(roll.targets.map((t) => t.label)).toEqual(["schema #37"]);
     expect(heldText(roll.held)).toContain(
       "legal #33 has a lane in flight (main Validation running)",
@@ -302,7 +302,7 @@ describe("caller fleet sync modes", () => {
       waiting: [],
       skipped: ["legal (mirror)", "schema (sync mode unread)"],
     });
-    const roll = rolloutPlan(template, forks);
+    const roll = rolloutTargets(template, forks);
     expect(roll.targets).toEqual([]);
     expect(roll.waiting).toEqual([]);
     expect(roll.held.map(({ row, why }) => [row.service, why])).toEqual([

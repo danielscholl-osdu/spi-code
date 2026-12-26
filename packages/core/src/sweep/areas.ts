@@ -99,29 +99,40 @@ function historySince(rows: readonly { updatedAt?: string }[], size: number) {
 function retainGithubLists(
   fresh: { facts: GithubFacts; records: ReadRecord[] },
   previous: Facts["github"]["data"],
+  priorReads: readonly ReadRecord[],
   repos: readonly string[],
 ): Record<string, GithubLists> {
   const records = new Map(fresh.records.map((record) => [record.object, record]));
   return Object.fromEntries(repos.map((repo) => {
     const fact = fresh.facts.repos[repo];
     const prior = previous?.lists?.[repo];
+    const old = previous?.repos[repo];
+    const oldRead = priorReads.find(({ source, object }) => source === "github" && object === repo);
+    const oldAt = oldRead?.retainedFrom ?? (oldRead?.failure ? undefined : oldRead?.observedAt);
+    const oldClosed = priorReads.some(({ object, failure }) => object === `${repo}@closed-issues` && failure)
+      ? undefined : old?.closedIssues;
     function list<T>(
       key: keyof GithubLists, rows: T[] | undefined, held: GithubList<T> | undefined,
-      data: (rows: T[]) => NonNullable<GithubList<T>["data"]>,
+      data: (rows: T[]) => NonNullable<GithubList<T>["data"]>, legacyRows?: T[],
+      legacyData: typeof data = data,
     ): GithubList<T> {
       const read = records.get(githubListKey(repo, key));
       if (!read) throw new Error(`Missing GitHub list record for ${repo}/${key}`);
       if (!read.failure && rows) return { read, data: data(rows) };
+      if (!prior && oldAt && legacyRows)
+        return { read: { ...read, retainedFrom: oldAt }, data: legacyData(legacyRows) };
       if (!held?.data) return { read };
       const retainedFrom = held.read.retainedFrom ?? (held.read.failure ? undefined : held.read.observedAt);
       return { read: { ...read, retainedFrom }, data: held.data };
     }
     return [repo, {
-      pullRequests: list("pullRequests", fact?.prs, prior?.pullRequests, (rows) => ({ rows, total: fact?.openPrs })),
-      issues: list("issues", fact?.issues, prior?.issues, (rows) => ({ rows, total: fact?.openIssues })),
-      pastPrs: list("pastPrs", fact?.pastPrs, prior?.pastPrs, (rows) => ({ rows, wholeSince: historySince(rows, PAST_PR_PAGE) })),
+      pullRequests: list("pullRequests", fact?.prs, prior?.pullRequests, (rows) => ({ rows, total: fact?.openPrs }),
+        old && !old.prsUnread && old.openPrs !== undefined ? old.prs : undefined, (rows) => ({ rows, total: old?.openPrs })),
+      issues: list("issues", fact?.issues, prior?.issues, (rows) => ({ rows, total: fact?.openIssues }),
+        old && !old.issuesUnread && old.openIssues !== undefined ? old.issues : undefined, (rows) => ({ rows, total: old?.openIssues })),
+      pastPrs: list("pastPrs", fact?.pastPrs, prior?.pastPrs, (rows) => ({ rows, wholeSince: historySince(rows, PAST_PR_PAGE) }), old?.pastPrs),
       closedIssues: list("closedIssues", fact?.closedIssues, prior?.closedIssues,
-        (rows) => ({ rows, wholeSince: historySince(rows, CLOSED_ISSUE_PAGE) })),
+        (rows) => ({ rows, wholeSince: historySince(rows, CLOSED_ISSUE_PAGE) }), oldClosed),
     }];
   }));
 }
@@ -294,7 +305,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   });
   area("github", true, 10, 0, async ({ ctx, facts, reads }, gh) => {
     const result = await readGithub(gh, ctx, parseGithub);
-    const lists = retainGithubLists(result, facts.github.data, ctx.fleet.forks.map(({ repo }) => repo));
+    const lists = retainGithubLists(result, facts.github.data, reads.github ?? [], ctx.fleet.forks.map(({ repo }) => repo));
     const fresh = { ...result.facts.repos };
     const retained = retain(result.facts.repos, facts.github.data?.repos,
       result.records.filter((record) => record.source !== GITHUB_LIST_SOURCE),

@@ -6,6 +6,7 @@ import { describe, expect, test, vi } from "vitest";
 import { todayFleet } from "../src/brief/fleet";
 import { buildBriefing } from "../src/brief/index";
 import { todayLines, todayProjection } from "../src/brief/lines";
+import { rolloutVisual } from "../src/brief/place-visuals";
 import { forkReads, serviceHome, versionBump } from "../src/brief/service-home";
 import { serviceWork } from "../src/brief/service-work";
 import { todaySummary } from "../src/brief/today-summary";
@@ -186,6 +187,7 @@ test("stations and doors partition open pull request identities", () => {
     title: release.title,
     age: "0s",
   });
+  expect(home).not.toHaveProperty("next", expect.anything());
 });
 
 test("a failed or capped open-PR listing keeps counts unread, but cut checks still leave a known PR", () => {
@@ -247,9 +249,13 @@ test("a failed or capped open-PR listing keeps counts unread, but cut checks sti
 test("Template follows its rollout slot, and an unread source only replaces an empty mark", () => {
   const { facts } = handBuilt();
   const model = buildModel(facts, sweep, {}, context);
+  const known = rolloutVisual({ facts, model })?.slots.find((s) => s.service === service)?.state;
+  expect(known).toBeDefined();
+  expect(project(facts).home.template).toBe(
+    known === "done" ? "current" : known === "unknown" ? "unknown" : "behind",
+  );
 
   const { home } = project(facts);
-  expect(home.template).toBe("behind");
   const quiet = (input: Facts) => {
     const model = buildModel(input, sweep, {}, context);
     return serviceHome({
