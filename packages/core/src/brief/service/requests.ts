@@ -93,7 +93,7 @@ export function forkRequests(
 ): Requests {
   const { repo } = line.fork;
   const github = facts.github.data?.repos[repo];
-  const { lists, pulls, issues } = listReads(facts, reads, repo);
+  const { lists, openPulls, pulls, issues } = listReads(facts, reads, repo);
   const record = readOf(facts.github, reads.github, ({ source, object }) => source === repo || object === repo, !!github);
   const past = lists ? lists.pastPrs.data?.rows : github && line.past;
   const closedFailed = reads.github?.some(({ object, failure }) => object === `${repo}@closed-issues` && failure !== undefined);
@@ -101,7 +101,7 @@ export function forkRequests(
   const pastState = lists ? listRead(facts.github, lists.pastPrs) : { ...pulls, read: pulls.read && past !== undefined };
   const closedState = lists ? listRead(facts.github, lists.closedIssues) : { ...issues, read: issues.read && closed !== undefined };
   const copies = {
-    pulls: (lists ? lists.pullRequests.data?.rows : github?.prsUnread ? undefined : line.prs.map(({ pr }) => pr)) ?? [],
+    pulls: (lists ? openPulls : github?.prsUnread ? undefined : line.prs.map(({ pr }) => pr)) ?? [],
     issues: (lists ? lists.issues.data?.rows : github?.issuesUnread ? undefined : github?.issues) ?? [],
   };
   const total = {

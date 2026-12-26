@@ -100,7 +100,7 @@ The rows of every tab but Overview open in place.
 
 - **Order.** The row's own groups (failed jobs, proof, conflicts, commits), then the pull request's facts, links out, links to other tabs and Ask about this. No link goes to the tab the row is on, or repeats one in Open.
 - **Proof.** Proof a row folded in, as in “Deploy lane · failed in attempt 1 · 08:44”, is in the opened row. The environment reads “ready”.
-- **A pull request** has one body on every tab: Author, Branch into target, Reviewers, Checks, its labels and its tracking issue, under a grey “PR #77” when the row has groups of its own. Reviewers says none, not read and a partial list apart. Checks says skipped apart, and “No checks reported” for an empty list. The row's own groups may differ by tab.
+- **A pull request** has one body on every tab: Author, Branch into target, Reviewers, Checks, its labels and its tracking issue, under a grey “PR #77” when the row has groups of its own. Reviewers says none, not read and a partial list apart. Checks says skipped apart, and “No checks reported” for an empty list. It leaves out the checks that say nothing about the request, as everywhere in the app: `license/cla` on one an app opened, where it never finishes, and a `Docker Build` skipped by design. One left with none reads “No checks reported”. The row's own groups may differ by tab.
 - **A single alert** opens to its rule and path.
 - **Ask about this** is on the rows core has an item for: Blocked and To do, on every tab that draws them, and a Failed run Overview holds. A dispatch, and a pull request, alert or failed run Overview does not hold, has none; the header's Ask is for those. An owned row shows its thread's title and status instead.
 
