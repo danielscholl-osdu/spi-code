@@ -190,7 +190,10 @@ export const check = (sha: string, app: number, conclusion = "success") => ({
   app: { id: app },
 });
 
-/** The test in hand: its folder, what gh answers, the saved sweep the host reads and its cleanup. */
+/**
+ * The test in hand: its folder, what gh answers, the saved sweep the host reads and its cleanup.
+ * While `spawnReads` is true, no gh read is answered in this process.
+ */
 export const world = {
   directory: "",
   forge: "",
@@ -328,7 +331,7 @@ export function setMerged(mergedAt?: string) {
 }
 
 /** Registers the hooks that build a new world for each test and remove it. */
-export function useMergeFixture() {
+export function useMergeFixture({ spawnReads = false } = {}) {
   beforeEach(() => {
     world.directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-merge-send-")));
     world.forge = join(world.directory, "forge");
@@ -382,7 +385,7 @@ export function useMergeFixture() {
     };
     world.saved = undefined;
     world.beforeCommand = undefined;
-    world.spawnReads = false;
+    world.spawnReads = spawnReads;
   });
 
   afterEach(async () => {
@@ -422,9 +425,13 @@ export function fixtureExec(): Exec {
       ...Object.fromEntries(forbidden.map((key) => [key, "fixture-secret-value"])),
     },
   });
+  const real = (args: string[], opts?: ExecOptions): [string, string[], ExecOptions] => {
+    const file = join(world.directory, `gh-${++commandIndex}.json`);
+    writeConfig(false, file);
+    return [process.execPath, [gh, file, ...args], { ...opts, cwd: world.forge }];
+  };
   const forge = fakeForge({
     replyTo: (args) => replyTo(args, world),
-    everyRead: () => world.spawnReads,
     answered(args, opts) {
       expect(opts.cwd ?? world.forge).toBe(world.forge);
       expect(
@@ -432,11 +439,7 @@ export function fixtureExec(): Exec {
       ).toEqual([]);
       appendFileSync(log(), `${JSON.stringify(args)}\n`);
     },
-    spawned(args, opts) {
-      const file = join(world.directory, `gh-${++commandIndex}.json`);
-      writeConfig(false, file);
-      return host.runText(process.execPath, [gh, file, ...args], { ...opts, cwd: world.forge });
-    },
+    spawned: (args, opts) => host.runText(...real(args, opts)),
   });
   const prepare = async (cmd: string, args: string[]) => {
     expect(cmd).toBe("gh");
@@ -445,11 +448,11 @@ export function fixtureExec(): Exec {
   return {
     async runText(cmd, args, opts) {
       await prepare(cmd, args);
-      return forge.runText(args, opts);
+      return world.spawnReads ? host.runText(...real(args, opts)) : forge.runText(args, opts);
     },
     async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
       await prepare(cmd, args);
-      return forge.runJSON<T>(args, opts);
+      return world.spawnReads ? host.runJSON<T>(...real(args, opts)) : forge.runJSON<T>(args, opts);
     },
   };
 }

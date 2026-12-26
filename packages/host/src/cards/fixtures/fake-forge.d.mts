@@ -16,8 +16,6 @@ export function fakeForge(options: {
   replyTo: (args: string[]) => Reply | undefined;
   answered: (args: string[], opts: ExecOptions) => void;
   spawned: (args: string[], opts: ExecOptions) => Promise<ExecResult<string>>;
-  /** Sends every read to `spawned` while it returns true. */
-  everyRead?: () => boolean;
 }): {
   runText: (args: string[], opts?: ExecOptions) => Promise<ExecResult<string>>;
   runJSON: <T>(args: string[], opts?: ExecOptions) => Promise<ExecResult<T>>;

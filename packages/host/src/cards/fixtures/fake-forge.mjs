@@ -10,11 +10,10 @@ const SHORTEST_LIMIT_MS = 1_000;
  * Answers an ordinary, successful gh read in this process. Everything else goes to `spawned`,
  * because only a real process shows an environment, an exit, a time limit or a signal.
  */
-export function fakeForge({ replyTo, answered, spawned, everyRead = () => false }) {
+export function fakeForge({ replyTo, answered, spawned }) {
   const runText = async (args, opts = {}) => {
     const reply = replyTo(args);
     if (
-      everyRead() ||
       !reply ||
       reply.wait ||
       reply.kill ||

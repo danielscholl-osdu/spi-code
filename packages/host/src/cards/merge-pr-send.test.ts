@@ -50,7 +50,7 @@ import { HostExec } from "../exec/host-exec.js";
 import { admissionLanes } from "../sweep/template-dispatch.js";
 import { sendMergePr } from "./merge-pr-send.js";
 
-useMergeFixture();
+useMergeFixture({ spawnReads: true });
 
 it("says why the raise was refused if another card wins it", async () => {
   const exec = fixtureExec();
@@ -212,16 +212,13 @@ it.each([
 
     world.beforeCommand = undefined;
     world.saved = clear;
-    world.spawnReads = change === "a fleet stop";
     await host.reconcileAll(() => false);
     expect(sends()).toEqual([mergeArgv]);
   },
 );
 
 it("records the bound merge and charge before sending once, then looks up the receipt", async () => {
-  // Every read runs a real process, from the sweep to the receipt.
-  world.spawnReads = true;
-  world.saved = await collect(fixtureExec());
+  world.saved = await validSweep();
   const { host, db, threadId, raise, requestSweep } = open();
   const templateThread = host.engine.create({ scope: "template" });
   const rollout = host.rollouts(templateThread);
@@ -753,7 +750,6 @@ it.each([
 });
 
 it("admits a proved path-filtered merge without charging a full lane", async () => {
-  world.spawnReads = true;
   for (const { name, repository, pr } of forks) {
     Object.assign(world.replies, fixtureFork(name, repository, pr, "docs/adr.md").routes);
   }

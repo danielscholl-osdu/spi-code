@@ -1,33 +1,26 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { HostExec } from "../../../dist/exec/host-exec.js";
-import { fakeForge } from "./fake-forge.mjs";
 
-/** The forge a crash writer talks to: its reads come from `config`, its send runs the fake gh. */
-export function crashForge(root, config, { gh, replyTo, logged }) {
+/** The forge a crash writer talks to: every command runs `gh`, which answers from `config`. */
+export function crashForge(root, config, gh) {
   const cwd = join(root, "forge");
   const bin = join(root, "bin");
-  const { log, ...answers } = JSON.parse(readFileSync(config, "utf8"));
   const host = new HostExec({
     appData: root,
     capturedPath: bin,
     installer: { binDir: async () => bin },
     env: { PATH: bin },
   });
-  const forge = fakeForge({
-    replyTo: (args) => replyTo(args, answers),
-    answered: (args) => appendFileSync(log, `${JSON.stringify(logged(args, cwd))}\n`),
-    spawned: (args, opts) =>
-      host.runText(process.execPath, [gh, config, ...args], { ...opts, cwd }),
-  });
   return {
     cwd,
     exec: {
-      runText: (_cmd, args, opts) => forge.runText(args, opts),
-      runJSON: (_cmd, args, opts) => forge.runJSON(args, opts),
+      runText: (_cmd, args, opts) =>
+        host.runText(process.execPath, [gh, config, ...args], { ...opts, cwd }),
+      runJSON: (_cmd, args, opts) =>
+        host.runJSON(process.execPath, [gh, config, ...args], { ...opts, cwd }),
     },
   };
 }

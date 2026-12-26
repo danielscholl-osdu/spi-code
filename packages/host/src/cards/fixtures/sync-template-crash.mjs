@@ -8,14 +8,10 @@ import { CardStore } from "../../../dist/cards/store.js";
 import { syncTemplateSender } from "../../../dist/cards/sync-template-send.js";
 import { openStore } from "../../../dist/store/open.js";
 import { checkpointed, crashForge, freeze } from "./crash-card.mjs";
-import { replyTo } from "./sync-template-gh.mjs";
 
 const [path, config, stopAt, draftJson] = process.argv.slice(2);
-const { cwd, exec } = crashForge(dirname(path), config, {
-  gh: fileURLToPath(new URL("./sync-template-gh.mjs", import.meta.url)),
-  replyTo,
-  logged: (argv, cwd) => ({ argv, cwd }),
-});
+const gh = fileURLToPath(new URL("./sync-template-gh.mjs", import.meta.url));
+const { cwd, exec } = crashForge(dirname(path), config, gh);
 const db = openStore(path);
 const engine = new ThreadEngine(db, {
   runtime: { run: async () => {} },

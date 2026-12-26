@@ -10,7 +10,6 @@ import { ScopeRegistry } from "../../../dist/scopes/registry.js";
 import { openStore } from "../../../dist/store/open.js";
 import { openThreadHost } from "../../../dist/threads/wiring.js";
 import { checkpointed, crashForge, freeze } from "./crash-card.mjs";
-import { replyTo } from "./merge-pr-gh.mjs";
 
 const [database, config, stopAt, cardId, evidenceFile] = process.argv.slice(2);
 const { facts, reads, services, at, rollout } = JSON.parse(readFileSync(evidenceFile, "utf8"));
@@ -24,11 +23,8 @@ const checkpoint = (point) => {
   process.stdout.write(`checkpoint ${point}\n`);
   freeze();
 };
-const { cwd, exec } = crashForge(dirname(database), config, {
-  gh: fileURLToPath(new URL("./merge-pr-gh.mjs", import.meta.url)),
-  replyTo,
-  logged: (args) => args,
-});
+const gh = fileURLToPath(new URL("./merge-pr-gh.mjs", import.meta.url));
+const { cwd, exec } = crashForge(dirname(database), config, gh);
 const original = CardStore.prototype.register;
 CardStore.prototype.register = function register(tool, execute) {
   if (tool !== "merge_pr") return original.call(this, tool, execute);

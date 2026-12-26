@@ -4,7 +4,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -52,8 +51,7 @@ import {
 } from "../sweep/template-dispatch.js";
 import { openThreadHost } from "../threads/wiring.js";
 import { syncTemplateTool } from "../tools/sync-template.js";
-import { fakeForge, type Reply } from "./fixtures/fake-forge.mjs";
-import { replyTo } from "./fixtures/sync-template-gh.mjs";
+import type { Reply } from "./fixtures/fake-forge.mjs";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
@@ -202,7 +200,6 @@ let beforeCommand: ((args: string[]) => void | Promise<void>) | undefined;
 let sendTimeout: number | undefined;
 let statusTimeout: number | undefined;
 let graphqlTimeout: number | undefined;
-let spawnReads: boolean;
 
 beforeEach(() => {
   directory = realpathSync(mkdtempSync(join(tmpdir(), "spi-send-")));
@@ -239,7 +236,6 @@ beforeEach(() => {
   sendTimeout = undefined;
   statusTimeout = undefined;
   graphqlTimeout = undefined;
-  spawnReads = false;
   createHostSweep = undefined;
 });
 
@@ -260,6 +256,7 @@ function calls(): Array<{ argv: string[]; cwd: string }> {
 
 const sends = () => calls().filter(({ argv }) => argv[0] === "workflow");
 
+const hostRunJSON = HostExec.prototype.runJSON;
 const gh = fileURLToPath(new URL("./fixtures/sync-template-gh.mjs", import.meta.url));
 
 function fakeExec(): Exec {
@@ -278,22 +275,11 @@ function fakeExec(): Exec {
       ),
     },
   });
-  const fake = fakeForge({
-    replyTo: (argv) => replyTo(argv, { replies, dispatch }),
-    everyRead: () => spawnReads,
-    answered(argv, { cwd, env = {} }) {
-      expect(cwd).toBe(forge);
-      expect(Object.keys(env).filter((key) => forbidden.includes(key.toUpperCase()))).toEqual([]);
-      appendFileSync(log, `${JSON.stringify({ argv, cwd })}\n`);
-    },
-    spawned(argv, opts) {
-      writeConfig();
-      return host.runText(process.execPath, [gh, configFile, ...argv], opts);
-    },
-  });
+  const runJSON: Exec["runJSON"] = hostRunJSON.bind(host);
   const command = async (cmd: string, args: string[], opts?: ExecOptions) => {
     expect(cmd).toBe("gh");
     await beforeCommand?.(args);
+    writeConfig();
     if (args[0] === "workflow") expect(opts?.timeoutMs).toBe(30_000);
     return {
       ...opts,
@@ -304,9 +290,10 @@ function fakeExec(): Exec {
     };
   };
   return {
-    runText: async (cmd, args, opts) => fake.runText(args, await command(cmd, args, opts)),
     runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
-      fake.runJSON<T>(args, await command(cmd, args, opts)),
+      runJSON<T>(process.execPath, [gh, configFile, ...args], await command(cmd, args, opts)),
+    runText: async (cmd, args, opts) =>
+      host.runText(process.execPath, [gh, configFile, ...args], await command(cmd, args, opts)),
   };
 }
 
@@ -714,15 +701,12 @@ it.each(["complete", "missing the upstream head file"] as const)(
             },
           }
         : entitlementsReply;
-    // Every read of these approvals runs a real process.
-    spawnReads = true;
     expect(await card.approve()).toMatchObject({ state: "executing", outcome: { runUrl } });
     expect(sends()).toEqual([{ argv: argvFor(entitlements), cwd: forge }]);
   },
 );
 
 it("refuses a card once another PR carries its target", async () => {
-  spawnReads = true;
   const host = open();
   const saved = syncTemplateFixture();
   saved.noPr();
@@ -1299,7 +1283,6 @@ function startTestHost(options: Partial<HostOptions> = {}) {
 }
 
 function completedReceiptRead() {
-  spawnReads = true;
   replies[`repos/${repo}/actions/runs/${runId}`] = {
     json: {
       id: runId,
