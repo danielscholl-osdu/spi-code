@@ -120,7 +120,9 @@ export async function draftRelease(input, run = command) {
   } catch (cause) {
     const reason =
       cause instanceof Error
-        ? cause.message.split("\n", 1)[0]
+        ? [cause.message.split("\n", 1)[0], "stderr" in cause && String(cause.stderr).trim()]
+            .filter(Boolean)
+            .join("\n")
         : "Draft or asset verification failed.";
     throw new Error(`${reason} ${recovery}`, { cause });
   }
