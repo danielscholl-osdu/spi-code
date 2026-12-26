@@ -615,18 +615,18 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
         : "SPI Code is reading where this goes";
   const short = gitlab ? "MR" : "PR";
   const guard = ready?.githubConfirmation;
-  const action: LandingAction | undefined = all
-    ? undefined
-    : request
-      ? {
+  const action: LandingAction | undefined = !request
+    ? {
+        kind: "open",
+        words: `Create draft ${short}…`,
+        forge,
+        ...(disabled ? { disabled } : {}),
+      }
+    : all
+      ? undefined
+      : {
           kind: "push",
           words: `Push to ${requestName(request)}`,
-          ...(disabled ? { disabled } : {}),
-        }
-      : {
-          kind: "open",
-          words: `Create draft ${short}…`,
-          forge,
           ...(disabled ? { disabled } : {}),
         };
   return {

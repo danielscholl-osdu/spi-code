@@ -287,6 +287,15 @@ describe("a thread's changes", { timeout: 120_000 }, () => {
     },
   );
 
+  it.skipIf(macOnly)(
+    "leaves out a file only the index lost, which is as the base has it",
+    async () => {
+      const { git, target, base, cwd } = await landed();
+      await fixtureGit(cwd, "rm", "--quiet", "--cached", "--", "answer.txt");
+      expect(await readChanges(git, target, base)).toMatchObject({ uncommitted: true, files: [] });
+    },
+  );
+
   it("reads no untracked file through a link, at the leaf or in a parent", async ({ skip }) => {
     skip(process.platform === "win32", "symlinks need privileges on Windows");
     const { git, target, base, cwd } = await landed();

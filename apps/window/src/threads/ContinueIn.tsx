@@ -27,15 +27,15 @@ export function finishedAnswer(events: readonly ThreadWireEvent[]): string {
 
 const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
-/** The scopes an answer names, first named first: forks by id, Template and Environment by name. */
+/** The scopes an answer names, first named first: forks by id, places by the window's name or the host's. */
 export function scopesNamed(text: string, services: readonly string[]): string[] {
   return [
-    ...services.map((id) => ({ id, word: id })),
-    ...PLACE_SCOPES.map(({ id, label }) => ({ id, word: label })),
+    ...services.map((id) => ({ id, words: [id] })),
+    ...PLACE_SCOPES.map(({ id, label, said }) => ({ id, words: [label, said] })),
   ]
-    .map(({ id, word }) => ({
+    .map(({ id, words }) => ({
       id,
-      at: text.search(new RegExp(`(?<![\\w/-])${escaped(word)}(?![\\w-])`, "u")),
+      at: text.search(new RegExp(`(?<![\\w/-])(?:${words.map(escaped).join("|")})(?![\\w-])`, "u")),
     }))
     .filter(({ at }) => at >= 0)
     .sort((a, b) => a.at - b.at)

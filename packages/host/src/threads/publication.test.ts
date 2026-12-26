@@ -46,6 +46,7 @@ type ForgeMode =
   | "token"
   | "unparsed"
   | "timeout"
+  | "refused"
   | "bad-url"
   | "spoof-fork"
   | "source-fork";
@@ -53,7 +54,7 @@ type ForgeMode =
 class ForgeExec implements Exec {
   private created = false;
 
-  constructor(readonly mode: ForgeMode) {}
+  constructor(protected mode: ForgeMode) {}
 
   async runJSON<T = unknown>(
     cmd: string,
@@ -153,6 +154,10 @@ class ForgeExec implements Exec {
   async runText(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult<string>> {
     this.record(cmd, args, opts);
     if (cmd === "gh" && args[0] === "pr" && args[1] === "create") {
+      if (this.mode === "refused") {
+        this.mode = "direct";
+        return { ok: false, error: "HTTP 422: Validation Failed", code: 1 };
+      }
       this.created = true;
       if (this.mode === "timeout")
         return { ok: false, error: "Command timed out after 30000ms.", code: null };
@@ -676,53 +681,92 @@ describe("publication destinations", () => {
     });
   });
 
-  it.each(["unparsed", "timeout"] as const)(
-    "adopts an existing request before retrying create after %s",
-    async (mode) => {
-      const scope = new ScopeRegistry().lookup("partition");
-      if (!scope) throw new Error("Missing partition");
-      const exec = forge(mode);
-      const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
-      if (!prepared.ok) throw new Error("Expected ready");
-      const { git } = runner();
-      await expect(
-        publishChanges(
-          exec,
-          git,
-          gitTarget(),
-          "thread-1",
-          undefined,
-          BASE,
-          HEAD,
-          null,
-          prepared,
-          forgeCwd,
-        ),
-      ).resolves.toMatchObject({ publication: { outcome: "not known" } });
-      await expect(
-        publishChanges(
-          exec,
-          git,
-          gitTarget(),
-          "thread-1",
-          undefined,
-          BASE,
-          HEAD,
-          null,
-          prepared,
-          forgeCwd,
-        ),
-      ).resolves.toMatchObject({
-        publication: {
-          outcome: "published",
-          request: { requestNumber: 42 },
-        },
-      });
-      const commands = await readFile(record, "utf8");
-      expect(commands.match(/"pr","list"/gu)).toHaveLength(2);
-      expect(commands.match(/"pr","create"/gu)).toHaveLength(1);
-    },
-  );
+  it.each([
+    ["adopts the request an unread answer opened", "unparsed", "not known", 1],
+    ["adopts the request a timed-out command opened", "timeout", "not known", 1],
+    ["opens the request the forge refused", "refused", "failed", 2],
+  ] as const)("%s when the pushed branch is published again", async (_, mode, outcome, creates) => {
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const exec = forge(mode);
+    const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    const { git } = runner();
+    await expect(
+      publishChanges(
+        exec,
+        git,
+        gitTarget(),
+        "thread-1",
+        undefined,
+        BASE,
+        HEAD,
+        null,
+        prepared,
+        forgeCwd,
+      ),
+    ).resolves.toMatchObject({ publication: { outcome, pushed: true }, pushedHead: HEAD });
+    const again = await preparePublication(
+      exec,
+      scope,
+      { ...landing("fork-main"), pushedHead: HEAD },
+      forgeCwd,
+    );
+    if (!again.ok) throw new Error("Expected ready");
+    await expect(
+      publishChanges(
+        exec,
+        runner({ remote: HEAD }).git,
+        gitTarget(),
+        "thread-1",
+        undefined,
+        BASE,
+        HEAD,
+        HEAD,
+        again,
+        forgeCwd,
+      ),
+    ).resolves.toMatchObject({
+      publication: {
+        outcome: "published",
+        request: { requestNumber: 42 },
+      },
+    });
+    const commands = await readFile(record, "utf8");
+    expect(commands.match(/"pr","list"/gu)).toHaveLength(2);
+    expect(commands.match(/"pr","create"/gu)).toHaveLength(creates);
+  });
+
+  it.each([
+    ["a failed read", { ok: false, error: "HTTP 502", code: 1 }],
+    ["an empty answer", { ok: true, data: null, exitCode: 0 }],
+  ] as const)("opens nothing for a pushed branch on %s of its requests", async (_, listed) => {
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const exec = forge();
+    const thread = { ...landing("fork-main"), pushedHead: HEAD };
+    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    exec.runJSON = async <T>() => listed as ExecResult<T>;
+    const { git } = runner({ remote: HEAD });
+    const result = await publishChanges(
+      exec,
+      git,
+      gitTarget(),
+      "thread-1",
+      undefined,
+      BASE,
+      HEAD,
+      HEAD,
+      prepared,
+      forgeCwd,
+    );
+    expect(result).toMatchObject({
+      publication: { outcome: "not known", pushed: true },
+      pushedHead: HEAD,
+    });
+    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+  });
 
   it("refuses a protected branch before any git or forge write", async () => {
     const exec = forge("direct");
@@ -1094,6 +1138,7 @@ describe("publication gates", () => {
     expect(result.publication).toEqual({
       outcome: "failed",
       reason: expect.stringContaining(`@${GITLAB_HOST}: 401`),
+      pushed: true,
     });
     expect(logs).toEqual([expect.objectContaining({ exit: 1 })]);
   });
@@ -1502,6 +1547,24 @@ describe(".github/ push gate", () => {
       ok: true,
       data: renamedHead,
     });
+
+    await expect(
+      publishChanges(
+        exec,
+        git,
+        worktree.data,
+        "thread-rename",
+        thread.title,
+        baseHead,
+        renamedHead,
+        renamedHead,
+        prepared,
+        forgeCwd,
+      ),
+    ).resolves.toMatchObject({
+      publication: { outcome: "published", head: renamedHead, request: { requestNumber: 42 } },
+    });
+    expect((await readFile(record, "utf8")).match(/"pr","create"/gu)).toHaveLength(1);
   }, 60_000);
 
   it("gates a real-git push adding .github/actions as a gitlink", async () => {

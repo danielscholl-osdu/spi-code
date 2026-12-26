@@ -588,11 +588,14 @@ describe("Changes and the changes bar", () => {
       ready({ observedHead: "b".repeat(40) }),
     );
     await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const renamed = summary({ ...LANDED.thread, title: "Retry the blob read" });
+    await act(async () => threadStore.setState({ threads: [renamed] }));
     await press1(shell, "Create draft PR…");
     const published = () => shell.posted().filter(({ type }) => type === "thread.publish");
     expect(published()).toHaveLength(0);
     const form = shell.$(".thread-confirm");
     expect(form?.textContent).toContain("spi/t1");
+    expect(form?.querySelector("input")?.value).toBe("Retry the blob read");
     await fill(form?.querySelector("input") ?? null, "Wait for the backoff");
     await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
     expect(published().map(({ payload }) => payload)).toEqual([
@@ -665,6 +668,46 @@ describe("Changes and the changes bar", () => {
     await press1(shell, "Check again");
     expect(shell.$(".thread-bar--warn")).toBeNull();
   });
+
+  it.each(["failed", "not known"] as const)(
+    "offers the request again from the pushed head when opening it was %s",
+    async (outcome) => {
+      const shell = await mountShell("#thread/t1", [LANDED]);
+      await answer(shell, "thread.publication", "thread.publication.result", ready());
+      await answer(shell, "thread.changes", "thread.changes.result", { changes: read(false, ONE) });
+      await press1(shell, "Create draft PR…");
+      await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+      const pushed = summary({ ...LANDED.thread, pushedHead: HEAD });
+      await act(async () => threadStore.setState({ threads: [{ ...pushed, sequence: 2 }] }));
+      await answer(shell, "thread.publish", "thread.published", {
+        publication: { outcome, reason: "HTTP 502.", pushed: true },
+      });
+      expect(shell.$(".thread-bar--warn")?.textContent).toMatch(/^PR not confirmed · HTTP 502\./u);
+      expect(button(bar(shell), "Create draft PR…").disabled).toBe(true);
+      await answer(
+        shell,
+        "thread.publication",
+        "thread.publication.result",
+        ready({ observedHead: HEAD }),
+      );
+      await press1(shell, "Check again");
+      await answer(
+        shell,
+        "thread.publication",
+        "thread.publication.result",
+        ready({ observedHead: HEAD }),
+      );
+      expect(shell.$(".thread-bar-where")?.textContent).toBe("Pushed · up to date");
+      await press1(shell, "Create draft PR…");
+      await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+      expect(
+        shell
+          .posted()
+          .filter(({ type }) => type === "thread.publish")
+          .at(-1)?.payload,
+      ).toMatchObject({ head: HEAD, observedHead: HEAD });
+    },
+  );
 
   it("discards the branch only once asked twice, and says why when the host keeps it", async () => {
     const shell = await mountShell("#thread/t1", [LANDED]);
