@@ -13,6 +13,9 @@ import {
 
 useMergeFixture();
 
+// The phase sends its last merge in minute 5, and the longest wait after a send is 5 minutes.
+const MINUTES = 12;
+
 it.each([
   "kill",
   "pause",
@@ -29,12 +32,19 @@ it.each([
   async (action) => {
     const captured = await validSweep();
     const baseline = mergeSimulation(captured, 9);
-    await driveMerge(baseline);
+    baseline.read();
+    const minutes = [baseline.midway()];
+    for (let minute = 1; minute < MINUTES; minute++) {
+      await baseline.drive();
+      baseline.tick();
+      minutes.push(baseline.midway());
+    }
     const points = baseline.calls;
     expect(baseline.log).toHaveLength(5);
     await baseline.close();
     for (let point = 1; point <= points; point++) {
-      const sim = mergeSimulation(captured, 9);
+      const start = minutes.filter(({ calls }) => calls < point).length - 1;
+      const sim = mergeSimulation(captured, 9, false, false, false, need(minutes[start]));
       const { threadId, phaseId } = sim.input;
       const input = { threadId, phaseId, confirmation: "" as const };
       let permitted: number | undefined;
@@ -86,7 +96,7 @@ it.each([
               break;
           }
         });
-        await driveMerge(sim);
+        await driveMerge(sim, MINUTES - start);
         await quit;
         expect(permitted, `call ${point} was not exercised`).toBeDefined();
         if (action !== "hold")
