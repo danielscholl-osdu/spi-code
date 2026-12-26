@@ -43,6 +43,7 @@ import { chipFromSweep, snapshotChips } from "../packages/host/dist/threads/cont
 import { ThreadRoutes } from "../packages/host/dist/threads/routes.js";
 import { projectWatch } from "../packages/host/dist/watch/project.js";
 import { createToolOutputRedactor, type JsonValue } from "../packages/threads/dist/index.js";
+import { sendThenStop } from "./send-then-stop.ts";
 
 const usage =
   "Usage: node scripts/copilot-trace.ts [--record] [scenario ...]\n" +
@@ -353,17 +354,16 @@ async function liveHarness(tokens: Set<string>) {
     },
     async sendAndStop(threadId: string, prompt: string) {
       const op = recorder.log<SendOp>({ op: "host", action: "send", prompt });
-      const sending = request("thread.send", { threadId, message: { prompt } });
-      const deadline = Date.now() + turnTimeoutMs;
-      while (
-        events.filter(({ type }) => type === "assistant.delta").length < 2 &&
-        Date.now() < deadline
-      ) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      recorder.log({ op: "host", action: "stop" } satisfies HostOp);
-      const stopped = await request("thread.stop", { threadId });
-      op.outcome = outcomeOf(await sending);
+      const { sent, stopped } = await sendThenStop({
+        send: () => request("thread.send", { threadId, message: { prompt } }),
+        streaming: () => events.filter(({ type }) => type === "assistant.delta").length >= 2,
+        stop: () => {
+          recorder.log({ op: "host", action: "stop" } satisfies HostOp);
+          return request("thread.stop", { threadId });
+        },
+        timeoutMs: turnTimeoutMs,
+      });
+      op.outcome = outcomeOf(sent);
       return { outcome: op.outcome, stopped: stopped.type };
     },
     async restart(threadId: string) {
