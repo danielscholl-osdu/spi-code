@@ -14,6 +14,7 @@ import { inspectItem } from "../src/inspect/item";
 import { buildModel, type Model } from "../src/model/index";
 import { heldText, overdue, usualText } from "../src/model/stack";
 import { environmentReading } from "../src/readings/environment";
+import { deepFreeze } from "./deep-freeze";
 import { settled } from "./flow-states";
 import { FIXTURE_NOW, fixtureFacts } from "./harness";
 
@@ -114,7 +115,7 @@ function withResets(resets: LifecycleRun[] | undefined): Facts {
 }
 
 function project(facts: Facts, context = app) {
-  const model = buildModel(facts, NOW, {}, context);
+  const model = buildModel(deepFreeze(facts), NOW, {}, context);
   const briefing = buildBriefing(model, { state: "clear", problems: [] }, NOW, context);
   const items = [...briefing.focus, ...briefing.rest];
   return { model, briefing, items, env: briefing.environment };
@@ -250,9 +251,12 @@ describe("a reset in flight", () => {
     const { model, env } = project(facts);
     expect(model.stack.inflight?.run.kind).toBe(kind);
     if (kind === "reset") expect(env.status?.reason).toBe("Reset at teardown");
-    lifecycle(facts).reset = [reset(undefined, { status: "queued" })];
+    const queued = structuredClone(facts);
+    lifecycle(queued).reset = [reset(undefined, { status: "queued" })];
     if (status === "queued")
-      expect(project(facts).model.stack.inflight?.run.kind).toBe(seconds > 0 ? "upgrade" : "reset");
+      expect(project(queued).model.stack.inflight?.run.kind).toBe(
+        seconds > 0 ? "upgrade" : "reset",
+      );
   });
 
   test.each([

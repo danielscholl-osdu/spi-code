@@ -1130,6 +1130,9 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       if (!line || !runs) throw new Error("partition runs");
       const active = runs[workflow][0];
       if (!active) throw new Error(`${workflow} run`);
+      const schedule = complete.model.rollout?.schedule;
+      const openers = schedule?.templateOpeners ?? [];
+      expect(openers).not.toContain(service);
       if (workflow === "template" && complete.model.rollout) {
         complete.model.rollout.schedule.template = "2026-11-17T18:00:00Z";
         complete.model.rollout.schedule.templateOpeners = [service];
@@ -1145,6 +1148,8 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
         { ...active, id: active.id + 1000, status: "in_progress", conclusion: undefined },
       ];
       expect(stateOf()).toBe("running");
+      if (schedule) schedule.templateOpeners = openers;
+      expect(stateOf(), "with no opener").toBe("running");
     },
   );
 

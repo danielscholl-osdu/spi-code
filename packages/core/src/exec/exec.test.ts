@@ -27,6 +27,17 @@ describe("exec recording and replay", () => {
     replay.assertExhausted();
   });
 
+  it("replays a call recorded twice with the same answer exactly twice", async () => {
+    const args = ["api", "rate_limit"];
+    const entry = JSON.stringify({ cmd: "gh", args, stdin: null, stdout: "{}", stderr: "", exit: 0, ms: 1 });
+    const replay = new ReplayExec(`${entry}\n${entry}\n`);
+    await replay.runText("gh", args);
+    expect(() => replay.assertExhausted()).toThrow(/Unconsumed exec entry/);
+    await replay.runText("gh", args);
+    replay.assertExhausted();
+    await expect(replay.runText("gh", args)).rejects.toThrow("expected end of log");
+  });
+
   it.each([
     ["Authorization\n", ": opaque-value"],
     ["Bearer\n", "opaque-value"],

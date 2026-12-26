@@ -121,6 +121,7 @@ describe("the recorded sweep", () => {
       "gate1:legal",
       "approvals:Azure/osdu-spi-stack",
     ]);
+    expect(b.focus.map(({ rung }) => rung)).not.toContain(2);
     const port = b.rest.find(({ ids }) => ids.includes("port:entitlements"));
     if (!port) throw new Error("fixture has port");
     expect(port.ids).toEqual(["port:entitlements", "port:legal"]);

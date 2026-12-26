@@ -17,6 +17,7 @@ import type {
 } from "../src/facts";
 import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
+import { deepFreeze } from "./deep-freeze";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { type PageSection, sectionLines, servicePages, tabLines } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
@@ -49,11 +50,11 @@ function factsOf(sweep: Sweep): Facts {
 }
 const clockOf = (facts: Facts) => new Date(facts.sweep?.at ?? NOW);
 
-/** Each sweep's unedited pages, projected once; no test writes to them. */
+/** Each sweep's unedited pages, projected once and frozen, so no test can write to them. */
 const unedited = new Map<Sweep, ReturnType<typeof project>>();
 function pages(sweep: Sweep, fork: string, edits: readonly Edit[]) {
   if (edits.length) return project(sweep, fork, edits);
-  const made = unedited.get(sweep) ?? project(sweep, fork, edits);
+  const made = unedited.get(sweep) ?? deepFreeze(project(sweep, fork, edits));
   unedited.set(sweep, made);
   return made;
 }
@@ -67,7 +68,7 @@ function project(sweep: Sweep, fork: string, edits: readonly Edit[]) {
   for (const edit of edits) edit(entry);
   const now = sweep === "16 Nov" ? SWEEP_1116_NOW : clockOf(facts);
   const context = { ...sweep1116Context, words: "app" as const, clock: { now: () => now } };
-  return servicePages(facts, entry.reads, now, context);
+  return servicePages(deepFreeze(facts), deepFreeze(entry.reads), now, context);
 }
 function page(sweep: Sweep, fork: string, ...edits: Edit[]): ServiceView {
   const view = pages(sweep, fork, edits).views.get(fork);

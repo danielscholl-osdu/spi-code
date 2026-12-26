@@ -23,6 +23,7 @@ import {
   serviceViewsForks,
   serviceViewsResponse,
 } from "../fixtures/service-views-1116-overlay.js";
+import { withWholeLists } from "../harness.js";
 import { sweep1116Facts } from "../sweep-1116.js";
 
 const repo = "test/search";
@@ -447,6 +448,25 @@ test("the four-fork overlay pins list, per-workflow and retry requests across tw
     }),
   );
   expect(factsSchema.parse({ ...sweep1116Facts(), serviceRuns: first }).serviceRuns).toEqual(first);
+});
+
+test("stored lists parse as they were written, whole, failed or absent", () => {
+  const whole = withWholeLists(sweep1116Facts());
+  expect(factsSchema.parse(whole)).toEqual(whole);
+  const failing = ["pullRequests", "issues", "pastPrs", "closedIssues"] as const;
+  for (const [index, id] of serviceViewsForks.entries()) {
+    const list = whole.github.data?.lists?.[serviceViewRepo(id)]?.[failing[index] ?? "issues"];
+    if (!list) throw new Error(`Missing stored lists for ${id}`);
+    Object.assign(list.read, { failure: "HTTP 502", retainedFrom: "2026-11-16T20:00:00Z" });
+  }
+  const lists = factsSchema.parse(whole).github.data?.lists;
+  expect(lists).toEqual(whole.github.data?.lists);
+  expect(
+    Object.values(lists ?? {}).flatMap((held) =>
+      Object.values(held).filter(({ read }) => !!read.failure),
+    ),
+  ).toHaveLength(4);
+  expect(factsSchema.parse(sweep1116Facts()).github.data?.lists).toBeUndefined();
 });
 
 test("a held unfinished run is reread even when the recent page now shows it completed", async () => {

@@ -108,6 +108,7 @@ const failedCheck = (
   facts: Facts,
   pr: PrFact,
   kind: "red" | "environment" | "unread" | "policy",
+  redReason = "the service test failed",
 ) => {
   const check = pr.checks[0];
   if (!check) throw new Error("The program PR has a check");
@@ -134,7 +135,7 @@ const failedCheck = (
         ? "shared stack is not deployable"
         : kind === "policy"
           ? "paths rule failed"
-          : "the service test failed",
+          : redReason,
   };
   return check.name;
 };
@@ -582,12 +583,15 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
       const forksAfter = after.causes.rows.find(({ id }) => id === "release");
       expect(forksBefore?.forks.length).toBeGreaterThan(0);
       expect(forksAfter).toEqual(forksBefore);
+      const stackBefore = before.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
+      const stackAfter = after.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
+      expect(stackAfter).toEqual(stackBefore);
     });
 
     test("an own red check moves #309 to Blocked", () => {
       const release = release309();
       const facts = facts1208([release]);
-      failedCheck(facts, templatePr(facts), "red");
+      failedCheck(facts, templatePr(facts), "red", "unit test failed");
       const { lines, causes } = project(facts);
       expect(holding(lines, release.url)?.section).toBe("blocked");
       expect(causes.rows.flatMap(objects)).not.toContain(release.url);
@@ -612,6 +616,9 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
     test("an environment check follows its gate instead of becoming its own failure", () => {
       const release = release309();
       release.reviewDecision = "REVIEW_REQUIRED";
+      const [check] = release.checks;
+      if (!check) throw new Error("#309 has checks");
+      check.workflow = "Validation";
       const facts = facts1208([release]);
       failedCheck(facts, templatePr(facts), "environment");
       const member = holding(project(facts).lines, release.url)?.members.find(
@@ -1041,6 +1048,7 @@ describe("a program repository's labels and checks not read whole", () => {
       const facts = facts1208(prs);
       const projected = project(facts);
       return {
+        ready: counts(projected.canWait, "ready")?.urls.filter((url) => url.includes(STACK_REPO)),
         waits: releaseQueue(facts, context, { nameReady: true }).readyLine,
         rung: projected.model.queue.items.find(({ id }) => id === `stack-release:${release.number}`)
           ?.rung,
@@ -1048,11 +1056,13 @@ describe("a program repository's labels and checks not read whole", () => {
       };
     };
     expect(read([approved])).toMatchObject({
+      ready: [],
       waits: expect.stringContaining("osdu-spi-stack #529 ready to merge, 12 wait for review"),
       rung: 1,
     });
     expect(read([approved]).line).toBeDefined();
     expect(read([{ ...approved, checksCut: true }])).toEqual({
+      ready: [],
       waits: "13 release PRs open: 12 wait for review, 1 waits on checks, none failing",
       rung: 1,
       line: `waiting:stack-release:${release.number}`,

@@ -288,6 +288,10 @@ it("renders the exact fork-owned Dependabot directories before deciding on a re-
   expect(dependabotChanged(template, "service: legal\n", tracked, template)).toBe(false);
 });
 
+it("a fork with no change since its marker has nothing to sync", () => {
+  expect(predictNextSync(input(["file"])).forks[0]?.state).toBe("nothing");
+});
+
 it("a change and its revert make no net synced change", () => {
   const added = { sha: "added", title: "ci: add a gate", url: "", at: "2026-12-10T05:00:00Z" };
   const reverted = { ...added, sha: "reverted", title: "revert: ci: add a gate" };

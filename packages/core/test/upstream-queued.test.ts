@@ -427,11 +427,12 @@ describe("a fork Today says nothing of", () => {
 
   it("dates a fork by its last merged sync pull request and leaves an unheld one blank", () => {
     const sweep = clean();
-    const unit = sweep.facts.github.data?.repos[forkOf("unit").repo];
-    if (!unit) throw new Error("No unit");
-    unit.pastPrs = [];
-    const lines = rowsOf(queued(sweep))[0]?.row.card?.lines ?? [];
-    expect(lines.map(({ fork, syncedAt }) => [fork, syncedAt])).toEqual([
+    const dates = () =>
+      (rowsOf(queued(sweep))[0]?.row.card?.lines ?? []).map(({ fork, syncedAt }) => [
+        fork,
+        syncedAt,
+      ]);
+    const held = [
       ["crs-catalog", "2026-11-05T15:45:27Z"],
       ["crs-conversion", "2026-10-31T13:22:09Z"],
       ["entitlements", "2026-11-17T00:13:57Z"],
@@ -443,9 +444,14 @@ describe("a fork Today says nothing of", () => {
       ["schema", "2026-11-17T00:16:05Z"],
       ["search", "2026-11-10T01:57:49Z"],
       ["storage", "2026-11-16T22:36:30Z"],
-      ["unit", undefined],
+      ["unit", "2026-11-04T20:12:24Z"],
       ["workflow", "2026-10-31T02:37:55Z"],
-    ]);
+    ];
+    expect(dates()).toEqual(held);
+    const unit = sweep.facts.github.data?.repos[forkOf("unit").repo];
+    if (!unit) throw new Error("No unit");
+    unit.pastPrs = [];
+    expect(dates()).toEqual(held.map(([fork, at]) => [fork, fork === "unit" ? undefined : at]));
   });
 
   it.each([
