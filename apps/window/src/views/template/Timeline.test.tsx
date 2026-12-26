@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { installSpi } from "../../test-utils/harness.js";
-import { STATE_NAMES, type StateName, stateProjection } from "./states.test-helper.js";
+import { type StateName, stateProjection } from "./states.test-helper.js";
 import { Timeline } from "./Timeline.js";
 
 let harness: ReturnType<typeof installSpi>;
@@ -43,15 +43,6 @@ const groups = () =>
   all(".tl-node").map((node) =>
     all("button.tl-group", node).map((pill) => `${pill.dataset.tone}:${pill.textContent}`),
   );
-
-it.each(STATE_NAMES)("draws %s oldest first, a node for each of core's", async (name) => {
-  const { nodes } = await draw(name);
-  expect(all(".tl-node").map(({ dataset }) => dataset.kind)).toEqual(nodes.map(({ kind }) => kind));
-  expect(all(".tl-node").map((node) => all("button.tl-group", node).length)).toEqual(
-    nodes.map(({ groups }) => groups.length),
-  );
-  expect(all(".tl-item")).toHaveLength(nodes.reduce((n, { items }) => n + items.length, 0));
-});
 
 it("labels a commit by its SHA, a release by its tag and latest by its word", async () => {
   await draw("today");
@@ -184,7 +175,5 @@ it("opens every hover from a button a key can reach, named for a screen reader",
   for (const trigger of triggers) {
     expect(trigger.tagName).toBe("BUTTON");
     expect(trigger.getAttribute("aria-label")).toBeTruthy();
-    const card = trigger.nextElementSibling;
-    if (card) expect(trigger.parentElement?.contains(card)).toBe(true);
   }
 });

@@ -72,7 +72,6 @@ button[aria-current="page"] { background: var(--accent-surface); }
 button:disabled { cursor: default; opacity: 0.6; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .card { background: var(--surface); padding: 12px; margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; }
-details { margin-top: 24px; }
 [role="alert"] { color: var(--error-text); }
 .right-panel-frame[data-sheet] { position: fixed; top: var(--pane-header-height); right: 0; bottom: 0; z-index: 40; width: min(var(--right-panel-width), calc(100vw - 48px)); box-shadow: -8px 0 24px #0003; }
 .context-backdrop { position: fixed; inset: var(--pane-header-height) 0 0; z-index: 39; background: #0003; }

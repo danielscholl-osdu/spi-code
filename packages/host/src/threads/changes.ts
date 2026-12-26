@@ -31,7 +31,7 @@ export type FileDiff =
   | { state: "read"; patch: string; truncated: boolean }
   | { state: "not read"; reason: string };
 
-export type CommitOutcome =
+type CommitOutcome =
   | { outcome: "committed"; head: string }
   | { outcome: "refused" | "failed" | "not known"; reason: string };
 

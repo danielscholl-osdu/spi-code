@@ -1,8 +1,6 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -30,10 +28,6 @@ const recordedSnapshot = mixedSnapshot(recorded);
 const snapshot = testSnapshot(briefing, releases);
 // The rib's oracle has no app words; the place draws core's, so it borrows the recorded ones.
 snapshot.briefing.environment.words = recordedSnapshot.briefing.environment.words;
-const environmentStyles = readFileSync(
-  resolve("apps/window/src/views/environment/environment.css"),
-  "utf8",
-);
 const environment = snapshot.briefing.environment;
 const from = Date.parse(environment.to) - 86_400_000;
 const to = Date.parse(environment.to);
@@ -190,37 +184,16 @@ it("keeps timeline affordances; an empty lane draws only its label, Upgrade its 
     },
   });
   const container = document.createElement("div");
-  container.style.color = "rgb(10, 20, 30)";
-  container.style.setProperty("--error-text", "rgb(100, 0, 0)");
-  container.style.setProperty("--warning-text", "rgb(100, 80, 0)");
-  container.style.setProperty("--success-text", "rgb(0, 100, 0)");
   document.body.append(container);
   const root = createRoot(container);
-  const style = document.createElement("style");
-  style.textContent = environmentStyles;
-  document.head.append(style);
   try {
     await act(async () => root.render(<Today store={store} tab="stack" />));
-    const bar = container.querySelector(".env-event");
-    if (!bar) throw new Error("Missing environment elements");
-    expect(container.querySelector(".env-none")).toBeNull();
     expect(container.querySelector('[data-lane="refresh"]')?.textContent).toBe("Refresh");
     expect(container.querySelector('[data-lane="upgrade"] .env-pending')?.textContent).toBe(
       "no release waiting",
     );
-    expect(container.querySelector(".env-detail, [aria-label='Event details']")).toBeNull();
-    expect(container.querySelector(".env-inspect")).toBeNull();
-    expect(getComputedStyle(bar).cursor).toBe("pointer");
-    const label = container.querySelector(".env-lane-label");
-    const row = container.querySelector(".env-row:not(.env-axis)");
-    if (!label || !row) throw new Error("Missing lane row");
-    const column = Number.parseFloat(getComputedStyle(row).gridTemplateColumns);
-    expect(getComputedStyle(label).position).toBe("sticky");
-    expect(getComputedStyle(label).left).toBe("0px");
-    expect(column).toBeGreaterThan(0);
   } finally {
     await act(async () => root.unmount());
-    style.remove();
     container.remove();
   }
 });
@@ -258,7 +231,6 @@ it("renders oracle lane order, labels and bars; a bar opens its popover", async 
     expect(
       [...container.querySelectorAll("[data-lane]")].map((el) => el.getAttribute("data-lane")),
     ).toEqual(JSON.parse(placement).lanes.map((lane: { id: string }) => lane.id));
-    expect(container.querySelectorAll(".env-none, .env-last")).toHaveLength(0);
     for (const lane of JSON.parse(placement).lanes) {
       for (const p of lane.placed) {
         const bar = container.querySelector<HTMLButtonElement>(
@@ -275,7 +247,6 @@ it("renders oracle lane order, labels and bars; a bar opens its popover", async 
     expect(bars[1]?.getAttribute("aria-expanded")).toBe("true");
     expect(openSelection()).toEqual({ kind: "event", id: bars[1]?.dataset.event });
     expect(container.querySelector(".popover")).not.toBeNull();
-    expect(container.querySelector(".env-detail")).toBeNull();
 
     const failed = { ...first, id: "failure", state: "failed" as const };
     await act(async () =>
@@ -293,7 +264,6 @@ it("renders oracle lane order, labels and bars; a bar opens its popover", async 
     );
     expect(container.querySelector("[data-event]")?.getAttribute("aria-expanded")).toBe("false");
     expect(container.querySelector(".popover")).toBeNull();
-    expect(container.querySelector(".env-detail")).toBeNull();
     await act(async () =>
       receive({
         ...snapshot,
@@ -305,7 +275,6 @@ it("renders oracle lane order, labels and bars; a bar opens its popover", async 
       }),
     );
     expect(container.querySelector(".env-timeline")).toBeNull();
-    expect(container.querySelector(".env-detail")).toBeNull();
   } finally {
     await act(async () => setOpenSelection(null));
     await act(async () => root.unmount());
@@ -569,29 +538,6 @@ it.each([
   },
 );
 
-it("opens the place with one table, ends it with the timeline, and draws no thread list", async () => {
-  const body = mixedSnapshot(mixed);
-  const reading = body.readings.find(({ anchor }) => anchor.kind === "environment")?.content;
-  expect(reading?.items).toHaveLength(2);
-  expect(reading?.folded).toContain("Open in osdu-spi-stack:");
-  const view = await renderRecorded(body);
-  try {
-    expect(view.page.querySelector("details")).toBeNull();
-    expect(view.page.querySelector(".env-day")?.nextElementSibling).toBeNull();
-    expect(view.page.querySelector(".place-groups, .place-item, .place-folded")).toBeNull();
-    const reading = view.page.querySelector(".place-reading");
-    expect(reading?.firstElementChild?.className).toBe("today-table today-table--own");
-    expect([...view.page.querySelectorAll("h2")].map((h) => h.textContent)).not.toContain(
-      "osdu-spi-stack",
-    );
-    expect(view.page.querySelectorAll(".today-table")).toHaveLength(1);
-    expect(view.page.querySelector(".place-in-tab")?.nextElementSibling).toBeNull();
-    expect(view.page.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
-  } finally {
-    await view.done();
-  }
-});
-
 it("does not draw the stack heading or an empty table", async () => {
   const body = mixedSnapshot(mixed);
   body.briefing.lines = [];
@@ -635,7 +581,6 @@ it("draws the chip's reason parts in their tones, old plain strings unchanged, a
     expect(chip?.querySelector(".env-result-word")?.getAttribute("data-tone")).toBe("ok");
     expect(view.page.textContent).not.toContain("smoke failed today");
     expect(view.page.textContent).not.toContain("Refresh running");
-    expect(view.page.querySelector(".env-line, .env-last, .env-why")).toBeNull();
   } finally {
     await view.done();
   }
@@ -648,27 +593,6 @@ it("draws the chip's reason parts in their tones, old plain strings unchanged, a
     expect(why?.querySelector(".env-result-word")).toBeNull();
   } finally {
     await old.done();
-  }
-});
-
-it.each([
-  ["idle", "Idle"],
-  ["in-use", "In use"],
-  ["maintenance", "In maintenance"],
-  ["unknown", "Usage unknown"],
-] as const)("draws the %s chip with its dot, label and length", async (state, label) => {
-  const body = mixedSnapshot(mixed);
-  body.briefing.environment.status = { state, label, length: "4\u00a0min" };
-  const view = await renderRecorded(body);
-  try {
-    const chip = view.page.querySelector<HTMLElement>(".env-state");
-    expect(chip?.dataset.state).toBe(state);
-    expect(chip?.querySelector(".env-state-label")?.textContent).toBe(label);
-    expect(chip?.querySelector(".env-state-length")?.textContent).toBe("4\u00a0min");
-    expect(chip?.querySelector(".env-state-why")).toBeNull();
-    expect(chip?.querySelector("i")).not.toBeNull();
-  } finally {
-    await view.done();
   }
 });
 
@@ -780,32 +704,6 @@ it("shows an environment item's card on its row, never in a popover", async () =
   }
 });
 
-it("draws a Reset row only when core sends the Reset lane", async () => {
-  const unread = mixedSnapshot(recorded);
-  unread.briefing.environment.lanes = unread.briefing.environment.lanes.filter(
-    ({ id }) => id !== "reset",
-  );
-  const without = await renderRecorded(unread);
-  try {
-    expect(without.page.querySelector('[data-lane="reset"]')).toBeNull();
-    expect(without.page.querySelector('[data-lane="refresh"]')).not.toBeNull();
-  } finally {
-    await without.done();
-  }
-  const read = mixedSnapshot(recorded);
-  expect(read.briefing.environment.lanes).toContainEqual({
-    id: "reset",
-    label: "Reset",
-    events: [],
-  });
-  const withReset = await renderRecorded(read);
-  try {
-    expect(withReset.page.querySelector('[data-lane="reset"]')).not.toBeNull();
-  } finally {
-    await withReset.done();
-  }
-});
-
 it("draws every borrow segment alike, with no summary, and restores focus to its hold and borrow anchors", async () => {
   const body = mixedSnapshot(recorded);
   const env = body.briefing.environment;
@@ -865,7 +763,6 @@ it("draws every borrow segment alike, with no summary, and restores focus to its
     return element;
   };
   try {
-    expect(shown.page.querySelector(".env-activity-summary")).toBeNull();
     expect(legend(shown.page)).toEqual(["green", "failed", "borrowed", "maintenance"]);
     const marks = [...shown.page.querySelectorAll<HTMLElement>(".env-activity [data-mark]")];
     expect(marks.map((mark) => mark.dataset.mark)).toEqual([

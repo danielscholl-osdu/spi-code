@@ -15,7 +15,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { after, midSweep, SWEEP_START } from "../../components/sweep/test-helper.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { hostMessage } from "../../test-utils/harness.js";
 import { clockTime } from "../../time.js";
@@ -46,8 +45,7 @@ afterEach(async () => {
 });
 
 async function mount(send = vi.fn()) {
-  const port = { postMessage: vi.fn() };
-  const store = createWatchStore(send, createSelectionStore(port));
+  const store = createWatchStore(send);
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -65,7 +63,7 @@ async function mount(send = vi.fn()) {
           hostMessage({ version: PROTOCOL_VERSION, id: "host", kind: "event", type, payload }),
         ),
     );
-  return { container, store, port, send, onOpenSettings, receive };
+  return { container, store, send, onOpenSettings, receive };
 }
 
 const one = (container: Element, selector: string) =>
@@ -165,7 +163,7 @@ it("announces each stage politely and never the ticking seconds", async () => {
 });
 
 it("hands over on view.snapshot only, crossfades in place and keeps the completed list", async () => {
-  const { container, store, port, receive } = await mount();
+  const { container, store, receive } = await mount();
   await receive("sweep.progress", midSweep());
   const committed = finished(midSweep());
   await receive("sweep.progress", committed);
@@ -185,8 +183,6 @@ it("hands over on view.snapshot only, crossfades in place and keeps the complete
   expect(container.querySelector(".today-leaving")).toBeNull();
   expect(container.querySelector(".today")?.className).toBe("today");
   expect(store.getState().completed).toEqual(committed);
-  expect(store.getState().selection).toBeNull();
-  expect(port.postMessage).not.toHaveBeenCalled();
 });
 
 it("never reflows the brief while a later sweep runs, fails or commits", async () => {

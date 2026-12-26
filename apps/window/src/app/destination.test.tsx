@@ -5,7 +5,6 @@ import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { selectionStore } from "../panels/selection.js";
 import { watchStore } from "../store/watch.js";
 import { installSpi } from "../test-utils/harness.js";
 import snapshot1116 from "../views/today/snapshot-1116.json?raw";
@@ -115,7 +114,6 @@ afterEach(async () => {
     shell = undefined;
   }
   setOpenSelection(null);
-  selectionStore.getState().clear();
   watchStore.setState(previous, true);
   window.location.hash = "";
   vi.restoreAllMocks();
@@ -140,7 +138,6 @@ it.each([
   expect(open[0]?.dataset.itemId).toBe(member);
   if (!member) expect(open[0]?.dataset.memberIds?.split(" ")).toContain(item);
   expect(scrolled.mock.contexts).toContain(open[0]);
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it("goes to Today with nothing open for an item no row holds", async () => {
@@ -151,7 +148,6 @@ it("goes to Today with nothing open for an item no row holds", async () => {
   expect(window.location.hash).toBe("#today");
   expect(openRows(container)).toHaveLength(0);
   expect(openSelection()).toBeNull();
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it.each([
@@ -192,12 +188,10 @@ it("opens the whole sweep's Evidence page from the tray, keeping the way back to
   expect(page).not.toBeNull();
   expect(page?.querySelector("[data-evidence-whole]")).toBeNull();
   expect(page?.querySelector('[aria-label="Sources"] .sweep-row')).not.toBeNull();
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it("reveals the first sweep from the tray's Evidence before any snapshot", async () => {
   await mount(null, "#upstream");
   await act(async () => openDestination({ to: "evidence" }));
   expect(window.location.hash).toBe("#today");
-  expect(selectionStore.getState().selected).toBeNull();
 });

@@ -16,7 +16,6 @@
 .thread-change-counts ins { color: var(--success-text); }
 .thread-change-counts del { color: var(--error-text); }
 .thread-owner-mismatch { display: grid; gap: 4px; margin: 2px 6px 6px; padding: 6px 8px; border: 1px solid var(--warning); border-radius: 6px; background: var(--warning-surface); color: var(--warning-text); font-size: var(--text-sm); }
-.thread-owner-mismatch p { margin: 0; }
 .thread-owner-mismatch button { justify-self: start; padding: 0; border: 0; background: transparent; color: var(--accent-text); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .thread-diff { margin: 4px 0 8px; overflow: auto; padding: 8px; border: 1px solid var(--border-soft); border-radius: 6px; background: var(--surface); color: var(--text); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .thread-diff > span { display: block; }

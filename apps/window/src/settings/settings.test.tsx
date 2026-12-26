@@ -19,7 +19,6 @@ import releases from "../../../../fixtures/rib-59d6895/oracle/releases.json?raw"
 import { navigate, relaunch } from "../app/routes.js";
 import { Shell } from "../app/Shell.js";
 import { midSweep, savedSweep, sweepStatus } from "../components/sweep/test-helper.js";
-import { selectionStore } from "../panels/selection.js";
 import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, hostMessage, installSpi } from "../test-utils/harness.js";
@@ -309,10 +308,6 @@ it("dots the footer gear only when Readiness needs the operator, keeps its dot s
   const dot = () => footer()?.querySelector<HTMLElement>(".sidebar-readiness-dot");
   try {
     expect(dot()).toBeNull();
-    await act(async () =>
-      watchStore.setState({ setup: tools(["ready", "ready", "ready", "ready"]) }),
-    );
-    expect(dot()).toBeNull();
     await act(async () => watchStore.setState({ setup: tools(["ready", "ready", "signed-out"]) }));
     expect(dot()?.dataset.readiness).toBe("attention");
     await act(async () =>
@@ -424,7 +419,7 @@ it("moves focus into the dialog on open and back to where it was on close", asyn
   }
 });
 
-it("leaves the route, selection and scroll behind it unchanged when it closes", async () => {
+it("leaves the route and scroll behind it unchanged when it closes", async () => {
   const body = testSnapshot(briefing, releases);
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   const flow = body.briefing.flow.rows[0];
@@ -432,7 +427,6 @@ it("leaves the route, selection and scroll behind it unchanged when it closes", 
   const shell = await mountShell();
   try {
     await act(async () => navigate({ kind: "service", id: flow.fork }));
-    await act(async () => selectionStore.getState().select(flow.inspect));
     const middle = shell.container.querySelector("main");
     if (!middle) throw new Error("Missing middle frame");
     middle.scrollTop = 240;
@@ -445,13 +439,10 @@ it("leaves the route, selection and scroll behind it unchanged when it closes", 
       expect(dialog()).toBeNull();
       expect(window.location.hash).toBe(hash);
       expect(shell.container.querySelector("header [data-place]")?.textContent).toBe(flow.fork);
-      expect(selectionStore.getState().selected).toBe(flow.inspect);
-      expect(selectionStore.getState().open).toBe(true);
       expect(middle.scrollTop).toBe(240);
     }
   } finally {
     await shell.cleanup();
-    selectionStore.getState().clear();
   }
 });
 
@@ -793,7 +784,6 @@ describe("the Sweep section", () => {
           : source,
       ),
     });
-  const previousSelection = selectionStore.getState();
   const body = () => dialog()?.querySelector<HTMLElement>("[data-settings-section=sweep]");
   const tile = (name: string) => {
     const item = body()?.querySelector<HTMLElement>(`.sweep-tile[data-tile=${name}]`);
@@ -832,7 +822,6 @@ describe("the Sweep section", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    selectionStore.setState(previousSelection);
   });
 
   it("sits between Models and Appearance with its action under Schedule, three tiles and the sources by interval", async () => {
@@ -1093,51 +1082,6 @@ describe("the Sweep section", () => {
       expect(tile("budget")).toMatchObject({ value: "0", sub: "points", tone: null });
       await act(async () => watchStore.setState({ sweep: status({ remaining: 0, floor: 0 }) }));
       expect(tile("budget")?.tone).toBeNull();
-    } finally {
-      await shell.cleanup();
-    }
-  });
-
-  it("folds into the Sweep picker at 740 px with the action still under Schedule", async () => {
-    const shell = await mountShell();
-    try {
-      viewport(740);
-      await press(",");
-      await act(async () => navItem("Sweep")?.click());
-      const picker = dialog()?.querySelector<HTMLSelectElement>(
-        'header select[aria-label="Settings section"]',
-      );
-      if (picker?.value !== "sweep")
-        await act(async () => {
-          if (!picker) return;
-          picker.value = "sweep";
-          picker.dispatchEvent(new Event("change", { bubbles: true }));
-        });
-      expect(picker?.selectedOptions[0]?.textContent).toBe("Sweep");
-      expect(dialog()?.dataset.layout).toBe("picker");
-      expect(action()?.textContent).toBe("Sweep now");
-      expect(tiles()).toEqual(["Last sweep", "Next sweep", "GitHub budget"]);
-    } finally {
-      await shell.cleanup();
-    }
-  });
-
-  it("leaves Readiness without the budget row or a budget link, and Open Readiness returns to it", async () => {
-    const shell = await mountShell();
-    try {
-      await press(",");
-      expect(section()?.dataset.settingsSection).toBe("readiness");
-      expect(section()?.querySelector(".readiness-row[aria-label='GitHub API budget']")).toBeNull();
-      expect(section()?.textContent).not.toContain("points left");
-      expect(section()?.textContent).not.toContain("budget");
-      await act(async () => navItem("Sweep")?.click());
-      expect(section()?.dataset.settingsSection).toBe("sweep");
-      await act(async () =>
-        watchStore.setState({ setup: tools(["ready", "ready", "signed-out", "ready"]) }),
-      );
-      const readiness = links().find((button) => button.textContent === "Open Readiness →");
-      await act(async () => readiness?.click());
-      expect(section()?.dataset.settingsSection).toBe("readiness");
     } finally {
       await shell.cleanup();
     }

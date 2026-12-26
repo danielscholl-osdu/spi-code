@@ -16,7 +16,6 @@ import { useStickyRow } from "../../components/tabs/useStickyRow.js";
 import { useTabStrip } from "../../components/tabs/useTabStrip.js";
 import { AskButton } from "../../threads/AskButton.js";
 import { scopeOfRoute } from "../../threads/scopes.js";
-import { openCause } from "./CanWait.js";
 import { countText, countWords, tabCounts, yoursCounts } from "./counts.js";
 import { FleetFlow } from "./FleetFlow.js";
 import { blockedForks, Forks } from "./Forks.js";
@@ -118,7 +117,6 @@ export function TodayHome({
     fleetCells(fleet, snapshot, station, {
       filter: (next) =>
         navigate(next === station ? { kind: "today" } : { kind: "today", station: next }),
-      cause: openCause,
       go: navigate,
     });
   const stopped = fleet ? blockedForks(snapshot, fleet) : [];

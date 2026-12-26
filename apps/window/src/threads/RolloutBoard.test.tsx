@@ -412,14 +412,6 @@ const review = (service: string, over: Partial<RolloutBoardRow> = {}) =>
     ...over,
   });
 
-it("keeps the legacy Review fold and its Version cell with the flag off, versions mixed", async () => {
-  const mixed = { ...board, rows: [review("first"), review("second", { version: "886eabc" })] };
-  const container = await draw({ board: mixed });
-  expect(names(container)).toEqual(["Review 2 forks"]);
-  expect(container.querySelector("tbody tr")?.children[1]?.textContent).toBe("77e1a05");
-  expect(container.querySelector(".rollout-count")?.textContent).toContain("osdu-spi");
-});
-
 it("review probe: splits Review rows by proved diff, and a receipt offers no Review", async () => {
   const mixed = { ...board, rows: [review("first"), review("second", { version: "886eabc" })] };
   const phased = await draw({

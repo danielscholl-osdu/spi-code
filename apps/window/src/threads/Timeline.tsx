@@ -140,7 +140,7 @@ const PLACE_WORDS: Record<Exclude<StepPlace["kind"], "service">, string> = {
   security: "Open Security",
   changes: "Open Changes",
 };
-export const placeWords = (place: StepPlace) =>
+const placeWords = (place: StepPlace) =>
   place.kind === "service" ? `Open ${place.service}` : PLACE_WORDS[place.kind];
 
 function StepRow({

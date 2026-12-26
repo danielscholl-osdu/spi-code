@@ -72,7 +72,7 @@ function Diff({
   );
 }
 
-export function Rail({
+function Rail({
   stations,
   label,
   onAction,
@@ -159,7 +159,7 @@ export function Rail({
   );
 }
 
-export function AgentLine({
+function AgentLine({
   agent,
   current,
   onOpen,
@@ -254,7 +254,7 @@ function Lineage({
   );
 }
 
-export interface ThreadCardProps {
+interface ThreadCardProps {
   summary: ThreadSummary;
   threads: readonly ThreadSummary[];
   facts: PlaceFacts;

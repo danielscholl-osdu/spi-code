@@ -59,7 +59,6 @@ it("opens on the page's lane, chooses a lane by its name, and opens a rule by it
   await click(row(container, "tests").querySelector(".security-fig-name"));
   expect(pressed(container)).toEqual(["false", "false", "true"]);
 
-  const [first] = pane.lanes[1]?.figure.blocks ?? [];
   const block = row(container, "upstream").querySelector(".security-fig-block");
   expect(block?.getAttribute("aria-label")).toContain(
     "User-controlled data in arithmetic expression",
@@ -67,14 +66,10 @@ it("opens on the page's lane, chooses a lane by its name, and opens a rule by it
   await click(block);
   expect(pressed(container)).toEqual(["false", "true", "false"]);
   expect(block?.hasAttribute("data-selected")).toBe(true);
-  expect(first?.rules).toHaveLength(1);
 
   await click(row(container, "tests").querySelector(".security-fig-block[data-grouped]"));
   expect(pressed(container)).toEqual(["false", "false", "true"]);
   expect(container.querySelector(".security-fig-block[data-selected]")).toBeNull();
-
-  const controls = [...container.querySelectorAll(".security-fig-name, .security-fig-block")];
-  expect(controls.every((c) => c instanceof HTMLButtonElement && c.type === "button")).toBe(true);
 });
 
 it("draws a block per core block, with only the counts core wrote", async () => {

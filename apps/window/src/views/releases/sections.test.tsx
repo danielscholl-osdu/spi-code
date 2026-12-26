@@ -13,14 +13,11 @@ import {
   routeHash,
   setOpenSelection,
 } from "../../app/navigation.js";
-import { EXEMPTIONS, type Home } from "../../app/reachability.test-helper.js";
 import { RouteView } from "../../app/routes.js";
-import { selectionStore } from "../../panels/selection.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi, type SnapshotName } from "../../test-utils/harness.js";
 import Today from "../today/index.js";
 import { FORMING_RELEASES_ANCHOR, SHARED_COMPONENTS_ANCHOR } from "./anchors.js";
-import { releaseSectionCases } from "./reachability.test-helper.js";
 
 /** Releases, drawn as Today's Releases tab draws it. */
 const Releases = () => <Today tab="releases" />;
@@ -49,7 +46,6 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   watchStore.setState(previous, true);
-  selectionStore.getState().clear();
   harness.restore();
   window.location.hash = "";
   vi.restoreAllMocks();
@@ -75,6 +71,9 @@ it("draws each busy-morning release PR's entries with core's kind and title", as
       expect(li?.querySelector(".forming-entry-title")?.textContent).toBe(entry.title);
     }
   }
+  expect(container.querySelector(".release-forming-text")?.textContent).toBe(
+    must(body.releases.forming).text,
+  );
 });
 
 it("draws the stack, template pair and all 13 service library versions directly from today", async () => {
@@ -194,7 +193,6 @@ it("opens a PR's item in a popover, else its source, reports failed browser open
     pointer("/releases/forming/prs/0")?.querySelector<HTMLButtonElement>(".kit-pr")?.click(),
   );
   expect(openSelection()).toEqual({ kind: "item", id: item });
-  expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
   expect(container.querySelector(".popover h3")?.textContent).toMatch(/^entitlements · /);
   expect(window.spi.openExternal).not.toHaveBeenCalled();
   await act(async () => setOpenSelection(null));
@@ -211,27 +209,4 @@ it("opens a PR's item in a popover, else its source, reports failed browser open
     from: { kind: "today", tab: "releases" },
   });
   expect(parseRoute(window.location.hash)).not.toHaveProperty("selection");
-});
-
-it("registers every drawn section field in reachability and clears only the place's pending scope", async () => {
-  const body = snapshot();
-  await mount(body);
-  const home: Home = {
-    name: "Releases",
-    start: { name: "Releases", surface: "releases", route: { kind: "releases" } },
-  };
-  const cases = releaseSectionCases(body, home);
-  expect(cases.some(({ pointer }) => pointer.includes("/entries/0/title"))).toBe(true);
-  expect(cases.filter(({ pointer }) => pointer.endsWith("/coreLibAzure"))).toHaveLength(13);
-  for (const row of cases) {
-    expect(typeof row.selector).toBe("string");
-    const element = container.querySelector(row.selector as string);
-    expect(element, row.pointer).not.toBeNull();
-    expect(
-      row.attribute ? element?.getAttribute(row.attribute) : element?.textContent,
-      row.pointer,
-    ).toBe(row.value);
-  }
-  expect(EXEMPTIONS).not.toHaveProperty("pending-forming");
-  expect(EXEMPTIONS).not.toHaveProperty("pending-releases");
 });

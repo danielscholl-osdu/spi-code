@@ -1,15 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { PROTOCOL_VERSION, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
 import { navigate, openSelection, setOpenSelection } from "../app/navigation.js";
 import { Shell } from "../app/Shell.js";
-import { serviceMark } from "../components/sidebar/service-mark.js";
-import { selectionStore } from "../panels/selection.js";
 import { PINS_STORAGE_KEY, readPins } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
@@ -41,7 +39,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  selectionStore.getState().clear();
   setOpenSelection(null);
   watchStore.setState(previous);
   harness.restore();
@@ -74,18 +71,6 @@ const serviceAttention = (id: string) => {
     name: row?.getAttribute("aria-label") ?? null,
   };
 };
-async function receive(body: ViewSnapshot) {
-  await act(async () =>
-    watchStore.getState().receive({
-      version: PROTOCOL_VERSION,
-      id: `palette-snapshot-${body.cursor}`,
-      kind: "event",
-      type: "view.snapshot",
-      payload: body,
-    }),
-  );
-}
-
 const shortcut = (init: KeyboardEventInit) =>
   act(async () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true, ...init }));
@@ -146,10 +131,9 @@ it("ignores Ctrl+K with the legacy IME keyCode 229", async () => {
   expect(palettes()).toHaveLength(1);
 });
 
-it("lists Go to, Services and Today's rows from the routes and the snapshot, without lenses or Actions", async () => {
+it("lists Go to, Services and Today's rows from the routes and the snapshot", async () => {
   await act(async () => findField()?.click());
   expect(labels()).toEqual(["Go to", "Services", "Blocked", "To do", "Backlog"]);
-  expect(palette()?.textContent).not.toMatch(/Actions/);
   expect(rows("go-to")).toEqual([
     "Todaypage",
     "OverviewToday",
@@ -163,8 +147,6 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot, wit
     "SettingsReadiness",
   ]);
   expect(rows("services")).toEqual(["partition", "1entitlements", "1legal", "schema", "file"]);
-  expect(rows("lenses")).toEqual([]);
-  expect(palette()?.querySelector('[data-group="lenses"]')).toBeNull();
   expect(rows("blocked")).toEqual(["entitlements · Upstream sync"]);
   expect(rows("waiting")).toEqual([
     "legal · Sync PR",
@@ -217,7 +199,6 @@ it.each(WATCH_SNAPSHOTS)(
       next.briefing.today?.causes?.rows.filter(({ repository }) => !repository).length ?? 0,
     );
     for (const label of [...found, ...rows("can-wait")]) expect(label).not.toMatch(/\bP[0-2]\b/);
-    expect(labels()).not.toContain("Queue");
   },
 );
 
@@ -271,24 +252,10 @@ it("marks every recorded service from its home alone, with no attention word", a
   ]);
 });
 
-it("draws each service's mark as the sidebar does, from its home", async () => {
-  const homes = ViewSnapshotSchema.parse(JSON.parse(snapshot1116));
-  await receive({ ...homes, cursor: body.cursor + 1 });
-  await shortcut({ ctrlKey: true });
-  const ids = (homes.services ?? []).map(({ service }) => service);
-  expect(ids.length).toBeGreaterThan(0);
-  for (const id of ids)
-    expect(serviceAttention(id).mark, id).toBe(serviceMark(homes, id)?.label ?? null);
-});
-
-it("ends a typed query with Ask Copilot in the page's scope, and never lands on a placeholder", async () => {
+it("ends a typed query with Ask Copilot in the page's scope", async () => {
   await act(async () => findField()?.click());
   await type("legal");
   expect(rows("ask")).toEqual(["Ask CopilotProgram"]);
-  for (let step = 0; step < 6; step += 1) {
-    await key("ArrowDown");
-    expect(highlighted()).not.toMatch(/not available/);
-  }
 });
 
 it.each([
@@ -398,12 +365,6 @@ it("opens Upstream and each of Today's tabs on Ctrl+Enter without a pin", async 
   expect(pinned()).toEqual([]);
 });
 
-it("offers no Line result in Find", async () => {
-  await shortcut({ ctrlKey: true });
-  await type("Line");
-  expect(option("Linepage")).toBeUndefined();
-});
-
 const option = (text: string) =>
   [...(palette()?.querySelectorAll<HTMLElement>(".palette-row") ?? [])].find(
     (row) => row.textContent === text,
@@ -494,29 +455,6 @@ it("pins and unpins the highlighted service in place on Ctrl+Shift+P, and nothin
   await key("p", { metaKey: true, shiftKey: true });
   expect(readPins()).not.toContain("legal");
   expect(palettes()).toHaveLength(1);
-});
-
-it("finds every place and every service of the Nov 6 fleet", async () => {
-  const next = loadFixture("snapshot-1106.json");
-  await act(async () => watchStore.setState({ snapshot: { cursor: next.cursor, body: next } }));
-  await shortcut({ ctrlKey: true });
-  const found = (group: string) =>
-    [...(palette()?.querySelectorAll(`[data-group="${group}"] .palette-label`) ?? [])].map(
-      (row) => row.textContent,
-    );
-  expect(found("go-to")).toEqual(
-    expect.arrayContaining([
-      "Upstream",
-      "Overview",
-      "Forks",
-      "Template",
-      "Stack",
-      "Releases",
-      "Security",
-    ]),
-  );
-  expect(found("services")).toEqual(next.stations.map(({ service }) => service));
-  expect(found("services")).toHaveLength(13);
 });
 
 it("finds a repository's GitHub links by its name or its service's or tab's, and opens them through the host", async () => {
@@ -625,7 +563,6 @@ it.each([
   expect(open[0]?.dataset.itemId).toBe(member);
   expect(open[0]?.classList.contains("yours-row--sub")).toBe(false);
   expect(scrolled.mock.contexts).toContain(open[0]);
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it("opens a rollout line of one fork on its group row, as Today draws it", async () => {

@@ -3,7 +3,6 @@
 
 import { parseMessage } from "@spi-code/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { selectionStore } from "../panels/index.js";
 import { changesStore } from "../panels/thread/changes-store.js";
 import { publicationStore } from "../panels/thread/publication-store.js";
 import { watchStore } from "../store/watch.js";
@@ -66,7 +65,7 @@ export function useHostConnection({
         return;
       }
       const { message } = parsed;
-      for (const store of [selectionStore, threadStore, changesStore, publicationStore]) {
+      for (const store of [threadStore, changesStore, publicationStore]) {
         try {
           store.getState().receive(message);
         } catch (reason) {

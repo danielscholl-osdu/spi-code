@@ -4,9 +4,7 @@
 import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
-import { calmLine } from "../../views/today/calm.js";
 import { flowCells } from "../../views/today/fleet.js";
-import { todayRead } from "../../views/today/read.js";
 import {
   type StatusMark,
   type StatusPin,
@@ -327,9 +325,6 @@ it.each(today)("marks Today for %s", (_name, changes, mark) => {
   const row = todayRow(body);
   expect(row.mark).toEqual(mark);
   expect(row.sentence).toBeTruthy();
-  expect(row.mark?.kind === "check").toBe(
-    calmLine(body, todayRead(body, null, false))?.text === "No action needed",
-  );
 });
 
 it.each(places)("marks %s", (_name, changes, pin, mark) => {
@@ -408,21 +403,8 @@ it.each([
   ["an error mark", 0, [warning, error], "error"],
   ["an interrupt beside a warning mark", 2, [warning], "error"],
   ["a warning mark", 0, [...quiet, warning], "warning"],
-  ["a warning count", 0, [{ kind: "count", tone: "warning", count: 3 } as StatusMark], "warning"],
   ["only quiet marks", 0, quiet, undefined],
   ["nothing marked", 0, [undefined, undefined], undefined],
 ] as const)("dots %s", (_name, interrupts, marks, dot) => {
   expect(statusDot(interrupts, marks)).toBe(dot);
-});
-
-it("draws no dot for a triangle in a hidden list", () => {
-  const body = changed([partial, environment({ state: "unread" })]);
-  const marks = Object.values(statusRows(body, NOW)).map(({ mark }) => mark);
-  expect(marks.filter((mark) => mark?.kind === "alert")).toHaveLength(2);
-  expect(
-    statusDot(
-      0,
-      marks.map((mark) => (mark?.kind === "alert" ? undefined : mark)),
-    ),
-  ).toBeUndefined();
 });

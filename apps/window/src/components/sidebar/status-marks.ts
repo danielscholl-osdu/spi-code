@@ -11,8 +11,6 @@ import { todayRead } from "../../views/today/read.js";
 
 const SYNC_WINDOW_MS = 2 * 60 * 60_000;
 
-export type MarkTone = "error" | "warning" | "success" | "work" | "sync";
-
 export type StatusMark =
   | { kind: "count"; tone: "error" | "warning"; count: number; atLeast?: boolean }
   | { kind: "alert"; tone: "warning" }

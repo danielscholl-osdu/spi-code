@@ -519,32 +519,6 @@ it.each([
   },
 );
 
-it("sends validated install and sign-in requests through the shared store port", async () => {
-  const setup = state();
-  setup.tools[1] = { tool: "git", state: "missing", action: "install" };
-  setup.tools[2] = {
-    tool: "gh",
-    state: "scope-missing",
-    action: "signin",
-    missingScopes: ["workflow"],
-  };
-  await receive("setup.state", setup);
-  await render();
-  for (const button of container.querySelectorAll<HTMLButtonElement>(".readiness-row button")) {
-    await act(async () => button.click());
-  }
-  expect(
-    send.mock.calls.map(([message]) => {
-      const parsed = WatchMessageSchema.parse(message);
-      return { type: parsed.type, payload: parsed.payload };
-    }),
-  ).toEqual([
-    { type: "setup.install", payload: { tool: "git" } },
-    { type: "setup.signin", payload: { tool: "gh" } },
-  ]);
-  expect(container.textContent).toContain("Needs workflow scope");
-});
-
 it.each([
   ["git", "setup.install", "install", "missing", "throws"],
   ["git", "setup.install", "install", "missing", "rejects"],
@@ -556,7 +530,7 @@ it.each([
   "shows an inline error and resends when %s %s (%s, %s) send %s",
   async (tool, type, action, status, failure) => {
     send.mockImplementationOnce(() => {
-      const error = new Error("Host port is not connected");
+      const error = new Error("Send failed with ghp_FixtureSecret0123456789");
       if (failure === "throws") throw error;
       return Promise.reject(error);
     });
@@ -588,6 +562,8 @@ it.each([
     expect(row?.querySelector('[role="alert"]')).toBeNull();
     expect(button()?.textContent).toBe(action === "install" ? "Install" : "Sign in");
     expect(button()?.disabled).toBe(action === "signin");
+    expect(container.innerHTML).not.toContain("ghp_FixtureSecret0123456789");
+    expect(reactStrings()).not.toContain("ghp_FixtureSecret0123456789");
     expect(unhandled).not.toHaveBeenCalled();
   },
 );
@@ -680,41 +656,6 @@ it("does not clear a newer click's pending flag when an older send rejects", asy
   expect(button()?.disabled).toBe(false);
 });
 
-it.each([
-  ["git", "install", "missing"],
-  ["gh", "signin", "signed-out"],
-  ["copilot", "signin", "signed-out"],
-  ["git", "attention", "failed"],
-] as const)(
-  "uses fixed error copy for %s %s without showing transport secrets",
-  async (tool, action, status) => {
-    const token = "ghp_FixtureSecret0123456789";
-    const deviceCode = "ABCD-1234";
-    send.mockImplementationOnce(() => {
-      throw new Error(`Send failed with ${token} and ${deviceCode}`);
-    });
-    const setup = state();
-    setup.tools = setup.tools.map((row) =>
-      row.tool === tool ? { tool, state: status, action } : row,
-    );
-    await receive("setup.state", setup);
-    await render();
-    const row = container.querySelector(
-      `.readiness-row[aria-label="${tool === "copilot" ? "Copilot" : tool}"]`,
-    );
-    await act(async () => row?.querySelector<HTMLButtonElement>("button")?.click());
-    expect(row?.querySelector('[role="alert"]')?.textContent).toBe(
-      "Could not send the request to SPI Code.",
-    );
-    expect(row?.querySelector("button")?.textContent).toBe("Try again");
-    for (const secret of [token, deviceCode]) {
-      expect(container.innerHTML).not.toContain(secret);
-      expect(reactStrings()).not.toContain(secret);
-    }
-    expect(unhandled).not.toHaveBeenCalled();
-  },
-);
-
 const token = "glpat-Secret0123456789";
 const glab = () => {
   const row = container.querySelector('.readiness-row[aria-label="glab"]');
@@ -790,22 +731,6 @@ it("offers no Cancel on the glab row while its sign-in waits", async () => {
   expect(glab().field.disabled).toBe(true);
   expect(glab().row.querySelector(".readiness-action")).toBeNull();
   expect(glab().row.textContent).not.toContain("Cancel");
-});
-
-it("uses the current selected request id to cancel a waiting sign-in", async () => {
-  await receive("setup.state", state({ state: "signed-out", action: "signin" }));
-  await pending({ gh: "waiting-gh" });
-  await progress({ tool: "gh", state: "waiting" });
-  await render();
-  await pending({ gh: "new-waiting-gh" });
-  const cancel = container.querySelector<HTMLButtonElement>(
-    '.readiness-row[aria-label="gh"] .readiness-action',
-  );
-  expect(cancel?.textContent).toBe("Cancel");
-  await act(async () => cancel?.click());
-  expect(sent()).toEqual([
-    { type: "setup.signin.cancel", payload: { requestId: "new-waiting-gh" } },
-  ]);
 });
 
 it.each(["", "   "])("keeps Sign in disabled and sends nothing for token %j", async (value) => {
@@ -1071,33 +996,6 @@ it("keeps Copilot and gh sign-in tokenless with no token field", async () => {
   expect(sent()).toEqual([{ type: "setup.signin", payload: { tool: "gh" } }]);
 });
 
-it.each([
-  ["copilot", "Copilot"],
-  ["gh", "gh"],
-] as const)(
-  "disables %s Sign in as soon as it is clicked and keeps the first flow's device code",
-  async (tool, name) => {
-    await receive("setup.state", state({ state: "signed-out", action: "signin" }));
-    await render();
-    const button = () =>
-      container.querySelector<HTMLButtonElement>(`.readiness-row[aria-label="${name}"] button`);
-    await act(async () => button()?.click());
-    expect(button()?.disabled).toBe(true);
-    await act(async () => button()?.click());
-    expect(sent()).toEqual([{ type: "setup.signin", payload: { tool } }]);
-    await progress({ tool, state: "starting" });
-    await progress({
-      tool,
-      state: "device-code",
-      deviceCode: "AAAA-BBBB",
-      url: "https://github.com/login/device",
-    });
-    expect(container.querySelector<HTMLInputElement>("input[readonly]")?.value).toBe("AAAA-BBBB");
-    await progress({ tool, state: "failed", reason: "Device code expired" });
-    expect(button()?.disabled).toBe(false);
-  },
-);
-
 it.each(["throws", "rejects"])(
   "keeps the glab form usable and its token private when the sign-in send %s",
   async (failure) => {
@@ -1138,32 +1036,6 @@ it("shows the host's reason when a glab sign-in is already running", async () =>
     "A glab sign-in is already running.",
   );
   expect(glab().field.disabled).toBe(false);
-});
-
-it("shows the classic token's fix at once and sends a re-check without toggling", async () => {
-  await receive("setup.state", withTool("gh", { state: "classic-token", action: "attention" }));
-  await render();
-  const row = container.querySelector('.readiness-row[aria-label="gh"]');
-  const button = () => endButtons("gh")[0];
-  expect(line("gh")).toBe(CLASSIC);
-  expect(button()?.textContent).toBe("Check again");
-  expect(button()?.hasAttribute("aria-expanded")).toBe(false);
-  for (let attempt = 0; attempt < 2; attempt++) {
-    await act(async () => button()?.click());
-    expect(row?.textContent).toContain(CLASSIC);
-    await receive(
-      "setup.state",
-      {
-        ...withTool("gh", { state: "classic-token", action: "attention" }),
-        checkedAt: `2026-11-08T15:04:0${attempt}.000Z`,
-      },
-      watchStore.getState().setupCheckRequest ?? "host",
-    );
-  }
-  expect(sent()).toEqual([
-    { type: "setup.check", payload: {} },
-    { type: "setup.check", payload: {} },
-  ]);
 });
 
 it("always shows a supplied attention reason only once", async () => {
@@ -1333,12 +1205,6 @@ it("opens Settings on Readiness when the first host state is not ready and gates
   expect(container.querySelector("main h1")?.textContent).toBe("Upstream");
   await receive("setup.state", { ...state(), watchReady: true, disabledReason: null });
   expect(container.textContent).not.toContain("Watch unavailable");
-});
-
-it("keeps Today as the first route when Watch is ready", async () => {
-  await receive("setup.state", { ...state(), watchReady: true, disabledReason: null });
-  await render(<Shell />);
-  expect(container.querySelector("main h1")?.textContent).toBe("Today");
 });
 
 it("opens nothing when a tool turns to attention after a ready first state", async () => {

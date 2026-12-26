@@ -1,19 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { AreaEnvelope, AreaName, Envelope, ViewSnapshot } from "@spi-code/contracts";
+import type { AreaEnvelope, AreaName, ViewSnapshot } from "@spi-code/contracts";
 
 export type Evidence = Pick<ViewSnapshot, "areas" | "provenance">;
-
-/** The area's envelope; the contract guarantees one per area, so absence reads as unread. */
-export function areaEnvelope(snapshot: Evidence, area: AreaName): Envelope {
-  return (
-    snapshot.areas.find((entry) => entry.area === area)?.envelope ?? {
-      source: area,
-      state: "unread",
-    }
-  );
-}
 
 function within(path: string, prefix: string): boolean {
   return prefix === "" || path === prefix || path.startsWith(`${prefix}/`);
@@ -42,18 +32,4 @@ export function envelopesForAll(
     pointerPrefixes.flatMap((prefix) => envelopesFor(snapshot, prefix).map(({ area }) => area)),
   );
   return snapshot.areas.filter(({ area }) => feeding.has(area));
-}
-
-/**
- * True iff the pointer has provenance and every feeding area and supplemental envelope is
- * inferred-only. Matching is exact: pass the value's own pointer (a fact's `/figure`, a list
- * item, a station), never a prefix or a field inside it, which reads as not inferred.
- */
-export function isInferred(snapshot: Evidence, pointer: string): boolean {
-  const source = snapshot.provenance.find(({ path }) => path === pointer);
-  return (
-    source !== undefined &&
-    (source.envelope === undefined || source.envelope.inferred === true) &&
-    source.areas.every((area) => areaEnvelope(snapshot, area).inferred === true)
-  );
 }

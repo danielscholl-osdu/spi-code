@@ -20,7 +20,7 @@ const BOTTOM_SLACK = 24;
 /** How far from the end counts as away from it. */
 const AWAY = 60;
 
-export interface VirtualListProps<T> {
+interface VirtualListProps<T> {
   items: readonly T[];
   itemKey(item: T): string;
   estimate(item: T): number;

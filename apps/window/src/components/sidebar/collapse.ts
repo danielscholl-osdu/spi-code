@@ -19,7 +19,7 @@ function readRaw(): string | null {
   }
 }
 
-export function readFoldChoices(): FoldChoices {
+function readFoldChoices(): FoldChoices {
   const raw = readRaw();
   if (cached?.raw === raw) return cached.choices;
   const choices: Record<string, boolean> = {};
@@ -37,7 +37,7 @@ export function readFoldChoices(): FoldChoices {
   return choices;
 }
 
-export function setFolded(group: string, folded: boolean) {
+function setFolded(group: string, folded: boolean) {
   const { [group]: _, ...rest } = readFoldChoices();
   const next: FoldChoices = folded ? { ...rest, [group]: true } : rest;
   try {

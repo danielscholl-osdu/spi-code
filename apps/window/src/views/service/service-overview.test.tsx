@@ -263,11 +263,8 @@ it("leaves out the Activity a sweep saved before this held", async () => {
   expect($('[data-section="history"]')).toBeNull();
 });
 
-it("opens nothing on a row core has no item for, and leads it to Template", async () => {
+it("leads a row core has no item for to Template", async () => {
   await mount(stateOf("busy"), "search", { row: "rollout:search" });
-  expect($('[data-row="rollout:search"] .yours-head-button')).toBeNull();
-  expect($('[data-row="rollout:search"] .yours-chevron')).toBeNull();
-  expect($(".upstream-opened")).toBeNull();
   await click('[data-row="rollout:search"] .yours-place');
   expect(window.location.hash).toBe("#today/template");
 });

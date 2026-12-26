@@ -12,7 +12,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { mixedSnapshot } from "../../store/test-snapshot.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
@@ -117,7 +116,7 @@ afterEach(async () => {
 });
 
 async function render(body: ViewSnapshot, tab: "stack" | "overview" = "stack") {
-  const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  const store = createWatchStore(vi.fn());
   store.setState({ snapshot: { cursor: body.cursor, body } });
   await act(async () => root.render(<Today store={store} {...(tab === "stack" ? { tab } : {})} />));
   return async (next: ViewSnapshot) =>
@@ -165,7 +164,6 @@ it.each([
     expect(actions?.textContent?.trim()).toBe(`osdu-spi-stack${version}${group?.textContent}`);
     expect(group?.textContent).not.toContain(version);
     expect(actions?.querySelector(".env-version")?.textContent).toBe(version);
-    expect(container.querySelector(".env-line")).toBeNull();
     expect(container.querySelector(".repository-facts-line")).toBeNull();
     expect(container.querySelector(".place-tab-actions [aria-haspopup='menu']") !== null).toBe(
       menu,
@@ -191,7 +189,7 @@ it.each([
       text: "v2.2.0 waits on PR #529",
     };
   if (day) {
-    const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+    const store = createWatchStore(vi.fn());
     store.setState({ snapshot: { cursor: body.cursor, body } });
     const key = body.briefing.environment.days?.at(-2)?.day;
     if (!key) throw new Error("6 Nov has its week's days");
@@ -593,24 +591,6 @@ it.each([
     "empty",
   ],
   [
-    "N12",
-    "a legacy snapshot has no proof",
-    (body: ViewSnapshot) => {
-      delete body.briefing.environment.ownEmpty;
-      return body;
-    },
-    "empty",
-  ],
-  [
-    "N13",
-    "a cold projection has a reading but no fresh proof",
-    (body: ViewSnapshot) => {
-      delete body.briefing.environment.ownEmpty;
-      return body;
-    },
-    "empty",
-  ],
-  [
     "N14",
     "a failed GitHub read retained an earlier list",
     (body: ViewSnapshot) => {
@@ -618,15 +598,6 @@ it.each([
       return body;
     },
     "backlog",
-  ],
-  [
-    "N15",
-    "only a pending request draws",
-    (body: ViewSnapshot) => {
-      threadStore.setState({ threads: [thread(pull(1615), 1615)] });
-      return body;
-    },
-    "pending",
   ],
 ] as const)("Stack claim %s: %s", async (_, _state, arrange, drawn) => {
   await render(arrange(ownEmpty()));

@@ -21,7 +21,6 @@ import {
   TitleRow,
   type TitleStore,
 } from "../../app/title-row.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { PINS_STORAGE_KEY, readPins, SEED_PINS } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
 import { threadStore } from "../../threads/store.js";
@@ -42,7 +41,7 @@ function Routed({ registry }: { registry: Registry }) {
 
 async function mount(body: ViewSnapshot, hash: string, titles?: TitleStore) {
   window.location.hash = hash;
-  const watch = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  const watch = createWatchStore(vi.fn());
   watch.setState({ snapshot: { cursor: body.cursor, body } });
   const registry: Registry = {
     views: {
@@ -291,15 +290,6 @@ it("opens the tab and the row a route names, and closes the row back to the tab"
   await act(async () => navigate({ kind: "service", id: "search", tab: "unknown", row: "x" }));
   expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("overview");
   expect(openRow()).toBeUndefined();
-});
-
-it("still opens the service page on Overview from a link that names only the service", async () => {
-  await mount(current(), "#today");
-  expect($("[data-today]")).not.toBeNull();
-  await act(async () => navigate({ kind: "service", id: "indexer" }));
-  expect($('[data-view-pane="service"]')?.getAttribute("aria-label")).toBe("indexer");
-  expect($('[role="tab"][aria-selected="true"]')?.dataset.tab).toBe("overview");
-  expect($('[data-section="blocked"]')).not.toBeNull();
 });
 
 it("puts the pin control at the top row's end", async () => {

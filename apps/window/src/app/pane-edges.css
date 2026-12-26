@@ -9,10 +9,6 @@
   z-index: 3;
 }
 
-.shell[data-line-presentation="stacked"] .pane-edge:is([data-pane="sidebar"], [data-pane="right-panel"]) {
-  grid-row: 2 / 4;
-}
-
 .pane-edge[data-pane="sidebar"] {
   grid-column: 1;
   justify-self: end;

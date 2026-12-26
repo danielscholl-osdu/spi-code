@@ -5,7 +5,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
-import { selectionStore } from "../panels/selection.js";
 import { clearPinNotice } from "../store/pin-feedback.js";
 import { PINS_STORAGE_KEY, readPins } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
@@ -33,7 +32,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  selectionStore.getState().clear();
   watchStore.setState(previous);
   harness.restore();
   window.location.hash = "";

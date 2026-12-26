@@ -102,15 +102,6 @@ it("labels an incomplete sweep without exposing its internal state name", async 
   assertRules("Incomplete sweep");
 });
 
-it("renders the whole sweep on the Evidence page", async () => {
-  const body = snapshots[0]?.body;
-  if (!body) throw new Error("Missing snapshot");
-  await open(body, { kind: "evidence" });
-  const page = container.querySelector(".evidence-page");
-  expect(page).not.toBeNull();
-  if (page) assertRules("Recorded Evidence", page);
-});
-
 it("reads the Sweep budget reset and the sweep line as local clock times with ISO attributes", async () => {
   const body = snapshots[0]?.body;
   if (!body) throw new Error("Missing snapshot");

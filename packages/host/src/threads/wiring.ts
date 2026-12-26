@@ -66,14 +66,7 @@ import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
 import { syncTemplateDescription, syncTemplateTool } from "../tools/sync-template.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
-import {
-  type CommitOutcome,
-  commitChanges,
-  type FileDiff,
-  readChanges,
-  readFileDiff,
-  type ThreadChanges,
-} from "./changes.js";
+import { type FileDiff, readChanges, readFileDiff, type ThreadChanges } from "./changes.js";
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
 import { chipFromSweep } from "./context/draft.js";
 import { FINDING_PREFIX, packFinding } from "./context/finding.js";
@@ -888,26 +881,6 @@ export function openThreadHost(options: ThreadHostOptions) {
           return await readFileDiff(at.git, at.target, at.base, path);
         } catch (error) {
           return { state: "not read", reason: chipRedactor.text(reason(error, "Git failed.")) };
-        }
-      },
-      commit: async (id: string, message: string): Promise<CommitOutcome> => {
-        if (engine.isRunning(id))
-          return { outcome: "refused", reason: "A turn is running. Commit when it finishes." };
-        try {
-          return await engine.transition(id, async (): Promise<CommitOutcome> => {
-            const at = await worktreeOf(id);
-            if (!at)
-              return { outcome: "refused", reason: "An Asking thread has nothing to commit." };
-            const operator = await identity();
-            if (!operator)
-              return {
-                outcome: "refused",
-                reason: "Set user.name and user.email in your git config to commit.",
-              };
-            return commitChanges(at.git, at.target, message, operator);
-          });
-        } catch (error) {
-          return { outcome: "refused", reason: chipRedactor.text(reason(error, "Git failed.")) };
         }
       },
       publication: async (id: string) => {

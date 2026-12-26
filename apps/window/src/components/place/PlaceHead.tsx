@@ -1,13 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { PlaceRow, ViewSnapshot } from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import { selectStrip } from "../../store/strip.js";
 import { TimedText } from "../../time.js";
 import { useNow } from "../evidence/useNow.js";
 import { statusRows } from "../sidebar/status-marks.js";
-import type { MemberPlace } from "./members.js";
 import "./place.css";
 
 const STATUS_ROW = {
@@ -23,7 +22,7 @@ export function PlaceHead({
   heading,
 }: {
   name: string;
-  place: MemberPlace;
+  place: PlaceRow["place"];
   snapshot: ViewSnapshot | undefined;
   /** The title row; null draws none, as inside a Today tab. */
   heading?: ReactNode;

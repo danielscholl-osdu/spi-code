@@ -3,10 +3,7 @@
 
 import "./kit.css";
 
-export type ChipTone = "neutral" | "plain" | "bad" | "warn" | "ok" | "accent";
-
-/** Marks only changes not yet in a fork. */
-export const INBOUND_GLYPH = "⇣";
+type ChipTone = "neutral" | "plain" | "bad" | "warn" | "ok" | "accent";
 
 export interface ChipProps {
   label: string;
@@ -19,20 +16,6 @@ export function Chip({ label, text, tone = "neutral" }: ChipProps) {
   return (
     <span className={`kit-chip kit-chip--${tone}`} role="img" aria-label={text} title={text}>
       {label}
-    </span>
-  );
-}
-
-export interface AgeChipProps {
-  /** The age as core words it ("14 h"). */
-  age: string;
-  text: string;
-}
-
-export function AgeChip({ age, text }: AgeChipProps) {
-  return (
-    <span className="kit-chip kit-chip--age" role="img" aria-label={text} title={text}>
-      {age}
     </span>
   );
 }
@@ -60,11 +43,10 @@ export interface ServiceChipProps {
   service: string;
   text: string;
   onOpen: () => void;
-  pr?: PrBadgeProps;
 }
 
-export function ServiceChip({ service, text, onOpen, pr }: ServiceChipProps) {
-  const chip = (
+export function ServiceChip({ service, text, onOpen }: ServiceChipProps) {
+  return (
     <button
       type="button"
       className="kit-chip kit-chip--service"
@@ -74,45 +56,5 @@ export function ServiceChip({ service, text, onOpen, pr }: ServiceChipProps) {
     >
       {service}
     </button>
-  );
-  if (!pr) return chip;
-  return (
-    <span className="kit-service">
-      {chip}
-      <PrBadge {...pr} />
-    </span>
-  );
-}
-
-export interface UpstreamChipProps {
-  /** Words after the glyph ("6 on the horizon"); the glyph stands alone without them. */
-  label?: string;
-  text: string;
-  onOpen?: () => void;
-}
-
-export function UpstreamChip({ label, text, onOpen }: UpstreamChipProps) {
-  const content = (
-    <>
-      <span className="kit-inbound" aria-hidden="true">
-        {INBOUND_GLYPH}
-      </span>
-      {label}
-    </>
-  );
-  return onOpen ? (
-    <button
-      type="button"
-      className="kit-chip kit-chip--upstream"
-      aria-label={text}
-      title={text}
-      onClick={onOpen}
-    >
-      {content}
-    </button>
-  ) : (
-    <span className="kit-chip kit-chip--upstream" role="img" aria-label={text} title={text}>
-      {content}
-    </span>
   );
 }

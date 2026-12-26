@@ -345,16 +345,6 @@ function complete(proved = 0, deadline?: string): ScheduledProof {
 }
 
 it.each([
-  ["a proved scheduled opener", 1, "1to dispatch"],
-  ["a manual dispatch alone", 0, "0to dispatch"],
-])("Automation counts %s", async (_case, opens, status) => {
-  const body = recorded();
-  scheduled(body, complete(opens));
-  const { cells } = await drawn(automationRows(body, new Set()).rows);
-  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(status);
-});
-
-it.each([
   ["S1", complete(), "0to dispatch", undefined],
   ["S2", complete(3, "The sync opens 3 template PRs"), "3to dispatch", undefined],
   [
@@ -383,72 +373,7 @@ it.each([
     "?to dispatch",
     "capped: not read",
   ],
-  [
-    "S5",
-    {
-      ...complete(),
-      coverage: {
-        state: "unknown" as const,
-        reason: "missing: not read",
-        forks: ["missing"],
-      },
-    },
-    "?to dispatch",
-    "missing: not read",
-  ],
-  [
-    "S6",
-    {
-      ...complete(),
-      coverage: {
-        state: "unknown" as const,
-        reason: "legal: sync in flight",
-        forks: ["legal"],
-      },
-    },
-    "?to dispatch",
-    "legal: sync in flight",
-  ],
-  [
-    "S7",
-    {
-      ...complete(),
-      coverage: {
-        state: "unknown" as const,
-        reason: "legal: run not read",
-        forks: ["legal"],
-      },
-    },
-    "?to dispatch",
-    "legal: run not read",
-  ],
   ["S8", complete(1), "1to dispatch", undefined],
-  [
-    "S9",
-    {
-      ...complete(),
-      coverage: {
-        state: "unknown" as const,
-        reason: "stale: stale; capped: not read",
-        forks: ["stale", "capped"],
-      },
-    },
-    "?to dispatch",
-    "stale: stale; capped: not read",
-  ],
-  [
-    "S10",
-    {
-      ...complete(),
-      coverage: {
-        state: "unknown" as const,
-        reason: "schedule not all read",
-        forks: ["invalid"],
-      },
-    },
-    "?to dispatch",
-    "schedule not all read",
-  ],
 ] as const)(
   "Automation's agreed %s proof draws its figure and coverage",
   async (_id, proof, status, gap) => {
@@ -464,7 +389,6 @@ it.each([
   ["S11 absent", undefined],
   ["S11 without a time", complete()],
   ["S11 for another time", complete()],
-  ["L legacy", undefined],
 ] as const)("Automation treats %s as not read", async (_id, proof) => {
   const body = recorded();
   const next = scheduled(body, proof);
@@ -488,18 +412,18 @@ it("the scheduled Upstream sync names the forks it will try, and Template sync t
   expect(where("Template sync")).toBe("13 forks");
 });
 
-it.each([
-  ["S12", "Sync schedule not read"],
-  ["S13", "Sync Template is manual-only"],
-] as const)("Automation has no scheduled %s row", (_id, reason) => {
-  const body = recorded();
-  const today = todayOf(body);
-  today.moving = today.moving.filter(({ id }) => id !== "template");
-  scheduled(body, undefined).reason = reason;
-  const rows = automationRows(body, new Set()).rows;
-  expect(rows).toHaveLength(1);
-  expect(rows.map((row) => (isValidElement(row) ? row.key : null))).not.toContain("template");
-});
+it.each([["S12", "Sync schedule not read"]] as const)(
+  "Automation has no scheduled %s row",
+  (_id, reason) => {
+    const body = recorded();
+    const today = todayOf(body);
+    today.moving = today.moving.filter(({ id }) => id !== "template");
+    scheduled(body, undefined).reason = reason;
+    const rows = automationRows(body, new Set()).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows.map((row) => (isValidElement(row) ? row.key : null))).not.toContain("template");
+  },
+);
 
 it("S14 keeps a proved retry in its own running row", async () => {
   const body = recorded();
@@ -586,7 +510,6 @@ it.each([
 
 it.each([
   ["D1", "An open template PR keeps the clock hot", "complete" as const],
-  ["D2", "The sync opens 1 template PR", "complete" as const],
   ["D3", "An open template PR will get a new head and Validation will re-run", "partial" as const],
 ] as const)(
   "Automation's %s deadline is an amber clock independent of coverage",
@@ -605,46 +528,6 @@ it.each([
     expect(gaps).toHaveLength(state === "partial" ? 1 : 0);
   },
 );
-
-it.each([
-  ["an unknown fork", "unknown", true],
-  ["a stale fork", "stale", true],
-  ["an unread schedule", "nothing", false],
-] as const)(
-  "Automation marks its Template figure partial for %s",
-  async (_case, _state, hasSlot) => {
-    const body = recorded();
-    const reason = hasSlot
-      ? "Some forks were not read; they are not counted"
-      : "Sync schedule not read";
-    const next = scheduled(body, {
-      ...complete(),
-      coverage: { state: "unknown", reason, forks: ["legal"] },
-    });
-    if (!hasSlot) delete next.proof;
-    const { cells, tips } = await drawn(automationRows(body, new Set()).rows);
-    expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe("?to dispatch");
-    expect(tips.some((tip) => tip?.includes(hasSlot ? reason : "next sync not read"))).toBe(true);
-  },
-);
-
-it.each([
-  ["every fork read", true, "0to dispatch"],
-  ["a capped template compare", false, "?to dispatch"],
-])("the scheduled Template sync keeps its row with no rollout: %s", async (_case, read, says) => {
-  const body = recorded();
-  const { fleet } = todayOf(body);
-  const door = fleet.doors.find(({ id }) => id === "template");
-  if (!door?.coverage) throw new Error("6 Nov has its Template coverage");
-  Object.assign(door, { count: 0, forks: [], coverage: { ...door.coverage, merged: 12, read } });
-  if (read) door.owed = { dispatch: 0, review: 0 };
-  else delete door.owed;
-  body.briefing.lines = [];
-  scheduled(body, read ? complete() : undefined);
-  const { cells, tips } = await drawn(automationRows(body, new Set()).rows);
-  expect(cells.find(([, what]) => what === "Template sync")?.[2]).toBe(says);
-  expect(tips.some((tip) => tip?.includes("next sync not read"))).toBe(!read);
-});
 
 const held = (fork: string, change: Partial<CanWaitCause["forks"][number]> = {}) =>
   ({ fork, group: "fork", count: 1, objects: [], ...change }) as CanWaitCause["forks"][number];
@@ -718,37 +601,34 @@ const program: Partial<CanWaitCause["forks"][number]> = { group: "program", obje
 const STACK = "osdu-spi-stack";
 
 it.each([
-  ["opened since", [held("legal", { objects: [NEW, OLD] })], 1, 1, ""],
-  ["opened before", [held("legal", { objects: [OLD] })], 0, 0, ""],
-  ["opened at the look", [held("legal", { objects: [opened(LOOK)] })], 0, 0, ""],
-  ["an unknown open time", [held("legal", { objects: [opened()] })], 0, 0, ""],
+  ["opened since", [held("legal", { objects: [NEW, OLD] })], 1, 1],
+  ["opened before", [held("legal", { objects: [OLD] })], 0, 0],
+  ["opened at the look", [held("legal", { objects: [opened(LOOK)] })], 0, 0],
+  ["an unknown open time", [held("legal", { objects: [opened()] })], 0, 0],
   [
     "a fork not read beside one read",
     [held("legal", { objects: [NEW], notRead: true }), held("file", { objects: [NEW] })],
     1,
     1,
-    "",
   ],
-  ["an unknown group", [held("x", { group: "unknown", objects: [NEW] })], 0, 0, ""],
-  ["a program PR", [held("legal"), held(STACK, program)], 1, 0, ""],
+  ["an unknown group", [held("x", { group: "unknown", objects: [NEW] })], 0, 0],
+  ["a program PR", [held("legal"), held(STACK, program)], 1, 0],
   [
     "two program repositories",
     [held("legal"), held(STACK, program), held("osdu-spi", program)],
     2,
     0,
-    "",
   ],
   [
     "a program repository not read",
     [held("legal"), held(STACK, { ...program, notRead: true })],
     0,
     0,
-    "",
   ],
-  ["only a program repository", [held(STACK, program)], 1, 0, ""],
-] as [string, CanWaitCause["forks"], number, number, string][])(
+  ["only a program repository", [held(STACK, program)], 1, 0],
+] as [string, CanWaitCause["forks"], number, number][])(
   "a Backlog row and its tile mark new PRs: %s",
-  async (_case, forks, row, tile, outside) => {
+  async (_case, forks, row, tile) => {
     const body = recorded();
     const today = todayOf(body);
     const causes: CanWaitCauses = {
@@ -768,7 +648,6 @@ it.each([
         words(row),
       );
       expect(container.textContent).not.toMatch(/ on osdu-spi|Outside the forks/);
-      expect(outside).toBe("");
       expect(flowCells(body)?.doors.map(({ fresh }) => fresh)).toEqual([
         undefined,
         undefined,

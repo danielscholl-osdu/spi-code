@@ -55,7 +55,7 @@ export function ownAlerts(security: SecurityPane | undefined) {
 }
 
 /** Security, opened at osdu-spi's pile in By repository. */
-export function openOwnAlerts() {
+function openOwnAlerts() {
   navigate({ kind: "today", tab: "security" });
   setOpenSelection({ kind: "repository", id: TEMPLATE_REPOSITORY });
 }

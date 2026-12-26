@@ -1,63 +1,22 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Envelope, ViewSnapshotSchema } from "@spi-code/contracts";
+import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { describe, expect, it } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { watchFixtureText } from "../test-utils/watch-fixtures.test-helper.js";
-import {
-  areaEnvelope,
-  type Evidence,
-  envelopesFor,
-  envelopesForAll,
-  isInferred,
-} from "./evidence.js";
+import { type Evidence, envelopesFor, envelopesForAll } from "./evidence.js";
 
 const mixed = ViewSnapshotSchema.parse(
   JSON.parse(watchFixtureText("snapshot-mixed-59d6895.json", readFixture)),
 );
 
 const deployability = "/briefing/environment/facts/1/figure";
-const maintenance = "/briefing/environment/lanes/3";
-const blockedLane = "/stations/0/stations/5";
 
 describe("evidence helpers on the mixed-source fixture", () => {
-  it("marks lifecycle-only deployability and maintenance values inferred", () => {
-    expect(mixed.briefing.environment.facts[1]?.label).toMatch(/^Ready/);
-    expect(mixed.briefing.environment.lanes[3]?.id).toBe("holds");
-    expect(isInferred(mixed, deployability)).toBe(true);
-    expect(isInferred(mixed, maintenance)).toBe(true);
-  });
-
-  it("marks a station inferred when only lifecycle fed its branch", () => {
-    expect(mixed.stations[0]?.stations[5]).toMatchObject({
-      id: "lane",
-      text: "blocked by the stack",
-    });
-    expect(isInferred(mixed, blockedLane)).toBe(true);
-  });
-
-  it("leaves observed peers and values without provenance uninferred", () => {
-    expect(isInferred(mixed, "/briefing/repositories/template/figure")).toBe(false);
-    expect(isInferred(mixed, "/briefing/flow/rows/0")).toBe(false);
-    expect(isInferred(mixed, "/stations/0/stations/4")).toBe(false);
-    expect(isInferred(mixed, "/briefing/headline")).toBe(false);
-    expect(isInferred(mixed, "/briefing/environment")).toBe(false);
-    expect(isInferred(mixed, `${deployability}/x`)).toBe(false);
-  });
-
-  it("reads an area's envelope", () => {
-    expect(areaEnvelope(mixed, "lifecycle")).toMatchObject({ source: "lifecycle", inferred: true });
-    expect(areaEnvelope(mixed, "github")).toMatchObject({ source: "github", inferred: false });
-    expect(areaEnvelope(mixed, "fleet")).toEqual({ source: "fleet", state: "unread" });
-  });
-
   it("returns the envelopes of the areas feeding values under a prefix", () => {
     const names = (prefix: string) => envelopesFor(mixed, prefix).map(({ area }) => area);
     expect(names(deployability)).toEqual(["lifecycle"]);
-    expect(envelopesFor(mixed, maintenance)).toEqual([
-      { area: "lifecycle", envelope: areaEnvelope(mixed, "lifecycle") },
-    ]);
     expect(names("/briefing/environment/lanes")).toEqual(["lifecycle"]);
     expect(names("/briefing/flow/rows/0/next")).toEqual([
       "github",
@@ -105,59 +64,3 @@ it("unions the envelopes under several prefixes in area order, without repeats",
     "details",
   ]);
 });
-
-it.each<{ envelope: Envelope | undefined; inferred: boolean }>([
-  { envelope: undefined, inferred: true },
-  {
-    envelope: {
-      source: "releases",
-      state: "fresh",
-      observedAt: mixed.sweptAt,
-      completeness: { kind: "complete" },
-      inferred: true,
-    },
-    inferred: true,
-  },
-  {
-    envelope: {
-      source: "releases",
-      state: "fresh",
-      observedAt: mixed.sweptAt,
-      completeness: { kind: "complete" },
-      inferred: false,
-    },
-    inferred: false,
-  },
-  {
-    envelope: {
-      source: "releases",
-      state: "failed",
-      completeness: { kind: "complete" },
-    },
-    inferred: false,
-  },
-  { envelope: { source: "releases", state: "unread" }, inferred: false },
-])(
-  "requires every area and a present supplemental envelope to be inferred: $envelope",
-  ({ envelope, inferred }) => {
-    const pointer = "/releases/lines/0";
-    const source = {
-      path: pointer,
-      areas: ["lifecycle"] as const,
-      ...(envelope ? { envelope } : {}),
-    };
-    const evidence = {
-      areas: mixed.areas,
-      provenance: [{ ...source, areas: [...source.areas] }],
-    };
-    expect(isInferred(evidence, pointer)).toBe(inferred);
-    expect(
-      isInferred(
-        { ...evidence, provenance: [{ ...source, areas: ["lifecycle", "github"] }] },
-        pointer,
-      ),
-    ).toBe(false);
-    expect(isInferred(evidence, "/releases/lines")).toBe(false);
-    expect(isInferred(evidence, `${pointer}/headline`)).toBe(false);
-  },
-);

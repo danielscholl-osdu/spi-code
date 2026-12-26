@@ -6,7 +6,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, vi } from "vitest";
 import { setOpenSelection } from "../../app/navigation.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import Today from "../today/index.js";
@@ -20,7 +19,7 @@ export function templateTab(readFixture: Parameters<typeof fixtureLoader>[0]) {
   let container = document.createElement("div");
   const sweep = () => structuredClone(loadFixture("snapshot-1106.json"));
   async function mount(body: ViewSnapshot) {
-    const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+    const store = createWatchStore(vi.fn());
     store.setState({ snapshot: { cursor: body.cursor, body } });
     await act(async () => root.render(<Today store={store} tab="template" />));
   }

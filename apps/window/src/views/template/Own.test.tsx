@@ -14,7 +14,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { openSelection, parseRoute, setOpenSelection } from "../../app/navigation.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import Today from "../today/index.js";
@@ -58,7 +57,7 @@ function snapshot(
 }
 
 const store = (body: ViewSnapshot) => {
-  const watch = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  const watch = createWatchStore(vi.fn());
   watch.setState({ snapshot: { cursor: body.cursor, body } });
   return watch;
 };
@@ -163,25 +162,6 @@ const scorecardOnly = () => {
   tallies(pane, { n: 12, atLeast: false }, { n: 8, atLeast: false });
   return pane;
 };
-
-it.each([
-  [{ n: 12, atLeast: true }, { n: 8, atLeast: true }, ["12+", "8+"]],
-  [{ n: 1, atLeast: true }, { n: 0, atLeast: true }, ["1+", "?"]],
-])(
-  "draws a partial read of osdu-spi's alerts as at least, on both tallies",
-  async (open, high, drawn) => {
-    const pane = scorecardOnly();
-    pane.unread = [{ repository: "osdu-spi", list: "dependabot", retained: false }];
-    tallies(pane, open, high);
-    await act(async () =>
-      root.render(<Today store={store(snapshot(undefined, pane))} tab="template" />),
-    );
-    const row = own("alerts");
-    expect([...(row?.querySelectorAll(".yours-status b") ?? [])].map((b) => b.textContent)).toEqual(
-      drawn,
-    );
-  },
-);
 
 it("opens Security at osdu-spi's repository pile, in the lane that holds it, from its Alerts row", async () => {
   const pane = scorecardOnly();

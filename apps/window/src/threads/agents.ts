@@ -19,7 +19,7 @@ const waits = ({ state }: ThreadAgent) => state === "failed" || state === "waiti
 export const agentAsks = (agent: ThreadAgent, opened: ReadonlySet<string>) =>
   agent.state === "running" || (waits(agent) && !opened.has(agent.id));
 
-export interface CardAgents {
+interface CardAgents {
   /** "2 running", or what else counts them; empty when none runs. */
   words: string;
   shown: ThreadAgent[];

@@ -48,7 +48,7 @@ import type { ContextChip, RowActions } from "./types.js";
 import { usePlaceFacts } from "./usePlaceFacts.js";
 import { usePlaces } from "./usePlaces.js";
 
-export const NOT_KNOWN = "not known";
+const NOT_KNOWN = "not known";
 
 function draftChips(draft: Pick<Draft, "chip" | "subject">): ContextChip[] {
   const { chip, subject } = draft;

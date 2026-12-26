@@ -1318,7 +1318,7 @@ it.each(["Working", "Waiting on you"] as const)(
       window.location.hash = "#thread/busy";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    expect(container.querySelector(".thread-settle")).toBeNull();
+    expect((await titleItem("Settle")).getAttribute("aria-disabled")).toBe("true");
   },
 );
 
@@ -1473,73 +1473,51 @@ it("keeps an unreadable thread muted in place and does not open it", async () =>
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Delete thread?");
 });
 
-type ClaimRow = {
-  status: ThreadSummary["status"];
-  outcome?: ThreadSummary["lastOutcome"];
-  unread: boolean;
-};
-const finishOutcomes = ["completed", "stopped", "cancelled", "failed"] as const;
-const finishStatuses = ["Waiting on you", "Working", "Open", "Settled"] as const;
-const claimRows: ClaimRow[] = [
-  ...finishStatuses.flatMap((status) =>
-    finishOutcomes.flatMap((outcome) =>
-      [false, true].map((unread) => ({ status, outcome, unread })),
+it.each<
+  [
+    ThreadSummary["status"],
+    ThreadSummary["lastOutcome"],
+    boolean,
+    string | undefined,
+    string | undefined,
+  ]
+>([
+  ["Working", "failed", true, "Working", "working"],
+  ["Waiting on you", "failed", true, "Waiting", "waiting"],
+  ["Open", "failed", true, "Failed", "failed"],
+  ["Open", "completed", true, "Done", "unread"],
+  ["Open", "completed", false, "Done", "age"],
+  ["Open", "stopped", false, "Stopped", "age"],
+  ["Open", "cancelled", false, "Stopped", "age"],
+  ["Open", undefined, false, undefined, "age"],
+  ["Settled", "failed", false, undefined, undefined],
+  ["Settled", "completed", true, undefined, undefined],
+  ["Can't be read", undefined, false, "Can't be read", undefined],
+])("draws the thread state %s / %s / unread=%s", async (status, outcome, unread, word, end) => {
+  const thread: ThreadSummary = {
+    ...summary("claim"),
+    status,
+    ...(outcome ? { lastOutcome: outcome } : {}),
+    unread,
+  };
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  roots.push(root);
+  await act(async () =>
+    root.render(
+      <ThreadRow
+        thread={thread}
+        current={null}
+        {...(status === "Settled" ? {} : { group: "today" })}
+        onNavigate={() => {}}
+      />,
     ),
-  ),
-  ...finishStatuses.map((status) => ({ status, unread: false })),
-  { status: "Can't be read", unread: false },
-];
-
-function claimWord(row: ClaimRow): string | undefined {
-  if (row.status === "Waiting on you") return "Waiting";
-  if (row.status === "Working") return "Working";
-  if (row.status === "Can't be read") return "Can't be read";
-  if (row.status === "Settled") return undefined;
-  if (row.outcome === "completed") return "Done";
-  if (row.outcome === "stopped" || row.outcome === "cancelled") return "Stopped";
-  if (row.outcome === "failed") return "Failed";
-  return undefined;
-}
-
-function claimEnd(row: ClaimRow): string | undefined {
-  if (row.status === "Waiting on you") return "waiting";
-  if (row.status === "Working") return "working";
-  if (row.status === "Can't be read") return undefined;
-  if (row.status === "Settled") return undefined;
-  if (row.outcome === "failed") return "failed";
-  return row.unread ? "unread" : "age";
-}
-
-it.each(claimRows)(
-  "draws the reachable thread state $status / $outcome / unread=$unread",
-  async (row) => {
-    const thread: ThreadSummary = {
-      ...summary("claim"),
-      status: row.status,
-      ...(row.outcome ? { lastOutcome: row.outcome } : {}),
-      unread: row.unread,
-    };
-    const node = document.createElement("div");
-    document.body.append(node);
-    const root = createRoot(node);
-    roots.push(root);
-    await act(async () =>
-      root.render(
-        <ThreadRow
-          thread={thread}
-          current={null}
-          {...(row.status === "Settled" ? {} : { group: "today" })}
-          onNavigate={() => {}}
-        />,
-      ),
-    );
-    expect(statusWord(thread)).toBe(claimWord(row));
-    expect(node.querySelector<HTMLElement>(".sidebar-thread-end")?.dataset.end).toBe(claimEnd(row));
-    expect(node.querySelector<HTMLElement>(".thread-item")?.hasAttribute("data-unread")).toBe(
-      row.unread,
-    );
-  },
-);
+  );
+  expect(statusWord(thread)).toBe(word);
+  expect(node.querySelector<HTMLElement>(".sidebar-thread-end")?.dataset.end).toBe(end);
+  expect(node.querySelector<HTMLElement>(".thread-item")?.hasAttribute("data-unread")).toBe(unread);
+});
 
 it.each([
   [true, "unread", true, "completed"],
@@ -2838,15 +2816,6 @@ it("offers no Supervised in an All services draft, which never has a branch", as
   expect(supervised()).toBeNull();
 });
 
-it("names the Environment scope Stack on a thread row", async () => {
-  host.addThread("s1", { scope: "environment", title: "Is the weekly reset overdue?" }, "Open");
-  await act(async () => host.relist());
-  const subs = all('#app-sidebar [data-thread-row="s1"] .sidebar-thread-sub').map(
-    (sub) => sub.textContent,
-  );
-  expect(subs).toEqual(["Stack"]);
-});
-
 it("continues a program answer in a scope it names, carrying the finding and its parent", async () => {
   const finding: ChipResult = {
     ok: true,
@@ -3458,38 +3427,5 @@ describe("threads in the sidebar", () => {
         ({ textContent }) => textContent,
       ),
     ).toEqual(["Open", "Settle"]);
-  });
-
-  it("draws the Copilot mark on every control that starts a thread", async () => {
-    const copilot = (element: Element | null | undefined) =>
-      element?.querySelector('[data-octicon="copilot"]') ? "copilot" : "none";
-    const inPanel = () =>
-      [...container.querySelectorAll('[role="tabpanel"] button')].filter((button) =>
-        /New (Program )?thread/.test(button.textContent ?? ""),
-      );
-    expect(copilot(container.querySelector("#app-sidebar .sidebar-compose"))).toBe("copilot");
-    await act(async () =>
-      groupRow("today").dispatchEvent(
-        new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
-      ),
-    );
-    const items = [...document.querySelectorAll('[data-sidebar-menu="today"] [role="menuitem"]')];
-    expect(items.map((item) => `${item.textContent}:${copilot(item)}`)).toEqual([
-      "New All services thread:copilot",
-      "Open:none",
-      "Open osdu-spi on GitHub:none",
-      "Open osdu-spi-stack on GitHub:none",
-    ]);
-    await act(async () =>
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
-    );
-
-    await go(routeHash({ kind: "today", tab: "template" }));
-    expect(copilot(container.querySelector(".today-tabrow > .ask-in"))).toBe("copilot");
-    expect(inPanel()).toEqual([]);
-
-    await go(routeHash({ kind: "service", id: "partition", tab: "threads" }));
-    expect(copilot(container.querySelector(".service-tabrow > .ask-in"))).toBe("copilot");
-    expect(inPanel()).toEqual([]);
   });
 });

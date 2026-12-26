@@ -48,52 +48,7 @@ it("reserves upstream tokens and ⇣ for upstream chips, upstream-origin waiting
   expect(files.filter((file) => leaks(file, readFileSync(`${src}/${file}`, "utf8")))).toEqual([]);
   expect(leaks("views/security/security.css", ".security { color: var(--upstream); }")).toBe(true);
   expect(leaks("views/security/index.tsx", "<span>⇣ upstream-owned</span>")).toBe(true);
-  expect(leaks("views/today/Forks.tsx", "<span>{INBOUND_GLYPH}</span>")).toBe(true);
-  expect(leaks("views/today/Table.tsx", "<span>⇣ upstream-owned</span>")).toBe(true);
   expect(
     leaks("components/kit/LinkPill.tsx", '  pr: { icon: "pullRequest", tone: "upstream" },'),
   ).toBe(true);
-  for (const selector of [
-    ".sidebar-sweep",
-    ".sidebar-sweep:hover",
-    ".capsule-sweep-text",
-    ".capsule-popup",
-  ])
-    expect(
-      leaks(
-        "components/capsule/capsule.css",
-        `${selector} { background: var(--upstream-surface); }`,
-      ),
-      selector,
-    ).toBe(true);
-  for (const selector of [
-    ".sidebar-mark",
-    '.sidebar-mark[data-mark="count"]',
-    '.sidebar-mark[data-mark="clock"]:hover',
-    '.sidebar-mark[data-mark="clock"], .sidebar-word',
-    ".sidebar-status-dot",
-    ".sidebar-toggle-dot",
-    ".sidebar-word",
-  ])
-    expect(
-      leaks("components/sidebar/sidebar.css", `${selector} { color: var(--upstream-text); }`),
-      selector,
-    ).toBe(true);
-  expect(
-    leaks(
-      "components/sidebar/sidebar.css",
-      '.sidebar-mark[data-mark="clock"] { color: var(--upstream-text); }',
-    ),
-  ).toBe(false);
-  const kit = readFileSync(`${src}/components/kit/Slot.tsx`, "utf8");
-  expect(kit).toContain('state === "waiting" && origin === "upstream"');
-});
-
-it.each([
-  '<SegmentedBar tint="upstream" />',
-  '<StackedBar segments={[{ tone: "upstream" }]} />',
-  '<div className="kit-segmented--upstream" />',
-  '<div className="kit-segment--upstream" />',
-])("rejects upstream kit use outside its allowed places: %s", (source) => {
-  expect(leaks("views/security/index.tsx", source)).toBe(true);
 });

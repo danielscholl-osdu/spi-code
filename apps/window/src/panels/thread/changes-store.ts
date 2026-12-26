@@ -7,21 +7,17 @@ import { createStore } from "zustand/vanilla";
 type Payload<T extends Message["type"]> = Extract<Message, { type: T }>["payload"];
 export type ThreadChanges = Payload<"thread.changes.result">["changes"];
 export type FileDiff = Payload<"thread.diff.result">["diff"];
-export type CommitResult = Payload<"thread.committed">["commit"];
 type Request = Extract<Message, { kind: "request" }>;
 
 const reading = { state: "reading" } as const;
-const tooLong = "A commit message is 10,000 characters at most.";
 const diffKey = (threadId: string, path: string) => `${threadId}\0${path}`;
 
 type ChangesState = {
   /** Absent until asked; "reading" while the host reads the worktree. */
   changes: Readonly<Record<string, ThreadChanges | typeof reading>>;
   diffs: Readonly<Record<string, FileDiff | typeof reading>>;
-  commits: Readonly<Record<string, CommitResult | { outcome: "committing" }>>;
   refresh(threadId: string): void;
   readDiff(threadId: string, path: string): void;
-  commit(threadId: string, message: string): void;
   receive(reply: Message): void;
 };
 
@@ -94,22 +90,18 @@ export function createChangesStore(post: (message: Message) => void = postToHost
       );
       if (!sent) throw new Error("Window generated an invalid thread.changes");
     };
-    /** The host went away: a commit in flight may or may not have run. A new host is read again. */
+    /** The host went away: what it was reading is not read. A new host is read again. */
     const lose = (reason: string, restarted: boolean) => {
       waiting.clear();
       latest.clear();
-      const commits = { ...get().commits };
-      for (const [threadId, commit] of Object.entries(commits))
-        if (commit.outcome === "committing") commits[threadId] = { outcome: "not known", reason };
       const unread = { state: "not read", reason } as const;
       const changes = Object.fromEntries(Object.keys(get().changes).map((id) => [id, unread]));
-      set({ commits, diffs: {}, ...(restarted ? {} : { changes }) });
+      set({ diffs: {}, ...(restarted ? {} : { changes }) });
       if (restarted) for (const threadId of Object.keys(get().changes)) refresh(threadId);
     };
     return {
       changes: {},
       diffs: {},
-      commits: {},
       refresh,
       readDiff(threadId, path) {
         const key = diffKey(threadId, path);
@@ -128,23 +120,8 @@ export function createChangesStore(post: (message: Message) => void = postToHost
         );
         if (!sent) throw new Error("Window generated an invalid thread.diff");
       },
-      commit(threadId, message) {
-        if (get().commits[threadId]?.outcome === "committing") return;
-        const done = (commit: CommitResult | { outcome: "committing" }) =>
-          set(({ commits }) => ({ commits: { ...commits, [threadId]: commit } }));
-        done({ outcome: "committing" });
-        const sent = request("thread.commit", { threadId, message }, (reply) => {
-          done(
-            reply.type === "thread.committed"
-              ? reply.payload.commit
-              : { outcome: "not known", reason: failure(reply, "The host gave no result.") },
-          );
-          refresh(threadId);
-        });
-        if (!sent) done({ outcome: "refused", reason: tooLong });
-      },
       receive(reply) {
-        if (reply.type === "host.hello") return lose("The host restarted during the commit.", true);
+        if (reply.type === "host.hello") return lose("The host restarted.", true);
         if (reply.type === "error" && reply.payload.code === "host_unavailable")
           return lose(reply.payload.message, false);
         if (reply.kind !== "response") return;

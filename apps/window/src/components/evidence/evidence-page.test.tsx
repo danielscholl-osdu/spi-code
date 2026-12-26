@@ -633,36 +633,6 @@ it("says a selection the briefing no longer holds is gone and keeps Whole sweep"
   expect(view.page?.querySelector("[data-evidence-whole]")).not.toBeNull();
 });
 
-const pageVariants = [
-  ["fresh", snapshot, null],
-  ["failed", failing, null],
-  ["cut", kinds, kindsSweep],
-  ["cut without sweep list", kinds, null],
-  ["not due", snapshot, kindsSweep],
-  ["partial failure", partial, partialSweep],
-] as const;
-const routes: readonly (readonly [string, EvidenceRoute])[] = [
-  ["whole sweep", { kind: "evidence" }],
-  ["item", item("radar:partition")],
-  [
-    "group",
-    { kind: "evidence", selection: { kind: "line", id: "waiting:upgrade:os-core-common" } },
-  ],
-];
-
-it.each(
-  routes.flatMap(([scope, route]) =>
-    pageVariants.map(([state, body, completed]) => ({ scope, route, state, body, completed })),
-  ),
-)(
-  "keeps old row verbiage off the $scope Evidence page, $state",
-  async ({ route, body, completed }) => {
-    const view = await render(route, body, completed);
-    expect(view.page).not.toBeNull();
-    expect(view.page?.textContent).not.toMatch(UNSAID);
-  },
-);
-
 it.each(["read", "cut", "skipped"] as const)(
   "selected Evidence distinguishes logged areas from unread areas (%s)",
   async (state) => {

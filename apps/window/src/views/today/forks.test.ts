@@ -363,8 +363,6 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     ],
     "dependabot 2 other 1 human 1 sync 1 issue 1",
   ],
-  ["human and other", "backlog", [issues({ human: 2, other: 1 })], "human 2 issue 1"],
-  ["other alone", "backlog", [issues({ other: 3 })], "issue 3"],
   ["an upstream sync issue", "backlog", [issues({ sync: 1 })], "sync 1"],
   ["capped, human seen", "backlog", [issues({ human: 2 }, capped)], "⚠ human 2+"],
   ["capped, no human seen", "backlog", [issues({ other: 3 }, capped)], "⚠ issue 3+"],

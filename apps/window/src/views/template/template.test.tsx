@@ -8,7 +8,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { setOpenSelection } from "../../app/navigation.js";
 import { Shell } from "../../app/Shell.js";
-import { createSelectionStore, selectionStore } from "../../panels/selection.js";
 import { createWatchStore, watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { threadStore } from "../../threads/store.js";
@@ -34,7 +33,6 @@ afterEach(async () => {
   await act(async () => setOpenSelection(null));
   await act(async () => root.unmount());
   container.remove();
-  selectionStore.getState().clear();
   watchStore.setState(previous);
   threadStore.setState(threadsBefore, true);
   harness.restore();
@@ -46,37 +44,11 @@ async function render(node: ReactNode) {
 }
 
 async function mount(body: ViewSnapshot = snapshot(), tab: "template" | "overview" = "template") {
-  const selection = createSelectionStore({ postMessage: vi.fn() });
-  const store = createWatchStore(vi.fn(), selection);
+  const store = createWatchStore(vi.fn());
   store.setState({ snapshot: { cursor: body.cursor, body } });
   await render(<Today store={store} {...(tab === "template" ? { tab } : {})} />);
-  return { store, selection };
+  return { store };
 }
-
-it("draws the tab in Stack's form: no tiles, reading items, folded line, Details or thread list", async () => {
-  const body = snapshot();
-  const reading = body.readings.find(({ anchor }) => anchor.kind === "engineering")?.content;
-  expect(reading?.items.length).toBeGreaterThan(0);
-  expect(reading?.folded).toBeNull();
-  await mount(body);
-  expect(
-    container.querySelector('[data-today-tab="template"][aria-selected="true"]'),
-  ).not.toBeNull();
-  expect(container.querySelector(".place-in-tab")?.getAttribute("data-place-name")).toBe(
-    "Template",
-  );
-  expect(
-    container.querySelector(".place-tile, .place-item, .place-folded, .place-headline, details"),
-  ).toBeNull();
-  expect(
-    [".place-in-tab", ".template-own", ".scope-threads"].map(
-      (selector) => !!container.querySelector(`.template > ${selector}`),
-    ),
-  ).toEqual([true, true, false]);
-  expect(container.querySelector(".place-in-tab .template-cards")).not.toBeNull();
-  expect(container.querySelector(".template-own")?.nextElementSibling).toBeNull();
-  expect(container.querySelector(".scope-threads, [data-thread-row]")).toBeNull();
-});
 
 it("omits empty and unshipped parts, including before the first sweep", async () => {
   await render(<Today store={createWatchStore(vi.fn())} tab="template" />);
@@ -94,9 +66,6 @@ it("omits empty and unshipped parts, including before the first sweep", async ()
   for (const place of empty.briefing.places ?? []) delete place.visual;
   await mount(empty);
   expect(container.querySelector(".template :is(.place-reading, details, [data-part])")).toBeNull();
-  expect(container.querySelector(".template")?.textContent).not.toMatch(
-    /composer|not available yet|gate 3/,
-  );
 });
 
 it("opens Template through its existing route", async () => {
@@ -110,7 +79,6 @@ it("opens Template through its existing route", async () => {
   ).toBe("true");
   expect(container.querySelector(".template .template-cards")).not.toBeNull();
   expect(container.querySelectorAll(".popover")).toHaveLength(0);
-  expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
 });
 
 const RELEASE_309 = "https://github.com/Azure/osdu-spi/pull/309";

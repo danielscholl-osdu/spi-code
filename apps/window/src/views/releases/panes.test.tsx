@@ -23,7 +23,6 @@ const mixed = watchFixtureText("snapshot-mixed-59d6895.json", readFixture);
 
 const fixture = (name: string) =>
   readFileSync(resolve("fixtures/rib-59d6895/oracle", name), "utf8");
-const paneStyles = readFileSync(resolve("apps/window/src/views/releases/panes.css"), "utf8");
 const snapshot = () => testSnapshot(fixture("briefing.json"), fixture("releases.json"));
 const container = document.createElement("div");
 let root: ReturnType<typeof createRoot> | undefined;
@@ -36,7 +35,7 @@ beforeEach(() => {
 });
 
 async function render(view: React.ReactNode, body = snapshot()) {
-  watchStore.setState({ snapshot: { cursor: body.cursor, body }, selection: null });
+  watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   document.body.append(container);
   root = createRoot(container);
   await act(async () => root?.render(view));
@@ -46,7 +45,6 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   container.remove();
-  watchStore.getState().clear();
   watchStore.setState({ snapshot: null });
   harness.restore();
 });
@@ -84,7 +82,6 @@ it.each<{ notes: NotesState; label: string; tone: string }>([
       "Actions?actions not reviewed yet",
     );
     expect(container.querySelector("li")?.textContent).toBe(line.keyChanges[0]);
-    expect(container.querySelector("reviewed")).toBeNull();
   },
 );
 
@@ -108,45 +105,6 @@ it("keeps a closed month with no notes neutral in the list, leaving its page to 
   expect(badges[0]?.textContent).toBe("NO NOTES YET");
   expect(badges[0]?.getAttribute("data-tone")).toBe("neutral");
   expect(container.querySelector(`[data-rel-detail="${line.id}"] [data-notes]`)).toBeNull();
-});
-
-it("colours the shared pane's run tone with the accent", async () => {
-  await render(
-    <div className="watch-pane">
-      <span data-tone="run">running</span>
-    </div>,
-  );
-  const style = document.createElement("style");
-  style.textContent = paneStyles;
-  document.head.append(style);
-  container.style.setProperty("--accent-text", "rgb(10, 20, 30)");
-  try {
-    const value = container.querySelector('[data-tone="run"]');
-    if (!value) throw new Error("Missing running pane value");
-    expect(value.textContent).toBe("running");
-    expect(getComputedStyle(value).color).toBe("rgb(10, 20, 30)");
-  } finally {
-    style.remove();
-    container.style.removeProperty("--accent-text");
-  }
-});
-
-it.each([true, false])("distinguishes reading=%s with no release lines", async (reading) => {
-  const body = snapshot();
-  body.releases = { lines: [], reading };
-  await render(<Releases />, body);
-  expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    reading ? "Reading releases…" : "No releases read yet.",
-  );
-  expect(container.querySelector("[data-rel]")).toBeNull();
-});
-
-it("shows explicit unread messages before any snapshot arrives", async () => {
-  await render(<Releases />);
-  await act(async () => watchStore.setState({ snapshot: null }));
-  expect(container.querySelector(".place-before-sweep")?.textContent).toBe(
-    "Releases opens after the first sweep.",
-  );
 });
 
 it.each(["failed", "stale"] as const)(

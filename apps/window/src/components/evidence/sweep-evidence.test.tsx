@@ -7,7 +7,6 @@ import {
   type AreaEnvelope,
   type AreaName,
   type Envelope,
-  type InspectResult,
   type ReadRecord,
   type SweepProgress,
   SweepProgressSchema,
@@ -20,16 +19,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { clockTime } from "../../time.js";
 import { sweepSegment } from "../capsule/sweep.js";
-import { applyContainerRules } from "../sweep/container-rules.test-helper.js";
 import { midSweep } from "../sweep/test-helper.js";
-import { EnvelopeBadge } from "./EnvelopeBadge.js";
 import { EvidencePage } from "./EvidencePage.js";
-import { SelectionEvidenceChip, SweepEvidence } from "./EvidenceTab.js";
+import { SweepEvidence } from "./EvidenceTab.js";
 import { readFork } from "./FailedReads.js";
-import { expectEvidenceMarks, expectNoEvidenceMarks } from "./marks.test-helper.js";
 import { SectionEvidence } from "./SectionEvidence.js";
-import { SweepLine, type SweepLineSnapshot } from "./SweepLine.js";
-import { AREA_NAMES, freshnessGlyph, sweepLine, sweepSources } from "./words.js";
+import type { SweepLineSnapshot } from "./SweepLine.js";
+import { AREA_NAMES, sweepLine, sweepSources } from "./words.js";
 
 const sweepSchedule = {
   sweepMs: 300_000,
@@ -136,7 +132,7 @@ it.each([
 );
 
 it.each([
-  ["fresh", areas(), "", "all areas read", "fresh"],
+  ["fresh", areas(), "all areas read", "fresh"],
   [
     "failed, incomplete and stale",
     areas({
@@ -144,41 +140,19 @@ it.each([
       security: { state: "incomplete" },
       runs: { state: "stale" },
     }),
-    " · 3",
     "1 failed, 1 incomplete, 1 stale",
     "bad",
   ],
-  ["cut", areas({ security: cut }), " · 1", "1 incomplete", "warn"],
-  [
-    "two failed reads",
-    areas({ github: { state: "failed" }, runs: { state: "failed" } }),
-    " · 2",
-    "2 failed",
-    "bad",
-  ],
-  ["two cut reads", areas({ github: cut, security: cut }), " · 2", "2 incomplete", "warn"],
-  [
-    "three incomplete reads",
-    areas({
-      github: { state: "incomplete" },
-      runs: { state: "incomplete" },
-      security: { state: "incomplete" },
-    }),
-    " · 3",
-    "3 incomplete",
-    "warn",
-  ],
+  ["cut", areas({ security: cut }), "1 incomplete", "warn"],
   [
     "two stale reads",
     areas({ upstream: { state: "stale" }, radar: { state: "stale" } }),
-    " · 2",
     "2 stale",
     "warn",
   ],
   [
     "incomplete and stale",
     areas({ security: { state: "incomplete" }, runs: { state: "stale" } }),
-    " · 2",
     "1 incomplete, 1 stale",
     "warn",
   ],
@@ -190,25 +164,16 @@ it.each([
       upstream: { state: "incomplete" },
       runs: { state: "stale" },
     }),
-    " · 4",
     "1 failed, 2 incomplete, 1 stale",
     "bad",
   ],
   [
     "a failed cut read counted once",
     areas({ security: { ...cut, state: "failed" } }),
-    " · 1",
     "1 failed",
     "bad",
   ],
-  ["unread", areas().filter(({ area }) => area !== "details"), "", "1 not read yet", "muted"],
-  [
-    "two unread areas",
-    areas({ auth: { state: "unread" }, details: { state: "unread" } }),
-    "",
-    "2 not read yet",
-    "muted",
-  ],
+  ["unread", areas().filter(({ area }) => area !== "details"), "1 not read yet", "muted"],
   [
     "mixed multi-count states",
     areas({
@@ -222,18 +187,14 @@ it.each([
       auth: { state: "unread" },
       details: { state: "unread" },
     }),
-    " · 7",
     "2 failed, 3 incomplete, 2 stale, 2 not read yet",
     "bad",
   ],
-  ["all inferred", areas({}, { inferred: true }), "", "all areas read · inferred", "inferred"],
+  ["all inferred", areas({}, { inferred: true }), "all areas read · inferred", "inferred"],
 ] as const)(
   "shows a compact %s freshness field with a matching worst tone and named counts",
-  async (_, list, tail, counts, tone) => {
+  async (_, list, counts, tone) => {
     const body = snapshot([...list]);
-    const sources = sweepSources(body).map(({ envelope }) => envelope);
-    const name = `Swept ${clockTime(sweptAt)} · ${counts}`;
-    expect(freshnessGlyph({ sources, sweptAt })).toMatchObject({ text: name, tail, tone });
     const capsule = tone === "bad" || tone === "warn" ? tone : "fine";
     const segment = sweepSegment(body, null, null, Date.now());
     expect(segment).toMatchObject({
@@ -244,39 +205,15 @@ it.each([
         .join(" · "),
     });
     expect(segment.text === undefined).toBe(capsule === "fine");
-    const onOpen = vi.fn();
-    const view = await render(<SweepLine snapshot={body} onOpen={onOpen} />);
-    try {
-      const line = view.container.querySelector<HTMLButtonElement>("[data-sweep-line]");
-      expect(line?.querySelector("[data-sweep-display]")?.textContent).toBe(
-        `${clockTime(sweptAt)}${tail}`,
-      );
-      expect(line?.getAttribute("data-tone")).toBe(tone);
-      expect(
-        document.getElementById(line?.getAttribute("aria-labelledby") ?? "")?.textContent,
-      ).toBe(name);
-      expect(line?.title).toBe(name);
-      expect(line?.getAttribute("data-field")).toBe("freshness");
-      expect(line?.querySelector(".evidence-dot")?.getAttribute("data-tone")).toBe(tone);
-      await act(async () => line?.click());
-      expect(onOpen).toHaveBeenCalledOnce();
-    } finally {
-      await view.cleanup();
-    }
   },
 );
 
 it.each([
-  ["eleven fresh areas", areas(), "release lines read failed", " · 1"],
-  [
-    "a stale area",
-    areas({ runs: { state: "stale" } }),
-    "1 area stale · release lines read failed",
-    " · 2",
-  ],
+  ["eleven fresh areas", areas(), "release lines read failed"],
+  ["a stale area", areas({ runs: { state: "stale" } }), "1 area stale · release lines read failed"],
 ] as const)(
   "names a failed supplemental source apart from the area counts beside %s, worst tone kept",
-  async (_, list, text, glyph) => {
+  async (_, list, text) => {
     const releases: Envelope = {
       source: "releases",
       state: "failed",
@@ -300,16 +237,6 @@ it.each([
       text,
       tone: "bad",
     });
-    const view = await render(<SweepLine snapshot={body} onOpen={() => {}} />);
-    try {
-      const line = view.container.querySelector("[data-sweep-line]");
-      expect(line?.querySelector("[data-sweep-display]")?.textContent).toBe(
-        `${clockTime(sweptAt)}${glyph}`,
-      );
-      expect(line?.getAttribute("data-tone")).toBe("bad");
-    } finally {
-      await view.cleanup();
-    }
   },
 );
 
@@ -335,19 +262,6 @@ it.each([
   expect(sources.filter(({ key }) => key === "runs")).toHaveLength(1);
   expect(sources.find(({ key }) => key === "runs")?.envelope.state).toBe(state);
   expect(sources).toHaveLength(11);
-});
-
-it("waits in muted words before the first sweep", async () => {
-  const view = await render(<SweepLine snapshot={null} onOpen={() => {}} />);
-  try {
-    const line = view.container.querySelector("[data-sweep-line]");
-    expect(line?.querySelector("[data-sweep-display]")?.textContent).toBe(
-      "waiting for the first sweep",
-    );
-    expect(line?.getAttribute("data-tone")).toBe("muted");
-  } finally {
-    await view.cleanup();
-  }
 });
 
 it("lists every source of the sweep once in plain words with state, age and completeness", async () => {
@@ -446,14 +360,13 @@ it.each([
   try {
     const page = view.container.querySelector("[data-evidence-page]");
     expect(page?.querySelector('[data-evidence="sweep"]')).not.toBeNull();
-    expect(page?.querySelector("[data-budget], [data-deferred]")).toBeNull();
     expect(page?.textContent).not.toMatch(/budget|requests left|reserve|waits for the next sweep/i);
   } finally {
     await view.cleanup();
   }
 });
 
-it("leaves out the kicker and an empty Failed reads", async () => {
+it("leaves out an empty Failed reads", async () => {
   const sweep: SweepStatus = {
     remaining: 4_800,
     floor: 500,
@@ -466,17 +379,10 @@ it("leaves out the kicker and an empty Failed reads", async () => {
   const view = await render(<SweepEvidence snapshot={snapshot(areas())} sweep={sweep} now={now} />);
   try {
     const article = view.container.querySelector('[data-evidence="sweep"]') as HTMLElement;
-    expect(article.querySelector(".inspector-kicker")).toBeNull();
     expect([...article.querySelectorAll("h3")].map((h) => h.textContent)).toEqual(["Sources"]);
     expect(failedRows(article)).toHaveLength(0);
   } finally {
     await view.cleanup();
-  }
-  const empty = await render(<SweepEvidence snapshot={null} sweep={null} now={now} />);
-  try {
-    expect(empty.container.querySelector(".inspector-kicker")).toBeNull();
-  } finally {
-    await empty.cleanup();
   }
 });
 
@@ -1031,72 +937,6 @@ it("adds no last read to a listed source whose area has not been read yet", asyn
   }
 });
 
-it("keeps every source name on one line in a 360 px panel, two columns and no table", async () => {
-  const style = document.createElement("style");
-  style.textContent = [
-    "apps/window/src/components/sweep/sweep.css",
-    "apps/window/src/components/evidence/evidence.css",
-  ]
-    .map((path) => readFileSync(path, "utf8"))
-    .join("\n");
-  document.head.append(style);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    let node: HTMLElement | null = this;
-    while (node && !node.style.width) node = node.parentElement;
-    const w = Number.parseFloat(node?.style.width ?? "") || 0;
-    return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: 0, width: w, height: 0 } as DOMRect;
-  });
-  const frame = document.createElement("div");
-  frame.style.cssText = "container-type: inline-size; width: 1440px";
-  const panel = document.createElement("aside");
-  panel.style.width = "360px";
-  frame.append(panel);
-  document.body.append(frame);
-  const root = createRoot(panel);
-  try {
-    for (const list of [committed(), null]) {
-      await act(async () =>
-        root.render(
-          <SweepEvidence
-            snapshot={{
-              ...firstSweep(),
-              reads: ["storage", "indexer", "search", "workflow", "indexer-queue"].map((service) =>
-                failedRead(`Azure/osdu-spi-${service}`),
-              ),
-            }}
-            sweep={null}
-            completed={list}
-            now={now}
-          />,
-        ),
-      );
-      applyContainerRules(style.sheet as CSSStyleSheet);
-      expect(panel.querySelectorAll(".sweep-row")).toHaveLength(NAMES.length);
-      const rows = [...panel.querySelectorAll<HTMLElement>(".sweep-row, .evidence-failure")];
-      expect(rows).toHaveLength(NAMES.length + 1);
-      for (const row of rows) {
-        expect(getComputedStyle(row).gridTemplateColumns).toBe("16px minmax(0, 1fr)");
-        const what = row.querySelector(".sweep-what");
-        if (what) expect(getComputedStyle(what).display).toBe("none");
-      }
-      expect(panel.querySelector('table[aria-label="Failed reads"]')).toBeNull();
-      expect(
-        getComputedStyle(failedRows(panel)[0]?.querySelector(".sweep-outcome") as Element)
-          .gridColumn,
-      ).toBe("2");
-      for (const table of panel.querySelectorAll("table"))
-        for (const name of NAMES) expect(table.textContent).not.toContain(name);
-    }
-  } finally {
-    await act(async () => root.unmount());
-    frame.remove();
-    style.remove();
-    vi.restoreAllMocks();
-  }
-});
-
 const gatewayFailure =
   "gh api graphql: GitHub answered HTTP 504 twice (54881 bytes of HTML, a gateway error rather than a GraphQL reply)";
 const failedRead = (object: string, failure = gatewayFailure, source = "github"): ReadRecord => ({
@@ -1263,30 +1103,6 @@ it("groups release reads under Release lines and strips the pin version from fle
   }
 });
 
-it("groups repo-backed pom failures under a window source name with the three fleet ids", async () => {
-  const fixture = ViewSnapshotSchema.parse(
-    JSON.parse(readFileSync("fixtures/watch/snapshot-1106.json", "utf8")),
-  );
-  const view = await render(
-    <SweepEvidence
-      snapshot={{ ...snapshot(areas()), reads: fixture.reads.filter((record) => record.failure) }}
-      sweep={null}
-      now={now}
-    />,
-  );
-  try {
-    const rows = failedRows(view.container);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.querySelector(".sweep-name")?.textContent).toBe("Upstream radar");
-    expect(rows[0]?.querySelector(".sweep-outcome")?.textContent).toBe(
-      "read failed · unit, crs-catalog, crs-conversion",
-    );
-    expect(rows[0]?.textContent).not.toContain("Azure/");
-  } finally {
-    await view.cleanup();
-  }
-});
-
 it("names GitLab repo-backed failures by fleet id rather than upstream project name", async () => {
   const view = await render(
     <SweepEvidence
@@ -1448,10 +1264,7 @@ it.each([
   }
 });
 
-it("keeps distinct sources and causes separate and two-column even in a wide panel", async () => {
-  const style = document.createElement("style");
-  style.textContent = readFileSync("apps/window/src/components/evidence/evidence.css", "utf8");
-  document.head.append(style);
+it("keeps distinct sources and causes separate", async () => {
   const view = await render(
     <SweepEvidence
       snapshot={{
@@ -1473,85 +1286,10 @@ it("keeps distinct sources and causes separate and two-column even in a wide pan
       "not found · indexer",
       "GitLab timed out · search",
     ]);
-    for (const row of rows)
-      expect(getComputedStyle(row).gridTemplateColumns).toBe("16px minmax(0, 1fr)");
   } finally {
     await view.cleanup();
-    style.remove();
   }
 });
-
-it("tones the freshness dot of the first sweep by its worst source: cut is warn, failed is bad, all fresh is green", () => {
-  const glyph = (body: ReturnType<typeof firstSweep>) =>
-    freshnessGlyph({
-      sources: sweepSources(body).map(({ envelope }) => envelope),
-      sweptAt,
-    });
-  const cutOnly = firstSweep();
-  expect(glyph(cutOnly)).toMatchObject({ tail: " · 2", tone: "warn" });
-  const failed = {
-    ...cutOnly,
-    areas: cutOnly.areas.map((entry) =>
-      entry.area === "github"
-        ? (areas({ github: { state: "failed" } }).find(({ area }) => area === "github") ?? entry)
-        : entry,
-    ),
-  };
-  expect(glyph(failed)).toMatchObject({ tail: " · 3", tone: "bad" });
-  expect(glyph({ ...cutOnly, areas: areas() })).toMatchObject({ tail: "", tone: "fresh" });
-});
-
-const inspected = (patch: Partial<InspectResult>): InspectResult => ({
-  id: "halt:partition",
-  title: "partition",
-  class: "HALT",
-  cause: "",
-  effect: "",
-  next: "",
-  why: "",
-  evidence: [],
-  related: [],
-  approval: null,
-  actions: [],
-  ...patch,
-});
-const read = (inferred: boolean): ReadRecord => ({
-  source: "github",
-  object: "Azure/osdu-spi-partition",
-  observedAt: minutes(4),
-  completeness: { kind: "cut", reason: "page_limit", read: 40, total: 52 },
-  inferred,
-});
-
-it.each([
-  ["fresh", areas(), [read(false)], null],
-  [
-    "stale",
-    areas({ runs: { state: "stale", observedAt: minutes(23) } }),
-    [read(false)],
-    "stale · 23\u00a0min",
-  ],
-  ["inferred", areas({}, { inferred: true }), [read(true)], "inferred · every source"],
-] as const)(
-  "shows the selection chip for a %s selection only when it has news",
-  async (_, list, evidence, text) => {
-    const onOpen = vi.fn();
-    const result = inspected({
-      areas: [...list],
-      provenance: [{ path: "/cause", areas: ["runs"] }],
-      evidence: [...evidence],
-    });
-    const view = await render(<SelectionEvidenceChip result={result} onOpen={onOpen} now={now} />);
-    try {
-      const chip = view.container.querySelector<HTMLButtonElement>("[data-selection-evidence]");
-      expect(chip?.textContent ?? null).toBe(text);
-      await act(async () => chip?.click());
-      expect(onOpen).toHaveBeenCalledTimes(text === null ? 0 : 1);
-    } finally {
-      await view.cleanup();
-    }
-  },
-);
 
 it.each([
   ["all fresh", {}, {}, null, undefined],
@@ -1593,25 +1331,6 @@ it.each([
       expect(line.getAttribute("title")).toContain("GitHub issues and PRs ·");
       expect(line.getAttribute("title")).not.toContain("Fleet membership");
     }
-  } finally {
-    await view.cleanup();
-  }
-});
-
-it("fails both evidence guards when a value carries an ordinary envelope badge", async () => {
-  const fresh = areas()[0]?.envelope;
-  if (!fresh || fresh.inferred === true) throw new Error("Expected a plain fresh envelope");
-  const view = await render(
-    <p data-pointer="/briefing/headline">
-      Headline <EnvelopeBadge envelope={fresh} now={now} />
-    </p>,
-  );
-  try {
-    expect(view.container.querySelector("[data-inferred]")).toBeNull();
-    expect(() => expectNoEvidenceMarks(view.container)).toThrow(/per-value envelope badges/);
-    expect(() =>
-      expectEvidenceMarks(view.container, { areas: areas(), provenance: [] }, { sections: [] }),
-    ).toThrow(/per-value envelope badges/);
   } finally {
     await view.cleanup();
   }

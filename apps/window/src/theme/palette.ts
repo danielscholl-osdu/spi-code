@@ -1,35 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-export type PalettePairs = "adjacent" | "all";
 export type Appearance = "light" | "dark";
 
-export interface PaletteCheck {
-  readonly check: string;
-  readonly status: "pass" | "warn" | "fail";
-  readonly detail: string;
-}
-
-export interface PaletteReport {
-  /** Warnings require secondary encoding: direct labels, gaps, or a table. */
-  readonly ok: boolean;
-  readonly checks: readonly PaletteCheck[];
-}
-
-export interface PaletteOptions {
-  mode?: Appearance;
-  surface?: string;
-  pairs?: PalettePairs;
-}
-
-const LIGHTNESS_BAND: Record<Appearance, readonly [number, number]> = {
-  light: [0.4, 0.8],
-  dark: [0.42, 0.78],
-};
-const CHROMA_FLOOR = 0.08;
-const CVD_TARGET = 12;
-const CVD_FLOOR = 8;
-const CONTRAST_MIN = 3;
 const HEX_PATTERN = /^#?[0-9a-f]{6}$/i;
 
 function hexToSrgb(hex: string): [number, number, number] {
@@ -63,25 +36,6 @@ export function wcagContrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-// OKLab per Bjorn Ottosson's public-domain reference implementation.
-function oklab(hex: string): [number, number, number] {
-  const [r, g, b] = linearRgb(hex);
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return [
-    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  ];
-}
-
-export function oklch(hex: string): { l: number; c: number; h: number } {
-  const [l, a, b] = oklab(hex);
-  const h = ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
-  return { l, c: Math.hypot(a, b), h };
-}
-
 // Machado, Oliveira & Fernandes (2009), severity 1.0 in linear RGB.
 const CVD_MATRICES = {
   protan: [
@@ -93,11 +47,6 @@ const CVD_MATRICES = {
     [0.367322, 0.860646, -0.227968],
     [0.280085, 0.672501, 0.047413],
     [-0.01182, 0.04294, 0.968881],
-  ],
-  tritan: [
-    [1.255528, -0.076749, -0.178779],
-    [-0.078411, 0.930809, 0.147602],
-    [0.004733, 0.691367, 0.3039],
   ],
 } as const;
 type CvdKind = keyof typeof CVD_MATRICES;
@@ -133,94 +82,4 @@ function deltaE(a: string, b: string, kind?: CvdKind): number {
 /** Worst CIE76 separation under red/green colour-vision deficiencies. */
 export function minimumCvdDistance(a: string, b: string): number {
   return Math.min(deltaE(a, b, "protan"), deltaE(a, b, "deutan"));
-}
-
-function pairList(n: number, pairs: PalettePairs): [number, number][] {
-  const out: [number, number][] = [];
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      if (pairs === "all" || j === i + 1) out.push([i, j]);
-    }
-  }
-  return out;
-}
-
-/** Validate categorical marks; warnings require labels or a table view. */
-export function validateCategoricalPalette(
-  palette: readonly string[],
-  opts?: PaletteOptions,
-): PaletteReport {
-  const mode = opts?.mode ?? "dark";
-  const surface = opts?.surface ?? (mode === "dark" ? "#162324" : "#fbf9f3");
-  const pairs = opts?.pairs ?? "adjacent";
-  const checks: PaletteCheck[] = [];
-  if (palette.length === 0) {
-    return {
-      ok: false,
-      checks: [{ check: "palette", status: "fail", detail: "palette is empty" }],
-    };
-  }
-
-  const [bandLo, bandHi] = LIGHTNESS_BAND[mode];
-  const offBand = palette
-    .map((hex) => ({ hex, l: oklch(hex).l }))
-    .filter(({ l }) => l < bandLo || l > bandHi);
-  checks.push({
-    check: "lightness-band",
-    status: offBand.length ? "fail" : "pass",
-    detail: offBand.length
-      ? `outside OKLCH L ${bandLo}-${bandHi} (${mode}): ${offBand
-          .map(({ hex, l }) => `${hex}@${l.toFixed(2)}`)
-          .join(", ")}`
-      : `all ${palette.length} inside OKLCH L ${bandLo}-${bandHi}`,
-  });
-
-  const lowChroma = palette
-    .map((hex) => ({ hex, c: oklch(hex).c }))
-    .filter(({ c }) => c < CHROMA_FLOOR);
-  checks.push({
-    check: "chroma-floor",
-    status: lowChroma.length ? "fail" : "pass",
-    detail: lowChroma.length
-      ? `reads as gray (OKLCH C < ${CHROMA_FLOOR}): ${lowChroma
-          .map(({ hex, c }) => `${hex}@${c.toFixed(2)}`)
-          .join(", ")}`
-      : `all ${palette.length} at or above C ${CHROMA_FLOOR}`,
-  });
-
-  if (palette.length >= 2) {
-    let worst: { d: number; kind: CvdKind; a: string; b: string } | null = null;
-    for (const kind of ["protan", "deutan"] as const) {
-      for (const [i, j] of pairList(palette.length, pairs)) {
-        const d = deltaE(palette[i] as string, palette[j] as string, kind);
-        if (worst === null || d < worst.d) {
-          worst = { d, kind, a: palette[i] as string, b: palette[j] as string };
-        }
-      }
-    }
-    const w = worst as { d: number; kind: CvdKind; a: string; b: string };
-    const status = w.d >= CVD_TARGET ? "pass" : w.d >= CVD_FLOOR ? "warn" : "fail";
-    checks.push({
-      check: "cvd-separation",
-      status,
-      detail:
-        `worst ${pairs} pair ${w.a}<->${w.b} delta E ${w.d.toFixed(1)} (${w.kind})` +
-        (status === "warn" ? " - floor band, requires secondary encoding" : ""),
-    });
-  }
-
-  const lowContrast = palette
-    .map((hex) => ({ hex, ratio: wcagContrast(hex, surface) }))
-    .filter(({ ratio }) => ratio < CONTRAST_MIN);
-  checks.push({
-    check: "surface-contrast",
-    status: lowContrast.length ? "warn" : "pass",
-    detail: lowContrast.length
-      ? `below ${CONTRAST_MIN}:1 on ${surface} - requires visible labels or a table view: ${lowContrast
-          .map(({ hex, ratio }) => `${hex}@${ratio.toFixed(2)}`)
-          .join(", ")}`
-      : `all ${palette.length} at or above ${CONTRAST_MIN}:1 on ${surface}`,
-  });
-
-  return { ok: checks.every((c) => c.status !== "fail"), checks };
 }

@@ -5,7 +5,6 @@ import type { ViewSnapshot } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { selectionStore } from "../panels/selection.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi, type SnapshotName } from "../test-utils/harness.js";
 import type { Read } from "../test-utils/watch-fixtures.test-helper.js";
@@ -98,7 +97,6 @@ export function shellHooks() {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-06T14:02:00Z") });
     localStorage.clear();
     relaunch();
-    selectionStore.getState().clear();
     window.location.hash = "#today";
     harness = installSpi();
     container = document.createElement("div");
@@ -109,7 +107,6 @@ export function shellHooks() {
   afterEach(async () => {
     await act(async () => root.unmount());
     container.remove();
-    selectionStore.getState().clear();
     watchStore.setState(previous, true);
     harness.restore();
     relaunch();

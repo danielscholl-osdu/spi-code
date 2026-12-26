@@ -37,7 +37,7 @@ const RUNNING = ["starting", "device-code", "waiting"];
 type Tone = "warning" | "error" | "muted";
 
 /** The row's one line when it is not ready, from the host's state and scopes. */
-export function toolLine(tool: Tool): { text: string; tone: Tone } | null {
+function toolLine(tool: Tool): { text: string; tone: Tone } | null {
   switch (tool.state) {
     case "ready":
     case "installing":
@@ -68,7 +68,7 @@ export function toolLine(tool: Tool): { text: string; tone: Tone } | null {
 }
 
 /** The row's one action, or null when it offers none. */
-export function toolAction(tool: Tool): { label: string; primary: boolean } | null {
+function toolAction(tool: Tool): { label: string; primary: boolean } | null {
   if (tool.state === "ready" || tool.state === "installing" || !tool.action) return null;
   if (tool.action === "signin" && (tool.tool === "git" || tool.tool === "glab")) return null;
   if (tool.state === "failed") return { label: "Try again", primary: true };
@@ -100,7 +100,7 @@ const GH_BLOCKS_COPILOT = new Set<Tool["state"]>([
 ]);
 const SIGNIN_FAILED = "Sign-in did not finish.";
 
-export function signinFailure(progress: SetupSigninProgress): string {
+function signinFailure(progress: SetupSigninProgress): string {
   if (progress.state !== "failed") return "";
   if (SIGNIN_REASONS.has(progress.reason)) return progress.reason;
   return progress.tool === "glab" ? GLAB_FAILED : SIGNIN_FAILED;
@@ -161,7 +161,7 @@ const GLAB_UNSENT = "Could not send the sign-in to SPI Code. Try again.";
 const SETUP_UNSENT = "Could not send the request to SPI Code.";
 
 /** Check all, with the last forced check in its hover and a send failure beside it. */
-export function ReadinessCheck() {
+function ReadinessCheck() {
   const checkedAt = useStore(watchStore, (state) => state.setup?.checkedAt);
   const checking = useStore(watchStore, (state) => state.setupCheckRequest !== null);
   const epoch = useStore(watchStore, (state) => state.epoch);

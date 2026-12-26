@@ -337,11 +337,6 @@ const diff = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("read"), patch: z.string(), truncated: z.boolean() }),
   z.strictObject({ state: z.literal("not read"), reason: id }),
 ]);
-const commit = z.discriminatedUnion("outcome", [
-  z.strictObject({ outcome: z.literal("committed"), head: sha }),
-  z.strictObject({ outcome: z.enum(["refused", "failed"]), reason: id }),
-  z.strictObject({ outcome: unknown, reason: id }),
-]);
 const githubConfirmation = z.strictObject({
   kind: z.enum(["request", "branch"]),
   value: id,
@@ -537,12 +532,6 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("thread.changes.result", "response", threadId.extend({ changes }).strict()),
   envelope("thread.diff", "request", threadId.extend({ path: id }).strict()),
   envelope("thread.diff.result", "response", threadId.extend({ path: id, diff }).strict()),
-  envelope(
-    "thread.commit",
-    "request",
-    threadId.extend({ message: z.string().trim().min(1).max(10_000) }).strict(),
-  ),
-  envelope("thread.committed", "response", threadId.extend({ commit }).strict()),
   envelope("thread.publication", "request", threadId.strict()),
   envelope("thread.publication.result", "response", threadId.extend({ publication }).strict()),
   envelope(

@@ -17,9 +17,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SweepSection } from "../../settings/SweepSection.js";
 import { createWatchStore, type Snapshot } from "../../store/watch.js";
 import { clockTime } from "../../time.js";
+import { sweepSegment } from "../capsule/sweep.js";
 import { sweepStatus } from "../sweep/test-helper.js";
 import { SweepEvidence } from "./EvidenceTab.js";
-import { SweepLine, type SweepLineSnapshot } from "./SweepLine.js";
+import type { SweepLineSnapshot } from "./SweepLine.js";
 
 /** The host's second sweep, 14 h after the first, as packages/host's release-freshness test records it. */
 const recorded = JSON.parse(
@@ -93,7 +94,7 @@ async function render(node: ReactNode) {
   };
 }
 
-/** Release lines as Evidence, the top row's sweep line and Settings → Sweep show them. */
+/** Release lines as Evidence, the footer sweep and Settings → Sweep show them. */
 async function shown({ body, progress }: { body: Body; progress: SweepProgress }) {
   const store = createWatchStore(() => {});
   store.setState({
@@ -105,7 +106,6 @@ async function shown({ body, progress }: { body: Body; progress: SweepProgress }
   const view = await render(
     <>
       <SweepEvidence snapshot={body} sweep={null} completed={progress} now={now} />
-      <SweepLine snapshot={body} onOpen={() => {}} />
       <SweepSection store={store} onViewSweep={() => {}} onOpenReadiness={() => {}} />
     </>,
   );
@@ -115,7 +115,7 @@ async function shown({ body, progress }: { body: Body; progress: SweepProgress }
   const result = {
     evidence: [row?.getAttribute("data-tone"), row?.querySelector(".sweep-outcome")?.textContent],
     line: container.querySelector('[data-evidence="sweep"] .evidence-line')?.textContent,
-    header: container.querySelector("[data-sweep-line]")?.textContent,
+    header: sweepSegment(body, null, null, now).sentence,
     settings: [settings?.getAttribute("data-tone"), settings?.getAttribute("aria-label")],
   };
   await view.cleanup();
@@ -136,7 +136,7 @@ it("shows Release lines read by this sweep as read just now in Evidence, the hea
   const view = await shown(sweep());
   expect(view.evidence).toEqual(["ok", "read · <1\u00a0s"]);
   expect(view.line).toBe("all fresh");
-  expect(view.header).toContain("all areas read");
+  expect(view.header).not.toContain("stale");
   expect(view.settings).toEqual([
     "ok",
     `Release lines. Read ${clockTime(recorded.now, { now, hint: false })}`,

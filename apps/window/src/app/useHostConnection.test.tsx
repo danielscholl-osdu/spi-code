@@ -9,7 +9,6 @@ import type { StoreApi } from "zustand/vanilla";
 import briefing from "../../../../fixtures/rib-59d6895/oracle/briefing.json?raw";
 import releases from "../../../../fixtures/rib-59d6895/oracle/releases.json?raw";
 import { midSweep, sweepEvent, sweepStatus } from "../components/sweep/test-helper.js";
-import { selectionStore } from "../panels/index.js";
 import { changesStore } from "../panels/thread/changes-store.js";
 import { publicationStore } from "../panels/thread/publication-store.js";
 import { testSnapshot } from "../store/test-snapshot.js";
@@ -25,13 +24,7 @@ vi.mock("@spi-code/contracts", async (original) => {
 });
 
 type Receiver = StoreApi<{ receive(message: Message): void }>;
-const stores = [
-  selectionStore,
-  threadStore,
-  changesStore,
-  publicationStore,
-  watchStore,
-] as unknown as Receiver[];
+const stores = [threadStore, changesStore, publicationStore, watchStore] as unknown as Receiver[];
 const quiet = () => {};
 const controls = {
   openReadiness: quiet,
@@ -165,7 +158,7 @@ it("carries a message past a store or view that throws, and still shows the watc
   await deliver(raw("host.hello", { pid: 1 }));
   for (const stop of unsubscribe) stop();
   for (const receive of [...receives, broken, view]) expect(receive).toHaveBeenCalledOnce();
-  expect(logged).toHaveBeenCalledTimes(5);
+  expect(logged).toHaveBeenCalledTimes(4);
   expect(shown()).toBe("store broke");
 });
 
@@ -188,7 +181,6 @@ it("lets every store take one shared message without changing it", () => {
     settledAt: null,
     unread: false,
   };
-  selectionStore.getState().select("halt:partition");
   changesStore.getState().refresh("t1");
   publicationStore.getState().update("t1");
   const event = { threadId: "t1", sequence: 1, at: 1 };

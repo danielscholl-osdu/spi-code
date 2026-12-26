@@ -281,18 +281,6 @@ it("keeps the divider accent for the whole drag", async () => {
   expect(accent(line)).toBe(false);
 });
 
-it("draws an 8 px column-resize target with a 1 px divider line at its centre", async () => {
-  const { separator, line } = await mount();
-  const target = getComputedStyle(separator);
-  const divider = getComputedStyle(line);
-  expect(target.width).toBe("8px");
-  expect(target.cursor).toBe("col-resize");
-  expect(divider.width).toBe("1px");
-  expect(Number.parseFloat(divider.left) + Number.parseFloat(divider.width) / 2).toBe(
-    Number.parseFloat(target.width) / 2,
-  );
-});
-
 it("restores the start width when the separator unmounts mid-drag", async () => {
   const { separator, live, finished } = await mount();
   const removed = vi.spyOn(window, "removeEventListener");

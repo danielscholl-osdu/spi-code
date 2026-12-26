@@ -114,11 +114,3 @@ export function onRepository(
     requestKey(`https://github.com/${repository}/pull/${requestNumber}`) === requestKey(url)
   );
 }
-
-/** A program repository's pending requests, for the tab that homes it; Overview draws them all. */
-export const repositoryPending = (
-  threads: readonly ThreadSummary[] | null | undefined,
-  sweep: ViewSnapshot | null | undefined,
-  repository: string,
-): PendingRequest[] =>
-  pendingRequests(threads, sweep).filter(({ request }) => onRepository(repository, request));

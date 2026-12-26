@@ -35,7 +35,7 @@ export type CardDecisionState =
   | { state: "refused"; reason: string };
 
 /** Into a running turn: read at its next step, or held for the next turn. */
-export type SendMode = "steer" | "next";
+type SendMode = "steer" | "next";
 
 /** The draft's route id: a thread not yet started. */
 export const NEW_THREAD = "new";
@@ -82,7 +82,7 @@ export interface Draft {
 }
 
 /** A packed chip and what it was packed from. */
-export type HeldChip = Required<Pick<Draft, "subject" | "chip">>;
+type HeldChip = Required<Pick<Draft, "subject" | "chip">>;
 
 type ThreadsState = {
   /** null until the host lists its threads. */
@@ -221,7 +221,7 @@ const failed = (message: Message) =>
   message.type === "error" ? message.payload.message : undefined;
 
 /** The model and effort a thread's last message used, which its next one keeps unless changed. */
-export function lastChoice(events: readonly ThreadWireEvent[] | undefined): ModelChoice | null {
+function lastChoice(events: readonly ThreadWireEvent[] | undefined): ModelChoice | null {
   const last = [...(events ?? [])].reverse().find((event) => event.type === "message.sent");
   if (last?.type !== "message.sent" || !last.message.model) return null;
   return {
@@ -287,7 +287,7 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string) => {
 };
 
 /** A short title from the operator's first words. */
-export function threadTitle(text: string): string {
+function threadTitle(text: string): string {
   const line = text.trim().split("\n")[0]?.trim() ?? "";
   if (line.length <= 72) return line;
   const cut = line.slice(0, 72);

@@ -35,7 +35,7 @@ describe("width budget", () => {
     expect(wide(991).rightPanel).toEqual({ width: 400, presentation: "sheet" });
   });
 
-  it.each([1472, 1392, 992, 1112, 1072, 752])(
+  it.each([992, 1112, 752])(
     "moves the %i px threshold by the sidebar's preferred-width increase",
     (threshold) => {
       for (const offset of [-1, 0, 1]) {

@@ -74,7 +74,7 @@ export function orderLine(card: PhaseStartCard, order: PhaseWords["order"] | und
 }
 
 /** What the next scheduled sync does to a phase that has not finished by then. */
-export function timeLine(card: PhaseStartCard, words: PhaseWords | undefined) {
+function timeLine(card: PhaseStartCard, words: PhaseWords | undefined) {
   const sync = words?.sync ?? NOT_READ;
   const merging = card.kind === "merge";
   let syncLine = "";
@@ -352,7 +352,7 @@ function Link({
   );
 }
 
-export function StopCardView({
+function StopCardView({
   card,
   kind,
   words,
@@ -465,7 +465,7 @@ export function StopCardView({
   );
 }
 
-export function NewerCardView({
+function NewerCardView({
   card,
   sync,
   openPrs,

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import {
-  type Envelope,
   type LastSweep,
   type Message,
   PROTOCOL_VERSION,
@@ -15,7 +14,6 @@ import {
   type WatchMessage,
 } from "@spi-code/contracts";
 import { createStore } from "zustand/vanilla";
-import { createSelectionStore, type SelectionStore, selectionStore } from "../panels/selection.js";
 
 export type Snapshot = { cursor: number; body: ViewSnapshot };
 type SweepRequest = {
@@ -27,9 +25,6 @@ type SweepRequest = {
 };
 type WatchState = {
   snapshot: Snapshot | null;
-  readonly selection: { readonly id: string } | null;
-  select(id: string): void;
-  clear(): void;
   sweep: SweepStatus | null;
   /** The latest sweep.progress, whole; never persisted. */
   progress: SweepProgress | null;
@@ -75,8 +70,6 @@ type WatchState = {
   receive(message: Message): void;
 };
 
-const selectionOf = (selected: string | null) => (selected === null ? null : { id: selected });
-
 /** A committed snapshot is from this sweep or a later read, not an earlier retained brief. */
 export function hasSweepSnapshot(snapshot: Snapshot | null, sweep: LastSweep): boolean {
   if (!snapshot) return false;
@@ -114,34 +107,9 @@ function trackSweepRequest(state: WatchState): SweepRequest | null {
   return request;
 }
 
-export function selectAreaEnvelopes(state: Pick<WatchState, "snapshot">): Envelope[] {
-  return state.snapshot?.body.areas.map(({ envelope }) => envelope) ?? [];
-}
-
-/** All evidence feeding the title bar, including collectors outside Facts areas. */
-export function selectEnvelopes(state: Pick<WatchState, "snapshot">): Envelope[] {
-  const body = state.snapshot?.body;
-  return body
-    ? [
-        ...selectAreaEnvelopes(state),
-        ...body.provenance.flatMap(({ envelope }) => (envelope ? [envelope] : [])),
-      ]
-    : [];
-}
-
-export function createWatchStore(
-  send: (message: Message) => void | Promise<void>,
-  inspector: SelectionStore = createSelectionStore({ postMessage: send }),
-) {
+export function createWatchStore(send: (message: Message) => void | Promise<void>) {
   const store = createStore<WatchState>((set, get) => ({
     snapshot: null,
-    selection: selectionOf(inspector.getState().selected),
-    select(id) {
-      inspector.getState().select(id);
-    },
-    clear() {
-      inspector.getState().clear();
-    },
     sweep: null,
     progress: null,
     completed: null,
@@ -363,14 +331,7 @@ export function createWatchStore(
       return { ...update, sweepRequest: trackSweepRequest(next) };
     });
   }
-  inspector.subscribe(({ selected }) => {
-    if (store.getState().selection?.id !== (selected ?? undefined))
-      store.setState({ selection: selectionOf(selected) });
-  });
   return store;
 }
 
-export const watchStore = createWatchStore(
-  (message) => window.spi.postMessage(message),
-  selectionStore,
-);
+export const watchStore = createWatchStore((message) => window.spi.postMessage(message));

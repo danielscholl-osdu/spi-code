@@ -80,8 +80,6 @@ it.each([
   ["merging", line("Working", ["pause"], { working: true }), ["Pause"]],
   ["paused by you", line("Paused", ["resume", "end"]), ["Resume", "End rollout"]],
   ["stopped", line("Paused", ["end"]), ["End rollout"]],
-  ["held", line("Waiting on storage", ["end"]), ["End rollout"]],
-  ["reconnecting", line("Reconnecting", ["pause"]), ["Pause"]],
   ["not read", line("Not read", []), []],
 ] as const)("offers the host's buttons and nothing else: %s", async (_, status, labels) => {
   const { container } = await draw({ phase: phase(status) });

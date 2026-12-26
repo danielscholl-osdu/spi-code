@@ -106,7 +106,7 @@
   font-weight: 400;
 }
 .today-read .today-read-gap.today-tipped:is(:hover, :focus-visible)::after { right: 0; left: auto; }
-.today :is(button, summary):focus-visible {
+.today button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -159,7 +159,6 @@
   .today-filter { order: 1; flex-basis: 100%; margin-left: 0; }
 }
 .today-filter-note { margin: -6px 0 12px; color: var(--text-muted); font-size: var(--text-md); }
-.flow-wrap + .today-not-read { margin: 10px 0 0; }
 .today-tabs { min-width: 0; max-width: 100%; }
 .today-tabs[data-more-after] { mask-image: linear-gradient(to left, transparent, black 20px); }
 .today-tabs[data-more-before] { mask-image: linear-gradient(to right, transparent, black 20px); }

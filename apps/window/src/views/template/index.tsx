@@ -6,7 +6,6 @@ import { useEffect, useRef } from "react";
 import { useStore } from "zustand";
 import {
   navigate,
-  type OpenSelection,
   openEvidence,
   replaceRoute,
   routeHash,
@@ -43,28 +42,13 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
   useEffect(() => {
     if (rung) setOpenSelection(null);
   }, [rung]);
-  const focusRow = useRef<OpenSelection | null>(null);
   useEffect(() => {
     if (!snapshot || rline === undefined) return;
     const { route, open, pull, keep } = rlineTarget(rline, snapshot);
     if (open && pull) focusForkPull(open.id, pull);
     if (!sameRoute(route, ENGINEERING)) replaceRoute(route);
-    else if (open) focusRow.current = open;
     if (!keep) setOpenSelection(open ?? null);
   }, [snapshot, rline]);
-  useEffect(() => {
-    const row = focusRow.current;
-    if (row?.kind !== "item") return;
-    const head = [
-      ...(pane.current?.querySelectorAll<HTMLElement>(".template-own .yours-row[data-item-id]") ??
-        []),
-    ].find(({ dataset }) => dataset.itemId === row.id);
-    const button = head?.querySelector<HTMLElement>(".yours-head-button");
-    if (!button) return;
-    focusRow.current = null;
-    button.focus({ preventScroll: true });
-    head?.scrollIntoView?.({ block: "nearest" });
-  });
   const recorded =
     snapshot?.readings.find(({ anchor }) => anchor.kind === "engineering") ?? NO_READING;
   const reading = recorded.content

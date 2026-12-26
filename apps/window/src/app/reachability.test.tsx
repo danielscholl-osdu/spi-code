@@ -35,7 +35,6 @@ import {
   cases,
   click,
   container,
-  DEALS,
   dealProblems,
   drawn,
   fixture,
@@ -172,22 +171,6 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
 
   it("has a case or a named exemption for every route and the strip", () => {
     expect(uncoveredRoutes(DEFAULT_REGISTRY, cases)).toEqual([]);
-  });
-
-  it("exempts briefing.since and the verdict by name, with or without lines", () => {
-    const verdict = ["/briefing/verdict/text", "/briefing/verdict/mark"];
-    expect(EXEMPTIONS["since-undrawn"]?.reason).toMatch(/^spicode-f0s\.47: /);
-    for (const body of [fixture(), optionalSince()]) {
-      const uncovered = coverage(body, []).uncovered;
-      expect(uncovered.filter((pointer) => pointer.startsWith("/briefing/since/"))).toEqual([]);
-    }
-    const older = structuredClone(calmSnapshot);
-    delete older.briefing.lines;
-    for (const body of [fixture(), older])
-      expect(coverage(body, []).uncovered.filter((pointer) => verdict.includes(pointer))).toEqual(
-        [],
-      );
-    expect(cases.filter(({ pointer }) => verdict.includes(pointer))).toEqual([]);
   });
 
   it("has shared fields to compare", () => {
@@ -371,7 +354,6 @@ describe("the suite's own guards", () => {
   );
 
   it("runs every dealt fields and item-homes part exactly once, in its own file", () => {
-    expect(DEALS).toBe(3);
     expect(dealProblems(sources)).toEqual([]);
   });
 

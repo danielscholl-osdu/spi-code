@@ -8,7 +8,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { parseRoute, setOpenSelection } from "../../app/navigation.js";
 import { Shell } from "../../app/Shell.js";
-import { selectionStore } from "../../panels/selection.js";
 import { OPEN_READINESS_EVENT } from "../../settings/readiness.js";
 import { PINS_STORAGE_KEY } from "../../store/pins.js";
 import { watchStore } from "../../store/watch.js";
@@ -44,8 +43,6 @@ beforeEach(() => {
   );
   window.location.hash = "#today";
   harness = installSpi();
-  selectionStore.getState().clear();
-  selectionStore.getState().setOpen(false);
   show(fixture());
 });
 
@@ -247,15 +244,6 @@ it("opens Evidence for what is open on the page, and the whole sweep from Eviden
     open: { kind: "line", id: "waiting:radar:partition" },
   });
   expect(page()?.querySelector('[data-evidence="sweep"]')).not.toBeNull();
-});
-
-it("returns from a saved Line Evidence link to Today on Forks", async () => {
-  window.location.hash = "#evidence?from=environment&sel=item~gate2:storage&sheet=line~sync";
-  await mount();
-  const back = container.querySelector<HTMLButtonElement>("[data-evidence-back]");
-  expect(back).not.toBeNull();
-  await act(async () => back?.click());
-  expect(window.location.hash).toBe("#today/forks");
 });
 
 it.each([

@@ -1,32 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Briefing, FocusItem } from "@spi-code/contracts";
 import type { Route } from "./routes.js";
 
-export type QueueEntry = { item: FocusItem; pointer: string };
-export type QueueGroup = { rung: FocusItem["rung"]; label: string; entries: QueueEntry[] };
-
-const GROUPS = [
-  { rung: 0, label: "Now" },
-  { rung: 1, label: "Next" },
-  { rung: 2, label: "Later" },
-] as const;
-
 const SERVICE_PREFIX = "service:";
-
-/** The briefing's focus in Now (P0), Next (P1) and Later (P2), in briefing order; empty groups are left out. */
-export function queueGroups(briefing: Pick<Briefing, "focus">): QueueGroup[] {
-  const entries = briefing.focus.map((item, index) => ({
-    item,
-    pointer: `/briefing/focus/${index}`,
-  }));
-  return GROUPS.map(({ rung, label }) => ({
-    rung,
-    label,
-    entries: entries.filter(({ item }) => item.rung === rung),
-  })).filter(({ entries }) => entries.length > 0);
-}
 
 /** The services a sweep's tree names, in its order. */
 export function treeServices(tree: readonly { id: string }[] | undefined): string[] {

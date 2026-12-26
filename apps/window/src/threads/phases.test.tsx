@@ -912,43 +912,41 @@ it("redraws an approved phase with its ledger from the read, with nothing to dec
   expect(all("button", strip() ?? container)).toEqual([]);
 });
 
-it.each(["runs not read.", "SYNC_MODE not read."])(
-  "keeps internal send checks out of the card: %s",
-  async (fact) => {
-    const card: StopCard = {
-      ...stopCard,
-      phaseId: deliver.id,
-      phaseKind: "deliver",
-      failedJob: undefined,
-      rerunUrl: undefined,
-      revertUrl: undefined,
-      stop: {
-        id: stopCard.id,
-        at: commit.at,
-        service: "storage",
-        repo: "o/storage",
-        code: "step-limit",
-        step: "binding",
-        fact,
+it("keeps internal send checks out of the card", async () => {
+  const fact = "runs not read.";
+  const card: StopCard = {
+    ...stopCard,
+    phaseId: deliver.id,
+    phaseKind: "deliver",
+    failedJob: undefined,
+    rerunUrl: undefined,
+    revertUrl: undefined,
+    stop: {
+      id: stopCard.id,
+      at: commit.at,
+      service: "storage",
+      repo: "o/storage",
+      code: "step-limit",
+      step: "binding",
+      fact,
+    },
+    ways: ["keep-waiting", "hold", "end"],
+  };
+  await mount((h) =>
+    h.on("thread.phase.read", () => [
+      "thread.phase.read-result",
+      {
+        ...result(phase(deliver, "active")),
+        raised: { card, stop: { waiting: 0, others: 1, after: [] } },
       },
-      ways: ["keep-waiting", "hold", "end"],
-    };
-    await mount((h) =>
-      h.on("thread.phase.read", () => [
-        "thread.phase.read-result",
-        {
-          ...result(phase(deliver, "active")),
-          raised: { card, stop: { waiting: 0, others: 1, after: [] } },
-        },
-      ]),
-    );
-    const text = strip()?.textContent;
-    expect(text).toContain("GitHub could not finish checking whether this send can go ahead.");
-    expect(text).not.toContain(fact);
-    expect(text).not.toContain("0 forks wait");
-    expect(text).toContain("The other one gets its pull request");
-  },
-);
+    ]),
+  );
+  const text = strip()?.textContent;
+  expect(text).toContain("GitHub could not finish checking whether this send can go ahead.");
+  expect(text).not.toContain(fact);
+  expect(text).not.toContain("0 forks wait");
+  expect(text).toContain("The other one gets its pull request");
+});
 
 it("shows no merge re-run explanation on a Deliver stop", async () => {
   await mount((h) =>

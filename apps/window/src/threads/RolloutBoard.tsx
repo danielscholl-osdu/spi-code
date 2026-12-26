@@ -120,7 +120,7 @@ function PlanBlock({ plan }: { plan: NonNullable<RolloutPhaseView["plan"]> }) {
   );
 }
 
-export function rolloutRequest(
+function rolloutRequest(
   row: RolloutBoardRow,
   offers: Pick<ThreadRollouts, "sync" | "merge" | "fork">,
 ) {
@@ -316,7 +316,7 @@ function members(rows: readonly RolloutBoardRow[]): string {
 }
 
 /** A row the chat's short card keeps: one that needs the operator, or one that must never hide. */
-export function needsYou(row: RolloutBoardRow, offers: Parameters<typeof rolloutRequest>[1]) {
+function needsYou(row: RolloutBoardRow, offers: Parameters<typeof rolloutRequest>[1]) {
   return (
     red(row) ||
     row.group === "Not read" ||

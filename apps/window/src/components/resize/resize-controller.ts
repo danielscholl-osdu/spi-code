@@ -30,8 +30,8 @@ import {
   useState,
 } from "react";
 
-export const KEY_STEP = 16;
-export const KEY_STEP_LARGE = 64;
+const KEY_STEP = 16;
+const KEY_STEP_LARGE = 64;
 const DRAG_THRESHOLD = 2;
 
 export type ResizeEdge = "left" | "right";
@@ -55,17 +55,17 @@ export type ResizeControllerOptions = {
   onResizeEnd: (width: number) => void;
 };
 
-export function resizeBounds(min: number, max: number, stop?: number): ResizeBounds {
+function resizeBounds(min: number, max: number, stop?: number): ResizeBounds {
   const ceiling = stop === undefined ? max : Math.min(max, stop);
   return { min, max: Math.max(min, ceiling) };
 }
 
-export function clampWidth(width: number, bounds: ResizeBounds): number {
+function clampWidth(width: number, bounds: ResizeBounds): number {
   return Math.max(bounds.min, Math.min(bounds.max, Math.round(width)));
 }
 
 /** The signed change in pane width an arrow key asks for, or null for any other key. */
-export function keyDelta(key: string, shift: boolean, edge: ResizeEdge): number | null {
+function keyDelta(key: string, shift: boolean, edge: ResizeEdge): number | null {
   const step = shift ? KEY_STEP_LARGE : KEY_STEP;
   const rightward = key === "ArrowRight" ? 1 : key === "ArrowLeft" ? -1 : 0;
   if (rightward === 0) return null;

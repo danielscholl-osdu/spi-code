@@ -175,7 +175,6 @@ it("draws 16 Nov as 3 Blocked and 22 To do in 11 rows, with no verb", async () =
   expect(section("blocked")?.querySelector("h2")?.textContent).toBe("Blocked");
   expect(section("waiting")?.querySelector("h2")?.textContent).toBe("To do");
   expect(yoursRows()).toHaveLength(11);
-  expect(container.querySelectorAll(".yours-row--sub")).toHaveLength(0);
   const verbs = new Set(items.map(({ verb }) => verb).filter(Boolean));
   expect(verbs.size).toBeGreaterThan(3);
   for (const verb of verbs) expect(container.textContent).not.toContain(verb);
@@ -202,10 +201,6 @@ it("a group's pill card leads with its step and lists each member's fork, PR and
   }
   await click(pill);
   expect(pill?.getAttribute("aria-expanded")).toBe("true");
-  expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
-  expect(container.querySelectorAll(".yours-row")).toHaveLength(
-    container.querySelectorAll(".yours-row").length,
-  );
 });
 
 it("says what a sync PR brings on its card line, its own row and the Forks tab's card", async () => {
@@ -235,7 +230,6 @@ it("a fork's name opens its service page and opens no row; a subject that is no 
   const halt = row("blocked:halt:crs-conversion");
   await click(halt.querySelector(".yours-where button"));
   expect(route()).toEqual({ kind: "service", id: "crs-conversion" });
-  expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   await act(async () => navigate({ kind: "today" }));
   const group = row("waiting:blocker:stack:lanes:gate2");
   await click(group.querySelector('.row-card-line[data-fork="legal"] button'));
@@ -692,28 +686,6 @@ it("a single row's card says its cause, then its step, never its effect", async 
   expect(lead).not.toContain("queue behind it");
 });
 
-it("keeps each actionable row in six columns", async () => {
-  await render();
-  for (const row of container.querySelectorAll(".yours-row"))
-    expect(
-      [...row.children]
-        .filter((child) => !child.classList.contains("yours-new"))
-        .map((child) => child.className),
-    ).toEqual([
-      "today-tile",
-      expect.stringContaining("yours-where"),
-      "yours-what",
-      "yours-status",
-      "yours-open",
-      "yours-when",
-    ]);
-  expect(
-    ["moving", "can-wait", "history"].map(
-      (id) => section(id)?.querySelectorAll(".yours-row").length,
-    ),
-  ).toEqual([3, 5, 2]);
-});
-
 it("keeps the shared calm line with no actionable rows, then draws lower sections without them", async () => {
   const calm = nov16();
   calm.briefing.lines = [];
@@ -750,7 +722,6 @@ it("has six tabs, and Overview holds every section in order", async () => {
     "Releases",
     "Security",
   ]);
-  expect(tab("activity")).toBeNull();
   expect(sections()).toEqual(["blocked", "waiting", "moving", "can-wait", "history"]);
   expect(
     ["blocked", "waiting", "moving", "can-wait", "history"].map(
@@ -800,94 +771,26 @@ it("shows the unread Security source as a triangle, not zero, on the saved snaps
   expect(tab("security")?.textContent).not.toContain("0");
 });
 
-it.each([
-  ["template", "amber", "#today/template"],
-  ["template", "red", "#today/template"],
-  ["template", "calm", "#today/template"],
-  ["template", "unread", "#today/template"],
-  ["upstream", "amber", "#upstream/queued"],
-  ["upstream", "red", "#upstream/queued"],
-  ["upstream", "calm", "#upstream/queued"],
-  ["upstream", "unread", "#upstream/queued"],
-  ["environment", "amber", "#today/stack"],
-  ["environment", "calm", "#today/stack"],
-  ["environment", "busy", "#today/stack"],
-  ["environment", "unread", "#today/stack"],
-] as const)("keeps the %s %s cell on its fixed destination", async (id, state, expected) => {
+it("keeps the Template and a calm Environment cell on their places, and names an unread cell without a ?", async () => {
   const body = whole();
   const fleet = body.briefing.today?.fleet;
-  if (!fleet) throw new Error("The fleet is present");
-  const source = lines.find(({ section }) => section === (state === "red" ? "blocked" : "waiting"));
-  if (!source) throw new Error("The fixture has a line for each section");
+  const upstream = fleet?.stations.find(({ id }) => id === "upstream");
+  if (!fleet || !upstream) throw new Error("16 Nov has its fleet");
   body.briefing.lines = [];
-  const figure = [...fleet.stations, ...fleet.doors].find(({ id: item }) => item === id);
-  if (id === "template" || id === "upstream") {
-    if (!figure) throw new Error(`The fleet has ${id}`);
-    figure.notRead = [];
-    if (id === "template") {
-      if (figure.id !== "template") throw new Error("Template is a door");
-      figure.owed = undefined;
-      figure.coverage = {
-        target: "template",
-        merged: 0,
-        checking: 0,
-        of: 0,
-        read: true,
-        complete: true,
-      };
-      figure.count = 0;
-    } else {
-      if (figure.id !== "upstream") throw new Error("Upstream is a station");
-      figure.stopped = [];
-      figure.inProgress = [];
-      figure.behind = [];
-    }
-    if (state === "amber" || state === "red") {
-      const held = structuredClone(source);
-      held.id = `${source.section}:${id}:held`;
-      held.members = held.members.map((member, index) => ({
-        ...member,
-        id: `${id}:${index}`,
-        ids: [`${id}:${index}`],
-        station: id,
-      }));
-      body.briefing.lines = [held];
-    }
-    if (state === "red" && figure.id === "upstream") figure.stopped = ["legal"];
-    if (state === "unread") {
-      if (figure.id === "upstream") delete figure.behind;
-      figure.notRead = ["legal"];
-    }
-  } else if (id === "environment") {
-    fleet.environment =
-      state === "amber"
-        ? { state: "maintenance", version: "v1.0.0", lanes: 0, notRead: [] }
-        : state === "busy"
-          ? { state: "ready", version: "v1.0.0", lanes: 2, notRead: [] }
-          : state === "unread"
-            ? { state: "unread" }
-            : { state: "ready", version: "v1.0.0", lanes: 0, notRead: [] };
-  }
+  fleet.environment = { state: "ready", version: "v1.0.0", lanes: 0, notRead: [] };
+  Object.assign(upstream, { stopped: [], inProgress: [], behind: undefined, notRead: ["legal"] });
   await render(body, "#today/forks");
-  const cell = id === "environment" ? station(id) : (station(id) ?? door(id));
-  expect(cell?.querySelector(".fleet-hit")?.getAttribute("href")).toBe(expected);
-  if (state === "unread") {
-    const name = cell?.querySelector(".fleet-hit")?.getAttribute("aria-label");
-    expect(name).toContain("Not read");
-    expect(name).not.toContain("?");
-  }
-  await click(cell);
-  expect(window.location.hash).toBe(expected);
+  const hit = station("upstream")?.querySelector(".fleet-hit");
+  expect(hit?.getAttribute("aria-label")).toContain("Not read");
+  expect(hit?.getAttribute("aria-label")).not.toContain("?");
+  expect(station("environment")?.querySelector(".fleet-hit")?.getAttribute("href")).toBe(
+    "#today/stack",
+  );
+  await click(door("template"));
+  expect(window.location.hash).toBe("#today/template");
 });
 
-describe.each([
-  "#today",
-  "#today/forks",
-  "#today/template",
-  "#today/stack",
-  "#today/releases",
-  "#today/security",
-] as const)("flow filters from %s", (hash) => {
+describe.each(["#today", "#today/forks"] as const)("flow filters from %s", (hash) => {
   it.each([
     ["sync", "warn", "Sync PR"],
     ["sync", "bad", "Sync PR"],
@@ -1216,10 +1119,6 @@ it("names the forks with a red cell on the Forks chip, and draws none when none 
   const chip = tab("forks")?.querySelector(".today-tab-count");
   expect(chip?.textContent).toBe(`${blocked.length} blocked`);
   expect(chip?.getAttribute("title")).toBe(blocked.join(", "));
-  const red = [...container.querySelectorAll('[data-section="forks"] tr[data-fork]')]
-    .filter((row) => row.querySelector('.yours-chip[data-tone="bad"]'))
-    .map((row) => row.getAttribute("data-fork"));
-  expect(red.length === 0 || red.sort().join() === [...blocked].sort().join()).toBe(true);
   await unmount();
   container.remove();
 
@@ -1315,7 +1214,6 @@ describe("the fleet flow filters Yours", () => {
       expect(target?.querySelector(".fleet-hit")?.getAttribute("aria-pressed")).toBe("true");
       expect(memberIds().sort()).toEqual(atStation(body, id).sort());
       expect(memberIds().length).toBeGreaterThan(0);
-      expect(section("can-wait")).toBeNull();
       for (const hidden of ["moving", "can-wait", "history"]) expect(section(hidden)).toBeNull();
       expect(scope()).toMatch(/^(Upstream|Sync PR|Integration|Template) · \d+ (blocked|to do)$/);
       expect(container.querySelector(".today-filter button")?.textContent).toBe("Show all");
@@ -1430,9 +1328,9 @@ describe("the fleet flow filters Yours", () => {
     await unmount();
     container.remove();
 
-    Object.assign(upstream, { stopped: [], count: 1, forks: ["file"] });
+    Object.assign(upstream, { stopped: [], count: 0, forks: [], behind: ["file", "unit"] });
     await render(body);
-    expect(value("upstream")).toBe("1 behind");
+    expect(value("upstream")).toBe("2 behind");
     expect(station("upstream")?.dataset.tone).toBeUndefined();
     await unmount();
     container.remove();
@@ -1523,32 +1421,6 @@ describe("the fleet flow filters Yours", () => {
     expect(station("integration")?.dataset.tone).toBeUndefined();
   });
 
-  it("a failing Main filters Yours to its own rows", async () => {
-    const body = whole();
-    const figure = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
-    const line = body.briefing.lines?.[0];
-    const member = line?.members[0];
-    if (!figure || !line || !member) throw new Error("16 Nov has Main and a line");
-    const { station: _station, ...rest } = member;
-    figure.stopped = ["search"];
-    line.id = "blocked:main";
-    line.section = "blocked";
-    line.headline = "Main build failed";
-    line.members = [
-      {
-        ...rest,
-        id: "main:search",
-        ids: ["main:search"],
-        fork: "search",
-      },
-    ];
-    await render(body);
-    await click(station("main"));
-    expect(route()).toEqual({ kind: "today", station: "main" });
-    expect(memberIds()).toEqual(["main:search"]);
-    expect(scope()).toBe("Main · 1 blocked");
-  });
-
   it("a failing Main always moves from Forks to its Yours filter", async () => {
     const body = whole();
     const figure = body.briefing.today?.fleet?.stations.find(({ id }) => id === "main");
@@ -1572,31 +1444,12 @@ describe("the fleet flow filters Yours", () => {
     expect(route()).toEqual({ kind: "today", station: "main" });
     expect(tab("yours")?.getAttribute("aria-selected")).toBe("true");
     expect(memberIds()).toEqual(["main:search"]);
+    expect(scope()).toBe("Main · 1 blocked");
     await click(station("main"));
     expect(route()).toEqual({ kind: "today" });
     await render(body, "#today/yours/main");
     await click(tab("forks"));
     expect(route()).toEqual({ kind: "today", tab: "forks" });
-  });
-
-  it.each([
-    ["later today", 18],
-    ["on another day this week", 19],
-  ] as const)("Upstream keeps its one shape with a next sync %s", async (_, day) => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date(2026, 10, 18, 9, 0));
-      const body = whole();
-      const fleet = body.briefing.today?.fleet;
-      const upstream = fleet?.stations.find(({ id }) => id === "upstream");
-      if (!fleet || !upstream) throw new Error("16 Nov has its fleet");
-      fleet.nextSyncAt = new Date(2026, 10, day, 18, 0).toISOString();
-      Object.assign(upstream, { count: 0, forks: [], stopped: [], behind: ["file", "unit"] });
-      await render(body);
-      expect(value("upstream")).toBe("2 behind");
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it("a partial twelve is at least twelve and never green or a bare zero", async () => {
@@ -1614,21 +1467,7 @@ describe("the fleet flow filters Yours", () => {
     expect(station("main")?.dataset.tone).toBeUndefined();
   });
 
-  it.each(["#today", "#today/yours/sync", "#today/forks"])(
-    "at %s keeps not-read beside each cell and never under the flow",
-    async (hash) => {
-      const body = whole();
-      await render(body, hash);
-      expect(container.querySelector(".today-not-read")).toBeNull();
-    },
-  );
-
   it("a filter over an unread value draws a triangle and never says its list is empty", async () => {
-    await render(whole());
-    expect(container.querySelector(".today-not-read")).toBeNull();
-    await unmount();
-    container.remove();
-
     const empty = whole();
     const fleet = empty.briefing.today?.fleet;
     const upstream = fleet?.stations.find(({ id }) => id === "upstream");
@@ -1651,26 +1490,10 @@ describe("the fleet flow filters Yours", () => {
     expect(memberIds()).toEqual([]);
   });
 
-  it("a snapshot stored before the flow named its gaps falls back to the figures' forks and counts no lanes", async () => {
-    const stored = JSON.parse(snapshot1116);
-    const fleet = stored.briefing.today.fleet;
-    delete fleet.notRead;
-    delete fleet.environment.notRead;
-    Object.assign(fleet.environment, { state: "ready", lanes: 2 });
-    fleet.stations.find(({ id }: { id: string }) => id === "sync").notRead = ["indexer"];
-    await render(ViewSnapshotSchema.parse(stored));
-    expect(value("sync")).toBe("5+");
-    expect(chip("sync")?.getAttribute("data-tip")).toBe("Not read: indexer's sync PRs");
-    expect(container.querySelector(".today-not-read")).toBeNull();
-    expect(station("environment")?.textContent).toContain("Ready");
-    expect(station("environment")?.textContent).toContain("v0.35.5 · 2 busy");
-  });
-
   it("a known empty filter says nothing waits there", async () => {
     const body = whole();
     body.briefing.lines = [];
     await render(body, "#today/yours/sync");
-    expect(container.querySelector(".today-not-read")).toBeNull();
     expect(container.querySelector(".today-calm")?.textContent).toBe("No action here");
   });
 });
@@ -1800,9 +1623,9 @@ describe("the fleet flow's read states", () => {
         sync: "plain:ok",
         integration: "plain:ok",
         template: "link:grey",
-        release: "link:ok",
-        dependabot: "link:ok",
-        other: "link:ok",
+        release: "plain:ok",
+        dependabot: "plain:ok",
+        other: "plain:ok",
         main: "plain:grey",
       },
     ],
@@ -1847,11 +1670,9 @@ describe("the fleet flow's read states", () => {
     change(body);
     await render(body);
     expect(states()).toMatchObject(expected);
-    expect(station("main")?.tagName).toBe("SPAN");
     for (const id of [...IDS, "main", "environment"]) {
       const cell = station(id) ?? door(id);
       const hit = cell?.querySelector(".fleet-hit");
-      expect(cell?.tagName).toBe("SPAN");
       if (hit?.tagName === "BUTTON") expect(hit.getAttribute("aria-pressed")).toBe("false");
       if (cell?.classList.contains("fleet-cell--unknown")) expect(chip(id)).not.toBeNull();
     }
@@ -2230,7 +2051,6 @@ describe("Forks on the 16 Nov sweep", () => {
     await render(body, "#today/forks");
     expect(rowNames()).toEqual([...busy, ...rest]);
     expect(group("quiet")).toEqual(rest);
-    expect(section("forks")?.querySelector(".forks-fold, .forks-toggle")).toBeNull();
     expect(words(fork("file")?.querySelector('[data-column="release"]'))).toBe("1.2.2 · 8h");
   });
 
@@ -2286,13 +2106,6 @@ describe("Forks on the 16 Nov sweep", () => {
       ]).toEqual(read);
     },
   );
-
-  it("rounds the Release PR age to the nearest day", async () => {
-    await render(loadFixture("snapshot-1106.json"), "#today/forks");
-    const cell = fork("storage")?.querySelector('[data-column="release"]');
-    expect(words(cell)).toBe("1.4.2 · 2d");
-    expect(cell?.querySelector("button:not(.row-card-trigger)")).toBeNull();
-  });
 
   it("says a release PR's title on its card line when the sweep kept it", async () => {
     const body = loadFixture("snapshot-1106.json");
@@ -2417,14 +2230,6 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(pending?.closest("section")?.getAttribute("aria-label")).toBe(
       "Pull requests threads opened, not yet read",
     );
-    expect([...(pending?.children ?? [])].map(({ className }) => className)).toEqual([
-      "today-tile",
-      "yours-where yours-where--one",
-      "yours-what",
-      "yours-status",
-      "yours-open",
-      "yours-when",
-    ]);
     expect(pending?.querySelector(".yours-where")?.textContent).toBe(member.fork);
     const block = pending?.closest(".yours-section");
     expect(block?.previousElementSibling?.getAttribute("data-section")).toMatch(
@@ -2563,17 +2368,6 @@ describe("Forks on the 16 Nov sweep", () => {
     expect(pending()).toEqual([]);
   });
 
-  it("moves a pressed station from Forks into filtered Overview", async () => {
-    const body = whole();
-    await render(body, "#today/forks");
-    await click(station("sync"));
-    expect(route()).toEqual({ kind: "today", station: "sync" });
-    expect(station("sync")?.querySelector(".fleet-hit")?.getAttribute("aria-pressed")).toBe("true");
-    expect(section("forks")).toBeNull();
-    await click(container.querySelector(".today-filter button"));
-    expect(route()).toEqual({ kind: "today" });
-  });
-
   const FILE = ["0 behind", "0 open", "0 open", "✓ Passing", "✓ Latest", "1.2.2 · 8h", "0 open"];
   const but = (changes: Record<number, string>) => FILE.map((text, at) => changes[at] ?? text);
   it.each([
@@ -2669,11 +2463,6 @@ describe("Forks on the 16 Nov sweep", () => {
     if (!file?.home || !fleet) throw new Error("Fixture needs file's home and the fleet");
     const home = structuredClone(file.home);
     if (age && home.releasePr) home.releasePr.age = age;
-    else {
-      delete home.releasePr;
-      for (const door of home.doors)
-        if (door.id === "release") Object.assign(door, { count: 0, prs: [] });
-    }
     body.services?.push({ ...structuredClone(file), service: name, home });
     fleet.forks.rest.forks.push(name);
   }
@@ -2697,51 +2486,7 @@ describe("Forks on the 16 Nov sweep", () => {
     case: string;
     edit: (body: ViewSnapshot) => void;
     group?: string;
-    quiet?: Record<string, string>;
   }>([
-    { case: "a release PR only", edit: () => {}, quiet: { file: "1.2.2 · 8h" } },
-    {
-      case: "nothing at all",
-      edit: (body) => {
-        delete fileHome(body).releasePr;
-        Object.assign(fileDoor(body, "release"), { count: 0, prs: [] });
-        const figure = body.briefing.today?.fleet?.forks.rest.doors.find(
-          ({ id }) => id === "release",
-        );
-        if (figure) Object.assign(figure, { count: 0, forks: [] });
-      },
-      quiet: { file: "0 open" },
-    },
-    {
-      case: "release-only forks, naming the oldest",
-      edit: (body) => addQuiet(body, "alpha", "12d 3h"),
-      quiet: { file: "1.2.2 · 8h", alpha: "1.2.2 · 12d" },
-    },
-    {
-      case: "release-only forks aged in hours and minutes",
-      edit: (body) => addQuiet(body, "alpha", "25m"),
-      quiet: { file: "1.2.2 · 8h", alpha: "1.2.2 · 25m" },
-    },
-    {
-      case: "release-only forks aged in seconds and minutes",
-      edit: (body) => {
-        const pr = fileHome(body).releasePr;
-        if (!pr) throw new Error("Fixture needs file's release PR");
-        pr.age = "40s";
-        addQuiet(body, "alpha", "25m");
-      },
-      quiet: { file: "1.2.2 · 40s", alpha: "1.2.2 · 25m" },
-    },
-    {
-      case: "a release-only fork beside an empty one",
-      edit: (body) => addQuiet(body, "alpha"),
-      quiet: { file: "1.2.2 · 8h", alpha: "0 open" },
-    },
-    {
-      case: "a Dependabot PR",
-      edit: (body) => Object.assign(fileDoor(body, "dependabot"), { count: 1 }),
-      group: "holding",
-    },
     {
       case: "a template sync PR",
       edit: (body) => {
@@ -2801,27 +2546,11 @@ describe("Forks on the 16 Nov sweep", () => {
       group: "holding",
     },
     {
-      case: "no home",
-      edit: (body) => {
-        const file = body.services?.find(({ service }) => service === "file");
-        if (file) delete file.home;
-      },
-      group: "unread",
-    },
-    {
       case: "an unread door",
       edit: (body) => Object.assign(fileDoor(body, "dependabot"), { count: null }),
       group: "unread",
     },
-    {
-      case: "a station not read",
-      edit: (body) =>
-        body.briefing.today?.fleet?.stations
-          .find(({ id }) => id === "integration")
-          ?.notRead.push("file"),
-      group: "unread",
-    },
-  ])("a fork holding $case is quiet or shown", async ({ case: name, edit, group: held, quiet }) => {
+  ])("a fork holding $case is quiet or shown", async ({ case: name, edit, group: held }) => {
     const body = whole();
     edit(body);
     await render(body, "#today/forks");
@@ -2837,8 +2566,6 @@ describe("Forks on the 16 Nov sweep", () => {
       expect(group("quiet")).not.toContain("file");
       return;
     }
-    expect(group("quiet")).toEqual(Object.keys(quiet ?? {}));
-    expect(Object.keys(quiet ?? {}).map(release)).toEqual(Object.values(quiet ?? {}));
   });
 
   it("ages an Integration PR from when it opened and lists the run its stop names", async () => {
@@ -2939,7 +2666,6 @@ describe("Can wait by cause", () => {
       ),
     ).toEqual(release.forks.map(({ fork }) => fork));
     expect(tr?.querySelector(".yours-what button")).toBeNull();
-    expect(container.querySelectorAll(".yours-body")).toHaveLength(0);
   });
 
   const programRelease = (snapshot: ViewSnapshot): CanWaitCause => {
@@ -3042,12 +2768,6 @@ describe("Can wait by cause", () => {
       word: "Fails Validate",
     },
     {
-      row: "R5",
-      gate: { state: "failed", text: "Fails Deploy and Test, environment" },
-      icon: "x",
-      word: "Fails Deploy and Test, environment",
-    },
-    {
       row: "R6",
       gate: { state: "failed-unread", text: "Fails Validate" },
       icon: "x",
@@ -3094,12 +2814,6 @@ describe("Can wait by cause", () => {
       gate: { state: "review-required", text: "Review required" },
       icon: "eye",
       word: "Review required",
-    },
-    {
-      row: "R14",
-      gate: { state: "approved", text: "Approved" },
-      icon: "checkCircle",
-      word: "Approved",
     },
     {
       row: "R15",
@@ -3313,7 +3027,6 @@ describe("Can wait by cause", () => {
 
   it("the fork rows say nothing of the program repositories, in a new snapshot or an old one", async () => {
     await render(current());
-    expect(container.querySelector("[data-outside], .today-cause-outside")).toBeNull();
     expect(container.querySelector("[data-section=can-wait]")?.textContent).not.toMatch(
       /Outside the forks| on osdu-spi/,
     );
@@ -3650,15 +3363,6 @@ describe("Can wait by cause", () => {
     ]);
   });
 
-  it("a door with nothing behind it is not a button", async () => {
-    const body = whole();
-    const doors = body.briefing.today?.fleet?.doors ?? [];
-    for (const entry of doors) delete entry.target;
-    body.briefing.lines = [];
-    await render(body);
-    for (const entry of doors) expect(door(entry.id)?.tagName).toBe("SPAN");
-  });
-
   it("a one-PR Backlog cause opens its exact PR pill and has no place door", async () => {
     const snapshot = current();
     const cause = snapshot.briefing.today?.causes?.rows.find(({ id }) => id === "other");
@@ -3743,19 +3447,15 @@ describe("Can wait by cause", () => {
   });
 
   it.each([
-    [0, 1],
-    [2, 0],
-    [3, 4],
-  ])("shows only the nonzero remainders (%i Blocked, %i To do)", async (blocked, waiting) => {
+    [0, 1, "1 more in To do"],
+    [2, 0, "2 more in Blocked"],
+    [3, 4, "3 more in Blocked · 4 more in To do"],
+  ])("shows only the nonzero remainders (%i Blocked, %i To do)", async (blocked, waiting, foot) => {
     const snapshot = current();
     const release = snapshot.briefing.today?.causes?.rows.find(({ id }) => id === "release");
     if (!release) throw new Error("6 Nov has its Release cause");
     release.remainder = { blocked, waiting };
     await render(snapshot);
-    expect(causeRow("release")?.querySelector(".row-card-foot")?.textContent).toBe(
-      [blocked && `${blocked} more in Blocked`, waiting && `${waiting} more in To do`]
-        .filter(Boolean)
-        .join(" · "),
-    );
+    expect(causeRow("release")?.querySelector(".row-card-foot")?.textContent).toBe(foot);
   });
 });

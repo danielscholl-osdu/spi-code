@@ -9,8 +9,6 @@ import briefing from "../../../../fixtures/rib-59d6895/oracle/briefing.json?raw"
 import releases from "../../../../fixtures/rib-59d6895/oracle/releases.json?raw";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { after, midSweep, SWEEP_START, sweepStatus } from "../components/sweep/test-helper.js";
-import { selectionStore } from "../panels/selection.js";
-import { PINS_STORAGE_KEY } from "../store/pins.js";
 import { testSnapshot } from "../store/test-snapshot.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
@@ -55,13 +53,6 @@ beforeEach(() => {
   localStorage.removeItem(PANES_STORAGE_KEY);
   window.location.hash = "";
   viewport(1280);
-  selectionStore.setState({
-    selected: null,
-    row: null,
-    result: null,
-    request: null,
-    open: true,
-  });
 });
 
 it.each(["failed", "cancelled"] as const)(
@@ -85,10 +76,8 @@ it.each(["failed", "cancelled"] as const)(
             },
       sweep: sweepStatus({ nextSweepAt: after(420) }),
     });
-    selectionStore.getState().setOpen(false);
     const shell = await mountShell();
     try {
-      expect(selectionStore.getState().selected).toBeNull();
       expect(shell.container.querySelector("#app-right-panel")).toBeNull();
       const today = shell.container.querySelector("main .today-first")?.outerHTML;
       await act(async () => openEvidence(null));
@@ -184,9 +173,6 @@ it("re-decides the pane presentations and widths on resize", async () => {
     });
     expect(layout.dataset.sidebarPresentation).toBe("off-canvas");
     expect(layout.style.getPropertyValue("--sidebar-col")).toBe("0px");
-    await act(async () => selectionStore.getState().setOpen(false));
-    expect(layout.dataset.rightPresentation).toBe("closed");
-    expect(layout.style.getPropertyValue("--panel-col")).toBe("0px");
   } finally {
     await shell.cleanup();
   }
@@ -274,13 +260,6 @@ it("toggles the sidebar with no right panel outside a thread, omitting the unshi
 
     expect(container.querySelector("#app-right-panel")).toBeNull();
     expect(container.querySelector("[aria-controls=app-right-panel]")).toBeNull();
-    await press("i");
-    expect(container.querySelector("#app-right-panel")).toBeNull();
-
-    expect(toggle("Toggle terminal")).toBeNull();
-    await press("j");
-    expect(sidebar()?.getAttribute("data-state")).toBe("expanded");
-    expect(container.querySelector("#app-right-panel")).toBeNull();
   } finally {
     await shell.cleanup();
   }
@@ -384,32 +363,8 @@ it("restores centre-body scroll when returning to a service", async () => {
   }
 });
 
-it("keeps the narrow sidebar reachable and ignores the right-panel shortcut outside a thread", async () => {
-  viewport(740);
-  const shell = await mountShell();
-  try {
-    const sidebar = shell.container.querySelector<HTMLButtonElement>(
-      '[aria-label="Toggle sidebar"]',
-    );
-    sidebar?.focus();
-    await act(async () => sidebar?.click());
-    expect(shell.container.querySelector('nav[data-state="expanded"]')).not.toBeNull();
-    await press("i");
-    expect(
-      shell.container.querySelector("#app-right-panel, [aria-controls=app-right-panel]"),
-    ).toBeNull();
-    expect(shell.container.querySelector('nav[data-state="expanded"]')).not.toBeNull();
-    await press("b");
-    expect(shell.container.querySelector('nav[data-state="expanded"]')).toBeNull();
-    expect(document.activeElement).toBe(sidebar);
-  } finally {
-    await shell.cleanup();
-  }
-});
-
 it("uses Command+B at the off-canvas step and restores focus when the sidebar closes", async () => {
   viewport(740);
-  selectionStore.setState({ open: false });
   const platform = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
   const shell = await mountShell();
   const toggle = shell.container.querySelector<HTMLButtonElement>('[aria-label="Toggle sidebar"]');
@@ -439,7 +394,6 @@ it("uses Command+B at the off-canvas step and restores focus when the sidebar cl
 });
 
 it("opens the sidebar on the first Command+B after collapsing inline and narrowing to 740 px", async () => {
-  selectionStore.setState({ open: false });
   const platform = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
   const shell = await mountShell();
   const toggle = shell.container.querySelector<HTMLButtonElement>('[aria-label="Toggle sidebar"]');
@@ -516,54 +470,39 @@ it("returns sidebar focus to its toggle when resizing hides the inline sidebar",
   }
 });
 
-it.each([900, 1280])(
-  "opens the footer sweep Evidence as the whole sweep's page at %i px even with a selection",
-  async (width) => {
-    viewport(width);
-    const previous = watchStore.getState();
-    const body = testSnapshot(briefing, releases);
-    const item = body.briefing.focus[0];
-    if (!item) throw new Error("Missing recorded queue item");
-    watchStore.setState({ snapshot: { cursor: body.cursor, body } });
-    const shell = await mountShell();
-    try {
-      for (const id of [null, item.id]) {
-        if (id) await act(async () => selectionStore.getState().select(id));
-        await act(async () => selectionStore.getState().setOpen(false));
-        expect(shell.container.querySelector("#app-right-panel")).toBeNull();
-        await act(async () =>
-          shell.container
-            .querySelector<HTMLButtonElement>("[data-slot=sidebar-footer] [data-sweep-line]")
-            ?.click(),
-        );
-        await act(async () =>
-          document
-            .querySelector<HTMLButtonElement>("[data-sweep-popover] .capsule-evidence")
-            ?.click(),
-        );
-        expect(shell.container.querySelector("#app-right-panel")).toBeNull();
-        expect(window.location.hash).toMatch(/^#evidence(\?from=today)?$/);
-        const sweep = shell.container.querySelector('.centre-body [data-evidence="sweep"]');
-        expect(sweep?.querySelector("h2")?.textContent).toBe("The sweep");
-        expect(sweep?.querySelector('table[aria-label="Areas"]')).toBeNull();
-        expect(sweep?.querySelectorAll(".sweep-row[data-source]").length).toBeGreaterThanOrEqual(
-          11,
-        );
-        expect([...(sweep?.querySelectorAll("h3") ?? [])].map((h) => h.textContent)).toEqual([
-          "Sources",
-        ]);
-        await act(async () =>
-          shell.container.querySelector<HTMLButtonElement>("[data-evidence-back]")?.click(),
-        );
-        expect(window.location.hash).toBe("#today");
-        if (id) expect(selectionStore.getState().selected).toBe(id);
-      }
-    } finally {
-      await shell.cleanup();
-      watchStore.setState(previous);
-    }
-  },
-);
+it("opens the footer sweep Evidence as the whole sweep's page", async () => {
+  const previous = watchStore.getState();
+  const body = testSnapshot(briefing, releases);
+  watchStore.setState({ snapshot: { cursor: body.cursor, body } });
+  const shell = await mountShell();
+  try {
+    expect(shell.container.querySelector("#app-right-panel")).toBeNull();
+    await act(async () =>
+      shell.container
+        .querySelector<HTMLButtonElement>("[data-slot=sidebar-footer] [data-sweep-line]")
+        ?.click(),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-sweep-popover] .capsule-evidence")?.click(),
+    );
+    expect(shell.container.querySelector("#app-right-panel")).toBeNull();
+    expect(window.location.hash).toMatch(/^#evidence(\?from=today)?$/);
+    const sweep = shell.container.querySelector('.centre-body [data-evidence="sweep"]');
+    expect(sweep?.querySelector("h2")?.textContent).toBe("The sweep");
+    expect(sweep?.querySelector('table[aria-label="Areas"]')).toBeNull();
+    expect(sweep?.querySelectorAll(".sweep-row[data-source]").length).toBeGreaterThanOrEqual(11);
+    expect([...(sweep?.querySelectorAll("h3") ?? [])].map((h) => h.textContent)).toEqual([
+      "Sources",
+    ]);
+    await act(async () =>
+      shell.container.querySelector<HTMLButtonElement>("[data-evidence-back]")?.click(),
+    );
+    expect(window.location.hash).toBe("#today");
+  } finally {
+    await shell.cleanup();
+    watchStore.setState(previous);
+  }
+});
 
 it.each([
   ["releases/shared-components", "#today/releases/shared-components", "#shared-components"],
@@ -623,86 +562,6 @@ it("closes the off-canvas sidebar under the Evidence the footer sweep opens", as
   } finally {
     await shell.cleanup();
     watchStore.setState(previous);
-  }
-});
-
-it("updates the footer sweep from the live areas with the worst tone, and opens the sweep Evidence", async () => {
-  const previousState = watchStore.getState();
-  let receive: Parameters<typeof window.spi.onMessage>[0] | undefined;
-  const harness = installSpi({
-    onMessage: (listener) => {
-      receive = listener;
-      return vi.fn();
-    },
-  });
-  watchStore.setState({ snapshot: null });
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  const base = testSnapshot(briefing, releases);
-  const freshAreas = base.areas.map(({ area }) => ({
-    area,
-    envelope: {
-      source: area,
-      state: "fresh" as const,
-      observedAt: base.sweptAt,
-      completeness: { kind: "complete" as const },
-    },
-  }));
-  const failed = testSnapshot(briefing, releases, {
-    areas: freshAreas.map((entry) =>
-      entry.area === "github"
-        ? { ...entry, envelope: { ...entry.envelope, state: "failed", inferred: true } }
-        : entry,
-    ),
-  });
-  const recovered = testSnapshot(briefing, releases, { cursor: 2, areas: freshAreas });
-  try {
-    await act(async () => root.render(<Shell />));
-    const line = () =>
-      container.querySelector<HTMLButtonElement>("[data-slot=sidebar-footer] [data-sweep-line]");
-    expect(line()?.getAttribute("data-tone")).toBe("fine");
-    expect(line()?.textContent).toContain("Waiting for the first sweep");
-    for (const [snapshot, tone, words] of [
-      [failed, "bad", "1 failed"],
-      [recovered, "fine", null],
-      [failed, "fine", null],
-    ] as const) {
-      await act(async () =>
-        receive?.({
-          version: PROTOCOL_VERSION,
-          id: `snapshot-${snapshot.cursor}`,
-          kind: "event",
-          type: "view.snapshot",
-          payload: snapshot,
-        }),
-      );
-      expect(line()?.getAttribute("data-tone")).toBe(tone);
-      expect(line()?.querySelector("[data-sweep-display]")?.textContent ?? null).toBe(
-        tone === "fine" ? null : words,
-      );
-      const name = document.getElementById(
-        line()?.getAttribute("aria-labelledby") ?? "",
-      )?.textContent;
-      if (words === null) expect(name).not.toMatch(/failed|incomplete|stale|not read/);
-      else expect(name).toContain(words);
-      expect(line()?.querySelector("[data-sweep-display]")?.textContent ?? "").not.toContain(
-        "inferred",
-      );
-    }
-    expect(container.querySelector("#app-right-panel")).toBeNull();
-    await act(async () => line()?.click());
-    await act(async () =>
-      document.querySelector<HTMLButtonElement>("[data-sweep-popover] .capsule-evidence")?.click(),
-    );
-    const sweep = container.querySelector('.centre-body [data-evidence="sweep"]');
-    expect(sweep?.querySelectorAll(".sweep-row[data-source]").length).toBeGreaterThanOrEqual(11);
-    expect(sweep?.textContent).toContain("GitHub issues and PRs");
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    watchStore.setState(previousState);
-    harness.restore();
   }
 });
 
@@ -780,58 +639,6 @@ it.each(["failed", "stale"] as const)(
   },
 );
 
-it("shows each pinned service in the sidebar on every route, whatever the tree lists, as the packaged smoke reads it", async () => {
-  localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(["smoke-persisted", "smoke-resumed"]));
-  const previousState = watchStore.getState();
-  let receive: Parameters<typeof window.spi.onMessage>[0] | undefined;
-  const harness = installSpi({
-    onMessage: (listener) => {
-      receive = listener;
-      return vi.fn();
-    },
-  });
-  watchStore.setState({ snapshot: null });
-  const container = document.createElement("div");
-  document.body.append(container);
-  const root = createRoot(container);
-  const deliver = (cursor: number, service: string) =>
-    act(async () =>
-      receive?.({
-        version: PROTOCOL_VERSION,
-        id: `snapshot-${cursor}`,
-        kind: "event",
-        type: "view.snapshot",
-        payload: testSnapshot(briefing, releases, {
-          cursor,
-          tree: [{ id: `service:${service}`, status: "unread" }],
-        }),
-      }),
-    );
-  try {
-    await act(async () => root.render(<Shell />));
-    const sidebar = () => container.querySelector<HTMLElement>("#app-sidebar");
-    expect(sidebar()?.getAttribute("data-state")).toBe("expanded");
-    expect(sidebar()?.textContent).toContain("smoke-persisted");
-    await deliver(1, "smoke-persisted");
-    for (const hash of ["#today", "#environment", "#service/smoke-persisted"]) {
-      await act(async () => {
-        window.location.hash = hash;
-        window.dispatchEvent(new HashChangeEvent("hashchange"));
-      });
-      expect(sidebar()?.textContent).toContain("smoke-persisted");
-    }
-    await deliver(2, "smoke-resumed");
-    expect(sidebar()?.textContent).toContain("smoke-resumed");
-    expect(sidebar()?.textContent).toContain("smoke-persisted");
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-    watchStore.setState(previousState);
-    harness.restore();
-    localStorage.removeItem(PINS_STORAGE_KEY);
-  }
-});
-
 it("opens the sweep's Evidence when desktop main routes the tray's View sweep, and ignores other places", async () => {
   const previousState = watchStore.getState();
   let route: ((destination: unknown) => void) | undefined;
@@ -844,7 +651,6 @@ it("opens the sweep's Evidence when desktop main routes the tray's View sweep, a
     },
   });
   watchStore.setState({ snapshot: { cursor: 1, body: testSnapshot(briefing, releases) } });
-  selectionStore.setState({ open: false });
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -866,7 +672,6 @@ it("opens the sweep's Evidence when desktop main routes the tray's View sweep, a
     await act(async () => route?.({ to: "today", item: item.id }));
     expect(window.location.hash).toBe("#today");
     expect(container.querySelector("main h1")?.textContent).toBe("Today");
-    expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
   } finally {
     await act(async () => root.unmount());
     expect(unroute).toHaveBeenCalledOnce();
@@ -887,7 +692,6 @@ it("closes Settings before View sweep opens the sweep's Evidence, and opens Read
     },
   });
   watchStore.setState({ snapshot: { cursor: 1, body: testSnapshot(briefing, releases) } });
-  selectionStore.setState({ open: false });
   const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh)");
   const container = document.createElement("div");
   document.body.append(container);

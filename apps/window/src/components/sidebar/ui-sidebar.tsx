@@ -24,14 +24,12 @@
 import {
   type ComponentProps,
   createContext,
-  type ReactNode,
   useContext,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { Icon } from "../icons/Icon.js";
 
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
@@ -266,28 +264,6 @@ export function SidebarTrigger({
       {...props}
     >
       {children}
-    </button>
-  );
-}
-
-/** A group header that folds its group: the label and a chevron. */
-export function CollapsibleSectionHeader({
-  children,
-  expanded,
-  dot,
-  ...buttonProps
-}: Omit<ComponentProps<"button">, "aria-expanded"> & { expanded: boolean; dot?: ReactNode }) {
-  return (
-    <button
-      type="button"
-      className="section-header"
-      data-slot="section-header"
-      aria-expanded={expanded}
-      {...buttonProps}
-    >
-      <span className="section-header-label">{children}</span>
-      {dot}
-      <Icon name={expanded ? "chevD" : "chevR"} size={12} stroke={2} />
     </button>
   );
 }

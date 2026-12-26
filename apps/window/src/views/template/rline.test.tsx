@@ -13,7 +13,6 @@ import {
   parseRoute,
   setOpenSelection,
 } from "../../app/navigation.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import { Forks } from "../today/Forks.js";
@@ -46,7 +45,7 @@ const ISSUE = "storage|issue:Azure/osdu-spi-storage:67";
 const DRAWN = "storage|pr:Azure/osdu-spi-storage:58";
 
 async function mountTemplate(body: ViewSnapshot) {
-  const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  const store = createWatchStore(vi.fn());
   store.setState({ snapshot: { cursor: body.cursor, body } });
   await act(async () => root.render(<Today store={store} tab="template" />));
 }
@@ -135,20 +134,6 @@ it("keeps a held selection for osdu-spi-stack's issue on its Today tab with its 
   expect(openSelection()).toEqual({ kind: "rline", id });
 });
 
-it.each([
-  ["engineering-system", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
-  ["environment", "osdu-spi-stack|issue:Azure/osdu-spi-stack:409", "#today/stack"],
-])(
-  "keeps an old Evidence link from %s for %s on its Today tab with its id",
-  async (from, id, hash) => {
-    const route = parseRoute(`#evidence?from=${from}&open=${encodeURIComponent(`rline~${id}`)}`);
-    leaveEvidence(route as EvidenceRoute);
-    await mountTemplate(loadFixture("snapshot-1106.json"));
-    expect(window.location.hash).toBe(hash);
-    expect(openSelection()).toEqual({ kind: "rline", id });
-  },
-);
-
 /** osdu-spi's release PR #263, which its own To do row holds on the 6 Nov sweep. */
 const RELEASE = "osdu-spi|pr:Azure/osdu-spi:263";
 
@@ -197,23 +182,10 @@ it("opens an osdu-spi line a To do row holds at that row, focused", async () => 
   expect(container.querySelectorAll(".popover")).toHaveLength(0);
 });
 
-const viaEvidence = (id: string) =>
-  leaveEvidence(
-    parseRoute(
-      `#evidence?from=engineering-system&open=${encodeURIComponent(`rline~${id}`)}`,
-    ) as EvidenceRoute,
-  );
-
-it.each([
-  ["a held selection", false, "osdu-spi|issue:Azure/osdu-spi:265"],
-  ["an old Evidence link", true, "osdu-spi|issue:Azure/osdu-spi:265"],
-  ["a held selection", false, "osdu-spi|issue:Azure/osdu-spi:9999"],
-  ["an old Evidence link", true, "osdu-spi|issue:Azure/osdu-spi:9999"],
-])(
-  "opens %s for an osdu-spi object no row draws (%s) at the Template tab's top",
-  async (_case, evidence, id) => {
-    if (evidence) viaEvidence(id);
-    else setOpenSelection({ kind: "rline", id });
+it.each(["osdu-spi|issue:Azure/osdu-spi:265", "osdu-spi|issue:Azure/osdu-spi:9999"])(
+  "opens a held selection for an osdu-spi object no row draws (%s) at the Template tab's top",
+  async (id) => {
+    setOpenSelection({ kind: "rline", id });
     await mountTemplate(loadFixture("snapshot-1106.json"));
     expect(window.location.hash).toBe("#today/template");
     expect(openSelection()).toBeNull();
@@ -235,13 +207,6 @@ it("opens the Evidence URL for a storage issue at that issue", async () => {
   leave(ISSUE);
   await mountTemplate(loadFixture("snapshot-1106.json"));
   expect(window.location.hash).toBe("#service/storage/issues/67");
-});
-
-it("opens the Evidence URL for a PR Forks draws at the Forks row, its card open", async () => {
-  const body = loadFixture("snapshot-1106.json");
-  leave(DRAWN);
-  await mountTemplate(body);
-  await expectForksRowAtDrawnPull(body);
 });
 
 it("focuses the routed row when it no longer draws the PR", async () => {

@@ -35,10 +35,9 @@ async function mount(body: ViewSnapshot, id: string, tab?: string) {
   const { createTitleStore, TitleEnd, TitleProvider, TitleRow } = await import(
     "../../app/title-row.js"
   );
-  const { createSelectionStore } = await import("../../panels/selection.js");
   const { createWatchStore } = await import("../../store/watch.js");
   const post = vi.fn();
-  const watch = createWatchStore(post, createSelectionStore({ postMessage: vi.fn() }));
+  const watch = createWatchStore(post);
   watch.setState({ snapshot: { cursor: body.cursor, body } });
   const titles = createTitleStore();
   container = document.createElement("div");
@@ -212,22 +211,19 @@ it("says what was not read beside the read state, and opens the fork's gaps", as
   expect($(".centre-end .today-read-gap")).toBeNull();
 });
 
-it.each([undefined, "pulls", "runs", "security", "upstream", "threads"])(
-  "on %s the title opens core's repository and the header has no link pill",
-  async (tab) => {
-    await mount(sixteenth(), "search", tab);
-    expect(container.querySelector(".centre-title .kit-link, .centre-end .kit-link")).toBeNull();
-    const name = $("h1[data-place] button");
-    expect(name?.textContent).toBe("search");
-    await act(async () => name?.click());
-    const menu = document.querySelector("[data-repository-menu]");
-    expect(menu?.getAttribute("data-repository-menu")).toBe("Azure/osdu-spi-search");
-    expect(menu?.querySelector('[data-repository-link="upstream"]')?.textContent).toBe(
-      "search-service on GitLab",
-    );
-    await act(async () => name?.click());
-  },
-);
+it("opens core's repository from the title, and the header has no link pill", async () => {
+  await mount(sixteenth(), "search");
+  expect(container.querySelector(".centre-title .kit-link, .centre-end .kit-link")).toBeNull();
+  const name = $("h1[data-place] button");
+  expect(name?.textContent).toBe("search");
+  await act(async () => name?.click());
+  const menu = document.querySelector("[data-repository-menu]");
+  expect(menu?.getAttribute("data-repository-menu")).toBe("Azure/osdu-spi-search");
+  expect(menu?.querySelector('[data-repository-link="upstream"]')?.textContent).toBe(
+    "search-service on GitLab",
+  );
+  await act(async () => name?.click());
+});
 
 it.each([
   ["busy", "search", ["1 blocked", "3 to do"], null],
@@ -240,33 +236,6 @@ it.each([
   expect(chips.map((chip) => chip.textContent)).toEqual(words);
   expect(chips.map((chip) => chip.getAttribute("title"))).toEqual(words);
   expect($('[data-tab="overview"] .service-tab-gap')?.getAttribute("aria-label") ?? null).toBe(gap);
-});
-
-it("counts the threads that wait on you in amber, else the working ones in grey", async () => {
-  const { threadStore } = await import("../../threads/store.js");
-  const { threads } = threadStore.getState();
-  const thread = (id: string, status: string) => ({ thread: { id, scope: "search" }, status });
-  threadStore.setState({
-    threads: [
-      thread("a", "Waiting on you"),
-      thread("b", "Working"),
-      thread("c", "Working"),
-      thread("d", "Done"),
-    ] as never,
-  });
-  await mount(sixteenth(), "search");
-  expect(
-    [...container.querySelectorAll('[data-tab="threads"] .service-tab-count')].map((chip) => [
-      chip.textContent,
-      chip.getAttribute("data-tone"),
-    ]),
-  ).toEqual([["1", "warn"]]);
-  await act(async () =>
-    threadStore.setState({ threads: [thread("b", "Working"), thread("c", "Working")] as never }),
-  );
-  expect(text('[data-tab="threads"] .service-tab-count')).toBe("2");
-  expect($('[data-tab="threads"] .service-tab-count')?.hasAttribute("data-tone")).toBe(false);
-  await act(async () => threadStore.setState({ threads }));
 });
 
 it("brings the focused tab, else the selected one, into view when the bar changes width", async () => {

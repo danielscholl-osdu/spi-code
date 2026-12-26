@@ -268,8 +268,6 @@ export function byWorst(a: Envelope, b: Envelope): number {
   return RANK[b.state] - RANK[a.state];
 }
 
-export const INFERRED_EVERY_SOURCE = "inferred · every source";
-
 /** Coarse EV-03: inferred only when there is a source and every one of them is inferred. */
 export function everyInferred(envelopes: readonly { inferred?: boolean | undefined }[]): boolean {
   return envelopes.length > 0 && envelopes.every((envelope) => envelope.inferred === true);
@@ -403,19 +401,9 @@ export function sweepLine({ sources }: { sources: readonly Envelope[] }): {
  * One count per affected source, toned by the worst: failed is bad; cut, incomplete or stale is
  * warn; only unread areas are muted; all fresh is fresh, or inferred when every source is.
  */
-export function freshnessGlyph({
-  sources,
-  sweptAt,
-  now,
-}: {
-  sources: readonly Envelope[];
-  sweptAt: string;
-  now?: number | undefined;
-}): {
-  text: string;
+export function freshnessGlyph({ sources }: { sources: readonly Envelope[] }): {
   /** What is wrong or inferred; empty when every area was read. */
   detail: string;
-  tail: string;
   tone: EvidenceTone;
 } {
   const counts = { failed: 0, incomplete: 0, stale: 0 };
@@ -435,9 +423,7 @@ export function freshnessGlyph({
   const gaps = parts.join(", ");
   const inferred = everyInferred(sources);
   return {
-    text: `Swept ${clockTime(sweptAt, now === undefined ? {} : { now })} · ${gaps || "all areas read"}${inferred ? " · inferred" : ""}`,
     detail: [gaps, inferred ? "inferred" : ""].filter(Boolean).join(" · "),
-    tail: total > 0 ? ` · ${total}` : "",
     tone:
       counts.failed > 0
         ? "bad"

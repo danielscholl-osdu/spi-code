@@ -38,24 +38,7 @@ function Chips({ tab, props }: { tab: ServiceTab; props: ChipProps }) {
     chips: tab.chips?.(props) ?? [],
     partial: !!tab.partial?.(props),
   };
-  const count = tab.figures || tab.chips ? 0 : tab.count?.(props);
-  const unread = count === null || tab.held?.(props);
-  return (
-    <>
-      <Figures {...figures} />
-      {unread ? (
-        <span className="service-tab-count" data-unread="" title="Not read">
-          {typeof count === "number" ? `${count} ⌀` : "⌀"}
-        </span>
-      ) : (
-        !!count && (
-          <span className="service-tab-count" data-tone={tab.tone?.(props)}>
-            {count}
-          </span>
-        )
-      )}
-    </>
-  );
+  return <Figures {...figures} />;
 }
 
 /** The page's tabs, then New thread in the fork; when the tabs overflow the bar fades at that edge and keeps the selected one in view. */

@@ -24,10 +24,9 @@ it.each([
 ])("uses the shared clock in every briefing surface under TZ=%s", async (zone, swept, green) => {
   process.env.TZ = zone;
   vi.resetModules();
-  const [{ Shell }, { watchStore }, { selectionStore }, { navigate }] = await Promise.all([
+  const [{ Shell }, { watchStore }, { navigate }] = await Promise.all([
     import("./Shell.js"),
     import("../store/watch.js"),
-    import("../panels/selection.js"),
     import("./navigation.js"),
   ]);
   const spi = installSpi();
@@ -42,7 +41,6 @@ it.each([
     await act(async () => root.unmount());
     host.remove();
     watchStore.setState({ snapshot: null });
-    selectionStore.getState().clear();
     spi.restore();
   };
   await act(async () => {

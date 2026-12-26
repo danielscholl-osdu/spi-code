@@ -5,7 +5,6 @@ import type { ViewSnapshot } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { selectionStore } from "../panels/selection.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import type { Read } from "../test-utils/watch-fixtures.test-helper.js";
@@ -77,7 +76,6 @@ export function shellHooks(read: Read) {
     localStorage.clear();
     window.location.hash = "#today";
     harness = installSpi();
-    selectionStore.getState().clear();
     container = document.createElement("div");
     document.body.append(container);
     root = undefined;
@@ -90,7 +88,6 @@ export function shellHooks(read: Read) {
       await act(async () => mounted.unmount());
     }
     container.remove();
-    selectionStore.getState().clear();
     watchStore.setState(previous, true);
     harness.restore();
     relaunch();
@@ -142,7 +139,6 @@ export async function start(home: Home, body = fixture()) {
   const mounted = root;
   await act(async () => mounted.render(null));
   if (home.clock !== undefined) vi.useFakeTimers({ toFake: ["Date"], now: home.clock });
-  selectionStore.getState().clear();
   await act(async () => {
     watchStore.setState({ snapshot: { cursor: body.cursor, body }, setup: null });
     navigate(home.start.route);
@@ -240,7 +236,7 @@ export const dealt =
     items.filter((_, index) => index % of === part);
 
 /** How many files the sweepFields and itemHomesOn blocks are each dealt over. */
-export const DEALS = 3;
+const DEALS = 3;
 const DEALT_BLOCKS = { fields: "sweepFields", "item-homes": "itemHomesOn" } as const;
 
 /**

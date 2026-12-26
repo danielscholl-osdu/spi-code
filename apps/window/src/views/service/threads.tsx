@@ -11,7 +11,6 @@ import type { ThreadSummary } from "../../threads/store.js";
 import { GapMark } from "../today/marks.js";
 import { PlaceLink, Relative, Row, Section, Status } from "../today/parts.js";
 import type { ServiceTab, TabProps } from "./tabs.js";
-import "../../threads/scope-threads.css";
 import "../upstream/upstream.css";
 
 const threadsIn = (threads: TabProps["threads"], id: string, word: string): number =>

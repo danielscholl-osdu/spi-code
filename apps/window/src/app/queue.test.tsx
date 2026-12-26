@@ -1,21 +1,17 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { WatchItem as FocusItem } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
-import { selectionStore } from "../panels/selection.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { relaunch } from "./navigation.js";
-import { queueGroups } from "./queue.js";
 import { Shell } from "./Shell.js";
 
 const loadFixture = fixtureLoader(readFixture);
 
-const body = loadFixture("snapshot-59d6895.json");
 const previous = watchStore.getState();
 let harness: ReturnType<typeof installSpi>;
 let container: HTMLDivElement;
@@ -34,33 +30,12 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  selectionStore.getState().clear();
   watchStore.setState(previous);
   harness.restore();
   window.location.hash = "";
   localStorage.clear();
   relaunch();
   vi.restoreAllMocks();
-});
-
-it("groups the queue by rung into Now, Next and Later in briefing order", () => {
-  const [env, halt, rollout, legal, stack] = body.briefing.focus as [
-    FocusItem,
-    FocusItem,
-    FocusItem,
-    FocusItem,
-    FocusItem,
-  ];
-  const later = (item: FocusItem) => ({ ...item, rung: 2 as const });
-  const groups = queueGroups({ focus: [later(rollout), env, legal, later(stack), halt] });
-  const titles = (label: string) =>
-    groups.find((group) => group.label === label)?.entries.map(({ item }) => item.title);
-  expect(groups.map(({ label }) => label)).toEqual(["Now", "Next", "Later"]);
-  expect(titles("Now")).toEqual([env.title, halt.title]);
-  expect(titles("Next")).toEqual([legal.title]);
-  expect(titles("Later")).toEqual([rollout.title, stack.title]);
-  expect(groups[2]?.entries[0]?.item.rung).toBe(2);
-  expect(queueGroups({ focus: [env, halt] }).map(({ label }) => label)).toEqual(["Now"]);
 });
 
 it("keeps Today's member count after acknowledgement, until the member resolves", async () => {

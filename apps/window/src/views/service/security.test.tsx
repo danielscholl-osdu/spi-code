@@ -7,7 +7,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readGenerated } from "../../../../../scripts/watch-generated.mjs";
 import { parseRoute, type Registry, useNavigation } from "../../app/navigation.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import ServicePage from "./index.js";
 
@@ -28,7 +27,7 @@ async function mount(fork: string, edit: (page: Page) => Page | undefined = (pag
   if (!view?.security) throw new Error(`No Security for ${fork}`);
   view.security = edit(view.security);
   window.location.hash = `#service/${fork}/security`;
-  const watch = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  const watch = createWatchStore(vi.fn());
   watch.setState({ snapshot: { cursor: body.cursor, body } });
   const registry: Registry = {
     views: {

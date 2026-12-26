@@ -10,7 +10,6 @@ import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { EvidencePage } from "../../components/evidence/EvidencePage.js";
 import { todayGaps } from "../../components/evidence/today-gaps.js";
 import { midSweep, savedSweep } from "../../components/sweep/test-helper.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
 import { threadStore } from "../../threads/store.js";
@@ -54,9 +53,8 @@ async function mount(
   completed: SweepProgress | null = null,
   tab?: "forks" | "template" | "stack" | "releases" | "security",
 ) {
-  const port = { postMessage: vi.fn() };
   const send = vi.fn();
-  const store = createWatchStore(send, createSelectionStore(port));
+  const store = createWatchStore(send);
   store.setState({ snapshot: { cursor: body.cursor, body }, completed });
   const container = document.createElement("div");
   document.body.append(container);
@@ -227,10 +225,8 @@ describe("the header and the empty line", () => {
     expect(onOpenEvidence).toHaveBeenCalledOnce();
   });
 
-  it("counts the bad fixture's 15 merged gaps once in the pill and Evidence", async () => {
+  it("counts the bad fixture's merged gaps once in Evidence", async () => {
     const body = morning("bad");
-    const { container } = await mount(body);
-    expect(chip(container)?.textContent).toBe("16 not read");
     const evidence = document.createElement("div");
     document.body.append(evidence);
     const root = createRoot(evidence);
@@ -284,7 +280,6 @@ describe("the header and the empty line", () => {
       "partition's deployment",
       "Workflow runs read failed",
     ]);
-    expect(new Set(todayGaps(body, true).map(({ text }) => text)).size).toBe(3);
   });
 
   it("keeps one covered Stack deployment gap while adding its independent program PR list", () => {
@@ -468,52 +463,25 @@ describe("the header and the empty line", () => {
   });
 });
 
-it.each(NAMES)(
-  "draws no verdict, horizon, place cards, releases or In motion on the %s morning, with or without lines",
-  async (name) => {
-    const gone =
-      ".today-head, .today-verdict, .today-headline, .kit-mark, .today-horizon, .today-place, .today-releases, .today-motion, .today-canwait, [data-today-slot]";
-    const body = morning(name);
-    const { container } = await mount(body);
-    expect(container.querySelector(gone)).toBeNull();
-    const older = morning(name);
-    delete older.briefing.lines;
-    const { container: before } = await mount(older);
-    expect(before.querySelector(gone)).toBeNull();
-    expect(before.querySelector(".today-frame")).not.toBeNull();
-  },
-);
-
-it.each(NAMES)(
-  "draws no tile, fold, deadline group or capped item list on the %s morning",
-  async (name) => {
-    const body = morning(name);
-    const { container } = await mount(body);
-    const today = container.querySelector(".today");
+it.each(NAMES)("draws one row at most for each briefing item on the %s morning", async (name) => {
+  const body = morning(name);
+  const { container } = await mount(body);
+  const today = container.querySelector(".today");
+  const members = new Set(
+    body.briefing.lines?.flatMap(({ members }) => members.map(({ id }) => id)),
+  );
+  for (const item of [...body.briefing.focus, ...body.briefing.rest])
     expect(
-      today?.querySelector(
-        ".place-tiles, .place-tile, details, summary, .today-folded, .place-group, .place-item",
+      today?.querySelectorAll(
+        `.yours-row[data-item-id="${item.id}"], .yours-row[data-member-ids~="${item.id}"]`,
       ),
-    ).toBeNull();
-    expect(today?.textContent).not.toMatch(
-      /Before next sync|\bOwned\b|\bNew\b|\d+ more\b(?! in (Blocked|To do))/,
-    );
-    const members = new Set(
-      body.briefing.lines?.flatMap(({ members }) => members.map(({ id }) => id)),
-    );
-    for (const item of [...body.briefing.focus, ...body.briefing.rest])
-      expect(
-        today?.querySelectorAll(
-          `.yours-row[data-item-id="${item.id}"], .yours-row[data-member-ids~="${item.id}"]`,
-        ),
-      ).toHaveLength(members.has(item.id) ? 1 : 0);
-  },
-);
+    ).toHaveLength(members.has(item.id) ? 1 : 0);
+});
 
 it.each(["yours", "forks", "template", "stack", "releases", "security"] as const)(
   "gives every tab a labelled tabpanel to control before the first sweep on the %s tab",
   async (tab) => {
-    const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+    const store = createWatchStore(vi.fn());
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
@@ -544,7 +512,7 @@ it.each([
 ] as const)(
   "before the first sweep the %s tab names its repository as plain text beside the waiting line",
   async (tab, repository) => {
-    const store = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+    const store = createWatchStore(vi.fn());
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);

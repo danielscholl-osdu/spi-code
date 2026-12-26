@@ -124,22 +124,6 @@ it("renders the registered component for every route id, with its service id and
   expect(shown()).toBe("#today/template");
 });
 
-it.each<[string, string]>([
-  ["#environment/7-days", "#today/stack/7-days"],
-  ["#template", "#today/template"],
-  ["#engineering-system", "#today/template"],
-  ["#releases/shared-components", "#today/releases/shared-components"],
-  ["#release/2026-10", "#today/releases/2026-10"],
-  ["#security", "#today/security"],
-])("opens the old link %s on Today's %s, titled Today", async (hash, tab) => {
-  await mount({ views: every, fallback: { kind: "upstream" } });
-  await setHash(hash);
-  expect(main()?.querySelector("[data-view]")?.getAttribute("data-view")).toBe("today");
-  expect(shown()).toBe(tab);
-  expect(place()).toBe("Today");
-  expect(document.title).toContain("Today");
-});
-
 it("draws a registered sweep in the footer on every route", async () => {
   const strip = vi.fn(() => <p>line state</p>);
   await mount({ views: every, strip, fallback: { kind: "today" } });
@@ -153,10 +137,6 @@ it("draws a registered sweep in the footer on every route", async () => {
     await go(route);
     expect(drawn()).toContain("line state");
   }
-  await unmount();
-  await mount({ views: every, fallback: { kind: "today" } });
-  expect(header()?.querySelector("[data-sweep-line]")).toBeNull();
-  expect(container.querySelector('[data-slot="sidebar-footer"] [data-sweep-line]')).not.toBeNull();
 });
 
 it("lists only registered places in the sidebar and Find, and falls back from the rest", async () => {
@@ -237,26 +217,6 @@ describe("landing", () => {
   beforeEach(() => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
   });
-
-  it.each(["flow", "repositories", "horizon"])(
-    "falls back to Today from a bookmarked or persisted %s lens",
-    async (lens) => {
-      window.location.hash = `#lens/${lens}`;
-      await launch();
-      expect(shown()).toBe("#today");
-      expect(place()).toBe("Today");
-      expect(
-        container.querySelector(
-          "[data-view-pane='flow'], [data-view-pane='repositories'], [data-view-pane='horizon']",
-        ),
-      ).toBeNull();
-      await restart();
-      await launch(`#lens/${lens}`);
-      expect(shown()).toBe("#today");
-      expect(place()).toBe("Today");
-      expect(localStorage.getItem(LAST_PLACE_KEY)).toBe("#today");
-    },
-  );
 
   it("restores the last thread when no Interrupt arrived, and the unsent draft keeps the last place", async () => {
     await launch("#upstream");

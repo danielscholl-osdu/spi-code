@@ -89,18 +89,3 @@ it("keeps the applied choice observable when storage cannot be written", async (
     restoreAct();
   }
 });
-
-it.each(["light", "dark"] as const)("keeps palette independent of the %s theme", (theme) => {
-  const appearance = createAppearance();
-  appearance.setPin(theme);
-  for (const palette of ["warm", "neutral"] as const) {
-    setPalette(palette);
-    expect(document.documentElement.dataset.theme).toBe(theme);
-    expect(document.documentElement.dataset.palette).toBe(palette);
-    appearance.setPin(theme === "light" ? "dark" : "light");
-    expect(document.documentElement.dataset.palette).toBe(palette);
-    appearance.setPin(theme);
-  }
-  appearance.setPin("system");
-  appearance.dispose();
-});

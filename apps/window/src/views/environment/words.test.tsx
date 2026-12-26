@@ -145,7 +145,6 @@ const OWN =
   "h1[data-place], .env-version, .env-status-group, .env-day, .env-repository-name, .env-repository, .popover";
 const SHARED = [
   ".section-evidence",
-  ".repository-counts",
   ".popover-close",
   ".opened-body-sources",
   ".opened-body-evidence",

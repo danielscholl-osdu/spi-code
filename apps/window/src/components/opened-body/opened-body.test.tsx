@@ -143,9 +143,7 @@ it("a group keeps core's shared steps and deduplicates the members' evidence gap
     line("blocker:").steps,
   );
   expect(group.subject).toEqual({ kind: "line", id: line("blocker:").id });
-  expect(group.notRead).toEqual([
-    ...new Set(line("blocker:").members.flatMap((member) => member.evidence.notRead)),
-  ]);
+  expect(group.notRead).toEqual(["Whether the other lanes have drained"]);
 });
 
 it("a two-step member keeps the upgrade before the review and both items' sources", async () => {

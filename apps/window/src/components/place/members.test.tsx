@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { todayMembers, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -11,11 +11,9 @@ import { setOpenSelection } from "../../app/navigation.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import Template from "../../views/template/index.js";
-import { type MemberPlace, placeMembers } from "./members.js";
 import fixtureText from "./members-1116.json?raw";
 import { PlaceHead } from "./PlaceHead.js";
 
-const places: MemberPlace[] = ["line", "environment", "engineering", "upstream", "security"];
 const body = (): ViewSnapshot => {
   const recordedBody = JSON.parse(recorded);
   const fixture = JSON.parse(fixtureText);
@@ -69,18 +67,6 @@ it.each(["snapshot-busy.json", "snapshot-bad.json"] as const)(
     expect(container.querySelector(".place-status-word")?.textContent).toBe("not read yet");
   },
 );
-
-it("claims no home without core's home field; absent lines have no Today count", () => {
-  const snapshot = body();
-  snapshot.briefing.places = [];
-  snapshot.briefing.focus = [];
-  snapshot.briefing.rest = [];
-  expect(places.flatMap((place) => placeMembers(snapshot, place))).toHaveLength(18);
-  for (const { member } of todayMembers(snapshot.briefing)) delete member.home;
-  expect(places.flatMap((place) => placeMembers(snapshot, place))).toEqual([]);
-  delete snapshot.briefing.lines;
-  expect(todayMembers(snapshot.briefing)).toEqual([]);
-});
 
 it("opens no popover and no panel for the Engineering member, which the move card holds", async () => {
   const previous = watchStore.getState();

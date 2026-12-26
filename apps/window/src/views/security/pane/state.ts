@@ -67,7 +67,7 @@ export const INITIAL_STATE: SecurityState = {
 };
 
 /** The lane a rule key belongs to. */
-export const laneOf = (key: SecurityRuleKey) => key.slice(0, key.indexOf(":")) as SecurityLaneId;
+const laneOf = (key: SecurityRuleKey) => key.slice(0, key.indexOf(":")) as SecurityLaneId;
 
 export function securityReducer(state: SecurityState, action: SecurityAction): SecurityState {
   switch (action.type) {
@@ -120,7 +120,7 @@ function moveFocus(root: HTMLElement, state: SecurityState) {
 }
 
 /** The lane an incoming repository opens in: the one showing when it holds the repository's alerts. */
-export function repositoryLane(
+function repositoryLane(
   pane: SecurityPane,
   showing: SecurityLaneId,
   name: string,

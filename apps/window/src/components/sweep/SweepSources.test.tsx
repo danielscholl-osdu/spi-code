@@ -1,17 +1,11 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readFileSync } from "node:fs";
 import { type SweepProgress, SweepProgressSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { Shell } from "../../app/Shell.js";
-import { selectionStore } from "../../panels/selection.js";
-import { watchStore } from "../../store/watch.js";
-import { installSpi } from "../../test-utils/harness.js";
 import { clockTime } from "../../time.js";
-import { applyContainerRules } from "./container-rules.test-helper.js";
 import { SweepSources } from "./SweepSources.js";
 import { after, midSweep, SWEEP_START } from "./test-helper.js";
 import { failedCount } from "./words.js";
@@ -22,9 +16,9 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
 
-async function render(progress: SweepProgress, seconds = 130, host: Element = document.body) {
+async function render(progress: SweepProgress, seconds = 130) {
   const container = document.createElement("div");
-  host.append(container);
+  document.body.append(container);
   const root = createRoot(container);
   const onOpenSettings = vi.fn();
   await act(async () =>
@@ -280,28 +274,6 @@ it("puts a sign-in failure's reason on the next line with Open Settings, branchi
   );
 });
 
-it.each(["upstream", "radar"] as const)(
-  "offers Readiness on the failed %s row when core reports missing or signed-out glab as signin",
-  async (source) => {
-    const { container, onOpenSettings } = await render(
-      withSource({
-        source,
-        state: "failed",
-        startedAt: after(117),
-        endedAt: after(118),
-        code: "signin",
-        reason: "A tool needs sign-in or access. Open Settings to check Readiness.",
-      }),
-    );
-    const failed = row(container, source);
-    const button = failed?.querySelector("button");
-    expect(button?.textContent).toBe("Open Settings");
-    await act(async () => button?.click());
-    expect(onOpenSettings).toHaveBeenCalledOnce();
-    expect(failed?.textContent).not.toMatch(/ENOENT|Today will say/);
-  },
-);
-
 it("says still reading past a minute and counts the meta line's sources failed", async () => {
   const progress = midSweep();
   const { container } = await render(
@@ -387,102 +359,4 @@ it("marks not-due and put-off sources, with a put-off reason on the next line", 
     "Read less often.",
   );
   expect(container.querySelector(".sweep-meta")?.textContent).toBe("2\u00a0min 10\u00a0s so far");
-});
-
-function sweepStyle() {
-  const style = document.createElement("style");
-  style.textContent = readFileSync("apps/window/src/components/sweep/sweep.css", "utf8");
-  document.head.append(style);
-  cleanups.push(async () => style.remove());
-  return style.sheet as CSSStyleSheet;
-}
-
-function stubWidths(width: (element: HTMLElement) => number) {
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    const w = width(this);
-    return { x: 0, y: 0, left: 0, top: 0, right: w, bottom: 0, width: w, height: 0 } as DOMRect;
-  });
-  cleanups.push(async () => {
-    vi.restoreAllMocks();
-  });
-}
-
-const columns = (list: Element) =>
-  getComputedStyle(list.querySelector(".sweep-row") as Element).gridTemplateColumns;
-const shown = (list: Element, part: string) =>
-  getComputedStyle(list.querySelector(part) as Element).display;
-const FOUR_COLUMNS = "16px minmax(0, 11rem) minmax(0, 1fr) minmax(0, 1.2fr)";
-const TWO_COLUMNS = "16px minmax(0, 1fr)";
-
-it("lays the rows out by the list's own width, two columns in a narrow panel inside a wide frame", async () => {
-  const sheet = sweepStyle();
-  stubWidths((element) => {
-    let node: HTMLElement | null = element;
-    while (node && !node.style.width) node = node.parentElement;
-    return Number.parseFloat(node?.style.width ?? "") || 0;
-  });
-  const frame = document.createElement("div");
-  frame.style.cssText = "container-type: inline-size; width: 1000px";
-  const panel = document.createElement("aside");
-  panel.style.width = "360px";
-  frame.append(panel);
-  document.body.append(frame);
-  cleanups.push(async () => frame.remove());
-  const { container: narrow } = await render(midSweep(), 130, panel);
-  const { container: wide } = await render(midSweep(), 130, frame);
-  applyContainerRules(sheet);
-
-  expect(columns(narrow)).toBe(TWO_COLUMNS);
-  expect(shown(narrow, ".sweep-what")).toBe("none");
-  expect(columns(wide)).toBe(FOUR_COLUMNS);
-  expect(shown(wide, ".sweep-what")).not.toBe("none");
-});
-
-it("drops Today's middle column in the 740 px layout, where the list is wider than at 900", async () => {
-  const previousWatch = watchStore.getState();
-  const previousWidth = window.innerWidth;
-  const harness = installSpi();
-  cleanups.push(async () => {
-    watchStore.setState(previousWatch, true);
-    harness.restore();
-    window.innerWidth = previousWidth;
-  });
-  window.location.hash = "#today";
-  selectionStore.getState().clear();
-  selectionStore.getState().setOpen(false);
-  watchStore.setState({ snapshot: null, progress: midSweep() });
-  const sheet = sweepStyle();
-  // The list fills the middle column less Today's 24 px padding on each side.
-  stubWidths((element) => {
-    const shell = element.closest<HTMLElement>(".shell");
-    if (!element.matches(".sweep-sources") || !shell) return 0;
-    const column = (name: string) => Number.parseFloat(shell.style.getPropertyValue(name)) || 0;
-    return window.innerWidth - column("--sidebar-col") - column("--panel-col") - 48;
-  });
-
-  const today = async (width: number) => {
-    window.innerWidth = width;
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    await act(async () => root.render(<Shell />));
-    cleanups.push(async () => {
-      await act(async () => root.unmount());
-      host.remove();
-    });
-    const list = host.querySelector<HTMLElement>(".today-first .sweep-sources");
-    if (!list) throw new Error(`No first-sweep list at ${width} px`);
-    applyContainerRules(sheet);
-    return { list, wide: list.getBoundingClientRect().width };
-  };
-
-  const at740 = await today(740);
-  const at900 = await today(900);
-  expect(at740.wide).toBeGreaterThan(at900.wide);
-  expect(columns(at740.list)).toBe(TWO_COLUMNS);
-  expect(shown(at740.list, ".sweep-what")).toBe("none");
-  expect(columns(at900.list)).toBe(FOUR_COLUMNS);
-  expect(shown(at900.list, ".sweep-what")).not.toBe("none");
 });

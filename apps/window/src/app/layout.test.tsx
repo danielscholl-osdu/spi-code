@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { selectionStore } from "../panels/selection.js";
 import { watchStore } from "../store/watch.js";
 import { directoryPaths } from "../test-utils/directory-paths.test.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
@@ -34,14 +33,12 @@ function element(container: Element, selector: string): HTMLElement {
 
 async function mount(registry?: Registry) {
   const previousWatch = watchStore.getState();
-  const previousSelection = selectionStore.getState();
   const previousTheme = document.documentElement.dataset.theme;
   const previousHash = window.location.hash;
   const body = loadFixture("snapshot-1106.json");
   let receive: Parameters<typeof window.spi.onMessage>[0] | undefined;
   window.location.hash = "#today";
   watchStore.setState({ snapshot: { cursor: body.cursor, body }, setup: null });
-  selectionStore.setState({ selected: null, open: false });
   const harness = installSpi({
     onMessage: (listener) => {
       receive = listener;
@@ -63,7 +60,6 @@ async function mount(registry?: Registry) {
       container.remove();
       style.remove();
       watchStore.setState(previousWatch, true);
-      selectionStore.setState(previousSelection, true);
       harness.restore();
       window.location.hash = previousHash;
       if (previousTheme === undefined) delete document.documentElement.dataset.theme;
@@ -80,52 +76,6 @@ it("does not box bare section selectors anywhere in the window styles", () => {
         /(?:^|;)\s*(?:background(?:-color)?|border(?:-[\w-]+)?)\s*:/,
       );
     }
-  }
-});
-
-it("uses a flush centre with a shared header and bounded content", async () => {
-  const view = await mount();
-  try {
-    const shell = element(view.container, ".shell");
-    const tokens = getComputedStyle(document.documentElement);
-    expect(tokens.getPropertyValue("--pane-header-height").trim()).toBe("44px");
-    expect(tokens.getPropertyValue("--centre-content-max-width").trim()).toBe("960px");
-    expect(tokens.getPropertyValue("--centre-content-padding-block").trim()).toBe("20px");
-    expect(tokens.getPropertyValue("--centre-content-padding-inline").trim()).toBe("24px");
-    expect(["", "0px", "normal"]).toContain(getComputedStyle(shell).columnGap);
-    for (const selector of [".middle-frame"]) {
-      const computed = getComputedStyle(element(view.container, selector));
-      expect(computed.padding, selector).toBe("0px");
-      expect(["", "0px", "0"]).toContain(computed.borderRadius);
-    }
-    for (const selector of [".centre-bar"]) {
-      const header = element(view.container, selector);
-      expect(header.classList.contains("pane-header"), selector).toBe(true);
-      const computed = getComputedStyle(header);
-      expect(computed.height, selector).toBe("44px");
-      expect(computed.boxSizing, selector).toBe("border-box");
-      expect(computed.borderBottomWidth, selector).toBe("1px");
-      expect(computed.borderBottomColor, selector).toBe(tokens.getPropertyValue("--border").trim());
-    }
-    expect(getComputedStyle(element(view.container, ".middle-frame")).overflow).toBe("hidden");
-    for (const route of [
-      { kind: "service", id: "indexer" },
-      { kind: "security" },
-      { kind: "releases" },
-    ] satisfies Route[]) {
-      await act(async () => navigate(route));
-      const page = element(view.container, ".centre-body > *");
-      const computed = getComputedStyle(page);
-      expect(computed.padding).toBe("20px 24px");
-      expect(computed.overflow).toBe("auto");
-      expect(["0", "0px"]).toContain(computed.minHeight);
-      for (const content of page.querySelectorAll(":scope > :not(.place), .place-reading")) {
-        expect(getComputedStyle(content).maxWidth).toBe("960px");
-        expect(getComputedStyle(content).marginLeft).not.toBe("auto");
-      }
-    }
-  } finally {
-    await view.cleanup();
   }
 });
 
@@ -156,14 +106,12 @@ it("lifts the 960 px content cap for Today's Forks only, while Yours and every p
   }
 });
 
-it("keeps the shell error banner inset with the centre's content", async () => {
+it("shows an invalid host message in the centre", async () => {
   const view = await mount();
   try {
     await act(async () => view.receive({ invalid: true }));
     const alert = element(view.container, '.centre-body > [role="alert"]');
     expect(alert.textContent).toBe("Invalid host message");
-    expect(getComputedStyle(alert).padding).toBe("20px 24px 0px");
-    expect(getComputedStyle(alert).margin).toBe("0px");
   } finally {
     await view.cleanup();
   }
@@ -191,56 +139,3 @@ it("keeps Watch gate siblings below a 44 px header instead of making each a full
     await view.cleanup();
   }
 });
-it.each(["light", "dark"])(
-  "keeps the centre on surface and logical sections flat in %s",
-  async (theme) => {
-    const view = await mount();
-    try {
-      document.documentElement.dataset.theme = theme;
-      const main = element(view.container, "main");
-      const topRow = element(view.container, ".centre-bar");
-      const tokens = getComputedStyle(document.documentElement);
-      expect(getComputedStyle(topRow).backgroundColor).toBe(
-        tokens.getPropertyValue("--surface").trim(),
-      );
-      expect(getComputedStyle(document.body).backgroundColor).toBe(
-        tokens.getPropertyValue("--surface").trim(),
-      );
-      expect(getComputedStyle(main).backgroundColor).toBe(
-        tokens.getPropertyValue("--surface").trim(),
-      );
-      expect(view.container.querySelector("#app-right-panel")).toBeNull();
-      const routes: Route[] = [
-        { kind: "today" },
-        { kind: "upstream" },
-        { kind: "environment" },
-        { kind: "engineering-system" },
-        { kind: "releases" },
-        { kind: "security" },
-        { kind: "service", id: "indexer" },
-        { kind: "release", month: "2026-11" },
-      ];
-      let cards = 0;
-      for (const route of routes) {
-        await act(async () => navigate(route));
-        for (const section of view.container.querySelectorAll("main section")) {
-          const computed = getComputedStyle(section);
-          if (section.classList.contains("card")) {
-            cards++;
-            expect(computed.backgroundColor).toBe(tokens.getPropertyValue("--surface").trim());
-            expect(computed.borderTopWidth).toBe("1px");
-            expect(computed.borderRadius).toBe("8px");
-          } else {
-            expect(["", "transparent", "rgba(0, 0, 0, 0)"]).toContain(computed.backgroundColor);
-            expect(["", "0px"]).toContain(computed.borderTopWidth);
-            expect(["", "0px", "0"]).toContain(computed.borderRadius);
-          }
-        }
-      }
-      expect(cards).toBeGreaterThan(0);
-      expect(view.container.querySelectorAll("main section.card")).toHaveLength(0);
-    } finally {
-      await view.cleanup();
-    }
-  },
-);

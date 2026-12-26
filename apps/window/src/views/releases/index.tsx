@@ -22,8 +22,6 @@ import type { ReleasesSection } from "./anchors.js";
 import { releasesOpening } from "./opening.js";
 import { ReleaseSections } from "./Sections.js";
 
-export { FORMING_RELEASES_ANCHOR, SHARED_COMPONENTS_ANCHOR } from "./anchors.js";
-
 import "./panes.css";
 import "./releases.css";
 

@@ -69,12 +69,6 @@ export function clockTime(at: string | number | Date, options: ClockOptions = {}
   return ahead > 0 && options.hint !== false ? `${text} (in ${until(ahead)})` : text;
 }
 
-/** {@link when} in a `time` element whose `datetime` keeps the ISO value. */
-export function When({ at }: { at: string }) {
-  const now = useNow();
-  return <time dateTime={at}>{when(at, { now })}</time>;
-}
-
 const days = new Map<string, Intl.DateTimeFormat>();
 
 /** A day as a date line reads it, with no clock: `Friday 6 Nov`. */

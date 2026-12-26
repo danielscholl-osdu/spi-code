@@ -240,7 +240,6 @@ export type RowProps = {
   open?: ReactNode;
   when?: ReactNode;
   gap?: RowGap | undefined;
-  className?: string | undefined;
   data?: Record<string, string | undefined>;
 };
 
@@ -260,23 +259,9 @@ export function NewDot({ words }: { words: string }) {
 
 /** One row under the six columns: icon, Where, What, Status, Open, When. */
 export function Row(props: RowProps) {
-  const {
-    icon,
-    mark,
-    tone,
-    where,
-    strong,
-    fresh,
-    what,
-    detail,
-    status,
-    open,
-    when,
-    gap,
-    className,
-  } = props;
+  const { icon, mark, tone, where, strong, fresh, what, detail, status, open, when, gap } = props;
   return (
-    <div className={className ? `yours-row ${className}` : "yours-row"} {...props.data}>
+    <div className="yours-row" {...props.data}>
       {fresh}
       {mark ? <span className="yours-mark">{mark}</span> : <Tile icon={icon} tone={tone} />}
       <span className={strong ? "yours-where yours-where--one" : "yours-where"}>{where}</span>

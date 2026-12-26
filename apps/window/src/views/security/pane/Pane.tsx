@@ -4,8 +4,6 @@
 import { type SecurityPane as Pane, SECURITY_NOT_READ } from "@spi-code/contracts";
 import { useRef } from "react";
 import { useStore } from "zustand";
-import { PaneTitle } from "../../../app/title-row.js";
-import { useInTodayTab } from "../../../components/place/in-tab.js";
 import { type createWatchStore, watchStore } from "../../../store/watch.js";
 import { ByRepository } from "./ByRepository.js";
 import { ByRule } from "./ByRule.js";
@@ -31,14 +29,9 @@ export function SecurityPane({
   const pane = given ?? security;
   const root = useRef<HTMLElement>(null);
   const { state, actions } = useSecurityState(root, pane);
-  const inTab = useInTodayTab();
-  const frame = inTab
-    ? { className: "security-pane" }
-    : { className: "place security-pane", "aria-label": "Security" };
   if (!pane?.read)
     return (
-      <section {...frame}>
-        {!inTab && <Title />}
+      <section className="security-pane">
         {pane ? (
           <div className="security-top">
             <Lead page={pane.page} />
@@ -57,8 +50,7 @@ export function SecurityPane({
   const lane = pane.lanes.find(({ id }) => id === (state.lane ?? pane.page.opens));
   const props: SectionProps | undefined = lane && { pane, lane, state, actions };
   return (
-    <section ref={root} {...frame}>
-      {!inTab && <Title />}
+    <section ref={root} className="security-pane">
       {props && (
         <>
           <Top {...props} />
@@ -85,13 +77,5 @@ export function SecurityPane({
         </>
       )}
     </section>
-  );
-}
-
-function Title() {
-  return (
-    <PaneTitle>
-      <h1 data-place>Security</h1>
-    </PaneTitle>
   );
 }

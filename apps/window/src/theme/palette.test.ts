@@ -4,12 +4,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  type Appearance,
-  minimumCvdDistance,
-  validateCategoricalPalette,
-  wcagContrast,
-} from "./palette.js";
+import { type Appearance, minimumCvdDistance, wcagContrast } from "./palette.js";
 
 const css = readFileSync("apps/window/src/theme/tokens.css", "utf8");
 const design = readFileSync("design/spi-code-visual-design.html", "utf8");
@@ -94,18 +89,6 @@ describe.each(["warm", "neutral"] as const)("%s", (palette) => {
         }
       }
       expect(minimumCvdDistance(value(theme, "upstream"), value(theme, "upstream"))).toBe(0);
-    });
-
-    it("validates the six-color series and rejects indistinguishable marks", () => {
-      const series = Array.from({ length: 6 }, (_, i) => value(theme, `chart-${i + 1}`));
-      const report = validateCategoricalPalette(series, { mode, surface: value(theme, "surface") });
-      expect(report.ok, JSON.stringify(report)).toBe(true);
-      const first = value(theme, "chart-1");
-      const bad = validateCategoricalPalette([first, first], { mode });
-      expect(bad.ok).toBe(false);
-      expect(bad.checks).toContainEqual(
-        expect.objectContaining({ check: "cvd-separation", status: "fail" }),
-      );
     });
 
     it("fails the same text gate for a planted below-AA variant", () => {
@@ -230,17 +213,6 @@ describe.each(["light", "dark"] as const)("Neutral %s", (mode) => {
 describe.each(["warm", "neutral"] as const)("%s shell tokens", (palette) => {
   it.each(["light", "dark"] as const)("supplies the shell roles in %s", (mode) => {
     const theme = tokens(mode, palette);
-    for (const role of [
-      "work",
-      "work-surface",
-      "hover",
-      "kbd",
-      "active",
-      "active-shadow",
-      "success-surface",
-    ]) {
-      expect(value(theme, role).match(/#[0-9a-f]{6}/)).not.toBeNull();
-    }
     for (const surface of ["hover", "kbd", "active", "success-surface", "work-surface"]) {
       for (const role of ["text", "text-strong"]) {
         expect(

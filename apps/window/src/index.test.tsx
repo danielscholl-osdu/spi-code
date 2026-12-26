@@ -20,7 +20,6 @@ async function mountWindow(proof: boolean) {
   vi.resetModules();
   const listeners = new Set<(input: unknown) => void>();
   const postMessage = vi.fn<(message: Message) => void>();
-  const forwardToMain = vi.fn<(input: unknown) => void>();
   window.location.hash = "";
   const harness = installSpi({
     proof,
@@ -41,11 +40,9 @@ async function mountWindow(proof: boolean) {
   return {
     container,
     postMessage,
-    forwardToMain,
     receive: (message: unknown) =>
       act(async () => {
         for (const listener of listeners) listener(message);
-        if (proof) forwardToMain(message);
       }),
     async cleanup() {
       await act(async () => root?.unmount());
@@ -87,11 +84,10 @@ it.each([
     type: "models.list",
     payload: {},
   },
-])("rejects $id without throwing or blocking preload's proof forwarding", async (message) => {
+])("rejects $id without throwing", async (message) => {
   const app = await mountWindow(true);
   try {
     await expect(app.receive(message)).resolves.toBeUndefined();
-    expect(app.forwardToMain).toHaveBeenCalledExactlyOnceWith(message);
     expect(app.postMessage.mock.calls.some(([sent]) => sent.type === "turn.start")).toBe(false);
   } finally {
     await app.cleanup();
@@ -104,12 +100,6 @@ function expectNoTurnUI(container: HTMLElement) {
       'textarea, [contenteditable="true"], .turn-panel, [data-slot="composer"], [aria-label="Copilot response"], [aria-label="Tool events"]',
     ),
   ).toBeNull();
-  expect(
-    [...container.querySelectorAll("summary")].some(
-      (summary) => summary.textContent === "Copilot turn",
-    ),
-  ).toBe(false);
-  expect(container.querySelector('label[for="prompt"], label[for="model"]')).toBeNull();
 }
 
 it.each([false, true])(

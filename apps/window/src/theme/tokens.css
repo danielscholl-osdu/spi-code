@@ -43,12 +43,6 @@
   --upstream-text: #fabce0;
   --upstream-surface: #302032;
   --on-fill: #0f1a1b;
-  --chart-1: #3fb8a5;
-  --chart-2: #c9a05a;
-  --chart-3: #a884de;
-  --chart-4: #d66c5c;
-  --chart-5: #66aacc;
-  --chart-6: #d65c85;
   --success-surface: #1b2e1d;
   --work: #66aacc;
   --work-surface: #15293a;
@@ -88,12 +82,6 @@
   --upstream-text: #a33182;
   --upstream-surface: #f5deee;
   --on-fill: #ffffff;
-  --chart-1: #1d8a7a;
-  --chart-2: #a07b3a;
-  --chart-3: #8a5cc0;
-  --chart-4: #ca5e16;
-  --chart-5: #387ba8;
-  --chart-6: #566321;
   --success-surface: #e1eedb;
   --work: #2060bc;
   --work-surface: #dcebf3;
@@ -141,12 +129,6 @@
   --kbd: #1f1f23;
   --active: #232328;
   --active-shadow: 0 0 0 1px #2e2e33;
-  --chart-1: #3fb8a5;
-  --chart-2: #c9a05a;
-  --chart-3: #a884de;
-  --chart-4: #d66c5c;
-  --chart-5: #66aacc;
-  --chart-6: #d65c85;
 }
 
 :root[data-palette="neutral"][data-theme="light"] {
@@ -186,12 +168,6 @@
   --kbd: #f4f4f5;
   --active: #ffffff;
   --active-shadow: 0 0 0 1px #d4d4d8, 0 1px 2px rgba(0, 0, 0, 0.05);
-  --chart-1: #1d8a7a;
-  --chart-2: #a07b3a;
-  --chart-3: #8a5cc0;
-  --chart-4: #ca5e16;
-  --chart-5: #387ba8;
-  --chart-6: #566321;
 }
 
 /* Security lanes: whose move it is. */

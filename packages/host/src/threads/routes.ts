@@ -587,17 +587,6 @@ export class ThreadRoutes {
         payload: { threadId, path, diff: await this.open().diff(threadId, path) },
       });
     },
-    "thread.commit": async (request, send) => {
-      if (request.type !== "thread.commit") return;
-      const { threadId, message } = request.payload;
-      send({
-        version: PROTOCOL_VERSION,
-        id: request.id,
-        kind: "response",
-        type: "thread.committed",
-        payload: { threadId, commit: await this.open().commit(threadId, message) },
-      });
-    },
     "thread.publication": async (request, send) => {
       if (request.type !== "thread.publication") return;
       const { threadId } = request.payload;

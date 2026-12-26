@@ -16,7 +16,7 @@ export type AnswerRow = Omit<AssistantMessage, "kind"> & {
   /** The turn's last words, once it ended. */
   ends?: true;
 };
-export type NoteRow = Omit<AssistantMessage, "kind"> & { kind: "note" };
+type NoteRow = Omit<AssistantMessage, "kind"> & { kind: "note" };
 export type TimelineRow =
   | Exclude<TimelineEntry, TurnMark | AssistantMessage>
   | TurnRow

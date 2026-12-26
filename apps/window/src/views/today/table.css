@@ -103,10 +103,6 @@
 :is(.yours-row, .yours-line) + :is(.yours-row, .yours-line) {
   border-top: 1px solid var(--border-soft);
 }
-.yours-row--sub.yours-row {
-  border-top: 0;
-  padding-block: 3px;
-}
 .yours-row:hover {
   background: var(--surface-raised);
 }
@@ -138,9 +134,6 @@
   width: 17px;
   height: 17px;
 }
-.yours-row--sub > .today-tile {
-  visibility: hidden;
-}
 .yours-new {
   position: absolute;
   top: 16px;
@@ -163,9 +156,6 @@
 .yours-where--one .today-fork-name {
   color: var(--text-strong);
   font-weight: 600;
-}
-.yours-row--sub .yours-where .today-fork-name {
-  font-weight: 400;
 }
 .today-fork-name {
   display: -webkit-box;
@@ -193,9 +183,6 @@
   text-align: left;
   cursor: pointer;
 }
-.yours-row .yours-where button.today-fork-name {
-  font-weight: inherit;
-}
 .yours-row :is(.today-fork-name, .yours-head-button, .yours-place):is(button):hover,
 .today-not-read button:hover {
   text-decoration: underline;
@@ -218,9 +205,6 @@
   margin-left: -14px;
   color: var(--text-strong);
   vertical-align: -1px;
-}
-.yours-row--sub .yours-chevron {
-  margin-left: 0;
 }
 [aria-expanded="true"] > .yours-chevron svg {
   transform: rotate(90deg);

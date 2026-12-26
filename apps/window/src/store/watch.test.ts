@@ -9,10 +9,9 @@ import briefing from "../../../../fixtures/rib-59d6895/oracle/briefing.json?raw"
 import releases from "../../../../fixtures/rib-59d6895/oracle/releases.json?raw";
 import { Shell } from "../app/Shell.js";
 import { midSweep } from "../components/sweep/test-helper.js";
-import { createSelectionStore } from "../panels/selection.js";
 import { hostMessage, installSpi } from "../test-utils/harness.js";
 import { testSnapshot as snapshotFromOracles } from "./test-snapshot.js";
-import { createWatchStore, selectAreaEnvelopes, selectEnvelopes, watchStore } from "./watch.js";
+import { createWatchStore, watchStore } from "./watch.js";
 
 const testSnapshot = (overrides: Partial<ViewSnapshot> = {}) =>
   snapshotFromOracles(briefing, releases, overrides);
@@ -25,36 +24,6 @@ const event = (type: string, payload: unknown, id: string | null = "host", kind 
     type,
     payload,
   });
-
-it("selects every snapshot area's envelope and none before the first snapshot", () => {
-  const store = createWatchStore(vi.fn());
-  expect(selectAreaEnvelopes(store.getState())).toEqual([]);
-  expect(selectEnvelopes(store.getState())).toEqual([]);
-  const body = testSnapshot();
-  store.getState().receive(event("view.snapshot", body));
-  expect(selectAreaEnvelopes(store.getState())).toEqual(body.areas.map(({ envelope }) => envelope));
-  expect(selectEnvelopes(store.getState())).toEqual(selectAreaEnvelopes(store.getState()));
-});
-
-it("selects supplemental envelopes alongside every area without inventing absent evidence", () => {
-  const store = createWatchStore(vi.fn());
-  const envelope = {
-    source: "releases",
-    state: "failed",
-    completeness: { kind: "complete" },
-  } as const;
-  const body = testSnapshot({
-    provenance: [
-      { path: "/releases/lines", areas: ["fleet"], envelope },
-      { path: "/briefing", areas: ["github"] },
-    ],
-  });
-  store.getState().receive(event("view.snapshot", body));
-  expect(selectEnvelopes(store.getState())).toEqual([
-    ...selectAreaEnvelopes(store.getState()),
-    envelope,
-  ]);
-});
 
 it("rejects git sign-in at the type and runtime boundaries", () => {
   const send = vi.fn();
@@ -329,54 +298,6 @@ it("keeps the newest full snapshot and ignores late and duplicate cursors", () =
   }
   expect(store.getState()).toBe(state);
   expect(changed).not.toHaveBeenCalled();
-});
-
-it("sets, retains a vanished selection across snapshots and reset, and clears explicitly", () => {
-  const store = createWatchStore(vi.fn());
-  expect(store.getState().selection).toBeNull();
-  const body = testSnapshot();
-  const id = body.briefing.focus[0]?.id;
-  expect(id).toBeDefined();
-  if (id === undefined) throw new Error("Oracle must contain a focus item");
-  store.getState().receive(event("view.snapshot", body));
-  store.getState().select(id);
-  expect(store.getState().selection).toEqual({ id });
-  store.getState().receive(
-    event(
-      "view.snapshot",
-      testSnapshot({
-        cursor: 2,
-        briefing: { ...body.briefing, focus: [], rest: [] },
-        selection: "today",
-      }),
-    ),
-  );
-  expect(store.getState().selection).toEqual({ id });
-  store.getState().receive(event("host.hello", { pid: 456 }));
-  expect(store.getState().selection).toEqual({ id });
-  store.getState().select("rollout");
-  expect(store.getState().selection).toEqual({ id: "rollout" });
-  store.getState().clear();
-  expect(store.getState().selection).toBeNull();
-  expect(store.getState().snapshot?.cursor).toBe(2);
-});
-
-it("forwards select and clear to the inspector selection, its one source", () => {
-  const postMessage = vi.fn();
-  const inspector = createSelectionStore({ postMessage });
-  inspector.getState().select("halt:legal");
-  const store = createWatchStore(vi.fn(), inspector);
-  expect(store.getState().selection).toEqual({ id: "halt:legal" });
-  store.getState().select("rollout");
-  expect(inspector.getState().selected).toBe("rollout");
-  expect(postMessage).toHaveBeenLastCalledWith(
-    expect.objectContaining({ type: "inspect.request", payload: { id: "rollout" } }),
-  );
-  inspector.getState().select("halt:entitlements");
-  expect(store.getState().selection).toEqual({ id: "halt:entitlements" });
-  store.getState().clear();
-  expect(inspector.getState().selected).toBeNull();
-  expect(store.getState().selection).toBeNull();
 });
 
 it("subscribes on every hello with zero initially and the last cursor after reset", () => {

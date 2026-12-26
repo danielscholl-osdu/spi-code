@@ -217,8 +217,4 @@
   transform: translateY(-50%);
   z-index: 1;
 }
-.environment .repository-facts-line {
-  margin: -10px 0 14px; color: var(--text-muted); font-size: var(--text-md);
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px;
-}
 .repo-menu:has(.env-repository) { width: min(360px, var(--available-width)); }

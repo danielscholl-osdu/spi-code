@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Station, Tone, ViewSnapshot } from "@spi-code/contracts";
+import type { Tone } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { dropRunning, setRunning } from "../test-utils/environment.test-helper.js";
@@ -41,30 +41,9 @@ function rollout(body: Body, slots: (service: string, index: number) => SlotStat
   return body;
 }
 
-function forks(body: Body, station: (service: string, id: Station["id"]) => Partial<Station>) {
-  for (const row of body.stations) {
-    row.stations = row.stations.map((entry) => ({
-      ...entry,
-      substate: "ready",
-      state: "idle",
-      ...station(row.service, entry.id),
-    })) as typeof row.stations;
-  }
-  return body;
-}
-
-const flowing = (body: Body) => forks(body, () => ({}));
 const current = (body: Body) => rollout(body, () => "done");
-const STOPPED = new Set(["storage", "indexer", "search", "workflow"]);
-const WAITING = new Set(["legal", "schema"]);
 
-const cases: [
-  string,
-  (body: Body) => Body,
-  "environment" | "template" | "forks",
-  string,
-  number?,
-][] = [
+const cases: [string, (body: Body) => Body, "environment" | "template", string, number?][] = [
   ["ready environment", (b) => b, "environment", "fine"],
   [
     "maintenance",
@@ -115,59 +94,6 @@ const cases: [
     "template",
     "pending",
     1,
-  ],
-  ["flowing forks", flowing, "forks", "fine"],
-  [
-    "stopped forks win over a fork not read",
-    (b) =>
-      forks(b, (s, id) =>
-        s === "storage" && id === "main"
-          ? { substate: "stopped", state: "stopped" }
-          : s === "file" && id === "sync"
-            ? { state: "unknown" }
-            : {},
-      ),
-    "forks",
-    "stopped",
-    1,
-  ],
-  [
-    "waiting forks win over a fork not read",
-    (b) =>
-      forks(b, (s, id) =>
-        id === "sync" && WAITING.has(s)
-          ? { substate: "waiting-on-person", state: "waiting" }
-          : s === "file" && id === "sync"
-            ? { state: "unknown" }
-            : {},
-      ),
-    "forks",
-    "waiting",
-    2,
-  ],
-  [
-    "stopped forks win over waiting",
-    (b) =>
-      forks(b, (s, id) =>
-        id !== "lane" && STOPPED.has(s)
-          ? { substate: "stopped", state: "stopped" }
-          : id === "sync" && WAITING.has(s)
-            ? { substate: "waiting-on-person", state: "waiting" }
-            : {},
-      ),
-    "forks",
-    "stopped",
-    4,
-  ],
-  [
-    "waiting forks",
-    (b) =>
-      forks(b, (s, id) =>
-        id === "sync" && WAITING.has(s) ? { substate: "waiting-on-person", state: "waiting" } : {},
-      ),
-    "forks",
-    "waiting",
-    2,
   ],
   [
     "unread environment figure",
@@ -231,21 +157,6 @@ const cases: [
     "unread",
   ],
   [
-    "unknown station",
-    (b) => forks(b, (s, id) => (s === "file" && id === "sync" ? { state: "unknown" } : {})),
-    "forks",
-    "unread",
-  ],
-  [
-    "empty fleet",
-    (b) => {
-      b.stations = [];
-      return b;
-    },
-    "forks",
-    "unread",
-  ],
-  [
     "templates without a fleet",
     (b) => {
       b.stations = [];
@@ -254,45 +165,12 @@ const cases: [
     "template",
     "unread",
   ],
-  [
-    "empty service stations",
-    (b) => {
-      const row = b.stations[0];
-      if (!row) throw new Error("Missing fixture stations");
-      row.stations = [] as unknown as ViewSnapshot["stations"][number]["stations"];
-      return b;
-    },
-    "forks",
-    "unread",
-  ],
-  [
-    "missing non-lane stations",
-    (b) => {
-      const row = b.stations[0];
-      if (!row) throw new Error("Missing fixture stations");
-      row.stations = row.stations.filter(
-        (s) => s.id === "lane",
-      ) as ViewSnapshot["stations"][number]["stations"];
-      return b;
-    },
-    "forks",
-    "unread",
-  ],
 ];
 
 it.each(cases)("classifies %s from the snapshot", (_name, change, field, classification, count) => {
-  const fields = selectStrip(change(current(flowing(fixture()))));
+  const fields = selectStrip(change(current(fixture())));
   expect(fields[field].classification).toBe(classification);
   expect(fields[field].count).toBe(count);
-});
-
-it("keeps unknown and empty service stations out of the fine pip class", () => {
-  for (const change of cases.filter(([name]) =>
-    ["unknown station", "empty service stations", "missing non-lane stations"].includes(name),
-  )) {
-    const fields = selectStrip(change[1](flowing(fixture())));
-    expect(fields.pips.some((p) => p.state === "unread")).toBe(true);
-  }
 });
 
 it.each([

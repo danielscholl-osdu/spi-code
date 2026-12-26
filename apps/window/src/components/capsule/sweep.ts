@@ -112,7 +112,7 @@ export function sweepSegment(
     };
   const tone = sweepTone(sources);
   const words = sweepWords(sources);
-  const { detail } = freshnessGlyph({ sources, sweptAt: snapshot.sweptAt, now });
+  const { detail } = freshnessGlyph({ sources });
   return {
     tone,
     icon: tone === "fine" ? "refresh" : "alert",

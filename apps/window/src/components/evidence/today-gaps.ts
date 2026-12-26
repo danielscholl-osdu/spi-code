@@ -32,18 +32,7 @@ export function gapNames(id: FigureId, forks: readonly string[]) {
 export type FleetFlowGap = { id?: string; text: string };
 
 export function fleetFlowGaps(fleet: TodayFleet): FleetFlowGap[] {
-  const flow: FleetFlowGap[] =
-    fleet.gaps ??
-    fleet.notRead?.map((text) => ({ text })) ??
-    [...fleet.stations, ...fleet.doors].flatMap(({ id, notRead }) =>
-      notRead.length
-        ? [
-            {
-              text: gapNames(id, notRead),
-            },
-          ]
-        : [],
-    );
+  const flow: FleetFlowGap[] = fleet.gaps ?? [];
   const upstream = fleet.stations.find(({ id }) => id === "upstream");
   const template = fleet.doors.find(({ id }) => id === "template");
   const gaps: FleetFlowGap[] = [

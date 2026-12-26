@@ -94,7 +94,6 @@ it("copies the clone URL through the host, not the renderer's clipboard", async 
   try {
     await render(<RepositoryMenu name="osdu-spi" repo="Azure/osdu-spi" />);
     await act(async () => trigger()?.click());
-    expect(items().map((item) => item.textContent)).not.toContain("on GitLab");
     await act(async () => items().at(-1)?.click());
     expect(writeClipboard).toHaveBeenCalledExactlyOnceWith("https://github.com/Azure/osdu-spi.git");
     expect(writeText).not.toHaveBeenCalled();

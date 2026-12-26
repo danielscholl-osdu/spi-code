@@ -20,7 +20,6 @@ import { hostMessages } from "../../app/host-messages.js";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { RouteView } from "../../app/routes.js";
 import { useHostConnection } from "../../app/useHostConnection.js";
-import { selectionStore } from "../../panels/selection.js";
 import { testSnapshot } from "../../store/test-snapshot.js";
 import { watchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
@@ -54,7 +53,6 @@ beforeEach(() => {
     };
   });
   send.mockClear();
-  selectionStore.getState().clear();
 });
 
 afterEach(async () => {
@@ -62,7 +60,6 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   container.remove();
-  selectionStore.getState().clear();
   watchStore.setState(previous);
   listeners.clear();
   harness.restore();
@@ -130,67 +127,6 @@ it("finds release evidence beyond the first line and retains it when the lines b
   await act(async () => watchStore.setState({ snapshot: { cursor: 2, body: empty } }));
   expect(line()?.textContent).toContain("Release lines read failed");
   expect(container.querySelector("[data-rel]")).toBeNull();
-});
-
-it.each([true, false])(
-  "says inferred=%s once on the section, not per line, for legacy values without a supplemental envelope",
-  async (inferred) => {
-    const base = testSnapshot(briefing, releases);
-    const body = testSnapshot(briefing, releases, {
-      releases: { ...base.releases, lines: base.releases.lines.slice(0, 1) },
-      areas: base.areas.map((entry) =>
-        entry.area === "fleet"
-          ? {
-              area: "fleet",
-              envelope: {
-                source: "fleet",
-                state: "fresh",
-                observedAt: base.sweptAt,
-                completeness: { kind: "complete" },
-                inferred,
-              },
-            }
-          : entry,
-      ),
-      provenance: [{ path: "/releases/lines/0", areas: ["fleet"] }],
-    });
-    watchStore.setState({ snapshot: { cursor: body.cursor, body } });
-    document.body.append(container);
-    root = createRoot(container);
-    await act(async () => root?.render(<Releases />));
-    const drawn = container.querySelectorAll('[data-pointer="/releases/lines/0"]');
-    expect(drawn).toHaveLength(1);
-    for (const element of drawn) expect(element.querySelector("[data-inferred]")).toBeNull();
-    const line = container.querySelector('[data-section-evidence="/releases/lines"]');
-    if (inferred) {
-      expect(line?.hasAttribute("data-inferred")).toBe(true);
-      expect(line?.textContent?.trim()).toBe("inferred");
-    } else expect(line).toBeNull();
-  },
-);
-
-it("shows the worst release read under /releases/lines on the section line, not the first", async () => {
-  const observedAt = testSnapshot(briefing, releases).sweptAt;
-  const at = (state: Envelope["state"]) =>
-    ({
-      source: "releases",
-      state,
-      observedAt,
-      completeness: { kind: "complete" },
-    }) satisfies Envelope;
-  const body = testSnapshot(briefing, releases, {
-    provenance: [
-      { path: "/releases/lines/0", areas: ["fleet"], envelope: at("fresh") },
-      { path: "/releases/lines/1", areas: ["fleet"], envelope: at("failed") },
-    ],
-  });
-  watchStore.setState({ snapshot: { cursor: body.cursor, body } });
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(<Releases />));
-  const line = container.querySelector('[data-section-evidence="/releases/lines"]');
-  expect(line?.getAttribute("data-tone")).toBe("bad");
-  expect(line?.textContent).toContain("Release lines read failed");
 });
 
 const drawnStats = (id: string) =>
@@ -320,7 +256,6 @@ it("orders recorded months newest first and opens each in a popover with its doc
     send.mockClear();
     await act(async () => row?.querySelector<HTMLButtonElement>("button.release-name")?.click());
     expect(openSelection()).toEqual({ kind: "release", id: line.id });
-    expect(selectionStore.getState()).toMatchObject({ selected: null, open: false });
     expect(row?.hasAttribute("data-selected")).toBe(true);
     const popover = container.querySelector(".popover");
     expect(popover?.querySelector("h3")?.textContent).toBe(`SPI ${line.name}`);
@@ -340,7 +275,6 @@ it("orders recorded months newest first and opens each in a popover with its doc
 
 it("renders the routed month's pane facts and every related document row, without selecting it", async () => {
   await mount(<RouteView route={{ kind: "release", month: doc.month }} />);
-  expect(selectionStore.getState().selected).toBeNull();
   expect(container.querySelector(".release-month-head h2")?.textContent).toBe(`SPI ${doc.name}`);
   expect(drawnStats(doc.id)).toEqual(
     doc.stats.map(({ anchor, short, figure, label }) => ({ anchor, short, figure, label })),
@@ -353,22 +287,8 @@ it("renders the routed month's pane facts and every related document row, withou
     expect(entries[index]?.textContent).toContain(entry.text);
     expect(entries[index]?.textContent).toContain(entry.state);
   }
-  await act(async () => selectionStore.getState().clear());
   expect(container.querySelectorAll("[data-related-state]")).toHaveLength(related.length);
-  expect(container.querySelector("now")).toBeNull();
 });
-
-it.each(["Key change", "Highlight", "Services: new", "open", "released", "Releases"])(
-  "omits absent %s document rows while retaining the other related parts",
-  async (state) => {
-    await mount(<ReleaseMonth month={doc.month} />);
-    const remaining = related.filter((entry) => entry.state !== state);
-    expect(remaining.length).toBeLessThan(related.length);
-    await reply({ ...result, related: remaining });
-    expect(container.querySelector(`[data-related-state="${state}"]`)).toBeNull();
-    expect(container.querySelectorAll("[data-related-state]")).toHaveLength(remaining.length);
-  },
-);
 
 it("omits empty key changes and document sections and renders updated pane key changes as text", async () => {
   const body = testSnapshot(briefing, releases);
@@ -386,7 +306,6 @@ it("omits empty key changes and document sections and renders updated pane key c
   };
   await act(async () => watchStore.setState({ snapshot: { cursor: 2, body: updated } }));
   expect(container.querySelector('[aria-label="Key changes"] li')?.textContent).toBe(keyChanges[0]);
-  expect(container.querySelector("reviewed")).toBeNull();
 });
 
 it("opens every recorded per-fork URL and release link through external:open's renderer bridge", async () => {
@@ -521,7 +440,6 @@ it("keeps the document through sweep and reconnect re-reads, ignoring the earlie
   );
   await reply();
   expect(container.querySelectorAll("[data-related-state]")).toHaveLength(related.length);
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it("drops the previous document when the month changes and ignores its late reply", async () => {

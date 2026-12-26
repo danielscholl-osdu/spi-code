@@ -4,11 +4,9 @@
 import { type CSSProperties, useCallback, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { SweepProgressLine } from "../components/capsule/SweepSegment.js";
-import { SweepLine } from "../components/evidence/SweepLine.js";
 import { WindowPinNotice } from "../components/pin/PinNotice.js";
 import { ProgramSidebar } from "../components/sidebar/ProgramSidebar.js";
 import { SidebarProvider } from "../components/sidebar/ui-sidebar.js";
-import { openFreshness } from "../components/sweep/reveal.js";
 import { CommandPalette } from "../palette/CommandPalette.js";
 import { ThreadPanel } from "../panels/thread/ThreadPanel.js";
 import { OPEN_MODEL_SETTINGS_EVENT } from "../settings/readiness.js";
@@ -40,12 +38,8 @@ import { useRouteScroll } from "./useRouteScroll.js";
 import { useShellShortcuts } from "./useShellShortcuts.js";
 import { windowControls } from "./window-controls.js";
 
-export { watchStore };
-
 export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) {
   const snapshot = useStore(watchStore, (state) => state.snapshot?.body);
-  const sweep = useStore(watchStore, (state) => state.sweep);
-  const progress = useStore(watchStore, (state) => state.progress);
   const { route, navigate } = useNavigation(registry);
   const thread = route.kind === "thread" && route.id !== NEW_THREAD ? route.id : undefined;
   const {
@@ -63,7 +57,6 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
     if (thread) surfaceStore.getState().hide(thread);
   }, [thread]);
   const panelControls = { rightPanelOpen, onCloseRightPanel: closeRightPanel };
-  const openSweepLine = useCallback(() => openFreshness(watchStore.getState().snapshot), []);
   const [titles] = useState(createTitleStore);
   const [findOpen, setFindOpen] = useState(false);
   const toggleFind = useCallback(() => setFindOpen((open) => !open), []);
@@ -130,18 +123,7 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
             onNavigate={navigate}
             onFind={() => setFindOpen(true)}
             onSettings={openReadiness}
-            sweep={
-              registry.strip ? (
-                registry.strip()
-              ) : (
-                <SweepLine
-                  snapshot={snapshot ?? null}
-                  progress={progress}
-                  nextSweepAt={sweep?.nextSweepAt}
-                  onOpen={openSweepLine}
-                />
-              )
-            }
+            sweep={registry.strip?.()}
           />
           <SweepProgressLine />
           <CommandPalette

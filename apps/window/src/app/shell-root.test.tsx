@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { selectionStore } from "../panels/selection.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
 import { PANES_STORAGE_KEY } from "./pane-layout.js";
@@ -34,31 +33,22 @@ function serialize(element: Element): string {
   );
 }
 
-/** The outside-thread Shell at the packaged widths, even when the old panel state asks to open. */
+/** The outside-thread Shell at the packaged widths. */
 const OUTSIDE_THREAD_ROOTS: Record<string, string> = {
   "1440 closed":
     "div.shell data-layout=wide data-right-panel=closed data-right-presentation=closed data-sidebar-presentation=inline data-sidebar-state=expanded data-slot=sidebar-wrapper data-window-controls=none --panel-col:0px --right-panel-width:0px --sidebar-col:232px --sidebar-width:232px",
-  "1440 right panel":
-    "div.shell data-layout=wide data-right-panel=closed data-right-presentation=closed data-sidebar-presentation=inline data-sidebar-state=expanded data-slot=sidebar-wrapper data-window-controls=none --panel-col:0px --right-panel-width:0px --sidebar-col:232px --sidebar-width:232px",
   "900 closed":
-    "div.shell data-layout=wide data-right-panel=closed data-right-presentation=closed data-sidebar-presentation=inline data-sidebar-state=expanded data-slot=sidebar-wrapper data-window-controls=none --panel-col:0px --right-panel-width:0px --sidebar-col:232px --sidebar-width:232px",
-  "900 right panel":
     "div.shell data-layout=wide data-right-panel=closed data-right-presentation=closed data-sidebar-presentation=inline data-sidebar-state=expanded data-slot=sidebar-wrapper data-window-controls=none --panel-col:0px --right-panel-width:0px --sidebar-col:232px --sidebar-width:232px",
   "740 closed":
     "div.shell data-layout=narrow data-right-panel=closed data-right-presentation=closed data-sidebar-presentation=off-canvas data-sidebar-state=collapsed data-slot=sidebar-wrapper data-window-controls=none --panel-col:0px --right-panel-width:0px --sidebar-col:0px --sidebar-width:232px",
-  "740 right panel":
-    "div.shell data-layout=narrow data-right-panel=closed data-right-presentation=closed data-sidebar-presentation=off-canvas data-sidebar-state=collapsed data-slot=sidebar-wrapper data-window-controls=none --panel-col:0px --right-panel-width:0px --sidebar-col:0px --sidebar-width:232px",
 };
 
-type Panes = "closed" | "right panel";
-
-async function root(width: number, panes: Panes) {
+async function root(width: number) {
   (window as unknown as HappyWindow).happyDOM.setViewport({ width, height: 900 });
   localStorage.removeItem(PANES_STORAGE_KEY);
   window.location.hash = "#today";
   const body = loadFixture("snapshot-1106.json");
   watchStore.setState({ snapshot: { cursor: body.cursor, body }, setup: null });
-  selectionStore.setState({ selected: null, open: panes === "right panel" });
   const harness = installSpi();
   const container = document.createElement("div");
   document.body.append(container);
@@ -78,9 +68,7 @@ async function root(width: number, panes: Panes) {
 it("renders the same Shell root element on snapshot-1106 at 1440, 900 and 740", async () => {
   const roots: Record<string, string> = {};
   for (const width of [1440, 900, 740]) {
-    for (const panes of ["closed", "right panel"] as const) {
-      roots[`${width} ${panes}`] = await root(width, panes);
-    }
+    roots[`${width} closed`] = await root(width);
   }
   expect(roots).toEqual(OUTSIDE_THREAD_ROOTS);
 });

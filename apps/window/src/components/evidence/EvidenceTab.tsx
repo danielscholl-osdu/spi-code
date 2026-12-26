@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type {
-  AreaEnvelope,
-  AreaName,
   Envelope,
-  InspectResult,
   ReadRecord,
   SweepProgress,
   SweepSourceProgress,
@@ -31,22 +28,17 @@ import {
   areaFact,
   areaPhrase,
   areaSentence,
-  byWorst,
   cachedFrom,
-  chipText,
   type EvidenceSource,
   type EvidenceTone,
   envelopeSentence,
   envelopeTone,
-  everyInferred,
-  INFERRED_EVERY_SOURCE,
   keptData,
   observedFrom,
   sourceReads,
   stateWord,
   sweepLine,
   sweepSources,
-  worstTone,
 } from "./words.js";
 import "../sweep/sweep.css";
 import "./evidence.css";
@@ -515,83 +507,5 @@ export function SweepEvidence({
         </>
       )}
     </article>
-  );
-}
-
-/** The areas a selection's provenance names; none when it names none. */
-export function selectionAreas(result: InspectResult): AreaEnvelope[] {
-  const named = new Set<AreaName>(result.provenance?.flatMap(({ areas }) => areas) ?? []);
-  return (result.areas ?? []).filter(({ area }) => named.has(area));
-}
-
-/** The repository a selection is, from its `repo:<name>` id; null for any other selection. */
-export function selectionRepository(id: string): string | null {
-  return id.startsWith("repo:") ? id.slice("repo:".length) : null;
-}
-
-const namesRepository = (text: string, name: string) => {
-  const [, repo] = text.replace(/^repos\//, "").split("/");
-  return repo === name || repo === `osdu-spi-${name}`;
-};
-
-/**
- * A selection's reads: the ones its result carries, then the sweep's reads whose GitHub
- * `owner/repo` source or object is the selected repository, each once.
- */
-export function selectionReads(result: InspectResult, reads: readonly ReadRecord[]): ReadRecord[] {
-  const name = selectionRepository(result.id);
-  const all = [
-    ...result.evidence,
-    ...(name === null
-      ? []
-      : reads.filter(
-          (record) => namesRepository(record.source, name) || namesRepository(record.object, name),
-        )),
-  ];
-  const seen = new Set<string>();
-  return all.filter((record) => {
-    const key = JSON.stringify(record);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
-/**
- * The chip under a selection's title: shown when any source is not fresh or every source is
- * inferred, and it opens the selection's Evidence tab.
- */
-export function SelectionEvidenceChip({
-  result,
-  reads = [],
-  onOpen,
-  now,
-}: {
-  result: InspectResult;
-  reads?: readonly ReadRecord[] | undefined;
-  onOpen(): void;
-  now?: number | undefined;
-}) {
-  const clock = useNow();
-  const envelopes = selectionAreas(result).map(({ envelope }) => envelope);
-  const inferred = everyInferred([...envelopes, ...selectionReads(result, reads)]);
-  const worst = envelopes.filter((envelope) => envelope.state !== "fresh").sort(byWorst)[0];
-  if (worst === undefined && !inferred) return null;
-  const text = worst
-    ? `${chipText(worst, now ?? clock)}${inferred ? " · inferred" : ""}`
-    : INFERRED_EVERY_SOURCE;
-  const tone = worstTone(envelopes);
-  return (
-    <button
-      type="button"
-      className="evidence-chip"
-      data-selection-evidence=""
-      data-tone={tone}
-      {...(inferred ? { "data-inferred": "" } : {})}
-      aria-label={`${text}. Open the evidence for this selection`}
-      onClick={onOpen}
-    >
-      {text}
-    </button>
   );
 }

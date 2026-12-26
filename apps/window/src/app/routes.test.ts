@@ -88,8 +88,7 @@ it("reads an Evidence hash that names no page or selection as the whole sweep", 
   expect(parseRoute("#evidence/extra")).toBeUndefined();
 });
 
-it("opens Yours for the retired Activity tab, and names no tab Activity", () => {
-  expect(parseRoute("#today/activity")).toEqual({ kind: "today" });
+it("opens Yours from its old tab hash", () => {
   expect(parseRoute("#today/yours")).toEqual({ kind: "today" });
   expect(routeHash({ kind: "today" })).toBe("#today");
 });
@@ -168,12 +167,6 @@ it("retires Inbox and falls back to Today for a fresh launch or an old saved Inb
   }
 });
 
-it.each(["flow", "repositories", "horizon"])("retires the %s lens hash", (lens) => {
-  expect(Object.keys(DEFAULT_REGISTRY.views)).not.toContain("lens");
-  expect(parseRoute(`#lens/${lens}`)).toBeUndefined();
-  expect(resolveRoute(`#lens/${lens}`, DEFAULT_REGISTRY)).toEqual({ kind: "today" });
-});
-
 it.each([
   "",
   "#",
@@ -210,16 +203,4 @@ it.each([
   "#constructor",
 ])("names no route for %j", (hash) => {
   expect(parseRoute(hash)).toBeUndefined();
-});
-
-it("redirects the back link of saved Line evidence to Forks", () => {
-  expect(
-    parseRoute(
-      "#evidence?from=environment&sel=item~gate2:storage&open=cell~storage:sync&sheet=line~sync",
-    ),
-  ).toEqual({
-    kind: "evidence",
-    from: { kind: "today", tab: "forks" },
-    selection: { kind: "item", id: "gate2:storage" },
-  });
 });

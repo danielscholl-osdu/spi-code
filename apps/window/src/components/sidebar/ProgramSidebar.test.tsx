@@ -145,7 +145,6 @@ it("leads with Find or ask, then Today and Upstream, a thin rule and no services
   expect(row("today")?.querySelector(".sidebar-mark")?.textContent).toBe("5+");
   expect(container.querySelector('ul[aria-label="Program"] + hr.sidebar-rule')).not.toBeNull();
   expect(container.querySelector('[data-group="services"]')).toBeNull();
-  expect(container.querySelector('[data-slot="section-header"]')).toBeNull();
   for (const gone of ["environment", "engineering-system", "releases", "security"])
     expect(row(gone), gone).toBeNull();
   expect(container.querySelector('[data-group="settled"]')).toBeNull();
@@ -165,7 +164,6 @@ it("draws the stored v3 pins' services under the rule and none of its places, wi
   await render();
   expect(rows("Program")).toEqual(FIXED_LABELS);
   expect(services()).toEqual(["schema", "legal"]);
-  expect(container.querySelector('[data-slot="section-header"]')).toBeNull();
   expect(container.querySelectorAll('[data-sidebar-row="upstream"]')).toHaveLength(1);
 });
 

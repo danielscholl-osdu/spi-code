@@ -27,7 +27,7 @@ const windowWords = ({ id, window }: TabSectionData) => {
 };
 
 /** One section of a tab; a group an older read held is under its band, last unless it leads some of the rows. */
-export function TabSection({
+function TabSection({
   section,
   head,
   context,

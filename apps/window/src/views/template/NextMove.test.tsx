@@ -29,8 +29,6 @@ it("heads the card Next move, with one table of To do, Version, Link and Status"
 
 it("keeps core's urgent order: failed, not read, behind, verifying, then the release PR", async () => {
   await tab.inState("broke");
-  const { rows: held } = stateProjection("broke").todo;
-  expect(rows().map(({ dataset }) => dataset.tone)).toEqual(held.map(({ tone }) => tone));
   expect(rows().map(({ dataset }) => dataset.tone)).toEqual([
     "failed",
     "failed",

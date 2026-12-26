@@ -7,7 +7,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readGenerated } from "../../../../../scripts/watch-generated.mjs";
 import { parseRoute, type Registry, useNavigation } from "../../app/navigation.js";
-import { createSelectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { threadStore } from "../../threads/store.js";
 import ServicePage from "./index.js";
@@ -33,7 +32,7 @@ async function mount(
   if (!view?.sync) throw new Error(`No Upstream for ${fork}`);
   view.sync = edit(view.sync);
   window.location.hash = hash;
-  const watch = createWatchStore(vi.fn(), createSelectionStore({ postMessage: vi.fn() }));
+  const watch = createWatchStore(vi.fn());
   watch.setState({ snapshot: { cursor: body.cursor, body } });
   const registry: Registry = {
     views: {

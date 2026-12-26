@@ -7,7 +7,6 @@ import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import recorded from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
-import { selectionStore } from "../../panels/selection.js";
 import { createWatchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
 import Today from "../today/index.js";
@@ -50,7 +49,6 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse(november16().sweptAt));
   setOpenSelection(null);
-  selectionStore.getState().clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -106,7 +104,6 @@ it("says a failed smoke run left the running environment ready and nothing on To
   expect(shown.pills).toEqual([["Run", RUN]]);
   expect(text(popover()?.querySelector(".env-trigger"))).toBe(`trigger ${SMOKE_ID}`);
   expect(shown.buttons).toEqual(["popover-close"]);
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it.each([
@@ -233,7 +230,6 @@ it("opens every Environment selection in a popover, never in the panel", async (
     await act(async () => opener.click());
     expect(popover()).toBeNull();
   }
-  expect(selectionStore.getState().selected).toBeNull();
 });
 
 it.each([
@@ -251,9 +247,6 @@ it.each([
   if (!pill) throw new Error("Missing repository name");
   expect(pill.textContent).toBe(repository.name);
   expect(pill.getAttribute("aria-haspopup")).toBe("menu");
-  expect(pill.querySelector(".env-repository-dot")?.getAttribute("data-tone")).toBe(
-    tone === "ok" ? undefined : tone,
-  );
   const menu = () => document.querySelector<HTMLElement>("[data-repository-menu]");
 
   await act(async () => pill.click());
@@ -261,7 +254,6 @@ it.each([
   expect(popover()).toBeNull();
   const contents = menu();
   expect(contents?.getAttribute("data-repository-menu")).toBe("Azure/osdu-spi-stack");
-  expect(contents?.querySelector(".repository-counts")).toBeNull();
   for (const text of [repository.title, repository.sub, repository.note ?? ""]) {
     expect(text).toBeTruthy();
     expect(contents?.querySelector(".env-repository")?.textContent).toContain(plainTitle(text));
@@ -324,44 +316,37 @@ it.each([
   expect(document.activeElement).toBe(pill);
 });
 
-it.each(["Escape", "Close"])(
-  "opens a live borrow from its fork and restores focus via %s",
-  async (close) => {
-    const body = november16();
-    body.briefing.environment.borrows = [
-      {
-        id: "indexer:live",
-        fork: "indexer",
-        branch: "main",
-        result: "running",
-        detail: "running",
-        start: new Date(Date.parse(body.briefing.environment.to) - 3_600_000).toISOString(),
-        links: [],
-      },
-    ];
-    body.briefing.environment.status = {
-      state: "in-use",
-      label: "In use",
-      live: [{ fork: "indexer", id: "indexer:live" }],
-    };
-    await render(body);
-    const opener = container.querySelector<HTMLButtonElement>(".env-state button");
-    if (!opener) throw new Error("Missing live borrow");
-    opener.focus();
-    await act(async () => opener.click());
-    expect(popover()?.getAttribute("aria-label")).toBe("indexer");
-    expect(read().lines[0]).toContain("main · running");
-    await act(async () => {
-      if (close === "Escape") {
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-      } else {
-        popover()?.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click();
-      }
-    });
-    expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(opener);
-  },
-);
+it("opens a live borrow from its fork and restores focus when it closes", async () => {
+  const body = november16();
+  body.briefing.environment.borrows = [
+    {
+      id: "indexer:live",
+      fork: "indexer",
+      branch: "main",
+      result: "running",
+      detail: "running",
+      start: new Date(Date.parse(body.briefing.environment.to) - 3_600_000).toISOString(),
+      links: [],
+    },
+  ];
+  body.briefing.environment.status = {
+    state: "in-use",
+    label: "In use",
+    live: [{ fork: "indexer", id: "indexer:live" }],
+  };
+  await render(body);
+  const opener = container.querySelector<HTMLButtonElement>(".env-state button");
+  if (!opener) throw new Error("Missing live borrow");
+  opener.focus();
+  await act(async () => opener.click());
+  expect(popover()?.getAttribute("aria-label")).toBe("indexer");
+  expect(read().lines[0]).toContain("main · running");
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  });
+  expect(popover()).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});
 
 it("keeps the read gap visible in the Forks group when there are no borrow bars", async () => {
   const body = november16();

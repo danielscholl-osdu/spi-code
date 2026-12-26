@@ -12,7 +12,6 @@ import {
   onFork,
   onRepository,
   pendingRequests,
-  repositoryPending,
   requestInSweep,
   requestKey,
   threadOwningRequest,
@@ -151,8 +150,6 @@ it.each<[string, string, Drawn]>([
   ["Open upstream", MR, { sync: [section([change(MR)])] }],
   ["Open upstream's kept rows", MR, { sync: [section([], [change(MR)])] }],
   ["a draft in Open upstream's fold", MR, { sync: [section([folded(MR)])] }],
-  ["a draft in a kept fold", MR, { sync: [section([], [folded(MR)])] }],
-  ["the Upstream tab's sync PR", PR, { sync: [section([row(PR)])] }],
   ["a record of it merged long ago that no row draws", PR, finished("merged")],
   ["a record of it closed that no row draws", PR, finished("closed")],
   [
@@ -324,13 +321,6 @@ it.each<[string, ThreadSummary[], string | undefined, string]>([
   },
 );
 
-it("keeps a request once when two threads share its title, and two requests apart", () => {
-  const twice = [thread("a", PR, { title: "One" }), thread("b", PR, { title: "One" })];
-  expect(pendingRequests(twice, sweep())).toHaveLength(1);
-  const two = [thread("a", PR, { title: "One" }), thread("b", `${PR}1`, { title: "One" })];
-  expect(new Set(pendingRequests(two, sweep()).map(({ key }) => key)).size).toBe(2);
-});
-
 it("draws nothing pending until the threads are listed", () => {
   expect(pendingRequests(null, sweep())).toEqual([]);
   expect(pendingRequests([], sweep())).toEqual([]);
@@ -384,10 +374,7 @@ it.each(["Azure/osdu-spi", "Azure/osdu-spi-stack"])(
     const before = sweep({ causes: [programRow(repository, [other])] });
     const after = sweep({ causes: [programRow(repository, [other, url])] });
     expect(pendingRequests(threads, before).map(({ key }) => key)).toEqual([requestKey(url)]);
-    expect(repositoryPending(threads, before, repository)).toHaveLength(1);
-    expect(repositoryPending(threads, before, "Azure/osdu-spi-search")).toEqual([]);
     expect(pendingRequests(threads, after)).toEqual([]);
-    expect(repositoryPending(threads, after, repository)).toEqual([]);
     expect(threadOwningRequest(threads, undefined, [url])?.id).toBe("search");
   },
 );

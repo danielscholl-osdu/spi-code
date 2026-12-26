@@ -4,7 +4,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { selectionStore } from "../panels/selection.js";
 import { installSpi } from "../test-utils/harness.js";
 import { loadPanes, PANES_STORAGE_KEY, savePanes } from "./pane-layout.js";
 import { Shell } from "./Shell.js";
@@ -76,7 +75,6 @@ beforeEach(async () => {
   localStorage.removeItem(PANES_STORAGE_KEY);
   window.location.hash = "";
   await resizeWindow(1280);
-  selectionStore.setState({ selected: null, row: null, result: null, request: null, open: true });
 });
 
 afterEach(async () => {
@@ -138,7 +136,6 @@ describe("pane separators", () => {
     const shell = await mountShell();
     await shell.unmount();
 
-    selectionStore.setState({ open: false });
     localStorage.removeItem(PANES_STORAGE_KEY);
     await resizeWindow(800);
     const narrow = await mountShell();
@@ -165,7 +162,6 @@ describe("pane separators", () => {
   );
 
   it("remembers the inline sidebar's state, not an off-canvas peek at 740 px", async () => {
-    selectionStore.setState({ open: false });
     const shell = await mountShell();
     const toggle = shell.container.querySelector<HTMLButtonElement>(
       '[aria-label="Toggle sidebar"]',

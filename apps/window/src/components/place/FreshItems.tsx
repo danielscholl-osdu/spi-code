@@ -9,7 +9,6 @@ import {
   setOpenSelection,
   useOpenSelection,
 } from "../../app/navigation.js";
-import { selectionRows } from "../../panels/selection-rows.js";
 import { plainTitle } from "../../text.js";
 import { TimedText } from "../../time.js";
 import { Chip } from "../kit/Chip.js";
@@ -54,11 +53,9 @@ export function FreshItems({
   }, [opened, freshKey]);
   if (!snapshot || !fresh.length) return null;
   const items = [...snapshot.briefing.focus, ...snapshot.briefing.rest];
-  const rows = selectionRows(snapshot);
   const missing = [...new Set(fresh)].flatMap((id) => {
     const item = items.find((item) => item.id === id);
-    const row = rows.find((row) => row.kind === "queue" && row.id === id);
-    return item && row && !shown.includes(id) ? [{ item, row }] : [];
+    return item && !shown.includes(id) ? [{ item }] : [];
   });
   if (!missing.length) return null;
   return (

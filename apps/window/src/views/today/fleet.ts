@@ -165,7 +165,6 @@ const withTitle = (title: string | undefined, says: string) => (title ? `${title
 export type Open = {
   filter(station: TodayFilter): void;
   go(route: Route): void;
-  cause(row: string): void;
 };
 
 const heldTone = (held: readonly TodayLine[]): "bad" | "warn" | undefined =>
@@ -445,19 +444,6 @@ function environmentCell(fleet: TodayFleet, on: Open): FlowCell {
   };
 }
 
-function doorLink(figure: DoorFigure, on: Open): Link | undefined {
-  const { target } = figure;
-  if (figure.id === "template") return toPlace({ kind: "engineering-system" }, on, "Template");
-  if (!target) return undefined;
-  if (target.kind === "cause")
-    return {
-      open: () => on.cause(target.row),
-      href: routeHash({ kind: "today" }),
-      says: `Shows the ${DOOR_LABELS[figure.id]} row in Backlog`,
-    };
-  return toPlace({ kind: "engineering-system" }, on, "Template");
-}
-
 function doorCell(
   fleet: TodayFleet,
   figure: DoorFigure,
@@ -485,7 +471,6 @@ function doorCell(
     ["Open", figure.forks],
     ["Not read", figure.notRead],
   ]);
-  const link = doorLink(figure, on);
   if (id !== "template") {
     const { causes, newFrom } = snapshot.briefing.today ?? {};
     const opened = (causes?.rows ?? []).filter(({ kind }) => kind === id);
@@ -519,8 +504,7 @@ function doorCell(
       ...read,
       ...(read.unknown ? {} : { spoken: " open" }),
       ...(fresh ? { fresh } : {}),
-      title: [fresh, title, link?.says].filter(Boolean).join("\n") || undefined,
-      ...(!read.unknown && link ? { open: link.open, href: link.href } : {}),
+      title: [fresh, title].filter(Boolean).join("\n") || undefined,
     };
   }
   const running = templateRunning(snapshot);
@@ -557,7 +541,7 @@ function doorCell(
     held,
     "template",
     pressed,
-    read.value === "0" && read.tone === "ok" && id !== "template" ? undefined : link,
+    toPlace({ kind: "engineering-system" }, on, "Template"),
     on,
     true,
   );
@@ -593,7 +577,7 @@ export function fleetCells(
   };
 }
 
-const INERT: Open = { filter() {}, go() {}, cause() {} };
+const INERT: Open = { filter() {}, go() {} };
 
 /** The flow's cells as read, with nothing to press. */
 export function flowCells(snapshot: Pick<ViewSnapshot, "briefing">): FleetCells | undefined {

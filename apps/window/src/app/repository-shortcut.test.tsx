@@ -5,7 +5,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
-import { selectionStore } from "../panels/selection.js";
 import { PINS_STORAGE_KEY, readPins } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
@@ -32,7 +31,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  selectionStore.getState().clear();
   watchStore.setState(previous);
   harness.restore();
   window.location.hash = "";
@@ -95,7 +93,7 @@ it("does nothing for a repository core did not read", async () => {
   expect(opened()).not.toHaveBeenCalled();
 });
 
-it("takes ⌘⇧G on a Mac, and leaves ⌘G, Ctrl+Shift+P and ⌘⇧S to theirs", async () => {
+it("takes ⌘⇧G on a Mac, and leaves ⌘G and Ctrl+Shift+P to theirs", async () => {
   await go({ kind: "service", id: "legal" });
   await press("g", { ctrlKey: true });
   expect(opened()).not.toHaveBeenCalled();

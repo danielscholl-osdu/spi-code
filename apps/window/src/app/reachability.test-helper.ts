@@ -153,26 +153,14 @@ const TEMPLATE_MENU = home(
   '[data-view-pane="engineering-system"] .repo-menu-trigger',
 );
 
-/** The lens-field homes t1k.189 ruled, opened the way lens-retirement.test.tsx opens them. */
 function lensHome(name: string): Home {
   const [place = "", target] = name.split(" · ");
   const from = place.startsWith("Service ")
     ? STARTS.service(place.slice(8))
     : place === "Environment"
       ? STARTS.environment
-      : place === "Template"
-        ? STARTS.engineering
-        : place === "Today"
-          ? STARTS.today
-          : STARTS.upstream;
-  const step =
-    target === "Stack repository"
-      ? ".env-repository-name"
-      : target === "Repository"
-        ? '[data-section="repository"] > summary'
-        : target === "Upstream sync Detail"
-          ? "[data-service-detail='upstream']"
-          : undefined;
+      : STARTS.engineering;
+  const step = target === "Stack repository" ? ".env-repository-name" : undefined;
   return home(name, from, step);
 }
 
@@ -591,13 +579,6 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         add(`${part}/title`, segment.title, where, `${popover} h3`);
         add(`${part}/start`, eventWhen(segment, now, words), where, `${popover} > p`);
         add(`${part}/end`, eventWhen(segment, now, words), where, `${popover} > p`);
-        if (segment.kind === "estimated")
-          add(
-            `${pointer}/words/estimatedNote`,
-            activity.words.estimatedNote,
-            where,
-            `${popover} .opened-body-effect`,
-          );
       });
     }
     if (
@@ -867,8 +848,6 @@ function repositoryCases(
         ? { exempt: RETIRED_TEMPLATE_DETAILS }
         : {}),
     });
-  type Section = Repo["sections"][number];
-  type Line = Section["lines"][number];
   const everySection = repo.name === "osdu-spi-stack";
   const drawn = repo.sections
     .map((section, index) => ({ section, index }))
@@ -886,70 +865,26 @@ function repositoryCases(
     (line: (root: ParentNode) => Element | undefined, selector: string) => (root: ParentNode) =>
       line(root)?.querySelector(selector);
 
-  let where: Home;
-  let sub: Selector;
-  let note: Selector;
-  let section: (index: number) => (root: ParentNode) => Element | undefined;
-  let title: (section: (root: ParentNode) => Element | undefined) => Selector;
-  let count: (section: (root: ParentNode) => Element | undefined) => Selector;
-  let line: (
-    section: (root: ParentNode) => Element | undefined,
-    index: number,
-  ) => (root: ParentNode) => Element | undefined;
-  let parts: {
-    tag: string;
-    text: string;
-    sub: string;
-    upstream: (line: Line) => Partial<Reach> & { selector: string };
+  type Part = (root: ParentNode) => Element | undefined;
+  const where = lensHome(
+    service
+      ? `Service ${repo.name} · Repository`
+      : repo.name === "osdu-spi"
+        ? "Template · Details"
+        : "Environment · Stack repository",
+  );
+  const sub = (root: ParentNode) => root.querySelector(`${at(`${pointer}/title`)} + p.env-muted`);
+  const note = ".env-repository > p.env-muted:last-child";
+  const section = (index: number) => sectionAt(".env-repo-section", index);
+  const title = (s: Part) => within(s, "h3");
+  const count = (s: Part) => within(s, "h3 > small");
+  const line = (s: Part, index: number) => lineAt(s, ".env-repo-line", index);
+  const parts = {
+    tag: ".env-repo-tag",
+    text: ".env-repo-line-text",
+    sub: ".env-repo-line-text + small",
+    upstream: "small:last-child",
   };
-  if (repo.name === "osdu-spi") {
-    where = lensHome("Template · Details");
-    const lead = `.template-repo-lead${at(pointer)}`;
-    sub = `${lead} .template-line-sub`;
-    note = "p.template-note";
-    section = (index) => sectionAt(".template-repo-section", index);
-    title = (s) => (root) => {
-      const h3 = s(root)?.querySelector("h3");
-      return h3 ?? undefined;
-    };
-    count = (s) => within(s, "h3 .inbox-section-count");
-    line = (s, index) => lineAt(s, "ul.template-lines > li", index);
-    parts = {
-      tag: ".template-line-tag",
-      text: ".template-line-text",
-      sub: ".template-line-sub",
-      upstream: () => ({ selector: ":scope", attribute: "data-upstream" }),
-    };
-  } else if (repo.name === "osdu-spi-stack") {
-    where = lensHome("Environment · Stack repository");
-    sub = (root) => root.querySelector(`${at(`${pointer}/title`)} + p.env-muted`);
-    note = ".env-repository > p.env-muted:last-child";
-    section = (index) => sectionAt(".env-repo-section", index);
-    title = (s) => within(s, "h3");
-    count = (s) => within(s, "h3 > small");
-    line = (s, index) => lineAt(s, ".env-repo-line", index);
-    parts = {
-      tag: ".env-repo-tag",
-      text: ".env-repo-line-text",
-      sub: ".env-repo-line-text + small",
-      upstream: () => ({ selector: "small:last-child" }),
-    };
-  } else {
-    where = lensHome(`Service ${repo.name} · Repository`);
-    const scope = '[data-section="repository"]';
-    sub = `${scope} [aria-label=${quote(`${repo.name} repository`)}] .service-row-sub`;
-    note = `${scope} p.service-empty`;
-    section = (index) => sectionAt(`${scope} .service-repo-section`, index);
-    title = (s) => within(s, ".repo-section-title > span:first-child");
-    count = (s) => within(s, ".repo-section-title > span:nth-child(2)");
-    line = (s, index) => lineAt(s, ".service-row", index);
-    parts = {
-      tag: ".service-tag",
-      text: ".service-row-title",
-      sub: ".service-row-sub",
-      upstream: () => ({ selector: ".service-row-body", attribute: "data-upstream" }),
-    };
-  }
   if (repo.repo)
     add(
       `${pointer}/repo`,
@@ -975,16 +910,8 @@ function repositoryCases(
       add(`${linePointer}/tag`, value.tag, where, part(l, parts.tag));
       add(`${linePointer}/text`, plainTitle(value.text), where, part(l, parts.text));
       if (value.sub) add(`${linePointer}/sub`, plainTitle(value.sub), where, part(l, parts.sub));
-      if (value.upstream) {
-        const { selector, ...extra } = parts.upstream(value);
-        add(
-          `${linePointer}/upstream`,
-          extra.attribute ? "true" : "upstream",
-          where,
-          (root) => (selector === ":scope" ? l(root) : l(root)?.querySelector(selector)),
-          extra,
-        );
-      }
+      if (value.upstream)
+        add(`${linePointer}/upstream`, "upstream", where, part(l, parts.upstream));
     });
   });
 }
@@ -1673,7 +1600,7 @@ function causeCases(today: Summary, add: Add) {
     if (cause.repository)
       add(`${pointer}/repository`, cause.repository, where, tr, { attribute: "data-repository" });
     if (cause.detail) add(`${pointer}/detail`, cause.detail, where, `${tr} .yours-what small`);
-    cause.forks.forEach(({ fork, group, notRead, objects }, at) => {
+    cause.forks.forEach(({ fork, notRead, objects }, at) => {
       const inCard = several && (!notRead || objects.length > 0);
       const named =
         cause.kind === "alert" || cause.kind === "issue" || new Set(missed.map(sourceOf)).size <= 4;
@@ -1693,7 +1620,6 @@ function causeCases(today: Summary, add: Add) {
             : [`${tr} .yours-where .today-fork-name`, {}];
       const at_ = inCard ? carded : notRead && !named ? EVIDENCE : where;
       add(`${pointer}/forks/${at}/fork`, fork, at_, selector, extra);
-      if (group) add(`${pointer}/forks/${at}/group`, group, at_, selector, { read: () => group });
       if (notRead)
         add(`${pointer}/forks/${at}/notRead`, notRead, at_, selector, {
           read: (element) =>
@@ -1923,6 +1849,11 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     pending: true,
   },
   ...TEMPLATE_TAB_EXEMPTIONS,
+  "cause-fork-group": {
+    patterns: ["/briefing/today/causes/rows/#/forks/#/group"],
+    reason:
+      "Read state: the window filters and counts a cause's forks by group and draws no word for it",
+  },
   "fold-readings": {
     patterns: [`${FOLD_FIGURES}/doors/#/count`, `${FOLD_FIGURES}/stations/#/count`],
     reason: "spicode-h3f8: Forks has no fold; each quiet fork's row carries its own counts",

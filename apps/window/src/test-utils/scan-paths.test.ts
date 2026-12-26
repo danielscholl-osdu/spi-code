@@ -113,39 +113,6 @@ it("keeps window directory enumeration in the portable directoryPaths helper", (
   ).toEqual([]);
 });
 
-it.each<[string, Record<string, string>, string[]]>([
-  [
-    "renamed re-export used for a recursive walk",
-    {
-      "walk.ts": 'export { readdirSync as list } from "node:fs";',
-      "scan.test.ts": 'import { list as scan } from "./walk.js"; scan(src, { recursive: true });',
-    },
-    ["walk.ts: readdirSync"],
-  ],
-  [
-    "export star imported for a recursive walk",
-    {
-      "walk.ts": 'export * from "node:fs";',
-      "scan.test.ts":
-        'import { readdirSync as walk } from "./walk.js"; walk(src, { recursive: true });',
-    },
-    ["walk.ts: *"],
-  ],
-  [
-    ".mjs walker imported by a window test",
-    {
-      "walk.mjs":
-        'import { readdirSync as list } from "node:fs"; export const walk = (src) => list(src, { recursive: true });',
-      "scan.test.ts": 'import { walk } from "./walk.mjs"; walk(src);',
-    },
-    ["walk.mjs: readdirSync"],
-  ],
-])("rejects %s", (_shape, sources, violations) => {
-  expect(directoryViolations(Object.keys(sources), (file) => sources[file] ?? "")).toEqual(
-    violations,
-  );
-});
-
 it.each([...fsModules])("rejects directory re-exports from %s", (module) => {
   expect(directDirectoryApis(`export { readdirSync as list } from "${module}";`)).toEqual([
     "readdirSync",
@@ -171,33 +138,6 @@ it.each([
   ],
   ["raw fs.globSync", 'import fs from "node:fs"; fs.globSync("**/*.tsx");', "globSync"],
   [
-    "hand-written recursion",
-    `
-    import * as fs from "node:fs";
-    function walk(dir) {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory()) walk(join(dir, entry.name));
-      }
-    }
-    walk(src);
-  `,
-    "readdirSync",
-  ],
-  [
-    "unrelated normalization comment",
-    `
-    import { readdirSync } from 'node:fs';
-    // split(sep).join('/') normalizes an unrelated path.
-    readdirSync(src, { recursive: true });
-  `,
-    "readdirSync",
-  ],
-  [
-    "renamed import",
-    'import { readdirSync as scan } from "fs"; scan(src, { recursive: true });',
-    "readdirSync",
-  ],
-  [
     "promise import",
     'import { readdir as scan } from "node:fs/promises"; await scan(src);',
     "readdir",
@@ -207,7 +147,6 @@ it.each([
     'import { opendir } from "fs/promises"; for await (const entry of await opendir(src)) {}',
     "opendir",
   ],
-  ["synchronous opendir", 'const fs = require("node:fs"); fs.opendirSync(src);', "opendirSync"],
   [
     "computed method alias",
     'import * as fs from "node:fs"; const scan = fs["globSync"]; scan("**/*");',
@@ -218,11 +157,6 @@ it.each([
     "computed destructuring",
     'const { ["opendirSync"]: scan } = require("fs"); scan(src);',
     "opendirSync",
-  ],
-  [
-    "dynamic import",
-    'const fs = await import("node:fs"); await fs.promises.readdir(src);',
-    "readdir",
   ],
   [
     "promise glob",

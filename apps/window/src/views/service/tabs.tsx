@@ -51,10 +51,6 @@ export type ServiceTab = {
   label: string;
   /** What is not fine on the tab, "1+" when at least that; null when it was not read. */
   count?: (props: Omit<TabProps, "row" | "focus" | "tab">) => number | string | null;
-  /** The count is what an earlier read held, as this sweep's read failed. */
-  held?: (props: Omit<TabProps, "row" | "focus" | "tab">) => boolean;
-  /** The count's tone, when what it counts waits on someone. */
-  tone?: (props: Omit<TabProps, "row" | "focus" | "tab">) => TabChip["tone"];
   /** Drawn in place of the count and the chips, in the bar and in Find. */
   figures?: (props: Omit<TabProps, "row" | "focus" | "tab">) => TabFigures;
   /** Drawn in place of the count. */

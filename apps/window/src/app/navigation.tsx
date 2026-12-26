@@ -209,19 +209,17 @@ function evidenceRoute(
   };
 }
 
-/** Old Evidence hashes that came from the Line return to Forks. */
 function parseEvidence(query: string): EvidenceRoute {
   const params = new URLSearchParams(query);
   const selection = SELECTION.exec(params.get("sel") ?? "");
   const open = OPEN.exec(params.get("open") ?? "");
   const about = SELECTION.exec(params.get("about") ?? "");
-  const fromLine = /^line(?:~.+)?$/.test(params.get("sheet") ?? "");
   return evidenceRoute(
-    fromLine ? FORKS : parseRoute(params.get("from") ?? ""),
+    parseRoute(params.get("from") ?? ""),
     selection?.[1] && selection[2]
       ? { kind: selection[1] as EvidenceSelection["kind"], id: selection[2] }
       : undefined,
-    !fromLine && open?.[1] && open[2] ? { kind: open[1], id: open[2] } : undefined,
+    open?.[1] && open[2] ? { kind: open[1], id: open[2] } : undefined,
     about?.[1] && about[2]
       ? { kind: about[1] as EvidenceSelection["kind"], id: about[2] }
       : undefined,
@@ -247,19 +245,17 @@ function releasesPart(part: string): Pick<TodayRoute, "section" | "month"> | und
 
 /**
  * `today[/<tab>[/<part>]]`: a station filters Overview or highlights a Forks column, Stack takes an
- * Environment range, and Releases a section or a release month. The retired Activity tab's hash
- * opens Overview, which now holds its sections.
+ * Environment range, and Releases a section or a release month.
  */
 function parseToday(parts: readonly string[]): Route | undefined {
   const [tab, part, ...rest] = parts;
   if (rest.length > 0) return undefined;
   if (tab === undefined) return { kind: "today" };
-  if (tab === "yours" || tab === "activity" || tab === "forks") {
+  if (tab === "yours" || tab === "forks") {
     if (part === undefined) return tab === "forks" ? { kind: "today", tab } : { kind: "today" };
-    return tab !== "activity" &&
-      (part === "main" ||
-        (DOOR_FILTERS as readonly string[]).includes(part) ||
-        TodayMemberStationSchema.safeParse(part).success)
+    return part === "main" ||
+      (DOOR_FILTERS as readonly string[]).includes(part) ||
+      TodayMemberStationSchema.safeParse(part).success
       ? { kind: "today", ...(tab === "forks" ? { tab } : {}), station: part as TodayFilter }
       : undefined;
   }

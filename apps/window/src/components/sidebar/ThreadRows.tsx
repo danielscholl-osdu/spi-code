@@ -19,7 +19,7 @@ import { openMenuFromKeyboard } from "./menu-key.js";
 import { showsFolded, type ThreadGroup, threadSub } from "./thread-groups.js";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui-sidebar.js";
 
-export function nextThread(threads: readonly ThreadSummary[], settledId: string): string | null {
+function nextThread(threads: readonly ThreadSummary[], settledId: string): string | null {
   return (
     threads.find(
       (thread) =>

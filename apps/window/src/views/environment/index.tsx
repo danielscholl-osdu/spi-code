@@ -29,7 +29,6 @@ import { LinkPill } from "../../components/kit/LinkPill.js";
 import { Place, type PlaceProps } from "../../components/place/Place.js";
 import { Popover } from "../../components/popover/Popover.js";
 import { RepositoryMenu, RepositoryMenuLine } from "../../components/repository/RepositoryMenu.js";
-import { repositoryLinePointer } from "../../panels/selection-rows.js";
 import { watchStore } from "../../store/watch.js";
 import { plainTitle } from "../../text.js";
 import { WhenText, whenText } from "../../time.js";
@@ -52,6 +51,9 @@ import {
 } from "./timeline.js";
 import "./environment.css";
 import { StackTable, stackRowIds, stackRowOf } from "./stack-work.js";
+
+const repositoryLinePointer = (repoIndex: number, sectionIndex: number, lineIndex: number) =>
+  `/briefing/repositories/rows/${repoIndex}/sections/${sectionIndex}/lines/${lineIndex}`;
 
 function LineReading({ line, upstream }: { line: RepoLine; upstream: string | undefined }) {
   return (

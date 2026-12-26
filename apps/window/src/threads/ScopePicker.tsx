@@ -19,7 +19,7 @@ import { askIn } from "./start.js";
 import { threadStore } from "./store.js";
 import "./threads.css";
 
-export interface ScopeRow {
+interface ScopeRow {
   id: string;
   label: string;
   icon: IconName;
@@ -29,7 +29,7 @@ export interface ScopeRow {
 }
 
 /** The scopes a thread can start in: All services, then in sidebar order Environment, Template, the pinned services and the others. */
-export function useScopeRows(): ScopeRow[] {
+function useScopeRows(): ScopeRow[] {
   const body = useStore(watchStore, (watch) => watch.snapshot?.body);
   const services = treeServices(body?.tree);
   const pinned = usePins().filter((pin) => services.includes(pin));

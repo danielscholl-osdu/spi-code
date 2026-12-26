@@ -7,11 +7,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { placeFreshCases } from "../../app/place-reachability.test-helper.js";
-import { selectionStore } from "../../panels/selection.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, installSpi } from "../../test-utils/harness.js";
 import Environment from "../../views/environment/index.js";
-import Security from "../../views/security/index.js";
+import { SecurityPane } from "../../views/security/pane/Pane.js";
 import Template from "../../views/template/index.js";
 import * as OpenedBodyView from "../opened-body/OpenedBody.js";
 import { FreshItems } from "./FreshItems.js";
@@ -27,13 +26,11 @@ beforeEach(() => {
   setOpenSelection(null);
   localStorage.clear();
   harness = installSpi();
-  selectionStore.getState().setOpen(false);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   watchStore.setState(previous, true);
-  selectionStore.getState().clear();
   setOpenSelection(null);
   harness.restore();
   vi.restoreAllMocks();
@@ -79,7 +76,6 @@ it.each(Object.keys(views) as (keyof typeof views)[])(
     await act(async () => target?.click());
     expect(openSelection()).toEqual({ kind: "fresh-item", id: extra.id });
     expect(container.querySelector(".place-fresh-body .opened-body")).not.toBeNull();
-    expect(selectionStore.getState().open).toBe(false);
 
     for (const fresh of [{ itemIds: [] }, undefined]) {
       const next = structuredClone(body);
@@ -102,7 +98,7 @@ it("draws no new-items list on Security, which shows the pane's rules", async ()
   row.fresh.itemIds = [extra.id];
   watchStore.setState({ snapshot: { cursor: body.cursor, body } });
   document.body.append(container);
-  await act(async () => root.render(<Security />));
+  await act(async () => root.render(<SecurityPane />));
   expect(container.querySelector(".security-pane")).not.toBeNull();
   expect(marked()).toEqual([]);
   expect(container.querySelector(".place-fresh-items")).toBeNull();
