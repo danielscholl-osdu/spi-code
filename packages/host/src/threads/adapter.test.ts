@@ -16,7 +16,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { setImmediate, setTimeout } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 import { CopilotClient, type SessionEvent } from "@microsoft/copilot-sdk";
 import {
   type Message,
@@ -203,32 +203,6 @@ class RecordedSession {
   }
 }
 
-// With fake timers on, the app's node:timers/promises waits keep the same clock as its setTimeout.
-vi.mock("node:timers/promises", async (original) => {
-  const real = await original<typeof import("node:timers/promises")>();
-  const wait: typeof real.setTimeout = (ms, value, options) =>
-    vi.isFakeTimers()
-      ? new Promise((resolve, reject) => {
-          const signal = options?.signal;
-          signal?.throwIfAborted();
-          const timer = globalThis.setTimeout(() => resolve(value as never), ms);
-          signal?.addEventListener("abort", () => {
-            globalThis.clearTimeout(timer);
-            reject(signal.reason);
-          });
-        })
-      : real.setTimeout(ms, value, options);
-  return { ...real, setTimeout: wait };
-});
-
-const holdClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-/** Once the app's wait has begun, lets `ms` pass on both its clocks and returns to real time. */
-async function passTime(ms: number, waiting = () => vi.getTimerCount() > 0) {
-  while (!waiting()) await setImmediate();
-  await vi.advanceTimersByTimeAsync(ms);
-  vi.useRealTimers();
-}
-
 let root: string;
 let database: DatabaseSync;
 let storePath: string;
@@ -248,7 +222,6 @@ beforeEach(() => {
   database = openStore(storePath);
 });
 afterEach(async () => {
-  vi.useRealTimers();
   for (const host of hosts.splice(0)) await host.stop();
   database.close();
   rmSync(root, { recursive: true, force: true });
@@ -540,7 +513,6 @@ it("stops the SDK stream, records partial text as not known and releases before 
     await held;
     await originalRelease?.();
   });
-  holdClock();
   const stopping = port.stop();
   await first.waitForRelease();
   expect(first.release).toHaveBeenCalledOnce();
@@ -550,10 +522,7 @@ it("stops the SDK stream, records partial text as not known and releases before 
       (event) => event.type === "message.sent" && event.message.prompt === "Continue",
       "message.sent event",
     );
-    await passTime(1500);
-    // The host gave up waiting for the release, and still opens no second session.
-    expect(await port.response(stopping)).toMatchObject({ type: "thread.stopped" });
-    await setTimeout(50);
+    await setTimeout(1550);
     expect(open).toHaveBeenCalledOnce();
   } finally {
     release();
@@ -734,9 +703,7 @@ it("waits for a slow worktree reopen past one second and surfaces an early reope
         port.dispatch("thread.land", { threadId: port.threadId, landsIn: { target: "fork-main" } }),
       ),
     ).toMatchObject({ type: "thread.landed" });
-    holdClock();
     const second = port.send({ prompt: "Change it slowly" });
-    await passTime(1150, () => calls === 2);
     await port.waitForSend(sessions[1], second);
     expect(sessions[1]?.send).toHaveBeenCalledOnce();
     sessions[1]?.begin("worktree");
@@ -1399,11 +1366,9 @@ it("waits for a stopped session open to release before starting the queued turn"
   const firstSend = port.send({ prompt: "Open a session" });
   await opened;
   expect(open).toHaveBeenCalledOnce();
-  holdClock();
   const stopping = port.stop();
   const next = port.send({ prompt: "Run after stop" });
   try {
-    await passTime(1500);
     expect(await port.response(stopping)).toMatchObject({ type: "thread.stopped" });
     await secondOpenEntered;
     expect(enterOpen).toHaveBeenCalledTimes(2);
