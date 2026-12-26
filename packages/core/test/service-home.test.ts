@@ -299,6 +299,19 @@ test.each([
   expect(versionBump(released, proposed)).toBe(expected);
 });
 
+test.each([
+  ["1.3.0", { next: "1.3.0", bump: "minor" }],
+  ["1.2.3", { next: undefined, bump: undefined }],
+])(
+  "a home released at 1.2.3 with %s proposed names a next version only when it moves",
+  (proposed, expected) => {
+    const versions = [{ service, released: "1.2.3", proposed }];
+    const { home } = project(handBuilt().facts, sweep, versions);
+    expect({ next: home.next, bump: home.bump }).toEqual(expected);
+    expect(home.released).toBe("1.2.3");
+  },
+);
+
 test("Integration names the held sync only when both sync PR identities are known", () => {
   const { facts, github } = handBuilt();
   github.prs = [

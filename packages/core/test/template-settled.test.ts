@@ -2295,7 +2295,7 @@ describe("a stopped rollout recovers forward", () => {
       forks: [SERVICE],
       status: { n: 1, word: "blocked" },
     });
-    agrees(found);
+    expect(agrees(found).forks).toEqual([SERVICE]);
     expect(found.kept?.[repoOf(SERVICE)]).toMatchObject({ where: "main", at: RED_AT });
   });
 
