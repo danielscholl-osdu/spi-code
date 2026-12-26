@@ -85,6 +85,8 @@ macOS, saves a representative JSONL trace alongside it. With Node 22 as
 the host an alternate Node 24 can be provided using
 `--mxc-node <node-executable>` for row 12.
 
+The probe no longer compares with SDK 1: row 10 is gone and row 11 checks only one live tool turn, because the SDK 1 migration helper and the 1.0.26 trace they read are not in the repository.
+
 Windows execution is pending spicode-v7yk.4. For the off-machine
 connection control, run `node scripts/sdk2-probe.mjs --outbound-listener <port>`
 on a second host and give the Windows probe
