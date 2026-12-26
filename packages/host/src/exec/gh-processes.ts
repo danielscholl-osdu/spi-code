@@ -27,7 +27,7 @@ export interface GhStart {
   /** What is left of the caller's limit. */
   timeoutMs: number;
   env: Record<string, string>;
-  options: { detached?: true; windowsHide?: true; cwd?: string };
+  options: { detached?: true; windowsHide?: true };
   /** Must be called at once, for only this gives the place back. Throws when the caller has given up. */
   spawn<C extends ChildProcess>(start: () => C): C;
 }
@@ -78,23 +78,11 @@ function reported<C extends ChildProcess>(child: C, mayBeEnded: boolean): C {
   return child;
 }
 
-/**
- * An update must be able to replace the install folder, so on Windows a gh that is left runs in
- * another. Windows looks for gh there before the PATH, so only an administrator may write to it,
- * and finds a relative PATH entry from there, so it moves only when there is none.
- */
-function outsideInstall(path = ""): { cwd?: string } {
-  const folder = process.env.SystemRoot ?? "";
-  const plain = [folder, ...path.split(";")].every((entry) => /^[A-Z]:[\\/]/i.test(entry));
-  return process.platform === "win32" && plain ? { cwd: folder } : {};
-}
-
 export async function admitTool(
   command: string,
   args: readonly string[],
   timeoutMs: number,
   signal?: AbortSignal,
-  path?: string,
 ): Promise<GhStart> {
   const ended = { leave: false, timeoutMs, env: {}, options: {} };
   if (!/^gh(\.exe)?$/i.test(basename(command))) return { ...ended, spawn: (start) => start() };
@@ -109,7 +97,7 @@ export async function admitTool(
     timeoutMs: Math.max(1, timeoutMs - (performance.now() - asked)),
     // With it off, gh writes nothing between getting a new sign-in and storing it.
     env: { GH_DEBUG: "" },
-    options: { detached: true, windowsHide: true, ...outsideInstall(path) },
+    options: { detached: true, windowsHide: true },
     spawn: <C extends ChildProcess>(start: () => C) => {
       let child: C | undefined;
       try {

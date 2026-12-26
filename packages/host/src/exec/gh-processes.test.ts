@@ -20,7 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ExecOptions } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ghAuthToken } from "../env/shell-environment.js";
-import { admitTool, GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
+import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog } from "./host-exec.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -145,7 +145,7 @@ it.each([
   });
   const [pid] = await gh.reach("exchanged");
   expect(JSON.parse(await readFile(join(gh.dir, `exchanged-${pid}`), "utf8"))).toEqual({
-    cwd: windows ? process.env.SystemRoot : process.cwd(),
+    cwd: process.cwd(),
     debug: "",
   });
   if (why === "its limit passes") await vi.advanceTimersByTimeAsync(5000);
@@ -444,35 +444,6 @@ it("finds gh through a relative PATH entry", async () => {
     expect(await gh.marked("stored")).toHaveLength(2);
   } finally {
     process.chdir(before);
-  }
-});
-
-it.each([
-  [String.raw`C:\tools`, true],
-  [String.raw`C:\Program Files\GitHub CLI\;d:/tools`, true],
-  [String.raw`C:\tools;bin`, false],
-  [String.raw`.;C:\tools`, false],
-  [String.raw`C:\tools;`, false],
-  [String.raw`C:\tools;C:bin`, false],
-  [String.raw`C:\tools;\bin`, false],
-  [String.raw`C:\tools;"C:\more"`, false],
-  [String.raw`C:\tools;'C:\more'`, false],
-  ["", false],
-  [undefined, false],
-])("with the PATH %j, a Windows read moves to the Windows folder: %s", async (path, moves) => {
-  const folder = String.raw`C:\Windows`;
-  vi.stubEnv("SystemRoot", folder);
-  const platform = vi.spyOn(process, "platform", "get");
-  try {
-    for (const [system, cwd] of [["win32", moves ? folder : undefined], ["darwin"]] as const) {
-      platform.mockReturnValue(system);
-      const tool = await admitTool("gh", ["api", "user"], 1000, undefined, path);
-      tool.spawn(() => new ChildProcess());
-      expect(tool.options.cwd).toBe(cwd);
-    }
-  } finally {
-    platform.mockRestore();
-    vi.unstubAllEnvs();
   }
 });
 

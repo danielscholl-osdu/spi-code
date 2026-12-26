@@ -172,7 +172,7 @@ async function commandOutput(
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
     throw new Error("Invalid command timeout.");
   }
-  const tool = await admitTool(command, args, timeoutMs, undefined, env.PATH);
+  const tool = await admitTool(command, args, timeoutMs);
   return new Promise((resolve, reject) => {
     const child = tool.spawn(() => {
       try {
