@@ -394,29 +394,36 @@ it("retains give-up across an in-progress reload and replays it on later reloads
   }
 });
 
-it("fails clearly for missing or stale dist and accepts a fresh build", () => {
-  const directory = mkdtempSync(join(tmpdir(), "spi-build-freshness-"));
-  const source = join(directory, "src", "module.ts");
-  const compiled = join(directory, "dist", "module.js");
-  const buildInfo = join(directory, "tsconfig.tsbuildinfo");
-  try {
-    mkdirSync(join(directory, "src"));
-    mkdirSync(join(directory, "dist"));
-    writeFileSync(source, "export const value = 1;");
-    utimesSync(source, 2000, 2000);
-    expect(() => assertFreshBuild(directory)).toThrow("Run pnpm exec tsc -b --force");
-    writeFileSync(compiled, "export const value = 1;");
-    utimesSync(compiled, 1000, 1000);
-    expect(() => assertFreshBuild(directory)).toThrow("Missing or stale build:");
-    writeFileSync(buildInfo, "{}");
-    utimesSync(buildInfo, 1000, 1000);
-    expect(() => assertFreshBuild(directory)).toThrow("Missing or stale build:");
-    utimesSync(buildInfo, 3000, 3000);
-    expect(() => assertFreshBuild(directory)).not.toThrow();
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
+it.each(["tsconfig.json", "tsconfig.build.json"])(
+  "fails clearly for missing or stale dist and accepts a fresh build (%s)",
+  (configName) => {
+    const directory = mkdtempSync(join(tmpdir(), "spi-build-freshness-"));
+    const source = join(directory, "src", "module.ts");
+    const compiled = join(directory, "dist", "module.js");
+    const buildInfo = join(directory, configName.replace(/\.json$/, ".tsbuildinfo"));
+    try {
+      mkdirSync(join(directory, "src"));
+      mkdirSync(join(directory, "dist"));
+      writeFileSync(join(directory, configName), "{}");
+      writeFileSync(source, "export const value = 1;");
+      utimesSync(source, 2000, 2000);
+      expect(() => assertFreshBuild(directory)).toThrow("Run pnpm exec tsc -b --force");
+      writeFileSync(compiled, "export const value = 1;");
+      utimesSync(compiled, 1000, 1000);
+      expect(() => assertFreshBuild(directory)).toThrow("Missing or stale build:");
+      writeFileSync(buildInfo, "{}");
+      utimesSync(buildInfo, 1000, 1000);
+      expect(() => assertFreshBuild(directory)).toThrow("Missing or stale build:");
+      utimesSync(buildInfo, 3000, 3000);
+      expect(() => assertFreshBuild(directory)).not.toThrow();
+      writeFileSync(source, "export const value = 2;");
+      utimesSync(source, 4000, 4000);
+      expect(() => assertFreshBuild(directory)).toThrow("Run pnpm exec tsc -b --force");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 function harness() {
   const clock = new Clock();

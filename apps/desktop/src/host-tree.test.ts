@@ -171,6 +171,30 @@ it.runIf(process.platform === "win32")(
   POWERSHELL_START_MS + 15_000,
 );
 
+it("runs the same capture on every retry", async () => {
+  let clock = 0;
+  const exec = vi.fn(async (_file: string, _args: readonly string[], _timeout: number) => {
+    clock += 400;
+    if (exec.mock.calls.length < 3)
+      throw Object.assign(new Error("Command failed"), { signal: "SIGTERM" });
+    return ok("20:134000000000000001\r\n");
+  });
+  await expect(
+    captureDescendants(10, {
+      platform: "win32",
+      exec,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    }),
+  ).resolves.toEqual([{ pid: 20, started: "134000000000000001" }]);
+  const [first, ...retries] = exec.mock.calls.map(([file, args]) => ({ file, args }));
+  expect(first?.args.at(-1)).toContain("CreationDate -ge $p.CreationDate");
+  expect(retries).toEqual([first, first]);
+  expect(exec.mock.calls.map(([, , timeout]) => timeout)).toEqual([3000, 2350, 1700]);
+});
+
 it("kills a command that outlives its time limit", async () => {
   await expect(
     execText(process.execPath, ["-e", "setTimeout(() => {}, 10_000)"], 300),

@@ -49,7 +49,12 @@ describe("ViewSnapshot areas and provenance", () => {
   });
 
   it("rejects a provenance path that does not resolve", () => {
-    for (const path of ["/areas/99", "/stations/01", "/briefing/nothing"]) {
+    for (const path of [
+      "/briefing/facts/99/figure",
+      "/areas/99",
+      "/stations/01",
+      "/briefing/nothing",
+    ]) {
       const provenance = [...snapshot.provenance, { path, areas: ["github"] }];
       expect(messages({ ...snapshot, provenance })).toContain(
         `Provenance path ${path} does not resolve`,
@@ -160,6 +165,7 @@ describe("window reading contract", () => {
   ];
   it("accepts computed content and absent optional due times and qualifiers", () => {
     expect(ViewSnapshotSchema.parse(populated)).toEqual(populated);
+    expect(ViewSnapshotSchema.parse(snapshot)).toEqual(snapshot);
     const withoutQualifier = structuredClone(populated);
     if (withoutQualifier.readings[0]?.content)
       delete withoutQualifier.readings[0].content.qualifier;

@@ -292,13 +292,18 @@ it("keeps every renderer limit when the start function builds a fake BrowserWind
   expect(electron.current?.shell.openExternal).toHaveBeenCalledExactlyOnceWith(url);
 });
 
-it.each(["darwin", "win32"] as const)(
-  "gives the packaged %s window a content width of at least 740 px",
-  async (platform) => {
+it.each([
+  ["darwin", true],
+  ["darwin", false],
+  ["win32", true],
+  ["win32", false],
+] as const)(
+  "gives the %s window a content width of at least 740 px, packaged: %s",
+  async (platform, packaged) => {
     const current = electron.current;
     if (!current) throw new Error("Missing Electron harness");
     vi.spyOn(process, "platform", "get").mockReturnValue(platform);
-    current.app.isPackaged = true;
+    current.app.isPackaged = packaged;
     Object.assign(current.app, { getAppPath: () => current.directory });
     const { createDesktop } = await import("./start.js");
     await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
