@@ -285,8 +285,27 @@ it("renders the exact fork-owned Dependabot directories before deciding on a re-
 });
 
 it("a change and its revert make no net synced change", () => {
-  const result = predictNextSync(input(["file"], () => {}));
-  expect(result.forks[0]?.state).toBe("nothing");
+  const added = { sha: "added", title: "ci: add a gate", url: "", at: "2026-12-10T05:00:00Z" };
+  const reverted = { ...added, sha: "reverted", title: "revert: ci: add a gate" };
+  const paths = [".github/workflows/gate.yml"];
+  const read = input(["file"]);
+  read.rows = [{ ...row("file"), behind: 2 }];
+  read.facts = {
+    ...read.facts,
+    compares: {
+      "file-marker": {
+        marker: "file-marker",
+        head: head.sha,
+        label: "main +2",
+        aheadBy: 2,
+        shas: [added.sha, reverted.sha],
+        changes: [added, reverted],
+        netPaths: [],
+      },
+    },
+    files: { [added.sha]: paths, [reverted.sha]: paths },
+  };
+  expect(predictNextSync(read).forks[0]).toMatchObject({ state: "nothing", opener: false });
 });
 
 it("in-flight and stale rows never count as openers", () => {

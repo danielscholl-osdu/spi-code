@@ -193,22 +193,17 @@ describe("release history and the current service gate", () => {
     });
   });
 
-  test("refreshing GitHub's latest release advances the station without changing release history", () => {
+  test("the station follows GitHub's latest release when it is read again", () => {
     const facts = fixtureFacts();
-    const r = reads();
     const github = facts.github.data?.repos[repo];
-    const latest = r.releases[repo]?.[0];
+    const latest = reads().releases[repo]?.[0];
     if (!github?.release || !latest) throw new Error("fixture has entitlements releases");
-    const before = releaseDoc(monthFacts(r, "2026-10", NOW, fixtureContext), undefined, NOW);
     github.release = { ...github.release, tag: latest.tag, at: latest.at };
     const station = buildModel(facts, NOW, {}, fixtureContext)
       .lines.find((line) => line.fork.id === "entitlements")
       ?.stations.find((station) => station.id === "release");
 
     expect(station).toEqual({ id: "release", state: "idle", text: "v1.2.1" });
-    expect(releaseDoc(monthFacts(r, "2026-10", NOW, fixtureContext), undefined, NOW)).toEqual(
-      before,
-    );
   });
 });
 

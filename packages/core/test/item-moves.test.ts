@@ -136,10 +136,22 @@ describe("the 16 Nov sweep", () => {
   });
 
   test("every evidence link carries the kind its URL names", () => {
-    expect(items.flatMap((i) => i.evidence).filter((l) => l.kind !== linkKind(l.url))).toEqual([]);
-    expect(new Set(items.flatMap((i) => i.evidence.map((l) => l.kind)))).toEqual(
-      new Set(["issue", "run", "commit", "compare", "job", "pr", "other", "deploy"]),
-    );
+    const shape = (url: string) =>
+      url
+        .replace(/^https:\/\/github\.com\/Azure\/osdu-spi[a-z-]*/, "")
+        .replace(/[0-9a-f]{40}/g, "SHA")
+        .replace(/\d+/g, "N");
+    const drawn = items.flatMap((i) => i.evidence).map((l) => `${l.kind} ${shape(l.url)}`);
+    expect([...new Set(drawn)].sort()).toEqual([
+      "commit /commit/SHA",
+      "compare /compare/SHA...SHA",
+      "deploy /deployments",
+      "issue /issues/N",
+      "job /actions/runs/N/job/N",
+      "other ",
+      "pr /pull/N",
+      "run /actions/runs/N",
+    ]);
   });
 });
 

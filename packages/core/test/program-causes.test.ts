@@ -12,6 +12,7 @@ import type { Facts, IssueFact, PrFact } from "../src/facts";
 import { type Failure, prFailures } from "../src/model/attribution";
 import { buildModel } from "../src/model/index";
 import { templatePrGate } from "../src/model/queue";
+import { releaseQueue } from "../src/readings/releases";
 import type { SweepReads } from "../src/sweep/index";
 import { withProgramReads } from "./harness";
 import {
@@ -92,6 +93,8 @@ type GateCase = {
   row: string;
   expected: Gate;
   queued: boolean;
+  /** Queued, but someone else's move, so it stays in Backlog. */
+  later?: true;
   edit: (facts: Facts, pr: PrFact) => void;
 };
 
@@ -163,6 +166,7 @@ const gateCases: GateCase[] = [
     row: "R7",
     expected: { state: "approved", text: "Approved" },
     queued: true,
+    later: true,
     edit: (facts, pr) => failedCheck(facts, pr, "policy"),
   },
   {
@@ -185,6 +189,7 @@ const gateCases: GateCase[] = [
     row: "R10",
     expected: { state: "changes-requested", text: "Changes requested" },
     queued: true,
+    later: true,
     edit: (_facts, pr) => {
       pr.reviewDecision = "CHANGES_REQUESTED";
       pr.mergeState = "BLOCKED";
@@ -194,6 +199,7 @@ const gateCases: GateCase[] = [
     row: "R11",
     expected: { state: "running", text: "Checks running" },
     queued: true,
+    later: true,
     edit: (facts, pr) => {
       failedCheck(facts, pr, "red");
       const [old] = pr.checks;
@@ -278,7 +284,7 @@ describe("the agreed program PR gate table", () => {
 
   test.each(gateCases)(
     "$row is projected on Backlog and every action path",
-    ({ row, expected, queued, edit }) => {
+    ({ row, expected, queued, later, edit }) => {
       const facts = facts1208([release309()]);
       const pr = facts.github.data?.repos[TEMPLATE_REPO]?.prs[0];
       if (!pr) throw new Error("The template PR fixture is present");
@@ -291,19 +297,20 @@ describe("the agreed program PR gate table", () => {
       const projected = project(facts);
       const ownBacklog = projected.causes.rows.find(({ id }) => id === `release:${TEMPLATE_REPO}`)
         ?.forks[0]?.objects[0]?.gate;
-      if (!queued) expect(ownBacklog, `${row} Template Backlog`).toEqual(expected);
-      else if (ownBacklog) expect(ownBacklog, `${row} Template Backlog`).toEqual(expected);
       const line = holding(projected.lines, pr.url);
+      const drawn = { backlog: ownBacklog, today: line?.members[0]?.gate };
+      expect(drawn, `${row} is on one of the two, with its gate`).toEqual(
+        queued && !later
+          ? { backlog: undefined, today: expected }
+          : { backlog: expected, today: undefined },
+      );
       const action = projected.model.queue.items.find(
         ({ id }) => id === `template-pr:${pr.number}`,
       );
       if (queued) {
         expect(action?.gate, `${row} template action`).toEqual(expected);
-        if (line)
-          expect(line.members[0]?.gate, `${row} projected template action`).toEqual(expected);
       } else {
         expect(action, `${row} has no template action item`).toBeUndefined();
-        expect(line, `${row} has no template action row`).toBeUndefined();
       }
 
       const backlogPr = {
@@ -566,9 +573,10 @@ describe("program repositories' own Backlog rows on 8 Dec", () => {
       const after = project(
         facts1208([...recorded.prs.filter(({ repo }) => repo !== TEMPLATE_REPO), release]),
       );
-      const stackBefore = before.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
-      const stackAfter = after.causes.rows.find(({ id }) => id === `release:${STACK_REPO}`);
-      expect(stackAfter).toEqual(stackBefore);
+      const forksBefore = before.causes.rows.find(({ id }) => id === "release");
+      const forksAfter = after.causes.rows.find(({ id }) => id === "release");
+      expect(forksBefore?.forks.length).toBeGreaterThan(0);
+      expect(forksAfter).toEqual(forksBefore);
     });
 
     test("an own red check moves #309 to Blocked", () => {
@@ -1057,18 +1065,22 @@ describe("a program repository's labels and checks not read whole", () => {
     if (!release) throw new Error("8 Dec has #529");
     const approved = { ...clone(release), reviewDecision: "APPROVED" };
     const read = (prs: PrFact[]) => {
-      const projected = project(facts1208(prs));
+      const facts = facts1208(prs);
+      const projected = project(facts);
       return {
-        ready: counts(projected.canWait, "ready")?.urls.filter((url) => url.includes(STACK_REPO)),
+        waits: releaseQueue(facts, context, { nameReady: true }).readyLine,
         rung: projected.model.queue.items.find(({ id }) => id === `stack-release:${release.number}`)
           ?.rung,
         line: holding(projected.lines, release.url)?.id,
       };
     };
-    expect(read([approved])).toMatchObject({ ready: [], rung: 1 });
+    expect(read([approved])).toMatchObject({
+      waits: expect.stringContaining("osdu-spi-stack #529 ready to merge, 12 wait for review"),
+      rung: 1,
+    });
     expect(read([approved]).line).toBeDefined();
     expect(read([{ ...approved, checksCut: true }])).toEqual({
-      ready: [],
+      waits: "13 release PRs open: 12 wait for review, 1 waits on checks, none failing",
       rung: 1,
       line: `waiting:stack-release:${release.number}`,
     });

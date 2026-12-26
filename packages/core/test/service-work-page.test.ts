@@ -955,7 +955,7 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       ],
     ],
     [
-      "a list that proves none",
+      "a list that says no bound, its rows all dated",
       [
         times(100, (n) => closedPr(1000 + n, ago(1))),
         lists({ pastPrs: { wholeSince: undefined } }),
@@ -963,6 +963,20 @@ describe("Activity counts what is proved to have finished in fourteen days", () 
       [
         "0+ blocked, 0+ to do, 0 open",
         "Activity 23h △ file's older merged pull requests",
+        "  activity:other | 100+ closed",
+        "    100 rows",
+      ],
+    ],
+    [
+      "a list that proves none, one of its rows undated",
+      [
+        times(99, (n) => closedPr(1000 + n, ago(1))),
+        done(1099, { closedAt: ago(1) }),
+        lists({ pastPrs: { wholeSince: undefined } }),
+      ],
+      [
+        "0+ blocked, 0+ to do, 0 open",
+        "Activity △ file's older merged pull requests",
         "  activity:other | 100+ closed",
         "    100 rows",
       ],

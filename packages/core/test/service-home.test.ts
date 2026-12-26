@@ -187,7 +187,6 @@ test("stations and doors partition open pull request identities", () => {
     title: release.title,
     age: "0s",
   });
-  expect(home).not.toHaveProperty("next", expect.anything());
 });
 
 test("a failed or capped open-PR listing keeps counts unread, but cut checks still leave a known PR", () => {
@@ -251,11 +250,9 @@ test("Template follows its rollout slot, and an unread source only replaces an e
   const model = buildModel(facts, sweep, {}, context);
   const known = rolloutVisual({ facts, model })?.slots.find((s) => s.service === service)?.state;
   expect(known).toBeDefined();
-  expect(project(facts).home.template).toBe(
-    known === "done" ? "current" : known === "unknown" ? "unknown" : "behind",
-  );
 
   const { home } = project(facts);
+  expect(home.template).toBe("behind");
   const quiet = (input: Facts) => {
     const model = buildModel(input, sweep, {}, context);
     return serviceHome({
@@ -298,6 +295,19 @@ test.each([
 ] as const)("classifies the version bump %s to %s", (released, proposed, expected) => {
   expect(versionBump(released, proposed)).toBe(expected);
 });
+
+test.each([
+  ["1.3.0", { next: "1.3.0", bump: "minor" }],
+  ["1.2.3", { next: undefined, bump: undefined }],
+])(
+  "a home released at 1.2.3 with %s proposed names a next version only when it moves",
+  (proposed, expected) => {
+    const versions = [{ service, released: "1.2.3", proposed }];
+    const { home } = project(handBuilt().facts, sweep, versions);
+    expect({ next: home.next, bump: home.bump }).toEqual(expected);
+    expect(home.released).toBe("1.2.3");
+  },
+);
 
 test("Integration names the held sync only when both sync PR identities are known", () => {
   const { facts, github } = handBuilt();

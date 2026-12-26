@@ -4,7 +4,7 @@
 import { describe, expect, test } from "vitest";
 import { readItem } from "../src/brief/index";
 import { buildModel } from "../src/model/index";
-import { CLASS_VERB, itemClass, nextActor, nextText, verbOf } from "../src/model/next";
+import { itemClass, nextActor, nextText, verbOf } from "../src/model/next";
 import type { QueueItem } from "../src/model/queue";
 import { fixtureContext } from "./briefing-setup";
 import { FIXTURE_NOW, fixtureFacts } from "./harness";
@@ -25,18 +25,6 @@ function item(over: Partial<QueueItem>): QueueItem {
 }
 
 describe("the class table", () => {
-  test("each failure class has its verb", () => {
-    expect(CLASS_VERB).toMatchObject({
-      HALT: "Classify entry",
-      TOOLCHAIN: "Absorb toolchain",
-      BUILD: "Investigate",
-      TEST: "Investigate",
-      ENV: "Re-run lanes",
-      ACCESS: "Open run, Open PR",
-      CONFLICT: "Investigate, then Dispatch cascade",
-    });
-  });
-
   test("one row of each class names its verb and a Next line that says how", () => {
     const rows: [Partial<QueueItem>, string, string, RegExp][] = [
       [
