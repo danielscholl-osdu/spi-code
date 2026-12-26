@@ -1492,6 +1492,23 @@ describe("the compiles a session writes after its proof", () => {
       await delay(200);
       return fs.stat(path);
     }) as typeof stat);
+    const started: number[] = [];
+    vi.mocked(readFile).mockImplementation(((path: string, options: never) => {
+      started.push(performance.now());
+      return fs.readFile(path, options);
+    }) as typeof readFile);
+    const deadline = performance.now() + 100;
+    await checkWindowsTurnCompiles(proven, deadline).catch((error: unknown) => {
+      expect(error).toBeInstanceOf(WindowsCompileDeadline);
+    });
+    await delay(300);
+    expect(started.every((at) => at < deadline)).toBe(true);
+  });
+
+  it("starts no compile read after the deadline when listing the folder is slow", async () => {
+    const proven = await baseline();
+    await write("turn.json", turns.turn);
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
     vi.mocked(readdir).mockImplementation((async (path: string) => {
       await delay(200);
       return fs.readdir(path);
