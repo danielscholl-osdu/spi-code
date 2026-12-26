@@ -446,6 +446,7 @@ export class ScopeWorkspaces {
     const named = slug ? [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`] : [];
     let error = "No branch name is free.";
     for (const branch of [...named, own, `${own}-${randomUUID().slice(0, 8)}`]) {
+      throwIfStopped(signal);
       const held = db
         .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
         .get(repository, branch);
@@ -471,6 +472,7 @@ export class ScopeWorkspaces {
     if (holder) throw new Error(holder);
     const worktree = recorded.find((entry) => entry.branch === branch);
     if (worktree) throw new Error(`Branch ${branch} is already checked out in ${worktree.path}.`);
+    throwIfStopped(signal);
     const existing = await this.git.resolveRef({ clone }, `refs/heads/${branch}`);
     if (noSuchRef(existing)) {
       throwIfStopped(signal);

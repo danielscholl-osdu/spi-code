@@ -421,6 +421,18 @@ describe("a stopped branch start", () => {
     });
     return { held, release: () => release() };
   };
+  const request = {
+    target: "request" as const,
+    forge: "github" as const,
+    repository: scope.origin.repo,
+    requestNumber: 42,
+    branch: "contributor/port-42",
+    head: "",
+  };
+  const offerRequest = async () => {
+    request.head = await fixtureGit(seed, "rev-parse", "HEAD");
+    await fixtureGit(seed, "push", origin, "HEAD:refs/pull/42/head");
+  };
 
   beforeEach(async () => {
     await writeFile(join(seed, ".gitattributes"), "crlf.txt text eol=crlf\n");
@@ -685,7 +697,11 @@ describe("a stopped branch start", () => {
     expect(await fixtureGit(folder("t1"), "rev-parse", "HEAD")).toBe(head);
   }, 60_000);
 
-  it.each<[string, "createBranch" | "addBranchWorktree" | "head", boolean]>([
+  it.each<
+    [string, "worktrees" | "createBranch" | "addBranchWorktree" | "head", boolean, "request"?]
+  >([
+    ["the worktrees are listed", "worktrees", true],
+    ["the worktrees are listed for a request", "worktrees", true, "request"],
     ["a branch is made", "createBranch", true],
     ["a branch name fails", "createBranch", false],
     ["a worktree is added", "addBranchWorktree", true],
@@ -693,10 +709,12 @@ describe("a stopped branch start", () => {
     ["its commit is read", "head", true],
   ])(
     "stops at once while %s, and undoes it before the next thread starts",
-    async (_label, step, works) => {
-      const calls = (["createBranch", "addBranchWorktree"] as const).map((name) =>
+    async (_label, step, works, target) => {
+      if (target) await offerRequest();
+      const calls = (["resolveRef", "createBranch", "addBranchWorktree"] as const).map((name) =>
         vi.spyOn(git, name),
       );
+      const counts = () => calls.map((call) => call.mock.calls.length);
       const [reached, end] = [gate(), gate()];
       const run = git[step].bind(git) as (...args: unknown[]) => Promise<ExecResult<never>>;
       vi.spyOn(git, step).mockImplementationOnce(async (...args: unknown[]) => {
@@ -717,25 +735,26 @@ describe("a stopped branch start", () => {
         return dropped;
       });
       try {
-        const stopped = land("t1", stop.signal);
+        const stopped = target
+          ? service.land(db, scope, "t1", request, { signal: stop.signal })
+          : land("t1", stop.signal);
         await reached.held;
-        const next = service.land(
-          db,
-          scope,
-          "t2",
-          { target: "fork-main" },
-          { name, onPrepare: ({ phase }) => log.push(phase) },
-        );
+        let ran: number[] | undefined;
+        const onPrepare = ({ phase }: { phase: string }) => {
+          ran ??= counts();
+          log.push(phase);
+        };
+        const next = service.land(db, scope, "t2", { target: "fork-main" }, { name, onPrepare });
         stop.abort();
         expect(await stopped).toEqual({ ok: false, error: "Command aborted." });
         expect(log).toEqual([]);
-        const begun = calls.map((call) => call.mock.calls.length);
+        const begun = counts();
         end.release();
         expect(await next).toMatchObject({ ok: true, landsIn: { branch } });
-        const undone = step === "createBranch" && !works ? [] : ["undone"];
-        expect(log).toEqual([...undone, "started", "finished"]);
-        // The next thread's own branch and worktree, and nothing more for the stopped one.
-        expect(calls.map((call) => call.mock.calls.length)).toEqual(begun.map((n) => n + 1));
+        const made = step !== "worktrees" && (step !== "createBranch" || works);
+        expect(log).toEqual([...(made ? ["undone"] : []), "started", "finished"]);
+        // Nothing but its undo ran for the stopped thread before the next one started.
+        expect(ran).toEqual(begun);
         expect(kept).not.toHaveBeenCalled();
       } finally {
         end.release();
@@ -886,18 +905,7 @@ describe("a stopped branch start", () => {
   }, 60_000);
 
   describe("on a request's own branch", () => {
-    const request = {
-      target: "request" as const,
-      forge: "github" as const,
-      repository: scope.origin.repo,
-      requestNumber: 42,
-      branch: "contributor/port-42",
-      head: "",
-    };
-    beforeEach(async () => {
-      request.head = await fixtureGit(seed, "rev-parse", "HEAD");
-      await fixtureGit(seed, "push", origin, "HEAD:refs/pull/42/head");
-    });
+    beforeEach(offerRequest);
 
     it.each([
       ["keeps the branch that was there", true],
