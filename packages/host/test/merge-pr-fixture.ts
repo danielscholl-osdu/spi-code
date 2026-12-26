@@ -605,13 +605,13 @@ export async function mergeReadySweep(exec: Exec) {
   return { ...sweep, reads: proved, actionEvidence: { ...source, reads: proved } };
 }
 
-/** Notes each command the host runs. It names the forge folder and can cancel every one of them. */
+/** Notes each command the host runs, which must come with the forge folder and some cancel signal. */
 function hostExec(exec: Exec): Exec {
   const note = (args: string[], opts: ExecOptions = {}) => {
     world.hostCalls.push({ args, opts });
     if (opts.cwd !== world.forge)
       world.faults.push(`${args.join(" ")}: ran in ${opts.cwd ?? "no named folder"}`);
-    if (!opts.signal) world.faults.push(`${args.join(" ")}: cannot be cancelled`);
+    if (!opts.signal) world.faults.push(`${args.join(" ")}: came without a cancel signal`);
   };
   return {
     runText(cmd, args, opts) {

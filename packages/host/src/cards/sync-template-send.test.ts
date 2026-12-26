@@ -1122,7 +1122,8 @@ function sweepService(
   });
 }
 
-it("admits against the saved Watch sweep through the thread host", async () => {
+/** The card's own thread host, over a store whose sweeps read the given lanes. */
+function openWired(lanesOverride: number, status: string) {
   const { context, facts, reads, runs } = syncTemplateFixture();
   const ctx = {
     ...context,
@@ -1130,11 +1131,11 @@ it("admits against the saved Watch sweep through the thread host", async () => {
       context.fleet.services.filter((service) => service.repo === repo),
       context.stackRepo,
     ),
-    paths: { ...context.paths, lanesOverride: 1 },
+    paths: { ...context.paths, lanesOverride },
   };
   const run = runs.template[0];
   if (!run) throw new Error("Missing captured template run");
-  runs.template = [{ ...run, status: "in_progress" }];
+  runs.template = [{ ...run, status }];
   const db = openStore(database);
   dispose = async () => db.close();
   const exec = fakeExec();
@@ -1169,6 +1170,11 @@ it("admits against the saved Watch sweep through the thread host", async () => {
     await host.stop();
     db.close();
   };
+  return { host, sweep };
+}
+
+it("admits against the saved Watch sweep through the thread host", async () => {
+  const { host, sweep } = openWired(1, "in_progress");
   const { input } = offerCard(host.engine, host.cards, second);
   expect(await host.decideCard(input)).toMatchObject({
     decided: true,
@@ -1183,6 +1189,27 @@ it("admits against the saved Watch sweep through the thread host", async () => {
   expect(host.cards.listIntents()).toEqual([]);
   expect(sends()).toEqual([]);
   expect(calls().every(({ cwd }) => cwd === forge)).toBe(true);
+});
+
+it("sends no dispatch once the host is stopping, however late the stop comes", async () => {
+  const { host, sweep } = openWired(2, "completed");
+  const { input } = offerCard(host.engine, host.cards);
+  expect(await sweep.start()).toBe(true);
+  let stopping: Promise<void> | undefined;
+  beforeCommand = ([command]) => {
+    // Not awaited here: stopping waits for the approval that is asking for this command.
+    if (command === "workflow") stopping = host.stop();
+  };
+  const result = await host.decideCard(input);
+  expect(stopping).toBeDefined();
+  await stopping;
+  expect(sends()).toEqual([]);
+  expect(result).toMatchObject({
+    card: { state: "unknown", outcome: { reason: "dispatch acceptance not confirmed" } },
+  });
+  expect(host.cards.listIntents()).toMatchObject([
+    { closedAs: null, charged: true, intent: { receipt: { exitCode: null } } },
+  ]);
 });
 
 it("omits an acknowledged dispatch after its lane charge is released", async () => {

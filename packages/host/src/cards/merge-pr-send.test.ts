@@ -624,6 +624,26 @@ it("records GitHub's refusal when the head moves between approval and send", asy
   expect(sends()).toEqual([mergeArgv]);
 });
 
+it("sends no merge once the host is stopping, however late the stop comes", async () => {
+  world.saved = await validSweep();
+  const { host, threadId, raise } = open();
+  const id = cardId(await raise());
+  let stopping: Promise<void> | undefined;
+  world.beforeCommand = ([command]) => {
+    // Not awaited here: stopping waits for the approval that is asking for this command.
+    if (command === "pr") stopping = host.stop();
+  };
+  const result = await host.decideCard({ threadId, cardId: id, decision: "approve" });
+  expect(stopping).toBeDefined();
+  await stopping;
+  expect(sends()).toEqual([]);
+  // Nothing proves the merge was not sent, so the card and its lane stay open for the next sweep.
+  expect(result).toMatchObject({ card: { state: "executing" } });
+  expect(host.cards.listIntents()).toMatchObject([
+    { closedAs: null, charged: true, intent: { receipt: { exitCode: null } } },
+  ]);
+});
+
 it.skipIf(process.platform === "win32")(
   "records a killed merge's observed send end without treating it as an acknowledgment",
   async () => {
