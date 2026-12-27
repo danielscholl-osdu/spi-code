@@ -61,6 +61,8 @@ const PORTS = /^(?:forge\.ts|sweep\/sweeper\.ts|exec\/.*)$/;
 
 const sites = new Set<string>();
 const refused = new Set<string>();
+/** The forges core read through, each over the stand-in it was given. */
+const forges = new Set<Gh | Glab>();
 
 function reached() {
   const frame = (new Error().stack ?? "")
@@ -210,11 +212,11 @@ const ANSWERS: [RegExp, unknown][] = [
 ];
 
 /** Classifies every call before a stand-in answers it: each one core is given goes through this. */
-const checked = (answers: Exec, into = refused): Exec => {
+const checked = (answers: Exec): Exec => {
   const check = (cmd: string, args: string[]) => {
     reached();
     const call = classify(cmd, args);
-    if ("refused" in call) into.add(`${call.refused}: ${call.detail}`);
+    if ("refused" in call) refused.add(`${call.refused}: ${call.detail}`);
   };
   return {
     runText: (cmd, args, options) => {
@@ -251,8 +253,9 @@ beforeAll(() => {
     for (const name of names) {
       const methods = of as unknown as Record<string, (...args: unknown[]) => unknown>;
       const send = methods[name] as (...args: unknown[]) => unknown;
-      vi.spyOn(methods, name).mockImplementation(function (this: unknown, ...args: unknown[]) {
+      vi.spyOn(methods, name).mockImplementation(function (this: Gh | Glab, ...args: unknown[]) {
         reached();
+        forges.add(this);
         return send.apply(this, args);
       });
     }
@@ -443,17 +446,17 @@ test("every read core's sweep sends is on the allowlist", async () => {
 
   expect([...refused]).toEqual([]);
   expect(sweptSites().filter((site) => !sites.has(site))).toEqual([]);
-});
 
-test.each(["runText", "runJSON"] as const)(
-  "a stand-in's %s refuses an unlisted read",
-  async (run) => {
-    const into = new Set<string>();
-    const answers = {
-      runText: async () => ({ ok: true, data: "" }),
-      runJSON: async () => ({ ok: true, data: {} }),
-    } as unknown as Exec;
-    await checked(answers, into)[run]("gh", ["api", "repos/acme/widgets/hooks"]);
-    expect([...into]).toEqual(["unrecognized command: gh api repos/acme/widgets/hooks"]);
-  },
-);
+  const unlisted = [...forges].flatMap((forge, i) => {
+    const [json, text] = [`repos/acme/widgets/hooks/${i}`, `repos/acme/widgets/keys/${i}`];
+    return forge instanceof Gh
+      ? [
+          { path: json, read: forge.rest(json) },
+          { path: text, read: forge.text(text) },
+        ]
+      : [{ path: json, read: forge.rest(json) }];
+  });
+  await Promise.allSettled(unlisted.map(({ read }) => read));
+  const caught = [...refused].map((call) => call.split(" ").at(-1));
+  expect(caught.sort()).toEqual(unlisted.map(({ path }) => path).sort());
+});

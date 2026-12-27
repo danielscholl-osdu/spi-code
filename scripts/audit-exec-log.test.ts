@@ -669,19 +669,12 @@ describe("call shapes", () => {
       ["api", "graphql", "-f", `query=${document}`],
     ].map((args) => callTargets("gh", args) !== undefined);
   };
-  test.each([
-    "v1.0.0",
-    "release/v1.0.0",
-    "v1.0.0+build.2",
-    "a/b/c@1",
-    "v1(2)!",
-    "größe-1",
-    'v"1',
-    "v{1}",
-    "v1&x=2",
-  ])("reads the valid tag %s", (tag) => {
-    expect(readsOf(tag)).toEqual([true, true, true]);
-  });
+  test.each(["v1.0.0", "release/v1.0.0", "v1.0.0+build.2", "a/b/c-1_x"])(
+    "reads the valid tag %s",
+    (tag) => {
+      expect(readsOf(tag)).toEqual([true, true, true]);
+    },
+  );
   test.each([
     "..",
     "a..b",
@@ -695,10 +688,18 @@ describe("call shapes", () => {
     "a.",
     "a.lock",
     "a.lock/b",
+    "-v1",
+    "--method=POST",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell placeholder, sent as it is
+    "${HOME}",
+    "$(echo)",
+    "{{.Tag}}",
+    "{owner}/a",
     "a@{1}",
     "a b",
     "a\tb",
     "a?per_page=1",
+    "a&b=c",
     "a#b",
     "%2e%2e/a",
     "a~1",
@@ -707,15 +708,17 @@ describe("call shapes", () => {
     "a*",
     "a[1]",
     "a\\b",
-    "{owner}/a",
-  ])("refuses the tag %j in a path and a document", (tag) => {
-    const [path, , document] = readsOf(tag);
-    expect([path, document]).toEqual([false, false]);
+    'a"b',
+  ])("refuses the tag %j everywhere", (tag) => {
+    expect(readsOf(tag)).toEqual([false, false, false]);
   });
-  test.each(["..", "a%2F..%2Fb", "%2E%2E", "a?b", "a/b"])("refuses the tree of %s", (ref) => {
-    const path = `repos/acme/widgets/git/trees/${ref}?recursive=1`;
-    expect(callTargets("gh", ["api", path, "--jq", jqOf("tree")])).toBeUndefined();
-  });
+  test.each(["%2E%2E", "%2D-method", "a?b", "a/b", "a%252Fb", "a%", "%FF"])(
+    "refuses the tree of %s",
+    (ref) => {
+      const path = `repos/acme/widgets/git/trees/${ref}?recursive=1`;
+      expect(callTargets("gh", ["api", path, "--jq", jqOf("tree")])).toBeUndefined();
+    },
+  );
 
   const local = join(import.meta.dirname, "..", "fixtures", "exec", "local");
   const recorded = existsSync(local)

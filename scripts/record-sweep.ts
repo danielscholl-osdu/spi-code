@@ -567,10 +567,9 @@ function loginOnly(stdout: string): string {
 function cleaned(
   runner: ExecRunner,
   secrets: Record<string, string>,
-  scrubbed: { emails: Set<ExecOutput>; jwts: Set<ExecOutput> },
+  scrubbed: { emails: Set<object>; jwts: Set<object> },
 ): ExecRunner {
   return async (cmd, args, { onOutput: _streamed, ...opts }) => {
-    const output = await runner(cmd, args, opts);
     const only = args.includes("--include")
       ? signinHeaders
       : args.join(" ") === "api user"
@@ -580,16 +579,21 @@ function cleaned(
       const safe = redact(text, secrets);
       const emails = scrubEmails(safe);
       const jwts = scrubJwts(emails);
-      if (emails !== safe) scrubbed.emails.add(output);
-      if (jwts !== emails) scrubbed.jwts.add(output);
+      if (emails !== safe) scrubbed.emails.add(args);
+      if (jwts !== emails) scrubbed.jwts.add(args);
       return jwts;
     };
-    return {
-      ...output,
-      stdout: clean(only(output.stdout)),
-      stderr: clean(output.stderr),
-      ...(output.error === undefined ? {} : { error: clean(output.error) }),
-    };
+    try {
+      const output = await runner(cmd, args, opts);
+      return {
+        ...output,
+        stdout: clean(only(output.stdout)),
+        stderr: clean(output.stderr),
+        ...(output.error === undefined ? {} : { error: clean(output.error) }),
+      };
+    } catch (failure) {
+      throw new Error(clean(failure instanceof Error ? failure.message : String(failure)));
+    }
   };
 }
 
@@ -628,7 +632,7 @@ export async function recordSweep(options: RecordOptions): Promise<{
   prepareOut(out);
   const clock = { now: () => now };
   const lines: string[] = [];
-  const scrubbed = { emails: new Set<ExecOutput>(), jwts: new Set<ExecOutput>() };
+  const scrubbed = { emails: new Set<object>(), jwts: new Set<object>() };
   const refused: Record<string, number> = {};
   const check = onceEach(options.check);
   const { services, excluded } = await publicFleet(check);

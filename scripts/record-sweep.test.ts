@@ -353,6 +353,8 @@ describe("recordSweep", () => {
       const { cmd, args } = call;
       if (cmd === "glab" && args.includes("--silent"))
         return { stdout: "", stderr: `glab: ${secrets} (HTTP 500)\n`, exit: 1 };
+      if (args.some((arg) => arg.includes("/actions/workflows/")))
+        throw new Error(`gh broke: ${secrets}`);
       if (cmd === "gh" && args.some((arg) => arg.startsWith("repos/")))
         return { stdout: "", stderr: `gh: ${secrets} (HTTP 500)\n`, exit: 1 };
       if (cmd === "glab")
@@ -369,6 +371,8 @@ describe("recordSweep", () => {
     expect(held).toContain("sync <email> <redacted> <jwt>");
     expect(held).toMatch(/gh: <email> <redacted> \(HTTP 500\)/);
     expect(held).toMatch(/glab stopped: <email> <redacted>/);
+    expect(facts.runs.error).toContain("gh broke: <email> <redacted>");
+    expect(entries.filter(({ error }) => error === "gh broke: <email> <redacted>")).not.toEqual([]);
     for (const text of [held, log]) expect(text).not.toMatch(/jane|glpat-|eyJ/);
     expect(readFileSync(join(out, "core-facts.json"), "utf8")).not.toMatch(/jane|glpat-|eyJ/);
     expect(entries.some(({ stdout }) => stdout.includes('"email":"<email>"'))).toBe(true);

@@ -179,16 +179,10 @@ export const HOST_VARIABLES = [
 const NAME = "[A-Za-z0-9_.-]+";
 const ENCODED = "[A-Za-z0-9_.%-]+";
 const REF = "[A-Za-z0-9_.%-]+";
-// A tag as git allows one (git-check-ref-format), less what gh or the URL would not send as it is
-// written: "#", "%" and gh's own {owner}, {repo} and {branch}.
-const tag = (quote: string) => {
-  const char = `(?!\\.\\.|@\\{|\\{(?:owner|repo|branch)\\})(?:${quote}|[^"\\x00-\\x20\\x7f~^:?*[\\\\/#%])`;
-  const part = `(?!\\.)(?:${char})+(?<!\\.lock)`;
-  return `${part}(?:/${part})*(?<!\\.)`;
-};
-const TAG = tag('"');
-/** The same tag through encodeURIComponent. */
-const ENCODED_TAG = "(?!\\.)(?:(?!\\.\\.|%2[Ee])(?:[\\w.!'()~-]|%[0-9A-F]{2}))+";
+// A tag of plain characters where git allows them (git-check-ref-format); odder ones are refused.
+const TAG_PART = "(?!\\.)(?:(?!\\.\\.)[\\w.+-])+(?<!\\.lock)";
+const TAG = `(?!-)${TAG_PART}(?:/${TAG_PART})*(?<!\\.)`;
+const WHOLE_TAG = new RegExp(`^${TAG}$`);
 const SHA = "[0-9a-f]{7,40}";
 const N = "\\d+";
 const REPO = `repos/(?<owner>${NAME})/(?<repo>${NAME})/`;
@@ -457,7 +451,7 @@ export const REST_SHAPES: readonly RestShape[] = [
     "tree",
     "gh",
     "rest",
-    `${REPO}git/trees/${ENCODED_TAG}\\?recursive=1`,
+    `${REPO}git/trees/(?<tag>(?:[\\w.-]|%2[BF])+)\\?recursive=1`,
     "{paths: [.tree[].path], truncated: .truncated}",
   ),
   shape(
@@ -594,7 +588,7 @@ export const FIXED_SHAPES: readonly { cmd: string; args: readonly string[]; id: 
 const STR = String.raw`"(?:[^"\\]|\\.)*"`;
 const OWNER = `"(?<owner>${NAME})"`;
 const REPO_NAME = `"(?<repo>${NAME})"`;
-const EXPRESSION = String.raw`"${tag('\\\\"')}:[\w./+-]+"`;
+const EXPRESSION = String.raw`"${TAG}:[\w./+-]+"`;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A block template: literal canonical text, with raw regex in its interpolations. */
@@ -955,6 +949,7 @@ export function classify(cmd: string, args: readonly string[]): Classified | Ref
     const match = each.path.exec(path);
     if (!match) continue;
     const groups = match.groups ?? {};
+    if (groups.tag !== undefined && !WHOLE_TAG.test(decodeURIComponent(groups.tag))) break;
     const targets = noReferences();
     const ok =
       groups.owner !== undefined
