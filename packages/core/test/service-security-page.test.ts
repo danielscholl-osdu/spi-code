@@ -11,7 +11,13 @@ import type {
   CodeAlertFact,
   DependencyAlertFact,
   Facts,
+  ForkRuns,
+  IssueFact,
+  JobDetail,
   PastPrFact,
+  PrFact,
+  RadarFacts,
+  RepoFact,
 } from "../src/facts";
 import { factsSchema } from "../src/facts-schema";
 import type { SweepReads } from "../src/sweep/index";
@@ -549,15 +555,21 @@ const LEADS = {
   code: ["Rule | java/sqli", `Path | ${java("file")}`],
 };
 const WORDS = { dependabot: "Dependabot alerts", code: "Code scanning alerts" };
-/** The sweep's quiet fork with these reads of its lists, a critical in each named list, and partition sharing it or not. */
+type Edit = (own: { repo: RepoFact; runs: ForkRuns; facts: Facts }) => void;
+/** The sweep's quiet fork with these reads of its lists, a critical in each named list, partition sharing it or not, and other work. */
 function quiet(
   reads: Record<"dependabot" | "code", ReadRecord>,
   rows: Partial<ReturnType<typeof critical>>,
   shared = false,
+  edit: Edit = () => undefined,
+  unread: SweepReads = {},
 ) {
   const facts = withAlerts({});
   const { data } = facts.security;
-  if (!data) throw new Error("Security facts missing");
+  const repo = facts.github.data?.repos[repoOf("file")];
+  const runs = facts.runs.data?.[repoOf("file")];
+  if (!data || !repo || !runs) throw new Error("File facts missing");
+  edit({ repo, runs, facts });
   data[repoOf("partition")] = { dependabot: [], code: [], ...(shared && critical("partition")) };
   // The combined record says the opposite of the lists, so a surface that reads it is wrong.
   data[repoOf("file")] =
@@ -574,19 +586,25 @@ function quiet(
   const failure = [{ ...failed.read, source: repoOf("file"), object: "security" }];
   const { homes, views, fleet } = servicePages(
     facts,
-    { security: failure },
+    { security: failure, ...unread },
     SWEEP_1116_NOW,
     context,
   );
   const [home, view] = [homes.get("file"), views.get("file")];
   const sections = view?.overview.sections.filter(({ id }) => id !== "moving") ?? [];
+  const drawn = sections.flatMap((own) => own.rows);
+  const place = fleet.forks.yours.includes("file") ? "yours" : (home?.forks ?? home?.mark.kind);
+  const acts = drawn.some(({ id, held }) => !(held && id.startsWith("security:")));
+  // One rule for every state and kind: work the sidebar or Overview shows puts the fork in Yours.
+  expect(place).toBe(acts || home?.mark.kind === "count" ? "yours" : home?.mark.kind);
   return {
     mark: home?.mark,
+    ids: [...(home?.overview ?? []), ...drawn].map(({ id }) => id),
     todo: view?.chips.todo.n,
     tone: view?.security?.chip.tone,
-    rows: sections.flatMap((own) => own.rows).map((row) => [row.held ?? false, items(row)]),
+    rows: drawn.map((row) => [row.held ?? false, items(row)]),
     band: sections.map(({ held }) => held)[0],
-    place: fleet.forks.yours.includes("file") ? "yours" : (home?.forks ?? home?.mark.kind),
+    place,
   };
 }
 
@@ -626,7 +644,8 @@ test.each(
     const open = state === "current" || state === "held";
     const rows = open ? { [scanner]: critical("file")[scanner] } : {};
     const current = state === "current";
-    expect(quiet(reads, rows, shared)).toEqual({
+    const { ids: _, ...found } = quiet(reads, rows, shared);
+    expect(found).toEqual({
       mark: current
         ? { kind: "count", count: 1, tone: "warning" }
         : { kind: state === "held" ? "unread" : state },
@@ -638,6 +657,150 @@ test.each(
     });
   },
 );
+
+const AT = "2026-11-17T00:30:00Z";
+const opened = { number: 910, title: "Work", createdAt: AT, updatedAt: AT, labels: [] };
+const pull =
+  (head: string, edit: Partial<PrFact> = {}): Edit =>
+  ({ repo }) => {
+    const refs = { head, base: "main", headSha: "abc", draft: false, checks: [] };
+    repo.prs.push({
+      ...{ ...opened, ...refs, repo: repo.repo, url: `${repo.url}/pull/910` },
+      ...edit,
+    });
+    repo.openPrs = repo.prs.length;
+  };
+/** A PR whose one check failed, at the step its job names when it was read. */
+const red =
+  (head: string, name = "Java Build", job?: Partial<JobDetail>): Edit =>
+  (own) => {
+    const check = { id: 1, name, workflow: "Validation" };
+    pull(head, { checks: [{ ...check, status: "COMPLETED", conclusion: "FAILURE" }] })(own);
+    const read = { id: 1, name, status: "completed", conclusion: "failure", url: "", steps: [] };
+    if (job && own.facts.details.data)
+      own.facts.details.data[`${own.repo.repo}#1`] = { ...read, environment: [], ...job };
+  };
+const issue =
+  (title: string, labels: string[], edit: Partial<IssueFact> = {}): Edit =>
+  ({ repo }) => {
+    const url = `${repo.url}/issues/910`;
+    repo.issues.push({ ...opened, repo: repo.repo, url, comments: 0, title, labels, ...edit });
+    repo.openIssues = repo.issues.length;
+  };
+const failLast =
+  (workflow: "sync" | "template" | "main"): Edit =>
+  ({ runs }) => {
+    const [run] = runs[workflow];
+    if (!run) throw new Error(`No ${workflow} run`);
+    run.conclusion = "failure";
+  };
+/** The environment is ready, and the fork is on search's older template. */
+const dispatch: Edit = ({ repo, facts }) => {
+  const marker = facts.github.data?.repos[repoOf("search")]?.marker;
+  if (!marker || !facts.lifecycle.data) throw new Error("Template facts missing");
+  repo.marker = marker;
+  facts.lifecycle.data.reset = [];
+};
+const onlyLane: Edit = (own) => {
+  for (const other of Object.values(own.facts.github.data?.repos ?? {})) other.prs = [];
+  if (own.facts.lifecycle.data) own.facts.lifecycle.data.reset = [];
+  red("dependabot/a", "Deploy and Test", { failedStep: "Borrow" })(own);
+};
+const missedCascade: Edit = (own) => {
+  const at = { createdAt: "2026-11-16T22:00:00Z", mergedAt: "2026-11-16T22:10:00Z" };
+  const merge = { number: 901, title: "Sync", url: `${own.repo.url}/pull/901`, ...at };
+  own.repo.pastPrs = [{ ...merge, head: "sync/upstream-1", base: "fork_upstream" }];
+  Object.assign(own.runs, { sync: [], cascade: [], cascadeReadAt: NOW });
+  issue("Upstream Sync Ready", ["upstream-sync"], { createdAt: "2026-11-16T22:00:01Z" })(own);
+};
+const radar =
+  (edit: Partial<RadarFacts["services"][string]>): Edit =>
+  ({ facts }) =>
+    void Object.assign(facts.radar.data?.services.file ?? {}, edit);
+const change = {
+  title: "Change",
+  url: "https://community.opengroup.org/x",
+  at: AT,
+  headSha: "abc",
+};
+const runsFailed = { runs: [{ ...failed.read, source: repoOf("file"), object: "fork-runs" }] };
+const SQLI = "security:code:rule java/sqli";
+
+interface Kind {
+  held?: "code";
+  alert?: true;
+  shared?: true;
+  unread?: SweepReads;
+  place?: "unread";
+}
+test.each<[kind: string, id: string, edit?: Edit, more?: Kind]>([
+  ["a sync PR", "gate1:file", pull("sync/upstream-1", { base: "fork_upstream" })],
+  ["an Integration PR", "gate2:file", pull("release/upstream-1")],
+  ["a template PR to review", "rollout:file", pull("template-sync/1")],
+  ["a failing template PR", "template-red:file", red("template-sync/1")],
+  ["a failing release PR", `release-red:${repoOf("file")}#910`, red("release-please--main")],
+  [
+    "an image that cannot be pulled",
+    `access:${repoOf("file")}#910`,
+    red("dependabot/a", "Deploy and Test", {
+      failedStep: "Verify",
+      reason: "pull ghcr.io/azure/osdu-spi-file:1: manifest unknown",
+    }),
+  ],
+  ["a lane to re-run", "stack:lanes", onlyLane],
+  [
+    "a failed lane deploy",
+    "lane-deploy:file",
+    ({ repo }) => {
+      repo.deployments = (repo.deployments ?? []).map((own) => ({ ...own, state: "FAILURE" }));
+    },
+  ],
+  ["a failed main", "main:file", failLast("main")],
+  ["a failed sync", "sync-run:file", failLast("sync")],
+  ["a failed template sync", "template-run:file", failLast("template")],
+  ["a halted sync", "halt:file", issue("Halt", ["sync-failed"], { halt: "UNCLASSIFIED: x" })],
+  ["a merge conflict", "conflict:file:910", issue("Conflict", ["conflict"])],
+  [
+    "a stopped cascade",
+    "cascade:file",
+    issue("Upstream Sync", ["upstream-sync", "cascade-failed"]),
+  ],
+  ["a cascade that did not start", "cascade-missed:file", missedCascade],
+  ["labels to apply", "labels:file", issue("Label Configuration Update Required", [])],
+  [
+    "an entry to rule",
+    "radar:file",
+    radar({ queued: [{ ...change, sha: "abc", paths: ["new/a"] }] }),
+  ],
+  ["a dispatch", "rollout:file", dispatch],
+  ["a dispatch, code scanning held", "rollout:file", dispatch, { held: "code" }],
+  ["a dispatch, the runs not read", "rollout:file", dispatch, { unread: runsFailed }],
+  [
+    "a dispatch, code scanning held and the runs not read",
+    "rollout:file",
+    dispatch,
+    { held: "code", unread: runsFailed },
+  ],
+  ["a current alert", SQLI, undefined, { alert: true }],
+  ["a current alert it shares", SQLI, undefined, { alert: true, shared: true }],
+  [
+    "only a provider change to port",
+    "port:file",
+    radar({
+      forkPrs: [],
+      merged: [{ ...change, iid: 5, mergedAt: AT, paths: ["provider/file-azure/pom.xml"] }],
+    }),
+    { place: "unread" },
+  ],
+])("a fork with a held critical alert and %s is placed by that work", (_, id, edit, more = {}) => {
+  const { held = "dependabot", alert, shared, unread, place = "yours" } = more;
+  const all = critical("file");
+  const reads = { dependabot: read, code: read, [held]: failed.read };
+  const found = quiet(reads, alert ? all : { [held]: all[held] }, shared, edit, unread);
+  expect(found.ids).toContain(id);
+  expect(found.rows).toContainEqual([true, LEADS[held]]);
+  expect(found.place).toBe(place);
+});
 
 test("two held critical lists give their time only when they share it", () => {
   const text = "Code scanning alerts and Dependabot alerts not read";
