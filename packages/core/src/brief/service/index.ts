@@ -107,7 +107,7 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const changes = place.members.filter((member) => member.fork === fork);
     const fact = facts.upstream.data?.[fork];
     const syncs = mergedSyncs(requests, line, fact?.syncRange, facts.syncRanges?.[fork], reads.upstream, facts.github.data?.repos[repo]?.upstreamSha?.sha);
-    const waits = syncQueue(at, changes, upFork, fact, syncs, openSync(requests, line, upFork));
+    const waits = syncQueue(at, changes, upFork, fact, syncs, openSync(requests, line, upFork), reads.upstream);
     const input: ViewInput = {
       ...(source.forming ? { forming: source.forming } : {}),
       model, facts, reads, now: source.now, fleet: source.fleet, environment: source.environment,

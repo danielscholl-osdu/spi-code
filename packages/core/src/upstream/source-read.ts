@@ -6,15 +6,22 @@ import type { ReadRecord } from "../evidence/index.js";
 import type { DiffFact, GithubList, RepoFact, UpstreamFact } from "../facts.js";
 import { branchObject, upstreamBranch } from "./branch.js";
 
-/** "partial" is a fresh read that was cut: what it holds stands, and there may be more. */
+/** "partial" is a fresh read that was cut, or a good one whose area was then put off: what it holds stands, and there may be more. */
 export type SourceRead = "read" | "partial" | "not read";
 
 const unread = ({ failure, retainedFrom, inferred }: ReadRecord) =>
   failure !== undefined || retainedFrom !== undefined || inferred === true;
 
 /** An area put off keeps its older records beside one failed record that names only the area. */
-export const missed = (records: readonly ReadRecord[] | undefined): boolean =>
-  records?.some(({ source, object, failure }) => source === object && failure !== undefined) ?? false;
+const putOff = ({ source, object, failure }: ReadRecord) => source === object && failure !== undefined;
+export const missed = (records: readonly ReadRecord[] | undefined): boolean => records?.some(putOff) ?? false;
+
+/** The records of an area's last reads, for a fact that being put off since cannot change. */
+export const lastReads = (records: readonly ReadRecord[] | undefined): readonly ReadRecord[] | undefined =>
+  records?.filter((record) => !putOff(record));
+
+const unlessMissed = (records: readonly ReadRecord[] | undefined, read: SourceRead): SourceRead =>
+  read === "read" && missed(records) ? "partial" : read;
 
 /**
  * What a source's own records prove about the fact held from it. Each object needs a record, the
@@ -29,8 +36,8 @@ export function sourceRead(
   const own = objects.map((object) =>
     (records ?? []).filter((record) => record.source === source && record.object === object),
   );
-  if (!held || missed(records) || own.some((found) => found.length === 0 || found.some(unread))) return "not read";
-  return own.flat().some(({ completeness }) => completeness.kind === "cut") ? "partial" : "read";
+  if (!held || own.some((found) => found.length === 0 || found.some(unread))) return "not read";
+  return unlessMissed(records, own.flat().some(({ completeness }) => completeness.kind === "cut") ? "partial" : "read");
 }
 
 /** The queue rests on the branch, and on the compare when the branch moved past what was synced or evaluated. */
@@ -46,8 +53,8 @@ export function queueRead(
     (sha) => sha && (head.startsWith(sha) || sha.startsWith(head)),
   );
   const compare = `repository/compare?from=${fact?.synced}&to=${head}`;
-  const read = sourceRead(records, source, at ? [branchObject(branch)] : [branchObject(branch), compare], head !== "");
-  return read === "read" && fact?.lag === undefined ? "not read" : read;
+  const read = sourceRead(lastReads(records), source, at ? [branchObject(branch)] : [branchObject(branch), compare], head !== "");
+  return unlessMissed(records, read === "read" && fact?.lag === undefined ? "not read" : read);
 }
 
 /** A diff's own record decides, even when the fact holds paths from it. */
@@ -83,11 +90,11 @@ export function openRead(
   const open = listed.length && own?.data
     ? { unread: false, held: own.data.rows.length, total: own.data.total }
     : fact && OPEN[list](fact);
-  if (!open || missed(records) || open.unread || open.total === undefined || !deciding.length || deciding.some(unread)) return "not read";
+  if (!open || open.unread || open.total === undefined || !deciding.length || deciding.some(unread)) return "not read";
   const cut = deciding.some(
     ({ completeness }) => completeness.kind === "cut" && completeness.reason.startsWith(list),
   );
-  return cut || open.held < open.total ? "partial" : "read";
+  return unlessMissed(records, cut || open.held < open.total ? "partial" : "read");
 }
 
 export const runsRead = (records: readonly ReadRecord[] | undefined, repo: string, held: boolean): SourceRead =>

@@ -136,6 +136,14 @@ const read =
       is(record) ? (change ? [{ ...record, ...change }] : []) : [record],
     );
   };
+/** The sweep put the area off, beside the good records of its last read. */
+const putOff =
+  (area: "radar" | "upstream" | "runs"): Edit =>
+  ({ reads }) => {
+    const record = { source: area, object: area, observedAt: NOW, completeness: complete };
+    const failure = "Read deferred: insufficient budget";
+    reads[area] = [...(reads[area] ?? []), { ...record, failure }];
+  };
 const COMPARE = /^repository\/compare/;
 const list = (change?: Partial<ReadRecord>) => read("radar", LIST, change);
 const noList: Edit = ({ facts, fork }) => void delete facts.radar.data?.services[fork];
@@ -455,6 +463,34 @@ describe("the sync PR and the queue", () => {
         halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream · 6 queued | 1 halted | [Queued holds 7 commits, Same rule missing 2, Needs action 2, Arrives 1, Merge commits 3]
       To do
         gate1:crs-conversion | 7 commits | 1 to review | [Check in review 1, Arrives 4, Merge commits 2]
+      Automation
+        automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 13 behind
+    `,
+    ],
+    [
+      "seven held and six outside, the queue put off since",
+      "crs-conversion",
+      [parents, putOff("upstream")],
+      `
+      1 blocked, 1+ to do, 6+ queued
+      Blocked
+        halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream · 6+ queued | 1 halted | [Queued holds 7 commits, Same rule missing 2+, Needs action 2+, Arrives 1+, Merge commits 3+] | △ crs-conversion's upstream queue
+      To do
+        gate1:crs-conversion | 7 commits | 1 to review | [Check in review 1, Arrives 4, Merge commits 2]
+      Automation
+        automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 13+ behind | △ crs-conversion's upstream
+    `,
+    ],
+    [
+      "seven held and six outside, the filter and diffs put off since",
+      "crs-conversion",
+      [parents, putOff("radar")],
+      `
+      1 blocked, 1+ to do, 6 queued
+      Blocked
+        halt:crs-conversion | No filter rule for schemathesis-tests | Sync Upstream · 6 queued | 1 halted | [Queued holds 7 commits, Merge commits 3, Not read 3] | △ crs-conversion's filter △ crs-conversion's commit diffs
+      To do
+        gate1:crs-conversion | 7 commits | 1 to review | [Merge commits 2, Not read 5] | △ crs-conversion's filter △ crs-conversion's commit diffs
       Automation
         automation:sync:2026-11-18T00:00:00.000Z | Sync Upstream | 13 behind
     `,
@@ -882,6 +918,28 @@ describe("the sync PR and the queue", () => {
     ],
   ])("%s", checks(ACTS));
 });
+test.each([
+  ["radar", "upstream radar", "6 Nov", "partition", "radar:partition"],
+  ["runs", "runs", "16 Nov", "search", "sync-run:search"],
+] as const)(
+  "%s put off: Overview keeps its rows and marks the page",
+  (area, gap, sweep, fork, id) => {
+    const rows = ({ overview }: ServiceView) =>
+      overview.sections.map(({ id, held, rows }) => [
+        id,
+        held,
+        rows.map((row) => [row.id, row.held]),
+      ]);
+    const before = view(sweep, fork);
+    const after = view(sweep, fork, putOff(area));
+    expect(rows(before).flat(3)).toContain(id);
+    expect(rows(after)).toEqual(rows(before));
+    expect(after.chips.todo).toEqual({ ...before.chips.todo, atLeast: true });
+    expect(before.gaps?.map(({ text }) => text)).not.toContain(gap);
+    expect(after.gaps?.map(({ text }) => text)).toContain(gap);
+  },
+);
+
 describe("a gate red on the environment alone", () => {
   test.each<[what: string, fork: string, edits: Edit[], blocked: string, rows: string[]]>([
     ["refreshes and upgrades read", "legal", [], "0", []],
