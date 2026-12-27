@@ -432,10 +432,21 @@ it("promises no sync PR once GitHub is put off, though the older reads were whol
     return instance.latest()?.briefing.flow?.schedule?.text;
   };
   await instance.start();
+  const row = () => {
+    const found = instance.latest()?.upstreamPlace?.stages.queued.fork.sections[0]?.rows[0];
+    return [found?.status[0]?.word, ...(found?.gaps ?? []).map(({ text }) => text)];
+  };
   // GitLab is not due yet, so this sweep keeps the queue, the filter and the diffs it holds.
   expect(await sweepAt(5)).toBe(ONE_SYNC);
+  expect(row()).toEqual(["Arriving"]);
   fixture.setBudget(50);
   expect(await sweepAt(10)).toBe("1 fork unread.");
+  expect(row()).toEqual([
+    "Queued",
+    "partition's pull requests",
+    "partition's issues",
+    "partition's runs",
+  ]);
   expect(instance.latest()?.reads).toContainEqual(
     expect.objectContaining({
       source: "github",

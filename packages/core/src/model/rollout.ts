@@ -17,10 +17,9 @@ import {
   prEvidence,
   type StopRecord,
 } from "./rollout-stop.js";
-import { type LaneLoad, laneRoom } from "./lanes.js";
+import { type LaneLoad, laneRoom, laneWait } from "./lanes.js";
 import type { LineModel } from "./lines.js";
 import type { NextSyncState } from "./next-sync.js";
-import type { RadarModel } from "./radar.js";
 import { nextFire, toCrons } from "./schedule.js";
 import type { UpstreamModel } from "./upstream.js";
 import {
@@ -214,13 +213,14 @@ export interface RolloutModel {
     upstream?: string;
     // Forks whose next upstream sync opens a PR; `upstreamMaybe` of them carry only filtered paths
     // and may open none, `upstreamUpdates` update the one they have open, `upstreamUnproved` of which
-    // may already hold every commit, and `upstreamHalts` halt instead. The rest is unknown for
-    // `upstreamUnread` forks.
+    // may already hold every commit, and `upstreamHalts` halt instead. The sync stops on an active
+    // cascade on `upstreamCascades`. The rest is unknown for `upstreamUnread` forks.
     upstreamForks: number;
     upstreamUpdates?: number;
     upstreamUnproved?: number;
     upstreamMaybe: number;
     upstreamHalts: string[];
+    upstreamCascades?: string[];
     upstreamUnread?: number;
     template?: string;
     templateOpens: number;
@@ -286,9 +286,13 @@ function settleCell(
   return cell("·", "idle");
 }
 
+const laneCell = (what: string, lanes: LaneLoad): Cell =>
+  cell("lane", "idle", undefined, lanes.unread ? laneWait(lanes) : `${what} ${laneWait(lanes)}`);
+
 function validationCell(
   row: TemplateRow,
   carries: boolean,
+  lanes: LaneLoad,
 ): { cell: Cell } {
   const pr = row.pr;
   if (!pr) {
@@ -298,7 +302,7 @@ function validationCell(
         cell: cell("dispatched", "run", undefined, "Sync Template dispatched, holding a lane"),
       };
     }
-    return { cell: cell("lane", "idle", undefined, "Sync Template waits for a lane") };
+    return { cell: laneCell("Sync Template", lanes) };
   }
   if (!carries) {
     if (row.syncing) return { cell: cell("syncing", "run", row.syncing.url) };
@@ -362,18 +366,14 @@ function reviewCell(row: TemplateRow): Cell {
 
 export function upstreamOpens(
   next: UpstreamModel["schedule"],
-  radar: RadarModel | undefined,
 ): Omit<RolloutModel["schedule"], "upstream" | `template${string}`> {
-  const filtered = (service: string) => {
-    const certain = radar?.services[service]?.certain ?? [];
-    return certain.length > 0 && certain.every((v) => v.bucket === "Filtered");
-  };
   return {
     upstreamForks: next.opens.length,
     ...(next.updates.length ? { upstreamUpdates: next.updates.length } : {}),
     ...(next.unproved ? { upstreamUnproved: next.unproved } : {}),
-    upstreamMaybe: next.opens.filter(filtered).length,
+    upstreamMaybe: next.maybe ?? 0,
     upstreamHalts: next.halts.map(({ service }) => service),
+    ...(next.cascades ? { upstreamCascades: next.cascades } : {}),
     ...(next.unread ? { upstreamUnread: next.unread } : {}),
   };
 }
@@ -443,7 +443,6 @@ export function buildRollout(input: {
   // Why the shared environment takes no new lanes right now, when it is held, and since when.
   held?: string;
   heldSince?: string;
-  radar?: RadarModel;
   upstream: UpstreamModel["schedule"];
   // The stops the last sweep proved, by fork repository.
   stops?: Record<string, StopRecord>;
@@ -565,7 +564,7 @@ export function buildRollout(input: {
           })
         : undefined;
     const judgement = judgementOf(rerun, failed);
-    const v = validationCell(row, carries);
+    const v = validationCell(row, carries, lanes);
     const gates = heldGates(row);
     const complete = !!run && !forkRuns?.mainJobsCut?.includes(`${run.id}#${run.attempt}`);
     const mainFail: FailureEvidence | undefined =
@@ -945,14 +944,14 @@ export function buildRollout(input: {
         ? cell("env", "idle", undefined, "merges once the environment is deployable")
         : gate.length > 0
           ? cell("held", "idle", undefined, settleReason)
-          : cell("lane", "idle", undefined, "merge waits for a lane");
+          : laneCell("merge", lanes);
   }
   for (const f of forks) {
     if (f.onTarget || !f.carries || f.heldBy.length === 0 || !moves(f)) continue;
     f.merge = cell("held", "idle", undefined, `merges after ${f.heldBy.join(", ")}`);
   }
   for (const f of dispatchWaits) {
-    if (!f.pr) f.validation = cell("lane", "idle", undefined, "Sync Template waits for a lane");
+    if (!f.pr) f.validation = laneCell("Sync Template", lanes);
   }
   for (const f of dispatchNext) {
     if (f.pr) continue;
@@ -1111,7 +1110,7 @@ export function buildRollout(input: {
       .map((f) => f.service),
     schedule: {
       ...(fire !== undefined ? { upstream: new Date(fire).toISOString() } : {}),
-      ...upstreamOpens(input.upstream, input.radar),
+      ...upstreamOpens(input.upstream),
       ...(t.nextSync ? { template: t.nextSync } : {}),
       templateOpens:
         t.nextSyncProjection?.opens ??

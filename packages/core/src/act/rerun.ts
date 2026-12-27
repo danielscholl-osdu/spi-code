@@ -3,7 +3,7 @@
 
 import { LIFECYCLE_WORKFLOWS, shortRepo, STACK_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
-import type { LaneLoad } from "../model/lanes.js";
+import { type LaneLoad, laneWait } from "../model/lanes.js";
 import type { LaneRun, QueueItem } from "../model/queue.js";
 import { RESETS_UNREAD, runName, type StackModel, stoppedAttempts } from "../model/stack.js";
 import { plural, stamp } from "../util.js";
@@ -119,7 +119,7 @@ export function laneActions(item: QueueItem, stack: StackModel, given: LaneOptio
     const k = go.length;
     const full =
       k === 0 && opts.load?.cap && opts.load.unread
-        ? `lanes unknown until ${opts.load.unread} are read`
+        ? laneWait(opts.load)
         : k === 0 && opts.load?.cap
           ? `${opts.load.inflight.length} of ${opts.load.cap} lanes in flight; ${plural(n, "lane")} ${n === 1 ? "waits" : "wait"} for the next press`
           : undefined;

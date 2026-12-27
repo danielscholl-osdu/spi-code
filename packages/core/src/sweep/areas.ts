@@ -188,6 +188,8 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   let securitySources: Facts["securitySources"];
   let glabNeedsReadiness = false;
   let view: FleetView | undefined;
+  // An area put off stays in budget.deferred until a sweep asks for it, not until it is next due.
+  const asked = new Set<string>();
   const areas: SweepArea<CollectorCache>[] = [];
   type Input = SweepInput<CollectorCache>;
   function upstreamForks({ ctx, facts, reads, clock, force }: Input) {
@@ -208,6 +210,14 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       code: "throttled", reason: `GitHub throttled GraphQL until ${held.until} (${held.reason})`, resumeAt: held.until,
     };
   }
+  const isDeferred = ({ budget }: CollectorCache, name: SweepSource) =>
+    budget.deferred.some(({ area }) => area === name);
+  function defer({ budget }: CollectorCache, name: SweepSource, reason: string) {
+    budget.deferred = [...budget.deferred.filter(({ area }) => area !== name), { area: name, reason }];
+  }
+  function dropAsked({ budget }: CollectorCache) {
+    budget.deferred = budget.deferred.filter(({ area }) => !asked.has(area));
+  }
   function area<K extends AreaName>(
     name: K, core: boolean, estimate: number, interval: number,
     read: (input: Input, gh: Gh, glab: Glab) => Promise<{
@@ -224,11 +234,12 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         if (name === "upstream" && facts.upstream.data && !upstreamForks(input).length)
           return { state: "skipped", code: "cadence", reason: "not due" };
         if (name !== "upstream" && interval && facts[name].data && !(name === "radar" && upstreamChanged) &&
-          !input.reads[name]?.some((r) => r.failure) && !due(facts[name].at, interval, clock.now(), force))
+          !input.reads[name]?.some((r) => r.failure) && !isDeferred(cache, name) &&
+          !due(facts[name].at, interval, clock.now(), force))
           return { state: "skipped", code: "cadence", reason: "not due" };
         const throttled = estimate > 0 && throttledReason();
         if (throttled) {
-          cache.budget.deferred.push({ area: name, reason: throttled.reason });
+          defer(cache, name, throttled.reason);
           return { state: "throttled", ...throttled };
         }
         const before = account.snapshot();
@@ -241,7 +252,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         // reads only GitLab. With the budget unknown the pacer still runs core areas.
         if (name !== "auth" && name !== "upstream" && decision?.kind !== "run") {
           const reason = decision?.reason ?? "budget unknown";
-          cache.budget.deferred.push({ area: name, reason });
+          defer(cache, name, reason);
           return {
             state: "deferred", code: "budget", reason,
             ...(decision?.kind === "wait-until-reset" ? { resumeAt: decision.until } : {}),
@@ -251,6 +262,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       },
       read: async (input: Input) => {
         const { cache } = input;
+        asked.add(name);
         readingSource = name;
         notify = input.progress;
         const before = account.snapshot();
@@ -498,9 +510,12 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       readRunHistory = false;
       securitySources = undefined;
       glabNeedsReadiness = false;
-      cache.budget.deferred = [];
+      asked.clear();
+      cache.budget.deferred = cache.budget.deferred.filter(({ area }) =>
+        area === "releases" || areas.some(({ name }) => name === area));
     },
     afterAreas: async ({ ctx, exec, facts, cache, reads, force, clock, progress }) => {
+      dropAsked(cache);
       // Kept even where the area failed: one list can be read in every repository that lost the other.
       if (securitySources) facts.securitySources = securitySources;
       if (readRunHistory) {
@@ -508,13 +523,12 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           facts.serviceRuns, cache.lifecycle.runJobs,
           [...ctx.fleet.forks.map(({ repo }) => repo), TEMPLATE_REPO]);
       }
-      // Deferred entries belong to this sweep, including collectors without a Facts area.
       // A read that failed or was cut by failures is due again before its interval.
       const releasesDue = due(cache.releases.at, RELEASES_EVERY_MS, clock.now(), force) ||
-        cache.releases.records.some((r) => r.failure);
+        cache.releases.records.some((r) => r.failure) || isDeferred(cache, "releases");
       const throttled = releasesDue && throttledReason();
       if (throttled) {
-        cache.budget.deferred.push({ area: "releases", reason: throttled.reason });
+        defer(cache, "releases", throttled.reason);
         progress?.({
           kind: "source", source: "releases", state: "throttled",
           endedAt: clock.now().toISOString(), ...throttled,
@@ -547,6 +561,8 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
             readingSource = undefined;
             notify = undefined;
           }
+          asked.add("releases");
+          dropAsked(cache);
           if (progress) {
             const held = throttledReason();
             const outcome = sweepReadProgress(
@@ -561,7 +577,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
             { area: "releases", cost: account.snapshot().spent - snapshot.spent }];
         } else {
           const reason = decision?.reason ?? "budget unknown";
-          cache.budget.deferred.push({ area: "releases", reason });
+          defer(cache, "releases", reason);
           progress?.({
             kind: "source", source: "releases", state: "deferred",
             endedAt: clock.now().toISOString(), code: "budget", reason,

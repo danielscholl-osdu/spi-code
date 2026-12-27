@@ -93,7 +93,7 @@ export function queueOf(fork: UpstreamFork, up: UpFork, input: UpstreamInput): Q
     issues: gap(read.issues !== "read", "issues"),
     runs: gap(read.runs !== "read", "runs"),
     judged: [
-      ...gap(members.length > 0 && read.filter !== "read", "filter"),
+      ...gap(read.queue !== "not read" && read.filter !== "read", "filter"),
       ...gap(members.some(({ diff }) => diff !== "read"), "commitDiffs"),
     ],
   };
@@ -170,5 +170,5 @@ export function stateOf(queue: Queue, [lead]: readonly Move[]): State {
   if (run) return "running";
   if (!behind || (behind.n === 0 && behind.atLeast)) return "unread";
   if (behind.n > 0) return arrives(queue) ? "arriving" : "queued";
-  return missing(queue, FORGE).length ? "unread" : "current";
+  return missing(queue, [...FORGE, "judged"]).length ? "unread" : "current";
 }

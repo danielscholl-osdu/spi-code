@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, expect, test } from "vitest";
+import { watchText } from "../src/brief/rollout";
 import { flowStatement, upstreamView } from "../src/brief/upstream";
 import { FILTER_PATH } from "../src/collect/filters";
 import { builtInFleet, fleetOf, TEMPLATE_REPO } from "../src/config";
@@ -228,13 +229,24 @@ describe("the flight headline", () => {
 
 describe("what the next sync does on each fork", () => {
   const plan = (m: Model) => {
-    const { opens, updates, halts } = m.upstream.schedule;
-    const { upstreamForks, upstreamUpdates = 0, upstreamHalts } = m.rollout?.schedule ?? {};
-    expect({ upstreamForks, upstreamUpdates, upstreamHalts }, "the rollout says the same").toEqual({
+    const { opens, maybe = 0, updates, halts, cascades } = m.upstream.schedule;
+    const { rollout } = m;
+    if (!rollout) throw new Error("fixture has a rollout");
+    const { upstreamForks, upstreamMaybe, upstreamUpdates = 0, upstreamHalts } = rollout.schedule;
+    expect(
+      { upstreamForks, upstreamMaybe, upstreamUpdates, upstreamHalts },
+      "the rollout says the same",
+    ).toEqual({
       upstreamForks: opens.length,
+      upstreamMaybe: maybe,
       upstreamUpdates: updates.length,
       upstreamHalts: halts.map(({ service }) => service),
     });
+    const both = [says(m, UPSTREAM_NOW) ?? "", watchText(rollout, UPSTREAM_NOW)];
+    for (const text of both) {
+      expect(text.includes(`opens up to ${opens.length} `)).toBe(maybe > 0);
+      expect(/A cascade is active on ([^.]+)\./.exec(text)?.[1]).toBe(cascades?.join(" and "));
+    }
     return { opens, updates, halts };
   };
   const says = (m: Model, now: Date) => upstreamView(m.upstream, now).schedule?.text;
@@ -371,6 +383,9 @@ describe("what the next sync does on each fork", () => {
     unread?: true;
     // crs-catalog's halt opens no issue.
     noIssue?: true;
+    // The filter drops all of its queued commits, so the sync may open nothing.
+    maybe?: true;
+    cascade?: true;
     says?: string;
   }
   const FILE = "Azure/osdu-spi-file";
@@ -382,6 +397,20 @@ describe("what the next sync does on each fork", () => {
   };
   const rows: Row[] = [
     { name: "idle", phase: "idle", does: "opens" },
+    {
+      name: "idle, the filter drops all it has queued",
+      change: (f) => {
+        const { queued: commits = [] } = f.radar.data?.services.file ?? {};
+        for (const [n, commit] of commits.entries()) {
+          commit.paths = [n ? "provider/file-aws/a.java" : "provider/file-azure/a.java"];
+          delete commit.hunks;
+        }
+      },
+      phase: "idle",
+      does: "opens",
+      maybe: true,
+      says: "Sync Upstream opens up to 12 sync PRs and a sync-failed issue on crs-catalog. They wait for you; SPI Code adopts them into the plan.",
+    },
     { name: "idle and unread", change: (f) => unread(f, "file"), phase: "unread", unread: true },
     { name: "syncing now", change: (f) => runAgain(f, "file", "sync"), phase: "preparing" },
     {
@@ -478,6 +507,7 @@ describe("what the next sync does on each fork", () => {
         track(f, "file", ["upstream-sync", "cascade-active"]);
       },
       phase: "stopped",
+      cascade: true,
     },
     {
       name: "stopped, active on a second tracking issue under another title",
@@ -490,6 +520,7 @@ describe("what the next sync does on each fork", () => {
         issues.push({ ...issue, number: 799, title: "Sync of file", labels });
       },
       phase: "stopped",
+      cascade: true,
     },
     {
       name: "stopped and running again",
@@ -650,6 +681,8 @@ describe("what the next sync does on each fork", () => {
     const text = says(m, UPSTREAM_NOW) ?? "";
     expect(text.includes("a sync-failed issue on crs-catalog.")).toBe(files);
     expect(text.endsWith(" 1 fork unread.")).toBe(!!row.unread);
+    const { maybe, cascades } = m.upstream.schedule;
+    expect([maybe, cascades]).toEqual([row.maybe && 1, row.cascade && [service]]);
     if (row.says) expect(text).toBe(row.says);
   });
 

@@ -110,6 +110,43 @@ function fork(r: RolloutModel, service: string): RolloutFork {
 }
 
 describe("template rollout stages and gates", () => {
+  const noPr = (facts: Facts) => {
+    const legal = repo(facts, "legal");
+    legal.prs = legal.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+  };
+  test.each([
+    ["merge", "merge", (facts: Facts) => ready(facts, "legal")],
+    ["validation", "Sync Template", noPr],
+    [
+      "validation",
+      "Sync Template",
+      (facts: Facts) => {
+        noPr(facts);
+        delete repo(facts, "legal").marker;
+      },
+    ],
+  ] as const)("a %s that waits says the lanes are full, or not read", (cell, what, change) => {
+    const context = createContext({
+      ...fixtureContext,
+      rollout: { lanes: 1, ordering: [] },
+    });
+    const note = (runs: "full" | "unread") => {
+      const facts = exactMain();
+      change(facts);
+      const other = facts.runs.data?.["Azure/osdu-spi-schema"]?.main[0];
+      if (!other) throw new Error("fixture has a schema main run");
+      other.status = "in_progress";
+      delete other.conclusion;
+      const reads = proveTemplateFacts(facts);
+      if (runs === "unread") facts.runs = {};
+      const found = buildModel(facts, FIXTURE_NOW, { reads }, context).rollout;
+      if (!found) throw new Error("fixture has a rollout");
+      return fork(found, "legal")[cell].note;
+    };
+    expect(note("full")).toBe(`${what} waits for a lane`);
+    expect(note("unread")).toBe("lanes unknown until fork workflow runs are read");
+  });
+
   test.each([
     [
       "Deliver",

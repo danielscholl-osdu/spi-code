@@ -3,7 +3,7 @@
 
 import { type ForkDef, forkOf, SYNC_TEMPLATE_WORKFLOW } from "../config.js";
 import type { CoreContext } from "../context.js";
-import { type LaneLoad, laneRoom } from "../model/lanes.js";
+import { type LaneLoad, laneRoom, laneWait } from "../model/lanes.js";
 import {
   carriesTemplateTarget,
   heldBecause,
@@ -198,7 +198,7 @@ export function paceText(load: LaneLoad | undefined, waiting: readonly Target[])
 
 function fullText(load: LaneLoad | undefined, waiting: readonly Target[]): string | undefined {
   if (!load || load.cap === null || waiting.length === 0) return undefined;
-  if (load.unread) return `lanes unknown until ${load.unread} are read`;
+  if (load.unread) return laneWait(load);
   return `${load.inflight.length} of ${load.cap} lanes in flight; ${plural(waiting.length, "fork")} ${waiting.length === 1 ? "waits" : "wait"} for the next press`;
 }
 

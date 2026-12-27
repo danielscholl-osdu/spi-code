@@ -255,7 +255,6 @@ export function buildModel(
           return since ? { heldSince: since } : {};
         })()
       : {}),
-    radar,
     upstream: upstream.schedule,
     borrows,
     ...(facts.rolloutStops ? { stops: facts.rolloutStops } : {}),
