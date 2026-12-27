@@ -1423,13 +1423,56 @@ it("says a live later sweep's cached read reused older reads and pairs no old ag
     ...snapshot(areas({}, { observedAt: earlier })),
     sweptAt: earlier,
   };
+  for (const [observed, words] of [
+    [false, "16\u00a0min ago"],
+    [true, clockTime(earlier, { now: clock, hint: false })],
+  ] as const) {
+    const view = await render(
+      <SweepEvidence
+        snapshot={older}
+        sweep={null}
+        progress={live}
+        now={clock}
+        observed={observed}
+      />,
+    );
+    try {
+      const rows = new Map(sourceRows(view.container).map(([name, , outcome]) => [name, outcome]));
+      expect(rows.get("Workflow runs")).toBe(`read · 9\u00a0s · cached from ${words}`);
+      expect(rows.get("Run approvals")).toBe("read · 9\u00a0s");
+    } finally {
+      await view.cleanup();
+    }
+  }
+});
+
+it("says on the Evidence page once the snapshot holds a reused read, even one cut or partly failed, that it was cached", async () => {
+  const { body, list, now: at } = sweep1119();
+  const from = new Date(Date.parse(list.startedAt) - 16 * 60_000).toISOString();
+  const reused = { count: 1, from };
+  const sources = list.sources.map((source) =>
+    source.source === "template" && source.state === "read"
+      ? { ...source, reused }
+      : source.source === "runs" && source.state === "read"
+        ? { ...source, state: "cut", incomplete: { count: 0, failed: 1, total: 5 }, reused }
+        : source,
+  );
   const view = await render(
-    <SweepEvidence snapshot={older} sweep={null} progress={live} now={clock} />,
+    <SweepEvidence
+      snapshot={body}
+      sweep={null}
+      completed={SweepProgressSchema.parse({ ...list, sources })}
+      now={at}
+      observed
+    />,
   );
   try {
     const rows = new Map(sourceRows(view.container).map(([name, , outcome]) => [name, outcome]));
-    expect(rows.get("Workflow runs")).toBe("read · 9\u00a0s · cached from 16\u00a0min ago");
-    expect(rows.get("Run approvals")).toBe("read · 9\u00a0s");
+    const cached = `cached from ${clockTime(from, { now: at, hint: false })}`;
+    expect(rows.get("Template")).toBe(`read · <1\u00a0s · ${cached}`);
+    expect(rows.get("Workflow runs")).toContain(` · ${cached}`);
+    expect(rows.get("Stack lifecycle runs")).toMatch(/ read · cached from \d\d:\d\d$/);
+    expect(rows.get("Run approvals")).toBe("read · 6\u00a0s");
   } finally {
     await view.cleanup();
   }

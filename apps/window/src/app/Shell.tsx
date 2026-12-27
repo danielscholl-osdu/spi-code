@@ -116,7 +116,7 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
           <PanelShortcuts {...panelControls} onToggleFind={toggleFind} />
           <WindowPinNotice />
           <SettleToast />
-          <SidebarToggle {...panelControls} />
+          <SidebarToggle {...panelControls} route={route} />
           <ProgramSidebar
             store={watchStore}
             route={route}

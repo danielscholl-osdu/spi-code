@@ -16,6 +16,7 @@ export function usePinShortcut(route: Route, blocked: boolean) {
       if (event.defaultPrevented || !matchesShiftShortcut(event, "p")) return;
       if (blocked) return;
       event.preventDefault();
+      if (event.repeat) return;
       const id = pinOf(route);
       if (id) togglePin(id);
     };

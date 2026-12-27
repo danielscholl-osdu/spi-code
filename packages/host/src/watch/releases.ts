@@ -32,13 +32,12 @@ export function projectReleases(
   appData: string,
   now: Date,
   context: CoreContext,
-  reading = false,
 ) {
   const documents = releaseMonths(reads, now).map((month) =>
     releaseDoc(monthFacts(reads, month, now, context), readNotes(appData, month), now),
   );
   return {
     documents: documents.map((doc) => ReleaseDocSchema.parse(doc)),
-    pane: ReleasesPaneSchema.parse({ lines: documents.map(releaseLine), reading }),
+    pane: ReleasesPaneSchema.parse({ lines: documents.map(releaseLine), reading: false }),
   };
 }

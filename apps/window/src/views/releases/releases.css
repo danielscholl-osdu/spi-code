@@ -5,7 +5,7 @@
 .release-months { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .release-months th { color: var(--text-muted); font-weight: 500; text-align: left; }
 .release-months th, .release-months td { padding: 10px 8px; border-bottom: 1px solid var(--border); }
-.release-months tr[aria-selected="true"] { background: var(--accent-surface); }
+.release-months tr[data-selected] { background: var(--accent-surface); }
 .release-name { padding: 0; border: 0; background: none; color: var(--accent-text); text-align: left; white-space: nowrap; }
 .pane-fact-short { display: block; color: var(--text-muted); font-size: var(--text-xs); }
 .release-document { list-style: none; padding: 0; }

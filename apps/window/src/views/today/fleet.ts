@@ -458,7 +458,7 @@ function doorCell(
   const partial = figure.notRead.length > 0 || coverageGap;
   const gap =
     gapOf(fleet, id, figure.notRead) ??
-    (coverageGap ? flowGap(fleet, "template:coverage", "Template coverage not read") : undefined);
+    (coverageGap ? flowGap(fleet, "template:coverage", "Template coverage") : undefined);
   const base = {
     id,
     label: DOOR_LABELS[id],

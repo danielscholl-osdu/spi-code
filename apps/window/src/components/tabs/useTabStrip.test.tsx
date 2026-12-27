@@ -3,7 +3,7 @@
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { stubActEnvironment } from "../../test-utils/harness.js";
 import { useTabStrip } from "./useTabStrip.js";
 
@@ -49,5 +49,47 @@ it("reveals the tab navigation selects in a narrow row, even while another tab h
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+
+it("fades the edge when the tabs' contents outgrow a row of the same width, and leaves its scroll alone", async () => {
+  const seen = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(readonly changed: (entries: { target: Element }[]) => void) {}
+      observe(target: Element) {
+        seen.set(target, () => this.changed([{ target }]));
+      }
+      disconnect() {}
+    },
+  );
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Strip active="overview" />));
+    const strip = container.querySelector<HTMLElement>('[role="tablist"]');
+    if (!strip) throw new Error("No tab strip");
+    let contents = 2 * WIDTH;
+    Object.defineProperties(strip, {
+      clientWidth: { get: () => 2 * WIDTH },
+      scrollWidth: { get: () => contents },
+    });
+    seen.get(strip)?.();
+    expect(strip.hasAttribute("data-more-after")).toBe(false);
+    contents = 4 * WIDTH;
+    strip.scrollLeft = WIDTH;
+    strip.getBoundingClientRect = () => ({ left: 0, right: 2 * WIDTH }) as DOMRect;
+    const [overview, forks] = strip.children;
+    if (!overview || !forks) throw new Error("No tabs");
+    overview.getBoundingClientRect = () => ({ left: -WIDTH, right: 0 }) as DOMRect;
+    seen.get(forks)?.();
+    expect(strip.hasAttribute("data-more-after")).toBe(true);
+    expect(strip.scrollLeft).toBe(WIDTH);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
   }
 });

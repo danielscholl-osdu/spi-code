@@ -536,10 +536,10 @@ export function homeLines(lines: readonly TodayLine[], home: ProgramHome): Today
 }
 
 /** Requests threads opened that no sweep holds yet, not members of any line. */
-export function PendingRows({ shown, head }: { shown: readonly PendingRequest[]; head: boolean }) {
+function PendingRows({ shown }: { shown: readonly PendingRequest[] }) {
   if (!shown.length) return null;
   return (
-    <Section id="pending" head={head}>
+    <Section id="pending">
       {shown.map(({ thread, request }) => {
         const github = request.forge === "github";
         return (
@@ -702,8 +702,9 @@ export function TodayTable({
     { id: "can-wait", held: (!!causes && holdsCauses(causes)) || !!backlog },
     { id: "history", held: ran.length > 0 },
   ];
-  const first = drawn.find(({ held }) => held)?.id;
-  if (hideEmpty && !first && calm == null) return null;
+  // The pending box draws no heading line, so the next section carries the columns' names.
+  const first = drawn.find(({ id, held }) => held && id !== "pending")?.id;
+  if (hideEmpty && !drawn.some(({ held }) => held) && calm == null) return null;
   return (
     <div ref={table} className={own ? "today-table today-table--own" : "today-table"}>
       {lines && shown.length === 0 && !isDoorFilter(station) && <YoursCalm calm={calm} />}
@@ -737,7 +738,7 @@ export function TodayTable({
           </Section>
         );
       })}
-      {!station && <PendingRows shown={pending} head={first === "pending"} />}
+      {!station && <PendingRows shown={pending} />}
       {automation.rows.length > 0 && (
         <Section id="moving" label="Automation" head={first === "moving"} live={automation.live}>
           {automation.rows}

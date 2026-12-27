@@ -166,6 +166,11 @@ function evidenceOutcome(
   },
 ): { outcome: SourceOutcome; title?: string | undefined } {
   const read = source.state === "read" || source.state === "cut";
+  const cached =
+    "reused" in source && source.reused
+      ? `cached from ${clockTime(source.reused.from, { now, hint: false })}`
+      : undefined;
+  const said = (text: string) => (cached ? `${text} · ${cached}` : text);
   const sentence =
     envelope &&
     areaSentence(envelope, sweptAt, now, { logged: read && envelope.state === "unread" });
@@ -191,7 +196,7 @@ function evidenceOutcome(
         ? `Showing data from ${clockTime(envelope.observedAt, { now, hint: false })}.`
         : undefined;
     const why = [cause ?? outcome.why, kept].filter(Boolean).join(" ");
-    return { outcome: { ...outcome, ...(why ? { why } : {}) }, title };
+    return { outcome: { ...outcome, text: said(outcome.text), ...(why ? { why } : {}) }, title };
   }
   // A cut read says how much of it was read: by its envelope once the snapshot holds this read.
   const held =
@@ -214,9 +219,9 @@ function evidenceOutcome(
           ].join(" · "),
         }
       : outcome;
-  if (envelope === undefined) return { outcome: cut, title };
   // A read the snapshot does not hold yet has only the sweep's words; its envelope is older.
-  if (read && since === undefined) return { outcome: cut, title };
+  if (envelope === undefined || (read && since === undefined))
+    return { outcome: { ...cut, text: said(cut.text) }, title };
   const extra =
     envelope.state === "unread"
       ? read
@@ -225,7 +230,9 @@ function evidenceOutcome(
       : [
           envelope.state === "failed"
             ? keptData(envelope, now)
-            : observedFrom(envelope, sweptAt, now, since ?? sweptAt),
+            : cached
+              ? undefined
+              : observedFrom(envelope, sweptAt, now, since ?? sweptAt),
           envelope.completeness.kind === "cut" &&
           source.state !== "skipped" &&
           source.state !== "cut"
@@ -257,7 +264,7 @@ function evidenceOutcome(
     outcome: {
       ...cut,
       ...(partial ? { mark: "⚠", tone: "warn" as const } : {}),
-      text: [cut.text, ...extra].join(" · "),
+      text: [said(cut.text), ...extra].join(" · "),
     },
     title,
   };

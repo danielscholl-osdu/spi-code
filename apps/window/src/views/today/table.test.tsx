@@ -983,6 +983,8 @@ it("reads unread template coverage as an unread Template station", async () => {
   if (!door) throw new Error("16 Nov has its Template door");
   door.coverage = { target: "", merged: 0, checking: 0, of: 0, read: false, complete: false };
   await render(body);
+  const gap = container.querySelector('[data-door="template"] .today-gap');
+  expect(gap?.getAttribute("data-tip")).toBe("Not read: Template coverage");
   expect(chips("yours")).toEqual(["bad 5+ blocked", "warn 5+ to do"]);
   expect(await filtered()).toEqual([EXACT, EXACT, EXACT, EXACT, BOTH]);
 });
@@ -3219,6 +3221,13 @@ describe("Can wait by cause", () => {
     });
     const swap = await render(unswept);
     expect(marks(section("pending"))).toEqual({ pending: 1, owned: 0 });
+    unswept.briefing.lines = [];
+    await swap(structuredClone(unswept));
+    const drawn = [...container.querySelectorAll<HTMLElement>(".yours-section")];
+    expect(drawn[0]?.dataset.section).toBe("pending");
+    expect(drawn.map((found) => !!found.querySelector(".yours-cols"))).toEqual(
+      drawn.map((_, at) => at === 1),
+    );
     await swap(swept);
     expect(section("pending")).toBeNull();
     expect(causeRow(cause.id)).toBeNull();

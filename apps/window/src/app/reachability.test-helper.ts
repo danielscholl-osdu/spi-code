@@ -2131,7 +2131,7 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   },
   "releases-reading": {
     patterns: ["/releases/reading"],
-    reason: "Read state: ReleaseMonth words it as its status line, not as a field",
+    reason: "Always false in a saved sweep; Releases words the running sweep's progress instead",
   },
   verb: {
     patterns: ["/briefing/focus/#/verb", "/briefing/rest/#/verb"],

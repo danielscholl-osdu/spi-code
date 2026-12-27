@@ -7,6 +7,7 @@ import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { setOpenSelection } from "../../app/navigation.js";
 import { threadStore } from "../../threads/store.js";
 import { dayClock } from "../../time.js";
+import type { Todo } from "./projection.js";
 import { stateProjection } from "./states.test-helper.js";
 import { templateTab } from "./tab.test-helper.js";
 
@@ -146,6 +147,32 @@ it("opens a group row to its members, each with its commit and its PR", async ()
   expect(members[0]?.previousElementSibling).toBe(rows()[1]);
   await act(async () => toggle?.click());
   expect(tab.all(".todo-row--member")).toHaveLength(0);
+});
+
+it.each([
+  ["closes with its group when the group goes", 0, (todo: Todo) => todo.rows.slice(1), null],
+  ["follows its group when the row above it goes", 1, (todo: Todo) => todo.rows.slice(1), 0],
+  [
+    "stays with its words when another group holds the same move and version",
+    1,
+    (todo: Todo) =>
+      todo.rows.flatMap((row, at) => (at === 1 ? [{ ...row, status: "new" }, row] : row)),
+    null,
+  ],
+] as const)("an opened group %s", async (_, opened, next, stays) => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  await tab.inState("later");
+  await act(async () =>
+    rows()[opened]?.querySelector<HTMLButtonElement>("button.todo-group")?.click(),
+  );
+  expect(tab.all(".todo-row--member").length).toBeGreaterThan(0);
+  await tab.inState("later", (projection) => {
+    if (projection.todo) projection.todo.rows = next(projection.todo);
+  });
+  const first = tab.all(".todo-row--member")[0]?.previousElementSibling;
+  expect(first ?? null).toBe(stays === null ? null : rows()[stays]);
+  expect(errors).not.toHaveBeenCalled();
+  errors.mockRestore();
 });
 
 it("says what is left when no row is open, with its one link", async () => {

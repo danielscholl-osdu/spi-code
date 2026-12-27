@@ -19,6 +19,17 @@ export function threadGroup({ status, thread }: ThreadSummary): ThreadGroup | nu
   return thread.startedOn === "upstream" ? "upstream" : "today";
 }
 
+export type ThreadEnd = "waiting" | "failed" | "working" | "unread" | "age";
+
+/** What a row's end says: it asks, failed, works, holds an unread answer, else its age. */
+export function threadEnd({ status, lastOutcome, unread }: ThreadSummary): ThreadEnd | undefined {
+  if (status === "Can't be read") return undefined;
+  if (status === "Waiting on you") return "waiting";
+  if (status === "Open" && lastOutcome === "failed") return "failed";
+  if (status === "Working") return "working";
+  return status === "Open" && unread ? "unread" : "age";
+}
+
 /** Whether a thread still shows in a folded group. */
 export function showsFolded(
   { id, status, lastOutcome, unread }: ThreadSummary,

@@ -53,7 +53,6 @@ export interface WatchInput {
   readonly envelopeReads?: SweepReads;
   readonly readIntervals?: ReadonlyMap<ReadRecord, number>;
   readonly selection?: string | null;
-  readonly reading?: boolean;
   readonly dispatched?: Record<string, string>;
 }
 
@@ -72,7 +71,6 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     input.appData,
     now,
     input.context,
-    input.reading,
   );
   const runs = recordedRuns(input.facts, input.context.stackRepo);
   const stations = projectStations(model, input);

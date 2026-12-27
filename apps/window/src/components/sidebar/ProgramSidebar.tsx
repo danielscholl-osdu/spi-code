@@ -31,7 +31,6 @@ import {
   type Ref,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -47,16 +46,10 @@ import {
 import { ariaShortcut, isMacPlatform, shortcutLabel } from "../../app/shortcuts.js";
 import { READINESS_DOT_LABEL, readinessDot } from "../../settings/readiness.js";
 import { observePinFeedback, useJustPinned } from "../../store/pin-feedback.js";
-import { movePin, movePinBeside, pin, unpin, usePins } from "../../store/pins.js";
+import { movePin, movePinBeside, pin, unpin } from "../../store/pins.js";
 import { selectStrip } from "../../store/strip.js";
 import type { createWatchStore } from "../../store/watch.js";
-import {
-  openRollout,
-  pinRollout,
-  unpinRollout,
-  useRollout,
-  useRolloutPinned,
-} from "../../threads/rollout.js";
+import { openRollout, pinRollout, unpinRollout } from "../../threads/rollout.js";
 import { canStartIn, PROGRAM } from "../../threads/scopes.js";
 import { askIn, newThread } from "../../threads/start.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
@@ -76,7 +69,8 @@ import { useFolds } from "./collapse.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
 import { RolloutRow } from "./RolloutRow.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
-import { type ServiceRowKind, serviceEntries } from "./service-rows.js";
+import type { ServiceRowKind } from "./service-rows.js";
+import { useSidebarRows } from "./sidebar-rows.js";
 import {
   STATUS_DOT_LABEL,
   type StatusDot,
@@ -86,7 +80,7 @@ import {
   syncDeadline,
   todayRow,
 } from "./status-marks.js";
-import { GroupThreads, OtherThreads, SettledFooter, useSidebarThreads } from "./ThreadRows.js";
+import { GroupThreads, OtherThreads, SettledFooter } from "./ThreadRows.js";
 import { OTHER_THREADS, threadGroup } from "./thread-groups.js";
 import {
   Sidebar,
@@ -417,23 +411,6 @@ function startOnUpstream() {
   navigate({ kind: "thread", id: NEW_THREAD });
 }
 
-/** The host's last good list, with threads this window knows sooner laid over it by id. */
-function useListedThreads(): readonly ThreadSummary[] {
-  const threads = useStore(threadStore, (state) => state.threads);
-  const listed = useStore(threadStore, (state) => state.listed);
-  const deleted = useStore(threadStore, (state) => state.deleted);
-  const last = useRef<readonly ThreadSummary[]>([]);
-  if (listed) last.current = listed;
-  return useMemo(() => {
-    if (listed) return threads ?? listed;
-    const known = threads ?? [];
-    const kept = last.current.filter(
-      ({ id }) => !deleted[id] && !known.some((thread) => thread.id === id),
-    );
-    return kept.length ? [...known, ...kept] : known;
-  }, [threads, listed, deleted]);
-}
-
 /**
  * The sidebar (PS-08): Find or ask; Today and Upstream, which are never pins; a thin rule; one list
  * of services, the pinned ones in the operator's order and then those a thread holds; and a footer
@@ -509,18 +486,9 @@ export function ProgramSidebar({
     closeMobile();
   };
   const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
-  const threadsOn = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
-  const found = useRollout(body);
-  const rolloutPinned = useRolloutPinned(found?.rollout.sha);
-  const rolloutActive =
-    found?.thread?.status === "Open" ||
-    found?.thread?.status === "Working" ||
-    found?.thread?.status === "Waiting on you";
-  const rollout =
-    threadsOn && found && !found.rollout.done && (rolloutPinned || rolloutActive) ? found : null;
-  const allThreadRows = useSidebarThreads();
-  const threadRows = allThreadRows.filter(
-    ({ thread }) => !rollout || thread.rollout !== rollout.rollout.sha,
+  const { threadsOn, rollout, rolloutPinned, allThreadRows, threadRows, entries } = useSidebarRows(
+    body,
+    route,
   );
   const grouped = new Map<string, ThreadSummary[]>();
   for (const thread of threadRows) {
@@ -588,17 +556,6 @@ export function ProgramSidebar({
     }),
   );
 
-  const pins = usePins();
-  const listed = useListedThreads();
-  const servicesOn = isReachable({ kind: "service", id: "" }, registry);
-  const entries = servicesOn
-    ? serviceEntries({
-        pins,
-        threads: listed,
-        tree,
-        open: route.kind === "service" ? route.id : undefined,
-      })
-    : [];
   const order = entries.map(({ id }) => id);
   const pinnedIds = entries.filter(({ kind }) => kind === "pinned").map(({ id }) => id);
   const services = entries.map(({ id, kind }) => {

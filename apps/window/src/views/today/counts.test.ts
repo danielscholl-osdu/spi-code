@@ -130,6 +130,15 @@ it.each(["template", "stack", "releases", "security"] as const)(
   },
 );
 
+it("uses the not-read state on Stack for a deployment Today's flow already names", () => {
+  const snapshot = complete();
+  const fleet = snapshot.briefing.today?.fleet;
+  if (!fleet) throw new Error("6 Nov has its fleet");
+  fleet.environment = { state: "ready", lanes: 0, notRead: ["legal"] };
+  fleet.gaps = [{ id: "legal", fork: "legal", parts: ["deployment"], text: "legal's deployment" }];
+  expect(tabCounts(snapshot, "stack").unknown).toBe(true);
+});
+
 it.each(["template", "stack", "releases", "security"] as const)(
   "draws no chip on a complete %s tab with no members",
   (tab) => {

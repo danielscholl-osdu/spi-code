@@ -40,6 +40,7 @@ export default function ServicePage({
       <Header id={id} home={home} view={view} />
       {snapshot && home ? (
         <Home
+          key={id}
           id={id}
           home={home}
           view={view}

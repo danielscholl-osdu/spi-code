@@ -264,6 +264,7 @@ function PaletteContent({
           }
           if (matchesShiftShortcut(event, "p")) {
             event.preventDefault();
+            if (event.repeat) return;
             const id = highlightedItem?.pin;
             if (id) togglePin(id);
           }

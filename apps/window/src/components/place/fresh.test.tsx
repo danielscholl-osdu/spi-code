@@ -170,3 +170,34 @@ it.each(["security", undefined] as const)(
     removed.mockRestore();
   },
 );
+
+it("keeps an open item for a press on a control that acts on what is open, and closes it for another", async () => {
+  const body = loadFixture("snapshot-busy.json");
+  const place = body.briefing.places?.find(({ place }) => place === "engineering");
+  const [item] = body.briefing.rest;
+  if (!place || !item) throw new Error("Missing recorded data");
+  place.fresh.itemIds = [item.id];
+  document.body.append(container);
+  await act(async () =>
+    root.render(
+      <>
+        <FreshItems snapshot={body} place="engineering" />
+        <button type="button" data-keeps-popover="">
+          Swept
+        </button>
+        <button type="button">Other</button>
+      </>,
+    ),
+  );
+  await act(async () => container.querySelector<HTMLElement>(".place-item-content")?.click());
+  const pressOn = (selector: string) =>
+    act(async () =>
+      container
+        .querySelector(selector)
+        ?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
+    );
+  await pressOn("[data-keeps-popover]");
+  expect(openSelection()).toEqual({ kind: "fresh-item", id: item.id });
+  await pressOn("[data-keeps-popover] + button");
+  expect(openSelection()).toBeNull();
+});

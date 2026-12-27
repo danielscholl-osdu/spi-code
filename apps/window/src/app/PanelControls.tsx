@@ -26,10 +26,12 @@ import { useStore } from "zustand";
 import { sweepSegment } from "../components/capsule/sweep.js";
 import { Icon } from "../components/icons/Icon.js";
 import { StatusDotMark } from "../components/sidebar/ProgramSidebar.js";
-import { statusDot, statusRows } from "../components/sidebar/status-marks.js";
+import { sidebarTones, useSidebarRows } from "../components/sidebar/sidebar-rows.js";
+import { statusDot } from "../components/sidebar/status-marks.js";
 import { SidebarTrigger, useSidebar } from "../components/sidebar/ui-sidebar.js";
 import { watchStore } from "../store/watch.js";
 import { countInterrupts } from "../views/today/selectors.js";
+import type { Route } from "./routes.js";
 import { ariaShortcut, matchesShortcut, shortcutLabel } from "./shortcuts.js";
 
 /** Opening the narrow sidebar closes the side panel, and opening the side panel closes the narrow sidebar. */
@@ -79,18 +81,15 @@ export function PanelShortcuts({
   return null;
 }
 
-/** Today's count, marks and sweep tone while the sidebar is out of sight. */
-function useHiddenSidebarDot() {
+/** The sidebar's own marks, Today's Interrupts and the sweep's tone while the sidebar is out of sight. */
+function useHiddenSidebarDot(route: Route | undefined) {
   const body = useStore(watchStore, (state) => state.snapshot?.body ?? null);
   const progress = useStore(watchStore, (state) => state.progress);
   const tone = sweepSegment(body, progress, undefined, Date.now()).tone;
   const sweep = tone === "bad" ? "error" : tone === "warn" ? "warning" : undefined;
-  const marks = body
-    ? Object.values(statusRows(body, Date.now())).map(({ mark }) =>
-        mark?.kind === "alert" ? undefined : mark,
-      )
-    : [];
-  return statusDot(body ? countInterrupts(body.briefing) : 0, [...marks, sweep && { tone: sweep }]);
+  const rows = useSidebarRows(body ?? undefined, route);
+  const tones = sidebarTones(body ?? undefined, rows, Date.now());
+  return statusDot(body ? countInterrupts(body.briefing) : 0, sweep ? [...tones, sweep] : tones);
 }
 
 /**
@@ -100,13 +99,15 @@ function useHiddenSidebarDot() {
 export function SidebarToggle({
   rightPanelOpen = false,
   onCloseRightPanel,
+  route,
 }: {
   rightPanelOpen?: boolean;
   onCloseRightPanel?(): void;
+  route?: Route;
 } = {}) {
   const { closePanel } = useNarrowSidebar(rightPanelOpen, onCloseRightPanel);
   const { visible } = useSidebar();
-  const dot = useHiddenSidebarDot();
+  const dot = useHiddenSidebarDot(route);
   return (
     <SidebarTrigger
       onClick={closePanel}

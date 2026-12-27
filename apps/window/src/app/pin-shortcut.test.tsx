@@ -44,12 +44,18 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const press = (key: string, init: KeyboardEventInit = { ctrlKey: true, shiftKey: true }) =>
+const PIN_KEYS = { ctrlKey: true, shiftKey: true };
+const press = (key: string, init: KeyboardEventInit = PIN_KEYS) =>
   act(async () => {
     (document.activeElement ?? document.body).dispatchEvent(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
     );
   });
+/** One press held past the key-repeat delay. */
+async function hold(repeats: number) {
+  await press("P");
+  for (let i = 0; i < repeats; i++) await press("P", { ...PIN_KEYS, repeat: true });
+}
 const go = (route: Route) => act(async () => navigate(route));
 const control = () => container.querySelector<HTMLButtonElement>(".centre-end .pin-control");
 const stored = () => localStorage.getItem(PINS_STORAGE_KEY);
@@ -68,6 +74,18 @@ it("pins and unpins the service open in the centre", async () => {
   expect(readPins()).toEqual(["legal"]);
   expect(control()?.getAttribute("aria-label")).toBe("Unpin legal from sidebar (⌘⇧P)");
 });
+
+it.each([1, 2])(
+  "pins once for one press held for %i repeats, on the page and in Find",
+  async (n) => {
+    await go({ kind: "service", id: "legal" });
+    await hold(n);
+    expect(readPins()).toEqual(["partition", "legal"]);
+    await findLegal();
+    await hold(n);
+    expect(readPins()).toEqual(["partition"]);
+  },
+);
 
 it("draws no control and does nothing on Upstream, Today, its tabs, a release month or an old place", async () => {
   const before = stored();

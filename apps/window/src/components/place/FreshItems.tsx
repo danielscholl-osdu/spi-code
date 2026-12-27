@@ -45,8 +45,10 @@ export function FreshItems({
   useEffect(() => {
     if (opened?.kind !== "fresh-item" || !freshKey.split("|").includes(opened.id)) return;
     const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !element.current?.contains(event.target))
-        setOpenSelection(null);
+      const { target } = event;
+      if (!(target instanceof Node) || element.current?.contains(target)) return;
+      if (target instanceof Element && target.closest("[data-keeps-popover]")) return;
+      setOpenSelection(null);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);

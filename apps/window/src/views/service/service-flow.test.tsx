@@ -243,10 +243,10 @@ it("brings the focused tab, else the selected one, into view when the bar change
   vi.stubGlobal(
     "ResizeObserver",
     class {
-      constructor(run: () => void) {
-        resized = run;
+      constructor(readonly run: (entries: { target: Element }[]) => void) {}
+      observe(target: Element) {
+        if (target.matches('[role="tablist"]')) resized = () => this.run([{ target }]);
       }
-      observe() {}
       disconnect() {}
     },
   );

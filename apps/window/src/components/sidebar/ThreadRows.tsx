@@ -16,7 +16,7 @@ import { age } from "../evidence/words.js";
 import { Icon } from "../icons/Icon.js";
 import { DeleteThreadDialog } from "./DeleteThreadDialog.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
-import { showsFolded, type ThreadGroup, threadSub } from "./thread-groups.js";
+import { showsFolded, type ThreadGroup, threadEnd, threadSub } from "./thread-groups.js";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui-sidebar.js";
 
 function nextThread(threads: readonly ThreadSummary[], settledId: string): string | null {
@@ -43,28 +43,28 @@ export function useSidebarThreads(): ThreadSummary[] {
   return [...threads].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-/** What a row's end says: it asks, failed, works, holds an unread answer, else its age. */
 export function EndMark({ thread, now }: { thread: ThreadSummary; now: number }) {
-  if (thread.status === "Can't be read") return null;
-  if (thread.status === "Waiting on you")
+  const end = threadEnd(thread);
+  if (!end) return null;
+  if (end === "waiting")
     return (
       <span className="sidebar-thread-end" data-end="waiting" title="Needs approval">
         !
       </span>
     );
-  if (thread.status === "Open" && thread.lastOutcome === "failed")
+  if (end === "failed")
     return (
       <span className="sidebar-thread-end" data-end="failed" title="Failed">
         <Icon name="x" size={14} stroke={2} />
       </span>
     );
-  if (thread.status === "Working")
+  if (end === "working")
     return (
       <span className="sidebar-thread-end" data-end="working" title="Working">
         <Icon name="loader" size={13} stroke={2.25} />
       </span>
     );
-  if (thread.status === "Open" && thread.unread)
+  if (end === "unread")
     return (
       <span className="sidebar-thread-end" data-end="unread" title="Unread answer">
         <span className="sidebar-thread-dot" />

@@ -17,6 +17,7 @@ import { useInTodayTab } from "../../components/place/in-tab.js";
 import { usePlaceOpening } from "../../components/place/opening.js";
 import { Place } from "../../components/place/Place.js";
 import { Popover } from "../../components/popover/Popover.js";
+import { isReading } from "../../components/sweep/words.js";
 import { watchStore } from "../../store/watch.js";
 import type { ReleasesSection } from "./anchors.js";
 import { releasesOpening } from "./opening.js";
@@ -58,6 +59,10 @@ function keyedStats(stats: ReleaseLine["stats"]) {
   });
 }
 
+/** A saved sweep is never still reading, so the running sweep's progress says it. */
+const useReleasesReading = () =>
+  useStore(watchStore, ({ progress }) => isReading(progress, "releases"));
+
 /** The month a way back from its full view returns focus to on the Releases tab. */
 let returningTo: string | undefined;
 
@@ -82,6 +87,7 @@ export default function Releases({ section }: { section?: ReleasesSection | unde
     content: null,
   };
   const releases = evidence?.releases;
+  const releasesReading = useReleasesReading();
   const rows = (releases?.lines ?? [])
     .map((line, index) => ({ line, index }))
     .sort((a, b) => b.line.month.localeCompare(a.line.month));
@@ -104,10 +110,8 @@ export default function Releases({ section }: { section?: ReleasesSection | unde
         {evidence && <ReleaseSections snapshot={evidence} onOpenItem={openItem} />}
         {evidence && <SectionEvidence evidence={evidence} prefixes={["/releases/lines"]} />}
         {!releases?.lines.length || !evidence ? (
-          releases?.reading || !reading.content ? (
-            <h2 role="status">
-              {releases?.reading ? "Reading releases…" : "No releases read yet."}
-            </h2>
+          releasesReading || !reading.content ? (
+            <h2 role="status">{releasesReading ? "Reading releases…" : "No releases read yet."}</h2>
           ) : null
         ) : (
           <>
@@ -263,6 +267,7 @@ function ReleaseDocument({ id, cursor }: { id: string; cursor: number }) {
 
 export function ReleaseMonth({ month }: { month: string }) {
   const inTab = useInTodayTab();
+  const releasesReading = useReleasesReading();
   const evidence = useStore(watchStore, (state) => state.snapshot?.body);
   const index = evidence?.releases.lines.findIndex((line) => line.month === month) ?? -1;
   const line = evidence?.releases.lines[index];
@@ -302,7 +307,7 @@ export function ReleaseMonth({ month }: { month: string }) {
       <div className="watch-pane">
         {!line || !evidence ? (
           <p role="status">
-            {evidence?.releases.reading ? "Reading releases…" : "This month has not been read yet."}
+            {releasesReading ? "Reading releases…" : "This month has not been read yet."}
           </p>
         ) : (
           <div data-pointer={`/releases/lines/${index}`}>

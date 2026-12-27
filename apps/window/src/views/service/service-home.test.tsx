@@ -11,6 +11,7 @@ import {
   parseRoute,
   type Registry,
   relaunch,
+  type ServiceRoute,
   setOpenSelection,
   useNavigation,
 } from "../../app/navigation.js";
@@ -23,7 +24,7 @@ import {
 } from "../../app/title-row.js";
 import { PINS_STORAGE_KEY, readPins, SEED_PINS } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
-import { threadStore } from "../../threads/store.js";
+import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import nov16 from "../today/snapshot-1116.json?raw";
 import ServicePage from "./index.js";
 
@@ -176,6 +177,45 @@ it.each([
   expect(openRows()).toEqual(open);
   const last = open.at(-1);
   if (last) expect(document.activeElement).toBe(head(last));
+});
+
+it("starts a fork's rows folded, opens the row its address names, and keeps both through a sweep", async () => {
+  const body = current();
+  const legal = body.services?.find(({ service }) => service === "legal");
+  const search = body.services?.find(({ service }) => service === "search");
+  if (!legal || !search?.view) throw new Error("16 Nov has legal and search");
+  legal.view = structuredClone(search.view);
+  const settled = (scope: string) =>
+    ({
+      id: `settled-${scope}`,
+      thread: { scope, title: scope },
+      status: "Settled",
+      sequence: 1,
+      updatedAt: 1,
+      activeAt: 1,
+      settledAt: 1,
+      unread: false,
+    }) satisfies ThreadSummary;
+  threadStore.setState({ threads: [settled("search"), settled("legal")] });
+  const go = (route: Omit<ServiceRoute, "kind">) =>
+    act(async () => navigate({ kind: "service", ...route }));
+  const sweep = await mount(body, "#service/search/pulls");
+  await click('[data-row="activity:dependabot"] .yours-head-button');
+  expect(openRows()).toEqual(["activity:dependabot"]);
+  await sweep({ ...structuredClone(body), cursor: body.cursor + 1 });
+  expect(openRows()).toEqual(["activity:dependabot"]);
+  await go({ id: "legal", tab: "pulls" });
+  expect($('[data-row="activity:dependabot"]')).not.toBeNull();
+  expect(openRows()).toEqual([]);
+  await go({ id: "search", tab: "pulls", row: "81" });
+  expect(openRows()).toEqual(["activity:dependabot", "pulls:81"]);
+
+  await go({ id: "search", tab: "threads" });
+  await click("[data-thread-fold] .yours-head-button");
+  expect($("[data-thread-fold][data-open]")).not.toBeNull();
+  await go({ id: "legal", tab: "threads" });
+  expect($("[data-thread-fold]")).not.toBeNull();
+  expect($("[data-thread-fold][data-open]")).toBeNull();
 });
 
 it("keeps the address it was opened at, and Back returns to it", async () => {

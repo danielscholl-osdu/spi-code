@@ -390,21 +390,15 @@ it("says what each mark stands on", () => {
   expect(sentences(queued({ todo: n(3) }))[3]).toBe("3 to do on Upstream.");
 });
 
-const error: StatusMark = { kind: "count", tone: "error", count: 1 };
-const warning: StatusMark = { kind: "wrench", tone: "warning" };
-const quiet: StatusMark[] = [
-  { kind: "check", tone: "success" },
-  { kind: "refresh", tone: "work" },
-  { kind: "clock", tone: "sync" },
-];
+const quiet = ["success", "work", "sync"] as const;
 
 it.each([
   ["an interrupt on Today", 1, quiet, "error"],
-  ["an error mark", 0, [warning, error], "error"],
-  ["an interrupt beside a warning mark", 2, [warning], "error"],
-  ["a warning mark", 0, [...quiet, warning], "warning"],
+  ["an error mark", 0, ["warning", "error"], "error"],
+  ["an interrupt beside a warning mark", 2, ["warning"], "error"],
+  ["a warning mark", 0, [...quiet, "warning"], "warning"],
   ["only quiet marks", 0, quiet, undefined],
-  ["nothing marked", 0, [undefined, undefined], undefined],
+  ["nothing marked", 0, [], undefined],
 ] as const)("dots %s", (_name, interrupts, marks, dot) => {
   expect(statusDot(interrupts, marks)).toBe(dot);
 });

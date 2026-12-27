@@ -123,7 +123,8 @@ function templateGaps(snapshot: GapSnapshot): TodayTabGap[] {
   return [...gaps, ...programRepositoryGap(snapshot, "template", "osdu-spi")];
 }
 
-function stackGaps(snapshot: GapSnapshot): TodayTabGap[] {
+/** `besideFlow` leaves out the deployments the flow's own gaps name. */
+function stackGaps(snapshot: GapSnapshot, besideFlow: boolean): TodayTabGap[] {
   const fleet = snapshot.briefing.today?.fleet;
   const gaps: TodayTabGap[] = [];
   const environment = fleet?.environment;
@@ -141,7 +142,9 @@ function stackGaps(snapshot: GapSnapshot): TodayTabGap[] {
     });
   else if (environment?.notRead?.length) {
     const uncovered = environment.notRead.filter(
-      (fork) => !fleet?.gaps?.some((gap) => gap.fork === fork && gap.parts.includes("deployment")),
+      (fork) =>
+        !besideFlow ||
+        !fleet?.gaps?.some((gap) => gap.fork === fork && gap.parts.includes("deployment")),
     );
     if (uncovered.length) {
       const text =
@@ -178,11 +181,11 @@ function securityGaps(snapshot: GapSnapshot): TodayTabGap[] {
     : [];
 }
 
-/** Unread sources owned by one Today tab, including ones Today deduplicates against its flow. */
+/** Unread sources one Today tab owns, or every tab's, less the deployments Today's flow names. */
 export function tabGaps(snapshot: GapSnapshot, tab?: CountedTab): TodayTabGap[] {
   const all = [
     ...templateGaps(snapshot),
-    ...stackGaps(snapshot),
+    ...stackGaps(snapshot, tab === undefined),
     ...releasesGaps(snapshot),
     ...securityGaps(snapshot),
   ];

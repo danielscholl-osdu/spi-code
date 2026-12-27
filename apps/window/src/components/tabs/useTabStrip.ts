@@ -28,11 +28,12 @@ export function useTabStrip<T extends HTMLElement>(active: string) {
       strip.toggleAttribute("data-more-before", strip.scrollLeft > 1);
       strip.toggleAttribute("data-more-after", left > 1);
     };
-    const observer = new ResizeObserver(() => {
-      reveal();
+    const observer = new ResizeObserver((entries) => {
+      if (entries.some(({ target }) => target === strip)) reveal();
       mark();
     });
     observer.observe(strip);
+    for (const tab of strip.children) observer.observe(tab);
     strip.addEventListener("scroll", mark, { passive: true });
     return () => {
       observer.disconnect();

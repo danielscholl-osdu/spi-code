@@ -112,6 +112,18 @@ function Row({ row, at, rollout }: { row: TodoRow; at: number; rollout: Rollout 
   );
 }
 
+/** A row's own identity across sweeps: a group's move and version, never its place in the list. */
+function rowKeys(rows: readonly TodoRow[]): string[] {
+  const keys = rows.map(({ kind, verb, status, version, name }) =>
+    kind === "group" ? [kind, verb ?? status, version].join("|") : [kind, name].join("|"),
+  );
+  return keys.map((key, at) => {
+    if (keys.indexOf(key) === keys.lastIndexOf(key)) return key;
+    const row = rows[at];
+    return [key, row?.status, row?.members?.[0]?.service].join("|");
+  });
+}
+
 const NEXT_MOVE_TARGET = {
   subject: "place:engineering-system",
   label: "Next move",
@@ -133,6 +145,7 @@ export function NextMove({
     if (selected) card.current?.scrollIntoView?.({ block: "nearest" });
   }, [selected]);
   const rows = todo?.rows ?? [];
+  const keys = rowKeys(rows);
   const idle = todo?.idle;
   const linked = useRollout(snapshot)?.rollout;
   const rollout = rolloutProjection(snapshot)?.status?.state === "current" ? undefined : linked;
@@ -165,8 +178,7 @@ export function NextMove({
           </thead>
           <tbody>
             {rows.map((row, at) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place in core's urgent order
-              <Row row={row} at={at} key={at} rollout={rollout} />
+              <Row row={row} at={at} key={keys[at]} rollout={rollout} />
             ))}
           </tbody>
         </table>

@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   parseMessage,
   ReleaseDocSchema,
+  type SweepProgress,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
 import { act } from "react";
@@ -67,6 +68,113 @@ afterEach(async () => {
   window.location.hash = "";
 });
 
+// The window has no dependency on the host; these tests drive its real feed by path.
+type Feed = {
+  latest: SweepProgress | undefined;
+  begin(first: boolean, usualMs: number | null): void;
+  report(event: unknown): void;
+  finish(outcome: "failed" | "cancelled", nextAt: string | null): void;
+};
+type FeedModule = {
+  SweepProgressFeed: new (options: {
+    now: () => number;
+    timers: { after(ms: number, callback: () => void): () => void };
+    onError: (error: unknown) => void;
+  }) => Feed;
+};
+const load = <T,>(path: string) => import(/* @vite-ignore */ path) as Promise<T>;
+const at = "2026-11-09T17:24:54.524Z";
+const source = { kind: "source", source: "releases" } as const;
+const reading = { ...source, state: "reading", startedAt: at } as const;
+
+/** The host's own feed, whose every report reaches the window's store. */
+async function hostFeed(first = false) {
+  const { SweepProgressFeed } = await load<FeedModule>(
+    "../../../../../packages/host/src/sweep/progress.js",
+  );
+  const feed = new SweepProgressFeed({
+    now: () => Date.parse(at),
+    timers: { after: () => () => {} },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  feed.begin(first, 60_000);
+  return feed;
+}
+
+it.each<[string, (feed: Feed) => void, string]>([
+  ["has not reached releases", () => {}, "This month has not been read yet."],
+  ["is reading releases", (feed) => feed.report(reading), "Reading releases…"],
+  [
+    "is throttled reading releases",
+    (feed) => {
+      feed.report(reading);
+      feed.report({ ...source, state: "throttled", code: "throttled", resumeAt: at });
+    },
+    "Reading releases…",
+  ],
+  [
+    "has read releases",
+    (feed) => {
+      feed.report(reading);
+      feed.report({ ...source, state: "read", endedAt: at });
+    },
+    "This month has not been read yet.",
+  ],
+  [
+    "failed to read releases",
+    (feed) => {
+      feed.report(reading);
+      feed.report({ ...source, state: "failed", code: "other", endedAt: at });
+    },
+    "This month has not been read yet.",
+  ],
+  [
+    "stopped while reading releases",
+    (feed) => {
+      feed.report(reading);
+      feed.finish("failed", null);
+    },
+    "This month has not been read yet.",
+  ],
+  [
+    "was cancelled while reading releases",
+    (feed) => {
+      feed.report(reading);
+      feed.finish("cancelled", null);
+    },
+    "This month has not been read yet.",
+  ],
+])("words a month the snapshot does not hold when a later sweep %s", async (_, run, words) => {
+  const feed = await hostFeed();
+  run(feed);
+  const body = testSnapshot(briefing, releases);
+  watchStore.setState({
+    snapshot: { cursor: body.cursor, body },
+    progress: feed.latest ?? null,
+  });
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(<ReleaseMonth month="2031-01" />));
+  expect(container.querySelector(".watch-pane [role=status]")?.textContent).toBe(words);
+  const [held] = body.releases.lines;
+  await act(async () => root?.render(<ReleaseMonth month={held?.month ?? ""} />));
+  expect(container.querySelector("[data-rel-detail]")).not.toBeNull();
+  expect(container.textContent).not.toContain("Reading releases…");
+});
+
+it("keeps a month's one line while the first sweep reads releases", async () => {
+  const feed = await hostFeed(true);
+  feed.report(reading);
+  watchStore.setState({ snapshot: null, progress: feed.latest ?? null });
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root?.render(<ReleaseMonth month="2031-01" />));
+  expect(container.textContent).toContain("opens after the first sweep");
+  expect(container.textContent).not.toContain("Reading releases…");
+});
+
 it.each([
   { reading: true, state: "stale" },
   { reading: false, state: "failed" },
@@ -82,10 +190,15 @@ it.each([
       inferred: true,
     } satisfies Envelope;
     const body = testSnapshot(briefing, releases, {
-      releases: { lines: [], reading },
+      releases: { lines: [], reading: false },
       provenance: [{ path: "/releases/lines", areas: ["fleet"], envelope }],
     });
-    watchStore.setState({ snapshot: { cursor: body.cursor, body } });
+    const feed = await hostFeed();
+    if (reading) feed.report({ ...source, state: "reading", startedAt: at });
+    watchStore.setState({
+      snapshot: { cursor: body.cursor, body },
+      progress: feed.latest ?? null,
+    });
     document.body.append(container);
     root = createRoot(container);
     await act(async () => root?.render(<Releases />));
