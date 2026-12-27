@@ -175,14 +175,30 @@ export async function checkGlabSignin(exec: Exec, options?: SigninOptions): Prom
 
 const tokenSchema = z.object({ scopes: z.array(z.string()) });
 
-/** The scopes GitLab says the token holds. A refusal other than 408 and 429 counts as signed out. */
+const refusalSchema = z.object({ message: z.string().optional(), error: z.string().optional() });
+
+/** Whether a body is GitLab's own refusal (its lib/api/api_guard.rb and helpers.rb), not a proxy's.
+ * glab's error line cannot tell: a revoked token's body has no message, so glab prints only the status. */
+function gitlabRefused(status: number, body: string): boolean {
+  if (status < 400 || status >= 500 || [407, 408, 429].includes(status)) return false;
+  try {
+    const { message, error = "" } = refusalSchema.parse(JSON.parse(body));
+    return (message ?? error).startsWith(`${status} `) ||
+      /^(?:invalid_token|insufficient_(?:granular_)?scope|dpop_error)$/.test(error);
+  } catch {
+    return false;
+  }
+}
+
+/** The scopes GitLab says the token holds. Only GitLab's own refusal counts as signed out. */
 export async function checkGlabScopes(exec: Exec, options?: SigninOptions): Promise<SigninCheck> {
   const said = await ask(exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab], options);
   if ("state" in said) return said;
   if (said.exit !== 0) {
     const status = statusIn(said.stderr);
-    const refused = status !== undefined && status >= 400 && status < 500 && ![408, 429].includes(status);
-    return refused ? SIGNED_OUT : failure("glab", said.stderr);
+    if (status === undefined || !/^glab: /m.test(said.stderr)) return failure("glab", said.stderr);
+    if (gitlabRefused(status, said.stdout)) return SIGNED_OUT;
+    return unchecked("glab", `${HOSTS.glab} answered HTTP ${status}`);
   }
   try {
     const { scopes } = tokenSchema.parse(JSON.parse(said.stdout.slice(said.stdout.indexOf("{"))));

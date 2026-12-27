@@ -646,11 +646,53 @@ const glabRows: [string, Script, Expected][] = [
     READY,
   ],
 ];
+// glab prints the body to stdout, and only the status when the body holds no message.
+const refusal = (line: string, body: string): Said => ({ ...glabError(line), stdout: body });
 const scopeRows: [string, Said, Expected][] = [
-  ["a 401", glabError("401 Unauthorized (HTTP 401)"), OUT],
-  // A revoked token's answer holds no message for glab to print.
-  ["a 401 with no message", glabError("HTTP 401"), OUT],
-  ["a 404", glabError("404 Not Found (HTTP 404)"), OUT],
+  ["a 401", refusal("401 Unauthorized (HTTP 401)", '{"message":"401 Unauthorized"}'), OUT],
+  [
+    "a revoked token",
+    refusal(
+      "HTTP 401",
+      '{"error":"invalid_token","error_description":"Token was revoked. You have to re-authorize from the user."}',
+    ),
+    OUT,
+  ],
+  [
+    "a blocked account",
+    refusal(
+      "403 Forbidden - Your account has been blocked. (HTTP 403)",
+      '{"message":"403 Forbidden - Your account has been blocked."}',
+    ),
+    OUT,
+  ],
+  [
+    "a token without the scope",
+    refusal(
+      "HTTP 403",
+      '{"error":"insufficient_scope","error_description":"The request requires higher privileges than provided by the access token.","scope":"api read_api"}',
+    ),
+    OUT,
+  ],
+  ["a 404", refusal("404 Not Found (HTTP 404)", '{"message":"404 Not Found"}'), OUT],
+  ...[401, 403, 406, 407].map((status): [string, Said, Expected] => [
+    `a proxy's ${status} page`,
+    refusal(`HTTP ${status}`, "<html>proxy</html>"),
+    failed(`community.opengroup.org answered HTTP ${status}`),
+  ]),
+  [
+    "a gateway's own JSON 403",
+    refusal("Forbidden (HTTP 403)", '{"message":"Forbidden"}'),
+    failed("community.opengroup.org answered HTTP 403"),
+  ],
+  [
+    "a proxy's JSON 407",
+    refusal(
+      "407 Proxy Authentication Required (HTTP 407)",
+      '{"message":"407 Proxy Authentication Required"}',
+    ),
+    failed("community.opengroup.org answered HTTP 407"),
+  ],
   ["a 408", glabError("HTTP 408"), failed("community.opengroup.org answered HTTP 408")],
   ["a 429", glabError("HTTP 429"), failed("community.opengroup.org answered HTTP 429")],
   ["a 502", glabError("HTTP 502"), failed("community.opengroup.org answered HTTP 502")],

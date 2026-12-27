@@ -278,7 +278,13 @@ it("blanks stray GitLab tokens for every glab call", async () => {
   }
 });
 
-const said = (stderr: string): ExecResult<string> => ({ ok: true, data: "", exitCode: 1, stderr });
+const said = (stderr: string, data = ""): ExecResult<string> => ({
+  ok: true,
+  data,
+  exitCode: 1,
+  stderr,
+});
+const UNAUTHORIZED = said("glab: 401 Unauthorized (HTTP 401)\n", '{"message":"401 Unauthorized"}');
 const ended = (error: string): ExecResult<string> => ({ ok: false, error, code: null });
 const REFUSED = "GitLab did not accept that token.";
 const unchecked = (why: string) => `glab sign-in could not be checked: ${why}.`;
@@ -306,6 +312,11 @@ const UNANSWERED: [string, ExecResult<string>, string][] = [
     said("glab: HTTP 502\n"),
     unchecked("community.opengroup.org answered HTTP 502"),
   ],
+  ...[401, 403, 407].map((status): [string, ExecResult<string>, string] => [
+    `a proxy's ${status}`,
+    said(`glab: HTTP ${status}\n`, "<html>proxy</html>"),
+    unchecked(`community.opengroup.org answered HTTP ${status}`),
+  ]),
   [
     "a proxy's page",
     { ok: true, data: "<html>proxy</html>", exitCode: 0 },
@@ -314,8 +325,13 @@ const UNANSWERED: [string, ExecResult<string>, string][] = [
 ];
 
 it.each<[string, ExecResult<string>, string]>([
-  ["a 401", said("glab: 401 Unauthorized (HTTP 401)\n"), REFUSED],
-  ["a 403", said("glab: 403 Forbidden (HTTP 403)\n"), REFUSED],
+  ["a 401", UNAUTHORIZED, REFUSED],
+  ["a 403", said("glab: 403 Forbidden (HTTP 403)\n", '{"message":"403 Forbidden"}'), REFUSED],
+  [
+    "a revoked token",
+    said("glab: HTTP 401\n", '{"error":"invalid_token","error_description":"Token was revoked."}'),
+    REFUSED,
+  ],
   ...UNANSWERED,
 ])(
   "stores nothing after %s, and says whether GitLab refused the token",
@@ -369,7 +385,7 @@ it("keeps the token out of the reply when glab login itself fails", async () => 
 });
 
 it.each<[string, ExecResult<string>, string]>([
-  ["is refused", said("glab: 401 Unauthorized (HTTP 401)\n"), "glab could not store the token."],
+  ["is refused", UNAUTHORIZED, "glab could not store the token."],
   ...UNANSWERED,
 ])("fails when the check of the stored sign-in ends with: %s", async (_what, scopes, reason) => {
   let probes = 0;

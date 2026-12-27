@@ -385,9 +385,14 @@ function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
       </button>
     ) : null;
   const deviceCode = progress?.state === "device-code" ? progress : undefined;
-  // A read that lands during the sign-in must not take the form, and the token in it, away.
-  const holdsToken =
-    requestId !== undefined || running || (progress?.state === "failed" && progress.unchecked);
+  // A read that lands during or after the sign-in must not take the form, its token or its answer away.
+  const tokenForm =
+    tool.tool === "glab" &&
+    tool.state !== "ready" &&
+    (tool.action === "signin" ||
+      requestId !== undefined ||
+      running ||
+      progress?.state === "failed");
 
   let line: { text: string; tone: Tone; alert?: boolean } | null;
   let action: { label: string; primary: boolean } | null = toolAction(tool);
@@ -416,7 +421,12 @@ function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
   } else if (waitsOnGh) {
     line = { text: "Waits on gh", tone: "warning" };
     action = null;
-  } else line = toolLine(tool);
+  } else {
+    // The host adds to the reason it sends for the row; the hover still has it whole.
+    const said =
+      tokenForm && progress?.state === "failed" && tool.reason?.startsWith(progress.reason);
+    line = toolLine(said ? { ...tool, reason: undefined } : tool);
+  }
 
   const end =
     tool.state === "ready" && !running && !error && !signinError ? (
@@ -458,9 +468,7 @@ function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
         </div>
         {end}
       </div>
-      {tool.tool === "glab" &&
-        (tool.action === "signin" || holdsToken) &&
-        tool.state !== "ready" && <GlabSignin key={epoch} busy={!!busy} progress={progress} />}
+      {tokenForm && <GlabSignin key={epoch} busy={!!busy} progress={progress} />}
       {tool.state === "installing" && (
         <div className="readiness-more" role="status">
           <span className="readiness-more-label">Installing</span>

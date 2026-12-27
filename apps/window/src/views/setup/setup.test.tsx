@@ -854,16 +854,20 @@ it("never echoes, logs, stores or persists the glab token, and clears it on succ
 
 it("keeps the token in its field, and nowhere else, when GitLab gave no answer", async () => {
   const reason = "glab sign-in could not be checked: community.opengroup.org timed out.";
+  const full = `${reason} The GitLab areas (upstream, radar) are disabled until glab is ready.`;
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await render();
+  const line = () => glab().row.querySelector(".readiness-line")?.textContent;
   const alert = () => glab().row.querySelector('[role="alert"]')?.textContent;
   await paste(token);
   await act(async () => glab().button.click());
   await progress({ tool: "glab", state: "waiting" });
   // Readiness reads every minute, and the same outage makes the row one with no form of its own.
-  await receive("setup.state", state({ state: "failed", action: "attention", reason }));
+  await receive("setup.state", state({ state: "failed", action: "attention", reason: full }));
   await progress({ tool: "glab", state: "failed", reason, unchecked: true });
   expect(alert()).toBe(reason);
+  expect(line()).toBe("Failed");
+  expect(glab().row.getAttribute("title")).toBe(full);
   const { field } = glab();
   expect(field.value).toBe(token);
   expect(field.disabled).toBe(false);
@@ -879,9 +883,11 @@ it("keeps the token in its field, and nowhere else, when GitLab gave no answer",
   expect(sent()).toHaveLength(2);
   expect(sent()[1]).toEqual({ type: "setup.signin", payload: { tool: "glab", token } });
   await progress({ tool: "glab", state: "failed", reason: "GitLab did not accept that token." });
-  await receive("setup.state", state({ state: "signed-out", action: "signin" }));
+  // The row is still the one no read could judge.
+  expect(line()).toBe(`Failed · ${full}`);
   expect(alert()).toBe("GitLab did not accept that token.");
   expect(glab().field.value).toBe("");
+  expect(glab().field.disabled).toBe(false);
   expect(glab().field.getAttribute("aria-invalid")).toBe("true");
 });
 
