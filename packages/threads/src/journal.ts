@@ -241,14 +241,13 @@ function journalEntry(payload: string): JournalEntry {
         throw new Error("Invalid thread landed event");
       break;
     case "thread.pushed":
-      strictKeys(entry, ["type", "head"], ["request", "branch", "remote", "opened", "found"]);
+      strictKeys(entry, ["type", "head"], ["request", "branch", "remote", "opened"]);
       if (
         (entry.branch !== undefined && !nonemptyString(entry.branch)) ||
         (entry.remote !== undefined &&
           entry.remote !== "origin" &&
           entry.remote !== "operator-fork") ||
         (entry.opened !== undefined && entry.opened !== true) ||
-        (entry.found !== undefined && entry.found !== true) ||
         !nonemptyString(entry.head) ||
         !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(entry.head) ||
         (entry.request !== undefined && !validRequest(entry.request))

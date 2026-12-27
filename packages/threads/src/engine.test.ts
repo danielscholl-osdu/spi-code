@@ -124,7 +124,7 @@ it("stores a published request by URL and keeps it across reloads", () => {
   database.close();
 });
 
-it("keeps a found request across reloads, and drops one a later push did not confirm", () => {
+it("keeps a pushed request across reloads, and drops one a later push did not confirm", () => {
   const database = new DatabaseSync(":memory:");
   const { engine } = harness(database);
   const reloaded = (id: string) => harness(database).engine.read(id).thread;
@@ -143,7 +143,7 @@ it("keeps a found request across reloads, and drops one a later push did not con
   } as const;
   const own = engine.create({ scope: "partition", title: "Retry the port" });
   engine.land(own, landsIn);
-  engine.publish(own, { head: "b".repeat(40), request, found: true });
+  engine.publish(own, { head: "b".repeat(40), request });
   expect(reloaded(own)).toMatchObject({ request, pushedHead: "b".repeat(40) });
   engine.publish(own, { head: "c".repeat(40) });
   expect(reloaded(own)).toMatchObject({ pushedHead: "c".repeat(40) });

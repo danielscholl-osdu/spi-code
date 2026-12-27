@@ -108,6 +108,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
     },
     publish(threadId, head, observedHead, title, githubConfirmation, updates) {
       if (get().outcomes[threadId]?.outcome === "publishing") return;
+      latest.delete(threadId);
       set(({ outcomes }) => ({
         outcomes: { ...outcomes, [threadId]: { outcome: "publishing" } },
       }));
@@ -136,7 +137,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
             const current = state.publications[threadId];
             return {
               outcomes: { ...state.outcomes, [threadId]: outcome },
-              ...(outcome.outcome === "published" && current?.state === "ready"
+              ...("request" in outcome && outcome.request && current?.state === "ready"
                 ? {
                     publications: {
                       ...state.publications,
@@ -150,14 +151,8 @@ export function createPublicationStore(post: (message: Message) => void = postTo
             set(({ publications }) => ({
               publications: { ...publications, [threadId]: reading },
             }));
-            get().read(threadId);
-          } else if (
-            outcome.outcome === "published" ||
-            outcome.outcome === "pushed" ||
-            (outcome.outcome === "refused" && outcome.code !== "moved")
-          ) {
-            get().read(threadId);
           }
+          if (outcome.outcome !== "refused" || outcome.code !== "moved") get().read(threadId);
         },
       );
       if (!sent) {

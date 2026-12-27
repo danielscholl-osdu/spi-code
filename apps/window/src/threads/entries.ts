@@ -316,7 +316,7 @@ export function threadEntries(
         break;
       }
       case "thread.pushed":
-        if (!event.found) put(pushReceipt(event));
+        put(pushReceipt(event));
         break;
       case "thread.access-changed":
         put({

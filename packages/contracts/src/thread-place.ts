@@ -293,8 +293,11 @@ function askingStations(facts: PlaceFacts): RailStation[] {
 }
 
 /** What the sweep read, else a request this thread opened itself, which SPI Code opens as a draft. */
-const isDraft = ({ requestState, journey }: PlaceFacts) =>
-  requestState === "draft" || (requestState === undefined && journey.opened !== undefined);
+const isDraft = ({ requestState, journey, thread }: PlaceFacts) =>
+  requestState === "draft" ||
+  (requestState === undefined &&
+    journey.opened !== undefined &&
+    journey.opened.request?.url === thread.request?.url);
 
 /** "main" in the fork, "upstream master" upstream, or whose branch it is until that was read. */
 const mergesInto = (landing: Branched, base: string | undefined) =>
@@ -320,13 +323,9 @@ function requestStation(
       dashed: true,
     };
   const draft = isDraft(facts);
-  const { publication } = facts;
-  const read =
-    facts.requestState === "finished"
-      ? `merged or closed${publication?.state === "ready" && publication.opens !== "none" ? "" : " at the last sweep"}`
-      : facts.requestState
-        ? "open at the last sweep"
-        : "pending until the next sweep reads it";
+  const read = facts.requestState
+    ? `${facts.requestState === "finished" ? "merged or closed" : "open"}${facts.publication?.state === "ready" ? "" : " at the last sweep"}`
+    : "pending until the next sweep reads it";
   return {
     id: "request",
     icon: "pull",
@@ -654,7 +653,7 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
     ...(request
       ? {
           request: {
-            words: `${requestName(request)}${facts.requestState === "draft" || (facts.requestState === undefined && facts.journey.opened) ? " · Draft" : ""}`,
+            words: `${requestName(request)}${isDraft(facts) ? " · Draft" : ""}`,
             url: request.url,
           },
         }

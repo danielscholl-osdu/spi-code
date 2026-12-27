@@ -54,6 +54,8 @@ type ForgeMode =
 class ForgeExec implements Exec {
   /** The number of the request open for the branch. */
   open: number | undefined;
+  /** The number of a request open for the branch into another base, listed first. */
+  elsewhere: number | undefined;
   /** The number the next request opened takes. */
   next: number | undefined;
   /** What a list of the branch's requests answers instead. */
@@ -71,33 +73,27 @@ class ForgeExec implements Exec {
     if (cmd === "gh" && args[0] === "pr" && args[1] === "list")
       return {
         ok: true,
-        data: (this.open
-          ? [
-              {
-                url: `https://github.com/${GITHUB}/pull/${this.open}`,
-                number: this.open,
-                isCrossRepository: false,
-                headRepositoryOwner: { login: "Azure" },
-              },
-            ]
-          : []) as T,
+        data: this.requests((number, into) => ({
+          url: `https://github.com/${GITHUB}/pull/${number}`,
+          number,
+          baseRefName: into ?? "main",
+          isCrossRepository: false,
+          headRepositoryOwner: { login: "Azure" },
+        })) as T,
         exitCode: 0,
       };
     if (cmd === "glab" && args[0] === "mr" && args[1] === "list")
       return {
         ok: true,
-        data: (this.open
-          ? [
-              {
-                web_url: `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/${this.open}`,
-                iid: this.open,
-                source_project_id:
-                  this.mode === "fork" || this.mode === "source-fork" || this.mode === "spoof-fork"
-                    ? 102
-                    : 101,
-              },
-            ]
-          : []) as T,
+        data: this.requests((number, into) => ({
+          web_url: `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/${number}`,
+          iid: number,
+          target_branch: into ?? "trunk",
+          source_project_id:
+            this.mode === "fork" || this.mode === "source-fork" || this.mode === "spoof-fork"
+              ? 102
+              : 101,
+        })) as T,
         exitCode: 0,
       };
     if (cmd !== "glab" || args[0] !== "api" || !args.includes(`--hostname`))
@@ -196,6 +192,13 @@ class ForgeExec implements Exec {
     return { ok: false, error: "unexpected fixture command", code: 2 };
   }
 
+  private requests(entry: (number: number, into?: string) => object): object[] {
+    return [
+      ...(this.elsewhere ? [entry(this.elsewhere, "other")] : []),
+      ...(this.open ? [entry(this.open)] : []),
+    ];
+  }
+
   private record(cmd: string, args: string[], opts: ExecOptions) {
     if (opts.cwd !== forgeCwd)
       throw new Error(`Forge fixture ran outside its host directory: ${opts.cwd ?? "none"}`);
@@ -224,6 +227,7 @@ class ListedRequestExec extends ForgeExec {
         data: owners.map((ownership, index) => ({
           url: `https://github.com/${GITHUB}/pull/${666 + index}`,
           number: 666 + index,
+          baseRefName: "main",
           isCrossRepository: ownership === "foreign",
           headRepositoryOwner: {
             login: ownership === "foreign" ? "stranger" : "Azure",
@@ -240,6 +244,7 @@ class ListedRequestExec extends ForgeExec {
         data: owners.map((ownership, index) => ({
           web_url: `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/${666 + index}`,
           iid: 666 + index,
+          target_branch: "trunk",
           source_project_id: ownership === "foreign" ? 999 : 102,
         })) as T,
         exitCode: 0,
@@ -507,7 +512,7 @@ describe("publication destinations", () => {
         forgeCwd,
         undefined,
         undefined,
-        { updates },
+        updates,
       );
       expect(result.publication).toMatchObject({ outcome: "pushed", head: HEAD });
       expect(result.request?.requestNumber).toBe(updates);
@@ -664,7 +669,9 @@ describe("publication destinations", () => {
     });
     const commands = await readFile(record, "utf8");
     if (target === "fork-main")
-      expect(commands).toContain('"--json","url,number,isCrossRepository,headRepositoryOwner"');
+      expect(commands).toContain(
+        '"--json","url,number,baseRefName,isCrossRepository,headRepositoryOwner"',
+      );
     expect(commands).not.toMatch(CREATES_REQUEST);
   });
 
@@ -825,6 +832,21 @@ describe("publication destinations", () => {
   it.each([
     ["a failed read", { ok: false, error: "HTTP 502", code: 1 }],
     ["an empty answer", { ok: true, data: null, exitCode: 0 }],
+    [
+      "a request without its base",
+      {
+        ok: true,
+        data: [
+          {
+            url: `https://github.com/${GITHUB}/pull/42`,
+            number: 42,
+            isCrossRepository: false,
+            headRepositoryOwner: { login: "Azure" },
+          },
+        ],
+        exitCode: 0,
+      },
+    ],
   ] as const)(
     "commits, pushes and opens nothing from a pushed branch on %s of its requests",
     async (_, listed) => {
@@ -871,7 +893,6 @@ describe("publication destinations", () => {
       const scope = new ScopeRegistry().lookup("partition");
       if (!scope) throw new Error("Missing partition");
       const exec = forge("unparsed");
-      const found: number[] = [];
       let thread = landing(target, branch);
       const press = async ({
         updates,
@@ -901,7 +922,7 @@ describe("publication destinations", () => {
           message
             ? { message, identity: async () => ({ name: "O", email: "o@example.com" }) }
             : undefined,
-          { updates, found: ({ requestNumber }) => found.push(requestNumber) },
+          updates,
         );
         if (pushedHead) {
           const { request: _old, ...rest } = thread;
@@ -931,7 +952,6 @@ describe("publication destinations", () => {
         outcome: "refused",
         reason: `This push changes .github/. Type request number ${number} to confirm.`,
       });
-      expect(found).toEqual([number]);
       expect(await real.run("rev-parse", "HEAD")).toBe(first);
       expect(await onRemote()).toBe(first);
       const second = await real.commit("Two");
@@ -946,9 +966,39 @@ describe("publication destinations", () => {
       expect(await press({ updates: number })).toMatchObject({ outcome: "pushed" });
       expect(await onRemote()).toBe(third);
 
+      await change(".github/workflows/ci.yml", "name: Build\n");
       exec.open = undefined;
-      await change("src/app.ts", "four\n");
+      exec.elsewhere = number;
+      const elsewhere = `${name} is open from ${branch} into other.`;
+      for (const asked of [{ updates: number, typed: String(number) }, { typed: base }])
+        expect(await press({ ...asked, message: "Four" })).toEqual({
+          outcome: "refused",
+          reason: elsewhere,
+        });
+      const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+      expect(
+        await observePublication(exec, real.git, real.target, prepared, real.baseHead, forgeCwd),
+      ).toEqual({ state: "not read", reason: elsewhere });
+      exec.open = number;
+      exec.elsewhere = 91;
+      expect(await press({ typed: "91", message: "Four" })).toEqual({
+        outcome: "refused",
+        reason: `This push changes .github/. Type request number ${number} to confirm.`,
+      });
+      expect(await real.run("rev-parse", "HEAD")).toBe(third);
+      expect(await onRemote()).toBe(third);
       const fourth = await real.commit("Four");
+      expect(await press({ updates: number, typed: String(number) })).toMatchObject({
+        outcome: "pushed",
+        request: { requestNumber: number },
+      });
+      expect(await onRemote()).toBe(fourth);
+      expect(await readFile(record, "utf8")).not.toMatch(/"list".*"--(?:base|target-branch)"/u);
+      exec.elsewhere = undefined;
+
+      exec.open = undefined;
+      await change("src/app.ts", "five\n");
+      const fifth = await real.commit("Five");
       expect(await press({ updates: number })).toEqual({
         outcome: "refused",
         reason: `${name} is no longer open from ${branch} into ${base}.`,
@@ -959,7 +1009,7 @@ describe("publication destinations", () => {
           outcome: "refused",
           reason: "The branch's request was not read. HTTP 502",
         });
-      expect(await onRemote()).toBe(third);
+      expect(await onRemote()).toBe(fourth);
       expect(await creates()).toBe(1);
 
       exec.listed = undefined;
@@ -969,7 +1019,7 @@ describe("publication destinations", () => {
         outcome: "published",
         request: { requestNumber: 90 },
       });
-      expect(await onRemote()).toBe(fourth);
+      expect(await onRemote()).toBe(fifth);
       expect(await creates()).toBe(2);
       expect(thread.request?.requestNumber).toBe(90);
     },
