@@ -824,7 +824,7 @@ it("never echoes, logs, stores or persists the glab token, and clears it on succ
     expect(reactStrings()).not.toContain(token);
     expect(JSON.stringify(watchStore.getState())).not.toContain(token);
     expect(sent()).toEqual([{ type: "setup.signin", payload: { tool: "glab", token } }]);
-    expect(glab().field.value).toBe("");
+    expect(container.innerHTML).not.toContain(token);
     expect(glab().button.disabled).toBe(true);
     await progress({ tool: "glab", state: "starting" });
     expect(glab().field.disabled).toBe(true);
@@ -850,6 +850,39 @@ it("never echoes, logs, stores or persists the glab token, and clears it on succ
     expect(stored.join("\n")).not.toContain(token);
   }
   for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain(token);
+});
+
+it("keeps the token in its field, and nowhere else, when GitLab gave no answer", async () => {
+  const reason = "glab sign-in could not be checked: community.opengroup.org timed out.";
+  await receive("setup.state", state({ state: "signed-out", action: "signin" }));
+  await render();
+  const alert = () => glab().row.querySelector('[role="alert"]')?.textContent;
+  await paste(token);
+  await act(async () => glab().button.click());
+  await progress({ tool: "glab", state: "waiting" });
+  // Readiness reads every minute, and the same outage makes the row one with no form of its own.
+  await receive("setup.state", state({ state: "failed", action: "attention", reason }));
+  await progress({ tool: "glab", state: "failed", reason, unchecked: true });
+  expect(alert()).toBe(reason);
+  const { field } = glab();
+  expect(field.value).toBe(token);
+  expect(field.disabled).toBe(false);
+  expect(field.getAttribute("aria-invalid")).toBeNull();
+  for (const text of [container.innerHTML, reactStrings(), JSON.stringify(watchStore.getState())])
+    expect(text).not.toContain(token);
+
+  const signIn = () =>
+    act(async () =>
+      glab().row.querySelector<HTMLButtonElement>(".readiness-token [type=submit]")?.click(),
+    );
+  await signIn();
+  expect(sent()).toHaveLength(2);
+  expect(sent()[1]).toEqual({ type: "setup.signin", payload: { tool: "glab", token } });
+  await progress({ tool: "glab", state: "failed", reason: "GitLab did not accept that token." });
+  await receive("setup.state", state({ state: "signed-out", action: "signin" }));
+  expect(alert()).toBe("GitLab did not accept that token.");
+  expect(glab().field.value).toBe("");
+  expect(glab().field.getAttribute("aria-invalid")).toBe("true");
 });
 
 it.each(["failed", "completed"])(

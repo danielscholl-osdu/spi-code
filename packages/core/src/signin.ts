@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { GITLAB_HOST } from "./config.js";
-import { type Exec, type ExecOptions, GH_NOT_STARTED } from "./exec/index.js";
+import { type Exec, type ExecOptions, notStarted } from "./exec/index.js";
 
 type Tool = "gh" | "glab";
 
@@ -38,8 +38,8 @@ async function ask(
   });
   if (result.ok) return { exit: result.exitCode ?? null, stdout: result.data, stderr: result.stderr ?? stderr };
   if (result.code === null && result.error === `spawn ${tool} ENOENT`) return { state: "missing" };
-  if (result.error.startsWith(GH_NOT_STARTED)) {
-    return unchecked(tool, result.error.slice(GH_NOT_STARTED.length).replace(/\.$/, ""));
+  if (result.error.startsWith(notStarted(tool))) {
+    return unchecked(tool, result.error.slice(notStarted(tool).length).replace(/\.$/, ""));
   }
   return unchecked(tool, /timed out/i.test(result.error) ? `${tool} timed out` : `${tool} did not finish`);
 }
@@ -175,13 +175,13 @@ export async function checkGlabSignin(exec: Exec, options?: SigninOptions): Prom
 
 const tokenSchema = z.object({ scopes: z.array(z.string()) });
 
-/** The scopes GitLab says the token holds. A refusal other than 429 counts as signed out. */
+/** The scopes GitLab says the token holds. A refusal other than 408 and 429 counts as signed out. */
 export async function checkGlabScopes(exec: Exec, options?: SigninOptions): Promise<SigninCheck> {
   const said = await ask(exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab], options);
   if ("state" in said) return said;
   if (said.exit !== 0) {
     const status = statusIn(said.stderr);
-    const refused = status !== undefined && status >= 400 && status < 500 && status !== 429;
+    const refused = status !== undefined && status >= 400 && status < 500 && ![408, 429].includes(status);
     return refused ? SIGNED_OUT : failure("glab", said.stderr);
   }
   try {

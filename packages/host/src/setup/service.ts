@@ -564,6 +564,11 @@ export class SetupService {
       const version = /(\d+\.\d+\.\d+)/.exec(probe.data)?.[1];
       return { source: "path", version, outdated: false };
     }
+    if (/timed out/i.test(probe.error)) {
+      return {
+        pending: { tool, state: "failed", action: "attention", reason: `${tool} timed out.` },
+      };
+    }
     return { pending: pending ?? { tool, state: "missing", action: "install" } };
   }
 

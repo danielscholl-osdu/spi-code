@@ -102,7 +102,7 @@ const SIGNIN_FAILED = "Sign-in did not finish.";
 
 function signinFailure(progress: SetupSigninProgress): string {
   if (progress.state !== "failed") return "";
-  if (SIGNIN_REASONS.has(progress.reason)) return progress.reason;
+  if (progress.unchecked || SIGNIN_REASONS.has(progress.reason)) return progress.reason;
   return progress.tool === "glab" ? GLAB_FAILED : SIGNIN_FAILED;
 }
 
@@ -208,10 +208,16 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
   const disabled = busy || (sent !== null && sent.progress === progress);
   useEffect(() => {
     if (progress && RUNNING.includes(progress.state)) return;
+    // The sent token waits in the field alone, never in state, and stays when nothing judged it.
+    if (progress?.state === "failed" && progress.unchecked) {
+      setFilled(!!field.current?.value.trim());
+      return;
+    }
     if (field.current) field.current.value = "";
     setFilled(false);
   }, [progress]);
   const failed = progress?.state === "failed" ? signinFailure(progress) : "";
+  const refused = error || (progress?.state === "failed" && !progress.unchecked);
   const shown = error || failed;
   return (
     <form
@@ -222,17 +228,21 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
         const input = field.current;
         if (!input || disabled) return;
         const token = input.value.trim();
-        input.value = "";
-        setFilled(false);
-        if (!token) return;
+        const clear = () => {
+          input.value = "";
+          setFilled(false);
+        };
+        if (!token) return clear();
         const parsed = SetupSigninSchema.safeParse({ tool: "glab", token });
         if (!parsed.success) {
+          clear();
           setError(parsed.error.issues[0]?.message ?? "Enter a valid GitLab token.");
           return;
         }
         try {
           await watchStore.getState().requestSetup("setup.signin", "glab", token);
         } catch {
+          clear();
           setError(GLAB_UNSENT);
           return;
         }
@@ -249,7 +259,7 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
-          aria-invalid={shown ? true : undefined}
+          aria-invalid={refused ? true : undefined}
           onInput={(event) => setFilled(event.currentTarget.value.trim() !== "")}
         />
       </label>
@@ -375,6 +385,9 @@ function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
       </button>
     ) : null;
   const deviceCode = progress?.state === "device-code" ? progress : undefined;
+  // A read that lands during the sign-in must not take the form, and the token in it, away.
+  const holdsToken =
+    requestId !== undefined || running || (progress?.state === "failed" && progress.unchecked);
 
   let line: { text: string; tone: Tone; alert?: boolean } | null;
   let action: { label: string; primary: boolean } | null = toolAction(tool);
@@ -445,9 +458,9 @@ function ToolRow({ tool, order }: { tool: Tool; order: readonly ToolId[] }) {
         </div>
         {end}
       </div>
-      {tool.tool === "glab" && tool.action === "signin" && tool.state !== "ready" && (
-        <GlabSignin key={epoch} busy={!!busy} progress={progress} />
-      )}
+      {tool.tool === "glab" &&
+        (tool.action === "signin" || holdsToken) &&
+        tool.state !== "ready" && <GlabSignin key={epoch} busy={!!busy} progress={progress} />}
       {tool.state === "installing" && (
         <div className="readiness-more" role="status">
           <span className="readiness-more-label">Installing</span>

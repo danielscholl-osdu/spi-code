@@ -79,6 +79,17 @@ function failed(options: SigninOptions, tool: "gh" | "glab", reason: string): Si
   return { state: "failed", reason };
 }
 
+/** What a scope check that failed proves: a refusal, or nothing when GitLab gave no answer. */
+function unaccepted(
+  options: SigninOptions,
+  unread: string | undefined,
+  refused: string,
+): SigninOutcome {
+  if (unread === undefined) return failed(options, "glab", refused);
+  emit(options, { tool: "glab", state: "failed", reason: unread, unchecked: true });
+  return { state: "failed", reason: unread };
+}
+
 export async function signinGh(exec: Exec, options: SigninOptions): Promise<SigninOutcome> {
   emit(options, { tool: "gh", state: "starting" });
   let seen = "";
@@ -128,7 +139,7 @@ export async function signinGlab(
   emit(options, { tool: "glab", state: "waiting" });
   const probe = await glabScopes(exec, { token: secret, ...signal });
   if (options.signal?.aborted) return cancelled();
-  if (!probe.ok) return failed(options, "glab", REASON.glabRejected);
+  if (!probe.ok) return unaccepted(options, probe.unread, REASON.glabRejected);
   if (!hasGlabScope(probe.scopes)) return failed(options, "glab", REASON.glabScope);
   const login = await exec.runText(
     "glab",
@@ -154,7 +165,8 @@ export async function signinGlab(
   if (!login.ok) return failed(options, "glab", REASON.glabFailed);
   const stored = await glabScopes(exec, signal);
   if (options.signal?.aborted) return cancelled();
-  if (!stored.ok || !hasGlabScope(stored.scopes)) return failed(options, "glab", REASON.glabFailed);
+  if (!stored.ok) return unaccepted(options, stored.unread, REASON.glabFailed);
+  if (!hasGlabScope(stored.scopes)) return failed(options, "glab", REASON.glabFailed);
   emit(options, { tool: "glab", state: "completed" });
   return { state: "completed" };
 }

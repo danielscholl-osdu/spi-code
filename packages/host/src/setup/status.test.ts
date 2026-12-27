@@ -651,6 +651,7 @@ const scopeRows: [string, Said, Expected][] = [
   // A revoked token's answer holds no message for glab to print.
   ["a 401 with no message", glabError("HTTP 401"), OUT],
   ["a 404", glabError("404 Not Found (HTTP 404)"), OUT],
+  ["a 408", glabError("HTTP 408"), failed("community.opengroup.org answered HTTP 408")],
   ["a 429", glabError("HTTP 429"), failed("community.opengroup.org answered HTTP 429")],
   ["a 502", glabError("HTTP 502"), failed("community.opengroup.org answered HTTP 502")],
   [

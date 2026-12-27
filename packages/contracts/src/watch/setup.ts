@@ -70,7 +70,13 @@ const signinSteps = {
     url: WebUrlSchema,
   },
   running: { tool: SigninToolSchema, state: z.enum(["starting", "waiting", "completed"]) },
-  failed: { tool: SigninToolSchema, state: z.literal("failed"), reason: IdentifierSchema },
+  failed: {
+    tool: SigninToolSchema,
+    state: z.literal("failed"),
+    reason: IdentifierSchema,
+    /** The check gave no answer, so the token is neither accepted nor refused. */
+    unchecked: z.literal(true).optional(),
+  },
 };
 /** One step of a sign-in flow, before the host ties it to the request that started the flow. */
 export const SetupSigninStepSchema = z.discriminatedUnion("state", [

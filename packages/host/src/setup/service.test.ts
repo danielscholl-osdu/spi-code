@@ -738,6 +738,36 @@ it("reports the GitLab areas disabled while glab is missing, without blocking Wa
   ]);
 });
 
+it.each(
+  (["git", "gh", "glab"] as const).flatMap((tool) =>
+    [{ state: "missing" as const }, { state: "failed" as const, error: "HTTP 500" }].map(
+      (readiness) => [tool, readiness.state, readiness] as const,
+    ),
+  ),
+)(
+  "offers no Install for a %s whose version probe timed out, though its managed copy is %s",
+  async (tool, _state, readiness) => {
+    let error = "Command timed out after 10000ms.";
+    const exec: Exec = {
+      runText: async () => ({ ok: false, error, code: null }),
+      runJSON: async () => ({ ok: false, error: "unused", code: null }),
+    };
+    const { service } = setup({
+      exec,
+      tools: async () => ({ readiness: async () => readiness, install: async () => {} }),
+      git: async () => ({ ...git, readiness: async () => readiness }),
+    });
+    const timedOut = row(await service.refresh(), tool);
+    expect(timedOut).toMatchObject({ state: "failed", action: "attention" });
+    expect(timedOut?.reason).toMatch(new RegExp(`^${tool} timed out\\.`));
+    error = `spawn ${tool} ENOENT`;
+    expect(row(await service.refresh(), tool)).toMatchObject({
+      state: readiness.state,
+      action: "install",
+    });
+  },
+);
+
 it.each(["git", "gh"] as const)("keeps Watch ready when %s needs an update", async (tool) => {
   const exec = fakeExec((cmd, args) => {
     if (cmd === "gh" && args[1] === "status") return GH_STATUS_OK;

@@ -90,7 +90,10 @@ export function ghScopeFix(missing: readonly string[]) {
   return `gh is missing the ${missing.join(" and ")} scope. Sign in again to grant it.`;
 }
 
-export type GlabScopes = { ok: true; scopes: string[] } | { ok: false };
+/** `unread` is why the check gave no answer; without it GitLab refused the token. */
+export type GlabScopes =
+  | { ok: true; scopes: string[] }
+  | { ok: false; unread?: string | undefined };
 
 export interface GlabScopeOptions {
   /** A token to check instead of the stored one, passed only through the environment. */
@@ -104,7 +107,9 @@ export async function glabScopes(exec: Exec, options: GlabScopeOptions = {}): Pr
     env: glabEnv(options.token),
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  return check.state === "accepted" ? { ok: true, scopes: check.scopes ?? [] } : { ok: false };
+  if (check.state === "accepted") return { ok: true, scopes: check.scopes ?? [] };
+  if (check.state === "signed-out") return { ok: false };
+  return { ok: false, unread: notAccepted("glab", check).reason };
 }
 
 export function hasGlabScope(scopes: readonly string[]): boolean {

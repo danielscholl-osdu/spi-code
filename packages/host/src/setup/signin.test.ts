@@ -202,7 +202,7 @@ it("reports a fixed reason when gh fails or is cancelled, never gh's own text", 
 });
 
 const glabHandler =
-  (opts: { loginError?: string; pat?: string; patExit?: number }): Handler =>
+  (opts: { loginError?: string; pat?: string; scopes?: ExecResult<string> }): Handler =>
   ({ args }) => {
     if (args[0] === "auth" && args[1] === "login") {
       return opts.loginError
@@ -210,11 +210,13 @@ const glabHandler =
         : { ok: true, data: "", exitCode: 0 };
     }
     if (args[0] === "api") {
-      return {
-        ok: true,
-        data: opts.pat ?? fixture("glab-pat-self.json"),
-        exitCode: opts.patExit ?? 0,
-      };
+      return (
+        opts.scopes ?? {
+          ok: true,
+          data: opts.pat ?? fixture("glab-pat-self.json"),
+          exitCode: 0,
+        }
+      );
     }
     return { ok: true, data: "", exitCode: 0 };
   };
@@ -276,20 +278,59 @@ it("blanks stray GitLab tokens for every glab call", async () => {
   }
 });
 
-it("never stores a token GitLab rejects, so an existing sign-in is untouched", async () => {
-  for (const pat of [
-    { pat: '{"message":"401 Unauthorized"}', patExit: 1 },
-    { pat: "<html>proxy</html>" },
-    { pat: "{}" },
-  ]) {
-    const { exec, calls } = fakeExec(glabHandler(pat));
+const said = (stderr: string): ExecResult<string> => ({ ok: true, data: "", exitCode: 1, stderr });
+const ended = (error: string): ExecResult<string> => ({ ok: false, error, code: null });
+const REFUSED = "GitLab did not accept that token.";
+const unchecked = (why: string) => `glab sign-in could not be checked: ${why}.`;
+const SELF = "https://community.opengroup.org/api/v4/personal_access_tokens/self";
+const UNANSWERED: [string, ExecResult<string>, string][] = [
+  ["glab timed out", ended("Command timed out after 15000ms."), unchecked("glab timed out")],
+  [
+    "every place of glab is held",
+    ended("glab did not start: 68 glab commands have not finished."),
+    unchecked("68 glab commands have not finished"),
+  ],
+  ["glab is gone", ended("spawn glab ENOENT"), "glab is not installed."],
+  [
+    "GitLab timed out",
+    said(`Get "${SELF}": context deadline exceeded\n`),
+    unchecked("community.opengroup.org timed out"),
+  ],
+  [
+    "offline",
+    said(`Get "${SELF}": dial tcp: lookup community.opengroup.org: no such host\n`),
+    unchecked("community.opengroup.org could not be reached"),
+  ],
+  [
+    "a server error",
+    said("glab: HTTP 502\n"),
+    unchecked("community.opengroup.org answered HTTP 502"),
+  ],
+  [
+    "a proxy's page",
+    { ok: true, data: "<html>proxy</html>", exitCode: 0 },
+    unchecked("community.opengroup.org sent an answer that could not be read"),
+  ],
+];
+
+it.each<[string, ExecResult<string>, string]>([
+  ["a 401", said("glab: 401 Unauthorized (HTTP 401)\n"), REFUSED],
+  ["a 403", said("glab: 403 Forbidden (HTTP 403)\n"), REFUSED],
+  ...UNANSWERED,
+])(
+  "stores nothing after %s, and says whether GitLab refused the token",
+  async (_what, scopes, reason) => {
+    const { exec, calls } = fakeExec(glabHandler({ scopes }));
     const { progress, report } = recorder();
     const outcome = await signinGlab(exec, TOKEN, { report });
-    expect(outcome).toEqual({ state: "failed", reason: "GitLab did not accept that token." });
+    expect(outcome).toEqual({ state: "failed", reason });
+    expect(progress.at(-1)).toEqual({
+      tool: "glab",
+      state: "failed",
+      reason,
+      ...(reason === REFUSED ? {} : { unchecked: true }),
+    });
     expect(calls).toHaveLength(1);
-    expect(calls.some((call) => call.args.includes("login") || call.args.includes("logout"))).toBe(
-      false,
-    );
     expect(
       everything(
         calls.map((call) => call.args),
@@ -297,8 +338,8 @@ it("never stores a token GitLab rejects, so an existing sign-in is untouched", a
         outcome,
       ),
     ).not.toContain(TOKEN);
-  }
-});
+  },
+);
 
 it("refuses a token with neither api nor read_api and does not store it", async () => {
   const { exec, calls } = fakeExec(glabHandler({ pat: fixture("glab-pat-self-no-api.json") }));
@@ -327,16 +368,16 @@ it("keeps the token out of the reply when glab login itself fails", async () => 
   expect(calls).toHaveLength(2);
 });
 
-it("fails when the stored sign-in cannot be confirmed", async () => {
+it.each<[string, ExecResult<string>, string]>([
+  ["is refused", said("glab: 401 Unauthorized (HTTP 401)\n"), "glab could not store the token."],
+  ...UNANSWERED,
+])("fails when the check of the stored sign-in ends with: %s", async (_what, scopes, reason) => {
   let probes = 0;
-  const { exec } = fakeExec((call, opts) => {
-    if (call.args[0] === "api" && ++probes === 2) {
-      return { ok: true, data: "{}", exitCode: 0 };
-    }
-    return glabHandler({})(call, opts);
-  });
+  const { exec } = fakeExec((call, opts) =>
+    glabHandler(call.args[0] === "api" && ++probes === 2 ? { scopes } : {})(call, opts),
+  );
   const outcome = await signinGlab(exec, TOKEN, { report: recorder().report });
-  expect(outcome).toEqual({ state: "failed", reason: "glab could not store the token." });
+  expect(outcome).toEqual({ state: "failed", reason });
 });
 
 it("never reports completed after a cancel, whichever step it lands in", async () => {
@@ -388,7 +429,7 @@ it.skipIf(process.platform === "win32")(
       });
       const { progress, report } = recorder();
       const outcome = await signinGlab(exec, TOKEN, { report });
-      expect(outcome).toEqual({ state: "failed", reason: "GitLab did not accept that token." });
+      expect(outcome).toEqual({ state: "failed", reason: unchecked("glab did not say why") });
       expect(logs.length).toBeGreaterThan(0);
       expect(JSON.stringify({ logs, progress, outcome })).not.toContain(TOKEN);
     } finally {
