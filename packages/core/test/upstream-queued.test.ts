@@ -6,8 +6,10 @@ import type { UpstreamCount, UpstreamRow, UpstreamStage } from "@spi-code/contra
 import { describe, expect, it } from "vitest";
 import { nextSyncAt } from "../src/attention";
 import { todayLines } from "../src/brief/lines";
+import { upstreamView } from "../src/brief/upstream";
 import type { ReadRecord } from "../src/evidence/index";
 import type { Facts, RunFact } from "../src/facts";
+import { buildModel } from "../src/model/index";
 import type { SweepReads } from "../src/sweep/index";
 import { upstreamPlace } from "../src/upstream/index";
 import { openRead } from "../src/upstream/source-read";
@@ -1108,6 +1110,159 @@ describe("a fork Today says nothing of", () => {
       sub: "",
       chips: "0 blocked, ? to do",
     });
+  });
+});
+
+/** What each way a read can go leaves of four forks: the row, its mark, and the next-sync sentence. */
+describe("what a read that did not come leaves", () => {
+  // storage's commits arrive, the filter drops legal's, unit's pull request holds its queue, file has none.
+  const FORKS = ["storage", "legal", "unit", "file"] as const;
+  const four = (): Sweep => {
+    const sweep = behind(
+      COMMITS.filter(({ paths }) => paths.length > 0),
+      "legal",
+      behind(COMMITS, "storage"),
+    );
+    const recordedUnit = at1116().facts;
+    const { repo } = forkOf("unit");
+    const [queue, radar, github] = [
+      recordedUnit.upstream.data?.unit,
+      recordedUnit.radar.data?.services.unit,
+      recordedUnit.github.data?.repos[repo],
+    ];
+    const { facts } = sweep;
+    if (!queue || !radar || !github || !facts.upstream.data || !facts.radar.data)
+      throw new Error("No unit facts");
+    facts.upstream.data.unit = queue;
+    facts.radar.data.services.unit = radar;
+    if (facts.github.data) facts.github.data.repos[repo] = github;
+    return sweep;
+  };
+  const AREAS = ["upstream", "github", "runs", "radar"] as const;
+  type Row = readonly [storage: string, legal: string, unit: string, file: string, next: string];
+  const drawnFour = (sweep: Sweep): Row => {
+    const stage = queued(sweep, false);
+    const row = (fork: string) => {
+      const found = rowsOf(stage).find(
+        ({ row: one }) => where(one) === fork || one.card?.lines.some((line) => line.fork === fork),
+      )?.row;
+      if (!found) throw new Error(`No row for ${fork}`);
+      const own = (found.gaps ?? []).filter(({ text: gap }) => gap.startsWith(`${fork}'s `));
+      const state = chip(found) || what(found);
+      const unread = own.map(({ text: gap }) => gap.replace(`${fork}'s `, "")).join(", ");
+      return unread ? `${state} (${unread})` : state;
+    };
+    const model = buildModel(sweep.facts, SWEEP_1116_NOW, { reads: sweep.reads }, sweep1116Context);
+    const next = upstreamView(model.upstream, SWEEP_1116_NOW).schedule?.text ?? "";
+    return [row("storage"), row("legal"), row("unit"), row("file"), next];
+  };
+  const older = (sweep: Sweep, area: Area, of = (_: ReadRecord) => true) => {
+    const found = (sweep.reads[area] ?? []).filter(of);
+    if (!found.length) throw new Error(`No ${area} records`);
+    for (const record of found) Object.assign(record, { observedAt: "2026-11-16T22:00:00.000Z" });
+  };
+  const WAYS = {
+    // The host adds this record beside the ones an area kept.
+    "put off": ({ reads }, area) => {
+      const record = { source: area, object: area, observedAt: "2026-11-17T01:00:00.000Z" };
+      const failure = "Read deferred: insufficient budget";
+      reads[area] = [
+        ...(reads[area] ?? []),
+        { ...record, completeness: { kind: "complete" }, failure },
+      ];
+    },
+    "failed whole": ({ reads }, area) => {
+      for (const record of reads[area] ?? []) Object.assign(record, FAILED, RETAINED);
+    },
+    "never read": ({ facts, reads }, area) => {
+      delete reads[area];
+      facts[area] = {};
+    },
+  } satisfies Record<string, (sweep: Sweep, area: Area) => void>;
+  const READ: Row = [
+    "Arriving",
+    "Queued",
+    "Open (commit parents)",
+    "Up to date",
+    "Sync Upstream opens up to 2 sync PRs. They wait for you; SPI Code adopts them into the plan.",
+  ];
+  const ALL = "13 forks unread.";
+  const GITHUB = "pull requests, issues";
+  const NOTHING = "Sync Upstream has nothing new to open or update.";
+  const LEFT: Readonly<Record<Area, Row>> = {
+    upstream: [
+      "Not read (upstream queue)",
+      "Not read (upstream queue)",
+      "Open (upstream queue)",
+      "Not read (upstream queue)",
+      ALL,
+    ],
+    github: [
+      `Queued (${GITHUB})`,
+      `Queued (${GITHUB})`,
+      `Queued (${GITHUB}, commit parents)`,
+      `Not read (${GITHUB})`,
+      ALL,
+    ],
+    runs: ["Queued (runs)", "Queued (runs)", "Open (runs, commit parents)", "Not read (runs)", ALL],
+    radar: [
+      "Queued (filter, commit diffs)",
+      "Queued (filter, commit diffs)",
+      "Open (filter, commit diffs, commit parents)",
+      "Not read (filter)",
+      `${NOTHING} 2 forks unread.`,
+    ],
+  };
+
+  it("leaves every state when all of it was read", () => {
+    expect(drawnFour(four())).toEqual(READ);
+  });
+
+  it.each(
+    AREAS.flatMap((area) =>
+      (Object.keys(WAYS) as (keyof typeof WAYS)[]).map((way) => [area, way] as const),
+    ),
+  )("%s %s: no fork reads Arriving or Up to date", (area, way) => {
+    const sweep = four();
+    WAYS[way](sweep, area);
+    expect(drawnFour(sweep)).toEqual(LEFT[area]);
+  });
+
+  it.each(AREAS)("%s not due counts as read", (area) => {
+    const sweep = four();
+    older(sweep, area);
+    expect(drawnFour(sweep)).toEqual(READ);
+  });
+
+  it("a diff reused from the cache counts as read", () => {
+    const sweep = four();
+    older(sweep, "radar", ({ object }) => object.endsWith("/diff"));
+    expect(drawnFour(sweep)).toEqual(READ);
+  });
+
+  it.each([
+    ["upstream", "storage"],
+    ["github", "storage"],
+    ["runs", "storage"],
+    ["radar", "storage"],
+    ["upstream", "file"],
+    ["github", "file"],
+    ["runs", "file"],
+    ["radar", "file"],
+  ] as const)("one failed %s read marks only %s", (area, fork) => {
+    const sweep = four();
+    const { repo, upstream } = forkOf(fork);
+    for (const record of sweep.reads[area] ?? []) {
+      if ([record.source, record.object].some((name) => name === repo || name === upstream))
+        Object.assign(record, FAILED, RETAINED);
+    }
+    const at = FORKS.indexOf(fork);
+    const next =
+      fork === "storage" ? READ[4].replace("up to 2 sync PRs", "up to 1 sync PR") : READ[4];
+    // A fork with nothing queued takes up nothing, whatever its filter says.
+    const unread = area === "radar" && fork === "file" ? "" : " 1 fork unread.";
+    const expected = READ.map((state, n) => (n === at ? LEFT[area][n] : state));
+    expect(drawnFour(sweep)).toEqual([...expected.slice(0, 4), `${next}${unread}`]);
   });
 });
 

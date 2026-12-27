@@ -12,6 +12,10 @@ export type SourceRead = "read" | "partial" | "not read";
 const unread = ({ failure, retainedFrom, inferred }: ReadRecord) =>
   failure !== undefined || retainedFrom !== undefined || inferred === true;
 
+/** An area put off keeps its older records beside one failed record that names only the area. */
+export const missed = (records: readonly ReadRecord[] | undefined): boolean =>
+  records?.some(({ source, object, failure }) => source === object && failure !== undefined) ?? false;
+
 /**
  * What a source's own records prove about the fact held from it. Each object needs a record, the
  * worst of them decides, and age does not: an area not due keeps its records.
@@ -25,7 +29,7 @@ export function sourceRead(
   const own = objects.map((object) =>
     (records ?? []).filter((record) => record.source === source && record.object === object),
   );
-  if (!held || own.some((found) => found.length === 0 || found.some(unread))) return "not read";
+  if (!held || missed(records) || own.some((found) => found.length === 0 || found.some(unread))) return "not read";
   return own.flat().some(({ completeness }) => completeness.kind === "cut") ? "partial" : "read";
 }
 
@@ -79,7 +83,7 @@ export function openRead(
   const open = listed.length && own?.data
     ? { unread: false, held: own.data.rows.length, total: own.data.total }
     : fact && OPEN[list](fact);
-  if (!open || open.unread || open.total === undefined || !deciding.length || deciding.some(unread)) return "not read";
+  if (!open || missed(records) || open.unread || open.total === undefined || !deciding.length || deciding.some(unread)) return "not read";
   const cut = deciding.some(
     ({ completeness }) => completeness.kind === "cut" && completeness.reason.startsWith(list),
   );

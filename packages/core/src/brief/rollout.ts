@@ -8,7 +8,7 @@ import { PATH_FILTER_GRACE_MS } from "../model/settled.js";
 import { SINGLETON_REASON } from "../model/template-proof.js";
 import { RESETS_UNREAD } from "../model/stack.js";
 import { names, plural, short, stamp, whose } from "../util.js";
-import { updatesInPlace } from "./upstream.js";
+import { cascadeActive, updatesInPlace } from "./upstream.js";
 
 export type RolloutForkState =
   | "merged"
@@ -139,8 +139,8 @@ export function upstreamPrs(r: RolloutModel): string {
 export function watchText(r: RolloutModel, now: Date, context?: Pick<CoreContext, "timeStyle">): string {
   const out: string[] = [];
   const up = stamp(r.schedule.upstream, now, context);
-  const { upstreamForks: opens, upstreamUpdates: updates = 0, upstreamUnproved = 0, upstreamHalts, upstreamUnread = 0 } = r.schedule;
-  const known = opens > 0 || updates > 0 || upstreamHalts.length > 0;
+  const { upstreamForks: opens, upstreamUpdates: updates = 0, upstreamUnproved = 0, upstreamHalts, upstreamCascades = [], upstreamUnread = 0 } = r.schedule;
+  const known = opens > 0 || updates > 0 || upstreamHalts.length > 0 || upstreamCascades.length > 0;
   const unread = upstreamUnread ? `${plural(upstreamUnread, "fork")} unread.` : "";
   if (up && unread && upstreamUnread === r.forks.length) {
     const halts = upstreamHalts.length ? `${names(upstreamHalts)} ${upstreamHalts.length === 1 ? "halts" : "halt"}. ` : "";
@@ -148,6 +148,7 @@ export function watchText(r: RolloutModel, now: Date, context?: Pick<CoreContext
   } else if (up && (known || unread)) {
     out.push(`Upstream sync at ${up} opens ${upstreamPrs(r)}${r.borrows && opens > 0 ? " that share these lanes" : ""}.`);
     if (updates) out.push(updatesInPlace(updates, upstreamUnproved));
+    if (upstreamCascades.length) out.push(cascadeActive(upstreamCascades));
     if (unread) out.push(unread);
   }
   const tmpl = stamp(r.schedule.template, now, context);

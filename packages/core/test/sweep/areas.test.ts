@@ -63,6 +63,7 @@ const aliases = (query: string, pattern: RegExp, value: unknown) =>
 function harness(repo = "owner/partition", remaining = 4000) {
   let time = Date.parse(START);
   let offline = false;
+  let resetAt = "2099-01-01T00:00:00Z";
   let retry = true;
   let stored: unknown;
   let route: ((cmd: string, args: string[]) => ExecOutput | undefined) | undefined;
@@ -126,7 +127,7 @@ function harness(repo = "owner/partition", remaining = 4000) {
             spicodeBudget: {
               cost,
               remaining,
-              resetAt: "2099-01-01T00:00:00Z",
+              resetAt,
             },
           },
         };
@@ -221,6 +222,10 @@ function harness(repo = "owner/partition", remaining = 4000) {
     log,
     setRoute: (next: typeof route) => {
       route = next;
+    },
+    setBudget: (left: number, until: string) => {
+      remaining = left;
+      resetAt = until;
     },
     setOffline: () => {
       offline = true;
@@ -842,6 +847,61 @@ test("a low budget defers every GitHub read but auth until the reset; an unknown
   expect(cold.facts.auth.data?.gh.ok).toBe(false);
   expect(cold.model.measured).toBe(false);
   expect(cold.facts.sweep?.errors).toBeGreaterThan(0);
+});
+
+test("an area put off stays put off until a sweep reads it, though its interval has not passed", async () => {
+  const h = harness();
+  const reset = "2026-10-14T00:02:00.000Z";
+  const events: SweepProgress[] = [];
+  const saved: string[][] = [];
+  const sweeper = createSweeper({
+    ...h.options,
+    progress: (event) => events.push(event),
+    persist: {
+      ...h.options.persist,
+      save: async (state) => {
+        saved.push(state.cache.budget.deferred.map(({ area }) => area));
+        await h.options.persist.save(state);
+      },
+    },
+  });
+  const slow = ["radar", "security", "releases"];
+  const states = async (force = false) => {
+    events.length = 0;
+    await sweeper.sweep({ force });
+    return slow.map((name) => {
+      const ended = events.filter((event) => event.kind === "source" && event.source === name);
+      return ended.at(-1);
+    });
+  };
+  const each = (state: string) => slow.map(() => expect.objectContaining({ state }));
+  h.setBudget(4000, reset);
+  await states();
+  const at = () => [sweeper.facts.radar.at, sweeper.facts.security.at, sweeper.cache.releases.at];
+  const first = at();
+
+  h.setBudget(50, reset);
+  h.advance(60_000);
+  expect(await states(true)).toEqual(each("deferred"));
+  expect(saved.at(-1)).toEqual(expect.arrayContaining(slow));
+
+  // None is due by its interval, and the budget is still under its floor.
+  h.advance(30_000);
+  h.queries.length = 0;
+  expect(await states()).toEqual(each("deferred"));
+  expect(h.queries).toEqual([]);
+  expect(saved.at(-1)).toEqual(expect.arrayContaining(slow));
+  expect(saved.at(-1)).toHaveLength(new Set(saved.at(-1)).size);
+  expect(at()).toEqual(first);
+
+  h.setBudget(4000, "2026-10-14T01:02:00.000Z");
+  h.advance(60_000);
+  expect(await states()).toEqual(each("read"));
+  expect(saved.at(-1)).toEqual([]);
+  expect(at()).toEqual(slow.map(() => h.options.ctx.clock.now().toISOString()));
+
+  h.advance(1);
+  expect(await states()).toEqual(each("skipped"));
 });
 
 test("cadences include the exact boundary, force and missing-fork retry", async () => {

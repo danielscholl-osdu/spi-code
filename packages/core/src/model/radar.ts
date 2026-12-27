@@ -257,6 +257,10 @@ export function diffVerdicts(
   return out;
 }
 
+/** Every path is the fork's own or one the filter drops, so the sync brings none of them. */
+export const dropsAll = (verdicts: readonly Pick<Verdict, "bucket">[]): boolean =>
+  verdicts.length > 0 && verdicts.every(({ bucket }) => bucket === "Port" || bucket === "Filtered");
+
 const BUCKET_ORDER: ReadonlyArray<Bucket> = Object.freeze(["Halt", "Toolchain", "Port", "Interface", "Shared", "Filtered"]);
 
 function gather(

@@ -7,7 +7,6 @@ import { nextWhy, rolloutWords, upstreamPrs, watchText } from "../src/brief/roll
 import { createContext } from "../src/context";
 import type { Facts } from "../src/facts";
 import { buildModel } from "../src/model/index";
-import { upstreamOpens } from "../src/model/rollout";
 import { parseRollout } from "../src/rollout";
 import { RIB_VOICE } from "../src/voice";
 import { fixtureContext } from "./briefing-setup";
@@ -151,22 +150,6 @@ describe("the words around a rollout", () => {
     expect(watchText(only, FIXTURE_NOW)).toMatch(
       /^Upstream sync at 10-13 00:00 opens no PR \(entitlements halts instead\)\. /,
     );
-  });
-
-  test("a sync is filtered-only by its queued commits, not by open upstream MRs", () => {
-    const filtered = { bucket: "Filtered" as const, paths: ["docs/a.md"] };
-    const shared = { bucket: "Shared" as const, paths: ["pom.xml"] };
-    const radar = (certain: (typeof filtered)[], possible: (typeof shared)[]) => ({
-      services: {
-        legal: { state: "clean" as const, queued: 1, mrs: 1, certain, possible },
-      },
-    });
-    const next = { opens: ["legal"], updates: [], halts: [] };
-    expect(upstreamOpens(next, radar([filtered], [shared]))).toEqual({
-      upstreamForks: 1,
-      upstreamMaybe: 1,
-      upstreamHalts: [],
-    });
   });
 
   test("the rollout's fingerprint tells an owed re-run from an unjudged environment failure", () => {
