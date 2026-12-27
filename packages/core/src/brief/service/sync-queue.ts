@@ -9,7 +9,7 @@ import type { LineModel } from "../../model/lines.js";
 import type { UpFork } from "../../model/upstream.js";
 import type { UpstreamFork, UpstreamMember } from "../../upstream/classify.js";
 import type { UpstreamCount } from "@spi-code/contracts";
-import type { SourceRead } from "../../upstream/source-read.js";
+import { lastReads, queueRead, type SourceRead } from "../../upstream/source-read.js";
 import { rangeRead } from "../../upstream/synced.js";
 import { covers } from "./request-rows.js";
 import type { Done, Requests } from "./requests.js";
@@ -78,7 +78,7 @@ export function openSync({ pulls, finished }: Requests, line: LineModel, { syncP
 /** A fork's queue as this sweep proves it, split by the open sync PR. */
 export function syncQueue(
   fork: UpstreamFork, all: readonly UpstreamMember[], upFork: UpFork, fact: UpstreamFact | undefined, syncs: readonly MergedSync[],
-  pull: "none" | "current" | "unknown",
+  pull: "none" | "current" | "unknown", records: readonly ReadRecord[] | undefined,
 ): SyncQueue {
   const { id, read } = fork;
   const base = fact?.synced;
@@ -95,7 +95,8 @@ export function syncQueue(
   const behind = read.queue === "not read" || !bounded || (!whole && !members.length)
     ? UNKNOWN : { n: members.length, atLeast: !whole };
   const holds = upFork.syncPr?.holds;
-  const split = pull === "current" && read.queue === "read" && aligned && members.length === held.length && holds !== undefined;
+  const proved = queueRead(lastReads(records), fork.upstream, fact) === "read";
+  const split = pull === "current" && proved && aligned && members.length === held.length && holds !== undefined;
   const inPr = split ? members.slice(0, holds) : undefined;
   const outside = inPr ? members.slice(inPr.length) : members;
   const beyond = pull === "none" || inPr ? { n: Math.max(0, behind.n - (inPr?.length ?? 0)), atLeast: behind.atLeast } : UNKNOWN;

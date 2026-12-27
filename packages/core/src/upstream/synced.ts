@@ -11,7 +11,7 @@ import type { UpstreamSectionResult } from "./cells.js";
 import { count, distinct, forks as forksFigure, gapOf, newestFirst, titleKey, type UpstreamInput, type UpstreamMember } from "./classify.js";
 import type { UpstreamCell, UpstreamFigure, UpstreamGap, UpstreamGroup, UpstreamPair, UpstreamRow, UpstreamSection } from "@spi-code/contracts";
 import { alsoOf, type Held, heldOf } from "./queued-moves.js";
-import { type SourceRead, sourceRead } from "./source-read.js";
+import { lastReads, missed, type SourceRead, sourceRead } from "./source-read.js";
 import { branchObject, upstreamBranch } from "./branch.js";
 
 const SOURCES = Object.freeze(["prs", "issues", "runs", "deployments", "history"] as const);
@@ -57,18 +57,20 @@ const missing = (forks: readonly SyncFork[], sources: readonly Source[]) =>
 
 /**
  * A compare between two fixed shas stands from a fork's branch read when that fork was not read
- * again: the sweep drops the compare's own record then and keeps the fact.
+ * again: the sweep drops the compare's own record then and keeps the fact. Nor does it change when
+ * the area is put off.
  */
 export function rangeRead(reads: SweepReads, upstream: string, range: SyncRange | undefined): SourceRead {
   if (!range) return "not read";
   const compare = `projects/${encodeProject(upstream)}/repository/compare?from=${range.fromSha}&to=${range.toSha}`;
-  const own = reads.upstream?.some((read) => read.source === "sync-range" && read.object === compare);
+  const records = lastReads(reads.upstream);
+  const own = records?.some((read) => read.source === "sync-range" && read.object === compare);
   return own
-    ? sourceRead(reads.upstream, "sync-range", [compare], true)
+    ? sourceRead(records, "sync-range", [compare], true)
     : (() => {
-        const branch = upstreamBranch(reads.upstream, upstream);
+        const branch = upstreamBranch(records, upstream);
         return branch
-          ? sourceRead(reads.upstream, upstream, [branchObject(branch)], true)
+          ? sourceRead(records, upstream, [branchObject(branch)], true)
           : "not read";
       })();
 }
@@ -97,6 +99,7 @@ export function syncForks({ facts, reads, model, now, forks, lines }: UpstreamIn
     // One failed read of the repository is one gap, whichever of its lists is asked for.
     const whole = read.prs === "not read" && !repository(true) ? "prs" : undefined;
     const gap = (missed: boolean, source: Parameters<typeof gapOf>[1]) => (missed ? [gapOf(id, source)] : []);
+    const off = gap(missed(reads.github), "prs");
     const fork = services.get(id);
     return {
       id,
@@ -110,8 +113,8 @@ export function syncForks({ facts, reads, model, now, forks, lines }: UpstreamIn
         prs: gap(read.prs !== "read", "prs"),
         issues: gap(read.issues !== "read", "issues"),
         runs: gap(read.runs !== "read", "runs"),
-        deployments: gap(!deployed, whole ?? "deployments"),
-        history: gap(lowerBound, whole ?? "history"),
+        deployments: [...gap(!deployed, whole ?? "deployments"), ...off],
+        history: [...gap(lowerBound, whole ?? "history"), ...off],
       },
       cascadeWaits:
         !!fork && !!latest && read.prs === "read" && read.runs === "read" &&

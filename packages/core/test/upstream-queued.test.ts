@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
-import type { UpstreamCount, UpstreamRow, UpstreamStage } from "@spi-code/contracts";
+import type { UpstreamCount, UpstreamPlace, UpstreamRow, UpstreamStage } from "@spi-code/contracts";
 import { describe, expect, it } from "vitest";
 import { nextSyncAt } from "../src/attention";
 import { todayLines } from "../src/brief/lines";
@@ -46,7 +46,11 @@ const forkOf = (id: string) => {
 };
 const at1116 = (): Sweep => ({ facts: sweep1116Facts(), reads: structuredClone(recorded) });
 
-function queued({ facts, reads }: Sweep, today = true, now = SWEEP_1116_NOW): UpstreamStage {
+function stages(
+  { facts, reads }: Sweep,
+  today = true,
+  now = SWEEP_1116_NOW,
+): UpstreamPlace["stages"] {
   const model = sweep1116Model(facts);
   const items = today ? sweep1116Items(model) : [];
   const lines = todayLines(model, items, now, sweep1116Context, { facts, reads });
@@ -58,8 +62,9 @@ function queued({ facts, reads }: Sweep, today = true, now = SWEEP_1116_NOW): Up
     now,
     lines,
     nextSyncAt: nextSyncAt(now),
-  }).stages.queued;
+  }).stages;
 }
+const queued = (...given: Parameters<typeof stages>): UpstreamStage => stages(...given).queued;
 
 /** Changes the records of one object, which must exist. */
 function reading(
@@ -1214,6 +1219,25 @@ describe("what a read that did not come leaves", () => {
     ],
   };
 
+  /** What the last good read found stands under an area put off since; a failed read keeps none of it. */
+  const PUT_OFF: Readonly<Record<Area, Row>> = {
+    ...LEFT,
+    upstream: [
+      "Queued (upstream queue)",
+      "Queued (upstream queue)",
+      "Open (upstream queue, commit parents)",
+      "Not read (upstream queue)",
+      ALL,
+    ],
+    github: [
+      `Queued (${GITHUB})`,
+      `Queued (${GITHUB})`,
+      `Open (${GITHUB}, commit parents)`,
+      `Not read (${GITHUB})`,
+      ALL,
+    ],
+  };
+
   it("leaves every state when all of it was read", () => {
     expect(drawnFour(four())).toEqual(READ);
   });
@@ -1225,7 +1249,56 @@ describe("what a read that did not come leaves", () => {
   )("%s %s: no fork reads Arriving or Up to date", (area, way) => {
     const sweep = four();
     WAYS[way](sweep, area);
-    expect(drawnFour(sweep)).toEqual(LEFT[area]);
+    expect(drawnFour(sweep)).toEqual((way === "put off" ? PUT_OFF : LEFT)[area]);
+  });
+
+  // "+" is only on a count the area could raise.
+  it.each<[Area, open: string, todo: string, failed: string, unit: string, storage: string]>([
+    ["upstream", "87 open", "1+ to review", "8 failed", "9+ commits", "4+ commits"],
+    ["github", "87 open", "1+ to review", "8+ failed", "9 commits", "4 commits"],
+    ["runs", "87 open", "1 to review", "8 failed", "9 commits", "4 commits"],
+    ["radar", "87+ open", "1+ to review", "8 failed", "9 commits", "4 commits"],
+  ])("%s put off: what its last read found stands", (area, open, todo, failed, unit, storage) => {
+    const sweep = four();
+    WAYS["put off"](sweep, area);
+    const drawnPlace = stages(sweep);
+    const { queued: stage } = drawnPlace;
+    expect([drawnPlace.open, stage, drawnPlace.synced].map((one) => cell(one).value)).toEqual([
+      open,
+      todo,
+      failed,
+    ]);
+    const row = rowOf(stage, "unit");
+    expect([what(row), chip(row), row.link?.label]).toEqual([unit, "Review", "PR #50"]);
+    expect(row.gaps?.length).toBeGreaterThan(1);
+    expect([what(rowOf(stage, "storage")), chip(rowOf(stage, "storage"))]).toEqual([
+      storage,
+      "Queued",
+    ]);
+    expect(stage.chips.todo.n).toBe(1);
+  });
+
+  it("an area put off over a failed read keeps what the failed read leaves", () => {
+    for (const area of AREAS) {
+      const sweep = four();
+      WAYS["failed whole"](sweep, area);
+      WAYS["put off"](sweep, area);
+      expect(drawnFour(sweep)).toEqual(LEFT[area]);
+    }
+  });
+
+  it("a rule the last read predicted stands while its diffs are put off", () => {
+    const sweep = behind([...COMMITS, RULE]);
+    WAYS["put off"](sweep, "radar");
+    const stage = queued(sweep);
+    const row = rowOf(stage, "storage");
+    expect([cell(stage).value, chip(row), row.detail, row.split, marks(row)]).toEqual([
+      "1+ to rule",
+      "Rule",
+      "no filter rule for contract-tests",
+      "1 merge · 4 not read · oldest 6h",
+      "storage's filter, storage's commit diffs",
+    ]);
   });
 
   it.each(AREAS)("%s not due counts as read", (area) => {

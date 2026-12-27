@@ -11,7 +11,7 @@ import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { templateReads } from "../../readings/engineering.js";
 import type { SweepReads } from "../../sweep/index.js";
 import type { UpstreamGap } from "@spi-code/contracts";
-import { diffRead, runsRead } from "../../upstream/source-read.js";
+import { diffRead, lastReads, missed, runsRead } from "../../upstream/source-read.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";
 import { readOf } from "../read-of.js";
@@ -70,6 +70,7 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
     ...fork,
     "pull requests": pullsStand || history || issuesOnly,
     runs: runs === "read",
+    "upstream radar": fork["upstream radar"] && !missed(reads.radar),
     "merged pull requests": sources.pulls || !history,
     template: fork.template && !compared.failed && !compared.cut && covered,
     issues: (listed ? listed.total === listed.rows.length : issuesWhole) && issues.read,
@@ -100,7 +101,7 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
     const url = item.cause.find(({ label }) => label === "commit")?.url;
     const commit = url ? facts.radar.data?.services[id]?.queued.find((queued) => queued.url === url) : undefined;
     if (!commit?.paths || commit.cut) return false;
-    return !reads.radar || diffRead(reads.radar, line.fork.upstream, `repository/commits/${commit.sha}/diff`, commit) === "read";
+    return !reads.radar || diffRead(lastReads(reads.radar), line.fork.upstream, `repository/commits/${commit.sha}/diff`, commit) === "read";
   };
   /** The sources a row was kept from: none when this sweep read every one it stands on. */
   const heldFrom = (itemId: string, member: TodayMember | undefined): readonly HeldSource[] => {

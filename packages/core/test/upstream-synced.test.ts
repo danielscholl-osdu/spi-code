@@ -378,6 +378,35 @@ const partitionRange = (facts: Facts) => {
 const branch = (change: Partial<ReadRecord>) =>
   changing("upstream", ({ source }) => source === PARTITION, change);
 
+it.each<["github" | "upstream", what: string, synced: string, marks: string | undefined]>([
+  ["github", "every count it could raise", "11+ synced", "partition's pull requests"],
+  ["upstream", "nothing, as a range is between two fixed commits", "11 synced", undefined],
+])("%s put off marks %s", (area, _, synced, marks) => {
+  const reads: SweepReads = {
+    ...ranged({}),
+    [area]: [
+      ...(ranged({})[area] ?? []),
+      {
+        source: area,
+        object: area,
+        observedAt: "2026-11-17T01:00:00.000Z",
+        completeness: { kind: "complete" },
+        failure: "Read deferred: insufficient budget",
+      },
+    ],
+  };
+  const whole = source(overlay(), ranged({}));
+  const given = source(overlay(), reads);
+  const figures = (rows: ReturnType<typeof drawn>) =>
+    rows.map(([id, fork, what, status]) => [id, fork, what, status?.replaceAll("+", "")]);
+  const rowOf = (of: UpstreamSource, name: string) => drawn(of).find(([, fork]) => fork === name);
+  expect(cellOf(whole)[1]).toBe("11 synced");
+  expect(cellOf(given)[1]).toBe(synced);
+  expect(rowOf(given, "partition")?.[2]).toBe(rowOf(whole, "partition")?.[2]);
+  expect(rowOf(given, "partition")?.[4]).toBe(marks);
+  expect(figures(drawn(given)).slice(0, 11)).toEqual(figures(drawn(whole)).slice(0, 11));
+});
+
 it.each([
   ["its own record is read", ranged({}), overlay(), "1 commit", undefined],
   ["the sweep kept the fact and dropped the record", recorded, overlay(), "1 commit", undefined],
