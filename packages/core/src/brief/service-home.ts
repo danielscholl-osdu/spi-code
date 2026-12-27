@@ -370,10 +370,9 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
     const mark: ServiceHome["mark"] = blocked + waiting > 0
       ? { kind: "count", count: blocked + waiting, tone: blocked > 0 ? "error" : "warning" }
       : { kind: evidence.gaps.length > 0 ? "unread" : "check" };
-    // An alert row shows neither the other forks that share it nor that its list was held.
-    const alerts = statusSums(members.filter(isAlert));
+    // These rows have none for a dispatch or a shared alert, and do not say which alerts are held.
     const works = rows.some((row) => !isAlert(row) && (row.section === "blocked" || row.section === "waiting"));
-    const forks = works || alerts.blocked + alerts.waiting > 0 ? "count"
+    const forks = works || blocked + waiting > 0 ? "count"
       : evidence.forksRead ? "check" : "unread";
     const slot = slots.find((candidate) => candidate.service === id);
     const template = !slot || slot.state === "unknown" ? "unknown" : slot.state === "done" ? "current" : "behind";
