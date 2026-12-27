@@ -6,3 +6,10 @@
 - 68 is a ceiling, not a peak: one collector was measured at 54, because a failed read leaves its siblings running. Nothing ends a gh that hangs for good, so 68 of those stop every GitHub read, with the reason, until the app restarts.
 - Quit leaves a direct child of the host that the host reported, or that is named `gh`, unless it was reported as one that may be ended. A gh under a thread or under Git has another parent and is ended. A gh behind a wrapper of another name is ended if its report is lost. A report is kept after its process ends, because a wrapper may leave its gh running. It covers only a process that started when it says and before it ended, so not a later one in the same pid. `ps` is asked for UTC: local time repeats an hour.
 - A child started without `detached` on Windows is in libuv's job, which ends it with the host. A read keeps the host's working folder there, even the install folder: the installer moves files one at a time and does not check that the folder itself could be removed.
+
+## glab
+
+- glab is left to finish the same way, with 68 places of its own, so a GitLab that hangs cannot stop GitHub's reads. Only `auth login` and `mr create` are ended. The app's form stores a personal token, which never rotates; only an OAuth sign-in made in a terminal does.
+- From glab 1.140 (`internal/oauth2/token_source.go`): any call that uses the sign-in renews it from five minutes before its two-hour expiry. GitLab takes the refresh token as it answers, and the new one is written to `config.yml` after that. glab's lock covers the write, not the exchange. Its code, killed between the two against a local server, left a sign-in that answers `invalid_grant`.
+- An empty `GLAB_DEBUG` makes glab warn on stderr at each debug line, and so does any `DEBUG`. Reads start with `GLAB_DEBUG=false`, `GLAB_DEBUG_HTTP=false` and no `DEBUG`, so nothing is written between the exchange and the store.
+- A push to GitLab still runs glab under Git, which is ended with it. Readiness checks glab every minute and renews the sign-in first, so the push renews it only in the minute before that check, or while the check gets no answer.

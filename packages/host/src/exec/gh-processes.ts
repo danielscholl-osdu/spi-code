@@ -3,15 +3,32 @@
 
 import type { ChildProcess } from "node:child_process";
 import { basename } from "node:path";
-import { GH_NOT_STARTED } from "@spi-code/core";
+import { notStarted } from "@spi-code/core";
 
 /** A ceiling: a read that gives up leaves its gh running, and that gh keeps its place until it ends. */
 export const GH_LIMIT = 68;
 
-const MAY_BE_ENDED = new Set(["auth login", "pr merge", "workflow run", "pr create"]);
+/** gh and glab, each with its own places, so a GitLab that hangs cannot stop GitHub's reads. */
+const TOOLS = {
+  gh: {
+    mayBeEnded: new Set(["auth login", "pr merge", "workflow run", "pr create"]),
+    // With these off, a tool writes nothing between getting a new sign-in and storing it.
+    env: { GH_DEBUG: "" },
+    running: 0,
+    waiting: new Set<() => void>(),
+  },
+  glab: {
+    mayBeEnded: new Set(["auth login", "mr create"]),
+    // glab warns on stderr about an empty value, and about any DEBUG.
+    env: { GLAB_DEBUG: "false", GLAB_DEBUG_HTTP: "false", DEBUG: undefined },
+    running: 0,
+    waiting: new Set<() => void>(),
+  },
+};
+type Tool = keyof typeof TOOLS;
 const NO_CREDENTIAL = new Set(["--version", "config get"]);
 
-/** What the desktop needs to know which gh it may end at quit. */
+/** What the desktop needs to know which gh or glab it may end at quit. */
 export interface GhProcessMessage {
   type: "gh-process";
   pid: number;
@@ -26,31 +43,30 @@ export interface GhStart {
   leave: boolean;
   /** What is left of the caller's limit. */
   timeoutMs: number;
-  env: Record<string, string>;
+  env: Record<string, string | undefined>;
   options: { detached?: true; windowsHide?: true };
   /** Must be called at once, for only this gives the place back. Throws when the caller has given up. */
   spawn<C extends ChildProcess>(start: () => C): C;
 }
 
-const FULL = `${GH_NOT_STARTED}${GH_LIMIT} gh commands have not finished.`;
+const full = (tool: Tool) => `${notStarted(tool)}${GH_LIMIT} ${tool} commands have not finished.`;
 
-let running = 0;
-const waiting = new Set<() => void>();
 let report: ((message: GhProcessMessage) => void) | undefined;
 
 export function onGhProcess(listener: typeof report): void {
   report = listener;
 }
 
-function freePlace(): void {
-  const [next] = waiting;
+function freePlace(tool: Tool): void {
+  const [next] = TOOLS[tool].waiting;
   if (next) next();
-  else running -= 1;
+  else TOOLS[tool].running -= 1;
 }
 
-function takePlace(timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
-  if (running < GH_LIMIT) {
-    running += 1;
+function takePlace(tool: Tool, timeoutMs: number, signal: AbortSignal | undefined): Promise<void> {
+  const { waiting } = TOOLS[tool];
+  if (TOOLS[tool].running < GH_LIMIT) {
+    TOOLS[tool].running += 1;
     return Promise.resolve();
   }
   return new Promise((resolve, reject) => {
@@ -63,7 +79,7 @@ function takePlace(timeoutMs: number, signal: AbortSignal | undefined): Promise<
     };
     const take = () => settle();
     const abort = () => settle(new Error("Command aborted."));
-    const timer = setTimeout(() => settle(new Error(FULL)), timeoutMs);
+    const timer = setTimeout(() => settle(new Error(full(tool))), timeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     waiting.add(take);
   });
@@ -85,29 +101,32 @@ export async function admitTool(
   signal?: AbortSignal,
 ): Promise<GhStart> {
   const ended = { leave: false, timeoutMs, env: {}, options: {} };
-  if (!/^gh(\.exe)?$/i.test(basename(command))) return { ...ended, spawn: (start) => start() };
+  const found = /^(gh|glab)(\.exe)?$/i.exec(basename(command))?.[1]?.toLowerCase();
+  if (found === undefined) return { ...ended, spawn: (start) => start() };
+  const tool = found as Tool;
   const name = args[0]?.startsWith("-") ? args[0] : args.slice(0, 2).join(" ");
   if (NO_CREDENTIAL.has(name)) return { ...ended, spawn: (start) => start() };
-  if (MAY_BE_ENDED.has(name)) return { ...ended, spawn: (start) => reported(start(), true) };
+  if (TOOLS[tool].mayBeEnded.has(name))
+    return { ...ended, spawn: (start) => reported(start(), true) };
   const asked = performance.now();
-  const queued = running >= GH_LIMIT;
-  await takePlace(timeoutMs, signal);
+  const queued = TOOLS[tool].running >= GH_LIMIT;
+  await takePlace(tool, timeoutMs, signal);
   return {
     leave: true,
     timeoutMs: Math.max(1, timeoutMs - (performance.now() - asked)),
-    // With it off, gh writes nothing between getting a new sign-in and storing it.
-    env: { GH_DEBUG: "" },
+    env: TOOLS[tool].env,
     options: { detached: true, windowsHide: true },
     spawn: <C extends ChildProcess>(start: () => C) => {
       let child: C | undefined;
       try {
         if (signal?.aborted) throw new Error("Command aborted.");
-        if (queued && performance.now() - asked >= timeoutMs) throw new Error(FULL);
+        if (queued && performance.now() - asked >= timeoutMs) throw new Error(full(tool));
         child = reported(start(), false);
         return child;
       } finally {
-        if (child?.pid === undefined) freePlace();
-        else child.once("exit", freePlace);
+        const free = () => freePlace(tool);
+        if (child?.pid === undefined) free();
+        else child.once("exit", free);
       }
     },
   };

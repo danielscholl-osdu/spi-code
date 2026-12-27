@@ -136,10 +136,11 @@ export interface ProcessIdentity {
 /** A descendant with what decides whether quit may end it. */
 export interface HostDescendant extends ProcessIdentity {
   ppid: number;
+  /** Named gh or glab, which both store a refreshed sign-in. */
   gh: boolean;
 }
 
-/** A gh the host said it started: when it started and ended, by its clock, and whether ending it is safe. */
+/** A gh or glab the host said it started: when it started and ended, by its clock, and whether ending it is safe. */
 export interface GhProcess {
   pid: number;
   started: number;
@@ -190,7 +191,12 @@ function posixRows(text: string): HostDescendant[] {
     if (!match) return [];
     const [, pid, ppid, started = "", command = ""] = match;
     return [
-      { pid: Number(pid), ppid: Number(ppid), started, gh: posix.basename(command) === "gh" },
+      {
+        pid: Number(pid),
+        ppid: Number(ppid),
+        started,
+        gh: ["gh", "glab"].includes(posix.basename(command)),
+      },
     ];
   });
 }
@@ -268,7 +274,7 @@ export async function captureDescendants(
       "  $found += $next",
       "  $queue = $next",
       "}",
-      `($found | ForEach-Object { ${windowsIdentity} + ":$($_.ParentProcessId):$($_.Name -eq 'gh.exe')" }) -join ","`,
+      `($found | ForEach-Object { ${windowsIdentity} + ":$($_.ParentProcessId):$($_.Name -in 'gh.exe', 'glab.exe')" }) -join ","`,
     ].join("\n");
     const result = await queryWindowsProcesses(exec, script, remaining, sleep);
     return windowsDescendants(result.stdout);
@@ -394,7 +400,7 @@ function startedAt(started: string): number {
 }
 
 /**
- * Each gh the host itself runs, with its children: ended while it stores a refreshed sign-in, it
+ * Each gh or glab the host itself runs, with its children: ended while it stores a refreshed sign-in, it
  * loses it (docs/notes/gh-sign-in.md). A gh with another parent is a thread's or Git's. A report
  * outlives its process, whose children may still run, but not for a later process in the same pid.
  */

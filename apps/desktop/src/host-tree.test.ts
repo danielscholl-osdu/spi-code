@@ -47,7 +47,7 @@ function fakeProcesses(table: Record<number, string>) {
 }
 
 it("walks the host's children with pgrep -P and reads their start times in one ps call", async () => {
-  const tree: Record<string, string> = { "10": "20\n21\n", "20": "30\n" };
+  const tree: Record<string, string> = { "10": "20\n21\n22\n", "20": "30\n" };
   const exec = vi.fn(async (file: string, args: readonly string[]) => {
     if (file === "ps")
       return ok(
@@ -55,6 +55,7 @@ it("walks the host's children with pgrep -P and reads their start times in one p
           "   10     1 Fri Nov  6 01:00:00 2026     /Applications/SPI Code.app/SPI Code",
           "   20    10 Fri Nov  6 01:00:01 2026     /Users/x/Application Support/tools/gh",
           "   21     1 Fri Nov  6 01:00:09 2026     /usr/bin/git",
+          "   22    10 Fri Nov  6 01:00:01 2026     /opt/homebrew/bin/glab",
           "   30    20 Fri Nov  6 01:00:02 2026     /usr/bin/security",
         ].join("\n"),
       );
@@ -63,14 +64,16 @@ it("walks the host's children with pgrep -P and reads their start times in one p
   });
   await expect(captureDescendants(10, { platform: "darwin", exec })).resolves.toEqual([
     { pid: 20, started: "Fri Nov  6 01:00:01 2026", ppid: 10, gh: true },
+    { pid: 22, started: "Fri Nov  6 01:00:01 2026", ppid: 10, gh: true },
     { pid: 30, started: "Fri Nov  6 01:00:02 2026", ppid: 20, gh: false },
   ]);
   expect(calls(exec)).toEqual([
     ["pgrep", "-P", "10"],
     ["pgrep", "-P", "20"],
     ["pgrep", "-P", "21"],
+    ["pgrep", "-P", "22"],
     ["pgrep", "-P", "30"],
-    ["ps", "-o", "pid=,ppid=,lstart=,comm=", "-p", "10,20,21,30"],
+    ["ps", "-o", "pid=,ppid=,lstart=,comm=", "-p", "10,20,21,22,30"],
   ]);
 });
 
@@ -131,6 +134,7 @@ it("captures Windows descendants with their creation times from the host down", 
   expect(script).toContain("$children[$p.ParentProcessId] += @($p)");
   expect(script).toContain("CreationDate -ge $p.CreationDate");
   expect(script).toContain("$($_.CreationDate.ToFileTimeUtc())");
+  expect(script).toContain("$_.Name -in 'gh.exe', 'glab.exe'");
 });
 
 it.runIf(process.platform === "win32")(
@@ -146,6 +150,7 @@ it.runIf(process.platform === "win32")(
       [30, 20, "2026-11-06T01:00:02Z"],
       [40, 1, "2026-11-06T01:00:03Z"],
       [50, 10, "2026-11-06T00:59:00Z"],
+      [60, 10, "2026-11-06T01:00:01Z", "glab.exe"],
     ] as const;
     const synthetic = `@(${tree
       .map(
@@ -169,6 +174,7 @@ it.runIf(process.platform === "win32")(
     );
     await expect(captureDescendants(10, { platform: "win32", exec })).resolves.toEqual([
       { pid: 20, started: fileTime("2026-11-06T01:00:01Z"), ppid: 10, gh: true },
+      { pid: 60, started: fileTime("2026-11-06T01:00:01Z"), ppid: 10, gh: true },
       { pid: 30, started: fileTime("2026-11-06T01:00:02Z"), ppid: 20, gh: false },
     ]);
     expect(exec).toHaveBeenCalledOnce();

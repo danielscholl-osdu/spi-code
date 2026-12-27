@@ -5,6 +5,7 @@ import { ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   copyFile,
+  link,
   mkdir,
   mkdtemp,
   readdir,
@@ -32,7 +33,7 @@ const windows = process.platform === "win32";
 const PROCESS_WAIT = { timeout: 15_000 };
 const FULL = "gh did not start: 68 gh commands have not finished.";
 
-// Never the real gh: Node under gh's name, which runs this before it looks at its arguments.
+// Never the real gh or glab: Node under their names, which runs this before it looks at its arguments.
 const REFRESH = `
 const fs = require("node:fs");
 const { dir, bytes } = JSON.parse(process.env.GH_FIXTURE);
@@ -41,7 +42,8 @@ const mark = (name, text) => {
   fs.renameSync(dir + "/part-" + process.pid, dir + "/" + name + "-" + process.pid);
 };
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-mark("exchanged", JSON.stringify({ cwd: process.cwd(), debug: process.env.GH_DEBUG }));
+const { GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG } = process.env;
+mark("exchanged", JSON.stringify({ cwd: process.cwd(), GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG }));
 const end = Date.now() + 60000;
 while (!fs.existsSync(dir + "/go") && Date.now() < end) pause();
 const chunk = Buffer.alloc(65536, "x");
@@ -61,8 +63,10 @@ let bin = "";
 beforeAll(async () => {
   bin = await mkdtemp(join(tmpdir(), "spi-gh-bin-"));
   await writeFile(join(bin, "refresh.cjs"), REFRESH);
-  if (windows) await copyFile(process.execPath, join(bin, "gh.exe"));
-  else await symlink(process.execPath, join(bin, "gh"));
+  if (windows) {
+    await copyFile(process.execPath, join(bin, "gh.exe"));
+    await link(join(bin, "gh.exe"), join(bin, "glab.exe"));
+  } else for (const tool of ["gh", "glab"]) await symlink(process.execPath, join(bin, tool));
 }, 60_000);
 afterAll(() => rm(bin, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }));
 
@@ -84,13 +88,15 @@ afterEach(async () => {
   );
 });
 
-async function refreshing(bytes = 0) {
+async function refreshing(bytes = 0, tool = "gh") {
   const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
   directories.push(dir);
   const env = {
     GH_FIXTURE: JSON.stringify({ dir: dir.replaceAll("\\", "/"), bytes }),
     NODE_OPTIONS: `--require "${join(bin, "refresh.cjs").replaceAll("\\", "/")}"`,
-    GH_DEBUG: "api",
+    ...(tool === "gh"
+      ? { GH_DEBUG: "api" }
+      : { GLAB_DEBUG: "1", GLAB_DEBUG_HTTP: "1", DEBUG: "1" }),
   };
   const marked = async (name: string) =>
     (await readdir(dir))
@@ -122,18 +128,20 @@ async function refreshing(bytes = 0) {
     reach,
     options,
     read: (opts: ExecOptions = {}, args = ["api", "user"]) =>
-      exec.runText("gh", args, { ...opts, env: { ...env, ...opts.env } }),
+      exec.runText(tool, args, { ...opts, env: { ...env, ...opts.env } }),
     token: (timeoutMs: number) => ghAuthToken({ ...process.env, ...env, PATH: bin }, { timeoutMs }),
     go: () => writeFile(join(dir, "go"), ""),
   };
 }
 
 it.each([
-  ["its limit passes", "Command timed out after 5000ms."],
-  ["it is cancelled", "Command aborted."],
-  ["its output callback throws", "Error: no more"],
-])("lets a refreshing gh store its sign-in when %s", async (why, error) => {
-  const gh = await refreshing(why.startsWith("its output") ? 1 : 0);
+  ["gh", "its limit passes", "Command timed out after 5000ms."],
+  ["gh", "it is cancelled", "Command aborted."],
+  ["gh", "its output callback throws", "Error: no more"],
+  ["glab", "its limit passes", "Command timed out after 5000ms."],
+  ["glab", "it is cancelled", "Command aborted."],
+])("lets a refreshing %s store its sign-in when %s", async (tool, why, error) => {
+  const gh = await refreshing(why.startsWith("its output") ? 1 : 0, tool);
   const controller = new AbortController();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const read = gh.read({
@@ -146,7 +154,7 @@ it.each([
   const [pid] = await gh.reach("exchanged");
   expect(JSON.parse(await readFile(join(gh.dir, `exchanged-${pid}`), "utf8"))).toEqual({
     cwd: process.cwd(),
-    debug: "",
+    ...(tool === "gh" ? { GH_DEBUG: "" } : { GLAB_DEBUG: "false", GLAB_DEBUG_HTTP: "false" }),
   });
   if (why === "its limit passes") await vi.advanceTimersByTimeAsync(5000);
   else if (why === "it is cancelled") controller.abort();
@@ -197,12 +205,14 @@ it("lets all 17 calls given up together store", async () => {
 });
 
 it.each([
-  ["auth", "login", "--web"],
-  ["pr", "merge", "1"],
-  ["workflow", "run", "x.yml"],
-  ["pr", "create", "--draft"],
-])("still ends gh %s %s, and reports it as one quit may end", async (...args) => {
-  const gh = await refreshing();
+  ["gh", "auth", "login", "--web"],
+  ["gh", "pr", "merge", "1"],
+  ["gh", "workflow", "run", "x.yml"],
+  ["gh", "pr", "create", "--draft"],
+  ["glab", "auth", "login", "--stdin"],
+  ["glab", "mr", "create", "--draft"],
+])("still ends %s %s %s, and reports it as one quit may end", async (tool, ...args) => {
+  const gh = await refreshing(0, tool);
   const controller = new AbortController();
   const send = gh.read({ signal: controller.signal }, args);
   const [pid] = await gh.reach("exchanged");
@@ -344,7 +354,7 @@ async function heldChildren() {
     capturedPath: "",
     installer: { binDir: async () => undefined },
   });
-  const read = (opts?: ExecOptions) => exec.runText("gh", ["api", "user"], opts);
+  const read = (opts?: ExecOptions, tool = "gh") => exec.runText(tool, ["api", "user"], opts);
   const end = (child: ChildProcess | undefined, code = 0) => {
     child?.emit("exit", code, null);
     child?.emit("close", code, null);
@@ -371,6 +381,21 @@ it("counts the three siblings a failed read leaves running", async () => {
   expect(children).toHaveLength(GH_LIMIT + 1);
   for (const child of children.slice(1)) end(child);
   await Promise.all(rest);
+});
+
+it("starts gh while glab commands that never finish hold every place of glab's own", async () => {
+  const { children, read, end, spawned } = await heldChildren();
+  const held = Array.from({ length: GH_LIMIT }, () => read({}, "glab"));
+  await spawned(GH_LIMIT);
+  expect(await read({ timeoutMs: 50 }, "glab")).toEqual({
+    ok: false,
+    error: "glab did not start: 68 glab commands have not finished.",
+    code: null,
+  });
+  held.push(read());
+  await spawned(GH_LIMIT + 1);
+  for (const child of children) end(child);
+  await Promise.all(held);
 });
 
 it("gives a place to the first call still waiting, and spends the wait from its limit", async () => {
