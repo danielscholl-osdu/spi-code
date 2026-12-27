@@ -26,6 +26,7 @@ import {
   fenceMessage,
   GITLAB_HOST,
   NOT_PUBLIC,
+  PRIVATE,
   type Visibility,
 } from "./audit-exec-log.js";
 import {
@@ -73,15 +74,15 @@ afterEach(() => {
   for (const out of outs.splice(0)) rmSync(out, { recursive: true, force: true });
 });
 
-type Call = { cmd: string; args: string[] };
+type Call = { cmd: string; args: string[]; streamed?: boolean };
 type Answer = (call: Call) => ExecOutput | undefined;
 /** A URL the group-read transport was given. */
 type Sent = { url: URL };
 
 /** Answers GraphQL with a known budget, so the paced release reads run, and refuses the rest. */
 function fakeRunner(calls: Call[], answer?: Answer) {
-  return async (cmd: string, args: string[], _opts: ExecOptions): Promise<ExecOutput> => {
-    const call = { cmd, args };
+  return async (cmd: string, args: string[], opts: ExecOptions): Promise<ExecOutput> => {
+    const call = { cmd, args, streamed: opts.onOutput !== undefined };
     calls.push(call);
     const given = answer?.(call);
     if (given) return given;
@@ -200,7 +201,7 @@ async function record(check: CheckVisibility, answer?: Answer, get?: Get) {
 
 /** Answers `gh api user`, which a sweep asks only while a fork has a template pull request open. */
 const openTemplatePull =
-  (profile: string): Answer =>
+  (profile: string, title = "sync"): Answer =>
   ({ args }) => {
     if (args.join(" ") === "api user") return { stdout: profile, stderr: "", exit: 0 };
     const query = args.at(-1) ?? "";
@@ -216,7 +217,7 @@ const openTemplatePull =
         nodes: [
           {
             number: 1,
-            title: "sync",
+            title,
             headRefName: "template-sync/a",
             commits: { nodes: [{ commit: {} }] },
           },
@@ -257,6 +258,8 @@ describe("recordSweep", () => {
     "X-Not-Thought-Of: planted",
     "X-Oauth-Scopes-Not: planted",
     " folded=planted",
+    " \t",
+    "X-After-A-Blank-Fold: planted",
   ];
   const SCOPES = "X-Oauth-Scopes: repo, workflow";
   const COLORED = "\u001b[1;34mX-Oauth-Scopes\u001b[m: repo, workflow";
@@ -341,56 +344,39 @@ describe("recordSweep", () => {
     expect(log).not.toContain("planted");
   });
 
-  it.each([
-    ["GH_DEBUG's marked lines", "< ", "> "],
-    ["bare header lines", "", ""],
-  ])(
-    "holds only the statuses, scopes and error line of a logged request: %s",
-    async (_case, got, sent) => {
-      const logged = (status: string) =>
-        [
-          "* Request to https://api.github.com/user",
-          `${sent}GET /user HTTP/1.1`,
-          `${sent}Authorization: token planted`,
-          "",
-          `${got}HTTP/2.0 ${status}`,
-          ...HEADERS.map((line) => got + line),
-          got + SCOPES,
-          ...HEADERS.map((line) => got + line),
-          "",
-          '{"login":"planted"}',
-          "* Request took 100ms",
-          "",
-        ].join("\r\n");
-      const text = `${logged("302 Found")}${logged("404 Not Found")}gh: Not Found (HTTP 404)\n`;
-      const { entries, log } = await record(visibility(), ({ args }) =>
-        args[1]?.startsWith("repos/")
-          ? { stdout: "", stderr: text, exit: null, error: `Command failed.\n${text}` }
-          : undefined,
-      );
-      const answers = entries.filter(({ args }) => args[1]?.startsWith("repos/"));
-      expect(answers.length).toBeGreaterThan(0);
-      const kept = [
-        `${got}HTTP/2.0 302 Found`,
-        got + SCOPES,
-        `${got}HTTP/2.0 404 Not Found`,
-        got + SCOPES,
-        "gh: Not Found (HTTP 404)\n",
-      ].join("\r\n");
-      for (const { stderr, error } of answers) {
-        expect(stderr).toBe(kept);
-        expect(error).toBe(kept);
-      }
-      expect(log).not.toMatch(/planted|cookie/i);
-    },
-  );
-
-  it("leaves a plain error line as the CLI wrote it", async () => {
-    const stderr = "gh: Not Found (HTTP 404)\ntry again\n";
-    const { entries } = await record(visibility(), ({ args }) =>
-      args[1]?.startsWith("repos/") ? { stdout: "", stderr, exit: 1 } : undefined,
+  it("gives core and the log the same cleaned answer, and says the recording is private", async () => {
+    const quoted = '"jane doe"@example.com';
+    const secrets = `jane@example.com glpat-${"p".repeat(20)}`;
+    const jwt = `eyJ${"a".repeat(10)}.eyJ${"b".repeat(10)}.${"c".repeat(10)}`;
+    const open = openTemplatePull('{"login":"octo"}', `sync ${secrets} ${jwt}`);
+    const { calls, facts, entries, log, meta, out } = await record(visibility(), (call) => {
+      const { cmd, args } = call;
+      if (cmd === "glab" && args.includes("--silent"))
+        return { stdout: "", stderr: `glab: ${secrets} (HTTP 500)\n`, exit: 1 };
+      if (cmd === "gh" && args.some((arg) => arg.startsWith("repos/")))
+        return { stdout: "", stderr: `gh: ${secrets} (HTTP 500)\n`, exit: 1 };
+      if (cmd === "glab")
+        return {
+          stdout: JSON.stringify([{ commit: { author: { email: quoted } } }]),
+          stderr: "",
+          exit: null,
+          error: `glab stopped: ${secrets}`,
+        };
+      return open(call);
+    });
+    expect(calls.filter(({ streamed }) => streamed)).toEqual([]);
+    const held = JSON.stringify(facts);
+    expect(held).toContain("sync <email> <redacted> <jwt>");
+    expect(held).toMatch(/gh: <email> <redacted> \(HTTP 500\)/);
+    expect(held).toMatch(/glab stopped: <email> <redacted>/);
+    for (const text of [held, log]) expect(text).not.toMatch(/jane|glpat-|eyJ/);
+    expect(readFileSync(join(out, "core-facts.json"), "utf8")).not.toMatch(/jane|glpat-|eyJ/);
+    expect(entries.some(({ stdout }) => stdout.includes('"email":"<email>"'))).toBe(true);
+    expect(meta.emailsScrubbed).toBe(
+      entries.filter((e) => /<email>/.test(JSON.stringify(e))).length,
     );
-    expect(entries.find(({ args }) => args[1]?.startsWith("repos/"))?.stderr).toBe(stderr);
+    expect(meta.jwtsScrubbed).toBe(entries.filter((e) => /<jwt>/.test(JSON.stringify(e))).length);
+    expect(JSON.parse(readFileSync(join(out, "meta.json"), "utf8")).notice).toBe(PRIVATE);
   });
 
   it("fences a GitLab project that is not public and records the refusal", async () => {
