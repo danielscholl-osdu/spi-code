@@ -10,7 +10,7 @@ import { useRollout, useRolloutPinned } from "../../threads/rollout.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
 import { serviceMark } from "./service-mark.js";
 import { serviceEntries } from "./service-rows.js";
-import { type StatusMark, statusRows, todayRow } from "./status-marks.js";
+import { type StatusMark, statusRows } from "./status-marks.js";
 import { useSidebarThreads } from "./ThreadRows.js";
 import { type ThreadEnd, threadEnd } from "./thread-groups.js";
 
@@ -70,14 +70,13 @@ const END_TONES: Readonly<Partial<Record<ThreadEnd, StatusMark["tone"]>>> = {
   failed: "error",
 };
 
-/** The tone of every mark the sidebar draws; a not-read triangle proves nothing waits, so it has none. */
+/** The tones of the sidebar's marks, less Today's count, which its Interrupts stand for, and not-read triangles. */
 export function sidebarTones(
   body: ViewSnapshot | undefined,
   { rollout, threadRows, entries }: SidebarRows,
   now: number,
 ): StatusMark["tone"][] {
   const marks = [
-    todayRow(body).mark,
     statusRows(body, now)["place:upstream"].mark,
     ...entries.map(({ id }) => serviceMark(body, id)),
   ].flatMap((mark) => (mark && mark.kind !== "alert" ? [mark.tone] : []));

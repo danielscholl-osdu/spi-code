@@ -67,7 +67,7 @@ it.each(["inline", "off-canvas"] as const)(
   },
 );
 
-it("dots the hidden sidebar's toggle for Today's count, then for the worst mark or sweep tone", async () => {
+it("dots the hidden sidebar's toggle for Today's Interrupts and the worst sweep tone", async () => {
   await mount("off-canvas");
   expect(dot()).toBeUndefined();
   await show(nov6);
@@ -140,8 +140,19 @@ const partition =
   };
 
 it.each<[string, Case, "error" | "warning" | undefined]>([
-  ["what is to do on Today", { body: linesIn("waiting") }, "warning"],
-  ["what is blocked on Today", { body: linesIn("blocked", "waiting") }, "error"],
+  ["no count to do on Today", { body: linesIn("waiting") }, undefined],
+  ["no blocked count on Today", { body: linesIn("blocked", "waiting") }, undefined],
+  [
+    "an Interrupt on Today",
+    {
+      body: (body) => {
+        body.briefing.focus = nov6.briefing.focus.filter(
+          ({ attention }) => attention === "interrupt",
+        );
+      },
+    },
+    "error",
+  ],
   [
     "what is to do on Upstream",
     {

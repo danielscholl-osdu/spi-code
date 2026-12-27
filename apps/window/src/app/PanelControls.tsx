@@ -81,7 +81,7 @@ export function PanelShortcuts({
   return null;
 }
 
-/** The sidebar's own marks, Today's Interrupts and the sweep's tone while the sidebar is out of sight. */
+/** Today's Interrupts, the sidebar's other marks and the sweep's tone while the sidebar is out of sight. */
 function useHiddenSidebarDot(route: Route | undefined) {
   const body = useStore(watchStore, (state) => state.snapshot?.body ?? null);
   const progress = useStore(watchStore, (state) => state.progress);
