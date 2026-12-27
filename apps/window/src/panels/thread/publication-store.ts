@@ -29,6 +29,8 @@ type State = {
     observedHead: string | null,
     title: string,
     githubConfirmation?: string,
+    /** The request the pressed button updates. */
+    updates?: number,
   ): void;
   receive(message: Message): void;
 };
@@ -104,7 +106,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
       );
       if (!sent) throw new Error("Window generated an invalid thread.publication");
     },
-    publish(threadId, head, observedHead, title, githubConfirmation) {
+    publish(threadId, head, observedHead, title, githubConfirmation, updates) {
       if (get().outcomes[threadId]?.outcome === "publishing") return;
       set(({ outcomes }) => ({
         outcomes: { ...outcomes, [threadId]: { outcome: "publishing" } },
@@ -117,6 +119,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
           observedHead,
           title,
           ...(githubConfirmation === undefined ? {} : { githubConfirmation }),
+          ...(updates === undefined ? {} : { updates }),
         },
         (reply) => {
           const outcome: Outcome =
@@ -151,7 +154,7 @@ export function createPublicationStore(post: (message: Message) => void = postTo
           } else if (
             outcome.outcome === "published" ||
             outcome.outcome === "pushed" ||
-            (outcome.outcome === "refused" && outcome.reason.includes(".github/"))
+            (outcome.outcome === "refused" && outcome.code !== "moved")
           ) {
             get().read(threadId);
           }

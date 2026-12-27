@@ -4900,6 +4900,60 @@ describe("a thread that starts its branch from Asking", () => {
     );
   });
 
+  it.each([
+    ["on a read", false, []],
+    ["on a press it then refuses", false, [".github/CODEOWNERS"]],
+    ["but not while none is open", true, []],
+  ])("records the open request of a pushed branch it finds %s", async (_, none, paths) => {
+    const { runtime } = recordedRuntime();
+    workspaces();
+    const url = "https://github.com/Azure/osdu-spi-partition/pull/42";
+    const listed = [
+      { url, number: 42, isCrossRepository: false, headRepositoryOwner: { login: "Azure" } },
+    ];
+    const push = vi.spyOn(PrivilegedGit.prototype, "push");
+    const text = (data: string) => async () => ({ ok: true as const, data, exitCode: 0 });
+    const git = PrivilegedGit.prototype;
+    spies.push(
+      push,
+      vi.spyOn(git, "remoteHead").mockImplementation(text(head)),
+      vi.spyOn(git, "statusAll").mockImplementation(text("")),
+      vi.spyOn(git, "numstat").mockImplementation(text("")),
+      vi.spyOn(git, "ahead").mockImplementation(text("1\n")),
+      vi.spyOn(git, "changedPaths").mockResolvedValue({ ok: true, data: paths }),
+    );
+    const runText = vi.fn();
+    const host = openThreadHost({
+      ...dependencies(runtime),
+      exec: {
+        runJSON: async <T>() => ({ ok: true, data: (none ? [] : listed) as T, exitCode: 0 }),
+        runText,
+      },
+    });
+    const id = host.engine.create({ scope: "partition", title: "Retry the port" });
+    host.engine.land(id, landed());
+    host.engine.publish(id, { head, branch: landed().branch, remote: "origin" });
+    if (paths.length) {
+      expect(await host.publish(id, head, head, "main", "Retry the port")).toEqual({
+        outcome: "refused",
+        reason: "This push changes .github/. Type request number 42 to confirm.",
+      });
+      expect(push).not.toHaveBeenCalled();
+      expect(host.engine.read(id).thread.request?.url).toBe(url);
+    }
+    expect(await host.publication(id)).toMatchObject({
+      state: "ready",
+      opens: none ? "pull-request" : "none",
+    });
+    await host.publication(id);
+    const events = host.engine.eventsSince(id, 0).filter(({ type }) => type === "thread.pushed");
+    expect(events).toHaveLength(none ? 1 : 2);
+    if (!none) expect(events.at(-1)).toMatchObject({ found: true, head, request: { url } });
+    expect(host.engine.read(id).thread.request?.url).toBe(none ? undefined : url);
+    expect(runText).not.toHaveBeenCalled();
+    await host.stop();
+  });
+
   it("discards an unpushed branch back to Asking and refuses once it was pushed", async () => {
     const { runtime } = recordedRuntime();
     const { rollback } = workspaces();

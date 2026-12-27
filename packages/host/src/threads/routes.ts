@@ -591,7 +591,7 @@ export class ThreadRoutes {
     },
     "thread.publish": async (request, send) => {
       if (request.type !== "thread.publish") return;
-      const { threadId, head, observedHead, githubConfirmation, title } = request.payload;
+      const { threadId, head, observedHead, githubConfirmation, title, updates } = request.payload;
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -605,6 +605,7 @@ export class ThreadRoutes {
             observedHead,
             githubConfirmation,
             title,
+            updates,
           ),
         },
       });

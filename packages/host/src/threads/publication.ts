@@ -26,6 +26,8 @@ export type PreparedPublication =
   | {
       ok: true;
       publication: ReadyPublication;
+      /** What a push of the thread's own branch may open; absent when it started from a request. */
+      creates?: "pull-request" | "merge-request";
       remoteUrl?: string;
       repository: string;
       repositoryUrl: string;
@@ -36,6 +38,8 @@ export type PreparedPublication =
       previousHead?: string;
       request?: ThreadRequest;
     };
+
+type Prepared = Extract<PreparedPublication, { ok: true }>;
 
 type GitLabProject = {
   id?: unknown;
@@ -77,7 +81,7 @@ function isGitHubPath(path: string): boolean {
 }
 
 function githubConfirmationFor(
-  prepared: Extract<PreparedPublication, { ok: true }>,
+  prepared: Prepared,
 ): NonNullable<ReadyPublication["githubConfirmation"]> {
   if (prepared.request) {
     return { kind: "request", value: String(prepared.request.requestNumber) };
@@ -219,6 +223,7 @@ async function upstreamPublication(
         base: defaultBranch,
         opens: "merge-request",
       },
+      creates: "merge-request",
       repository: upstream.repo,
       repositoryUrl: projectUrl,
       sourceRepository: upstream.repo,
@@ -278,6 +283,7 @@ async function upstreamPublication(
       base: defaultBranch,
       opens: "merge-request",
     },
+    creates: "merge-request",
     remoteUrl: `${fork.web_url}.git`,
     repository: upstream.repo,
     repositoryUrl: projectUrl,
@@ -406,6 +412,15 @@ async function existingGitLabRequest(
   };
 }
 
+/** Where a push went, as the thread's journal names it. */
+export function pushedTo({ publication: { branch, remote } }: Prepared): {
+  branch: string;
+  remote?: "origin" | "operator-fork";
+} {
+  if (remote === "origin") return { branch, remote };
+  return remote === "operator" ? { branch, remote: "operator-fork" } : { branch };
+}
+
 /** Reads the destination without touching a repository; used before the Thread tab's button. */
 export async function preparePublication(
   exec: Exec,
@@ -430,6 +445,7 @@ export async function preparePublication(
         opens: thread.request ? "none" : "pull-request",
         ...(thread.request ? { request: thread.request } : {}),
       },
+      creates: "pull-request",
       repository: scope.origin.repo,
       repositoryUrl: scope.origin.url.replace(/\.git$/u, ""),
       sourceRepository: scope.origin.repo,
@@ -450,6 +466,7 @@ export async function preparePublication(
         opens: thread.request ? "none" : "pull-request",
         ...(thread.request ? { request: thread.request } : {}),
       },
+      creates: "pull-request",
       repository: scope.origin.repo,
       repositoryUrl: scope.origin.url.replace(/\.git$/u, ""),
       sourceRepository: scope.origin.repo,
@@ -466,7 +483,7 @@ export async function preparePublication(
         ok: false,
         publication: { state: "not read", reason: "The request URL was not read." },
       };
-    let destination = undefined as Extract<PreparedPublication, { ok: true }> | undefined;
+    let destination = undefined as Prepared | undefined;
     if (landing.forge === "gitlab") {
       const upstream = await existingGitLabRequest(exec, scope, landing, forgeCwd);
       if (!upstream.ok) return upstream;
@@ -527,7 +544,7 @@ export async function preparePublication(
 function parsedRequest(
   text: string,
   forge: ReadyPublication["opens"],
-  prepared: Extract<PreparedPublication, { ok: true }>,
+  prepared: Prepared,
 ): ThreadRequest | undefined {
   const urls = text.match(/https:\/\/[^\s"'<>]+/gu) ?? [];
   for (const candidate of urls) {
@@ -562,13 +579,14 @@ function parsedRequest(
 
 async function existingRequest(
   exec: Exec,
-  prepared: Extract<PreparedPublication, { ok: true }>,
+  prepared: Prepared,
+  creates: NonNullable<Prepared["creates"]>,
   forgeCwd: string,
 ): Promise<{ ok: true; request?: ThreadRequest } | { ok: false; reason: string }> {
   const { publication } = prepared;
   const listed = await exec.runJSON<unknown>(
-    publication.opens === "pull-request" ? "gh" : "glab",
-    publication.opens === "pull-request"
+    creates === "pull-request" ? "gh" : "glab",
+    creates === "pull-request"
       ? [
           "pr",
           "list",
@@ -607,9 +625,9 @@ async function existingRequest(
     const url = entry.url ?? entry.web_url;
     if (typeof url !== "string")
       return { ok: false, reason: "The branch's open request was not read." };
-    const request = parsedRequest(url, publication.opens, prepared);
+    const request = parsedRequest(url, creates, prepared);
     if (!request) return { ok: false, reason: "The branch's open request was not read." };
-    if (publication.opens === "pull-request") {
+    if (creates === "pull-request") {
       const owner = entry.headRepositoryOwner;
       const expectedOwner = prepared.sourceRepository.split("/")[0]?.toLowerCase();
       const expectedCrossRepository =
@@ -645,25 +663,56 @@ async function existingRequest(
   return { ok: true };
 }
 
-/** Reads the remote head and pushed range into the publication the Thread tab last showed. */
+/** Takes what is open on the forge for a branch already on its remote over what the thread recorded. */
+async function withOpenRequest(
+  exec: Exec,
+  prepared: Prepared,
+  forgeCwd: string,
+): Promise<{ ok: true; prepared: Prepared } | { ok: false; reason: string }> {
+  if (!prepared.creates) return { ok: true, prepared };
+  const open = await existingRequest(exec, prepared, prepared.creates, forgeCwd);
+  if (!open.ok) return open;
+  const { request: _, publication, ...rest } = prepared;
+  const { request: __, ...destination } = publication;
+  const found = open.request ? { request: open.request } : {};
+  return {
+    ok: true,
+    prepared: {
+      ...rest,
+      publication: { ...destination, opens: open.request ? "none" : prepared.creates, ...found },
+      ...found,
+    },
+  };
+}
+
+/** Reads the remote head, the open request and the pushed range into what the Thread tab shows. */
 export async function observePublication(
+  exec: Exec,
   git: Pick<PublicationGit, "changedPaths" | "head" | "remoteHead" | "statusAll">,
   target: WorktreeTarget,
-  prepared: PreparedPublication,
+  recorded: PreparedPublication,
   baseHead: string,
+  forgeCwd: string,
 ): Promise<Publication> {
-  if (!prepared.ok) return prepared.publication;
+  if (!recorded.ok) return recorded.publication;
   const observed = await git.remoteHead(
     target,
-    prepared.publication.remote,
-    prepared.publication.branch,
+    recorded.publication.remote,
+    recorded.publication.branch,
   );
   if (!observed.ok)
     return {
       state: "not read",
       reason: `The remote branch was not read. ${resultError(observed, "Git failed.")}`,
     };
-  if (observed.data === null && prepared.previousHead !== undefined) {
+  const onRemote = observed.data !== null || recorded.previousHead !== undefined;
+  const asked = onRemote
+    ? await withOpenRequest(exec, recorded, forgeCwd)
+    : { ok: true as const, prepared: recorded };
+  if (!asked.ok) return { state: "not read", reason: asked.reason };
+  const { prepared } = asked;
+  const finished = recorded.request !== undefined && prepared.request === undefined;
+  if (observed.data === null && prepared.previousHead !== undefined && !finished) {
     return {
       state: "unavailable",
       reason: "The remote branch was deleted. Update the thread's landing before pushing.",
@@ -727,17 +776,24 @@ export async function publishChanges(
   baseHead: string,
   displayedHead: string,
   displayedRemoteHead: string | null,
-  prepared: Extract<PreparedPublication, { ok: true }>,
+  recorded: Prepared,
   forgeCwd: string,
   githubConfirmation?: string,
   commit?: { message: string; identity: () => Promise<CommitIdentity | undefined> },
+  press: {
+    /** The request the pressed button updates; absent when it updates none. */
+    updates?: number | undefined;
+    /** Told of an open request the thread had not recorded, before anything is committed or pushed. */
+    found?: (request: ThreadRequest, head: string) => void;
+  } = {},
 ): Promise<{
   publication: PublicationOutcome;
   request?: ThreadRequest;
   pushedHead?: string;
   opened?: true;
 }> {
-  const { publication } = prepared;
+  let prepared = recorded;
+  let { publication } = prepared;
   if (protectedBranch(publication.branch, prepared.base))
     return {
       publication: {
@@ -790,6 +846,22 @@ export async function publishChanges(
             : "The remote branch moved since the Thread tab read it. Update it before pushing.",
       },
     };
+  }
+  const pushedBefore = prepared.previousHead ?? observed.data;
+  if (pushedBefore) {
+    const asked = await withOpenRequest(exec, prepared, forgeCwd);
+    if (!asked.ok) return { publication: { outcome: "refused", reason: asked.reason } };
+    prepared = asked.prepared;
+    publication = prepared.publication;
+    const { request } = prepared;
+    if (request && request.url !== recorded.request?.url) press.found?.(request, pushedBefore);
+    if (press.updates !== undefined && request?.requestNumber !== press.updates)
+      return {
+        publication: {
+          outcome: "refused",
+          reason: `${prepared.creates === "merge-request" ? "MR !" : "PR #"}${press.updates} is no longer open from ${publication.branch} into ${prepared.base}.`,
+        },
+      };
   }
   const rangeBase = observed.data ?? baseHead;
   if (!sha(rangeBase))
@@ -846,19 +918,19 @@ export async function publishChanges(
           : gitOutcome(pushed, "Pushing the branch"),
     };
   if (publication.opens === "none") {
+    const updated =
+      prepared.request && (prepared.creates || press.updates !== undefined)
+        ? { request: prepared.request }
+        : {};
     return {
-      publication: {
-        outcome: "pushed",
-        head,
-        ...(prepared.request ? { request: prepared.request } : {}),
-      },
+      publication: { outcome: "pushed", head, ...updated },
       pushedHead: head,
-      ...(prepared.request ? { request: prepared.request } : {}),
+      ...updated,
     };
   }
   const requestTitle = title?.trim() || `SPI Code thread ${threadId}`;
   const body = `Draft request for SPI Code thread ${threadId}.`;
-  const existing = await existingRequest(exec, prepared, forgeCwd);
+  const existing = await existingRequest(exec, prepared, publication.opens, forgeCwd);
   if (!existing.ok)
     return {
       publication: {

@@ -245,6 +245,28 @@ it.each([
   expect(approvals[0]?.path).toBe(shown);
 });
 
+it("leaves a receipt for a push, and none for a request the host only found", () => {
+  const push = { type: "thread.pushed", threadId: "t", at: 1, head: "a".repeat(40) } as const;
+  expect(
+    receipts([
+      created,
+      { ...push, sequence: 2, branch: "spi/a" },
+      {
+        ...push,
+        sequence: 3,
+        branch: "spi/a",
+        found: true,
+        request: {
+          forge: "github",
+          repository: "Azure/osdu-spi-partition",
+          requestNumber: 42,
+          url: "https://github.com/Azure/osdu-spi-partition/pull/42",
+        },
+      },
+    ]),
+  ).toEqual(["You pushed spi/a"]);
+});
+
 it("leaves a receipt for each edit the operator decided, at the time they decided it", () => {
   const events = [
     ...editing(),

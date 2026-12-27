@@ -123,8 +123,8 @@ export function usePlaceFacts(
   const journey = useMemo(() => threadJourney(events ?? []), [events]);
   return useMemo(() => {
     if (!summary) return undefined;
-    const opened = publication?.state === "ready" ? publication.request : undefined;
-    const request = summary.thread.request ?? opened;
+    const ready = publication?.state === "ready" ? publication : undefined;
+    const request = ready?.request ?? summary.thread.request;
     const thread = request ? { ...summary.thread, request } : summary.thread;
     const scope = placeScope(thread.scope);
     return {
@@ -134,7 +134,11 @@ export function usePlaceFacts(
       changes: read,
       publication,
       ...(scope === "program" ? {} : repositories(thread.scope, body)),
-      requestState: sweptRequest(body, thread.scope, thread.request),
+      // The host read the forge and found no open request, whatever the sweep last saw.
+      requestState:
+        request && ready && ready.opens !== "none"
+          ? "finished"
+          : sweptRequest(body, thread.scope, thread.request),
       live: running ? (branchOf(thread.landsIn) ? "editing" : "reading") : undefined,
       clock,
     };

@@ -118,7 +118,7 @@ export function ChangesDock({
   const { counts, action, guard, request } = bar;
   const publishing = outcome?.outcome === "publishing";
   const confirmed = !guard || typed.trim() === guard.expects;
-  const publish = (words: string) => {
+  const publish = (words: string, updates?: number) => {
     const { changes, publication } = facts;
     if (changes?.state !== "read" || publication?.state !== "ready" || !confirmed || publishing)
       return;
@@ -131,6 +131,7 @@ export function ChangesDock({
         publication.observedHead,
         words.trim() || (summary.thread.title ?? "Changes from SPI Code"),
         guard ? typed.trim() : undefined,
+        updates,
       );
     setAsking(null);
     setTyped("");
@@ -168,7 +169,7 @@ export function ChangesDock({
           </button>
         </div>
       )}
-      {failed && (
+      {failed && !(failed.outcome !== "refused" && failed.pushed && request) && (
         <div className="thread-bar thread-bar--warn" role="status">
           <span className="thread-bar-words">
             {failed.outcome !== "refused" && failed.pushed
@@ -303,7 +304,7 @@ export function ChangesDock({
                   if (action.kind === "open") {
                     setTitle(summary.thread.title ?? "");
                     setAsking("open");
-                  } else publish(summary.thread.title ?? "");
+                  } else publish(summary.thread.title ?? "", action.updates);
                 }}
               >
                 {action.words}

@@ -20,6 +20,8 @@ export type ChangedFile = {
   removed: number | null;
   /** New and not yet added: the host read it, git has no diff for it. */
   untracked: boolean;
+  /** The base holds it and the host could not compare the two. */
+  unread?: true;
 };
 
 export type ThreadChanges =
@@ -112,11 +114,11 @@ async function hashNew(
 ): Promise<Map<string, string> | string> {
   const plain = await Promise.all(paths.map((path) => plainFile(target.worktree.cwd, path)));
   const files = paths.filter((_, index) => plain[index]);
-  if (files.length === 0) return "The new file could not be read.";
+  if (files.length === 0) return "The file could not be read.";
   const hashed = await git.hashFiles(target, files);
   if (!hashed.ok) return hashed.error;
   const ids = hashed.data.split("\n").filter(Boolean);
-  if (ids.length !== files.length) return "The new file could not be read.";
+  if (ids.length !== files.length) return "The file could not be read.";
   return new Map(files.map((path, index) => [path, ids[index] ?? ""]));
 }
 
@@ -152,7 +154,7 @@ async function againstBase(
   const [added, removed] = counted?.ok ? counted.data.split("\t") : [];
   return added !== undefined && removed !== undefined
     ? { path, added: count(added), removed: count(removed), untracked: false }
-    : { path, added: null, removed: null, untracked: true };
+    : { path, added: null, removed: null, untracked: false, unread: true };
 }
 
 export async function readChanges(

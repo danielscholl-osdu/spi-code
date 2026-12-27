@@ -173,6 +173,8 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     remote: z.enum(["origin", "operator-fork"]).optional(),
     /** This push opened the request; absent when it only updated one. */
     opened: z.literal(true).optional(),
+    /** Nothing was pushed: the forge had this request open for the branch. */
+    found: z.literal(true).optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.renamed"), title: threadTitle }),
   z.strictObject({ ...event, type: z.literal("thread.access-changed"), accessMode }),
@@ -327,6 +329,8 @@ const changes = z.discriminatedUnion("state", [
         added: count,
         removed: count,
         untracked: z.boolean(),
+        /** The base holds it and the host could not compare the two. */
+        unread: z.literal(true).optional(),
         owner: pathOwner.optional(),
       }),
     ),
@@ -531,6 +535,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
         head: sha,
         observedHead: sha.nullable(),
         githubConfirmation: z.string().max(256).optional(),
+        /** The request the pressed button updates; absent when it updates none. */
+        updates: z.int().positive().optional(),
         /** The request's title, and the message of the commit that holds any uncommitted work. */
         title: z.string().trim().min(1).max(256).optional(),
       })

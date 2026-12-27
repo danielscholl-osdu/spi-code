@@ -477,14 +477,16 @@ describe("Changes and the changes bar", () => {
       changes: read(true, [
         { path: "answer.txt", added: 2, removed: 1, untracked: false },
         { path: "notes/new.txt", added: 2, removed: 0, untracked: true },
+        { path: "z.bin", added: null, removed: null, untracked: false, unread: true },
       ]),
     });
     const rows = [...(shell.body()?.querySelectorAll<HTMLElement>(".thread-change") ?? [])];
     expect(rows.map((row) => row.textContent)).toEqual([
       "answer.txt+2 −1",
       "new.txtnew · +2 −0notes",
+      "z.binnot counted",
     ]);
-    expect(shell.$(".thread-bar-count")?.textContent).toBe("2 files changed +4 −1");
+    expect(shell.$(".thread-bar-count")?.textContent).toBe("3 files changed +4 −1");
     await act(async () => rows[0]?.click());
     expect(shell.posted().at(-1)?.payload).toEqual({ threadId: "t1", path: "answer.txt" });
     await answer(shell, "thread.diff", "thread.diff.result", {
@@ -634,8 +636,67 @@ describe("Changes and the changes bar", () => {
     expect(push().disabled).toBe(false);
     await act(async () => push().click());
     expect(shell.posted().filter(({ type }) => type === "thread.publish")).toMatchObject([
-      { payload: { head: HEAD, observedHead: "a".repeat(40), githubConfirmation: "42" } },
+      {
+        payload: {
+          head: HEAD,
+          observedHead: "a".repeat(40),
+          githubConfirmation: "42",
+          updates: 42,
+        },
+      },
     ]);
+  });
+
+  it("offers a new request once the host finds the recorded one finished", async () => {
+    const pushedHead = "a".repeat(40);
+    const thread = { ...LANDED.thread, request: REQUEST, pushedHead };
+    const shell = await mountShell("#thread/t1", [summary(thread)]);
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const open = ready({ opens: "none", observedHead: pushedHead, request: REQUEST });
+    await answer(shell, "thread.publication", "thread.publication.result", open);
+    await press1(shell, "Push to PR #42");
+    await answer(shell, "thread.publish", "thread.published", {
+      publication: { outcome: "refused", reason: "PR #42 is no longer open." },
+    });
+    expect(shell.$(".thread-bar--warn")?.textContent).toMatch(
+      /^Not pushed · PR #42 is no longer open\./u,
+    );
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ observedHead: pushedHead }),
+    );
+    expect(shell.$(".thread-bar-where")?.textContent).toBe("PR → main");
+    await press1(shell, "Create draft PR…");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    const sent = shell.posted().filter(({ type }) => type === "thread.publish");
+    expect(sent.map(({ payload }) => (payload as { updates?: number }).updates)).toEqual([
+      42,
+      undefined,
+    ]);
+  });
+
+  it("drops the unconfirmed line once the host finds the request open", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    await answer(shell, "thread.publication", "thread.publication.result", ready());
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(false, ONE) });
+    await press1(shell, "Create draft PR…");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    const pushed = summary({ ...LANDED.thread, pushedHead: HEAD });
+    await act(async () => threadStore.setState({ threads: [{ ...pushed, sequence: 2 }] }));
+    await answer(shell, "thread.publish", "thread.published", {
+      publication: { outcome: "not known", reason: "Timed out.", pushed: true },
+    });
+    expect(shell.$(".thread-bar--warn")).not.toBeNull();
+    await answer(
+      shell,
+      "thread.publication",
+      "thread.publication.result",
+      ready({ opens: "none", observedHead: HEAD, request: REQUEST }),
+    );
+    expect(shell.$(".thread-bar--warn")).toBeNull();
+    expect(bar(shell)?.textContent).toContain("PR #42");
   });
 
   it("offers Update when the branch moved, and Check again when a push is not confirmed", async () => {
