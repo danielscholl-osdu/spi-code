@@ -56,13 +56,15 @@ export function settled(progress: SweepProgress): number {
   return progress.sources.filter(({ state }) => SETTLED.has(state)).length;
 }
 
-/** Whether the sweep now running is on this source, reading it or waiting out a throttle. */
+/** Whether the sweep now running is on this source: reading it, or part way and waiting out a throttle. */
 export function isReading(progress: SweepProgress | null, source: string): boolean {
   return (
     progress?.outcome === "running" &&
     progress.sources.some(
       (entry) =>
-        entry.source === source && (entry.state === "reading" || entry.state === "throttled"),
+        entry.source === source &&
+        (entry.state === "reading" ||
+          (entry.state === "throttled" && entry.startedAt !== undefined)),
     )
   );
 }

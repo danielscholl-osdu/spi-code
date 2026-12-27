@@ -531,6 +531,8 @@ export const TemplateProjectionSchema = z.strictObject({
       rows: z.array(
         z.strictObject({
           kind: z.enum(["fork", "group", "release"]),
+          /** A group's identity across sweeps; absent in a snapshot stored before groups had one. */
+          key: z.string().optional(),
           /** The move an open PR waits on, written before the name. */
           verb: z.enum(["Merge", "Review"]).optional(),
           name: z.string(),

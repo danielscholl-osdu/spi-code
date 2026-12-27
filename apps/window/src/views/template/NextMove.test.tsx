@@ -149,25 +149,61 @@ it("opens a group row to its members, each with its commit and its PR", async ()
   expect(tab.all(".todo-row--member")).toHaveLength(0);
 });
 
-it.each([
-  ["closes with its group when the group goes", 0, (todo: Todo) => todo.rows.slice(1), null],
-  ["follows its group when the row above it goes", 1, (todo: Todo) => todo.rows.slice(1), 0],
+type Rows = Todo["rows"];
+const keyed = (rows: Rows): Rows =>
+  rows.map((row) => (row.kind === "group" ? { ...row, key: `${row.verb}` } : row));
+const running = (row: Rows[number]): Rows[number] => ({
+  ...row,
+  key: `${row.key}, running`,
+  status: "review required · checks running",
+});
+/** The Review group again above itself, its checks running. */
+const withRunning = (rows: Rows) =>
+  keyed(rows).flatMap((row, at) => (at === 1 ? [running(row), row] : row));
+const unkeyed = (rows: Rows) => withRunning(rows).map(({ key: _, ...row }) => row);
+const fewer = ({ members = [], ...row }: Rows[number]): Rows[number] => ({
+  ...row,
+  name: `${members.length - 1} forks`,
+  status: `${row.status} · behind main`,
+  members: members.slice(1),
+});
+
+it.each<[string, (rows: Rows) => Rows, number, (rows: Rows) => Rows, number | null]>([
+  ["closes when its group goes", keyed, 0, (rows) => keyed(rows).slice(1), null],
+  ["follows its group when the row above goes", keyed, 1, (rows) => keyed(rows).slice(1), 0],
+  ["stays when its move gains a second group", keyed, 1, withRunning, 2],
   [
-    "stays with its words when another group holds the same move and version",
+    "closes when its move has only a group with other words",
+    keyed,
     1,
-    (todo: Todo) =>
-      todo.rows.flatMap((row, at) => (at === 1 ? [{ ...row, status: "new" }, row] : row)),
+    (rows) => keyed(rows).map((row, at) => (at === 1 ? running(row) : row)),
     null,
   ],
-] as const)("an opened group %s", async (_, opened, next, stays) => {
+  [
+    "stays when its move's other group and its own first fork go",
+    withRunning,
+    2,
+    (rows) => keyed(rows).map((row, at) => (at === 1 ? fewer(row) : row)),
+    1,
+  ],
+  [
+    "of a snapshot stored without keys follows its group",
+    unkeyed,
+    2,
+    (rows) => unkeyed(rows).slice(1),
+    1,
+  ],
+])("an opened group %s", async (_, start, opened, next, stays) => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-  await tab.inState("later");
+  await tab.inState("later", (projection) => {
+    if (projection.todo) projection.todo.rows = start(projection.todo.rows);
+  });
   await act(async () =>
     rows()[opened]?.querySelector<HTMLButtonElement>("button.todo-group")?.click(),
   );
   expect(tab.all(".todo-row--member").length).toBeGreaterThan(0);
   await tab.inState("later", (projection) => {
-    if (projection.todo) projection.todo.rows = next(projection.todo);
+    if (projection.todo) projection.todo.rows = next(projection.todo.rows);
   });
   const first = tab.all(".todo-row--member")[0]?.previousElementSibling;
   expect(first ?? null).toBe(stays === null ? null : rows()[stays]);

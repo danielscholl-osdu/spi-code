@@ -37,6 +37,8 @@ type Verb = "Merge" | "Review";
 
 export interface TodoRow {
   kind: "fork" | "group" | "release";
+  /** What a group's forks share, the same across sweeps while its forks come and go. */
+  key?: string;
   /** The move an open PR waits on, written before the name. */
   verb?: Verb;
   name: string;
@@ -476,13 +478,14 @@ const URGENCY: readonly TodoRow["tone"][] = Object.freeze(["failed", "not-read",
 const MOVES: readonly (Verb | undefined)[] = Object.freeze(["Merge", "Review", undefined]);
 
 interface Behind {
+  key: string;
   node: string | undefined;
   read: PrRead | undefined;
   members: { row: TodoRow; holds: string[] }[];
 }
 
 /** One row for forks behind from one node: a move's row names the holds all share and leaves the rest to each fork's line. */
-function behindRow({ node, read, members }: Behind, first: TodoRow): TodoRow {
+function behindRow({ key, node, read, members }: Behind, first: TodoRow): TodoRow {
   const verb = read?.verb;
   const shared = verb
     ? (members[0]?.holds ?? []).filter(
@@ -518,6 +521,7 @@ function behindRow({ node, read, members }: Behind, first: TodoRow): TodoRow {
   const hover = listed.flatMap(({ service, note }) => (note ? [`${service}: ${note}`] : [])).join("\n");
   return {
     kind: "group",
+    key,
     ...(verb ? { verb } : {}),
     name: `${members.length} forks`,
     ...(version ? { version } : {}),
@@ -556,8 +560,8 @@ function todoOf(
     const node = nodeOf(one.service);
     const read = one.fork?.pr ? prRead(one.fork, reads) : undefined;
     const said = read?.verb ? [read.verb, read.words] : [row.status, row.opens ?? ""];
-    const key = [node ?? row.version, ...said, row.link?.kind ?? ""].join("\0");
-    const group = behind.get(key) ?? { node, read, members: [] };
+    const key = [node ?? row.version, ...said, row.link?.kind ?? ""].join("|");
+    const group = behind.get(key) ?? { key, node, read, members: [] };
     group.members.push({ row, holds: read?.holds ?? [] });
     behind.set(key, group);
   }

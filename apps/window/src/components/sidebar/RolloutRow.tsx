@@ -8,6 +8,7 @@ import type { ThreadSummary } from "../../threads/store.js";
 import { useNow } from "../evidence/useNow.js";
 import { Icon } from "../icons/Icon.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
+import { PHASE_TONES } from "./status-marks.js";
 import { EndMark } from "./ThreadRows.js";
 import { SidebarMenuButton, SidebarMenuItem } from "./ui-sidebar.js";
 
@@ -62,7 +63,10 @@ export function RolloutRow({
           <span className="sidebar-thread-text">
             <span className="sidebar-row-label">{rollout.title}</span>
             {!pinned && <span className="visually-hidden">, not pinned</span>}
-            <span className="sidebar-thread-sub" data-phase={rollout.phase}>
+            <span
+              className="sidebar-thread-sub"
+              data-tone={rollout.phase && PHASE_TONES[rollout.phase]}
+            >
               {rollout.phase && <span className="sidebar-rollout-dot" aria-hidden />}
               {rollout.progress.split(" · ").map((part, at, parts) => (
                 <Fragment key={part}>

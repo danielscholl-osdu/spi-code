@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ViewSnapshot } from "@spi-code/contracts";
+import type { PhaseChip, ViewSnapshot } from "@spi-code/contracts";
 import { type StripState, selectStrip } from "../../store/strip.js";
 import { clockTime } from "../../time.js";
 import { CALM, CALM_PARTIAL, calmLine } from "../../views/today/calm.js";
@@ -18,6 +18,17 @@ export type StatusMark =
   | { kind: "wrench"; tone: "warning" }
   | { kind: "refresh"; tone: "work" }
   | { kind: "clock"; tone: "sync" };
+
+/** A rollout row's phase dot; a phase left out draws it grey. */
+export const PHASE_TONES: Readonly<Partial<Record<PhaseChip, StatusMark["tone"]>>> = {
+  "Not started": "warning",
+  Delivering: "work",
+  Reviews: "warning",
+  Merging: "work",
+  Paused: "warning",
+  Held: "error",
+  Done: "success",
+};
 
 /** A status pin's field: what the smoke selects it by, its sentence, and its mark when it has one. */
 export type StatusRow = {

@@ -119,10 +119,10 @@
 .sidebar-rollout .sidebar-thread-sub { white-space: normal; }
 .sidebar-rollout-part { white-space: nowrap; }
 .sidebar-rollout-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--placeholder-fill); vertical-align: 1px; }
-.sidebar-thread-sub:is([data-phase="Delivering"], [data-phase="Merging"]) { color: var(--accent-text); }
-.sidebar-thread-sub:is([data-phase="Delivering"], [data-phase="Merging"]) .sidebar-rollout-dot { background: var(--accent); }
-.sidebar-thread-sub:is([data-phase="Not started"], [data-phase="Reviews"], [data-phase="Paused"]) { color: var(--warning-text); }
-.sidebar-thread-sub:is([data-phase="Not started"], [data-phase="Reviews"], [data-phase="Paused"]) .sidebar-rollout-dot { background: var(--warning); }
-.sidebar-thread-sub[data-phase="Held"] { color: var(--error-text); }
-.sidebar-thread-sub[data-phase="Held"] .sidebar-rollout-dot { background: var(--error); }
-.sidebar-thread-sub[data-phase="Done"] .sidebar-rollout-dot { background: var(--success); }
+.sidebar-thread-sub[data-tone="work"] { color: var(--accent-text); }
+.sidebar-thread-sub[data-tone="work"] .sidebar-rollout-dot { background: var(--accent); }
+.sidebar-thread-sub[data-tone="warning"] { color: var(--warning-text); }
+.sidebar-thread-sub[data-tone="warning"] .sidebar-rollout-dot { background: var(--warning); }
+.sidebar-thread-sub[data-tone="error"] { color: var(--error-text); }
+.sidebar-thread-sub[data-tone="error"] .sidebar-rollout-dot { background: var(--error); }
+.sidebar-thread-sub[data-tone="success"] .sidebar-rollout-dot { background: var(--success); }

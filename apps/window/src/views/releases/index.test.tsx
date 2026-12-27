@@ -107,12 +107,25 @@ it.each<[string, (feed: Feed) => void, string]>([
   ["has not reached releases", () => {}, "This month has not been read yet."],
   ["is reading releases", (feed) => feed.report(reading), "Reading releases…"],
   [
-    "is throttled reading releases",
+    "waits out a throttle while reading releases",
     (feed) => {
       feed.report(reading);
-      feed.report({ ...source, state: "throttled", code: "throttled", resumeAt: at });
+      feed.report({ kind: "throttle", source: "releases", code: "throttled", resumeAt: at });
     },
     "Reading releases…",
+  ],
+  [
+    "was throttled before it reached releases",
+    (feed) => feed.report({ ...source, state: "throttled", code: "throttled", resumeAt: at }),
+    "This month has not been read yet.",
+  ],
+  [
+    "gave up on releases to a throttle",
+    (feed) => {
+      feed.report(reading);
+      feed.report({ ...source, state: "throttled", code: "throttled", resumeAt: at, endedAt: at });
+    },
+    "This month has not been read yet.",
   ],
   [
     "has read releases",

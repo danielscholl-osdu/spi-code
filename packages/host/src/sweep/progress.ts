@@ -113,7 +113,8 @@ export function foldSweepProgress(current: SweepProgress, event: CoreProgress): 
     source = {
       source: event.source,
       state: "throttled",
-      ...started,
+      // Only a pause inside a read keeps its start: a source put off, or given up on, is not being read.
+      ...(event.kind === "throttle" ? started : {}),
       code,
       reason: safeSweepReason(code),
       resumeAt: event.resumeAt,

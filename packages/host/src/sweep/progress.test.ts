@@ -176,6 +176,16 @@ it("folds every real core fake-sweep boundary through the strict contract", asyn
     code: "signin",
     reason: safeSweepReason("signin"),
   });
+  const started = (name: string) =>
+    states
+      .map(({ sources }) => sources.find(({ source }) => source === name))
+      .filter((entry) => entry?.state === "throttled")
+      .at(-1)?.startedAt;
+  expect(["releases", "radar", "security"].map((name) => typeof started(name))).toEqual([
+    "string",
+    "undefined",
+    "undefined",
+  ]);
   for (const state of states) {
     const text = JSON.stringify(state);
     expect(text).not.toMatch(/ghp_|ABCD-1234|stderr|completeness/);

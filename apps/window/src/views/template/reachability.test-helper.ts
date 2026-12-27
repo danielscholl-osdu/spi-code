@@ -152,6 +152,8 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
       const pointer = `${p}/todo/rows/${at}`;
       const tr = `.template-next .todo-row[data-row="${at}"]`;
       add(`${pointer}/kind`, row.kind, tr, { attribute: "data-kind" });
+      if (row.key)
+        add(`${pointer}/key`, row.key, "", { exempt: "an identity the row keeps, never words" });
       add(`${pointer}/tone`, row.tone, tr, { attribute: "data-tone" });
       add(`${pointer}/name`, row.name, `${tr} .todo-name`, { contains: true });
       if (row.verb) add(`${pointer}/verb`, row.verb, `${tr} .todo-verb`, { contains: true });

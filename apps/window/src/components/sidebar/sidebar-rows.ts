@@ -10,7 +10,7 @@ import { useRollout, useRolloutPinned } from "../../threads/rollout.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
 import { serviceMark } from "./service-mark.js";
 import { serviceEntries } from "./service-rows.js";
-import { type StatusMark, statusRows } from "./status-marks.js";
+import { PHASE_TONES, type StatusMark, statusRows } from "./status-marks.js";
 import { useSidebarThreads } from "./ThreadRows.js";
 import { type ThreadEnd, threadEnd } from "./thread-groups.js";
 
@@ -70,7 +70,7 @@ const END_TONES: Readonly<Partial<Record<ThreadEnd, StatusMark["tone"]>>> = {
   failed: "error",
 };
 
-/** The tones of the sidebar's marks, less Today's count, which its Interrupts stand for, and not-read triangles. */
+/** The tones of the sidebar's marks and phase, less Today's own mark, which its Interrupts stand for. */
 export function sidebarTones(
   body: ViewSnapshot | undefined,
   { rollout, threadRows, entries }: SidebarRows,
@@ -79,8 +79,13 @@ export function sidebarTones(
   const marks = [
     statusRows(body, now)["place:upstream"].mark,
     ...entries.map(({ id }) => serviceMark(body, id)),
-  ].flatMap((mark) => (mark && mark.kind !== "alert" ? [mark.tone] : []));
+  ].flatMap((mark) => (mark ? [mark.tone] : []));
+  const phase = rollout?.rollout.phase && PHASE_TONES[rollout.rollout.phase];
   const ends = threadRows.map(threadEnd);
   if (rollout?.thread?.status === "Waiting on you") ends.push("waiting");
-  return [...marks, ...ends.flatMap((end) => (end && END_TONES[end]) ?? [])];
+  return [
+    ...marks,
+    ...(phase ? [phase] : []),
+    ...ends.flatMap((end) => (end && END_TONES[end]) ?? []),
+  ];
 }

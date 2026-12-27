@@ -482,6 +482,7 @@ describe("Next move", () => {
       },
       {
         kind: "group",
+        key: expect.any(String),
         verb: "Review",
         links: "2 PRs",
         name: "2 forks",
@@ -513,6 +514,30 @@ describe("Next move", () => {
         since: "2026-12-15T08:02:00Z",
       },
     ]);
+  });
+
+  test("a group's key follows its move and words, not its forks", () => {
+    const keys = (...forks: ReturnType<typeof open>[]) =>
+      build(
+        forks.map(({ fork: entry }) => entry),
+        { rows: forks.map(({ row }) => row) },
+      ).todo.rows.map(({ key }) => key);
+    const passed = (service: string, ...holds: string[]) =>
+      open(service, 1, ["needs review", ...holds], "2026-12-15T08:01:00Z");
+    const running = (service: string) => passed(service, "checks running: Validation");
+    const [first, second, ...rest] = keys(
+      passed("one"),
+      running("two"),
+      passed("three"),
+      running("four"),
+    );
+    expect(rest).toEqual([]);
+    expect(first).toBeTruthy();
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    expect(keys(passed("three", "behind main"), passed("five", "behind main"))).toEqual([first]);
+    expect(keys(running("four"), running("six"))).toEqual([second]);
+    expect(keys(passed("one"))).toEqual([undefined]);
   });
 
   test("15 to review and 2 approved read as Review 15 forks and Merge 2 forks, merge first", () => {
