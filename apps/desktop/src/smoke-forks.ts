@@ -92,7 +92,7 @@ async function captureStickyForks(
   unread = false,
 ) {
   const target = unread
-    ? 'document.querySelector(\'tbody[data-fork-group="unread"] tr[data-fork="file"]\')'
+    ? 'document.querySelector(\'tbody[data-fork-group="unread"] tr[data-fork="indexer-queue"]\')'
     : CARD_FORK;
   window.setContentSize(900, 800);
   await rendered(viewportNear("innerWidth", 900));
