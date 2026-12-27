@@ -114,7 +114,7 @@ export class HostExec implements Exec {
         mkdir(join(this.options.appData, "azure"), { recursive: true }),
       ]);
       if (opts.signal?.aborted) throw new Error("Command aborted.");
-      const tool = await admitTool(cmd, args, timeoutMs, opts.signal);
+      const tool = await admitTool(cmd, args, timeoutMs, opts.signal, inherited);
       output = await new Promise<ExecOutput | HostExecRawOutput>((resolve) => {
         const child = tool.spawn(() =>
           spawn(cmd, args, {

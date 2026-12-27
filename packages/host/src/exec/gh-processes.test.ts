@@ -96,7 +96,7 @@ async function refreshing(bytes = 0, tool = "gh") {
     NODE_OPTIONS: `--require "${join(bin, "refresh.cjs").replaceAll("\\", "/")}"`,
     ...(tool === "gh"
       ? { GH_DEBUG: "api" }
-      : { GLAB_DEBUG: "1", GLAB_DEBUG_HTTP: "1", DEBUG: "1" }),
+      : { GITLAB_TOKEN: "", GLAB_DEBUG: "1", GLAB_DEBUG_HTTP: "1", DEBUG: "1" }),
   };
   const marked = async (name: string) =>
     (await readdir(dir))
@@ -221,9 +221,34 @@ it.each([
   expect(await send).toMatchObject({ ok: false, error: "Command aborted." });
   await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
   await gh.go();
-  await delay(200);
   expect(await gh.marked("stored")).toEqual([]);
 });
+
+it.each(["it is cancelled", "its limit passes"])(
+  "ends the check of a typed GitLab token when %s, and reports it as one quit may end",
+  async (why) => {
+    const glab = await refreshing(0, "glab");
+    const controller = new AbortController();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const check = glab.read(
+      {
+        timeoutMs: 5000,
+        signal: controller.signal,
+        env: { GITLAB_TOKEN: "glpat-MadeUpToken0123456789" },
+      },
+      ["api", "personal_access_tokens/self"],
+    );
+    const [pid] = await glab.reach("exchanged");
+    expect(messages).toMatchObject([{ pid, mayBeEnded: true }]);
+    if (why === "it is cancelled") controller.abort();
+    else await vi.advanceTimersByTimeAsync(5000);
+    vi.useRealTimers();
+    // Before the fixture may go on, so only being ended can end it.
+    await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
+    expect(await check).toMatchObject({ ok: false });
+    expect(await glab.marked("stored")).toEqual([]);
+  },
+);
 
 it("reports a read from its start to its real end, whatever its caller does", async () => {
   const gh = await refreshing();
