@@ -13,8 +13,9 @@ import "./thread-tab.css";
 type Changes = NonNullable<ReturnType<typeof changesStore.getState>["changes"][string]>;
 type File = Extract<Changes, { state: "read" }>["files"][number];
 
-function Counts({ file: { added, removed, untracked } }: { file: File }) {
-  if (added === null || removed === null) return untracked ? "new · not counted" : "binary";
+function Counts({ file: { added, removed, untracked, unread } }: { file: File }) {
+  if (added === null || removed === null)
+    return untracked ? "new · not counted" : unread ? "not counted" : "binary";
   return (
     <>
       {untracked && "new · "}

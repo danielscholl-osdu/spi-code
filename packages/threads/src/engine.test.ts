@@ -124,6 +124,49 @@ it("stores a published request by URL and keeps it across reloads", () => {
   database.close();
 });
 
+it("keeps a found request across reloads, and drops one a later push did not confirm", () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine } = harness(database);
+  const reloaded = (id: string) => harness(database).engine.read(id).thread;
+  const request = {
+    forge: "github" as const,
+    repository: "Azure/osdu-spi-partition",
+    requestNumber: 42,
+    url: "https://github.com/Azure/osdu-spi-partition/pull/42",
+  };
+  const landsIn = {
+    target: "fork-main",
+    branch: "spi/retry",
+    baseRef: "refs/remotes/origin/main",
+    worktree: "/worktree",
+    head: "a".repeat(40),
+  } as const;
+  const own = engine.create({ scope: "partition", title: "Retry the port" });
+  engine.land(own, landsIn);
+  engine.publish(own, { head: "b".repeat(40), request, found: true });
+  expect(reloaded(own)).toMatchObject({ request, pushedHead: "b".repeat(40) });
+  engine.publish(own, { head: "c".repeat(40) });
+  expect(reloaded(own)).toMatchObject({ pushedHead: "c".repeat(40) });
+  expect(reloaded(own).request).toBeUndefined();
+
+  const started = engine.create({ scope: "partition", title: "Fix the review" });
+  engine.land(
+    started,
+    {
+      ...landsIn,
+      target: "request",
+      forge: "github",
+      repository: request.repository,
+      requestNumber: 42,
+      sourceBranch: "spi/retry",
+    },
+    request,
+  );
+  engine.publish(started, { head: "c".repeat(40) });
+  expect(reloaded(started).request).toEqual(request);
+  database.close();
+});
+
 it("round-trips where a thread started and loads an older thread without it", () => {
   const database = new DatabaseSync(":memory:");
   const initial = harness(database).engine;

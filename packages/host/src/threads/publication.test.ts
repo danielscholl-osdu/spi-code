@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import type { Exec, ExecOptions, ExecResult } from "@spi-code/core";
@@ -52,9 +52,14 @@ type ForgeMode =
   | "source-fork";
 
 class ForgeExec implements Exec {
-  private created = false;
+  /** The number of the request open for the branch. */
+  open: number | undefined;
+  /** The number the next request opened takes. */
+  next: number | undefined;
+  /** What a list of the branch's requests answers instead. */
+  listed: ExecResult<unknown> | undefined;
 
-  constructor(protected mode: ForgeMode) {}
+  constructor(public mode: ForgeMode) {}
 
   async runJSON<T = unknown>(
     cmd: string,
@@ -62,14 +67,15 @@ class ForgeExec implements Exec {
     opts: ExecOptions = {},
   ): Promise<ExecResult<T>> {
     this.record(cmd, args, opts);
+    if (this.listed && args[1] === "list") return this.listed as ExecResult<T>;
     if (cmd === "gh" && args[0] === "pr" && args[1] === "list")
       return {
         ok: true,
-        data: (this.created
+        data: (this.open
           ? [
               {
-                url: `https://github.com/${GITHUB}/pull/42`,
-                number: 42,
+                url: `https://github.com/${GITHUB}/pull/${this.open}`,
+                number: this.open,
                 isCrossRepository: false,
                 headRepositoryOwner: { login: "Azure" },
               },
@@ -80,11 +86,11 @@ class ForgeExec implements Exec {
     if (cmd === "glab" && args[0] === "mr" && args[1] === "list")
       return {
         ok: true,
-        data: (this.created
+        data: (this.open
           ? [
               {
-                web_url: `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/73`,
-                iid: 73,
+                web_url: `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/${this.open}`,
+                iid: this.open,
                 source_project_id:
                   this.mode === "fork" || this.mode === "source-fork" || this.mode === "spoof-fork"
                     ? 102
@@ -158,7 +164,7 @@ class ForgeExec implements Exec {
         this.mode = "direct";
         return { ok: false, error: "HTTP 422: Validation Failed", code: 1 };
       }
-      this.created = true;
+      this.open = this.next ?? 42;
       if (this.mode === "timeout")
         return { ok: false, error: "Command timed out after 30000ms.", code: null };
       return {
@@ -166,12 +172,12 @@ class ForgeExec implements Exec {
         data:
           this.mode === "unparsed"
             ? "created, see the web UI"
-            : `https://github.com/${GITHUB}/pull/42`,
+            : `https://github.com/${GITHUB}/pull/${this.open}`,
         exitCode: 0,
       };
     }
     if (cmd === "glab" && args[0] === "mr" && args[1] === "create") {
-      this.created = true;
+      this.open = this.next ?? 73;
       if (args.includes("--source-project"))
         return { ok: false, error: "unknown flag: --source-project", code: 2 };
       if (!args.includes("--head")) return { ok: false, error: "missing --head", code: 2 };
@@ -183,7 +189,7 @@ class ForgeExec implements Exec {
             ? `https://user:${TOKEN}@evil.example.invalid/${GITLAB}/-/merge_requests/7`
             : this.mode === "unparsed"
               ? "created, see the web UI"
-              : `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/73`,
+              : `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/${this.open}`,
         exitCode: 0,
       };
     }
@@ -243,7 +249,7 @@ class ListedRequestExec extends ForgeExec {
   }
 }
 
-function forge(mode: ForgeMode = "direct"): Exec {
+function forge(mode: ForgeMode = "direct"): ForgeExec {
   return new ForgeExec(mode);
 }
 
@@ -353,6 +359,72 @@ function branchOf(thread: ThreadDefinition): string {
   return thread.landsIn.branch;
 }
 
+/** A real clone and worktree on `branch`, with bare repositories behind origin and upstream. */
+async function realBranch(branch: string, seedFile: string) {
+  const physical = await realpath(root);
+  const capturedPath = process.env.PATH ?? process.env.Path ?? "";
+  const run = async (cwd: string, ...args: string[]) => {
+    const { stdout } = await execFileAsync("git", args, {
+      cwd,
+      windowsHide: true,
+      env: {
+        PATH: capturedPath,
+        ...(process.platform === "win32"
+          ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }
+          : {}),
+        HOME: physical,
+        USERPROFILE: physical,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: join(physical, "empty-config"),
+        GIT_ALLOW_PROTOCOL: "file",
+      },
+    });
+    return stdout.trim();
+  };
+  const id = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+  const seed = join(physical, "seed");
+  await run(physical, "init", "--initial-branch", "main", seed);
+  await mkdir(dirname(join(seed, seedFile)), { recursive: true });
+  await writeFile(join(seed, seedFile), "fixture\n");
+  await run(seed, "add", "--", seedFile);
+  await run(seed, ...id, "commit", "-m", "Initial commit");
+  const baseHead = await run(seed, "rev-parse", "HEAD");
+  const bare = async (name: string) => {
+    await run(physical, "clone", "--bare", seed, join(physical, name));
+    return pathToFileURL(join(physical, name)).href;
+  };
+  const remotes = { origin: await bare("origin.git"), upstream: await bare("upstream.git") };
+
+  const git = new PrivilegedGit({
+    appData: join(physical, "app-data"),
+    capturedPath,
+    allowLocalRemotes: true,
+  });
+  const cloneParent = join(await git.dataRoot(), "repos", "azure", "osdu-spi-partition");
+  await mkdir(cloneParent, { recursive: true });
+  const cloned = await git.clone(cloneParent, remotes);
+  if (!cloned.ok) throw new Error(cloned.error);
+  const clone = join(cloneParent, "checkout");
+  await git.createBranch(clone, branch, baseHead);
+  const worktree = await git.addBranchWorktree(clone, "thread-real", branch);
+  if (!worktree.ok) throw new Error(worktree.error);
+  const { cwd } = worktree.data.worktree;
+  return {
+    git,
+    target: worktree.data,
+    baseHead,
+    run: (...args: string[]) => run(cwd, ...args),
+    write: async (path: string, text: string) => {
+      await mkdir(dirname(join(cwd, path)), { recursive: true });
+      await writeFile(join(cwd, path), text);
+    },
+    commit: async (message: string) => {
+      await run(cwd, ...id, "commit", "-m", message);
+      return run(cwd, "rev-parse", "HEAD");
+    },
+  };
+}
+
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "spi-publication-"));
   forgeCwd = join(root, "forge");
@@ -409,38 +481,49 @@ describe("publication destinations", () => {
     expect(commands).not.toMatch(/\bauth\b/u);
   });
 
-  it("pushes an existing request branch without opening another request", async () => {
-    const exec = forge("direct");
-    const scope = new ScopeRegistry().lookup("partition");
-    if (!scope) throw new Error("Missing partition");
-    const thread = landing("request");
-    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
-    if (!prepared.ok) throw new Error(JSON.stringify(prepared.publication));
-    const { git, calls } = runner({ remote: BASE });
-    const result = await publishChanges(
-      exec,
-      git,
-      gitTarget(),
-      "thread-1",
-      thread.title,
-      BASE,
-      HEAD,
-      BASE,
-      prepared,
-      forgeCwd,
-    );
-    expect(result.publication).toMatchObject({ outcome: "pushed", head: HEAD });
-    expect(calls.push[0]).toEqual({
-      remote: "origin",
-      source: HEAD,
-      destination: `refs/heads/${branchOf(thread)}`,
-      expectedHead: BASE,
-    });
-    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
-  });
+  it.each([
+    ["updates it", 8],
+    ["claims no update once the button named only its branch", undefined],
+  ])(
+    "pushes an existing request branch without opening another request, and %s",
+    async (_, updates) => {
+      const exec = forge("direct");
+      const scope = new ScopeRegistry().lookup("partition");
+      if (!scope) throw new Error("Missing partition");
+      const thread = landing("request");
+      const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+      if (!prepared.ok) throw new Error(JSON.stringify(prepared.publication));
+      const { git, calls } = runner({ remote: BASE });
+      const result = await publishChanges(
+        exec,
+        git,
+        gitTarget(),
+        "thread-1",
+        thread.title,
+        BASE,
+        HEAD,
+        BASE,
+        prepared,
+        forgeCwd,
+        undefined,
+        undefined,
+        { updates },
+      );
+      expect(result.publication).toMatchObject({ outcome: "pushed", head: HEAD });
+      expect(result.request?.requestNumber).toBe(updates);
+      expect(calls.push[0]).toEqual({
+        remote: "origin",
+        source: HEAD,
+        destination: `refs/heads/${branchOf(thread)}`,
+        expectedHead: BASE,
+      });
+      expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+    },
+  );
 
   it("pushes a newly created request again without opening a duplicate", async () => {
     const exec = forge("direct");
+    exec.open = 42;
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
     const thread: ThreadDefinition = {
@@ -682,18 +765,82 @@ describe("publication destinations", () => {
   });
 
   it.each([
-    ["adopts the request an unread answer opened", "unparsed", "not known", 1],
-    ["adopts the request a timed-out command opened", "timeout", "not known", 1],
-    ["opens the request the forge refused", "refused", "failed", 2],
-  ] as const)("%s when the pushed branch is published again", async (_, mode, outcome, creates) => {
-    const scope = new ScopeRegistry().lookup("partition");
-    if (!scope) throw new Error("Missing partition");
-    const exec = forge(mode);
-    const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
-    if (!prepared.ok) throw new Error("Expected ready");
-    const { git } = runner();
-    await expect(
-      publishChanges(
+    ["adopts the request an unread answer opened", "unparsed", "not known", "pushed", 1],
+    ["adopts the request a timed-out command opened", "timeout", "not known", "pushed", 1],
+    ["opens the request the forge refused", "refused", "failed", "published", 2],
+  ] as const)(
+    "%s when the pushed branch is published again",
+    async (_, mode, outcome, then, creates) => {
+      const scope = new ScopeRegistry().lookup("partition");
+      if (!scope) throw new Error("Missing partition");
+      const exec = forge(mode);
+      const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
+      if (!prepared.ok) throw new Error("Expected ready");
+      const { git } = runner();
+      await expect(
+        publishChanges(
+          exec,
+          git,
+          gitTarget(),
+          "thread-1",
+          undefined,
+          BASE,
+          HEAD,
+          null,
+          prepared,
+          forgeCwd,
+        ),
+      ).resolves.toMatchObject({ publication: { outcome, pushed: true }, pushedHead: HEAD });
+      const again = await preparePublication(
+        exec,
+        scope,
+        { ...landing("fork-main"), pushedHead: HEAD },
+        forgeCwd,
+      );
+      if (!again.ok) throw new Error("Expected ready");
+      await expect(
+        publishChanges(
+          exec,
+          runner({ remote: HEAD }).git,
+          gitTarget(),
+          "thread-1",
+          undefined,
+          BASE,
+          HEAD,
+          HEAD,
+          again,
+          forgeCwd,
+        ),
+      ).resolves.toMatchObject({
+        publication: {
+          outcome: then,
+          request: { requestNumber: 42 },
+        },
+      });
+      const commands = await readFile(record, "utf8");
+      expect(commands.match(/"pr","create"/gu)).toHaveLength(creates);
+    },
+  );
+
+  it.each([
+    ["a failed read", { ok: false, error: "HTTP 502", code: 1 }],
+    ["an empty answer", { ok: true, data: null, exitCode: 0 }],
+  ] as const)(
+    "commits, pushes and opens nothing from a pushed branch on %s of its requests",
+    async (_, listed) => {
+      const scope = new ScopeRegistry().lookup("partition");
+      if (!scope) throw new Error("Missing partition");
+      const exec = forge();
+      exec.listed = listed;
+      const thread = { ...landing("fork-main"), pushedHead: OBSERVED };
+      const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+      if (!prepared.ok) throw new Error("Expected ready");
+      const { git, calls } = runner({ remote: OBSERVED, status: " M src/app.ts\0" });
+      const reason = expect.stringMatching(/request was not read/u);
+      await expect(
+        observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd),
+      ).resolves.toEqual({ state: "not read", reason });
+      const result = await publishChanges(
         exec,
         git,
         gitTarget(),
@@ -701,72 +848,165 @@ describe("publication destinations", () => {
         undefined,
         BASE,
         HEAD,
-        null,
+        OBSERVED,
         prepared,
         forgeCwd,
-      ),
-    ).resolves.toMatchObject({ publication: { outcome, pushed: true }, pushedHead: HEAD });
-    const again = await preparePublication(
-      exec,
-      scope,
-      { ...landing("fork-main"), pushedHead: HEAD },
-      forgeCwd,
-    );
-    if (!again.ok) throw new Error("Expected ready");
-    await expect(
-      publishChanges(
-        exec,
-        runner({ remote: HEAD }).git,
-        gitTarget(),
-        "thread-1",
         undefined,
-        BASE,
-        HEAD,
-        HEAD,
-        again,
-        forgeCwd,
-      ),
-    ).resolves.toMatchObject({
-      publication: {
-        outcome: "published",
-        request: { requestNumber: 42 },
-      },
-    });
-    const commands = await readFile(record, "utf8");
-    expect(commands.match(/"pr","list"/gu)).toHaveLength(2);
-    expect(commands.match(/"pr","create"/gu)).toHaveLength(creates);
-  });
+        { message: "Retry", identity: async () => ({ name: "O", email: "o@example.com" }) },
+      );
+      expect(result).toEqual({ publication: { outcome: "refused", reason } });
+      expect(calls).toMatchObject({ commits: [], push: [] });
+      expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+    },
+  );
 
   it.each([
-    ["a failed read", { ok: false, error: "HTTP 502", code: 1 }],
-    ["an empty answer", { ok: true, data: null, exitCode: 0 }],
-  ] as const)("opens nothing for a pushed branch on %s of its requests", async (_, listed) => {
-    const scope = new ScopeRegistry().lookup("partition");
-    if (!scope) throw new Error("Missing partition");
-    const exec = forge();
-    const thread = { ...landing("fork-main"), pushedHead: HEAD };
-    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
-    if (!prepared.ok) throw new Error("Expected ready");
-    exec.runJSON = async <T>() => listed as ExecResult<T>;
-    const { git } = runner({ remote: HEAD });
-    const result = await publishChanges(
-      exec,
-      git,
-      gitTarget(),
-      "thread-1",
+    ["GitHub", "fork-main", "origin", 42, "PR #42", "main"],
+    ["GitLab", "upstream", "upstream", 73, "MR !73", "trunk"],
+  ] as const)(
+    "asks %s what is open before a pushed branch commits or pushes more",
+    async (_, target, remote, number, name, base) => {
+      const branch = `spi/${target}-again`;
+      const real = await realBranch(branch, "README.md");
+      const scope = new ScopeRegistry().lookup("partition");
+      if (!scope) throw new Error("Missing partition");
+      const exec = forge("unparsed");
+      const found: number[] = [];
+      let thread = landing(target, branch);
+      const press = async ({
+        updates,
+        typed,
+        message,
+      }: {
+        updates?: number;
+        typed?: string;
+        message?: string;
+      } = {}) => {
+        const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+        if (!prepared.ok) throw new Error("Expected ready");
+        const observed = await real.git.remoteHead(real.target, remote, branch);
+        if (!observed.ok) throw new Error(observed.error);
+        const { publication, pushedHead, request } = await publishChanges(
+          exec,
+          real.git,
+          real.target,
+          "thread-1",
+          undefined,
+          real.baseHead,
+          await real.run("rev-parse", "HEAD"),
+          observed.data,
+          prepared,
+          forgeCwd,
+          typed,
+          message
+            ? { message, identity: async () => ({ name: "O", email: "o@example.com" }) }
+            : undefined,
+          { updates, found: ({ requestNumber }) => found.push(requestNumber) },
+        );
+        if (pushedHead) {
+          const { request: _old, ...rest } = thread;
+          thread = { ...rest, pushedHead, ...(request ? { request } : {}) };
+        }
+        return publication;
+      };
+      const onRemote = async () => {
+        const head = await real.git.remoteHead(real.target, remote, branch);
+        return head.ok ? head.data : head.error;
+      };
+      const change = async (path: string, text: string) => {
+        await real.write(path, text);
+        await real.run("add", "--", path);
+      };
+      const creates = async () =>
+        (await readFile(record, "utf8")).split("\n").filter((line) => CREATES_REQUEST.test(line))
+          .length;
+
+      await change("src/app.ts", "one\n");
+      const first = await real.commit("One");
+      expect(await press()).toMatchObject({ outcome: "not known", pushed: true });
+      expect(await onRemote()).toBe(first);
+
+      await change(".github/workflows/ci.yml", "name: CI\n");
+      expect(await press({ typed: base, message: "Two" })).toEqual({
+        outcome: "refused",
+        reason: `This push changes .github/. Type request number ${number} to confirm.`,
+      });
+      expect(found).toEqual([number]);
+      expect(await real.run("rev-parse", "HEAD")).toBe(first);
+      expect(await onRemote()).toBe(first);
+      const second = await real.commit("Two");
+      expect(await press({ typed: String(number) })).toMatchObject({
+        outcome: "pushed",
+        request: { requestNumber: number },
+      });
+      expect(await onRemote()).toBe(second);
+
+      await change("src/app.ts", "three\n");
+      const third = await real.commit("Three");
+      expect(await press({ updates: number })).toMatchObject({ outcome: "pushed" });
+      expect(await onRemote()).toBe(third);
+
+      exec.open = undefined;
+      await change("src/app.ts", "four\n");
+      const fourth = await real.commit("Four");
+      expect(await press({ updates: number })).toEqual({
+        outcome: "refused",
+        reason: `${name} is no longer open from ${branch} into ${base}.`,
+      });
+      exec.listed = { ok: false, error: "HTTP 502", code: 1 };
+      for (const updates of [{ updates: number }, {}])
+        expect(await press(updates)).toEqual({
+          outcome: "refused",
+          reason: "The branch's request was not read. HTTP 502",
+        });
+      expect(await onRemote()).toBe(third);
+      expect(await creates()).toBe(1);
+
+      exec.listed = undefined;
+      exec.mode = "direct";
+      exec.next = 90;
+      expect(await press()).toMatchObject({
+        outcome: "published",
+        request: { requestNumber: 90 },
+      });
+      expect(await onRemote()).toBe(fourth);
+      expect(await creates()).toBe(2);
+      expect(thread.request?.requestNumber).toBe(90);
+    },
+    60_000,
+  );
+
+  it.each([
+    ["the open request's number", 42, OBSERVED, { kind: "request", value: "42" }],
+    ["the target branch once it finished", undefined, OBSERVED, { kind: "branch", value: "main" }],
+    [
+      "the target branch once it finished and its branch went",
       undefined,
-      BASE,
-      HEAD,
-      HEAD,
-      prepared,
-      forgeCwd,
-    );
-    expect(result).toMatchObject({
-      publication: { outcome: "not known", pushed: true },
-      pushedHead: HEAD,
-    });
-    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
-  });
+      null,
+      { kind: "branch", value: "main" },
+    ],
+  ] as const)(
+    "reads the forge for a recorded request and asks for %s",
+    async (_, open, remote, githubConfirmation) => {
+      const scope = new ScopeRegistry().lookup("partition");
+      if (!scope) throw new Error("Missing partition");
+      const exec = forge();
+      exec.open = open;
+      const url = `https://github.com/${GITHUB}/pull/42`;
+      const request = { forge: "github", repository: GITHUB, requestNumber: 42, url } as const;
+      const thread = { ...landing("fork-main"), pushedHead: OBSERVED, request };
+      const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+      const { git } = runner({ remote, paths: [".github/CODEOWNERS"] });
+      const read = await observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd);
+      expect(read).toMatchObject({
+        state: "ready",
+        observedHead: remote,
+        opens: open ? "none" : "pull-request",
+        githubConfirmation,
+      });
+      expect("request" in read).toBe(open !== undefined);
+    },
+  );
 
   it("refuses a protected branch before any git or forge write", async () => {
     const exec = forge("direct");
@@ -821,7 +1061,9 @@ describe("publication gates", () => {
     const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
     const { git, calls } = runner({ remote: OBSERVED });
-    await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
+    await expect(
+      observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd),
+    ).resolves.toEqual({
       ...prepared.publication,
       observedHead: OBSERVED,
       repository: prepared.repository,
@@ -874,7 +1116,9 @@ describe("publication gates", () => {
     const prepared = await preparePublication(forge("direct"), scope, thread, forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
     const { git } = runner();
-    await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
+    await expect(
+      observePublication(forge(), git, gitTarget(), prepared, BASE, forgeCwd),
+    ).resolves.toEqual({
       state: "unavailable",
       reason: "The remote branch was deleted. Update the thread's landing before pushing.",
     });
@@ -1187,7 +1431,9 @@ describe(".github/ push gate", () => {
       paths: [".github/workflows/validate.yml", "src/app.ts"],
     });
 
-    await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
+    await expect(
+      observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd),
+    ).resolves.toEqual({
       ...prepared.publication,
       observedHead: OBSERVED,
       repository: prepared.repository,
@@ -1243,6 +1489,7 @@ describe(".github/ push gate", () => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
     const exec = forge("direct");
+    exec.open = 42;
     const thread: ThreadDefinition = {
       ...landing("fork-main"),
       pushedHead: OBSERVED,
@@ -1260,7 +1507,9 @@ describe(".github/ push gate", () => {
       paths: [".github/CODEOWNERS"],
     });
 
-    await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toMatchObject({
+    await expect(
+      observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd),
+    ).resolves.toMatchObject({
       githubConfirmation: { kind: "request", value: "42" },
     });
     await expect(
@@ -1316,7 +1565,9 @@ describe(".github/ push gate", () => {
       if (!prepared.ok) throw new Error("Expected ready");
       const { git, calls } = runner({ paths: [".github/workflows/cascade.yml"] });
 
-      await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toEqual({
+      await expect(
+        observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd),
+      ).resolves.toEqual({
         ...prepared.publication,
         observedHead: null,
         repository: prepared.repository,
@@ -1379,7 +1630,7 @@ describe(".github/ push gate", () => {
       paths: ["src/index.ts", ".github-notes/readme.md", "docs/.github/guide.md"],
     });
 
-    const observed = await observePublication(git, gitTarget(), prepared, BASE);
+    const observed = await observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd);
     expect(observed).toEqual({
       ...prepared.publication,
       observedHead: null,
@@ -1412,7 +1663,9 @@ describe(".github/ push gate", () => {
     if (!prepared.ok) throw new Error("Expected ready");
     const { git, calls } = runner({ changedPathsError: "fatal: bad object" });
 
-    await expect(observePublication(git, gitTarget(), prepared, BASE)).resolves.toMatchObject({
+    await expect(
+      observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd),
+    ).resolves.toMatchObject({
       state: "not read",
       reason: expect.stringContaining("pushed range was not read"),
     });
@@ -1435,78 +1688,33 @@ describe(".github/ push gate", () => {
   });
 
   it("gates a real-git rename moving a file out of .github/", async () => {
-    const physical = await realpath(root);
-    const capturedPath = process.env.PATH ?? process.env.Path ?? "";
-    const runFixtureGit = async (cwd: string, ...args: string[]) => {
-      const { stdout } = await execFileAsync("git", args, {
-        cwd,
-        windowsHide: true,
-        env: {
-          PATH: capturedPath,
-          ...(process.platform === "win32"
-            ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }
-            : {}),
-          HOME: physical,
-          USERPROFILE: physical,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: join(physical, "empty-config"),
-          GIT_ALLOW_PROTOCOL: "file",
-        },
-      });
-      return stdout.trim();
-    };
-    const id = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
-    const seed = join(physical, "seed");
-    const origin = join(physical, "origin.git");
-    const appData = join(physical, "app-data");
-    await runFixtureGit(physical, "init", "--initial-branch", "main", seed);
-    await mkdir(join(seed, ".github", "workflows"), { recursive: true });
-    await writeFile(join(seed, ".github", "workflows", "ci.yml"), "name: CI\non: [push]\n");
-    await runFixtureGit(seed, "add", "--", ".github/workflows/ci.yml");
-    await runFixtureGit(seed, ...id, "commit", "-m", "Add workflow");
-    const baseHead = await runFixtureGit(seed, "rev-parse", "HEAD");
-    await runFixtureGit(physical, "clone", "--bare", seed, origin);
+    const { git, target, baseHead, run, commit } = await realBranch(
+      "spi/rename-out",
+      ".github/workflows/ci.yml",
+    );
+    await run("mv", ".github/workflows/ci.yml", "ci.yml");
+    const renamedHead = await commit("Move workflow out");
 
     const scope = new ScopeRegistry().lookup("partition");
-    if (scope?.kind !== "service") throw new Error("Missing partition");
-    const git = new PrivilegedGit({ appData, capturedPath, allowLocalRemotes: true });
-    const cloneParent = join(await git.dataRoot(), "repos", "azure", "osdu-spi-partition");
-    await mkdir(cloneParent, { recursive: true });
-    const cloned = await git.clone(cloneParent, { origin: pathToFileURL(origin).href });
-    if (!cloned.ok) throw new Error(cloned.error);
-    const clone = join(cloneParent, "checkout");
-    await git.createBranch(clone, "spi/rename-out", baseHead);
-    const worktree = await git.addBranchWorktree(clone, "thread-rename", "spi/rename-out");
-    if (!worktree.ok) throw new Error(worktree.error);
-
-    await mkdir(join(worktree.data.worktree.cwd, "scripts"), { recursive: true });
-    await runFixtureGit(
-      worktree.data.worktree.cwd,
-      "mv",
-      ".github/workflows/ci.yml",
-      "scripts/ci.yml",
-    );
-    await runFixtureGit(worktree.data.worktree.cwd, ...id, "commit", "-m", "Move workflow out");
-    const renamedHead = await runFixtureGit(worktree.data.worktree.cwd, "rev-parse", "HEAD");
-
+    if (!scope) throw new Error("Missing partition");
     const exec = forge("direct");
     const thread = landing("fork-main", "spi/rename-out");
     const prepared = await preparePublication(exec, scope, thread, forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
 
-    await expect(observePublication(git, worktree.data, prepared, baseHead)).resolves.toMatchObject(
-      {
-        state: "ready",
-        observedHead: null,
-        githubConfirmation: { kind: "branch", value: "main" },
-      },
-    );
+    await expect(
+      observePublication(exec, git, target, prepared, baseHead, forgeCwd),
+    ).resolves.toMatchObject({
+      state: "ready",
+      observedHead: null,
+      githubConfirmation: { kind: "branch", value: "main" },
+    });
 
     await expect(
       publishChanges(
         exec,
         git,
-        worktree.data,
+        target,
         "thread-rename",
         thread.title,
         baseHead,
@@ -1521,7 +1729,7 @@ describe(".github/ push gate", () => {
         reason: expect.stringContaining(".github/"),
       },
     });
-    expect(await git.remoteHead(worktree.data, "origin", "spi/rename-out")).toEqual({
+    expect(await git.remoteHead(target, "origin", "spi/rename-out")).toEqual({
       ok: true,
       data: null,
     });
@@ -1530,7 +1738,7 @@ describe(".github/ push gate", () => {
       publishChanges(
         exec,
         git,
-        worktree.data,
+        target,
         "thread-rename",
         thread.title,
         baseHead,
@@ -1543,7 +1751,7 @@ describe(".github/ push gate", () => {
     ).resolves.toMatchObject({
       publication: { outcome: "published", head: renamedHead },
     });
-    expect(await git.remoteHead(worktree.data, "origin", "spi/rename-out")).toEqual({
+    expect(await git.remoteHead(target, "origin", "spi/rename-out")).toEqual({
       ok: true,
       data: renamedHead,
     });
@@ -1552,7 +1760,7 @@ describe(".github/ push gate", () => {
       publishChanges(
         exec,
         git,
-        worktree.data,
+        target,
         "thread-rename",
         thread.title,
         baseHead,
@@ -1562,84 +1770,40 @@ describe(".github/ push gate", () => {
         forgeCwd,
       ),
     ).resolves.toMatchObject({
-      publication: { outcome: "published", head: renamedHead, request: { requestNumber: 42 } },
+      publication: { outcome: "pushed", head: renamedHead, request: { requestNumber: 42 } },
     });
     expect((await readFile(record, "utf8")).match(/"pr","create"/gu)).toHaveLength(1);
   }, 60_000);
 
   it("gates a real-git push adding .github/actions as a gitlink", async () => {
-    const physical = await realpath(root);
-    const capturedPath = process.env.PATH ?? process.env.Path ?? "";
-    const runFixtureGit = async (cwd: string, ...args: string[]) => {
-      const { stdout } = await execFileAsync("git", args, {
-        cwd,
-        windowsHide: true,
-        env: {
-          PATH: capturedPath,
-          ...(process.platform === "win32"
-            ? { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }
-            : {}),
-          HOME: physical,
-          USERPROFILE: physical,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: join(physical, "empty-config"),
-          GIT_ALLOW_PROTOCOL: "file",
-        },
-      });
-      return stdout.trim();
-    };
-    const id = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
-    const seed = join(physical, "seed-gitlink");
-    const origin = join(physical, "origin-gitlink.git");
-    const appData = join(physical, "app-data-gitlink");
-    await runFixtureGit(physical, "init", "--initial-branch", "main", seed);
-    await writeFile(join(seed, "README.md"), "# Fixture\n");
-    await runFixtureGit(seed, "add", "--", "README.md");
-    await runFixtureGit(seed, ...id, "commit", "-m", "Initial commit");
-    const baseHead = await runFixtureGit(seed, "rev-parse", "HEAD");
-    await runFixtureGit(physical, "clone", "--bare", seed, origin);
+    const { git, target, baseHead, run, write, commit } = await realBranch(
+      "spi/gitlink-add",
+      "README.md",
+    );
+    await write(".github/actions/.keep", "");
+    await run("update-index", "--add", "--cacheinfo", `160000,${baseHead},.github/actions`);
+    const gitlinkHead = await commit("Add actions gitlink");
 
     const scope = new ScopeRegistry().lookup("partition");
-    if (scope?.kind !== "service") throw new Error("Missing partition");
-    const git = new PrivilegedGit({ appData, capturedPath, allowLocalRemotes: true });
-    const cloneParent = join(await git.dataRoot(), "repos", "azure", "osdu-spi-partition");
-    await mkdir(cloneParent, { recursive: true });
-    const cloned = await git.clone(cloneParent, { origin: pathToFileURL(origin).href });
-    if (!cloned.ok) throw new Error(cloned.error);
-    const clone = join(cloneParent, "checkout");
-    await git.createBranch(clone, "spi/gitlink-add", baseHead);
-    const worktree = await git.addBranchWorktree(clone, "thread-gitlink", "spi/gitlink-add");
-    if (!worktree.ok) throw new Error(worktree.error);
-
-    await mkdir(join(worktree.data.worktree.cwd, ".github", "actions"), { recursive: true });
-    await runFixtureGit(
-      worktree.data.worktree.cwd,
-      "update-index",
-      "--add",
-      "--cacheinfo",
-      `160000,${baseHead},.github/actions`,
-    );
-    await runFixtureGit(worktree.data.worktree.cwd, ...id, "commit", "-m", "Add actions gitlink");
-    const gitlinkHead = await runFixtureGit(worktree.data.worktree.cwd, "rev-parse", "HEAD");
-
+    if (!scope) throw new Error("Missing partition");
     const exec = forge("direct");
     const thread = landing("fork-main", "spi/gitlink-add");
     const prepared = await preparePublication(exec, scope, thread, forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
 
-    await expect(observePublication(git, worktree.data, prepared, baseHead)).resolves.toMatchObject(
-      {
-        state: "ready",
-        observedHead: null,
-        githubConfirmation: { kind: "branch", value: "main" },
-      },
-    );
+    await expect(
+      observePublication(exec, git, target, prepared, baseHead, forgeCwd),
+    ).resolves.toMatchObject({
+      state: "ready",
+      observedHead: null,
+      githubConfirmation: { kind: "branch", value: "main" },
+    });
 
     await expect(
       publishChanges(
         exec,
         git,
-        worktree.data,
+        target,
         "thread-gitlink",
         thread.title,
         baseHead,
@@ -1654,7 +1818,7 @@ describe(".github/ push gate", () => {
         reason: expect.stringContaining(".github/"),
       },
     });
-    expect(await git.remoteHead(worktree.data, "origin", "spi/gitlink-add")).toEqual({
+    expect(await git.remoteHead(target, "origin", "spi/gitlink-add")).toEqual({
       ok: true,
       data: null,
     });
@@ -1663,7 +1827,7 @@ describe(".github/ push gate", () => {
       publishChanges(
         exec,
         git,
-        worktree.data,
+        target,
         "thread-gitlink",
         thread.title,
         baseHead,
@@ -1676,7 +1840,7 @@ describe(".github/ push gate", () => {
     ).resolves.toMatchObject({
       publication: { outcome: "published", head: gitlinkHead },
     });
-    expect(await git.remoteHead(worktree.data, "origin", "spi/gitlink-add")).toEqual({
+    expect(await git.remoteHead(target, "origin", "spi/gitlink-add")).toEqual({
       ok: true,
       data: gitlinkHead,
     });
@@ -1696,7 +1860,7 @@ describe("Push with uncommitted work", () => {
     const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
     const { git, calls } = runner(options);
-    const observed = await observePublication(git, gitTarget(), prepared, BASE);
+    const observed = await observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd);
     const result = await publishChanges(
       exec,
       git,

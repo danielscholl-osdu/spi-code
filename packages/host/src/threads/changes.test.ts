@@ -296,6 +296,36 @@ describe("a thread's changes", { timeout: 120_000 }, () => {
     },
   );
 
+  it.for(["too large", "a link", "without a sandbox"] as const)(
+    "never calls a file the base holds new when it is %s",
+    async (why, { skip }) => {
+      skip(why === "a link" && process.platform === "win32", "symlinks need privileges on Windows");
+      const { git, target, base, cwd } = await landed();
+      const path = join(cwd, "answer.txt");
+      await fixtureGit(cwd, "rm", "--quiet", "--cached", "--", "answer.txt");
+      if (why === "too large") await writeFile(path, "x".repeat(1024 * 1024 + 1));
+      const hidden = new Proxy(git, {
+        get(object, key) {
+          if (key === "hashFiles" && why === "without a sandbox")
+            return async () => ({ ok: false, error: "No sandbox.", code: null });
+          const value = Reflect.get(object, key);
+          return typeof value === "function" ? value.bind(object) : value;
+        },
+      });
+      if (why === "a link") {
+        await rm(path);
+        await symlink(join(root, "elsewhere"), path);
+      }
+      expect(await readChanges(hidden, target, base)).toMatchObject({
+        files: [{ path: "answer.txt", added: null, removed: null, untracked: false, unread: true }],
+      });
+      expect(await readFileDiff(hidden, target, base, "answer.txt")).toEqual({
+        state: "not read",
+        reason: why === "without a sandbox" ? "No sandbox." : "The file could not be read.",
+      });
+    },
+  );
+
   it("reads no untracked file through a link, at the leaf or in a parent", async ({ skip }) => {
     skip(process.platform === "win32", "symlinks need privileges on Windows");
     const { git, target, base, cwd } = await landed();

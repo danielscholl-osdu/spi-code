@@ -81,6 +81,7 @@ import {
   observePublication,
   preparePublication,
   publishChanges,
+  pushedTo,
   requestFromLanding,
 } from "./publication.js";
 import { projectRolloutBoards } from "./rollout-board.js";
@@ -885,7 +886,28 @@ export function openThreadHost(options: ThreadHostOptions) {
               state: "not read" as const,
               reason: "The thread's worktree was not available.",
             };
-          return await observePublication(at.git, at.target, prepared, at.base);
+          const read = await observePublication(
+            exec,
+            at.git,
+            at.target,
+            prepared,
+            at.base,
+            forgeCwd,
+          );
+          const { landsIn, pushedHead, request } = engine.read(id).thread;
+          const head = pushedHead ?? (read.state === "ready" ? read.observedHead : undefined);
+          if (
+            read.state === "ready" &&
+            read.request &&
+            read.request.url !== request?.url &&
+            head &&
+            landsIn?.target !== "request" &&
+            !engine.isRunning(id)
+          ) {
+            engine.publish(id, { head, ...pushedTo(prepared), request: read.request, found: true });
+            options.onThreadsChanged?.();
+          }
+          return read;
         } catch (error) {
           return {
             state: "not read" as const,
@@ -899,6 +921,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         observedHead: string | null,
         githubConfirmation?: string,
         title?: string,
+        updates?: number,
       ) => {
         if (engine.isRunning(id))
           return {
@@ -935,14 +958,18 @@ export function openThreadHost(options: ThreadHostOptions) {
               forgeCwd,
               githubConfirmation,
               title ? { message: title, identity } : undefined,
+              {
+                updates,
+                found: (request, head) => {
+                  engine.publish(id, { head, ...pushedTo(prepared), request, found: true });
+                  options.onThreadsChanged?.();
+                },
+              },
             );
             if (result.pushedHead) {
-              const { remote } = prepared.publication;
               engine.publish(id, {
                 head: result.pushedHead,
-                branch: prepared.publication.branch,
-                ...(remote === "origin" ? { remote } : {}),
-                ...(remote === "operator" ? { remote: "operator-fork" as const } : {}),
+                ...pushedTo(prepared),
                 ...(result.opened ? { opened: result.opened } : {}),
                 ...(result.request ? { request: result.request } : {}),
               });

@@ -186,7 +186,7 @@ export class Timeline {
         return;
       case "thread.pushed":
         this.pushedHead = event.head;
-        if (event.request) this.request = event.request;
+        if (event.request || this.landsIn?.target !== "request") this.request = event.request;
         return;
       case "thread.renamed":
         this.title = event.title;

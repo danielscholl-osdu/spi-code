@@ -183,17 +183,19 @@ function branchWords(facts: PlaceFacts, landing: Branched, mismatch: boolean): s
   const request = thread.request;
   if (!changes || changes.state === "reading") return "Reading the branch";
   if (changes.state !== "read") return "The branch was not read";
-  if (pushedAll(facts))
-    return landing.target === "request" && request
+  const finished = facts.requestState === "finished";
+  if (pushedAll(facts)) {
+    if (!request) return `Pushed · ${goesUpstream(landing) ? "MR" : "PR"} not confirmed`;
+    if (finished) return "Pushed · up to date";
+    return landing.target === "request"
       ? `Pushed · ${requestName(request)} updated`
-      : request
-        ? `Pushed · up to date with the ${request.forge === "github" ? "PR" : "MR"}`
-        : "Pushed · no request opened";
+      : `Pushed · up to date with the ${request.forge === "github" ? "PR" : "MR"}`;
+  }
   if (thread.pushedHead) return "Changed since the last push";
   if (mismatch)
     return `Not pushed · ${goesUpstream(landing) ? "the fork" : "upstream"} owns a changed file`;
   if (changes.files.length === 0) return "No changes yet";
-  if (landing.target === "request" && request)
+  if (landing.target === "request" && request && !finished)
     return `Not pushed · Push to ${requestName(request)} updates it`;
   return "Not pushed";
 }
@@ -313,14 +315,15 @@ function requestStation(
       icon: "pull",
       tone: "off",
       label: long,
-      value: "Not opened",
+      value: facts.thread.pushedHead ? "Not confirmed" : "Not opened",
       sub: gitlab ? `Into ${into}` : `Into ${into} · set by Lands in`,
       dashed: true,
     };
   const draft = isDraft(facts);
+  const { publication } = facts;
   const read =
     facts.requestState === "finished"
-      ? "merged or closed at the last sweep"
+      ? `merged or closed${publication?.state === "ready" && publication.opens !== "none" ? "" : " at the last sweep"}`
       : facts.requestState
         ? "open at the last sweep"
         : "pending until the next sweep reads it";
@@ -575,7 +578,7 @@ export function threadStations(facts: PlaceFacts): RailStation[] {
 
 export type LandingAction =
   | { kind: "open"; words: string; forge: "github" | "gitlab"; disabled?: string }
-  | { kind: "push"; words: string; disabled?: string };
+  | { kind: "push"; words: string; updates?: number; disabled?: string };
 
 /** The bar above the composer: what the branch changed and the one step that sends it on. */
 export interface ChangesBar {
@@ -615,31 +618,37 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
         : "SPI Code is reading where this goes";
   const short = gitlab ? "MR" : "PR";
   const guard = ready?.githubConfirmation;
-  const action: LandingAction | undefined = !request
-    ? {
-        kind: "open",
-        words: `Create draft ${short}…`,
-        forge,
-        ...(disabled ? { disabled } : {}),
-      }
-    : all
-      ? undefined
-      : {
-          kind: "push",
-          words: `Push to ${requestName(request)}`,
+  const finished = !!request && !all && facts.requestState === "finished";
+  const startedFrom = landing.target === "request";
+  const action: LandingAction | undefined =
+    !request || (finished && !startedFrom)
+      ? {
+          kind: "open",
+          words: `Create draft ${short}…`,
+          forge,
           ...(disabled ? { disabled } : {}),
-        };
+        }
+      : all
+        ? undefined
+        : {
+            kind: "push",
+            words: `Push to ${requestName(request)}${finished ? "'s branch" : ""}`,
+            ...(finished ? {} : { updates: request.requestNumber }),
+            ...(disabled ? { disabled } : {}),
+          };
   return {
     counts,
     branch: landing.branch,
     forge,
     where: all
       ? "Pushed · up to date"
-      : request
-        ? `Updates ${requestName(request)}`
-        : publication?.state === "unavailable"
-          ? "No push remote"
-          : `${short} → ${base ?? mergesInto(landing, base)}`,
+      : finished && startedFrom
+        ? "Merged or closed"
+        : request && !finished
+          ? `Updates ${requestName(request)}`
+          : publication?.state === "unavailable"
+            ? "No push remote"
+            : `${short} → ${base ?? mergesInto(landing, base)}`,
     discards: !thread.pushedHead && !request,
     ...(action ? { action } : {}),
     ...(request

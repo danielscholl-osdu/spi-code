@@ -152,6 +152,33 @@ describe("the rail", () => {
     expect(last("finished")).toMatchObject({ tone: "off", value: "PR #127" });
   });
 
+  it.each([
+    ["PR", forkMain],
+    ["MR", upstream],
+  ])("never says a pushed branch has no %s while none is confirmed", (short, landsIn) => {
+    const thread = { landsIn, pushedHead: PUSHED };
+    const words = (changes: PlaceFacts["changes"]) => {
+      const stations = threadStations(facts({ thread, changes }));
+      return [stations.find(({ id }) => id === "branch")?.sub, stations.at(-1)?.value];
+    };
+    expect(words(read(undefined, PUSHED, false))).toEqual([
+      `Pushed · ${short} not confirmed`,
+      "Not confirmed",
+    ]);
+    expect(words(read())).toEqual(["Changed since the last push", "Not confirmed"]);
+    expect(threadStations(facts({ thread: { landsIn }, changes: read() })).at(-1)?.value).toBe(
+      "Not opened",
+    );
+  });
+
+  it("credits the sweep with a finished request only when the host did not read it", () => {
+    const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
+    const last = (publication?: PlaceFacts["publication"]) =>
+      threadStations(facts({ thread, requestState: "finished", publication })).at(-1)?.sub;
+    expect(last()).toBe("Into main · merged or closed at the last sweep");
+    expect(last(ready)).toBe("Into main · merged or closed");
+  });
+
   it("goes amber on the branch when a changed file's owner is not where the work lands", () => {
     const changes = read([file("a"), file("core/B.java", "fork")]);
     const thread = { landsIn: upstream };
@@ -309,6 +336,64 @@ describe("the changes bar", () => {
       ).toBe("Offline.");
     },
   );
+
+  describe.each([
+    ["in the fork", forkMain, pr(127), "PR #127", "PR → main", "Create draft PR…"],
+    [
+      "upstream",
+      upstream,
+      { ...pr(412), forge: "gitlab" },
+      "MR !412",
+      "MR → main",
+      "Create draft MR…",
+    ],
+  ] as const)("on a request opened %s", (_, landsIn, request, name, into, create) => {
+    const thread = { landsIn, request, pushedHead: PUSHED };
+    const on = (requestState: PlaceFacts["requestState"], uncommitted: boolean) =>
+      bar({ thread, requestState, changes: read(undefined, PUSHED, uncommitted) });
+
+    it.each(["open", "draft", undefined] as const)("updates it while it is %s", (state) => {
+      expect(on(state, true)).toMatchObject({
+        where: `Updates ${name}`,
+        action: { kind: "push", words: `Push to ${name}`, updates: request.requestNumber },
+      });
+      expect(on(state, false)?.action).toBeUndefined();
+    });
+
+    it("opens another for new work once it finished, and nothing without", () => {
+      expect(on("finished", true)).toMatchObject({
+        where: into,
+        action: { kind: "open", words: create },
+      });
+      expect(on("finished", false)).toMatchObject({
+        where: "Pushed · up to date",
+        request: { words: name },
+      });
+      expect(on("finished", false)?.action).toBeUndefined();
+    });
+  });
+
+  it("claims no update to a finished request the thread started from, and opens no other", () => {
+    const over = {
+      thread: { landsIn: existing, request: pr(121) },
+      requestState: "finished",
+    } as const;
+    const pushing = bar(over);
+    expect(pushing).toMatchObject({
+      where: "Merged or closed",
+      action: { kind: "push", words: "Push to PR #121's branch" },
+    });
+    expect(pushing?.action).not.toHaveProperty("updates");
+    const sub = (more: Partial<PlaceFacts>) =>
+      threadStations(facts({ ...over, changes: read(), ...more })).at(-1)?.sub;
+    expect(sub({})).toBe("Not pushed");
+    expect(
+      sub({
+        thread: { ...over.thread, pushedHead: PUSHED },
+        changes: read(undefined, PUSHED, false),
+      }),
+    ).toBe("Pushed · up to date");
+  });
 
   it("asks for the typed value when the push changes .github, by the path the host named", () => {
     const publication = {
