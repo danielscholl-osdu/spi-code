@@ -2071,7 +2071,7 @@ export async function captureSmokeViews(
         setupState: ready,
       },
       serviceSnapshot,
-      mornings.bad.snapshot,
+      unreadForks,
     );
     section("Today Forks");
     await captureSecurity(
