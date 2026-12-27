@@ -677,6 +677,77 @@ describe("Changes and the changes bar", () => {
     ]);
   });
 
+  const closedInSweep = () => {
+    const body = structuredClone(fixture);
+    body.services
+      ?.find(({ service }) => service === "partition")
+      ?.work?.pulls.rows.unshift({
+        url: REQUEST.url,
+        number: 42,
+        title: "Retry",
+        state: "closed",
+        head: "spi/t1",
+        base: "main",
+      });
+    return body;
+  };
+
+  it.each([
+    ["the sweep last saw it closed", "fork-main", "Push to PR #42"],
+    ["the thread started from it", "request", "Push to PR #42's branch"],
+  ])("takes a request the host finds open over the sweep, where %s", async (_, target, words) => {
+    const body = closedInSweep();
+    const landsIn = {
+      ...LANDED.thread.landsIn,
+      target,
+      ...(target === "request" ? { ...REQUEST, url: undefined, sourceBranch: "spi/t1" } : {}),
+    } as typeof LANDED.thread.landsIn;
+    const thread = { ...LANDED.thread, landsIn, request: REQUEST, pushedHead: HEAD };
+    const shell = await mountShell("#thread/t1", [summary(thread)], body);
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const open = ready({ opens: "none", observedHead: HEAD, request: REQUEST });
+    await answer(shell, "thread.publication", "thread.publication.result", open);
+    expect(button(bar(shell), words).disabled).toBe(false);
+  });
+
+  it("asks the forge again when a sweep finds the open request finished", async () => {
+    const thread = { ...LANDED.thread, request: REQUEST, pushedHead: HEAD };
+    const shell = await mountShell("#thread/t1", [summary(thread)]);
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const open = ready({ opens: "none", observedHead: HEAD, request: REQUEST });
+    await answer(shell, "thread.publication", "thread.publication.result", open);
+    const reads = () => shell.posted().filter(({ type }) => type === "thread.publication").length;
+    expect(reads()).toBe(1);
+    const body = closedInSweep();
+    const snapshot = { cursor: body.cursor, body };
+    await act(async () => watchStore.setState({ snapshot }));
+    expect(reads()).toBe(2);
+    const none = ready({ observedHead: HEAD });
+    await answer(shell, "thread.publication", "thread.publication.result", none);
+    expect(button(bar(shell), "Create draft PR…").disabled).toBe(false);
+    expect(reads()).toBe(2);
+  });
+
+  it("drops an answer asked for before a press, and takes the press's own", async () => {
+    const thread = { ...LANDED.thread, pushedHead: HEAD };
+    const shell = await mountShell("#thread/t1", [summary(thread)]);
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const none = ready({ observedHead: HEAD });
+    await answer(shell, "thread.publication", "thread.publication.result", none);
+    await act(async () => publicationStore.getState().read("t1"));
+    const pill = () => bar(shell)?.querySelector(".thread-changes-bar")?.textContent;
+    await press1(shell, "Create draft PR…");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    const stale = { ...REQUEST, requestNumber: 7, url: REQUEST.url.replace("42", "7") };
+    const old = ready({ opens: "none", observedHead: HEAD, request: stale });
+    await answer(shell, "thread.publication", "thread.publication.result", old);
+    expect(pill()).not.toContain("PR #7");
+    await answer(shell, "thread.publish", "thread.published", {
+      publication: { outcome: "pushed", head: HEAD, request: REQUEST },
+    });
+    expect(pill()).toContain("Updates PR #42");
+  });
+
   it("drops the unconfirmed line once the host finds the request open", async () => {
     const shell = await mountShell("#thread/t1", [LANDED]);
     await answer(shell, "thread.publication", "thread.publication.result", ready());

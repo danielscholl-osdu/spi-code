@@ -4901,56 +4901,80 @@ describe("a thread that starts its branch from Asking", () => {
   });
 
   it.each([
-    ["on a read", false, []],
-    ["on a press it then refuses", false, [".github/CODEOWNERS"]],
-    ["but not while none is open", true, []],
-  ])("records the open request of a pushed branch it finds %s", async (_, none, paths) => {
+    ["alone", undefined],
+    ["after a press that pushed to a newer request", 90],
+    ["after a press whose request was not opened", undefined],
+    ["after the thread was settled", undefined],
+    ["after a newer read", undefined],
+  ])("writes nothing to the journal when a read of the forge ends %s", async (step, recorded) => {
     const { runtime } = recordedRuntime();
     workspaces();
-    const url = "https://github.com/Azure/osdu-spi-partition/pull/42";
-    const listed = [
-      { url, number: 42, isCrossRepository: false, headRepositoryOwner: { login: "Azure" } },
-    ];
-    const push = vi.spyOn(PrivilegedGit.prototype, "push");
+    const entry = (number: number) => ({
+      url: `https://github.com/Azure/osdu-spi-partition/pull/${number}`,
+      number,
+      baseRefName: "main",
+      isCrossRepository: false,
+      headRepositoryOwner: { login: "Azure" },
+    });
     const text = (data: string) => async () => ({ ok: true as const, data, exitCode: 0 });
     const git = PrivilegedGit.prototype;
     spies.push(
-      push,
+      vi.spyOn(git, "push").mockResolvedValue({ ok: true, data: "" }),
       vi.spyOn(git, "remoteHead").mockImplementation(text(head)),
       vi.spyOn(git, "statusAll").mockImplementation(text("")),
       vi.spyOn(git, "numstat").mockImplementation(text("")),
       vi.spyOn(git, "ahead").mockImplementation(text("1\n")),
-      vi.spyOn(git, "changedPaths").mockResolvedValue({ ok: true, data: paths }),
+      vi.spyOn(git, "changedPaths").mockResolvedValue({ ok: true, data: [] }),
     );
-    const runText = vi.fn();
+    const asked = barrier();
+    const answered = barrier();
+    let reads = 0;
     const host = openThreadHost({
       ...dependencies(runtime),
       exec: {
-        runJSON: async <T>() => ({ ok: true, data: (none ? [] : listed) as T, exitCode: 0 }),
-        runText,
+        runJSON: async <T>() => {
+          const first = ++reads === 1;
+          if (first) {
+            asked.release();
+            await answered.promise;
+          }
+          const open = first ? [entry(42)] : step.includes("not opened") ? [] : [entry(90)];
+          return { ok: true, data: open as T, exitCode: 0 };
+        },
+        runText: async () => ({ ok: false, error: "HTTP 422", code: 1 }),
       },
     });
     const id = host.engine.create({ scope: "partition", title: "Retry the port" });
     host.engine.land(id, landed());
     host.engine.publish(id, { head, branch: landed().branch, remote: "origin" });
-    if (paths.length) {
-      expect(await host.publish(id, head, head, "main", "Retry the port")).toEqual({
+    const journal = () => JSON.stringify(host.engine.eventsSince(id, 0));
+    const pushed = journal();
+    const slow = host.publication(id);
+    await asked.promise;
+    expect(journal()).toBe(pushed);
+    if (recorded)
+      expect(await host.publish(id, head, head, undefined, "Retry the port", 42)).toEqual({
         outcome: "refused",
-        reason: "This push changes .github/. Type request number 42 to confirm.",
+        reason: `PR #42 is no longer open from ${landed().branch} into main.`,
       });
-      expect(push).not.toHaveBeenCalled();
-      expect(host.engine.read(id).thread.request?.url).toBe(url);
-    }
-    expect(await host.publication(id)).toMatchObject({
+    if (step.includes("press"))
+      expect(await host.publish(id, head, head, undefined, "Retry the port")).toMatchObject(
+        recorded
+          ? { outcome: "pushed", request: { requestNumber: recorded } }
+          : { outcome: "failed", pushed: true },
+      );
+    if (step.includes("settled")) host.engine.settle(id);
+    if (step.includes("newer read"))
+      expect(await host.publication(id)).toMatchObject({ request: { requestNumber: 90 } });
+    const left = journal();
+    answered.release();
+    expect(await slow).toMatchObject({
       state: "ready",
-      opens: none ? "pull-request" : "none",
+      opens: "none",
+      request: { requestNumber: 42 },
     });
-    await host.publication(id);
-    const events = host.engine.eventsSince(id, 0).filter(({ type }) => type === "thread.pushed");
-    expect(events).toHaveLength(none ? 1 : 2);
-    if (!none) expect(events.at(-1)).toMatchObject({ found: true, head, request: { url } });
-    expect(host.engine.read(id).thread.request?.url).toBe(none ? undefined : url);
-    expect(runText).not.toHaveBeenCalled();
+    expect(journal()).toBe(left);
+    expect(host.engine.read(id).thread.request?.requestNumber).toBe(recorded);
     await host.stop();
   });
 

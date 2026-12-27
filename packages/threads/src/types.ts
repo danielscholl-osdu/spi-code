@@ -45,8 +45,6 @@ export interface ThreadPush {
   remote?: "origin" | "operator-fork";
   /** This push opened the request. */
   opened?: true;
-  /** Nothing was pushed: the forge had this request open for the branch. */
-  found?: true;
 }
 
 export type LandingTarget = "fork-main" | "fork-integration" | "upstream";

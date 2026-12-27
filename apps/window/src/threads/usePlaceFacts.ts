@@ -77,22 +77,33 @@ export const placeScope = (scope: string): PlaceFacts["scope"] =>
 
 const clock = (at: string | number) => clockTime(at, { hint: false });
 
-/** Reads the branch and where it goes when the thread opens, when it lands, when a turn ends and when a push did. */
-function useBranchReads(id: string, summary: ThreadSummary | undefined, running: boolean) {
+/** Reads the branch and where it goes when the thread opens, when it lands, when a turn or a push ends and when a sweep finds its request finished. */
+function useBranchReads(
+  id: string,
+  summary: ThreadSummary | undefined,
+  running: boolean,
+  finished: boolean,
+) {
   const branch = branchOf(summary?.thread.landsIn)?.branch;
-  const last = useRef<{ id: string; branch: string | undefined; running: boolean }>(undefined);
+  const last = useRef<{
+    id: string;
+    branch: string | undefined;
+    running: boolean;
+    finished: boolean;
+  }>(undefined);
   useEffect(() => {
     const was = last.current;
-    last.current = { id, branch, running };
+    last.current = { id, branch, running, finished };
     const known = changesStore.getState().changes[id];
     if (!branch) {
       if (known && known.state !== "asking") changesStore.getState().refresh(id);
       return;
     }
-    if (was?.id === id && was.branch === branch && !(was.running && !running)) return;
+    const ended = (was?.running && !running) || (finished && !was?.finished);
+    if (was?.id === id && was.branch === branch && !ended) return;
     changesStore.getState().refresh(id);
     publicationStore.getState().read(id);
-  }, [id, branch, running]);
+  }, [id, branch, running, finished]);
   const publishing = useStore(
     publicationStore,
     (state) => state.outcomes[id]?.outcome === "publishing",
@@ -112,9 +123,12 @@ export function usePlaceFacts(
   running: boolean,
   body: Body,
 ): PlaceFacts | undefined {
-  useBranchReads(id, summary, running);
   const changes = useStore(changesStore, (state) => state.changes[id]);
   const publication = useStore(publicationStore, (state) => state.publications[id]);
+  const ready = publication?.state === "ready" ? publication : undefined;
+  const request = ready?.request ?? summary?.thread.request;
+  const swept = summary && sweptRequest(body, summary.thread.scope, request);
+  useBranchReads(id, summary, running, swept === "finished");
   /** The last whole read, which stands while the host reads again. */
   const held = useRef<{ id: string; changes: typeof changes }>(undefined);
   if (changes && changes.state !== "reading") held.current = { id, changes };
@@ -123,8 +137,6 @@ export function usePlaceFacts(
   const journey = useMemo(() => threadJourney(events ?? []), [events]);
   return useMemo(() => {
     if (!summary) return undefined;
-    const ready = publication?.state === "ready" ? publication : undefined;
-    const request = ready?.request ?? summary.thread.request;
     const thread = request ? { ...summary.thread, request } : summary.thread;
     const scope = placeScope(thread.scope);
     return {
@@ -134,13 +146,17 @@ export function usePlaceFacts(
       changes: read,
       publication,
       ...(scope === "program" ? {} : repositories(thread.scope, body)),
-      // The host read the forge and found no open request, whatever the sweep last saw.
+      // The host asks the forge about every request but one the thread started from.
       requestState:
-        request && ready && ready.opens !== "none"
-          ? "finished"
-          : sweptRequest(body, thread.scope, thread.request),
+        !request || !ready || thread.landsIn?.target === "request"
+          ? swept
+          : ready.opens !== "none"
+            ? "finished"
+            : swept === "finished"
+              ? "open"
+              : swept,
       live: running ? (branchOf(thread.landsIn) ? "editing" : "reading") : undefined,
       clock,
     };
-  }, [summary, journey, read, publication, body, running]);
+  }, [summary, journey, read, publication, ready, request, swept, body, running]);
 }

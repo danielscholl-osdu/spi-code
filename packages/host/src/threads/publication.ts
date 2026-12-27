@@ -412,15 +412,6 @@ async function existingGitLabRequest(
   };
 }
 
-/** Where a push went, as the thread's journal names it. */
-export function pushedTo({ publication: { branch, remote } }: Prepared): {
-  branch: string;
-  remote?: "origin" | "operator-fork";
-} {
-  if (remote === "origin") return { branch, remote };
-  return remote === "operator" ? { branch, remote: "operator-fork" } : { branch };
-}
-
 /** Reads the destination without touching a repository; used before the Thread tab's button. */
 export async function preparePublication(
   exec: Exec,
@@ -577,6 +568,9 @@ function parsedRequest(
   return undefined;
 }
 
+const nameOf = (creates: Prepared["creates"], requestNumber: number) =>
+  `${creates === "merge-request" ? "MR !" : "PR #"}${requestNumber}`;
+
 async function existingRequest(
   exec: Exec,
   prepared: Prepared,
@@ -594,12 +588,10 @@ async function existingRequest(
           prepared.repository,
           "--head",
           publication.branch,
-          "--base",
-          prepared.base,
           "--state",
           "open",
           "--json",
-          "url,number,isCrossRepository,headRepositoryOwner",
+          "url,number,baseRefName,isCrossRepository,headRepositoryOwner",
         ]
       : [
           "mr",
@@ -608,8 +600,6 @@ async function existingRequest(
           prepared.repositoryUrl,
           "--source-branch",
           publication.branch,
-          "--target-branch",
-          prepared.base,
           "--output",
           "json",
         ],
@@ -620,10 +610,12 @@ async function existingRequest(
   if (!Array.isArray(listed.data))
     return { ok: false, reason: "The branch's open request was not read." };
   let foundStranger = false;
+  let elsewhere: string | undefined;
   for (const entry of listed.data) {
     if (!object(entry)) return { ok: false, reason: "The branch's open request was not read." };
     const url = entry.url ?? entry.web_url;
-    if (typeof url !== "string")
+    const into = entry.baseRefName ?? entry.target_branch;
+    if (typeof url !== "string" || typeof into !== "string")
       return { ok: false, reason: "The branch's open request was not read." };
     const request = parsedRequest(url, creates, prepared);
     if (!request) return { ok: false, reason: "The branch's open request was not read." };
@@ -653,8 +645,10 @@ async function existingRequest(
         continue;
       }
     }
-    return { ok: true, request };
+    if (into === prepared.base) return { ok: true, request };
+    elsewhere = `${nameOf(creates, request.requestNumber)} is open from ${publication.branch} into ${into}.`;
   }
+  if (elsewhere) return { ok: false, reason: elsewhere };
   if (foundStranger)
     return {
       ok: false,
@@ -780,12 +774,8 @@ export async function publishChanges(
   forgeCwd: string,
   githubConfirmation?: string,
   commit?: { message: string; identity: () => Promise<CommitIdentity | undefined> },
-  press: {
-    /** The request the pressed button updates; absent when it updates none. */
-    updates?: number | undefined;
-    /** Told of an open request the thread had not recorded, before anything is committed or pushed. */
-    found?: (request: ThreadRequest, head: string) => void;
-  } = {},
+  /** The request the pressed button updates; absent when it updates none. */
+  updates?: number,
 ): Promise<{
   publication: PublicationOutcome;
   request?: ThreadRequest;
@@ -847,19 +837,16 @@ export async function publishChanges(
       },
     };
   }
-  const pushedBefore = prepared.previousHead ?? observed.data;
-  if (pushedBefore) {
+  if (prepared.previousHead ?? observed.data) {
     const asked = await withOpenRequest(exec, prepared, forgeCwd);
     if (!asked.ok) return { publication: { outcome: "refused", reason: asked.reason } };
     prepared = asked.prepared;
     publication = prepared.publication;
-    const { request } = prepared;
-    if (request && request.url !== recorded.request?.url) press.found?.(request, pushedBefore);
-    if (press.updates !== undefined && request?.requestNumber !== press.updates)
+    if (updates !== undefined && prepared.request?.requestNumber !== updates)
       return {
         publication: {
           outcome: "refused",
-          reason: `${prepared.creates === "merge-request" ? "MR !" : "PR #"}${press.updates} is no longer open from ${publication.branch} into ${prepared.base}.`,
+          reason: `${nameOf(prepared.creates, updates)} is no longer open from ${publication.branch} into ${prepared.base}.`,
         },
       };
   }
@@ -919,7 +906,7 @@ export async function publishChanges(
     };
   if (publication.opens === "none") {
     const updated =
-      prepared.request && (prepared.creates || press.updates !== undefined)
+      prepared.request && (prepared.creates || updates !== undefined)
         ? { request: prepared.request }
         : {};
     return {

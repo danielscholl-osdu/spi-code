@@ -173,8 +173,6 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     remote: z.enum(["origin", "operator-fork"]).optional(),
     /** This push opened the request; absent when it only updated one. */
     opened: z.literal(true).optional(),
-    /** Nothing was pushed: the forge had this request open for the branch. */
-    found: z.literal(true).optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.renamed"), title: threadTitle }),
   z.strictObject({ ...event, type: z.literal("thread.access-changed"), accessMode }),

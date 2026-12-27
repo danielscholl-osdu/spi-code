@@ -135,7 +135,7 @@ describe("the rail", () => {
 
   it("keeps an opened request pending and blue until a sweep reads it, and never green", () => {
     const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
-    const opened = { type: "thread.pushed", opened: true } as never;
+    const opened = { type: "thread.pushed", opened: true, request: pr(127) } as never;
     const journey = { writes: [], push: opened, opened };
     const changes = read(undefined, PUSHED, false);
     const last = (requestState?: "draft" | "open" | "finished") =>
@@ -150,6 +150,10 @@ describe("the rail", () => {
       sub: "Into main · open at the last sweep",
     });
     expect(last("finished")).toMatchObject({ tone: "off", value: "PR #127" });
+    const replaced = facts({ thread: { ...thread, request: pr(128) }, journey, changes });
+    expect(threadStations(replaced).at(-1)?.value).toBe("PR #128");
+    expect(changesBar(replaced)?.request?.words).toBe("PR #128");
+    expect(changesBar({ ...replaced, thread })?.request?.words).toBe("PR #127 · Draft");
   });
 
   it.each([
@@ -171,13 +175,19 @@ describe("the rail", () => {
     );
   });
 
-  it("credits the sweep with a finished request only when the host did not read it", () => {
-    const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
-    const last = (publication?: PlaceFacts["publication"]) =>
-      threadStations(facts({ thread, requestState: "finished", publication })).at(-1)?.sub;
-    expect(last()).toBe("Into main · merged or closed at the last sweep");
-    expect(last(ready)).toBe("Into main · merged or closed");
-  });
+  it.each([
+    ["finished", "merged or closed", ready],
+    ["open", "open", { ...ready, opens: "none", request: pr(127) }],
+  ] as const)(
+    "credits the sweep with a request that is %s only when the host did not read it",
+    (requestState, words, publication) => {
+      const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
+      const last = (publication?: PlaceFacts["publication"]) =>
+        threadStations(facts({ thread, requestState, publication })).at(-1)?.sub;
+      expect(last()).toBe(`Into main · ${words} at the last sweep`);
+      expect(last(publication)).toBe(`Into main · ${words}`);
+    },
+  );
 
   it("goes amber on the branch when a changed file's owner is not where the work lands", () => {
     const changes = read([file("a"), file("core/B.java", "fork")]);
