@@ -624,6 +624,69 @@ describe("call shapes", () => {
     expect(callTargets(cmd, args)).toBeUndefined();
   });
 
+  // The three reads core names a tag in: raw in a path, encoded in a path, and in a document.
+  const readsOf = (tag: string) => {
+    const expression = JSON.stringify(`${tag}:pom.xml`);
+    const document = `{ ${BUDGET} repository(owner: "acme", name: "widgets") { p0: object(expression: ${expression}) { ... on Blob { text } } } }`;
+    return [
+      ["api", `repos/acme/widgets/git/ref/tags/${tag}`, "--jq", jqOf("tag ref")],
+      [
+        "api",
+        `repos/acme/widgets/git/trees/${encodeURIComponent(tag)}?recursive=1`,
+        "--jq",
+        jqOf("tree"),
+      ],
+      ["api", "graphql", "-f", `query=${document}`],
+    ].map((args) => callTargets("gh", args) !== undefined);
+  };
+  test.each([
+    "v1.0.0",
+    "release/v1.0.0",
+    "v1.0.0+build.2",
+    "a/b/c@1",
+    "v1(2)!",
+    "größe-1",
+    'v"1',
+    "v{1}",
+    "v1&x=2",
+  ])("reads the valid tag %s", (tag) => {
+    expect(readsOf(tag)).toEqual([true, true, true]);
+  });
+  test.each([
+    "..",
+    "a..b",
+    "a/../b",
+    "a/./b",
+    ".a",
+    "a/.b",
+    "a//b",
+    "/a",
+    "a/",
+    "a.",
+    "a.lock",
+    "a.lock/b",
+    "a@{1}",
+    "a b",
+    "a\tb",
+    "a?per_page=1",
+    "a#b",
+    "%2e%2e/a",
+    "a~1",
+    "a^1",
+    "a:b",
+    "a*",
+    "a[1]",
+    "a\\b",
+    "{owner}/a",
+  ])("refuses the tag %j in a path and a document", (tag) => {
+    const [path, , document] = readsOf(tag);
+    expect([path, document]).toEqual([false, false]);
+  });
+  test.each(["..", "a%2F..%2Fb", "%2E%2E", "a?b", "a/b"])("refuses the tree of %s", (ref) => {
+    const path = `repos/acme/widgets/git/trees/${ref}?recursive=1`;
+    expect(callTargets("gh", ["api", path, "--jq", jqOf("tree")])).toBeUndefined();
+  });
+
   const local = join(import.meta.dirname, "..", "fixtures", "exec", "local");
   const recorded = existsSync(local)
     ? readdirSync(local)

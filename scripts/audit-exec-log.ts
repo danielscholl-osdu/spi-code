@@ -169,6 +169,16 @@ export const HOST_VARIABLES = [
 const NAME = "[A-Za-z0-9_.-]+";
 const ENCODED = "[A-Za-z0-9_.%-]+";
 const REF = "[A-Za-z0-9_.%-]+";
+// A tag as git allows one (git-check-ref-format), less what gh or the URL would not send as it is
+// written: "#", "%" and gh's own {owner}, {repo} and {branch}.
+const tag = (quote: string) => {
+  const char = `(?!\\.\\.|@\\{|\\{(?:owner|repo|branch)\\})(?:${quote}|[^"\\x00-\\x20\\x7f~^:?*[\\\\/#%])`;
+  const part = `(?!\\.)(?:${char})+(?<!\\.lock)`;
+  return `${part}(?:/${part})*(?<!\\.)`;
+};
+const TAG = tag('"');
+/** The same tag through encodeURIComponent. */
+const ENCODED_TAG = "(?!\\.)(?:(?!\\.\\.|%2[Ee])(?:[\\w.!'()~-]|%[0-9A-F]{2}))+";
 const SHA = "[0-9a-f]{7,40}";
 const N = "\\d+";
 const REPO = `repos/(?<owner>${NAME})/(?<repo>${NAME})/`;
@@ -437,7 +447,7 @@ export const REST_SHAPES: readonly RestShape[] = [
     "tree",
     "gh",
     "rest",
-    `${REPO}git/trees/${REF}\\?recursive=1`,
+    `${REPO}git/trees/${ENCODED_TAG}\\?recursive=1`,
     "{paths: [.tree[].path], truncated: .truncated}",
   ),
   shape(
@@ -448,7 +458,7 @@ export const REST_SHAPES: readonly RestShape[] = [
     "{truncated: (.truncated // false), paths: [.tree[]? | .path]}",
   ),
   shape("proof tree", "gh", "rest", `${REPO}git/trees/${SHA}\\?recursive=1`),
-  shape("tag ref", "gh", "rest", `${REPO}git/ref/tags/${REF}`, TAG_JQ),
+  shape("tag ref", "gh", "rest", `${REPO}git/ref/tags/${TAG}`, TAG_JQ),
   shape("tag object", "gh", "rest", `${REPO}git/tags/${SHA}`, TAG_JQ),
   shape(
     "tag refs",
@@ -574,7 +584,7 @@ export const FIXED_SHAPES: readonly { cmd: string; args: readonly string[]; id: 
 const STR = String.raw`"(?:[^"\\]|\\.)*"`;
 const OWNER = `"(?<owner>${NAME})"`;
 const REPO_NAME = `"(?<repo>${NAME})"`;
-const EXPRESSION = String.raw`"[\w.+-]+:[\w./+-]+"`;
+const EXPRESSION = String.raw`"${tag('\\\\"')}:[\w./+-]+"`;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A block template: literal canonical text, with raw regex in its interpolations. */

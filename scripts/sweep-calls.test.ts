@@ -40,6 +40,9 @@ const base64 = (text: string) => ({
   content: Buffer.from(text).toString("base64"),
 });
 
+/** A tag git allows that a path and a document must each hold as it is. */
+const TAG = "release/v1.0.0+build.2";
+
 /** The functions no sweep runs: a rollout's reads, and what the host asks of an open page. */
 const NOT_SWEPT = [
   "collect/filters.ts readTree",
@@ -184,8 +187,8 @@ const ANSWERS: [RegExp, unknown][] = [
   [/\/pulls\/4$/, { changed: 1, additions: 1, deletions: 0, sha: sha("a") }],
   [/\/pulls\/3\/commits/, '"a change"'],
   [/\/pulls\/\d+$/, { state: "open", sha: sha("f"), body: "" }],
-  [/\/releases\?/, JSON.stringify({ tag: "v1.0.0", at: AT, body: "" })],
-  [/matching-refs/, JSON.stringify({ tag: "v1.0.0", sha: sha("a") })],
+  [/\/releases\?/, JSON.stringify({ tag: TAG, at: AT, body: "" })],
+  [/matching-refs/, JSON.stringify({ tag: TAG, sha: sha("a") })],
   [/git\/trees/, { paths: [], truncated: false }],
   [/git\/blobs/, base64("<project/>")],
   [
@@ -198,7 +201,7 @@ const ANSWERS: [RegExp, unknown][] = [
     { commits: [{ id: sha("b"), title: "a change", created_at: AT, web_url: "u" }] },
   ],
   [/repository\/files/, base64("<project/>")],
-  [/repository\/tags/, [{ name: "v1.0.0" }]],
+  [/repository\/tags/, [{ name: TAG }]],
   [/merge_requests\?/, [mergeRequest]],
   [/\/diffs\?/, [{ old_path: "pom.xml", new_path: "pom.xml", collapsed: true }]],
   [/\/changes\?/, { sha: sha("b"), changes: [] }],
@@ -206,15 +209,27 @@ const ANSWERS: [RegExp, unknown][] = [
   [/alerts\?/, ""],
 ];
 
-const checked = (cmd: string, args: string[]) => {
-  reached();
-  const call = classify(cmd, args);
-  if ("refused" in call) refused.add(`${call.refused}: ${call.detail}`);
+/** Classifies every call before a stand-in answers it: each one core is given goes through this. */
+const checked = (answers: Exec, into = refused): Exec => {
+  const check = (cmd: string, args: string[]) => {
+    reached();
+    const call = classify(cmd, args);
+    if ("refused" in call) into.add(`${call.refused}: ${call.detail}`);
+  };
+  return {
+    runText: (cmd, args, options) => {
+      check(cmd, args);
+      return answers.runText(cmd, args, options);
+    },
+    runJSON: (cmd, args, options) => {
+      check(cmd, args);
+      return answers.runJSON(cmd, args, options);
+    },
+  };
 };
 
-const exec = new RecordingExec(
+const recording = new RecordingExec(
   async (cmd, args) => {
-    checked(cmd, args);
     const asked = args.find((arg) => /^(?:query=|repos\/|projects\/|groups\/)/.test(arg)) ?? "";
     const answer = ANSWERS.find(([pattern]) => pattern.test(asked))?.[1];
     const github = cmd === "gh" && asked.startsWith("query=");
@@ -226,6 +241,7 @@ const exec = new RecordingExec(
   },
   () => {},
 );
+const exec = checked(recording);
 
 beforeAll(() => {
   for (const [of, names] of [
@@ -261,7 +277,7 @@ async function template() {
   const fork = required(repos[REPO]);
   const pr = required(fork.prs[0]);
   pr.headSha = sha("f");
-  fork.release = { tag: "v1.0.0", at: AT, url: "u" };
+  fork.release = { tag: TAG, at: AT, url: "u" };
   fork.pastPrs = [
     {
       number: 1,
@@ -283,14 +299,9 @@ async function template() {
     date: AT,
     url: "u",
   });
-  const gh = new Gh({
-    ...live,
-    runText: (cmd, args, options) => {
-      checked(cmd, args);
-      return live.runText(cmd, args, options);
-    },
+  const answering: Exec = {
+    runText: (cmd, args, options) => live.runText(cmd, args, options),
     runJSON: async <T>(cmd: string, args: string[], options?: object) => {
-      checked(cmd, args);
       const path = args[1] ?? "";
       const own = path.startsWith(`repos/${REPO}/`);
       const answers: [boolean, unknown][] = [
@@ -334,8 +345,8 @@ async function template() {
         ? { ok: true as const, data: answer[1] as T }
         : live.runJSON<T>(cmd, args, options);
     },
-  });
-  await readTemplate(contextAt(NOW), gh, repos);
+  };
+  await readTemplate(contextAt(NOW), new Gh(checked(answering)), repos);
 }
 
 /** The proof that a later push repaired a red template merge, from the capture of one. */
@@ -366,14 +377,14 @@ async function mainRepair() {
     [/\.template-sync-commit/, repair.marker],
     [/\/commits\/main/, repair.head],
   ];
-  const gh = new Gh({
-    runJSON: async <T>(cmd: string, args: string[]) => {
-      checked(cmd, args);
+  const answering: Exec = {
+    runJSON: async <T>(_cmd: string, args: string[]) => {
       const data = answers.find(([pattern]) => pattern.test(args[1] ?? ""))?.[1];
       return { ok: true as const, data: data as T };
     },
     runText: async () => ({ ok: false as const, error: "no text read", code: 1 }),
-  });
+  };
+  const gh = new Gh(checked(answering));
   const ctx = contextAt(new Date("2026-10-20T21:02:00Z"));
   const listed = await readForkRuns(gh, ctx);
   const read = await readMainRepair(
@@ -433,3 +444,16 @@ test("every read core's sweep sends is on the allowlist", async () => {
   expect([...refused]).toEqual([]);
   expect(sweptSites().filter((site) => !sites.has(site))).toEqual([]);
 });
+
+test.each(["runText", "runJSON"] as const)(
+  "a stand-in's %s refuses an unlisted read",
+  async (run) => {
+    const into = new Set<string>();
+    const answers = {
+      runText: async () => ({ ok: true, data: "" }),
+      runJSON: async () => ({ ok: true, data: {} }),
+    } as unknown as Exec;
+    await checked(answers, into)[run]("gh", ["api", "repos/acme/widgets/hooks"]);
+    expect([...into]).toEqual(["unrecognized command: gh api repos/acme/widgets/hooks"]);
+  },
+);
