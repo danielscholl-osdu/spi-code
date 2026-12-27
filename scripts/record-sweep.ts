@@ -15,8 +15,9 @@
  * issues are open to everyone; one that does not aborts the recording before anything is
  * written. Every repository, project and group a recorded call targets, and every project a
  * group read returned an item of, then has its visibility checked now, and the audit runs last.
- * Output goes to fixtures/exec/local/sweep-<date>/, which git ignores until D2 is decided; an
- * output directory that already holds anything is refused, never cleared.
+ * A recording is private, whatever the audit says (see PRIVATE): it goes to
+ * fixtures/exec/local/sweep-<date>/, which git ignores. An output directory that already holds
+ * anything is refused, never cleared.
  */
 import { execFileSync } from "node:child_process";
 import {
@@ -47,6 +48,7 @@ import { type CoreContext, createContext } from "../packages/core/src/context.js
 import type { ExecOptions, ExecOutput, ExecRunner } from "../packages/core/src/exec/port.js";
 import type { ExecLogEntry } from "../packages/core/src/exec/recording.js";
 import { RecordingExec } from "../packages/core/src/exec/recording.js";
+import { redact } from "../packages/core/src/exec/redact.js";
 import { AREAS, type Facts } from "../packages/core/src/facts.js";
 import { createSweeper } from "../packages/core/src/sweep/areas.js";
 import { HostExec } from "../packages/host/src/exec/host-exec.js";
@@ -59,6 +61,7 @@ import {
   groupItems,
   LOG_FILE,
   NOT_PUBLIC,
+  PRIVATE,
   type References,
   report,
   scrubEmails,
@@ -76,6 +79,7 @@ const GITLAB = "community.opengroup.org";
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 export interface SweepMeta {
+  notice: string;
   recordedAt: string;
   bun: string;
   entries: number;
@@ -129,10 +133,24 @@ const UNMANAGED = new Set([
 /** The environment the recorder started with, proxies included: what gh and glab run with. */
 const inherited: NodeJS.ProcessEnv = { ...process.env };
 
+/** Leaves out every debug switch, since a debug log prints request headers: gh reads GH_DEBUG and
+ * DEBUG, glab DEBUG, GLAB_DEBUG and GLAB_DEBUG_HTTP, and Go's HTTP client in both reads GODEBUG.
+ * GLAB_DEBUG=false also overrides `debug` in glab's config file. */
 export function managedEnv(env: NodeJS.ProcessEnv = inherited): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(([name]) => !UNMANAGED.has(name.toUpperCase())),
+  const kept = Object.entries(env).filter(
+    ([name]) => !UNMANAGED.has(name.toUpperCase()) && !/DEBUG/i.test(name),
   );
+  return { ...Object.fromEntries(kept), GLAB_DEBUG: "false" };
+}
+
+/** Runs gh and glab signed in, as the managed sweep does. */
+export function signedInRunner(appData: string, env: NodeJS.ProcessEnv = inherited): ExecRunner {
+  return new HostExec({
+    appData,
+    capturedPath: env.PATH ?? "",
+    env: managedEnv(env),
+    installer: { binDir: async () => undefined },
+  }).run;
 }
 
 function githubVisibility(name: string): Visibility {
@@ -514,11 +532,6 @@ async function publicFleet(check: CheckVisibility): Promise<{
   return { services: KNOWN_SERVICES.filter((s) => !s.repo || seen[s.repo] === "public"), excluded };
 }
 
-const STATUS_LINE = /^HTTP\/[\d.]+ \d{3}\b/;
-const SCOPES_LINE = /^x-oauth-scopes:/i;
-/** A line without its colors and the mark gh's and glab's debug logs put before a header. */
-const headerText = (line: string) => stripVTControlCharacters(line).replace(/^[<>] ?/, "");
-
 /** `gh api --include` prints every response header, once for each page it reads. Keeps the two
  * lines the sign-in check reads, the status and the scopes, of every header block, and the
  * bodies; without a whole header block first, nothing. */
@@ -528,8 +541,8 @@ function signinHeaders(stdout: string): string {
   let kept = "";
   for (const line of stdout.split(/(?<=\n)/)) {
     if (headers) {
-      headers = line.trim() !== "";
-      if (!headers || SCOPES_LINE.test(headerText(line))) kept += line;
+      headers = !/^\r?\n$/.test(line);
+      if (!headers || /^x-oauth-scopes:/i.test(stripVTControlCharacters(line))) kept += line;
       continue;
     }
     // A page's headers can follow the last page's body on its line; JSON text would close a quote.
@@ -537,23 +550,6 @@ function signinHeaders(stdout: string): string {
     kept += line;
   }
   return kept;
-}
-
-/** GH_DEBUG or DEBUG=api has a CLI log its requests on stderr, headers and bodies included. Such
- * text keeps only each answer's status and scopes and the CLI's own error lines. */
-function withoutHttpLog(text: string): string {
-  const lines = text.split(/(?<=\n)/);
-  const logged = lines.some((line) => {
-    const plain = stripVTControlCharacters(line);
-    return /^[<>] /.test(plain) || STATUS_LINE.test(plain);
-  });
-  if (!logged) return text;
-  return lines
-    .filter((line) => {
-      const plain = headerText(line);
-      return STATUS_LINE.test(plain) || SCOPES_LINE.test(plain) || /^(?:gh|glab): /.test(plain);
-    })
-    .join("");
 }
 
 /** `gh api user` answers with the operator's whole profile; the sweep reads the login alone. */
@@ -564,6 +560,37 @@ function loginOnly(stdout: string): string {
   } catch {
     return "";
   }
+}
+
+/** Cleans each answer once, so core and the log are given the same text. It passes no onOutput on:
+ * streamed text would reach core as it came. */
+function cleaned(
+  runner: ExecRunner,
+  secrets: Record<string, string>,
+  scrubbed: { emails: Set<ExecOutput>; jwts: Set<ExecOutput> },
+): ExecRunner {
+  return async (cmd, args, { onOutput: _streamed, ...opts }) => {
+    const output = await runner(cmd, args, opts);
+    const only = args.includes("--include")
+      ? signinHeaders
+      : args.join(" ") === "api user"
+        ? loginOnly
+        : String;
+    const clean = (text: string) => {
+      const safe = redact(text, secrets);
+      const emails = scrubEmails(safe);
+      const jwts = scrubJwts(emails);
+      if (emails !== safe) scrubbed.emails.add(output);
+      if (jwts !== emails) scrubbed.jwts.add(output);
+      return jwts;
+    };
+    return {
+      ...output,
+      stdout: clean(only(output.stdout)),
+      stderr: clean(output.stderr),
+      ...(output.error === undefined ? {} : { error: clean(output.error) }),
+    };
+  };
 }
 
 /** Makes the output directory, refusing one that already holds anything: a recording never
@@ -583,7 +610,7 @@ export interface RecordOptions {
   get?: Get;
   check: CheckVisibility;
   now: Date;
-  /** Values RecordingExec redacts beyond core's own patterns. */
+  /** Values redacted beyond core's own patterns. */
   secrets: Record<string, string>;
   bun: string;
 }
@@ -601,7 +628,7 @@ export async function recordSweep(options: RecordOptions): Promise<{
   prepareOut(out);
   const clock = { now: () => now };
   const lines: string[] = [];
-  const counts = { emails: 0, jwts: 0 };
+  const scrubbed = { emails: new Set<ExecOutput>(), jwts: new Set<ExecOutput>() };
   const refused: Record<string, number> = {};
   const check = onceEach(options.check);
   const { services, excluded } = await publicFleet(check);
@@ -614,22 +641,8 @@ export async function recordSweep(options: RecordOptions): Promise<{
     aborted ??= reason;
   });
   const exec = new RecordingExec(
-    fence(runner, check, refused),
-    (jsonl) => {
-      const entry = JSON.parse(jsonl) as ExecLogEntry;
-      if (entry.cmd === "gh" && entry.args.includes("--include"))
-        entry.stdout = signinHeaders(entry.stdout);
-      if (entry.cmd === "gh" && entry.args.join(" ") === "api user")
-        entry.stdout = loginOnly(entry.stdout);
-      entry.stderr = withoutHttpLog(entry.stderr);
-      if (entry.error !== undefined) entry.error = withoutHttpLog(entry.error);
-      const line = JSON.stringify(entry);
-      const emails = scrubEmails(line);
-      if (emails !== line) counts.emails++;
-      const jwts = scrubJwts(emails);
-      if (jwts !== emails) counts.jwts++;
-      lines.push(`${jwts}\n`);
-    },
+    cleaned(fence(runner, check, refused), options.secrets, scrubbed),
+    (line) => void lines.push(line),
     options.secrets,
   );
   const ctx = createContext({ clock, fleet: fleetOf(services, STACK_REPO, coreLib) });
@@ -649,11 +662,12 @@ export async function recordSweep(options: RecordOptions): Promise<{
   writeJson(join(out, "core-facts.json"), sweeper.facts);
   const entries = lines.map((line) => JSON.parse(line) as ExecLogEntry);
   const meta: SweepMeta = {
+    notice: PRIVATE,
     recordedAt: now.toISOString(),
     bun: options.bun,
     entries: entries.length,
-    emailsScrubbed: counts.emails,
-    jwtsScrubbed: counts.jwts,
+    emailsScrubbed: scrubbed.emails.size,
+    jwtsScrubbed: scrubbed.jwts.size,
     failures: entries.filter((e) => e.error !== undefined || e.exit !== 0).length,
     fleetFiles: { services: SERVICES_FILE },
     coreLib,
@@ -668,15 +682,9 @@ async function record(out: string): Promise<void> {
   const now = new Date(Math.floor(Date.now() / 1000) * 1000);
   const appData = mkdtempSync(join(tmpdir(), "spi-code-record-"));
   try {
-    const host = {
-      appData,
-      capturedPath: inherited.PATH ?? "",
-      env: inherited,
-      installer: { binDir: async () => undefined },
-    };
     const { meta, facts } = await recordSweep({
       out,
-      runner: new HostExec(host).run,
+      runner: signedInRunner(appData),
       check: liveVisibility,
       now,
       secrets: tokens(),

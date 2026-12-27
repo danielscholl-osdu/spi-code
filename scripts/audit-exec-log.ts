@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-/** Audit a recorded exec log before it may leave this machine:
+/** Audit a recorded exec log for credentials, email addresses and reads it should not hold:
  *   bun scripts/audit-exec-log.ts <sweep directory>
+ * A recording is private, and a clean audit does not change that (see PRIVATE).
  * The directory holds exec.jsonl and the visibility.json written at record time. Every
  * recorded call, a fenced one included, must match the allowlist of shapes the sweep issues
  * (REST_SHAPES, FIXED_SHAPES, GRAPHQL_BLOCKS with FRAGMENT_HASHES) on the host the sweep uses,
@@ -28,6 +29,10 @@ export const LOG_FILE = "exec.jsonl";
 export const VISIBILITY_FILE = "visibility.json";
 export const EMAIL_MARK = "<email>";
 export const JWT_MARK = "<jwt>";
+/** What meta.json and every audit report say of a recording. */
+export const PRIVATE =
+  "This recording is private, even when the audit passes: it holds security alerts, code scanning " +
+  "alerts, Actions variables and team membership. Do not commit or share it.";
 // The recorder refuses, without running it, any call that names a repository that is not public.
 export const FENCE_MARK = "spi-code record fence:";
 
@@ -80,17 +85,22 @@ export const CREDENTIAL_ASSIGNMENT = {
   pattern: new RegExp(`${CREDENTIAL_KEY}${ASSIGN}(?!<redacted>)(?!${CLI_MASK})${VALUE}`, "m"),
 };
 
-/** Files derived only from reads the audit passed: their text is public repository content. */
+/** Files derived only from recorded reads; strictFacts says which of their text is public. */
 export const FACTS_FILES: ReadonlySet<string> = new Set(["core-facts.json"]);
 
 // An address starts where a local part can; git@<forge> is a clone address, not a person's.
 const EMAIL =
   /(?<![A-Za-z0-9._%+-])(?!git@(?:github\.com|community\.opengroup\.org)\b)[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 
-/** Replaces email addresses, keeping any JSON escape the match would otherwise cut. */
+// A JSON field named for an email, and its value: a local part can be quoted, or hold a space.
+const EMAIL_FIELD = /("[^"\\]*email[^"\\]*"\s*:\s*)"((?:[^"\\]|\\.)+)"/gi;
+
+/** Replaces the value of every email field, and email addresses anywhere, keeping any JSON escape
+ * the match would otherwise cut. */
 export function scrubEmails(text: string): string {
-  return text.replace(EMAIL, (match, offset: number) => {
-    if (text[offset - 1] !== "\\") return EMAIL_MARK;
+  const named = text.replace(EMAIL_FIELD, `$1"${EMAIL_MARK}"`);
+  return named.replace(EMAIL, (match, offset: number) => {
+    if (named[offset - 1] !== "\\") return EMAIL_MARK;
     const kept = /^u[0-9A-Fa-f]{4}/.exec(match)?.[0] ?? match[0] ?? "";
     return `${kept}${EMAIL_MARK}`;
   });
@@ -1251,7 +1261,10 @@ function scan(where: string, text: string, findings: string[], strictText = text
   }
   if (strictText && readings(strictText).some((each) => CREDENTIAL_ASSIGNMENT.pattern.test(each)))
     findings.push(`${where}: ${CREDENTIAL_ASSIGNMENT.name}`);
-  const emails = new Set(texts.flatMap((each) => each.match(EMAIL) ?? []));
+  const emails = new Set([
+    ...texts.flatMap((each) => each.match(EMAIL) ?? []),
+    ...[...text.matchAll(EMAIL_FIELD)].map(([, , value]) => value).filter((v) => v !== EMAIL_MARK),
+  ]);
   if (emails.size) findings.push(`${where}: email address (${emails.size})`);
 }
 
@@ -1500,6 +1513,7 @@ export function report(directory: string, result: AuditResult): string {
       `${result.references.gitlabGroups} GitLab groups`,
     ...result.findings.map((finding) => `  finding: ${finding}`),
     result.findings.length ? `audit: FAIL (${result.findings.length} findings)` : "audit: pass",
+    PRIVATE,
   ].join("\n");
 }
 

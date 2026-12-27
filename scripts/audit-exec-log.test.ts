@@ -33,12 +33,14 @@ import {
   fenceMessage,
   JWT_MARK,
   NOT_PUBLIC,
+  PRIVATE,
   REST_SHAPES,
+  report,
   scrubEmails,
   scrubJwts,
   sweepReferences,
 } from "./audit-exec-log.js";
-import { managedEnv, prepareOut } from "./record-sweep.js";
+import { managedEnv, prepareOut, signedInRunner } from "./record-sweep.js";
 
 const AUDIT = join(import.meta.dirname, "..", "fixtures", "exec", "audit");
 const temps: string[] = [];
@@ -80,6 +82,12 @@ describe("audit-exec-log", () => {
     const result = auditSweep(join(AUDIT, "clean"));
     expect(result.findings).toEqual([]);
     expect(result.references).toEqual({ github: 2, gitlab: 1, gitlabGroups: 0 });
+    const said = report("clean", result);
+    expect(said).toContain("audit: pass");
+    expect(said.endsWith(PRIVATE)).toBe(true);
+    expect(PRIVATE).toMatch(
+      /private.*security alerts, code scanning alerts, Actions variables and team membership.*not commit/,
+    );
   });
 
   test("reads the clean log's file-content responses as envelopes", () => {
@@ -139,6 +147,28 @@ describe("audit-exec-log", () => {
     expect(scrubEmails("git@github.com:acme/vault.git by jane@example.com")).toBe(
       "git@github.com:acme/vault.git by <email>",
     );
+  });
+
+  test.each([
+    ["a quoted local part", "email", '"jane doe"@example.com'],
+    ["a host without a dot", "author_email", "jane@localhost"],
+    ["an ordinary address", "publicEmail", "jane@example.com"],
+  ])("finds and scrubs an email field by its key: %s", (_case, key, address) => {
+    const stdout = JSON.stringify([{ commit: { author: { [key]: address, name: "J" } } }], null, 2);
+    const scrubbed = scrubEmails(stdout);
+    expect(JSON.parse(scrubbed)).toEqual([{ commit: { author: { [key]: "<email>", name: "J" } } }]);
+    const found = (text: string) => {
+      const dir = copyOfClean();
+      const args = ["api", "repos/acme/widgets/commits/main?per_page=1", "--jq", "{sha}"];
+      append(dir, { cmd: "gh", args, ...ok, stdout: text });
+      writeFileSync(join(dir, "core-facts.json"), text);
+      return auditSweep(dir).findings;
+    };
+    expect(found(scrubbed)).toEqual([]);
+    expect(found(stdout)).toEqual([
+      "exec.jsonl:8 stdout: email address (1)",
+      "core-facts.json: email address (1)",
+    ]);
   });
 
   test("passes a call fenced on a private repository, which read nothing of it", () => {
@@ -1304,9 +1334,28 @@ describe("allowlist", () => {
     expect(planted("gh", ["api", ...PULL])).toEqual([]);
   });
 
-  test("runs visibility checks against the canonical host, without routing variables", () => {
-    const env = managedEnv({ GH_HOST: "evil", gitlab_host: "evil", GH_TOKEN: "t", PATH: "/bin" });
-    expect(env).toEqual({ PATH: "/bin" });
+  test("runs gh and glab against the canonical host with every debug log off", async () => {
+    const debug = {
+      GH_DEBUG: "api",
+      DEBUG: "1",
+      glab_debug: "true",
+      GLAB_DEBUG: "true",
+      GLAB_DEBUG_HTTP: "true",
+      GODEBUG: "http2debug=2",
+    };
+    const routed = { GH_HOST: "evil", gitlab_host: "evil", GH_TOKEN: "t" };
+    expect(managedEnv({ ...debug, ...routed, PATH: "/bin" })).toEqual({
+      PATH: "/bin",
+      GLAB_DEBUG: "false",
+    });
+
+    const appData = mkdtempSync(join(tmpdir(), "spicode-run-"));
+    temps.push(appData);
+    const run = signedInRunner(appData, { ...process.env, ...debug, ...routed });
+    const print = "console.log(JSON.stringify(process.env))";
+    const env = JSON.parse((await run(process.execPath, ["-e", print], {})).stdout);
+    const names = Object.keys(env).filter((name) => /debug|^(?:gh|gitlab)_host$/i.test(name));
+    expect(names.map((name) => [name, env[name]])).toEqual([["GLAB_DEBUG", "false"]]);
   });
 });
 
