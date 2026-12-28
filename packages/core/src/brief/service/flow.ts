@@ -27,7 +27,7 @@ const STANDS_ON = Object.freeze({
 
 /** What a cell's triangle says was not read: what it stands on, and what its held members were kept from. */
 function unreadText(input: ViewInput, id: keyof typeof STANDS_ON, members: readonly ForkMember[]): string {
-  return gapOf(input, id, members) ?? `part of ${input.fork}`;
+  return gapOf(input, id, members) ?? (input.evidence.off ? `${input.fork}'s pull requests` : `part of ${input.fork}`);
 }
 
 /** What a part of the fork stands on that was not read. */
@@ -92,8 +92,9 @@ function upstreamCell(input: ViewInput, station: Station, held: ForkMember | und
   if (station.notRead || station.state === "unread") return { value: "?", unread: true };
   if (station.state === "in-progress")
     return { value: "Running", tone: "work", sub: ageOf(activeRun(input, "sync")?.createdAt) };
-  if (upFork.behind === 0) return { value: "0 behind", tone: "ok", sub: next };
-  return { value: `${upFork.behind} behind`, ...(held && !held.held ? { tone: "warn" as const } : {}), sub: next };
+  const more = input.at.read.queue === "partial";
+  if (upFork.behind === 0 && !more) return { value: "0 behind", tone: "ok", sub: next };
+  return { value: `${upFork.behind}${more ? "+" : ""} behind`, ...(held && !held.held ? { tone: "warn" as const } : {}), sub: next };
 }
 
 function prCell(input: ViewInput, station: Station, held: ForkMember | undefined): Omit<ServiceCell, "id" | "target"> {
@@ -116,7 +117,7 @@ function prCell(input: ViewInput, station: Station, held: ForkMember | undefined
   if (station.state === "stopped") return { value: "Failing", tone: "bad", sub: open };
   if (!unread && station.state === "in-progress")
     return { value: "Running", tone: "work", sub: open.length ? open : ageOf(activeRun(input, station.id === "sync" ? "sync" : "cascade")?.createdAt) };
-  if (unread) return pr ? { value: "1+", sub: open } : { value: "?", unread: true };
+  if (unread || input.evidence.off) return pr ? { value: "1+", sub: open } : { value: "?", unread: true };
   if (pr) return { value: "1", spoken: " open", sub: open };
   return { value: "0", tone: "ok", spoken: " open", sub: merged((station.id === "sync" ? upFork.syncMerged : upFork.merged)?.at) };
 }
@@ -125,7 +126,7 @@ function doorCell(input: ViewInput, id: "template" | "release" | "dependabot" | 
   const { home } = input;
   const door = home.doors.find((entry) => entry.id === id);
   const { finished, pulls } = input.requests;
-  const exact = door?.count ?? (pulls.whole ? pulls.rows.filter(({ part }) => part === id).length : undefined);
+  const exact = input.evidence.off ? undefined : door?.count ?? (pulls.whole ? pulls.rows.filter(({ part }) => part === id).length : undefined);
   const count = exact ?? door?.prs.filter(({ url }) => !finished(url)).length ?? 0;
   const release = id === "release" ? home.releasePr : undefined;
   const partial = exact === undefined || (id === "release" && !release?.age && (release !== undefined || count > 0));
@@ -195,7 +196,8 @@ export function serviceFlow(
     const held = memberAt(id);
     const { sub, ...cell } = id === "main" ? mainCell(input, station, held)
       : id === "upstream" ? upstreamCell(input, station, held) : prCell(input, station, held);
-    const unread = station.notRead || station.state === "unread" || cell.unread || membersAt(id).some((entry) => entry.held);
+    const counted = input.evidence.off && (id === "sync" || id === "integration");
+    const unread = counted || station.notRead || station.state === "unread" || cell.unread || membersAt(id).some((entry) => entry.held);
     const quiet = cell.value === "0" && !cell.unread;
     const target = rowAt(id, station.row) ?? targets.get(`${id}:${cell.value}`) ??
       (quiet ? undefined : { kind: "tab" as const, id: cell.value === "Waiting" ? "upstream" as const : TABS[id] });
@@ -208,7 +210,7 @@ export function serviceFlow(
     const door = home.doors.find((entry) => entry.id === id);
     const at = id === "template" ? membersAt(id) : [];
     const cell = doorCell(input, id, id === "template" ? memberAt(id) : undefined);
-    const unread = door?.count == null || at.some(({ held }) => held) ||
+    const unread = input.evidence.off || door?.count == null || at.some(({ held }) => held) ||
       (id === "template" && !(input.evidence.template && input.evidence.approvals));
     const target = rowAt(id, door?.row) ?? targets.get(`${id}:${cell.value}`) ?? (cell.value === "0" ? undefined : { kind: "tab" as const, id: "pulls" as const });
     return {

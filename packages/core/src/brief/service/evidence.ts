@@ -11,7 +11,7 @@ import type { ItemKind, QueueItem } from "../../model/queue.js";
 import { templateReads } from "../../readings/engineering.js";
 import type { SweepReads } from "../../sweep/index.js";
 import type { UpstreamGap } from "@spi-code/contracts";
-import { diffRead, lastReads, missed, runsRead } from "../../upstream/source-read.js";
+import { deferred, diffRead, lastReads, missed, runsRead } from "../../upstream/source-read.js";
 import type { TodayMember } from "../lines.js";
 import { listReads, pastRead } from "../service-work.js";
 import { readOf } from "../read-of.js";
@@ -42,6 +42,7 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
   const alerts = alertLists(repo, facts, now, reads);
   const { lists, pulls, issues } = listReads(facts, reads, repo);
   const failed = (area: AreaName) => failedRead(reads, area, repo);
+  const off = deferred(reads.github);
   const past = !lists || pastRead(facts, lists);
   const open = lists?.pullRequests.data;
   const openRead = !!open && pulls.read && open.total === open.rows.length;
@@ -68,12 +69,12 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
   const covered = model.template.rows.find((row) => row.repo === repo)?.behind !== undefined;
   const page = {
     ...fork,
-    "pull requests": pullsStand || history || issuesOnly,
+    "pull requests": (pullsStand || history || issuesOnly) && !off,
     runs: runs === "read",
     "upstream radar": fork["upstream radar"] && !missed(reads.radar),
     "merged pull requests": sources.pulls || !history,
     template: fork.template && !compared.failed && !compared.cut && covered,
-    issues: (listed ? listed.total === listed.rows.length : issuesWhole) && issues.read,
+    issues: (listed ? listed.total === listed.rows.length : issuesWhole) && issues.read && !off,
   };
   const record = history ? "merged pull requests" : issuesOnly ? "issues" : "pull requests";
   const at = (area: "github" | "runs" | "upstream" | "template", ...names: string[]) =>
@@ -123,6 +124,8 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
     forksRead: Object.values(fork).every(Boolean),
     /** The open pull requests on the page are the ones the sweep read. */
     pulls: pullsStand,
+    /** GitHub was put off, so there may be more than the lists hold. */
+    off,
     /** The open list was read, whatever was not beside it. */
     openList: pulls.read,
     /** Its runs were read, whole or cut: the rows held are this sweep's. */

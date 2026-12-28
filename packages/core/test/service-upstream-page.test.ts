@@ -138,7 +138,7 @@ const read =
   };
 /** The sweep put the area off, beside the good records of its last read. */
 const putOff =
-  (area: "radar" | "upstream" | "runs"): Edit =>
+  (area: "github" | "radar" | "upstream" | "runs"): Edit =>
   ({ reads }) => {
     const record = { source: area, object: area, observedAt: NOW, completeness: complete };
     const failure = "Read deferred: insufficient budget";
@@ -921,6 +921,7 @@ describe("the sync PR and the queue", () => {
 test.each([
   ["radar", "upstream radar", "6 Nov", "partition", "radar:partition"],
   ["runs", "runs", "16 Nov", "search", "sync-run:search"],
+  ["github", "pull requests", "16 Nov", "search", "gate2:search"],
 ] as const)(
   "%s put off: Overview keeps its rows and marks the page",
   (area, gap, sweep, fork, id) => {
@@ -939,6 +940,105 @@ test.each([
     expect(after.gaps?.map(({ text }) => text)).toContain(gap);
   },
 );
+
+test.each([
+  [
+    "GitHub",
+    "github",
+    "search",
+    ["To review", "To approve", "0", "2", "Stopped"],
+    ["To review", "To approve", "?", "2+", "Stopped"],
+  ],
+  [
+    "GitHub",
+    "github",
+    "crs-catalog",
+    ["To review", "0", "0", "5", "9 behind"],
+    ["To review", "?", "?", "5+", "9 behind"],
+  ],
+  [
+    "upstream",
+    "upstream",
+    "crs-catalog",
+    ["To review", "0", "0", "5", "9 behind"],
+    ["To review", "0", "0", "5", "9+ behind"],
+  ],
+  [
+    "upstream",
+    "upstream",
+    "legal",
+    ["0", "Failing", "0", "0", "0 behind"],
+    ["0", "Failing", "0", "0", "0+ behind"],
+  ],
+] as const)(
+  "%s put off: the flow keeps its counts and drops its zeros",
+  (_, area, fork, was, is) => {
+    const flow = ({ cells }: ServiceView) => {
+      const of = (id: string) => cells.find((cell) => cell.id === id);
+      return ["sync", "integration", "template", "dependabot", "upstream"].map(
+        (id) => of(id)?.value,
+      );
+    };
+    const after = view("16 Nov", fork, putOff(area));
+    expect([flow(view("16 Nov", fork)), flow(after)]).toEqual([was, is]);
+    const marked = after.cells.filter(({ gap }) => gap === `${fork}'s pull requests`);
+    expect(marked.map(({ id }) => id)).toEqual(
+      area === "github"
+        ? ["sync", "integration", "template", "release", "dependabot", "other"]
+        : [],
+    );
+    for (const { value, tone } of after.cells)
+      if (/^(\?|0\+)/.test(value)) expect(tone).toBeUndefined();
+  },
+);
+
+test("GitHub put off: a queue with no open sync PR keeps its count", () => {
+  const none: Edit = ({ github }) => {
+    github.prs = github.prs.filter(({ base }) => base !== "fork_upstream");
+    github.openPrs = github.prs.length;
+  };
+  const queued = (...edits: Edit[]) =>
+    view("16 Nov", "crs-catalog", none, ...edits).sync?.chip.queued;
+  expect(queued()).toEqual({ n: 9, atLeast: false });
+  expect(queued(putOff("github"))).toEqual(queued());
+});
+
+test("GitHub put off: the tabs count what they hold with + and drop their window", () => {
+  const said = ({ work, sync }: ServiceView) => ({
+    open: work?.chip.open,
+    todo: sync?.chip.todo,
+    windows: [work, sync].flatMap((page) =>
+      (page?.sections ?? []).flatMap(({ id, window, gap }) =>
+        id === "history" || id === "synced" ? [[id, window, gap]] : [],
+      ),
+    ),
+    rows: [work, sync].map((page) =>
+      page?.sections.flatMap(({ rows }) => rows.map((row) => row.link?.url ?? row.part)),
+    ),
+    ranges: sync?.sections.find(({ id }) => id === "synced")?.rows.map(({ what }) => what),
+  });
+  const before = said(view("16 Nov", "search", lists(), older()));
+  const page = view("16 Nov", "search", lists(), older(), putOff("github"));
+  const after = said(page);
+  expect(page.gaps?.map(({ text }) => text)).toEqual(
+    expect.arrayContaining(["pull requests", "issues"]),
+  );
+  expect(before.ranges).toContain("3 commits");
+  expect(before.windows).toEqual([
+    ["history", "14d", undefined],
+    ["synced", "14d", undefined],
+  ]);
+  expect(after).toEqual({
+    open: { ...before.open, atLeast: true },
+    todo: { ...before.todo, atLeast: true },
+    windows: [
+      ["history", undefined, "search's merged pull requests and closed issues"],
+      ["synced", undefined, "search's merged pull requests"],
+    ],
+    rows: before.rows,
+    ranges: before.ranges,
+  });
+});
 
 describe("a gate red on the environment alone", () => {
   test.each<[what: string, fork: string, edits: Edit[], blocked: string, rows: string[]]>([

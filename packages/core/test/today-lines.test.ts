@@ -1122,6 +1122,13 @@ describe("Today's situation lines", () => {
     });
     const model = sweep1116Model(facts);
     const items = sweep1116Items(model);
+    const own = todayLines(model, items, now, context, { facts }).find(({ rollout }) => rollout);
+    const others = own?.members.map(({ fork }) => fork);
+    expect(others).toHaveLength(12);
+    expect(own?.forks).toEqual(others);
+    expect(own?.rollout?.tally).toMatchObject([
+      { state: "to-review", forks: expect.arrayContaining(["partition", ...(others ?? [])]) },
+    ]);
     const rollout = model.rollout;
     const unread = rollout?.forks.find(({ service }) => service === "legal");
     const onTarget = rollout?.forks.find(({ service }) => service === "schema");
@@ -1141,14 +1148,15 @@ describe("Today's situation lines", () => {
     expect(rolloutLine).toMatchObject({
       status: [{ n: 0, word: "not read", atLeast: true }],
     });
-    expect(rolloutLine?.members).toHaveLength(10);
+    expect(rolloutLine?.members).toHaveLength(9);
+    expect(rolloutLine?.forks).not.toContain("partition");
     expect(todayCounts({ lines: rolloutLine ? [rolloutLine] : [] }).total).toBe(0);
     expect(
       visible
         .flatMap(({ members }) => members)
         .filter(({ primary }) => primary?.url === red.url)
         .map(({ id }) => id),
-    ).toEqual(["template-red:partition", "rollout:partition"]);
+    ).toEqual(["template-red:partition"]);
     expect(
       todayLines({ ...model, rollout: undefined }, items, now, context).some(({ id }) =>
         id.endsWith(":rollout"),
