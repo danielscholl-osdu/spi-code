@@ -367,7 +367,7 @@ function scheduleCard(u: UpstreamModel, now: Date, voice: Voice, context?: Pick<
     ...(opened ? [`Sync Upstream opens ${opened}. They wait for you; ${voice.name} adopts them into the plan.`] : []),
     ...(updates.length ? [updatesInPlace(updates.length, unproved)] : []),
   ];
-  if (!text.length && !(unread && unread === u.forks.length))
+  if (!text.length && !cascades.length && !(unread && unread === u.forks.length))
     text.push("Sync Upstream has nothing new to open or update.");
   if (cascades.length) text.push(cascadeActive(cascades));
   if (unread) text.push(`${plural(unread, "fork")} unread.`);

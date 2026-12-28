@@ -993,26 +993,29 @@ describe("a fork Today says nothing of", () => {
   });
 
   /** An open Upstream Sync issue that says a cascade is active on storage. */
-  const cascading = (sweep: Sweep) => {
+  const cascading = (sweep: Sweep, title = "Upstream Sync") => {
     const github = sweep.facts.github.data?.repos[repo];
     const issue = sweep1116Facts().github.data?.repos[repo]?.issues[0];
     if (!github || !issue) throw new Error("No storage issue");
     const labels = ["upstream-sync", "cascade-active"];
-    const issues = [{ ...issue, title: "Upstream Sync", labels }];
+    const issues = [{ ...issue, title, labels }];
     Object.assign(github, { issues, openIssues: 1 });
     return sweep;
   };
 
-  it("is Queued with no time while a cascade is active on the fork", () => {
-    const stage = queued(cascading(behind()));
-    const row = rowOf(stage, "storage");
-    expect([chip(row), row.detail, row.at]).toEqual([
-      "Queued",
-      "a cascade is active on the fork",
-      undefined,
-    ]);
-    expect(cell(stage).value).toBe("1 queued");
-  });
+  it.each(["Upstream Sync", "Any other title"])(
+    "is Queued with no time while a cascade is active on the fork: %s",
+    (title) => {
+      const stage = queued(cascading(behind(), title));
+      const row = rowOf(stage, "storage");
+      expect([chip(row), row.detail, row.at]).toEqual([
+        "Queued",
+        "a cascade is active on the fork",
+        undefined,
+      ]);
+      expect(cell(stage).value).toBe("1 queued");
+    },
+  );
 
   it("asks for a rule with no deadline while a cascade holds the next sync off", () => {
     const row = rowOf(queued(cascading(behind([...COMMITS, RULE]))), "storage");

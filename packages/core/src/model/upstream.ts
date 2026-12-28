@@ -422,6 +422,7 @@ function forkOf(
   radar: RadarModel | undefined,
   runs: ForkRuns | undefined,
   diffs: readonly DiffFact[],
+  issues: readonly IssueFact[],
   now: Date,
 ): UpFork {
   const svc = radar?.services[line.fork.id];
@@ -523,7 +524,7 @@ function forkOf(
     role: "quiet",
     heldBy: [],
     cells: { sync: DASH, cascade: DASH, toMain: DASH, main: DASH },
-    ...(line.tracking?.labels.includes("cascade-active")
+    ...(issues.some((issue) => labelled(issue, "upstream-sync", "cascade-active"))
       ? { syncBlocked: "a cascade is active on the fork" }
       : {}),
   };
@@ -533,11 +534,15 @@ function forkOf(
   return fork;
 }
 
+const labelled = ({ labels }: IssueFact, ...all: string[]) => all.every((label) => labels.includes(label));
+
 const going = (list: readonly RunFact[] | undefined) => list?.some((run) => run.status !== "completed") ?? false;
 
 /** What one fork's next sync is decided from: its open issues, and how its sources were read. */
 interface SyncSources {
   issues: readonly IssueFact[];
+  // The open issues, read whole.
+  issuesRead: boolean;
   // The queue, the open lists and the runs, each read whole.
   read: boolean;
   // The filter and every queued commit's diff, so a commit that halts or is dropped is known.
@@ -552,18 +557,17 @@ interface NextSync {
   cascade?: boolean;
 }
 
-function nextSync(f: UpFork, runs: ForkRuns | undefined, { issues, read, judged }: SyncSources): NextSync {
-  const labelled = (...all: string[]) => issues.some(({ labels }) => all.every((label) => labels.includes(label)));
+function nextSync(f: UpFork, runs: ForkRuns | undefined, { issues, issuesRead, read, judged }: SyncSources): NextSync {
+  // The run stops on an active cascade, not on a failed one, before it looks at upstream.
+  if (issuesRead && f.syncBlocked) return { cascade: true };
   const proved = read && f.behind !== undefined;
   if (proved && f.behind === 0) return {};
   if (f.halt?.open) return { does: "halt", unread: !proved };
   if (!proved) return { unread: true };
-  // The run stops on an active cascade, not on a failed one, and leaves alone a PR that lacks nothing.
-  if (labelled("upstream-sync", "cascade-active")) return { cascade: true };
   if (f.phase === "merged" || going(runs?.cascade)) return {};
   if (going(runs?.sync) || syncSplit(f).next === 0) return {};
   if (!judged || (f.halt && f.syncPr && f.syncPr.holds === undefined)) return { unread: true };
-  if (f.halt) return { does: "halt", files: !labelled("sync-failed") };
+  if (f.halt) return { does: "halt", files: !issues.some((issue) => labelled(issue, "sync-failed")) };
   return { does: f.syncPr ? "update" : "open" };
 }
 
@@ -618,7 +622,10 @@ export function buildUpstream(input: {
   now: Date;
 }): UpstreamModel {
   const { lines, radar, runs, lanes, now } = input;
-  const forks = lines.map((l) => forkOf(l, radar, runs?.[l.fork.repo], input.queued?.[l.fork.id]?.queued ?? [], now));
+  const unknown: SyncSources = { issues: [], issuesRead: false, read: false, judged: false };
+  const sourcesOf = (id: string) => input.sources[id] ?? unknown;
+  const forks = lines.map((l) =>
+    forkOf(l, radar, runs?.[l.fork.repo], input.queued?.[l.fork.id]?.queued ?? [], sourcesOf(l.fork.id).issues, now));
   const byId = new Map(forks.map((f) => [f.service, f]));
   const ordering = (input.ordering ?? []).filter((r) => byId.has(r.service));
   const reference = REFERENCE_FORK;
@@ -790,8 +797,7 @@ export function buildUpstream(input: {
     (f) => STARTED.has(f.phase) || f.phase === "stopped" || f.phase === "red" || f.phase === "done",
   );
   const inPlan = forks.filter((f) => WAITING.has(f.phase) || STARTED.has(f.phase));
-  const unknown = { issues: [], read: false, judged: false };
-  const next = forks.map((f) => ({ f, ...nextSync(f, runs?.[f.repo], input.sources[f.service] ?? unknown) }));
+  const next = forks.map((f) => ({ f, ...nextSync(f, runs?.[f.repo], sourcesOf(f.service)) }));
   const unread = next.filter((n) => n.unread).length;
   const does = (what: NextSync["does"]) => next.filter((n) => n.does === what);
   const cascades = next.filter((n) => n.cascade).map(({ f }) => f.service);
