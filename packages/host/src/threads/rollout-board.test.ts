@@ -743,9 +743,13 @@ describe("thread rollout boards", () => {
         },
       ],
       [
-        "main's runs were not read",
+        "the last read of main's runs failed",
         (f: Fixture) => {
-          f.reads.runs = (f.reads.runs ?? []).filter(({ source }) => source !== legal);
+          f.reads.runs = (f.reads.runs ?? []).map((read) =>
+            read.source === legal
+              ? { ...read, failure: "HTTP 502", retainedFrom: read.observedAt }
+              : read,
+          );
         },
       ],
     ])("still reads can't read CI when %s", (_which, change) => {

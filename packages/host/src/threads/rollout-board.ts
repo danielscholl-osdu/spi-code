@@ -11,15 +11,14 @@ import {
   buildModel,
   type CoreContext,
   type Facts,
+  forkFacts,
   githubUrl,
-  type PastPrFact,
   projectTemplateMerges,
   type ReadRecord,
   type RolloutFork,
   type RunFact,
   SWEEP_MS,
   type SweepReads,
-  settleMerge,
   TEMPLATE_REPO,
   templateDispatchRunId,
   templatePosition,
@@ -253,50 +252,23 @@ function binding(card: Card | undefined, name: string) {
   return card?.bindings.find((entry) => entry.name === name)?.value;
 }
 
-function latestTemplateMerge(past: readonly PastPrFact[] | undefined, target: string) {
-  return past
-    ?.filter(
-      ({ head, mergedAt, templateCommit }) =>
-        head.startsWith("template-sync/") && mergedAt && templateCommit === target,
-    )
-    .sort((a, b) => Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""))[0];
-}
-
-/**
- * What main did after a fork's merge of the board's commit, by the campaign's own rule: Done needs a
- * green run, or proof that the push starts none.
- */
-function mainProof(
-  merge: PastPrFact | undefined,
-  borrow: RolloutFork["borrow"] | undefined,
-  sweep: Sweep | undefined,
-  repo: string,
-  now: number,
-): { state: "green" | "red" | "running" | "unread"; text: string; run?: RunFact | undefined } {
-  const runsRead = fresh(
-    (sweep?.reads.runs ?? []).filter(
-      ({ source, object }) => source === repo && object === "fork-runs",
-    ),
-    now,
-  );
-  const unread = { state: "unread", text: VERIFY_WORDS.held } as const;
-  if (!merge?.mergeSha || !merge.mergedAt) return unread;
-  const settle = settleMerge({
-    merge: { number: merge.number, at: merge.mergedAt, url: merge.url, sha: merge.mergeSha },
-    runs: sweep?.facts.runs.data?.[repo],
-    runsRead,
-    ...(borrow ? { borrow } : {}),
-    now: new Date(now),
-  });
-  if (settle.state === "red") return { state: "red", text: VERIFY_WORDS.failed, run: settle.run };
-  if (settle.state === "settled")
+/** What main did after a fork's merge of an older rollout's commit, from the facts that rollout's phase counts it by. */
+function mainProof(fork: ReturnType<typeof forkFacts> | undefined): {
+  state: "green" | "red" | "running" | "unread";
+  text: string;
+  run?: RunFact | undefined;
+} {
+  const settle = fork?.settlement;
+  if (settle?.state === "red") return { state: "red", text: VERIFY_WORDS.failed, run: settle.run };
+  if (fork?.done && settle?.state === "settled")
     return {
       state: "green",
       text: settle.how === "green" ? "CI passed" : VERIFY_WORDS.filtered,
       run: settle.run,
     };
-  if (settle.state === "held" || settle.why === "awaiting") return unread;
-  return { state: "running", text: VERIFY_WORDS[settle.why], run: settle.run };
+  if (settle?.state === "pending" && settle.why !== "awaiting")
+    return { state: "running", text: VERIFY_WORDS[settle.why], run: settle.run };
+  return { state: "unread", text: VERIFY_WORDS.held };
 }
 
 const MAIN_WORDS: Readonly<Record<string, string>> = {
@@ -429,6 +401,29 @@ export function projectRolloutBoards({
   const merges =
     sweep && model && projectTemplateMerges(sweep.facts, sweep.context, sweep.reads, now, model);
 
+  let judged: ReturnType<typeof buildModel> | undefined;
+  /** A fork on an older commit, judged as that commit's phase judges it. */
+  const olderFacts = (repo: string, sha: string) => {
+    if (!sweep) return;
+    judged ??= buildModel(
+      sweep.facts,
+      new Date(now),
+      { reads: sweep.modelReads ?? sweep.reads, rolloutPhaseEvidence: true },
+      sweep.context,
+    );
+    const fork = judged.rollout?.forks.find((row) => row.repo === repo);
+    const { markers, compares = {} } = sweep.facts.template.data ?? {};
+    const at = (
+      markers?.[sha] ??
+      Object.values(compares)
+        .flatMap(({ changes }) => changes)
+        .find((change) => change.sha === sha)
+    )?.at;
+    return judged.rollout && fork && at
+      ? forkFacts(fork, judged.rollout, { commit: { sha, label: sha, at } })
+      : undefined;
+  };
+
   const threadTarget = templateThread ? (followed ?? current) : undefined;
   const byTarget = new Map<string, Card[]>();
   if (threadTarget) byTarget.set(threadTarget, []);
@@ -531,17 +526,9 @@ export function projectRolloutBoards({
           fallback &&
           marker === 0 &&
           (target === current ? !prs.length && !templateRow?.pr : !covering.length);
+        const older = !primary && target !== current && past ? olderFacts(repo, target) : undefined;
         const proof =
-          onMarker && target !== current
-            ? mainProof(
-                receiptForTarget ??
-                  (templateRow?.marker === target ? latestTemplateMerge(past, target) : undefined),
-                fork?.borrow,
-                sweep,
-                repo,
-                now,
-              )
-            : undefined;
+          older?.done || (onMarker && target !== current) ? mainProof(older) : undefined;
         const markerDone = proof ? proof.state === "green" : onMarker;
         const provisional = !!receipt && !confirms && !markerDone;
         const verify = verifyRun(primary ? fork : undefined, provisional);

@@ -31,6 +31,7 @@ import {
   old,
   readAt,
   readContext,
+  readMain,
   recordMain,
   recordMerge,
   required,
@@ -728,8 +729,21 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     expect(await legalIs(f, [card])).toBe(state);
   });
 
-  it.each<[string, string, (f: Fixture) => void]>([
+  it.each<[string, string, (f: Fixture) => void | Promise<void>]>([
     ["Current with no run on main", "verified", (f) => mergedWithoutRun(f, "legal", 10)],
+    [
+      "Verify, with four of the five main runs asked for",
+      "merged",
+      async (f) => {
+        mergedWithoutRun(f, "legal", 10);
+        const later = [1, 2, 3, 4].map((n) => ({
+          sha: String(n).repeat(40),
+          minutesAgo: n,
+          conclusion: "success",
+        }));
+        await readMain(f, legal, later, 40);
+      },
+    ],
     [
       "Verify",
       "merged",
@@ -773,7 +787,7 @@ describe("spi_template counts each fork once, as the Template tab shows it", () 
     async (_n, state, set) => {
       const f = rollout();
       const card = applied(f);
-      set(f);
+      await set(f);
       pastReadAt(f, 1);
       expect(await legalIs(f, [])).toBe(state);
       expect(await legalIs(f, [card])).toBe(state);

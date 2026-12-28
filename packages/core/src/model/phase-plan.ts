@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import type { PrFact, RolloutReadFork } from "../facts.js";
-import { classifyPr } from "./attribution.js";
 import { FAILED_CONCLUSIONS, latestChecks, prVerdict } from "./checks.js";
 import { laneRoom } from "./lanes.js";
 import { noiseRule } from "./noise.js";
@@ -11,6 +10,7 @@ import { currentValidation } from "./rollout-stop.js";
 import { firesBetween, toCrons } from "./schedule.js";
 import { pastCovers } from "./settled.js";
 import { carriesTemplateTarget, templatePosition } from "./template.js";
+import { latestTemplateMerge } from "./verified.js";
 
 export interface DeliveryTarget {
   service: string;
@@ -194,7 +194,10 @@ function checksOf(pr: PrFact): Verdict {
     ? "pending" : verdict;
 }
 
-function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRolloutPhase) {
+/** What one read proves about a fork on a rollout's commit: the phase plans from it and the rollout's board draws it. */
+export function forkFacts(
+  fork: RolloutFork, model: RolloutModel, phase: Pick<StartedRolloutPhase, "commit">,
+) {
   const data = fork.phaseEvidence;
   const template = {
     target: phase.commit,
@@ -218,8 +221,11 @@ function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRollout
   const merge = data?.latestMerge;
   const since = Date.parse(phase.commit.at);
   const campaign = merge && Date.parse(merge.at) >= since ? merge : undefined;
-  const historyRead = pastCovers(data?.past, since) && (!!campaign ||
-    !data?.past?.some((p) => p.mergedAt && Date.parse(p.mergedAt) >= since && classifyPr(p) === "template"));
+  const latest = latestTemplateMerge(data?.past, since);
+  // Once the target moved, the merge judged must be the one that brought this commit, or put main where it is.
+  const brought = !on || !retargeted || (!!latest?.templateCommit &&
+    [phase.commit.sha, data?.mainMarker].includes(latest.templateCommit));
+  const historyRead = pastCovers(data?.past, since) && (campaign ? brought : !latest);
   // The board may have moved on. Read core's result on the actual merge, not its new target's row.
   const settlement = campaign && (
     model.target.sha === phase.commit.sha ? fork.settle ?? data?.latestSettlement : data?.latestSettlement
@@ -239,7 +245,7 @@ function forkFacts(fork: RolloutFork, model: RolloutModel, phase: StartedRollout
     (carries && (checks === "not-read" || checks === "none")));
   return {
     fork, data, pos, on, pr, prPos, carries, checks, campaign, historyRead, settlement,
-    green, prediction, member, unread,
+    green, prediction, member, unread, done: green && member === "in",
   } as const;
 }
 

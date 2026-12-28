@@ -137,6 +137,7 @@ function merged(
           head: "template-sync/rollout",
           base: "main",
           createdAt: at(-60),
+          templateCommit: commit.sha,
         },
       ],
     }),
@@ -1103,7 +1104,7 @@ describe("C and D: local admission", () => {
       const settle = settleMerge({
         merge,
         runs: {
-          main: [],
+          main: [1, 2, 3, 4, 5].map((id) => run("a", { id, sha: `later-${id}` })),
           sync: [],
           template: [],
           cascade: [],

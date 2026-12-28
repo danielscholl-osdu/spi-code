@@ -14,10 +14,12 @@ import {
 import {
   buildModel,
   createContext,
+  type Exec,
   emptyFacts,
   type Facts,
   type FleetFacts,
   fleetOf,
+  Gh,
   type GithubFacts,
   type LifecycleRun,
   placesOf,
@@ -30,6 +32,7 @@ import {
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { expect } from "vitest";
+import { readForkRuns } from "../../core/src/collect/runs.js";
 import { mergeArgv } from "../src/cards/merge-pr-send.js";
 import { type PhaseEvidence, phaseDraft, phaseEvidence } from "../src/cards/phase-evidence.js";
 import { PhaseRunner } from "../src/cards/phase-runner.js";
@@ -368,6 +371,47 @@ export function noMainRun(f: Fixture, repo: string) {
   ];
 }
 
+/** Main's run lists for a fork, read by the sweep's own reader from this answer of GitHub's. */
+export async function readMain(
+  f: Fixture,
+  repo: string,
+  shown: { sha: string; minutesAgo: number; conclusion: string }[],
+  total: number,
+) {
+  const runs = shown.map(({ sha, minutesAgo, conclusion }, i) => {
+    const at = new Date(+readAt - minutesAgo * 60_000).toISOString();
+    return {
+      id: 900 + i,
+      name: "Validation",
+      path: ".github/workflows/validate.yml",
+      event: "push",
+      status: "completed",
+      conclusion,
+      created_at: at,
+      updated_at: at,
+      head_branch: "main",
+      head_sha: sha,
+      display_title: "Push",
+      html_url: `https://github.com/${repo}/actions/runs/${900 + i}`,
+      run_attempt: 1,
+    };
+  });
+  const exec: Exec = {
+    runText: readsNothing.runText,
+    runJSON: async <T>(_tool: string, args: string[]) => ({
+      ok: true as const,
+      data: (args[1]?.includes("validate.yml") ? { total, runs } : { total: 0, runs: [] }) as T,
+    }),
+  };
+  const fork = createContext({
+    fleet: fleetOf([{ id: repo, repo, upstream: "" }]),
+    clock: { now: () => now },
+  });
+  const { data, reads } = await readForkRuns(new Gh(exec), fork);
+  f.facts.runs = { ...f.facts.runs, data: { ...f.facts.runs.data, ...data } };
+  f.reads.runs = [...(f.reads.runs ?? []).filter(({ source }) => source !== repo), ...reads];
+}
+
 /**
  * A template merge the forks' own path filter keeps off CI on main, as the collector proves it: the
  * merge's push delta, the validate.yml it ran, and a whole run history with no run since.
@@ -622,6 +666,11 @@ export function rolloutHarness(f: Fixture) {
     merged,
     view: () => required(views.view(threadId, target)),
     rows: () => views.rows(),
+    /** The forks the phase would send now, as the runner plans them. */
+    sends: (phaseId: string) =>
+      project(phaseEvidence(saved()), required(store.read(phaseId))).plan.send.map(
+        ({ service }) => service,
+      ),
     board: () => required(f.project(threadId, context.fleet.forks, true, target)[0]),
     setOff: (names: string[]) => {
       off = names;

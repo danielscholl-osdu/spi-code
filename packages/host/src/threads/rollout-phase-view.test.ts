@@ -3,6 +3,7 @@
 
 import type { PhaseReadResult, PhaseStartCard } from "@spi-code/contracts";
 import {
+  buildModel,
   evaluateTemplateMerge,
   type JobDetail,
   type PhasePlan,
@@ -13,9 +14,16 @@ import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
 import {
   approve,
+  catalog,
+  context,
+  type Fixture,
   legalMergedUnread,
+  merged77e,
   mergedWithoutRun,
+  noMainRun,
   readAt,
+  readContext,
+  readMain,
   required,
   rollout77e,
   rolloutHarness,
@@ -1317,6 +1325,163 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       expect(view.status?.word).toBe(before?.word);
       expect(view.status?.text).toBe("sends the next when a lane is free.");
     }));
+
+  describe("one fork's merge judged alike by the board, the count and what the phase sends", () => {
+    const other = "ab".repeat(20);
+    const past = (f: Fixture) => required(required(f.github.lists?.[catalog]).pastPrs.data);
+    const later = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        sha: `${i + 1}e`.repeat(20),
+        minutesAgo: 10 + i,
+        conclusion: "success",
+      }));
+    /** A page of past pull requests, each touched since the rollout began, so older ones may be missing. */
+    const page = (f: Fixture, count: number) => {
+      const list = past(f);
+      const merge = required(list.rows[0]);
+      const { mergeSha: _sha, templateCommit: _commit, ...bump } = merge;
+      list.rows = [
+        merge,
+        ...Array.from({ length: count - 1 }, (_, i) => ({
+          ...bump,
+          number: 5_000 + i,
+          title: "Bump a library",
+          head: `dependabot/maven/${i}`,
+          labels: [],
+        })),
+      ].map((row) => ({ ...row, updatedAt: new Date(minutes(5)).toISOString() }));
+      list.total = count;
+    };
+    /** A template merge into fork_integration after the one into main, with its own proved push. */
+    const intoIntegration = (f: Fixture) => {
+      const list = past(f);
+      const main = required(list.rows[0]);
+      list.rows.unshift({
+        ...main,
+        number: 999,
+        base: "fork_integration",
+        mergedAt: new Date(minutes(30)).toISOString(),
+        mergeSha: other,
+      });
+      list.total = 2;
+    };
+    const proveOther = (f: Fixture) => {
+      const evidence = required(f.template.borrow?.[catalog]);
+      const merge = required(evidence.merge);
+      const reads = {
+        rules: `borrow:${catalog}:rules:${other}`,
+        delta: `borrow:${catalog}:merge:${other}`,
+      };
+      const read = required(f.reads.template.find(({ object }) => object === merge.reads.delta));
+      f.reads.template = [
+        ...f.reads.template,
+        { ...read, object: reads.rules },
+        { ...read, object: reads.delta },
+      ];
+      evidence.merge = { ...merge, number: 999, sha: other, reads };
+    };
+    const red = { sha: merged77e["crs-catalog"], minutesAgo: 55, conclusion: "failure" };
+
+    it.each<[string, boolean, (f: Fixture) => Promise<void> | void]>([
+      ["its proof and a whole run list", true, () => {}],
+      [
+        "five of forty runs, all the read asks for",
+        true,
+        (f) => readMain(f, catalog, later(5), 40),
+      ],
+      ["four of the five runs asked for", false, (f) => readMain(f, catalog, later(4), 40)],
+      [
+        "a red merge into main under a later one into fork_integration",
+        false,
+        async (f) => {
+          await readMain(f, catalog, [red], 1);
+          intoIntegration(f);
+          proveOther(f);
+        },
+      ],
+      ["a later merge into fork_integration alone", true, intoIntegration],
+      ["99 past pull requests", true, (f) => page(f, 99)],
+      ["a full page of past pull requests since the rollout began", false, (f) => page(f, 100)],
+      [
+        "a run list whose last read failed",
+        false,
+        (f) => {
+          f.reads.runs = (f.reads.runs ?? []).map((read) =>
+            read.source === catalog
+              ? { ...read, failure: "HTTP 502", retainedFrom: read.observedAt }
+              : read,
+          );
+        },
+      ],
+    ])("%s: done is %s", async (_name, done, change) => {
+      for (const newer of [false, true]) {
+        const f = rollout77e();
+        approve(f, "legal");
+        for (const { repo } of context.fleet.forks)
+          if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+        const h = rolloutHarness(f);
+        try {
+          const phaseId = h.startMerge();
+          await change(f);
+          if (newer) {
+            const sha = templateMoved(
+              f,
+              [".github/template-workflows/build.yml"],
+              new Date(minutes(3)).toISOString(),
+            );
+            h.store.operate(
+              "finish-first",
+              { threadId: h.threadId, phaseId, confirmation: "" },
+              "You",
+              [],
+              sha,
+            );
+          }
+          const row = required(h.board().rows.find(({ repo }) => repo === catalog));
+          expect(row.group === "Done").toBe(done);
+          expect(h.view().count).toMatchObject({ green: done ? 4 : 3 });
+          expect(h.sends(phaseId)).toEqual(done ? ["legal"] : []);
+          if (newer) continue;
+          const { rollout } = buildModel(f.facts, readAt, { reads: f.reads }, readContext);
+          const fork = rollout?.forks.find(({ repo }) => repo === catalog);
+          expect(fork?.stage === "Current").toBe(done);
+        } finally {
+          await h.close();
+        }
+      }
+    });
+
+    it.each<[string, (f: Fixture) => void]>([
+      [
+        "a merge whose template commit was not read",
+        (f) => delete required(past(f).rows[0]).templateCommit,
+      ],
+      [
+        "a merge that carried an older template commit",
+        (f) => (required(past(f).rows[0]).templateCommit = "b".repeat(40)),
+      ],
+    ])("once a newer commit lands, %s is not done", async (_name, change) => {
+      const f = rollout77e();
+      approve(f, "legal");
+      for (const { repo } of context.fleet.forks)
+        if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+      const h = rolloutHarness(f);
+      try {
+        const phaseId = h.startMerge();
+        change(f);
+        const files = [".github/template-workflows/build.yml"];
+        const sha = templateMoved(f, files, new Date(minutes(3)).toISOString());
+        const input = { threadId: h.threadId, phaseId, confirmation: "" as const };
+        h.store.operate("finish-first", input, "You", [], sha);
+        const row = required(h.board().rows.find(({ repo }) => repo === catalog));
+        expect(row).toMatchObject({ group: "Not read", action: undefined });
+        expect(h.view().count).toMatchObject({ green: 3 });
+        expect(h.sends(phaseId)).toEqual([]);
+      } finally {
+        await h.close();
+      }
+    });
+  });
 
   it("leaves search out of Start merging with its refusal and no promise to merge after", () =>
     rollout((h) => {
