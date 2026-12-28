@@ -5,13 +5,15 @@ import { IdentifierSchema } from "@spi-code/contracts";
 import { openFreshness } from "../components/sweep/reveal.js";
 import { watchStore } from "../store/watch.js";
 import { openTodayRow } from "../views/today/Table.js";
+import { navigate } from "./navigation.js";
 
 /** The closed set of places desktop main can send the window to, as preload.cjs passes them. */
 export type WindowDestination =
   | { to: "evidence" }
   | { to: "readiness" }
   | { to: "about" }
-  | { to: "today"; item: string };
+  | { to: "today"; item: string }
+  | { to: "thread"; id: string };
 
 export function parseDestination(input: unknown): WindowDestination | undefined {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
@@ -39,6 +41,12 @@ export function parseDestination(input: unknown): WindowDestination | undefined 
       return { to: "today", item: item.data };
     return undefined;
   }
+  if (keys.length === 2 && "to" in input && input.to === "thread" && "id" in input) {
+    const { id } = input;
+    return typeof id === "string" && id !== "new" && /^[A-Za-z0-9-]{1,128}$/.test(id)
+      ? { to: "thread", id }
+      : undefined;
+  }
   if (keys.length !== 1 || keys[0] !== "to") return undefined;
   const to = (input as { to: unknown }).to;
   return to === "evidence" || to === "readiness" || to === "about" ? { to } : undefined;
@@ -51,4 +59,5 @@ export function openDestination(input: unknown) {
   if (destination?.to === "evidence") openFreshness(watchStore.getState().snapshot);
   else if (destination?.to === "today")
     openTodayRow(watchStore.getState().snapshot?.body.briefing.lines, destination.item);
+  else if (destination?.to === "thread") navigate({ kind: "thread", id: destination.id });
 }

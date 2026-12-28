@@ -42,13 +42,14 @@ import {
   stopWithin,
 } from "./lifecycle.js";
 import { createOutageNotifications } from "./outage.js";
+import { createRolloutNotifications } from "./rollout-notifications.js";
 import { HostSupervisor, hostPortCallbacks } from "./supervisor.js";
 import { createSweepTray, trayChannel } from "./tray.js";
 import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
 import { installFailureReason } from "./updates/install-failure.js";
 import { focusSweep, wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
-import { showDestination } from "./window-navigation.js";
+import { showDestination, showsThread } from "./window-navigation.js";
 
 export function createDesktop({
   smoke,
@@ -75,6 +76,7 @@ export function createDesktop({
   let tray: ReturnType<typeof createSweepTray> | undefined;
   let interrupts: ReturnType<typeof createInterruptNotifications> | undefined;
   let outage: ReturnType<typeof createOutageNotifications> | undefined;
+  let rolloutNotices: ReturnType<typeof createRolloutNotifications> | undefined;
   let relay: ReturnType<typeof trayChannel<MessagePortMain>> | undefined;
   let wake: ReturnType<typeof wakeSweep> | undefined;
   let focus: ReturnType<typeof focusSweep> | undefined;
@@ -303,6 +305,7 @@ export function createDesktop({
           typeof value.active === "boolean"
         )
           rolloutSending(value.active);
+        else if (child === host) rolloutNotices?.receive(value);
       });
     }
     host.stderr?.on("data", (data: Buffer) => process.stderr.write(data));
@@ -334,6 +337,7 @@ export function createDesktop({
     tray?.dispose();
     interrupts?.dispose();
     outage?.dispose();
+    rolloutNotices?.dispose();
   }
 
   async function start() {
@@ -425,6 +429,14 @@ export function createDesktop({
       open: (destination) => showDestination(lifecycle.open, window.webContents, destination),
       power: powerMonitor,
     });
+    if (phasesEnabled)
+      rolloutNotices = createRolloutNotifications({
+        inView: (threadId) =>
+          !window.isDestroyed() &&
+          window.isFocused() &&
+          showsThread(window.webContents.getURL(), threadId),
+        open: (destination) => showDestination(lifecycle.open, window.webContents, destination),
+      });
     relay = trayChannel(
       () => new MessageChannelMain(),
       [leaving.observe, wake.observe, tray.observe, interrupts.observe, outage.observe],

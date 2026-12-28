@@ -132,6 +132,19 @@ it("routes Today item identifiers through preload, never paths, URLs or extra fi
   expect(listener).toHaveBeenCalledTimes(6);
 });
 
+it("routes a rollout banner's thread through the preload, never another address", () => {
+  const { bridge, contents, deliver } = preload();
+  const listener = vi.fn();
+  bridge.onNavigate(listener);
+  showDestination(vi.fn(), contents, { to: "thread", id: "3f2a-91" });
+  expect(listener).toHaveBeenCalledExactlyOnceWith({ to: "thread", id: "3f2a-91" });
+  for (const id of ["", "new", "../today", "a/b", "a b", "a".repeat(129), 3, null])
+    deliver({ to: "thread", id });
+  deliver({ to: "thread" });
+  deliver({ to: "thread", id: "3f2a-91", item: "x" });
+  expect(listener).toHaveBeenCalledOnce();
+});
+
 it("rejects destinations outside the closed set before the renderer sees them", () => {
   const { bridge, deliver } = preload();
   const listener = vi.fn();

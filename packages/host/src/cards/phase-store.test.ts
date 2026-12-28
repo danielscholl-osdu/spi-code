@@ -36,13 +36,21 @@ import type { SendExec } from "../exec/send-credential.js";
 import { attachHostPort } from "../process/port.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
+import { rolloutNotice } from "../threads/rollout-notice.js";
 import { rolloutThread } from "../threads/rollout-thread.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { openThreadHost } from "../threads/wiring.js";
+import { phaseSilence } from "./phase-alerts.js";
 import { currentPhasePlan, type PhaseEvidence } from "./phase-evidence.js";
 import { reconcilePhases } from "./phase-reconcile.js";
 import { PhaseRunner } from "./phase-runner.js";
-import { type PhaseDraft, PhaseRefused, PhaseStore, phaseBlocksSettlement } from "./phase-store.js";
+import {
+  type PhaseDraft,
+  type PhaseLine,
+  PhaseRefused,
+  PhaseStore,
+  phaseBlocksSettlement,
+} from "./phase-store.js";
 import { CardStore } from "./store.js";
 import { syncTemplateSender } from "./sync-template-send.js";
 
@@ -327,10 +335,17 @@ const signal = new AbortController().signal;
 let dir: string;
 let close: (() => Promise<void>) | undefined;
 let now: number;
+let lines: PhaseLine[] = [];
+const notices = () =>
+  lines.flatMap((line) => {
+    const notice = rolloutNotice(line);
+    return notice ? [`${notice.title} | ${notice.body}`] : [];
+  });
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "spi-phase-"));
   now = Date.now();
+  lines = [];
 });
 afterEach(async () => {
   await close?.();
@@ -354,7 +369,14 @@ async function open(enabled = true) {
     await engine.shutdown();
     db.close();
   };
-  phases = new PhaseStore(db, engine, enabled, undefined, () => now);
+  phases = new PhaseStore(
+    db,
+    engine,
+    enabled,
+    undefined,
+    () => now,
+    (line) => lines.push(line),
+  );
   return {
     db,
     engine,
@@ -886,6 +908,46 @@ it("records no intent for a fork while the token is not read", async () => {
   expect(writes).toEqual([]);
   expect(phases.attempt(card.id, "search")).toMatchObject({ state: "pending", intent: null });
   expect(phases.bindingFact(card.id, "Azure/search:binding:live")).toBe("GitHub token not read.");
+});
+
+it("tells send checks unread for 10 minutes once across a restart, and again only after they were read", async () => {
+  let host = await open();
+  const { card } = ready(host.phases, thread(host.engine));
+  let tokenRead = false;
+  const attempt = () => {
+    const gh = deliverGh([]);
+    const fixture: SendExec = {
+      ...gh,
+      ...(tokenRead
+        ? {}
+        : { sendCredential: async () => ({ ok: false, error: "No token.", code: null }) }),
+    };
+    return new PhaseRunner(host.phases, host.cards, fixture, signal, () => {}).afterRead(() =>
+      deliverRead(now),
+    );
+  };
+  let silence = phaseSilence(host.phases);
+  const beat = async (minutes: number) => {
+    for (let i = 0; i < minutes; i++) {
+      now += 60_000;
+      await attempt();
+      silence();
+    }
+  };
+  await beat(9);
+  expect(notices()).toEqual([]);
+  await beat(3);
+  expect(notices()).toEqual([
+    `Rollout ${commit.label} | search's send checks have not been read for 10 minutes. GitHub token not read. It is not sent until they are.`,
+  ]);
+  host = await open();
+  silence = phaseSilence(host.phases);
+  await beat(15);
+  expect(notices()).toHaveLength(1);
+  tokenRead = true;
+  await beat(1);
+  expect(host.phases.bindingFact(card.id, "Azure/search:binding:live")).toBeUndefined();
+  expect(notices()).toHaveLength(1);
 });
 
 it("waits for the next read when a binding request is unread", async () => {
@@ -2137,6 +2199,42 @@ it("writes one covering-read note for each separate absence", async () => {
         (event) => event.type === "thread.note" && event.text.startsWith("SPI Code last saw"),
       ),
   ).toHaveLength(2);
+});
+
+it("tells the end of a delivery, then its approvals once for each set of heads", async () => {
+  let host = await open();
+  ready(host.phases, thread(host.engine));
+  const read = async (approved: readonly boolean[], head = "0") => {
+    now += 60_000;
+    const found = deliverRead(now);
+    found.model.forks = [
+      structuredClone(firstGreen),
+      ...targets.map((target, i) => {
+        const pr = openPr(target.repo, i + 1, `${i}${head}`.repeat(20));
+        return fork(target, {
+          pr: { ...pr, reviewDecision: approved[i] ? "APPROVED" : "REVIEW_REQUIRED" },
+        });
+      }),
+    ];
+    await new PhaseRunner(host.phases, host.cards, readsNothing, signal, () => {}).afterRead(
+      () => found,
+    );
+  };
+  await read([false, false]);
+  expect(notices()).toEqual([
+    `Needs you · Rollout ${commit.label} | Delivery done. 2 pull requests open on ${commit.label}, checks passed.`,
+  ]);
+  await read([true, false]);
+  expect(notices()).toHaveLength(1);
+  await read([true, true]);
+  host = await open();
+  await read([true, true]);
+  const approved = `Needs you · Rollout ${commit.label} | All 2 pull requests are approved on GitHub.`;
+  expect(notices().slice(1)).toEqual([approved]);
+  await read([false, false], "1");
+  await read([true, true], "1");
+  await read([true, true], "1");
+  expect(notices().slice(1)).toEqual([approved, approved]);
 });
 
 it.each(["stale after End", "covering before reconciliation"])(

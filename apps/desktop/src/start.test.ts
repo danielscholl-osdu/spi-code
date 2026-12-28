@@ -37,6 +37,16 @@ vi.mock("./outage.js", () => ({
     }),
   ),
 }));
+const receiveNotice = vi.hoisted(() => vi.fn());
+vi.mock("./rollout-notifications.js", () => ({
+  createRolloutNotifications: vi.fn(
+    (
+      _options: Parameters<
+        typeof import("./rollout-notifications.js").createRolloutNotifications
+      >[0],
+    ) => ({ receive: receiveNotice, dispose: vi.fn() }),
+  ),
+}));
 const smokeModules = readdirSync(new URL(".", import.meta.url))
   .filter((name) => /^smoke-.*\.ts$/.test(name) && !name.endsWith(".test.ts"))
   .map((name) => `./${name.replace(/\.ts$/, ".js")}`);
@@ -75,6 +85,9 @@ function harness() {
         setPermissionRequestHandler: vi.fn(),
       },
       setWindowOpenHandler: vi.fn(),
+      getURL: vi.fn(() => "file:///window/index.html#today"),
+      isDestroyed: () => false,
+      send: vi.fn(),
     });
     isDestroyed = vi.fn(() => false);
     isMinimized = () => false;
@@ -203,6 +216,48 @@ it.each([undefined, "0", "1"])(
     expect(onError).not.toHaveBeenCalled();
   },
 );
+
+it.each([undefined, "0", "1"])("passes a rollout notice to the banners, flag %s", async (flag) => {
+  vi.stubEnv("SPI_CODE_ROLLOUT_PHASES", flag);
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron fixture.");
+  receiveNotice.mockClear();
+  const { createRolloutNotifications } = await import("./rollout-notifications.js");
+  vi.mocked(createRolloutNotifications).mockClear();
+  const { createDesktop } = await import("./start.js");
+  const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  if (!handles) throw new Error("Missing desktop fixture.");
+  handles.startHost();
+  const notice = {
+    type: "rollout-notice",
+    id: "phase-1:done",
+    threadId: "thread-1",
+    title: "Rollout 3fa9c21",
+    body: "Rollout done.",
+  };
+  current.host.emit("message", notice);
+  const options = vi.mocked(createRolloutNotifications).mock.calls[0]?.[0];
+  if (flag !== "1") {
+    expect(options).toBeUndefined();
+    expect(receiveNotice).not.toHaveBeenCalled();
+    return;
+  }
+  expect(receiveNotice).toHaveBeenCalledExactlyOnceWith(notice);
+  const window = current.BrowserWindow.windows.at(-1);
+  if (!options || !window) throw new Error("Missing the rollout banners.");
+  window.isFocused.mockReturnValue(true);
+  expect(options.inView("thread-1")).toBe(false);
+  window.webContents.getURL.mockReturnValue("file:///window/index.html#thread/thread-1");
+  expect(options.inView("thread-1")).toBe(true);
+  expect(options.inView("thread-10")).toBe(false);
+  window.isFocused.mockReturnValue(false);
+  expect(options.inView("thread-1")).toBe(false);
+  options.open({ to: "thread", id: "thread-1" });
+  expect(window.webContents.send).toHaveBeenCalledWith("window:navigate", {
+    to: "thread",
+    id: "thread-1",
+  });
+});
 
 it.each(["host exited", "timeout"] as const)(
   "keeps the app open when quit waits and the %s",

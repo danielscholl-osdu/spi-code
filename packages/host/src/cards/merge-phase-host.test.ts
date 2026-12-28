@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { join } from "node:path";
-import { type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
+import { type Message, PROTOCOL_VERSION, type RolloutNotice } from "@spi-code/contracts";
 import { parseGithub, TEMPLATE_REPO, templateProofKey } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { expect, it, vi } from "vitest";
@@ -107,9 +107,10 @@ it.each([
   const { sha, label, at } = need(read.model?.target);
   const commit = { sha, label, at };
   let t = covered - minutes * minute;
+  const notices: RolloutNotice[] = [];
   const wall = vi.spyOn(Date, "now").mockImplementation(() => t);
   try {
-    let { host } = open(exec, true);
+    let { host } = open(exec, true, true, (notice) => notices.push(notice));
     const threadId = host.engine.create({ scope: "template", rollout: commit.sha });
     const draft = {
       kind: "merge" as const,
@@ -135,7 +136,7 @@ it.each([
       if (kind === "quit and relaunch") await host.pauseRolloutForQuit();
       await world.dispose?.();
       t = covered;
-      ({ host } = open(exec, true));
+      ({ host } = open(exec, true, true, (notice) => notices.push(notice)));
     } else {
       if (kind !== "wake only" && kind !== "away without power") host.rolloutPower(true);
       if (kind === "two short sleeps") {
@@ -182,6 +183,12 @@ it.each([
       .filter(({ text }) => text.startsWith("SPI Code last saw"))
       .map(({ text }) => text);
     expect(notes).toHaveLength(1);
+    const told = notices.filter(({ body }) => body.startsWith("SPI Code last saw"));
+    expect(told.map(({ title }) => title)).toEqual(
+      reason ? [`Needs you · Rollout ${commit.sha.slice(0, 7)}`] : [],
+    );
+    for (const { body } of told)
+      expect(body).toMatch(/The rollout is paused until you press Resume\.$/);
     if (actor)
       expect(rolloutHostFacts(host.engine.eventsSince(threadId, 0))).toContainEqual({
         kind: "receipt",
@@ -193,6 +200,43 @@ it.each([
     expect(sends()).toEqual([]);
   } finally {
     wall.mockRestore();
+  }
+});
+
+it("sends each notice once from the host, and tells GitHub unread for 10 minutes on its heartbeat", async () => {
+  const exec = fixtureExec();
+  world.saved = await mergeReadySweep(exec);
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    const notices: RolloutNotice[] = [];
+    let { host } = open(exec, true, true, (notice) => notices.push(notice));
+    const { id: phaseId, threadId } = startMerge(host);
+    host.phases.note(phaseId, "batch:1", "Merged first #21, alone.");
+    expect(notices).toEqual([]);
+    const stopped = () => host.phases.note(phaseId, "stop:legal", "legal failed.", "stop");
+    stopped();
+    stopped();
+    await world.dispose?.();
+    ({ host } = open(exec, true, true, (notice) => notices.push(notice)));
+    stopped();
+    expect(notices).toEqual([
+      {
+        type: "rollout-notice",
+        id: `${phaseId}:stop:legal`,
+        threadId,
+        title: expect.stringMatching(/^Needs you · Rollout \w{7}$/),
+        body: "legal failed.",
+      },
+    ]);
+    vi.advanceTimersByTime(9 * 60_000);
+    expect(notices).toHaveLength(1);
+    vi.advanceTimersByTime(20 * 60_000);
+    expect(notices.slice(1).map(({ body }) => body)).toEqual([
+      "GitHub has not been read for 10 minutes. Nothing is sent until it is read.",
+    ]);
+    expect(host.engine.list().find(({ id }) => id === threadId)?.unread).toBe(true);
+  } finally {
+    vi.useRealTimers();
   }
 });
 

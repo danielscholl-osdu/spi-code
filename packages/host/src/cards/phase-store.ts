@@ -89,6 +89,16 @@ type Result = {
   outcome?: CardOutcome;
   receipt?: PhaseIntent["receipt"];
 };
+type NoteKind = "progress" | "stop" | "done" | "receipt";
+/** A line this store wrote into a thread, with the events it was the first to record. */
+export type PhaseLine = {
+  phaseId: string;
+  threadId: string;
+  commit: string;
+  events: readonly string[];
+  kind: NoteKind;
+  text?: string;
+};
 type Retirements = readonly Pick<PhasePlan["waiting"][number], "target" | "retire">[];
 
 const holdList = z.array(z.strictObject({ service: z.string().min(1), stopId: z.string().min(1) }));
@@ -197,7 +207,7 @@ export class PhaseStore {
     readonly enabled: boolean,
     private readonly redact: ToolOutputRedactor["value"] = journalOutputRedactor.value,
     readonly now = Date.now,
-    private readonly onNote?: (threadId: string, commit: string, event: string) => void,
+    private readonly onNote?: (line: PhaseLine) => void,
   ) {
     journal.transactCards((emit) => {
       db.exec("UPDATE phase_targets SET state = 'unknown' WHERE state = 'sending'");
@@ -879,7 +889,7 @@ export class PhaseStore {
     id: string,
     event: string | readonly string[],
     text: string | ((fresh: readonly string[]) => string),
-    kind: "progress" | "stop" | "done" = "progress",
+    kind: NoteKind = "progress",
     data?: object,
   ): void {
     if (!this.enabled || event.length === 0) return;
@@ -887,32 +897,42 @@ export class PhaseStore {
       const card = this.get(id);
       if (!card || !this.journal.hasThread(card.threadId)) return;
       const keys = typeof event === "string" ? [event] : event;
-      const alreadyNoted =
-        this.onNote && keys.some((key) => /^(?:stop|newer):/u.test(key))
-          ? this.db.prepare(`
-          SELECT 1 FROM phase_receipts r JOIN phases p ON p.id = r.phase_id
-          WHERE p.thread_id = ? AND r.event = ? LIMIT 1
-        `)
-          : undefined;
-      const seen = new Set(keys.filter((key) => alreadyNoted?.get(card.threadId, key)));
+      const seen = new Set(
+        keys.filter(
+          (key) =>
+            this.onNote && /^(?:stop|newer):/u.test(key) && this.threadNoted(card.threadId, key),
+        ),
+      );
       const insert = this.db.prepare(
         "INSERT OR IGNORE INTO phase_receipts (phase_id, event, data) VALUES (?, ?, ?)",
       );
       const json = data ? JSON.stringify(this.safeValue(data)) : null;
       const fresh = keys.filter((key) => insert.run(id, key, json).changes);
       if (fresh.length) {
-        emit({
-          type: "thread.note",
-          threadId: card.threadId,
-          kind,
-          text: typeof text === "string" ? text : text(fresh),
-        });
-        return { card, wakes: fresh.filter((key) => !seen.has(key)) };
+        const words = typeof text === "string" ? text : text(fresh);
+        emit({ type: "thread.note", threadId: card.threadId, kind, text: words });
+        return { card, words, events: fresh.filter((key) => !seen.has(key)) };
       }
     });
-    if (this.onNote && written)
-      for (const key of written.wakes)
-        this.onNote(written.card.threadId, written.card.commit.sha, key);
+    if (written?.events.length)
+      this.onNote?.({
+        phaseId: id,
+        threadId: written.card.threadId,
+        commit: written.card.commit.sha,
+        events: written.events,
+        kind,
+        text: written.words,
+      });
+  }
+
+  /** Whether any phase of this thread has recorded the event. */
+  threadNoted(threadId: string, event: string): boolean {
+    return !!this.db
+      .prepare(`
+      SELECT 1 FROM phase_receipts r JOIN phases p ON p.id = r.phase_id
+      WHERE p.thread_id = ? AND r.event = ? LIMIT 1
+    `)
+      .get(threadId, event);
   }
 
   noteData(id: string, event: string): unknown {
@@ -1003,6 +1023,10 @@ export class PhaseStore {
     this.writeData(id, "last-prs", data);
   }
 
+  rememberSilence(id: string, event: `silence:${string}`, data: object | null) {
+    this.writeData(id, event, data);
+  }
+
   retireTargets(id: string, waiting: Retirements) {
     const state = this.row(id)?.state;
     if (state !== "active" && state !== "paused") return;
@@ -1040,18 +1064,22 @@ export class PhaseStore {
         return;
       this.setState(id, done ? "done" : "finished");
       const card = this.card(row);
-      this.emit(
-        emit,
-        card,
-        done ? "done" : "finished",
-        "SPI Code",
+      const text =
         done && (card.kind !== "merge" || this.noteData(id, "merge-done") === undefined)
           ? "Rollout done."
-          : undefined,
-      );
-      if (done) return card;
+          : undefined;
+      this.emit(emit, card, done ? "done" : "finished", "SPI Code", text);
+      if (done) return { card, text };
     });
-    if (closed) this.onNote?.(closed.threadId, closed.commit.sha, "done");
+    if (closed)
+      this.onNote?.({
+        phaseId: id,
+        threadId: closed.card.threadId,
+        commit: closed.card.commit.sha,
+        events: ["done"],
+        kind: "done",
+        ...(closed.text ? { text: closed.text } : {}),
+      });
   }
 
   blocksSettlement(threadId: string): boolean {

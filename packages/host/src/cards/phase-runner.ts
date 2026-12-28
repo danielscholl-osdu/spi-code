@@ -24,6 +24,7 @@ import type { SendExec } from "../exec/send-credential.js";
 import { allApproved, leftOutSentence, shownCounts } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
+import { approvedHeads, clockAt, noteSyncWarning, rememberRead } from "./phase-alerts.js";
 import {
   afterRolloutReturn,
   currentPhasePlan,
@@ -50,14 +51,12 @@ const scheduleBaseline = z.record(
   z.string(),
   z.object({ number: z.number(), head: z.string(), approved: z.boolean() }).nullable(),
 );
+const mergeEnd = z.object({ approved: z.array(z.string()) });
+const approvedWords = (open: number) =>
+  open === 1
+    ? "The pull request is approved on GitHub."
+    : `All ${open} pull requests are approved on GitHub.`;
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-const clockAt = (at: number, evidence: NonNullable<PhaseEvidence>) =>
-  new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: evidence.source.context.timeZone,
-  }).format(at);
 
 type BatchMerge = { number: number; headSha: string; mergeSha: string };
 
@@ -451,18 +450,33 @@ export class PhaseRunner {
   }
 
   observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
+    rememberRead(
+      this.phases,
+      evidence,
+      phase,
+      plan.gate?.code === "not-read" ? waitWords(plan.gate) : undefined,
+    );
     if (evidence?.targetRead) {
-      this.observeReturn(evidence, phase);
+      this.observeReturn(evidence, phase, plan);
       this.phases.rememberPullRequests(phase.id, this.pullRequests(evidence));
-      const green = new Set(plan.mainSettled.map(({ service }) => service));
+      const settled = new Map(plan.mainSettled.map(({ service, how }) => [service, how]));
+      const endingNext =
+        phase.kind === "merge" &&
+        plan.word !== "held" &&
+        this.phases.noteData(phase.id, "merge-finished") === undefined;
       for (const { service, stopId } of phase.held ?? []) {
-        if (green.has(service))
+        const how = settled.get(service);
+        if (how)
           this.phases.note(
             phase.id,
             `held-green:${stopId}`,
-            `${service}'s main is green on ${phase.commit.label}. Read from GitHub.`,
+            how === "green"
+              ? `${service}'s main is green on ${phase.commit.label}. Read from GitHub.`
+              : `${service} settled on ${phase.commit.label} without a CI run on main. Read from GitHub.`,
+            phase.state === "finished" && !endingNext ? "done" : "progress",
           );
       }
+      noteSyncWarning(this.phases, evidence, phase, plan);
     }
     if (!phase.authorization) return;
     this.sendNotes(phase);
@@ -545,10 +559,9 @@ export class PhaseRunner {
     if (phase.state === "finished" && plan.word === "reviews" && allApproved(plan.counts))
       this.phases.note(
         phase.id,
-        "delivery-all-approved",
-        plan.counts.open === 1
-          ? "The pull request is approved on GitHub."
-          : `All ${plan.counts.open} pull requests are approved on GitHub.`,
+        ["delivery-all-approved", ...approvedHeads(evidence, phase)],
+        approvedWords(plan.counts.open),
+        "done",
       );
     if (plan.finished) {
       const { named, namedOpen } = plan.counts;
@@ -591,7 +604,7 @@ export class PhaseRunner {
         failed.length
           ? `Delivery ended. Failed: ${failed.join(", ")}.${singleFailure ? ` ${singleFailure.replace(/\.?$/u, ".")}` : ""}${notSent.length ? ` Not sent because of these failures: ${notSent.join(", ")}.` : ""} ${open}`
           : `${named && namedOpen === named ? "Delivery done." : "Delivery ended."}${nothing} ${open}`,
-        "done",
+        plan.word === "done" ? "progress" : "done",
       );
     }
     const omitted = [
@@ -727,14 +740,7 @@ export class PhaseRunner {
       plan.counts.approved === plan.counts.open &&
       phase.targets.every(({ service }) => phase.ledger[service]?.state === "pending")
     ) {
-      const { open } = plan.counts;
-      this.phases.note(
-        id,
-        "all-approved",
-        open === 1
-          ? "The pull request is approved on GitHub."
-          : `All ${open} pull requests are approved on GitHub.`,
-      );
+      this.phases.note(id, "all-approved", approvedWords(plan.counts.open));
     }
     const late = new Set(
       phase.targets.flatMap(({ service, number }) =>
@@ -816,8 +822,8 @@ export class PhaseRunner {
       const { sha } = plan.gate;
       this.phases.note(
         id,
-        `newer:${sha}`,
-        `${sha.slice(0, 7)} is on osdu-spi main. Paused: nothing more is sent.`,
+        [`newer:${sha}`, ...(phase.newer ? [`newer-back:${sha}`] : [])],
+        `${phase.newer ? "The merges you chose to finish first have ended. " : ""}${sha.slice(0, 7)} is on osdu-spi main. Paused: nothing more is sent.`,
         "stop",
       );
       return;
@@ -851,7 +857,7 @@ export class PhaseRunner {
       return;
     }
     if (!plan.finished && plan.word !== "done") return;
-    const { toReview, merged, approved } = plan.counts;
+    const { toReview, merged, approved, notRead } = plan.counts;
     const { green, taking, noRun } = shownCounts(
       plan,
       new Set(phase.targets.map(({ service }) => service)),
@@ -881,9 +887,16 @@ export class PhaseRunner {
       this.phases.note(
         id,
         "merge-finished",
-        `Merge phase ended. ${plural(merged, "pull request")} ${merged === 1 ? "is" : "are"} merged${none ? "." : " and green."}${quiet(none)} ${toReview} left to review.${open}`,
+        `Merge phase ended. ${plural(merged, "pull request")} ${merged === 1 ? "is" : "are"} merged${none ? "." : " and green."}${quiet(none)} ${toReview} left to review.${open}${notRead ? ` ${notRead} not read.` : ""}`,
         "done",
+        { approved: approvedHeads(evidence, phase) },
       );
+      const ended = mergeEnd.safeParse(this.phases.noteData(id, "merge-finished"));
+      const later = ended.success
+        ? approvedHeads(evidence, phase).filter((head) => !ended.data.approved.includes(head))
+        : [];
+      if (phase.state === "finished" && allApproved(plan.counts))
+        this.phases.note(id, later, approvedWords(plan.counts.open), "done");
     } else if (plan.word === "held") {
       const held = [...new Set(phase.held?.map(({ service }) => service))];
       const waits = plan.waiting.flatMap(({ target, reason }) =>
@@ -993,7 +1006,7 @@ export class PhaseRunner {
     );
   }
 
-  private observeReturn(evidence: NonNullable<PhaseEvidence>, phase: Phase) {
+  private observeReturn(evidence: NonNullable<PhaseEvidence>, phase: Phase, plan: PhasePlan) {
     const reopened = this.phases.reopenedAt(phase.id);
     if (!reopened) return;
     const { lastSeen, kind, inFlight } = reopened;
@@ -1050,10 +1063,17 @@ export class PhaseRunner {
           ? ""
           : " The scheduled sync could not be read."
     }`;
+    const needsResume =
+      plan.gate?.code !== "stopped" &&
+      plan.gate?.code !== "newer-commit" &&
+      (phase.state === "active"
+        ? crossed || !scheduleRead
+        : phase.state === "paused" && !!this.phases.appPause(phase.id));
     this.phases.note(
       phase.id,
       `reopened:${lastSeen}`,
-      `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was ${kind}.${inFlight ? ` ${plural(inFlight, "committed send")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}${detail}`,
+      `SPI Code last saw this rollout at ${clockAt(lastSeen, evidence)} and read it again at ${clockAt(+evidence.now, evidence)}. Nothing was sent while it was ${kind}.${inFlight ? ` ${plural(inFlight, "committed send")} ${inFlight === 1 ? "was" : "were"} still being checked. None is sent again.` : ""}${detail}${needsResume ? " The rollout is paused until you press Resume." : ""}`,
+      needsResume ? "stop" : "progress",
     );
     this.phases.completeReturn(phase.id, crossed || !scheduleRead);
   }

@@ -87,6 +87,15 @@ const definition = z.strictObject({
   request: threadRequest.optional(),
   pushedHead: sha.optional(),
 });
+/** What the host tells desktop main to notify, sent once after its line is in the thread. */
+export const RolloutNoticeSchema = z.strictObject({
+  type: z.literal("rollout-notice"),
+  id,
+  threadId: z.string().regex(/^[A-Za-z0-9-]{1,128}$/u),
+  title: id,
+  body: id,
+});
+export type RolloutNotice = z.infer<typeof RolloutNoticeSchema>;
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
 export const ThreadNoteKindSchema = z.enum(["progress", "stop", "done", "receipt"]);
 const message = z.strictObject({

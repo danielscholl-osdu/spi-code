@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import type { PhaseStartCard } from "@spi-code/contracts";
+import type { PhaseStartCard, RolloutNotice } from "@spi-code/contracts";
 import {
   AUTOMATION_APP,
   createContext,
@@ -46,7 +46,7 @@ import { fakeForge, type Reply } from "../src/cards/fixtures/fake-forge.mjs";
 import { replyTo, rightSignin } from "../src/cards/fixtures/merge-pr-gh.mjs";
 import { type PhaseEvidence, phaseEvidence } from "../src/cards/phase-evidence.js";
 import { PhaseRunner } from "../src/cards/phase-runner.js";
-import { PhaseStore } from "../src/cards/phase-store.js";
+import { type PhaseLine, PhaseStore } from "../src/cards/phase-store.js";
 import { CardStore } from "../src/cards/store.js";
 import { readSyncMode } from "../src/cards/sync-template-bindings.js";
 import { HostExec } from "../src/exec/host-exec.js";
@@ -643,7 +643,12 @@ function hostExec(exec: Exec): Exec {
   };
 }
 
-export function open(exec = fixtureExec(), phases = false, mergeEnabled = true) {
+export function open(
+  exec = fixtureExec(),
+  phases = false,
+  mergeEnabled = true,
+  onRolloutNotice?: (notice: RolloutNotice) => void,
+) {
   const database = join(world.directory, "store.sqlite");
   const db = openStore(database);
   const scopes = new ScopeRegistry(services);
@@ -659,6 +664,7 @@ export function open(exec = fixtureExec(), phases = false, mergeEnabled = true) 
     workspaces: stop,
     forgeCwd: world.forge,
     exec: hostExec(exec),
+    ...(onRolloutNotice ? { onRolloutNotice } : {}),
     env: {
       ...(phases ? { SPI_CODE_ROLLOUT_PHASES: "1" } : {}),
       ...(mergeEnabled ? {} : { SPI_CODE_ROLLOUT: "0" }),
@@ -828,7 +834,15 @@ export function mergeSimulation(
     list: () => engine.list(),
     transactCards: (write) => engine.transactCards(write),
   };
-  let phases = new PhaseStore(db, journal, true, undefined, () => t);
+  const lines: PhaseLine[] = [];
+  let phases = new PhaseStore(
+    db,
+    journal,
+    true,
+    undefined,
+    () => t,
+    (line) => lines.push(line),
+  );
   if (from) {
     // Phases opened on a store with a phase in it record a restart, so the store comes after them.
     forgetStatements();
@@ -992,6 +1006,7 @@ export function mergeSimulation(
                 {
                   ...merge,
                   mergedAt: merge.at,
+                  templateCommit: commit.sha,
                   title: pr.title,
                   head: pr.head,
                   base: "main",
@@ -1372,6 +1387,7 @@ export function mergeSimulation(
     draft,
     phase,
     log,
+    lines,
     sendsAt,
     activeStates,
     engine,
@@ -1467,7 +1483,14 @@ export function mergeSimulation(
     },
     kill: () => abort.abort(),
     restart: (enabled = true) => {
-      phases = new PhaseStore(db, engine, enabled, undefined, () => t);
+      phases = new PhaseStore(
+        db,
+        engine,
+        enabled,
+        undefined,
+        () => t,
+        (line) => lines.push(line),
+      );
       abort = new AbortController();
       runner = runnerFor();
     },

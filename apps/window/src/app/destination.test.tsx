@@ -140,6 +140,16 @@ it.each([
   expect(scrolled.mock.contexts).toContain(open[0]);
 });
 
+it("opens the thread a rollout banner names and no other address", async () => {
+  await mount(nov16, "#today");
+  for (const id of ["", "new", "../today", "a/b", "a".repeat(129), 3])
+    await act(async () => openDestination({ to: "thread", id }));
+  await act(async () => openDestination({ to: "thread", id: "t1", item: "x" }));
+  expect(window.location.hash).toBe("#today");
+  await act(async () => openDestination({ to: "thread", id: "3f2a-91" }));
+  expect(window.location.hash).toBe("#thread/3f2a-91");
+});
+
 it("goes to Today with nothing open for an item no row holds", async () => {
   const container = await mount(nov16, "#today");
   await act(async () => openDestination({ to: "today", item: "halt:crs-conversion" }));

@@ -13,6 +13,7 @@ import {
   type PhaseOperatorInput,
   type PhaseStartCard,
   type RolloutBoard,
+  type RolloutNotice,
   type RolloutPhaseView,
   rolloutCardTarget,
   type ThreadRollouts,
@@ -27,6 +28,7 @@ import {
 } from "@spi-code/threads";
 import { MergePrReconciler } from "../cards/merge-pr-reconcile.js";
 import { mergePrSender } from "../cards/merge-pr-send.js";
+import { phaseSilence } from "../cards/phase-alerts.js";
 import { failedJob, phaseControl } from "../cards/phase-controls.js";
 import {
   afterRolloutReturn,
@@ -88,6 +90,7 @@ import {
   requestFromLanding,
 } from "./publication.js";
 import { projectRolloutBoards } from "./rollout-board.js";
+import { rolloutNotice } from "./rollout-notice.js";
 import { phaseViews } from "./rollout-phase-view.js";
 import { isOpenRolloutThread, rolloutThread } from "./rollout-thread.js";
 import { rolloutWake } from "./rollout-wake.js";
@@ -109,6 +112,7 @@ export interface ThreadHostOptions {
   identity?: () => Promise<CommitIdentity | undefined>;
   onThreadsChanged?: () => void;
   onRolloutSending?: (active: boolean) => void;
+  onRolloutNotice?: (notice: RolloutNotice) => void;
   copilotReady?: () => boolean;
 }
 
@@ -449,7 +453,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       recoverDeletedThread: queueDeletion,
       blocksSettlement: (id) => phaseBlocksSettlement(db, id, phasesEnabled),
     });
-    const onRolloutNote = rolloutWake(
+    const wakeCopilot = rolloutWake(
       engine,
       (id, commit) =>
         phasesEnabled &&
@@ -469,7 +473,11 @@ export function openThreadHost(options: ThreadHostOptions) {
       phasesEnabled,
       spiRedactor.value,
       Date.now,
-      onRolloutNote,
+      (line) => {
+        for (const event of line.events) wakeCopilot(line.threadId, line.commit, event);
+        const notice = cardAbort.signal.aborted ? undefined : rolloutNotice(line);
+        if (notice) options.onRolloutNotice?.({ ...notice, body: chipRedactor.text(notice.body) });
+      },
     );
     const latestPhase = () => afterRolloutReturn(phaseEvidence(options.savedSweep()), phaseStore);
     const marker = (evidence: ReturnType<typeof latestPhase>, service: string) =>
@@ -816,8 +824,16 @@ export function openThreadHost(options: ThreadHostOptions) {
         : [],
     );
     const decisions = new Set<Promise<CardDecisionResult>>();
+    const silence = phaseSilence(phaseStore);
     const heartbeat = phasesEnabled
-      ? setInterval(() => phaseStore.markSeen(), 30_000).unref()
+      ? setInterval(() => {
+          phaseStore.markSeen();
+          try {
+            silence();
+          } catch (error) {
+            console.error("Could not check how long GitHub has been unread.", error);
+          }
+        }, 30_000).unref()
       : undefined;
     const quiesceCards = () => {
       clearInterval(heartbeat);

@@ -102,8 +102,10 @@ function fakeHost() {
       unread: false,
       ...details.get(id),
     }));
+  let phases = false;
   const listing = () => ({
     threads: summaries(),
+    ...(phases ? { phases } : {}),
     ...(commits.length > 0 ? { rollouts: commits } : {}),
   });
   const answer = (request: Request) => {
@@ -307,6 +309,9 @@ function fakeHost() {
       if (!request) throw new Error(`No posted ${type}`);
       posted.splice(posted.indexOf(request), 1);
       answer(request);
+    },
+    runPhases: () => {
+      phases = true;
     },
     relist: (id = "push") => send("threads.result", id, listing()),
     fail: (id: string, extra: Record<string, unknown> = refusal) =>
@@ -1505,6 +1510,59 @@ it("sees an unread note once while its thread is on screen and leaves an off-scr
   );
   expect(host.sent("thread.seen")).toHaveLength(opened + 1);
   expect(threadStore.getState().threads?.find(({ id }) => id === "rollout")?.unread).toBe(true);
+});
+
+it("keeps a phased rollout's note unread while the window lacks the focus, and sees it once back", async () => {
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  try {
+    host.runPhases();
+    host.failing.add("thread.phase.read");
+    host.addThread(
+      "rollout",
+      { scope: "program", title: "Rollout 3fa9c21", rollout: "3fa9c21".padEnd(40, "0") },
+      "Open",
+      {
+        sequence: 1,
+        unread: false,
+      },
+    );
+    await act(async () => host.relist());
+    await go("#thread/rollout");
+    const opened = host.sent("thread.seen").length;
+    focus.mockReturnValue(false);
+    host.addThread(
+      "rollout",
+      { scope: "program", title: "Rollout 3fa9c21", rollout: "3fa9c21".padEnd(40, "0") },
+      "Open",
+      {
+        sequence: 2,
+        unread: true,
+      },
+    );
+    await act(async () =>
+      host.events("rollout", [
+        {
+          threadId: "rollout",
+          sequence: 2,
+          at: 1,
+          type: "thread.note",
+          kind: "stop",
+          text: "Storage stopped on CI.",
+        },
+      ]),
+    );
+    expect(host.sent("thread.seen")).toHaveLength(opened);
+    expect(threadStore.getState().threads?.find(({ id }) => id === "rollout")?.unread).toBe(true);
+
+    focus.mockReturnValue(true);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(host.sent("thread.seen").at(-1)?.payload).toEqual({ threadId: "rollout", sequence: 2 });
+    const seen = host.sent("thread.seen").length;
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(host.sent("thread.seen")).toHaveLength(seen);
+  } finally {
+    focus.mockRestore();
+  }
 });
 
 it("keeps an unreadable thread muted in place and does not open it", async () => {

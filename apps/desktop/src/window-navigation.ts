@@ -9,7 +9,8 @@ export type WindowDestination =
   | { to: "evidence" }
   | { to: "readiness" }
   | { to: "about" }
-  | { to: "today"; item: string };
+  | { to: "today"; item: string }
+  | { to: "thread"; id: string };
 
 /** Shows the window, then sends it to a destination its preload accepts. */
 export function showDestination(
@@ -19,4 +20,9 @@ export function showDestination(
 ) {
   open();
   if (!contents.isDestroyed()) contents.send(WINDOW_NAVIGATE_CHANNEL, destination);
+}
+
+/** Whether the window's address is this thread's page. */
+export function showsThread(url: string, threadId: string) {
+  return URL.canParse(url) && new URL(url).hash === `#thread/${threadId}`;
 }

@@ -241,12 +241,16 @@ function useWidth(ref: RefObject<HTMLElement | null>) {
   return width;
 }
 
-/** Marks the thread seen when it opens, and again when an answer lands while it is shown. */
+/**
+ * Marks the thread seen when it opens, and again when an answer lands while it is shown. A rollout
+ * run by phases keeps what lands while the window lacks the focus unread until the focus is back.
+ */
 function useSeen(id: string) {
   const summary = useStore(threadStore, (state) =>
     state.threads?.find((thread) => thread.id === id),
   );
   const events = useStore(threadStore, (state) => state.events[id]);
+  const phased = useStore(threadStore, (state) => state.phases[id] !== undefined);
   const { open } = threadStore.getState();
   const opened = useRef(false);
   const observedStatus = useRef<string>(undefined);
@@ -254,6 +258,7 @@ function useSeen(id: string) {
   useEffect(() => {
     const sequence = Math.max(summary?.sequence ?? 0, events?.at(-1)?.sequence ?? 0);
     const entered = !opened.current;
+    if (!entered && phased && !document.hasFocus()) return;
     const changed = observedStatus.current !== (summary?.status ?? "");
     if (summary?.status !== "Can't be read" && (entered || (changed && sequence > seen.current))) {
       open(id, entered);
@@ -261,9 +266,10 @@ function useSeen(id: string) {
     }
     opened.current = true;
     observedStatus.current = summary?.status ?? "";
-  }, [id, open, summary?.status, summary?.sequence, events]);
+  }, [id, open, phased, summary?.status, summary?.sequence, events]);
   useEffect(() => {
     if (!summary || summary.status === "Can't be read") return;
+    if (phased && !document.hasFocus()) return;
     const unread = events?.some(
       (event) =>
         event.sequence > seen.current &&
@@ -273,7 +279,22 @@ function useSeen(id: string) {
     if (!unread) return;
     open(id);
     seen.current = Math.max(summary.sequence, events?.at(-1)?.sequence ?? 0);
-  }, [events, id, open, summary]);
+  }, [events, id, open, phased, summary]);
+  useEffect(() => {
+    if (!phased) return;
+    const focused = () => {
+      const { threads, events } = threadStore.getState();
+      const sequence = Math.max(
+        threads?.find((thread) => thread.id === id)?.sequence ?? 0,
+        events[id]?.at(-1)?.sequence ?? 0,
+      );
+      if (sequence <= seen.current) return;
+      open(id);
+      seen.current = sequence;
+    };
+    window.addEventListener("focus", focused);
+    return () => window.removeEventListener("focus", focused);
+  }, [id, open, phased]);
 }
 
 function Conversation({ id }: { id: string }) {

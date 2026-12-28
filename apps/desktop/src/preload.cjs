@@ -34,6 +34,16 @@ function windowDestination(input) {
     (!input.item.includes("/") || /^[a-z][a-z0-9-]*:/i.test(input.item))
   )
     return { to: "today", item: input.item };
+  if (
+    keys.length === 2 &&
+    keys.includes("to") &&
+    keys.includes("id") &&
+    input.to === "thread" &&
+    typeof input.id === "string" &&
+    input.id !== "new" &&
+    /^[A-Za-z0-9-]{1,128}$/.test(input.id)
+  )
+    return { to: "thread", id: input.id };
   if (keys.length !== 1 || keys[0] !== "to") return undefined;
   if (typeof input.to !== "string" || !DESTINATIONS.has(input.to)) return undefined;
   return { to: input.to };
