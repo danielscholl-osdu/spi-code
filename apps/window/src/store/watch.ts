@@ -215,7 +215,8 @@ export function createWatchStore(send: (message: Message) => void | Promise<void
       if (message.type === "view.snapshot") {
         const payload = message.payload;
         const last = get().snapshot;
-        if (!last || payload.cursor > last.cursor) {
+        // The host repeats a cursor when a poll moved a running run on from that snapshot.
+        if (!last || payload.cursor >= last.cursor) {
           updateSweep({ snapshot: { cursor: payload.cursor, body: payload } });
         }
         return;

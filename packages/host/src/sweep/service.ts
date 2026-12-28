@@ -50,7 +50,7 @@ import { createLeaseStore, type LeaseIdentity } from "../store/leases.js";
 import { createSnapshotStore } from "../store/snapshots.js";
 import { type AttentionInput, previousAttention, projectedAttention } from "../watch/attention.js";
 import { snapshotContext } from "../watch/context.js";
-import { projectWatch } from "../watch/project.js";
+import { projectWatch, type WatchInput } from "../watch/project.js";
 import { sweepEvidence } from "./evidence.js";
 import { SweepProgressFeed } from "./progress.js";
 import type { SweepSchedulerStatus } from "./status.js";
@@ -79,7 +79,7 @@ const timers: SweepTimers = {
   },
 };
 
-export interface SweepServiceOptions extends Omit<CollectorOptions, "persist"> {
+export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | "polled"> {
   /** Migrated file-backed connection; also used for leases, snapshots and pruning. */
   readonly db: DatabaseSync;
   readonly fleet: string;
@@ -106,6 +106,8 @@ export interface SweepServiceOptions extends Omit<CollectorOptions, "persist"> {
     coveredMerge: MergeSweepCoverage,
   ) => void;
   readonly onScopedCommitted?: () => void;
+  /** The last saved view with what a poll read of its runs; it keeps that view's cursor and is never stored. */
+  readonly onPolled?: (view: ViewSnapshot) => void;
 }
 
 interface Holder {
@@ -116,6 +118,8 @@ interface Holder {
   sweeper: ReturnType<typeof createSweeper>;
   saves: number;
   cursor: number;
+  /** What the view at `cursor` was projected from; undefined until this holder saves. */
+  shown?: WatchInput;
   budget: GraphqlBudget;
   seen: Pick<AttentionInput, "previous" | "previousThemes">;
 }
@@ -602,6 +606,18 @@ export class SweepService {
           this.progressFeed.report(event);
           this.options.progress?.(event);
         },
+        polled: (facts) => {
+          const { shown, cursor } = holder;
+          if (!shown || !this.options.onPolled) return;
+          try {
+            const { lifecycle, runs } = facts;
+            this.options.onPolled(
+              projectWatch({ ...shown, cursor, facts: { ...shown.facts, lifecycle, runs } }),
+            );
+          } catch (error) {
+            this.options.onError(error);
+          }
+        },
         persist: {
           load: async () => {
             const latest = this.snapshots.latestSnapshot(identity.fleet);
@@ -625,7 +641,7 @@ export class SweepService {
               state.resolvedRollout,
             );
             const dispatched = this.options.dispatched?.(state.facts, state.reads);
-            const { cursor: _cursor, ...view } = projectWatch({
+            const input: WatchInput = {
               ...(dispatched ? { dispatched } : {}),
               facts: state.facts,
               ...sweepEvidence(state, this.interval, this.options.ctx.clock.now()),
@@ -644,7 +660,8 @@ export class SweepService {
               intervalMs: this.interval,
               cursor: 0,
               attention: { leadTimeMs: this.leadTime, ...holder.seen },
-            });
+            };
+            const { cursor: _cursor, ...view } = projectWatch(input);
             this.guard(holder);
             try {
               holder.cursor = this.snapshots.writeSnapshot(
@@ -659,6 +676,7 @@ export class SweepService {
                 view,
                 () => this.now(),
               );
+              holder.shown = input;
               this.usual = { cursor: holder.cursor, ms: state.facts.sweep?.ms };
               holder.seen = projectedAttention(view);
             } catch (error) {

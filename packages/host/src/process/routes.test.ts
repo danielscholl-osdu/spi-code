@@ -25,16 +25,19 @@ import {
   buildModel,
   type CollectorOptions,
   cacheSchema,
+  collectorInflight,
   type createSweeper,
   type Exec,
   emptyCache,
   type Facts,
+  INFLIGHT_POLL_MS,
   type InspectOptions,
   type ItemClass,
   inspectRepo,
   inspectStep,
   inspectUpstreamFork,
   inspectUpstreamPlan,
+  type LifecycleRun,
   type QueueItem,
   REPO_PREFIX,
   STEP_PREFIX,
@@ -894,6 +897,232 @@ describe("view.subscribe", () => {
     expect(watch.status.forceCooldownUntil).toBeNull();
     const restarted = routes();
     expect(restarted.status).toMatchObject({ forceCooldownUntil: null, lastSweep: null });
+  });
+});
+
+describe("a running run's step between sweeps", () => {
+  const RUN = 990001;
+  const base = `repos/${ctx.stackRepo}/actions/runs/${RUN}`;
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  type Stage = "provision" | "verify" | "done";
+  /** An env-upgrade as GitHub answers it, at one job. */
+  const raw = (stage: Stage) => {
+    const job = (id: number, name: string, step: string, done: boolean) => ({
+      id,
+      name,
+      status: done ? "completed" : "in_progress",
+      conclusion: done ? "success" : null,
+      started_at: at(9),
+      completed_at: done ? at(1) : null,
+      html_url: `https://github.com/${ctx.stackRepo}/actions/runs/${RUN}/job/${id}`,
+      steps: [
+        {
+          number: 1,
+          name: step,
+          status: done ? "completed" : "in_progress",
+          conclusion: done ? "success" : null,
+          started_at: at(9),
+          completed_at: done ? at(1) : null,
+        },
+      ],
+    });
+    const done = stage === "done";
+    return {
+      run: {
+        id: RUN,
+        name: "Environment Upgrade",
+        path: ".github/workflows/env-upgrade.yml",
+        event: "push",
+        status: done ? "completed" : "in_progress",
+        conclusion: done ? "success" : null,
+        created_at: at(10),
+        updated_at: at(1),
+        head_branch: "main",
+        head_sha: "abc",
+        display_title: "chore(env): bump shared stackVersion to v0.99.0 (#335)",
+        html_url: `https://github.com/${ctx.stackRepo}/actions/runs/${RUN}`,
+        run_attempt: 1,
+      },
+      jobs: [
+        job(1, "quiesce", "Set maintenance", true),
+        job(2, "provision", "spi up", stage !== "provision"),
+        ...(stage === "provision" ? [] : [job(3, "verify", "Clear maintenance", done)]),
+      ],
+    };
+  };
+  const running = (id = RUN): LifecycleRun => ({
+    id,
+    kind: "upgrade",
+    name: "Environment Upgrade",
+    path: ".github/workflows/env-upgrade.yml",
+    event: "push",
+    status: "in_progress",
+    createdAt: at(10),
+    updatedAt: at(1),
+    branch: "main",
+    sha: "abc",
+    title: "chore(env): bump shared stackVersion to v0.99.0 (#335)",
+    url: `https://github.com/${ctx.stackRepo}/actions/runs/${id}`,
+    attempt: 1,
+    target: "v0.99.0",
+    jobs: [
+      {
+        id: 2,
+        name: "provision",
+        status: "in_progress",
+        startedAt: at(9),
+        url: `https://github.com/${ctx.stackRepo}/actions/runs/${id}/job/2`,
+        steps: [{ number: 1, name: "spi up", status: "in_progress", startedAt: at(9) }],
+      },
+    ],
+  });
+
+  /** The host's own wiring of the service and the routes, over a scripted GitHub and timers. */
+  function wired() {
+    const script = { github: "provision" as Stage | "offline", swept: [running()], hold: false };
+    let release = () => {};
+    const due = new Map<number, () => void>();
+    const watch = routes();
+    const exec: Exec = {
+      runText: async () => ({ ok: false, error: "offline", code: 1 }),
+      runJSON: async <T>(_cmd: string, args: string[]) => {
+        const path = args.find((arg) => arg.startsWith(base));
+        if (!path || script.github === "offline") return { ok: false, error: "offline", code: 1 };
+        const { run, jobs } = raw(script.github);
+        const data = path === base ? run : { total: jobs.length, jobs };
+        return { ok: true, data: data as T };
+      },
+    };
+    const service = new SweepService({
+      db,
+      fleet,
+      ctx: { ...ctx, words: "app" },
+      exec,
+      factsSchema: z.custom<Facts>(),
+      appData: directory,
+      doctor: () => ({ state: "clear", problems: [] }),
+      timers: {
+        after(ms, callback) {
+          due.set(ms, callback);
+          return () => {};
+        },
+      },
+      onError: (error) => {
+        throw error;
+      },
+      onPolled: (view) => watch.publishPolled(view),
+      createSweeper: watch.sweeper(
+        (options) =>
+          new Sweeper({
+            ...options,
+            areas: [],
+            cacheSchema,
+            emptyCache,
+            inflight: collectorInflight,
+            afterAreas: async ({ facts, reads }) => {
+              if (script.hold) await new Promise<void>((resolve) => (release = resolve));
+              const next = structuredClone(input.facts);
+              const { data } = next.lifecycle;
+              if (data)
+                data.upgrade = [
+                  ...script.swept,
+                  ...data.upgrade.filter((run) => run.status === "completed"),
+                ];
+              Object.assign(facts, next);
+              Object.assign(reads, JSON.parse(JSON.stringify(input.reads)));
+            },
+          }),
+      ),
+    });
+    return {
+      script,
+      service,
+      watch,
+      release: () => release(),
+      async poll() {
+        due.get(INFLIGHT_POLL_MS)?.();
+        await settle();
+      },
+    };
+  }
+  const views = (port: ReturnType<typeof host>) =>
+    port.sent.flatMap((m) => (m.type === "view.snapshot" ? [m.payload] : []));
+  const reason = (view: ViewSnapshot | undefined) => view?.briefing.environment.status?.reason;
+  const stored = () => createSnapshotStore(db).latestCursor(fleet);
+
+  it("reaches the window at the step the poll read, stores nothing and keeps the new marks", async () => {
+    const { script, service, watch, poll } = wired();
+    const unanswered = running(990003);
+    script.swept.push(unanswered);
+    await service.start();
+    createSeenStore(db).acknowledge(fleet, 1, [], now);
+    await service.sweep();
+    const port = host(watch);
+    port.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    const [swept] = views(port);
+    expect(reason(swept)).toBe("Upgrade v0.99.0 at provision");
+    expect(swept?.seen.since).not.toEqual([]);
+    port.request("view.acknowledge", { cursor: swept?.cursor });
+    await settle();
+
+    script.github = "verify";
+    await poll();
+    const polled = views(port).at(-1);
+    expect(reason(polled)).toBe("Upgrade v0.99.0 at verify");
+    expect(JSON.stringify(polled)).not.toContain("An upgrade to v0.99.0 is running, at provision");
+    expect(polled?.areas).toEqual(swept?.areas);
+    expect(polled?.cursor).toBe(swept?.cursor);
+    expect(polled?.seen).toEqual(swept?.seen);
+    expect(stored()).toBe(swept?.cursor);
+
+    await poll();
+    script.github = "offline";
+    await poll();
+    expect(views(port)).toHaveLength(2);
+
+    const reloaded = host(watch);
+    reloaded.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    expect(views(reloaded).map(reason)).toEqual(["Upgrade v0.99.0 at verify"]);
+
+    script.swept = [running(990002)];
+    await service.sweep();
+    expect(reason(views(reloaded).at(-1))).toBe("Upgrade v0.99.0 at provision");
+    expect(JSON.stringify(views(reloaded).at(-1))).not.toContain(String(RUN));
+    await service.stop();
+  });
+
+  it("stops looking running once the poll reads the end, before the sweep it starts", async () => {
+    const { script, service, watch, poll, release } = wired();
+    await service.start();
+    const port = host(watch);
+    port.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    script.github = "done";
+    script.hold = true;
+    script.swept = [];
+    await poll();
+    const ended = views(port).at(-1);
+    expect(ended?.cursor).toBe(stored());
+    expect(ended?.briefing.environment.status?.state).toBe("idle");
+    expect(ended?.briefing.environment.headline).not.toContain("running");
+    release();
+    await settle();
+    expect(views(port).at(-1)?.cursor).toBe((ended?.cursor ?? 0) + 1);
+    await service.stop();
+  });
+
+  it("drops a polled view of a snapshot older than the one shown", async () => {
+    const cursor = writeSnapshot();
+    const watch = routes();
+    const port = host(watch);
+    port.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    writeSnapshot();
+    watch.publish();
+    watch.publishPolled({ ...projectedInput, cursor });
+    expect(views(port).map((view) => view.cursor)).toEqual([cursor, cursor + 1]);
   });
 });
 

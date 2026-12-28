@@ -211,6 +211,7 @@ export function startHost(options: HostOptions) {
         needsRolloutRead: () => threads.needsRolloutRead(),
         onCommitted: (covered, coveredMerge) => threads.afterSweep(covered, coveredMerge),
         onScopedCommitted: () => void threads.afterScopedRead(),
+        onPolled: (view) => watch.publishPolled(view),
       }),
     onError: console.error,
   });

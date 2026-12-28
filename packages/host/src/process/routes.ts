@@ -117,6 +117,9 @@ interface Shown {
   pullsAt: number | null;
 }
 
+/** A view as its subscriber gets it, with what is new since the look before its snapshot. */
+type Marked = (view: ViewSnapshot) => ViewSnapshot;
+
 function persisted({ cursor, envelope, facts }: SnapshotRecord): Persisted {
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
     throw new TypeError("Invalid stored Watch envelope");
@@ -168,7 +171,10 @@ export class WatchRoutes {
   /** The last snapshot read, shared by every caller; nothing may mutate it. */
   private kept: Persisted | undefined;
   private seenStore: ReturnType<typeof createSeenStore> | undefined;
-  private subscriber: { send: HostSend; cursor: number } | undefined;
+  private subscriber: { send: HostSend; cursor: number; marked?: Marked } | undefined;
+  /** The latest snapshot's view at the step a later poll read; memory only. */
+  private polled: ViewSnapshot | undefined;
+  private polledSequence = 0;
   private progress: SweepProgress | undefined;
   private progressSequence = 0;
   private nextSweepAt: string | null = null;
@@ -296,6 +302,22 @@ export class WatchRoutes {
   publish(): void {
     try {
       this.flush();
+    } catch (error) {
+      this.options.onError(error);
+    }
+  }
+
+  /** Pushes the latest snapshot's view as a poll moved it, at the same cursor. */
+  publishPolled(view: ViewSnapshot): void {
+    try {
+      this.polled = view;
+      const subscriber = this.subscriber;
+      if (subscriber?.cursor !== view.cursor || !subscriber.marked) return;
+      this.sendView(
+        subscriber.send,
+        `snapshot-${view.cursor}-polled-${++this.polledSequence}`,
+        subscriber.marked(view),
+      );
     } catch (error) {
       this.options.onError(error);
     }
@@ -476,22 +498,20 @@ export class WatchRoutes {
     const shown = this.show(latest);
     const prior = this.baseline();
     const baseline = prior ?? this.seed(cursor, shown);
-    subscriber.send({
-      version: PROTOCOL_VERSION,
-      id: `snapshot-${cursor}`,
-      kind: "event",
-      type: "view.snapshot",
-      payload: {
-        ...latest.view,
-        briefing: seenBriefing(
-          latest.view.briefing,
-          prior,
-          (at) => this.sinceFrom(latest, at),
-          earlierLook(prior, this.options.ctx.clock.now(), this.options.ctx.timeZone),
-        ),
-        seen: seenSince(baseline, latest.view.briefing),
-      },
+    const newFrom = earlierLook(prior, this.options.ctx.clock.now(), this.options.ctx.timeZone);
+    let since: ReturnType<typeof sinceFromSweep>;
+    subscriber.marked = (view) => ({
+      ...view,
+      briefing: seenBriefing(
+        view.briefing,
+        prior,
+        (at) => (since ??= this.sinceFrom(latest, at)),
+        newFrom,
+      ),
+      seen: seenSince(baseline, view.briefing),
     });
+    const view = this.polled?.cursor === cursor ? this.polled : latest.view;
+    this.sendView(subscriber.send, `snapshot-${cursor}`, subscriber.marked(view));
     beforeStatus?.();
     subscriber.send({
       version: PROTOCOL_VERSION,
@@ -508,6 +528,10 @@ export class WatchRoutes {
     });
     subscriber.cursor = cursor;
     return true;
+  }
+
+  private sendView(send: HostSend, id: string, payload: ViewSnapshot): void {
+    send({ version: PROTOCOL_VERSION, id, kind: "event", type: "view.snapshot", payload });
   }
 
   private async inspect(message: Message, send: HostSend): Promise<void> {

@@ -283,7 +283,7 @@ it("keeps a new pending sign-in when an old connection's send rejects", async ()
   expect(store.getState().signinRequest).toBe(requests);
 });
 
-it("keeps the newest full snapshot and ignores late and duplicate cursors", () => {
+it("keeps the newest full snapshot, takes a polled one at its cursor and ignores a late one", () => {
   const store = createWatchStore(vi.fn());
   const body = testSnapshot({ cursor: 9 });
   for (const payload of [testSnapshot({ cursor: 3 }), body]) {
@@ -293,11 +293,12 @@ it("keeps the newest full snapshot and ignores late and duplicate cursors", () =
   const state = store.getState();
   const changed = vi.fn();
   store.subscribe(changed);
-  for (const cursor of [4, 9]) {
-    store.getState().receive(event("view.snapshot", testSnapshot({ cursor, tree: [] })));
-  }
+  store.getState().receive(event("view.snapshot", testSnapshot({ cursor: 4, tree: [] })));
   expect(store.getState()).toBe(state);
   expect(changed).not.toHaveBeenCalled();
+  const polled = testSnapshot({ cursor: 9, tree: [] });
+  store.getState().receive(event("view.snapshot", polled));
+  expect(store.getState().snapshot).toEqual({ cursor: 9, body: polled });
 });
 
 it("subscribes on every hello with zero initially and the last cursor after reset", () => {

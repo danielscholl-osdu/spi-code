@@ -198,6 +198,8 @@ export interface SweeperOptions<C> {
   readonly inflight?: SweepInflight<C>;
   readonly dispatched?: (facts: Facts, reads: SweepReads) => Record<string, string>;
   readonly progress?: SweepProgressHook;
+  /** Called when a poll moved a run, before the sweep a finished one starts; must not throw. */
+  readonly polled?: (facts: Facts) => void;
 }
 
 /** Callers supply the collector-owned schemas; core validates both load and save. */
@@ -344,7 +346,10 @@ export class Sweeper<C> {
     this.facts = state.facts;
     this.cache = state.cache;
     this.reads = state.reads;
-    if (changed) this.rebuild();
+    if (changed) {
+      this.rebuild();
+      this.opts.polled?.(this.facts);
+    }
     if (settled) await this.sweep();
   }
 

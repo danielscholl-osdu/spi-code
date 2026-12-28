@@ -53,6 +53,7 @@ export interface CollectorOptions {
   readonly readFile?: FleetFileReader;
   readonly progress?: SweepProgressHook;
   readonly dispatched?: NonNullable<SweeperOptions<CollectorCache>["dispatched"]>;
+  readonly polled?: NonNullable<SweeperOptions<CollectorCache>["polled"]>;
 }
 
 export function resolveSweepContext(
