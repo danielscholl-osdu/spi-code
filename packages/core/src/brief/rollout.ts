@@ -191,6 +191,7 @@ export interface RolloutMove {
 const HELD_WORDS: Readonly<Record<string, string>> = Object.freeze({
   "merge SHA not read": "The merge commit was not read",
   "main runs not read": "Main's runs were not read",
+  "main run list cut short": "GitHub returned only part of main's runs",
   "main run history capped": "Main's run history ends before the merge",
   "expected main run absent": "No main run started after the merge",
   "merge history not read": "The fork's merge history was not read",

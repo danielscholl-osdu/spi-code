@@ -221,6 +221,7 @@ describe("later main repair (Azure/osdu-spi-file, replayed as of 2026-10-20)", (
     ["whole through the merge", 5, [3, 2, 1, 0], "failure", "settled"],
     ["capped at the merge after several green pushes", 40, [3, 2, 1, 0], "success", "settled"],
     ["capped with a tie at the merge", 40, [2, 1, 0, "tie"], "failure", "red"],
+    ["cut short of the five runs asked for", 40, [2, 1, 0], "failure", "red"],
   ] as const)(
     "reads coverage from the run window: %s",
     async (_which, total, offsets, conclusion, state) => {
@@ -251,6 +252,19 @@ describe("later main repair (Azure/osdu-spi-file, replayed as of 2026-10-20)", (
       expect(result.records).toHaveLength(state === "settled" ? 7 : 1);
     },
   );
+
+  test("a template merge into another branch at the same time changes nothing", async () => {
+    const facts = fileFacts();
+    const past = required(facts.github.data?.repos[FILE]?.pastPrs);
+    past.unshift({
+      ...required(past[0]),
+      number: 999,
+      base: "fork_integration",
+      mergeSha: OTHER_SHA,
+    });
+    const result = await collectRepair(facts);
+    expect(result.settle).toMatchObject({ state: "settled", run: { id: REPAIR_RUN.id } });
+  });
 
   test.each([
     "head",
@@ -838,6 +852,12 @@ describe("a fork settles on its own merge", () => {
       cascade: [],
       history: { ...history, main: mainHistory },
     }) as ForkRuns;
+  /** Five later pushes: all the read asks for, with older runs GitHub was not asked for. */
+  const later = [5, 4, 3, 2, 1].map((n) => ({
+    ...run("completed", "success", String(n).repeat(40)),
+    id: 10 + n,
+    createdAt: `2026-12-10T1${n}:30:00.000Z`,
+  }));
   const filtered = forkBorrow(
     undefined,
     {
@@ -912,7 +932,7 @@ describe("a fork settles on its own merge", () => {
     });
     for (const from of ["2026-12-10T11:00:00.000Z", MERGED_AT])
       for (const now of [BEFORE_GRACE, AFTER_GRACE])
-        expect(settle({ runs: runs([], { from, complete: false }), now })).toEqual({
+        expect(settle({ runs: runs(later, { from, complete: false }), now })).toEqual({
           state: "held",
           reason: "main run history capped",
           atLeast: true,
@@ -920,7 +940,7 @@ describe("a fork settles on its own merge", () => {
   });
 
   test("a proved filtered push settles even when the history does not reach back to the merge", () => {
-    const capped = runs([run("completed", "success", OTHER_SHA)], {
+    const capped = runs(later, {
       from: "2026-12-10T11:00:00.000Z",
       complete: false,
     });
@@ -937,10 +957,24 @@ describe("a fork settles on its own merge", () => {
   test("a history that reaches back past the merge proves a run absent", () => {
     expect(
       settle({
-        runs: runs([], { from: "2026-12-10T09:00:00.000Z", complete: false }),
+        runs: runs(later, { from: "2026-12-10T09:00:00.000Z", complete: false }),
         borrow: filtered,
       }),
     ).toMatchObject({ state: "settled", how: "unvalidated" });
+  });
+
+  test("a list GitHub cut short of the five runs asked for settles nothing, and keeps a red run red", () => {
+    const short = (list: RunFact[]) =>
+      runs([...list, ...later].slice(0, 4), { from: "2026-12-10T09:00:00.000Z", complete: false });
+    const held = { state: "held", reason: "main run list cut short", atLeast: true };
+    for (const now of [BEFORE_GRACE, AFTER_GRACE])
+      expect(settle({ runs: short([]), borrow: filtered, now })).toEqual(held);
+    expect(settle({ runs: short([run("completed", "success")]) })).toEqual(held);
+    expect(settle({ runs: short([run("in_progress", undefined)]) })).toMatchObject({
+      state: "pending",
+      why: "running",
+    });
+    expect(settle({ runs: short([run("completed", "failure")]) })).toMatchObject({ state: "red" });
   });
 
   test("a proved filtered push waits out the grace, then settles as unvalidated", () => {
@@ -1251,6 +1285,67 @@ describe("the collector reads what each merge borrows", () => {
       expect(rollout.forks.filter(({ stage }) => stage === "Current")).toHaveLength(FLEET.length);
       expect(rollout.hold).toBeUndefined();
       expect(model.template.rows).toHaveLength(FLEET.length);
+    });
+
+    test("a later template merge into fork_integration settles nothing and is not read", async () => {
+      const paths: string[] = [];
+      const { fork } = await campaign(
+        (facts) => {
+          capped(facts);
+          const repo = `Azure/osdu-spi-${SERVICE}`;
+          const main = required(facts.runs.data?.[repo]).main;
+          main.splice(4, 1, {
+            ...required(main[4]),
+            sha: forkMergeSha(SERVICE),
+            conclusion: "failure",
+            createdAt: MERGED_AT,
+          });
+          const past = required(facts.github.data?.repos[repo]?.pastPrs);
+          past.unshift({
+            ...required(past[0]),
+            number: 999,
+            base: "fork_integration",
+            mergedAt: new Date(MERGED_MS + DAY).toISOString(),
+            mergeSha: OTHER_SHA,
+          });
+        },
+        {
+          at: DAY_EIGHT,
+          route: (path) => {
+            paths.push(path);
+            return proofs()(path);
+          },
+        },
+      );
+      expect(fork.settle).toMatchObject({ state: "red", run: { sha: forkMergeSha(SERVICE) } });
+      expect(fork.stage).not.toBe("Current");
+      expect(paths.filter((path) => path.startsWith(LEGAL) && path.includes(OTHER_SHA))).toEqual(
+        [],
+      );
+    });
+
+    test("a main run list GitHub cut short holds the proof a full window settles", async () => {
+      const { fork, rollout } = await campaign(
+        (facts) => {
+          capped(facts);
+          required(facts.runs.data?.[`Azure/osdu-spi-${SERVICE}`]).main.pop();
+        },
+        { at: DAY_EIGHT },
+      );
+      expect(fork.borrow.push).toMatchObject({ run: false, proved: { run: true } });
+      expect(fork.settle).toEqual({
+        state: "held",
+        reason: "main run list cut short",
+        atLeast: true,
+      });
+      expect(fork.stage).toBe("Verify");
+      expect(verifyWait(fork)).toEqual({
+        state: "held",
+        reason: "GitHub returned only part of main's runs",
+      });
+      expect(rollout.forks.filter(({ stage }) => stage === "Current")).toHaveLength(
+        FLEET.length - 1,
+      );
     });
 
     test.each([

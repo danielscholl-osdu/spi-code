@@ -159,6 +159,19 @@ const firstGreen = fork(firstFork, {
     url: "https://github.com/Azure/first/pull/31",
     sha: baseline,
   },
+  past: [
+    {
+      number: 31,
+      title: "Sync Template",
+      url: "https://github.com/Azure/first/pull/31",
+      head: "template-sync/rollout",
+      base: "main",
+      createdAt: commit.at,
+      mergedAt: commit.at,
+      mergeSha: baseline,
+      templateCommit: commit.sha,
+    },
+  ],
   latestSettlement: { state: "settled", how: "green", at: commit.at },
 });
 function openPr(repo: string, number: number, headSha: string, headMarker = commit.sha): PrFact {

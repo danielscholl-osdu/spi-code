@@ -54,9 +54,9 @@ export async function readMainRepair(
   if (!fact || github.error !== undefined || !fresh(runRead)) return { reads };
   const past = pastHistory(github.data, githubReads, repo, fact.pastPrs);
   const pr = latestTemplateMerge(past.rows);
-  if (!pr?.mergedAt || !pr.mergeSha || pr.base !== "main" ||
+  if (!pr?.mergedAt || !pr.mergeSha ||
       !pastCovers(past.rows, Date.parse(pr.mergedAt), past.read)) return { reads };
-  if (past.rows?.some((other) => other.number !== pr.number && other.mergedAt &&
+  if (past.rows?.some((other) => other.number !== pr.number && other.base === "main" && other.mergedAt &&
       Date.parse(other.mergedAt) === Date.parse(pr.mergedAt ?? "") && classifyPr(other) === "template"))
     return { reads };
 

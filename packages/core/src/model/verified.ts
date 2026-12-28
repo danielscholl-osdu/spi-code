@@ -6,6 +6,7 @@ import { classifyPr } from "./attribution.js";
 import type { LineModel } from "./lines.js";
 import type { RolloutModel } from "./rollout.js";
 
+/** A fork's newest template merge into main; one into any other branch says nothing about main. */
 export function latestTemplateMerge(
   past: readonly PastPrFact[] | undefined,
   since?: number,
@@ -14,6 +15,7 @@ export function latestTemplateMerge(
     .filter(
       (pr) =>
         pr.mergedAt &&
+        pr.base === "main" &&
         classifyPr(pr) === "template" &&
         (since === undefined || Date.parse(pr.mergedAt) >= since),
     )

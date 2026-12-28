@@ -47,7 +47,7 @@ function isMainValidation(run: RunFact): boolean {
 }
 
 function latestLaterMainRun(runs: ForkRuns, merge: CampaignMerge, red: RunFact): RunFact | undefined {
-  if (red.status !== "completed" || !red.conclusion || red.conclusion === "success" || !isMainValidation(red)) return;
+  if (cutShort(runs) || red.status !== "completed" || !red.conclusion || red.conclusion === "success" || !isMainValidation(red)) return;
   if (!Number.isFinite(Date.parse(merge.at))) return;
   if (!runs.main.every(isMainValidation) || new Set(runs.main.map((run) => run.id)).size !== runs.main.length) return;
   // The newest-first window covers the merge if it contains the red run without a created-time tie.
@@ -78,6 +78,12 @@ function covers(runs: ForkRuns, mergedAt: string): boolean {
   if (history?.complete) return true;
   if (history?.from !== undefined) return Date.parse(history.from) < Date.parse(mergedAt);
   return !history && runs.main.length < MAIN_RUNS_READ;
+}
+
+// GitHub gave fewer runs than the read asks for and has more, so any run may be missing. A full window with older
+// runs past it is not cut: `covers` says whether it reaches the merge, and a proved push needs no run in it.
+function cutShort(runs: ForkRuns): boolean {
+  return runs.history?.main?.complete === false && runs.main.length < MAIN_RUNS_READ;
 }
 
 /**
@@ -145,6 +151,7 @@ export function settleMerge(input: {
   if (!merge.sha) return held("merge SHA not read", true);
   if (!runs || !input.runsRead) return held("main runs not read", true);
   const run = mergeRun(merge.sha, runs);
+  if (cutShort(runs) && (!run || run.conclusion === "success")) return held("main run list cut short", true);
   if (run) {
     if (run.status !== "completed") return { state: "pending", why: "running", run };
     if (run.conclusion === "success") return { state: "settled", how: "green", at: run.updatedAt, run };
