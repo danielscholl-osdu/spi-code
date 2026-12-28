@@ -113,7 +113,9 @@ async function setup() {
       gh.token = token;
       if (token === NEW) github.revoked.add(OLD);
     },
-    async files() {
+    /** What the runtime left on disk. Windows cannot read its lock files while it runs. */
+    async filesAfterStop() {
+      await runtime.stop();
       const names = await readdir(root, { recursive: true, withFileTypes: true });
       const files = names.filter((entry) => entry.isFile());
       return Promise.all(files.map((file) => readFile(join(file.parentPath, file.name), "latin1")));
@@ -178,7 +180,7 @@ it.each([
     expect(runtime.clientGeneration).toBe(generation);
     expect(host.remembered).toEqual([OLD, NEW]);
     expect(host.unregistered).toEqual([]);
-    for (const file of await host.files()) {
+    for (const file of await host.filesAfterStop()) {
       expect(file).not.toContain(OLD);
       expect(file).not.toContain(NEW);
     }
@@ -299,6 +301,28 @@ it("sends nothing on a token GitHub cannot check, and leaves the other threads o
   github.account = async () => 200;
   expect(await turn(thread, "Again")).toEqual({ text: "Done.", failure: undefined });
   expect(github.modelCalls()).toEqual([NEW]);
+});
+
+it("opens no thread on a token GitHub cannot check, and leaves the other threads open", async () => {
+  await using host = await setup();
+  const { github, open, refresh, runtime } = host;
+  const other = await open();
+  const thread = await open();
+  await turn(thread, "First");
+  await thread.release();
+  const generation = runtime.clientGeneration;
+  github.account = async (token) => (token === NEW ? 503 : 200);
+  refresh();
+  await expect(open()).rejects.toThrow("503");
+  await expect(open({ resumeId: thread.sessionId })).rejects.toThrow("503");
+  expect(other.connected).toBe(true);
+
+  github.account = async () => 200;
+  const reopened = await open({ resumeId: thread.sessionId });
+  expect(await turn(reopened, "Again")).toEqual({ text: "Done.", failure: undefined });
+  expect(github.modelCalls()).toEqual([OLD, NEW]);
+  expect(other.connected).toBe(true);
+  expect(runtime.clientGeneration).toBe(generation);
 });
 
 it("throws away an answer for the old account that arrives after the account changed", async () => {
