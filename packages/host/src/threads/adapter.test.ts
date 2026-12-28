@@ -464,6 +464,50 @@ async function connect(
   };
 }
 
+it("reads and keeps updating a thread whose title redaction lengthened, from an older journal too", async () => {
+  const { runtime } = recordedRuntime();
+  const first = await connect(runtime);
+  const { threadId } = first;
+  const title = `${"a".repeat(189)} sig=a`;
+  const renamed = await first.response(first.dispatch("thread.rename", { threadId, title }));
+  const shown = `${"a".repeat(189)} sig=[redac`;
+  expect(renamed).toMatchObject({ type: "thread.renamed", payload: { title: shown } });
+  first.dispatch("thread.access", { threadId, accessMode: "supervised" });
+  await first.waitForEvent(({ type }) => type === "thread.access-changed");
+  expect(first.events()).toContainEqual(
+    expect.objectContaining({ type: "thread.renamed", title: shown }),
+  );
+  await first.host.stop();
+
+  const stored = () =>
+    database
+      .prepare(
+        "SELECT payload FROM thread_engine_journal WHERE json_extract(payload, '$.type') = 'thread.renamed'",
+      )
+      .all();
+  const older = JSON.stringify({
+    type: "thread.renamed",
+    title: `${title.slice(0, -1)}[redacted]`,
+  });
+  database
+    .prepare(
+      "UPDATE thread_engine_journal SET payload = ? WHERE json_extract(payload, '$.type') = 'thread.renamed'",
+    )
+    .run(older);
+  const next = await connect(runtime, threadId);
+  next.dispatch("thread.access", { threadId, accessMode: "auto-accept-edits" });
+  await next.waitForEvent(
+    (event) => event.type === "thread.access-changed" && event.accessMode === "auto-accept-edits",
+  );
+  expect(next.events()).toMatchObject([
+    { type: "thread.created" },
+    { type: "thread.renamed", title: shown },
+    { type: "thread.access-changed" },
+    { type: "thread.access-changed" },
+  ]);
+  expect(stored()).toEqual([{ payload: older }]);
+});
+
 describe("a send whose host died, read back from the next host", () => {
   const channel = () => {
     const { port1, port2 } = new MessageChannel();

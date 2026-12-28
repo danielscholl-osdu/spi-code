@@ -142,7 +142,7 @@ export class ThreadEngine<Tool> {
         type: "thread.created",
         thread: {
           scope: text(thread.scope),
-          ...(thread.title === undefined ? {} : { title: text(thread.title) }),
+          ...(thread.title === undefined ? {} : { title: this.title(thread.title) }),
           ...(thread.subject === undefined ? {} : { subject: text(thread.subject) }),
           ...(thread.parent === undefined ? {} : { parent: text(thread.parent) }),
           ...(thread.rollout === undefined ? {} : { rollout: thread.rollout }),
@@ -505,10 +505,15 @@ export class ThreadEngine<Tool> {
   rename(id: string, title: string): string {
     this.assertOpen();
     this.get(id);
-    const next = this.redactor.text(title).trim();
+    const next = this.title(title);
     if (!next) throw new Error("A thread needs a title.");
     this.record(id, [{ type: "thread.renamed", title: next }]);
     return next;
+  }
+
+  /** Redaction can lengthen a title, so the wire's 200 characters are counted after it. */
+  private title(title: string): string {
+    return this.redactor.text(title).trim().slice(0, 200).trimEnd();
   }
 
   /** The operator's choice for the thread's edits; it holds from the next one, in a running turn too. */
@@ -869,7 +874,7 @@ export class ThreadEngine<Tool> {
     const calls = new Map<string, string>();
     const requestedApprovals = new Set<string>();
     const safeId = (runtimeId: string) =>
-      this.redactor.text(runtimeId) === runtimeId ? runtimeId : randomUUID();
+      runtimeId && this.redactor.text(runtimeId) === runtimeId ? runtimeId : randomUUID();
     let thinking = false;
     let reportedModel: string | undefined;
     const recordAfterAssistant = (entry: JournalEntry) => {
