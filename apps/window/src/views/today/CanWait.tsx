@@ -105,7 +105,8 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
     cause.forks.some(({ group }) => group === undefined || group === "unknown");
   const programOnly =
     cause.forks.length > 0 && cause.forks.every(({ group }) => group === "program");
-  if (cause.kind === "alert" && cause.forks.length > 0) return alertReading(cause, forks, gap);
+  if (cause.kind === "alert" && (programOnly || cause.forks.some(({ group }) => group === "fork")))
+    return alertReading(cause, forks, gap);
   const [repository] = cause.forks;
   const subject =
     one?.fork ??
@@ -119,21 +120,25 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
   return { subject, forks, one, gap, programOnly, carded: !one && forks.length > 1 };
 }
 
+/** Whose alerts a High alerts row names and counts: the forks', or a program repository's when no fork has one. */
+function alertScope({ forks }: CanWaitCause): readonly Fork[] {
+  const inFleet = forks.filter(({ group }) => group === "fork");
+  return inFleet.length ? inFleet : forks;
+}
+
 /** Alerts kept from an earlier read are in no count, but the row stands for them and its card lists them. */
 function alertReading(cause: CanWaitCause, forks: readonly Fork[], gap: boolean) {
-  const programOnly = cause.forks.every(({ group }) => group === "program");
-  const names = new Set(cause.forks.map(({ fork }) => fork));
-  const inFleet = new Set(
-    cause.forks.filter(({ group }) => group === "fork").map(({ fork }) => fork),
-  );
-  const [first] = cause.forks;
-  const one = names.size === 1 && first?.group === "fork" ? first : undefined;
+  const scope = alertScope(cause);
+  const [first] = scope;
+  const names = new Set(scope.map(({ fork }) => fork)).size;
+  const programOnly = first?.group === "program";
   const subject =
-    names.size === 1 && first
+    names === 1 && first
       ? first.fork
-      : inFleet.size > 1
-        ? forksFigure(inFleet.size, gap)
-        : `${names.size} repositories`;
+      : programOnly
+        ? `${names} repositories`
+        : forksFigure(names, gap);
+  const one = names === 1 && !programOnly ? first : undefined;
   const carded = cause.forks.length > 1 || cause.forks.some(({ notRead }) => notRead);
   return { subject, forks, one, gap, programOnly, carded };
 }
@@ -154,8 +159,8 @@ function causeWords({ kind, headline }: CanWaitCause, single: boolean) {
 }
 
 /** What a row kept from an earlier read held then. */
-const lastKnown = (cause: CanWaitCause) =>
-  cause.forks.reduce((sum, { objects }) => sum + objects.reduce((n, { count }) => n + count, 0), 0);
+const lastKnown = (forks: readonly Fork[]) =>
+  forks.reduce((sum, { objects }) => sum + objects.reduce((n, { count }) => n + count, 0), 0);
 
 /** A cause's Where, What, detail and count as its Backlog row reads them. */
 export function causeRow(cause: CanWaitCause, notRead: readonly string[]) {
@@ -295,10 +300,11 @@ function objectRows(cause: CanWaitCause) {
 
 /** What a row's card says first: how its alerts split and the rules behind most, or how many are ready. */
 function leadOf(cause: CanWaitCause, ready: number) {
-  const { split, rules, kind, forks } = cause;
+  const { split, rules, kind } = cause;
+  const scope = alertScope(cause);
   const parts = [
-    kind === "alert" && forks.length > 1 && forks.every(({ notRead }) => notRead)
-      ? `${lastKnown(cause)} open, not read this sweep`
+    kind === "alert" && scope.length > 1 && scope.every(({ notRead }) => notRead)
+      ? `${lastKnown(scope)} open, not read this sweep`
       : undefined,
     split && `${split.spi} SPI · ${split.upstream} upstream`,
     kind === "release" && ready ? `${ready} ready to merge` : undefined,
@@ -475,7 +481,9 @@ export function CanWait({
           const pairs: StatusPair[] = [
             { n: figure(count, gap), word: "open" },
             ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
-            ...(kept ? [{ n: lastKnown(cause), word: "last known", title: dayClock(kept) }] : []),
+            ...(kept
+              ? [{ n: lastKnown(cause.forks), word: "last known", title: dayClock(kept) }]
+              : []),
           ];
           const counted = cause.forks.filter(
             ({ notRead, objects }) => !notRead || objects.length > 0,
