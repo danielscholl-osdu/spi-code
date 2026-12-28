@@ -24,7 +24,14 @@ export class SendCredential {
 
   /** gh uses this before the sign-in it stores, and never renews it. */
   env(): Record<string, string> {
-    return { GH_HOST: this.host, GH_TOKEN: this.#token };
+    return {
+      GH_HOST: this.host,
+      GH_TOKEN: this.#token,
+      // gh runs Git, whose trace can hold named variables. Only "0" beats a target in Git's config.
+      GIT_TRACE2: "0",
+      GIT_TRACE2_PERF: "0",
+      GIT_TRACE2_EVENT: "0",
+    };
   }
 
   gitArgs(): string[] {

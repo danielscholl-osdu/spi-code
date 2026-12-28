@@ -13,6 +13,7 @@ import { ToolInstaller } from "@spi-code/tools";
 import { afterEach, expect, it, vi } from "vitest";
 import { createManagedToolEnvironment } from "../env/tool-environment.js";
 import { HostExec, type HostExecLog, taskkillCommand } from "./host-exec.js";
+import { SendCredential } from "./send-credential.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -670,6 +671,50 @@ it("redacts argv, stderr and spawn errors before the host log", async () => {
   expect(text).toContain("<redacted>");
   expect(logs).toHaveLength(3);
 });
+
+it.each(["config", "environment"])(
+  "keeps a token a call carries out of the trace the operator's Git %s asks for",
+  async (asked) => {
+    const options = await fixture();
+    const traces = ["normal", "perf", "event"].map((name) => join(options.appData, name));
+    const [normal = "", perf = "", event = ""] = traces.map((file) => file.replaceAll("\\", "/"));
+    const config = join(options.appData, "gitconfig");
+    await writeFile(
+      config,
+      asked === "config"
+        ? `[trace2]\nenvVars = GH_TOKEN\nnormalTarget = ${normal}\nperfTarget = ${perf}\neventTarget = ${event}\n`
+        : "",
+    );
+    const env = {
+      GIT_CONFIG_GLOBAL: config,
+      ...(asked === "config"
+        ? {}
+        : {
+            GIT_TRACE2_ENV_VARS: "GH_TOKEN",
+            GIT_TRACE2: normal,
+            GIT_TRACE2_PERF: perf,
+            GIT_TRACE2_EVENT: event,
+          }),
+    };
+    const exec = new HostExec(options);
+    // Git as gh runs it: a child that has gh's environment.
+    const git = `require("node:child_process").execFileSync("git", ["version"])`;
+    const traced = async (credential: NonNullable<ExecOptions["credential"]>) => {
+      expect(await exec.runText(process.execPath, ["-e", git], { env, credential })).toMatchObject({
+        ok: true,
+      });
+      return Promise.all(traces.map((file) => readFile(file, "utf8").catch(() => "")));
+    };
+    const token = "made-up-access-token";
+    expect(await traced(new SendCredential("github.com", "x-access-token", token))).toEqual([
+      "",
+      "",
+      "",
+    ]);
+    for (const trace of await traced({ env: () => ({ GH_TOKEN: token }) }))
+      expect(trace).toContain(token);
+  },
+);
 
 it("kills the entire hung process tree including a SIGTERM-ignoring grandchild", async () => {
   const options = await fixture();

@@ -11,7 +11,10 @@ export function hostLaunch(
   return {
     args: smoke ? ["--stub-model", "--smoke"] : stub ? ["--stub-model"] : [],
     env: Object.fromEntries(
-      Object.entries(inherited).filter(([name]) => name.toUpperCase() !== "SPI_CODE_STUB_MODEL"),
+      Object.entries(inherited).filter(
+        // Node's own tracing prints the environment of each child the host starts, tokens included.
+        ([name]) => !/^(?:SPI_CODE_STUB_MODEL|NODE_DEBUG(?:_NATIVE)?)$/iu.test(name),
+      ),
     ),
   };
 }

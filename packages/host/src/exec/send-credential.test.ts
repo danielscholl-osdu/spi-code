@@ -30,7 +30,7 @@ it("reads gh's token for github.com, which goes to gh and Git and is never print
   expect(calls).toEqual([["gh", ["auth", "token", "--hostname", "github.com"], { cwd: "/forge" }]]);
   expect(remembered).toEqual([TOKEN]);
   if (!result.ok) throw new Error(result.error);
-  expect(result.data.env()).toEqual({ GH_HOST: "github.com", GH_TOKEN: TOKEN });
+  expect(result.data.env()).toMatchObject({ GH_HOST: "github.com", GH_TOKEN: TOKEN });
   expect(result.data.gitEnv()).toEqual({
     SPI_CODE_PUSH_USER: "x-access-token",
     SPI_CODE_PUSH_TOKEN: TOKEN,
