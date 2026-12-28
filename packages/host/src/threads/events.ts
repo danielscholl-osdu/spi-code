@@ -10,7 +10,6 @@ export class CopilotTurnError extends Error {
 
   constructor(
     message: string,
-    readonly errorType: string,
     readonly statusCode?: number,
   ) {
     super(message);
@@ -23,12 +22,9 @@ const MODELS_REFUSED =
 
 /** Whether GitHub refused the session's token, in a turn or while Copilot chose its model. */
 export function isTokenRefused(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  return (
-    (error instanceof CopilotTurnError &&
-      (error.errorType === "authorization" || error.statusCode === 401)) ||
-    MODELS_REFUSED.test(error.message)
-  );
+  if (error instanceof CopilotTurnError && error.statusCode !== undefined)
+    return error.statusCode === 401;
+  return error instanceof Error && MODELS_REFUSED.test(error.message);
 }
 
 /** A turn's events when it may run twice: what the second run writes starts its own paragraph. */
@@ -192,9 +188,7 @@ export function trackTurn(
         if (
           event.data.originatingMessageId ? event.data.originatingMessageId === messageId : consumed
         )
-          finish(
-            new CopilotTurnError(event.data.message, event.data.errorType, event.data.statusCode),
-          );
+          finish(new CopilotTurnError(event.data.message, event.data.statusCode));
         break;
     }
   }

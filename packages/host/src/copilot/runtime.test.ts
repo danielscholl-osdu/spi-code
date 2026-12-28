@@ -1816,12 +1816,16 @@ describe("Copilot runtime boundary", () => {
   it.each([
     "the check ends",
     "the check ends but the session hangs",
-    "the other thread closes",
+    "the other thread's turn ends",
+    "the other thread is idle",
+    "the other thread is still opening",
     "no other thread is open",
     "the check had ended before",
   ] as const)("releases a session that waits for its token check when %s", async (kind) => {
     const alone = kind === "no other thread is open";
     const checked = kind === "the check had ended before";
+    const opens = kind === "the other thread is still opening";
+    const stops = alone || checked || kind === "the other thread is idle";
     const hangs = checked || kind === "the check ends but the session hangs";
     const root = await mkdtemp(join(tmpdir(), "spicode-unanswered-token-"));
     let token = "first-secret";
@@ -1829,6 +1833,10 @@ describe("Copilot runtime boundary", () => {
     let answer = () => {};
     const answered = new Promise<{ success: true; copilotUserResolved: true }>((resolve) => {
       answer = () => resolve({ success: true, copilotUserResolved: true });
+    });
+    let create = () => {};
+    const created = new Promise<void>((resolve) => {
+      create = resolve;
     });
     const session = {
       sessionId: "thread",
@@ -1845,16 +1853,23 @@ describe("Copilot runtime boundary", () => {
         },
       },
     };
-    fake.createSession
-      .mockResolvedValueOnce(session)
-      .mockResolvedValueOnce({ ...session, sessionId: "other", disconnect: async () => {} });
+    fake.createSession.mockResolvedValueOnce(session).mockImplementationOnce(async () => {
+      if (opens) await created;
+      return { ...session, sessionId: "other", disconnect: async () => {} };
+    });
     fake.resumeSession.mockResolvedValueOnce({ ...session, disconnect: async () => {} });
     const workspace = { tempPath: root };
     const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
     const reopen = () => runtime.openThreadSession(workspace, { ...options, resumeId: "thread" });
     try {
       const thread = await runtime.openThreadSession(workspace, options);
-      const other = alone ? undefined : await runtime.openThreadSession(workspace, options);
+      let running = kind !== "the other thread is idle";
+      const opening = alone
+        ? undefined
+        : runtime.openThreadSession(workspace, { ...options, running: () => running });
+      const other = opens ? undefined : await opening;
+      // Its own limit then runs on the real clock.
+      if (opens) await vi.waitFor(() => expect(fake.createSession).toHaveBeenCalledTimes(2));
       token = "second-secret";
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       if (checked) {
@@ -1872,8 +1887,12 @@ describe("Copilot runtime boundary", () => {
       await vi.advanceTimersByTimeAsync(700);
       await released;
       expect(thread.connected).toBe(false);
-      expect(fake.forceStop).toHaveBeenCalledTimes(alone || checked ? 1 : 0);
-      if (!other || checked) return;
+      expect(fake.forceStop).toHaveBeenCalledTimes(stops ? 1 : 0);
+      if (opens) {
+        create();
+        expect((await opening)?.connected).toBe(true);
+      }
+      if (!other || stops) return;
       expect(other.connected).toBe(true);
 
       const early = expect(reopen()).rejects.toThrow("Copilot session resume timed out");
@@ -1883,9 +1902,9 @@ describe("Copilot runtime boundary", () => {
       expect(fake.resumeSession).not.toHaveBeenCalled();
       expect([fake.forceStop.mock.calls.length, other.connected]).toEqual([0, true]);
 
-      if (kind === "the other thread closes") await other.release();
+      if (kind === "the other thread's turn ends") running = false;
       const reopened = reopen();
-      if (kind !== "the other thread closes") answer();
+      if (running) answer();
       await vi.advanceTimersByTimeAsync(700);
       await expect(reopened).resolves.toMatchObject({ sessionId: "thread", connected: true });
       expect(fake.resumeSession).toHaveBeenCalledOnce();

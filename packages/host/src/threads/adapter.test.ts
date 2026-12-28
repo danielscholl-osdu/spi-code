@@ -1571,7 +1571,8 @@ const autoFailed = (reason: string) =>
   `Execution failed: Auto couldn't pick a model: the routing service is unavailable (${reason}). Try again, or choose a different model.`;
 it.each([
   ["a replaced token", { errorType: "authorization", statusCode: 401 }, true, REPLACED],
-  ["a replaced token under Auto", { errorType: "authorization" }, true, REPLACED],
+  ["a policy refusal", { errorType: "authorization", statusCode: 403 }, true, REFUSED],
+  ["a refusal with no status", { errorType: "authorization" }, true, REFUSED],
   ["a refused account", { errorType: "authorization", statusCode: 401 }, false, REFUSED],
   ["another error", { errorType: "query" }, true, REFUSED],
   ["a refused model list", { errorType: "query", message: modelsFailed(401) }, true, REPLACED],
@@ -1588,6 +1589,12 @@ it.each([
     modelsFailed(503),
   ],
   ["a refused Auto pick", { errorType: "query", message: autoFailed(NOT_ALLOWED) }, true, REPLACED],
+  [
+    "a bad request that quotes a refused Auto pick",
+    { errorType: "query", statusCode: 400, message: autoFailed(NOT_ALLOWED) },
+    true,
+    autoFailed(NOT_ALLOWED),
+  ],
   [
     "an Auto pick that failed for another reason",
     { errorType: "query", message: autoFailed("it did not answer in time") },

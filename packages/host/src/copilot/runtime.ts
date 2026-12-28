@@ -492,8 +492,8 @@ export class CopilotRuntime {
         threadDetachMs,
       );
     const detached = await detach();
-    if (detached === undefined && checked && client && this.hasThreadWork(client)) {
-      // Copilot ends a session only after its token check, so other threads keep the client.
+    if (detached === undefined && checked && client && this.hasRunningTurn(client)) {
+      // Copilot ends a session only after its token check, so a running turn keeps the client.
       const left = checked
         .then(detach)
         .then((ended) =>
@@ -551,7 +551,7 @@ export class CopilotRuntime {
           }
           const leaving = this.leaving.get(options.resumeId);
           if (leaving) {
-            if (this.hasThreadWork(client)) return { leaving };
+            if (this.hasRunningTurn(client)) return { leaving };
             await this.disposeClient(true);
             ({ client, token } = await this.acquire("thread"));
           }
@@ -733,6 +733,14 @@ export class CopilotRuntime {
   private hasThreadWork(client: CopilotClient) {
     return (
       this.openingThreads.has(client) || (this.client === client && this.threadSessions.size > 0)
+    );
+  }
+
+  private hasRunningTurn(client: CopilotClient) {
+    return (
+      this.openingThreads.has(client) ||
+      (this.client === client &&
+        [...this.threadSessions.values()].some(({ running }) => running !== false))
     );
   }
 

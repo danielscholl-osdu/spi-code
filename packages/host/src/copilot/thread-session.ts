@@ -98,6 +98,8 @@ export function isSandboxProofBlocked(
 
 export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemMessage"> & {
   readonly transient?: true;
+  /** Whether this thread has a turn under way, from before it opens or sends until it ends. */
+  readonly running?: () => boolean;
   readonly reasoningEffort?: NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"];
   readonly tools?: NonNullable<CreateSessionOptions["tools"]>["definitions"];
   readonly hooks?: NonNullable<CreateSessionOptions["hooks"]>["handlers"];
@@ -131,6 +133,8 @@ export interface ThreadCopilotSession {
   account?(): Promise<string | undefined>;
   /** Set while a send or model change waits for the token gh holds. Ends when GitHub answers. */
   readonly checkingToken?: Promise<void> | undefined;
+  /** Unless false, a turn may be under way, so nothing else may stop the client. */
+  readonly running?: boolean | undefined;
   /** Whether gh now holds another token than the one this session uses. */
   tokenReplaced?(): Promise<boolean>;
   /** Adds to the run in flight, under the confinement that run already has. */
@@ -987,6 +991,9 @@ export async function openSandboxedThread(
     account,
     get checkingToken() {
       return checkingToken;
+    },
+    get running() {
+      return options.running?.();
     },
     get connected() {
       return active();

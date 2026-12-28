@@ -62,10 +62,12 @@ again to tell a replaced token from a refused one. It sends nothing again by its
 a tool may have run. `token-refresh.test.ts` checks this on the shipped runtime.
 
 The runtime ends a session only after its `setCredentials` call, and that call has no limit
-of its own. So a thread that is stopped, settled or released while GitHub has not answered
-leaves the client running for the other threads and disconnects when the answer comes.
-Opening the same session again waits for that, up to 15 seconds. With no other thread open,
-the host stops the client as it does for any detach that hangs.
+of its own. So when a thread is stopped, settled or released before GitHub answered, the
+client keeps running while another thread has a turn under way, and the session disconnects
+when the answer comes. Opening that session again waits up to 15 seconds. With no turn under
+way, the host stops the client as it does for any detach that hangs, and open threads resume
+on their next send. The thread adapter knows which turns are under way, a rollout's report
+turns included, and tells the runtime through `running`.
 
 The legacy conversation and seat probe use the client-level `github.token` with
 custom tools only. That fallback puts `COPILOT_SDK_AUTH_TOKEN` into the runtime

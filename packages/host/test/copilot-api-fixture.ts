@@ -7,6 +7,7 @@ import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
 type Call = { readonly token: string; readonly path: string; readonly status: number };
+type Refusal = { status: number; message: string };
 type Reply = { tool: string } | { text: string };
 
 const limits = {
@@ -160,7 +161,7 @@ export async function copilotApi(accounts: Record<string, string>) {
     account: async (_token: string): Promise<number> => 200,
     /** Runs once GitHub's answer to a call is on its way. */
     answered: (_call: Call) => {},
-    reply: async (_prompt: string): Promise<Reply> => ({ text: "Done." }),
+    reply: async (_prompt: string): Promise<Reply | Refusal> => ({ text: "Done." }),
     modelCalls: () => calls.filter(({ path }) => path === "model").map(({ token }) => token),
     async [Symbol.asyncDispose]() {
       for (const socket of sockets) socket.destroy();
@@ -205,8 +206,9 @@ export async function copilotApi(accounts: Record<string, string>) {
           discounted_costs: {},
         });
       if (!model) return send(404, { message: "Not Found" });
-      calls.push({ token, path: "model", status: 200 });
       const reply = await api.reply(body);
+      if ("status" in reply) return send(reply.status, { error: { message: reply.message } });
+      calls.push({ token, path: "model", status: 200 });
       const id = ++count;
       response.writeHead(200, { "content-type": "text/event-stream" });
       if (path === "/responses") {
@@ -266,7 +268,10 @@ export async function copilotApi(accounts: Record<string, string>) {
         const error = { type: "authentication_error", code: "unauthorized", message: "Refused" };
         return socket.write(frame(JSON.stringify({ type: "error", status, error })));
       }
-      for (const event of responseEvents(++count, await api.reply(body)))
+      const reply = await api.reply(body);
+      if ("status" in reply)
+        return socket.write(frame(JSON.stringify({ type: "error", ...reply })));
+      for (const event of responseEvents(++count, reply))
         socket.write(frame(JSON.stringify(event)));
     });
   });

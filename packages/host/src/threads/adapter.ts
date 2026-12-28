@@ -117,6 +117,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     string,
     NonNullable<ThreadSessionOptions["sandboxRetry"]>
   >();
+  /** The lease ID of each turn under way. */
+  private readonly turns = new Map<object, string>();
   private closed = false;
 
   constructor(
@@ -158,6 +160,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       if (needsNewProof(recovery) || pendingNotice === undefined)
         pendingNotice = sandboxRecoveryMessage(message, recovery);
     };
+    this.turns.set(input, leaseId);
     try {
       const lease = await this.open(leaseId, input, workspace.sandbox, settings, events, notice);
       if (!input.host) signal.throwIfAborted();
@@ -201,6 +204,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       }
       throw error;
     } finally {
+      this.turns.delete(input);
       if (!input.host) {
         if (pendingNotice) this.reportSandbox(threadId, pendingNotice);
         else if (confinedNotice) this.reportSandbox(threadId, DRIVE_VISIBLE, "confined");
@@ -356,6 +360,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         mode: () => this.accessMode(threadId),
       }),
       sandboxRetry,
+      running: () => [...this.turns.values()].includes(leaseId),
       ...(host ? { transient: true as const } : {}),
       ...(!host && !reopening && this.sandboxReopen.get(threadId) === "required"
         ? { skipSandboxProof: true }

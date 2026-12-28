@@ -120,18 +120,20 @@ async function setup() {
     threadId: string,
     model = "fake-model",
     { signal } = new AbortController(),
+    report = false,
   ): Promise<string> => {
     let text = "";
     const ignore = () => {};
     const events = { toolStarted: ignore, toolFinished: ignore, thinking: ignore };
     const input = {
       threadId,
-      turnId: "turn",
+      turnId: `turn-${threadId}`,
       message: { model, prompt: `Question ${threadId}` },
       workspace: { sandbox: { tempPath } },
       context: {},
       tools: [],
       signal,
+      ...(report ? { host: true } : {}),
     };
     try {
       await adapter.run(
@@ -455,6 +457,75 @@ it.each(["stop", "stop before a model change", "settle"] as const)(
     expect(await ask("2")).toBe("Still here.");
     expect(runtime.clientGeneration).toBe(generation);
     expect(github.modelCalls().slice(-2)).toEqual([NEW, NEW]);
+  },
+);
+
+it.each(["an idle thread", "another thread's turn", "a rollout's report"] as const)(
+  "recovers a thread whose token check is never answered, beside %s",
+  async (beside) => {
+    await using host = await setup();
+    const { github, runtime, ask } = host;
+    expect([await ask("1"), await ask("2")]).toEqual(["Done.", "Done."]);
+    const generation = runtime.clientGeneration;
+    const idle = beside === "an idle thread";
+    const sent = gate();
+    const reply = gate();
+    github.reply = async (body) => {
+      if (idle || !body.includes("Question 2")) return { text: "Done." };
+      sent.open();
+      await reply.opened;
+      return { text: "Still here." };
+    };
+    const report = beside === "a rollout's report";
+    const running = idle ? undefined : ask("2", "fake-model", undefined, report);
+    if (running) await sent.opened;
+    host.refresh();
+    const asked = gate();
+    let checks = 0;
+    github.account = async () => {
+      if (++checks > 1) return 200;
+      asked.open();
+      return new Promise<never>(() => {});
+    };
+    using _ = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const first = ask("1");
+    await asked.opened;
+    await vi.advanceTimersByTimeAsync(16_500);
+    expect(await first).toBe(NOT_CHECKED);
+
+    if (running) {
+      const early = ask("1");
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await early).toContain("Copilot session resume timed out");
+      expect(runtime.clientGeneration).toBe(generation);
+      reply.open();
+      expect(await running).toBe("Still here.");
+    }
+    vi.useRealTimers();
+    expect(await ask("1")).toBe("Done.");
+    expect(runtime.clientGeneration).toBe(generation + 1);
+    expect(await ask("2")).toBe(idle ? "Done." : "Still here.");
+  },
+);
+
+it.each([
+  [403, "fake-model", "Authorization error. Your credentials may be expired or invalid."],
+  [403, "auto", "Authorization error. Your credentials may be expired or invalid."],
+  [400, "auto", "Execution failed: 400 Bad prompt: Auto couldn't pick a model: no"],
+] as const)(
+  "keeps Copilot's words for a %s that arrives after the token was replaced, on %s",
+  async (status, model, words) => {
+    await using host = await setup();
+    const { github, ask } = host;
+    expect(await ask("1", model)).toBe("Done.");
+    const message = "Bad prompt: Auto couldn't pick a model: no (the request was not authorized)";
+    github.reply = async () => {
+      host.refresh();
+      return { status, message };
+    };
+    expect(await ask("1", model)).toContain(words);
   },
 );
 
