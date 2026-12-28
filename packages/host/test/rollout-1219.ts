@@ -84,7 +84,15 @@ export const target = "77e1a059ac7e9e433bc0d97409e54cfb040c0c65";
 export const first = "first-thread";
 export const second = "second-thread";
 export const catalog = "Azure/osdu-spi-crs-catalog";
-export const now = new Date(captured.sweptAt);
+/** When the sweep ended: the capture's sweptAt is its start, and some of its reads came after that. */
+export const now = new Date(
+  Math.max(
+    ...Object.values(captured.reads)
+      .flat()
+      .map(({ observedAt }) => Date.parse(observedAt)),
+  ),
+);
+const sweepEnd = now.toISOString();
 export const old = new Date(now.getTime() - 3 * SWEEP_MS).toISOString();
 export const context = createContext({
   fleet: fleetOf(captured.services.map((fork) => ({ ...fork, upstream: "" }))),
@@ -112,7 +120,7 @@ export function fixture(projectionContext = context) {
     {
       source: TEMPLATE_REPO,
       object: ".github/fleet/rollout.json",
-      observedAt: captured.sweptAt,
+      observedAt: sweepEnd,
       completeness: { kind: "complete" },
     },
   ];
@@ -120,7 +128,7 @@ export function fixture(projectionContext = context) {
     Object.values(template.proofs ?? {}).flatMap(({ reads }) => reads.delta),
   );
   reads.template = reads.template.map((read) =>
-    deltaReads.has(read.object) ? { ...read, observedAt: captured.sweptAt } : read,
+    deltaReads.has(read.object) ? { ...read, observedAt: sweepEnd } : read,
   );
   const facts: Facts = {
     ...emptyFacts(),
@@ -161,7 +169,7 @@ export function fixture(projectionContext = context) {
       forks,
       laneRoom: { available: 5, cap: 5 },
       sweep: { facts, context: projectionContext, reads },
-      readAt: captured.sweptAt,
+      readAt: sweepEnd,
       liveRepos,
     });
   };
@@ -250,7 +258,7 @@ export function mergeCard(
 
 export type Fixture = ReturnType<typeof fixture>;
 
-export function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = captured.sweptAt) {
+export function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = sweepEnd) {
   const pr = f.pullFor(repo);
   const list = f.pull(repo);
   list.rows = list.rows.filter(({ number }) => number !== pr.number);
@@ -283,8 +291,8 @@ const recordedRun = (repo: string, sha: string, status: string, conclusion?: str
   event: "push",
   status,
   ...(conclusion ? { conclusion } : {}),
-  createdAt: captured.sweptAt,
-  updatedAt: captured.sweptAt,
+  createdAt: sweepEnd,
+  updatedAt: sweepEnd,
   branch: "main",
   sha,
   title: "Template merge",
@@ -301,7 +309,7 @@ export function recordMain(
 ) {
   const run = recordedRun(repo, sha, status, conclusion);
   f.facts.runs = {
-    at: captured.sweptAt,
+    at: sweepEnd,
     data: { ...f.facts.runs.data, [repo]: { main: [run], template: [], cascade: [], sync: [] } },
   };
   f.reads.runs = [
@@ -309,7 +317,7 @@ export function recordMain(
     {
       source: repo,
       object: "fork-runs",
-      observedAt: captured.sweptAt,
+      observedAt: sweepEnd,
       completeness: { kind: "complete" },
     },
   ];
@@ -360,14 +368,14 @@ const repoOf = (service: string) => `Azure/osdu-spi-${service}`;
 const templateRead = (object: string) => ({
   source: TEMPLATE_REPO,
   object,
-  observedAt: captured.sweptAt,
+  observedAt: sweepEnd,
   completeness: { kind: "complete" as const },
 });
 
 /** Main's run history for a fork, read whole: no run on main since the merge. */
 export function noMainRun(f: Fixture, repo: string) {
   f.facts.runs = {
-    at: captured.sweptAt,
+    at: sweepEnd,
     data: { ...f.facts.runs.data, [repo]: { main: [], template: [], cascade: [], sync: [] } },
   };
   f.reads.runs = [
@@ -375,7 +383,7 @@ export function noMainRun(f: Fixture, repo: string) {
     {
       source: repo,
       object: "fork-runs",
-      observedAt: captured.sweptAt,
+      observedAt: sweepEnd,
       completeness: { kind: "complete" },
     },
   ];
@@ -450,11 +458,11 @@ export function putOffRuns(f: Fixture) {
     if (repo !== catalog) required(f.github.repos[repo]).syncCrons = [];
 }
 
-/** GitHub's GraphQL answer for a fork with one merged template pull request and none open. */
+/** GitHub's GraphQL answer for a fork with its last merged template pull request, if any, and none open. */
 function mergedFork(f: Fixture, repo: string) {
   const { head, marker, url } = required(f.github.repos[repo]);
-  const [merge] = required(f.github.lists?.[repo]?.pastPrs.data).rows;
-  const past = required(merge);
+  // The capture kept no list of past pull requests for a fork that had merged none.
+  const merges = f.github.lists?.[repo]?.pastPrs?.data?.rows.slice(0, 1) ?? [];
   return {
     nameWithOwner: repo,
     url,
@@ -462,23 +470,21 @@ function mergedFork(f: Fixture, repo: string) {
     marker: marker === undefined ? null : { text: marker },
     pullRequests: { totalCount: 0, nodes: [] as object[] },
     pastPrs: {
-      nodes: [
-        {
-          number: past.number,
-          title: past.title,
-          url: past.url,
-          headRefName: past.head,
-          baseRefName: past.base,
-          createdAt: past.createdAt,
-          updatedAt: past.mergedAt,
-          mergedAt: past.mergedAt,
-          closedAt: past.mergedAt,
-          mergeCommit: {
-            oid: past.mergeSha,
-            file: { object: { text: past.templateCommit } },
-          },
+      nodes: merges.map((past) => ({
+        number: past.number,
+        title: past.title,
+        url: past.url,
+        headRefName: past.head,
+        baseRefName: past.base,
+        createdAt: past.createdAt,
+        updatedAt: past.mergedAt,
+        mergedAt: past.mergedAt,
+        closedAt: past.mergedAt,
+        mergeCommit: {
+          oid: past.mergeSha,
+          file: { object: { text: past.templateCommit } },
         },
-      ],
+      })),
     },
   };
 }
@@ -602,7 +608,7 @@ export function rollout77e() {
   for (const { repo } of context.fleet.forks)
     required(f.github.repos[repo]).syncCrons = ["0 2 * * *"];
   f.facts.lifecycle = {
-    at: captured.sweptAt,
+    at: sweepEnd,
     data: { refresh: [greenRefresh], upgrade: [], sweeper: [], reset: [] },
   };
   const at = new Date(readAt.getTime() - 20_000).toISOString();
@@ -673,6 +679,34 @@ export function approve(f: Fixture, service: string) {
   ];
 }
 
+/** What the next Sync Template run would do on each fork, as a sweep reads it from the forks' own trees. */
+function nextSyncs(f: Fixture): NonNullable<TemplateFacts["syncs"]> {
+  const { sha: head } = required(f.github.repos[TEMPLATE_REPO]?.head);
+  return Object.fromEntries(
+    context.fleet.forks.map(({ repo }) => {
+      const { head: forkHead, marker } = required(f.github.repos[repo]);
+      return [
+        repo,
+        {
+          head,
+          forkHead: required(forkHead).sha,
+          markerRead: true,
+          ...(marker ? { marker } : {}),
+          observedAt: sweepEnd,
+          paths: marker === head ? [] : [".github/sync-config.json"],
+          pathRead: "complete" as const,
+          tracked: [],
+          treeRead: "complete" as const,
+          codeowners: false,
+          notice: false,
+          dependabot: false,
+          dropped: [],
+        },
+      ];
+    }),
+  );
+}
+
 const readsNothing = {
   runText: async () => ({ ok: false as const, error: "not read", code: null }),
   runJSON: async () => ({ ok: false as const, error: "not read", code: null }),
@@ -704,12 +738,21 @@ export function rolloutHarness(f: Fixture) {
     new AbortController().signal,
     () => {},
   );
-  const saved = (): SavedSweep => ({
-    view: { sweptAt: captured.sweptAt } as ViewSnapshot,
-    reads: {},
-    actionEvidence: { facts: f.facts, context: readContext, reads: f.reads },
-    inspect: async () => undefined,
-  });
+  let drawn: TemplateFacts["syncs"];
+  const refresh = () => {
+    if (f.template.syncs !== drawn) return;
+    drawn = nextSyncs(f);
+    f.template.syncs = drawn;
+  };
+  const saved = (): SavedSweep => {
+    refresh();
+    return {
+      view: { sweptAt: sweepEnd } as ViewSnapshot,
+      reads: {},
+      actionEvidence: { facts: f.facts, context: readContext, reads: f.reads },
+      inspect: async () => undefined,
+    };
+  };
   const project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
     runner.view(evidence, phase);
   let off: string[] = [];
@@ -781,6 +824,14 @@ export function rolloutHarness(f: Fixture) {
     );
     return card.id;
   };
+  const startDeliver = () => {
+    const { draft, stops } = required(
+      phaseDraft(phaseEvidence(saved()), target, "deliver", store, project),
+    );
+    const card = store.raise(threadId, draft, stops);
+    store.decide({ threadId, phaseId: card.id, confirmation: "" }, draft, "You");
+    return card.id;
+  };
   /** The send the phase runner records for one named pull request, and GitHub's answer. */
   const merged = (phaseId: string, service: string, sendEndedAt: number) => {
     const card = required(store.get(phaseId));
@@ -818,7 +869,9 @@ export function rolloutHarness(f: Fixture) {
     engine,
     raiseMerge,
     startMerge,
+    startDeliver,
     merged,
+    snapshot: () => required(views.snapshot(threadId, target)),
     view: () => required(views.view(threadId, target)),
     rows: () => views.rows(),
     /** The forks the phase would send now, as the runner plans them. */
@@ -826,7 +879,14 @@ export function rolloutHarness(f: Fixture) {
       project(phaseEvidence(saved()), required(store.read(phaseId))).plan.send.map(
         ({ service }) => service,
       ),
-    board: () => required(f.project(threadId, context.fleet.forks, true, target)[0]),
+    /** The board as the host draws it, with a fork the app has sent to marked live. */
+    board: () => {
+      refresh();
+      f.liveRepos.clear();
+      for (const { repo } of context.fleet.forks)
+        if (store.reservation(repo)) f.liveRepos.add(repo.toLowerCase());
+      return required(f.project(threadId, context.fleet.forks, true, target)[0]);
+    },
     setOff: (names: string[]) => {
       off = names;
     },

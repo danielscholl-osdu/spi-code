@@ -128,7 +128,7 @@ export const PhaseStopSchema = z.discriminatedUnion("code", [
   z.strictObject({
     ...phaseStop,
     code: z.literal("step-limit"),
-    step: z.enum(["sync", "checks", "main", "read", "binding"]),
+    step: z.enum(["sync", "checks", "main", "read", "reverted", "binding"]),
     fact: id.optional(),
     number: z.int().positive().optional(),
   }),

@@ -1441,13 +1441,13 @@ describe("E: green, counts and transitions", () => {
 
   const review = pr("a", { reviewDecision: "REVIEW_REQUIRED", mergeState: "BLOCKED" });
   test.each<[string, RolloutFork, Partial<ForkEvidence>, string, string]>([
-    ["reverted", merged("a", undefined, "older"), { nextSync: "stage" }, "reverted", "reverted"],
+    ["reverted", merged("a", undefined, "older"), { nextSync: "stage" }, "reverted", "main"],
     [
       "reverted, its next sync stale",
       merged("a", undefined, "older"),
       { nextSync: "stale" },
       "reverted",
-      "reverted",
+      "main",
     ],
     ["with main's marker not read", merged("a"), { mainMarker: undefined }, "marker", "fork"],
     [
@@ -1497,9 +1497,10 @@ describe("E: green, counts and transitions", () => {
           holds: [{ service: "a", why }],
           counts: { green: 1 },
         });
-        const id = `${repo("a")}:read:${wait}`;
-        expect(plan.waits).toContainEqual(expect.objectContaining({ id, step: "read" }));
-        const limits = [{ ...target("a"), id: `${id}:1`, step: "read" as const, deadline: at(-1) }];
+        const step = why === "reverted" ? ("reverted" as const) : ("read" as const);
+        const id = `${repo("a")}:${step}:${wait}`;
+        expect(plan.waits).toContainEqual(expect.objectContaining({ id, step }));
+        const limits = [{ ...target("a"), id: `${id}:1`, step, deadline: at(-1) }];
         const stopped = planRolloutPhase({ ...value, phase: { ...value.phase, limits } });
         expect(stopped.stops).toMatchObject([{ service: "a", code: "step-limit" }]);
       }
@@ -1543,6 +1544,129 @@ describe("E: green, counts and transitions", () => {
       patchFork(value, "a", { openRead: false });
       expect(sends(value)).toEqual([]);
     }
+  });
+
+  test("a cut read lets the others go only on the checks of the pull request it may merge", () => {
+    for (const over of [{ number: 32 }, { headSha: "head-newer" }, { number: 32, headSha: "x" }]) {
+      const value = input([firstGreen(), mergeFork("a"), mergeFork("b")], "merge", ["a", "b"]);
+      patchFork(value, "a", { pr: pr("a", over), prsRead: false, openRead: true });
+      expect(planRolloutPhase(value)).toMatchObject({
+        send: [],
+        gate: { code: "not-read", fact: "checks" },
+        waits: [{ service: "a", step: "read" }],
+      });
+    }
+  });
+
+  test("a whole open list with no template pull request on it hides nothing, whatever else was cut", () => {
+    for (const kind of ["deliver", "merge"] as const) {
+      const value = input(
+        [firstGreen(), fork("a"), kind === "merge" ? mergeFork("b") : fork("b")],
+        kind,
+        ["a", "b"],
+        3,
+      );
+      patchFork(value, "a", { prsRead: false, openRead: true, repoRead: true });
+      const plan = planRolloutPhase(value);
+      expect(plan.send.map(({ service }) => service)).toEqual(["b"]);
+      expect(plan).toMatchObject({ unread: [], holds: [], counts: { taking: 3 } });
+      expect(reason(value, "a")).toEqual({ code: "not-read", fact: "prs" });
+      expect(plan.waits).toContainEqual(expect.objectContaining({ service: "a", step: "read" }));
+      patchFork(value, "a", { openRead: false });
+      expect(sends(value)).toEqual([]);
+    }
+  });
+
+  const unproved: [string, Partial<ForkEvidence>][] = [
+    ["marker", { mainMarker: undefined }],
+    ["history", { past: undefined }],
+    ["main", { latestSettlement: { state: "held", reason: "main runs not read" } }],
+  ];
+  test.each(unproved)(
+    "Deliver waits for a fork whose %s is not read, and names it",
+    (why, lost) => {
+      for (const held of [merged("a"), fork("a")]) {
+        if (why === "main" && !held.settle) continue;
+        delete held.settle;
+        const value = input([firstGreen(), held, fork("b")], "deliver", ["b"]);
+        patchFork(value, "a", lost);
+        const plan = planRolloutPhase(value);
+        expect(plan).toMatchObject({
+          send: [],
+          gate: undefined,
+          finished: false,
+          holds: [{ service: "a", why }],
+          waits: [{ service: "a", step: "read" }],
+          waitsOn: [{ service: "a", stage: false }],
+        });
+        expect(plan.waits[0]?.fact?.toLowerCase()).toBe(`${plan.holds[0]?.words.toLowerCase()}.`);
+        value.phase.held = [{ service: "a", stopId: "acknowledged" }];
+        expect(sends(value)).toEqual(["b"]);
+      }
+    },
+  );
+
+  test("a revert holds Deliver only where a fork it will not deliver to comes first", () => {
+    const back = () => {
+      const value = merged("a", undefined, "older");
+      if (value.phaseEvidence) value.phaseEvidence.nextSync = "stage";
+      return value;
+    };
+    expect(sends(input([firstGreen(), back(), fork("b")], "deliver", ["b"]))).toEqual(["b"]);
+    const repaired = planRolloutPhase(input([back(), fork("b")], "deliver", ["a", "b"]));
+    expect(repaired).toMatchObject({ send: [{ service: "a" }], holds: [], waits: [] });
+    const ordered = input([firstGreen(), back(), fork("b"), fork("c")], "deliver", ["b"]);
+    ordered.model.ordering = [{ service: "b", after: ["a"] }];
+    for (const value of [input([back(), fork("b")], "deliver", ["b"]), ordered]) {
+      const plan = planRolloutPhase(value);
+      expect(plan).toMatchObject({
+        send: [],
+        finished: false,
+        reverted: ["a"],
+        holds: [{ service: "a", why: "reverted" }],
+        waits: [{ service: "a", step: "reverted" }],
+      });
+      const limits = plan.waits.map(({ since: _, ...wait }) => ({ ...wait, deadline: at(-1) }));
+      expect(planRolloutPhase({ ...value, phase: { ...value.phase, limits } }).stops).toMatchObject(
+        [{ service: "a", code: "step-limit", step: "reverted" }],
+      );
+    }
+    ordered.phase.targets = [target("b"), target("c")];
+    ordered.phase.ledger = { b: { state: "pending" }, c: { state: "pending" } };
+    expect(sends(ordered)).toEqual(["c"]);
+  });
+
+  test("a merge phase stays active while a reverted fork it names blocks what is left", () => {
+    const value = input([firstGreen(), merged("a", undefined, "older"), mergeFork("b")], "merge", [
+      "a",
+      "b",
+    ]);
+    value.phase.ledger = { ...value.phase.ledger, a: { state: "applied" } };
+    value.model.ordering = [{ service: "b", after: ["a"] }];
+    patchFork(value, "a", { nextSync: "stage" });
+    const plan = planRolloutPhase(value);
+    expect(plan).toMatchObject({ send: [], finished: false, word: "merging" });
+    expect(plan.waits).toContainEqual(expect.objectContaining({ service: "a", step: "reverted" }));
+    value.phase.held = [{ service: "a", stopId: "acknowledged" }];
+    expect(planRolloutPhase(value).finished).toBe(true);
+  });
+
+  test("a fork not read stays in the total by its marker or its open pull request", () => {
+    const past = { past: undefined };
+    const kept = (held: RolloutFork, lost: Partial<ForkEvidence>) => {
+      const value = input([firstGreen(), held, mergeFork("b")], "merge", ["b"]);
+      patchFork(value, "a", { repoRead: true, ...lost });
+      const plan = planRolloutPhase(value);
+      expect(plan.unread).toEqual(["a"]);
+      return plan.kept;
+    };
+    expect(kept(merged("a"), past)).toEqual(["a"]);
+    expect(kept(mergeFork("a"), past)).toEqual(["a"]);
+    const cut = { prsRead: false, openRead: false, mainMarker: undefined };
+    expect(kept(mergeFork("a"), cut)).toEqual(["a"]);
+    expect(kept(mergeFork("a"), { ...cut, repoRead: false })).toEqual([]);
+    expect(kept(merged("a"), { mainMarker: undefined })).toEqual([]);
+    expect(kept(fork("a", { pr: pr("a", { headMarker: "older" }) }), past)).toEqual([]);
   });
 
   test("a fork whose open pull requests were cut is charged a lane, and reaches the read limit when that is the last", () => {

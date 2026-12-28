@@ -105,6 +105,7 @@ function fresh(records: readonly ReadRecord[], now: number) {
   const latest = Math.max(...records.map(({ observedAt }) => Date.parse(observedAt)));
   return (
     Number.isFinite(latest) &&
+    latest <= now &&
     now - latest <= 2 * SWEEP_MS &&
     records
       .filter(({ observedAt }) => Date.parse(observedAt) === latest)
@@ -171,7 +172,8 @@ function classify(
   after: readonly string[] | undefined,
 ): Pick<RolloutBoardRow, "group" | "reason" | "action"> {
   const onTarget = position === 0;
-  if (!read || (merge && position === undefined)) return { group: "Not read", reason: "not read" };
+  if (!read || (!completed && merge && position === undefined))
+    return { group: "Not read", reason: "not read" };
   if (completed) return { group: completed };
   const unread = merge && onTarget && reasonNotRead(merge);
   if (unread) return { group: "Not read", reason: unread };
@@ -494,8 +496,7 @@ export function projectRolloutBoards({
         const receipt = mergeCard?.state === "applied" ? mergeCard.outcome?.mergeSha : undefined;
         const pastList = github?.lists?.[repo]?.pastPrs;
         const past = pastList && fresh([pastList.read], now) ? pastList.data?.rows : undefined;
-        const phase =
-          primary || (target !== current && past) ? phaseFacts(repo, target) : undefined;
+        const phase = primary || target !== current ? phaseFacts(repo, target) : undefined;
         const settling =
           phase?.settlement?.state === "pending" && phase.settlement.why !== "awaiting";
         const proved = phase?.done || (primary && phase?.landed && settling);
@@ -550,7 +551,7 @@ export function projectRolloutBoards({
               ? "Done"
               : undefined;
         // The Template tab calls a fork Current on a history of any age; a phase needs one read lately.
-        const unproved = primary && !!phase?.campaign && phase.on && !phase.historyRead;
+        const unproved = !!phase?.campaign && !phase.historyRead;
         const read =
           headRead &&
           !!template?.head &&

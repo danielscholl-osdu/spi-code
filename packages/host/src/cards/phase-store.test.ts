@@ -1697,25 +1697,28 @@ it.each(["named", "unnamed"])(
 );
 
 type Merged = NonNullable<RolloutFork["phaseEvidence"]>;
-it.each<[string, (merged: Merged) => void, string]>([
+it.each<[string, "read" | "reverted", (merged: Merged) => void, string]>([
   [
     "template marker was not read",
+    "read",
     (merged) => delete merged.mainMarker,
-    "extra could not be read before its limit. The fork could not be read.",
+    "extra could not be read before its limit. Its template marker was not read.",
   ],
   [
     "merge history was not read",
+    "read",
     (merged) => delete merged.past,
-    "extra could not be read before its limit. The fork could not be read.",
+    "extra could not be read before its limit. Its merge history was not read.",
   ],
   [
     "template change was reverted",
+    "reverted",
     (merged) => {
       merged.mainMarker = baseline;
     },
     "extra's template change was reverted.",
   ],
-])("stops the merges an hour after a merged fork's %s", async (_name, change, note) => {
+])("stops the merges an hour after a merged fork's %s", async (_name, step, change, note) => {
   const { phases, cards, engine } = await open();
   const threadId = thread(engine);
   const [target] = merge;
@@ -1732,16 +1735,18 @@ it.each<[string, (merged: Merged) => void, string]>([
     return runner.view(read, storedPhase(phases, card.id));
   };
   await sweep(false);
-  for (const elapsed of [1, 59, 60]) {
+  // A wait for a read counts from the last good one; a revert's counts from when it was first read.
+  const limit = step === "read" ? 60 : 61;
+  for (const elapsed of [1, limit - 1, limit]) {
     while (now < at + elapsed * 60_000) {
       now += 60_000;
       phases.markSeen();
     }
     const { plan } = await sweep(true);
     expect(plan.send).toEqual([]);
-    if (elapsed < 60) expect(plan.stops).toEqual([]);
+    if (elapsed < limit) expect(plan.stops).toEqual([]);
     else {
-      expect(plan.stops).toMatchObject([{ service: "extra", code: "step-limit", step: "read" }]);
+      expect(plan.stops).toMatchObject([{ service: "extra", code: "step-limit", step }]);
       expect(engine.eventsSince(threadId, 0)).toContainEqual(
         expect.objectContaining({
           type: "thread.note",

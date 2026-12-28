@@ -47,7 +47,7 @@ export type PhaseStop = DeliveryTarget & {
 export interface PhaseStepLimit extends DeliveryTarget {
   id: string;
   deadline: string;
-  step: "sync" | "checks" | "main" | "read" | "binding";
+  step: "sync" | "checks" | "main" | "read" | "reverted" | "binding";
   number?: number;
   url?: string;
   fact?: string;
@@ -118,6 +118,13 @@ type ForkReason =
 /** Why a fork's merge into main is not proved done, when it is not simply still going. */
 export type MergeHold = "marker" | "history" | "main" | "reverted";
 
+const HOLD_WORDS: Readonly<Record<MergeHold, string>> = Object.freeze({
+  marker: "its template marker was not read",
+  history: "its merge history was not read",
+  main: "its CI on main was not read",
+  reverted: "its template change was reverted",
+});
+
 export type PhaseReason = PhaseGate | ForkReason;
 export type RolloutWord = "not-started" | "delivering" | "reviews" | "merging" |
   "paused" | "stopped" | "held" | "done" | "ended" | "superseded";
@@ -147,14 +154,18 @@ export interface PhasePlan {
   firstAlone?: string;
   firstPending?: string;
   mergeBatch: string[];
-  /** Forks in the batch whose merge is not proved done, and why. */
-  holds: { service: string; why: MergeHold }[];
+  /** Forks whose merge is not proved done and that hold the next send, and why. */
+  holds: { service: string; why: MergeHold; words: string }[];
+  /** Forks proved to have lost the commit to a revert. */
+  reverted: string[];
   waits: PhaseWait[];
   waitsOn?: { service: string; stage: boolean }[];
   finishable: boolean;
   mainSettled: { service: string; how: "green" | "unvalidated" }[];
   /** Forks whose membership in this rollout is not read. */
   unread: string[];
+  /** Those of them whose marker or open pull request still puts them in it. */
+  kept: string[];
   counts: {
     taking: number;
     notRead: number;
@@ -222,6 +233,8 @@ export function forkFacts(
   const newerPr = retargeted && markerRank !== undefined &&
     (nextTarget < 0 ? markerRank < template.history.indexOf(phase.commit.sha) : markerRank <= nextTarget);
   const carries = !newerPr && carriesTemplateTarget(template, pr?.headMarker);
+  const kept = on || carries ||
+    (!!data?.repoRead && carriesTemplateTarget(template, data.pr?.headMarker));
   const checks = pr && checksOf(pr);
   const merge = data?.latestMerge;
   const since = Date.parse(phase.commit.at);
@@ -243,7 +256,8 @@ export function forkFacts(
   // An open pull request on the commit puts a reverted fork back among those still to merge.
   const reverted = !mirror && pos !== undefined && !on && !carries && historyRead &&
     !!campaign && carriesTemplateTarget(template, latest?.templateCommit);
-  const membershipRead = landed || reverted || (pos !== undefined && data?.prsRead &&
+  const prsRead = data?.prsRead || (data?.openRead && !data.pr);
+  const membershipRead = landed || reverted || (pos !== undefined && prsRead &&
     (!pr || prPos !== undefined) && historyRead && prediction !== "unknown" && prediction !== "stale");
   const member = mirror ? "out" :
     !membershipRead ? "not-read" :
@@ -260,7 +274,7 @@ export function forkFacts(
     campaign && (!settlement || settlement.state === "held") ? "main" : undefined;
   return {
     fork, data, pos, on, pr, prPos, carries, checks, campaign, historyRead, settlement,
-    green, landed, prediction, member, unread, hold, done: green && member === "in",
+    green, landed, prediction, member, unread, hold, kept, done: green && member === "in",
   } as const;
 }
 
@@ -613,17 +627,17 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     : undefined;
   const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
-  const unreadHistory = facts.some((f) => !held.has(f.fork.service) && (
-    (f.member !== "out" && !f.historyRead) ||
-    (f.campaign && (!f.settlement || f.settlement.state === "held"))));
   const unreadFailure = targets.some((t) => {
     if (held.has(t.service)) return false;
     const f = byName.get(t.service);
     if (f?.landed) return false;
     if (!f?.data?.prsRead) {
-      // No stop is raised from a cut read, so only checks proved not to have failed let the others go on.
-      const checks = f?.data?.openRead && f.data.pr ? checksOf(f.data.pr) : "none";
-      return checks !== "green" && checks !== "pending";
+      if (!f?.data?.openRead) return true;
+      const { pr } = f.data;
+      if (!pr) return false;
+      // No stop is raised from a cut read, so only the target's own checks, proved not to have failed, let the others go on.
+      return (hasHead(t) && (pr.number !== t.number || pr.headSha !== t.headSha)) ||
+        !["green", "pending"].includes(checksOf(pr));
     }
     if (f.pr && (f.checks === "not-read" || f.checks === "none") &&
         (!hasHead(t) || (f.pr.number === t.number && f.pr.headSha === t.headSha)))
@@ -643,7 +657,6 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
           : input.otherRollout ? { code: "other-rollout", commit: input.otherRollout.commit }
           : targets.some((t) => !phase.ledger[t.service]) ? notRead("ledger")
           : unreadFailure ? notRead("checks")
-          : phase.kind === "deliver" && unreadHistory ? notRead("history")
           : !load || (deploys && model?.lanes.cap !== null && load.unread) ? notRead("lanes") : undefined));
   const running = new Set(load?.inflight.map((lane) => lane.service));
   for (const claim of load?.claims ?? []) running.add(claim.service);
@@ -668,6 +681,18 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
         f.hold || (f.campaign && settlement?.state === "pending" && !batchMerge)))
       batch.add(service);
   }
+  // Delivery repairs a revert, so one holds it only where a fork it will not deliver to comes first.
+  const blocksDelivery = (service: string) => !["pending", "sent"].includes(ledger(service) ?? "") &&
+    targets.some((t) => t.service !== service && ledger(t.service) === "pending" &&
+      (first === service || order.get(t.service)?.includes(service)));
+  const holds = facts.flatMap(({ fork: { service }, hold, settlement }) =>
+    hold && batch.has(service) && (phase.kind === "merge" || hold !== "reverted" || blocksDelivery(service))
+      ? [{ service, why: hold, words: hold === "main" && settlement?.state === "held" &&
+          settlement.reason === "expected main run absent" ? "CI on main has not started" : HOLD_WORDS[hold] }]
+      : []);
+  const holdOf = (service: string) => holds.find((h) => h.service === service);
+  const settling = phase.kind === "merge" ? [...batch] :
+    holds.flatMap(({ service, why }) => why === "reverted" ? [] : [service]);
   if (phase.kind === "deliver") {
     for (const t of targets) if (ledger(t.service) === "sent" || ledger(t.service) === "unknown") {
       running.add(t.service);
@@ -714,8 +739,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
         after: canWait ? [first] : undefined,
       }];
     if (local.reason && !local.reserve) return [service, local];
-    if (phase.kind === "merge" && batch.size)
-      return [service, { reason: local.reason ?? { code: "batch", forks: [...batch] }, alive: true }];
+    if (settling.length)
+      return [service, { reason: local.reason ?? { code: "batch", forks: settling }, alive: true }];
     if (running.has(service)) return [service, { reason: local.reason ?? { code: "lane-busy" }, alive: true }];
     if (room <= 0) return [service, !local.reason && heldRoom
       ? { reason: { code: "held", forks: heldLanes } }
@@ -730,6 +755,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     if (heldBy(service).length) return false;
     const single = singleState(service);
     if (single) return single !== "failed" && !through(service);
+    if (holdOf(service)?.why === "reverted") return true;
     const f = byName.get(service);
     if (!f || f.unread) return !awaitsReview(named.get(service), f?.pr);
     return !named.has(service) && (batch.has(service) ||
@@ -848,11 +874,14 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     if (fork.skip === "mirror" || held.has(fork.service)) continue;
     const target = named.get(fork.service);
     const reason = decisions.get(fork.service)?.reason;
-    if (phase.kind === "merge" && f.hold === "reverted") observe(fork, "read", "reverted");
-    else if ((phase.kind === "merge" && f.hold) || shortOf.includes(fork.service) ||
+    const hold = holdOf(fork.service);
+    if (hold?.why === "reverted") observe(fork, "reverted", "main");
+    else if (hold || shortOf.includes(fork.service) ||
         ((f.unread || reason?.code === "not-read" || reason?.code === "sync-not-read") &&
           !awaitsReview(target, pr)))
-      observe(fork, "read", "fork", { fact: "The fork could not be read." });
+      observe(fork, "read", "fork", {
+        fact: hold ? `${hold.words.replace(/^i/u, "I")}.` : "The fork could not be read.",
+      });
     if (data?.sync === "active")
       observe(fork, "sync", data.syncUrl ?? "active", { url: data.syncUrl });
     if (f.carries && pr && f.checks === "pending") {
@@ -904,6 +933,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   if (displayWaits) for (const wait of waits)
     if (named.has(wait.service) || wait.service === singleFirst?.service)
       displayWaits.add(wait.service);
+  if (displayWaits) for (const { service } of holds) displayWaits.add(service);
   if (displayWaits && singleFirst && watching(singleFirst.service)) {
     displayWaits.add(singleFirst.service);
   }
@@ -919,9 +949,10 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     send, waiting, word, gate: showNewer ?? gate, stops, allStops,
     finished: finished && !showNewer, order: applies, counts, mainSettled, waits, finishable,
     unread: facts.flatMap((f) => f.member === "not-read" ? [f.fork.service] : []),
+    kept: facts.flatMap((f) => f.member === "not-read" && f.kept ? [f.fork.service] : []),
     mergeBatch: phase.kind === "merge" ? [...batch] : [],
-    holds: phase.kind === "merge" ? facts.flatMap(({ fork: { service }, hold }) =>
-      hold && batch.has(service) ? [{ service, why: hold }] : []) : [],
+    holds,
+    reverted: facts.flatMap((f) => f.hold === "reverted" ? [f.fork.service] : []),
     ...(displayWaits ? {
       waitsOn: [...displayWaits].map((service) => ({ service, stage: staged.has(service) })),
     } : {}),

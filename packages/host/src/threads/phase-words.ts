@@ -161,15 +161,15 @@ export function phaseWords(input: {
 
 /**
  * The counts a rollout shows, from one set: a fork whose membership is not read is neither done nor
- * counted as having no run, and stays in the total when the phase is proved to hold it.
+ * counted as having no run, and stays in the total when the phase names it or its own read puts it there.
  */
 export function shownCounts(
-  plan: Pick<PhasePlan, "counts" | "mainSettled" | "unread">,
+  plan: Pick<PhasePlan, "counts" | "mainSettled" | "unread" | "kept">,
   held: ReadonlySet<string>,
 ) {
   const unread = new Set(plan.unread);
   const settled = plan.mainSettled.filter(({ service }) => !unread.has(service));
-  const kept = plan.unread.filter((service) => held.has(service)).length;
+  const kept = new Set([...plan.kept, ...plan.unread.filter((service) => held.has(service))]).size;
   return {
     green: settled.length,
     taking: plan.counts.taking + kept,

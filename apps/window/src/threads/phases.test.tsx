@@ -972,6 +972,38 @@ it("keeps internal send checks out of the card", async () => {
   expect(text).toContain("The other one gets its pull request");
 });
 
+it("says on the stop card why a fork held the rollout past its limit", async () => {
+  const { failedJob: _job, rerunUrl: _rerun, revertUrl: _revert, ...rest } = stopCard;
+  const shown = async (step: "read" | "reverted", fact?: string) => {
+    const stop = {
+      id: stopCard.id,
+      at: commit.at,
+      service: "legal",
+      repo: "o/legal",
+      code: "step-limit" as const,
+      step,
+      ...(fact ? { fact } : {}),
+    };
+    const card: StopCard = { ...rest, stop, ways: ["keep-waiting", "hold", "end"] };
+    await mount((h) =>
+      h.on("thread.phase.read", () => [
+        "thread.phase.read-result",
+        {
+          ...result(phase(merge, "active"), mergeWords),
+          raised: { card, stop: { waiting: 1, others: 0, after: [] } },
+        },
+      ]),
+    );
+    return strip()?.textContent;
+  };
+  const reverted = await shown("reverted");
+  expect(reverted).toContain("legal reverted");
+  expect(reverted).not.toContain("read past its limit");
+  const unread = await shown("read", "Its template marker was not read.");
+  expect(unread).toContain("legal read past its limit");
+  expect(unread).toContain("Its template marker was not read. Nothing more is sent.");
+});
+
 it("shows no merge re-run explanation on a Deliver stop", async () => {
   await mount((h) =>
     h.on("thread.phase.read", () => [

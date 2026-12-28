@@ -7,9 +7,10 @@ export { DEFERRED_READ } from "../upstream/source-read.js";
 
 import { isStoppedFork } from "@spi-code/contracts";
 import { mainRepairRead } from "../collect/main-repair.js";
-import { LANE_DEPLOYMENT_PAGE, type ServiceDef, SWEEP_MS, TEMPLATE_REPO } from "../config.js";
+import { LANE_DEPLOYMENT_PAGE, type ServiceDef, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { DeploymentFact, DeploymentRead, Facts } from "../facts.js";
+import { classifyPr } from "./attribution.js";
 import { toolchainCampaigns } from "./campaigns.js";
 import type { DismissEntry } from "./dismiss.js";
 import { borrowOf, releaseOf } from "./borrow.js";
@@ -17,7 +18,7 @@ import { type LaneLoad, laneLoad } from "./lanes.js";
 import { buildLine, type LineModel, upstreamStation } from "./lines.js";
 import { withoutNoise } from "./noise.js";
 import { buildQueue, type Queue } from "./queue.js";
-import { inFlightReadFresh, mainRunsRead, openListRead } from "./read-freshness.js";
+import { inFlightReadFresh, mainRunsRead, openListRead, readLately } from "./read-freshness.js";
 import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
@@ -276,8 +277,9 @@ export function buildModel(
           },
           repoRead: (repo) => inFlightReadFresh("github", repo, facts, opts.reads) &&
             templateMarkerRead(opts.reads?.github, repo, "read", true, false),
-          pastRecent: (repo) => !opts.reads ||
-            now.getTime() - Date.parse(history[repo]?.at ?? "") <= 2 * SWEEP_MS,
+          // A pull request whose labels were cut may be a template one no list names as such.
+          openRead: (repo) => !repos[repo]?.prs.some((pr) => pr.labelsCut && classifyPr(pr) !== "template"),
+          pastRecent: (repo) => !opts.reads || readLately(now, history[repo]?.at),
         }
       : undefined,
     prsRead: Object.fromEntries(

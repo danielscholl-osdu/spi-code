@@ -275,6 +275,7 @@ const STEP: Record<Extract<StopCard["stop"], { code: "step-limit" }>["step"], st
   checks: "checks past their limit",
   main: "CI on main past its limit",
   read: "read past its limit",
+  reverted: "reverted",
   binding: "send check past its limit",
 };
 

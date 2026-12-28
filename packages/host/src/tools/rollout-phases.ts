@@ -147,7 +147,7 @@ export function rolloutToolOffers(
                   order: plan.order,
                   next: plan.send,
                   gate: plan.gate?.code,
-                  counts: plan.counts,
+                  counts: { ...plan.counts, ...view?.count },
                   waiting: plan.waiting.map(({ target, reason }) => ({
                     service: target.service,
                     reason: reason.code,

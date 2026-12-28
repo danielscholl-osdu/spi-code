@@ -107,7 +107,7 @@ function stopWords(stop: PhaseStop): string {
     case "pr-failed":
       return `${stop.service} checks failed`;
     case "step-limit":
-      if (stop.id.includes(":read:reverted:")) return `${stop.service} reverted`;
+      if (stop.step === "reverted") return `${stop.service} reverted`;
       return `${stop.service} ${stop.step === "main" ? "CI on main" : stop.step} past its limit`;
     case "send-unknown":
       return "1 send not confirmed";
@@ -230,7 +230,7 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
   const groups = new Map<string, RolloutFork[]>();
   const { phase } = input;
   const named = new Set(phase?.targets?.map(({ service }) => service));
-  const since = Date.parse(input.commit.at ?? "");
+  const reverted = new Set(input.plan?.reverted);
   const ended = phase?.state === "ended" || phase?.state === "superseded";
   const paused = !ended && (phase?.state === "paused" || !!stopCause(input));
   const next = new Set(input.plan?.send.map(({ service }) => service));
@@ -273,10 +273,7 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
       if (after) add(fork.service, { status: [lead, after].filter(Boolean).join(" · ") });
       else if (lead) add(fork.service, { lead });
     } else if (after) add(fork.service, { status: after });
-    const merge = data?.latestMerge;
-    const marker = data?.mainMarker;
-    const reverted = marker && input.template && !carries(input, marker);
-    if (merge && Date.parse(merge.at) >= since && reverted)
+    if (reverted.has(fork.service))
       add(fork.service, { status: `reverted on GitHub · main is not on ${commit}` });
     else if (
       input.phase?.kind === "merge" &&
@@ -335,15 +332,18 @@ function eachBorrows(input: PhaseViewInput) {
   );
 }
 
+const countsOf = ({ plan, phase }: PhaseViewInput) =>
+  plan && shownCounts(plan, new Set(phase?.targets?.map(({ service }) => service)));
+
 function planBlock(input: PhaseViewInput & { draft: NonNullable<PhaseViewInput["draft"]> }) {
   const { plan, draft, commit } = input;
-  const counted = input.modelRead && plan && input.forks.length > 0;
-  const taking = counted ? plan.counts.taking : draft.targets;
+  const counted = input.modelRead && input.forks.length > 0 && countsOf(input);
+  const taking = counted ? counted.taking : draft.targets;
   const have = counted
     ? input.forks.filter(({ phaseEvidence: data }) => carries(input, data?.mainMarker)).length
     : 0;
   const other = counted
-    ? input.forks.length - taking - plan.counts.notRead
+    ? input.forks.length - taking - counted.notRead
     : draft.leftOut - draft.current;
   const takes = [
     plural(taking, "fork"),
@@ -378,10 +378,11 @@ type Status = NonNullable<RolloutPhaseView["status"]>;
 
 /** The forks the phase waits on, and how many have a running stage read from GitHub. */
 function inFlight(input: PhaseViewInput, plan: PhasePlan) {
+  const held = new Set(plan.holds.map(({ service }) => service));
   if (input.phase?.kind === "deliver") {
     return {
       all: plan.waitsOn?.length ?? 0,
-      read: plan.waitsOn?.filter(({ stage }) => stage).length ?? 0,
+      read: plan.waitsOn?.filter(({ service, stage }) => stage && !held.has(service)).length ?? 0,
       filtered: [],
     };
   }
@@ -390,7 +391,7 @@ function inFlight(input: PhaseViewInput, plan: PhasePlan) {
     const { settle, phaseEvidence: data } = input.forks.find((f) => f.service === service) ?? {};
     const main = settle ?? data?.latestSettlement;
     const merged = Date.parse(data?.latestMerge?.at ?? "") >= Date.parse(input.commit.at ?? "");
-    return merged && main?.state === "pending" ? main.why : undefined;
+    return !held.has(service) && merged && main?.state === "pending" ? main.why : undefined;
   };
   const filtered = waits.filter((service) => pending(service) === "filtered");
   return {
@@ -398,20 +399,6 @@ function inFlight(input: PhaseViewInput, plan: PhasePlan) {
     read: waits.filter((service) => pending(service) === "running").length,
     filtered,
   };
-}
-
-const HOLDS: Readonly<Record<PhasePlan["holds"][number]["why"], string>> = {
-  marker: "its template marker was not read",
-  history: "its merge history was not read",
-  main: "its CI on main was not read",
-  reverted: "its template change was reverted",
-};
-
-function holdWords(input: PhaseViewInput, { service, why }: PhasePlan["holds"][number]) {
-  const main = input.forks.find((f) => f.service === service)?.phaseEvidence?.latestSettlement;
-  return main?.state === "held" && why === "main" && main.reason === "expected main run absent"
-    ? "CI on main has not started"
-    : HOLDS[why];
 }
 
 /** Several held forks in one phrase, those not read apart from those reverted. */
@@ -608,7 +595,7 @@ function status(
   const waits =
     rest &&
     `waiting on ${one ? hold.service : read || filtered.length ? `${rest} more` : plural(all, "fork")}`;
-  const why = one ? holdWords(input, hold) : heldWords(plan.holds);
+  const why = one ? hold.words : heldWords(plan.holds);
   const settling = filtered.length
     ? filtered.length === 1
       ? `waiting for ${filtered[0]}'s merge to settle · CI on main does not run for this change`
@@ -622,9 +609,14 @@ function status(
           read && `${read} in CI on main`,
           waits,
           why,
-          read && next && "merges the next when they pass",
+          read && next && !hold && "merges the next when they pass",
         ]
-      : [read && `${read} syncing or in checks`, waits, "sends the next when they pass"];
+      : [
+          read && `${read} syncing or in checks`,
+          waits,
+          why,
+          !hold && "sends the next when they pass",
+        ];
   if (all || filtered.length)
     return line("Working", `${parts.filter(Boolean).join(" · ")}.`, ["review", "pause"], true);
   if (gate?.code === "environment")
@@ -733,10 +725,9 @@ export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
   const chip = chipOf(phase, plan);
   const commit = input.commit.label;
   const closed = chip === "Ended" || chip === "Superseded";
-  const shownCount =
-    plan && shownCounts(plan, new Set(phase?.targets?.map(({ service }) => service)));
+  const shownCount = countsOf(input);
   const count: RolloutPhaseView["count"] =
-    shownCount && input.modelRead && plan.gate?.code !== "not-read"
+    shownCount && input.modelRead && plan?.gate?.code !== "not-read"
       ? {
           green: shownCount.green,
           taking: shownCount.taking,
