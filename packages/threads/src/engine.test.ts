@@ -1851,15 +1851,39 @@ it("can't read a thread whose edit choice is not one it knows", () => {
   database.close();
 });
 
-it("counts a title's 200 characters after redaction, on a new thread and on a rename", () => {
+it("counts a title's 200 characters after redaction, on a rename", () => {
   const { engine } = harness();
   const lengthened = `${"a".repeat(189)} sig=a`;
   const stored = `${"a".repeat(189)} sig=[redac`;
-  const id = engine.create({ scope: "partition", title: lengthened });
-  expect(engine.read(id).thread.title).toBe(stored);
+  const id = engine.create({ scope: "partition", title: "First words" });
   expect(engine.rename(id, `${"b".repeat(199)} b`)).toBe("b".repeat(199));
   expect(engine.rename(id, lengthened)).toBe(stored);
   expect(engine.read(id).thread.title).toBe(stored);
+});
+
+it("titles a new thread from its prompt's first line, cut between words after redaction", () => {
+  const { engine } = harness();
+  const title = (text: string) =>
+    engine.read(engine.create({ scope: "partition", title: text })).thread.title;
+  expect(title("  Why is it halted?\nThe run says nothing.")).toBe("Why is it halted?");
+  expect(title("word ".repeat(30))).toBe(`${"word ".repeat(14).trimEnd()}…`);
+  const token = ["gh", "p_", "QZ".repeat(18)].join("");
+  expect(title(`${"word ".repeat(12)}${token} then more words`)).toBe(
+    `${"word ".repeat(12)}[redacted]…`,
+  );
+});
+
+it("lists an older journal's overlong title at a length a request can take", () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition", title: "First words" });
+  engine.rename(id, "Second words");
+  database.exec(
+    `UPDATE thread_engine_journal SET payload = json_set(payload, '$.title', '${"a".repeat(199)} bcd')
+     WHERE json_extract(payload, '$.type') = 'thread.renamed'`,
+  );
+  const reopened = harness(database).engine;
+  expect(reopened.read(id).thread.title).toBe("a".repeat(199));
+  expect(reopened.list()[0]?.thread.title).toBe("a".repeat(199));
 });
 
 it("gives a tool call and an approval that come without an id one of their own", async () => {

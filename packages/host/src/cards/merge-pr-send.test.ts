@@ -53,6 +53,7 @@ import {
   writeConfig,
 } from "../../test/merge-pr-fixture.js";
 import { sendCredential, sendToken } from "../../test/send-credential.js";
+import { credentialKinds, showsCredential, splitFromEnd } from "../../test/split-tokens.js";
 import { HostExec } from "../exec/host-exec.js";
 import { admissionLanes } from "../sweep/template-dispatch.js";
 import { sendMergePr } from "./merge-pr-send.js";
@@ -142,6 +143,24 @@ it.each([
     });
   },
 );
+
+it.each(credentialKinds)("keeps no part of a %s where the receipt is cut", async (kind) => {
+  for (const stderr of splitFromEnd(4000, kind)) {
+    const exec: Exec = {
+      ...fixtureExec(),
+      async runText(_cmd, _args, opts) {
+        for (let at = 0; at < stderr.length; at += 1000)
+          opts?.onOutput?.("stderr", stderr.slice(at, at + 1000));
+        opts?.onExit?.();
+        return { ok: true, data: "", exitCode: 1 };
+      },
+    };
+    const { receipt } = await sendMergePr(exec, mergeArgv, sendCredential);
+    expect(receipt.output).toMatch(/y{50}$/u);
+    expect(receipt.output?.length).toBeLessThanOrEqual(4000);
+    expect(showsCredential(receipt), receipt.output?.slice(0, 80)).toBe(false);
+  }
+});
 
 it("preserves the flag-off single-fork merge path for the same local diagnostic", async () => {
   world.saved = await validSweep();

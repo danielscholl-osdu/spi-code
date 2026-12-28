@@ -10,6 +10,7 @@ import {
   SYNC_TEMPLATE_WORKFLOW,
   templateDispatchRunId,
 } from "@spi-code/core";
+import { journalOutputRedactor } from "@spi-code/threads";
 import {
   neverStarted,
   readGithubSender,
@@ -152,10 +153,11 @@ export async function dispatchSyncTemplate(
       exitCode,
       ...(now ? { sendEndedAt: now() } : {}),
       ...(runUrl ? { runUrl } : {}),
-      ...(diagnostic ? { output: diagnostic.slice(0, 4000) } : {}),
+      ...(diagnostic ? { output: journalOutputRedactor.text(diagnostic).slice(0, 4000) } : {}),
     };
     if (refusal && stderr) {
-      const reason = stderr.split("\n", 1)[0]?.slice(0, 300) ?? "GitHub refused the dispatch";
+      const [first = ""] = stderr.split("\n", 1);
+      const reason = journalOutputRedactor.text(first).slice(0, 300);
       return { kind: "refused" as const, reason, receipt };
     }
     if (runUrl) return { kind: "accepted" as const, receipt };

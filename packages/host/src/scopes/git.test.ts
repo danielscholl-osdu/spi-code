@@ -35,6 +35,7 @@ import {
   type TestContext,
   vi,
 } from "vitest";
+import { credentialKinds, showsCredential, splitAt } from "../../test/split-tokens.js";
 import { SendCredential } from "../exec/send-credential.js";
 import { type ConfinedResult, loadMxc, type MxcApi } from "./confined.js";
 import {
@@ -2475,6 +2476,27 @@ committer A <a@example.invalid> 0 +0000
       expect(await readFile(join(workspace.gitDirectory, "config"), "utf8")).not.toContain(
         '[remote "operator"]',
       );
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps no part of a credential where Git's error is cut",
+    async () => {
+      const wrappers = join(root, "failing-git");
+      const said = join(root, "failing-git-said");
+      const { cwd: clone } = await copiedCheckout(gitRunner());
+      await mkdir(wrappers, { recursive: true });
+      await writeFile(join(wrappers, "git"), `#!/bin/sh\ncat ${shellQuote(said)} >&2\nexit 1\n`, {
+        mode: 0o755,
+      });
+      const git = new PrivilegedGit({ appData, capturedPath: wrappers, allowLocalRemotes: true });
+      for (const kind of credentialKinds)
+        for (const text of splitAt(500, kind, "fatal: ").filter((_, at) => at % 9 === 8)) {
+          await writeFile(said, `${text}\n`);
+          const failed = await git.head({ clone });
+          expect(failed).toMatchObject({ ok: false, error: expect.stringMatching(/^fatal: x/u) });
+          expect(showsCredential(failed)).toBe(false);
+        }
     },
   );
 

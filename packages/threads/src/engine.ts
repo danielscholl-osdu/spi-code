@@ -60,6 +60,14 @@ interface Subscription {
   deleted(event: Extract<ThreadEvent, { type: "thread.deleted" }>): void;
 }
 
+/** A short title from a text's first words. Redact the whole text first: a cut can split a token. */
+function firstTitle(text: string): string {
+  const line = text.trim().split("\n")[0]?.trim() ?? "";
+  if (line.length <= 72) return line;
+  const cut = line.slice(0, 72);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).trimEnd()}…`;
+}
+
 /** One engine writes a database at a time. The caller owns the SQLite connection. */
 export class ThreadEngine<Tool> {
   private readonly journal: ThreadJournal;
@@ -142,7 +150,7 @@ export class ThreadEngine<Tool> {
         type: "thread.created",
         thread: {
           scope: text(thread.scope),
-          ...(thread.title === undefined ? {} : { title: this.title(thread.title) }),
+          ...(thread.title === undefined ? {} : { title: firstTitle(text(thread.title)) }),
           ...(thread.subject === undefined ? {} : { subject: text(thread.subject) }),
           ...(thread.parent === undefined ? {} : { parent: text(thread.parent) }),
           ...(thread.rollout === undefined ? {} : { rollout: thread.rollout }),

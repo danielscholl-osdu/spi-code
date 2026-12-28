@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import type { ContainerRequest } from "@microsoft/mxc-sdk/v1";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { credentialKinds, showsCredential, splitAt } from "../../test/split-tokens.js";
 import { type ConfinedCommand, installRoot, type MxcApi, runConfined } from "./confined.js";
 import { windowsCommandLine } from "./confined-windows.js";
 import { windowsConfinementEnabled, windowsConfinementSwitch } from "./windows-confinement.js";
@@ -1192,6 +1193,25 @@ describe("Windows ProcessContainer Git", () => {
     ).toMatchObject(unknown);
     expect(await runWindows()).toMatchObject({ ok: true });
     expect(await readdir(command.scratch)).toEqual([]);
+  });
+
+  it.each(credentialKinds)("keeps no part of a %s where an error is cut", async (kind) => {
+    for (const text of splitAt(500, kind, "fatal: ")) {
+      const failed = await runWindows(
+        fake({
+          run: async (request) => ({
+            ...(await passingRun(request)),
+            exitCode: 128,
+            stderr: `${text}\r\n`,
+          }),
+        }),
+      );
+      expect(failed).toMatchObject({ code: 128, error: expect.stringMatching(/^fatal: x/u) });
+      expect(showsCredential(failed)).toBe(false);
+      const refused = await runWindows(fake({ probe: () => ({ error: text }) }));
+      expect(refused).toMatchObject({ refused: "mxc-unavailable" });
+      expect(showsCredential(refused)).toBe(false);
+    }
   });
 
   it("rejects another run's proof and keeps three concurrent requests distinct", async () => {

@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { redactReason } from "../model/log-text.js";
 import { MIN_SECRET_LENGTH, REDACTED, redact } from "./redact.js";
 
 /** Starts the error of a gh or glab that never ran, because the most the app runs at once had not finished. */
@@ -158,7 +159,7 @@ export function textResult(output: ExecOutput, opts: ExecOptions): ExecResult<st
     };
   if (output.exit !== 0 && !(opts.acceptNonZeroExit && output.exit !== null)) {
     const reason = output.stderr.split("\n").map((line) => line.trim()).find(Boolean);
-    return { ok: false, error: (reason ?? `exit ${output.exit}`).slice(0, 200), code: output.exit };
+    return { ok: false, error: redactReason(reason ?? `exit ${output.exit}`).slice(0, 200), code: output.exit };
   }
   // An accepted failure keeps its stderr: it is where gh names the HTTP status.
   return {

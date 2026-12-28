@@ -750,6 +750,13 @@ it("starts a thread from the row through the routes, and the row then opens that
   expect(window.location.hash).toBe("#thread/t1");
 });
 
+it("sends the whole prompt for the title, so the host redacts it before any cut", async () => {
+  const token = ["gh", "p_", "QZ".repeat(18)].join("");
+  const prompt = `${"word ".repeat(12)}${token} then more words`;
+  await askAndSend(prompt);
+  expect(host.sent("thread.start")[0]?.payload).toMatchObject({ title: prompt });
+});
+
 it("opens a rollout's thread from the sweep alone, from its row, the Template tab and ⌘K, reopened or started again", async () => {
   const sha = "7d269b57e9b114711a7de9d0052b5ae4fd261e97";
   const next = "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3";

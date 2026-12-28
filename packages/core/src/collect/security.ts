@@ -6,6 +6,7 @@ import type { ReadRecord } from "../evidence/index.js";
 import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
 import type { Exec } from "../exec/index.js";
 import { failureOf } from "../forge.js";
+import { redactReason } from "../model/log-text.js";
 import { errorText, pool } from "../util.js";
 
 const DEPENDABOT_JQ = `.[] | {number, severity: .security_advisory.severity, package: .dependency.package.name, ecosystem: .dependency.package.ecosystem, manifest: .dependency.manifest_path, scope: .dependency.scope, fixed: .security_vulnerability.first_patched_version.identifier, advisory: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, summary: .security_advisory.summary, url: .html_url, createdAt: .created_at}`;
@@ -142,7 +143,7 @@ async function list<T>(exec: Exec, path: string, jq: string, parse: (r: Raw) => 
     const said = (res.stderr ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? `exit ${res.exitCode}`;
     const rows = lines.flatMap((line) => parse(rowOf(line)) ?? []);
     if (rows.length === 0 && hidden(said)) return { hidden: true };
-    return { rows, raw: rows.length, failure: `gh api ${url}: ${said.slice(0, 200)}` };
+    return { rows, raw: rows.length, failure: `gh api ${url}: ${redactReason(said).slice(0, 200)}` };
   } catch (err) {
     return { rows: [], raw: 0, failure: errorText(err) || "Unknown error" };
   }

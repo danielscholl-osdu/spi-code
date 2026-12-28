@@ -308,14 +308,6 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string) => {
   return rest;
 };
 
-/** A short title from the operator's first words. */
-function threadTitle(text: string): string {
-  const line = text.trim().split("\n")[0]?.trim() ?? "";
-  if (line.length <= 72) return line;
-  const cut = line.slice(0, 72);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).trimEnd()}…`;
-}
-
 /** Requests a hello makes again, so one posted before the port arrived is not held for it. */
 const REDONE_AT_HELLO = new Set<Request["type"]>([
   "threads.list",
@@ -831,7 +823,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         set({ draft: { ...rest, sending } });
         const definition = {
           scope: draft.scope,
-          title: threadTitle(chipOnly && draft.subject ? draft.subject.label : text),
+          title: chipOnly && draft.subject ? draft.subject.label : text,
           ...(draft.subject && chip ? { subject: draft.subject.id } : {}),
           ...(draft.parent ? { parent: draft.parent } : {}),
           ...(draft.from?.route.kind === "upstream" ? { startedOn: "upstream" as const } : {}),

@@ -35,7 +35,8 @@ import {
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { killSent } from "../../test/kill-sent.js";
-import { sendToken } from "../../test/send-credential.js";
+import { sendCredential, sendToken } from "../../test/send-credential.js";
+import { credentialKinds, showsCredential, splitAt } from "../../test/split-tokens.js";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { HostExec } from "../exec/host-exec.js";
 import { readSendCredential, type SendExec } from "../exec/send-credential.js";
@@ -55,7 +56,7 @@ import { openThreadHost } from "../threads/wiring.js";
 import { syncTemplateTool } from "../tools/sync-template.js";
 import type { Reply } from "./fixtures/fake-forge.mjs";
 import { CardStore } from "./store.js";
-import { syncTemplateSender } from "./sync-template-send.js";
+import { dispatchSyncTemplate, syncTemplateSender } from "./sync-template-send.js";
 
 vi.mock("../env/shell-environment.js", async (original) => ({
   ...(await original<typeof import("../env/shell-environment.js")>()),
@@ -915,6 +916,31 @@ it("stores redacted CLI diagnostics with the receipt", async () => {
   expect(receipt?.output).toContain("<redacted>");
   expect(receipt?.output).not.toContain(secret);
 });
+
+it.each(credentialKinds)(
+  "keeps no part of a %s where a dispatch's receipt and reason are cut",
+  async (kind) => {
+    const refused = "could not create workflow dispatch event: HTTP 422: ";
+    const send = (stderr: string) =>
+      dispatchSyncTemplate(
+        {
+          runJSON: () => Promise.reject(new Error("not used")),
+          async runText(_cmd, _args, opts) {
+            opts?.onOutput?.("stderr", stderr);
+            return { ok: true, data: "", stderr, exitCode: 1 };
+          },
+        },
+        argvFor(repo),
+        repo,
+        sendCredential,
+      );
+    for (const text of [...splitAt(300, kind, refused), ...splitAt(4000, kind, refused)]) {
+      const sent = await send(text);
+      expect(sent).toMatchObject({ kind: "refused", reason: expect.stringContaining(refused) });
+      expect(showsCredential(sent)).toBe(false);
+    }
+  },
+);
 
 const postError = (code: number) =>
   `could not create workflow dispatch event: HTTP ${code}: fixture reply (https://api.github.com/repos/${repo}/actions/workflows/923/dispatches)`;

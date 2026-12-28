@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import type { ContainerRequest, ExecutionResult } from "@microsoft/mxc-sdk/v1";
+import { journalOutputRedactor } from "@spi-code/threads";
 import { buildSandboxConfig, canonicalSandboxWorkspace, quoteShell } from "../copilot/sandbox.js";
 import {
   insideCanaryByte,
@@ -175,7 +176,7 @@ export function installRoot(binary: string, protectedPaths: readonly string[]): 
 function diagnostic(stderr: string, exit: number): string {
   const lines = stderr.split(/\r?\n/u);
   const line = lines.find((text) => /^(fatal|error):/u.test(text)) ?? lines.find(Boolean);
-  return (line ?? `exit ${exit}`).slice(0, 500);
+  return journalOutputRedactor.text(line ?? `exit ${exit}`).slice(0, 500);
 }
 
 function isExecutionResult(value: unknown): value is ExecutionResult {
@@ -230,7 +231,7 @@ function windowsUnavailable(detail: unknown): ConfinedResult {
     refused: "mxc-unavailable",
     error:
       typeof message === "string" && message.trim()
-        ? message.trim().slice(0, 500)
+        ? journalOutputRedactor.text(message).trim().slice(0, 500)
         : messages["mxc-unavailable"],
     code: null,
   };

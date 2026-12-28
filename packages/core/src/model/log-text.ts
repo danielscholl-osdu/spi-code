@@ -43,6 +43,9 @@ const SCANNED = 4096;
 
 /** One line of plain text with its credentials masked. Redact before cutting, never after. */
 export function redactReason(text: string): string {
-  const line = redact(text.trim().slice(0, SCANNED).replace(/\s+/g, " "));
+  const whole = text.trim();
+  // The scan's own cut drops the word it splits.
+  const scanned = whole.length > SCANNED ? whole.slice(0, SCANNED).replace(/\s\S*$/, "") : whole;
+  const line = redact(scanned.replace(/\s+/g, " "));
   return CREDENTIALS.reduce((safe, shape) => safe.replace(shape, `$1${REDACTED}`), line);
 }

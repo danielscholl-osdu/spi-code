@@ -66,7 +66,7 @@ export class Timeline {
       id: this.created.threadId,
       thread: {
         ...this.created.thread,
-        ...(this.title === undefined ? {} : { title: this.title }),
+        ...(this.title === undefined ? {} : { title: this.title.slice(0, 200).trimEnd() }),
         ...(this.accessMode === undefined ? {} : { accessMode: this.accessMode }),
         landsIn: this.landsIn,
         ...(this.request === undefined ? {} : { request: this.request }),

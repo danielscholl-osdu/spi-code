@@ -5070,6 +5070,23 @@ describe("a thread that starts its branch from Asking", () => {
     expect(port.events().some(({ type }) => type === "thread.landed")).toBe(false);
   });
 
+  it("starts a branch from a redacted name, before its words are cut into one", async () => {
+    const { runtime, sessions, open } = recordedRuntime("asking", "worktree");
+    const { land } = workspaces();
+    const port = await ask(runtime);
+    const sent = port.dispatch("thread.send", {
+      threadId: port.threadId,
+      message: { prompt: "Retry the port" },
+    });
+    await port.waitForSend(sessions[0], sent);
+    sessions[0]?.begin("asking");
+    const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
+    const token = ["gh", "p_", "QZ".repeat(18)].join("");
+    await tool?.handler?.({ name: `Retry ${token}` }, {} as never);
+    expect(land.mock.calls[0]?.[4]).toMatchObject({ name: "Retry [redacted]" });
+    sessions[0]?.finish("asking");
+  });
+
   it("answers without a folder when the code can't be copied, and says so to Copilot", async () => {
     const { runtime, sessions, open } = recordedRuntime("asking");
     workspaces(false);

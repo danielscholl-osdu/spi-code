@@ -196,18 +196,19 @@ export async function sendMergePr(
     },
     onOutput: (stream, chunk) => {
       if (stream !== "stderr") return;
-      stderr = (stderr + chunk).slice(-4001);
+      stderr += chunk;
     },
   });
   const exitCode = result.ok ? (result.exitCode ?? null) : null;
   if (exitCode !== null) sendEndedAt ??= now();
   // A clipped line must not acquire the beginning of a receipt or refusal.
+  const said = journalOutputRedactor.text(stderr);
   const output =
-    stderr.length <= 4000
-      ? stderr
-      : stderr.startsWith("\n")
-        ? stderr.slice(1)
-        : `…${stderr.slice(2)}`;
+    said.length <= 4000
+      ? said
+      : said.at(-4001) === "\n"
+        ? said.slice(-4000)
+        : `…${said.slice(-3999)}`;
   const receipt: IntentReceipt = {
     exitCode,
     ...(sendEndedAt !== undefined ? { sendEndedAt } : {}),

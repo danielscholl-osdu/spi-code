@@ -21,6 +21,7 @@ import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import {
   accessModeOf,
   createToolOutputRedactor,
+  journalOutputRedactor,
   ThreadEngine,
   type ToolOutputRedactor,
   type TurnRequest,
@@ -124,7 +125,8 @@ export function copyFailure(error: string): string {
     return "git's sign-in can't read the repository";
   if (/Could not resolve host|Failed to connect|unable to access|timed out/iu.test(error))
     return "git could not reach the repository";
-  return (error.split("\n").find((line) => line.trim()) ?? "git failed").trim().slice(0, 200);
+  const said = error.split("\n").find((line) => line.trim()) ?? "git failed";
+  return journalOutputRedactor.text(said).trim().slice(0, 200);
 }
 
 const reason = (error: unknown, fallback: string) =>
@@ -305,7 +307,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         scope,
         threadId,
         { target: "fork-main" },
-        { signal, name: name ?? engine.read(threadId).thread.title },
+        { signal, name: name ? chipRedactor.text(name) : engine.read(threadId).thread.title },
       );
       if (!result.ok) throw new Error(chipRedactor.text(result.error));
       try {

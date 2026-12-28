@@ -3,6 +3,7 @@
 
 import { timeUnit } from "@spi-code/contracts";
 import type { CoreContext } from "./context.js";
+import { redactReason } from "./model/log-text.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -115,7 +116,9 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 export function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  if (flat.length <= max) return flat;
+  const safe = redactReason(flat);
+  return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
 }
 
 // Runs `fn` over `items` with at most `limit` in flight, keeping input order.

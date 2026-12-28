@@ -797,3 +797,21 @@ it("sanitizes journal metadata while preserving runtime correlation", async () =
     database.close();
   }
 });
+
+it.each(journalCorpus)("titles a thread with no part of a $name split by the cut", (entry) => {
+  const engine = new ThreadEngine(new DatabaseSync(":memory:"), {
+    runtime: { run: async () => undefined },
+    workspace: { resolve: () => ({ cwd: "/workspace" }) },
+    context: { prepare: () => ({ instructions: "", attachments: [] }) },
+    tools: { offer: () => [] },
+  });
+  const { before = "", secret, after = "" } = entry;
+  for (let at = 0; at <= Math.min(secret.length, 60); at += 1) {
+    const pad = "x".repeat(Math.max(0, 71 - at - before.length));
+    const prompt = `${pad} ${before}${secret}${after} and more words`;
+    const whole = journalOutputRedactor.text(prompt).trim().split("\n")[0]?.trim() ?? "";
+    const title = engine.read(engine.create({ scope: "partition", title: prompt })).thread.title;
+    expect(title?.length).toBeLessThanOrEqual(73);
+    expect(whole.startsWith(title?.replace(/…$/u, "") ?? "?"), title).toBe(true);
+  }
+});

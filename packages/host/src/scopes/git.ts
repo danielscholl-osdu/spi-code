@@ -8,6 +8,7 @@ import { access, copyFile, lstat, mkdir, readFile, realpath, writeFile } from "n
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
+import { journalOutputRedactor } from "@spi-code/threads";
 import { windowsSystemRoot } from "@spi-code/tools";
 import { HostExec } from "../exec/host-exec.js";
 import type { SendCredential } from "../exec/send-credential.js";
@@ -466,7 +467,12 @@ async function execGit(
   );
   if (!output.error && output.exit !== 0) {
     const diagnostic = output.stderr.split(/[\r\n]/u).find((line) => /^(fatal|error):/u.test(line));
-    if (diagnostic) return { ok: false, error: diagnostic.slice(0, 500), code: output.exit };
+    if (diagnostic)
+      return {
+        ok: false,
+        error: journalOutputRedactor.text(diagnostic).slice(0, 500),
+        code: output.exit,
+      };
   }
   return textResult(output, options);
 }
