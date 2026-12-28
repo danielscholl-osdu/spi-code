@@ -62,7 +62,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today .place-reading",
-    designSection: "The window / Today at rest",
+    designSection: "design/spi-code-today.md / The title row, Overview",
     qualified: true,
   },
   {
@@ -71,7 +71,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[data-slot=sidebar-footer] [data-sweep-line]",
-    designSection: "The window / Footer sweep",
+    designSection: "design/spi-code-window.md / The footer sweep",
     qualified: true,
   },
   {
@@ -80,7 +80,7 @@ export const VIEW_SURFACES = [
     route: "upstream",
     place: "Upstream",
     selector: ".upstream-pane .fleet",
-    designSection: "The window / Upstream",
+    designSection: "design/spi-code-upstream.md / The place",
     qualified: true,
   },
   {
@@ -90,7 +90,7 @@ export const VIEW_SURFACES = [
     place: "Today",
     selector: '.today .environment:has(.env-state[data-state="in-use"]) .env-day .env-borrow',
 
-    designSection: "The window / Places",
+    designSection: "design/spi-code-window.md / Panes and width",
     qualified: false,
   },
   {
@@ -99,7 +99,7 @@ export const VIEW_SURFACES = [
     route: "today/template",
     place: "Today",
     selector: ".today .place-in-tab[data-place-name=Template] .place-reading",
-    designSection: "The window / Places",
+    designSection: "design/spi-code-window.md / Panes and width",
     qualified: false,
   },
   {
@@ -108,7 +108,7 @@ export const VIEW_SURFACES = [
     route: "today/releases",
     place: "Today",
     selector: ".today .place-in-tab[data-place-name=Releases] .place-reading",
-    designSection: "The window / Places",
+    designSection: "design/spi-code-window.md / Panes and width",
     qualified: false,
   },
   {
@@ -117,7 +117,7 @@ export const VIEW_SURFACES = [
     route: "today/security",
     place: "Today",
     selector: ".today .security-pane .security-headline",
-    designSection: "The window / Places",
+    designSection: "design/spi-code-window.md / Panes and width",
     qualified: false,
   },
   {
@@ -126,7 +126,7 @@ export const VIEW_SURFACES = [
     route: "service/entitlements",
     place: "entitlements",
     selector: ".service-page[aria-label=entitlements] [data-section=blocked]",
-    designSection: "Service home / The page",
+    designSection: "design/spi-code-service-views.md / Flow, Overview",
     qualified: false,
   },
   {
@@ -135,7 +135,7 @@ export const VIEW_SURFACES = [
     route: RUNS_ROUTE,
     place: "search",
     selector: RUNS_FAILURE,
-    designSection: "Service home / Runs",
+    designSection: "design/spi-code-service-views.md / Runs",
     qualified: false,
   },
   {
@@ -144,7 +144,7 @@ export const VIEW_SURFACES = [
     route: "service/crs-catalog",
     place: "crs-catalog",
     selector: ".service-page[aria-label=crs-catalog] .today-calm",
-    designSection: "Service home / The page (a calm fork)",
+    designSection: "design/spi-code-service-views.md / Overview, Not read",
     qualified: false,
   },
   {
@@ -153,7 +153,7 @@ export const VIEW_SURFACES = [
     route: "service/storage/upstream",
     place: "storage",
     selector: ".service-page[aria-label=storage] [data-section=open]",
-    designSection: "Service home / Upstream (mock: search and storage)",
+    designSection: "design/spi-code-service-views.md / Upstream",
     qualified: false,
   },
   {
@@ -162,7 +162,7 @@ export const VIEW_SURFACES = [
     route: "service/storage/security",
     place: "storage",
     selector: ".service-page[aria-label=storage] .service-security [data-row][data-open]",
-    designSection: "Service home / Security (mock: search and storage)",
+    designSection: "design/spi-code-service-views.md / Security, Opened rows",
     qualified: false,
   },
   {
@@ -171,7 +171,7 @@ export const VIEW_SURFACES = [
     route: "upstream",
     place: "Upstream",
     selector: ".upstream-pane [data-open] + .upstream-opened .ask-about",
-    designSection: "Upstream / Open upstream",
+    designSection: "design/spi-code-upstream.md / Open upstream",
     qualified: true,
   },
   {
@@ -180,7 +180,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] [data-settings-section=readiness] .readiness-tools",
-    designSection: "Layout / Settings (Readiness, opened from the sidebar footer); PRD PS-08",
+    designSection: "design/spi-code-settings.md / Readiness; PRD PS-08",
     qualified: false,
   },
   {
@@ -189,7 +189,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] .settings-readiness-banner[data-readiness=attention]",
-    designSection: "Layout / Settings: first launch over the Watch gate",
+    designSection: "design/spi-code-settings.md / Readiness",
     qualified: false,
   },
   {
@@ -198,7 +198,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] .settings-readiness-banner[data-readiness=ready] button",
-    designSection: "Layout / Settings: first launch hands over to Today",
+    designSection: "design/spi-code-settings.md / Readiness",
     qualified: false,
   },
   {
@@ -207,7 +207,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] .readiness-row[aria-label=glab] [role=alert]",
-    designSection: "Layout / Settings: a failed sign-in",
+    designSection: "design/spi-code-settings.md / Readiness",
     qualified: false,
   },
   {
@@ -216,7 +216,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] [data-settings-section=appearance]",
-    designSection: "Layout / Settings: Appearance",
+    designSection: "design/spi-code-settings.md / Appearance",
     qualified: false,
   },
   {
@@ -225,7 +225,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] [data-settings-section=models] .models-group [role=switch]",
-    designSection: "Settings / Models",
+    designSection: "design/spi-code-settings.md / Models",
     qualified: false,
   },
   {
@@ -234,7 +234,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: '[data-sidebar-row="service/smoke-service-20"]',
-    designSection: "Layout / Top row at 740 px; Status on the pins",
+    designSection: "design/spi-code-window.md / The top row; today.md / Pins",
     qualified: true,
   },
   {
@@ -243,7 +243,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "#app-sidebar[data-state=expanded]",
-    designSection: "Layout / Top row; window design / Pins",
+    designSection: "design/spi-code-window.md / The top row; today.md / Pins",
     qualified: true,
   },
   {
@@ -252,7 +252,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "#app-sidebar[data-state=collapsed] ~ main .centre-row > .toggle-room",
-    designSection: "Layout / Top row with the sidebar hidden",
+    designSection: "design/spi-code-window.md / The top row, The sidebar's frame",
     qualified: true,
   },
   {
@@ -261,7 +261,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today-first .sweep-row[data-source=upstream] .sweep-why button",
-    designSection: "Layout / First sweep: running, sign-in failure and budget deferral",
+    designSection: "design/spi-code-window.md / The footer sweep; PRD Program shape and views",
     qualified: false,
   },
   {
@@ -270,7 +270,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today-first .sweep-throttled time",
-    designSection: "Layout / First sweep: throttled",
+    designSection: "design/spi-code-window.md / The footer sweep; PRD Program shape and views",
     qualified: false,
   },
   {
@@ -279,7 +279,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today-first .today-first-actions",
-    designSection: "Layout / First sweep: stopped in a source",
+    designSection: "design/spi-code-window.md / The footer sweep; PRD Program shape and views",
     qualified: false,
   },
   {
@@ -288,7 +288,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today-first .today-first-actions",
-    designSection: "Layout / First sweep: stopped without a source",
+    designSection: "design/spi-code-window.md / The footer sweep; PRD Program shape and views",
     qualified: false,
   },
   {
@@ -297,7 +297,7 @@ export const VIEW_SURFACES = [
     route: "today/security",
     place: "Today",
     selector: ".today [data-before-sweep] .place-before-sweep",
-    designSection: "Layout / First sweep: a place before its first snapshot",
+    designSection: "design/spi-code-security.md / The page; PRD Program shape and views",
     qualified: false,
   },
   {
@@ -306,7 +306,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[data-evidence=sweep] [data-sweep-list=completed] .sweep-rows",
-    designSection: "Layout / First sweep: hand-over and the completed list in Evidence",
+    designSection: "design/spi-code-window.md / Evidence; PRD Program shape and views",
     qualified: false,
   },
   {
@@ -315,7 +315,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today .place-reading",
-    designSection: "Layout / First sweep: later sweep over an older snapshot",
+    designSection: "design/spi-code-window.md / The top row, The footer sweep",
     qualified: true,
   },
   ...(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const).map((state) => ({
@@ -324,7 +324,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] [data-settings-section=sweep]",
-    designSection: "Sweep settings / What the operator sees; PRD ST-07",
+    designSection: "design/spi-code-settings.md / Sweep; PRD ST-07",
     qualified: false,
   })),
   ...(["idle", "sweeping"] as const).map((state) => ({
@@ -333,7 +333,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[data-evidence=sweep] [data-sweep-header]",
-    designSection: "Sweep settings / Evidence header; PRD EV-03",
+    designSection: "design/spi-code-window.md / Evidence; PRD EV-03",
     qualified: false,
   })),
   {
@@ -342,7 +342,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: ".today [data-section] .yours-row",
-    designSection: "decision.md draft 7: Headline; PRD PS-03, PS-19, AU-09",
+    designSection: "design/spi-code-today.md / Not read, The count; PRD PS-03, PS-19, AU-09",
     qualified: true,
   },
 ] as const;
