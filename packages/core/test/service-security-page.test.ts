@@ -837,23 +837,32 @@ test("a dispatch counted as 0 puts a fork with nothing unread in Yours, marked n
   expect([unknown.mark, unknown.place, unknown.todo]).toEqual([{ kind: "unread" }, "yours", 0]);
 });
 
-test("a fork with one open template PR counts it alone, beside three to dispatch", () => {
+test("a fork's own template PR says what it waits for, beside three to dispatch", () => {
   const facts = withAlertSources(sweep1116Facts());
   const repo = facts.github.data?.repos[repoOf("file")];
   const runs = facts.runs.data?.[repoOf("file")];
   if (!repo || !runs || !facts.lifecycle.data) throw new Error("File facts missing");
   facts.lifecycle.data.reset = [];
-  pull("template-sync/1")({ repo, runs, facts });
+  pull("template-sync/1", { reviewDecision: "REVIEW_REQUIRED" })({ repo, runs, facts });
   const context = { ...sweep1116Context, words: "app" as const };
   const { homes, views, lines } = servicePages(facts, {}, SWEEP_1116_NOW, context);
   const line = lines.find(({ members }) => members.some(({ id }) => id === "rollout:file"));
   expect(line?.members).toHaveLength(1);
-  expect(line?.status).toMatchObject([{ n: 3, atLeast: true }]);
+  expect([line?.status, line?.forks]).toEqual([
+    [{ n: 1, word: "to review", atLeast: true }],
+    ["file"],
+  ]);
+  const dispatch = lines.find(({ id }) => id === `${line?.id}:template`);
+  expect(dispatch?.status).toEqual([{ n: 3, word: "to dispatch", atLeast: true }]);
+  expect(dispatch?.forks).not.toContain("file");
   expect(homes.get("file")?.mark).toEqual({ kind: "count", count: 1, tone: "warning" });
   const view = views.get("file");
   expect(view?.chips.todo).toEqual({ n: 1, atLeast: false });
   const [row] = view?.overview.sections.flatMap(({ rows }) => rows) ?? [];
-  expect(row).toMatchObject({ id: "rollout:file", status: [{ count: { n: 1, atLeast: false } }] });
+  expect(row).toMatchObject({
+    id: "rollout:file",
+    status: [{ count: { n: 1, atLeast: false }, word: "to review" }],
+  });
 });
 
 test("two held critical lists give their time only when they share it", () => {

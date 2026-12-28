@@ -168,7 +168,7 @@ export function activity(
   const from = to - 14 * DAY;
   const drawn = lists.map((list) => ({
     ...list, rows: doneRows(list, from, to, trackers),
-    short: !covers(list.since, from) ? `older ${list.source}`
+    short: !covers(list.since, from) ? `${list.since === list.bound ? "older " : ""}${list.source}`
       : list.rows.some(({ end, at }) => !end || !at) ? `${list.source.replace(/s$/, "")} times` : undefined,
   }));
   const gaps = drawn.flatMap(({ read, source, short }) => (read ? short ?? [] : source));

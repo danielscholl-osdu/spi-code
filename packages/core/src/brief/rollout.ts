@@ -3,6 +3,7 @@
 
 import type { CoreContext } from "../context.js";
 import type { RolloutFork, RolloutModel } from "../model/rollout.js";
+import { laneWait } from "../model/lanes.js";
 import { campaignFrom } from "../model/rollout-stop.js";
 import { PATH_FILTER_GRACE_MS } from "../model/settled.js";
 import { SINGLETON_REASON } from "../model/template-proof.js";
@@ -254,7 +255,7 @@ function distinctForks(lists: readonly (readonly RolloutFork[])[]): RolloutFork[
   return [...forks.values()];
 }
 
-function moveStatus(
+export function moveStatus(
   r: RolloutModel,
   count: number,
   word: Exclude<NonNullable<RolloutMove["status"]>["word"], "not read">,
@@ -354,7 +355,7 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
       ...withStatus(r, r.mergeNext.length, "to merge"),
     };
   }
-  if (r.next === "start" || r.next === "dispatch") {
+  if ((r.next === "start" || r.next === "dispatch") && r.dispatchNext.length > 0) {
     return {
       next: r.next,
       headline: `Sync ${r.dispatchNext.length} ${r.dispatchNext.length === 1 ? "fork" : "forks"} to ${r.target.label}`,
@@ -407,7 +408,9 @@ export function rolloutMove(r: RolloutModel): RolloutMove {
     rerunning.length > 0
       ? `Re-run in flight on ${forkList(rerunning)}`
       : waitingForLane
-      ? `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
+      ? r.lanes.unread
+        ? `Waiting: ${laneWait(r.lanes)}`
+        : `Waiting for a lane (${r.lanes.busy} of ${r.lanes.cap} busy)`
       : unproved
         ? `Held: ${unproved.service}, ${unproved.reason}`
       : unprovedVerify && verify
@@ -682,7 +685,7 @@ export function rolloutWords(r: RolloutModel, now: Date, context?: Pick<CoreCont
   return {
     ...base,
     title: `Rollout to template ${target}`,
-    sub: `${r.merged} of ${r.total} merged · ${r.lanes.cap === null ? "unpaced" : `${r.lanes.busy} of ${r.lanes.cap} lanes busy`}`,
+    sub: `${r.merged} of ${r.total} merged · ${r.lanes.cap === null ? "unpaced" : r.lanes.unread ? laneWait(r.lanes) : `${r.lanes.busy} of ${r.lanes.cap} lanes busy`}`,
     cause: `osdu-spi main ${target} is on its way to the fleet: ${r.merged} of ${r.total} forks merged.`,
     effect: `The change reaches ${reach}, so ${lanesText}${r.lanes.needed > 0 ? " still to go" : ""}.`,
   };

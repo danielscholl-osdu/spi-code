@@ -908,6 +908,7 @@ const templatePr = open({
   head: "template-sync/update",
   base: "main",
   headMarker: HEAD,
+  reviewDecision: "REVIEW_REQUIRED",
 });
 const pullsCut: Edit = ({ github }) =>
   void Object.assign(github, { openPrs: github.prs.length + 1 });
@@ -1017,7 +1018,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "?",
     "not read",
   ],
-  ["are in an open pull request", "search", [templatePr], "scheduled 0", "To dispatch", "6"],
+  ["are in an open pull request", "search", [templatePr], "scheduled 0", "To review", "6"],
   [
     "reach no fork up to a head kept from before",
     "search",
@@ -1095,7 +1096,7 @@ test.each<[what: string, fork: string, edits: Edit[], row: string, cell: string,
     "search",
     [templatePr, pullsCut],
     "scheduled 0+ △ what search has to dispatch",
-    "To dispatch",
+    "To review",
     "6",
   ],
 ])("a template whose changes %s", (_, fork, edits, row, cell, today) => {

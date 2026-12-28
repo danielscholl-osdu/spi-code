@@ -7,7 +7,7 @@ import { describe, expect, test } from "vitest";
 
 import { buildBriefing } from "../src/brief/index.js";
 import { todayLines } from "../src/brief/lines.js";
-import { rolloutMove, rolloutProjection, verifyWait } from "../src/brief/rollout.js";
+import { rolloutMove, rolloutProjection, rolloutWords, verifyWait } from "../src/brief/rollout.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
 import { createContext } from "../src/context.js";
 import { emptyFacts, type Facts, type RunFact } from "../src/facts.js";
@@ -145,6 +145,39 @@ describe("template rollout stages and gates", () => {
     };
     expect(note("full")).toBe(`${what} waits for a lane`);
     expect(note("unread")).toBe("lanes unknown until fork workflow runs are read");
+  });
+
+  test.each([
+    ["rolling", "full"],
+    ["rolling", "unread"],
+    ["ready", "full"],
+    ["ready", "unread"],
+  ])("a %s rollout with its lanes %s waits, and syncs no fork", (phase, runs) => {
+    const context = createContext({ ...fixtureContext, rollout: { lanes: 1, ordering: [] } });
+    const facts = exactMain();
+    if (phase === "rolling") noPr(facts);
+    else
+      for (const own of Object.values(facts.github.data?.repos ?? {}))
+        own.prs = own.prs.filter((pr) => !pr.head.startsWith("template-sync/"));
+    const other = facts.runs.data?.["Azure/osdu-spi-schema"]?.main[0];
+    if (!other) throw new Error("fixture has a schema main run");
+    other.status = "in_progress";
+    delete other.conclusion;
+    const reads = proveTemplateFacts(facts);
+    if (runs === "unread") facts.runs = {};
+    const found = buildModel(facts, FIXTURE_NOW, { reads }, context).rollout;
+    if (!found) throw new Error("fixture has a rollout");
+    const { headline, status } = rolloutMove(found);
+    const unread = "lanes unknown until fork workflow runs are read";
+    expect([found.phase, headline, status]).toEqual([
+      phase,
+      runs === "full" ? "Waiting for a lane (1 of 1 busy)" : `Waiting: ${unread}`,
+      { n: 0, word: "waiting" },
+    ]);
+    if (phase === "rolling")
+      expect(rolloutWords(found, FIXTURE_NOW, context).sub).toContain(
+        runs === "full" ? "1 of 1 lanes busy" : unread,
+      );
   });
 
   test.each([

@@ -26,7 +26,9 @@ import { pullsComplete } from "./repo-today.js";
 import {
   type ClassifiedRolloutFork,
   classifyRolloutForks,
+  moveStatus,
   type RolloutForkState,
+  type RolloutMove,
   rolloutMove,
   rolloutTally,
 } from "./rollout.js";
@@ -567,6 +569,15 @@ function describe(
   }
 }
 
+/** What a rollout's open pull requests wait for while its next move is for other forks. */
+function pullsStatus(rollout: NonNullable<Model["rollout"]>, pulls: readonly ClassifiedRolloutFork[]): RolloutMove["status"] {
+  const read = pulls.filter(({ gates }) => !gates.includes("review not read"));
+  const review = read.filter(({ state }) => state === "to-review").length;
+  return review || read.length < pulls.length
+    ? moveStatus(rollout, review, "to review")
+    : { n: pulls.length, word: "waiting" };
+}
+
 function rolloutMembers(
   model: Model, items: readonly Item[], lines: TodayLine[], now: Date,
   classified: readonly ClassifiedRolloutFork[], pulls?: PullReads,
@@ -576,11 +587,13 @@ function rolloutMembers(
   if (!rollout || line?.section !== "waiting") return;
   const move = rolloutMove(rollout);
   const operation = line.members.find(({ id }) => id === "rollout");
-  const held = todaySources(model, items, lines.filter((other) => other !== line));
+  const others = lines.filter((other) => other !== line);
+  const held = todaySources(model, items, others);
+  const listed = new Set(others.flatMap(({ members }) => members.map(({ primary }) => primary?.url)));
   const withPr = classified.filter(({ state }) => state === "to-review" || state === "checking");
   const members = withPr.flatMap(({ fork: { service, pr }, gates }): TodayMember[] => {
     const unreadReview = gates.includes("review not read");
-    if (!pr || (held.has(pr.url) && !unreadReview)) return [];
+    if (!pr || listed.has(pr.url) || (held.has(pr.url) && !unreadReview)) return [];
     held.set(pr.url, "waiting");
     const id = `rollout:${service}`;
     const opened = model.lines.find(({ fork }) => fork.id === service)?.templatePr?.pr;
@@ -610,8 +623,11 @@ function rolloutMembers(
     .map(({ fork }) => fork.service);
   if (members.length) {
     const neutral = move.status?.word === "waiting" || move.status?.word === "held";
-    const status =
-      neutral && move.status
+    const memberForks = members.map(({ fork }) => fork);
+    const elsewhere = move.status?.word === "to dispatch" && !memberForks.some((fork) => move.forks.includes(fork));
+    const status = elsewhere
+      ? pullsStatus(rollout, withPr.filter(({ fork }) => memberForks.includes(fork.service)))
+      : neutral && move.status
         ? { ...move.status, n: members.length }
         : move.status;
     line.subject = plural(move.count, "fork");
@@ -620,11 +636,10 @@ function rolloutMembers(
     line.what = "Template sync";
     if (status) line.status = [status];
     else delete line.status;
-    line.forks = neutral
-      ? members.map(({ fork }) => fork)
-      : move.forks.length > 0
-        ? move.forks
-        : unreadReviewForks;
+    const taken = withPr.map(({ fork }) => fork.service).filter((fork) => !memberForks.includes(fork));
+    line.forks = neutral || elsewhere
+      ? memberForks
+      : (move.forks.length > 0 ? move.forks : unreadReviewForks).filter((fork) => !taken.includes(fork));
     if (dispatch) {
       lines.push({
         ...line,

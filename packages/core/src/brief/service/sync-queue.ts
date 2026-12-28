@@ -33,7 +33,7 @@ export function mergedSyncs(
     .sort((a, b) => time(b.at) - time(a.at) || b.number - a.number);
   const order = syncs.map((done) => ({ pr: done.fact, at: time(done.at) }));
   return syncs.map((done, at): MergedSync => {
-    const key = rangeKeyAt(order, at, (earlier) => covers(past.since, earlier));
+    const key = rangeKeyAt(order, at, (earlier) => covers(past.bound, earlier));
     if (!key) return { done, unread: "not asked for" };
     const { fromSha, toSha } = key;
     const object = rangePath(encodeProject(line.fork.upstream), key);
@@ -69,7 +69,7 @@ const UNKNOWN = Object.freeze({ n: 0, atLeast: true });
 export function openSync({ pulls, finished }: Requests, line: LineModel, { syncPr }: UpFork): "none" | "current" | "unknown" {
   const open = pulls.rows.filter(({ part }) => part === "sync");
   if (!pulls.read) return "unknown";
-  if (!open.length) return pulls.whole && (!syncPr || finished(syncPr.url)) ? "none" : "unknown";
+  if (!open.length) return pulls.listed && (!syncPr || finished(syncPr.url)) ? "none" : "unknown";
   const copy = line.prs.find(({ pr }) => pr.url === syncPr?.url)?.pr;
   const listed = open.find(({ url }) => url === copy?.url)?.pr;
   return open.length === 1 && listed && copy && listed.title === copy.title && listed.headSha === copy.headSha ? "current" : "unknown";

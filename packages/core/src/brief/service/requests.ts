@@ -8,6 +8,7 @@ import { classifyPr, type PrClass } from "../../model/attribution.js";
 import type { LineModel } from "../../model/lines.js";
 import type { SweepReads } from "../../sweep/index.js";
 import { plainText } from "../../readings/index.js";
+import { deferred } from "../../upstream/source-read.js";
 import { isSyncTracker, syncPair } from "../repo-today.js";
 import { readOf } from "../read-of.js";
 import { listRead, listReads } from "../service-work.js";
@@ -40,15 +41,17 @@ export type Done = Pick<Open, "route" | "url" | "number" | "title" | "part"> & {
 };
 type OpenList = {
   rows: Open[];
-  /** This sweep read it, and then every row of it. */
-  read: boolean; whole: boolean;
+  /** Its last read was good; that read held every row; and GitHub was not put off since. */
+  read: boolean; listed: boolean; whole: boolean;
   at: string | undefined;
 };
 export type DoneList = {
   rows: Done[];
   read: boolean;
   at: string | undefined;
-  /** Null when the page exhausted the list, undefined when no bound is proved. */
+  /** How far back its last read goes: null when the page exhausted the list, undefined when no bound is proved. */
+  bound: string | null | undefined;
+  /** The same while nothing newer may be missing: undefined once GitHub was put off. */
   since: string | null | undefined;
 };
 export type Requests = {
@@ -129,21 +132,27 @@ export function forkRequests(
     ...line.prs.map(({ pr }) => pr).filter((pr) => mergedOver(pr, record.at)),
     ...(github?.issues ?? []).filter((issue) => closedOver(issue, record.at)),
   ].map(({ url }) => url).filter((url) => !still.has(url)));
-  const listed = (kind: "pulls" | "issues", read: boolean) => read && total[kind] === copies[kind].length;
+  const off = deferred(reads.github);
+  const held = (kind: "pulls" | "issues", read: boolean) => {
+    const listed = read && total[kind] === copies[kind].length;
+    return { read, listed, whole: listed && !off };
+  };
   const historyBack = bound(past ?? [], PAST_PR_PAGE, lists?.pastPrs.data?.wholeSince);
+  const closedBack = bound(closed ?? [], CLOSED_ISSUE_PAGE, lists?.closedIssues.data?.wholeSince);
   const finishedPulls = [...merges.values()].filter(({ url }) => !still.has(url));
-  const whole = listed("pulls", pulls.read) && listed("issues", issues.read);
+  const lastPulls = held("pulls", pulls.read);
+  const lastIssues = held("issues", issues.read);
   /** Every sync PR the tracker could have been opened for was read. */
-  const proved = (issue: IssueFact) => whole && pastState.read &&
+  const proved = (issue: IssueFact) => lastPulls.listed && lastIssues.listed && pastState.read &&
     (historyBack === null || (historyBack !== undefined && time(historyBack) < time(issue.createdAt)));
   const pair = syncPair(open.pulls, open.issues, finishedPulls);
   const companions = new Map(pair && proved(pair.issue) ? [[pair.issue.url, pair.pr.url]] : []);
-  const pulled: OpenList = { rows: open.pulls.map(pullRow), read: pulls.read, whole: listed("pulls", pulls.read), at: pulls.at };
+  const pulled: OpenList = { rows: open.pulls.map(pullRow), ...lastPulls, at: pulls.at };
   return {
     pulls: pulled,
-    issues: { rows: open.issues.map(issueRow), read: issues.read, whole: listed("issues", issues.read), at: issues.at },
+    issues: { rows: open.issues.map(issueRow), ...lastIssues, at: issues.at },
     past: {
-      read: pastState.read, at: pastState.at, since: historyBack,
+      read: pastState.read, at: pastState.at, bound: historyBack, since: off ? undefined : historyBack,
       rows: finishedPulls.map((pr): Done => {
         const at = dated(pr.mergedAt ?? pr.closedAt);
         return {
@@ -153,8 +162,7 @@ export function forkRequests(
       }),
     },
     closed: {
-      read: closedState.read, at: closedState.at,
-      since: bound(closed ?? [], CLOSED_ISSUE_PAGE, lists?.closedIssues.data?.wholeSince),
+      read: closedState.read, at: closedState.at, bound: closedBack, since: off ? undefined : closedBack,
       rows: [...closes.values()].filter(({ url }) => !still.has(url)).map((issue): Done => {
         const at = dated(issue.closedAt);
         return { ...issueRow(issue), end: "closed", ...(at ? { at } : {}), fact: issue };
