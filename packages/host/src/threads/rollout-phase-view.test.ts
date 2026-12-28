@@ -21,6 +21,7 @@ import {
   context,
   conversion,
   type Fixture,
+  failedScope,
   legalMergedUnread,
   merged77e,
   mergedWithoutRun,
@@ -2433,6 +2434,19 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       f.facts.sweep = { at: new Date(minutes(2)).toISOString(), ms: 90_000, calls: 1, errors: 0 };
       return id;
     };
+    /** Legal's merge is out when a newer target takes over its pull request, before any read covers it. */
+    const legalMovedInFlight = (f: Fixture, h: Harness, state: "sent" | "unknown") => {
+      const id = h.startMerge();
+      h.merged(id, "legal", +readAt - 85_000, state);
+      const sha = templateMoved(
+        f,
+        [".github/template-workflows/build.yml"],
+        new Date(+readAt - 80_000).toISOString(),
+      );
+      const pr = f.pullFor(legal);
+      Object.assign(pr, { headSha: "c".repeat(40), headMarker: sha });
+      return { id, sha };
+    };
     const redLegal = { sha: merged77e.legal, minutesAgo: 5, conclusion: "failure" };
     const four = { green: 4, taking: 17, notRead: 0, noRun: 4 };
     const quiet = " CI on main did not run for this change on 4.";
@@ -2442,14 +2456,13 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       required(h.store.get(required(h.store.latest(h.threadId)))).commit.label;
     const read = (h: Harness) => required(h.view().read.at).slice(11, 16);
 
-    it.each<
-      [
-        string,
-        (f: Fixture, h: Harness) => Promise<void> | void,
-        "Ended" | "Superseded" | "Done",
-        object | "not read",
-      ]
-    >([
+    type Close = [
+      string,
+      (f: Fixture, h: Harness) => Promise<void> | void,
+      "Ended" | "Superseded" | "Done",
+      object | "not read",
+    ];
+    it.each<Close>([
       [
         "Done",
         async (f, h) => {
@@ -2588,6 +2601,33 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
         "Superseded",
         four,
       ],
+      ...(["sent", "unknown"] as const).flatMap((state): Close[] => [
+        [
+          `End while a merge is ${state} on a pull request a newer target took over`,
+          (f, h) => h.closeRollout(legalMovedInFlight(f, h, state).id),
+          "Ended",
+          { ...four, notRead: 1 },
+        ],
+        [
+          `Move to while a merge is ${state} on a pull request a newer target took over`,
+          (f, h) => {
+            const { id, sha } = legalMovedInFlight(f, h, state);
+            h.closeRollout(id, sha);
+          },
+          "Superseded",
+          { ...four, notRead: 1 },
+        ],
+      ]),
+      [
+        "End after a quicker read reached osdu-spi main and no fork",
+        async (f, h) => {
+          const id = h.startMerge();
+          await failedScope(f);
+          h.closeRollout(id);
+        },
+        "Ended",
+        "not read",
+      ],
     ])("%s", async (_name, act, chip, count) => {
       const f = rollout77e();
       approve(f, "legal");
@@ -2617,7 +2657,10 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
         h.restart();
         h.setRead(false);
         same();
-        expect(h.view().rows).toEqual({});
+        const out = h.store.unresolved().map(({ service }) => service);
+        expect(h.view().rows).toEqual(
+          Object.fromEntries(out.map((service) => [service, { status: "sent · result not read" }])),
+        );
         h.setRead(true);
         newerCommit(f);
         for (const { repo } of context.fleet.forks) {
@@ -2625,6 +2668,8 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
           if (list) list.rows = [];
           noMainRun(f, repo);
         }
+        same();
+        f.facts.github.error = "HTTP 502";
         same();
       } finally {
         await h.close();
@@ -2691,7 +2736,7 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       }));
 
     it("says a rollout closed before counts were kept has none recorded, whatever a read shows", () =>
-      rollout((h) => {
+      rollout((h, f) => {
         h.closeRollout(h.startMerge());
         h.db.exec("DELETE FROM phase_receipts WHERE event = 'closing-count'");
         expect(h.view()).toMatchObject({
@@ -2700,8 +2745,60 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
           end: { words: expect.stringContaining(ended("Closing count not recorded.")) },
         });
         h.restart();
+        newerCommit(f);
+        expect(h.view().count).toBe("not recorded");
+        f.facts.github.error = "HTTP 502";
         expect(h.view().count).toBe("not recorded");
       }));
+
+    it.each(["done", "end", "supersede"] as const)(
+      "keeps its own times on %s once startup ends the thread's earlier phase",
+      async (close) => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        const at = (time: string) => vi.setSystemTime(`2026-12-20T${time}:00.000Z`);
+        const f = rollout77e();
+        approve(f, "legal");
+        at("09:00");
+        const h = rolloutHarness(f);
+        try {
+          const unit = "Azure/osdu-spi-unit";
+          const { rows, total } = f.pull(unit);
+          const setOpen = (prs: typeof rows, openPrs: typeof total) => {
+            Object.assign(f.pull(unit), { rows: prs, total: openPrs });
+            Object.assign(required(f.github.repos[unit]), { prs, openPrs });
+          };
+          setOpen([], 0);
+          const deliver = h.startDeliver();
+          setOpen(rows, total);
+          at("09:04");
+          h.store.finish(deliver, false);
+          at("09:05");
+          const id = h.startMerge();
+          at("09:10");
+          if (close === "done") h.store.finish(id, true);
+          else h.closeRollout(id, close === "supersede" ? newerCommit(f) : undefined);
+          const kept = h.view();
+          expect(kept.end?.words).toContain(
+            close === "done" ? "Started 09:00, finished 09:10." : "at 09:10.",
+          );
+          expect(h.engine.settle(h.threadId)).toBe(true);
+          h.store.closedThread(h.threadId);
+
+          at("11:25");
+          h.restart();
+          expect(h.store.read(deliver)?.state).toBe("ended");
+          const { chip, count, end } = h.view();
+          expect({ chip, count, end }).toEqual({
+            chip: kept.chip,
+            count: kept.count,
+            end: kept.end,
+          });
+        } finally {
+          await h.close();
+          vi.useRealTimers();
+        }
+      },
+    );
 
     it("reads the table again after a rollout ended before its return was read", () =>
       rollout((h, f) => {

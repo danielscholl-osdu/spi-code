@@ -68,7 +68,7 @@ function beat(sim: Sim, silence: () => void, minutes: number) {
   }
 }
 
-it("sends a whole Merge as two notices, the sync warning and Done, across restarts", async () => {
+it("sends a whole Merge as two notices, the sync warning and Done, across restarts, and keeps its count", async () => {
   await using(mergeSimulation(await validSweep(), 9, true), async (sim) => {
     await driveMerge(sim, 8);
     sim.restart();
@@ -85,6 +85,10 @@ it("sends a whole Merge as two notices, the sync warning and Done, across restar
       `Rollout ${shaOf(sim)} | Rollout done. All 5 forks are merged and green on ${shaOf(sim)}.`,
     ]);
     expect(new Set(noticesOf(sim).map(({ id }) => id)).size).toBe(2);
+    expect(sim.phases.read(sim.input.phaseId)?.closed).toMatchObject({
+      state: "done",
+      count: { green: 5, taking: 5, notRead: 0, noRun: 0 },
+    });
   });
 });
 

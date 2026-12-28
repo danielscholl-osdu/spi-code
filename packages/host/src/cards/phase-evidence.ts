@@ -592,7 +592,7 @@ export function closingCount(
     const notRead = facts.filter((f) => {
       const { service, repo } = f.fork;
       if (f.member === "not-read") return true;
-      if (moved.has(f)) return !named.has(service);
+      if (moved.has(f)) return !named.has(service) || unseen.has(repo);
       const neverStarted =
         f.settlement?.state === "held" && f.settlement.reason === "expected main run absent";
       return !settled.has(service) && ((f.hold === "main" && !neverStarted) || unseen.has(repo));

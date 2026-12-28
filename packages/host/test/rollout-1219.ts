@@ -571,6 +571,25 @@ export async function readScope(f: Fixture, repo: string, shown: ShownRun[], tot
   return readRolloutScope(readOf(f, repo, exec, 0.5));
 }
 
+/** The rollout's own quicker read when it reaches osdu-spi's main and no fork, as its collector records it. */
+export async function failedScope(f: Fixture) {
+  const template = required(f.github.repos[TEMPLATE_REPO]?.head).sha;
+  const main = { nameWithOwner: TEMPLATE_REPO, main: { target: { oid: template } } };
+  const spicodeBudget = { cost: 1, remaining: 500, resetAt: "2026-12-19T16:00:00Z" };
+  const exec: Exec = {
+    ...readsNothing,
+    runText: async (_tool, args) =>
+      args.some((arg) => arg.includes("template: repository"))
+        ? {
+            ok: true as const,
+            stderr: "",
+            data: JSON.stringify({ data: { template: main, spicodeBudget } }),
+          }
+        : { ok: false as const, error: "HTTP 502", code: 1 },
+  };
+  return readRolloutScope({ ...readOf(f, catalog, exec, 0.5), ctx: readContext });
+}
+
 /** A poll that reads a fork's Sync Template end green, on this commit. */
 export async function pollTemplate(f: Fixture, repo: string, sha: string) {
   const runs = required(f.facts.runs.data?.[repo]);
@@ -841,7 +860,12 @@ export function rolloutHarness(f: Fixture) {
     return card.id;
   };
   /** The send the phase runner records for one named pull request, and GitHub's answer. */
-  const merged = (phaseId: string, service: string, sendEndedAt: number) => {
+  const merged = (
+    phaseId: string,
+    service: string,
+    sendEndedAt: number,
+    state: "applied" | "sent" | "unknown" = "applied",
+  ) => {
     const card = required(store.get(phaseId));
     if (card.kind !== "merge") throw new Error("Not a merge phase.");
     const named = required(card.targets.find((t) => t.service === service));
@@ -862,7 +886,7 @@ export function rolloutHarness(f: Fixture) {
       mergePr,
     });
     store.recordResult(phaseId, service, {
-      state: "applied",
+      state,
       receipt: { exitCode: 0, sendEndedAt },
     });
   };

@@ -884,7 +884,9 @@ export function phaseViews(source: PhaseViewSource) {
       .at(-1);
     const started = lines.find(({ action }) => action === "approved")?.at;
     const finished = lines
-      .filter(({ action }) => ["done", "end", "supersede"].includes(action))
+      .filter(
+        (line) => line.phaseId === phaseId && ["done", "end", "supersede"].includes(line.action),
+      )
       .at(-1)?.at;
     const appPause = phaseId ? source.store.appPause(phaseId) : undefined;
     return {
