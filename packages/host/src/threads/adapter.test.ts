@@ -227,7 +227,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
   database.close();
-  rmSync(root, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 });
 
 function recordedRuntime(...ids: string[]) {
