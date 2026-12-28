@@ -56,7 +56,7 @@ export async function reconcilePhases(
     evidence: PhaseEvidence,
     phase: NonNullable<ReturnType<PhaseStore["read"]>>,
     plan: PhasePlan,
-  ) => void,
+  ) => string | undefined,
   project = (evidence: PhaseEvidence, phase: NonNullable<ReturnType<PhaseStore["read"]>>) =>
     currentPhasePlan(evidence, phase, store),
   measure?: (
@@ -185,7 +185,7 @@ export async function reconcilePhases(
       if (current.state === "ended" || current.state === "superseded") continue;
       const observed = latest();
       const { plan, stops } = project(observed, current);
-      observe?.(observed, current, plan);
+      const doneLine = observe?.(observed, current, plan);
       if (!observed?.targetRead) continue;
       store.updateStops(id, stops);
       if (store.reopenedAt(id)) continue;
@@ -193,7 +193,12 @@ export async function reconcilePhases(
       if (live?.state !== current.state) continue;
       if (plan.gate?.code !== "newer-commit") store.retireTargets(id, plan.waiting);
       if (plan.word === "done" || plan.finished)
-        store.finish(id, plan.word === "done", closingCount(observed, current, plan, store));
+        store.finish(
+          id,
+          plan.word === "done",
+          closingCount(observed, current, plan, store),
+          doneLine,
+        );
       if (!broken.has(id)) reconciled.add(id);
     } catch (error) {
       console.error(`Could not reconcile rollout phase ${id}.`, error);

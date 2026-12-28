@@ -465,7 +465,8 @@ export class PhaseRunner {
     return { ...stoppedBy, stops: stoppedBy.stops.filter(({ code }) => code === "main-failed") };
   }
 
-  observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
+  /** Notes what this read shows, and gives the line a done Merge says once it closes. */
+  observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan): string | undefined {
     this.alert(() =>
       rememberRead(
         this.phases,
@@ -500,8 +501,7 @@ export class PhaseRunner {
     if (!phase.authorization) return;
     this.sendNotes(phase);
     if (phase.kind === "merge") {
-      this.observeMerge(evidence, phase, plan);
-      return;
+      return this.observeMerge(evidence, phase, plan);
     }
     const failed: string[] = [];
     let singleFailure: string | undefined;
@@ -749,7 +749,7 @@ export class PhaseRunner {
     evidence: PhaseEvidence,
     phase: Extract<Phase, { kind: "merge" }>,
     plan: PhasePlan,
-  ) {
+  ): string | undefined {
     if (!evidence?.targetRead) return;
     const { id } = phase;
     if (
@@ -889,16 +889,11 @@ export class PhaseRunner {
       const after = stops.length
         ? `, after ${plural(stops.length, "stop")} on ${[...new Set(stops)].join(", ")}`
         : "";
-      this.phases.note(
-        id,
-        "merge-done",
-        noRun
-          ? `Rollout done. ${green === 1 ? "1 fork has" : `All ${green} forks have`} ${sha}${after}.${quiet(noRun)}`
-          : `Rollout done. ${green === 1 ? "1 fork is" : `All ${green} forks are`} ${merged === green ? "merged and " : ""}green on ${sha}${after}.`,
-        "done",
-        {},
-      );
-    } else if (plan.word === "reviews") {
+      return noRun
+        ? `Rollout done. ${green === 1 ? "1 fork has" : `All ${green} forks have`} ${sha}${after}.${quiet(noRun)}`
+        : `Rollout done. ${green === 1 ? "1 fork is" : `All ${green} forks are`} ${merged === green ? "merged and " : ""}green on ${sha}${after}.`;
+    }
+    if (plan.word === "reviews") {
       const merged = settled.length;
       const none = settled.filter(({ how }) => how === "unvalidated").length;
       const open = approved

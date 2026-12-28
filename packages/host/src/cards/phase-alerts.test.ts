@@ -1,7 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it, vi } from "vitest";
 import {
   driveMerge,
   mergeSimulation,
@@ -9,10 +16,14 @@ import {
   useMergeFixture,
   validSweep,
 } from "../../test/merge-pr-fixture.js";
+import { openStore } from "../store/open.js";
 import { rolloutNotice } from "../threads/rollout-notice.js";
 import { phaseSilence } from "./phase-alerts.js";
 
 useMergeFixture();
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 type Sim = ReturnType<typeof mergeSimulation>;
 const MINUTE = 60_000;
@@ -510,3 +521,217 @@ it.each(["telling", "building"])(
     expect(await run(true)).toEqual(quiet);
   },
 );
+
+type Snapshot = ReturnType<Sim["midway"]>;
+let lastRead: Snapshot | undefined;
+/** A whole Merge as it stands just before the read that closes it. */
+async function beforeDone(): Promise<Snapshot> {
+  if (lastRead) return lastRead;
+  await using(mergeSimulation(await validSweep(), 9, true), async (sim) => {
+    sim.read();
+    for (let i = 0; i < 60 && !sim.phases.read(sim.phase.id)?.closed; i++) {
+      lastRead = sim.midway();
+      await sim.drive();
+      sim.tick();
+    }
+    expect(sim.phases.read(sim.phase.id)?.closed?.state).toBe("done");
+  });
+  return need<Snapshot>(lastRead);
+}
+const from = async (snapshot: Snapshot) =>
+  mergeSimulation(await validSweep(), 9, true, false, false, snapshot);
+function edited(snapshot: Snapshot, sql: string): Snapshot {
+  using db = new DatabaseSync(":memory:");
+  db.deserialize(snapshot.store);
+  db.exec(sql);
+  return { ...snapshot, store: db.serialize() };
+}
+const doneText = (sim: Sim) => `Rollout done. All 5 forks are merged and green on ${shaOf(sim)}.`;
+const doneNotes = (sim: Sim) => notesOf(sim).filter((text) => text.startsWith("Rollout done"));
+const doneNotices = (sim: Sim) =>
+  noticesOf(sim).filter(({ body }) => body.startsWith("Rollout done"));
+const closeOf = (sim: Sim) => {
+  const { phases, engine, phase, input } = sim;
+  return {
+    closed: phases.read(phase.id)?.closed,
+    identity: phases.noteData(phase.id, "merge-done"),
+    ends: engine
+      .eventsSince(input.threadId, 0)
+      .filter((event) => event.type === "phase.changed" && event.action === "done").length,
+    notes: doneNotes(sim),
+  };
+};
+const open = { closed: undefined, identity: undefined, ends: 0, notes: [] };
+const done = (sim: Sim) => ({
+  closed: {
+    state: "done",
+    count: expect.objectContaining({ green: 5, taking: 5, notRead: 0, noRun: 0 }),
+  },
+  identity: {},
+  ends: 1,
+  notes: [doneText(sim)],
+});
+
+it("has closed a Merge with its count by the time it tells Done, whatever hears it", async () => {
+  let told: Snapshot | undefined;
+  await using(await from(await beforeDone()), async (sim) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    sim.read();
+    sim.onLine(({ text }) => {
+      if (!text?.startsWith("Rollout done")) return;
+      expect(closeOf(sim)).toEqual(done(sim));
+      told = sim.midway();
+      throw new Error("The notice failed.");
+    });
+    await driveMerge(sim, 1);
+    expect(told).toBeDefined();
+    expect(sim.engine.eventsSince(sim.input.threadId, 0).slice(-2)).toMatchObject([
+      { type: "thread.note", kind: "done", text: doneText(sim) },
+      { type: "phase.changed", action: "done" },
+    ]);
+    expect(sim.engine.read(sim.input.threadId)?.unread).toBe(true);
+    sim.restart();
+    await driveMerge(sim, 3);
+    expect(closeOf(sim)).toEqual(done(sim));
+    expect(doneNotices(sim)).toHaveLength(1);
+  });
+  for (const unread of [false, true])
+    await using(await from(need(told)), async (sim) => {
+      need(sim.rows[0]).unread = unread;
+      sim.restart();
+      expect(closeOf(sim)).toEqual(done(sim));
+      expect(sim.engine.read(sim.input.threadId)?.unread).toBe(true);
+      await driveMerge(sim, 4);
+      expect(closeOf(sim)).toEqual(done(sim));
+      expect(doneNotices(sim)).toEqual([]);
+      expect(sim.log).toHaveLength(5);
+    });
+});
+
+it.each(["closing count", "notice"])(
+  "keeps all of a Merge's Done or none of it when the process is killed at its %s",
+  async (killAt) => {
+    const snapshot = await beforeDone();
+    const dir = mkdtempSync(join(tmpdir(), "spi-merge-done-"));
+    try {
+      const path = join(dir, "host.sqlite");
+      const input = join(dir, "read.json");
+      writeFileSync(path, snapshot.store);
+      await using(await from(snapshot), async (sim) => {
+        const read = need(sim.read());
+        writeFileSync(
+          input,
+          JSON.stringify({ ...read, source: { ...read.source, context: undefined } }),
+        );
+      });
+      const fixture = fileURLToPath(new URL("./fixtures/phase-done-crash.mjs", import.meta.url));
+      const child = spawnSync(process.execPath, [fixture, path, input, killAt], {
+        encoding: "utf8",
+      });
+      expect(child.stdout, child.stderr).toBe(killAt);
+      const db = openStore(path);
+      db.exec("PRAGMA journal_mode = DELETE");
+      const store = db.serialize();
+      db.close();
+      const told = killAt === "notice";
+      await using(await from({ ...snapshot, store }), async (sim) => {
+        sim.restart();
+        expect(closeOf(sim)).toEqual(told ? done(sim) : open);
+        await driveMerge(sim, 4);
+        expect(closeOf(sim)).toEqual(done(sim));
+        expect(doneNotices(sim)).toHaveLength(told ? 0 : 1);
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it("says nothing of Done while the closing count cannot be written", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const full = edited(
+    await beforeDone(),
+    `CREATE TRIGGER full BEFORE INSERT ON phase_receipts WHEN NEW.event = 'closing-count'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+  );
+  let failed: Snapshot | undefined;
+  await using(await from(full), async (sim) => {
+    await driveMerge(sim, 3);
+    expect(sim.phases.read(sim.phase.id)?.state).toBe("active");
+    expect(closeOf(sim)).toEqual(open);
+    expect(doneNotices(sim)).toEqual([]);
+    failed = edited(sim.midway(), "DROP TRIGGER full");
+  });
+  await using(await from(need(failed)), async (sim) => {
+    sim.restart();
+    await driveMerge(sim, 3);
+    expect(closeOf(sim)).toEqual(done(sim));
+    expect(doneNotices(sim)).toHaveLength(1);
+  });
+  await using(await from(need(failed)), async (sim) => {
+    const { threadId, phaseId } = sim.input;
+    sim.phases.operate("end", { threadId, phaseId, confirmation: "" }, "You");
+    sim.restart();
+    await driveMerge(sim, 3);
+    expect(closeOf(sim)).toEqual({ ...open, closed: { state: "ended", count: "not read" } });
+    expect(doneNotices(sim)).toEqual([]);
+  });
+});
+
+it.each<[string, (sim: Sim) => void]>([
+  [
+    "its stops cannot be stored",
+    () => {
+      throw new Error("disk full");
+    },
+  ],
+  [
+    "the computer slept",
+    ({ phases }) => {
+      phases.power(true);
+      phases.power(false);
+    },
+  ],
+  [
+    "it was paused",
+    ({ phases, input: { threadId, phaseId } }) =>
+      phases.operate("pause", { threadId, phaseId, confirmation: "" }, "You"),
+  ],
+])("does not say Done on a read that leaves the Merge open because %s", async (_why, during) => {
+  await using(await from(await beforeDone()), async (sim) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    sim.read();
+    const { phases } = sim;
+    const updateStops = phases.updateStops.bind(phases);
+    const pass = vi.spyOn(phases, "updateStops").mockImplementationOnce((...args) => {
+      during(sim);
+      updateStops(...args);
+    });
+    await sim.drive();
+    expect(pass).toHaveBeenCalledOnce();
+    expect(sim.plan.word).toBe("done");
+    expect(closeOf(sim)).toEqual(open);
+    expect(doneNotices(sim)).toEqual([]);
+    sim.tick();
+    await driveMerge(sim, 3);
+    expect(closeOf(sim)).toEqual(done(sim));
+    expect(doneNotices(sim)).toHaveLength(1);
+  });
+});
+
+it("closes a Merge whose Done an older build told, without telling it again", async () => {
+  await using(await from(await beforeDone()), async (sim) => {
+    const first = need(sim.rows[0]);
+    sim.phases.note(sim.phase.id, "merge-done", doneText(sim), "done", {});
+    sim.restart();
+    first.unread = true;
+    await driveMerge(sim, 2);
+    expect(closeOf(sim)).toEqual({ ...done(sim), closed: undefined, ends: 0 });
+    first.unread = false;
+    await driveMerge(sim, 3);
+    sim.restart();
+    await driveMerge(sim, 2);
+    expect(closeOf(sim)).toEqual(done(sim));
+    expect(doneNotices(sim)).toHaveLength(1);
+  });
+});

@@ -1090,7 +1090,7 @@ export class PhaseStore {
     }
   }
 
-  finish(id: string, done: boolean, closing?: ClosingCount): void {
+  finish(id: string, done: boolean, closing?: ClosingCount, doneLine?: string): void {
     const closed = this.journal.transactCards((emit) => {
       const row = this.row(id);
       if (
@@ -1105,21 +1105,30 @@ export class PhaseStore {
         (row.state === "not-approved" || this.targets(id).some((t) => t.state === "sending"))
       )
         return;
-      this.setState(id, done ? "done" : "finished", closing);
       const card = this.card(row);
+      const own =
+        done &&
+        doneLine !== undefined &&
+        this.db
+          .prepare(
+            "INSERT OR IGNORE INTO phase_receipts (phase_id, event, data) VALUES (?, 'merge-done', '{}')",
+          )
+          .run(id).changes > 0;
+      if (own) emit({ type: "thread.note", threadId: card.threadId, kind: "done", text: doneLine });
+      this.setState(id, done ? "done" : "finished", closing);
       const text =
         done && (card.kind !== "merge" || this.noteData(id, "merge-done") === undefined)
           ? "Rollout done."
           : undefined;
       this.emit(emit, card, done ? "done" : "finished", "SPI Code", text);
-      if (done) return { card, text };
+      if (done) return { card, event: own ? "merge-done" : "done", text: own ? doneLine : text };
     });
     if (closed)
       this.tell({
         phaseId: id,
         threadId: closed.card.threadId,
         commit: closed.card.commit.sha,
-        events: ["done"],
+        events: [closed.event],
         kind: "done",
         ...(closed.text ? { text: closed.text } : {}),
       });
