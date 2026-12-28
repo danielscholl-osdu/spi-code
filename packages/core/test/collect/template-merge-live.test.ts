@@ -255,9 +255,36 @@ describe("captured template merge checks", () => {
         "review required · earlier approval not read",
       ],
       [
+        "approved on GitHub only since Start, after a bare dismissal",
+        (i) => {
+          const review = required(i.proof.reviews?.find(({ state }) => state === "APPROVED"));
+          i.proof.reviews = [
+            { ...review, state: "DISMISSED", submittedAt: at },
+            { ...review, submittedAt: new Date(start + 60_000).toISOString() },
+          ];
+        },
+        "not approved yet",
+      ],
+      [
         "no bound approval",
         (i) => {
           i.proof.reviews = [];
+        },
+        "not approved yet",
+      ],
+      [
+        "approved on GitHub since Start by another member, after one that counted before it",
+        (i) => {
+          const review = required(i.proof.reviews?.find(({ state }) => state === "APPROVED"));
+          i.proof.reviews = [
+            { ...review, submittedAt: at },
+            { ...review, state: "DISMISSED", submittedAt: at },
+            {
+              ...review,
+              reviewer: 1,
+              submittedAt: new Date(start + 60_000).toISOString(),
+            },
+          ];
         },
         "approval no longer holds",
       ],

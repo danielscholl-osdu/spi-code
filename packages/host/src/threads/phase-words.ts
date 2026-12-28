@@ -80,6 +80,8 @@ export function leftOutSentence(reason: string, commit: string, marker?: string)
       return "it is behind main";
     case "merge blocked":
       return "GitHub blocks the merge";
+    case "review required · earlier approval not read":
+      return reason;
   }
   const fact = /^(.+) not read$/u.exec(reason)?.[1];
   if (fact) return unread[fact] ?? `its ${fact} was not read`;
@@ -88,6 +90,13 @@ export function leftOutSentence(reason: string, commit: string, marker?: string)
     return parts.map((part) => leftOutSentence(part, commit, marker)).join(", ");
   return plain(reason);
 }
+
+/** A stored Start merging refusal without the order an older card kept beside it. */
+const withoutOrder = (reason: string) =>
+  reason
+    .split(". ")
+    .filter((part) => !part.startsWith("merges after "))
+    .join(". ") || "Approval at this head was not proved.";
 
 /** A ledger target's stored reason or retirement as the sentence the window prints. */
 export function targetReason(
@@ -148,7 +157,8 @@ export function phaseWords(input: {
     leftOut: card.leftOut.map(({ service, reason }) => {
       const after = order !== "not-read" && input.forks?.find((f) => f.service === service)?.heldBy;
       const waits = after && after.join(", ").replace(/, ([^,]+)$/u, " and $1");
-      const sentence = leftOutSentence(reason, commit, input.marker(service));
+      const refusal = card.kind === "merge" ? withoutOrder(reason) : reason;
+      const sentence = leftOutSentence(refusal, commit, input.marker(service));
       return { service, reason: waits ? `${sentence}, waits for ${waits}` : sentence };
     }),
     ...(quiet ? { ci: quiet === card.targets.length ? "none" : "some" } : {}),

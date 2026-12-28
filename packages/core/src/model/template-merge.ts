@@ -389,6 +389,7 @@ export function evaluateTemplateMerge({
   else bindingHolds.push(...rolloutHolds);
 
   const phaseRefusals: string[] = [];
+  let reviewRefusal: string | undefined;
   if (approvedBefore !== undefined) {
     if (read && binding && headSha !== NOT_READ && headSha !== binding.headSha)
       phaseRefusals.push("pull request head changed");
@@ -400,11 +401,12 @@ export function evaluateTemplateMerge({
       at === (binding?.headSha ?? headSha) && (!by || REVIEW_STANDING.has(by)))
       .map(({ authorAssociation, submittedAt }) => authorAssociation ? Date.parse(submittedAt ?? "") : NaN);
     if (reviewDecision === "CHANGES_REQUESTED" || approval === "changes requested")
-      phaseRefusals.push("changes requested");
+      reviewRefusal = "changes requested";
     else if (reviewDecision === "REVIEW_REQUIRED" || (reviewDecision === "APPROVED" && approval === false))
-      phaseRefusals.push(reviewDecision !== "REVIEW_REQUIRED" ||
-        earlier?.some((at) => at < Math.floor(approvedBefore / 1000) * 1000) ? "approval no longer holds"
-        : earlier?.every(Number.isFinite) ? "not approved yet" : "review required · earlier approval not read");
+      reviewRefusal = earlier?.some((at) => at < Math.floor(approvedBefore / 1000) * 1000)
+        ? "approval no longer holds"
+        : earlier?.every(Number.isFinite) ? "not approved yet" : "review required · earlier approval not read";
+    if (reviewRefusal) phaseRefusals.push(reviewRefusal);
     if (checks?.runs.some(({ status, conclusion }) =>
       status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? "")) ||
       checks?.statuses.some(({ state }) => state === "FAILURE" || state === "ERROR") ||
@@ -422,7 +424,7 @@ export function evaluateTemplateMerge({
   return {
     eligible: reasons.length === 0 && phaseRefusals.length === 0,
     bindingHolds,
-    ...(approvedBefore !== undefined ? { phaseRefusals } : {}),
+    ...(approvedBefore !== undefined ? { phaseRefusals, reviewRefusal } : {}),
     ...(!read ? { heldReason: "pull request not read" }
       : reasons.length ? { heldReason: [...new Set(reasons)].join(". ") } : {}),
     evidence: {

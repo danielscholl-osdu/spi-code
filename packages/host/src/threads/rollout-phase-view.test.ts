@@ -42,6 +42,7 @@ import {
 } from "../../test/rollout-1219.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
+import { reconcilePhases } from "../cards/phase-reconcile.js";
 import { readJobLog } from "../tools/job-log.js";
 import { rolloutToolOffers } from "../tools/rollout-phases.js";
 import { SPI_RESULT_BYTE_BUDGET, spiToolProvider } from "../tools/spi-reads.js";
@@ -1381,6 +1382,72 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
     expect(refusal({ submittedAt: before })).toEqual(["approval no longer holds"]);
     expect(refusal({})).toEqual(["review required · earlier approval not read"]);
   });
+
+  it.each<[string, (f: Fixture, proof: ReturnType<Fixture["proof"]>) => void, string]>([
+    ["an approval that counted before Start", () => {}, "approval no longer holds"],
+    [
+      "a bare dismissal",
+      (_f, proof) => {
+        for (const review of required(proof.reviews)) review.state = "DISMISSED";
+      },
+      "not approved yet",
+    ],
+    [
+      "unread history",
+      (_f, proof) => {
+        delete proof.reviews;
+      },
+      "review required · earlier approval not read",
+    ],
+    [
+      "history read at another base",
+      (_f, proof) => {
+        proof.baseSha = "a".repeat(40);
+      },
+      "review required · earlier approval not read",
+    ],
+    [
+      "history with no current read",
+      (f, proof) => {
+        f.reads.template = f.reads.template.filter(({ object }) => object !== proof.reads.reviews);
+      },
+      "review required · earlier approval not read",
+    ],
+  ])(
+    "a sweep that finds legal's review required says only what it proves: %s",
+    async (_name, change, reason) => {
+      const f = rollout77e();
+      approve(f, "legal");
+      const h = rolloutHarness(f);
+      try {
+        const phaseId = h.startMerge();
+        const legal = "Azure/osdu-spi-legal";
+        const proof = f.proof(legal);
+        f.pullFor(legal).reviewDecision = "REVIEW_REQUIRED";
+        for (const review of required(proof.reviews))
+          review.submittedAt = new Date(minutes(20)).toISOString();
+        change(f, proof);
+        const saved = {
+          actionEvidence: { facts: f.facts, context: readContext, reads: f.reads },
+        } as Parameters<typeof phaseEvidence>[0];
+        await reconcilePhases(
+          h.store,
+          new RecordingExec(
+            async () => ({ stdout: "", stderr: "", exit: 1 }),
+            () => {},
+          ),
+          () => phaseEvidence(saved),
+          new AbortController().signal,
+        );
+        expect(h.store.attempt(phaseId, "legal")).toMatchObject({
+          state: "failed",
+          outcome: { reason },
+        });
+      } finally {
+        await h.close();
+      }
+    },
+  );
 
   it("keeps the forks done with no run when a newer commit lands, and Finish first goes on", () =>
     rollout((h, f) => {

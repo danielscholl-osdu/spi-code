@@ -26,6 +26,9 @@ it("names each left-out fork with the design's sentence and the commit it names"
   expect(say("lanes not read")).toBe("the environment's lanes were not read");
   expect(say("Approval at this head was not proved.")).toBe("approval at this head was not proved");
   expect(say("CI on main")).toBe("CI on main");
+  expect(say("review required · earlier approval not read")).toBe(
+    "review required · earlier approval not read",
+  );
 });
 
 it("says why a start is refused once the rollout closed and what to do", () => {
@@ -96,7 +99,7 @@ it("says CI on main does not run only where the host proved the push ignored at 
 
 it("says a left-out fork waits for others only when the order is proved", () => {
   const sha = "77e1a05".padEnd(40, "0");
-  const leftOut = (order: unknown) =>
+  const leftOut = (order: unknown, reason = "needs review. merge state BLOCKED") =>
     phaseWords({
       card: {
         id: "c1",
@@ -108,7 +111,7 @@ it("says a left-out fork waits for others only when the order is proved", () => 
           {
             service: "search",
             repo: "Azure/osdu-spi-search",
-            reason: "review required. merge state BLOCKED",
+            reason,
           },
         ],
         confirmation: "merge 1",
@@ -129,4 +132,19 @@ it("says a left-out fork waits for others only when the order is proved", () => 
       reason: "review required, merge state BLOCKED, waits for storage and indexer",
     },
   ]);
+
+  // Cards stored before the draft dropped the order from a refusal.
+  const proved = { deploys: true, cap: 1, after: [], outside: [] };
+  for (const [stored, refusal] of [
+    [
+      "needs review. merge state BLOCKED. merges after storage, indexer. merges after legal settles",
+      "review required, merge state BLOCKED",
+    ],
+    ["merges after storage, indexer", "approval at this head was not proved"],
+  ] as const) {
+    expect(leftOut("not-read", stored)).toEqual([{ service: "search", reason: refusal }]);
+    expect(leftOut(proved, stored)).toEqual([
+      { service: "search", reason: `${refusal}, waits for storage and indexer` },
+    ]);
+  }
 });

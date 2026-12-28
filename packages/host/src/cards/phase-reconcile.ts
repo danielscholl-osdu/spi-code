@@ -4,11 +4,14 @@
 import {
   carriesTemplateTarget,
   type Exec,
+  evaluateTemplateMerge,
   matchesTemplateDispatch,
   type PhasePlan,
+  type PrFact,
   readTemplateDispatchRun,
   templateDispatchRunId,
   templatePosition,
+  templateProofKey,
 } from "@spi-code/core";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import {
@@ -18,6 +21,30 @@ import {
   type PhaseEvidence,
 } from "./phase-evidence.js";
 import type { PhaseStore } from "./phase-store.js";
+
+/** What the sweep's review history proves about the approval a merge phase started on. */
+function reviewRequired(
+  { source: { facts, reads }, now }: NonNullable<PhaseEvidence>,
+  repo: string,
+  pr: PrFact,
+  approvedBefore: number | undefined,
+) {
+  const unread = "review required · earlier approval not read";
+  if (approvedBefore === undefined) return unread;
+  const prRead = facts.github.data?.lists?.[repo]?.pullRequests.read;
+  const proof = facts.template.data?.proofs?.[templateProofKey(repo, pr.number)];
+  return (
+    evaluateTemplateMerge({
+      repo,
+      pr,
+      ...(prRead ? { prRead } : {}),
+      ...(proof ? { proof } : {}),
+      proofReads: reads.template ?? [],
+      approvedBefore,
+      now: +now,
+    }).reviewRefusal ?? unread
+  );
+}
 
 export async function reconcilePhases(
   store: PhaseStore,
@@ -144,7 +171,7 @@ export async function reconcilePhases(
             fork.autoMerge === true
               ? "auto-merge is on"
               : pr.reviewDecision === "REVIEW_REQUIRED"
-                ? "approval no longer holds"
+                ? reviewRequired(evidence, repo, pr, phase.authorization?.at)
                 : pr.reviewDecision === "CHANGES_REQUESTED"
                   ? "changes requested"
                   : undefined;
