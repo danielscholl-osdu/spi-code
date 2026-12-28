@@ -176,16 +176,17 @@ describe("the rail", () => {
   });
 
   it.each([
-    ["finished", "merged or closed", ready],
-    ["open", "open", { ...ready, opens: "none", request: pr(127) }],
+    ["finished", "merged or closed", ready, "none"],
+    ["open", "open", { ...ready, opens: "none", request: pr(127) }, "pull-request"],
   ] as const)(
-    "credits the sweep with a request that is %s only when the host did not read it",
-    (requestState, words, publication) => {
+    "credits the sweep with a request that is %s only when the host did not say so",
+    (requestState, words, publication, opens) => {
       const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
       const last = (publication?: PlaceFacts["publication"]) =>
         threadStations(facts({ thread, requestState, publication })).at(-1)?.sub;
       expect(last()).toBe(`Into main · ${words} at the last sweep`);
       expect(last(publication)).toBe(`Into main · ${words}`);
+      expect(last({ ...publication, opens })).toBe(`Into main · ${words} at the last sweep`);
     },
   );
 

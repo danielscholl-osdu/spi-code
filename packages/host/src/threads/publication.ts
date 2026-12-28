@@ -607,18 +607,17 @@ async function existingRequest(
   );
   if (!listed.ok)
     return { ok: false, reason: `The branch's request was not read. ${listed.error}` };
-  if (!Array.isArray(listed.data))
-    return { ok: false, reason: "The branch's open request was not read." };
+  const unread = { ok: false, reason: "The branch's open request was not read." } as const;
+  if (!Array.isArray(listed.data)) return unread;
   let foundStranger = false;
-  let elsewhere: string | undefined;
+  let found: ThreadRequest | undefined;
   for (const entry of listed.data) {
-    if (!object(entry)) return { ok: false, reason: "The branch's open request was not read." };
+    if (!object(entry)) return unread;
     const url = entry.url ?? entry.web_url;
     const into = entry.baseRefName ?? entry.target_branch;
-    if (typeof url !== "string" || typeof into !== "string")
-      return { ok: false, reason: "The branch's open request was not read." };
+    if (typeof url !== "string" || typeof into !== "string") return unread;
     const request = parsedRequest(url, creates, prepared);
-    if (!request) return { ok: false, reason: "The branch's open request was not read." };
+    if (!request) return unread;
     if (creates === "pull-request") {
       const owner = entry.headRepositoryOwner;
       const expectedOwner = prepared.sourceRepository.split("/")[0]?.toLowerCase();
@@ -645,10 +644,13 @@ async function existingRequest(
         continue;
       }
     }
-    if (into === prepared.base) return { ok: true, request };
-    elsewhere = `${nameOf(creates, request.requestNumber)} is open from ${publication.branch} into ${into}.`;
+    if (into !== prepared.base) {
+      const name = nameOf(creates, request.requestNumber);
+      return { ok: false, reason: `${name} is open from ${publication.branch} into ${into}.` };
+    }
+    found ??= request;
   }
-  if (elsewhere) return { ok: false, reason: elsewhere };
+  if (found) return { ok: true, request: found };
   if (foundStranger)
     return {
       ok: false,

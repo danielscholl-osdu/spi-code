@@ -54,8 +54,10 @@ type ForgeMode =
 class ForgeExec implements Exec {
   /** The number of the request open for the branch. */
   open: number | undefined;
-  /** The number of a request open for the branch into another base, listed first. */
+  /** The number of a request open for the branch into another base. */
   elsewhere: number | undefined;
+  /** Lists that one after the thread's own. */
+  elsewhereLast = false;
   /** The number the next request opened takes. */
   next: number | undefined;
   /** What a list of the branch's requests answers instead. */
@@ -193,10 +195,11 @@ class ForgeExec implements Exec {
   }
 
   private requests(entry: (number: number, into?: string) => object): object[] {
-    return [
+    const listed = [
       ...(this.elsewhere ? [entry(this.elsewhere, "other")] : []),
       ...(this.open ? [entry(this.open)] : []),
     ];
+    return this.elsewhereLast ? listed.reverse() : listed;
   }
 
   private record(cmd: string, args: string[], opts: ExecOptions) {
@@ -981,12 +984,16 @@ describe("publication destinations", () => {
       ).toEqual({ state: "not read", reason: elsewhere });
       exec.open = number;
       exec.elsewhere = 91;
-      expect(await press({ typed: "91", message: "Four" })).toEqual({
-        outcome: "refused",
-        reason: `This push changes .github/. Type request number ${number} to confirm.`,
-      });
+      for (const last of [false, true]) {
+        exec.elsewhereLast = last;
+        expect(await press({ updates: number, typed: String(number), message: "Four" })).toEqual({
+          outcome: "refused",
+          reason: elsewhere.replace(String(number), "91"),
+        });
+      }
       expect(await real.run("rev-parse", "HEAD")).toBe(third);
       expect(await onRemote()).toBe(third);
+      exec.elsewhere = undefined;
       const fourth = await real.commit("Four");
       expect(await press({ updates: number, typed: String(number) })).toMatchObject({
         outcome: "pushed",
@@ -994,7 +1001,6 @@ describe("publication destinations", () => {
       });
       expect(await onRemote()).toBe(fourth);
       expect(await readFile(record, "utf8")).not.toMatch(/"list".*"--(?:base|target-branch)"/u);
-      exec.elsewhere = undefined;
 
       exec.open = undefined;
       await change("src/app.ts", "five\n");

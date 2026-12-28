@@ -322,16 +322,18 @@ function requestStation(
       sub: gitlab ? `Into ${into}` : `Into ${into} · set by Lands in`,
       dashed: true,
     };
-  const draft = isDraft(facts);
+  const { publication } = facts;
+  const finished = facts.requestState === "finished";
+  const answered = publication?.state === "ready" && (publication.opens !== "none") === finished;
   const read = facts.requestState
-    ? `${facts.requestState === "finished" ? "merged or closed" : "open"}${facts.publication?.state === "ready" ? "" : " at the last sweep"}`
+    ? `${finished ? "merged or closed" : "open"}${answered ? "" : " at the last sweep"}`
     : "pending until the next sweep reads it";
   return {
     id: "request",
     icon: "pull",
-    tone: facts.requestState === "finished" ? "off" : "work",
+    tone: finished ? "off" : "work",
     label: `${long} · ${gitlab ? "GitLab" : "GitHub"}`,
-    value: `${draft ? "Draft " : ""}${requestName(request)}`,
+    value: `${isDraft(facts) ? "Draft " : ""}${requestName(request)}`,
     url: request.url,
     sub: `Into ${into} · ${read}`,
   };
