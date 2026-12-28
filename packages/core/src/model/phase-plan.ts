@@ -222,19 +222,20 @@ export function forkFacts(
   };
   const pos = templatePosition(template, data?.mainMarker);
   const on = carriesTemplateTarget(template, data?.mainMarker);
-  const pr = data?.prsRead ? data.pr : undefined;
+  const open = data?.prsRead || data?.repoRead ? data.pr : undefined;
+  const pr = data?.prsRead ? open : undefined;
   const prPos = templatePosition(template, pr?.headMarker);
   const retargeted = model.target.sha !== phase.commit.sha;
-  const markerIndex = pr?.headMarker ? template.history.indexOf(pr.headMarker) : -1;
-  const markerRank = markerIndex >= 0 ? markerIndex : pr?.headMarker
-    ? template.ahead?.[pr.headMarker] : undefined;
+  const markerIndex = open?.headMarker ? template.history.indexOf(open.headMarker) : -1;
+  const markerRank = markerIndex >= 0 ? markerIndex : open?.headMarker
+    ? template.ahead?.[open.headMarker] : undefined;
   // Commits past the phase's that no fork takes leave core's target alone; a PR built on one still carries it.
   const nextTarget = template.history.indexOf(model.target.sha);
   const newerPr = retargeted && markerRank !== undefined &&
     (nextTarget < 0 ? markerRank < template.history.indexOf(phase.commit.sha) : markerRank <= nextTarget);
-  const carries = !newerPr && carriesTemplateTarget(template, pr?.headMarker);
-  const kept = on || carries ||
-    (!!data?.repoRead && carriesTemplateTarget(template, data.pr?.headMarker));
+  const offered = !newerPr && carriesTemplateTarget(template, open?.headMarker);
+  const carries = !!pr && offered;
+  const kept = on || offered;
   const checks = pr && checksOf(pr);
   const merge = data?.latestMerge;
   const since = Date.parse(phase.commit.at);
@@ -254,7 +255,7 @@ export function forkFacts(
   const prediction = retargeted ? undefined : data?.nextSync;
   const mirror = fork.skip === "mirror";
   // An open pull request on the commit puts a reverted fork back among those still to merge.
-  const reverted = !mirror && pos !== undefined && !on && !carries && historyRead &&
+  const reverted = !mirror && pos !== undefined && !on && !offered && historyRead &&
     !!campaign && carriesTemplateTarget(template, latest?.templateCommit);
   const prsRead = data?.prsRead || (data?.openRead && !data.pr);
   const membershipRead = landed || reverted || (pos !== undefined && prsRead &&
@@ -273,7 +274,7 @@ export function forkFacts(
     taking && !historyRead ? "history" :
     campaign && (!settlement || settlement.state === "held") ? "main" : undefined;
   return {
-    fork, data, pos, on, pr, prPos, carries, checks, campaign, historyRead, settlement,
+    fork, data, pos, on, pr, prPos, offered, carries, checks, campaign, historyRead, settlement,
     green, landed, prediction, member, unread, hold, kept, done: green && member === "in",
   } as const;
 }
@@ -590,7 +591,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
     taking: members.length,
     notRead: facts.filter((f) => f.member === "not-read").length,
     green: members.filter((f) => f.green).length,
-    open: open.length,
+    open: facts.filter((f) => f.member !== "out" && f.offered).length,
     approved: open.filter((f) => f.pr?.reviewDecision === "APPROVED").length,
     toReview: open.filter((f) => ["REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(f.pr?.reviewDecision ?? "")).length,
     merged: merged.length,
