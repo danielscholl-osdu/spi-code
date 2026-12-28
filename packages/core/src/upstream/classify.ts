@@ -203,19 +203,21 @@ function syncReads(facts: Facts, reads: SweepReads, { id, repo, upstream }: Fork
 }
 
 /**
- * Whether the sources Sync Upstream decides from were each read whole, and whether what it does
- * with every queued commit was.
+ * Whether the sources Sync Upstream decides from were each read whole, the issues it looks at
+ * first on their own, and whether what it does with every queued commit was.
  */
-export function nextSyncReads(facts: Facts, reads: SweepReads = {}, fork: Fork): { read: boolean; judged: boolean } {
+export function nextSyncReads(facts: Facts, reads: SweepReads = {}, fork: Fork): { issuesRead: boolean; read: boolean; judged: boolean } {
   const records = [...(reads.upstream ?? []), ...(reads.github ?? []), ...(reads.runs ?? [])];
   // A sweep saved before sources kept their own records holds none, or one good read for a whole area: take it at its word.
   if (!records.length || records.some(({ source, object, failure }) => source === object && failure === undefined))
-    return { read: ![reads.upstream, reads.github, reads.runs].some(missed), judged: !missed(reads.radar) };
+    return { issuesRead: !missed(reads.github), read: ![reads.upstream, reads.github, reads.runs].some(missed), judged: !missed(reads.radar) };
   const { filter, ...sources } = syncReads(facts, reads, fork);
   const diffs = new Map(facts.radar.data?.services[fork.id]?.queued.map((commit) => [commit.sha, commit]));
+  // A failed read of the repository keeps its older rows, even beside a list that was read.
+  const repository = sourceRead(reads.github, "github", [fork.repo], true) !== "not read";
   return {
-    // A failed read of the repository keeps its older rows, even beside a list that was read.
-    read: sourceRead(reads.github, "github", [fork.repo], true) !== "not read" &&
+    issuesRead: repository && sources.issues === "read",
+    read: repository &&
       Object.values(sources).every((read) => read === "read"),
     judged: filter === "read" && (facts.upstream.data?.[fork.id]?.commits ?? []).every(
       ({ sha }) => diffRead(reads.radar, fork.upstream, diffObject(sha), diffs.get(sha)) === "read",

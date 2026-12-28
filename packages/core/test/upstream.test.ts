@@ -346,6 +346,70 @@ describe("what the next sync does on each fork", () => {
     );
   });
 
+  describe("a cascade active with nothing queued, 16 Nov", () => {
+    const sweep = (service: string) => {
+      const f = sweep1116Facts();
+      const issue = f.github.data?.repos[repo(f, "crs-conversion").repo]?.issues[0];
+      if (!issue) throw new Error("the sweep has an issue");
+      const labels = ["upstream-sync", "cascade-active"];
+      const { halt: _halt, ...plain } = issue;
+      const of = repo(f, service);
+      of.issues.push({ ...plain, repo: of.repo, number: 799, title: "Sync", labels });
+      return { f, reads: structuredClone(reads1116) as SweepReads };
+    };
+    const texts = ({ f, reads }: ReturnType<typeof sweep>) => {
+      const m = buildModel(f, SWEEP_1116_NOW, { reads }, sweep1116Context);
+      const { halts } = plan(m);
+      if (!m.rollout) throw new Error("the sweep has a rollout");
+      return {
+        place: says(m, SWEEP_1116_NOW),
+        rollout: watchText(m.rollout, SWEEP_1116_NOW),
+        halts,
+      };
+    };
+
+    // crs-conversion's halt is open, and its sync stops on the cascade before it reaches it.
+    test.each(["file", "crs-conversion"])("%s: both schedules name it", (service) => {
+      const swept = sweep(service);
+      expect(swept.f.upstream.data?.file?.lag).toBe(0);
+      const { place, rollout, halts } = texts(swept);
+      expect(place).toBe(`A cascade is active on ${service}.`);
+      expect(rollout).toContain(
+        ` opens no PR${halts.length ? " (crs-conversion halts instead)" : ""}. A cascade is active on ${service}.`,
+      );
+      expect(halts.length).toBe(service === "file" ? 1 : 0);
+    });
+
+    test("its queue not read leaves the cascade named", () => {
+      const swept = sweep("file");
+      failed(swept.reads.upstream as ReadRecord[], FILE_UPSTREAM);
+      expect(texts(swept).place).toBe("A cascade is active on file.");
+    });
+
+    test.each<[string, string, (records: ReadRecord[]) => unknown]>([
+      [
+        "failed",
+        "Sync Upstream has nothing new to open or update. 1 fork unread.",
+        (records) => failed(records, FILE),
+      ],
+      [
+        "put off",
+        "13 forks unread.",
+        (records) =>
+          records.push({
+            ...ok("github", "github"),
+            failure: "Read deferred: GitHub throttled GraphQL",
+          }),
+      ],
+    ])("its issues %s: neither schedule claims it", (_, expected, change) => {
+      const swept = sweep("file");
+      change(swept.reads.github as ReadRecord[]);
+      const { place, rollout } = texts(swept);
+      expect(place).toBe(expected);
+      expect(rollout).not.toContain("cascade is active");
+    });
+  });
+
   test("with every fork unread the schedule claims nothing", () => {
     const f = upstreamFacts();
     f.upstream.data = {};
@@ -520,6 +584,12 @@ describe("what the next sync does on each fork", () => {
         issues.push({ ...issue, number: 799, title: "Sync of file", labels });
       },
       phase: "stopped",
+      cascade: true,
+    },
+    {
+      name: "cascading with none queued",
+      change: (f) => cascading(f, "file"),
+      phase: "cascading",
       cascade: true,
     },
     {
