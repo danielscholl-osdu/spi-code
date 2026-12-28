@@ -36,6 +36,7 @@ import {
   GraphqlBudget,
   INFLIGHT_POLL_MS,
   LEAD_TIME_MS,
+  polledFacts,
   ROLLOUT_READ_MS,
   type RolloutScopeResult,
   readRolloutScope,
@@ -608,11 +609,11 @@ export class SweepService {
         },
         polled: (facts) => {
           const { shown, cursor } = holder;
-          if (!shown || !this.options.onPolled) return;
+          const ended = holder.abort.signal.aborted || this.now() >= holder.expiresAt;
+          if (!shown || ended || !this.options.onPolled) return;
           try {
-            const { lifecycle, runs } = facts;
             this.options.onPolled(
-              projectWatch({ ...shown, cursor, facts: { ...shown.facts, lifecycle, runs } }),
+              projectWatch({ ...shown, cursor, facts: polledFacts(shown.facts, facts) }),
             );
           } catch (error) {
             this.options.onError(error);

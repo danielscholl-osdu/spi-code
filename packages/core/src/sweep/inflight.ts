@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { declarationPath, jobsKey, jobsReadWhole, pollRun } from "../collect/lifecycle.js";
+import { declarationPath, failedIfCut, jobsKey, jobsReadWhole, pollRun } from "../collect/lifecycle.js";
 import { readTemplateRuns } from "../collect/runs.js";
+import { withAttempt } from "../collect/service-runs.js";
 import { LIFECYCLE_WORKFLOWS, type LifecycleKind } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
@@ -76,20 +77,21 @@ export async function pollInflight(
   for (const repo of syncingForks(facts, ctx)) {
     const entry = facts.runs.data?.[repo];
     if (!entry) continue;
-    const result = await readTemplateRuns(gh, repo, ctx);
+    const { data, reads: records } = await readTemplateRuns(gh, repo, ctx);
+    const polled = records.map(failedIfCut);
     const prior = reads.runs ?? [];
     const others = prior.filter((r) => !(r.source === repo && r.object === "template-runs"));
-    if (result.reads.some((r) => r.failure)) {
+    if (polled.some((r) => r.failure)) {
       const last = prior.find((r) => r.source === repo && r.object === "template-runs") ??
         prior.find((r) => r.source === repo && r.object === "fork-runs");
       const retainedFrom = lastObserved(last);
-      reads.runs = [...others, ...result.reads.map((r) => ({ ...r, ...(retainedFrom ? { retainedFrom } : {}) }))];
+      reads.runs = [...others, ...polled.map((r) => ({ ...r, ...(retainedFrom ? { retainedFrom } : {}) }))];
       continue;
     }
     const before = signature(entry.template);
-    entry.template = result.data;
-    reads.runs = [...others, ...result.reads];
-    if (signature(result.data) !== before) changed = true;
+    entry.template = data;
+    reads.runs = [...others, ...polled];
+    if (signature(data) !== before) changed = true;
     if (!syncingForks(facts, ctx).includes(repo)) settled = true;
   }
   const lc = facts.lifecycle.data;
@@ -132,6 +134,16 @@ export async function pollInflight(
     }
   }
   return { changed, settled };
+}
+
+/** The sweep's facts as a poll moved them: its runs, and those same attempts in the sweep's run history. */
+export function polledFacts(swept: Facts, { lifecycle, runs }: Facts): Facts {
+  const moved = (repo: string) => (runs.data?.[repo]?.template ?? []).filter((run) =>
+    !swept.runs.data?.[repo]?.template.some((r) => r.id === run.id && r.attempt === run.attempt &&
+      r.status === run.status && r.conclusion === run.conclusion));
+  const serviceRuns = swept.serviceRuns && Object.fromEntries(Object.entries(swept.serviceRuns)
+    .map(([repo, fact]) => [repo, moved(repo).reduce(withAttempt, fact)]));
+  return { ...swept, lifecycle, runs, ...(serviceRuns ? { serviceRuns } : {}) };
 }
 
 export const collectorInflight: SweepInflight<CollectorCache> = Object.freeze({

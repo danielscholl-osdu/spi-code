@@ -117,8 +117,8 @@ interface Shown {
   pullsAt: number | null;
 }
 
-/** A view as its subscriber gets it, with what is new since the look before its snapshot. */
-type Marked = (view: ViewSnapshot) => ViewSnapshot;
+/** Adds to a view of this snapshot what is new since the look before it. */
+type Marked = { cursor: number; apply: (view: ViewSnapshot) => ViewSnapshot };
 
 function persisted({ cursor, envelope, facts }: SnapshotRecord): Persisted {
   if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
@@ -171,7 +171,8 @@ export class WatchRoutes {
   /** The last snapshot read, shared by every caller; nothing may mutate it. */
   private kept: Persisted | undefined;
   private seenStore: ReturnType<typeof createSeenStore> | undefined;
-  private subscriber: { send: HostSend; cursor: number; marked?: Marked } | undefined;
+  private subscriber: { send: HostSend; cursor: number } | undefined;
+  private marked: Marked | undefined;
   /** The latest snapshot's view at the step a later poll read; memory only. */
   private polled: ViewSnapshot | undefined;
   private polledSequence = 0;
@@ -311,12 +312,12 @@ export class WatchRoutes {
   publishPolled(view: ViewSnapshot): void {
     try {
       this.polled = view;
-      const subscriber = this.subscriber;
-      if (subscriber?.cursor !== view.cursor || !subscriber.marked) return;
+      const { subscriber, marked } = this;
+      if (subscriber?.cursor !== view.cursor || marked?.cursor !== view.cursor) return;
       this.sendView(
         subscriber.send,
         `snapshot-${view.cursor}-polled-${++this.polledSequence}`,
-        subscriber.marked(view),
+        marked.apply(view),
       );
     } catch (error) {
       this.options.onError(error);
@@ -500,7 +501,7 @@ export class WatchRoutes {
     const baseline = prior ?? this.seed(cursor, shown);
     const newFrom = earlierLook(prior, this.options.ctx.clock.now(), this.options.ctx.timeZone);
     let since: ReturnType<typeof sinceFromSweep>;
-    subscriber.marked = (view) => ({
+    const apply = (view: ViewSnapshot) => ({
       ...view,
       briefing: seenBriefing(
         view.briefing,
@@ -510,8 +511,9 @@ export class WatchRoutes {
       ),
       seen: seenSince(baseline, view.briefing),
     });
+    this.marked = { cursor, apply };
     const view = this.polled?.cursor === cursor ? this.polled : latest.view;
-    this.sendView(subscriber.send, `snapshot-${cursor}`, subscriber.marked(view));
+    this.sendView(subscriber.send, `snapshot-${cursor}`, apply(view));
     beforeStatus?.();
     subscriber.send({
       version: PROTOCOL_VERSION,

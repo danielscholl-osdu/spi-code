@@ -441,6 +441,10 @@ export async function readLifecycle(gh: Gh, detailState: unknown, previous: unkn
   return { data, reads, state, cache: detail.cache };
 }
 
+/** A poll's read that GitHub cut short, which must not replace what is known. */
+export const failedIfCut = (read: ReadRecord): ReadRecord =>
+  read.completeness.kind === "cut" ? { ...read, failure: read.failure ?? read.completeness.reason } : read;
+
 export async function pollRun(
   gh: Gh, state: unknown, previous: LifecycleRead<LifecycleRun>, ctx: CoreContext,
 ) {
@@ -452,11 +456,16 @@ export async function pollRun(
   if (!raw) return { data: retain(previous, reads) ?? previous.data, cache, reads };
   const fresh = toRun(raw);
   const sameAttempt = fresh.attempt === previous.data.attempt;
-  const jobs = await readRunJobs(gh, cache, ctx.stackRepo, fresh, ctx,
-    sameAttempt && previous.data.jobs ? {
-      data: previous.data.jobs, reads: previous.reads.filter((r) =>
-        r.object.includes("/jobs?") || r.object.includes("/check-runs/") || r.object.endsWith("/logs")),
-    } : undefined);
+  const known = sameAttempt && previous.data.jobs ? {
+    data: previous.data.jobs, reads: previous.reads.filter((r) =>
+      r.object.includes("/jobs?") || r.object.includes("/check-runs/") || r.object.endsWith("/logs")),
+  } : undefined;
+  const jobs = await readRunJobs(gh, cache, ctx.stackRepo, fresh, ctx, known);
+  const isCut = (r: ReadRecord) => r.object.includes("/jobs?") && r.completeness.kind === "cut";
+  if (known && jobs.reads.some(isCut)) {
+    jobs.reads = jobs.reads.map((r) => (isCut(r) ? failedIfCut(r) : r));
+    jobs.data = retain(known, jobs.reads);
+  }
   const data = { ...previous.data, ...fresh, jobs: jobs.data };
   const targetReads = previous.data.target === undefined ? [] : previous.reads.filter((r) =>
     r.source === "github" && r.object === declarationPath(previous.data.sha, ctx));

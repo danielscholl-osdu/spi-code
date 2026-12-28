@@ -4,11 +4,13 @@
 import { z } from "zod";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
+import type { RunFact } from "../facts.js";
 import { ForgeError, type Gh } from "../forge.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
 import {
   attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, RECENT_LIMIT as LIMIT, runOrder, serviceRun,
   type ServiceRun, type ServiceRunsFact, serviceWorkflow, unfinishedRun, WINDOW_MS, workflowGroups, type WorkflowHistory,
+  workflowPath,
 } from "../service-runs.js";
 import { errorText, pool } from "../util.js";
 import { jobsKey, type LifecycleState, readRunJobs, settledJobReads } from "./lifecycle.js";
@@ -135,6 +137,31 @@ export function decideWorkflow(
   return { ...state, result, lastReadAt: read.kind === "page" ? read.observedAt : state.lastReadAt,
     unread: read.kind === "failed" ? true : state.unread,
     wholeSince: Number.isFinite(wholeSince) ? new Date(wholeSince).toISOString() : undefined };
+}
+
+/** The history with one attempt as a later poll read it; every other attempt and read time stays. */
+export function withAttempt(fact: ServiceRunsFact, { sha, ...read }: RunFact): ServiceRunsFact {
+  const { history } = fact;
+  const known = history?.runs.find((run) => run.id === read.id && run.attempt === read.attempt);
+  const state = history?.workflows?.find(({ id, path }) =>
+    known ? id === known.workflowId : workflowPath(path) === workflowPath(read.path));
+  const workflowId = known?.workflowId ?? state?.id;
+  const aged = Date.parse(read.createdAt) < Date.parse(fact.read.observedAt) - WINDOW_MS;
+  if (!history || !workflowId || aged || (known && finished(known))) return fact;
+  const run: ServiceRun = { ...known, ...read, workflowId, revision: sha };
+  const runs = known ? history.runs.map((own) => (own === known ? run : own)) : [...history.runs, run];
+  // Only the standing result and this attempt may pass: the poll read no other attempt.
+  const passable = { total: 0, runs: [...(state?.result ? [state.result] : []), run] };
+  const next = state && decideWorkflow(
+    state, runs.filter((own) => own.workflowId === workflowId), passable, { kind: "skipped" }, 0, false);
+  return { ...fact, history: {
+    ...history, runs,
+    failures: next?.result === run ? [
+      ...history.failures.filter((failure) => failure.run.workflowId !== workflowId),
+      ...(workflowRunFailed(run) ? [{ run }] : []),
+    ] : history.failures,
+    ...(history.workflows && next ? { workflows: history.workflows.map((own) => (own === state ? next : own)) } : {}),
+  } };
 }
 
 async function collectWorkflow(input: {

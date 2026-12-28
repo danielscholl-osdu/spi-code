@@ -30,6 +30,7 @@ import {
   type Exec,
   emptyCache,
   type Facts,
+  Gh,
   INFLIGHT_POLL_MS,
   type InspectOptions,
   type ItemClass,
@@ -37,15 +38,19 @@ import {
   inspectStep,
   inspectUpstreamFork,
   inspectUpstreamPlan,
+  LIFECYCLE_WORKFLOWS,
   type LifecycleRun,
   type QueueItem,
   REPO_PREFIX,
+  readLifecycle,
+  readTemplateRuns,
   STEP_PREFIX,
   Sweeper,
   UPSTREAM_PREFIX,
 } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { readServiceRuns } from "../../../core/src/collect/service-runs.js";
 import { mrBoard } from "../../../core/src/inspect/mr.js";
 import { fixtureInput, oracle } from "../../test/watch/snapshot-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
@@ -977,26 +982,42 @@ describe("a running run's step between sweeps", () => {
     ],
   });
 
+  type GitHub = {
+    answer(path: string): unknown;
+    collect(facts: Facts, gh: Gh, context: typeof ctx): Promise<void>;
+  };
   /** The host's own wiring of the service and the routes, over a scripted GitHub and timers. */
-  function wired() {
-    const script = { github: "provision" as Stage | "offline", swept: [running()], hold: false };
+  function wired(own?: GitHub) {
+    const script = {
+      github: "provision" as Stage | "offline",
+      swept: [running()],
+      hold: false,
+      clock: 0,
+      during: () => {},
+    };
     let release = () => {};
     const due = new Map<number, () => void>();
     const watch = routes();
     const exec: Exec = {
       runText: async () => ({ ok: false, error: "offline", code: 1 }),
       runJSON: async <T>(_cmd: string, args: string[]) => {
-        const path = args.find((arg) => arg.startsWith(base));
+        const any = args.find((arg) => arg.startsWith("repos/")) ?? "";
+        const found = own?.answer(any);
+        script.during();
+        if (found) return { ok: true, data: found as T };
+        const path = own || !any.startsWith(base) ? undefined : any;
         if (!path || script.github === "offline") return { ok: false, error: "offline", code: 1 };
         const { run, jobs } = raw(script.github);
         const data = path === base ? run : { total: jobs.length, jobs };
         return { ok: true, data: data as T };
       },
     };
+    const clock = { now: () => new Date(now + script.clock) };
+    const context = { ...ctx, words: "app" as const, clock };
     const service = new SweepService({
       db,
       fleet,
-      ctx: { ...ctx, words: "app" },
+      ctx: context,
       exec,
       factsSchema: z.custom<Facts>(),
       appData: directory,
@@ -1008,7 +1029,7 @@ describe("a running run's step between sweeps", () => {
         },
       },
       onError: (error) => {
-        throw error;
+        if (!String(error).includes("Lease lost")) throw error;
       },
       onPolled: (view) => watch.publishPolled(view),
       createSweeper: watch.sweeper(
@@ -1019,7 +1040,7 @@ describe("a running run's step between sweeps", () => {
             cacheSchema,
             emptyCache,
             inflight: collectorInflight,
-            afterAreas: async ({ facts, reads }) => {
+            afterAreas: async ({ facts, reads, exec }) => {
               if (script.hold) await new Promise<void>((resolve) => (release = resolve));
               const next = structuredClone(input.facts);
               const { data } = next.lifecycle;
@@ -1028,6 +1049,8 @@ describe("a running run's step between sweeps", () => {
                   ...script.swept,
                   ...data.upgrade.filter((run) => run.status === "completed"),
                 ];
+              next.serviceRuns = facts.serviceRuns;
+              await own?.collect(next, new Gh(exec), context);
               Object.assign(facts, next);
               Object.assign(reads, JSON.parse(JSON.stringify(input.reads)));
             },
@@ -1110,6 +1133,240 @@ describe("a running run's step between sweeps", () => {
     release();
     await settle();
     expect(views(port).at(-1)?.cursor).toBe((ended?.cursor ?? 0) + 1);
+    await service.stop();
+  });
+
+  /** What a view draws; its read times and new marks stay the sweep's. */
+  const drawn = (view: ViewSnapshot | undefined) => {
+    if (!view) throw new Error("no view");
+    const { briefing, campaigns, readings, stations, services, security, upstreamPlace } = view;
+    const places = { briefing, campaigns, readings, stations, services, security, upstreamPlace };
+    return JSON.parse(
+      JSON.stringify(places, (key, value) => (key === "fresh" ? undefined : value)),
+    );
+  };
+
+  const fork = ctx.fleet.forks.find(({ id }) => id === "legal") ?? expect.fail("no legal fork");
+  type Attempt = {
+    id: number;
+    status?: string;
+    conclusion?: string;
+    attempt?: number;
+    ago: number;
+  };
+  /** One fork's Sync Template runs, answered to a poll and to every read of a sweep alike. */
+  function templates(live: Attempt, before: Attempt[]) {
+    const state = { runs: [live, ...before], total: undefined as number | undefined };
+    const workflow = { id: 3, name: "Sync Template", path: ".github/workflows/sync-template.yml" };
+    const raw = ({ id, status = "completed", conclusion, attempt = 1, ago }: Attempt) => ({
+      id,
+      name: workflow.name,
+      path: workflow.path,
+      event: "workflow_dispatch",
+      status,
+      conclusion: conclusion ?? null,
+      created_at: at(ago),
+      updated_at: at(1),
+      head_branch: "main",
+      head_sha: "a".repeat(40),
+      display_title: workflow.name,
+      html_url: `https://github.com/${fork.repo}/actions/runs/${id}`,
+      run_attempt: attempt,
+    });
+    const listed = (own: Attempt) => {
+      const run = raw(own);
+      return {
+        id: run.id,
+        workflowId: workflow.id,
+        name: run.name,
+        path: run.path,
+        event: run.event,
+        status: run.status,
+        conclusion: run.conclusion,
+        attempt: run.run_attempt,
+        createdAt: run.created_at,
+        startedAt: run.created_at,
+        updatedAt: run.updated_at,
+        branch: run.head_branch,
+        prNumber: null,
+        revision: run.head_sha,
+        title: run.display_title,
+        url: run.html_url,
+      };
+    };
+    const github: GitHub = {
+      answer(path) {
+        if (!path.startsWith(`repos/${fork.repo}/actions/`)) return undefined;
+        const total = state.runs.length;
+        if (path.includes("/workflows/sync-template.yml/runs"))
+          return { total: state.total ?? total, runs: state.runs.map(raw) };
+        if (path.includes("/actions/workflows?"))
+          return { total: 1, workflows: [{ ...workflow, state: "active" }] };
+        const earlier = /\/runs\/(\d+)\/attempts\/(\d+)$/.exec(path);
+        if (earlier)
+          return listed({
+            id: Number(earlier[1]),
+            attempt: Number(earlier[2]),
+            conclusion: "failure",
+            ago: 5,
+          });
+        return path.includes("runs?") ? { total, runs: state.runs.map(listed) } : undefined;
+      },
+      async collect(facts, gh, context) {
+        for (const lanes of Object.values(facts.runs.data ?? {}))
+          lanes.template = lanes.template.filter(({ status }) => status === "completed");
+        const lanes = facts.runs.data?.[fork.repo];
+        if (lanes) lanes.template = (await readTemplateRuns(gh, fork.repo, context)).data;
+        if (facts.lifecycle.data) facts.lifecycle.data.upgrade = [];
+        facts.serviceRuns = await readServiceRuns(gh, context, facts.serviceRuns, {}, [fork.repo]);
+      },
+    };
+    return { state, github };
+  }
+  const FAILED = { id: 700, conclusion: "failure", ago: 3000 };
+  const PASSED = { id: 650, conclusion: "success", ago: 4400 };
+  const LIVE = { id: 701, status: "queued", ago: 5 };
+
+  /** Polls one move, then lets a sweep read the same GitHub; both must draw the same window. */
+  async function agrees(github: GitHub, move: () => void, ended: boolean) {
+    const { script, service, watch, poll, release } = wired(github);
+    await service.start();
+    await service.sweep();
+    const port = host(watch);
+    port.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    move();
+    script.hold = true;
+    await poll();
+    const [swept, polled, ...more] = views(port);
+    expect(more).toEqual([]);
+    expect(polled?.cursor).toBe(swept?.cursor);
+    expect(polled?.reads).toEqual(swept?.reads);
+    script.hold = false;
+    if (ended) release();
+    else await service.sweep();
+    await settle();
+    const next = views(port).at(-1);
+    expect(next?.cursor).toBe((polled?.cursor ?? 0) + 1);
+    expect(drawn(polled)).not.toEqual(drawn(swept));
+    expect(drawn(polled)).toEqual(drawn(next));
+    await service.stop();
+    return polled?.services?.find(({ service }) => service === fork.id)?.view;
+  }
+
+  it.each([
+    { status: "in_progress", bar: "running", chip: { blocked: 1, other: 0 } },
+    { conclusion: "success", bar: "passed", chip: { blocked: 0, other: 0 } },
+    { conclusion: "failure", bar: "failed", chip: { blocked: 1, other: 0 } },
+    { conclusion: "cancelled", bar: "other", chip: { blocked: 0, other: 1 } },
+    { attempt: 2, status: "in_progress", bar: "running", chip: { blocked: 0, other: 1 } },
+    { attempt: 2, conclusion: "success", bar: "passed", chip: { blocked: 0, other: 0 } },
+  ])("agrees everywhere on a Sync Template polled to %o", async ({ bar, chip, ...end }) => {
+    const { status = "completed", attempt = 1 } = end;
+    const { state, github } = templates({ ...LIVE, attempt }, [FAILED, PASSED]);
+    const move = () => {
+      state.runs = [{ ...LIVE, ...end, status }, FAILED, PASSED];
+    };
+    const view = await agrees(github, move, status === "completed");
+    expect(view?.runs?.chip).toEqual({ ...chip, atLeast: false });
+    const strip = view?.runs?.sections.flatMap(({ rows }) => rows).find((row) => row.bars);
+    expect(strip?.bars?.map(({ id, state }) => `${id} ${state}`)).toEqual([
+      ...["650#1 passed", "700#1 failed"],
+      ...(attempt === 2 ? ["701#1 failed"] : []),
+      `701#${attempt} ${bar}`,
+    ]);
+  });
+
+  it.each(
+    (["refresh", "upgrade", "reset"] as const).flatMap((kind) =>
+      [undefined, "success", "failure", "cancelled"].map((end) => [kind, end ?? "verify"] as const),
+    ),
+  )("agrees everywhere on a running %s polled to %s", async (kind, end) => {
+    let stage: Stage = "provision";
+    const answer = () => {
+      const { run, jobs } = raw(stage);
+      const conclusion = stage === "done" ? end : null;
+      const path = `.github/workflows/${LIFECYCLE_WORKFLOWS[kind]}`;
+      const own = jobs.map((job, at) => (at < 2 ? job : { ...job, conclusion }));
+      return { run: { ...run, path, conclusion }, jobs: own };
+    };
+    const github: GitHub = {
+      answer(path) {
+        const { run, jobs } = answer();
+        if (path === base) return run;
+        if (path.startsWith(`${base}/attempts/1/jobs`)) return { total: jobs.length, jobs };
+        if (path.includes("/annotations")) return [];
+        const runs = path.includes(`/workflows/${LIFECYCLE_WORKFLOWS[kind]}/`) ? [run] : [];
+        return path.startsWith(`repos/${ctx.stackRepo}/actions/workflows/`)
+          ? { total: runs.length, runs }
+          : undefined;
+      },
+      async collect(facts, gh, context) {
+        for (const lanes of Object.values(facts.runs.data ?? {}))
+          lanes.template = lanes.template.filter(({ status }) => status === "completed");
+        facts.lifecycle.data = (await readLifecycle(gh, {}, undefined, context)).data;
+      },
+    };
+    const move = () => {
+      stage = end === "verify" ? "verify" : "done";
+    };
+    await agrees(github, move, end !== "verify");
+  });
+
+  it("changes nothing on a poll GitHub cut short", async () => {
+    const { state, github } = templates(LIVE, [FAILED, PASSED]);
+    const { service, watch, poll } = wired(github);
+    await service.start();
+    const port = host(watch);
+    port.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    state.runs = [{ ...LIVE, status: "in_progress" }];
+    state.total = 3;
+    await poll();
+    expect(views(port)).toHaveLength(1);
+    state.runs = [{ ...LIVE, status: "in_progress" }, FAILED, PASSED];
+    await poll();
+    expect(views(port)).toHaveLength(2);
+    await service.stop();
+  });
+
+  it.each(["the lease ended", "the service stopped"])(
+    "drops a poll answered after %s",
+    async (how) => {
+      const { state, github } = templates(LIVE, [FAILED]);
+      const { script, service, watch, poll } = wired(github);
+      await service.start();
+      const port = host(watch);
+      port.request("view.subscribe", { fromCursor: 0 });
+      await settle();
+      state.runs = [{ ...LIVE, status: "in_progress" }, FAILED];
+      const during = vi.fn(() => {
+        if (how === "the lease ended") script.clock = 24 * 3_600_000;
+        else void service.stop();
+      });
+      script.during = during;
+      await poll();
+      expect(during).toHaveBeenCalled();
+      expect(views(port)).toHaveLength(1);
+      await service.stop();
+    },
+  );
+
+  it("reaches a window that subscribed again at the current cursor", async () => {
+    const { script, service, watch, poll } = wired();
+    await service.start();
+    const first = host(watch);
+    first.request("view.subscribe", { fromCursor: 0 });
+    await settle();
+    const [swept] = views(first);
+    const again = host(watch);
+    again.request("view.subscribe", { fromCursor: swept?.cursor });
+    await settle();
+    expect(views(again)).toEqual([]);
+    script.github = "verify";
+    await poll();
+    expect(views(again).map(reason)).toEqual(["Upgrade v0.99.0 at verify"]);
+    expect(views(again)[0]?.seen).toEqual(swept?.seen);
     await service.stop();
   });
 

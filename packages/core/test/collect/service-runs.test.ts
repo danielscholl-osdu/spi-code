@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, test } from "vitest";
-import { decideWorkflow, readServiceRuns } from "../../src/collect/service-runs.js";
+import { decideWorkflow, readServiceRuns, withAttempt } from "../../src/collect/service-runs.js";
 import { fleetOf, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { factsSchema } from "../../src/facts-schema.js";
@@ -1076,4 +1076,61 @@ test.each([
   expect(idle.paths).toEqual([listPath]);
   expect(idle.workflow).toBeUndefined();
   expect(idle.view).toMatchObject({ count: 0 });
+});
+
+test("a polled attempt moves alone in the history, by the sweep's own rule", async () => {
+  const red = { ...run(2, { createdAt: "2026-11-16T05:00:00Z" }), conclusion: "failure" };
+  const { conclusion: _, ...live } = run(3, { createdAt: later, status: "queued" });
+  const page = actionPage(live, red, pass);
+  const other = { ...run(9, { workflowId: 2 }), conclusion: "failure" };
+  const { fact } = await sweep({ recent: page, main: page, job: new Error("offline") });
+  const history = fact?.history;
+  if (!fact || !history) throw new Error("no history");
+  history.runs.push(other);
+  history.failures.push({ run: other, job: "Test" });
+  const poll = (edit: Partial<ServiceRun>) => {
+    const { workflowId: _id, revision: _sha, ...own } = { ...live, ...edit };
+    const next = withAttempt(fact, {
+      ...{ path: ".github/workflows/workflow-1.yml", event: "push", title: "", updatedAt: now },
+      ...own,
+      sha: "b".repeat(40),
+    });
+    expect({ ...next, history: undefined }).toEqual({ ...fact, history: undefined });
+    for (const { id, attempt } of [red, pass, other]) {
+      const at = (from: ServiceRunsFact) =>
+        from.history?.runs.find((r) => r.id === id && r.attempt === attempt);
+      expect(at(next)).toBe(at(fact));
+    }
+    expect(next.history?.failures).toContainEqual({ run: other, job: "Test" });
+    const [state] = next.history?.workflows ?? [];
+    return {
+      attempts: next.history?.runs.filter((r) => r.id === edit.id || r.id === 3).length,
+      result: state?.result && `${state.result.id} ${state.result.conclusion}`,
+      failing: next.history?.failures.flatMap((f) => (f.run.workflowId === 1 ? [f.run.id] : [])),
+    };
+  };
+  const done = (conclusion: string) => ({ status: "completed", conclusion });
+  const stands = { attempts: 1, result: "2 failure", failing: [2] };
+  expect(poll({ status: "in_progress" })).toEqual(stands);
+  expect(poll(done("cancelled"))).toEqual(stands);
+  expect(poll(done("failure"))).toEqual({ attempts: 1, result: "3 failure", failing: [3] });
+  expect(poll(done("success"))).toEqual({ attempts: 1, result: "3 success", failing: [] });
+  expect(poll({ id: 4, ...done("failure"), createdAt: now })).toEqual({
+    ...{ attempts: 2, result: "4 failure", failing: [4] },
+  });
+  expect(poll({ id: 5, createdAt: "2026-10-01T00:00:00Z", ...done("failure") })).toEqual(stands);
+  expect(poll({ id: 2, status: "in_progress" }).result).toBe("2 failure");
+});
+
+test("a polled attempt brings back no pass the sweep did not take", async () => {
+  const { conclusion: _, ...live } = run(3, { createdAt: later, status: "in_progress" });
+  const page = actionPage(live, pass);
+  const { fact } = await sweep({ recent: page, main: page });
+  const [state] = fact?.history?.workflows ?? [];
+  if (!fact || !state) throw new Error("no history");
+  delete state.result;
+  const { workflowId: _id, revision: _sha, ...own } = { ...live, path: state.path };
+  const polled = { ...own, event: "push", title: "", updatedAt: now, sha: "b".repeat(40) };
+  const next = withAttempt(fact, { ...polled, status: "completed", conclusion: "cancelled" });
+  expect(next.history?.workflows?.[0]?.result).toBeUndefined();
 });

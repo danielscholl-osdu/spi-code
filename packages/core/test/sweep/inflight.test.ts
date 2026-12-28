@@ -371,6 +371,40 @@ test("a failed poll keeps the last state with a failure record and its retained 
   expect(fork.sweeper.hasInflight()).toBe(true);
 });
 
+test("a poll GitHub cut short keeps the last state, as a failed one does", async () => {
+  const known = [
+    toRunFact(templateRun("queued", null)),
+    { ...toRunFact(templateRun("completed", "failure")), id: 70 },
+  ];
+  const short = { total: 2, runs: [templateRun("in_progress", null)] };
+  const fork = harness({ upgrade: [], template: known }, () => short);
+  fork.advance(15_000);
+  await fork.sweeper.pollInflight();
+  expect(fork.sweeper.facts.runs.data?.[FORK]?.template).toEqual(known);
+  expect(fork.sweeper.reads.runs?.at(-1)).toMatchObject({
+    observedAt: at(15_000),
+    completeness: { kind: "cut", read: 1, total: 2 },
+    failure: expect.stringContaining("run read cut"),
+    retainedFrom: at(0),
+  });
+
+  const run = inflightRun();
+  const [verify] = run.jobs ?? [];
+  if (!verify) throw new Error("no job");
+  run.jobs = [{ ...verify, id: 900, name: "provision", status: "completed" }, verify];
+  const stack = harness({ upgrade: [run] }, (path) =>
+    path === RUN_PATH ? rawRun(false) : { total: 2, jobs: path === JOBS_PATH ? [job(false)] : [] },
+  );
+  stack.advance(15_000);
+  await stack.sweeper.pollInflight();
+  expect(stack.sweeper.facts.lifecycle.data?.upgrade[0]?.jobs).toEqual(run.jobs);
+  expect(stack.sweeper.reads.lifecycle?.find((r) => r.failure)).toMatchObject({
+    completeness: { kind: "cut", read: 1, total: 2 },
+    retainedFrom: at(0),
+  });
+  expect(stack.sweeper.hasInflight()).toBe(true);
+});
+
 test("a polled reset is in flight until it finishes, and its clear step then clears the hold", async () => {
   const state = { done: false };
   const { target: _target, ...run } = inflightRun();
