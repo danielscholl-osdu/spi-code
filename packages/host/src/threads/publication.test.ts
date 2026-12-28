@@ -2160,6 +2160,51 @@ describe("The sign-in a send carries", () => {
     },
   );
 
+  it("not read, leaves the operator's tree, index and branches as they were", async () => {
+    const real = await realBranch("spi/unread", "README.md");
+    await real.write("staged.ts", "one\n");
+    await real.run("add", "--", "staged.ts");
+    await real.write("staged.ts", "two\n");
+    await real.write("new.ts", "three\n");
+    const state = async () => [
+      await real.run("status", "--porcelain=v2", "--branch", "--untracked-files=all"),
+      await real.run("ls-files", "--stage"),
+      await real.run("for-each-ref"),
+      await readFile(join(real.target.worktree.cwd, "staged.ts"), "utf8"),
+      await readFile(join(real.target.worktree.cwd, "new.ts"), "utf8"),
+    ];
+    const before = await state();
+    const exec = forge("direct");
+    const press = async () => {
+      const scope = new ScopeRegistry().lookup("partition");
+      if (!scope) throw new Error("Missing partition");
+      const thread = landing("fork-main", "spi/unread");
+      const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+      if (!prepared.ok) throw new Error("Expected ready");
+      const { publication } = await publishChanges(
+        exec,
+        real.git,
+        real.target,
+        "thread-1",
+        undefined,
+        real.baseHead,
+        await real.run("rev-parse", "HEAD"),
+        null,
+        prepared,
+        forgeCwd,
+        undefined,
+        { message: "Mine", identity: async () => ({ name: "O", email: "o@example.com" }) },
+      );
+      return publication;
+    };
+    exec.unread = "exit 1";
+    expect(await press()).toMatchObject({ outcome: "refused" });
+    expect(await state()).toEqual(before);
+    exec.unread = undefined;
+    expect(await press()).toMatchObject({ outcome: "published" });
+    expect(await state()).not.toEqual(before);
+  });
+
   it.each(["fork-main", "upstream"] as const)(
     "not read, says nothing of a push when only the request to %s is missing",
     async (target) => {

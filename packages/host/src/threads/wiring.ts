@@ -51,6 +51,7 @@ import { readSendCredential } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
+import { glabEnv } from "../setup/status.js";
 import {
   admissionLanes,
   dispatchedTemplateForks,
@@ -219,10 +220,14 @@ export function openThreadHost(options: ThreadHostOptions) {
       secrets.add(token);
       profiles = createToolOutputRedactor(secrets);
     };
+    // The push and its request go out as the sign-in Readiness checks, not one from the shell.
+    const storedGlab = { ...glabEnv(), GLAB_IS_OAUTH2: "" };
+    const publicationCommand = (cmd: string, opts: ExecOptions = {}) =>
+      cmd === "glab" ? { ...opts, env: { ...opts.env, ...storedGlab } } : opts;
     const publicationExec: PublicationExec = {
-      runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, opts),
-      runText: (cmd, args, opts) => exec.runText(cmd, args, opts),
-      sendCredential: (host) => readSendCredential(exec, host, forgeCwd, remember),
+      runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, publicationCommand(cmd, opts)),
+      runText: (cmd, args, opts) => exec.runText(cmd, args, publicationCommand(cmd, opts)),
+      sendCredential: (host) => readSendCredential(publicationExec, host, forgeCwd, remember),
     };
     let adapter: Promise<CopilotThreadAdapter> | undefined;
     const getAdapter = () => {
@@ -884,7 +889,12 @@ export function openThreadHost(options: ThreadHostOptions) {
           const summary = engine.read(id);
           const scope = scopeFor(id);
           await mkdir(forgeCwd, { recursive: true, mode: 0o700 });
-          const prepared = await preparePublication(exec, scope, summary.thread, forgeCwd);
+          const prepared = await preparePublication(
+            publicationExec,
+            scope,
+            summary.thread,
+            forgeCwd,
+          );
           if (!prepared.ok) return prepared.publication;
           const at = await worktreeOf(id);
           if (!at)
@@ -892,7 +902,14 @@ export function openThreadHost(options: ThreadHostOptions) {
               state: "not read" as const,
               reason: "The thread's worktree was not available.",
             };
-          return await observePublication(exec, at.git, at.target, prepared, at.base, forgeCwd);
+          return await observePublication(
+            publicationExec,
+            at.git,
+            at.target,
+            prepared,
+            at.base,
+            forgeCwd,
+          );
         } catch (error) {
           return {
             state: "not read" as const,
@@ -917,7 +934,12 @@ export function openThreadHost(options: ThreadHostOptions) {
           return await engine.transition(id, async () => {
             const summary = engine.read(id);
             await mkdir(forgeCwd, { recursive: true, mode: 0o700 });
-            const prepared = await preparePublication(exec, scopeFor(id), summary.thread, forgeCwd);
+            const prepared = await preparePublication(
+              publicationExec,
+              scopeFor(id),
+              summary.thread,
+              forgeCwd,
+            );
             if (!prepared.ok)
               return {
                 outcome: "refused" as const,

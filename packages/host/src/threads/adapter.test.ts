@@ -5062,6 +5062,76 @@ describe("a thread that starts its branch from Asking", () => {
     await host.stop();
   });
 
+  it("uses GitLab's stored sign-in, not the shell's, for every call of a publication", async () => {
+    const { runtime } = recordedRuntime();
+    workspaces();
+    const text = (data: string) => async () => ({ ok: true as const, data, exitCode: 0 });
+    const git = PrivilegedGit.prototype;
+    const push = vi.spyOn(git, "push").mockResolvedValue({ ok: true, data: "" });
+    spies.push(
+      push,
+      vi
+        .spyOn(git, "remoteHead")
+        .mockResolvedValue({ ok: true, data: null })
+        .mockResolvedValueOnce({ ok: true, data: head }),
+      vi.spyOn(git, "statusAll").mockImplementation(text("")),
+      vi.spyOn(git, "numstat").mockImplementation(text("")),
+      vi.spyOn(git, "ahead").mockImplementation(text("1\n")),
+      vi.spyOn(git, "changedPaths").mockResolvedValue({ ok: true, data: [] }),
+    );
+    const shell = {
+      GITLAB_TOKEN: "made-up-shell-token",
+      GITLAB_ACCESS_TOKEN: "made-up-shell-token",
+      OAUTH_TOKEN: "made-up-shell-token",
+      GLAB_IS_OAUTH2: "false",
+    };
+    const calls: string[] = [];
+    // glab takes an empty variable as unset.
+    const called = (tool: string, args: string[], opts?: ExecOptions) => {
+      const env: Record<string, string> = { ...shell, ...opts?.env };
+      const taken = Object.keys(shell).filter((name) => env[name]);
+      calls.push([tool, args[0], args[1], ...taken].join(" "));
+    };
+    const deps = dependencies(runtime);
+    const host = openThreadHost({
+      ...deps,
+      env: { ...deps.env, ...shell },
+      exec: {
+        runJSON: async <T>(tool: string, args: string[], opts?: ExecOptions) => {
+          called(tool, args, opts);
+          const project = {
+            id: 101,
+            default_branch: "main",
+            permissions: { project_access: { access_level: 40 } },
+          };
+          return { ok: true, data: (args[0] === "api" ? project : []) as T, exitCode: 0 };
+        },
+        runText: async (tool, args, opts) => {
+          called(tool, args, opts);
+          return args[0] === "auth"
+            ? { ok: true, data: "username=oauth2\npassword=made-up-stored-token\n", exitCode: 0 }
+            : { ok: false, error: "HTTP 422", code: 1 };
+        },
+      },
+    });
+    const id = host.engine.create({ scope: "partition", title: "Retry the port" });
+    host.engine.land(id, { ...landed(), target: "upstream" });
+    const project = expect.stringMatching(/^glab api projects\/\S+$/u);
+    expect(await host.publication(id)).toMatchObject({ state: "ready", remote: "upstream" });
+    expect(calls).toEqual([project, "glab mr list"]);
+    calls.length = 0;
+    expect(await host.publish(id, head, null, undefined, "Retry the port")).toMatchObject({
+      outcome: "failed",
+      pushed: true,
+    });
+    expect(calls).toEqual([project, "glab auth git-credential", "glab mr list", "glab mr create"]);
+    expect(push.mock.calls[0]?.[2]?.credential?.gitEnv()).toEqual({
+      SPI_CODE_PUSH_USER: "oauth2",
+      SPI_CODE_PUSH_TOKEN: "made-up-stored-token",
+    });
+    await host.stop();
+  });
+
   it("discards an unpushed branch back to Asking and refuses once it was pushed", async () => {
     const { runtime } = recordedRuntime();
     const { rollback } = workspaces();
