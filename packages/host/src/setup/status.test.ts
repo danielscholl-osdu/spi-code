@@ -124,7 +124,12 @@ it("blanks stray GitLab tokens on every glab status call", async () => {
   await glabStatus(exec);
   expect(envs).toHaveLength(2);
   for (const env of envs) {
-    expect(env).toEqual({ GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" });
+    expect(env).toEqual({
+      GITLAB_TOKEN: "",
+      GITLAB_ACCESS_TOKEN: "",
+      OAUTH_TOKEN: "",
+      GLAB_COLOR: "never",
+    });
   }
 });
 
@@ -681,18 +686,27 @@ const scopeRows: [string, Said, Expected][] = [
     failed(`community.opengroup.org answered HTTP ${status}`),
   ]),
   [
-    "a gateway's own JSON 403",
-    refusal("Forbidden (HTTP 403)", '{"message":"Forbidden"}'),
-    failed("community.opengroup.org answered HTTP 403"),
-  ],
-  [
-    "a proxy's JSON 407",
+    "a token of another kind",
     refusal(
-      "407 Proxy Authentication Required (HTTP 407)",
-      '{"message":"407 Proxy Authentication Required"}',
+      "400 Bad request - This endpoint requires token type to be a personal access token (HTTP 400)",
+      '{"message":"400 Bad request - This endpoint requires token type to be a personal access token"}',
     ),
-    failed("community.opengroup.org answered HTTP 407"),
+    OUT,
   ],
+  ...(
+    [
+      [403, "Forbidden"],
+      [403, "403 Forbidden by corporate web policy"],
+      [401, "401 Unauthorized by the web gateway"],
+      [401, "403 Forbidden"],
+      [400, "400 Bad request - blocked"],
+      [407, "407 Proxy Authentication Required"],
+    ] as const
+  ).map(([status, message]): [string, Said, Expected] => [
+    `a proxy's ${status} that says ${message}`,
+    refusal(`${message} (HTTP ${status})`, JSON.stringify({ message })),
+    failed(`community.opengroup.org answered HTTP ${status}`),
+  ]),
   ["a 408", glabError("HTTP 408"), failed("community.opengroup.org answered HTTP 408")],
   ["a 429", glabError("HTTP 429"), failed("community.opengroup.org answered HTTP 429")],
   ["a 502", glabError("HTTP 502"), failed("community.opengroup.org answered HTTP 502")],
@@ -740,6 +754,7 @@ describe.skipIf(process.platform === "win32")("fixture gh and glab through HostE
       `#!/bin/sh
 here="$(dirname "$0")"
 echo "$*" >> "$here/calls"
+if [ "$GLAB_COLOR" = always ]; then printf '\\033[1;34m'; printf '\\033[1;34m' >&2; fi
 case "$1 $2" in
 "auth status")
   if [ -f "$here/asked" ]; then ${answer(script.then ?? script.status, "then")}; fi
@@ -755,7 +770,12 @@ esac
       appData: directory,
       installer: { binDir: async () => undefined },
       capturedPath: `${directory}:/usr/bin:/bin`,
-      env: { HOME: directory, PATH: "/usr/bin:/bin" },
+      // As an operator's shell can have it: glab then colours its output through a pipe.
+      env: {
+        HOME: directory,
+        PATH: "/usr/bin:/bin",
+        ...(name === "glab" ? { GLAB_COLOR: "always" } : {}),
+      },
     });
     const limit = (opts?: ExecOptions) =>
       script.status.exit === "hung" ? { ...opts, timeoutMs: 300 } : opts;

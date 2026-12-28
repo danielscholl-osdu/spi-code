@@ -33,7 +33,10 @@ async function ask(
 ): Promise<Said | SigninCheck> {
   let stderr = "";
   const result = await exec.runText(tool, args, {
-    ...options, acceptNonZeroExit: true, timeoutMs: CHECK_TIMEOUT_MS,
+    ...options,
+    // glab's own setting beats NO_COLOR, and "always" colours the JSON even through a pipe.
+    ...(tool === "glab" ? { env: { ...options.env, GLAB_COLOR: "never" } } : {}),
+    acceptNonZeroExit: true, timeoutMs: CHECK_TIMEOUT_MS,
     onOutput: (stream, text) => { if (stream === "stderr") stderr += text; },
   });
   if (result.ok) return { exit: result.exitCode ?? null, stdout: result.data, stderr: result.stderr ?? stderr };
@@ -177,14 +180,20 @@ const tokenSchema = z.object({ scopes: z.array(z.string()) });
 
 const refusalSchema = z.object({ message: z.string().optional(), error: z.string().optional() });
 
-/** Whether a body is GitLab's own refusal (its lib/api/api_guard.rb and helpers.rb), not a proxy's.
+// How this endpoint refuses a token, from GitLab's lib/api: helpers.rb, api.rb, api_guard.rb and
+// personal_access_tokens/self_information.rb. The 400 is for a token of another kind.
+const REFUSAL =
+  /^(?:401 Unauthorized|403 Forbidden(?: - .+)?|404 Not [Ff]ound|400 Bad request - This endpoint requires token type to be a personal access token)$/;
+const REFUSAL_CODE = /^(?:invalid_token|insufficient_(?:granular_)?scope|dpop_error)$/;
+
+/** Whether a body is GitLab's own refusal, not a proxy's.
  * glab's error line cannot tell: a revoked token's body has no message, so glab prints only the status. */
 function gitlabRefused(status: number, body: string): boolean {
-  if (status < 400 || status >= 500 || [407, 408, 429].includes(status)) return false;
   try {
     const { message, error = "" } = refusalSchema.parse(JSON.parse(body));
-    return (message ?? error).startsWith(`${status} `) ||
-      /^(?:invalid_token|insufficient_(?:granular_)?scope|dpop_error)$/.test(error);
+    const said = message ?? error;
+    return (said.startsWith(`${status} `) && REFUSAL.test(said)) ||
+      ([401, 403].includes(status) && REFUSAL_CODE.test(error));
   } catch {
     return false;
   }
