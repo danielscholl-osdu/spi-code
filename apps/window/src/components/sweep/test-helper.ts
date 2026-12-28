@@ -118,3 +118,35 @@ export function midSweep(overrides: Partial<SweepProgress> = {}): SweepProgress 
     ...overrides,
   });
 }
+
+export type HostSweepFeed = {
+  latest: SweepProgress | undefined;
+  begin(first: boolean, usualMs: number | null): void;
+  report(event: unknown): void;
+  finish(outcome: "committed" | "failed" | "cancelled", nextAt: string | null): void;
+};
+type FeedModule = {
+  SweepProgressFeed: new (options: {
+    now: () => number;
+    timers: { after(ms: number, callback: () => void): () => void };
+    onError: (error: unknown) => void;
+  }) => HostSweepFeed;
+};
+// The window has no dependency on the host; these tests drive its real feed by path.
+const load = <T>(path: string) => import(/* @vite-ignore */ path) as Promise<T>;
+
+/** The host's own feed for a sweep that began at `now`. */
+export async function hostSweepFeed(now: string, first = false): Promise<HostSweepFeed> {
+  const { SweepProgressFeed } = await load<FeedModule>(
+    "../../../../../packages/host/src/sweep/progress.js",
+  );
+  const feed = new SweepProgressFeed({
+    now: () => Date.parse(now),
+    timers: { after: () => () => {} },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  feed.begin(first, 60_000);
+  return feed;
+}

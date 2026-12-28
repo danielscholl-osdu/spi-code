@@ -8,7 +8,6 @@ import {
   PROTOCOL_VERSION,
   parseMessage,
   ReleaseDocSchema,
-  type SweepProgress,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
 import { act } from "react";
@@ -21,6 +20,7 @@ import { hostMessages } from "../../app/host-messages.js";
 import { openSelection, setOpenSelection } from "../../app/navigation.js";
 import { RouteView } from "../../app/routes.js";
 import { useHostConnection } from "../../app/useHostConnection.js";
+import { type HostSweepFeed, hostSweepFeed } from "../../components/sweep/test-helper.js";
 import { testSnapshot } from "../../store/test-snapshot.js";
 import { watchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
@@ -68,42 +68,12 @@ afterEach(async () => {
   window.location.hash = "";
 });
 
-// The window has no dependency on the host; these tests drive its real feed by path.
-type Feed = {
-  latest: SweepProgress | undefined;
-  begin(first: boolean, usualMs: number | null): void;
-  report(event: unknown): void;
-  finish(outcome: "failed" | "cancelled", nextAt: string | null): void;
-};
-type FeedModule = {
-  SweepProgressFeed: new (options: {
-    now: () => number;
-    timers: { after(ms: number, callback: () => void): () => void };
-    onError: (error: unknown) => void;
-  }) => Feed;
-};
-const load = <T,>(path: string) => import(/* @vite-ignore */ path) as Promise<T>;
 const at = "2026-11-09T17:24:54.524Z";
+const hostFeed = (first = false) => hostSweepFeed(at, first);
 const source = { kind: "source", source: "releases" } as const;
 const reading = { ...source, state: "reading", startedAt: at } as const;
 
-/** The host's own feed, whose every report reaches the window's store. */
-async function hostFeed(first = false) {
-  const { SweepProgressFeed } = await load<FeedModule>(
-    "../../../../../packages/host/src/sweep/progress.js",
-  );
-  const feed = new SweepProgressFeed({
-    now: () => Date.parse(at),
-    timers: { after: () => () => {} },
-    onError: (error) => {
-      throw error;
-    },
-  });
-  feed.begin(first, 60_000);
-  return feed;
-}
-
-it.each<[string, (feed: Feed) => void, string]>([
+it.each<[string, (feed: HostSweepFeed) => void, string]>([
   ["has not reached releases", () => {}, "This month has not been read yet."],
   ["is reading releases", (feed) => feed.report(reading), "Reading releases…"],
   [

@@ -176,16 +176,12 @@ it("folds every real core fake-sweep boundary through the strict contract", asyn
     code: "signin",
     reason: safeSweepReason("signin"),
   });
-  const started = (name: string) =>
-    states
-      .map(({ sources }) => sources.find(({ source }) => source === name))
-      .filter((entry) => entry?.state === "throttled")
-      .at(-1)?.startedAt;
-  expect(["releases", "radar", "security"].map((name) => typeof started(name))).toEqual([
-    "string",
-    "undefined",
-    "undefined",
-  ]);
+  const latest = (name: string) => feed.latest?.sources.find(({ source }) => source === name);
+  for (const name of ["radar", "security"])
+    expect(latest(name)).toMatchObject({ state: "deferred", code: "throttled" });
+  expect(
+    states.flatMap(({ sources }) => sources.filter(({ state }) => state === "throttled")),
+  ).toEqual([expect.objectContaining({ source: "releases", startedAt: expect.any(String) })]);
   for (const state of states) {
     const text = JSON.stringify(state);
     expect(text).not.toMatch(/ghp_|ABCD-1234|stderr|completeness/);
@@ -514,8 +510,8 @@ it("drops and logs invalid reports without disturbing the sweep or leaking their
   feed.report({
     kind: "source",
     source: "radar",
-    state: "throttled",
-    endedAt: new Date(epoch).toISOString(),
+    state: "read",
+    endedAt: sensitive,
   });
   expect(feed.latest).toBe(before);
   expect(send).toHaveBeenCalledOnce();

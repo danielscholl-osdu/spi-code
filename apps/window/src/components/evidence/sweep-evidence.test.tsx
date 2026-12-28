@@ -19,7 +19,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { clockTime } from "../../time.js";
 import { sweepSegment } from "../capsule/sweep.js";
-import { midSweep } from "../sweep/test-helper.js";
+import { hostSweepFeed, midSweep } from "../sweep/test-helper.js";
 import { EvidencePage } from "./EvidencePage.js";
 import { SweepEvidence } from "./EvidenceTab.js";
 import { readFork } from "./FailedReads.js";
@@ -831,6 +831,38 @@ it.each([
     }
   },
 );
+
+const pause = { source: "releases", code: "throttled", reason: "slow down" } as const;
+it.each([
+  ["gave up while the sweep runs on", { ...pause, kind: "source", state: "throttled" }, null],
+  ["gave up before the sweep ended", { ...pause, kind: "source", state: "throttled" }, "committed"],
+  ["was still paused when the sweep was cancelled", { ...pause, kind: "throttle" }, "cancelled"],
+  ["was still paused when the sweep failed", { ...pause, kind: "throttle" }, "failed"],
+] as const)("puts off a source whose read %s", async (_, event, outcome) => {
+  const { body, now: at } = sweep1119();
+  const start = new Date(at - 60_000).toISOString();
+  const resumeAt = new Date(at + 600_000).toISOString();
+  const feed = await hostSweepFeed(start);
+  feed.report({ kind: "source", source: "releases", state: "reading", startedAt: start });
+  feed.report({ ...event, resumeAt, ...(event.kind === "source" ? { endedAt: start } : {}) });
+  if (outcome) feed.finish(outcome, null);
+  const view = await render(
+    <SweepEvidence snapshot={body} sweep={null} progress={feed.latest} now={at} observed />,
+  );
+  try {
+    const row = view.container.querySelector(
+      'ul[aria-label="Not read this sweep"] [data-source="releases"]',
+    );
+    expect(row?.querySelector(".sweep-outcome")?.textContent).toMatch(
+      new RegExp(`^put off · .*after ${clockTime(resumeAt, { now: at, hint: false })}$`),
+    );
+    expect(row?.querySelector(".sweep-why")?.textContent).toBe(
+      "GitHub asked SPI Code to slow down.",
+    );
+  } finally {
+    await view.cleanup();
+  }
+});
 
 it.each([
   [

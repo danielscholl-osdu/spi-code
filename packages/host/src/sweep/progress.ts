@@ -108,13 +108,12 @@ export function foldSweepProgress(current: SweepProgress, event: CoreProgress): 
   const startedAt = previous && "startedAt" in previous ? previous.startedAt : undefined;
   const started = startedAt === undefined ? {} : { startedAt };
   let source: Record<string, unknown>;
-  if (event.kind === "throttle" || event.state === "throttled") {
-    const code = reasonCode(event.code ?? "throttled");
+  if (event.kind === "throttle") {
+    const code = reasonCode(event.code);
     source = {
       source: event.source,
       state: "throttled",
-      // Only a pause inside a read keeps its start: a source put off, or given up on, is not being read.
-      ...(event.kind === "throttle" ? started : {}),
+      ...started,
       code,
       reason: safeSweepReason(code),
       resumeAt: event.resumeAt,
@@ -153,6 +152,8 @@ export function foldSweepProgress(current: SweepProgress, event: CoreProgress): 
         };
         break;
       }
+      // The feed's throttled is a pause inside a read; core also says it of a source left unread.
+      case "throttled":
       case "deferred":
         source = {
           ...ended,
@@ -188,6 +189,13 @@ export function foldSweepProgress(current: SweepProgress, event: CoreProgress): 
     ...current,
     sources: current.sources.map((entry) => (entry.source === event.source ? source : entry)),
   };
+}
+
+/** A read still paused when its sweep ends was put off: nothing resumes it. */
+function putOff(source: SweepProgress["sources"][number], endedAt: string) {
+  if (source.state !== "throttled") return source;
+  const { startedAt: _, ...paused } = source;
+  return { ...paused, state: "deferred", endedAt };
 }
 
 export class SweepProgressFeed {
@@ -235,7 +243,14 @@ export class SweepProgressFeed {
   ): void {
     if (!this.latest) return;
     const { sweep, startedAt, first, usualMs, sources } = this.latest;
-    const state = { sweep, startedAt, first, usualMs, sources };
+    const endedAt = new Date(this.options.now()).toISOString();
+    const state = {
+      sweep,
+      startedAt,
+      first,
+      usualMs,
+      sources: sources.map((source) => putOff(source, endedAt)),
+    };
     const normalizedCode = reasonCode(code);
     const source = sources.find(({ state }) => state === "reading")?.source;
     this.update(
