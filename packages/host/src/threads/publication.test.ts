@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 import { changesBar } from "@spi-code/contracts";
 import type { ExecOptions, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition } from "@spi-code/threads";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostExec, type HostExecLog } from "../exec/host-exec.js";
 import { SendCredential } from "../exec/send-credential.js";
 import { PrivilegedGit, type PushResult } from "../scopes/git.js";
@@ -2162,6 +2162,16 @@ describe("The sign-in a send carries", () => {
 
   it("not read, leaves the operator's tree, index and branches as they were", async () => {
     const real = await realBranch("spi/unread", "README.md");
+    // Confined Git refuses on Windows, which would hide a file staged too early.
+    const done = { ok: true, data: "", afterExit: "not-known" } as const;
+    vi.spyOn(real.git, "add").mockImplementation(async (_target, paths) => {
+      await real.run("add", "--", ...paths);
+      return done;
+    });
+    vi.spyOn(real.git, "commit").mockImplementation(async (_target, message) => {
+      await real.commit(message);
+      return done;
+    });
     await real.write("staged.ts", "one\n");
     await real.run("add", "--", "staged.ts");
     await real.write("staged.ts", "two\n");
@@ -2198,10 +2208,18 @@ describe("The sign-in a send carries", () => {
       return publication;
     };
     exec.unread = "exit 1";
-    expect(await press()).toMatchObject({ outcome: "refused" });
+    expect(await press()).toEqual({
+      outcome: "refused",
+      reason: "The GitHub sign-in was not read. exit 1. Nothing was pushed.",
+    });
     expect(await state()).toEqual(before);
     exec.unread = undefined;
-    expect(await press()).toMatchObject({ outcome: "published" });
+    const published = await press();
+    expect(published).toEqual({
+      outcome: "published",
+      head: await real.run("rev-parse", "HEAD"),
+      request: expect.objectContaining({ requestNumber: 42 }),
+    });
     expect(await state()).not.toEqual(before);
   });
 
