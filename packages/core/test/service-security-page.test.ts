@@ -4,6 +4,7 @@
 import type { ServiceRow } from "@spi-code/contracts";
 import { ViewSnapshotSchema } from "@spi-code/contracts";
 import { expect, test } from "vitest";
+import type { TodayLine } from "../src/brief/lines";
 import { closedFix } from "../src/brief/service-security";
 import type { ReadRecord } from "../src/evidence/index";
 import type {
@@ -563,6 +564,7 @@ function quiet(
   shared = false,
   edit: Edit = () => undefined,
   unread: SweepReads = {},
+  amend?: Parameters<typeof servicePages>[5],
 ) {
   const facts = withAlerts({});
   const { data } = facts.security;
@@ -589,14 +591,17 @@ function quiet(
     { security: failure, ...unread },
     SWEEP_1116_NOW,
     context,
+    undefined,
+    amend,
   );
   const [home, view] = [homes.get("file"), views.get("file")];
   const sections = view?.overview.sections.filter(({ id }) => id !== "moving") ?? [];
   const drawn = sections.flatMap((own) => own.rows);
   const place = fleet.forks.yours.includes("file") ? "yours" : (home?.forks ?? home?.mark.kind);
   const acts = drawn.some(({ id, held }) => !(held && id.startsWith("security:")));
-  // One rule for every state and kind: work the sidebar or Overview shows puts the fork in Yours.
+  // One rule for every state and kind: work the sidebar or Overview shows puts the fork in Yours, and has no check.
   expect(place).toBe(acts || home?.mark.kind === "count" ? "yours" : home?.mark.kind);
+  if (acts) expect(home?.mark.kind).not.toBe("check");
   return {
     mark: home?.mark,
     ids: [...(home?.overview ?? []), ...drawn].map(({ id }) => id),
@@ -726,12 +731,24 @@ const change = {
 const runsFailed = { runs: [{ ...failed.read, source: repoOf("file"), object: "fork-runs" }] };
 const SQLI = "security:code:rule java/sqli";
 
+const uncounted = (lines: TodayLine[]): TodayLine[] =>
+  lines.map((line) =>
+    line.rollout && line.forks?.includes("file")
+      ? { ...line, status: [{ n: 0, word: "not read", atLeast: true }] }
+      : line,
+  );
+const checking = pull("sync/upstream-1", {
+  base: "fork_upstream",
+  checks: [{ id: 1, name: "Java Build", workflow: "Validation", status: "IN_PROGRESS" }],
+} as Partial<PrFact>);
+
 interface Kind {
   held?: "code";
   alert?: true;
   shared?: true;
   unread?: SweepReads;
   place?: "unread";
+  amend?: Parameters<typeof servicePages>[5];
 }
 test.each<[kind: string, id: string, edit?: Edit, more?: Kind]>([
   ["a sync PR", "gate1:file", pull("sync/upstream-1", { base: "fork_upstream" })],
@@ -784,6 +801,13 @@ test.each<[kind: string, id: string, edit?: Edit, more?: Kind]>([
   ["a current alert", SQLI, undefined, { alert: true }],
   ["a current alert it shares", SQLI, undefined, { alert: true, shared: true }],
   [
+    "a dispatch counted as 0 while another fork's review is not read",
+    "rollout:file",
+    dispatch,
+    { amend: uncounted },
+  ],
+  ["only a sync PR whose checks still run", "gate1:file", checking, { place: "unread" }],
+  [
     "only a provider change to port",
     "port:file",
     radar({
@@ -793,13 +817,43 @@ test.each<[kind: string, id: string, edit?: Edit, more?: Kind]>([
     { place: "unread" },
   ],
 ])("a fork with a held critical alert and %s is placed by that work", (_, id, edit, more = {}) => {
-  const { held = "dependabot", alert, shared, unread, place = "yours" } = more;
+  const { held = "dependabot", alert, shared, unread, place = "yours", amend } = more;
   const all = critical("file");
   const reads = { dependabot: read, code: read, [held]: failed.read };
-  const found = quiet(reads, alert ? all : { [held]: all[held] }, shared, edit, unread);
+  const found = quiet(reads, alert ? all : { [held]: all[held] }, shared, edit, unread, amend);
   expect(found.ids).toContain(id);
   expect(found.rows).toContainEqual([true, LEADS[held]]);
   expect(found.place).toBe(place);
+});
+
+test("a dispatch counted as 0 puts a fork with nothing unread in Yours, marked not read", () => {
+  const whole = { dependabot: read, code: read };
+  const counted = quiet(whole, {}, false, dispatch);
+  expect([counted.mark, counted.place]).toEqual([
+    { kind: "count", count: 1, tone: "warning" },
+    "yours",
+  ]);
+  const unknown = quiet(whole, {}, false, dispatch, {}, uncounted);
+  expect([unknown.mark, unknown.place, unknown.todo]).toEqual([{ kind: "unread" }, "yours", 0]);
+});
+
+test("a fork with one open template PR counts it alone, beside three to dispatch", () => {
+  const facts = withAlertSources(sweep1116Facts());
+  const repo = facts.github.data?.repos[repoOf("file")];
+  const runs = facts.runs.data?.[repoOf("file")];
+  if (!repo || !runs || !facts.lifecycle.data) throw new Error("File facts missing");
+  facts.lifecycle.data.reset = [];
+  pull("template-sync/1")({ repo, runs, facts });
+  const context = { ...sweep1116Context, words: "app" as const };
+  const { homes, views, lines } = servicePages(facts, {}, SWEEP_1116_NOW, context);
+  const line = lines.find(({ members }) => members.some(({ id }) => id === "rollout:file"));
+  expect(line?.members).toHaveLength(1);
+  expect(line?.status).toMatchObject([{ n: 3, atLeast: true }]);
+  expect(homes.get("file")?.mark).toEqual({ kind: "count", count: 1, tone: "warning" });
+  const view = views.get("file");
+  expect(view?.chips.todo).toEqual({ n: 1, atLeast: false });
+  const [row] = view?.overview.sections.flatMap(({ rows }) => rows) ?? [];
+  expect(row).toMatchObject({ id: "rollout:file", status: [{ count: { n: 1, atLeast: false } }] });
 });
 
 test("two held critical lists give their time only when they share it", () => {
