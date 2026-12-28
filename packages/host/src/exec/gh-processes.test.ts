@@ -24,7 +24,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vite
 import { observePhaseMerge } from "../cards/merge-pr-reconcile.js";
 import { sendMergePr } from "../cards/merge-pr-send.js";
 import { ghAuthToken } from "../env/shell-environment.js";
-import { glabScopes } from "../setup/status.js";
+import { glabEnv, glabScopes } from "../setup/status.js";
 import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog } from "./host-exec.js";
 import { readSendCredential, SendCredential } from "./send-credential.js";
@@ -226,6 +226,60 @@ it.each([
     // A command the app may end is started by another path.
     const create = [tool === "glab" ? "mr" : "pr", "create"];
     expect(await exec.runText(tool, create)).toMatchObject({ data: '{"id":"p"}\n' });
+  },
+);
+
+it.each([
+  [
+    "gh",
+    { credential: new SendCredential("github.com", "x-access-token", "made-up-access-token") },
+    {
+      CLICOLOR_FORCE: "",
+      GH_FORCE_TTY: "",
+      GH_HOST: "github.com",
+      GH_TOKEN: "made-up-access-token",
+      GIT_TRACE2: "0",
+      GIT_TRACE2_PERF: "0",
+      GIT_TRACE2_EVENT: "0",
+    },
+  ],
+  [
+    "glab",
+    { env: { ...glabEnv(), GLAB_IS_OAUTH2: "" } },
+    {
+      GLAB_COLOR: "never",
+      GITLAB_TOKEN: "",
+      GITLAB_ACCESS_TOKEN: "",
+      OAUTH_TOKEN: "",
+      GLAB_IS_OAUTH2: "",
+    },
+  ],
+])(
+  "starts %s's part of a publication with both no colour and its sign-in",
+  async (tool, opts, expected) => {
+    const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
+    directories.push(dir);
+    const print = join(dir, "print.cjs");
+    await writeFile(
+      print,
+      `const seen = ${JSON.stringify(Object.keys(expected))}.map((name) => [name, process.env[name]]);
+    require("node:fs").writeFileSync(${JSON.stringify(join(dir, "seen"))}, JSON.stringify(seen));
+    process.exit(0);`,
+    );
+    const exec = new HostExec({
+      appData: dir,
+      capturedPath: bin,
+      installer: { binDir: async () => undefined },
+      env: {
+        ...process.env,
+        ...Object.fromEntries(Object.keys(expected).map((name) => [name, "from-the-shell"])),
+        NODE_OPTIONS: `--require "${print.replaceAll("\\", "/")}"`,
+      },
+    });
+    const create = [tool === "glab" ? "mr" : "pr", "create"];
+    expect(await exec.runText(tool, create, opts)).toMatchObject({ ok: true });
+    const seen = JSON.parse(await readFile(join(dir, "seen"), "utf8"));
+    expect(Object.fromEntries(seen)).toEqual(expected);
   },
 );
 
