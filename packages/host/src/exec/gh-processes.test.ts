@@ -18,9 +18,10 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ExecOptions } from "@spi-code/core";
+import type { Exec, ExecOptions } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { ghAuthToken } from "../env/shell-environment.js";
+import { glabScopes } from "../setup/status.js";
 import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog } from "./host-exec.js";
 
@@ -42,8 +43,8 @@ const mark = (name, text) => {
   fs.renameSync(dir + "/part-" + process.pid, dir + "/" + name + "-" + process.pid);
 };
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-const { GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG } = process.env;
-mark("exchanged", JSON.stringify({ cwd: process.cwd(), GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG }));
+const { GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG, GLAB_IS_OAUTH2 } = process.env;
+mark("exchanged", JSON.stringify({ cwd: process.cwd(), GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG, GLAB_IS_OAUTH2 }));
 const end = Date.now() + 60000;
 while (!fs.existsSync(dir + "/go") && Date.now() < end) pause();
 const chunk = Buffer.alloc(65536, "x");
@@ -96,7 +97,14 @@ async function refreshing(bytes = 0, tool = "gh") {
     NODE_OPTIONS: `--require "${join(bin, "refresh.cjs").replaceAll("\\", "/")}"`,
     ...(tool === "gh"
       ? { GH_DEBUG: "api" }
-      : { GITLAB_TOKEN: "", GLAB_DEBUG: "1", GLAB_DEBUG_HTTP: "1", DEBUG: "1" }),
+      : {
+          // Both from the operator's shell: glab can then renew the stored sign-in.
+          GITLAB_TOKEN: "glpat-FromTheShell0123456789",
+          GLAB_IS_OAUTH2: "true",
+          GLAB_DEBUG: "1",
+          GLAB_DEBUG_HTTP: "1",
+          DEBUG: "1",
+        }),
   };
   const marked = async (name: string) =>
     (await readdir(dir))
@@ -154,7 +162,9 @@ it.each([
   const [pid] = await gh.reach("exchanged");
   expect(JSON.parse(await readFile(join(gh.dir, `exchanged-${pid}`), "utf8"))).toEqual({
     cwd: process.cwd(),
-    ...(tool === "gh" ? { GH_DEBUG: "" } : { GLAB_DEBUG: "false", GLAB_DEBUG_HTTP: "false" }),
+    ...(tool === "gh"
+      ? { GH_DEBUG: "" }
+      : { GLAB_DEBUG: "false", GLAB_DEBUG_HTTP: "false", GLAB_IS_OAUTH2: "true" }),
   });
   if (why === "its limit passes") await vi.advanceTimersByTimeAsync(5000);
   else if (why === "it is cancelled") controller.abort();
@@ -230,18 +240,17 @@ it.each(["it is cancelled", "its limit passes"])(
     const glab = await refreshing(0, "glab");
     const controller = new AbortController();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const check = glab.read(
-      {
-        timeoutMs: 5000,
-        signal: controller.signal,
-        env: { GITLAB_TOKEN: "glpat-MadeUpToken0123456789" },
-      },
-      ["api", "personal_access_tokens/self"],
-    );
+    const runText: Exec["runText"] = (_tool, args, opts) => glab.read(opts, args);
+    const check = glabScopes({ runText } as Exec, {
+      token: "glpat-MadeUpToken0123456789",
+      signal: controller.signal,
+    });
     const [pid] = await glab.reach("exchanged");
+    const seen = JSON.parse(await readFile(join(glab.dir, `exchanged-${pid}`), "utf8"));
+    expect(seen.GLAB_IS_OAUTH2).toBe("");
     expect(messages).toMatchObject([{ pid, mayBeEnded: true }]);
     if (why === "it is cancelled") controller.abort();
-    else await vi.advanceTimersByTimeAsync(5000);
+    else await vi.advanceTimersByTimeAsync(15_000);
     vi.useRealTimers();
     // Before the fixture may go on, so only being ended can end it.
     await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);

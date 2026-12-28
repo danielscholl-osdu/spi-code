@@ -16,7 +16,7 @@ export type SigninCheck =
   | { state: "missing" }
   | { state: "unchecked"; reason: string };
 
-export type SigninOptions = Pick<ExecOptions, "env" | "signal">;
+export type SigninOptions = Pick<ExecOptions, "env" | "signal" | "mayBeEnded">;
 
 type Said = { exit: number | null; stdout: string; stderr: string };
 

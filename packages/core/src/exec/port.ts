@@ -18,6 +18,8 @@ export interface ExecOptions {
   acceptNonZeroExit?: boolean;
   stdin?: string;
   signal?: AbortSignal;
+  /** Says this gh or glab renews no stored sign-in, so a cancel, the limit and quit may end it. */
+  mayBeEnded?: true;
   /** Called when the spawned process is observed to exit, including termination by signal. */
   onExit?: () => void;
   /**

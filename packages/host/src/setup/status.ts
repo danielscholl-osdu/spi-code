@@ -23,7 +23,11 @@ const GLAB_STRAY_TOKENS = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"]
 /** Environment for glab calls: stray tokens blanked, and `token` set only when given. */
 export function glabEnv(token?: string): Record<string, string> {
   const env = Object.fromEntries(GLAB_STRAY_TOKENS.map((name) => [name, ""]));
-  if (token !== undefined) env.GITLAB_TOKEN = token;
+  if (token !== undefined) {
+    env.GITLAB_TOKEN = token;
+    // With an inherited "true", glab would pair the token with the stored refresh token and renew that.
+    env.GLAB_IS_OAUTH2 = "";
+  }
   return env;
 }
 
@@ -105,6 +109,7 @@ export interface GlabScopeOptions {
 export async function glabScopes(exec: Exec, options: GlabScopeOptions = {}): Promise<GlabScopes> {
   const check = await new Glab(exec).scopes({
     env: glabEnv(options.token),
+    ...(options.token === undefined ? {} : { mayBeEnded: true }),
     ...(options.signal ? { signal: options.signal } : {}),
   });
   if (check.state === "accepted") return { ok: true, scopes: check.scopes ?? [] };

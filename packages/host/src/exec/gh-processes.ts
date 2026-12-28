@@ -99,7 +99,7 @@ export async function admitTool(
   args: readonly string[],
   timeoutMs: number,
   signal?: AbortSignal,
-  env: NodeJS.ProcessEnv = {},
+  mayBeEnded = false,
 ): Promise<GhStart> {
   const ended = { leave: false, timeoutMs, env: {}, options: {} };
   const found = /^(gh|glab)(\.exe)?$/i.exec(basename(command))?.[1]?.toLowerCase();
@@ -107,9 +107,7 @@ export async function admitTool(
   const tool = found as Tool;
   const name = args[0]?.startsWith("-") ? args[0] : args.slice(0, 2).join(" ");
   if (NO_CREDENTIAL.has(name)) return { ...ended, spawn: (start) => start() };
-  // A token from the environment is used as it is: glab then renews no stored sign-in.
-  const typed = tool === "glab" && !!env.GITLAB_TOKEN;
-  if (typed || TOOLS[tool].mayBeEnded.has(name))
+  if (mayBeEnded || TOOLS[tool].mayBeEnded.has(name))
     return { ...ended, spawn: (start) => reported(start(), true) };
   const asked = performance.now();
   const queued = TOOLS[tool].running >= GH_LIMIT;
