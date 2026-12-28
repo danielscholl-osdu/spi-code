@@ -21,11 +21,11 @@ export function inFlightReadFresh(
   );
 }
 
-/** Whether any of these reads is at most two sweeps old at `now`; one dated ahead of it proves nothing. */
-export const readLately = (now: Date, ...reads: (string | null | undefined)[]): boolean => reads.some((at) => {
-  const age = now.getTime() - Date.parse(at ?? "");
+/** Whether the newest of these reads is at most two sweeps old at `now`; one dated ahead of it proves nothing. */
+export function readLately(now: Date, ...reads: (string | null | undefined)[]): boolean {
+  const age = now.getTime() - Math.max(...reads.map((at) => Date.parse(at ?? "")).filter(Number.isFinite));
   return age >= 0 && age <= 2 * SWEEP_MS;
-});
+}
 
 /**
  * Whether a fork's main runs were read lately enough to call its merge settled: the last sweep to read them did not
