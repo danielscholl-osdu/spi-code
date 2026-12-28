@@ -517,7 +517,7 @@ describe("thread rollout boards", () => {
     const fix = "c".repeat(40);
     history.rows.unshift({
       ...required(history.rows[0]),
-      mergedAt: captured.sweptAt,
+      mergedAt: now.toISOString(),
       mergeSha: fix,
     });
     history.total = history.rows.length;

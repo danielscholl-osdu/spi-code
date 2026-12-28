@@ -134,6 +134,8 @@ export interface RolloutFork {
     prsRead: boolean;
     // The open list was read whole, whatever else of the repository was cut.
     openRead?: boolean;
+    // The repository's read succeeded, cut or not.
+    repoRead?: boolean;
     pr?: PrFact;
     autoMerge?: boolean;
     nextSync?: NextSyncState;
@@ -459,6 +461,8 @@ export function buildRollout(input: {
     autoMerge: (pr: PrFact) => boolean | undefined;
     // Whether the repository's read, which holds main's marker, succeeded, cut or not.
     repoRead: (repo: string) => boolean;
+    // Whether its open list would show a template pull request as one.
+    openRead: (repo: string) => boolean;
     // Whether its past PRs, read in one answer with main's marker, were read in the last ten minutes.
     pastRecent: (repo: string) => boolean;
   };
@@ -776,7 +780,9 @@ export function buildRollout(input: {
             input.phaseEvidence.repoRead(row.repo),
           ) === undefined ? undefined : row.marker,
           prsRead: input.prsRead?.[row.repo] === true && !row.prsIncomplete,
-          openRead: input.phaseEvidence.repoRead(row.repo) && !row.prsIncomplete,
+          openRead: input.phaseEvidence.repoRead(row.repo) && !row.prsIncomplete &&
+            (!!row.pr || input.phaseEvidence.openRead(row.repo)),
+          repoRead: input.phaseEvidence.repoRead(row.repo),
           pr: row.pr,
           autoMerge: row.pr && input.phaseEvidence.autoMerge(row.pr),
           nextSync: prediction?.state ?? (t.nextSyncProjection ? "unknown" : undefined),

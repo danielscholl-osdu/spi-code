@@ -177,7 +177,7 @@ function stopWords(stop: PhasePlan["stops"][number]) {
     case "local-refusal":
       return stop.reason;
     case "step-limit":
-      if (stop.id.includes(":read:reverted:")) return `${service}'s template change was reverted`;
+      if (stop.step === "reverted") return `${service}'s template change was reverted`;
       if (stop.step === "read") return `${service} could not be read before its limit`;
       if (stop.step === "binding") return `${service} could not confirm its send before its limit`;
       if (stop.id.includes(":sync:scheduled:"))
@@ -272,7 +272,7 @@ export class PhaseRunner {
 
   private async waitLength(repo: string, step: PhaseWait["step"]) {
     const minute = 60_000;
-    if (step === "read") return 60 * minute;
+    if (step === "read" || step === "reverted") return 60 * minute;
     const signal = AbortSignal.any([this.signal, AbortSignal.timeout(15_000)]);
     try {
       const history = await readPhaseRunDurations(
