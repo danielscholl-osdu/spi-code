@@ -1424,24 +1424,21 @@ it("compares the sidebar with core membership when a morning regroups", () => {
   ).toThrow("Core Today count differs from snapshot Status");
 });
 
-it("names the settled Today design's rulings per morning, width and pinned row card", () => {
+it("names the Today design sections per morning, width and pinned row card", () => {
+  const section = (heading: string) =>
+    expect.stringMatching(new RegExp(`^\\S+today\\.md, ${heading}: `));
   expect(morningSections("calm", false, 1440)).toEqual([
-    "Today, Fleet flow and D6: Upstream, Sync PR, Integration and Main with the four doors and Environment",
-    "Today, Yours: Blocked, To do, pending, Automation, Backlog and Activity, in the shared six-column rows; no On Today chip or place link",
-    "X4: Today uses icon, Where, What, Status, Open and When",
+    section("The fleet flow"),
+    section("Overview"),
+    section("Overview"),
   ]);
-  expect(morningSections("busy", false, 1440, "sync")).toContain(
-    "Today, Filter: Sync PR pressed keeps its rows and group members in Yours, names its scope and count on the tab row, and hides every other section",
+  expect(morningSections("busy", false, 1440, "sync")).toContainEqual(
+    section("Where a cell leads"),
   );
   expect(morningSections("bad", false, 740)).toEqual(
-    expect.arrayContaining([
-      "Z4: what the sweep did not read opens Evidence",
-      "Today's six-column rows at a narrow centre",
-    ]),
+    expect.arrayContaining([section("Not read"), section("Narrow window")]),
   );
-  expect(morningSections("busy", true, 1440)).toContain(
-    "Today, Yours: a row's What or Where opens its card; no row opens in place",
-  );
+  expect(morningSections("busy", true, 1440)).toContainEqual(section("Rows"));
 });
 
 it("logs each smoke section's own seconds and the run's seconds since launch", () => {

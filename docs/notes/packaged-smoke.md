@@ -124,7 +124,7 @@ Today is also captured on the calm, busy and bad mornings (`snapshot-calm.json`,
 `--smoke-views-<morning>-fixture` flag) at 1440 and 740 px in both appearances, and
 with Detail open at 1440 px. Each image holds Today's whole pane: the pane is captured
 strip by strip as it scrolls and joined, and each shot records its blocks' positions
-in the image, the decision.md sections it answers to, and, on the bad morning, the
+in the image, the design/spi-code-today.md sections it answers to, and, on the bad morning, the
 not-read chip's title.
 Missing shots, images smaller than 640 x 400 or 1024 PNG bytes, or images
 with 99.5% of pixels in one 4-bit-per-channel RGB bucket fail the smoke.

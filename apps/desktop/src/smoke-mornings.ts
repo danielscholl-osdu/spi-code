@@ -187,15 +187,15 @@ export const MORNING_SURFACES = [
 export type MorningSurface = (typeof MORNING_SURFACES)[number];
 
 const DESIGN = {
-  flow: "Today, Fleet flow and D6: Upstream, Sync PR, Integration and Main with the four doors and Environment",
+  flow: "design/spi-code-today.md, The fleet flow: Upstream, Sync PR, Integration and Main with the doors and Environment",
   yours:
-    "Today, Yours: Blocked, To do, pending, Automation, Backlog and Activity, in the shared six-column rows; no On Today chip or place link",
-  rows: "X4: Today uses icon, Where, What, Status, Open and When",
+    "design/spi-code-today.md, Overview: Blocked, To do, pending, Automation, Backlog and Activity in one six-column table",
+  rows: "design/spi-code-today.md, Overview: icon, Where, What, Status, Open and When",
   filter:
-    "Today, Filter: Sync PR pressed keeps its rows and group members in Yours, names its scope and count on the tab row, and hides every other section",
-  bad: "Z4: what the sweep did not read opens Evidence",
-  narrow: "Today's six-column rows at a narrow centre",
-  open: "Today, Yours: a row's What or Where opens its card; no row opens in place",
+    "design/spi-code-today.md, Where a cell leads: Sync PR pressed keeps only its members, names its scope beside Show all, and hides pending, Automation, Backlog and Activity",
+  bad: "design/spi-code-today.md, Not read: what the sweep did not read opens Evidence",
+  narrow: "design/spi-code-today.md, Narrow window: two-line rows at a narrow centre",
+  open: "design/spi-code-today.md, Rows: a click on a row's What or Where pins its card; no row opens in place",
 } as const;
 
 /** The design/spi-code-today.md rules a reviewer checks this capture against. */
