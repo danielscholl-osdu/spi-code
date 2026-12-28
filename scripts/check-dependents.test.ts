@@ -261,7 +261,7 @@ it("runs whole the projects whose tests read a changed design page, and no other
 });
 
 it("runs nothing whole for a design page no test reads", () => {
-  expect(wholeFor(["design/spi-code-unread.md"])).toEqual([]);
+  expect(wholeFor(["design/spi-code-window.md"])).toEqual([]);
 });
 
 it("leaves to the import-following run every project that does not run whole", () => {

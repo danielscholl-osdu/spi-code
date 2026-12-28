@@ -291,7 +291,7 @@ function queuedStates(stage: Stage, now: number): Record<string, Stage> {
   };
 }
 
-/** The recorded sweep's place whole and as it was read, and Queued in each state its mock draws. */
+/** The recorded sweep's place whole and as it was read, and Queued in each of its states. */
 function scenes(recorded: UpstreamPlace, now: number): Readonly<Record<string, UpstreamPlace>> {
   const clean = read(recorded);
   const queued = Object.entries(queuedStates(clean.stages.queued, now)).map(

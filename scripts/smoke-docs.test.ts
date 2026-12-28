@@ -305,6 +305,7 @@ it("gates every docs or design input read by workspace code and scripts", () => 
       ":!scripts/smoke-docs.mjs",
       ":!scripts/smoke-docs.test.ts",
       ":!scripts/release-preflight.test.ts",
+      ":!scripts/check-dependents.test.ts",
     ],
     { cwd: root, encoding: "utf8" },
   )

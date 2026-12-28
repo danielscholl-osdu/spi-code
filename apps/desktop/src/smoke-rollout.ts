@@ -14,7 +14,7 @@ import type { BrowserWindow } from "electron";
 type State = Pick<TemplateProjection, "status" | "head" | "nextSync" | "timeline" | "todo">;
 type States = { anchor: string; states: Record<string, State> };
 
-/** Each capture, and the state of the Rethink board it compares with. */
+/** Each capture, and the template state it draws. */
 const STATES = [
   ["today", "Today (live)"],
   ["after", "After #114 merges"],
@@ -37,7 +37,7 @@ function shifted<T>(value: T, by: number): T {
   return value;
 }
 
-/** The 6 Nov snapshot with one of the mock's states as core's projection. */
+/** The 6 Nov snapshot with one of the template states as core's projection. */
 function inState(snapshot: ViewSnapshot, state: State, cursor: number) {
   const body = structuredClone(snapshot);
   body.cursor = cursor;
@@ -70,7 +70,7 @@ const reachEnd = (selector: string) =>
 const html = (text: string) => text.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
 
 /**
- * The Template tab in each of the Rethink board's five states and from a snapshot older than the
+ * The Template tab in each of five template states and from a snapshot older than the
  * timeline, on the packaged smoke's schema-valid base: the top of the tab, then for Today its lower
  * part and a fork group's hover, for 1 commit after 2.1.0 its group row opened, and for Something
  * broke the forks not read.
@@ -102,7 +102,7 @@ export async function captureRollout(
   );
   try {
     await js('location.hash = "#today/template"');
-    for (const [name, mock] of STATES) {
+    for (const [name, label] of STATES) {
       const state = shifted(states.states[name], by);
       assert(state?.timeline && state.todo && state.head && state.status, `${name} is whole`);
       const { timeline, todo, head, status } = state;
@@ -156,8 +156,8 @@ export async function captureRollout(
       );
       await shot(
         `template-${name}-1440-${appearance}.png`,
-        `Template, ${mock}`,
-        `<h2>${html(mock)}</h2><p>Compare with the Rethink board's state ${html(mock)}.</p>`,
+        `Template, ${label}`,
+        `<h2>${html(label)}</h2><p>Compare with design/spi-code-template.md.</p>`,
       );
       if (name === "today") {
         await rendered(reachEnd(".template-own"));
@@ -228,7 +228,7 @@ export async function captureRollout(
     );
     writeFileSync(
       join(output, `template-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Template, ${appearance}</title><style>img{max-width:100%;display:block;margin:8px 0 24px}</style><p>Each capture beside the Rethink board state it compares with (design/spi-code-template.md T19 to T24).</p>${shots.join("")}`,
+      `<!doctype html><meta charset="utf-8"><title>Template, ${appearance}</title><style>img{max-width:100%;display:block;margin:8px 0 24px}</style><p>Each template state, to compare with design/spi-code-template.md.</p>${shots.join("")}`,
     );
   } finally {
     fixture({ ...snapshot, cursor: cursor + 1 });
