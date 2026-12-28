@@ -28,6 +28,24 @@ It runs on macOS on Apple silicon and on Windows x64. It uses the sign-ins you a
 
 ## Install
 
+One command installs the latest release. It checks the download against `SHA256SUMS` and the publisher's signature before it installs anything, needs no administrator rights, and opens SPI Code when it is done.
+
+On macOS, in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/danielscholl-osdu/spi-code/main/scripts/install.sh | bash
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/danielscholl-osdu/spi-code/main/scripts/install.ps1 | iex
+```
+
+Quit SPI Code before you run it again to reinstall. You can read [install.sh](./scripts/install.sh) and [install.ps1](./scripts/install.ps1) first, or install by hand.
+
+### Install by hand
+
 [Download the latest release](https://github.com/danielscholl-osdu/spi-code/releases/latest) and pick the file for your computer:
 
 | Platform | File | Notes |
@@ -37,13 +55,13 @@ It runs on macOS on Apple silicon and on Windows x64. It uses the sign-ins you a
 
 Every release also carries `SHA256SUMS`, the checksums of its files.
 
-### macOS
+#### macOS
 
 1. Download the `.dmg` file.
 2. Open it and drag SPI Code to Applications.
 3. Open SPI Code from Applications.
 
-### Windows
+#### Windows
 
 1. Download the `.exe` file.
 2. Run it. Until the signature builds a download reputation, SmartScreen may show "Windows protected your PC" with the publisher's name. Choose More info, then Run anyway.
@@ -64,7 +82,7 @@ SPI Code checks GitHub Releases while it runs and downloads a newer release in t
 
 ## Documentation
 
-- [Install SPI Code](./docs/install.md): download, first launch, Windows limits and updates
+- [Install SPI Code](./docs/install.md): the install command, downloading by hand, first launch, Windows limits and updates
 - [Product brief](./design/spi-code-product-brief.md): what SPI Code is, who it serves and the rules behind its design
 - [Product requirements](./design/spi-code-prd.md): the full requirements reference for builders; read the brief first
 - [Release process](./docs/release.md): the maintainer's runbook for cutting and publishing a release

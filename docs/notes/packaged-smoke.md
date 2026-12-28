@@ -234,3 +234,6 @@ Desktop proof records host messages the renderer echoes on `proof:message`, not 
 which the smoke's supervision replay (`assert.deepEqual(replayed, giveUp)`) must not see. In the
 window, the proof harness and a release document take host messages from `hostMessages`, after the
 shell has validated them once.
+
+The one-line installers (`scripts/install.sh`, `scripts/install.ps1`) read only `version:` from the latest release's `latest-mac.yml` or `latest.yml`, then build `SPI-Code-<version>-arm64.zip` or `-x64.exe` and look it up in that tag's `SHA256SUMS`. Renaming an artifact, dropping the ZIP or leaving a file out of `SHA256SUMS` breaks them for every new user. The package jobs install the published release this way after their smoke, so a release that breaks them turns CI red on the next push.
+Electron-builder's per-user NSIS install puts SPI Code under `%LOCALAPPDATA%\Programs\<sanitized package name>`, not the product name, so `install.ps1` finds the app through the HKCU Uninstall entry's `UninstallString` and checks its `DisplayVersion`.

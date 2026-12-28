@@ -6,7 +6,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const extensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".sh"]);
+const extensions = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".sh", ".ps1"]);
 const mitNotice = `Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

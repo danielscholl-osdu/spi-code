@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Copyright 2026, Daniel Scholl
+# SPDX-License-Identifier: MIT
+#
+# Installs the newest SPI Code release on a Mac with Apple silicon:
+#   curl -fsSL https://raw.githubusercontent.com/danielscholl-osdu/spi-code/main/scripts/install.sh | bash
+# Set SPI_CODE_NO_OPEN=1 to install without opening the app.
+
+set -euo pipefail
+
+repo="danielscholl-osdu/spi-code"
+team="UPFKZ3V7LY"
+bundle_id="com.danielscholl.spicode"
+app="SPI Code.app"
+work=""
+
+fail() {
+  printf 'SPI Code install: %s\n' "$1" >&2
+  exit 1
+}
+
+say() {
+  printf '%s\n' "$1"
+}
+
+fetch() {
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$2" "$1"
+}
+
+main() {
+  [[ $(uname -s) == Darwin ]] || fail "this script is for macOS. On Windows, run install.ps1."
+  [[ $(uname -m) == arm64 ]] || fail "SPI Code needs a Mac with Apple silicon."
+  if pgrep -xq "SPI Code"; then
+    fail "SPI Code is running. Quit it, then run this again."
+  fi
+
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+
+  fetch "https://github.com/$repo/releases/latest/download/latest-mac.yml" "$work/latest-mac.yml" ||
+    fail "could not read the latest release from GitHub."
+  local version
+  version=$(sed -n 's/^version: *//p' "$work/latest-mac.yml" | head -n 1 | tr -d "\"' \r")
+  [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "the latest release names no version."
+
+  local zip="SPI-Code-$version-arm64.zip"
+  local base="https://github.com/$repo/releases/download/v$version"
+  say "Downloading SPI Code $version"
+  fetch "$base/SHA256SUMS" "$work/SHA256SUMS" || fail "could not download SHA256SUMS for $version."
+  fetch "$base/$zip" "$work/$zip" || fail "could not download $zip."
+
+  local expected actual
+  expected=$(awk -v file="$zip" '$2 == file { print $1 }' "$work/SHA256SUMS")
+  actual=$(shasum -a 256 "$work/$zip" | awk '{ print $1 }')
+  [[ -n $expected && $actual == "$expected" ]] || fail "$zip does not match SHA256SUMS. Nothing was installed."
+
+  mkdir "$work/app"
+  ditto -x -k "$work/$zip" "$work/app" || fail "could not unpack $zip."
+  local unpacked="$work/app/$app"
+  [[ -d $unpacked ]] || fail "$zip holds no $app."
+
+  codesign --verify --deep --strict "$unpacked" 2>/dev/null ||
+    fail "$app has a broken signature. Nothing was installed."
+  local details
+  details=$(codesign -dv "$unpacked" 2>&1)
+  if ! grep -qx "TeamIdentifier=$team" <<<"$details" || ! grep -qx "Identifier=$bundle_id" <<<"$details"; then
+    fail "$app is not signed by SPI Code's developer. Nothing was installed."
+  fi
+  spctl --assess --type execute "$unpacked" 2>/dev/null ||
+    fail "Gatekeeper refuses $app. Nothing was installed."
+
+  local dest="/Applications"
+  if [[ ! -w $dest ]]; then
+    dest="$HOME/Applications"
+    mkdir -p "$dest"
+  fi
+  local staged="$dest/.$app.installing"
+  rm -rf "$staged"
+  ditto "$unpacked" "$staged" || fail "could not copy SPI Code into $dest."
+  rm -rf "${dest:?}/$app" || fail "could not replace $dest/$app."
+  mv "$staged" "$dest/$app" || fail "could not move SPI Code into $dest."
+
+  say "Installed SPI Code $version in $dest"
+  if [[ ${SPI_CODE_NO_OPEN:-} != 1 ]]; then
+    open "$dest/$app"
+  fi
+}
+
+main "$@"

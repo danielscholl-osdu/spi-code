@@ -115,6 +115,22 @@ jobs:
           ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
           SPI_CODE_VERSION: ${{ inputs.version }}
         run: pnpm run package:${{ matrix.package }}
+      - name: Install the published release with the install script
+        if: env.SPI_SMOKE_SOURCE == '' && matrix.package == 'mac'
+        env:
+          SPI_CODE_NO_OPEN: "1"
+        run: |
+          bash scripts/install.sh
+          expected=$(curl -fsSL https://github.com/danielscholl-osdu/spi-code/releases/latest/download/latest-mac.yml | sed -n 's/^version: *//p')
+          installed=$(defaults read "/Applications/SPI Code.app/Contents/Info" CFBundleShortVersionString)
+          echo "latest: $expected, installed: $installed"
+          [[ -n $expected && $installed == "$expected" ]]
+      - name: Install the published release with the install script
+        if: env.SPI_SMOKE_SOURCE == '' && matrix.package == 'win'
+        shell: powershell
+        env:
+          SPI_CODE_NO_OPEN: "1"
+        run: Get-Content -Raw scripts/install.ps1 | Invoke-Expression
       - name: Upload packages
         if: env.SPI_SMOKE_SOURCE == '' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

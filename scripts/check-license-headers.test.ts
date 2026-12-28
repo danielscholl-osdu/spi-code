@@ -81,11 +81,13 @@ describe("license headers", () => {
     writeFileSync(join(directory, "missing.tsx"), "export {};\n");
     writeFileSync(join(directory, "missing.mjs"), "export {};\n");
     writeFileSync(join(directory, "missing.sh"), "echo ok\n");
+    writeFileSync(join(directory, "missing.ps1"), "Write-Host ok\n");
     writeFileSync(join(directory, "script"), "#!/usr/bin/env bash\necho ok\n");
     mkdirSync(join(directory, "nested"));
     writeFileSync(join(directory, "nested", "missing.ts"), "export {};\n");
     expect(checkLicenseHeaders(directory)).toEqual([
       "missing.mjs",
+      "missing.ps1",
       "missing.sh",
       "missing.tsx",
       "nested/missing.ts",
@@ -99,6 +101,7 @@ describe("license headers", () => {
     writeFileSync(join(directory, "missing.tsx"), `${header}export {};\n`);
     writeFileSync(join(directory, "missing.mjs"), `${header}export {};\n`);
     writeFileSync(join(directory, "missing.sh"), `${shellHeader}echo ok\n`);
+    writeFileSync(join(directory, "missing.ps1"), `${shellHeader}Write-Host ok\n`);
     writeFileSync(join(directory, "script"), `#!/usr/bin/env bash\n${shellHeader}echo ok\n`);
     writeFileSync(join(directory, "nested", "missing.ts"), `${header}export {};\n`);
     expect(checkLicenseHeaders(directory)).toEqual([]);
