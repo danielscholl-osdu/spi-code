@@ -1817,6 +1817,20 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       expect(read.completeness.kind).toBe("cut");
       expect(f.github.repos[legal]?.prs.map(({ number }) => number)).toEqual([116, 115]);
     };
+    /** A reverted merge with a new, green template pull request on the commit, first of `pulls` open ones. */
+    const reopened = async (f: Fixture, total: number, pulls = 1) => {
+      revert(f, catalog);
+      const again = { number: 118, url: `https://github.com/${catalog}/pull/118` };
+      const over = { ...again, headRefName: "template-sync/again", headRefOid: other };
+      const others = Array.from({ length: Math.min(pulls, 40) - 1 }, (_, i) =>
+        openPull({ number: 7_000 + i }),
+      );
+      const read = await readRepository(f, catalog, {
+        pullRequests: { totalCount: pulls, nodes: [templatePull(f, over, 1), ...others] },
+        issues: { totalCount: total, nodes: issues },
+      });
+      expect(read.completeness.kind).toBe(total > 50 || pulls > 40 ? "cut" : "complete");
+    };
     const settling = (f: Fixture) => {
       required(past(f).rows[0]).mergedAt = new Date(minutes(3)).toISOString();
     };
@@ -1835,6 +1849,7 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       line: string;
       group: string;
       row?: string;
+      open?: number;
     };
     it.each<[string, State]>([
       [
@@ -2014,6 +2029,39 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
         },
       ],
       [
+        "a reverted fork with a new pull request on the commit and 50 open issues",
+        {
+          change: (f) => reopened(f, 50),
+          sends: ["legal"],
+          count: three,
+          line: "the next read decides.",
+          group: "Not read",
+          open: 14,
+        },
+      ],
+      [
+        "a reverted fork with a new pull request on the commit and 51 open issues",
+        {
+          change: (f) => reopened(f, 51),
+          sends: ["legal"],
+          count: three,
+          line: "the next read decides.",
+          group: "Not read",
+          open: 14,
+        },
+      ],
+      [
+        "a reverted fork with a new pull request on the commit, first of 41 open",
+        {
+          change: (f) => reopened(f, 0, 41),
+          sends: ["legal"],
+          count: three,
+          line: "the next read decides.",
+          group: "Not read",
+          open: 14,
+        },
+      ],
+      [
         "one fork settling whose own marker was not read",
         {
           change: (f) => {
@@ -2096,6 +2144,7 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
           const { counts } = await rolloutStatus(h);
           if (state.count === "not read") expect(counts).toBeUndefined();
           else expect(counts).toMatchObject(state.count);
+          if (state.open) expect(counts).toMatchObject({ open: state.open });
           expect(plan?.finished).toBe(false);
         } finally {
           await h.close();

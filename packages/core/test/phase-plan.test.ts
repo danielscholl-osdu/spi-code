@@ -1517,6 +1517,48 @@ describe("E: green, counts and transitions", () => {
     expect(sends(value)).toEqual(["a"]);
   });
 
+  test("a new pull request on the commit puts a reverted fork back, whatever else of the fork was cut", () => {
+    const whole = { prsRead: true, openRead: true, repoRead: true };
+    for (const [pull, back] of [
+      [pr("a", { number: 40 }), true],
+      [pr("a", { number: 40, headMarker: newer.sha }), false],
+    ] as const)
+      for (const later of [false, true])
+        for (const read of [whole, { ...whole, prsRead: false }]) {
+          if (!later && !back) continue;
+          const forks = [firstGreen(), merged("a", undefined, "older"), mergeFork("b")];
+          const value = input(forks, "merge", ["b"]);
+          patchFork(value, "a", { nextSync: "stage", pr: pull, ...read });
+          if (later) {
+            value.model.target = { ...value.model.target, ...newer };
+            value.phase.newer = "finish-first";
+          }
+          const plan = planRolloutPhase(value);
+          expect(plan).toMatchObject({
+            reverted: back ? [] : ["a"],
+            holds: back ? [] : [{ service: "a", why: "reverted" }],
+            counts: { open: back ? 2 : 1 },
+            finished: false,
+          });
+          expect(plan.counts.taking + plan.kept.length).toBe(3);
+          expect(plan.send.map(({ service }) => service)).toEqual(back ? ["b"] : []);
+        }
+  });
+
+  test("a reverted fork's new pull request is not merged while its pull requests were cut", () => {
+    const forks = [firstGreen(), merged("a", undefined, "older")];
+    const value = input(forks, "merge", ["a"]);
+    value.phase.targets = [{ ...mergeTarget("a"), number: 40 }];
+    const whole = { nextSync: "stage", pr: pr("a", { number: 40 }), repoRead: true } as const;
+    patchFork(value, "a", { ...whole, openRead: true });
+    expect(sends(value)).toEqual(["a"]);
+    for (const openRead of [true, false]) {
+      patchFork(value, "a", { prsRead: false, openRead });
+      expect(planRolloutPhase(value)).toMatchObject({ send: [], holds: [], finished: false });
+      expect(reason(value, "a")).toEqual({ code: "not-read", fact: "prs" });
+    }
+  });
+
   test("a merge that carried an older template commit is not a revert", () => {
     const value = input([firstGreen(), mergedOlder("a"), mergeFork("b")], "merge", ["b"]);
     patchFork(value, "a", { nextSync: "stage" });
@@ -1653,8 +1695,9 @@ describe("E: green, counts and transitions", () => {
 
   test("a fork not read stays in the total by its marker or its open pull request", () => {
     const past = { past: undefined };
-    const kept = (held: RolloutFork, lost: Partial<ForkEvidence>) => {
+    const kept = (held: RolloutFork, lost: Partial<ForkEvidence>, later = false) => {
       const value = input([firstGreen(), held, mergeFork("b")], "merge", ["b"]);
+      if (later) value.model.target = { ...value.model.target, ...newer };
       patchFork(value, "a", { repoRead: true, ...lost });
       const plan = planRolloutPhase(value);
       expect(plan.unread).toEqual(["a"]);
@@ -1667,6 +1710,10 @@ describe("E: green, counts and transitions", () => {
     expect(kept(mergeFork("a"), { ...cut, repoRead: false })).toEqual([]);
     expect(kept(merged("a"), { mainMarker: undefined })).toEqual([]);
     expect(kept(fork("a", { pr: pr("a", { headMarker: "older" }) }), past)).toEqual([]);
+    for (const lost of [past, { prsRead: false }]) {
+      expect(kept(mergeFork("a"), lost, true)).toEqual(["a"]);
+      expect(kept(mergeFork("a", { headMarker: newer.sha }), lost, true)).toEqual([]);
+    }
   });
 
   test("a fork whose open pull requests were cut is charged a lane, and reaches the read limit when that is the last", () => {
