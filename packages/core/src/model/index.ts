@@ -7,7 +7,7 @@ export { DEFERRED_READ } from "../upstream/source-read.js";
 
 import { isStoppedFork } from "@spi-code/contracts";
 import { mainRepairRead } from "../collect/main-repair.js";
-import { LANE_DEPLOYMENT_PAGE, type ServiceDef, TEMPLATE_REPO } from "../config.js";
+import { LANE_DEPLOYMENT_PAGE, type ServiceDef, SWEEP_MS, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { DeploymentFact, DeploymentRead, Facts } from "../facts.js";
 import { toolchainCampaigns } from "./campaigns.js";
@@ -274,6 +274,10 @@ export function buildModel(
               ? proof.autoMerge
               : undefined;
           },
+          repoRead: (repo) => inFlightReadFresh("github", repo, facts, opts.reads) &&
+            templateMarkerRead(opts.reads?.github, repo, "read", true, false),
+          pastRecent: (repo) => !opts.reads ||
+            now.getTime() - Date.parse(history[repo]?.at ?? "") <= 2 * SWEEP_MS,
         }
       : undefined,
     prsRead: Object.fromEntries(

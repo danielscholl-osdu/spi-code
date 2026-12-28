@@ -107,6 +107,7 @@ function stopWords(stop: PhaseStop): string {
     case "pr-failed":
       return `${stop.service} checks failed`;
     case "step-limit":
+      if (stop.id.includes(":read:reverted:")) return `${stop.service} reverted`;
       return `${stop.service} ${stop.step === "main" ? "CI on main" : stop.step} past its limit`;
     case "send-unknown":
       return "1 send not confirmed";
@@ -399,6 +400,32 @@ function inFlight(input: PhaseViewInput, plan: PhasePlan) {
   };
 }
 
+const HOLDS: Readonly<Record<PhasePlan["holds"][number]["why"], string>> = {
+  marker: "its template marker was not read",
+  history: "its merge history was not read",
+  main: "its CI on main was not read",
+  reverted: "its template change was reverted",
+};
+
+function holdWords(input: PhaseViewInput, { service, why }: PhasePlan["holds"][number]) {
+  const main = input.forks.find((f) => f.service === service)?.phaseEvidence?.latestSettlement;
+  return main?.state === "held" && why === "main" && main.reason === "expected main run absent"
+    ? "CI on main has not started"
+    : HOLDS[why];
+}
+
+/** Several held forks in one phrase, those not read apart from those reverted. */
+function heldWords(holds: PhasePlan["holds"]) {
+  const phrase = (reverted: boolean) => {
+    const names = holds.flatMap((h) => ((h.why === "reverted") === reverted ? [h.service] : []));
+    if (!names.length) return;
+    const forks =
+      names.length > 3 ? names.length : names.join(", ").replace(/, ([^,]+)$/u, " and $1");
+    return `${forks} ${reverted ? "reverted" : "not read"}`;
+  };
+  return [phrase(false), phrase(true)].filter(Boolean).join(" · ");
+}
+
 /** Reasons a named fork waits that clear once the forks in flight settle. */
 const QUEUED: ReadonlySet<PhaseReason["code"]> = new Set([
   "batch",
@@ -575,9 +602,13 @@ function status(
       ["pause", "end"],
     );
   const { all, read, filtered } = inFlight(input, plan);
+  const rest = all - read;
+  const [hold] = plan.holds;
+  const one = rest === 1 && hold;
   const waits =
-    all - read &&
-    `waiting on ${read || filtered.length ? `${all - read} more` : plural(all, "fork")}`;
+    rest &&
+    `waiting on ${one ? hold.service : read || filtered.length ? `${rest} more` : plural(all, "fork")}`;
+  const why = one ? holdWords(input, hold) : heldWords(plan.holds);
   const settling = filtered.length
     ? filtered.length === 1
       ? `waiting for ${filtered[0]}'s merge to settle · CI on main does not run for this change`
@@ -590,6 +621,7 @@ function status(
           settling,
           read && `${read} in CI on main`,
           waits,
+          why,
           read && next && "merges the next when they pass",
         ]
       : [read && `${read} syncing or in checks`, waits, "sends the next when they pass"];

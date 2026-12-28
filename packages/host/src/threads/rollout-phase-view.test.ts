@@ -11,6 +11,7 @@ import {
   RecordingExec,
   type RolloutFork,
   TEMPLATE_REPO,
+  type TemplateSyncEvidence,
 } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
@@ -23,11 +24,13 @@ import {
   merged77e,
   mergedWithoutRun,
   noMainRun,
+  older,
   pollTemplate,
   putOffRuns,
   readAt,
   readContext,
   readMain,
+  readRepository,
   readScope,
   required,
   rollout77e,
@@ -80,6 +83,7 @@ const plan = (over: Partial<PhasePlan> = {}): PhasePlan => {
 const base = (over: Partial<PhasePlan>): PhasePlan => ({
   send: [],
   waiting: [],
+  holds: [],
   waits: [],
   finishable: false,
   word: "delivering",
@@ -1193,6 +1197,61 @@ describe("the rollout thread's phase, line by line", () => {
     );
   });
 
+  it.each<[string, PhasePlan["holds"], string[], string]>([
+    [
+      "two forks not read",
+      [
+        { service: "crs-catalog", why: "marker" },
+        { service: "legal", why: "history" },
+      ],
+      ["crs-catalog", "legal"],
+      "waiting on 2 forks · crs-catalog and legal not read.",
+    ],
+    [
+      "one not read and one reverted",
+      [
+        { service: "crs-catalog", why: "main" },
+        { service: "legal", why: "reverted" },
+      ],
+      ["crs-catalog", "legal"],
+      "waiting on 2 forks · crs-catalog not read · legal reverted.",
+    ],
+    [
+      "four not read",
+      ["a", "b", "c", "d"].map((service) => ({ service, why: "history" as const })),
+      ["a", "b", "c", "d"],
+      "waiting on 4 forks · 4 not read.",
+    ],
+    [
+      "one not read beside one still settling",
+      [{ service: "legal", why: "marker" }],
+      ["crs-catalog", "legal"],
+      "waiting on 2 forks · legal not read.",
+    ],
+  ])("names what the merges wait for: %s", (_name, holds, mergeBatch, text) => {
+    const phase = { id: "p1", kind: "merge" as const, state: "active" as const };
+    const shown = rolloutPhaseView(
+      input({ phase, plan: plan({ word: "merging", holds, mergeBatch }) }),
+    );
+    expect(shown.status).toMatchObject({ word: "Working", text });
+  });
+
+  it("names a reverted fork whose wait ran out as reverted, not as unread", () => {
+    const stop = { ...t("legal"), step: "read" as const, at: SYNC, code: "step-limit" as const };
+    const shown = (id: string) =>
+      rolloutPhaseView(
+        input({
+          phase: { ...activePhase, kind: "merge" },
+          plan: plan({
+            word: "stopped",
+            gate: { code: "stopped", stops: [{ ...stop, id }] },
+          }),
+        }),
+      ).status?.text;
+    expect(shown("legal:read:reverted:1")).toBe("legal reverted · nothing more is sent.");
+    expect(shown("legal:read:fork:1")).toBe("legal read past its limit · nothing more is sent.");
+  });
+
   it("writes no dash or semicolon in any words it shows", () => {
     const shown = JSON.stringify(
       [
@@ -1248,7 +1307,10 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
         sent: true,
         pr: { number: 115, url: "https://github.com/Azure/osdu-spi-legal/pull/115" },
       });
-      expect(view.status).toMatchObject({ word: "Working", text: "waiting on 1 fork." });
+      expect(view.status).toMatchObject({
+        word: "Working",
+        text: "waiting on legal · its merge history was not read.",
+      });
     }));
 
   it("says legal's merge waits to settle with no CI run to pass", () =>
@@ -1495,6 +1557,214 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
         }
       }
     });
+
+    const issues = Array.from({ length: 50 }, (_, i) => ({
+      number: 6_000 + i,
+      title: "Sync blocked",
+      url: `https://github.com/${catalog}/issues/${6_000 + i}`,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    }));
+    const openPull = (over: object) => ({
+      number: 7_000,
+      title: "Bump a library",
+      url: `https://github.com/${catalog}/pull/7000`,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+      headRefName: "dependabot/maven/a",
+      baseRefName: "main",
+      headRefOid: other,
+      ...over,
+    });
+    const agedLists = (f: Fixture, repo: string, minutesAgo: number) => {
+      const at = new Date(minutes(minutesAgo)).toISOString();
+      const lists = required(f.github.lists?.[repo]);
+      const list = lists.pastPrs;
+      lists.pastPrs = { ...list, read: { ...list.read, observedAt: at } };
+    };
+    type Judged = [string, string | undefined, (f: Fixture, repo: string) => unknown];
+    it.each<Judged>([
+      [
+        "51 open issues, one more than the read takes",
+        undefined,
+        async (f, repo) => {
+          const read = await readRepository(f, repo, { issues: { totalCount: 51, nodes: issues } });
+          expect(read.completeness).toMatchObject({ kind: "cut", reason: "issues" });
+        },
+      ],
+      [
+        "six reviews on an open pull request",
+        undefined,
+        async (f, repo) => {
+          const latestReviews = { totalCount: 6, nodes: Array(5).fill({ state: "COMMENTED" }) };
+          const nodes = [openPull({ latestReviews })];
+          const read = await readRepository(f, repo, { pullRequests: { totalCount: 1, nodes } });
+          expect(read.completeness).toMatchObject({ kind: "cut", total: 6 });
+        },
+      ],
+      [
+        "41 open pull requests",
+        undefined,
+        async (f, repo) => {
+          const nodes = Array.from({ length: 40 }, (_, i) => openPull({ number: 7_000 + i }));
+          await readRepository(f, repo, { pullRequests: { totalCount: 41, nodes } });
+        },
+      ],
+      [
+        "a next sync read before the merge",
+        undefined,
+        (f, repo) => {
+          const from = required(f.github.repos[TEMPLATE_REPO]?.head).sha;
+          f.template.syncs = Object.fromEntries(
+            Object.values(f.github.repos).flatMap(({ repo: name, head, marker }) => {
+              if (!head || !marker) return [];
+              const forkHead = name === repo ? older : head.sha;
+              const sync: TemplateSyncEvidence = {
+                head: from,
+                forkHead,
+                markerRead: true,
+                marker,
+                observedAt: readAt.toISOString(),
+                paths: [],
+                pathRead: "complete",
+                tracked: [],
+                treeRead: "complete",
+                codeowners: false,
+                notice: false,
+                dependabot: false,
+                dropped: [],
+              };
+              return [[name, sync]];
+            }),
+          );
+          const { rollout } = buildModel(f.facts, readAt, { reads: f.reads }, readContext);
+          expect(rollout?.forks.find((fork) => fork.repo === repo)?.stage).toBe("Not read");
+        },
+      ],
+      [
+        "main put back to the earlier template",
+        "its template change was reverted",
+        (f, repo) => {
+          required(f.github.repos[repo]).marker = older;
+        },
+      ],
+      [
+        "main's marker missing from GitHub's answer",
+        "its template marker was not read",
+        async (f, repo) => {
+          await readRepository(f, repo, { marker: { text: "" } });
+        },
+      ],
+      [
+        "past pull requests read ten and a half minutes ago",
+        "its merge history was not read",
+        (f, repo) => agedLists(f, repo, 10.5),
+      ],
+      [
+        "past pull requests read nine and a half minutes ago",
+        undefined,
+        (f, repo) => agedLists(f, repo, 9.5),
+      ],
+      [
+        "main's runs cut short",
+        "its CI on main was not read",
+        (f, repo) => readMain(f, repo, later(4), 40),
+      ],
+    ])("a merge by hand and one by this app, with %s: holds on %s", async (_name, why, change) => {
+      for (const app of [false, true])
+        for (const newer of [false, true]) {
+          const f = rollout77e();
+          approve(f, "legal");
+          if (app) approve(f, "dataset");
+          for (const { repo } of context.fleet.forks)
+            if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+          const h = rolloutHarness(f);
+          try {
+            const phaseId = h.startMerge();
+            const service = app ? "legal" : "crs-catalog";
+            const repo = `Azure/osdu-spi-${service}`;
+            if (app) {
+              h.merged(phaseId, service, minutes(31));
+              mergedWithoutRun(f, service, 30);
+            }
+            const swept = new Date(minutes(11)).toISOString();
+            f.facts.sweep = { at: swept, ms: 630_000, calls: 1, errors: 0 };
+            await change(f, repo);
+            if (newer) {
+              const files = [".github/template-workflows/build.yml"];
+              const sha = templateMoved(f, files, new Date(minutes(3)).toISOString());
+              const input = { threadId: h.threadId, phaseId, confirmation: "" as const };
+              h.store.operate("finish-first", input, "You", [], sha);
+            }
+            const row = required(h.board().rows.find((r) => r.repo === repo));
+            const { count, status } = h.view();
+            const all = app ? 5 : 4;
+            expect(row.group === "Done").toBe(!why);
+            expect(count).toMatchObject({ green: why ? all - 1 : all });
+            expect(h.sends(phaseId)).toEqual(why ? [] : [app ? "dataset" : "legal"]);
+            if (why) expect(status?.text).toBe(`waiting on ${service} · ${why}.`);
+            else expect(count).toEqual({ green: all, taking: 17, notRead: 0, noRun: all });
+          } finally {
+            await h.close();
+          }
+        }
+    });
+
+    it.each<[string, (f: Fixture, repo: string) => unknown, string[]]>([
+      ["four running", () => {}, ["legal"]],
+      [
+        "four running and a fork with 41 open pull requests",
+        async (f, repo) => {
+          const nodes = Array.from({ length: 40 }, (_, i) => openPull({ number: 7_000 + i }));
+          await readRepository(f, repo, { pullRequests: { totalCount: 41, nodes } });
+        },
+        [],
+      ],
+      [
+        "four running and a pull request with 81 checks",
+        async (f, repo) => {
+          const contexts = { totalCount: 81, nodes: [] };
+          const commits = { nodes: [{ commit: { statusCheckRollup: { contexts } } }] };
+          await readRepository(f, repo, {
+            pullRequests: { totalCount: 1, nodes: [openPull({ commits })] },
+          });
+        },
+        [],
+      ],
+    ])(
+      "with five lanes and %s, a send that deploys goes only on lanes it counted",
+      async (_name, change, sent) => {
+        const f = rollout77e();
+        approve(f, "legal");
+        const settled = ["partition", "entitlements", "crs-catalog", "crs-conversion", "legal"];
+        f.template.borrow = Object.fromEntries(
+          settled.flatMap((service) => {
+            const repo = `Azure/osdu-spi-${service}`;
+            const proof = f.template.borrow?.[repo];
+            return proof ? [[repo, proof]] : [];
+          }),
+        );
+        for (const service of ["schema", "file", "storage", "indexer"]) {
+          const checks = f.pullFor(`Azure/osdu-spi-${service}`).checks;
+          for (const check of checks)
+            if (check.workflow === "Validation") {
+              check.status = "IN_PROGRESS";
+              delete check.conclusion;
+            }
+        }
+        for (const { repo } of context.fleet.forks)
+          if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+        const h = rolloutHarness(f);
+        try {
+          const phaseId = h.startMerge();
+          await change(f, catalog);
+          expect(h.board().rows.find(({ repo }) => repo === catalog)?.group).toBe("Done");
+          expect(h.sends(phaseId)).toEqual(sent);
+        } finally {
+          await h.close();
+        }
+      },
+    );
 
     it.each([6, 8, 40])(
       "merges %i days old, past the end of a full run list, stay done on a proof as old",

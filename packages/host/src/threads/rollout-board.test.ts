@@ -1403,9 +1403,13 @@ describe("thread rollout boards", () => {
     recordMerge(f, catalog, mergeSha);
     recordMain(f, catalog, mergeSha, "in_progress");
     expect(f.row()).toMatchObject({ group: "Merged, verifying", review: undefined });
+    // The one-minute read renews the lists and writes no repository record.
     f.reads.github = f.reads.github.map((read) =>
       read.object === catalog ? { ...read, observedAt: old } : read,
     );
+    expect(f.row().group).toBe("Merged, verifying");
+    const lists = required(f.github.lists?.[catalog]);
+    lists.pastPrs = { ...lists.pastPrs, read: { ...lists.pastPrs.read, observedAt: old } };
     expectNotRead(f.row());
   });
 
@@ -1499,7 +1503,7 @@ describe("thread rollout boards", () => {
       ...list.read,
       completeness: { kind: "cut", reason: "pullRequests", read: 1, total: 2 },
     };
-    expect(row().group).toBe("Not read");
+    expect(row()).toMatchObject({ group: "Merged, verifying", pr: { number: expect.any(Number) } });
   });
 
   it("does not claim an unproved marker covers the target", () => {

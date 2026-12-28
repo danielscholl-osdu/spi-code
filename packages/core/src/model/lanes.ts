@@ -26,6 +26,8 @@ export interface LaneLoad {
   unread?: string;
   // Forks whose cascade runs now: no lane yet, but a green one opens a Sync to Main that borrows.
   claims?: LaneInFlight[];
+  // Forks that may hold a lane no read showed: their open pull requests or those checks were cut.
+  cut?: string[];
 }
 
 export function laneCap(context: CoreContext): Pick<LaneLoad, "cap" | "capFrom"> {
@@ -49,15 +51,18 @@ export function laneLoad(input: {
 }, context: CoreContext): LaneLoad {
   const inflight: LaneInFlight[] = [];
   const claims: LaneInFlight[] = [];
+  const cut: string[] = [];
   for (const fork of context.fleet.forks) {
     const runs = input.runs?.[fork.repo];
     const borrow = input.borrows?.[fork.repo];
+    const repo = input.repos[fork.repo];
     // fork_upstream builds core only and never borrows the environment.
-    const pending = (input.repos[fork.repo]?.prs ?? []).find(
+    const borrowing = (repo?.prs ?? []).filter(
       (pr) =>
-        pr.base !== "fork_upstream" &&
-        !(borrow?.pr === false && classifyPr(pr) === "template") &&
-        latestChecks(pr.checks).some((c) => c.workflow === VALIDATION && c.status !== "COMPLETED"),
+        pr.base !== "fork_upstream" && !(borrow?.pr === false && classifyPr(pr) === "template"),
+    );
+    const pending = borrowing.find((pr) =>
+      latestChecks(pr.checks).some((c) => c.workflow === VALIDATION && c.status !== "COMPLETED"),
     );
     const what = (runs?.template ?? []).some((r) => r.status !== "completed")
       ? "Sync Template running"
@@ -77,10 +82,16 @@ export function laneLoad(input: {
     if (what) inflight.push({ repo: fork.repo, service: fork.id, what });
     else if ((runs?.cascade ?? []).some((r) => r.status !== "completed")) {
       claims.push({ repo: fork.repo, service: fork.id, what: "cascade running" });
+    } else if (
+      repo?.prsUnread ||
+      (repo?.openPrs ?? 0) > (repo?.prs.length ?? 0) ||
+      borrowing.some((pr) => pr.checksCut)
+    ) {
+      cut.push(fork.id);
     }
   }
   const unread = !input.runs ? "fork workflow runs" : !input.prsRead ? "PR checks" : undefined;
-  return { ...laneCap(context), inflight, claims, ...(unread ? { unread } : {}) };
+  return { ...laneCap(context), inflight, claims, ...(cut.length ? { cut } : {}), ...(unread ? { unread } : {}) };
 }
 
 /** Why no lane is free for a press: they are full, or not read, which says nothing about room. */

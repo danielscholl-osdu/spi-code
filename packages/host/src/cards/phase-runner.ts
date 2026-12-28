@@ -29,6 +29,7 @@ import {
   currentPhasePlan,
   forkReadAfter,
   mergeFences,
+  mergeReadAfter,
   type PhaseEvidence,
   phaseCrons,
   singleDeliveries,
@@ -176,6 +177,7 @@ function stopWords(stop: PhasePlan["stops"][number]) {
     case "local-refusal":
       return stop.reason;
     case "step-limit":
+      if (stop.id.includes(":read:reverted:")) return `${service}'s template change was reverted`;
       if (stop.step === "read") return `${service} could not be read before its limit`;
       if (stop.step === "binding") return `${service} could not confirm its send before its limit`;
       if (stop.id.includes(":sync:scheduled:"))
@@ -349,7 +351,7 @@ export class PhaseRunner {
         const repo = intent.mergePr?.repo;
         return repo &&
           (state !== "applied" ||
-            !forkReadAfter(evidence, repo, intent.receipt?.sendEndedAt ?? intent.intentAt))
+            !mergeReadAfter(evidence, repo, intent.receipt?.sendEndedAt ?? intent.intentAt))
           ? [repo.toLowerCase()]
           : [];
       }),

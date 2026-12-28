@@ -1331,9 +1331,9 @@ describe("a template pull request merged by hand between sweeps", () => {
     ["not seen", [], "Verify", [], []],
     ["running", [validation("in_progress", null)], "Verify", [], []],
     ["red", [validation("completed", "failure")], "Not read", [], ["main-failed"]],
-    ["green", [validation("completed", "success")], "Not read", ["file"], []],
+    ["green", [validation("completed", "success")], "Not read", ["file", "search"], []],
   ])(
-    "holds the forks behind it while its main run is %s",
+    "judges the forks behind it by its main run when that is %s",
     async (_label, runs, stage, send, stops) => {
       const state = live();
       expect(planOf(state).send.map((target) => target.service)).toEqual(["file"]);
@@ -1342,7 +1342,9 @@ describe("a template pull request merged by hand between sweeps", () => {
       const plan = planOf(state);
       expect(plan.send.map((target) => target.service)).toEqual(send);
       expect(plan.stops.map(({ code }) => code)).toEqual(stops);
-      expect(plan.waiting.map(({ target }) => target.service)).toContain("search");
+      expect(plan.waiting.some(({ target }) => target.service === "search")).toBe(
+        !send.includes("search"),
+      );
     },
   );
 

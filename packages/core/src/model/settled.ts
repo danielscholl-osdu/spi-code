@@ -125,11 +125,12 @@ export function pastHistory(
   records: readonly ReadRecord[] | undefined,
   repo: string,
   legacy: readonly PastPrFact[] | undefined,
-): { rows: readonly PastPrFact[] | undefined; read: boolean } {
+): { rows: readonly PastPrFact[] | undefined; read: boolean; at?: string | undefined } {
   const list = github?.lists?.[repo]?.pastPrs;
-  if (!list) return { rows: legacy, read: pastPrsRead(records, repo) };
   const own = (records ?? []).filter((r) => r.source === "github" && r.object === repo);
+  if (!list) return { rows: legacy, read: pastPrsRead(records, repo), at: own[0]?.observedAt };
   return {
+    at: list.read.observedAt,
     rows: list.data?.rows,
     read:
       !!list.data &&

@@ -113,7 +113,7 @@ export function mergeFences(
         service: fork.service,
         covered:
           state === "applied" &&
-          forkReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
+          mergeReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
         inBatch: state === "applied" && id === phase.id && batch?.has(fork.service) === true,
       },
     ];
@@ -135,7 +135,7 @@ export function mergeFences(
         service: fork.service,
         covered:
           closedAs === "applied" &&
-          forkReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
+          mergeReadAfter(evidence, target.repo, intent.receipt?.sendEndedAt ?? intent.intentAt),
       },
     ];
   });
@@ -160,11 +160,16 @@ export function mergeFences(
   };
 }
 
+/** Whether main's marker, runs and past pull requests were read since a merge was sent, whatever else was cut. */
+export const mergeReadAfter = (evidence: PhaseEvidence, repo: string, sendEnded: number) =>
+  forkReadAfter(evidence, repo, sendEnded, -Infinity, "pastPrs");
+
 export function forkReadAfter(
   evidence: PhaseEvidence,
   repo: string,
   sendEnded: number,
   runEnded = -Infinity,
+  list: "pullRequests" | "pastPrs" = "pullRequests",
 ) {
   if (!evidence) return false;
   const { facts, reads } = evidence.source;
@@ -172,19 +177,19 @@ export function forkReadAfter(
     (read) => read.object === "fork-runs" && read.source.toLowerCase() === repo.toLowerCase(),
   )?.source;
   if (!key) return false;
-  const complete = (read: ReadRecord | undefined): read is ReadRecord =>
+  const complete = (read: ReadRecord | undefined, whole = true): read is ReadRecord =>
     !!read &&
     !read.inferred &&
     read.retainedFrom === undefined &&
     read.failure === undefined &&
-    read.completeness.kind === "complete";
-  const prs = facts.github.data?.lists?.[key]?.pullRequests.read;
+    (!whole || read.completeness.kind === "complete");
+  const prs = facts.github.data?.lists?.[key]?.[list]?.read;
   if (!complete(prs)) return false;
   // A scoped read omits dispatched runs, so only a full sweep after the send can show one.
   const start = Date.parse(facts.sweep?.at ?? "");
   const end = start + (facts.sweep?.ms ?? 0);
   const within = (read: Parameters<typeof complete>[0]) => {
-    if (!complete(read)) return false;
+    if (!complete(read, list === "pullRequests")) return false;
     const observed = Date.parse(read.observedAt);
     return observed >= start && observed <= end && observed <= +evidence.now;
   };

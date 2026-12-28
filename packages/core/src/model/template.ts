@@ -184,6 +184,7 @@ export function templateMarkerRead(
   repo: string,
   marker: string | undefined,
   strict = true,
+  whole = true,
 ): boolean {
   if (!marker) return false;
   if (!strict) return true;
@@ -198,7 +199,7 @@ export function templateMarkerRead(
   return selected.length === 0 || selected.every((record) =>
     record.failure === undefined &&
     record.retainedFrom === undefined &&
-    record.completeness.kind === "complete",
+    (!whole || record.completeness.kind === "complete"),
   );
 }
 

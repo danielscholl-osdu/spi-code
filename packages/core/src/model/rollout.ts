@@ -132,6 +132,8 @@ export interface RolloutFork {
   phaseEvidence?: {
     mainMarker?: string;
     prsRead: boolean;
+    // The open list was read whole, whatever else of the repository was cut.
+    openRead?: boolean;
     pr?: PrFact;
     autoMerge?: boolean;
     nextSync?: NextSyncState;
@@ -453,7 +455,13 @@ export function buildRollout(input: {
   detailRead?: (repo: string, id: number) => boolean;
   // Whether each fork's open PRs and their checks came whole from this sweep's own read.
   prsRead?: Record<string, boolean>;
-  phaseEvidence?: { autoMerge: (pr: PrFact) => boolean | undefined };
+  phaseEvidence?: {
+    autoMerge: (pr: PrFact) => boolean | undefined;
+    // Whether the repository's read, which holds main's marker, succeeded, cut or not.
+    repoRead: (repo: string) => boolean;
+    // Whether its past PRs, read in one answer with main's marker, were read in the last ten minutes.
+    pastRecent: (repo: string) => boolean;
+  };
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
@@ -762,8 +770,13 @@ export function buildRollout(input: {
       ...(mirror ? { skip: "mirror" } : mirror === null ? { skip: "sync mode unread" } : {}),
       ...(input.phaseEvidence ? {
         phaseEvidence: {
-          mainMarker: row.behind !== undefined ? row.marker : undefined,
+          mainMarker: templatePosition(
+            { target, history: t.history, ahead: t.ahead },
+            row.marker,
+            input.phaseEvidence.repoRead(row.repo),
+          ) === undefined ? undefined : row.marker,
           prsRead: input.prsRead?.[row.repo] === true && !row.prsIncomplete,
+          openRead: input.phaseEvidence.repoRead(row.repo) && !row.prsIncomplete,
           pr: row.pr,
           autoMerge: row.pr && input.phaseEvidence.autoMerge(row.pr),
           nextSync: prediction?.state ?? (t.nextSyncProjection ? "unknown" : undefined),
@@ -772,7 +785,8 @@ export function buildRollout(input: {
             : input.runsRead?.[row.repo] === true && forkRuns ? "idle" as const : "not-read" as const,
           syncUrl: row.syncing?.url,
           mergePress: input.pressed?.[row.repo],
-          past: input.historyRead?.[row.repo] === true ? past : undefined,
+          past: input.historyRead?.[row.repo] === true && input.phaseEvidence.pastRecent(row.repo)
+            ? past : undefined,
           latestMerge: campaign,
           latestSettlement: judged,
         },
