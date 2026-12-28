@@ -45,10 +45,14 @@ const CHIP_TONE: Record<PhaseChip, string> = {
 };
 
 function phaseCount(phase: RolloutPhaseView, sha: string | undefined) {
-  if (phase.count === "not read") return "Not read";
-  const { green, taking, notRead, noRun } = phase.count;
-  const quiet = noRun ? ` · CI on main did not run on ${noRun}` : "";
-  return `${green} of ${taking} ${noRun ? "done" : "green"} on ${sha}${quiet}${notRead ? ` · ${notRead} not read` : ""}`;
+  const { count, closed } = phase;
+  if (count === "not recorded") return "Closing count not recorded";
+  if (count === "not read") return closed ? "At close · not read" : "Not read";
+  const { green, taking, notRead, noRun, at } = count;
+  const rest = `${noRun ? ` · CI on main did not run on ${noRun}` : ""}${notRead ? ` · ${notRead} not read` : ""}`;
+  if (closed)
+    return `At close · ${green} of ${taking} done${rest}${at ? ` · read ${clockTime(at, { hint: false })}` : ""}`;
+  return `${green} of ${taking} ${noRun ? "done" : "green"} on ${sha}${rest}`;
 }
 
 function nextSyncWords(sync: string) {
@@ -486,6 +490,7 @@ export function RolloutBoard({
           {board.compare && <LinkPill link={{ kind: "compare", label: "", url: board.compare }} />}
           {lanes && <span>{lanes}</span>}
           <span>
+            {phase?.closed && "table "}
             {readAt ? `read ${clockTime(readAt, { hint: false })}` : "not read"}
             {phase?.read.each &&
               ` · ${phase.read.each === "minute" ? "each minute" : "every 5 min"}`}

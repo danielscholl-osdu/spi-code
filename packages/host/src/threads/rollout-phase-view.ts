@@ -27,6 +27,7 @@ import { allApproved, nextSync, shownCounts } from "./phase-words.js";
 type Phase = Pick<StartedRolloutPhase, "kind" | "state" | "stops" | "held" | "newer"> & {
   id: string;
   supersededBy?: string;
+  closed?: NonNullable<ReturnType<PhaseStore["read"]>>["closed"];
   targets?: readonly { service: string; number?: number }[];
   ledger?: StartedRolloutPhase["ledger"];
 };
@@ -90,8 +91,7 @@ const short = (sha: string) => sha.slice(0, 7);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function chipOf(phase: Phase | undefined, plan: PhasePlan | undefined): PhaseChip {
-  if (phase?.state === "superseded") return "Superseded";
-  if (phase?.state === "ended") return "Ended";
+  if (phase?.closed) return CHIP[phase.closed.state];
   if (!phase || phase.state === "not-approved")
     return plan?.word === "done" ? "Done" : "Not started";
   if (plan) return CHIP[plan.word];
@@ -231,7 +231,7 @@ function rowWords(input: PhaseViewInput, commit: string): Record<string, RowWord
   const { phase } = input;
   const named = new Set(phase?.targets?.map(({ service }) => service));
   const reverted = new Set(input.plan?.reverted);
-  const ended = phase?.state === "ended" || phase?.state === "superseded";
+  const ended = !!phase?.closed;
   const paused = !ended && (phase?.state === "paused" || !!stopCause(input));
   const next = new Set(input.plan?.send.map(({ service }) => service));
   const merging = phase?.kind === "merge";
@@ -672,22 +672,27 @@ function sidebar(
 
 function endWords(input: PhaseViewInput, chip: PhaseChip, count: RolloutPhaseView["count"]) {
   const { history, clock, commit, phase } = input;
+  const read = typeof count === "object" && count.at ? `, read ${clock(Date.parse(count.at))}` : "";
   const none =
     typeof count === "object" && count.noRun
       ? ` CI on main did not run for this change on ${count.noRun}.`
       : "";
   const green =
     typeof count === "object"
-      ? `${count.green} of ${count.taking} ${none ? "done" : "green"} on ${commit.label}.${none}`
-      : `Not read on ${commit.label}.`;
+      ? `${count.green} of ${count.taking} done on ${commit.label}${count.notRead ? ` and ${count.notRead} not read` : ""}${read}.${none}`
+      : count === "not recorded"
+        ? "Closing count not recorded."
+        : phase?.closed
+          ? "Not read at close."
+          : `Not read on ${commit.label}.`;
   if (chip === "Done") {
     const one = typeof count === "object" && count.taking === 1;
     const all =
-      typeof count !== "object"
+      typeof count !== "object" || count.green < count.taking || count.notRead
         ? green
         : none
-          ? `All ${plural(count.taking, "fork")} ${one ? "has" : "have"} ${commit.label}.${none}`
-          : `All ${plural(count.taking, "fork")} ${one ? "is" : "are"} green on ${commit.label}.`;
+          ? `All ${plural(count.taking, "fork")} ${one ? "has" : "have"} ${commit.label}${read}.${none}`
+          : `All ${plural(count.taking, "fork")} ${one ? "is" : "are"} green on ${commit.label}${read}.`;
     const times = [
       history.started ? `Started ${clock(history.started)}` : undefined,
       history.finished ? `finished ${clock(history.finished)}` : undefined,
@@ -701,7 +706,7 @@ function endWords(input: PhaseViewInput, chip: PhaseChip, count: RolloutPhaseVie
     };
   if (chip === "Ended")
     return {
-      words: `Ended${history.finished ? ` at ${clock(history.finished)}` : ""}. ${green} Open pull requests stay open on GitHub.${typeof count === "object" && count.green >= count.taking ? "" : " Plan rollout › on the Template tab plans what is left in a new thread."}`,
+      words: `Ended${history.finished ? ` at ${clock(history.finished)}` : ""}. ${green} Open pull requests stay open on GitHub.${typeof count === "object" && count.green >= count.taking && !count.notRead ? "" : " Plan rollout › on the Template tab plans what is left in a new thread."}`,
     };
 }
 
@@ -720,14 +725,21 @@ function switchedOff(shown: Status, input: PhaseViewInput): Status {
   return { ...shown, word: lead[0], text: `${text}.`, working: keep && shown.working };
 }
 
+function closedCount(stored: NonNullable<Phase["closed"]>["count"]): RolloutPhaseView["count"] {
+  if (typeof stored === "string") return stored;
+  const { readAt: at, noRun, ...count } = stored;
+  return { ...count, ...(noRun ? { noRun } : {}), at };
+}
+
 export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
   const { plan, phase } = input;
   const chip = chipOf(phase, plan);
   const commit = input.commit.label;
-  const closed = chip === "Ended" || chip === "Superseded";
+  const closed = phase?.closed;
   const shownCount = countsOf(input);
-  const count: RolloutPhaseView["count"] =
-    shownCount && input.modelRead && plan?.gate?.code !== "not-read"
+  const count = closed
+    ? closedCount(closed.count)
+    : shownCount && input.modelRead && plan?.gate?.code !== "not-read"
       ? {
           green: shownCount.green,
           taking: shownCount.taking,
@@ -744,6 +756,7 @@ export function rolloutPhaseView(input: PhaseViewInput): RolloutPhaseView {
     commit: input.commit.sha,
     ...(phase ? { phaseId: phase.id } : {}),
     chip,
+    ...(closed ? { closed: true } : {}),
     count,
     read: {
       ...(input.readAt ? { at: input.readAt } : {}),
@@ -857,7 +870,6 @@ function scheduledOnly(read: NonNullable<Evidence>, forks: readonly RolloutFork[
 /** The thread's phase view from the latest sweep, the phase store and the thread's own lines. */
 export function phaseViews(source: PhaseViewSource) {
   let cached: { saved: unknown; evidence: Evidence } | undefined;
-  const closed = new Map<string, { view: RolloutPhaseView; plan?: PhasePlan }>();
   const evidence = () => {
     const saved = source.savedSweep();
     if (!cached || cached.saved !== saved) cached = { saved, evidence: phaseEvidence(saved) };
@@ -898,13 +910,9 @@ export function phaseViews(source: PhaseViewSource) {
   const snapshot = (threadId: string, sha: string) => {
     const id = source.store.latest(threadId);
     const phase = id ? source.store.read(id) : undefined;
-    const open = source.store.blocksSettlement(threadId);
-    const key = phase && !open ? `${phase.id}:${phase.state}` : undefined;
-    const kept = key && closed.get(key);
-    if (kept) return kept;
     const quitting = source.store.isQuitting();
     const returning = source.store.returning(id);
-    const blocked = quitting || returning;
+    const blocked = !phase?.closed && (quitting || returning);
     const read = blocked ? undefined : evidence();
     const model = read?.model;
     let plan: PhasePlan | undefined;
@@ -956,7 +964,9 @@ export function phaseViews(source: PhaseViewSource) {
     const shown = rolloutPhaseView({
       commit: {
         sha,
-        label: model?.target.sha === sha ? model.target.label : short(sha),
+        label:
+          (phase?.closed && phase.commit.label) ||
+          (model?.target.sha === sha ? model.target.label : short(sha)),
         ...(phase
           ? { at: phase.commit.at }
           : model?.target.sha === sha
@@ -988,17 +998,22 @@ export function phaseViews(source: PhaseViewSource) {
         offered(threadId, name === "SPI_CODE_ROLLOUT" ? "merge" : "deliver", read, false),
       ),
     });
-    const result = { view: shown, ...(plan ? { plan } : {}) };
-    if (key && !blocked) closed.set(key, result);
-    return result;
+    return { view: shown, ...(plan ? { plan } : {}) };
   };
   const view = (threadId: string, sha: string) => snapshot(threadId, sha)?.view;
   const rows = (): PhaseRows => {
     const threads: PhaseRows["threads"] = {};
     for (const { id, thread, status } of source.threads()) {
       if (thread.scope !== "template" || !thread.rollout) continue;
-      if (status === "Settled" && !source.store.latest(id)) continue;
+      const latest = source.store.latest(id);
+      if (status === "Settled" && !latest) continue;
       try {
+        const closed = latest && source.store.read(latest)?.closed;
+        if (closed) {
+          const chip = CHIP[closed.state];
+          threads[id] = { chip, words: chip };
+          continue;
+        }
         const shown = view(id, thread.rollout);
         if (shown) threads[id] = { chip: shown.chip, words: shown.sidebar };
       } catch (error) {

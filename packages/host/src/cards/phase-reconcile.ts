@@ -16,6 +16,7 @@ import {
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import {
   afterRolloutReturn,
+  closingCount,
   currentPhasePlan,
   forkReadAfter,
   type PhaseEvidence,
@@ -191,7 +192,8 @@ export async function reconcilePhases(
       const live = store.read(id);
       if (live?.state !== current.state) continue;
       if (plan.gate?.code !== "newer-commit") store.retireTargets(id, plan.waiting);
-      if (plan.word === "done" || plan.finished) store.finish(id, plan.word === "done");
+      if (plan.word === "done" || plan.finished)
+        store.finish(id, plan.word === "done", closingCount(observed, current, plan, store));
       if (!broken.has(id)) reconciled.add(id);
     } catch (error) {
       console.error(`Could not reconcile rollout phase ${id}.`, error);

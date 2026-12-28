@@ -22,12 +22,14 @@ A button the operator presses (Pause, Resume, End rollout, a way on a stop card)
 
 | Word | Means | After it |
 |---|---|---|
-| Done | Every fork in the rollout is green on the commit, or settled on it with no CI run on main | The thread settles. A start asked for after it is refused: `This rollout is done. Nothing is left to start.` |
+| Done | Every fork in the rollout is green on the commit, or settled on it with no CI run on main | The thread settles and keeps its closing count. A start asked for after it is refused: `This rollout is done. Nothing is left to start.` |
 | Held | Everything that can merge has; a held fork is not green, and what the order puts after it waits | The thread stays open. It ends when the held fork goes green on the commit (then Start merging… is offered for what waited), when a newer commit lands, or when the operator ends it. A revert on GitHub does not end it. |
-| Ended | The operator ended it | Every start card is void and nothing more is sent. Open pull requests stay open on GitHub. `Plan rollout ›` opens a new thread that plans only what is left. |
-| Superseded | The operator chose Move to on the newer commit card | The thread settles and links to the new rollout, whose plan covers every fork that takes the newer commit. |
+| Ended | The operator ended it, or its thread was settled while phases were off | The thread keeps its closing count. Every start card is void and nothing more is sent. Open pull requests stay open on GitHub. `Plan rollout ›` opens a new thread that plans only what is left. |
+| Superseded | The operator chose Move to on the newer commit card | The thread settles, keeps its closing count and links to the new rollout, whose plan covers every fork that takes the newer commit. |
 
 Settle is not offered in the thread while its rollout is open, Held included.
+
+**The closing count.** Done, Ended and Superseded each store the count as last read, in the same write that closes the phase. It never changes after that: not with later CI results, a repair, a newer commit, a failed read or a restart. Only a read that proved osdu-spi main and every fork the phase names gives a number. A fork the rollout named stays in the total when a newer commit's pull request has replaced its own. A fork whose place or result was not read is counted as not read, never as done. The table stays live, with its own read time.
 
 ## Pace
 
@@ -105,9 +107,9 @@ The host raises all four cards, and they are decided only in the rollout thread'
 
 Each fact is shown once.
 
-- **Header**: `Rollout <short SHA>`, the chip, the count, and the read time with its pace, as `read 11:38 · each minute`.
+- **Header**: `Rollout <short SHA>`, the chip, the count, and the read time with its pace, as `read 11:38 · each minute`. Once closed, the time is the table's alone: `table read 15:02`.
 - **Chip**: one word: Not started, Delivering, Reviews, Merging, Paused, Held, Done, Ended, Superseded. A stop reads Paused, with its cause on the sidebar row and the card.
-- **Count**: forks done on the commit out of the forks that take it, `8 of 14 green on 3fa9c21`. While any settled with no CI run it reads `9 of 17 done on 77e1a05 · CI on main did not run on 5`. A fork stays in the total while it is not read if the phase names it, its main was read at or past the commit, or it has an open pull request for the commit; it counts as neither done nor no run until a read covers it. A fork with nothing to take is not in the rollout. Merged and still verifying is a row, not a count. Copilot's `rollout_status` gives the same count.
+- **Count**: forks done on the commit out of the forks that take it, `8 of 14 green on 3fa9c21`. While any settled with no CI run it reads `9 of 17 done on 77e1a05 · CI on main did not run on 5`. A fork stays in the total while it is not read if the phase names it, its main was read at or past the commit, or it has an open pull request for the commit; it counts as neither done nor no run until a read covers it. A fork with nothing to take is not in the rollout. Merged and still verifying is a row, not a count. A closed rollout shows its closing count, dated: `At close · 4 of 17 done · read 14:18`, with `1 not read` when a fork was not. It reads `At close · not read` when no read proved one, and `Closing count not recorded` when the rollout closed before the app kept them. The end line says the same, as `Ended at 14:20. 4 of 17 done on 77e1a05, read 14:18.` Copilot's `rollout_status` gives the same count.
 - **Table**: each fork's next move in Next move's columns with an Action column. A merge the app sent reads `merged · not read yet` until a read covers it. Only the phase says when a fork merges.
 - **Status line** above the composer: whose move it is, what it waits on, and the buttons for it. It carries no count of green forks, and it is hidden while a card that needs the operator is open.
 - **Sidebar row**: the phase word and one count, as `Delivering · 6 of 14 open`, `Reviews · 12 to do`, `Reviews · all approved`, `Merging · 11 of 14 merged`, `Paused · storage failed`, `Paused · by you`, `Paused · by Copilot`, `Paused · was closed`, `Paused · newer commit`, `Held · storage`. A settled rollout keeps its row, marked unread, until the thread is opened once.

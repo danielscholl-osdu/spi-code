@@ -32,6 +32,7 @@ import { phaseSilence } from "../cards/phase-alerts.js";
 import { failedJob, phaseControl } from "../cards/phase-controls.js";
 import {
   afterRolloutReturn,
+  closingCount,
   currentPhasePlan,
   phaseDraft,
   phaseEvidence,
@@ -1077,6 +1078,9 @@ export function openThreadHost(options: ThreadHostOptions) {
           newer,
           retirements,
           view.limits.find(({ id }) => id === input.stopId),
+          action === "end" || action === "supersede"
+            ? closingCount(evidence, phase, view.plan, phaseStore)
+            : undefined,
         );
         const openedThreadId =
           action === "supersede" && newer ? rolloutThread(engine, newer) : undefined;

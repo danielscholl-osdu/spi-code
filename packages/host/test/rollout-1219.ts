@@ -40,7 +40,13 @@ import { parseGithub } from "../../core/src/collect/github-parse.js";
 import { readGithub } from "../../core/src/collect/github-read.js";
 import { readForkRuns } from "../../core/src/collect/runs.js";
 import { mergeArgv } from "../src/cards/merge-pr-send.js";
-import { type PhaseEvidence, phaseDraft, phaseEvidence } from "../src/cards/phase-evidence.js";
+import {
+  closingCount,
+  type PhaseEvidence,
+  phaseDraft,
+  phaseEvidence,
+} from "../src/cards/phase-evidence.js";
+import { reconcilePhases } from "../src/cards/phase-reconcile.js";
 import { PhaseRunner } from "../src/cards/phase-runner.js";
 import { type PhaseDraft, PhaseStore, phaseBlocksSettlement } from "../src/cards/phase-store.js";
 import { CardStore } from "../src/cards/store.js";
@@ -728,23 +734,23 @@ export function rolloutHarness(f: Fixture) {
     tools: { offer: () => [] },
     blocksSettlement: (id) => phases?.blocksSettlement(id) ?? phaseBlocksSettlement(db, id, true),
   });
-  const store = new PhaseStore(db, engine, true, undefined, () => +readAt);
+  const openPhases = () => new PhaseStore(db, engine, true, undefined, () => +readAt);
+  let store = openPhases();
   phases = store;
   const cards = new CardStore(db, engine, undefined, undefined, undefined, true);
-  const runner = new PhaseRunner(
-    store,
-    cards,
-    withSendCredential(readsNothing),
-    new AbortController().signal,
-    () => {},
-  );
+  const { signal } = new AbortController();
+  const newRunner = () =>
+    new PhaseRunner(store, cards, withSendCredential(readsNothing), signal, () => {});
+  let runner = newRunner();
+  let read = true;
   let drawn: TemplateFacts["syncs"];
   const refresh = () => {
     if (f.template.syncs !== drawn) return;
     drawn = nextSyncs(f);
     f.template.syncs = drawn;
   };
-  const saved = (): SavedSweep => {
+  const saved = (): SavedSweep | undefined => {
+    if (!read) return;
     refresh();
     return {
       view: { sweptAt: sweepEnd } as ViewSnapshot,
@@ -776,20 +782,22 @@ export function rolloutHarness(f: Fixture) {
     const computed = phaseDraft(evidence, target, kind, store, project);
     return computed ? { ...computed, free: computed.draft.targets } : { refusal: "Not proved." };
   };
-  const views = phaseViews({
-    savedSweep: saved,
-    store,
-    project,
-    offer,
-    singles: () => new Map(),
-    needsRead: (evidence) => runner.needsRead(evidence),
-    reservation: (repo) => store.reservation(repo)?.commit,
-    pendingCard: () => false,
-    events: (id) => engine.eventsSince(id, 0),
-    threads: () => engine.list(),
-    clock: utc,
-    off: () => off,
-  });
+  const newViews = () =>
+    phaseViews({
+      savedSweep: saved,
+      store,
+      project,
+      offer,
+      singles: () => new Map(),
+      needsRead: (evidence) => runner.needsRead(evidence),
+      reservation: (repo) => store.reservation(repo)?.commit,
+      pendingCard: () => false,
+      events: (id) => engine.eventsSince(id, 0),
+      threads: () => engine.list(),
+      clock: utc,
+      off: () => off,
+    });
+  let views = newViews();
   const threadId = engine.create({ scope: "template", rollout: target });
   const words = (card: PhaseStartCard) => {
     const evidence = phaseEvidence(saved());
@@ -858,6 +866,21 @@ export function rolloutHarness(f: Fixture) {
       receipt: { exitCode: 0, sendEndedAt },
     });
   };
+  /** Ends the rollout or moves to a newer commit, as the host does on the operator's press. */
+  const closeRollout = (phaseId: string, newer?: string) => {
+    const evidence = phaseEvidence(saved());
+    const phase = required(store.read(phaseId));
+    store.operate(
+      newer ? "supersede" : "end",
+      { threadId, phaseId, confirmation: "" },
+      "You",
+      [],
+      newer,
+      [],
+      undefined,
+      closingCount(evidence, phase, project(evidence, phase).plan, store),
+    );
+  };
   const close = async () => {
     await engine.shutdown();
     db.close();
@@ -865,8 +888,33 @@ export function rolloutHarness(f: Fixture) {
   };
   return {
     threadId,
-    store,
+    get store() {
+      return store;
+    },
+    db,
     engine,
+    closeRollout,
+    reconcile: () =>
+      reconcilePhases(
+        store,
+        readsNothing,
+        () => phaseEvidence(saved()),
+        signal,
+        undefined,
+        project,
+      ),
+    evidence: () => required(phaseEvidence(saved())),
+    /** The app started again on the same store. */
+    restart: () => {
+      store = openPhases();
+      phases = store;
+      runner = newRunner();
+      views = newViews();
+    },
+    /** Whether the host holds a read of GitHub at all. */
+    setRead: (value: boolean) => {
+      read = value;
+    },
     raiseMerge,
     startMerge,
     startDeliver,

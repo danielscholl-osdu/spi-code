@@ -95,9 +95,20 @@ export const RolloutPhaseViewSchema = z.strictObject({
   commit: sha,
   phaseId: z.string().min(1).optional(),
   chip: PhaseChipSchema,
+  /** The rollout has closed: its chip, count and end line stay as stored, and only its rows go on. */
+  closed: z.literal(true).optional(),
   count: z.union([
     z.literal("not read"),
-    z.strictObject({ green: count, taking: count, notRead: count, noRun: count.optional() }),
+    /** The phase closed before closing counts were kept. */
+    z.literal("not recorded"),
+    z.strictObject({
+      green: count,
+      taking: count,
+      notRead: count,
+      noRun: count.optional(),
+      /** When GitHub was read for a closed rollout's count. */
+      at: z.iso.datetime().optional(),
+    }),
   ]),
   read: z.strictObject({
     at: z.iso.datetime().optional(),

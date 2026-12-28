@@ -262,6 +262,35 @@ it("heads a rollout thread with the host's chip, the plan's count and the read c
   );
 });
 
+it.each([
+  [
+    { green: 4, taking: 17, notRead: 0, at: "2026-12-20T09:18:00.000Z" },
+    /^At close · 4 of 17 done · read (\d\d-\d\d )?\d\d:18$/u,
+  ],
+  [
+    { green: 3, taking: 17, notRead: 1, noRun: 2, at: "2026-12-20T09:18:00.000Z" },
+    /^At close · 3 of 17 done · CI on main did not run on 2 · 1 not read · read (\d\d-\d\d )?\d\d:18$/u,
+  ],
+  ["not read", /^At close · not read$/u],
+  ["not recorded", /^Closing count not recorded$/u],
+] satisfies [RolloutPhaseView["count"], RegExp][])(
+  "dates a closed rollout's count apart from its table: %j",
+  async (count, words) => {
+    const container = await draw({
+      phase: phase({
+        chip: "Ended",
+        closed: true,
+        count,
+        read: { at: "2026-12-20T09:55:00.000Z" },
+      }),
+    });
+    expect(container.querySelector(".rollout-count")?.textContent).toMatch(words);
+    expect(container.querySelector(".rollout-read")?.textContent).toMatch(
+      /table read (\d\d-\d\d )?\d\d:55$/u,
+    );
+  },
+);
+
 it("draws the plan before a start, fact by fact", async () => {
   const container = await draw({
     phase: phase({

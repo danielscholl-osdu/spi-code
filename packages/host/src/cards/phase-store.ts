@@ -103,6 +103,17 @@ type Retirements = readonly Pick<PhasePlan["waiting"][number], "target" | "retir
 
 const holdList = z.array(z.strictObject({ service: z.string().min(1), stopId: z.string().min(1) }));
 const stopList = z.array(PhaseStopSchema);
+const closingCount = z.object({
+  green: z.int().nonnegative(),
+  taking: z.int().nonnegative(),
+  notRead: z.int().nonnegative(),
+  noRun: z.int().nonnegative(),
+  readAt: z.iso.datetime(),
+});
+/** What a rollout's last proved read counted when its phase closed. */
+export type ClosingCount = z.infer<typeof closingCount>;
+const closedStates = ["done", "ended", "superseded"] as const;
+const closedState = (state: State) => closedStates.find((closed) => closed === state);
 const live = "('not-approved', 'active', 'paused')";
 const settlementBlockingStates: readonly State[] = ["not-approved", "active", "paused", "finished"];
 const awayLimit = 30 * 60_000;
@@ -294,6 +305,10 @@ export class PhaseStore {
         id: string;
         authorization?: { by: string; at: number };
         supersededBy?: string;
+        closed?: {
+          state: (typeof closedStates)[number];
+          count: ClosingCount | "not read" | "not recorded";
+        };
       })
     | undefined {
     const row = this.row(id);
@@ -325,6 +340,7 @@ export class PhaseStore {
             ? { state, reason: PhaseRetirementSchema.parse(JSON.parse(target.retirement_json)) }
             : { state };
     }
+    const closed = closedState(row.state);
     return {
       ...card,
       ledger,
@@ -334,9 +350,28 @@ export class PhaseStore {
         : {}),
       ...(row.newer ? { newer: row.newer } : {}),
       ...(row.superseded_by ? { supersededBy: row.superseded_by } : {}),
+      ...(closed ? { closed: { state: closed, count: this.closingCount(id) } } : {}),
       held: holdList.parse(JSON.parse(row.held_json)),
       stops: storedStops(row.stops_json),
     };
+  }
+
+  private closingCount(id: string) {
+    const stored = this.noteData(id, "closing-count");
+    if (stored === null) return "not read";
+    return closingCount.safeParse(stored).data ?? "not recorded";
+  }
+
+  /** Every fork a phase of this rollout's thread named, whatever became of the phase. */
+  named(id: string): ReadonlySet<string> {
+    const rows = this.db
+      .prepare(`
+      SELECT service FROM phase_targets WHERE phase_id IN (
+        SELECT q.id FROM phases p JOIN phases q ON q.thread_id = p.thread_id WHERE p.id = ?
+      )
+    `)
+      .all(id);
+    return new Set(rows.map(({ service }) => String(service)));
   }
 
   reservation(repo: string) {
@@ -541,13 +576,14 @@ export class PhaseStore {
     newer?: string,
     retirements: Retirements = [],
     limit?: PhaseStepLimit,
+    closing?: ClosingCount,
   ) {
     this.requireEnabled();
     const input = action === "hold" ? PhaseHoldSchema.parse(raw) : PhaseOperatorSchema.parse(raw);
     this.journal.transactCards((emit) => {
       const row = this.owned(input);
       const card = this.card(row);
-      if (["void", "done", "ended", "superseded"].includes(row.state))
+      if (row.state === "void" || closedState(row.state))
         throw new Error("This rollout phase is closed.");
       let note: string | undefined;
       switch (action) {
@@ -611,7 +647,7 @@ export class PhaseStore {
           if (!newer || newer === row.commit_sha)
             throw new Error("A newer rollout has not been proved.");
           this.db.prepare("UPDATE phases SET superseded_by = ? WHERE id = ?").run(newer, row.id);
-          this.setState(row.id, "superseded");
+          this.setState(row.id, "superseded", closing);
           break;
         case "finish-first":
           if (
@@ -666,7 +702,7 @@ export class PhaseStore {
           break;
         }
         case "end":
-          this.setState(row.id, "ended");
+          this.setState(row.id, "ended", closing);
           break;
       }
       this.emit(
@@ -1054,15 +1090,13 @@ export class PhaseStore {
     }
   }
 
-  finish(id: string, done: boolean): void {
+  finish(id: string, done: boolean, closing?: ClosingCount): void {
     const closed = this.journal.transactCards((emit) => {
       const row = this.row(id);
       if (
         !row ||
         row.state === "void" ||
-        row.state === "done" ||
-        row.state === "ended" ||
-        row.state === "superseded" ||
+        closedState(row.state) ||
         (!done && row.state === "finished")
       )
         return;
@@ -1071,7 +1105,7 @@ export class PhaseStore {
         (row.state === "not-approved" || this.targets(id).some((t) => t.state === "sending"))
       )
         return;
-      this.setState(id, done ? "done" : "finished");
+      this.setState(id, done ? "done" : "finished", closing);
       const card = this.card(row);
       const text =
         done && (card.kind !== "merge" || this.noteData(id, "merge-done") === undefined)
@@ -1370,12 +1404,14 @@ export class PhaseStore {
       .get(except ?? null, commit, except ?? null);
   }
 
-  private setState(id: string, state: State): void {
+  private setState(id: string, state: State, closing?: ClosingCount): void {
+    const closed = closedState(state);
+    if (closed) this.writeData(id, "closing-count", closing ?? null);
     this.db
       .prepare(
         "UPDATE phases SET state = ?1, last_seen_at = ?2, closing_receipt = ?3, held_json = CASE WHEN ?1 = 'ended' THEN '[]' ELSE held_json END WHERE id = ?4",
       )
-      .run(state, this.now(), Number(["done", "ended", "superseded"].includes(state)), id);
+      .run(state, this.now(), Number(!!closed), id);
     if (state !== "paused" && state !== "active")
       this.db
         .prepare(

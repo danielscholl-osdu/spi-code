@@ -2607,32 +2607,14 @@ it.each([
     });
 });
 
-it.each([
-  "before intent",
-  "after intent",
-  "after dispatch",
-  "after receipt",
-  "after result",
-] as const)("does not repeat a dispatch after reopening at %s", async (cut) => {
-  // The fixture subprocess has the real wall clock, including in the shifted test pass.
-  now = Math.floor(performance.timeOrigin + performance.now());
-  let host = await open();
-  const { card } = ready(host.phases, thread(host.engine));
-  const written = targets[0];
-  const read = deliverRead(now);
-  await close?.();
-  close = undefined;
-  const input = join(dir, "phase-read.json");
-  const log = join(dir, "dispatch.log");
-  writeFileSync(input, JSON.stringify({ ...read, source: { ...read.source, context: undefined } }));
+/** Runs a crash fixture on this test's store and kills it once it reaches the point named. */
+async function killedAt(fixture: string, args: string[], cut: string) {
   const child = spawn(
     process.execPath,
     [
-      fileURLToPath(new URL("./fixtures/phase-deliver-crash.mjs", import.meta.url)),
+      fileURLToPath(new URL(`./fixtures/${fixture}`, import.meta.url)),
       join(dir, "host.sqlite"),
-      input,
-      log,
-      cut,
+      ...args,
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
@@ -2655,6 +2637,27 @@ it.each([
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await exit;
   }
+}
+
+it.each([
+  "before intent",
+  "after intent",
+  "after dispatch",
+  "after receipt",
+  "after result",
+] as const)("does not repeat a dispatch after reopening at %s", async (cut) => {
+  // The fixture subprocess has the real wall clock, including in the shifted test pass.
+  now = Math.floor(performance.timeOrigin + performance.now());
+  let host = await open();
+  const { card } = ready(host.phases, thread(host.engine));
+  const written = targets[0];
+  const read = deliverRead(now);
+  await close?.();
+  close = undefined;
+  const input = join(dir, "phase-read.json");
+  const log = join(dir, "dispatch.log");
+  writeFileSync(input, JSON.stringify({ ...read, source: { ...read.source, context: undefined } }));
+  await killedAt("phase-deliver-crash.mjs", [input, log, cut], cut);
   const writes = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
   host = await open();
   const exec = deliverGh(writes);
@@ -3383,6 +3386,79 @@ it("keeps an accepted or failed Deliver attempt out of the queue, with its recei
   expect(phases.queued(card.id)).toEqual([targets[1]]);
 });
 
+const closing = { green: 1, taking: 2, notRead: 0, noRun: 0, readAt: commit.at };
+
+it.each([
+  ["done", "before receipt"],
+  ["done", "after receipt"],
+  ["done", "before commit"],
+  ["done", "after commit"],
+  ["end", "before commit"],
+  ["end", "after commit"],
+  ["supersede", "before commit"],
+] as const)(
+  "keeps %s, its line and its count together or not at all, killed %s",
+  async (act, cut) => {
+    now = Math.floor(performance.timeOrigin + performance.now());
+    let host = await open();
+    const { card } = ready(host.phases, thread(host.engine));
+    await close?.();
+    close = undefined;
+    await killedAt("phase-close-crash.mjs", [card.id, act, JSON.stringify(closing), cut], cut);
+    host = await open();
+    const committed = cut === "after commit";
+    const closed = { state: act === "end" ? "ended" : act, count: closing };
+    expect(host.phases.read(card.id)?.closed).toEqual(committed ? closed : undefined);
+    expect(host.phases.noteData(card.id, "closing-count")).toEqual(committed ? closing : undefined);
+    const lines = host.engine
+      .eventsSince(card.threadId, 0)
+      .filter((event) => event.type === "phase.changed" && event.action === act);
+    expect(lines).toHaveLength(committed ? 1 : 0);
+    expect(host.phases.blocksSettlement(card.threadId)).toBe(!committed);
+  },
+);
+
+it("rolls the close back when its count cannot be written", async () => {
+  const { db, engine, phases } = await open();
+  const { card, input } = ready(phases, thread(engine));
+  db.exec(`CREATE TRIGGER full BEFORE INSERT ON phase_receipts WHEN NEW.event = 'closing-count'
+    BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+  expect(() => phases.finish(card.id, true, closing)).toThrow("disk full");
+  expect(() => phases.operate("end", input, "You")).toThrow("disk full");
+  expect(phases.read(card.id)).toMatchObject({ state: "active" });
+  expect(phases.queued(card.id)).toEqual(targets);
+});
+
+it("lets a send still out at the close finish, and leaves the count as it was", async () => {
+  let host = await open();
+  const { card, input } = ready(host.phases, thread(host.engine));
+  host.phases.recordIntent(card.id, "search", intent);
+  host.phases.recordResult(card.id, "search", { state: "unknown" });
+  host.phases.operate("end", input, "You", [], undefined, [], undefined, closing);
+  expect(host.phases.unresolved()).toEqual([{ phaseId: card.id, service: "search" }]);
+  host.phases.recordResult(card.id, "search", { state: "applied" });
+  expect(host.phases.unresolved()).toEqual([]);
+  host = await open();
+  expect(host.phases.read(card.id)).toMatchObject({
+    ledger: { search: { state: "applied" } },
+    closed: { state: "ended", count: closing },
+  });
+});
+
+it.each([
+  ["the phase closed before counts were kept", undefined, "not recorded"],
+  ["the close had no proved read", "null", "not read"],
+  ["the stored count is not one", '{"green":1}', "not recorded"],
+])("gives a closed phase no number when %s", async (_name, stored, count) => {
+  const { db, engine, phases } = await open();
+  const { card, input } = ready(phases, thread(engine));
+  phases.operate("end", input, "You", [], undefined, [], undefined, closing);
+  db.exec("DELETE FROM phase_receipts WHERE event = 'closing-count'");
+  if (stored)
+    db.prepare("INSERT INTO phase_receipts VALUES (?, 'closing-count', ?)").run(card.id, stored);
+  expect(phases.read(card.id)?.closed).toEqual({ state: "ended", count });
+});
+
 it("ends a phase whose thread settled while the flag was off, keeping committed sends", async () => {
   let host = await open();
   const { card, input } = ready(host.phases, thread(host.engine));
@@ -3393,6 +3469,7 @@ it("ends a phase whose thread settled while the flag was off, keeping committed 
   host = await open();
   expect(host.phases.read(card.id)).toMatchObject({
     state: "ended",
+    closed: { state: "ended", count: "not read" },
     ledger: { search: { state: "unknown" }, storage: { state: "left-out" } },
   });
   expect(host.phases.queued(card.id)).toEqual([]);
@@ -4450,11 +4527,13 @@ it.each(Array.from({ length: 42 }, (_, seed) => seed))(
     const kept = spec.forks.filter(
       ({ service }, at) => picked[at] === "unread" && held.has(service),
     ).length;
-    if (view.count !== "not read")
+    if (typeof view.count === "object")
       expect(view.count).toEqual({
         green: count("green"),
         taking: picked.length - count("nothing") - count("unread") + kept,
-        notRead: count("unread") - kept,
+        // A closing count names every fork not read, in the total or not.
+        notRead: count("unread") - (view.closed ? 0 : kept),
+        ...(view.closed ? { at: expect.any(String) } : {}),
       });
     if (spec.stage === "merge") expect(view.chip).toBe("Merging");
     if (spec.stage === "deliver" && !picked.includes("red")) expect(view.chip).toBe("Delivering");
@@ -4768,7 +4847,7 @@ it("agrees with the host: Plan rollout after an ended rollout opens a new thread
   expect(view?.phaseId).toBeUndefined();
 });
 
-it("reads the evidence once a sweep, and keeps an ended rollout's words across sweeps", async () => {
+it("reads the evidence once a sweep, and keeps an ended rollout's count and words across sweeps", async () => {
   const { host, threadId } = await agreeHost({ forks: pair("review", "needs"), stage: "ended" });
   const other = host.engine.create({ scope: "template", rollout: commit.sha });
   wiredRead.reads = 0;
@@ -4780,8 +4859,10 @@ it("reads the evidence once a sweep, and keeps an ended rollout's words across s
   expect(wiredRead.reads).toBe(1);
   agreeSweep.value = { view: {} };
   wiredRead.value = agreeRead({ forks: pair("green", "green"), stage: "none" });
-  expect(host.rollouts(threadId).phase).toBe(ended);
-  expect(wiredRead.reads).toBe(1);
+  const later = host.rollouts(threadId).phase;
+  expect(ended).toMatchObject({ closed: true, count: { green: 0, taking: 2 } });
+  expect(later).toMatchObject({ count: ended?.count, end: ended?.end, rows: {} });
+  expect(ended?.rows).not.toEqual({});
   host.phaseRows();
   expect(wiredRead.reads).toBe(2);
 });

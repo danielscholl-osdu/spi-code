@@ -116,7 +116,7 @@ export function rolloutToolOffers(
       if (!view?.status?.buttons.includes(kind))
         return {
           text: stateWords(snapshot),
-          ...(kind === "merge" && (!view || view.count === "not read")
+          ...(kind === "merge" && !view?.closed && (!view || view.count === "not read")
             ? { reason: "GitHub was not read. The approved pull request count is unknown." }
             : kind === "merge" &&
                 view &&
@@ -141,13 +141,14 @@ export function rolloutToolOffers(
           text: stateWords(snapshot),
           view,
           ...(snapshot.blocked ? { reason: snapshot.blocked } : {}),
-          plan:
-            plan && view?.count !== "not read"
+          plan: view?.closed
+            ? undefined
+            : plan && typeof view?.count === "object"
               ? {
                   order: plan.order,
                   next: plan.send,
                   gate: plan.gate?.code,
-                  counts: { ...plan.counts, ...view?.count },
+                  counts: { ...plan.counts, ...view.count },
                   waiting: plan.waiting.map(({ target, reason }) => ({
                     service: target.service,
                     reason: reason.code,

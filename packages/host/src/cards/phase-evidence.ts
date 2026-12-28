@@ -5,6 +5,8 @@ import {
   buildModel,
   carriesTemplateTarget,
   envelopeOf,
+  forkFacts,
+  type PhasePlan,
   type PhasePlanInput,
   type PhaseStop,
   planRolloutPhase,
@@ -19,7 +21,8 @@ import {
 } from "@spi-code/core";
 import { pressedTemplateMerges } from "../sweep/template-dispatch.js";
 import type { SavedSweep } from "../threads/context/sweep.js";
-import type { PhaseDraft, PhaseStore } from "./phase-store.js";
+import { shownCounts } from "../threads/phase-words.js";
+import type { ClosingCount, PhaseDraft, PhaseStore } from "./phase-store.js";
 import type { CardStore } from "./store.js";
 
 export function phaseEvidence(saved: SavedSweep | undefined) {
@@ -536,6 +539,74 @@ export function currentPhasePlan(
     limits,
     crons: schedule.crons,
   };
+}
+
+/** The count a closing rollout keeps, or nothing when this read does not prove one. */
+export function closingCount(
+  read: PhaseEvidence,
+  phase: StartedRolloutPhase & { id: string },
+  plan: PhasePlan,
+  store: PhaseStore,
+): ClosingCount | undefined {
+  const evidence = afterRolloutReturn(read, store);
+  const model = evidence?.model;
+  const { sweep, rolloutRead } = evidence?.source.facts ?? {};
+  const readAt = Math.max(
+    ...[sweep?.at, rolloutRead?.at].flatMap((at) => (at ? [Date.parse(at)] : [])),
+  );
+  if (
+    !evidence?.targetRead ||
+    !model ||
+    !Number.isFinite(readAt) ||
+    phase.targets.some(
+      (target) =>
+        !model.forks.some(
+          ({ service, repo }) => service === target.service && repo === target.repo,
+        ),
+    )
+  )
+    return;
+  try {
+    const named = store.named(phase.id);
+    const { green, taking, noRun } = shownCounts(plan, named);
+    const facts = model.forks.map((fork) => forkFacts(fork, model, phase));
+    // Once a newer target takes over a fork's pull request the plan drops the fork; this rollout still has it.
+    const moved = new Set(
+      facts.filter(
+        ({ fork, member, on }) =>
+          model.target.sha !== phase.commit.sha &&
+          member === "out" &&
+          !on &&
+          fork.skip !== "mirror",
+      ),
+    );
+    if (!plan.counts.taking && !moved.size) return;
+    const settled = new Set(plan.mainSettled.map(({ service }) => service));
+    const unseen = new Set(
+      store.mergeAttempts(phase.commit.sha).flatMap(({ intent, state }) => {
+        const repo = intent.mergePr?.repo;
+        const sent = intent.receipt?.sendEndedAt ?? intent.intentAt;
+        return repo && !(state === "applied" && mergeReadAfter(evidence, repo, sent)) ? [repo] : [];
+      }),
+    );
+    const notRead = facts.filter((f) => {
+      const { service, repo } = f.fork;
+      if (f.member === "not-read") return true;
+      if (moved.has(f)) return !named.has(service);
+      const neverStarted =
+        f.settlement?.state === "held" && f.settlement.reason === "expected main run absent";
+      return !settled.has(service) && ((f.hold === "main" && !neverStarted) || unseen.has(repo));
+    });
+    return {
+      green,
+      taking: taking + [...moved].filter(({ fork }) => named.has(fork.service)).length,
+      notRead: notRead.length,
+      noRun,
+      readAt: new Date(readAt).toISOString(),
+    };
+  } catch (error) {
+    console.error(`Could not count rollout phase ${phase.id} at its close.`, error);
+  }
 }
 
 export function phaseDraft(
