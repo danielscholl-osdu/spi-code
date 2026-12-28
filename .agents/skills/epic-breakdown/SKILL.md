@@ -9,8 +9,8 @@ An epic is a milestone. It stays one bead until we start it. Breakdown turns it 
 
 ## 1. Read the milestone
 
-- `bd show <epic>` for the milestone and its requirement IDs.
-- In `design/spi-code-prd.md`, read every requirement the epic names, its "Verified by", the milestone acceptance row, and any open question it depends on.
+- `bd show <epic>` for the epic's goal and any requirement IDs it names.
+- Read every requirement the epic names in `design/spi-code-prd.md`, and the design page that holds the place or topic it changes.
 - Read the code that already exists on `main`. Don't plan work that is already done.
 
 ## 2. Write the beads
@@ -20,7 +20,7 @@ Each bead is one slice: one worktree, one author, one reviewer, one landing. A p
 - **Size:** one behaviour that one reviewer can hold: up to about 800 changed lines, excluding fixtures and generated files. Every bead costs about an hour of review and CI whatever its size, so split by behaviour along a seam the code already has, never by file.
 - **Title:** what exists afterwards, not the activity. "Host starts the Copilot runtime by path", not "Work on CP-01".
 - **Description:** the requirement IDs it satisfies, what is in scope, what is explicitly out, and the files or packages it touches.
-- **Acceptance:** the PRD's "Verified by" for those requirements, made concrete: the test or observation that closes the bead. Most review bounces come from what the acceptance left unsaid, so say it:
+- **Acceptance:** the requirement or design rule made concrete: the test or observation that closes the bead. Most review bounces come from what the acceptance left unsaid, so say it:
   - the case the code cannot prove (a missing read, an unknown order, an empty history), and that it must report the quieter state;
   - where the design is silent and a builder would have to guess, your ruling, or a question for the maintainer in the epic's `decision` bead;
   - for a bead that changes a gate (`scripts/land`, the sandbox, a credential path), what the gate defends against and what it does not.
@@ -81,4 +81,4 @@ bd ready --parent <epic>
 
 From here the orchestrator runs the epic: `.agents/orchestration/README.md` has the seats, the stage labels, the brief for each kind of agent and the limits. In short: each ready bead goes to one builder in its own worktree, from the seat table, at most 4 agents at a time.
 
-When a bead lands, `bd ready --parent <epic>` shows what it released. Dispatch those beads. When every child is closed, check the epic's acceptance row in the PRD, then close the epic with the evidence as its reason.
+When a bead lands, `bd ready --parent <epic>` shows what it released. Dispatch those beads. When every child is closed, check the epic's own acceptance, then close the epic with the evidence as its reason.

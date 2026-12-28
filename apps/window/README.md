@@ -1,7 +1,7 @@
 # Window
 
 The renderer: a top row, a sidebar of things, the middle frame and the right panel.
-`design/spi-code-window-layout.html` is the layout authority. The location hash holds
+`design/spi-code-window.md` holds the window-wide rules. The location hash holds
 the route; `src/app/navigation.tsx` parses it and `src/app/routes.tsx` picks the
 middle frame's view. Settings is a dialog over the current place, not a route.
 

@@ -1,6 +1,6 @@
 # Window layout behaviour
 
-What the shell's layout tests pin: panes, the width budget, the top row and pane headers. `design/spi-code-window-layout.html` is the design; these notes record how the code meets it.
+What the shell's layout tests pin: panes, the width budget, the top row and pane headers. `design/spi-code-window.md` holds the rules; these notes record how the code meets them.
 
 Window layout tests keep logical sections flat and reserve `.card` for separate
 objects such as repository fact summaries. The shell calls the width budget on

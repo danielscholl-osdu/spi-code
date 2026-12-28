@@ -1,153 +1,77 @@
 # SPI Code product brief
 
-*spi-code · product brief · written before the build*
+SPI Code is a macOS and Windows desktop app for running the OSDU SPI program, with GitHub Copilot as its only agent. It reads GitHub, GitLab and the shared environment on a schedule, shows what needs the operator today, and lets the operator work each item with Copilot in a thread that cites what it read.
 
-A macOS and Windows desktop app for running the OSDU SPI program, with GitHub Copilot as its only agent, built from the SPI domain already proven in keelson-rib-spi.
-
-This brief says what SPI Code is, who it serves and the rules behind its design. It was written as a proposal before the build started, and it still records that plan. To install the app, see [Install SPI Code](../docs/install.md). For the detailed requirements, see the [product requirements](spi-code-prd.md).
-
-**Where it stands.** SPI Code v0.1.0 ships Today with its tabs, the service pages and Upstream, Copilot threads with read tools, code threads on macOS, and updates from GitHub Releases. Actions that write to GitHub, the stack tools, and code threads on Windows come in later milestones. The Windows build is signed from the release after v0.3.0. The window has also changed shape since this brief: Today has six tabs, and a sidebar lists services with their threads. The [window layout](spi-code-window-layout.html) has the current design.
-
-Documents: **Product brief** (this page) · [Product requirements](spi-code-prd.md) · [Visual design](spi-code-visual-design.html) · [Original combined design (PDF)](spi-code-design.pdf)
-
-> Before SPI Code, running SPI took four tools and an agent that knows nothing about the program. The keelson-rib-spi console (the rib, a plugin for the Keelson agent workbench) reads the program well: about 23,000 lines and 469 tests cover failure attribution, incident folding, the upstream radar and template rollout. It writes only to GitHub, and only through board buttons. Stack work happens in a terminal with `spi`, `kubectl` and `az`. Upstream work happens in `glab` or the browser. Rerun-when-deployable waits and workflow approval pauses are lost when Keelson restarts. Setup means installing Bun, Keelson and seven command-line tools by hand.
->
-> SPI Code is one Electron app. The SPI domain moves out of the rib into `@spi-code/core`, which the rib and the app both use. A host process runs the sweeps, drives Copilot through `@microsoft/copilot-sdk`, runs every operator action as a typed tool with a declared tier, and records runs, approvals and write intents in SQLite so a restart never loses a wait or repeats a write. A three-pane window shows the program tree, a console view or an agent thread, and an inspector. The app installs, versions and signs in the tools it needs.
->
-> SPI Code supports one agent provider and has no MCP server, CLI or plugin system. It does not target Linux, replace the `spi` CLI or the fork workflows, or stand in for a human review gate. Its picture of the environment is no stronger than its evidence: every view says when a source is unread, and a write that needs a deployable environment is refused while evidence is missing or in conflict.
-
-**Diagram colors.** amber outline = Operator: asks, approves, decides; teal outline = SPI Code: reads, plans, executes, records; violet outline = Copilot: reasons and proposes tool calls; blue outline = Outside systems: GitHub, GitLab, Azure, the cluster; dashed outline = installed and carried by SPI Code, not its own logic.
+This page says what SPI Code is for, who it serves and the rules behind every feature. The [product requirements](spi-code-prd.md) state those rules as requirements, and the other pages in `design/` hold each place's rules. To install the app, see [Install SPI Code](../docs/install.md).
 
 ## Who it serves
 
-The first user is the SPI program operator: the person who keeps 13 service forks in step with upstream OSDU, keeps the shared `spi-stack` environment deployable, and moves template and dependency changes across the fleet. That person already works the rib's Today queue every day. The second user, from M7, is another engineer who installs a signed release and reaches the same view without help.
+The operator keeps the SPI service forks in step with upstream OSDU, keeps the shared `spi-stack` environment deployable, and moves template and dependency changes across the fleet. A second engineer can install a signed release and reach the same view without help.
 
-Both users already hold the sign-ins the work needs: a GitHub account with a Copilot seat and write access to the forks, a GitLab account on `community.opengroup.org`, and Azure access to the stack's tenant. SPI Code uses those sign-ins and adds none of its own.
+Both already hold the sign-ins the work needs: a GitHub account with a Copilot seat and access to the forks, and a GitLab account on `community.opengroup.org`. SPI Code uses those sign-ins and adds none of its own.
 
-## What changes for the operator
+## What it does
 
-| Job | Today | With SPI Code (proposed) |
-|---|---|---|
-| See what needs attention | Keelson SPI tab: briefing, queue, six console views | The same views, from the same domain code, in the app's program tree |
-| Understand a failure | Read the inspector, then open Actions logs by hand | An anchored thread where Copilot reads the job, logs and attribution and cites each result |
-| Act on GitHub | Eleven board verbs, no record that survives a restart | Typed tools with tiers, bindings re-read under a lock, and an intent ledger |
-| Fix code on `fork_integration` or a release branch | Clone, edit, test and push from a terminal | A code thread in an app-owned worktree, Copilot's commands in the Copilot SDK's sandbox behind approvals, the push a button the operator presses |
-| Operate the stack | `spi`, `kubectl`, `flux` and `az` in a terminal | Read tools at once; Consequential tools only after the operator types the target's name |
-| Work upstream | `glab` or the GitLab web UI | MR reads and typed MR tools in the same thread |
-| Set up a machine | Bun, Keelson and seven CLIs installed by hand | Setup installs each tool from a checksum manifest and walks each sign-in |
+- **Today** is one list of what is the operator's to move, with tabs for Overview, Forks, Template, Stack, Releases and Security. Each row leads to its evidence and out to the real pull request, issue or run. See [Today](spi-code-today.md).
+- **A service page** holds one fork: its flow, its open work, its runs and its threads. See [the service page](spi-code-service-views.md).
+- **Upstream** shows what is open upstream, what is queued and what has synced, by fork and by change. See [Upstream](spi-code-upstream.md).
+- **Threads** put Copilot on one part of the program. Copilot reads through SPI Code's own tools and cites each result. A code thread works in its own worktree inside a sandbox, and the operator sends the change. See [threads](spi-code-threads.md).
+- **A template rollout** runs from its thread in two phases the operator starts, Deliver and Merge. See [rollout phases](spi-code-rollout-phases.md).
+- **Settings** names what SPI Code still needs, such as `gh` signed in and a Copilot seat, with one action to fix each. See [Settings](spi-code-settings.md).
+- **Updates** download in the background and install when the operator chooses Restart or quits.
 
-## Product shape
+## What it does not do
 
-The window renders state that lives in the host. The host owns every outside call, so the window and Copilot never reach GitHub, GitLab or Azure directly.
+- It supports one agent provider, and has no MCP server, CLI or plugin system.
+- It does not run on Linux or Intel Macs.
+- It does not replace the `spi` CLI or the fork workflows in osdu-spi. It reads and dispatches them.
+- It never merges a cascade pull request or submits a review approval. Those stay a human review on GitHub.
+- It does not provision environments, change entitlements or load data.
+
+## How it is built
+
+The window renders state that lives in a host process. The host makes every outside call, so neither the window nor Copilot reaches GitHub, GitLab or Azure directly.
 
 ```mermaid
 flowchart LR
-  OP["<b>Operator</b><br/>asks, approves,<br/>types target names"]:::operator
-  WIN["<b>Window</b><br/>Program tree<br/>Console view or thread<br/>Inspector, Approvals, Log<br/>Composer with anchor<br/><small>React, Base UI, Zustand</small>"]:::spi
-  subgraph HOST["Host process"]
-    direction TB
-    CORE["<b>@spi-code/core</b><br/>Facts, model,<br/>attribution, briefing"]:::spi
-    COP["<b>Copilot runtime</b><br/>copilot-sdk over stdio,<br/>proposes tool calls"]:::copilot
-    POL["<b>Policy and tools</b><br/>tiers, bindings, named locks,<br/>intents, redaction"]:::spi
-    DB["<b>SQLite store</b><br/>runs, approvals, waits"]:::spi
-    CLI["<b>Installed tools</b><br/>gh, glab, az, spi,<br/>kubectl, flux, helm"]:::carried
-  end
-  EXT["<b>Outside systems</b><br/>GitHub: 13 forks, template, stack repo<br/>GitLab upstream<br/>Azure and the AKS cluster behind spi-stack<br/>Copilot service"]:::outside
-  OP --> WIN
+  OP["Operator"] --> WIN["Window<br/>Today, places, threads"]
   WIN -- MessagePort --> HOST
-  HOST --> EXT
-  classDef operator stroke:#c08a2e,stroke-width:2px
-  classDef spi stroke:#1b8a7a,stroke-width:2px
-  classDef copilot stroke:#7e4cba,stroke-width:2px
-  classDef outside stroke:#3f6fb0,stroke-width:2px
-  classDef carried stroke:#8a8270,stroke-width:1px,stroke-dasharray:4 3
-  classDef bad stroke:#c0502f,stroke-width:2px
-  classDef warn stroke:#b08a3a,stroke-width:2px
-  classDef ok stroke:#3f8a37,stroke-width:2px
-  classDef mute stroke:#8a8270,stroke-width:1px
+  subgraph HOST["Host process"]
+    CORE["@spi-code/core<br/>facts, model, attribution"]
+    COP["Copilot runtime<br/>proposes tool calls"]
+    POL["Tools and cards<br/>tiers, bindings, intents, redaction"]
+    DB["SQLite store<br/>threads, cards, intents"]
+  end
+  HOST --> EXT["GitHub, GitLab,<br/>the Copilot service"]
 ```
 
-The program tree follows the program's three nouns, not repositories or chat sessions: **System** (the osdu-spi template, fork repositories, releases), **Stack** (the shared environment) and **Services** (13 service lines, Flow, Horizon), with Today on top and Threads, Runs and Setup below. The [visual design](spi-code-visual-design.html) shows the window.
+`@spi-code/core` holds the SPI domain: the facts a sweep reads, the model built from them, failure attribution and the words each place uses. The host runs the sweeps, drives Copilot through `@microsoft/copilot-sdk`, runs every action as a typed tool with a tier, and records cards and write intents in SQLite so a restart never loses a decision or repeats a write.
 
 ## Product rules
 
-These rules hold across every feature. The [PRD](spi-code-prd.md) states each as a requirement with its test.
+These hold across every feature.
 
-- **Copilot proposes; it never approves.** A Copilot tool call, a playbook step and a button press all go through the same handler check. Neither Copilot nor a playbook can approve a card.
-- **A button never writes.** It creates an approval card, and the card holds the decision. The exception is a thread's Commit, Push and Create PR or MR, which are the decision themselves.
-- **Every action is a typed tool with one tier.** Read, Local, Command, Change or Consequential. Anything not in the tool table has no tool.
-- **Bindings are checked twice.** A write runs only if the facts it was approved against still hold when the target's lock is taken.
-- **Evidence carries its age.** Fresh, stale, incomplete, failed or unread, shown wherever a value is drawn. Inferred values say so.
+- **GitHub is the source of truth.** The app shows the state it read, whoever acted. It never assumes it ran a flow end to end.
+- **Evidence carries its age.** A value read as stale, incomplete, failed or not read says so wherever it is drawn. Inferred values say so. A view never shows a quiet state for something it could not read.
+- **Copilot proposes; it never approves.** A Copilot tool call and a button press go through the same check. Copilot cannot approve a card.
+- **A button that writes raises a card, and the card holds the decision.** A thread's push and request are the exception: pressing them is the decision.
+- **Every action is a typed tool with one tier:** Read, Local, Command, Change or Consequential. An action not in the tool table has no tool.
+- **Bindings are checked twice.** A write runs only if the facts it was approved against still hold when it is sent.
 - **A write is never re-sent blind.** After an interruption, the host looks up the outcome first.
-- **Code runs without credentials.** Copilot's shell and file tools run in the Copilot SDK's sandbox with no tokens, keychain, SSH agent or kube config, and each command waits for approval, as does each edit when the operator turns Supervised on. SPI Code pushes and opens requests when the operator presses them.
+- **Code runs without credentials.** Copilot's file tools run in the Copilot SDK's sandbox, with no tokens, keychain, SSH agent or kube config. Copilot has no shell, and SPI Code pushes and opens requests only when the operator presses them.
 
 ## Built from
 
-SPI Code is assembled from code that already runs. The table names each source and what SPI Code takes from it. The PRD's appendix C maps every capability to a file and symbol in these sources.
+SPI Code is assembled from code that already ran elsewhere.
 
-| Source | Where | License | What SPI Code takes, and how |
-|---|---|---|---|
-| **keelson-rib-spi** 1.6.0 | `github.com/danielscholl-osdu/keelson-rib-spi` at `59d6895`; local `/Users/danielscholl/keelson/keelson-rib-spi` | Apache-2.0; MIT in SPI Code (same author) | **Extract** The whole SPI domain into `@spi-code/core`: Facts, model, attribution, briefing and `readItem`, collectors, verb planning, the Watch Officer prompt. The live rib tab stays the check that nothing changed. |
-| **Keelson** | `github.com/danielscholl/keelson` at `da5da474`; local `/Users/danielscholl/keelson/keelson` | Apache-2.0; MIT in SPI Code (same author) | **Copy** Shore design tokens and the palette validator. **Port** Copilot provider session handling. **Emulate** durable ops with cursor-read events, rib client effects, workflow shapes. |
-| **T3 Code** | `github.com/pingdotgg/t3code` at `43bf0babd4`; local `/Users/danielscholl/source/github/t3code` | MIT | **Copy** Effect-free React components: a thread's right-panel tabs, approval strip and row, work log, changed-files tree. **Port** code that imports Effect: the command palette, terminal drawer and sidebar, plus desktop and server code (login-shell PATH, installers, backend supervision, PTY). **Emulate** layout, theme role model, release pipeline. |
-| **@microsoft/copilot-sdk** 2.0.9 | npm; pinned in `pnpm-lock.yaml` | MIT | **Depend** The agent runtime, pinned, with its platform binary unpacked and started over stdio. |
-| **osdu-spi** | `github.com/Azure/osdu-spi` at `d430769` | Apache-2.0 | **Reference** The fork workflows SPI Code reads and dispatches: cascade, validate, sync, integration cleanup. SPI Code does not change them. |
-| **osdu-spi-stack** | `github.com/Azure/osdu-spi-stack` at `32a7949` | Apache-2.0 | **Depend** The `spi` CLI, installed at the version the stack declares, called by the Operate tools. |
-
-*Extract: move the code with its tests. Copy: take the file and keep its license notice. Port: rewrite the behavior without the source's framework (T3 Code's Effect, Keelson's Bun). Emulate: build the same concept from scratch. Depend: ship as a pinned package. Reference: read, never modify.*
+| Source | License | What SPI Code took |
+|---|---|---|
+| keelson-rib-spi | Apache-2.0, relicensed MIT in SPI Code (same author) | The SPI domain, moved with its tests into `@spi-code/core`. The rib is retired. |
+| Keelson | Apache-2.0, relicensed MIT in SPI Code (same author) | The Shore palette and its validator, and the Copilot session handling, ported |
+| T3 Code | MIT | Window components copied, and its desktop shell, installers and update flow ported without Effect |
+| `@microsoft/copilot-sdk` | MIT | The agent runtime, pinned |
+| osdu-spi, osdu-spi-stack | Apache-2.0 | Read and dispatched, never copied |
 
 ## License
 
-SPI Code is MIT-licensed from its first commit. Keelson and keelson-rib-spi are Apache-2.0, and SPI Code's author holds their copyright: every human commit in both repositories is his, and the rest are Dependabot and GitHub Actions. Code extracted, copied or ported from them enters SPI Code under MIT, with an MIT header naming Daniel Scholl in each file; `AGENTS.md` gives the header. The source repositories keep Apache-2.0. T3 Code and the Copilot SDK are MIT already. osdu-spi and osdu-spi-stack are read and called, not copied, so their terms do not reach SPI Code's source.
-
-The repository is public. Copied T3 Code files keep T3 Tools Inc.'s copyright and permission notice, and the packaged app ships a third-party notices file.
-
-## Milestones
-
-Each milestone ships something the operator uses. M0 and M1 run in parallel. Signing starts at M0 because hardened-runtime failures on the Copilot binary only appear in a signed build.
-
-| Milestone | The operator gets | Done when |
-|---|---|---|
-| **M0 Spike** | Nothing yet; the risky parts are proven | A notarized macOS build signs in through gh, streams a Copilot turn, reaches every tool stub and refuses a denied call; the Windows CI build passes the packaged smoke test against a stub model |
-| **M1 Core** | The rib running on `@spi-code/core` | No test is lost in the move, and the rib's console renders byte-identical output from recorded Facts before and after the switch |
-| **M2 Watch** | The app replaces the Keelson tab for reading | Every view matches the rib console on the same Facts, then a day of live use with no Keelson sweeping |
-| **M3 Ask** | Anchored threads and Diagnose a failure | On recorded incidents, Diagnose names the inspector's cause and cites a tool result for every claim |
-| **M4 Act** | GitHub actions with approvals, bindings and durable waits; Hand off a fix | A stale binding is refused, a wait survives a restart, an interrupted write is resolved by lookup |
-| **M5 Code** | Code threads with sandboxed commands and app-made pushes | One real fix goes from finding to green checks without leaving the app |
-| **M6 Operate** | Stack, cluster and GitLab tools | One environment refresh and one service pin and reset run end to end, every Consequential step carded |
-| **M7 Team** | First-run welcome | A second engineer installs from a release and reaches Watch without help |
-
-## Measures of success
-
-- The operator stops opening Keelson's SPI tab after M2, and the rib's sweep stays off.
-- From M4, no SPI action on GitHub is taken outside the app, and every one has a run with its outcome.
-- No write is ever sent twice after a crash. The M4 crash-test matrix checks this for every write tool.
-- Diagnose agrees with the deterministic attribution on recorded incidents, and every claim cites a tool result.
-- A cascade or release-branch fix needs no terminal from M5.
-- A second engineer reaches a working Today from a clean machine at M7.
-
-## Not in version 1
-
-These are decided exclusions. Items still being decided are under Open questions.
-
-- A second agent provider, an MCP server, a CLI or a plugin system.
-- Linux builds, and Intel macOS builds (packaging work if someone needs them).
-- Provisioning: `spi up`, `spi down`, Bicep, entitlement changes and data loads.
-- Merging cascade PRs or submitting review approvals. Gate 2 stays a human review on GitHub.
-- Local container builds.
-- Playbooks beyond Diagnose a failure and Hand off a fix.
-
-## Open questions
-
-| Question | Why it matters | Settled by |
-|---|---|---|
-| Whether a Prove fix on the release PR's head branch is also applied to `fork_integration` | The PRD settles where each cascade fix lands (CT-02). After a release merges, `integration-cleanup.yml` resets `fork_integration` to `main`, which may make a back-port redundant. But if the release PR is closed instead of merged, the fix is lost. | Maintainer, with the osdu-spi workflow owners, before M5 |
-| The Copilot SDK's sandbox on Windows 11 | Until it is observed there, a Windows thread asks and reads, with no shell or file tools | The threads epic's Windows checks |
-| Environment refresh and upgrade as Change or Consequential | The PRD ships them at M4 as Change, since the rib already sends them as single GitHub dispatches; reset arrives at M6 as Consequential | Maintainer, before M4 |
-| When the rib retires | Two codebases carry adapters until it does | After a release cycle of daily use |
-
-Settled since: the host runs as an Electron `utilityProcess` (PRD PM-02); the gh token binds to each session through `github.token`, not a per-session token provider, and the runtime retires when the account changes, not when gh replaces the token (PRD CP-03); and the Copilot runtime keeps GitHub's signatures ([M0 macOS signing](../docs/decisions/m0-host-and-signing.md)).
-
-## Document set
-
-The [product requirements document](spi-code-prd.md) states each requirement with an ID, a milestone and its acceptance check, and carries the source and borrow map. The [visual design document](spi-code-visual-design.html) covers the window, the Shore palette in semantic roles, and the component kit, with the T3 Code and Keelson file for each piece. The [original combined design](spi-code-design.pdf) stays as the record these three were split from; where they differ, these three are current.
+SPI Code is MIT. Code taken from Keelson and keelson-rib-spi enters under MIT with Daniel Scholl's header, since he holds their copyright; the source repositories stay Apache-2.0. Files copied from T3 Code keep T3 Tools Inc.'s copyright and permission notice. The packaged app ships a third-party notices file. `AGENTS.md` gives the headers.
