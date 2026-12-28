@@ -99,10 +99,11 @@ describe.runIf(process.platform === "darwin")("install.sh", () => {
       "pgrep",
       'n=$(( $(cat "$COUNTS/pgrep" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$COUNTS/pgrep"\n[[ -n $STUB_RUNNING_AFTER && $n -ge $STUB_RUNNING_AFTER ]]',
     );
+    writeStub(bin, "chmod", '[[ -n $STUB_CHMOD_FAIL ]] && exit 1\nexec /bin/chmod "$@"');
     writeStub(
       bin,
       "mv",
-      'for last; do :; done\n[[ -n $STUB_MV_FAIL_INTO && $last == "$STUB_MV_FAIL_INTO" && $1 != */previous.app ]] && exit 1\nexec /bin/mv "$@"',
+      'for last; do :; done\n[[ -n $STUB_MV_FAIL_INTO && $last == "$STUB_MV_FAIL_INTO" && $1 != */previous.app ]] && exit 1\nif [[ -n $STUB_KILL_AFTER_ASIDE && $last == */previous.app ]]; then /bin/mv "$@"; kill -"$STUB_KILL_AFTER_ASIDE" "$PPID" $$; fi\nexec /bin/mv "$@"',
     );
   });
 
@@ -124,6 +125,17 @@ describe.runIf(process.platform === "darwin")("install.sh", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     expect(installed()).toBe("new");
+  });
+
+  it("reports a previous copy it cannot delete and still releases the lock", () => {
+    mkdirSync(join(dest, "SPI Code.app", "Contents", "locked"));
+    writeFileSync(join(dest, "SPI Code.app", "Contents", "locked", "file"), "x");
+    chmodSync(join(dest, "SPI Code.app", "Contents", "locked"), 0o555);
+    const result = run({ STUB_CHMOD_FAIL: "1" });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("SPI Code install: could not delete");
+    expect(installed()).toBe("new");
+    expect(existsSync(join(dest, ".spi-code.lock"))).toBe(false);
   });
 
   it("stops on a checksum mismatch before touching the installed copy", () => {
@@ -160,6 +172,17 @@ describe.runIf(process.platform === "darwin")("install.sh", () => {
     expect(installed()).toBe("old");
     expect(leftovers()).toEqual([]);
   });
+
+  it.each(["INT", "TERM"])(
+    "puts the installed copy back when stopped by SIG%s mid-swap",
+    (signal) => {
+      const result = run({ STUB_KILL_AFTER_ASIDE: signal });
+      expect(result.status).not.toBe(0);
+      expect(installed()).toBe("old");
+      expect(leftovers()).toEqual([]);
+      expect(existsSync(join(dest, ".spi-code.lock"))).toBe(false);
+    },
+  );
 
   it("stops while another install holds the lock", () => {
     execFileSync("shlock", ["-f", join(dest, ".spi-code.lock"), "-p", String(process.pid)]);

@@ -16,6 +16,7 @@ app="SPI Code.app"
 work=""
 stage=""
 lock=""
+dest=""
 
 fail() {
   printf 'SPI Code install: %s\n' "$1" >&2
@@ -31,13 +32,18 @@ fetch() {
 }
 
 cleanup() {
-  rm -rf "$work"
-  if [[ -n $stage ]]; then
-    chmod -R u+w "$stage" 2>/dev/null
-    rm -rf "$stage" 2>/dev/null || printf 'SPI Code install: could not delete %s\n' "$stage" >&2
+  rm -rf "$work" 2>/dev/null || true
+  if [[ -n $stage && -e $stage/previous.app && ! -e $dest/$app ]]; then
+    if ! mv "$stage/previous.app" "$dest/$app" 2>/dev/null; then
+      printf 'SPI Code install: the previous copy is in %s\n' "$stage/previous.app" >&2
+      stage=""
+    fi
   fi
-  [[ -z $lock ]] || rm -f "$lock"
-  true
+  if [[ -n $stage ]]; then
+    chmod -R u+w "$stage" 2>/dev/null || true
+    rm -rf "$stage" 2>/dev/null || printf 'SPI Code install: could not delete %s\n' "$stage" >&2 || true
+  fi
+  [[ -z $lock ]] || rm -f "$lock" 2>/dev/null || true
 }
 
 refuse_running() {
@@ -86,7 +92,7 @@ main() {
   spctl --assess --type execute "$unpacked" 2>/dev/null ||
     fail "Gatekeeper refuses $app. Nothing was installed."
 
-  local dest="${SPI_CODE_INSTALL_DIR:-}"
+  dest="${SPI_CODE_INSTALL_DIR:-}"
   if [[ -z $dest ]]; then
     dest="/Applications"
     [[ -w $dest ]] || dest="$HOME/Applications"
