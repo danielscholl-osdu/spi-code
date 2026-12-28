@@ -147,6 +147,35 @@ it("shows a message's chips by subject, and a turn's calls, reply and end as the
   ]);
 });
 
+it.each([
+  ["GitHub replaced the token while Copilot was working. Send again.", false],
+  [
+    "GitHub did not say which account the new token belongs to, so nothing was sent. Send again.",
+    false,
+  ],
+  ["gh auth token timed out.", false],
+  ["Authorization error. Your credentials may be expired or invalid.", true],
+])("points a failed turn to Readiness only when the sign-in failed: %s", (failure, readiness) => {
+  const { entries } = threadEntries(
+    [
+      created,
+      sent("m1", { prompt: "Why?" }),
+      event("u1", { type: "turn.started", messageId: "m1" }),
+      event("u1", { type: "turn.finished", outcome: "failed", failure }),
+    ],
+    models,
+  );
+  expect(entries.at(-1)).toEqual({
+    kind: "notice",
+    id: "end:u1",
+    turnId: "u1",
+    tone: "warning",
+    text: `The turn failed. ${failure}`,
+    retry: "Why?",
+    ...(readiness ? { readiness } : {}),
+  });
+});
+
 it("keeps a turn running until the journal ends it, and says a restart cancelled a queued message", () => {
   const started = [
     created,

@@ -929,6 +929,50 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
+  it("keeps a refreshed token out of the errors of the session that took it", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spicode-refreshed-error-"));
+    let token = "first-secret";
+    const runtime = new CopilotRuntime(
+      { appDataDir: join(root, "app"), capturedPath: "" },
+      async () => token,
+    );
+    const setCredentials = vi.fn(async () => ({ success: true, copilotUserResolved: true }));
+    const send = vi.fn().mockRejectedValue(new Error("first-secret, second-secret, third-secret"));
+    fake.createSession.mockResolvedValueOnce({
+      sessionId: "thread",
+      on: () => () => {},
+      getEvents: async () => [],
+      disconnect: async () => {},
+      send,
+      rpc: {
+        options: { update: async () => ({ success: true }) },
+        gitHubAuth: { setCredentials, getStatus: async () => ({ login: "octo" }) },
+      },
+    });
+    try {
+      const thread = await runtime.openThreadSession(
+        { tempPath: root },
+        { onPermissionRequest: stubToolSource.onPermissionRequest },
+      );
+      for (const next of ["second-secret", "third-secret"]) {
+        token = next;
+        setCredentials.mockRejectedValueOnce(new Error(`Could not use ${next}`));
+        const refused = await thread.send({ prompt: "Ask" }).catch((error: unknown) => error);
+        expect(refused).toMatchObject({ message: expect.stringContaining("nothing was sent") });
+        expect(inspect(refused, { depth: null })).not.toContain(next);
+      }
+      expect(send).not.toHaveBeenCalled();
+      await expect(thread.send({ prompt: "Ask" })).rejects.toThrow(
+        "[redacted], [redacted], [redacted]",
+      );
+      expect(setCredentials).toHaveBeenCalledTimes(3);
+      expect(fake.stop).not.toHaveBeenCalled();
+    } finally {
+      await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each(["idle", "credential change", "app stop", "idle with failed force stop"] as const)(
     "reports repeated SDK detach errors and force-stops on %s",
     async (entry) => {

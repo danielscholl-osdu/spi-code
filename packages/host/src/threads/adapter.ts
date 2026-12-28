@@ -27,7 +27,7 @@ import {
   sandboxFailureMessage,
 } from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
-import { trackTurn } from "./events.js";
+import { CopilotTurnError, trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 
 type Runtime = Pick<
@@ -54,6 +54,8 @@ type Lease = {
   workspace: SandboxWorkspace;
   releasing?: Promise<void>;
 };
+
+const TOKEN_REPLACED = "GitHub replaced the token while Copilot was working. Send again.";
 
 const NO_FOLDER =
   "This thread has no folder, so Copilot has no file, write or shell tools. It reads through SPI tools.";
@@ -174,10 +176,17 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         );
       } catch (error) {
         const disconnected = !session.connected;
+        const replaced =
+          !signal.aborted &&
+          !disconnected &&
+          error instanceof CopilotTurnError &&
+          (error.errorType === "authorization" || error.statusCode === 401) &&
+          (await session.tokenReplaced?.());
         if (!input.host)
           await this.release(threadId, lease, disconnected && !this.closed).catch(() => {});
         if (!signal.aborted && disconnected && !isSandboxProofBlocked(error))
           throw new Error("Copilot disconnected. The in-flight tool effects are not known.");
+        if (replaced) throw new Error(TOKEN_REPLACED);
         throw error;
       } finally {
         lease.active = undefined;

@@ -49,9 +49,17 @@ Thread sessions get the existing gh credential through the session's
 `github.token` on create and resume. The SDK's `github.tokenProvider` rejects
 credentials with less than 3,600 seconds remaining.
 The runtime launches without a client-level token. The host reads gh again on
-create, resume, model listing and before each turn. A changed credential retires
-the warm runtime and its sessions. Reopen the thread to continue with the
-current credential. Model listing and quota also receive the current token explicitly.
+create, resume, model listing, a model change and before each turn. A changed account
+retires the warm runtime and its sessions. Reopen the thread to continue as the
+current account. Model listing and quota also receive the current token explicitly.
+
+gh can replace the token of the same account. A session whose token was replaced gets
+the new one through `gitHubAuth.setCredentials` before its next turn. That call takes any
+token, so the host compares the login the session then reports with the runtime's. When
+GitHub does not answer, the host sends nothing and closes only that session. A turn that is
+running keeps the token it started with, so it can end with a 401. The host then reads gh
+again to tell a replaced token from a refused one. It sends nothing again by itself, because
+a tool may have run. `token-refresh.test.ts` checks this on the shipped runtime.
 
 The legacy conversation and seat probe use the client-level `github.token` with
 custom tools only. That fallback puts `COPILOT_SDK_AUTH_TOKEN` into the runtime

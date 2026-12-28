@@ -92,6 +92,7 @@ class RecordedSession {
     sandbox,
   }));
   readonly steer = vi.fn(async (_prompt: string) => {});
+  readonly tokenReplaced = vi.fn(async () => false);
   readonly abort = vi.fn(async () => {});
   readonly release = vi.fn(async () => {
     await Promise.resolve();
@@ -120,6 +121,7 @@ class RecordedSession {
         };
       }) as ThreadCopilotSession["on"],
       steer: this.steer,
+      tokenReplaced: this.tokenReplaced,
       send: (input) => {
         const pending = this.send(input);
         for (const wake of this.sendWaiters.splice(0)) wake();
@@ -1559,6 +1561,46 @@ it("restarts after disconnect, keeps tool effects unknown and drops a synthetic 
     { callId: "new-call", outcome: "completed", result: "File read" },
   ]);
 });
+
+const REFUSED = "Authorization error. Your credentials may be expired or invalid.";
+const REPLACED = "GitHub replaced the token while Copilot was working. Send again.";
+it.each([
+  ["a replaced token", { errorType: "authorization", statusCode: 401 }, true, REPLACED],
+  ["a replaced token under Auto", { errorType: "authorization" }, true, REPLACED],
+  ["a refused account", { errorType: "authorization", statusCode: 401 }, false, REFUSED],
+  ["another error", { errorType: "query" }, true, REFUSED],
+] as const)(
+  "says why a turn ended on %s, and sends nothing again",
+  async (_case, error, replaced, failure) => {
+    const {
+      runtime,
+      sessions: [before, after],
+      restart,
+      order,
+    } = recordedRuntime("sdk-fixed", "sdk-fixed");
+    if (!before || !after) throw new Error("Incomplete recording");
+    before.tokenReplaced.mockResolvedValue(replaced);
+    const port = await connect(runtime);
+    const first = port.send({ prompt: "Read this" });
+    await port.waitForSend(before, first);
+    before.begin("first");
+    before.event("session.error", { ...error, message: REFUSED });
+    expect(await port.response(first)).toMatchObject({ payload: { outcome: "failed" } });
+    expect(port.events()).toContainEqual(
+      expect.objectContaining({ type: "turn.finished", failure }),
+    );
+    expect(before.tokenReplaced).toHaveBeenCalledTimes(error.errorType === "query" ? 0 : 1);
+    expect(before.send).toHaveBeenCalledOnce();
+    expect(restart).not.toHaveBeenCalled();
+
+    const next = port.send({ prompt: "Again" });
+    await port.waitForSend(after, next);
+    expect(order).toEqual(["create", "released sdk-fixed", "resume sdk-fixed"]);
+    after.begin("second");
+    after.finish("second");
+    expect(await port.response(next)).toMatchObject({ payload: { outcome: "completed" } });
+  },
+);
 
 it("keeps model and effort on a warm session, and tells the thread when the SDK history is missing", async () => {
   const {

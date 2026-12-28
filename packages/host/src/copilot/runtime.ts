@@ -38,6 +38,8 @@ import { unlinkWindowsPackages, windowsPackagesLocal } from "./windows-packages.
 export type { SandboxWorkspace } from "./sandbox.js";
 export type { ThreadCopilotSession, ThreadSessionOptions } from "./thread-session.js";
 
+const ACCOUNT_NOT_CHECKED =
+  "GitHub did not say which account the new token belongs to, so nothing was sent. Send again.";
 const threadClientIdleMs = 30_000;
 const threadDetachMs = 700;
 const runtimePingMs = 500;
@@ -299,6 +301,7 @@ export class CopilotRuntime {
   private disposing: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
   private token: string | undefined;
+  private login: string | undefined;
   private mode: CredentialMode | undefined;
   private readonly readToken: (env?: NodeJS.ProcessEnv) => Promise<string>;
   private pending: Promise<unknown> = Promise.resolve();
@@ -358,7 +361,13 @@ export class CopilotRuntime {
     const token = await this.readToken(env);
     signal.throwIfAborted();
     validateToken(token);
-    if (this.client && this.mode === mode && token === this.token && connected(this.client)) {
+    // A thread session takes a new token itself, once `sameAccount` can say whose it is.
+    if (
+      this.client &&
+      this.mode === mode &&
+      (token === this.token || (mode === "thread" && this.login)) &&
+      connected(this.client)
+    ) {
       return { client: this.client, token };
     }
     await this.disposeClient();
@@ -379,6 +388,20 @@ export class CopilotRuntime {
     this.token = token;
     this.generation++;
     return { client, token };
+  }
+
+  /** Whether a login shows that `token` belongs to the account this client's threads use. */
+  private sameAccount(token: string, login: string | undefined): boolean {
+    if (token !== this.token && (!login || login !== this.login)) return false;
+    this.token = token;
+    this.login ??= login;
+    return true;
+  }
+
+  private retireAccount(client: CopilotClient): Promise<void> {
+    return this.serialize(async () => {
+      if (this.client === client) await this.disposeClient();
+    });
   }
 
   private async failedOpen(error: unknown, message: string): Promise<never> {
@@ -528,9 +551,12 @@ export class CopilotRuntime {
       throw error;
     }
     const { client, token } = prepared;
+    const credentials = new Set([token]);
+    let held: string | undefined = token;
     let released = false;
     let opened: ThreadCopilotSession | undefined;
     let registered = false;
+    const otherAccount = new Error("The GitHub account changed while the session opened.");
     // A forced stop retires the client through the runtime, so its Packages link goes with it.
     const forceStop = async () => {
       if (options.transient) {
@@ -557,13 +583,23 @@ export class CopilotRuntime {
             },
             options,
             () => !released && this.client === client && connected(client),
-            (operation) =>
-              this.serialize(async () => {
-                await this.acquire("thread");
-              })
-                .then(() => operation())
+            (operation, adopt) =>
+              this.serialize(() => this.acquire("thread"))
+                .then(async (current) => {
+                  if (current.client === client && current.token !== held) {
+                    credentials.add(current.token);
+                    held = undefined;
+                    const login = await adopt(current.token).catch(() => undefined);
+                    if (this.client === client) {
+                      if (!login) throw new Error(ACCOUNT_NOT_CHECKED);
+                      if (this.sameAccount(current.token, login)) held = current.token;
+                      else await this.retireAccount(client);
+                    }
+                  }
+                  return operation();
+                })
                 .catch((error: unknown) => {
-                  throw redactError(error, new Set([token]));
+                  throw redactError(error, credentials);
                 }),
             process.platform,
             this.shutdown.signal,
@@ -571,9 +607,11 @@ export class CopilotRuntime {
           ),
         options.transient,
       );
+      const login = await opened.account?.().catch(() => undefined);
       this.shutdown.signal.throwIfAborted();
       if (this.client !== client || !connected(client))
         throw new Error("Copilot session opening was interrupted.");
+      if (!this.sameAccount(token, login)) throw otherAccount;
       this.threadSessions.set(opened.sessionId, opened);
       registered = true;
       this.finishThreadOpen(client);
@@ -586,6 +624,10 @@ export class CopilotRuntime {
       if (confined && this.client === client && !this.shutdown.signal.aborted) {
         cleanupError ??= await this.unlinkWhenIdle(client).catch((failure: unknown) => failure);
       }
+      if (error === otherAccount) {
+        await this.retireAccount(client);
+        return this.openThread(workspace, options);
+      }
       if (cleanupError)
         throw new AggregateError([error, cleanupError], "Copilot session cleanup failed.");
       throw error;
@@ -594,6 +636,11 @@ export class CopilotRuntime {
     const tokens = this.tokens;
     return {
       sessionId: thread.sessionId,
+      tokenReplaced: () =>
+        this.serialize(() => this.readToken()).then(
+          (current) => current !== held,
+          () => false,
+        ),
       get connected() {
         return thread.connected;
       },
@@ -604,7 +651,7 @@ export class CopilotRuntime {
         return thread.sandboxRecovery;
       },
       get sandboxFailure() {
-        const failure = redactError(thread.sandboxFailure, tokens);
+        const failure = redactError(thread.sandboxFailure, new Set([...tokens, ...credentials]));
         return failure instanceof Error ? failure : undefined;
       },
       on: thread.on,
@@ -738,6 +785,7 @@ export class CopilotRuntime {
     this.client = undefined;
     this.mode = undefined;
     this.token = undefined;
+    this.login = undefined;
     const threads = [...this.threadSessions.values()];
     this.threadSessions.clear();
     if (!client) return;

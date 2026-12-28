@@ -4,6 +4,19 @@
 import type { SessionEvent } from "@microsoft/copilot-sdk";
 import type { RuntimeEvents, RuntimeStop } from "@spi-code/threads";
 
+/** Copilot's own error for a turn. Its message alone does not say what went wrong. */
+export class CopilotTurnError extends Error {
+  override name = "CopilotTurnError";
+
+  constructor(
+    message: string,
+    readonly errorType: string,
+    readonly statusCode?: number,
+  ) {
+    super(message);
+  }
+}
+
 /** A turn's events when it may run twice: what the second run writes starts its own paragraph. */
 export function rerunEvents(events: RuntimeEvents): RuntimeEvents & { rerun(): void } {
   let wrote = false;
@@ -165,7 +178,9 @@ export function trackTurn(
         if (
           event.data.originatingMessageId ? event.data.originatingMessageId === messageId : consumed
         )
-          finish(new Error(event.data.message));
+          finish(
+            new CopilotTurnError(event.data.message, event.data.errorType, event.data.statusCode),
+          );
         break;
     }
   }

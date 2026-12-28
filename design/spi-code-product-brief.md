@@ -146,7 +146,7 @@ These are decided exclusions. Items still being decided are under Open questions
 | Environment refresh and upgrade as Change or Consequential | The PRD ships them at M4 as Change, since the rib already sends them as single GitHub dispatches; reset arrives at M6 as Consequential | Maintainer, before M4 |
 | When the rib retires | Two codebases carry adapters until it does | After a release cycle of daily use |
 
-Settled since: the host runs as an Electron `utilityProcess` (PRD PM-02); the gh token binds to each session through `github.token`, not a per-session token provider (PRD CP-03); and the Copilot runtime keeps GitHub's signatures ([M0 macOS signing](../docs/decisions/m0-host-and-signing.md)).
+Settled since: the host runs as an Electron `utilityProcess` (PRD PM-02); the gh token binds to each session through `github.token`, not a per-session token provider, and the runtime retires when the account changes, not when gh replaces the token (PRD CP-03); and the Copilot runtime keeps GitHub's signatures ([M0 macOS signing](../docs/decisions/m0-host-and-signing.md)).
 
 ## Document set
 

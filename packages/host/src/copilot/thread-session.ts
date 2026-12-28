@@ -127,6 +127,10 @@ export interface ThreadCopilotSession {
     reasoningEffort: ThreadSessionOptions["reasoningEffort"],
   ): Promise<"confirmed" | "not known">;
   send(message: MessageOptions): Promise<{ messageId: string; sandbox: CopilotSandboxState }>;
+  /** The GitHub login the session acts as, or undefined when Copilot does not know it. */
+  account?(): Promise<string | undefined>;
+  /** Whether gh now holds another token than the one this session uses. */
+  tokenReplaced?(): Promise<boolean>;
   /** Adds to the run in flight, under the confinement that run already has. */
   steer?(prompt: string): Promise<void>;
   release(): Promise<void>;
@@ -134,16 +138,20 @@ export interface ThreadCopilotSession {
 
 export async function openSandboxedThread(
   client: CopilotClient,
-  token: string,
+  openingToken: string,
   requestedWorkspace: SandboxWorkspace,
   runtimePaths: SandboxRuntimePaths,
   options: ThreadSessionOptions,
   isCurrent: () => boolean,
-  withCurrentCredential: <T>(operation: () => Promise<T>) => Promise<T>,
+  withCurrentCredential: <T>(
+    operation: () => Promise<T>,
+    adopt: (token: string) => Promise<string | undefined>,
+  ) => Promise<T>,
   platform: NodeJS.Platform = process.platform,
   runtimeSignal?: AbortSignal,
   forceStop: () => Promise<void> = () => client.forceStop(),
 ): Promise<ThreadCopilotSession> {
+  let token = openingToken;
   const backend = sandboxBackend(platform);
   const windows = backend === "process_container";
   const resolvedWorkspace = windows
@@ -944,8 +952,21 @@ export async function openSandboxedThread(
     }
   }
 
+  const account = async () => (await sandboxRpc(() => session.rpc.gitHubAuth.getStatus())).login;
+  // The SDK takes any token, so the login it reports afterwards is what shows whose it is.
+  async function adopt(next: string) {
+    token = next;
+    const { copilotUserResolved } = await sandboxRpc(() =>
+      session.rpc.gitHubAuth.setCredentials({
+        credentials: { type: "token", host: "https://github.com", token: next },
+      }),
+    );
+    return copilotUserResolved ? account() : undefined;
+  }
+
   return {
     sessionId: session.sessionId,
+    account,
     get connected() {
       return active();
     },
@@ -962,11 +983,15 @@ export async function openSandboxedThread(
     getEvents: session.getEvents.bind(session),
     abort: () => (active() ? session.abort() : Promise.resolve()),
     async setModel(model, reasoningEffort) {
-      const switched = await session.rpc.model.switchTo({
-        modelId: model,
-        reasoningEffort: reasoningEffort ?? null,
-        requireAvailable: true,
-      });
+      // Copilot may ask GitHub for the models, so a replaced token fails here too.
+      const switched = await withCurrentCredential(async () => {
+        if (!active()) throw new Error("Reopen the Copilot session before sending.");
+        return session.rpc.model.switchTo({
+          modelId: model,
+          reasoningEffort: reasoningEffort ?? null,
+          requireAvailable: true,
+        });
+      }, adopt);
       if (!switched.deferred && !switched.confirmation) {
         if (switched.modelId === model) return "confirmed";
         if (model === "auto") return "not known";
@@ -1008,7 +1033,7 @@ export async function openSandboxedThread(
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
         const messageId = await session.send(message);
         return { messageId, sandbox: currentState() };
-      });
+      }, adopt);
     },
     async steer(prompt) {
       if (!active()) throw new Error("Reopen the Copilot session before sending.");

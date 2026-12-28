@@ -47,6 +47,7 @@ import {
 const networkFault = vi.hoisted(() => ({ hostUnreachable: false }));
 const windowsGate = vi.hoisted(() => ({
   active: false,
+  isolate: false,
   check: vi.fn(),
 }));
 vi.mock("node:net", async (original) => {
@@ -80,6 +81,7 @@ vi.mock("./sandbox.js", async (original) => {
       ...args: Parameters<typeof actual.runWindowsSandboxPreflight>
     ) => {
       if (!windowsGate.active) return actual.runWindowsSandboxPreflight(...args);
+      if (windowsGate.isolate) await args[6]?.([]).catch(() => false);
       args[8]?.report?.({} as Parameters<NonNullable<(typeof args)[8]>["report"]>[0], {
         sessionDir: "fixture",
         probe: {},
@@ -300,6 +302,10 @@ function makeRuntime(
     disconnect: vi.fn(async () => {}),
     send: vi.fn(async () => "message"),
     rpc: {
+      gitHubAuth: {
+        setCredentials: vi.fn(async () => ({ success: true, copilotUserResolved: true })),
+        getStatus: vi.fn(async () => ({ isAuthenticated: true, login: "octo" })),
+      },
       model: { switchTo: vi.fn().mockResolvedValue({}) },
       options: {
         update: vi.fn(async (request: Update) => {
@@ -455,9 +461,13 @@ function makeRuntime(
     }),
   };
   let current = true;
+  let refreshed: string | undefined;
   return {
     client,
     session,
+    refreshToken: (token: string) => {
+      refreshed = token;
+    },
     emit,
     trace,
     runtimeTemp,
@@ -513,7 +523,10 @@ function makeRuntime(
           ...(skipSandboxProof ? { skipSandboxProof } : {}),
         },
         () => current,
-        (operation) => operation(),
+        async (operation, adopt) => {
+          if (refreshed) await adopt(refreshed);
+          return operation();
+        },
         platform,
       ),
   };
@@ -539,6 +552,7 @@ describe("Copilot sandbox preflight and proof", () => {
     vi.useRealTimers();
     networkFault.hostUnreachable = false;
     windowsGate.active = false;
+    windowsGate.isolate = false;
     windowsGate.check.mockReset();
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });
@@ -2255,6 +2269,36 @@ describe("Copilot sandbox preflight and proof", () => {
       await thread.release();
     },
   );
+
+  it("proves confinement again on the refreshed token, its second session included", async () => {
+    windowsGate.active = true;
+    windowsGate.isolate = true;
+    windowsGate.check.mockResolvedValue(undefined);
+    vi.stubEnv(windowsConfinementSwitch, "1");
+    const runtime = makeRuntime(root, paths);
+    const { createSession } = runtime.client;
+    const create = createSession.getMockImplementation();
+    createSession.mockImplementation(async (options) => {
+      const { availableTools } = options.tools ?? {};
+      if (!create || (Array.isArray(availableTools) && !availableTools.length))
+        throw new Error("no second session");
+      return create(options);
+    });
+    const thread = await runtime.open(undefined, "win32");
+    const tokens = () => createSession.mock.calls.map(([options]) => options.github?.token);
+    expect(tokens()).toEqual(["fixture-token", "fixture-token"]);
+    windowsGate.check.mockRejectedValueOnce(new Error("compiled policy unavailable"));
+    runtime.emit("session.idle");
+    await vi.waitFor(() => expect(thread.sandboxRecovery).toBe("next-send"));
+
+    runtime.refreshToken("refreshed-token");
+    await thread.send({ prompt: "Ask" });
+    expect(tokens()).toEqual(["fixture-token", "fixture-token", "refreshed-token"]);
+    expect(runtime.session.rpc.gitHubAuth.setCredentials).toHaveBeenCalledExactlyOnceWith({
+      credentials: { type: "token", host: "https://github.com", token: "refreshed-token" },
+    });
+    await thread.release();
+  });
 
   const failingPreflights = [
     ["execute rejection", "execute", "rejects"],
