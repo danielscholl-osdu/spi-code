@@ -122,7 +122,7 @@ export const VIEW_SURFACES = [
   },
   {
     id: "service",
-    name: "Service home: entitlements, Blocked and To do",
+    name: "Service page: entitlements, Blocked and To do",
     route: "service/entitlements",
     place: "entitlements",
     selector: ".service-page[aria-label=entitlements] [data-section=blocked]",
@@ -131,7 +131,7 @@ export const VIEW_SURFACES = [
   },
   {
     id: "service-runs",
-    name: "Service home: search, Runs",
+    name: "Service page: search, Runs",
     route: RUNS_ROUTE,
     place: "search",
     selector: RUNS_FAILURE,
@@ -140,7 +140,7 @@ export const VIEW_SURFACES = [
   },
   {
     id: "service-calm",
-    name: "Service home: crs-catalog, calm and partly not read",
+    name: "Service page: crs-catalog, calm and partly not read",
     route: "service/crs-catalog",
     place: "crs-catalog",
     selector: ".service-page[aria-label=crs-catalog] .today-calm",
@@ -149,7 +149,7 @@ export const VIEW_SURFACES = [
   },
   {
     id: "service-upstream",
-    name: "Service home: storage, Upstream tab",
+    name: "Service page: storage, Upstream tab",
     route: "service/storage/upstream",
     place: "storage",
     selector: ".service-page[aria-label=storage] [data-section=open]",
@@ -158,7 +158,7 @@ export const VIEW_SURFACES = [
   },
   {
     id: "service-security",
-    name: "Service home: storage, Security tab with a grouped row open",
+    name: "Service page: storage, Security tab with a grouped row open",
     route: "service/storage/security",
     place: "storage",
     selector: ".service-page[aria-label=storage] .service-security [data-row][data-open]",

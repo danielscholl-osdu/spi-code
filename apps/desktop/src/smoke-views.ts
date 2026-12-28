@@ -507,7 +507,7 @@ async function captureSweepStates(
   }
   writeFileSync(
     join(output, `sweep-states-${appearance}.html`),
-    `<!doctype html><meta charset="utf-8"><title>Sweep states</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}img{max-width:100%}</style><h1>Footer sweep / ${appearance}</h1><p>Design: spicode-e2z footer sweep and its sources popover.</p>${images.join("")}`,
+    `<!doctype html><meta charset="utf-8"><title>Sweep states</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}img{max-width:100%}</style><h1>Footer sweep / ${appearance}</h1><p>Design: design/spi-code-window.md, The footer sweep.</p>${images.join("")}`,
   );
 }
 
