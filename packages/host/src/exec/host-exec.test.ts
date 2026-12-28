@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { type ExecOptions, RecordingExec } from "@spi-code/core";
 import { ToolInstaller } from "@spi-code/tools";
 import { afterEach, expect, it, vi } from "vitest";
 import { createManagedToolEnvironment } from "../env/tool-environment.js";
+import { onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog, taskkillCommand } from "./host-exec.js";
 import { SendCredential } from "./send-credential.js";
 
@@ -763,3 +764,58 @@ it.skipIf(process.platform === "win32")(
   },
   10_000,
 );
+
+it.skipIf(process.platform === "win32")(
+  "reports a child it has no file descriptors left to start, and goes on",
+  async () => {
+    const options = await fixture();
+    const host = `
+      import { closeSync, openSync } from "node:fs";
+      const { HostExec } = await import(${JSON.stringify(new URL("../../dist/exec/host-exec.js", import.meta.url).href)});
+      const exec = new HostExec({ appData: ${JSON.stringify(options.appData)}, capturedPath: "", installer: { binDir: async () => undefined } });
+      const run = () => exec.runText(process.execPath, ["-e", "console.log('ran')"]);
+      await run();
+      const held = [];
+      try { for (;;) held.push(openSync("/dev/null")); } catch {}
+      const refused = await run();
+      for (const fd of held) closeSync(fd);
+      console.log(JSON.stringify([refused, await run()]));
+    `;
+    const child = spawn(
+      "/bin/sh",
+      ["-c", 'ulimit -n 256; exec "$0" "$@"', process.execPath, "--input-type=module", "-e", host],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let said = "";
+    child.stdout?.on("data", (chunk) => {
+      said += chunk;
+    });
+    const [code] = await once(child, "close");
+    expect(code).toBe(0);
+    expect(JSON.parse(said)).toEqual([
+      { ok: false, error: `spawn ${process.execPath} EMFILE`, code: null, notStarted: true },
+      { ok: true, data: "ran\n", exitCode: 0 },
+    ]);
+  },
+  20_000,
+);
+
+it("never says a command did not start when telling of its new process failed", async () => {
+  const options = await fixture();
+  onGhProcess(() => {
+    throw new Error("the desktop is gone");
+  });
+  const ran: ChildProcess[] = [];
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    const child = Object.assign(new EventEmitter(), { pid: 4242 }) as ChildProcess;
+    ran.push(child);
+    return child;
+  });
+  try {
+    const result = await new HostExec(options).runText("gh", ["auth", "login"]);
+    expect(ran).toHaveLength(1);
+    expect(result).toEqual({ ok: false, error: "the desktop is gone", code: null });
+  } finally {
+    onGhProcess(undefined);
+  }
+});

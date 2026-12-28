@@ -460,6 +460,7 @@ export class SetupService {
   }
 
   private async signin(request: SigninRequest, requestId: string): Promise<void> {
+    if (this.stopped) return;
     const tool = request.tool;
     const key = tool === "glab" ? "glab" : "gh";
     if (this.flows.has(key)) {

@@ -13,6 +13,10 @@ const entrySchema = z.object({
   ms: z.number().nonnegative(), error: z.string().optional(),
 }).strict();
 
+/** The two commands that print a stored sign-in; their output is never written. */
+const readsCredential = (cmd: string, args: readonly string[]) =>
+  /^(?:gh auth token|glab auth git-credential)\b/u.test([cmd, ...args].join(" "));
+
 export type ExecLogEntry = z.infer<typeof entrySchema>;
 export type ExecLogWriter = (jsonl: string) => void | Promise<void>;
 
@@ -27,13 +31,15 @@ export class RecordingExec implements Exec {
 
   async runText(cmd: string, args: string[], opts: ExecOptions = {}) {
     if (opts.signal?.aborted) return textResult({ stdout: "", stderr: "", exit: null, error: "Command aborted." }, opts);
+    if (readsCredential(cmd, args)) return textResult(await this.capture(cmd, [...args], opts), opts);
     const started = performance.now();
-    const safe = execRedactor(opts, this.env);
+    const env = { ...this.env, ...opts.credential?.env() };
+    const safe = execRedactor(opts, env);
     const call = {
       cmd: safe(cmd), args: args.map(safe),
       stdin: opts.stdin === undefined ? null : safe(opts.stdin),
     };
-    const delivery = execOutputDelivery(opts, this.env);
+    const delivery = execOutputDelivery(opts, env);
     const streamed = new Set<string>();
     const terminal = new Set<string>();
     let finished = false;
