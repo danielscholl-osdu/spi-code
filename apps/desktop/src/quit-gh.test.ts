@@ -105,8 +105,11 @@ it.skipIf(process.platform !== "darwin" && !windows).each([
         const [pid = 0] = await marked(role, "exchanged");
         expect(() => process.kill(pid, 0), role).toThrow();
       }
+      // Windows ends the host outright, so there the host's job ends the check, not its stop.
+      const ranStop = (await readdir(appData)).includes("stopping");
+      expect(ranStop).toBe(!windows && !("hung" in how));
       const { stopMs } = JSON.parse(await readFile(join(appData, "stopped.json"), "utf8"));
-      expect(stopMs).toBeLessThan(HOST_STOP_GRACE_MS);
+      if (ranStop) expect(stopMs).toBeLessThan(HOST_STOP_GRACE_MS);
       for (const { dir } of all) await writeFile(join(dir, "go"), "");
       for (const role of spared) {
         await vi.waitFor(async () => expect(await marked(role, "stored"), role).toHaveLength(1), {

@@ -691,11 +691,20 @@ it.each(bindingCases)(
 it("starts nothing when the time is up before the token is read", async () => {
   const host = open(1_500);
   replies[tokenRead] = { wait: 60_000 };
+  const reads: Promise<unknown>[] = [];
+  const run = host.exec.runText;
+  host.exec.runText = (...call) => {
+    const read = run(...call);
+    reads.push(read);
+    return read;
+  };
   expect(await host.offer().approve()).toMatchObject({
     state: "waiting",
     outcome: { reason: "binding reads timed out" },
   });
   expect(calls().at(-1)?.argv.join(" ")).toBe(tokenRead);
+  // Windows cannot remove the folder a process still runs in.
+  await Promise.all(reads);
   expect(host.cards.listIntents()).toEqual([]);
   expect(sends()).toEqual([]);
 });

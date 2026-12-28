@@ -3,6 +3,8 @@
 
 // The host's side of quit-gh.test.ts: its reads and sign-ins through HostExec, and a thread's gh.
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const { host, appData, node, silent, calls, late } = JSON.parse(process.argv.at(-1) ?? "");
 const { onGhProcess } = await import(new URL("exec/gh-processes.js", host).href);
@@ -39,5 +41,6 @@ process.parentPort.on("message", ({ data }) => {
   }
 });
 process.once("SIGTERM", () => {
+  writeFileSync(join(appData, "stopping"), "");
   void Promise.all(services.map((service) => service.stop())).then(() => process.exit(0));
 });
