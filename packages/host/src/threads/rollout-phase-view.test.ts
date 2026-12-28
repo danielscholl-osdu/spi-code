@@ -1595,6 +1595,36 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       }
     });
 
+    it.each([
+      { read: "a second ahead of the clock", age: -1 / 60, sent: false },
+      { read: "now", age: 0, sent: true },
+    ])("sends on a green rerun of a red merge, read $read: $sent", async ({ age, sent }) => {
+      const f = rollout77e();
+      approve(f, "legal");
+      for (const { repo } of context.fleet.forks)
+        if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+      const h = rolloutHarness(f);
+      try {
+        const phaseId = h.startMerge();
+        const others = required(f.facts.rolloutRead).forks;
+        await expect(readScope(f, catalog, [red], 1)).resolves.toEqual({ failed: false });
+        const scope = required(f.facts.rolloutRead);
+        for (const row of Object.values(others))
+          scope.forks[row.repo] ??= { ...row, readAt: scope.at };
+        const group = () => h.board().rows.find(({ repo }) => repo === catalog)?.group;
+        expect(group()).not.toBe("Done");
+        expect(h.sends(phaseId)).toEqual([]);
+
+        await readMain(f, catalog, [{ ...red, conclusion: "success" }], 1, age);
+        expect(h.sends(phaseId)).toEqual(sent ? ["legal"] : []);
+        expect(group()).toBe(sent ? "Done" : "Not read");
+        if (!sent)
+          expect(h.view().status?.text).toContain("crs-catalog · its CI on main was not read.");
+      } finally {
+        await h.close();
+      }
+    });
+
     const issues = Array.from({ length: 50 }, (_, i) => ({
       number: 6_000 + i,
       title: "Sync blocked",
