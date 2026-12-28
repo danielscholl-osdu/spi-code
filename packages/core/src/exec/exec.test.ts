@@ -503,6 +503,37 @@ describe("exec recording and replay", () => {
     expect(chunks).toEqual(["<redacted>"]);
   });
 
+  it.each([
+    ["gh", ["auth", "token", "--hostname", "github.com"]],
+    ["glab", ["auth", "git-credential", "get"]],
+  ])("runs %s's read of a stored sign-in without recording it", async (cmd, args) => {
+    let log = "";
+    const recording = new RecordingExec(
+      async () => ({ stdout: "made-up-stored-sign-in\n", stderr: "", exit: 0 }),
+      (line) => { log += line; },
+    );
+    expect(await recording.runText(cmd, args)).toEqual({
+      ok: true, data: "made-up-stored-sign-in\n", exitCode: 0,
+    });
+    expect(log).toBe("");
+    await recording.runText(cmd, ["auth", "status"]);
+    expect(log).not.toBe("");
+  });
+
+  it("records a send without the sign-in it carries, wherever the command repeats it", async () => {
+    let log = "";
+    const token = "made-up-sent-sign-in";
+    const recording = new RecordingExec(
+      async () => ({ stdout: `sent ${token}\n`, stderr: `with ${token}\n`, exit: 0 }),
+      (line) => { log += line; },
+    );
+    await recording.runText("gh", ["pr", "create", "--body", token], {
+      credential: { env: () => ({ GH_TOKEN: token }) },
+    });
+    expect(log).not.toContain(token);
+    expect(JSON.parse(log)).toMatchObject({ stdout: "sent <redacted>\n", stderr: "with <redacted>\n" });
+  });
+
   it.each(["timeout", "cancel"] as const)(
     "recording a buffered runner's %s masks a held secret prefix in delivery and the JSONL",
     async (path) => {

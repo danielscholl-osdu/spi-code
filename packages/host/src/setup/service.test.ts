@@ -2161,6 +2161,15 @@ it("ends the check of a typed token at stop, waits for it to end, and reads noth
   expect(progress()).toHaveLength(before);
 });
 
+it.each([TYPED, { tool: "gh" }])("starts no $tool sign-in after stop", async (request) => {
+  const { exec, held } = heldExec();
+  const { service, progress } = setup({ exec, tools: async () => managedGh });
+  await service.stop();
+  await service.routes["setup.signin"]?.(signinRequest("req-late", request), () => {});
+  expect(held).toEqual([]);
+  expect(progress()).toEqual([]);
+});
+
 it("waits at stop for the check a reconnect retired", async () => {
   const { exec, held } = heldExec();
   const { service } = setup({ exec, tools: async () => managedGh });

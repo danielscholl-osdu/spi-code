@@ -1,6 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -196,6 +198,39 @@ describe("login-shell PATH", () => {
     },
   );
 });
+
+it.skipIf(process.platform === "win32")(
+  "falls back when no file descriptor is left to start the login shell",
+  async () => {
+    const host = `
+      import { closeSync, openSync } from "node:fs";
+      const { captureLoginShellPath } = await import(${JSON.stringify(new URL("../../dist/env/shell-environment.js", import.meta.url).href)});
+      const capture = () => captureLoginShellPath({ env: { PATH: "/usr/bin:/bin" }, shells: ["/bin/sh"] });
+      await capture();
+      const held = [];
+      try { for (;;) held.push(openSync("/dev/null")); } catch {}
+      const refused = await capture();
+      for (const fd of held) closeSync(fd);
+      console.log(JSON.stringify([refused, (await capture()).captured]));
+    `;
+    const child = spawn(
+      "/bin/sh",
+      ["-c", 'ulimit -n 256; exec "$0" "$@"', process.execPath, "--input-type=module", "-e", host],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let said = "";
+    child.stdout.on("data", (chunk) => {
+      said += chunk;
+    });
+    const [code] = await once(child, "close");
+    expect(code).toBe(0);
+    expect(JSON.parse(said)).toEqual([
+      { path: "/usr/bin:/bin", captured: false, failures: ["failed"] },
+      true,
+    ]);
+  },
+  20_000,
+);
 
 describe("LoginPath", () => {
   const failed: LoginShellPath = {

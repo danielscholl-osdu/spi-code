@@ -128,17 +128,18 @@ export class HostExec implements Exec {
         opts.mayBeEnded || !!credential,
       );
       output = await new Promise<ExecOutput | HostExecRawOutput>((resolve) => {
-        const child = tool.spawn(() =>
-          spawn(cmd, args, {
+        const child = tool.spawn(() => {
+          const made = spawn(cmd, args, {
             detached: process.platform !== "win32",
             ...tool.options,
             env: { ...env, ...tool.env, ...credential },
             cwd: opts.cwd,
             shell: false,
             stdio: ["pipe", "pipe", "pipe"],
-          }),
-        );
-        started = child.pid !== undefined;
+          });
+          started = made.pid !== undefined;
+          return made;
+        });
         const stdoutDecoder = new StringDecoder("utf8");
         const stdoutBytes: Buffer[] = [];
         let stdout = "";
@@ -214,6 +215,12 @@ export class HostExec implements Exec {
             fail(String(failure));
           }
         };
+        child.on("error", (failure) => {
+          error ??= safe(failure.message);
+          if (!child.stdout) finish(null);
+        });
+        // With no file descriptor left the child has no pipes, and only its error arrives.
+        if (!child.stdout) return;
         child.stdout.on("data", (chunk: Buffer) => {
           if (settled) return;
           stdoutBytes.push(Buffer.from(chunk));
@@ -236,9 +243,6 @@ export class HostExec implements Exec {
         child.stderr.on("error", (failure) => fail(failure.message));
         child.stdin.on("error", (failure: NodeJS.ErrnoException) => {
           if (failure.code !== "EPIPE") fail(failure.message);
-        });
-        child.on("error", (failure) => {
-          error ??= safe(failure.message);
         });
         child.on("exit", () => {
           if (settled && tool.leave) return;

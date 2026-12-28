@@ -204,7 +204,7 @@ async function commandOutput(
       } else {
         child.kill("SIGKILL");
       }
-      child.stdout.destroy();
+      child.stdout?.destroy();
     };
     const fail = (reason: Failure) => {
       if (settled) return;
@@ -216,6 +216,9 @@ async function commandOutput(
       reject(new CommandError(reason));
     };
     const timer = setTimeout(() => fail("timeout"), tool.timeoutMs);
+    child.on("error", () => fail("failed"));
+    // With no file descriptor left the child has no pipe, and only its error arrives.
+    if (!child.stdout) return;
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       if (settled) return;
@@ -227,7 +230,6 @@ async function commandOutput(
       }
     });
     child.stdout.on("error", () => fail("failed"));
-    child.on("error", () => fail("failed"));
     child.on("close", (code) => {
       if (settled) return;
       if (code !== 0) return fail("failed");
