@@ -110,6 +110,8 @@ export interface ReadState {
   readonly notRead: readonly string[];
   /** Failed this sweep with an earlier read on record; its records say what was retained. */
   readonly failed: readonly string[];
+  /** Put off this sweep by the call budget or a throttle; the last good read stands. */
+  readonly putOff: readonly string[];
 }
 
 /** Gives each failed area the split its own records show; a collector with none saved says not read. */
@@ -149,13 +151,14 @@ export function readState(
   const failed = areas
     .filter(({ state, observedAt }) => state === "failed" && observedAt !== undefined)
     .map(({ area }) => area);
+  const putOff = areas.filter(({ state }) => state === "deferred").map(({ area }) => area);
   const read =
     notRead.length === areas.length
       ? NOT_READ
-      : notRead.length + failed.length === 0
+      : notRead.length + failed.length + putOff.length === 0
         ? "read"
         : "partly read";
-  return { read, areas, notRead, failed };
+  return { read, areas, notRead, failed, putOff };
 }
 
 /** An item whose own reads were not all made is partly read, however fresh its areas are. */

@@ -123,6 +123,7 @@ it("folds every real core fake-sweep boundary through the strict contract", asyn
       },
       {
         name: "security",
+        putOff: () => {},
         read: async () => {
           throw new ForgeError(sensitive, null, "throttle", new Date(epoch + 60_000).toISOString());
         },
@@ -313,6 +314,22 @@ it.each([
     cutKind: "run-list",
     incomplete: { count: 1, total: 2 },
     reason: "Run list page limit or short read: 30 of 45 runs read.",
+  });
+});
+
+it("gives a failed source its real failure as the reason, not a throttle met first", () => {
+  const throttle = "gh api graphql: GitHub throttled the query (secondary rate limit)";
+  const read = (object: string, failure: string) => ({
+    source: "github",
+    object,
+    observedAt: new Date(epoch).toISOString(),
+    completeness: { kind: "complete" as const },
+    failure,
+  });
+  const reads = [read("template", throttle), read("fork", "gh: Bad credentials (HTTP 401)")];
+  expect(sweepReadProgress("releases", reads, new Date(epoch).toISOString())).toMatchObject({
+    state: "failed",
+    reason: "gh: Bad credentials (HTTP 401)",
   });
 });
 

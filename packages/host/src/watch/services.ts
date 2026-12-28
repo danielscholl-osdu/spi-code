@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ReleasesPane } from "@spi-code/contracts";
-import { type Model, releasesToday, serviceHome, serviceWork } from "@spi-code/core";
+import { type Model, readsPutOff, releasesToday, serviceHome, serviceWork } from "@spi-code/core";
 import type { ProjectedBriefing } from "./briefing.js";
 import type { WatchInput } from "./project.js";
 import { releaseProvenance } from "./provenance.js";
@@ -71,6 +71,7 @@ export function projectServices(
     services,
     documents,
     facts: input.facts,
+    off: readsPutOff(input.reads.github ?? []),
     context: input.context,
     provenance: releaseProvenance(pane.lines, input.releaseRecords, now),
   });

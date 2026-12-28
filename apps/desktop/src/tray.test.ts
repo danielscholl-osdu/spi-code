@@ -106,7 +106,7 @@ it("provides a status line, Sweep now, View sweep, Open and Quit, no Pause, and 
 });
 
 function snapshot(
-  states: ("fresh" | "stale" | "incomplete" | "failed" | "unread")[],
+  states: ("fresh" | "stale" | "incomplete" | "deferred" | "failed" | "unread")[],
   {
     interrupts = 0,
     members = 0,
@@ -117,7 +117,7 @@ function snapshot(
 }
 
 function read(
-  states: ("fresh" | "stale" | "incomplete" | "failed" | "unread")[],
+  states: ("fresh" | "stale" | "incomplete" | "deferred" | "failed" | "unread")[],
   sweptAt: string,
 ): Message {
   const fixture = ViewSnapshotSchema.parse(JSON.parse(readGenerated("snapshot-59d6895.json")));
@@ -163,6 +163,11 @@ it("updates the dot and wording from validated host sweep evidence, including fa
     "SPI Code - Areas cut or stale · swept 08:02",
   );
   expect(electron.bitmap.mock.calls.at(-1)?.[0]).not.toEqual(fresh);
+  tray.observe(snapshot(["fresh"]));
+  tray.observe(snapshot(["fresh", "deferred"]));
+  expect(native?.setToolTip).toHaveBeenLastCalledWith(
+    "SPI Code - Areas cut or stale · swept 08:02",
+  );
   tray.observe(snapshot(["stale", "failed"]));
   tray.observe({
     version: PROTOCOL_VERSION,

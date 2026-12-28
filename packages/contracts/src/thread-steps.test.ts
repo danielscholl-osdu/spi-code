@@ -233,6 +233,15 @@ it.each([
     [{ what: "part of runs" }],
   ],
   [
+    "an area put off, with its last good read",
+    {
+      read: "partly read",
+      areas: [{ area: "github", state: "deferred", observedAt: "2026-12-12T01:06:00Z" }],
+      putOff: ["github"],
+    },
+    [{ what: "GitHub", since: "2026-12-12T01:06:00Z" }],
+  ],
+  [
     "the page when it does not say what",
     { read: "partly read" },
     [{ what: "part of one item in the sweep" }],

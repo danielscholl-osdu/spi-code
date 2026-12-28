@@ -6,12 +6,14 @@ import {
   AREAS,
   type AreaName,
   type Briefing,
+  deferredRead,
   envelopeOf,
   itemEvidence,
   type Model,
   type PlatformSource,
   RELEASES_EVERY_MS,
   type ReadRecord,
+  readsPutOff,
   type StackModel,
   type TodayLine,
 } from "@spi-code/core";
@@ -322,10 +324,11 @@ export function releasesTodayProvenance(
 
 export function readEnvelope(
   source: string,
-  records: readonly ReadRecord[],
+  all: readonly ReadRecord[],
   intervalOf: number | ((record: ReadRecord) => number),
   now: Date,
 ): Envelope {
+  const records = all.filter((record) => !deferredRead(record));
   const groups = new Map<number, ReadRecord[]>();
   for (const record of records) {
     const interval = typeof intervalOf === "number" ? intervalOf : intervalOf(record);
@@ -333,7 +336,7 @@ export function readEnvelope(
     group.push(record);
     groups.set(interval, group);
   }
-  const severity = { unread: 0, fresh: 1, stale: 2, incomplete: 3, failed: 4 };
+  const severity = { unread: 0, fresh: 1, stale: 2, incomplete: 3, deferred: 4, failed: 5 };
   const envelope = envelopeOf(records, { intervalMs: 0, now: now.getTime() });
   let state: typeof envelope.state = "unread";
   for (const [intervalMs, group] of groups) {
@@ -343,7 +346,7 @@ export function readEnvelope(
   if (state === "unread") return { source, state: "unread" };
   return {
     source,
-    state,
+    state: readsPutOff(all) ? "deferred" : state,
     ...(envelope.observedAt === undefined ? {} : { observedAt: envelope.observedAt }),
     completeness: envelope.completeness,
     inferred: envelope.inferred,

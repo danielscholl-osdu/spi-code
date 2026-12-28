@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { RadarFacts } from "../facts.js";
-import type { Gh, Glab } from "../forge.js";
+import { failureOf, type Gh, type Glab } from "../forge.js";
 import { errorText } from "../util.js";
 import { readRecordSchema } from "../sweep/record.js";
 
@@ -183,7 +183,7 @@ export async function readUpstreamPins(
   state.upstreamPoms[key] = cached;
   const record = headRecord ? {
     ...cached.record,
-    ...(headRecord.failure ? { failure: headRecord.failure } : {}),
+    ...(headRecord.failure ? { failure: failureOf([headRecord, cached.record]) ?? headRecord.failure } : {}),
     ...(headRecord.retainedFrom ? { retainedFrom: headRecord.retainedFrom } : {}),
   } : cached.record;
   return { ...(cached.value === undefined ? {} : { pins: cached.value }), reads: [record] };

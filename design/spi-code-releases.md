@@ -6,6 +6,8 @@ This page owns what Releases shows: the releases forming now, the shared compone
 
 The title row reads "Releases", with the pin. Under it sits the Releases reading core sends: its headline, such as "13 release PRs open, 1 failing (#89).", a qualifier when there is one, three tiles (Release PRs open, Failing, Current release), up to five items in their groups, and the folded line naming the rest. With no reading, the title row stands alone.
 
+When GitHub's read was put off, the release PRs the last good read found stay, counted with "+": "13+ release PRs open, 1 failing (#89).". With none found the headline is "Release PRs put off." and the two release PR tiles say "put off". It never says none are open or none are failing. The qualifier is "Some reads were put off, so a release PR or month could be missing.".
+
 Three sections follow, in this order: Forming releases, Shared components, Release months. Each carries the one-line evidence note (EV-03) when a source feeding it is not fresh.
 
 ## Forming releases
@@ -13,7 +15,7 @@ Three sections follow, in this order: Forming releases, Shared components, Relea
 The release PRs open across the fleet and the template, and what each will ship. The section is left out when core sends nothing for it.
 
 - The heading carries a ⌀ button when a feeding source was not read, failed or was cut. Hover names each such source with its state; a click opens Evidence.
-- Under the heading sits core's sentence for the forming releases, or "not read" when a feeding source was not read or failed.
+- Under the heading sits core's sentence for the forming releases, or "not read" when a feeding source was not read or failed. With GitHub's read put off, the sentence counts "at least" the release PRs found, or says "Unreleased changes put off this sweep" when there were none.
 - Each release PR is one block: the service's chip, which opens its [service page](spi-code-service-views.md), or a "template" chip; then the PR's badge, "PR #198". The badge opens the item's popover when core has an item for the PR, and otherwise the PR on GitHub. A link that fails to open says "Could not open the link in your browser." beside the badge.
 - Under the block come the PR's changelog entries, each a kind chip (breaking, new, improved, fixed, security or other) and the entry's title. A PR whose body was not read says "not read" in place of its entries.
 

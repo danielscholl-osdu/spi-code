@@ -1,12 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFailed } from "@spi-code/contracts";
 import { NOTES_LABEL, type ReleaseLine } from "../brief/release.js";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { Facts } from "../facts.js";
 import { withoutNoise } from "../model/noise.js";
 import { type ReleasePr, releasePrs } from "../model/queue.js";
+import { readsPutOff } from "../upstream/source-read.js";
 import { plural } from "../util.js";
 import {
   beforeTime,
@@ -63,7 +65,7 @@ const WAIT_HEAD: Readonly<Record<string, string>> = Object.freeze({
 
 /** The release reading and Today use the same inventory, including the template PR. */
 export function releaseQueue(
-  facts: Pick<Facts, "github" | "details">, context: CoreContext, options: { nameReady?: boolean } = {},
+  facts: Pick<Facts, "github" | "details">, context: CoreContext, options: { nameReady?: boolean; off?: boolean } = {},
 ) {
   const all = releasePrs(withoutNoise(facts.github.data?.repos ?? {}).repos, facts.details.data ?? {}, context);
   const red = all.filter((r) => r.real.length > 0);
@@ -80,8 +82,8 @@ export function releaseQueue(
   const readyLine = !facts.github.data
     ? `Release PRs ${NOT_READ}`
     : all.length === 0
-      ? "No release PRs open"
-      : `${open.length > 0 ? `${waits}, ` : ""}${red.length > 0 ? `${plural(red.length, "release PR")} failing` : "none failing"}`;
+      ? options.off ? "Release PRs put off" : "No release PRs open"
+      : [open.length > 0 && waits, red.length > 0 ? `${plural(red.length, "release PR")} failing` : !options.off && "none failing"].filter(Boolean).join(", ");
   return { all, red, open, readyLine };
 }
 
@@ -103,30 +105,35 @@ function list(names: readonly string[]): string {
     : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function headlineOf(open: number, red: readonly ReleasePr[], ready: number): string {
-  const lead = open > 0 ? `${plural(open, "release PR")} open` : "No release PRs waiting";
+function headlineOf(open: number, red: readonly ReleasePr[], ready: number, off: boolean): string {
+  const lead = open > 0 ? `${off ? `${open}+ release PRs` : plural(open, "release PR")} open`
+    : off ? "Release PRs put off" : "No release PRs waiting";
   if (red.length > 0) {
     const refs = red.length <= 2 ? ` (${red.map((r) => `#${r.pr.number}`).join(", ")})` : "";
     return `${lead}, ${red.length} failing${refs}.`;
   }
-  if (open === 0) return "No release PRs open.";
-  return ready > 0 ? `${lead}, ${ready} ready to merge.` : `${lead}, none failing.`;
+  if (open === 0) return off ? `${lead}.` : "No release PRs open.";
+  return ready > 0 ? `${lead}, ${ready} ready to merge.` : `${lead}${off ? "" : ", none failing"}.`;
 }
 
-function openTile(open: readonly ReleasePr[]): ReadingTile {
-  if (open.length === 0) return { label: "Release PRs open", value: "None", counts: "no release PR waits" };
+/** The two release PR tiles when none can be said to be open or failing. */
+const openUnsaid = (value: string): ReadingTile => ({ label: "Release PRs open", value, counts: "open release PRs" });
+const failingUnsaid = (value: string): ReadingTile => ({ label: "Failing", value, counts: "release PRs that fail a check" });
+
+function openTile(open: readonly ReleasePr[], off: boolean): ReadingTile {
+  if (open.length === 0) return off ? openUnsaid("put off") : { label: "Release PRs open", value: "None", counts: "no release PR waits" };
   return {
     label: "Release PRs open",
-    value: String(open.length),
+    value: `${open.length}${off ? "+" : ""}`,
     counts: byWait(open)
       .map((g) => `${g.prs.length} ${g.prs.length === 1 ? g.word.replace(/^wait\b/, "waits") : g.word}`)
       .join(", "),
   };
 }
 
-function failingTile(red: readonly ReleasePr[]): ReadingTile {
-  if (red.length === 0) return { label: "Failing", value: "None", counts: "no release PR fails a check" };
-  return { label: "Failing", value: String(red.length), counts: list(red.map((r) => `${r.name} #${r.pr.number}`)) };
+function failingTile(red: readonly ReleasePr[], off: boolean): ReadingTile {
+  if (red.length === 0) return off ? failingUnsaid("put off") : { label: "Failing", value: "None", counts: "no release PR fails a check" };
+  return { label: "Failing", value: `${red.length}${off ? "+" : ""}`, counts: list(red.map((r) => `${r.name} #${r.pr.number}`)) };
 }
 
 function currentTile(months: readonly ReleaseMonth[]): ReadingTile {
@@ -149,15 +156,15 @@ function foldOf(open: readonly ReleasePr[], months: readonly ReleaseMonth[]): st
 }
 
 const isCut = (read: ReadRecord): boolean => read.completeness.kind === "cut";
-const isFailed = (read: ReadRecord): boolean => read.failure !== undefined;
 
 function qualifierOf(reads: readonly ReadRecord[]): string | undefined {
   const count = (pick: (read: ReadRecord) => boolean) => new Set(reads.filter(pick).map((r) => r.object)).size;
   const cut = count(isCut);
-  const failed = count(isFailed);
+  const failed = count(readFailed);
   const parts = [
     cut > 0 ? `GitHub truncated the reads for ${plural(cut, "repository", "repositories")}` : undefined,
     failed > 0 ? `${cut > 0 ? "the" : "The"} reads failed for ${plural(failed, "repository", "repositories")}` : undefined,
+    reads.some((read) => read.failure !== undefined && !readFailed(read)) ? `${cut + failed > 0 ? "some" : "Some"} reads were put off` : undefined,
   ].filter(Boolean);
   return parts.length > 0 ? `${parts.join(" and ")}, so a release PR or month could be missing.` : undefined;
 }
@@ -223,20 +230,21 @@ export function releasesReading<T extends ReadingItem>(input: ReleasesReadingInp
       headline: `Release PRs ${NOT_READ}.`,
       ...(qualifier ? { qualifier } : {}),
       tiles: [
-        { label: "Release PRs open", value: NOT_READ, counts: "open release PRs" },
-        { label: "Failing", value: NOT_READ, counts: "release PRs that fail a check" },
+        openUnsaid(NOT_READ),
+        failingUnsaid(NOT_READ),
         currentTile(months),
       ],
       groups: [],
     });
   }
   const { red, open } = releaseQueue(facts, context);
+  const off = readsPutOff(reads.filter(({ source }) => source === "github"));
   const own = items.filter((i) => i.id.startsWith("release-red:"));
   const extra = foldOf(open, months);
   return placeReading({
-    headline: headlineOf(open.length, red, open.filter((r) => r.ready).length),
+    headline: headlineOf(open.length, red, open.filter((r) => r.ready).length, off),
     ...(qualifier ? { qualifier } : {}),
-    tiles: [openTile(open), failingTile(red), currentTile(months)],
+    tiles: [openTile(open, off), failingTile(red, off), currentTile(months)],
     groups: groupsOf(own, context),
     ...(extra ? { extra } : {}),
   });

@@ -53,6 +53,14 @@ describe("a context chip", () => {
     expect(chip.chip.notRead).toEqual(["approvals", "security", "radar failed this sweep"]);
   });
 
+  it("says an area was put off rather than failed", () => {
+    const answer = structuredClone(result("conflict:entitlements:121"));
+    for (const { area, envelope } of answer.areas ?? [])
+      if (area === "radar") envelope.state = "deferred";
+    const outcome = packChip({ kind: "queue item", result: answer }, at, plain);
+    expect(outcome.ok && outcome.chip.chip.notRead).toContain("radar put off this sweep");
+  });
+
   it("trims an over-budget chip to PS-14's kept set, in its order, and says so", () => {
     const whole = result("radar:partition");
     const chip = pack("radar:partition");

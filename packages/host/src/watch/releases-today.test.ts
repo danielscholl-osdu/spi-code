@@ -174,4 +174,82 @@ describe("Today's release versions", () => {
     expect(snapshot.releases.today?.unread).toEqual({ areas: ["releases"], lastGood });
     expect(snapshot.releases.today?.versions).toEqual(projectWatch(input).releases.today?.versions);
   });
+
+  it("says Releases was put off, not unread or failed, when the budget stopped it", () => {
+    const input = busyInput();
+    const off = {
+      source: "releases",
+      object: "releases",
+      observedAt: input.context.clock.now().toISOString(),
+      completeness: { kind: "complete" as const },
+      failure: "Read deferred: insufficient budget",
+      retainedFrom: input.context.clock.now().toISOString(),
+    };
+    const { releases, readings } = projectWatch({
+      ...input,
+      releaseRecords: [...input.releaseRecords, off],
+    });
+    expect(releases.today).toEqual(projectWatch(input).releases.today);
+    const qualifier = "Some reads were put off, so a release PR or month could be missing.";
+    expect(readings).toEqual(
+      projectWatch(input).readings.map((reading) =>
+        reading.anchor.kind === "releases"
+          ? { ...reading, content: { ...reading.content, qualifier } }
+          : reading,
+      ),
+    );
+    const cut = input.releaseRecords.map((record) => ({
+      ...record,
+      completeness: { kind: "cut" as const, reason: "page limit", read: 1, total: 2 },
+    }));
+    const partly = (releaseRecords: typeof input.releaseRecords) =>
+      projectWatch({ ...input, releaseRecords }).readings;
+    const said = partly([...cut, off]).find(({ anchor }) => anchor.kind === "releases")?.content;
+    expect(said?.qualifier).toMatch(/^GitHub truncated .* and some reads were put off, so /);
+    expect(said?.tiles).toEqual(
+      partly(cut).find(({ anchor }) => anchor.kind === "releases")?.content?.tiles,
+    );
+  });
+
+  it("says no release PR is open only while GitHub was read", () => {
+    const input = busyInput();
+    for (const repo of Object.values(input.facts.github.data?.repos ?? {})) repo.prs = [];
+    const said = (reads: typeof input.reads) => {
+      const { readings, releases } = projectWatch({ ...input, reads, envelopeReads: reads });
+      const reading = readings.find(({ anchor }) => anchor.kind === "releases")?.content;
+      return [reading?.headline, releases.forming?.text, releases.today?.readyLine];
+    };
+    expect(said(input.reads)).toEqual([
+      "No release PRs open.",
+      "No release forming: no release PRs open",
+      "No release PRs open",
+    ]);
+    const at = input.context.clock.now().toISOString();
+    const off = {
+      source: "github",
+      object: "github",
+      observedAt: at,
+      completeness: { kind: "complete" as const },
+      failure: "Read deferred: insufficient budget",
+      retainedFrom: at,
+    };
+    expect(said({ ...input.reads, github: [...(input.reads.github ?? []), off] })).toEqual([
+      "Release PRs put off.",
+      "Unreleased changes put off this sweep",
+      "Release PRs put off",
+    ]);
+  });
+
+  it("still fails a first Releases read that a throttle stopped, with nothing kept", () => {
+    const input = busyInput();
+    const [record] = input.releaseRecords;
+    if (!record) throw new Error("Fixture has no release read");
+    const { provenance } = projectWatch({
+      ...input,
+      releaseRecords: [{ ...record, failure: "gh api graphql: GitHub throttled the query" }],
+    });
+    expect(provenance.find(({ path }) => path === "/releases/lines")?.envelope?.state).toBe(
+      "failed",
+    );
+  });
 });

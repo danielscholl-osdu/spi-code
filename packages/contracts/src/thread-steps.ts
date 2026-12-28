@@ -299,6 +299,7 @@ function gapsOf(value: unknown, page: string): NotRead[] {
   const named = [
     ...strings(value, "notRead"),
     ...strings(value, "failed"),
+    ...strings(value, "putOff"),
     ...strings(value, "listsNotRead"),
     ...strings(own(value, "item"), "notRead"),
   ].map((gap) => {

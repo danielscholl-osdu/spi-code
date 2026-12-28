@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { isDeepStrictEqual } from "node:util";
+import { saysThrottled } from "@spi-code/contracts";
 import type { z } from "zod";
 import { type FleetFileReader, type FleetFiles, type FleetView, fleetView, readFleet } from "../collect/fleet.js";
 import { parseGithub } from "../collect/github-parse.js";
@@ -26,8 +27,9 @@ import {
 import { type CoreContext, createContext } from "../context.js";
 import { BudgetPacer, type ReadRecord } from "../evidence/index.js";
 import type { AreaName, Facts, GithubFacts, GithubList, GithubLists, JobDetail, RepoFact } from "../facts.js";
-import { ForgeError, Gh, Glab, GraphqlBudget, THROTTLE_WAIT_ALLOWANCE_MS } from "../forge.js";
+import { failureOf, ForgeError, Gh, Glab, GraphqlBudget, THROTTLE_WAIT_ALLOWANCE_MS } from "../forge.js";
 import { failedChecks, javaBuilt } from "../model/checks.js";
+import { alertReads } from "../model/read-freshness.js";
 import { currentValidation } from "../model/rollout-stop.js";
 import { syncBuildStatus, workflowFailure, workflowRunFailed } from "../model/workflow-failure.js";
 import { errorText } from "../util.js";
@@ -226,6 +228,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       code?: SweepReasonCode;
       reason?: string;
     }>,
+    judge?: (records: readonly ReadRecord[]) => readonly ReadRecord[],
   ) {
     // The discriminated union is preserved at the table boundary.
     const entry = {
@@ -270,11 +273,11 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         try {
           const result = await read(input, new Gh(input.exec, undefined, account), new Glab(input.exec));
           if (name !== "auth" && result.reads.length && result.reads.every((r) => r.failure)) {
-            const failure = result.reads[0]?.failure;
+            const failure = failureOf(result.reads);
             if (name === "upstream" && glabNeedsReadiness)
               throw new ForgeError(failure ?? "GitLab upstream reads failed", null, "signin");
             const throttled = throttledReason();
-            if (failure && throttled) throw new ForgeError(failure, null, "throttle", throttled.resumeAt);
+            if (failure && throttled && saysThrottled(failure)) throw new ForgeError(failure, null, "throttle", throttled.resumeAt);
             throw new Error(failure);
           }
           return result;
@@ -285,6 +288,11 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           cache.history = [...cache.history.filter((h) => h.area !== name), { area: name, cost }];
         }
       },
+      putOff: (cache: CollectorCache, reason: string) => {
+        asked.delete(name);
+        defer(cache, name, throttledReason()?.reason ?? reason);
+      },
+      judge,
     };
     areas.push(entry as SweepArea<CollectorCache>);
   }
@@ -483,7 +491,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       reads.upstream, facts.radar.data, reads.radar);
     const lists = result.reads.filter((r) => isMergeRequestListObject(r.object));
     if (lists.length && lists.every((r) => r.failure))
-      throw new ForgeError(lists[0]?.failure ?? "GitLab merge request lists failed", null,
+      throw new ForgeError(failureOf(lists) ?? "GitLab merge request lists failed", null,
         glabNeedsReadiness ? "signin" : undefined);
     const { reads: records, ...data } = result;
     return { data, reads: records };
@@ -493,7 +501,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       data: facts.security.data, reads: reads.security ?? [], at: facts.security.at,
     } : undefined, ctx, {
       kept: facts.securitySources, keep: (sources) => { securitySources = sources; },
-    }));
+    }), (records) => alertReads(securitySources, records));
 
   return new Sweeper({
     ...options, areas, cacheSchema, emptyCache, inflight: collectorInflight,
@@ -565,13 +573,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           asked.add("releases");
           dropAsked(cache);
           if (progress) {
-            const held = throttledReason();
+            const held = saysThrottled(failureOf(reader.records) ?? "") ? throttledReason() : undefined;
             const outcome = sweepReadProgress(
               "releases", reader.records, clock.now().toISOString(), held?.code, undefined, ctx.fleet,
             );
             progress({
               ...outcome,
-              ...(outcome.state === "failed" && held ? { state: "throttled", code: "throttled", resumeAt: held.resumeAt } : {}),
+              ...(outcome.state !== "cut" && held ? { state: "throttled", code: "throttled", resumeAt: held.resumeAt } : {}),
             });
           }
           cache.history = [...cache.history.filter((h) => h.area !== "releases"),

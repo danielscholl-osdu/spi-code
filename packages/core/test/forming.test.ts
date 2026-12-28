@@ -308,6 +308,21 @@ describe("formingReleases", () => {
     expect(out.text).toBe("No release forming: no release PRs open");
   });
 
+  test("a GitHub read put off since keeps what it found and never says no release is forming", () => {
+    const none = forming({ bodies: {}, open: openOf(), off: true });
+    expect([none.state, none.text]).toEqual(["partial", "Unreleased changes put off this sweep"]);
+    const open = openOf([repoOf("storage"), 75]);
+    const bodies = bodiesOf(read(repoOf("storage"), 75, BODY));
+    const found = forming({ bodies, open });
+    const kept = forming({ bodies, open, off: true });
+    expect(kept.prs).toEqual(found.prs);
+    expect([found.state, kept.state]).toEqual(["read", "partial"]);
+    expect(kept.text).toBe(found.text.replace("in 1", "in at least 1"));
+    expect(forming({ bodies: {}, open, off: true }).text).toBe(
+      "Unreleased, in at least 1 open release PR: not read this sweep",
+    );
+  });
+
   test("without the GitHub read the kept bodies stand, partial, and with neither nothing is read", () => {
     const out = forming({ bodies: bodiesOf(read(repoOf("storage"), 75, BODY)) });
     expect(out.state).toBe("partial");

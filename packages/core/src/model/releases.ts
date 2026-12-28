@@ -292,6 +292,8 @@ export interface FormingInput {
   bodies?: Readonly<Record<string, ReleaseBody>>;
   /** The GitHub read's open PRs; a repo listed here decides which release PRs are open, and at which head. */
   open?: Readonly<Record<string, { readonly prs: readonly (ReleasePrRef & { url?: string })[] }>>;
+  /** That read was put off since, so a release PR it did not find may be open now. */
+  off?: boolean;
   context: CoreContext;
 }
 
@@ -350,11 +352,12 @@ export function formingReleases(input: FormingInput): Forming {
   const state =
     read === 0
       ? prs.length === 0 && unlisted === 0
-        ? "read"
+        ? input.off ? "partial" : "read"
         : "not-read"
-      : read === prs.length && unlisted === 0
+      : read === prs.length && unlisted === 0 && !input.off
         ? "read"
         : "partial";
+  const count = `${unlisted > 0 || input.off ? "at least " : ""}${plural(prs.length, "open release PR")}`;
   if (state === "not-read") {
     return {
       state,
@@ -362,7 +365,7 @@ export function formingReleases(input: FormingInput): Forming {
       notable: [],
       text:
         prs.length > 0 && unlisted === 0
-          ? `Unreleased, in ${plural(prs.length, "open release PR")}: not read this sweep`
+          ? `Unreleased, in ${count}: not read this sweep`
           : "Unreleased changes not read this sweep",
     };
   }
@@ -375,10 +378,9 @@ export function formingReleases(input: FormingInput): Forming {
       ? [`release PRs of ${plural(unlisted, "repository", "repositories")} not listed this sweep`]
       : []),
   ];
-  const count = `${unlisted > 0 ? "at least " : ""}${plural(prs.length, "open release PR")}`;
   const text =
     prs.length === 0
-      ? "No release forming: no release PRs open"
+      ? input.off ? "Unreleased changes put off this sweep" : "No release forming: no release PRs open"
       : `Unreleased, in ${count}${caveats.length > 0 ? ` (${caveats.join("; ")})` : ""}: ${kindsText(kinds)}`;
   return { state, prs, kinds, notable: notableOf(prs), text };
 }

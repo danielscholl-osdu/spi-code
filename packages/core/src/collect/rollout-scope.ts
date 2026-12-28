@@ -3,7 +3,7 @@
 
 import type { ReadRecord } from "../evidence/index.js";
 import type { RolloutReadFork, ScheduledTemplateRunState } from "../facts.js";
-import { ForgeError, Gh, type GraphqlBudget } from "../forge.js";
+import { failureOf, ForgeError, Gh, type GraphqlBudget } from "../forge.js";
 import { isTemplateProofCandidate } from "../model/template-proof.js";
 import { firesBetween, nextFire, toCrons } from "../model/schedule.js";
 import type { SweepInput } from "../sweep/sweeper.js";
@@ -151,7 +151,7 @@ export async function readRolloutScope(
         object: "fork-runs",
         observedAt: now.toISOString(),
         completeness: { kind: "complete" },
-        failure: runRead.failures.join("; "),
+        failure: failureOf(runRead.failures.map((failure) => ({ failure }))) ?? "Unknown error",
       }, priorRunRead, facts.runs.data?.[fork.repo] !== undefined));
     }
 

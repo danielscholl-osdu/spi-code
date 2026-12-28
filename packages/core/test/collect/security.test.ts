@@ -244,6 +244,21 @@ describe("readSecurity", () => {
     expect(recovered.reads.every((r) => !r.failure && !r.retainedFrom)).toBe(true);
   });
 
+  test("a real failure names the read before a throttle, between two lists and between repositories", async () => {
+    const [first, last] = [ctx.fleet.repos[0] as string, ctx.fleet.repos.at(-1) as string];
+    const limited = () => refused(403, LIMITED);
+    const lists = await readSecurity(
+      gh((path) =>
+        !path.includes(`${first}/`) ? empty() : path.includes("dependabot") ? limited() : failed(),
+      ),
+      undefined,
+      ctx,
+    );
+    expect(lists.reads.find((r) => r.source === first)?.failure).toContain("HTTP 502");
+    const all = gh((path) => (path.includes(`${last}/`) ? failed() : limited()));
+    await expect(readSecurity(all, undefined, ctx)).rejects.toThrow("HTTP 502");
+  });
+
   test("each list keeps its own result, failure and read time, and the sibling's success stands", async () => {
     const repo = ctx.fleet.repos[0] as string;
     const at = (observed: string, dependabot: () => ExecOutput) => {

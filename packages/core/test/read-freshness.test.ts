@@ -3,7 +3,8 @@
 
 import { expect, test } from "vitest";
 import { SWEEP_MS } from "../src/config.js";
-import { mainRunsRead, readLately } from "../src/model/read-freshness.js";
+import { alertReads, mainRunsRead, readLately } from "../src/model/read-freshness.js";
+import { readsPutOff } from "../src/upstream/source-read.js";
 
 const now = new Date("2026-12-19T15:14:00.000Z");
 const ago = (ms: number) => new Date(+now - ms).toISOString();
@@ -44,4 +45,38 @@ test("a one-minute read does not vouch for a later sweep's runs dated ahead of t
   });
   expect(mainRunsRead(repo, facts, now, swept(ago(60_000)))).toBe(true);
   expect(mainRunsRead(repo, facts, now, swept(ago(-1_000)))).toBe(false);
+});
+
+test("a whole Security failure includes a new repository even while the combined records still name the old fleet", () => {
+  const read = (source: string, object: string) => ({
+    source,
+    object,
+    observedAt: ago(0),
+    completeness: { kind: "complete" as const },
+  });
+  const throttle = { failure: "secondary rate limit (HTTP 403)", retainedFrom: ago(SWEEP_MS) };
+  const failed = { ...read("new", "dependabot alerts"), failure: "Service Unavailable (HTTP 503)" };
+  const sources = {
+    old: {
+      dependabot: { read: read("old", "dependabot alerts") },
+      code: { read: { ...read("old", "code scanning alerts"), ...throttle } },
+    },
+    new: {
+      dependabot: { read: failed },
+      code: { read: read("new", "code scanning alerts") },
+    },
+  };
+  const combined = {
+    ...read("old", "security"),
+    failure: failed.failure,
+    retainedFrom: ago(SWEEP_MS),
+  };
+  const marker = { ...read("security", "security"), failure: "Read deferred: budget" };
+  for (const skipped of [[], [marker]]) {
+    const records = alertReads(sources, [combined, ...skipped]);
+    expect(readsPutOff(records)).toBe(false);
+    expect(records).toContainEqual(failed);
+    expect(records).toHaveLength(4 + skipped.length);
+    if (skipped.length) expect(records).toContainEqual(marker);
+  }
 });

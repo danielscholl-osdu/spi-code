@@ -25,7 +25,7 @@ import { SweepEvidence } from "./EvidenceTab.js";
 import { readFork } from "./FailedReads.js";
 import { SectionEvidence } from "./SectionEvidence.js";
 import type { SweepLineSnapshot } from "./SweepLine.js";
-import { AREA_NAMES, sweepLine, sweepSources } from "./words.js";
+import { AREA_NAMES, chipText, envelopeSentence, sweepLine, sweepSources } from "./words.js";
 
 const sweepSchedule = {
   sweepMs: 300_000,
@@ -120,6 +120,12 @@ it.each([
     "stale and all inferred",
     areas({ auth: { state: "stale" } }, { inferred: true }),
     "1 area stale · inferred",
+    "warn",
+  ],
+  [
+    "put off",
+    areas({ github: { state: "deferred" }, runs: { state: "deferred" }, security: cut }),
+    "2 areas put off · 1 incomplete",
     "warn",
   ],
   ["unread", areas().filter(({ area }) => area !== "details"), "1 area not read yet", "muted"],
@@ -364,6 +370,117 @@ it.each([
   } finally {
     await view.cleanup();
   }
+});
+
+it("says put off before how much of the last read was cut", () => {
+  const off = { ...cut, source: "details", state: "deferred", observedAt: minutes(12) } as Envelope;
+  expect(chipText(off, now)).toBe("put off · 12\u00a0min");
+  expect(envelopeSentence(off, now)).toBe(
+    "put off, last read 12\u00a0min ago, 48,000 of 71,250 read",
+  );
+});
+
+it("says what was put off with its last read, and lists only the reads that failed", async () => {
+  const off = (source: "github" | "releases"): ReadRecord => ({
+    source,
+    object: source,
+    observedAt: sweptAt,
+    completeness: { kind: "complete" },
+    failure: "Read deferred: insufficient budget",
+    retainedFrom: sweptAt,
+    ...(source === "github" ? { area: source } : {}),
+  });
+  const view = await render(
+    <SweepEvidence
+      snapshot={{
+        ...snapshot(areas({ github: { state: "deferred" }, runs: { state: "failed" } })),
+        provenance: [
+          {
+            path: "/releases/lines",
+            areas: ["fleet"],
+            envelope: {
+              source: "releases",
+              state: "deferred",
+              observedAt: sweptAt,
+              completeness: { kind: "complete" },
+            },
+          },
+        ],
+        reads: [
+          off("github"),
+          off("releases"),
+          {
+            ...off("github"),
+            object: "Azure/osdu-spi-legal",
+            failure: "GitHub throttled: HTTP 429",
+          },
+          { ...off("github"), source: "runs", object: "runs", area: "runs", failure: "HTTP 502" },
+        ],
+      }}
+      sweep={null}
+      now={now}
+      observed
+    />,
+  );
+  try {
+    const rows = sourceRows(view.container);
+    expect(rows).toContainEqual(["GitHub issues and PRs", "warn", "put off"]);
+    expect(rows).toContainEqual(["Release lines", "warn", "put off"]);
+    expect(failedRows(view.container).map(({ dataset }) => dataset.source)).toEqual(["runs"]);
+  } finally {
+    await view.cleanup();
+  }
+});
+
+it("reads a source an older snapshot calls failed as put off when nothing in it failed", () => {
+  const read = (object: string, failure: string): ReadRecord => ({
+    source: "github",
+    object,
+    area: "github",
+    observedAt: sweptAt,
+    completeness: { kind: "complete" },
+    failure,
+  });
+  const off = read("github", "Read deferred: insufficient budget");
+  const state = (reads: ReadRecord[]) =>
+    sweepSources({ ...snapshot(areas({ github: { state: "failed" } })), reads }).find(
+      ({ key }) => key === "github",
+    )?.envelope.state;
+  expect(state([off])).toBe("deferred");
+  expect(state([off, read("Azure/osdu-spi-legal", "HTTP 502")])).toBe("failed");
+  expect(state([])).toBe("failed");
+});
+
+it("never lists the record of a source put off, whatever its last read was", async () => {
+  const off = (source: "github" | "releases"): ReadRecord => ({
+    source,
+    object: source,
+    observedAt: sweptAt,
+    completeness: { kind: "complete" },
+    failure: "Read deferred: GitHub throttled GraphQL until 14:40",
+  });
+  const listed = async (state: "failed" | "unread", reads: ReadRecord[]) => {
+    const view = await render(
+      <SweepEvidence
+        snapshot={{ ...snapshot(areas({ github: { state } })), reads }}
+        sweep={null}
+        now={now}
+        observed
+      />,
+    );
+    const rows = failedRows(view.container).map(({ textContent }) => textContent);
+    await view.cleanup();
+    return rows;
+  };
+  expect(await listed("unread", [off("github"), off("releases")])).toEqual([]);
+  const lost = {
+    ...off("github"),
+    object: "Azure/osdu-spi-legal",
+    failure: "gh: Bad credentials (HTTP 401)",
+  };
+  const rows = await listed("failed", [lost, off("github"), off("releases")]);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toContain("signed out");
 });
 
 it("leaves out an empty Failed reads", async () => {
@@ -839,7 +956,10 @@ it.each([
   ["was still paused when the sweep was cancelled", { ...pause, kind: "throttle" }, "cancelled"],
   ["was still paused when the sweep failed", { ...pause, kind: "throttle" }, "failed"],
 ] as const)("puts off a source whose read %s", async (_, event, outcome) => {
-  const { body, now: at } = sweep1119();
+  const { body: fresh, now: at } = sweep1119();
+  const body = structuredClone(fresh);
+  for (const { envelope } of body.provenance)
+    if (envelope?.source === "releases" && envelope.state !== "unread") envelope.state = "deferred";
   const start = new Date(at - 60_000).toISOString();
   const resumeAt = new Date(at + 600_000).toISOString();
   const feed = await hostSweepFeed(start);
@@ -854,7 +974,7 @@ it.each([
       'ul[aria-label="Not read this sweep"] [data-source="releases"]',
     );
     expect(row?.querySelector(".sweep-outcome")?.textContent).toMatch(
-      new RegExp(`^put off · .*after ${clockTime(resumeAt, { now: at, hint: false })}$`),
+      new RegExp(`^put off · showing .*after ${clockTime(resumeAt, { now: at, hint: false })}$`),
     );
     expect(row?.querySelector(".sweep-why")?.textContent).toBe(
       "GitHub asked SPI Code to slow down.",

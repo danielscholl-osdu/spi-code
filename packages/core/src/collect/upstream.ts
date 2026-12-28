@@ -7,7 +7,7 @@ import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { PastPrFact, RepoFact, SyncRange, SyncRangeRead, UpstreamCommit, UpstreamFact } from "../facts.js";
 import { upstreamCommit } from "../facts-schema.js";
-import { encodeProject, type Glab } from "../forge.js";
+import { encodeProject, failureOf, type Glab } from "../forge.js";
 import { classifyPr } from "../model/attribution.js";
 import { branchObject, DEFAULT_BRANCH_OBJECT } from "../upstream/branch.js";
 import { errorText, pool } from "../util.js";
@@ -209,14 +209,14 @@ const rangeRecord = (project: string, key: SyncRangeKey, ctx: CoreContext): Read
 });
 
 async function askRange(
-  glab: Glab, project: string, key: Omit<SyncRangeRead, "commits" | "read">, ctx: CoreContext,
+  glab: Glab, project: string, key: Omit<SyncRangeRead, "commits" | "read">, ctx: CoreContext, last?: ReadRecord,
 ): Promise<SyncRangeRead> {
   try {
     const result = await readCompare(glab, rangePath(project, key));
     const read = rangeRecord(project, key, ctx);
     return Array.isArray(result) ? { ...key, commits: result, read } : { ...key, read: { ...read, completeness: result } };
   } catch (error) {
-    return { ...key, read: { ...rangeRecord(project, key, ctx), failure: errorText(error) } };
+    return { ...key, read: { ...rangeRecord(project, key, ctx), failure: failureOf([{ failure: errorText(error) }, last]) ?? "Unknown error" } };
   }
 }
 
@@ -253,7 +253,7 @@ export async function readOlderRanges(
       if (last?.commits) found.push(last);
       else if (key.fromSha === key.toSha) found.push({ ...range, commits: [] });
       else if (known && whole(known)) found.push({ ...range, commits: known, read: rangeRecord(project, key, ctx) });
-      else if (ctx.clock.now().getTime() <= until && asks(fork, last?.read)) found.push(await askRange(glab, project, range, ctx));
+      else if (ctx.clock.now().getTime() <= until && asks(fork, last?.read)) found.push(await askRange(glab, project, range, ctx, last?.read));
       else if (last) found.push(last);
     }
     found.push(...own.filter((range) => range.commits && !found.includes(range)));

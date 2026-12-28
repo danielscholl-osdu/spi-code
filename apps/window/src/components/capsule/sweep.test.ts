@@ -31,6 +31,7 @@ it.each([
   ["a stale area", [at("stale")], "warn"],
   ["an incomplete area", [at("incomplete")], "warn"],
   ["a cut area", [at("incomplete", { completeness: cut })], "warn"],
+  ["an area put off", [at("deferred")], "warn"],
   ["a failed area", [at("failed")], "bad"],
   ["a failed area over stale and cut", [at("stale"), at("failed"), at("incomplete")], "bad"],
   ["a stale area over unread", [{ source: "x", state: "unread" } as Envelope, at("stale")], "warn"],
@@ -59,6 +60,14 @@ it.each([
     "bad",
     "1 failed",
     /^Last read \d\d:\d\d · 1 failed, 1 incomplete, 9 not read yet$/,
+  ],
+  [
+    "a settled sweep with one area put off",
+    snapshot([at("deferred", { completeness: cut }), ...AREAS.slice(1).map(fresh)]),
+    null,
+    "warn",
+    "1 put off",
+    /^Last read \d\d:\d\d · 1 put off$/,
   ],
   [
     "a first sweep running",
@@ -163,6 +172,7 @@ it.each([
     /^failed$/,
     "bad",
   ],
+  ["put off", at("deferred", { completeness: cut }), /^put off · showing \d\d:\d\d$/, "warn"],
   ["failed and cut", at("failed", { completeness: cut }), /^failed · showing/, "bad"],
 ] as const)("states a %s source from its envelope", (_, envelope, text, tone) => {
   const state = sourceState(envelope, now);
@@ -179,7 +189,12 @@ it.each([
     [at("stale"), at("incomplete", { completeness: cut })],
     "1 incomplete",
   ],
-  ["a failed area over stale and cut", [at("stale"), at("failed"), at("incomplete")], "1 failed"],
+  [
+    "an area put off over a cut one",
+    [at("deferred", { completeness: cut }), at("incomplete")],
+    "1 put off",
+  ],
+  ["a failed area over one put off", [at("deferred"), at("failed")], "1 failed"],
 ] as const)("words the settled footer by its worst kind: %s", (_, worse, words) => {
   expect(sweepWords([...AREAS.map(fresh), ...worse])).toBe(words);
 });

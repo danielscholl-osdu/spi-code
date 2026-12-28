@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { deferredRead, readFailed } from "@spi-code/contracts";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../collect/github-read.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { DiffFact, GithubList, RepoFact, UpstreamFact } from "../facts.js";
@@ -16,11 +17,11 @@ const unread = ({ failure, retainedFrom, inferred }: ReadRecord) =>
 const putOff = ({ source, object, failure }: ReadRecord) => source === object && failure !== undefined;
 export const missed = (records: readonly ReadRecord[] | undefined): boolean => records?.some(putOff) ?? false;
 
-/** How the record of an area the sweep's budget put off begins; one whose read failed carries its own error. */
-export const DEFERRED_READ = "Read deferred: ";
-/** Only the budget: an area whose first read failed leaves one record of the same shape. */
+/** Whether reads were put off and none truly failed: a real failure wins wherever the two meet. */
+export const readsPutOff = (records: readonly ReadRecord[]): boolean =>
+  records.some(({ failure }) => failure !== undefined) && !records.some(readFailed);
 export const deferred = (records: readonly ReadRecord[] | undefined): boolean =>
-  records?.some((record) => putOff(record) && record.failure?.startsWith(DEFERRED_READ)) ?? false;
+  records?.some(deferredRead) ?? false;
 
 /** The records of an area's last reads, for a fact that being put off since cannot change. */
 export const lastReads = (records: readonly ReadRecord[] | undefined): readonly ReadRecord[] | undefined =>

@@ -986,6 +986,13 @@ describe("SPI read tools over the saved sweep", () => {
       lost: 3,
     });
 
+    const putOff = structuredClone(view);
+    for (const { area, envelope } of putOff.areas)
+      if (area === "radar") envelope.state = "deferred";
+    const off = await call("spi_radar", {}, saved(putOff));
+    expect(off).toMatchObject({ read: "partly read", putOff: ["radar"] });
+    expect(off).not.toHaveProperty("failed");
+
     const index = view.services?.findIndex(({ service }) => service === "legal") ?? -1;
     const unreadWork = structuredClone(view);
     const entry = unreadWork.services?.[index];

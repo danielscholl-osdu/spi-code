@@ -52,7 +52,7 @@ import { createSnapshotStore } from "../store/snapshots.js";
 import { type AttentionInput, previousAttention, projectedAttention } from "../watch/attention.js";
 import { snapshotContext } from "../watch/context.js";
 import { projectWatch, type WatchInput } from "../watch/project.js";
-import { sweepEvidence } from "./evidence.js";
+import { deferral, sweepEvidence } from "./evidence.js";
 import { SweepProgressFeed } from "./progress.js";
 import type { SweepSchedulerStatus } from "./status.js";
 import {
@@ -642,19 +642,22 @@ export class SweepService {
               state.resolvedRollout,
             );
             const dispatched = this.options.dispatched?.(state.facts, state.reads);
+            const now = this.options.ctx.clock.now();
+            const kept = releases.records as WatchInput["releaseRecords"];
+            const putOff = deferral(state.cache, "releases", kept, now);
             const input: WatchInput = {
               ...(dispatched ? { dispatched } : {}),
               facts: state.facts,
-              ...sweepEvidence(state, this.interval, this.options.ctx.clock.now()),
+              ...sweepEvidence(state, this.interval, now),
               releases: { ...releases, ...(at === undefined ? {} : { at }) },
-              releaseRecords: releases.records.map(
-                ({ failure, retainedFrom, inferred, ...record }) => ({
+              releaseRecords: releases.records
+                .map(({ failure, retainedFrom, inferred, ...record }) => ({
                   ...record,
                   ...(failure === undefined ? {} : { failure }),
                   ...(retainedFrom === undefined ? {} : { retainedFrom }),
                   ...(inferred === undefined ? {} : { inferred }),
-                }),
-              ),
+                }))
+                .concat(putOff),
               doctor: this.options.doctor(),
               context,
               appData: this.options.appData,

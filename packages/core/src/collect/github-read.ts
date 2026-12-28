@@ -17,8 +17,8 @@ import {
 import type { CoreContext } from "../context.js";
 import type { GithubLists } from "../facts.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
-import { ForgeError, type Gh, type GqlError } from "../forge.js";
-import { pool } from "../util.js";
+import { failureOf, ForgeError, type Gh, type GqlError } from "../forge.js";
+import { errorText, pool } from "../util.js";
 import { checksEnded, parsePastPrs, parsePr, type RawPr, type RawRepo } from "./github-parse.js";
 
 const PULL_FIELDS = `
@@ -391,23 +391,24 @@ export async function readGithub<T>(
   let splits = SPLIT_QUERIES_PER_SWEEP;
   // A request cut short or failed at the gateway is split in halves down to one repo, so one
   // repo too heavy to read fails alone. Halves go in turn, inside the caller's in-flight slot.
-  async function read(fields: readonly Field[], split: boolean): Promise<Read[]> {
+  async function read(fields: readonly Field[], split: boolean, whole?: string): Promise<Read[]> {
     try {
       const result = await gh.graphql<Record<string, unknown>>(query(fields), 1, { resend: !split });
       return [{ fields, ...result, observedAt: ctx.clock.now().toISOString() }];
     } catch (error) {
+      const message = failureOf([{ failure: errorText(error) }, { failure: whole }]);
       const splittable = error instanceof ForgeError && (error.kind === "cut" || error.kind === "gateway");
       if (fields.length > 1 && splittable && splits >= 2) {
         splits -= 2;
         const half = Math.ceil(fields.length / 2);
-        const first = await read(fields.slice(0, half), half > 1);
-        const second = await read(fields.slice(half), fields.length - half > 1);
+        const first = await read(fields.slice(0, half), half > 1, message);
+        const second = await read(fields.slice(half), fields.length - half > 1, message);
         return [...first, ...second];
       }
       return [{
         fields,
         data: {},
-        errors: [{ message: error instanceof Error ? error.message : String(error) }],
+        errors: [{ message: message ?? "Unknown error" }],
         observedAt: ctx.clock.now().toISOString(),
       }];
     }

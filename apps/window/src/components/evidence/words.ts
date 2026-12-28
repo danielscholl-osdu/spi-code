@@ -1,7 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { AREAS, type AreaName, type Envelope, type ViewSnapshot } from "@spi-code/contracts";
+import {
+  AREAS,
+  type AreaName,
+  deferredRead,
+  type Envelope,
+  type ReadRecord,
+  type ViewSnapshot,
+} from "@spi-code/contracts";
 import { clockTime, timeUnit } from "../../time.js";
 
 /** Appendix C: each area in the words an operator reads. */
@@ -83,7 +90,7 @@ export type EvidenceTone = "fresh" | "warn" | "bad" | "inferred" | "muted";
 
 export function envelopeTone(envelope: Envelope): EvidenceTone {
   if (envelope.state === "failed") return "bad";
-  if (envelope.state === "stale" || envelope.state === "incomplete") return "warn";
+  if (["stale", "incomplete", "deferred"].includes(envelope.state)) return "warn";
   if (envelope.state === "unread") return "muted";
   return envelope.inferred === true ? "inferred" : "fresh";
 }
@@ -92,6 +99,7 @@ const STATE_WORDS: Readonly<Record<Envelope["state"], string>> = {
   fresh: "fresh",
   stale: "stale",
   incomplete: "cut",
+  deferred: "put off",
   failed: "read failed",
   unread: "not read yet",
 };
@@ -108,7 +116,7 @@ export function chipText(envelope: Envelope, now: number): string {
     return observedAt === undefined
       ? "read failed · nothing retained"
       : `read failed · showing ${span(now - Date.parse(observedAt))} old data`;
-  if (completeness.kind === "cut")
+  if (completeness.kind === "cut" && envelope.state !== "deferred")
     return `cut · ${count(completeness.read)} of ${count(completeness.total)}`;
   return observedAt === undefined
     ? stateWord(envelope)
@@ -137,7 +145,7 @@ export function envelopeSentence(envelope: Envelope, now: number, sweptAt?: stri
       ? ""
       : `, last read ${ago(observedAt, now)}`;
   if (envelope.state === "incomplete") return `cut${read}, ${cut || "not every item read"}`;
-  return `${envelope.state}${read}, complete`;
+  return `${stateWord(envelope)}${read}, ${cut || "complete"}`;
 }
 
 const observedClock = (at: string, now: number) => clockTime(at, { now, hint: false });
@@ -256,14 +264,15 @@ export function cachedFrom(from: string, now: number): string {
 }
 
 const RANK: Readonly<Record<Envelope["state"], number>> = {
-  failed: 4,
+  failed: 5,
+  deferred: 4,
   incomplete: 3,
   stale: 2,
   unread: 1,
   fresh: 0,
 };
 
-/** Sorts the worst envelope first: failed, cut, stale, not read yet, fresh. */
+/** Sorts the worst envelope first: failed, put off, cut, stale, not read yet, fresh. */
 export function byWorst(a: Envelope, b: Envelope): number {
   return RANK[b.state] - RANK[a.state];
 }
@@ -309,15 +318,20 @@ export function bySource(
  * collector outside the areas.
  */
 export function sweepSources(
-  snapshot: Pick<ViewSnapshot, "areas" | "provenance">,
+  snapshot: Pick<ViewSnapshot, "areas" | "provenance"> & { readonly reads?: readonly ReadRecord[] },
 ): EvidenceSource[] {
   const extra = bySource(snapshot.provenance);
   const areas = AREAS.map((area) => {
     const own = snapshot.areas.find((entry) => entry.area === area)?.envelope;
     const item = extra.get(area);
     extra.delete(area);
-    const envelope =
+    const worst =
       own && item ? (byWorst(item, own) < 0 ? item : own) : (own ?? item ?? unreadEnvelope(area));
+    // Snapshots saved before "deferred" was a state call a source the budget put off failed.
+    const failures = snapshot.reads?.filter((read) => read.area === area && read.failure) ?? [];
+    const putOff = worst.state === "failed" && worst.observedAt && failures.length > 0;
+    const envelope: Envelope =
+      putOff && failures.every(deferredRead) ? { ...worst, state: "deferred" } : worst;
     return { key: area, name: AREA_NAMES[area], envelope };
   });
   return [
@@ -353,6 +367,7 @@ const SUPPLEMENTAL_WORDS: Readonly<Record<Envelope["state"], string>> = {
   fresh: "fresh",
   failed: "read failed",
   incomplete: "incomplete",
+  deferred: "put off",
   stale: "stale",
   unread: "not read yet",
 };
@@ -373,6 +388,7 @@ export function sweepLine({ sources }: { sources: readonly Envelope[] }): {
     areas.filter((envelope) => envelope.state === state).length;
   const counts = [
     [tally("failed"), "failed"],
+    [tally("deferred"), "put off"],
     [tally("incomplete"), "incomplete"],
     [tally("stale"), "stale"],
     [tally("unread"), "not read yet"],
@@ -398,7 +414,7 @@ export function sweepLine({ sources }: { sources: readonly Envelope[] }): {
 }
 
 /**
- * One count per affected source, toned by the worst: failed is bad; cut, incomplete or stale is
+ * One count per affected source, toned by the worst: failed is bad; put off, cut, incomplete or stale is
  * warn; only unread areas are muted; all fresh is fresh, or inferred when every source is.
  */
 export function freshnessGlyph({ sources }: { sources: readonly Envelope[] }): {
@@ -406,11 +422,12 @@ export function freshnessGlyph({ sources }: { sources: readonly Envelope[] }): {
   detail: string;
   tone: EvidenceTone;
 } {
-  const counts = { failed: 0, incomplete: 0, stale: 0 };
+  const counts = { failed: 0, "put off": 0, incomplete: 0, stale: 0 };
   let unread = 0;
   for (const envelope of sources) {
     if (envelope.state === "failed") counts.failed++;
     else if (envelope.state === "unread") unread++;
+    else if (envelope.state === "deferred") counts["put off"]++;
     else if (envelope.completeness.kind === "cut" || envelope.state === "incomplete")
       counts.incomplete++;
     else if (envelope.state === "stale") counts.stale++;

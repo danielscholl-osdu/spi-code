@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFailed, saysThrottled } from "@spi-code/contracts";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { servicesSchema } from "../collect/fleet.js";
@@ -9,10 +10,11 @@ import type { CoreContext } from "../context.js";
 import { envelopeOf, type ReadCompleteness, type ReadRecord } from "../evidence/index.js";
 import type { Exec } from "../exec/port.js";
 import { AREAS, type AreaName, emptyFacts, type Facts, type Measured } from "../facts.js";
-import { ForgeError } from "../forge.js";
+import { failureOf, ForgeError, keepFailures } from "../forge.js";
 import { buildModel, type Model } from "../model/index.js";
 import { keepStops } from "../model/rollout-stop.js";
 import { type Rollout, rolloutSchema } from "../rollout.js";
+import { readsPutOff } from "../upstream/source-read.js";
 import { errorText } from "../util.js";
 import { readRecordSchema } from "./record.js";
 
@@ -76,26 +78,29 @@ function failedServices(failed: readonly ReadRecord[], fleet: Fleet | undefined)
 
 /**
  * A source whose reads all failed, or whose area named a cause, failed. One where some reads
- * failed and the rest read is cut: it carries what it read and which reads failed.
+ * failed and the rest read is cut: it carries what it read and which reads failed. One whose
+ * failed reads a throttle all put off is throttled.
  */
 export function sweepReadProgress(
   source: SweepSource, records: readonly ReadRecord[], endedAt: string,
   failureCode?: SweepReasonCode, failureReason?: string, fleet?: Fleet,
+  judged: readonly ReadRecord[] = records,
 ): Exclude<SweepSourceProgress, { state: "reading" }> {
   const { completeness } = envelopeOf(records, { intervalMs: 0, now: Date.parse(endedAt) });
   const failedRecords = records.filter((record) => record.failure !== undefined);
-  const failure = failedRecords[0]?.failure;
-  const partial = failure !== undefined && failedRecords.length < records.length && failureCode === undefined;
-  const state = failure !== undefined && !partial ? "failed"
+  const failure = failureOf(failedRecords);
+  const putOff = readsPutOff(judged);
+  const partial = !putOff && failure !== undefined && failedRecords.length < records.length && failureCode === undefined;
+  const state = putOff ? "throttled" : failure !== undefined && !partial ? "failed"
     : completeness.kind === "cut" || partial ? "cut" : "read";
-  const reason = state === "failed" ? failureReason ?? failure
+  const reason = putOff ? failure : state === "failed" ? failureReason ?? failure
     : completeness.kind === "cut" ? completeness.reason : undefined;
   const count = records.filter((record) => record.failure === undefined && record.completeness.kind === "cut").length;
   return {
     kind: "source", source, endedAt,
     state,
     completeness,
-    ...(reason === undefined ? {} : { reason, code: state === "failed" ? failureCode ?? "other" : "limit" }),
+    ...(reason === undefined ? {} : { reason, code: putOff ? "throttled" : state === "failed" ? failureCode ?? "other" : "limit" }),
     ...(state === "cut" ? { incomplete: { count, total: records.length } } : {}),
     ...(partial ? {
       failed: { count: failedRecords.length, services: failedServices(failedRecords, fleet) },
@@ -117,16 +122,19 @@ function reusedReads(records: readonly ReadRecord[], startedAt: string) {
 
 export function sweepFailureProgress(
   source: SweepSource, error: unknown, records: readonly ReadRecord[], endedAt: string,
+  judged: readonly ReadRecord[] = records,
 ): Exclude<SweepSourceProgress, { state: "reading" }> {
   // A throw supplies no current read set; retained records cannot count as new reads.
   const { incomplete: _incomplete, failed: _failed, ...outcome } = sweepReadProgress(source, records, endedAt);
-  const throttled = error instanceof ForgeError && error.kind === "throttle";
+  const reason = errorText(error) || "Unknown error";
+  const code = sweepErrorCode(error);
+  const putOff = (code === "throttled" || saysThrottled(reason)) && !judged.some(readFailed);
   return {
     ...outcome,
-    state: throttled ? "throttled" : "failed",
-    reason: errorText(error) || "Unknown error",
-    code: sweepErrorCode(error),
-    ...(throttled ? { resumeAt: error.resumeAt ?? endedAt } : {}),
+    state: putOff ? "throttled" : "failed",
+    reason,
+    code: putOff ? "throttled" : code === "throttled" ? "other" : code,
+    ...(putOff && error instanceof ForgeError && error.kind === "throttle" ? { resumeAt: error.resumeAt ?? endedAt } : {}),
   };
 }
 
@@ -173,6 +181,10 @@ export type SweepArea<C> = {
       code?: SweepReasonCode;
       reason?: string;
     }>;
+    /** Marks an area a throttle stopped as put off; its last records then stand as they were. */
+    readonly putOff?: (cache: C, reason: string) => void;
+    /** The finer records the window judges the area by, where it keeps some; its counts stay its own records'. */
+    readonly judge?: (records: readonly ReadRecord[]) => readonly ReadRecord[];
   };
 }[AreaName];
 
@@ -216,7 +228,7 @@ export function sweepStateSchema<C>(factsSchema: z.ZodType<Facts>, cacheSchema: 
 export class Sweeper<C> {
   facts = emptyFacts();
   cache: C;
-  reads: SweepReads = {};
+  private stored: SweepReads = {};
   model: Model;
   readonly clock: Clock;
   private readonly schema;
@@ -241,6 +253,16 @@ export class Sweeper<C> {
     this.schema = sweepStateSchema(opts.factsSchema, opts.cacheSchema);
     this.cache = opts.cacheSchema.parse(opts.emptyCache());
     this.model = buildModel(this.facts, this.clock.now(), { reads: this.reads }, opts.ctx);
+  }
+
+  get reads(): Readonly<SweepReads> {
+    return this.stored;
+  }
+
+  /** The only way read records are stored, so no writer can turn a failure into a put-off. */
+  private store(reads: SweepReads): void {
+    const kept = AREAS.flatMap((area) => (reads[area] ? [[area, keepFailures(reads[area], this.stored[area])]] : []));
+    this.stored = { ...reads, ...Object.fromEntries(kept) };
   }
 
   get sweeping(): boolean {
@@ -319,10 +341,10 @@ export class Sweeper<C> {
     });
     this.facts = state.facts;
     this.cache = state.cache;
-    this.reads = state.reads;
+    this.store(state.reads);
     this.rebuild(context);
     try {
-      await this.opts.persist.save(state, "scoped");
+      await this.opts.persist.save({ ...state, reads: this.reads }, "scoped");
     } catch (error) {
       this.failure("scoped-save", error);
       throw error;
@@ -345,7 +367,7 @@ export class Sweeper<C> {
     const state = this.schema.parse({ facts: input.facts, cache: input.cache, reads: input.reads });
     this.facts = state.facts;
     this.cache = state.cache;
-    this.reads = state.reads;
+    this.store(state.reads);
     if (changed) {
       this.rebuild();
       this.opts.polled?.(this.facts);
@@ -354,13 +376,17 @@ export class Sweeper<C> {
   }
 
   private failure(object: string, error: unknown): void {
-    this.reads.persist = [{
+    this.store({ ...this.reads, persist: [{
       source: "persist",
       object,
       observedAt: this.clock.now().toISOString(),
       completeness: { kind: "complete" },
       failure: errorText(error) || "Unknown error",
-    }];
+    }] });
+  }
+
+  private clearPersistFailure({ persist: _persist, ...reads }: SweepReads = this.reads): void {
+    this.store(reads);
   }
 
   private load(): Promise<void> {
@@ -381,16 +407,14 @@ export class Sweeper<C> {
     if (parsed.success) {
       this.facts = parsed.data.facts;
       this.cache = parsed.data.cache;
-      this.reads = parsed.data.reads;
-      delete this.reads.persist;
+      this.clearPersistFailure(parsed.data.reads);
       this.rebuild();
       return;
     }
     const frame = this.schema.extend({ cache: z.unknown() }).safeParse(stored);
     if (frame.success) {
       this.facts = frame.data.facts;
-      this.reads = frame.data.reads;
-      delete this.reads.persist;
+      this.clearPersistFailure(frame.data.reads);
       this.rebuild();
     }
     this.failure(frame.success ? "cache" : "state", `Invalid persisted state: ${parsed.error.message}`);
@@ -447,13 +471,13 @@ export class Sweeper<C> {
       const validatedCache = this.opts.cacheSchema.parse(cache);
       this.facts = facts;
       this.cache = validatedCache;
-      const currentRecords: readonly ReadRecord[] = records.length ? records : [{
+      this.store({ ...this.reads, [area.name]: records.length ? records : [{
         source: area.name, object: area.name, observedAt: at, completeness: { kind: "complete" },
-      }];
-      this.reads[area.name] = currentRecords;
+      }] });
+      const currentRecords = this.reads[area.name] ?? [];
       if (this.opts.progress) {
         const read = sweepReadProgress(
-          area.name, currentRecords, at, result.code, result.reason, input.ctx.fleet,
+          area.name, currentRecords, at, result.code, result.reason, input.ctx.fleet, area.judge?.(currentRecords),
         );
         outcome = read.state === "read" || read.state === "cut"
           ? { ...read, ...reusedReads(currentRecords, startedAt) }
@@ -465,11 +489,16 @@ export class Sweeper<C> {
       previous.error = failure;
       previous.errorAt = at;
       const prior = this.reads[area.name];
+      if (area.putOff && error instanceof ForgeError && error.kind === "throttle") {
+        area.putOff(this.cache, failure);
+        if (this.opts.progress) this.notify(sweepFailureProgress(area.name, error, prior ?? [], at));
+        return false;
+      }
       const records: readonly ReadRecord[] = prior?.length ? prior : [{
         source: area.name, object: area.name,
         observedAt: at, completeness: { kind: "complete" }, failure,
       }];
-      const failedRecords = records.map((record) => {
+      this.store({ ...this.reads, [area.name]: records.map((record) => {
         const retainedFrom = previous.data === undefined
           ? undefined
           : record.retainedFrom ?? (record.failure === undefined ? record.observedAt : undefined);
@@ -477,9 +506,9 @@ export class Sweeper<C> {
           ...record, observedAt: at, failure,
           ...(retainedFrom === undefined ? {} : { retainedFrom }),
         };
-      });
-      this.reads[area.name] = failedRecords;
-      if (this.opts.progress) outcome = sweepFailureProgress(area.name, error, failedRecords, at);
+      }) });
+      const failed = this.reads[area.name] ?? [];
+      if (this.opts.progress) outcome = sweepFailureProgress(area.name, error, failed, at, area.judge?.(failed));
       success = false;
     }
     if (outcome) this.notify(outcome);
@@ -526,7 +555,7 @@ export class Sweeper<C> {
         resolvedServices: context.fleet.services,
         resolvedRollout: context.rollout ?? null,
       }), "sweep");
-      if (this.reads.persist === previousPersistFailure) delete this.reads.persist;
+      if (this.reads.persist === previousPersistFailure) this.clearPersistFailure();
     } catch (error) {
       this.failure("save", error);
       this.terminalCode = "save";

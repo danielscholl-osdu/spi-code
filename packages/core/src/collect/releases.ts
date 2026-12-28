@@ -6,7 +6,7 @@ import { RELEASES_EVERY_MS } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { PrFact } from "../facts.js";
-import type { Gh } from "../forge.js";
+import { type Gh, keepFailures } from "../forge.js";
 import { type BuildPins, type ReleaseFact, type ReleaseReads, pinKey } from "../releases.js";
 import { errorText, pool } from "../util.js";
 import { pinsOf } from "./pins.js";
@@ -186,13 +186,13 @@ export class ReleaseReader {
     const retainedFrom = retained
       ? previous?.retainedFrom ?? (previous?.failure ? undefined : previous?.observedAt)
       : undefined;
-    this.reads.records = this.reads.records.filter((r) => r.source !== source || r.object !== object);
-    this.reads.records.push({
+    const others = this.reads.records.filter((r) => r.source !== source || r.object !== object);
+    this.reads.records = keepFailures([...others, {
       source, object, observedAt: this.ctx.clock.now().toISOString(),
       completeness: { kind: "complete" },
       ...(failure === undefined ? {} : { failure }),
       ...(retainedFrom === undefined ? {} : { retainedFrom }),
-    });
+    }], this.reads.records);
   }
 
   private dropRecord(source: string, object: string): void {

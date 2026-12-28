@@ -58,12 +58,9 @@ export function fleetFlowGaps(fleet: TodayFleet): FleetFlowGap[] {
   );
 }
 
-/** Areas whose read failed or was cut this sweep, in the snapshot's area order. */
+/** Areas whose read failed, was cut or was put off this sweep, in the snapshot's area order. */
 export function caveatAreas(snapshot: Pick<ViewSnapshot, "areas">) {
-  return snapshot.areas.filter(
-    ({ envelope }) =>
-      envelope.state === "failed" || envelope.state === "incomplete" || envelope.state === "unread",
-  );
+  return snapshot.areas.filter(({ envelope }) => !["fresh", "stale"].includes(envelope.state));
 }
 
 export type TodayGapMark = TodayGap | { id?: string; text: string };
@@ -205,7 +202,9 @@ export function todayGaps(snapshot: GapSnapshot, includeTabs = false): TodayGapM
         ? "read failed"
         : envelope.state === "incomplete"
           ? "read only in part"
-          : "not read";
+          : envelope.state === "deferred"
+            ? "put off"
+            : "not read";
     return [{ id: `area:${area}`, text: `${AREA_NAMES[area]} ${word}` }];
   });
   const template = snapshot.briefing.today?.fleet?.doors.find(({ id }) => id === "template");

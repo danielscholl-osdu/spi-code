@@ -3,7 +3,8 @@
 
 export { workflowFailure } from "./workflow-failure.js";
 export { alertReads } from "./read-freshness.js";
-export { DEFERRED_READ } from "../upstream/source-read.js";
+export { DEFERRED_READ, deferredRead } from "@spi-code/contracts";
+export { readsPutOff } from "../upstream/source-read.js";
 
 import { isStoppedFork } from "@spi-code/contracts";
 import { mainRepairRead } from "../collect/main-repair.js";

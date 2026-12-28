@@ -107,6 +107,21 @@ it("shows November's unread forming changes as not read with provenance, never z
   expect(section?.textContent).not.toMatch(/\b0\b/);
 });
 
+it("keeps the forming releases GitHub's last read found, marked as put off", async () => {
+  const body = snapshot();
+  must(body.areas.find(({ area }) => area === "github")).envelope = {
+    source: "github",
+    state: "deferred",
+    observedAt: body.sweptAt,
+    completeness: { kind: "complete" },
+  };
+  await mount(body);
+  expect(container.querySelectorAll(".forming-release")).toHaveLength(
+    must(body.releases.forming).prs.length,
+  );
+  expect(container.querySelector(".release-held")?.getAttribute("title")).toContain("put off");
+});
+
 it.each(["github", "fleet"] as const)(
   "fails quietly when %s failed despite retained read entries",
   async (area) => {

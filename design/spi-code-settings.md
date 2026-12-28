@@ -89,6 +89,7 @@ One row per cadence, from `schedule`: "Every 5 min", "Every 30 min", "Every hour
 - failed · nothing kept
 - last read 09:50 (older than twice its interval)
 - waits for budget
+- waits for next sweep
 - glab signed out
 
 A source with no read says "not read yet", never zero.

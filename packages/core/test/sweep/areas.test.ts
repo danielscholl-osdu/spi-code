@@ -477,6 +477,35 @@ test.each([
   }
 });
 
+test("merge request lists that all fail name the one that truly failed, not a throttle met first", async () => {
+  const h = harness();
+  let lists = 0;
+  const forks = ["partition", "legal"].map((id) => ({
+    id,
+    repo: `owner/${id}`,
+    upstream: `osdu/${id}`,
+  }));
+  const yaml = forks.map(({ id, repo }) => `  - service: ${id}\n    repo: ${repo}\n`).join("");
+  h.setRoute((cmd, args) => {
+    if (cmd === "glab" && args.some((arg) => arg.includes("merge_requests?state=opened")))
+      return {
+        stdout: "",
+        stderr: lists++ ? "glab: 503 Service Unavailable" : "glab: 429 Too Many Requests",
+        exit: 1,
+      };
+    if (!args.some((arg) => arg.includes("stack: repository"))) return undefined;
+    const data = { stack: { object: { text: `forks:\n${yaml}` } }, template: { object: null } };
+    return { stdout: JSON.stringify({ data }), stderr: "", exit: 0 };
+  });
+  const sweeper = createSweeper({
+    ...h.options,
+    ctx: createContext({ fleet: fleetOf(forks), clock: { now: () => new Date(START) } }),
+  });
+  await sweeper.sweep();
+  expect(lists).toBe(2);
+  expect(sweeper.facts.radar.error).toContain("503");
+});
+
 test.each(["timeout", "signed in"] as const)(
   "GitLab failures stay other when glab status is %s, regardless of API error prose",
   async (state) => {
@@ -1910,14 +1939,16 @@ test("failed detail rereads retain only their previous job and observation", asy
   ];
   const job = { id: 901, name: "Check 901", status: "in_progress", url: "u", steps: [] };
   sweeper.facts.details.data = { [`${repo}#901`]: job };
-  sweeper.reads.details = [
-    {
-      source: "github",
-      object: `repos/${repo}/actions/jobs/901`,
-      observedAt: START,
-      completeness: { kind: "complete" },
-    },
-  ];
+  Object.assign(sweeper.reads, {
+    details: [
+      {
+        source: "github",
+        object: `repos/${repo}/actions/jobs/901`,
+        observedAt: START,
+        completeness: { kind: "complete" },
+      },
+    ],
+  });
   h.setRoute((_cmd, args) => {
     if (args.some((a) => a.startsWith("query=") && /r_(template|fork0):/.test(a)))
       return { stdout: "", stderr: "github unavailable", exit: 1 };
@@ -2099,6 +2130,7 @@ test("a GitHub throttle longer than the sweep may wait defers the remaining Grap
   );
   expect(sweeper.facts.fleet.error).toContain("throttled");
   expect(sweeper.cache.budget.deferred).toEqual([
+    { area: "fleet", reason },
     { area: "github", reason },
     { area: "details", reason },
     { area: "radar", reason },

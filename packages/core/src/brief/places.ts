@@ -54,7 +54,7 @@ export function placesOf(input: {
     const areas = [...AREAS[place]];
     const unread = areas.filter((area) => {
       const envelope = input.areas.find((entry) => entry.area === area)?.envelope;
-      return !envelope || envelope.state === "unread" || envelope.state === "failed" || envelope.state === "incomplete";
+      return !envelope || !["fresh", "stale"].includes(envelope.state);
     });
     return {
       place,

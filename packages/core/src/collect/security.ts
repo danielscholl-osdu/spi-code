@@ -5,6 +5,7 @@ import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
 import type { Exec } from "../exec/index.js";
+import { failureOf } from "../forge.js";
 import { errorText, pool } from "../util.js";
 
 const DEPENDABOT_JQ = `.[] | {number, severity: .security_advisory.severity, package: .dependency.package.name, ecosystem: .dependency.package.ecosystem, manifest: .dependency.manifest_path, scope: .dependency.scope, fixed: .security_vulnerability.first_patched_version.identifier, advisory: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, summary: .security_advisory.summary, url: .html_url, createdAt: .created_at}`;
@@ -189,12 +190,12 @@ function sourceOf<T extends { number: number }>(
   const held = [...rows, ...older];
   const stands = older.length > 0 || (old && held.length === 0);
   return {
-    read: { ...record, failure, ...(stands && at ? { retainedFrom: at } : {}) },
+    read: { ...record, failure: failureOf([{ failure }, kept?.read]) ?? failure, ...(stands && at ? { retainedFrom: at } : {}) },
     ...(old || held.length ? { rows: held } : {}),
   };
 }
 
-const failureOf = (listed: Listed<unknown>) => ("failure" in listed ? listed.failure : undefined);
+const listFailure = (listed: Listed<unknown>) => ({ failure: "failure" in listed ? listed.failure : undefined });
 const rowsOf = <T>(listed: Listed<T>) => ("hidden" in listed ? undefined : listed.rows);
 
 /** The repositories' alerts, kept whole where either list failed, and each list's own read apart. */
@@ -224,7 +225,7 @@ export async function readSecurity(
       dependabot: sourceOf({ ...record, object: "dependabot alerts" }, dependency, own?.dependabot, { rows: last?.dependabot, at }),
       code: sourceOf({ ...record, object: "code scanning alerts" }, scanning, own?.code, { rows: last?.code, at }),
     };
-    const failure = failureOf(dependency) ?? failureOf(scanning);
+    const failure = failureOf([listFailure(dependency), listFailure(scanning)]);
     if (failure === undefined) {
       const [dependabot, code] = [rowsOf(dependency), rowsOf(scanning)];
       out[repo] = { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) };
@@ -234,7 +235,6 @@ export async function readSecurity(
     return { ...record, failure, ...(last && at ? { retainedFrom: at } : {}) };
   });
   apart?.keep(sources);
-  const failed = reads.find((r) => r.failure !== undefined);
-  if (failed && reads.every((r) => r.failure !== undefined)) throw new Error(failed.failure);
+  if (reads.length && reads.every((r) => r.failure !== undefined)) throw new Error(failureOf(reads));
   return { data: out, reads };
 }

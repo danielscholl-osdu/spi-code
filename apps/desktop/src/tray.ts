@@ -152,8 +152,8 @@ export function createSweepTray(
       return ["failed", "Read failed"];
     if (
       deferred ||
-      latest?.areas.some(
-        ({ envelope }) => envelope.state === "incomplete" || envelope.state === "stale",
+      latest?.areas.some(({ envelope }) =>
+        ["incomplete", "stale", "deferred"].includes(envelope.state),
       )
     )
       return ["warning", "Areas cut or stale"];

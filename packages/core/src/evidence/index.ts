@@ -20,7 +20,7 @@ export interface ReadRecord {
   readonly inferred?: boolean;
 }
 
-export type EvidenceState = "fresh" | "stale" | "incomplete" | "failed" | "unread";
+export type EvidenceState = "fresh" | "stale" | "incomplete" | "deferred" | "failed" | "unread";
 
 export interface EvidenceEnvelope {
   readonly state: EvidenceState;

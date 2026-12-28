@@ -1130,7 +1130,7 @@ describe("a source in the Sweep section", () => {
   const at = (time: string) => `2026-11-06T${time}.000Z`;
   const clock = (iso: string) => clockTime(iso, { now: NOW, hint: false });
   const envelope = (
-    state: "fresh" | "stale" | "incomplete" | "failed",
+    state: "fresh" | "stale" | "incomplete" | "deferred" | "failed",
     observedAt?: string,
   ): Envelope =>
     ({
@@ -1195,6 +1195,11 @@ describe("a source in the Sweep section", () => {
       { tone: "warn", text: "read in part", title: "limit" },
     ],
     [
+      "a read a throttle stopped, with no deferral for it",
+      { envelope: envelope("deferred", at("13:31:00")) },
+      { tone: "warn", text: "waits for next sweep" },
+    ],
+    [
       "a failed read with one kept",
       { envelope: envelope("failed", at("13:31:00")), progress: failed("other") },
       {
@@ -1229,6 +1234,19 @@ describe("a source in the Sweep section", () => {
     [
       "a budget deferral",
       { envelope: envelope("fresh", at("14:02:00")), deferral: "insufficient budget" },
+      { tone: "warn", text: "waits for budget", title: "insufficient budget" },
+    ],
+    [
+      "a failed read that a throttle then put off",
+      {
+        envelope: envelope("failed", at("13:31:00")),
+        deferral: "GitHub throttled GraphQL until 14:40",
+      },
+      { tone: "bad", text: `failed · showing ${clock(at("13:31:00"))}` },
+    ],
+    [
+      "a source put off before its first read",
+      { envelope: { source: "radar", state: "unread" }, deferral: "insufficient budget" },
       { tone: "warn", text: "waits for budget", title: "insufficient budget" },
     ],
     [

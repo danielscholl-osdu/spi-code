@@ -3,6 +3,7 @@
 
 import type { Anchor, Campaign, Reading, ReleaseDoc, WatchBriefing } from "@spi-code/contracts";
 import {
+  deferredRead,
   engineeringReading,
   environmentReading,
   type Model,
@@ -30,8 +31,9 @@ type Drawn = Exclude<Anchor["kind"], "security" | "upstream">;
 function releasesRead(input: WatchInput): boolean {
   return input.releaseRecords.some(
     (r) =>
-      r.retainedFrom !== undefined ||
-      (r.failure === undefined && r.completeness.kind === "complete"),
+      !deferredRead(r) &&
+      (r.retainedFrom !== undefined ||
+        (r.failure === undefined && r.completeness.kind === "complete")),
   );
 }
 

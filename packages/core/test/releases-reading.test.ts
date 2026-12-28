@@ -137,6 +137,40 @@ describe("Releases reading on the recorded 6 Nov sweep", () => {
     expect(reading.folded).toContain("Earlier months: 2026.10 and 2026.09, all closed.");
   });
 
+  it("keeps the release PRs found and promises no zero once GitHub is put off", () => {
+    const off = read({
+      source: "github",
+      object: "github",
+      failure: "Read deferred: insufficient budget",
+      retainedFrom: now.toISOString(),
+    });
+    const said = (over: Parameters<typeof releases>[0]) => {
+      const { headline, qualifier, tiles } = releases(over);
+      return [headline, qualifier, ...tiles.slice(0, 2).map(({ value }) => value)];
+    };
+    const maybe = "Some reads were put off, so a release PR or month could be missing.";
+    expect(said({ reads: [read(), off] })).toEqual([
+      "13+ release PRs open, 1 failing (#89).",
+      maybe,
+      "13+",
+      "1+",
+    ]);
+    const none = structuredClone(facts);
+    for (const repo of Object.values(none.github.data?.repos ?? {})) repo.prs = [];
+    expect(said({ facts: none })).toEqual(["No release PRs open.", undefined, "None", "None"]);
+    expect(said({ facts: none, reads: [read(), off] })).toEqual([
+      "Release PRs put off.",
+      maybe,
+      "put off",
+      "put off",
+    ]);
+    const green = structuredClone(facts);
+    for (const { prs } of Object.values(green.github.data?.repos ?? {}))
+      for (const pr of prs) pr.checks = [];
+    expect(said({ facts: green, reads: [off] })[0]).not.toContain("none failing");
+    expect(said({ facts: green, reads: [off] })[3]).toBe("put off");
+  });
+
   it("qualifies itself only when a release or GitHub read failed or was cut", () => {
     expect(
       releases({ reads: [read(), read({ object: "Azure/osdu-spi-legal", failure: "HTTP 502" })] })

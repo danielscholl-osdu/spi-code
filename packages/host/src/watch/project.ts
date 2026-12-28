@@ -15,6 +15,7 @@ import {
   type ReadRecord,
   type ReleaseBody,
   type ReleaseReads,
+  readsPutOff,
   type SweepReads,
   serviceViews,
   todayFleet,
@@ -118,6 +119,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
   const forming = formingReleases({
     ...(input.releases.bodies ? { bodies: input.releases.bodies } : {}),
     ...(input.facts.github.data ? { open: input.facts.github.data.repos } : {}),
+    off: readsPutOff(input.reads.github ?? []),
     context: input.context,
   });
   const views = serviceViews({

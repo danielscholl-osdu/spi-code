@@ -96,10 +96,6 @@ export function sourceStanding({
 }): SourceStanding {
   const at = (time: string) => clockTime(time, { now, hint: false });
   const why = (reason: string | undefined) => (reason ? { title: reason } : {});
-  if (deferral !== undefined)
-    return /\bbudget\b/.test(plain(deferral))
-      ? { tone: "warn", text: "waits for budget", title: plain(deferral) }
-      : { tone: "warn", text: "waits for next sweep", title: plain(deferral) };
   if (progress?.state === "failed" && progress.code === "signin")
     return {
       tone: "bad",
@@ -112,11 +108,17 @@ export function sourceStanding({
       : progress?.state === "cut"
         ? (progress.failure ?? progress.reason)
         : undefined;
-  if (!envelope || envelope.state === "unread") return { tone: "warn", text: "not read yet" };
-  if (envelope.state === "failed")
+  if (envelope?.state === "failed")
     return envelope.observedAt
       ? { tone: "bad", text: `failed · showing ${at(envelope.observedAt)}`, ...why(reason) }
       : { tone: "bad", text: "failed · nothing kept", ...why(reason) };
+  if (deferral !== undefined)
+    return /\bbudget\b/.test(plain(deferral))
+      ? { tone: "warn", text: "waits for budget", title: plain(deferral) }
+      : { tone: "warn", text: "waits for next sweep", title: plain(deferral) };
+  if (!envelope || envelope.state === "unread") return { tone: "warn", text: "not read yet" };
+  if (envelope.state === "deferred")
+    return { tone: "warn", text: "waits for next sweep", ...why(reason) };
   if (envelope.state === "incomplete")
     return {
       tone: "warn",

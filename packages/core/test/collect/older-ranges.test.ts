@@ -457,3 +457,35 @@ test("an unknown repository keeps its ranges, and a fork that left does not", as
   expect(ranges).toEqual({ partition: [good] });
   expect(calls).toEqual([]);
 });
+
+test("a range that failed keeps its failure through a throttle, until it is read", async () => {
+  const repos = {
+    [repo]: { repo, url: "", pastPrs: [NEWEST, OLDER, BASE] } as unknown as RepoFact,
+  };
+  const ask = async (kept: SyncRangeRead, reply: { error: string } | { commits: object[] }) => {
+    const exec = new RecordingExec(
+      async () =>
+        "error" in reply
+          ? { stdout: "", stderr: reply.error, exit: 1 }
+          : { stdout: JSON.stringify(reply), stderr: "", exit: 0 },
+      () => {},
+    );
+    const ranges = await readOlderRanges(
+      new Glab(exec),
+      {
+        repos,
+        githubReads: [github(repo)],
+        githubFailed: false,
+        compares: {},
+        kept: { partition: [kept] },
+        asks: () => true,
+      },
+      ctx,
+    );
+    return ranges.partition?.[0]?.read?.failure;
+  };
+  const LIMIT = "429 Too Many Requests";
+  expect(await ask(failed, { error: LIMIT })).toBe("HTTP 504");
+  expect(await ask({ ...key, read }, { error: LIMIT })).toContain(LIMIT);
+  expect(await ask(failed, { commits: [raw] })).toBeUndefined();
+});

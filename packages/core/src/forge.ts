@@ -1,9 +1,11 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { saysThrottled, THROTTLE_TEXT } from "@spi-code/contracts";
 import { z } from "zod";
 import { type Clock, systemClock } from "./clock.js";
 import { GITLAB_HOST } from "./config.js";
+import type { ReadRecord } from "./evidence/index.js";
 import type { Exec } from "./exec/index.js";
 import {
   checkGhSignin, checkGlabScopes, checkGlabSignin, type GhSigninCheck, type SigninCheck, type SigninOptions,
@@ -285,7 +287,25 @@ function budgetQuery(query: string): { query: string; key: string } {
 }
 
 const DEFAULT_THROTTLE_WAIT_MS = 60_000;
-const THROTTLE_TEXT = /secondary rate limit|abuse detection|rate limit exceeded|too many requests/i;
+/** The failure that names a set of reads: a real one before a throttle's, whichever came first. */
+export function failureOf(reads: readonly ({ readonly failure?: string | undefined } | undefined)[]): string | undefined {
+  const said = reads.flatMap((read) => read?.failure ?? []);
+  return said.find((failure) => !saysThrottled(failure)) ?? said[0];
+}
+/**
+ * The records to store after a read. A throttle answers nothing, so where one stopped a read, the failure before it
+ * stands: the object's own, or that of a job no longer asked about once its repository's run list was throttled.
+ */
+export function keepFailures(records: readonly ReadRecord[], prior: readonly ReadRecord[] = []): ReadRecord[] {
+  const same = (a: ReadRecord, b: ReadRecord) => a.source === b.source && a.object === b.object;
+  const lost = prior.filter((last) => last.failure !== undefined && !records.some((record) => same(record, last)));
+  return records.map((record) => {
+    if (record.failure === undefined) return record;
+    const own = prior.filter((last) => same(last, record));
+    const jobs = lost.filter(({ object }) => object.startsWith(`repos/${record.source}/actions/`));
+    return { ...record, failure: failureOf([record, ...own, ...jobs]) ?? record.failure };
+  });
+}
 
 /** What one `gh api graphql` reply was. gh prints a non-JSON body to stdout as it came and
  * names the status on stderr ("gh: HTTP 502"); a JSON error body's message goes to stderr
@@ -403,7 +423,12 @@ export class Gh {
           throw new ForgeError("gh api graphql: invalid rateLimit budget", null);
         }
         return { value: reply, ...(rate.success ? { rate: rate.data } : {}) };
+      }).catch((error: unknown) => {
+        if (sent > 1 && error instanceof ForgeError && error.kind === "throttle") return undefined;
+        throw error;
       });
+      // A throttle met on the resend leaves the first send's answer as the failure.
+      if (!reply || (sent > 1 && reply.kind === "throttle" && failed.kind !== "throttle")) break;
       if (reply.kind !== "json") {
         repeated = sent > 1 && reply.kind === failed.kind &&
           !(reply.kind === "gateway" && failed.kind === "gateway" && reply.status !== failed.status);

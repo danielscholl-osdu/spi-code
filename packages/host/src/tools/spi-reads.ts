@@ -744,6 +744,7 @@ async function answerFor(
     areas: withRecords(state.areas, sweep.reads),
     ...(missing.length ? { notRead: missing } : {}),
     ...(state.failed.length ? { failed: state.failed } : {}),
+    ...(state.putOff.length ? { putOff: state.putOff } : {}),
   };
   return state.read === NOT_READ && !always
     ? resultJson(head, [], journal, bounded, readingLists)

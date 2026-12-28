@@ -751,6 +751,44 @@ describe("a request GitHub cuts short or answers with a gateway error", () => {
   );
 
   it.each(replies)(
+    "names the first failure when a throttle meets the resend or the halves of a request that is $shape",
+    async ({ stdout, stderr, failure }) => {
+      let sends = 0;
+      const exec = new RecordingExec(
+        async () =>
+          sends++ === 0
+            ? { stdout, stderr, exit: 1 }
+            : {
+                stdout:
+                  '{"message":"You have exceeded a secondary rate limit. Retry after 600 seconds."}',
+                stderr: "gh: HTTP 403",
+                exit: 1,
+              },
+        () => {},
+      );
+      const budget = new GraphqlBudget(clock, async () => {});
+      const gh = new Gh(exec, undefined, budget);
+      const { records } = await readGithub(gh, sharedHeavy(["a", "b", "c"]), parse);
+      const first = failure.replace(" twice", "");
+      expect(new Set(records.map((record) => record.failure))).toEqual(new Set([first]));
+    },
+  );
+
+  it("names the first failure when another request's throttle refuses the resend", async () => {
+    const budget = new GraphqlBudget(clock, async () => {});
+    const exec = new RecordingExec(
+      async () => {
+        budget.hold(600_000, "secondary rate limit");
+        return { stdout: "", stderr: "", exit: 1 };
+      },
+      () => {},
+    );
+    await expect(
+      new Gh(exec, undefined, budget).graphql("query { viewer { login } }"),
+    ).rejects.toThrow("cut the response short");
+  });
+
+  it.each(replies)(
     "stops splitting a request that is $shape at the sweep's limit",
     async ({ stdout, stderr }) => {
       const planned = Array.from({ length: 15 }, (_, i) => `heavy-${i}`);

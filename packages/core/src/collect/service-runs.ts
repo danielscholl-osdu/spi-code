@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { RunFact } from "../facts.js";
-import { ForgeError, type Gh } from "../forge.js";
+import { failureOf, ForgeError, type Gh, keepFailures } from "../forge.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
 import {
   attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, ONLY_PR, RECENT_LIMIT as LIMIT, runOrder, serviceRun,
@@ -370,5 +370,13 @@ export async function readServiceRuns(
     failures.push(...(prior?.failures.filter(({ run }) => legacy.has(run.workflowId)) ?? []));
     return [repo, { history: { cut, runs, failures, workflows }, read, jobs, workflowReads }];
   });
-  return Object.fromEntries(results);
+  return Object.fromEntries(results.map(([repo, fact]) => {
+    const last = previous[repo];
+    // The recent page's object names its window's start, which moves, so its last read is found by its place.
+    const failure = fact.read.failure && failureOf([fact.read, last?.read]);
+    return [repo, {
+      ...fact, read: { ...fact.read, ...(failure ? { failure } : {}) }, jobs: keepFailures(fact.jobs, last?.jobs),
+      ...(fact.workflowReads ? { workflowReads: keepFailures(fact.workflowReads, last?.workflowReads) } : {}),
+    }];
+  }));
 }

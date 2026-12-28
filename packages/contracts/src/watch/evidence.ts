@@ -20,7 +20,14 @@ export const AREAS = Object.freeze([
   "security",
 ] as const);
 export const AreaNameSchema = z.enum(AREAS);
-export const EvidenceStateSchema = z.enum(["fresh", "stale", "incomplete", "failed", "unread"]);
+export const EvidenceStateSchema = z.enum([
+  "fresh",
+  "stale",
+  "incomplete",
+  "deferred",
+  "failed",
+  "unread",
+]);
 export const CompletenessSchema = z.union([
   z.strictObject({ kind: z.literal("complete") }),
   z
@@ -42,6 +49,21 @@ export const ReadRecordSchema = z.strictObject({
   inferred: z.boolean().optional(),
   area: z.enum([...AREAS, "persist"]).optional(),
 });
+/** How the record of an area the budget or a throttle put off begins; one whose read failed carries its own error. */
+export const DEFERRED_READ = "Read deferred: ";
+/** The one record that stands for an area put off; an area whose first read failed leaves one of the same shape. */
+export const deferredRead = ({ source, object, failure }: z.infer<typeof ReadRecordSchema>) =>
+  source === object && failure?.startsWith(DEFERRED_READ) === true;
+export const THROTTLE_TEXT =
+  /secondary rate limit|abuse detection|rate limit exceeded|too many requests/i;
+/** Whether a read's failure is a throttle's own, in core's words or GitHub's. */
+export const saysThrottled = (failure: string): boolean =>
+  failure.includes("GitHub throttled") || THROTTLE_TEXT.test(failure);
+/** A read that truly failed: one the budget or a throttle stopped, with an earlier read kept, was put off. */
+export const readFailed = (record: z.infer<typeof ReadRecordSchema>): boolean =>
+  record.failure !== undefined &&
+  !deferredRead(record) &&
+  !(record.retainedFrom && saysThrottled(record.failure));
 export const EnvelopeSchema = z.union([
   z.strictObject({
     source: IdentifierSchema,
@@ -53,7 +75,7 @@ export const EnvelopeSchema = z.union([
   z
     .strictObject({
       source: IdentifierSchema,
-      state: z.enum(["fresh", "stale", "incomplete", "failed"]),
+      state: z.enum(["fresh", "stale", "incomplete", "deferred", "failed"]),
       // Absent only when a read failed and nothing earlier was retained.
       observedAt: ObservedAtSchema.optional(),
       completeness: CompletenessSchema,
@@ -66,8 +88,8 @@ export const EnvelopeSchema = z.union([
     // EV-01: an area has one state, so a cut read cannot also claim to be fresh or stale.
     .refine(
       ({ state, completeness }) =>
-        completeness.kind === "complete" || state === "incomplete" || state === "failed",
-      { message: "A cut read must be incomplete or failed", path: ["state"] },
+        completeness.kind === "complete" || !["fresh", "stale"].includes(state),
+      { message: "A cut read cannot be fresh or stale", path: ["state"] },
     ),
 ]);
 

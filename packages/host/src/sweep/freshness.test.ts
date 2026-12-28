@@ -409,7 +409,7 @@ it("exposes a due area's budget skip reason without refreshing its last good obs
     }),
   );
   expect(instance.latest()?.areas.find(({ area }) => area === "security")?.envelope).toMatchObject({
-    state: "failed",
+    state: "deferred",
     observedAt: START,
   });
   fixture.setBudget(4000);
@@ -422,6 +422,195 @@ it("exposes a due area's budget skip reason without refreshing its last good obs
   expect(
     instance.latest()?.reads.filter((read) => read.failure?.startsWith("Read deferred:")),
   ).toEqual([]);
+});
+
+it.each([
+  ["all of GitHub", "github", /r_template:|r_fork0:/],
+  ["one fork", "github", /r_fork0:/],
+  ["Releases", "releases", /\{ createdAt \}/],
+] as const)(
+  "a throttle met while reading %s puts its area off, beside a GitLab outage that still fails",
+  async (what, source, stopped) => {
+    const fixture = recording();
+    let hot = false;
+    let gitlab = true;
+    const exec: Exec = {
+      runText: async (cmd, args, options) =>
+        hot && args.some((arg) => arg.startsWith("query=") && stopped.test(arg))
+          ? {
+              ok: true,
+              data: '{"message":"You have exceeded a secondary rate limit. Retry after 600 seconds."}',
+              exitCode: 1,
+              stderr: "gh: HTTP 403",
+            }
+          : fixture.exec.runText(cmd, args, options),
+      runJSON: async (cmd, ...rest) =>
+        gitlab || cmd !== "glab"
+          ? fixture.exec.runJSON(cmd, ...rest)
+          : { ok: false, error: "HTTP 502", code: 1 },
+    };
+    const instance = service(exec, "throttled");
+    const shown = (name: string) => {
+      const view = instance.latest();
+      return name === "releases"
+        ? view?.provenance.find(({ path }) => path === "/releases/lines")?.envelope
+        : view?.areas.find(({ area }) => area === name)?.envelope;
+    };
+    await instance.start();
+    expect(shown(source)).toMatchObject({ state: "fresh", observedAt: START });
+
+    hot = true;
+    gitlab = false;
+    vi.setSystemTime(Date.parse(START) + 65 * 60_000);
+    await instance.sweep();
+    expect(shown(source)).toMatchObject({ state: "deferred", observedAt: START });
+    expect(shown("upstream")).toMatchObject({ state: "failed" });
+    if (what === "all of GitHub")
+      expect(instance.latest()?.reads.filter(({ area }) => area === "github")).toEqual([
+        expect.objectContaining({
+          object: "github",
+          failure: expect.stringMatching(/^Read deferred: GitHub throttled GraphQL until /),
+          retainedFrom: START,
+        }),
+      ]);
+
+    hot = false;
+    vi.setSystemTime(Date.parse(START) + 76 * 60_000);
+    await instance.sweep();
+    expect(shown(source)).toMatchObject({
+      state: "fresh",
+      observedAt: new Date(Date.now()).toISOString(),
+    });
+  },
+);
+
+it.each([
+  ["template", "Bad credentials"],
+  ["fork", "Bad credentials"],
+  ["template", "cut the response short"],
+  ["fork", "cut the response short"],
+] as const)(
+  "a sweep that throttles the %s batch while the other fails with '%s' reads failed, and later throttles keep it so",
+  async (first, wrong) => {
+    const fixture = recording();
+    let answer: (batch: string) => "throttled" | "wrong" | "read" = () => "read";
+    const exec: Exec = {
+      runText: async (cmd, args, options) => {
+        const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+        const batch = /r_(template|fork)\d*:/.exec(query)?.[1];
+        const said = batch ? answer(batch) : "read";
+        if (said === "read") return fixture.exec.runText(cmd, args, options);
+        return said === "throttled"
+          ? {
+              ok: true,
+              data: '{"message":"You have exceeded a secondary rate limit. Retry after 600 seconds."}',
+              exitCode: 1,
+              stderr: "gh: HTTP 403",
+            }
+          : wrong === "cut the response short"
+            ? { ok: true, data: "", exitCode: 1, stderr: "gh: unexpected EOF" }
+            : {
+                ok: true,
+                data: '{"message":"Bad credentials","status":"401"}',
+                exitCode: 1,
+                stderr: "gh: Bad credentials (HTTP 401)",
+              };
+      },
+      runJSON: (...args) => fixture.exec.runJSON(...args),
+    };
+    const instance = service(exec, `mixed-${first}-${wrong}`);
+    const github = () => {
+      const view = instance.latest();
+      return {
+        state: view?.areas.find(({ area }) => area === "github")?.envelope.state,
+        progress: instance.progress?.sources.find(({ source }) => source === "github")?.state,
+        fork: view?.reads.find(({ area, object }) => area === "github" && object === REPO)?.failure,
+      };
+    };
+    const sweep = async (minutes: number, next: typeof answer) => {
+      answer = next;
+      vi.setSystemTime(Date.parse(START) + minutes * 60_000);
+      await instance.sweep();
+      return github();
+    };
+    await instance.start();
+    const lost = { state: "failed", fork: expect.stringContaining(wrong) };
+    expect(await sweep(65, (batch) => (batch === first ? "throttled" : "wrong"))).toMatchObject({
+      ...lost,
+      progress: "failed",
+    });
+    expect(await sweep(80, (batch) => (batch === "fork" ? "throttled" : "read"))).toMatchObject(
+      lost,
+    );
+    expect(await sweep(95, () => "throttled")).toMatchObject(lost);
+    expect((await sweep(110, () => "read")).state).toBe("fresh");
+  },
+);
+
+it("a Releases read that is signed out on one list and throttled on another says it failed", async () => {
+  const fixture = recording();
+  let hot = false;
+  let listError = "gh: Bad credentials (HTTP 401)";
+  const instance = service(
+    {
+      runText: async (cmd, args, options) =>
+        !hot
+          ? fixture.exec.runText(cmd, args, options)
+          : args.some((arg) => /\/releases\?/.test(arg))
+            ? { ok: false, error: listError, code: 1 }
+            : args.some((arg) => arg.startsWith("query=") && /\{ createdAt \}/.test(arg))
+              ? {
+                  ok: true,
+                  data: '{"message":"You have exceeded a secondary rate limit. Retry after 600 seconds."}',
+                  exitCode: 1,
+                  stderr: "gh: HTTP 403",
+                }
+              : fixture.exec.runText(cmd, args, options),
+      runJSON: (...args) => fixture.exec.runJSON(...args),
+    },
+    "releases-mixed",
+  );
+  await instance.start();
+  hot = true;
+  vi.setSystemTime(Date.parse(START) + 65 * 60_000);
+  await instance.sweep();
+  const state = () =>
+    instance.latest()?.provenance.find(({ path }) => path === "/releases/lines")?.envelope?.state;
+  expect(state()).toBe("failed");
+  expect(instance.progress?.sources.find(({ source }) => source === "releases")?.state).toBe("cut");
+  listError = "gh: You have exceeded a secondary rate limit (HTTP 403)";
+  vi.setSystemTime(Date.parse(START) + 110 * 60_000);
+  await instance.sweep();
+  expect(state()).toBe("failed");
+});
+
+it("says Releases was put off when the budget stops it before it starts", async () => {
+  const fixture = recording();
+  const instance = service(fixture.exec, "releases-off");
+  await instance.start();
+  fixture.setBudget(50);
+  vi.setSystemTime(Date.parse(START) + 65 * 60_000);
+  await instance.sweep();
+  const view = instance.latest();
+  expect(view?.provenance.find(({ path }) => path === "/releases/lines")?.envelope).toMatchObject({
+    state: "deferred",
+    observedAt: START,
+  });
+});
+
+it("an area whose last read failed still reads failed when the budget then puts it off", async () => {
+  const fixture = recording();
+  const instance = service(fixture.exec, "failed-first");
+  const state = () =>
+    instance.latest()?.areas.find(({ area }) => area === "github")?.envelope.state;
+  await instance.start();
+  fixture.failGithub();
+  await instance.sweep();
+  expect(state()).toBe("failed");
+  fixture.setBudget(50);
+  vi.setSystemTime(Date.parse(START) + 5 * 60_000);
+  await instance.sweep();
+  expect(state()).toBe("failed");
 });
 
 it.each([
@@ -517,14 +706,16 @@ it("promises no sync PR once GitHub is put off, though the older reads were whol
   expect(fixture.unexpected).toEqual([]);
 });
 
-/** A service whose fork has one queued commit and whose stack has an upgrade in flight, put off at minute 10. */
-async function putOff(name: string) {
+/** A service whose fork has one queued commit and whose stack has an upgrade in flight. */
+async function upgradingFleet(name: string, wrap = (exec: Exec) => exec) {
   const fixture = recording(QUEUE);
   const db = database(name);
   const armed = new Map<number, () => void>();
   const rearmed = new Map<number, () => void>();
   const options: Partial<SweepServiceOptions> = {
     needsRolloutRead: () => true,
+    ttlMs: 10 * 60 * 60_000,
+    onStatus: (status) => watch.publishStatus(status),
     timers: {
       after: (ms, callback) => {
         armed.set(ms, callback);
@@ -533,7 +724,7 @@ async function putOff(name: string) {
       },
     },
   };
-  const instance = service(fixture.exec, name, options, db);
+  const instance = service(wrap(fixture.exec), name, options, db);
   const watch = new WatchRoutes({
     db: () => db,
     fleet: name,
@@ -568,15 +759,21 @@ async function putOff(name: string) {
   at(5);
   await instance.sweep();
   expect(shown()).toEqual({ sentence: ONE_SYNC, github: "fresh", settings: [] });
-  fixture.setBudget(50);
-  at(10);
-  await instance.sweep();
-  return { fixture, db, options, instance, at, poll, shown };
+  return { fixture, db, options, instance, watch, at, poll, shown };
+}
+
+/** The same fleet, put off by the budget at minute 10. */
+async function putOff(name: string) {
+  const fleet = await upgradingFleet(name);
+  fleet.fixture.setBudget(50);
+  fleet.at(10);
+  await fleet.instance.sweep();
+  return fleet;
 }
 
 const PUT_OFF = {
   sentence: "1 fork unread.",
-  github: "failed",
+  github: "deferred",
   settings: ["github", "runs", "approvals", "lifecycle", "template", "details"],
 };
 
@@ -623,6 +820,430 @@ it("keeps an area put off through polls and rollout reads until a full sweep rea
   expect(budgetLog().at(-1)).toMatchObject({ calls: queries, cost: 2 * queries, deferred: [] });
   expect(shown()).toMatchObject({ github: "fresh", settings: [] });
   expect(fixture.unexpected).toEqual([]);
+});
+
+const WRONG = "gh: Service Unavailable (HTTP 503)";
+const THROTTLE = "gh: You have exceeded a secondary rate limit (HTTP 403)";
+const DISABLED = "gh: Dependabot alerts are disabled for this repository (HTTP 403)";
+
+/** A GraphQL throttle as gh replies it, with a wait that outlasts the sweep: the query throws by class. */
+const HELD = "You have exceeded a secondary rate limit. Retry after 600 seconds.";
+
+/** The upgrading fleet with a sync schedule on its fork, so the rollout read runs, and requests that fail on demand. */
+async function failingFleet(name: string) {
+  /** The latest rule that matches a request fails it. */
+  let failing: { match: RegExp; error: string }[] = [];
+  const fork = {
+    nameWithOwner: REPO,
+    url: `https://github.com/${REPO}`,
+    main: { target: { oid: "head", committedDate: START } },
+    marker: { text: "head" },
+    pullRequests: { totalCount: 0, nodes: [] },
+    pastPrs: { nodes: [] },
+  };
+  const fails = (args: readonly string[]) => {
+    const rule = failing.find(({ match }) => args.some((arg) => match.test(arg)));
+    return rule && { ok: false as const, error: rule.error, code: 1 };
+  };
+  const fleet = await upgradingFleet(name, (exec) => ({
+    runText: async (cmd, args, options) => {
+      const failed = fails(args);
+      if (failed?.error === DISABLED) return { ok: true, data: "", stderr: DISABLED, exitCode: 1 };
+      if (failed?.error === HELD)
+        return { ok: true, data: JSON.stringify({ message: HELD }), stderr: HELD, exitCode: 1 };
+      if (failed) return failed;
+      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      const rollout = /\bfork: repository/.test(query)
+        ? { fork }
+        : /\btemplate: repository/.test(query) && query.includes("main: ref")
+          ? { template: { nameWithOwner: "Azure/osdu-spi", main: { target: { oid: "head" } } } }
+          : undefined;
+      if (rollout) return { ok: true, data: JSON.stringify({ data: rollout }), exitCode: 0 };
+      const reply = await exec.runText(cmd, args, options);
+      if (!reply.ok || !query.includes("r_fork0:")) return reply;
+      const body = JSON.parse(reply.data);
+      if (body.data?.r_fork0)
+        body.data.r_fork0.syncTemplate = { text: 'on:\n  schedule:\n    - cron: "0 2 * * *"\n' };
+      return { ...reply, data: JSON.stringify(body) };
+    },
+    runJSON: async (cmd, args, options) => fails(args) ?? exec.runJSON(cmd, args, options),
+  }));
+  const fail = (match: RegExp, error: string) => {
+    failing = [{ match, error }, ...failing];
+  };
+  const heal = () => {
+    failing = [];
+  };
+  return { ...fleet, fail, heal };
+}
+
+const SYNC_RUNS = new RegExp(`${REPO}/actions/workflows/sync\\.yml/runs`);
+/** Every writer of an area's read records, by the requests that fail and what makes it write. */
+const WRITERS = {
+  runs: {
+    "a sweep losing one list": [SYNC_RUNS, "sweep"],
+    "a sweep losing every list": [/repos\/.*\/actions\//, "sweep"],
+    "a rollout read": [SYNC_RUNS, "scopedRead"],
+  },
+  github: {
+    "a sweep losing one repository": [/r_fork0:/, "sweep"],
+    "a sweep losing every repository": [/r_(fork0|template):/, "sweep"],
+    "a rollout read": [/\bfork: repository/, "scopedRead"],
+  },
+  lifecycle: {
+    "a sweep losing one workflow": [/env-upgrade\.yml\/runs/, "sweep"],
+    "a sweep losing every workflow": [/osdu-spi-stack\/actions\//, "sweep"],
+    "a poll": [/\/actions\/runs\/5$/, "poll"],
+  },
+  releases: { "a Releases read": [/\/releases\?/, "sweep"] },
+} as const satisfies Record<string, Record<string, readonly [RegExp, string]>>;
+const PAIRS = Object.entries(WRITERS).flatMap(([area, writers]) =>
+  Object.entries(writers).flatMap(([failed, first]) =>
+    Object.entries(writers).map(([throttled, second]) => ({
+      area,
+      failed,
+      throttled,
+      first,
+      second,
+    })),
+  ),
+);
+
+it.each(PAIRS)(
+  "$area: a failure in $failed stands through a throttle in $throttled and a budget skip, until a good read",
+  async ({ area, failed, throttled, first, second }) => {
+    const { fixture, instance, at, poll, fail, heal } = await failingFleet(
+      `${area} ${failed} ${throttled}`,
+    );
+    const state = () => {
+      const view = instance.latest();
+      return area === "releases"
+        ? view?.provenance.find(({ path }) => path === "/releases/lines")?.envelope?.state
+        : view?.areas.find((entry) => entry.area === area)?.envelope.state;
+    };
+    const write = async (
+      minute: number,
+      [match, by]: (typeof PAIRS)[number]["first"],
+      error: string,
+    ) => {
+      fail(match, error);
+      at(minute);
+      if (by === "sweep") await instance.sweep();
+      else {
+        if (by === "poll") await poll();
+        await instance.scopedRead();
+      }
+      heal();
+      return state();
+    };
+    // Finished runs keep their cached jobs, so a good read of runs can be stale.
+    const read = /^(fresh|stale)$/;
+    expect(state()).toMatch(read);
+    expect(await write(66, first, WRONG)).toBe("failed");
+    expect(await write(74, second, THROTTLE)).toBe("failed");
+    fixture.setBudget(50);
+    at(82);
+    await instance.sweep();
+    expect(state()).toBe("failed");
+    fixture.setBudget(4000);
+    at(130);
+    await instance.sweep();
+    expect(state()).toMatch(read);
+    if (area === "releases" || first !== second) return;
+    expect(await write(138, second, THROTTLE)).toBe("deferred");
+  },
+);
+
+type WindowWords = {
+  sweepSegment(view: unknown, progress: null, next: null, now: number): { text?: string };
+  sourceStanding(input: Record<string, unknown>): { text?: string };
+  failedReadGroups(reads: readonly unknown[]): { source: string; words: string }[];
+  sourceState(envelope: unknown, now: number): { text: string };
+  SweepSection: unknown;
+  SweepEvidence: unknown;
+  createElement(type: unknown, props: Record<string, unknown>): unknown;
+  renderToStaticMarkup(element: unknown): string;
+};
+// The host has no dependency on the window; this draws a real sweep in the window's own words, by path.
+const windowWords = async (...paths: string[]): Promise<WindowWords> =>
+  Object.assign(
+    {},
+    ...(await Promise.all(paths.map((path) => import(/* @vite-ignore */ `../../../../${path}`)))),
+  );
+
+it("one alert list's failure stands through its throttle, a budget skip and a restart, until it is read", async () => {
+  const { sweepSegment, sourceStanding, failedReadGroups } = await windowWords(
+    "apps/window/src/components/capsule/sweep.js",
+    "apps/window/src/settings/SweepSection.js",
+    "apps/window/src/components/evidence/FailedReads.js",
+  );
+  const { fixture, db, options, instance, at, fail, heal } = await failingFleet("alerts");
+  const said = (from = instance) => {
+    const view = from.latest();
+    if (!view) throw new Error("No view");
+    const envelope = view.areas.find(({ area }) => area === "security")?.envelope;
+    const put = view.reads.find((r) => r.object === "security" && r.source === "security");
+    const settings = sourceStanding({
+      source: "security",
+      envelope,
+      deferral: put?.failure,
+      now: Date.now(),
+    }).text;
+    return {
+      footer: sweepSegment(view, null, null, Date.now()).text,
+      settings: settings?.replace(/ showing .*/, ""),
+      evidence: failedReadGroups(view.reads.filter((r) => r !== put)).flatMap((group) =>
+        group.source === "security" ? [group.words] : [],
+      ),
+    };
+  };
+  const list = new RegExp(`${REPO}/code-scanning/alerts`);
+  const sweep = async (minute: number, error?: string) => {
+    if (error) fail(list, error);
+    at(minute);
+    await instance.sweep();
+    heal();
+    return said();
+  };
+  const failed = {
+    footer: "1 failed",
+    settings: "failed ·",
+    evidence: ["unavailable for code scanning"],
+  };
+  expect(await sweep(35, WRONG)).toEqual(failed);
+  expect(await sweep(70, THROTTLE)).toEqual(failed);
+  fixture.setBudget(50);
+  expect(await sweep(105)).toEqual(failed);
+  await instance.stop();
+  const restarted = service(fixture.exec, "alerts", options, db);
+  at(106);
+  await restarted.start();
+  expect(said(restarted)).toEqual(failed);
+  fixture.setBudget(4000);
+  at(140);
+  await restarted.sweep();
+  expect(said(restarted)).toMatchObject({ settings: undefined, evidence: [] });
+});
+
+const ALERTS = /\/alerts/;
+const RUNS = new RegExp(`repos/${REPO}/actions/(runs|workflows/)`);
+const REPOS = /r_(fork0|template):/;
+type Rule = readonly [RegExp, string];
+/** Every way an area's read ends, as the requests each of its sweeps loses; "budget" loses them all. */
+const ENDS: [
+  end: string,
+  area: string,
+  said: "failed" | "put off",
+  sweeps: (Rule[] | "budget")[],
+][] = [
+  [
+    "a recovered list and a throttled sibling",
+    "security",
+    "put off",
+    [[[/partition\/dependabot\/alerts/, WRONG]], [[/partition\/code-scanning\/alerts/, THROTTLE]]],
+  ],
+  [
+    "a recovered list and a throttled sibling on every repository",
+    "security",
+    "put off",
+    [[[/dependabot\/alerts/, WRONG]], [[/code-scanning\/alerts/, THROTTLE]]],
+  ],
+  [
+    "a throttle after Dependabot was disabled",
+    "security",
+    "failed",
+    [[[/dependabot\/alerts/, DISABLED]], [[/dependabot\/alerts/, THROTTLE]]],
+  ],
+  [
+    "a throttle on the one repository whose Dependabot was disabled",
+    "security",
+    "failed",
+    [[[/partition\/dependabot\/alerts/, DISABLED]], [[/partition\/dependabot\/alerts/, THROTTLE]]],
+  ],
+  [
+    "the same list still throttled",
+    "security",
+    "failed",
+    [[[/dependabot\/alerts/, WRONG]], [[/dependabot\/alerts/, THROTTLE]]],
+  ],
+  ["every read throttled by class", "github", "put off", [[[REPOS, HELD]]]],
+  ["some reads throttled by class", "github", "put off", [[[/r_fork0:/, HELD]]]],
+  ["every list throttled as a plain 403", "security", "put off", [[[ALERTS, THROTTLE]]]],
+  ["every list throttled as a plain 403", "runs", "put off", [[[RUNS, THROTTLE]]]],
+  ["every read throttled as a plain 403", "releases", "put off", [[[/\/releases\?/, THROTTLE]]]],
+  [
+    "some lists throttled as a plain 403",
+    "security",
+    "put off",
+    [[[/code-scanning\/alerts/, THROTTLE]]],
+  ],
+  ["some lists throttled as a plain 403", "runs", "put off", [[[SYNC_RUNS, THROTTLE]]]],
+  [
+    "one real failure among throttles",
+    "security",
+    "failed",
+    [
+      [
+        [ALERTS, THROTTLE],
+        [/code-scanning\/alerts/, WRONG],
+      ],
+    ],
+  ],
+  [
+    "one real failure among throttles",
+    "runs",
+    "failed",
+    [
+      [
+        [RUNS, THROTTLE],
+        [SYNC_RUNS, WRONG],
+      ],
+    ],
+  ],
+  [
+    "a real failure, then a throttle by class",
+    "github",
+    "failed",
+    [[[REPOS, WRONG]], [[REPOS, HELD]]],
+  ],
+  [
+    "one real failure, then a throttle by class",
+    "github",
+    "failed",
+    [[[/r_fork0:/, WRONG]], [[REPOS, HELD]]],
+  ],
+  [
+    "a real failure, then a plain 403",
+    "security",
+    "failed",
+    [[[ALERTS, WRONG]], [[ALERTS, THROTTLE]]],
+  ],
+  ["a real failure, then a plain 403", "runs", "failed", [[[RUNS, WRONG]], [[RUNS, THROTTLE]]]],
+  ["the budget", "github", "put off", ["budget"]],
+  ["the budget", "security", "put off", ["budget"]],
+  ["a plain 403, then the budget", "security", "put off", [[[ALERTS, THROTTLE]], "budget"]],
+];
+
+it.each(ENDS)(
+  "%s in %s reads as %s in the footer, its popover, Settings and Evidence, until a good read",
+  async (end, area, said, sweeps) => {
+    const {
+      sweepSegment,
+      sourceState,
+      SweepSection,
+      SweepEvidence,
+      createElement,
+      renderToStaticMarkup,
+    } = await windowWords(
+      "apps/window/src/components/capsule/sweep.js",
+      "apps/window/src/settings/SweepSection.js",
+      "apps/window/src/components/evidence/EvidenceTab.js",
+      "node_modules/react/index.js",
+      "node_modules/react-dom/server.js",
+    );
+    const { fixture, instance, watch, at, fail, heal } = await failingFleet(`${end} ${area}`);
+    // Evidence's summary says a source with some failed reads was read only in part.
+    const kind = (text: string | undefined) =>
+      /failed|only in part/.test(text ?? "")
+        ? "failed"
+        : /put off|waits for/.test(text ?? "")
+          ? "put off"
+          : "read";
+    const between = (html: string, from: string, to: string) => {
+      const start = html.indexOf(from);
+      expect(start, from).toBeGreaterThan(-1);
+      return html.slice(html.indexOf(">", start), html.indexOf(to, start)).replace(/<[^>]*>/g, " ");
+    };
+    const places = () => {
+      const view = instance.latest();
+      const { progress } = instance;
+      if (!view || !progress) throw new Error("No sweep");
+      const envelope =
+        view.areas.find((entry) => entry.area === area)?.envelope ??
+        view.provenance.find(({ path }) => path === "/releases/lines")?.envelope;
+      const state = {
+        sweep: watch.status,
+        progress,
+        completed: progress,
+        snapshot: { body: view },
+        setup: { watchReady: true },
+      };
+      const store = {
+        getState: () => state,
+        getInitialState: () => state,
+        subscribe: () => () => {},
+      };
+      const settings = renderToStaticMarkup(createElement(SweepSection, { store }));
+      const evidence = renderToStaticMarkup(
+        createElement(SweepEvidence, {
+          snapshot: view,
+          sweep: watch.status,
+          progress,
+          observed: true,
+          now: Date.now(),
+        }),
+      );
+      return {
+        footer: kind(sweepSegment(view, null, null, Date.now()).text),
+        popover: kind(sourceState(envelope, Date.now()).text),
+        "last sweep": /\d+ sources? failed/.test(between(settings, 'data-tile="last"', "</div>")),
+        settings: kind(between(settings, `data-source="${area}"`, "</li>").split("·")[1]),
+        summary: kind(between(evidence, "</header>", "<section")),
+        row: kind(between(evidence, `data-source="${area}"`, "</li>")),
+        // A read that names only its repository says its real failure in a list of its own.
+        listed: evidence.includes("Failed reads") ? "failed" : "",
+      };
+    };
+    const all = (word: string) => ({
+      footer: word,
+      popover: word,
+      "last sweep": word === "failed",
+      settings: word,
+      summary: word,
+      row: word,
+      listed: word === "failed" ? expect.any(String) : "",
+    });
+    let minute = 0;
+    const sweep = async () => {
+      minute += 65;
+      at(minute);
+      await instance.sweep();
+      heal();
+      return places();
+    };
+    expect(await sweep()).toEqual(all("read"));
+    let last: unknown;
+    let resumes: unknown;
+    for (const lost of sweeps) {
+      if (lost === "budget") fixture.setBudget(50);
+      else for (const [match, error] of lost) fail(match, error);
+      last = await sweep();
+      resumes = instance.progress?.sources.flatMap((source) =>
+        source.source === area && "resumeAt" in source ? [[area, source.resumeAt]] : [],
+      );
+      fixture.setBudget(4000);
+    }
+    expect(last).toEqual(all(said));
+    if (end === "every read throttled by class")
+      expect(resumes).toEqual([[area, new Date(Date.now() + 600_000).toISOString()]]);
+    expect(await sweep()).toEqual(all("read"));
+  },
+);
+
+it("a poll that meets a throttle keeps a failure until a good poll", async () => {
+  const { instance, at, poll, fail, heal } = await failingFleet("polled");
+  const lifecycle = async (minute: number, error?: string) => {
+    if (error) fail(/\/actions\/runs\/5$/, error);
+    else heal();
+    at(minute);
+    await poll();
+    await instance.scopedRead();
+    return instance.latest()?.areas.find(({ area }) => area === "lifecycle")?.envelope.state;
+  };
+  expect(await lifecycle(6, THROTTLE)).toBe("deferred");
+  expect(await lifecycle(8, WRONG)).toBe("failed");
+  expect(await lifecycle(10, THROTTLE)).toBe("failed");
+  expect(await lifecycle(12)).toBe("fresh");
 });
 
 it("keeps an area put off through a restart whose first sweep fails before it reads", async () => {

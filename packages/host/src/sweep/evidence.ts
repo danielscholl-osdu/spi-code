@@ -16,6 +16,28 @@ import type { WatchInput } from "../watch/project.js";
 
 type Evidence = Pick<WatchInput, "reads" | "envelopeReads" | "intervals" | "readIntervals">;
 
+/** The record that says the budget or a throttle put a source off, and what it still shows. */
+export function deferral(
+  { budget }: Pick<CollectorCache, "budget">,
+  source: AreaName | "releases",
+  records: readonly ReadRecord[],
+  now: Date,
+): ReadRecord[] {
+  const deferred = budget.deferred.find(({ area }) => area === source);
+  if (!deferred) return [];
+  const { observedAt: retainedFrom } = envelopeOf(records, { intervalMs: 0, now: now.getTime() });
+  return [
+    {
+      source,
+      object: source,
+      observedAt: now.toISOString(),
+      completeness: { kind: "complete" },
+      failure: `${DEFERRED_READ}${deferred.reason}`,
+      ...(retainedFrom === undefined ? {} : { retainedFrom }),
+    },
+  ];
+}
+
 /** Source observation times stay intact; only envelope evidence can confirm an immutable cache hit. */
 export function sweepEvidence(
   { facts, cache, reads }: SweepState<CollectorCache>,
@@ -83,23 +105,8 @@ export function sweepEvidence(
         ? { ...record, observedAt: confirmedAt }
         : record;
     });
-    const deferred = cache.budget.deferred.find((entry) => entry.area === area);
-    if (deferred) {
-      const { observedAt: retainedFrom } = envelopeOf(records, {
-        intervalMs,
-        now: now.getTime(),
-      });
-      const skipped: ReadRecord = {
-        source: area,
-        object: area,
-        observedAt: now.toISOString(),
-        completeness: { kind: "complete" },
-        failure: `${DEFERRED_READ}${deferred.reason}`,
-        ...(retainedFrom === undefined ? {} : { retainedFrom }),
-      };
-      sourceReads[area] = [...records, skipped];
-      envelopeReads[area] = [...records, skipped];
-    }
+    const skipped = deferral(cache, area, records, now);
+    if (skipped.length > 0) sourceReads[area] = envelopeReads[area] = [...records, ...skipped];
   }
   return { reads: sourceReads, envelopeReads, intervals, readIntervals };
 }

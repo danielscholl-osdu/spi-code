@@ -239,6 +239,20 @@ test("cached pins carry the head read's retained evidence rather than making a s
   expect(h.calls).toHaveLength(1);
 });
 
+test("a throttled branch head does not hide that the pom itself failed", async () => {
+  const h = harness(() => new Error("503 Service Unavailable"));
+  const head = {
+    source: "upstream/one",
+    object: "repository/branches/master",
+    observedAt: START,
+    completeness: { kind: "complete" as const },
+    failure: "429 Too Many Requests",
+  };
+  const state = emptyPinState();
+  const { reads } = await readUpstreamPins(h.glab, "upstream/one", "head", state, h.ctx, head);
+  expect(reads[0]?.failure).toContain("503");
+});
+
 test("a failed removal read retries before the hourly cadence and only success starts its cadence", async () => {
   let fails = true;
   const h = harness(() => (fails ? new Error("offline") : []));

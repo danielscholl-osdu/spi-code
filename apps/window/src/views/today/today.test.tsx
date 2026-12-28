@@ -206,7 +206,14 @@ describe("the header and the empty line", () => {
     const body = morning("bad");
     const radar = body.areas.find(({ area }) => area === "radar");
     const security = body.areas.find(({ area }) => area === "security");
-    if (!radar || !security) throw new Error("bad carries no radar or security area");
+    const details = body.areas.find(({ area }) => area === "details");
+    if (!radar || !security || !details) throw new Error("bad lacks an area");
+    details.envelope = {
+      source: "details",
+      state: "deferred",
+      observedAt: body.sweptAt,
+      completeness: { kind: "complete" },
+    };
     radar.envelope = {
       source: "radar",
       state: "incomplete",
@@ -216,9 +223,9 @@ describe("the header and the empty line", () => {
     security.envelope = { source: "security", state: "unread" };
     const { container, onOpenEvidence } = await mount(body);
     const gap = chip(container);
-    expect(gap?.textContent).toBe("18 not read");
+    expect(gap?.textContent).toBe("19 not read");
     expect(gap?.getAttribute("data-tip")).toBe(
-      `${BAD_GAP_TIP}, Upstream radar read only in part, Security alerts not read, Template coverage not read, ${BAD_PROGRAM_GAPS}`,
+      `${BAD_GAP_TIP}, Run details put off, Upstream radar read only in part, Security alerts not read, Template coverage not read, ${BAD_PROGRAM_GAPS}`,
     );
     expect(gap?.getAttribute("aria-label")).toContain("Opens Evidence for the whole sweep");
     await act(async () => gap?.click());

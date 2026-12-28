@@ -247,6 +247,42 @@ test.each(["actions/runs", "pulls?", "/files?", "/343"])(
   },
 );
 
+test("a fork's runs name the list that failed, not the throttle a sibling list met first", async () => {
+  const later = new Promise((resolve) => setTimeout(resolve, 5));
+  const gh = {
+    rest: async (path: string) => {
+      if (path.includes("/sync.yml/")) throw new Error("secondary rate limit (HTTP 403)");
+      if (path.includes("/validate.yml/")) {
+        await later;
+        throw new Error("Service Unavailable (HTTP 503)");
+      }
+      return { total: 0, runs: [] };
+    },
+  };
+  const { reads } = await readForkRuns(gh as unknown as Gh, ctx(["one"]));
+  expect(reads[0]?.failure).toBe("Service Unavailable (HTTP 503)");
+});
+
+test("approvals name each read that failed, not the throttle another pull request met first", async () => {
+  const result = await replay(
+    (gh) => readApprovals(gh, ctx()),
+    (path) => {
+      if (path.includes(STACK) && path.includes("/actions/runs"))
+        return { total: 3, runs: [raw(1), raw(2, "other"), raw(3, "third")] };
+      if (path.includes(STACK) && path.includes("/pulls?"))
+        return [pr(), pr(344, "other"), pr(345, "third")];
+      if (path.includes("/343/files?")) return new Error("secondary rate limit (HTTP 403)");
+      if (path.includes("/344/files?")) return new Error("Service Unavailable (HTTP 503)");
+      if (path.includes("/345/files?")) return new Error("Bad Gateway (HTTP 502)");
+      return approvals(path);
+    },
+  );
+  const failure = result.reads.find(({ source }) => source === STACK)?.failure;
+  expect(failure).toContain("HTTP 503");
+  expect(failure).toContain("HTTP 502");
+  expect(failure).not.toContain("rate limit");
+});
+
 test.each(["runs", "files"])(
   "a cut %s read is incomplete, not an empty or complete success",
   async (area) => {

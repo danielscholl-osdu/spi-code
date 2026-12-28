@@ -168,7 +168,7 @@ const envelope = (state: Envelope["state"], observed = true): Envelope =>
       };
 
 describe("an area's read state", () => {
-  it.each([
+  it.each<[string, string, Envelope[], string[], string[], string[]?]>([
     ["nothing", NOT_READ, [], [], []],
     ["an unread area", NOT_READ, [envelope("unread")], ["radar"], []],
     ["a failed read with nothing retained", NOT_READ, [envelope("failed", false)], ["radar"], []],
@@ -186,10 +186,11 @@ describe("an area's read state", () => {
       ["radar"],
       [],
     ],
+    ["a read put off", "partly read", [envelope("deferred")], [], [], ["radar"]],
     ["a fresh read", "read", [envelope("fresh")], [], []],
-  ] as const)("reads %s as %s", (_name, read, envelopes, notRead, failed) => {
+  ])("reads %s as %s", (_name, read, envelopes, notRead, failed, putOff = []) => {
     const state = readState(envelopes.map((entry) => ({ area: "radar", envelope: entry })));
-    expect(state).toMatchObject({ read, notRead, failed });
+    expect(state).toMatchObject({ read, notRead, failed, putOff });
   });
 
   it("splits a failed area by its own records, keeping each retained read's original time", () => {

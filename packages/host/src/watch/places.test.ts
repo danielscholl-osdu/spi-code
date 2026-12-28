@@ -200,7 +200,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
     });
   }
 
-  for (const state of ["unread", "failed", "incomplete"] as const) {
+  for (const state of ["unread", "failed", "incomplete", "deferred"] as const) {
     it(`qualifies retained Line facts when runs provenance is ${state}`, () => {
       const input = busyInput();
       const record = input.reads.runs?.[0];
@@ -209,21 +209,30 @@ describe("Today place rows (PS-03, PS-19)", () => {
         state === "unread"
           ? []
           : [
+              ...(state === "deferred" ? (input.reads.runs ?? []) : []),
               {
                 ...record,
-                ...(state === "failed"
-                  ? { failure: "Read failed" }
-                  : {
-                      completeness: {
-                        kind: "cut" as const,
-                        reason: "Read limit",
-                        read: 1,
-                        total: 2,
-                      },
-                    }),
+                ...(state === "deferred"
+                  ? {
+                      source: "runs",
+                      object: "runs",
+                      failure: "Read deferred: insufficient budget",
+                      retainedFrom: record.observedAt,
+                    }
+                  : state === "failed"
+                    ? { failure: "Read failed" }
+                    : {
+                        completeness: {
+                          kind: "cut" as const,
+                          reason: "Read limit",
+                          read: 1,
+                          total: 2,
+                        },
+                      }),
               },
             ];
       const snapshot = projectWatch({ ...input, envelopeReads: { ...input.reads, runs } });
+      expect(snapshot.areas.find(({ area }) => area === "runs")?.envelope.state).toBe(state);
       expect(readingOf(snapshot, "line")?.tiles[0].value).toMatch(/^At least \d+ of 13$/);
     });
   }
@@ -269,7 +278,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
     }
   });
 
-  it("counts a failed area as unread", () => {
+  it.each(["failed", "deferred"] as const)("counts a %s area as unread", (state) => {
     const input = badInput();
     const snapshot = projectWatch(input);
     const areas = snapshot.areas.map((entry) =>
@@ -278,7 +287,7 @@ describe("Today place rows (PS-03, PS-19)", () => {
             area: entry.area,
             envelope: {
               source: "template",
-              state: "failed" as const,
+              state,
               completeness: { kind: "complete" as const },
               observedAt: "2026-11-06T12:00:00Z",
             },

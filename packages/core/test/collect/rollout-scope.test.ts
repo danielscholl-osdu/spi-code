@@ -1035,6 +1035,25 @@ it("leaves the last sweep's failed whole-fork and whole-repository reads failed 
   expect(state.reads.github).toEqual([github]);
 });
 
+it("names the run list that failed, not the throttle another list met", async () => {
+  const base = exec(() => false);
+  const errors = Object.entries({
+    schedule: "You have exceeded a secondary rate limit (HTTP 403)",
+    "/sync.yml/": "Service Unavailable (HTTP 503)",
+  });
+  const state = input({
+    ...base,
+    runJSON: async (cmd, args, options) => {
+      const error = errors.find(([part]) => args[1]?.includes(part))?.[1];
+      return error ? { ok: false, code: 1, error } : base.runJSON(cmd, args, options);
+    },
+  });
+  await expect(readRolloutScope(state)).resolves.toEqual({ failed: true });
+  const read = state.reads.runs?.find(({ object }) => object === "fork-runs");
+  expect(read).toMatchObject({ failure: expect.stringContaining("HTTP 503") });
+  expect(read).toMatchObject({ failure: expect.not.stringContaining("rate limit") });
+});
+
 it("marks a failed run list as unread instead of retaining its current fork-runs read", async () => {
   const state = input(exec(() => false, { failRun: "sync" }));
   state.facts.runs = {

@@ -142,9 +142,10 @@ export function alertReads(
   sources: Facts["securitySources"], records: readonly ReadRecord[],
 ): readonly ReadRecord[] {
   const reads = (own: AlertSources) => [own.dependabot.read, own.code.read];
+  // A whole-area throw rewrites the previous roster's records. The lists cover this sweep's roster.
+  if (sources && records.length && records.every((record) => record.failure !== undefined))
+    return [...Object.values(sources).flatMap(reads), ...records.filter((record) => deferred([record]))];
   return records.flatMap((record) => {
-    if (sources && record.source === "security" && record.failure !== undefined && !deferred([record]))
-      return Object.values(sources).flatMap(reads);
     const own = record.object === "security" ? sources?.[record.source] : undefined;
     return own ? reads(own) : [record];
   });

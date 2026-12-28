@@ -1,13 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { saysThrottled } from "@spi-code/contracts";
 import { z } from "zod";
 import { SYNC_TEMPLATE_WORKFLOW } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import type { ForkRuns, OutsidePr, RunFact, WaitingRun } from "../facts.js";
 import { runFact } from "../facts-schema.js";
-import type { Gh } from "../forge.js";
+import { failureOf, type Gh } from "../forge.js";
 import { ONLY_PR } from "../service-runs.js";
 import { errorText, pool } from "../util.js";
 
@@ -227,12 +228,16 @@ export async function readForkRuns(
     const read = record(ctx, f.repo, "fork-runs");
     try {
       const base = `repos/${f.repo}/actions`;
-      const [sync, template, cascade, main] = await Promise.all([
+      const lists = [
         runs(gh, `${base}/workflows/sync.yml/runs?per_page=10`, 10),
         runs(gh, `${base}/workflows/${SYNC_TEMPLATE_WORKFLOW}/runs?per_page=5`, 5),
         runs(gh, `${base}/workflows/cascade.yml/runs?per_page=5`, 5),
         runs(gh, mainRunsPath(f.repo), 5),
-      ]);
+      ] as const;
+      const failed = (await Promise.allSettled(lists)).flatMap((list) =>
+        list.status === "rejected" ? [{ failure: errorText(list.reason) }] : []);
+      if (failed.length) return { ...read, failure: failureOf(failed) ?? "Unknown error" };
+      const [sync, template, cascade, main] = await Promise.all(lists);
       data[f.repo] = {
         sync: sync.data, template: template.data, cascade: cascade.data, main: main.data,
         cascadeReadAt: cascade.completeness.kind === "complete" ? ctx.clock.now().toISOString() : null,
@@ -377,7 +382,7 @@ export async function readApprovals(
     if (failures.length) failedRepos.add(repo);
     return {
       ...read, completeness: combine(parts),
-      ...(failures.length ? { failure: failures.join("; ") } : {}),
+      ...(failures.length ? { failure: failures.filter((failure) => !saysThrottled(failure)).join("; ") || failures.join("; ") } : {}),
     };
   });
   if (dropped.length) reads.push({

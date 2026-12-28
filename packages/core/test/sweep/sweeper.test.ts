@@ -213,6 +213,7 @@ describe("Sweeper shell", () => {
         },
         {
           name: "security",
+          putOff: () => {},
           read: async () => {
             h.advance();
             throw new ForgeError(
@@ -389,6 +390,7 @@ describe("Sweeper shell", () => {
       areas: [
         {
           ...github(),
+          putOff: () => {},
           read: async (input) => {
             await gh.graphql("query { viewer { login } }");
             return github().read(input);
@@ -1101,6 +1103,20 @@ describe("sweepReadProgress", () => {
       state: "failed",
       code: "signin",
       reason: "Sign in to gh",
+    });
+  });
+
+  it("judges a put-off by the finer records it is given, and counts its own", () => {
+    const slow = "gh: You have exceeded a secondary rate limit (HTTP 403)";
+    const kept = { ...read("a", slow), retainedFrom: at };
+    const own = [kept, read("b")];
+    const outcome = (lists: ReadRecord[]) =>
+      sweepReadProgress("security", own, at, undefined, undefined, undefined, lists);
+    expect(outcome([kept, read("a"), read("b"), read("b")])).toMatchObject({ state: "throttled" });
+    expect(outcome([read("a", slow), read("a"), read("b"), read("b")])).toMatchObject({
+      state: "cut",
+      incomplete: { count: 0, total: 2 },
+      failed: { count: 1 },
     });
   });
 });

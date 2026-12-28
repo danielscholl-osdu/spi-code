@@ -398,6 +398,28 @@ test("a failed job read keeps the standing result and retries the same attempt",
   expect(next.view).toMatchObject({ count: 1, failing: [{ job: "Build", step: "Run Maven" }] });
 });
 
+test("the run history's own reads keep a real failure through a throttle, until each is read", async () => {
+  const wrong = new Error("HTTP 503 Service Unavailable");
+  const limit = new Error("HTTP 403 secondary rate limit");
+  const failures = ({ fact }: Awaited<ReturnType<typeof sweep>>) =>
+    [fact?.read, ...(fact?.workflowReads ?? []), ...(fact?.jobs ?? [])].flatMap(
+      (r) => r?.failure ?? [],
+    );
+  const good = { recent: actionPage(red), main: actionPage(red) };
+  const first = await sweep({ ...good, job: wrong });
+  const offline = { list: wrong, recent: wrong, main: wrong, job: wrong };
+  const held = await sweep({ ...offline, previous: first.facts, atMs: at + 1000 });
+  expect(failures(held)).toHaveLength(4);
+  const slowed = { list: limit, recent: limit, main: limit, job: limit };
+  const throttled = await sweep({ ...slowed, previous: held.facts, atMs: at + 2000 });
+  expect(failures(throttled)).toHaveLength(4);
+  for (const failure of failures(throttled)) expect(failure).toContain("503");
+  const read = await sweep({ ...good, previous: throttled.facts, atMs: at + 3000 });
+  expect(failures(read)).toEqual([]);
+  const alone = await sweep({ ...slowed, previous: read.facts, atMs: at + 4000 });
+  for (const failure of failures(alone)) expect(failure).toContain("rate limit");
+});
+
 test("the four-fork overlay pins list, per-workflow and retry requests across two sweeps", async () => {
   const firstPaths: string[] = [];
   const secondPaths: string[] = [];

@@ -15,6 +15,7 @@ import {
   Glab,
   GraphqlBudget,
   type GraphqlThrottle,
+  keepFailures,
   THROTTLE_WAIT_ALLOWANCE_MS,
 } from "./forge.js";
 import { tokenScopes } from "./signin.js";
@@ -711,4 +712,40 @@ describe("GraphQL throttle holds", () => {
       expect(calls.length).toBeLessThanOrEqual(2);
     },
   );
+});
+
+describe("what a throttle leaves of an earlier failure", () => {
+  const read = (source: string, object: string, failure?: string) => ({
+    source,
+    object,
+    observedAt: "2026-10-14T00:00:00.000Z",
+    completeness: { kind: "complete" as const },
+    ...(failure ? { failure } : {}),
+  });
+  const LIMIT = "gh: You have exceeded a secondary rate limit (HTTP 403)";
+  const job = "repos/owner/one/actions/runs/7/attempts/1/jobs";
+  const prior = [read("github", job, "HTTP 503")];
+  it.each([
+    ["its repository is throttled first", read("owner/one", "fork-runs", LIMIT), "HTTP 503"],
+    [
+      "a repository named like the start of its own is throttled",
+      read("owner/on", "fork-runs", LIMIT),
+      LIMIT,
+    ],
+    ["its repository fails again", read("owner/one", "fork-runs", "HTTP 500"), "HTTP 500"],
+    ["its repository reads well", read("owner/one", "fork-runs"), undefined],
+  ])("a failed job no longer asked about: %s", (_name, next, failure) => {
+    expect(keepFailures([next], prior)[0]?.failure).toBe(failure);
+  });
+
+  it("never hands one repository's failure to another whose records share a source", () => {
+    const partition = read("github", "Azure/osdu-spi-partition", "HTTP 503");
+    const legal = read("github", "Azure/osdu-spi-legal", LIMIT);
+    expect(keepFailures([legal], [partition])).toEqual([legal]);
+  });
+
+  it("goes by the job's own record when it was asked about again", () => {
+    const next = [read("github", job), read("owner/one", "fork-runs", LIMIT)];
+    expect(keepFailures(next, prior).map(({ failure }) => failure)).toEqual([undefined, LIMIT]);
+  });
 });

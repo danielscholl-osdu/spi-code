@@ -38,6 +38,8 @@ export interface ReleasesTodayInput {
   }[];
   documents: readonly { month: string; rows: readonly ReleasedRow[] }[];
   facts: Pick<Facts, "github" | "details">;
+  /** GitHub was put off, so more release PRs may be open. */
+  off?: boolean;
   provenance: readonly {
     path: string;
     envelope?: { state: string; observedAt?: string | undefined } | undefined;
@@ -107,7 +109,7 @@ export function releasesToday(input: ReleasesTodayInput) {
   const sourced = platformReleased(documents, facts, context);
   const stack = sourced.stack?.version;
   const templateReleased = sourced.template?.version;
-  const queue = releaseQueue(facts, context, { nameReady: true });
+  const queue = releaseQueue(facts, context, { nameReady: true, off: input.off === true });
   const ready = queue.all.filter((r) => r.ready).map((r) => ({ name: r.name, number: r.pr.number, url: r.pr.url }));
   const template = templateReleased
     ? {
@@ -131,7 +133,7 @@ export function releasesToday(input: ReleasesTodayInput) {
   const envelope = provenance.find(({ path }) => path === "/releases/lines")?.envelope;
   const lastGood = envelope && envelope.state !== "unread" ? envelope.observedAt : undefined;
   const unread =
-    envelope && envelope.state !== "fresh"
+    envelope && !["fresh", "deferred"].includes(envelope.state)
       ? { areas: ["releases"], ...(lastGood ? { lastGood } : {}) }
     : undefined;
   return {

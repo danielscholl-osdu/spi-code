@@ -20,28 +20,30 @@ export type SweepSegmentView = {
 /** What the footer says of a settled sweep: the worst kind's count, or nothing when all is fine. */
 export function sweepWords(sources: readonly Envelope[]): string | undefined {
   let failed = 0;
+  let putOff = 0;
   let incomplete = 0;
   let stale = 0;
   for (const envelope of sources) {
     if (envelope.state === "failed") failed++;
     else if (envelope.state === "unread") continue;
+    else if (envelope.state === "deferred") putOff++;
     else if (envelope.state === "incomplete" || envelope.completeness.kind === "cut") incomplete++;
     else if (envelope.state === "stale") stale++;
   }
   if (failed > 0) return `${failed} failed`;
+  if (putOff > 0) return `${putOff} put off`;
   if (incomplete > 0) return `${incomplete} incomplete`;
   if (stale > 0) return `${stale} stale`;
   return undefined;
 }
 
-/** The worst area wins: failed, then stale, incomplete or cut, then fine. */
+/** The worst area wins: failed, then put off, stale, incomplete or cut, then fine. */
 export function sweepTone(sources: readonly Envelope[]): Exclude<SweepTone, "run"> {
   if (sources.some(({ state }) => state === "failed")) return "bad";
   if (
     sources.some(
       (envelope) =>
-        envelope.state === "stale" ||
-        envelope.state === "incomplete" ||
+        ["stale", "incomplete", "deferred"].includes(envelope.state) ||
         (envelope.state !== "unread" && envelope.completeness.kind === "cut"),
     )
   )
@@ -138,6 +140,8 @@ export function sourceState(
   const read = at ? `read ${at}` : "read";
   if (envelope.state === "failed")
     return { text: at ? `failed · showing ${at}` : "failed", tone: "bad" };
+  if (envelope.state === "deferred")
+    return { text: at ? `put off · showing ${at}` : "put off", tone: "warn" };
   if (envelope.completeness.kind === "cut") {
     const { read: got, total } = envelope.completeness;
     return {

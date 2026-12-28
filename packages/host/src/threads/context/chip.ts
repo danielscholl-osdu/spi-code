@@ -56,7 +56,12 @@ function reference({ source, object, failure, retainedFrom, completeness }: Read
 }
 
 function gapsOf(state: ReadState, notRead: readonly string[] = []) {
-  return [...state.notRead, ...state.failed.map((area) => `${area} failed this sweep`), ...notRead];
+  return [
+    ...state.notRead,
+    ...state.failed.map((area) => `${area} failed this sweep`),
+    ...state.putOff.map((area) => `${area} put off this sweep`),
+    ...notRead,
+  ];
 }
 
 function full({ kind, result }: InspectAnswer, { sweptAt, reads }: ChipSweep) {

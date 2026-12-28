@@ -56,7 +56,7 @@ export function ReleaseSections({
   const sources = sectionSources(snapshot, ["/releases/forming"]);
   const unread = sources.some(({ envelope }) => ["unread", "failed"].includes(envelope.state));
   const caveats = sources.filter(({ envelope }) =>
-    ["unread", "failed", "incomplete"].includes(envelope.state),
+    ["unread", "failed", "incomplete", "deferred"].includes(envelope.state),
   );
   const caveat = caveats.map(({ name, envelope }) => `${name}: ${stateWord(envelope)}`).join("; ");
   return (
