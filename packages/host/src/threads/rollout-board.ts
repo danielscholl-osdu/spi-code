@@ -372,6 +372,7 @@ export function projectRolloutBoards({
       new Date(now),
       {
         reads: sweep.modelReads ?? sweep.reads,
+        rolloutPhaseEvidence: true,
         pressed: pressedTemplateMerges(cards, readAt ?? sweep.facts.sweep?.at),
         ...(sweep.dispatched ? { dispatched: sweep.dispatched } : {}),
       },
@@ -401,26 +402,19 @@ export function projectRolloutBoards({
   const merges =
     sweep && model && projectTemplateMerges(sweep.facts, sweep.context, sweep.reads, now, model);
 
-  let judged: ReturnType<typeof buildModel> | undefined;
-  /** A fork on an older commit, judged as that commit's phase judges it. */
-  const olderFacts = (repo: string, sha: string) => {
+  /** A fork judged as the phase on this commit judges it. */
+  const phaseFacts = (repo: string, sha: string) => {
     if (!sweep) return;
-    judged ??= buildModel(
-      sweep.facts,
-      new Date(now),
-      { reads: sweep.modelReads ?? sweep.reads, rolloutPhaseEvidence: true },
-      sweep.context,
-    );
-    const fork = judged.rollout?.forks.find((row) => row.repo === repo);
+    const fork = rollout?.forks.find((row) => row.repo === repo);
     const { markers, compares = {} } = sweep.facts.template.data ?? {};
     const at = (
-      markers?.[sha] ??
+      (rollout?.target.sha === sha ? rollout.target : markers?.[sha]) ??
       Object.values(compares)
         .flatMap(({ changes }) => changes)
         .find((change) => change.sha === sha)
     )?.at;
-    return judged.rollout && fork && at
-      ? forkFacts(fork, judged.rollout, { commit: { sha, label: sha, at } })
+    return rollout && fork && at
+      ? forkFacts(fork, rollout, { commit: { sha, label: sha, at } })
       : undefined;
   };
 
@@ -500,10 +494,16 @@ export function projectRolloutBoards({
         const receipt = mergeCard?.state === "applied" ? mergeCard.outcome?.mergeSha : undefined;
         const pastList = github?.lists?.[repo]?.pastPrs;
         const past = pastList && fresh([pastList.read], now) ? pastList.data?.rows : undefined;
+        const phase =
+          primary || (target !== current && past) ? phaseFacts(repo, target) : undefined;
+        const settling =
+          phase?.settlement?.state === "pending" && phase.settlement.why !== "awaiting";
+        const proved = phase?.done || (primary && phase?.landed && settling);
+        const mainMerge = fork?.merged ?? (primary && proved ? phase?.campaign : undefined);
         const recorded =
-          fork?.merged &&
+          mainMerge &&
           past?.find(
-            ({ number, mergedAt }) => number === fork.merged?.number && mergedAt === fork.merged.at,
+            ({ number, mergedAt }) => number === mainMerge.number && mergedAt === mainMerge.at,
           );
         const confirmedReceipt = receipt
           ? past?.find((pr) => pr.number === number && pr.mergeSha === receipt && !!pr.mergedAt)
@@ -526,9 +526,7 @@ export function projectRolloutBoards({
           fallback &&
           marker === 0 &&
           (target === current ? !prs.length && !templateRow?.pr : !covering.length);
-        const older = !primary && target !== current && past ? olderFacts(repo, target) : undefined;
-        const proof =
-          older?.done || (onMarker && target !== current) ? mainProof(older) : undefined;
+        const proof = proved || (onMarker && target !== current) ? mainProof(phase) : undefined;
         const markerDone = proof ? proof.state === "green" : onMarker;
         const provisional = !!receipt && !confirms && !markerDone;
         const verify = verifyRun(primary ? fork : undefined, provisional);
@@ -551,6 +549,8 @@ export function projectRolloutBoards({
             : markerDone || (primary && fork?.stage === "Current")
               ? "Done"
               : undefined;
+        // The Template tab calls a fork Current on a history of any age; a phase needs one read lately.
+        const unproved = primary && !!phase?.campaign && phase.on && !phase.historyRead;
         const read =
           headRead &&
           !!template?.head &&
@@ -559,13 +559,18 @@ export function projectRolloutBoards({
           fleetRepos.has(repo.toLowerCase()) &&
           !!github?.repos[repo] &&
           !!merges &&
-          !merges.forksNotRead.includes(repo) &&
-          repositoryRead &&
-          (fallback
-            ? templateRow.behind !== undefined &&
-              !templateRow.prsIncomplete &&
-              (marker !== undefined || !!merge)
-            : !!fork && fork.stage !== "Not read" && !fork.unread && (!prs.length || !!merge));
+          !unproved &&
+          (proved ||
+            (!merges.forksNotRead.includes(repo) &&
+              repositoryRead &&
+              (fallback
+                ? templateRow.behind !== undefined &&
+                  !templateRow.prsIncomplete &&
+                  (marker !== undefined || !!merge)
+                : !!fork &&
+                  fork.stage !== "Not read" &&
+                  !fork.unread &&
+                  (!prs.length || !!merge))));
         const validation = primary && read ? fork?.validation : undefined;
         const delivery =
           read &&
@@ -604,8 +609,8 @@ export function projectRolloutBoards({
         const pr =
           number && (provisional || (markerDone && receipt))
             ? prLink(repo, number)
-            : primary && completed && fork?.merged
-              ? prLink(repo, fork.merged.number)
+            : primary && completed && mainMerge
+              ? prLink(repo, mainMerge.number)
               : confirmedReceipt
                 ? prLink(repo, confirmedReceipt.number)
                 : merge

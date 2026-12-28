@@ -1696,6 +1696,62 @@ it.each(["named", "unnamed"])(
   },
 );
 
+type Merged = NonNullable<RolloutFork["phaseEvidence"]>;
+it.each<[string, (merged: Merged) => void, string]>([
+  [
+    "template marker was not read",
+    (merged) => delete merged.mainMarker,
+    "extra could not be read before its limit. The fork could not be read.",
+  ],
+  [
+    "merge history was not read",
+    (merged) => delete merged.past,
+    "extra could not be read before its limit. The fork could not be read.",
+  ],
+  [
+    "template change was reverted",
+    (merged) => {
+      merged.mainMarker = baseline;
+    },
+    "extra's template change was reverted.",
+  ],
+])("stops the merges an hour after a merged fork's %s", async (_name, change, note) => {
+  const { phases, cards, engine } = await open();
+  const threadId = thread(engine);
+  const [target] = merge;
+  if (!target) throw new Error("Missing merge target.");
+  const { card } = ready(phases, threadId, { kind: "merge", commit, targets: [target] });
+  const runner = new PhaseRunner(phases, cards, readsNothing, signal, () => {});
+  const at = now;
+  const sweep = async (held: boolean) => {
+    const extra = structuredClone({ ...firstGreen, ...extraFork });
+    if (held && extra.phaseEvidence) change(extra.phaseEvidence);
+    const pr = openPr(target.repo, target.number, target.headSha);
+    const read = evidence([fork(target, { pr }), extra], now, now);
+    await runner.afterRead(() => read, undefined, false);
+    return runner.view(read, storedPhase(phases, card.id));
+  };
+  await sweep(false);
+  for (const elapsed of [1, 59, 60]) {
+    while (now < at + elapsed * 60_000) {
+      now += 60_000;
+      phases.markSeen();
+    }
+    const { plan } = await sweep(true);
+    expect(plan.send).toEqual([]);
+    if (elapsed < 60) expect(plan.stops).toEqual([]);
+    else {
+      expect(plan.stops).toMatchObject([{ service: "extra", code: "step-limit", step: "read" }]);
+      expect(engine.eventsSince(threadId, 0)).toContainEqual(
+        expect.objectContaining({
+          type: "thread.note",
+          text: expect.stringContaining(`${note} Paused: nothing more is sent.`),
+        }),
+      );
+    }
+  }
+});
+
 it("floors the main limit at an hour even with a short captured run duration", async () => {
   const { phases, cards, engine } = await open();
   const target = merge[0];
@@ -4703,8 +4759,16 @@ it.each<["merge" | "deliver", Step, string]>([
     "merged with main CI filtered",
     "Working · waiting for search's merge to settle · CI on main does not run for this change.",
   ],
-  ["merge", "merged with main CI absent", "Working · waiting on 1 fork."],
-  ["merge", "unsent beside an unread history", "Working · waiting on 1 fork."],
+  [
+    "merge",
+    "merged with main CI absent",
+    "Working · waiting on search · CI on main has not started.",
+  ],
+  [
+    "merge",
+    "unsent beside an unread history",
+    "Working · waiting on storage · its merge history was not read.",
+  ],
   ["deliver", "approved and unsent", idle],
   ["deliver", "with its answer still out", `Working · ${deliverWaiting}`],
   ["deliver", "accepted and not yet read", `Working · ${deliverWaiting}`],

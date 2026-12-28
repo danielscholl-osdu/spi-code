@@ -36,6 +36,8 @@ import {
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { expect } from "vitest";
+import { parseGithub } from "../../core/src/collect/github-parse.js";
+import { readGithub } from "../../core/src/collect/github-read.js";
 import { readForkRuns } from "../../core/src/collect/runs.js";
 import { mergeArgv } from "../src/cards/merge-pr-send.js";
 import { type PhaseEvidence, phaseDraft, phaseEvidence } from "../src/cards/phase-evidence.js";
@@ -448,43 +450,99 @@ export function putOffRuns(f: Fixture) {
     if (repo !== catalog) required(f.github.repos[repo]).syncCrons = [];
 }
 
-/** The one-minute rollout read of one merged fork, by its own reader. */
-export async function readScope(f: Fixture, repo: string, shown: ShownRun[], total: number) {
+/** GitHub's GraphQL answer for a fork with one merged template pull request and none open. */
+function mergedFork(f: Fixture, repo: string) {
   const { head, marker, url } = required(f.github.repos[repo]);
   const [merge] = required(f.github.lists?.[repo]?.pastPrs.data).rows;
   const past = required(merge);
+  return {
+    nameWithOwner: repo,
+    url,
+    main: { target: { oid: head?.sha, committedDate: head?.at } },
+    marker: marker === undefined ? null : { text: marker },
+    pullRequests: { totalCount: 0, nodes: [] as object[] },
+    pastPrs: {
+      nodes: [
+        {
+          number: past.number,
+          title: past.title,
+          url: past.url,
+          headRefName: past.head,
+          baseRefName: past.base,
+          createdAt: past.createdAt,
+          updatedAt: past.mergedAt,
+          mergedAt: past.mergedAt,
+          closedAt: past.mergedAt,
+          mergeCommit: {
+            oid: past.mergeSha,
+            file: { object: { text: past.templateCommit } },
+          },
+        },
+      ],
+    },
+  };
+}
+
+/** A fork's repository as the sweep's own reader takes it from GitHub's answer, with these connections in it. */
+export async function readRepository(f: Fixture, repo: string, lists: Record<string, object>) {
+  const { main, ...fork } = mergedFork(f, repo);
+  const raw = {
+    ...fork,
+    defaultBranchRef: main,
+    issues: { totalCount: 0, nodes: [] },
+    closedIssues: { nodes: [] },
+    pastIssues: { nodes: [] },
+    ...lists,
+  };
+  const alias = (query: string) =>
+    required(
+      [...query.matchAll(/(\w+): repository\(owner: "([^"]+)", name: "([^"]+)"\)/gu)].find(
+        ([, , owner, name]) => `${owner}/${name}` === repo,
+      )?.[1],
+    );
+  const exec: Exec = {
+    ...readsNothing,
+    runText: async (_tool, args) => ({
+      ok: true as const,
+      stderr: "",
+      data: JSON.stringify({
+        data: {
+          [alias(args.find((arg) => arg.startsWith("query=")) ?? "")]: raw,
+          spicodeBudget: { cost: 1, remaining: 500, resetAt: "2026-12-19T16:00:00Z" },
+        },
+      }),
+    }),
+  };
+  const { ctx } = readOf(f, repo, exec);
+  const { facts, records } = await readGithub(new Gh(exec), ctx, parseGithub);
+  const fact = required(facts.repos[repo]);
+  const read = (object: string) => required(records.find((record) => record.object === object));
+  f.github.repos[repo] = { ...required(f.github.repos[repo]), ...fact };
+  required(f.github.lists)[repo] = {
+    ...required(f.github.lists?.[repo]),
+    pullRequests: {
+      read: read(`${repo}@pullRequests`),
+      data: { rows: fact.prs, total: required(fact.openPrs) },
+    },
+    pastPrs: {
+      read: read(`${repo}@pastPrs`),
+      data: { rows: required(fact.pastPrs), wholeSince: null },
+    },
+  };
+  f.reads.github = [
+    ...f.reads.github.filter(({ source, object }) => source !== "github" || object !== repo),
+    read(repo),
+  ];
+  return read(repo);
+}
+
+/** The one-minute rollout read of one merged fork, by its own reader. */
+export async function readScope(f: Fixture, repo: string, shown: ShownRun[], total: number) {
   const template = required(f.github.repos[TEMPLATE_REPO]?.head).sha;
   const answer = (query: string) =>
     query.includes("template: repository")
       ? { template: { nameWithOwner: TEMPLATE_REPO, main: { target: { oid: template } } } }
-      : {
-          fork: {
-            nameWithOwner: repo,
-            url,
-            main: { target: { oid: head?.sha, committedDate: head?.at } },
-            marker: { text: marker },
-            pullRequests: { totalCount: 0, nodes: [] },
-            pastPrs: {
-              nodes: [
-                {
-                  number: past.number,
-                  title: past.title,
-                  url: past.url,
-                  headRefName: past.head,
-                  baseRefName: past.base,
-                  createdAt: past.createdAt,
-                  updatedAt: past.mergedAt,
-                  mergedAt: past.mergedAt,
-                  closedAt: past.mergedAt,
-                  mergeCommit: {
-                    oid: past.mergeSha,
-                    file: { object: { text: past.templateCommit } },
-                  },
-                },
-              ],
-            },
-          },
-        };
+      : { fork: mergedFork(f, repo) };
   const exec: Exec = {
     ...runsExec(repo, shown, total),
     runText: async (_tool, args) => ({

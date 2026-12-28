@@ -145,6 +145,14 @@ function merged(
   };
 }
 
+/** A merge that carried an older template commit, made after the rollout's commit landed. */
+function mergedOlder(s: string): RolloutFork {
+  const value = merged(s, undefined, "older");
+  const [row] = value.phaseEvidence?.past ?? [];
+  if (row) row.templateCommit = "older";
+  return value;
+}
+
 function activeSyncMerge(s: string): RolloutFork {
   const value = merged(s);
   if (!value.phaseEvidence) throw new Error(`Missing phase evidence for ${s}`);
@@ -1400,6 +1408,164 @@ describe("E: green, counts and transitions", () => {
     },
   );
 
+  test.each<[string, Partial<ForkEvidence>]>([
+    ["its repository read cut", { prsRead: false, openRead: true }],
+    ["its open pull requests cut", { prsRead: false }],
+    ["its next sync stale", { nextSync: "stale" }],
+    ["its next sync not read", { nextSync: "unknown" }],
+  ])("a settled merge is done with %s, sent by the app or by hand", (_name, cut) => {
+    for (const state of [undefined, "sent", "applied"] as const) {
+      const value = input([merged("a"), mergeFork("b")], "merge");
+      if (state) value.phase.ledger = { ...value.phase.ledger, a: { state } };
+      patchFork(value, "a", cut);
+      const plan = planRolloutPhase(value);
+      expect(plan.send.map(({ service }) => service)).toEqual(["b"]);
+      expect(plan).toMatchObject({ unread: [], holds: [], counts: { green: 1, taking: 2 } });
+    }
+  });
+
+  test("a merge still in CI on main keeps its place in the count while its repository is cut", () => {
+    const value = input(
+      [merged("a", { state: "pending", why: "running" }), mergeFork("b")],
+      "merge",
+    );
+    patchFork(value, "a", { prsRead: false });
+    expect(planRolloutPhase(value)).toMatchObject({
+      send: [],
+      unread: [],
+      mergeBatch: ["a"],
+      holds: [],
+      counts: { taking: 2, merged: 1 },
+    });
+  });
+
+  const review = pr("a", { reviewDecision: "REVIEW_REQUIRED", mergeState: "BLOCKED" });
+  test.each<[string, RolloutFork, Partial<ForkEvidence>, string, string]>([
+    ["reverted", merged("a", undefined, "older"), { nextSync: "stage" }, "reverted", "reverted"],
+    [
+      "reverted, its next sync stale",
+      merged("a", undefined, "older"),
+      { nextSync: "stale" },
+      "reverted",
+      "reverted",
+    ],
+    ["with main's marker not read", merged("a"), { mainMarker: undefined }, "marker", "fork"],
+    [
+      "with main's marker off osdu-spi's line",
+      merged("a"),
+      { mainMarker: "own" },
+      "marker",
+      "fork",
+    ],
+    ["with its past pull requests not read", merged("a"), { past: undefined }, "history", "fork"],
+    [
+      "with its main runs not read",
+      merged("a", { state: "held", reason: "main runs not read" }),
+      {},
+      "main",
+      "fork",
+    ],
+    [
+      "not merged, in review, its marker not read",
+      fork("a", { pr: review }),
+      { mainMarker: undefined },
+      "marker",
+      "fork",
+    ],
+    [
+      "not merged, in review, its past not read",
+      fork("a", { pr: review }),
+      { past: undefined },
+      "history",
+      "fork",
+    ],
+  ])(
+    "a fork %s holds the merges, says why and reaches the read limit",
+    (_name, held, lost, why, wait) => {
+      const value = input([firstGreen(), held, mergeFork("b")], "merge", ["b"]);
+      patchFork(value, "a", lost);
+      for (const newerTarget of [false, true]) {
+        if (newerTarget) {
+          value.model.target = { ...value.model.target, ...newer };
+          value.phase.newer = "finish-first";
+        }
+        const plan = planRolloutPhase(value);
+        expect(plan).toMatchObject({
+          send: [],
+          finished: false,
+          mergeBatch: ["a"],
+          holds: [{ service: "a", why }],
+          counts: { green: 1 },
+        });
+        const id = `${repo("a")}:read:${wait}`;
+        expect(plan.waits).toContainEqual(expect.objectContaining({ id, step: "read" }));
+        const limits = [{ ...target("a"), id: `${id}:1`, step: "read" as const, deadline: at(-1) }];
+        const stopped = planRolloutPhase({ ...value, phase: { ...value.phase, limits } });
+        expect(stopped.stops).toMatchObject([{ service: "a", code: "step-limit" }]);
+      }
+    },
+  );
+
+  test("a reverted fork with a new pull request on the commit can be merged again", () => {
+    const value = input([firstGreen(), merged("a", undefined, "older")], "merge", ["a"]);
+    patchFork(value, "a", { nextSync: "stage", pr: pr("a", { number: 40 }) });
+    value.phase = {
+      ...value.phase,
+      targets: [{ ...mergeTarget("a"), number: 40 }],
+    } as typeof value.phase;
+    expect(sends(value)).toEqual(["a"]);
+  });
+
+  test("a merge that carried an older template commit is not a revert", () => {
+    const value = input([firstGreen(), mergedOlder("a"), mergeFork("b")], "merge", ["b"]);
+    patchFork(value, "a", { nextSync: "stage" });
+    expect(planRolloutPhase(value)).toMatchObject({ holds: [], mergeBatch: [] });
+    expect(sends(value)).toEqual(["b"]);
+  });
+
+  test("a named fork's cut read holds the others only when it may hide a failed check", () => {
+    const pending = pr("a").checks.map((c) => ({ ...c, status: "IN_PROGRESS" }));
+    const failed = pr("a").checks.map((c) => ({ ...c, conclusion: "FAILURE" }));
+    for (const [checks, extra, expected] of [
+      [pr("a").checks, {}, ["b"]],
+      [pending, {}, ["b"]],
+      [failed, {}, []],
+      [pr("a").checks, { checksCut: true }, []],
+      [[], {}, []],
+    ] as const) {
+      const value = input([firstGreen(), mergeFork("a"), mergeFork("b")], "merge", ["a", "b"]);
+      patchFork(value, "a", {
+        pr: pr("a", { checks: [...checks], ...extra }),
+        prsRead: false,
+        openRead: true,
+      });
+      expect(sends(value)).toEqual(expected);
+      patchFork(value, "a", { openRead: false });
+      expect(sends(value)).toEqual([]);
+    }
+  });
+
+  test("a fork whose open pull requests were cut is charged a lane, and reaches the read limit when that is the last", () => {
+    const value = input([merged("first"), merged("a"), mergeFork("b")], "merge", ["b"], 3);
+    const load = value.model.phaseEvidence?.laneLoad;
+    if (!load) throw new Error("missing lane evidence");
+    load.cut = ["a"];
+    load.inflight = [busy("x")];
+    expect(planRolloutPhase(value)).toMatchObject({ send: [{ service: "b" }], waits: [] });
+    load.inflight = [busy("x"), busy("y")];
+    const plan = planRolloutPhase(value);
+    expect(plan).toMatchObject({ send: [], finished: false, counts: { green: 2 } });
+    expect(reason(value, "b")).toEqual({ code: "room" });
+    expect(plan.waits).toEqual([expect.objectContaining({ service: "a", step: "read" })]);
+    delete load.cut;
+    expect(sends(value)).toEqual(["b"]);
+    load.cut = ["a"];
+    load.inflight = [busy("x"), busy("y"), busy("z")];
+    expect(planRolloutPhase(value)).toMatchObject({ send: [], waits: [] });
+    value.model.forks = value.model.forks.map((f) => ({ ...f, borrow: noBorrow }));
+    expect(sends(value)).toEqual(["b"]);
+  });
+
   test("E4 a fork on the commit with nothing to take and no template merge takes no part", () => {
     const current = () => fork("current", { mainMarker: commit.sha, nextSync: "nothing" });
     const value = input([current(), mergeFork("b"), mergeFork("c")], "merge", ["b", "c"]);
@@ -1413,11 +1579,7 @@ describe("E: green, counts and transitions", () => {
     "C3 a fork with nothing to take that merged an older template does not block %s after it",
     (kind) => {
       const value = input(
-        [
-          firstGreen(),
-          merged("a", undefined, "older"),
-          kind === "deliver" ? fork("b") : mergeFork("b"),
-        ],
+        [firstGreen(), mergedOlder("a"), kind === "deliver" ? fork("b") : mergeFork("b")],
         kind,
         ["b"],
       );
@@ -1470,7 +1632,7 @@ describe("E: green, counts and transitions", () => {
   });
 
   test("E4 a behind fork that would take nothing is out despite an older campaign merge", () => {
-    const value = input([merged("a", undefined, "older"), fork("b")]);
+    const value = input([mergedOlder("a"), fork("b")]);
     expect(planRolloutPhase(value).counts.taking).toBe(1);
     expect(reason(value, "a")).toEqual({ code: "nothing-to-take" });
     expect(sends(value)).toEqual(["b"]);
@@ -1509,7 +1671,7 @@ describe("E: green, counts and transitions", () => {
     expect(reason(delivery, "none")).toEqual({ code: "nothing-to-take" });
   });
 
-  test.each(["mainMarker", "past", "prsRead", "settlement"] as const)(
+  test.each(["mainMarker", "past", "settlement"] as const)(
     "E6 a sent merge losing %s keeps a dependent alive",
     (fact) => {
       const a = merged("a");
@@ -1520,7 +1682,7 @@ describe("E: green, counts and transitions", () => {
         a.settle = { state: "held", reason: "not read" };
         patchFork(value, "a", { latestSettlement: a.settle });
       } else {
-        patchFork(value, "a", { [fact]: fact === "prsRead" ? false : undefined });
+        patchFork(value, "a", { [fact]: undefined });
       }
       expect(planRolloutPhase(value)).toMatchObject({ send: [], finished: false });
     },
@@ -1767,7 +1929,7 @@ describe("E: green, counts and transitions", () => {
       const { service } = f;
       for (const [field, patch] of Object.entries({
         mainMarker: { mainMarker: undefined },
-        prs: { prsRead: false },
+        prs: { prsRead: false, openRead: false },
         autoMerge: { autoMerge: undefined },
         sync: { sync: "not-read" },
         past: { past: undefined },
@@ -1776,6 +1938,22 @@ describe("E: green, counts and transitions", () => {
       } satisfies Record<string, Partial<ForkEvidence>>)) {
         fleet.push([`${service}: ${field}`, (v) => patchFork(v, service, patch)]);
       }
+      fleet.push(
+        [
+          `${service}: repository cut`,
+          (v) => {
+            const row = v.model.forks.find((item) => item.service === service)?.phaseEvidence;
+            patchFork(v, service, { prsRead: false, openRead: row?.openRead !== false });
+          },
+        ],
+        [
+          `${service}: lanes cut`,
+          (v) => {
+            const load = v.model.phaseEvidence?.laneLoad;
+            if (load) load.cut = [...new Set([...(load.cut ?? []), service])].sort();
+          },
+        ],
+      );
       for (const [field, patch] of Object.entries({
         marker: { headMarker: undefined },
         checks: { checksCut: true },
