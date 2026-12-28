@@ -22,7 +22,7 @@ import {
   pushStartsRun,
 } from "../src/model/borrow.js";
 import { keepStops } from "../src/model/rollout-stop.js";
-import { PATH_FILTER_GRACE_MS, settleMerge } from "../src/model/settled.js";
+import { PATH_FILTER_GRACE_MS, settleHead, settleMerge } from "../src/model/settled.js";
 import { projectTemplateMerges } from "../src/model/template-merge.js";
 import { templateReads } from "../src/readings/engineering.js";
 import { cacheSchema, emptyCache } from "../src/sweep/cache.js";
@@ -1018,6 +1018,40 @@ describe("a fork settles on its own merge", () => {
         why: "running",
       },
     );
+  });
+
+  test("main's head is judged by its own newest Validation run alone, read whole and lately", () => {
+    const head = (list: RunFact[], read = true, history?: { from?: string; complete: boolean }) =>
+      settleHead(merge.sha, runs(list, history), read);
+    const push = (...of: Parameters<typeof run>): RunFact => ({
+      ...run(...of),
+      branch: "main",
+      path: ".github/workflows/validate.yml",
+    });
+    const own = push("completed", "success");
+    const absent = { state: "held", reason: "expected main run absent" };
+    const unread = { state: "held", reason: "main runs not read", atLeast: true };
+    expect(head([own])).toMatchObject({ state: "settled", how: "green" });
+    expect(head([push("in_progress", undefined)])).toMatchObject({ state: "pending" });
+    for (const conclusion of ["failure", "cancelled", "skipped"])
+      expect(head([push("completed", conclusion)])).toMatchObject({ state: "red" });
+    // A revert leaves the first merge's green run in the list; it says nothing of the head after it.
+    const before = { ...push("completed", "success", OTHER_SHA), id: 9 };
+    expect(head([push("completed", "failure"), before])).toMatchObject({ state: "red" });
+    expect(head([before])).toEqual(absent);
+    expect(head(later)).toEqual(absent);
+    for (const other of [{ name: "Build" }, { branch: "dev" }, { event: "pull_request" }])
+      expect(head([{ ...own, ...other }])).toEqual(absent);
+    const red = { ...push("completed", "failure"), id: 2, createdAt: "2026-12-10T11:00:00.000Z" };
+    for (const list of [
+      [own, red],
+      [red, own],
+    ])
+      expect(head(list)).toMatchObject({ state: "red" });
+    expect(head([own], false)).toEqual(unread);
+    expect(head([own], true, { from: MERGED_AT, complete: false })).toEqual(unread);
+    expect(settleHead(undefined, runs([own]), true)).toEqual(unread);
+    expect(settleHead(merge.sha, undefined, true)).toEqual(unread);
   });
 });
 

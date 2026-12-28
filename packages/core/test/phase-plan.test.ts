@@ -145,6 +145,16 @@ function merged(
   };
 }
 
+const headGreen: Settlement = { state: "settled", how: "green", at: at(-5) };
+/** On the commit with no template merge that brought it there, main's head judged so. */
+const placed = (s: string, headSettlement?: Settlement, evidence: Partial<ForkEvidence> = {}) =>
+  fork(s, {
+    mainMarker: commit.sha,
+    nextSync: "nothing",
+    ...(headSettlement ? { headSettlement } : {}),
+    ...evidence,
+  });
+
 /** A merge that carried an older template commit, made after the rollout's commit landed. */
 function mergedOlder(s: string): RolloutFork {
   const value = merged(s, undefined, "older");
@@ -608,6 +618,92 @@ describe("A: phase gates", () => {
     );
   });
 
+  describe("A8 a commit on main that no known template merge brought", () => {
+    const states: readonly (readonly [string, Settlement | undefined])[] = [
+      ["not read", undefined],
+      ["never started", { state: "held", reason: "expected main run absent" }],
+      [
+        "running",
+        { state: "pending", why: "running", run: run("first", { status: "in_progress" }) },
+      ],
+      ["failed", { state: "red", run: run("first") }],
+    ];
+    const kinds = ["deliver", "merge"] as const;
+    const plan = (kind: (typeof kinds)[number], first: RolloutFork) => {
+      const next = kind === "merge" ? mergeFork("a") : fork("a");
+      return planRolloutPhase(input([first, next], kind, ["a"]));
+    };
+
+    test.each(states)("holds every send while Validation on main's head is %s", (name, head) => {
+      for (const kind of kinds) {
+        const held = plan(kind, placed("first", head));
+        expect(held.send).toEqual([]);
+        expect(held).toMatchObject({ finished: false, counts: { green: 0, taking: 2 } });
+        expect(held.stops.map(({ code }) => code)).toEqual(
+          name === "failed" ? ["main-failed"] : [],
+        );
+        const words = {
+          "not read": "its CI on main was not read",
+          "never started": "CI on main has not started",
+        };
+        expect(held.holds.map((h) => h.words)).toEqual(
+          words[name as keyof typeof words] ? [words[name as keyof typeof words]] : [],
+        );
+        expect(held.waits.map(({ step }) => step)).toEqual(
+          name === "failed" ? [] : [name === "running" ? "main" : "read"],
+        );
+      }
+    });
+
+    test("clears its own stop, and lets the next go, once the head is green", () => {
+      const value = input(
+        [placed("first", { state: "red", run: run("first") }), mergeFork("a")],
+        "merge",
+        ["a"],
+      );
+      value.phase.stops = planRolloutPhase(value).stops;
+      expect(value.phase.stops).toHaveLength(1);
+      patchFork(value, "first", { headSettlement: headGreen });
+      expect(planRolloutPhase(value).stops).toEqual([]);
+      expect(sends(value)).toEqual(["a"]);
+    });
+
+    test("is asked of a merge that carried an older commit, and never stands in for that merge", () => {
+      const by = (settle: Settlement, head: Settlement) => {
+        const first = mergedOlder("first");
+        first.settle = settle;
+        first.phaseEvidence = {
+          ...first.phaseEvidence,
+          mainMarker: commit.sha,
+          latestSettlement: settle,
+          headSettlement: head,
+        } as ForkEvidence;
+        return plan("merge", first);
+      };
+      const failed: Settlement = { state: "red", run: run("first") };
+      expect(by(headGreen, headGreen).send).toHaveLength(1);
+      expect(by(headGreen, failed).stops).toMatchObject([{ code: "main-failed" }]);
+      const running: Settlement = { state: "pending", why: "running", run: run("first") };
+      for (const head of [headGreen, running])
+        expect(by(failed, head).stops).toMatchObject([{ code: "main-failed" }]);
+    });
+
+    test("is not asked of a fork its own merge brought, one with a pull request on the commit, or a mirror", () => {
+      const held = { state: "held", reason: "expected main run absent" } as const;
+      const own = merged("first");
+      own.phaseEvidence = { ...own.phaseEvidence, headSettlement: held } as ForkEvidence;
+      const mirror = { ...placed("first", held), skip: "mirror" as const };
+      for (const first of [own, mirror])
+        expect(plan("merge", first).send.map(({ service }) => service)).toEqual(["a"]);
+      const open = input(
+        [placed("a", held, { pr: pr("a"), nextSync: "stage" }), firstGreen()],
+        "merge",
+        ["a"],
+      );
+      expect(sends(open)).toEqual(["a"]);
+    });
+  });
+
   test("A9 another rollout stops this one from sending", () => {
     const value = input([fork("a")]);
     value.otherRollout = { commit: "other" };
@@ -821,7 +917,7 @@ describe("B: dispositions", () => {
   });
 
   test("B8 Deliver leaves a current but staged fork out", () => {
-    const value = input([fork("a", { mainMarker: commit.sha, nextSync: "stage" })]);
+    const value = input([placed("a", headGreen, { nextSync: "stage" })]);
     expect(reason(value, "a")).toEqual({ code: "current" });
     expect(planRolloutPhase(value).counts.taking).toBe(0);
     expect(sends(value)).toEqual([]);
@@ -1738,7 +1834,7 @@ describe("E: green, counts and transitions", () => {
   });
 
   test("E4 a fork on the commit with nothing to take and no template merge takes no part", () => {
-    const current = () => fork("current", { mainMarker: commit.sha, nextSync: "nothing" });
+    const current = () => placed("current", headGreen);
     const value = input([current(), mergeFork("b"), mergeFork("c")], "merge", ["b", "c"]);
     expect(sends(value)).toEqual(["b"]);
     const done = input([current(), merged("b"), merged("c")], "merge", ["b", "c"]);
@@ -1762,7 +1858,7 @@ describe("E: green, counts and transitions", () => {
   test("E4 nothing to take and staged current do not count until a PR carries the commit", () => {
     const value = input([
       fork("a", { nextSync: "nothing" }),
-      fork("b", { mainMarker: commit.sha, nextSync: "stage" }),
+      placed("b", headGreen, { nextSync: "stage" }),
       firstGreen(),
     ]);
     expect(planRolloutPhase(value).counts).toMatchObject({ taking: 1, green: 1, open: 0 });
@@ -2248,6 +2344,40 @@ describe("E: green, counts and transitions", () => {
           }
         }
       }
+    });
+
+    test("I4 what main's head says only takes sends away", () => {
+      const heads: (Settlement | undefined)[] = [
+        undefined,
+        { state: "held", reason: "expected main run absent" },
+        { state: "pending", why: "running", run: run("x", { status: "in_progress" }) },
+        { state: "red", run: run("x") },
+      ];
+      let taken = 0;
+      for (const original of scenarios())
+        for (const { service } of original.model.forks)
+          for (const stopped of [false, true]) {
+            const value = copy(original);
+            // Only the read of main's head differs from here on; green leaves the fork as it was judged before.
+            patchFork(value, service, {
+              mainMarker: commit.sha,
+              past: [],
+              latestMerge: undefined,
+              latestSettlement: undefined,
+              headSettlement: headGreen,
+            });
+            const fact = value.model.forks.find((f) => f.service === service);
+            delete fact?.settle;
+            if (stopped) value.phase.held = [...(value.phase.held ?? []), { service, stopId: "x" }];
+            const allowed = sends(value);
+            for (const headSettlement of heads) {
+              patchFork(value, service, { headSettlement });
+              const left = sends(value);
+              expect(allowed).toEqual(expect.arrayContaining(left));
+              if (left.length < allowed.length) taken++;
+            }
+          }
+      expect(taken).toBeGreaterThan(20);
     });
 
     test("I5 a finished phase never reopens even when the next fresh read makes a target eligible", () => {

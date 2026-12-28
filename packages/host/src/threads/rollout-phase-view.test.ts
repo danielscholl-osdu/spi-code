@@ -1625,6 +1625,96 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       }
     });
 
+    const notStarted = "CI on main has not started";
+    it.each<
+      [
+        string,
+        { sha?: string; conclusion: string | null; read?: number } | undefined,
+        string[],
+        string,
+        string?,
+      ]
+    >([
+      ["passed on main's head", { conclusion: "success" }, ["legal"], "Done"],
+      ["failed on main's head", { conclusion: "failure" }, [], "Held"],
+      ["is running", { conclusion: null }, [], "Merged, verifying"],
+      [
+        "passed only on an earlier commit",
+        { sha: other, conclusion: "success" },
+        [],
+        "Not read",
+        notStarted,
+      ],
+      ["never started", undefined, [], "Not read", notStarted],
+      [
+        "passed on a read over ten minutes old",
+        { conclusion: "success", read: 10.5 },
+        [],
+        "Not read",
+        "its CI on main was not read",
+      ],
+    ])("a commit someone merged by hand and whose CI %s", async (_name, ran, sends, group, why) => {
+      const f = rollout77e();
+      approve(f, "legal");
+      for (const { repo } of context.fleet.forks)
+        if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+      const byHand = { head: "by-hand", title: "Take the template", labels: [] };
+      Object.assign(required(past(f).rows[0]), byHand);
+      const { sha } = required(f.github.repos[catalog]?.head);
+      await readMain(
+        f,
+        catalog,
+        ran ? [{ sha, minutesAgo: 55, ...ran }] : [],
+        ran ? 1 : 0,
+        ran?.read,
+      );
+      if (ran?.read) putOffRuns(f);
+      const h = rolloutHarness(f);
+      try {
+        const phaseId = h.startMerge();
+        expect(h.sends(phaseId)).toEqual(sends);
+        const { count, status } = h.view();
+        expect(count).toMatchObject({ green: 3, taking: sends.length ? 16 : 17 });
+        if (why) expect(status?.text).toBe(`waiting on crs-catalog · ${why}.`);
+        const row = required(h.board().rows.find(({ repo }) => repo === catalog));
+        expect(row.group).toBe(group);
+        const { counts } = await rolloutStatus(h);
+        expect(counts).toMatchObject({ green: 3, taking: sends.length ? 16 : 17 });
+      } finally {
+        await h.close();
+      }
+    });
+
+    it("judges a fork with no schedule, which the one-minute read skips, only on a sweep's read of the last ten minutes", async () => {
+      const f = rollout77e();
+      approve(f, "legal");
+      for (const { repo } of context.fleet.forks)
+        if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+      required(f.github.repos[catalog]).syncCrons = [];
+      const h = rolloutHarness(f);
+      try {
+        const phaseId = h.startMerge();
+        const others = required(f.facts.rolloutRead).forks;
+        const swept = async (run: typeof red, minutesAgo: number) => {
+          await readMain(f, catalog, [run], 1, minutesAgo);
+          await expect(readScope(f, catalog, [red], 1)).resolves.toEqual({ failed: true });
+          const scope = required(f.facts.rolloutRead);
+          expect(scope.forks[catalog]?.readAt).toBeNull();
+          for (const row of Object.values(others))
+            if (row.repo !== catalog) scope.forks[row.repo] = { ...row, readAt: scope.at };
+          return h.sends(phaseId);
+        };
+        const green = { ...red, conclusion: "success" };
+        expect(await swept(green, 9.5)).toEqual(["legal"]);
+        expect(await swept(green, 10.5)).toEqual([]);
+        expect(h.view().status?.text).toBe("waiting on crs-catalog · its CI on main was not read.");
+        expect(await swept(red, 1)).toEqual([]);
+        expect(h.snapshot().plan?.stops).toMatchObject([{ code: "main-failed" }]);
+      } finally {
+        await h.close();
+      }
+    });
+
     const issues = Array.from({ length: 50 }, (_, i) => ({
       number: 6_000 + i,
       title: "Sync blocked",

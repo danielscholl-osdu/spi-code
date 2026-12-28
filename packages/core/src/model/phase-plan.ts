@@ -246,9 +246,16 @@ export function forkFacts(
     [phase.commit.sha, data?.mainMarker].includes(latest.templateCommit));
   const historyRead = pastCovers(data?.past, since) && (campaign ? brought : !latest);
   // The board may have moved on. Read core's result on the actual merge, not its new target's row.
-  const settlement = campaign && (
+  const known = campaign && (
     model.target.sha === phase.commit.sha ? fork.settle ?? data?.latestSettlement : data?.latestSettlement
   );
+  // Main holds the commit and no template merge known brought it: only a green run on main's head ends the wait.
+  const unexplained = on && historyRead && !offered && fork.skip !== "mirror" &&
+    (latest?.templateCommit ? !carriesTemplateTarget(template, latest.templateCommit) : !campaign);
+  const head = unexplained ? data?.headSettlement ?? { state: "held" as const, reason: "main head not read" } : undefined;
+  const owed = head?.state === "settled" ? undefined : head;
+  const settlement = known && known.state !== "settled" ? known : owed ?? known;
+  const judged = !!campaign || !!owed;
   // What else of the fork was cut, or what its next sync will do, says nothing about a merge main carries.
   const landed = on && historyRead && !!campaign;
   const green = landed && settlement?.state === "settled";
@@ -262,20 +269,22 @@ export function forkFacts(
     (!pr || prPos !== undefined) && historyRead && prediction !== "unknown" && prediction !== "stale");
   const member = mirror ? "out" :
     !membershipRead ? "not-read" :
-    carries || (on && campaign) || reverted ? "in" :
+    carries || (on && judged) || reverted ? "in" :
     retargeted || prediction === "nothing" || (on && prediction === "stage")
       ? "out" : "in";
   const unread = member !== "out" && (member === "not-read" ||
-    (campaign && (!settlement || settlement.state === "held")) ||
+    (judged && (!settlement || settlement.state === "held")) ||
     (!landed && carries && (checks === "not-read" || checks === "none")));
   const taking = member !== "out";
   const hold: MergeHold | undefined = taking && reverted ? "reverted" :
     taking && pos === undefined ? "marker" :
     taking && !historyRead ? "history" :
-    campaign && (!settlement || settlement.state === "held") ? "main" : undefined;
+    judged && (!settlement || settlement.state === "held") ? "main" : undefined;
   return {
     fork, data, pos, on, pr, prPos, offered, carries, checks, campaign, historyRead, settlement,
-    green, landed, prediction, member, unread, hold, kept, done: green && member === "in",
+    green, landed, prediction, member, unread, hold, kept, owed, judged, done: green && member === "in",
+    // A failed head raised its stop here, and no template merge is left to clear it.
+    headGreen: !campaign && head?.state === "settled",
   } as const;
 }
 
@@ -313,7 +322,7 @@ function stopsOf(
   for (const stop of phase.stops ?? []) {
     const fact = byService.get(stop.service);
     if (stop.code === "step-limit") continue;
-    if (stop.code === "main-failed" && fact?.green) continue;
+    if (stop.code === "main-failed" && (fact?.green || fact?.headGreen)) continue;
     if (stop.code === "pr-failed" && fact?.data?.prsRead) {
       const pr = fact.pr;
       if (!pr || (pr.number === stop.number && (pr.headSha !== stop.headSha ||
@@ -327,7 +336,7 @@ function stopsOf(
   }
   for (const f of forks) {
     const { service, repo } = f.fork;
-    if (f.campaign && f.settlement?.state === "red") {
+    if (f.judged && f.settlement?.state === "red") {
       const { id: run, attempt, updatedAt: at, url } = f.settlement.run;
       const id = `${repo}:main:${run}${attempt > 1 ? `#${attempt}` : ""}`;
       const previous = raised.get(`${repo}:main:${run}`);
@@ -679,7 +688,7 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
         singleState(service) === "sent" || singleState(service) === "unknown")
       running.add(service);
     if (!held.has(service) && (waitingForMerge || unseenPress || (phase.kind === "merge" && ledger(service) === "unknown") ||
-        f.hold || (f.campaign && settlement?.state === "pending" && !batchMerge)))
+        f.hold || (f.judged && settlement?.state === "pending" && !batchMerge)))
       batch.add(service);
   }
   // Delivery repairs a revert, so one holds it only where a fork it will not deliver to comes first.
@@ -693,7 +702,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       : []);
   const holdOf = (service: string) => holds.find((h) => h.service === service);
   const settling = phase.kind === "merge" ? [...batch] :
-    holds.flatMap(({ service, why }) => why === "reverted" ? [] : [service]);
+    [...holds.flatMap(({ service, why }) => why === "reverted" ? [] : [service]),
+      ...facts.flatMap((f) => f.owed && !f.hold && batch.has(f.fork.service) ? [f.fork.service] : [])];
   if (phase.kind === "deliver") {
     for (const t of targets) if (ledger(t.service) === "sent" || ledger(t.service) === "unknown") {
       running.add(t.service);
@@ -897,12 +907,12 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       observe(target, "binding", "plan", {
         fact: reason.code === "behind" ? "GitHub shows the pull request behind main." : "GitHub still blocks the merge.",
       });
-    if (campaign && settlement?.state === "pending" && !failedMain.has(fork.service)) {
+    if (f.judged && settlement?.state === "pending" && !failedMain.has(fork.service)) {
       const rerun = settlement.run && settlement.run.attempt > 1 ? settlement.run : undefined;
       observe(fork, "main", rerun ? `${rerun.id}#${rerun.attempt}` :
-        hasHead(target) && campaign.number === target.number ? target.headSha :
+        !campaign ? "head" : hasHead(target) && campaign.number === target.number ? target.headSha :
           campaign.sha ?? String(campaign.number), {
-        since: rerun ? undefined : settlement.run?.createdAt ?? campaign.at,
+        since: rerun ? undefined : settlement.run?.createdAt ?? campaign?.at,
         url: settlement.run?.url,
         fact: settlement.why === "awaiting" ? "CI on main has not started." : undefined,
       });

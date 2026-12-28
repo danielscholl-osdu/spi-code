@@ -35,6 +35,7 @@ import {
   pastCovers,
   type Settlement,
   settledDone,
+  settleHead,
   settleMerge,
 } from "./settled.js";
 import type { TemplateReviewPosition } from "./template-proof.js";
@@ -143,6 +144,7 @@ export interface RolloutFork {
     syncUrl?: string;
     mergePress?: string;
     past?: readonly PastPrFact[];
+    headSettlement?: Settlement;
     latestMerge?: CampaignMerge;
     latestSettlement?: Settlement;
   };
@@ -793,6 +795,9 @@ export function buildRollout(input: {
           mergePress: input.pressed?.[row.repo],
           past: input.historyRead?.[row.repo] === true && input.phaseEvidence.pastRecent(row.repo)
             ? past : undefined,
+          headSettlement: settleHead(
+            input.repairs?.[row.repo]?.head, forkRuns, input.mainRead?.[row.repo] ?? forkRuns !== undefined,
+          ),
           latestMerge: campaign,
           latestSettlement: judged,
         },

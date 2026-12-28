@@ -389,7 +389,8 @@ export function noMainRun(f: Fixture, repo: string) {
   ];
 }
 
-type ShownRun = { sha: string; minutesAgo: number; conclusion: string };
+/** A run with no conclusion is still going. */
+type ShownRun = { sha: string; minutesAgo: number; conclusion: string | null };
 
 /** GitHub's answer for a fork's run lists: these runs on main, `total` in all, and none of any other workflow. */
 function runsExec(repo: string, shown: ShownRun[], total: number, polled?: string): Exec {
@@ -400,7 +401,7 @@ function runsExec(repo: string, shown: ShownRun[], total: number, polled?: strin
       name: "Validation",
       path: ".github/workflows/validate.yml",
       event: "push",
-      status: "completed",
+      status: conclusion ? "completed" : "in_progress",
       conclusion,
       created_at: at,
       updated_at: at,

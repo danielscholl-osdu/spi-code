@@ -527,7 +527,8 @@ export function projectRolloutBoards({
           fallback &&
           marker === 0 &&
           (target === current ? !prs.length && !templateRow?.pr : !covering.length);
-        const proof = proved || (onMarker && target !== current) ? mainProof(phase) : undefined;
+        const proof =
+          proved || phase?.owed || (onMarker && target !== current) ? mainProof(phase) : undefined;
         const markerDone = proof ? proof.state === "green" : onMarker;
         const provisional = !!receipt && !confirms && !markerDone;
         const verify = verifyRun(primary ? fork : undefined, provisional);

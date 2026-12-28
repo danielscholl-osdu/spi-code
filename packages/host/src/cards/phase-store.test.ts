@@ -3579,6 +3579,10 @@ it("reconciles past an unreadable intent", async () => {
     phaseEvidence: {
       ...firstGreen.phaseEvidence,
       mainMarker: newer.sha,
+      past: (firstGreen.phaseEvidence?.past ?? []).map((row) => ({
+        ...row,
+        templateCommit: newer.sha,
+      })),
       prsRead: true,
       sync: "idle" as const,
     },

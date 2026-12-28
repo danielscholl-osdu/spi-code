@@ -193,6 +193,19 @@ export function settleMerge(input: {
     : held("expected main run absent");
 }
 
+/** What Validation says of main's current head alone, from its runs read whole and lately; no other run stands in. */
+export function settleHead(
+  head: string | undefined, runs: ForkRuns | undefined, runsRead: boolean,
+): Settlement {
+  if (!head || !runs || !runsRead || cutShort(runs)) return held("main runs not read", true);
+  const run = newest(runs.main.filter((candidate) => candidate.sha === head && isMainValidation(candidate)));
+  if (!run) return held("expected main run absent");
+  if (run.status !== "completed") return { state: "pending", why: "running", run };
+  return run.conclusion === "success"
+    ? { state: "settled", how: "green", at: run.updatedAt, run }
+    : { state: "red", run };
+}
+
 export function settledDone(settlement: Settlement | undefined): boolean {
   return settlement === undefined || settlement.state === "settled";
 }
