@@ -477,7 +477,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       if (back.has(id)) return;
       back.add(id);
       const edit = asked.get(id);
-      if (edit) get().fill(threadId, edit);
+      if (edit) {
+        get().fill(threadId, edit);
+        asked.set(id, undefined);
+      }
       // A lost send goes back with the others, once its thread is read.
       if (asked.has(id) || lost.get(threadId)?.some(({ message }) => message.id === id)) return;
       const own = waiting.get(id);
