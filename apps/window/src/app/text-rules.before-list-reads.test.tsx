@@ -4,4 +4,4 @@
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import { textRulesOn } from "./text-rules.test-helper.js";
 
-textRulesOn("snapshot-updated.json", readFixture);
+textRulesOn("snapshot-before-list-reads.json", readFixture);

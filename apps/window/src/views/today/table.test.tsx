@@ -35,6 +35,7 @@ import { blockedForks, forkPulls } from "./Forks.js";
 import { TodayHome } from "./Home.js";
 import { rowWhere } from "./parts.js";
 import snapshot1116 from "./snapshot-1116.json?raw";
+import storeV0201 from "./store-v0.20.1.json?raw";
 import { ageInOneUnit, drawnCauses, todayRowOf } from "./Table.js";
 
 const recorded = ViewSnapshotSchema.parse(JSON.parse(snapshot1116)).briefing;
@@ -42,6 +43,7 @@ const lines = recorded.lines ?? [];
 const items = [...recorded.focus, ...recorded.rest];
 const summary1116 = recorded.today;
 const loadFixture = fixtureLoader(readFixture);
+const load = <T,>(path: string) => import(/* @vite-ignore */ path) as Promise<T>;
 const previousZone = process.env.TZ;
 
 /** The 16 Nov lines and summary over a recorded snapshot's forks; the table reads nothing else from it. */
@@ -3463,7 +3465,7 @@ describe("Can wait by cause", () => {
   );
 
   it("a sweep saved before lists had their own reads opens every alert on its card", async () => {
-    await render(loadFixture("snapshot-updated.json"));
+    await render(loadFixture("snapshot-before-list-reads.json"));
     const row = causeRow("alert");
     const trigger = row?.querySelector(".row-card-trigger");
     expect(trigger?.textContent).toBe("13+ forks");
@@ -3480,51 +3482,144 @@ describe("Can wait by cause", () => {
     expect(trigger?.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it.each<[string, [fork: string, held?: true | undefined, group?: "program"][], string, number]>([
-    ["one current and one held fork", [["file"], ["legal", true]], "2+ forks", 2],
-    ["a fork current and held", [["file"], ["file", true]], "file", 2],
-    ["one held fork", [["file", true]], "file", 1],
-    [
-      "a fork and a program repository",
-      [["file"], ["stack", true, "program"]],
-      "2 repositories",
-      2,
-    ],
-    [
-      "one program repository, current and held",
-      [
-        ["stack", undefined, "program"],
-        ["stack", true, "program"],
-      ],
-      "stack",
-      2,
-    ],
-    ["one current fork", [["file"]], "file", 0],
-  ])(
-    "High alerts for %s name or count its repositories, and open",
-    async (_, held, where, lines) => {
-      const body = loadFixture("snapshot-busy.json");
-      const causes = body.briefing.today?.causes;
-      const alert = causes?.rows.find(({ kind }) => kind === "alert");
-      const sample = alert?.forks[0];
-      if (!causes || !alert || !sample) throw new Error("The sweep has high alerts");
-      alert.forks = held.map(([fork, notRead, group]) => ({
-        ...structuredClone(sample),
+  type Causes = NonNullable<TodaySummary["causes"]>;
+  /** A repository's high alerts: read by this sweep, kept from an earlier one, or one list of each. */
+  type Held = "read" | "kept" | "both";
+  const HIGH = { file: 1, legal: 2, "osdu-spi": 1, "osdu-spi-stack": 3 } as const;
+  type Name = keyof typeof HIGH;
+
+  async function alertCauses(held: Partial<Record<Name, Held>>) {
+    const { canWaitCauses } = await load<{
+      canWaitCauses(...args: unknown[]): Causes;
+    }>("../../../../../packages/core/src/brief/can-wait-causes.js");
+    const alerts = Object.entries(held).flatMap(([fork, state]) =>
+      (state === "both" ? [false, true] : [state === "kept"]).map((notRead) => ({
+        id: `alert:Azure/${fork}:${notRead ? "code" : "dependabot"}`,
+        repo: `Azure/${fork}`,
         fork,
-        group: group ?? "fork",
+        group: fork.startsWith("osdu-spi") ? "program" : "fork",
+        title: "Made-up alert",
+        name: `${fork}: Made-up alert`,
+        label: "Dependabot",
+        url: `https://github.com/Azure/${fork}/security`,
+        count: HIGH[fork as Name],
         ...(notRead ? { notRead } : {}),
-      }));
-      const counted = alert.forks.filter(({ notRead, group }) => !notRead && group === "fork");
-      alert.count = counted.length * sample.count;
-      alert.forkCount = counted.length;
-      delete alert.split;
-      causes.notRead.alert = held.some(([, notRead]) => notRead) ? ["legal: vulnerabilities"] : [];
-      await render(body);
-      const row = causeRow("alert");
-      expect(row?.querySelector(".row-card-trigger, .today-fork-name")?.textContent).toBe(where);
-      expect(row?.querySelectorAll(".row-card-line")).toHaveLength(lines);
+      })),
+    );
+    const unread = alerts.filter((a) => a.notRead).map(({ fork }) => `${fork}: code scanning`);
+    const none = { blocked: 0, waiting: 0 };
+    return canWaitCauses(
+      { release: [], dependabot: [], other: [], issue: [], alert: alerts },
+      { release: [], dependabot: [], other: [], issue: [], alert: unread },
+      { release: none, dependabot: none },
+      new Date("2026-10-14T00:00:00Z"),
+    );
+  }
+
+  /** The High alerts row over these causes: its pill, its number and its card's lines. */
+  async function alertRow(causes: Causes) {
+    const body = loadFixture("snapshot-busy.json");
+    if (!body.briefing.today) throw new Error("The sweep has a summary");
+    body.briefing.today.causes = causes;
+    await render(body);
+    const row = causeRow("alert");
+    return {
+      pill: row?.querySelector(".row-card-trigger, .today-fork-name")?.textContent,
+      number: row?.querySelector(".yours-status")?.textContent?.replace("open", " open"),
+      card: [...(row?.querySelectorAll(".row-card-line") ?? [])].map(
+        (line) =>
+          `${line.getAttribute("data-fork")} ${line.querySelector(".row-card-what")?.textContent}`,
+      ),
+      lead: row?.querySelector(".row-card-lead")?.textContent,
+      row,
+    };
+  }
+
+  // The rows with every list read are main's words before kept alerts had a place on the row.
+  it.each<[Partial<Record<Name, Held>>, pill: string, number: string, lines: number]>([
+    [{ file: "read" }, "file", "1 open", 0],
+    [{ file: "read", "osdu-spi-stack": "read" }, "file", "1 open", 2],
+    [{ file: "read", legal: "read", "osdu-spi-stack": "read" }, "2 forks", "3 open", 3],
+    [{ "osdu-spi-stack": "read" }, "osdu-spi-stack", "3 open", 0],
+    [{ "osdu-spi": "read", "osdu-spi-stack": "read" }, "2 repositories", "4 open", 2],
+    [{ file: "kept" }, "file", "? open", 1],
+    [{ file: "both" }, "file", "1+ open", 2],
+    [{ file: "kept", "osdu-spi-stack": "read" }, "file", "? open", 2],
+    [{ file: "kept", "osdu-spi-stack": "kept" }, "file", "? open", 2],
+    [{ file: "kept", "osdu-spi-stack": "both" }, "file", "? open", 3],
+    [{ file: "both", "osdu-spi-stack": "read" }, "file", "1+ open", 3],
+    [{ file: "both", "osdu-spi-stack": "both" }, "file", "1+ open", 4],
+    [{ file: "read", "osdu-spi-stack": "kept" }, "file", "1+ open", 2],
+    [{ file: "kept", legal: "kept", "osdu-spi-stack": "read" }, "2+ forks", "? open", 3],
+    [{ file: "kept", legal: "kept", "osdu-spi-stack": "kept" }, "2+ forks", "? open", 3],
+    [{ file: "read", legal: "kept", "osdu-spi-stack": "read" }, "2+ forks", "1+ open", 3],
+    [{ file: "both", legal: "both", "osdu-spi-stack": "both" }, "2+ forks", "3+ open", 6],
+    [{ "osdu-spi-stack": "kept" }, "osdu-spi-stack", "? open", 1],
+    [{ "osdu-spi-stack": "both" }, "osdu-spi-stack", "3+ open", 2],
+  ])(
+    "High alerts on %j name and count the same repositories",
+    async (held, pill, number, lines) => {
+      const shown = await alertRow(await alertCauses(held));
+      expect(shown).toMatchObject({ pill, number });
+      expect(shown.card).toHaveLength(lines);
+      if (lines) for (const name of Object.keys(held)) expect(shown.card.join()).toContain(name);
     },
   );
+
+  it("a High alerts card starts with the kept alerts of the forks its pill counts", async () => {
+    const lead = async (held: Partial<Record<Name, Held>>) => {
+      const shown = await alertRow(await alertCauses(held));
+      await unmount();
+      container.remove();
+      return shown.lead ?? "";
+    };
+    expect(await lead({ file: "kept", legal: "kept", "osdu-spi-stack": "read" })).toBe(
+      "3 open, not read this sweep",
+    );
+    expect(await lead({ file: "kept", legal: "read" })).not.toContain("not read");
+    expect(await lead({ file: "kept", "osdu-spi-stack": "kept" })).not.toContain("not read");
+  });
+
+  it("the store v0.20.1 saved still counts every alert after the update", async () => {
+    const core = await load<{
+      buildModel(facts: unknown, now: Date, opts: unknown, context: unknown): unknown;
+      createContext(input: unknown): unknown;
+      emptyFacts(): object;
+      fleetOf(forks: unknown): unknown;
+      todaySummary(input: unknown): { causes: Causes };
+    }>("../../../../../packages/core/src/index.js");
+    const { facts: saved, reads } = JSON.parse(storeV0201);
+    const now = new Date("2026-10-14T00:05:00Z");
+    const context = core.createContext({
+      clock: { now: () => now },
+      fleet: core.fleetOf(
+        ["file", "legal"].map((id) => ({
+          id,
+          repo: `Azure/osdu-spi-${id}`,
+          upstream: `osdu/${id}`,
+        })),
+      ),
+    });
+    const facts = { ...core.emptyFacts(), ...saved };
+    const model = core.buildModel(facts, now, { reads }, context);
+    const { causes } = core.todaySummary({
+      model,
+      facts,
+      reads,
+      now,
+      context,
+      items: [],
+      lines: [],
+    });
+    expect(causes.notRead.alert).toEqual([]);
+    const { pill, number, card, row } = await alertRow(causes);
+    expect({ pill, number, card }).toEqual({
+      pill: "2 forks",
+      number: "3 open",
+      card: ["file 2 open", "legal 1 open"],
+    });
+    expect(row?.querySelector(".today-gap")).toBeNull();
+  });
 
   it("the alert card gives a fork's held alerts a line of their own", async () => {
     const body = loadFixture("snapshot-busy.json");

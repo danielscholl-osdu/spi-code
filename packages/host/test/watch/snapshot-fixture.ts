@@ -448,12 +448,12 @@ export const badSnapshotPath = fileURLToPath(
   new URL("../../../../fixtures/watch/generated/snapshot-bad.json", import.meta.url),
 );
 
-export const updatedSnapshotPath = fileURLToPath(
-  new URL("../../../../fixtures/watch/generated/snapshot-updated.json", import.meta.url),
+export const beforeListReadsSnapshotPath = fileURLToPath(
+  new URL("../../../../fixtures/watch/generated/snapshot-before-list-reads.json", import.meta.url),
 );
 
-/** The busy sweep as 0.20 saved it, before each alert list had its own read: what an update opens on. */
-export function updatedInput(): WatchInput {
+/** The busy sweep in a store older than per-scanner reads: its alerts with no read of their own list. */
+export function beforeListReadsInput(): WatchInput {
   const input = busyInput();
   delete input.facts.securitySources;
   return input;

@@ -1,0 +1,237 @@
+{
+  "facts": {
+    "security": {
+      "at": "2026-10-14T00:00:00.000Z",
+      "data": {
+        "Azure/osdu-spi": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-stack": {
+          "dependabot": [],
+          "code": []
+        },
+        "Azure/osdu-spi-file": {
+          "dependabot": [
+            {
+              "number": 1,
+              "severity": "high",
+              "package": "org.example:made-up",
+              "ecosystem": "maven",
+              "manifest": "pom.xml",
+              "scope": "runtime",
+              "fixed": "2.0.0",
+              "advisory": "GHSA-made-up",
+              "summary": "Made-up package alert",
+              "url": "https://github.com/Azure/osdu-spi-file/security/dependabot/1",
+              "createdAt": "2026-10-13T00:00:00Z"
+            }
+          ],
+          "code": [
+            {
+              "number": 2,
+              "severity": "high",
+              "rule": "java/made-up",
+              "description": "Made-up rule",
+              "tool": "CodeQL",
+              "path": "provider/x-azure/src/main/java/A.java",
+              "url": "https://github.com/Azure/osdu-spi-file/security/code-scanning/2",
+              "createdAt": "2026-10-13T00:00:00Z"
+            }
+          ]
+        },
+        "Azure/osdu-spi-legal": {
+          "dependabot": [],
+          "code": [
+            {
+              "number": 3,
+              "severity": "high",
+              "rule": "java/made-up",
+              "description": "Made-up rule",
+              "tool": "CodeQL",
+              "path": "provider/x-azure/src/main/java/A.java",
+              "url": "https://github.com/Azure/osdu-spi-legal/security/code-scanning/3",
+              "createdAt": "2026-10-13T00:00:00Z"
+            }
+          ]
+        }
+      }
+    },
+    "securitySources": {
+      "Azure/osdu-spi": {
+        "dependabot": {
+          "read": {
+            "source": "Azure/osdu-spi",
+            "object": "dependabot alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": []
+        },
+        "code": {
+          "read": {
+            "source": "Azure/osdu-spi",
+            "object": "code scanning alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": []
+        }
+      },
+      "Azure/osdu-spi-stack": {
+        "dependabot": {
+          "read": {
+            "source": "Azure/osdu-spi-stack",
+            "object": "dependabot alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": []
+        },
+        "code": {
+          "read": {
+            "source": "Azure/osdu-spi-stack",
+            "object": "code scanning alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": []
+        }
+      },
+      "Azure/osdu-spi-file": {
+        "dependabot": {
+          "read": {
+            "source": "Azure/osdu-spi-file",
+            "object": "dependabot alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": [
+            {
+              "number": 1,
+              "severity": "high",
+              "package": "org.example:made-up",
+              "ecosystem": "maven",
+              "manifest": "pom.xml",
+              "scope": "runtime",
+              "fixed": "2.0.0",
+              "advisory": "GHSA-made-up",
+              "summary": "Made-up package alert",
+              "url": "https://github.com/Azure/osdu-spi-file/security/dependabot/1",
+              "createdAt": "2026-10-13T00:00:00Z"
+            }
+          ]
+        },
+        "code": {
+          "read": {
+            "source": "Azure/osdu-spi-file",
+            "object": "code scanning alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": [
+            {
+              "number": 2,
+              "severity": "high",
+              "rule": "java/made-up",
+              "description": "Made-up rule",
+              "tool": "CodeQL",
+              "path": "provider/x-azure/src/main/java/A.java",
+              "url": "https://github.com/Azure/osdu-spi-file/security/code-scanning/2",
+              "createdAt": "2026-10-13T00:00:00Z"
+            }
+          ]
+        }
+      },
+      "Azure/osdu-spi-legal": {
+        "dependabot": {
+          "read": {
+            "source": "Azure/osdu-spi-legal",
+            "object": "dependabot alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": []
+        },
+        "code": {
+          "read": {
+            "source": "Azure/osdu-spi-legal",
+            "object": "code scanning alerts",
+            "observedAt": "2026-10-14T00:00:00.000Z",
+            "completeness": {
+              "kind": "complete"
+            }
+          },
+          "rows": [
+            {
+              "number": 3,
+              "severity": "high",
+              "rule": "java/made-up",
+              "description": "Made-up rule",
+              "tool": "CodeQL",
+              "path": "provider/x-azure/src/main/java/A.java",
+              "url": "https://github.com/Azure/osdu-spi-legal/security/code-scanning/3",
+              "createdAt": "2026-10-13T00:00:00Z"
+            }
+          ]
+        }
+      }
+    },
+    "sweep": {
+      "at": "2026-10-14T00:00:00.000Z",
+      "ms": 0,
+      "calls": 77,
+      "errors": 0
+    }
+  },
+  "reads": {
+    "security": [
+      {
+        "source": "Azure/osdu-spi",
+        "object": "security",
+        "observedAt": "2026-10-14T00:00:00.000Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi-stack",
+        "object": "security",
+        "observedAt": "2026-10-14T00:00:00.000Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi-file",
+        "object": "security",
+        "observedAt": "2026-10-14T00:00:00.000Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      },
+      {
+        "source": "Azure/osdu-spi-legal",
+        "object": "security",
+        "observedAt": "2026-10-14T00:00:00.000Z",
+        "completeness": {
+          "kind": "complete"
+        }
+      }
+    ]
+  }
+}
