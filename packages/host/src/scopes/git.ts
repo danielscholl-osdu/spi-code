@@ -8,9 +8,9 @@ import { access, copyFile, lstat, mkdir, readFile, realpath, writeFile } from "n
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
-import { journalOutputRedactor } from "@spi-code/threads";
 import { windowsSystemRoot } from "@spi-code/tools";
 import { HostExec } from "../exec/host-exec.js";
+import { liveText } from "../exec/live-redactor.js";
 import type { SendCredential } from "../exec/send-credential.js";
 import {
   type ConfinedResult,
@@ -466,15 +466,12 @@ async function execGit(
     },
   );
   if (!output.error && output.exit !== 0) {
-    const diagnostic = output.stderr.split(/[\r\n]/u).find((line) => /^(fatal|error):/u.test(line));
-    if (diagnostic)
-      return {
-        ok: false,
-        error: journalOutputRedactor.text(diagnostic).slice(0, 500),
-        code: output.exit,
-      };
+    const diagnostic = liveText(output.stderr)
+      .split(/[\r\n]/u)
+      .find((line) => /^(fatal|error):/u.test(line));
+    if (diagnostic) return { ok: false, error: diagnostic.slice(0, 500), code: output.exit };
   }
-  return textResult(output, options);
+  return textResult(output, options, liveText);
 }
 
 type GitBatchRecord = { readonly data: Buffer; readonly type: string } | { readonly missing: true };
@@ -510,13 +507,15 @@ class GitBatchReader {
     this.#closed = new Promise((resolve) => {
       this.#child.once("close", (code) => {
         if (!this.#failure && code !== 0)
-          this.#fail(new Error(this.#stderr || `Git cat-file exited with ${code}.`));
+          this.#fail(
+            new Error(liveText(this.#stderr).slice(-4096) || `Git cat-file exited with ${code}.`),
+          );
         resolve();
       });
     });
     this.#child.on("error", (error) => this.#fail(error));
     this.#child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      this.#stderr = `${this.#stderr}${chunk}`.slice(-4096);
+      this.#stderr += chunk;
     });
     this.#child.stdout.on("data", (chunk: Buffer) => {
       this.#buffer = Buffer.concat([this.#buffer, chunk]);

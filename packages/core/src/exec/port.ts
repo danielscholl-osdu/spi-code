@@ -151,15 +151,20 @@ export interface ExecOutput {
 
 export type ExecRunner = (cmd: string, args: string[], opts: ExecOptions) => Promise<ExecOutput>;
 
-export function textResult(output: ExecOutput, opts: ExecOptions): ExecResult<string> {
+/** What a failed command said first. The host passes its whole redactor, which goes before any cut. */
+export function failureLine(stderr: string, exit: number | null | undefined, whole = (text: string) => text): string {
+  const said = whole(stderr).split("\n").map((line) => line.trim()).find(Boolean);
+  return redactReason(said ?? `exit ${exit}`).slice(0, 200);
+}
+
+export function textResult(output: ExecOutput, opts: ExecOptions, whole?: (text: string) => string): ExecResult<string> {
   if (output.error !== undefined)
     return {
       ok: false, error: output.error, code: output.exit,
       ...(output.notStarted ? { notStarted: true as const } : {}),
     };
   if (output.exit !== 0 && !(opts.acceptNonZeroExit && output.exit !== null)) {
-    const reason = output.stderr.split("\n").map((line) => line.trim()).find(Boolean);
-    return { ok: false, error: redactReason(reason ?? `exit ${output.exit}`).slice(0, 200), code: output.exit };
+    return { ok: false, error: failureLine(output.stderr, output.exit, whole), code: output.exit };
   }
   // An accepted failure keeps its stderr: it is where gh names the HTTP status.
   return {

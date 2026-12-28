@@ -39,6 +39,7 @@ import {
   target as rolloutTarget,
   templateMoved,
 } from "../../test/rollout-1219.js";
+import { splitAt } from "../../test/split-tokens.js";
 import {
   appStyle,
   beforeUpstreamPane,
@@ -1103,6 +1104,32 @@ describe("SPI read tools over the saved sweep", () => {
     expect(await listed("template")).toContain("repo:osdu-spi");
     expect(await listed("environment")).toContain("repo:osdu-spi-stack");
     expect(await listed("program")).toContain("upstream");
+  });
+
+  it("spi_inspect shows no part of a runner token where a merge request's title is cut", async () => {
+    const at = { service: "", iid: 0 };
+    for (const [service, { mrs }] of Object.entries(
+      fixtureInput().facts.radar.data?.services ?? {},
+    ))
+      if (mrs[0] && !at.iid) Object.assign(at, { service, iid: mrs[0].iid });
+    for (const title of splitAt(47, "runner token").slice(1, 46)) {
+      const input = fixtureInput();
+      const mr = input.facts.radar.data?.services[at.service]?.mrs[0];
+      if (!mr) throw new Error("Fixture merge request missing");
+      mr.title = title;
+      const latest = latestSweep(
+        () => ({
+          view: projectWatch(input),
+          facts: input.facts,
+          releases: { ...input.releases, records: input.releaseRecords },
+          reads: {},
+        }),
+        { ctx: input.context, appData: input.appData },
+      );
+      const answer = await call("spi_inspect", { id: `mr:${at.service}:${at.iid}` }, latest());
+      expect(JSON.stringify(answer)).toContain(`!${at.iid} x`);
+      expect(JSON.stringify(answer)).not.toMatch(/(?:QZ){2}/u);
+    }
   });
 
   it.each(ALL.filter((name) => name !== "spi_inspect"))(

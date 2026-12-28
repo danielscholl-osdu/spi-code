@@ -10,6 +10,7 @@ import type { Exec } from "./exec/index.js";
 import {
   checkGhSignin, checkGlabScopes, checkGlabSignin, type GhSigninCheck, type SigninCheck, type SigninOptions,
 } from "./signin.js";
+import { parseJson } from "./util.js";
 
 export type ForgeFailure = "throttle" | "gateway" | "cut" | "signin";
 
@@ -383,7 +384,7 @@ export class Gh {
     this.counter.calls++;
     const res = await this.exec.runText("gh", ["api", "--paginate", path, "--jq", jq], { timeoutMs: 90_000 });
     if (!res.ok) throw new ForgeError(`gh api ${path}: ${res.error}`, res.code);
-    return res.data.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line) as T);
+    return res.data.split("\n").filter((line) => line.trim()).map((line) => parseJson(line) as T);
   }
 
   async text(path: string): Promise<string> {

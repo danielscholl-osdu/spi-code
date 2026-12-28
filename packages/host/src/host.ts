@@ -28,6 +28,7 @@ import { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
 import { captureLoginShellPath, LoginPath } from "./env/shell-environment.js";
 import { onGhProcess } from "./exec/gh-processes.js";
 import { HostExec } from "./exec/host-exec.js";
+import { maskedExec, remember, rememberEnvironment } from "./exec/live-redactor.js";
 import { attachHostConnections, type HostConnection } from "./process/connections.js";
 import {
   type ConversationBackend,
@@ -78,6 +79,7 @@ export function startHost(options: HostOptions) {
   if (!storePath) throw new Error("Host requires an app-data store path");
   if (!parentPort) throw new Error("Host must run inside an Electron utilityProcess");
   onGhProcess((message) => parentPort.postMessage?.(message));
+  rememberEnvironment(env);
   const appData = dirname(storePath);
   const threadRuntime = join(appData, "thread-runtime");
   if (platform === "win32") clearStaleWindowsPackages(threadRuntime);
@@ -146,12 +148,13 @@ export function startHost(options: HostOptions) {
   const fleet = watchFleet(ctx);
   const knownServices = createKnownServiceStore(db, console.error);
   const scopes = new ScopeRegistry(ctx.fleet.services, knownServices.list(fleet));
+  const coreExec = maskedExec(exec);
   const watch = new WatchRoutes({
     db: () => db,
     fleet,
     ctx,
     appData,
-    exec,
+    exec: coreExec,
     onError: console.error,
     requestSweep: (request) => setup.requestSweep(request),
     sweepProgress: () => setup.progress,
@@ -193,7 +196,7 @@ export function startHost(options: HostOptions) {
         fleet: watchFleet(ctx),
         appData,
         ctx,
-        exec,
+        exec: coreExec,
         budget,
         factsSchema,
         ...(ctx.paths.servicesFile
@@ -379,7 +382,7 @@ export function startHost(options: HostOptions) {
         message.payload.tool === "glab" &&
         message.payload.token
       )
-        threads.remember(message.payload.token.trim());
+        remember(message.payload.token.trim());
       return route(message, send);
     };
     routes[type as Message["type"]] = Object.assign(

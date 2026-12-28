@@ -28,6 +28,7 @@ import {
 } from "@spi-code/core";
 import type { Readiness } from "@spi-code/tools";
 import type { z } from "zod";
+import { liveText } from "../exec/live-redactor.js";
 import type { HostRoutes, HostSend } from "../process/port.js";
 import { emptySweepStatus } from "../sweep/status.js";
 import type { SeatResult } from "./seat.js";
@@ -126,7 +127,7 @@ function installRow(tool: InstallTool, readiness: Readiness): ToolRow | undefine
         tool,
         state: "failed",
         action: "install",
-        reason: `${tool} could not be installed: ${readiness.error}`.slice(0, 300),
+        reason: liveText(`${tool} could not be installed: ${readiness.error}`).slice(0, 300),
       };
     default:
       return undefined;

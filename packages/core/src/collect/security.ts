@@ -4,10 +4,10 @@
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
-import type { Exec } from "../exec/index.js";
+import { type Exec, failureLine } from "../exec/index.js";
 import { failureOf } from "../forge.js";
 import { redactReason } from "../model/log-text.js";
-import { errorText, pool } from "../util.js";
+import { errorText, parseJson, pool } from "../util.js";
 
 const DEPENDABOT_JQ = `.[] | {number, severity: .security_advisory.severity, package: .dependency.package.name, ecosystem: .dependency.package.ecosystem, manifest: .dependency.manifest_path, scope: .dependency.scope, fixed: .security_vulnerability.first_patched_version.identifier, advisory: .security_advisory.ghsa_id, cve: .security_advisory.cve_id, summary: .security_advisory.summary, url: .html_url, createdAt: .created_at}`;
 
@@ -36,11 +36,13 @@ const INVISIBLE = /(?![\t\n\v\f\r])[\p{Cc}\p{Cf}]/gu;
 /** Scanner text on one line within max characters, cut only between words: verbatim when unchanged, cut when not. */
 function oneLine(v: unknown, max: number): { text?: string; cut?: true; verbatim?: true } {
   const raw = str(v);
-  const text = raw?.replace(INVISIBLE, "").replaceAll("`", "").replace(/\s+/g, " ").trim();
+  const visible = raw?.replace(INVISIBLE, "").replaceAll("`", "") ?? "";
+  const text = visible.replace(/\s+/g, " ").trim();
   if (!text) return {};
-  const chars = [...text];
-  if (chars.length <= max) return text === raw ? { text, verbatim: true } : { text, cut: true };
-  const kept = chars.slice(0, max).join("");
+  if ([...text].length <= max) return text === raw ? { text, verbatim: true } : { text, cut: true };
+  const safe = redactReason(visible);
+  const kept = [...safe].slice(0, max).join("");
+  if (kept === safe) return { text: safe, cut: true };
   const space = kept.lastIndexOf(" ");
   return space > 0 ? { text: `${kept.slice(0, space)}…`, cut: true } : { cut: true };
 }
@@ -137,13 +139,13 @@ async function list<T>(exec: Exec, path: string, jq: string, parse: (r: Raw) => 
     if (!res.ok) return { rows: [], raw: 0, failure: `gh api ${url}: ${res.error}` };
     const lines = res.data.split("\n").filter((line) => line.trim());
     if (!res.exitCode) {
-      const raw = lines.map((line) => JSON.parse(line) as Raw);
+      const raw = lines.map((line) => parseJson(line) as Raw);
       return { rows: raw.flatMap((r) => parse(r) ?? []), raw: raw.length };
     }
     const said = (res.stderr ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? `exit ${res.exitCode}`;
     const rows = lines.flatMap((line) => parse(rowOf(line)) ?? []);
     if (rows.length === 0 && hidden(said)) return { hidden: true };
-    return { rows, raw: rows.length, failure: `gh api ${url}: ${redactReason(said).slice(0, 200)}` };
+    return { rows, raw: rows.length, failure: `gh api ${url}: ${failureLine(res.stderr ?? "", res.exitCode)}` };
   } catch (err) {
     return { rows: [], raw: 0, failure: errorText(err) || "Unknown error" };
   }

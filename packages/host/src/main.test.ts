@@ -515,6 +515,15 @@ it.skipIf(process.platform === "win32")(
       await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), wait);
       expect(stop).not.toHaveBeenCalled();
       const wired = (start.mock.contexts[0] as unknown as { options: SweepServiceOptions }).options;
+      const { HostExec } = await import("./exec/host-exec.js");
+      (await import("./exec/live-redactor.js")).remember("fixture-known-to-the-host");
+      const read = vi
+        .spyOn(HostExec.prototype, "runText")
+        .mockResolvedValueOnce({ ok: true, data: "title: fixture-known-to-the-host" });
+      expect(await wired.exec.runText("gh", ["api", "x"])).toMatchObject({
+        data: "title: [redacted]",
+      });
+      read.mockRestore();
       const publishStatus = vi
         .spyOn(WatchRoutes.prototype, "publishStatus")
         .mockImplementation(() => {});

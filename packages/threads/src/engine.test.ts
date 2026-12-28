@@ -15,8 +15,9 @@ import type {
   ThreadSummary,
   WorkspacePreparation,
 } from "./index.js";
-import { accessModeOf, ThreadEngine } from "./index.js";
+import { accessModeOf, createToolOutputRedactor, ThreadEngine } from "./index.js";
 import { ThreadJournal } from "./journal.js";
+import type { JournalOutputRedactor } from "./redaction.js";
 
 function harness(
   database = new DatabaseSync(":memory:"),
@@ -26,6 +27,7 @@ function harness(
     cwd: "/workspace",
   }),
   recoverDeletedThread?: (id: string) => void,
+  redactor?: JournalOutputRedactor,
 ) {
   const turns: {
     input: RuntimeTurn<string>;
@@ -50,6 +52,7 @@ function harness(
     },
     tools: { offer: () => ["read_current"] },
     ...(recoverDeletedThread ? { recoverDeletedThread } : {}),
+    ...(redactor ? { redactor } : {}),
   });
   async function turn(index = 0) {
     for (let attempt = 0; attempt < 10 && !turns[index]; attempt++) await Promise.resolve();
@@ -1884,6 +1887,32 @@ it("lists an older journal's overlong title at a length a request can take", () 
   const reopened = harness(database).engine;
   expect(reopened.read(id).thread.title).toBe("a".repeat(199));
   expect(reopened.list()[0]?.thread.title).toBe("a".repeat(199));
+});
+
+it("masks a value learned since, whole, in an older journal's overlong title", () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition", title: "First words" });
+  engine.rename(id, "Second words");
+  const value = "QQZZ".repeat(10);
+  for (let at = 0; at < value.length; at += 1) {
+    database
+      .prepare(
+        `UPDATE thread_engine_journal SET payload = json_set(payload, '$.title', ?)
+         WHERE json_extract(payload, '$.type') = 'thread.renamed'`,
+      )
+      .run(`${"x".repeat(199 - at)} ${value} and more`);
+    const { journal } = createToolOutputRedactor([value]);
+    const reopened = harness(database, undefined, undefined, journal).engine;
+    expect(reopened.read(id).thread.title).toMatch(/^x+[^QZ]*$/u);
+    expect(reopened.list()[0]?.thread.title).toMatch(/^x+[^QZ]*$/u);
+  }
+});
+
+it("leaves no half of a character where a title is cut", () => {
+  const { engine } = harness();
+  const id = engine.create({ scope: "partition", title: `${"x".repeat(39)}🙂${"y".repeat(200)}` });
+  expect(engine.read(id).thread.title).toBe(`${"x".repeat(39)}…`);
+  expect(engine.rename(id, `${"x".repeat(199)}🙂`)).toBe("x".repeat(199));
 });
 
 it("gives a tool call and an approval that come without an id one of their own", async () => {

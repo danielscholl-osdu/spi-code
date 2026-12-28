@@ -20,8 +20,6 @@ import {
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import {
   accessModeOf,
-  createToolOutputRedactor,
-  journalOutputRedactor,
   ThreadEngine,
   type ToolOutputRedactor,
   type TurnRequest,
@@ -48,6 +46,7 @@ import {
 import { syncTemplateSender } from "../cards/sync-template-send.js";
 import { occupiedLanes } from "../cards/template-admission.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
+import { liveText, profiles, remember, rememberEnvironment } from "../exec/live-redactor.js";
 import { readSendCredential, type SendExec } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
@@ -125,8 +124,7 @@ export function copyFailure(error: string): string {
     return "git's sign-in can't read the repository";
   if (/Could not resolve host|Failed to connect|unable to access|timed out/iu.test(error))
     return "git could not reach the repository";
-  const said = error.split("\n").find((line) => line.trim()) ?? "git failed";
-  return journalOutputRedactor.text(said).trim().slice(0, 200);
+  return (liveText(error).trim().split("\n")[0]?.trim() || "git failed").slice(0, 200);
 }
 
 const reason = (error: unknown, fallback: string) =>
@@ -183,17 +181,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       queueCleanup.run(id, session?.session_id == null ? null : String(session.session_id));
       unlink.run(id);
     };
-    const secrets = new Set(
-      Object.entries(options.env)
-        .filter(([name]) =>
-          /^(?:COPILOT_GITHUB_TOKEN|GH_TOKEN|GITHUB_TOKEN|GITLAB_TOKEN|GLAB_TOKEN|GITLAB_ACCESS_TOKEN)$/iu.test(
-            name,
-          ),
-        )
-        .map(([, value]) => value)
-        .filter((value): value is string => Boolean(value)),
-    );
-    let profiles = createToolOutputRedactor(secrets);
+    rememberEnvironment(options.env);
     const modelRedactor: ToolOutputRedactor = {
       text: (value) => profiles.model.text(value),
       value: (value) => profiles.model.value(value),
@@ -212,11 +200,6 @@ export function openThreadHost(options: ThreadHostOptions) {
           return "Context chip withheld.";
         }
       },
-    };
-    const remember = (token: string) => {
-      if (secrets.has(token)) return;
-      secrets.add(token);
-      profiles = createToolOutputRedactor(secrets);
     };
     const cardExec: SendExec = {
       runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
@@ -1243,7 +1226,6 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       reconcileAll,
       dispatched: (facts: Facts, reads: SweepReads) => dispatchedTemplateForks(cards, facts, reads),
-      remember,
       chip: async (id: string) =>
         id.startsWith(FINDING_PREFIX)
           ? packFinding(engine, id, spiRedactor)

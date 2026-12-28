@@ -480,8 +480,11 @@ function assistantText(
   return { push: (delta) => take(delta, false), flush: () => take("", true) };
 }
 
-/** Build both profiles from the same exact, case-sensitive host-known values. */
-export function createToolOutputRedactor(knownSecrets: Iterable<string> = []): {
+/** Build both profiles from the same exact, case-sensitive host-known values. The journal also masks extraShapes. */
+export function createToolOutputRedactor(
+  knownSecrets: Iterable<string> = [],
+  extraShapes: readonly RegExp[] = [],
+): {
   journal: JournalOutputRedactor;
   model: ToolOutputRedactor;
   /** Masks the host-known values and no credential shapes. */
@@ -506,7 +509,7 @@ export function createToolOutputRedactor(knownSecrets: Iterable<string> = []): {
 
   function profile(journal: boolean): ToolOutputRedactor {
     const shapes = journal
-      ? [journalPrivateKey, journalConnection, gitHub, gitLab]
+      ? [journalPrivateKey, journalConnection, gitHub, gitLab, ...extraShapes]
       : [gitHub, gitLab];
 
     function redact(output: string, authorizationField = false): string {

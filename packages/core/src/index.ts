@@ -38,6 +38,7 @@ export * from "./model/filter.js";
 export * from "./model/history.js";
 export * from "./model/lanes.js";
 export * from "./model/lines.js";
+export { tokenShapes } from "./model/log-text.js";
 export * from "./model/next.js";
 export * from "./model/next-sync.js";
 export * from "./model/noise.js";

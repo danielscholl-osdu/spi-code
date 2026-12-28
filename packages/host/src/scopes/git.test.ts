@@ -2490,13 +2490,20 @@ committer A <a@example.invalid> 0 +0000
         mode: 0o755,
       });
       const git = new PrivilegedGit({ appData, capturedPath: wrappers, allowLocalRemotes: true });
-      for (const kind of credentialKinds)
-        for (const text of splitAt(500, kind, "fatal: ").filter((_, at) => at % 9 === 8)) {
-          await writeFile(said, `${text}\n`);
-          const failed = await git.head({ clone });
-          expect(failed).toMatchObject({ ok: false, error: expect.stringMatching(/^fatal: x/u) });
-          expect(showsCredential(failed)).toBe(false);
-        }
+      for (const [cut, start] of [
+        [500, "fatal: "],
+        [200, "remote: "],
+      ] as const)
+        for (const kind of credentialKinds)
+          for (const text of splitAt(cut, kind, start).filter((_, at) => at % 12 === 11)) {
+            await writeFile(said, `${text}\n`);
+            const failed = await git.head({ clone });
+            expect(failed).toMatchObject({
+              ok: false,
+              error: expect.stringMatching(new RegExp(`^${start}x`, "u")),
+            });
+            expect(showsCredential(failed)).toBe(false);
+          }
     },
   );
 

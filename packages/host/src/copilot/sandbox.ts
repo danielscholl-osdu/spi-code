@@ -20,7 +20,7 @@ import { basename, dirname, isAbsolute, join, relative, sep, win32 } from "node:
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 import type { CopilotClient, CopilotSession, SandboxConfig } from "@microsoft/copilot-sdk";
-import { journalOutputRedactor } from "@spi-code/threads";
+import { liveText } from "../exec/live-redactor.js";
 import { windowsConfinementEnabled } from "../scopes/windows-confinement.js";
 import {
   checkEarlierWindowsCompiles,
@@ -469,8 +469,7 @@ export async function sandboxHostRefusal(
     : (isRecord(reply) && reply.reason) || feature?.reason;
   const detail =
     typeof reason === "string"
-      ? journalOutputRedactor
-          .text(token ? reason.replaceAll(token, "[redacted]") : reason)
+      ? liveText(token ? reason.replaceAll(token, "[redacted]") : reason)
           .replace(/\b(?:gh[oprsu]_|github_pat_|glpat-)[\w-]+/gu, "[redacted]")
           .replace(/[\p{Cc}\p{Cf}]/gu, " ")
           .trim()

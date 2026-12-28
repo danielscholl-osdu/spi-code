@@ -22,6 +22,7 @@ import {
   type ManagedToolEnvironmentOptions,
 } from "../env/tool-environment.js";
 import { admitTool, leaveRunning, plainOutput } from "./gh-processes.js";
+import { liveText } from "./live-redactor.js";
 
 export interface HostExecLog {
   cmd: string;
@@ -67,7 +68,7 @@ export class HostExec implements Exec {
   constructor(private readonly options: HostExecOptions) {}
 
   async runText(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult<string>> {
-    return textResult(await this.run(cmd, args, opts), opts);
+    return textResult(await this.run(cmd, args, opts), opts, liveText);
   }
 
   async runJSON<T = unknown>(

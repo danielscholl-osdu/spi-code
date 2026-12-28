@@ -42,6 +42,7 @@ import { phaseEvidence } from "../cards/phase-evidence.js";
 import type { CardExecutor } from "../cards/store.js";
 import { CopilotRuntime, type ThreadCopilotSession } from "../copilot/runtime.js";
 import { sandboxToolList } from "../copilot/sandbox.js";
+import { remember } from "../exec/live-redactor.js";
 import { attachHostPort } from "../process/port.js";
 import { WatchRoutes, watchFleet } from "../process/routes.js";
 import { PrivilegedGit } from "../scopes/git.js";
@@ -2212,7 +2213,7 @@ it("lets an Asking turn read journal-redacted SPI evidence using each host-known
   } = recordedRuntime("spi-read");
   if (!session) throw new Error("Incomplete recording");
   const port = await connect(runtime, undefined, watch.savedSweep, env);
-  port.host.remember("fixture-signin-value");
+  remember("fixture-signin-value");
   const id = port.send({
     prompt: "Question",
     attachments: [{ name: "context:releases", content: '{"token":"fake-short"}' }],
@@ -4616,7 +4617,7 @@ it("refuses a send whose bytes would differ from the preview, and sends the fres
   };
   const threads = await listed();
 
-  port.host.remember(credential);
+  remember(credential);
   await expect(start()).resolves.toMatchObject(stale);
   expect(await listed()).toBe(threads);
   await expect(

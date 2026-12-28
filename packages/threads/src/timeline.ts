@@ -17,6 +17,10 @@ import type {
   TurnOutcome,
 } from "./types.js";
 
+/** Takes redacted text: a cut can split a value. Half of a character cut in two goes as well. */
+export const cutTitle = (title: string, max = 200) =>
+  title.slice(0, max).replace(/[\s\p{Cs}]+$/u, "");
+
 export class Timeline {
   readonly messages: TimelineMessage[] = [];
   private readonly turns: TimelineTurn[] = [];
@@ -43,7 +47,10 @@ export class Timeline {
   private readonly runningAgents = new Set<string>();
   private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
-  constructor(readonly created: EventOf<"thread.created">) {
+  constructor(
+    readonly created: EventOf<"thread.created">,
+    private readonly redact: (text: string) => string,
+  ) {
     this.title = created.thread.title;
     this.accessMode = created.thread.accessMode;
     this.request = created.thread.request;
@@ -59,6 +66,8 @@ export class Timeline {
   }
 
   summary(): ThreadSummary {
+    const title =
+      this.title && this.title.length > 200 ? cutTitle(this.redact(this.title)) : this.title;
     const waiting =
       [...this.cards.values()].some(({ card }) => card.state === "pending") ||
       this.active?.approvals.some(({ request, end }) => request.asked !== false && !end);
@@ -66,7 +75,7 @@ export class Timeline {
       id: this.created.threadId,
       thread: {
         ...this.created.thread,
-        ...(this.title === undefined ? {} : { title: this.title.slice(0, 200).trimEnd() }),
+        ...(title === undefined ? {} : { title }),
         ...(this.accessMode === undefined ? {} : { accessMode: this.accessMode }),
         landsIn: this.landsIn,
         ...(this.request === undefined ? {} : { request: this.request }),

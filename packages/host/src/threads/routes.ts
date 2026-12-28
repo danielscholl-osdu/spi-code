@@ -43,7 +43,6 @@ export class ThreadRoutes {
   private readonly subscriptions = new Map<string, () => void>();
   /** The attachment each chip id last previewed, which a send must still match byte for byte. */
   private readonly previews = new Map<string, Attachment>();
-  private readonly known = new Set<string>();
   private publishThreads: (() => void) | undefined;
   private readonly publishRollouts = new Map<string, () => void>();
   private rolloutLedger: RolloutLedger | undefined;
@@ -71,8 +70,6 @@ export class ThreadRoutes {
           this.refreshRollouts();
         },
       });
-      for (const token of this.known) this.host.remember(token);
-      this.known.clear();
     }
     return this.host;
   }
@@ -220,11 +217,6 @@ export class ThreadRoutes {
         ...(recorded === undefined ? {} : { recorded }),
       },
     });
-  }
-
-  remember(token: string) {
-    if (this.host) this.host.remember(token);
-    else this.known.add(token);
   }
 
   private readonly phaseAction: HostRoute = (request, send) => {

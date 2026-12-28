@@ -162,6 +162,31 @@ it.each(credentialKinds)("keeps no part of a %s where the receipt is cut", async
   }
 });
 
+it("decides a refusal on what GitHub said, not on the masked text", async () => {
+  const send = (stderr: string) =>
+    sendMergePr(
+      {
+        ...fixtureExec(),
+        async runText(_cmd, _args, opts) {
+          opts?.onOutput?.("stderr", stderr);
+          opts?.onExit?.();
+          return { ok: true, data: "", exitCode: 1 };
+        },
+      },
+      mergeArgv,
+      sendCredential,
+    );
+  const key = (between: string) =>
+    [`-----BEGIN ${"PRIVATE KEY"}-----`, "QZ".repeat(20), `-----END ${"PRIVATE KEY"}-----`].join(
+      between,
+    );
+  const split = await send(`GraphQL: HTTP 403: ${key("\n")} (mergePullRequest)\n`);
+  expect(split.receipt.output).toContain("GraphQL: HTTP 403: [redacted] (mergePullRequest)");
+  expect(split).not.toHaveProperty("refusal");
+  const whole = await send(`GraphQL: HTTP 403: ${key(" ")} (mergePullRequest)\n`);
+  expect(whole.refusal).toBe("GraphQL: HTTP 403: [redacted] (mergePullRequest)");
+});
+
 it("preserves the flag-off single-fork merge path for the same local diagnostic", async () => {
   world.saved = await validSweep();
   const { host, threadId, raise } = open();

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { ThreadJournal } from "./journal.js";
 import { type JournalOutputRedactor, journalOutputRedactor } from "./redaction.js";
-import { finishTurn, Timeline } from "./timeline.js";
+import { cutTitle, finishTurn, Timeline } from "./timeline.js";
 import type {
   AccessMode,
   CardEvent,
@@ -65,7 +65,7 @@ function firstTitle(text: string): string {
   const line = text.trim().split("\n")[0]?.trim() ?? "";
   if (line.length <= 72) return line;
   const cut = line.slice(0, 72);
-  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).trimEnd()}…`;
+  return `${cutTitle(cut, Math.max(cut.lastIndexOf(" "), 40))}…`;
 }
 
 /** One engine writes a database at a time. The caller owns the SQLite connection. */
@@ -521,7 +521,7 @@ export class ThreadEngine<Tool> {
 
   /** Redaction can lengthen a title, so the wire's 200 characters are counted after it. */
   private title(title: string): string {
-    return this.redactor.text(title).trim().slice(0, 200).trimEnd();
+    return cutTitle(this.redactor.text(title).trim());
   }
 
   /** The operator's choice for the thread's edits; it holds from the next one, in a running turn too. */
@@ -664,7 +664,7 @@ export class ThreadEngine<Tool> {
     if (event.type === "thread.created") {
       assert(!this.threads.has(event.threadId), "Thread already exists");
       assert(event.sequence === 1 && typeof event.thread?.scope === "string", "Invalid thread");
-      this.threads.set(event.threadId, new Timeline(event));
+      this.threads.set(event.threadId, new Timeline(event, this.redactor.text));
     } else if (event.type === "thread.deleted") {
       this.get(event.threadId).apply(event);
       this.threads.delete(event.threadId);

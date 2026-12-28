@@ -13,7 +13,7 @@ import {
   readMergePull,
   readTemplateMergeProof,
 } from "@spi-code/core";
-import { journalOutputRedactor } from "@spi-code/threads";
+import { liveText } from "../exec/live-redactor.js";
 import {
   neverStarted,
   readGithubSender,
@@ -185,7 +185,7 @@ export async function sendMergePr(
   now = Date.now,
 ) {
   let sendEndedAt: number | undefined;
-  let stderr = "";
+  let said = "";
   const result = await exec.runText("gh", argv, {
     env: { GH_FORCE_TTY: "true", GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
     credential,
@@ -196,35 +196,35 @@ export async function sendMergePr(
     },
     onOutput: (stream, chunk) => {
       if (stream !== "stderr") return;
-      stderr += chunk;
+      said += chunk;
     },
   });
   const exitCode = result.ok ? (result.exitCode ?? null) : null;
   if (exitCode !== null) sendEndedAt ??= now();
   // A clipped line must not acquire the beginning of a receipt or refusal.
-  const said = journalOutputRedactor.text(stderr);
+  const stderr = liveText(said).slice(-4001);
   const output =
-    said.length <= 4000
-      ? said
-      : said.at(-4001) === "\n"
-        ? said.slice(-4000)
-        : `…${said.slice(-3999)}`;
+    stderr.length <= 4000
+      ? stderr
+      : stderr.startsWith("\n")
+        ? stderr.slice(1)
+        : `…${stderr.slice(2)}`;
   const receipt: IntentReceipt = {
     exitCode,
     ...(sendEndedAt !== undefined ? { sendEndedAt } : {}),
     ...(output ? { output } : {}),
   };
-  const diagnostic = stripVTControlCharacters(output).trimEnd().split(/\r?\n/u).at(-1) ?? "";
+  const diagnostic = stripVTControlCharacters(said).trimEnd().split(/\r?\n/u).at(-1) ?? "";
   if (
     exitCode !== null &&
     exitCode !== 0 &&
     (REFUSED_STATUS.test(diagnostic) || HEAD_REFUSAL.test(diagnostic))
   )
-    return { receipt, refusal: journalOutputRedactor.text(diagnostic).slice(0, 300) };
+    return { receipt, refusal: liveText(diagnostic).slice(0, 300) };
   const unsent = neverStarted(result);
   if (unsent) return { receipt, localRefusal: unsent, unsent };
-  if (result.ok && !result.data.trim() && stderr.length <= 4000) {
-    const text = stripVTControlCharacters(stderr).trimEnd().replace(/\r\n/gu, "\n");
+  if (result.ok && !result.data.trim() && said.length <= 4000) {
+    const text = stripVTControlCharacters(said).trimEnd().replace(/\r\n/gu, "\n");
     const first = text.split("\n", 1)[0] ?? "";
     if (exitCode === 4 && AUTH_REQUIRED.test(text))
       return { receipt, localRefusal: "gh is not signed in" };

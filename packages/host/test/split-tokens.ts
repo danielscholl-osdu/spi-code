@@ -1,10 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { remember } from "../src/exec/live-redactor.js";
+
 const value = "QZ".repeat(20);
+/** Has no shape of its own: it is masked only because the host was told of it. */
+export const knownValue = "QQZZ".repeat(10);
+remember(knownValue);
 
 /** Made-up credentials, joined here so the source holds none. */
-const credentials = {
+export const credentials = {
   github: ["gh", "p_", value].join(""),
   gitlab: ["gl", "pat-", value].join(""),
   signature: ["sig", value].join("="),
@@ -14,6 +19,13 @@ const credentials = {
   "private key": [`-----BEGIN ${"PRIVATE KEY"}-----`, value, `-----END ${"PRIVATE KEY"}-----`].join(
     String.raw`\n`,
   ),
+  "runner token": ["gl", "rt-", value].join(""),
+  JWT: ["eyJ", value, ".", value].join(""),
+  "AWS key": ["AK", "IA", value.slice(0, 16)].join(""),
+  "URL sign-in": ["https://", value, "@example.invalid"].join(""),
+  "client key data": ["client-key-data", value].join(": "),
+  "functions key": ["x-functions-key", value].join(": "),
+  "value the host knows": knownValue,
 };
 export type CredentialKind = keyof typeof credentials;
 export const credentialKinds = Object.keys(credentials) as CredentialKind[];

@@ -117,8 +117,23 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   if (flat.length <= max) return flat;
-  const safe = redactReason(flat);
+  const safe = redactReason(text);
   return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
+}
+
+/** A title's first words; a password can hold spaces, so a cut between words splits one too. */
+export function clipWords(text: string): string {
+  const words = text.split(/\s+/);
+  return words.length > 12 ? `${redactReason(text).split(" ").slice(0, 11).join(" ")}…` : words.join(" ");
+}
+
+/** A parser's own message can quote a token from the text, so it goes no further. */
+export function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("invalid JSON: output could not be parsed");
+  }
 }
 
 // Runs `fn` over `items` with at most `limit` in flight, keeping input order.
