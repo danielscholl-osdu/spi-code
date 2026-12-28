@@ -7,9 +7,6 @@ import { posix } from "node:path";
 const gatedFiles = new Set([
   "agents.md",
   "design/spi-code-prd.md",
-  "design/spi-code-service-home.html",
-  "design/spi-code-visual-design.html",
-  "design/spi-code-window-layout.html",
   "docs/release-notes-limits.md",
   "docs/sdlc.md",
 ]);

@@ -134,7 +134,7 @@ export async function captureTodayTabs(
     join(output, "today-tabs.html"),
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>Today tabs</title>
 <style>body{font:14px system-ui;margin:24px}figure{margin:24px 0}img{max-width:100%;border:1px solid #888}</style>
-<h1>Today tabs</h1><p>The 16 Nov sweep's six tabs, each reached by its tab from Overview, at 1440 and at a 752 px window (the 520 px centre), light. Compare with design/spi-code-today-tabs.md, and Security with design/spi-code-security.md.</p>
+<h1>Today tabs</h1><p>The 16 Nov sweep's six tabs, each reached by its tab from Overview, at 1440 and at a 752 px window (the 520 px centre), light. Compare with design/spi-code-today.md, and Security with design/spi-code-security.md.</p>
 ${figures.join("\n")}`,
   );
   return files;

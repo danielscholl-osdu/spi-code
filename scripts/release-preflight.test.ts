@@ -368,8 +368,6 @@ describe("Packaged smoke classification", () => {
     "docs/release-notes-limits.md",
     "docs/notes/check.mjs",
     "design/spi-code-prd.md",
-    "design/spi-code-visual-design.html",
-    "design/spi-code-window-layout.html",
     "docs/sdlc.md",
   ])("runs full smoke when a docs commit also changes %s", (path) => {
     const repo = history();

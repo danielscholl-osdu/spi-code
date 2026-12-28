@@ -198,7 +198,7 @@ const DESIGN = {
   open: "Today, Yours: a row's What or Where opens its card; no row opens in place",
 } as const;
 
-/** The spi-code-service-home.md rulings a reviewer checks this capture against. */
+/** The design/spi-code-today.md rules a reviewer checks this capture against. */
 export function morningSections(
   morning: Morning,
   open: boolean,

@@ -265,7 +265,7 @@ export async function captureAbout(
   }
   writeFileSync(
     join(output, "about.html"),
-    `<!doctype html><meta charset="utf-8"><title>About and the update band</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}img{max-width:100%}</style><h1>Settings → About and the update band</h1><p>Compare with design.html#settings-about, #update-band and #restart-to-update.</p>${figures.join("")}`,
+    `<!doctype html><meta charset="utf-8"><title>About and the update band</title><style>body{font:14px system-ui;padding:24px}figure{margin:24px 0}figcaption{margin-bottom:8px}img{max-width:100%}</style><h1>Settings → About and the update band</h1><p>Compare with design/spi-code-settings.md, About, and design/spi-code-window.md, the notice slot.</p>${figures.join("")}`,
   );
   return files;
 }

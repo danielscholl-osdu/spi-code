@@ -1024,8 +1024,8 @@ export async function packageDesktop(platform = process.platform) {
           `--smoke-views-${morning}-fixture`,
           join(root, `fixtures/watch/generated/snapshot-${morning}.json`),
         ]),
-        "--smoke-views-design",
-        join(root, "design/spi-code-window-layout.html"),
+        "--smoke-views-root",
+        root,
       ],
       { ...env, SPI_CODE_RUNTIME_REPORT: runtimeReportPath },
     );

@@ -11,7 +11,7 @@ import {
 } from "@spi-code/contracts";
 import { clockTime, timeUnit } from "../../time.js";
 
-/** Appendix C: each area in the words an operator reads. */
+/** Each sweep area in the words an operator reads. */
 export const AREA_NAMES: Readonly<Record<AreaName, string>> = {
   fleet: "Fleet membership",
   github: "GitHub issues and PRs",
@@ -313,7 +313,7 @@ export function bySource(
 }
 
 /**
- * Every source a sweep draws from, once each: the eleven areas in appendix C order (an area the
+ * Every source a sweep draws from, once each: the eleven areas in order (an area the
  * snapshot omits reads as not read yet, and an item read worse than its area wins), then each
  * collector outside the areas.
  */
@@ -376,7 +376,7 @@ const isArea = (source: string) => (AREAS as readonly string[]).includes(source)
 
 /**
  * The sweep Evidence's state sentence and the worst tone across the sweep's sources. The counts
- * are of the appendix C areas; a source outside them that is not fresh is named on its own. When
+ * are of the eleven areas; a source outside them that is not fresh is named on its own. When
  * and next are the header's and the top row's to say.
  */
 export function sweepLine({ sources }: { sources: readonly Envelope[] }): {

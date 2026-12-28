@@ -17,7 +17,7 @@ const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, im
 
 const raw1116 = readFileSync(fixture("upstream-1116.json"), "utf8");
 
-/** The live sweep behind design/spi-code-today-and-places.html: Mon 16 Nov 19:06 Chicago. */
+/** A recorded live sweep: Mon 16 Nov 19:06 Chicago. */
 export function sweep1116Facts(): Facts {
   return withProgramReads({ ...emptyFacts(), ...JSON.parse(raw1116) });
 }

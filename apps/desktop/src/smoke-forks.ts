@@ -307,7 +307,7 @@ export async function captureForks(
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>Today Forks</title>
 <style>body{font:14px system-ui;margin:24px}figure{margin:24px 0}img{max-width:100%}</style>
 <h1>Today Forks</h1><p>16 Nov sweep at 1440 × 800, with Today stitched as its pane scrolls, and at 900 × 800 scrolled right.
-Compare the table with the Forks tab in <a href="service-design.html">draft 9</a>.</p>
+Compare the table with the Forks tab in design/spi-code-today.md.</p>
 ${figures.join("\n")}`,
   );
 }

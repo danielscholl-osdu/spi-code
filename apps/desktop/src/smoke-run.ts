@@ -74,20 +74,20 @@ export async function runSmoke(
     import("./smoke-mornings.js"),
   ]);
   const fixtureFlag = process.argv.indexOf("--smoke-views-fixture");
-  const designFlag = process.argv.indexOf("--smoke-views-design");
+  const rootFlag = process.argv.indexOf("--smoke-views-root");
   const fixturePath =
     fixtureFlag >= 0
       ? process.argv[fixtureFlag + 1]
       : fileURLToPath(new URL("../../../fixtures/watch/snapshot-1106.json", import.meta.url));
-  const designPath =
-    designFlag >= 0
-      ? process.argv[designFlag + 1]
-      : fileURLToPath(new URL("../../../design/spi-code-window-layout.html", import.meta.url));
+  const rootPath =
+    rootFlag >= 0
+      ? process.argv[rootFlag + 1]
+      : fileURLToPath(new URL("../../../", import.meta.url));
   assert(
     fixturePath && !fixturePath.startsWith("--"),
     "Smoke views require the Nov 6 fixture path",
   );
-  assert(designPath && !designPath.startsWith("--"), "Smoke views require the window design path");
+  assert(rootPath && !rootPath.startsWith("--"), "Smoke views require the repository root");
   const morningPaths = Object.fromEntries(
     MORNINGS.map((morning) => {
       const flag = process.argv.indexOf(`--smoke-views-${morning}-fixture`);
@@ -108,7 +108,7 @@ export async function runSmoke(
     window,
     reportPath,
     fixturePath,
-    designPath,
+    rootPath,
     morningPaths,
     section,
   );

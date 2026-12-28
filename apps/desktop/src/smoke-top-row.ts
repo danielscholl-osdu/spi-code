@@ -130,7 +130,7 @@ export async function captureTopRowPins(
   if (captured)
     writeFileSync(
       join(output, `top-row-pins-${width}-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Top-row pin control</title><style>body{font:14px system-ui;padding:24px}figure{margin:16px 0}img{max-width:100%;border:1px solid #888}</style><h1>Top-row pin control / ${width} px / ${appearance}</h1><p>Design: epic spicode-1l9, PS-11 and PS-17; design/spi-code-today-tabs.md decision 17 (Upstream has no pin) and 26 (New thread sits in the tab row, not the top row). ${PINNED} pinned (filled) and partition unpinned (hollow); the pin control ends the row.</p>${figures.join("")}`,
+      `<!doctype html><meta charset="utf-8"><title>Top-row pin control</title><style>body{font:14px system-ui;padding:24px}figure{margin:16px 0}img{max-width:100%;border:1px solid #888}</style><h1>Top-row pin control / ${width} px / ${appearance}</h1><p>Design: PS-11 and PS-17; design/spi-code-today.md (Upstream has no pin, and New thread sits in the tab row, not the top row). ${PINNED} pinned (filled) and partition unpinned (hollow); the pin control ends the row.</p>${figures.join("")}`,
     );
 }
 

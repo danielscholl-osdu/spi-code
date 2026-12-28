@@ -88,7 +88,7 @@ const PROBE_CASES = [
   ["design/tool.mjs", false, "export const answer = 1;\n"],
   ["design/run.sh", false, "#!/usr/bin/env bash\nexit 0\n"],
   ["design/x.test.ts", false, "export {};\n"],
-  ["design/spi-code-service-home.html", false],
+  ["design/spi-code-prd.md", false],
 ] as const;
 
 // Each extension isDocs takes, in and out of the files it gates.
@@ -98,7 +98,6 @@ const DELETED_DOCS = [
   "design/spi-code-today.md",
   "design/spi-code-prd.md",
   "design/spi-code-today.html",
-  "design/spi-code-service-home.html",
   "design/spi-code-design.pdf",
   "design/mock/card.png",
   "design/mock/card.svg",
@@ -328,11 +327,5 @@ it("gates every docs or design input read by workspace code and scripts", () => 
       addInput(parts.slice(start).join("/"));
     }
   }
-  const smokeViews = readFileSync(join(root, "apps/desktop/src/smoke-views.ts"), "utf8");
-  const siblingInputs = [
-    ...smokeViews.matchAll(/readFileSync\(join\(dirname\(designPath\), "([^"]+)"\)\)/gu),
-  ];
-  expect(siblingInputs.length).toBeGreaterThan(0);
-  for (const [, name] of siblingInputs) inputs.add(`design/${name}`);
   expect([...inputs].filter(isDocs).sort()).toEqual([]);
 });
