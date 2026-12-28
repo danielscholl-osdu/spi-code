@@ -43,19 +43,21 @@ import rolloutCapture from "../../core/test/fixtures/rollout-fork-missing-marker
   type: "json",
 };
 import { fakeForge, type Reply } from "../src/cards/fixtures/fake-forge.mjs";
-import { replyTo } from "../src/cards/fixtures/merge-pr-gh.mjs";
+import { replyTo, rightSignin } from "../src/cards/fixtures/merge-pr-gh.mjs";
 import { type PhaseEvidence, phaseEvidence } from "../src/cards/phase-evidence.js";
 import { PhaseRunner } from "../src/cards/phase-runner.js";
 import { PhaseStore } from "../src/cards/phase-store.js";
 import { CardStore } from "../src/cards/store.js";
 import { readSyncMode } from "../src/cards/sync-template-bindings.js";
 import { HostExec } from "../src/exec/host-exec.js";
+import type { SendExec } from "../src/exec/send-credential.js";
 import { ScopeRegistry } from "../src/scopes/registry.js";
 import { migrate } from "../src/store/migrations.js";
 import { openStore } from "../src/store/open.js";
 import type { SavedSweep } from "../src/threads/context/sweep.js";
 import { openThreadHost } from "../src/threads/wiring.js";
 import { mergePrTool } from "../src/tools/merge-pr.js";
+import { sendCredential, sendToken, withSendCredential } from "./send-credential.js";
 import { recordedInput, recordedRoot } from "./watch/snapshot-fixture.js";
 import { syncTemplateFixture } from "./watch/sync-template-fixture.js";
 
@@ -68,6 +70,7 @@ export const services = [
 ];
 export const account = { id: 26447046, login: "maintainer" };
 export const other = "f".repeat(40);
+export const tokenRead = "auth token --hostname github.com";
 export const mergeSha = "e".repeat(40);
 export const checkName = "Validation Summary";
 const branch = "main";
@@ -343,7 +346,11 @@ export function useMergeFixture({ spawnReads = false } = {}) {
     commandIndex = 0;
     mkdirSync(path);
     mkdirSync(world.forge);
-    world.replies = { user: { json: account }, [sendKey]: { stderr: `${ack}\n` } };
+    world.replies = {
+      user: { json: account },
+      [tokenRead]: { stdout: `${sendToken}\n` },
+      [sendKey]: { stderr: `${ack}\n` },
+    };
     const templateRepo = need(captured.github.data?.repos[TEMPLATE_REPO]);
     world.replies.r_template = {
       json: {
@@ -409,7 +416,14 @@ const log = () => join(world.directory, "gh.log");
 export function writeConfig(waitAtSend = false, file = world.configPath) {
   writeFileSync(
     file,
-    JSON.stringify({ cwd: world.forge, log: log(), replies: world.replies, forbidden, waitAtSend }),
+    JSON.stringify({
+      cwd: world.forge,
+      log: log(),
+      replies: world.replies,
+      forbidden,
+      token: sendToken,
+      waitAtSend,
+    }),
   );
 }
 export function commands() {
@@ -441,9 +455,8 @@ export function fixtureExec(): Exec {
     replyTo: (args) => replyTo(args, world),
     answered(args, opts) {
       expect(opts.cwd ?? world.forge).toBe(world.forge);
-      expect(
-        Object.keys(opts.env ?? {}).filter((key) => forbidden.includes(key.toUpperCase())),
-      ).toEqual([]);
+      const env = { ...opts.env, ...opts.credential?.env() };
+      expect(rightSignin(args, env, { forbidden, token: sendToken })).toBe(true);
       appendFileSync(log(), `${JSON.stringify(args)}\n`);
     },
     spawned: (args, opts) => host.runText(...real(args, opts)),
@@ -785,7 +798,7 @@ export function mergeSimulation(
       otherCommit: false,
       failedSend: undefined as "open" | "closed" | "refused" | undefined,
       refusalDiagnostic: undefined as string | undefined,
-      refusalExit: 1,
+      refusalExit: 1 as number | null,
     };
   });
   from?.merges.forEach((merge, i) => {
@@ -1085,7 +1098,7 @@ export function mergeSimulation(
     };
     return latest;
   }
-  const exec: Exec = {
+  const exec: SendExec = withSendCredential({
     async runText(cmd, args, opts) {
       expect(cmd).toBe("gh");
       elapsed();
@@ -1139,7 +1152,10 @@ export function mergeSimulation(
           expect(t).toBeGreaterThanOrEqual(runsEnd + 2 * 60_000);
           expect(delayed).toBeUndefined();
         }
+        expect(opts?.credential).toBe(sendCredential);
         if (row.failedSend) {
+          if (row.refusalExit === null)
+            return { ok: false, error: "Command aborted.", code: null, notStarted: true };
           if (row.failedSend === "refused")
             opts?.onOutput?.(
               "stderr",
@@ -1157,7 +1173,10 @@ export function mergeSimulation(
         onSend?.(service);
         return ok("");
       }
-      if (path === "user") return ok(account);
+      if (path === "user") {
+        expect(opts?.credential).toBe(sendCredential);
+        return ok(account);
+      }
       if (path?.includes("/runs?status=success")) {
         const runs = history.map((time, i) => ({
           ...time,
@@ -1330,7 +1349,7 @@ export function mergeSimulation(
       const result = await exec.runText(cmd, args, opts);
       return result.ok ? { ...result, data: JSON.parse(result.data) as T } : result;
     },
-  };
+  } satisfies Exec);
   const runnerFor = () =>
     new PhaseRunner(
       phases,

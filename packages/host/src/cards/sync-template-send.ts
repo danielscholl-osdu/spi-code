@@ -5,12 +5,17 @@ import type { Card } from "@spi-code/contracts";
 import {
   type Exec,
   githubUrl,
-  readDispatchAccount,
   readTemplateActiveRuns,
   redact,
   SYNC_TEMPLATE_WORKFLOW,
   templateDispatchRunId,
 } from "@spi-code/core";
+import {
+  neverStarted,
+  readGithubSender,
+  type SendCredential,
+  type SendExec,
+} from "../exec/send-credential.js";
 import { ghScopeFix, ghStatus, missingGhScopes } from "../setup/status.js";
 import { readSyncTemplateRef } from "../tools/sync-template.js";
 import type { CardExecutor, IntentWriter } from "./store.js";
@@ -32,13 +37,13 @@ const POSITIVE_REFUSAL =
 export const SEND_TIMEOUT_MS = 30_000;
 
 interface Options extends AdmissionOptions {
-  exec: Exec;
+  exec: SendExec;
   reconcile: (id: string) => void;
 }
 
 export async function bindSyncTemplate(
   card: Pick<Card, "target" | "bindings">,
-  exec: Exec,
+  exec: SendExec,
   phase = false,
 ): Promise<TemplateWriteBinding> {
   const bindings = new Map(card.bindings.map(({ name, value }) => [name, value]));
@@ -63,8 +68,8 @@ export async function bindSyncTemplate(
       ? fail(reason)
       : unread(reason);
   }
-  const accountId = await readDispatchAccount(exec).catch(() => undefined);
-  if (!accountId) return unread("GitHub account id not read");
+  const sender = await readGithubSender(exec);
+  if ("unread" in sender) return unread(sender.unread);
 
   if (!phase) {
     const observedMain = await readTemplateMain(exec);
@@ -95,8 +100,9 @@ export async function bindSyncTemplate(
       bindings: phase
         ? [...card.bindings, { name: "workflowRef", value: observedRef }]
         : card.bindings,
-      accountId,
+      accountId: sender.accountId,
     },
+    credential: sender.credential,
     borrow: "borrows",
   };
 }
@@ -114,17 +120,21 @@ export async function dispatchSyncTemplate(
   exec: Exec,
   argv: string[],
   repo: string,
+  credential: SendCredential,
   now?: () => number,
 ) {
   try {
     const output = { stdout: "", stderr: "" };
     const result = await exec.runText("gh", argv, {
+      credential,
       acceptNonZeroExit: true,
       timeoutMs: SEND_TIMEOUT_MS,
       onOutput: (stream, chunk) => {
         output[stream] += chunk;
       },
     });
+    const unsent = neverStarted(result);
+    if (unsent) return { kind: "refused" as const, reason: unsent };
     const exitCode = result.ok ? (result.exitCode ?? null) : null;
     const urls = result.ok ? receiptUrls(result.data, repo) : [];
     const runUrl = exitCode === 0 && urls.length === 1 ? urls[0] : undefined;
@@ -160,10 +170,15 @@ export async function dispatchSyncTemplate(
   }
 }
 
-async function send(exec: Exec, argv: string[], repo: string, writes: IntentWriter) {
+async function send(
+  exec: Exec,
+  { argv, credential }: { argv: string[]; credential: SendCredential },
+  repo: string,
+  writes: IntentWriter,
+) {
   try {
     writes.executing();
-    const result = await dispatchSyncTemplate(exec, argv, repo, Date.now);
+    const result = await dispatchSyncTemplate(exec, argv, repo, credential, Date.now);
     if (result.kind === "refused")
       writes.close({ state: "not applied", outcome: { reason: result.reason } }, result.receipt);
     else {
@@ -177,11 +192,11 @@ async function send(exec: Exec, argv: string[], repo: string, writes: IntentWrit
 
 export function syncTemplateSender(options: Options): CardExecutor {
   return async (card, writes) => {
-    const intent = await admitTemplateWrite(options, card, writes, (signal) =>
+    const admitted = await admitTemplateWrite(options, card, writes, (signal) =>
       bindSyncTemplate(card, bindingExec(options.exec, signal)),
     );
-    if (!intent) return;
-    await send(options.exec, intent.argv, card.target.repo, writes);
+    if (!admitted) return;
+    await send(options.exec, admitted, card.target.repo, writes);
     options.reconcile(card.id);
   };
 }

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Exec, ExecResult } from "@spi-code/core";
+import { type Exec, type ExecResult, readDispatchAccount } from "@spi-code/core";
 
 const GITHUB = "github.com";
 // Git runs this through its own shell on every platform, so nothing but Git's environment holds the token.
@@ -44,18 +44,43 @@ export class SendCredential {
   }
 }
 
+/** The forge tools, and the sign-in a send carries. */
+export interface SendExec extends Exec {
+  sendCredential(host: string, signal?: AbortSignal): Promise<ExecResult<SendCredential>>;
+}
+
+/** The account comes from the token the send carries, so a switch of accounts cannot part them. */
+export async function readGithubSender(exec: SendExec) {
+  const read = await exec.sendCredential(GITHUB).catch(() => undefined);
+  if (!read?.ok) return { unread: "GitHub token not read" };
+  const credential = read.data;
+  const accountId = await readDispatchAccount({
+    ...exec,
+    runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, { ...opts, credential }),
+  }).catch(() => undefined);
+  return accountId ? { credential, accountId } : { unread: "GitHub account id not read" };
+}
+
+/** Why a send that never ran did not start, or undefined for one that ran. */
+export function neverStarted(result: ExecResult<string>): string | undefined {
+  if (result.ok || !result.notStarted) return;
+  return result.error === "spawn gh ENOENT" ? "gh executable not found" : "stopped before sending";
+}
+
 /** Reads the stored sign-in of gh or glab, which renews it when it is due and is left to finish. */
 export async function readSendCredential(
   exec: Pick<Exec, "runText">,
   host: string,
   cwd: string,
   remember: (secret: string) => void,
+  signal?: AbortSignal,
 ): Promise<ExecResult<SendCredential>> {
   const github = host === GITHUB;
+  const opts = { cwd, ...(signal ? { signal } : {}) };
   const read = github
-    ? await exec.runText("gh", ["auth", "token", "--hostname", host], { cwd })
+    ? await exec.runText("gh", ["auth", "token", "--hostname", host], opts)
     : await exec.runText("glab", ["auth", "git-credential", "get"], {
-        cwd,
+        ...opts,
         stdin: `protocol=https\nhost=${host}\n\n`,
       });
   if (!read.ok) return read;

@@ -21,6 +21,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PhaseIntent } from "@spi-code/contracts";
 import { type Exec, type ExecOptions, Gh, Glab } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { sendCredential } from "../../test/send-credential.js";
 import { observePhaseMerge } from "../cards/merge-pr-reconcile.js";
 import { sendMergePr } from "../cards/merge-pr-send.js";
 import { ghAuthToken } from "../env/shell-environment.js";
@@ -192,7 +193,11 @@ it("keeps the line gh prints for a merge, which it prints only to a terminal", a
   const exec = await coloured({
     ANSWER: JSON.stringify({ data: { repository: { nameWithOwner: "org/repo", pullRequest } } }),
   });
-  const { receipt } = await sendMergePr(exec, ["pr", "merge", "7", "--repo", "org/repo"]);
+  const { receipt } = await sendMergePr(
+    exec,
+    ["pr", "merge", "7", "--repo", "org/repo"],
+    sendCredential,
+  );
   const target = { repo: "org/repo", number: 7, headSha, baseSha: headSha };
   expect(
     await observePhaseMerge(exec, { accountId: "1", intentAt: 0, receipt } as PhaseIntent, target),
@@ -357,8 +362,6 @@ it("lets all 17 calls given up together store", async () => {
 
 it.each([
   ["gh", "auth", "login", "--web"],
-  ["gh", "pr", "merge", "1"],
-  ["gh", "workflow", "run", "x.yml"],
   ["glab", "auth", "login", "--stdin"],
   ["glab", "mr", "create", "--draft"],
 ])("still ends %s %s %s, and reports it as one quit may end", async (tool, ...args) => {
@@ -393,11 +396,14 @@ it.each([
   expect(await forge.reach("stored")).toEqual([pid]);
 });
 
-it("ends gh pr create only when it carries its own sign-in", async () => {
+it.each([
+  ["pr", "create", "--draft"],
+  ["pr", "merge", "1"],
+  ["workflow", "run", "x.yml"],
+])("ends gh %s %s only when it carries its own sign-in", async (...args) => {
   const token = "made-up-access-token";
   const carrying = await refreshing();
   const controller = new AbortController();
-  const args = ["pr", "create", "--draft"];
   const credential = new SendCredential("github.com", "x-access-token", token);
   const env = { GH_TOKEN: "made-up-other-token", GH_HOST: "other.invalid" };
   const send = carrying.read({ signal: controller.signal, credential, env }, args);

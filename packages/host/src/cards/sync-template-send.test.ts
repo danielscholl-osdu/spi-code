@@ -35,8 +35,10 @@ import {
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { killSent } from "../../test/kill-sent.js";
+import { sendToken } from "../../test/send-credential.js";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { HostExec } from "../exec/host-exec.js";
+import { readSendCredential, type SendExec } from "../exec/send-credential.js";
 import { type HostOptions, startHost } from "../host.js";
 import type { HostConnection } from "../process/connections.js";
 import { WatchRoutes, watchFleet } from "../process/routes.js";
@@ -196,6 +198,7 @@ let replies: Record<string, Reply>;
 let dispatch: Record<string, Reply>;
 let lanes: () => AdmissionLanes;
 let dispose: (() => Promise<void>) | undefined;
+const execLog: unknown[] = [];
 let beforeCommand: ((args: string[]) => void | Promise<void>) | undefined;
 let sendTimeout: number | undefined;
 let statusTimeout: number | undefined;
@@ -213,6 +216,7 @@ beforeEach(() => {
   writeFileSync(log, "");
   replies = {
     "auth status --hostname github.com": { stderr: ready },
+    [tokenRead]: { stdout: `${sendToken}\n` },
     user: { json: { id: accountId } },
     [`${templatePath}/commits/main`]: { json: { ...captured.main, sha: main } },
     [`${templatePath}/compare/${older}...${main}`]: { json: captured.compare },
@@ -233,6 +237,7 @@ beforeEach(() => {
   );
   lanes = () => ({ load: { cap: 2, inflight: [] } });
   beforeCommand = undefined;
+  execLog.length = 0;
   sendTimeout = undefined;
   statusTimeout = undefined;
   graphqlTimeout = undefined;
@@ -242,7 +247,7 @@ beforeEach(() => {
 function writeConfig(checkpoint?: string) {
   writeFileSync(
     configFile,
-    JSON.stringify({ cwd: forge, log, replies, dispatch, forbidden, checkpoint }),
+    JSON.stringify({ cwd: forge, log, replies, dispatch, forbidden, token: sendToken, checkpoint }),
   );
 }
 
@@ -254,14 +259,16 @@ function calls(): Array<{ argv: string[]; cwd: string }> {
     .map((line) => JSON.parse(line));
 }
 
+const tokenRead = "auth token --hostname github.com";
 const sends = () => calls().filter(({ argv }) => argv[0] === "workflow");
 
 const hostRunJSON = HostExec.prototype.runJSON;
 const gh = fileURLToPath(new URL("./fixtures/sync-template-gh.mjs", import.meta.url));
 
-function fakeExec(): Exec {
+function fakeExec(): SendExec {
   const host = new HostExec({
     appData: directory,
+    log: (entry) => execLog.push(entry),
     capturedPath: bin,
     installer: { binDir: async () => bin },
     env: {
@@ -289,15 +296,17 @@ function fakeExec(): Exec {
       ...(args[3] === "graphql" && graphqlTimeout ? { timeoutMs: graphqlTimeout } : {}),
     };
   };
-  return {
+  const exec: SendExec = {
     runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
       runJSON<T>(process.execPath, [gh, configFile, ...args], await command(cmd, args, opts)),
     runText: async (cmd, args, opts) =>
       host.runText(process.execPath, [gh, configFile, ...args], await command(cmd, args, opts)),
+    sendCredential: (host, signal) => readSendCredential(exec, host, forge, () => {}, signal),
   };
+  return exec;
 }
 
-function open() {
+function open(bindingTimeoutMs = 60_000) {
   const db = openStore(database);
   const engine = new ThreadEngine(db, {
     runtime: { run: async () => {} },
@@ -311,6 +320,7 @@ function open() {
   const send = syncTemplateSender({
     cards,
     exec,
+    bindingTimeoutMs,
     lanes: () => lanes(),
     reconcile,
     signal: new AbortController().signal,
@@ -642,6 +652,13 @@ const bindingCases: Array<[string, () => void, string | RegExp]> = [
     },
     "GitHub account id not read",
   ],
+  [
+    "GitHub token not read",
+    () => {
+      replies[tokenRead] = { exit: 1, stderr: "no oauth token found for github.com" };
+    },
+    /^GitHub token not read$/u,
+  ],
 ];
 
 it.each(bindingCases)(
@@ -670,6 +687,61 @@ it.each(bindingCases)(
     expect(sends()).toEqual([]);
   },
 );
+
+it("starts nothing when the time is up before the token is read", async () => {
+  const host = open(1_500);
+  replies[tokenRead] = { wait: 60_000 };
+  expect(await host.offer().approve()).toMatchObject({
+    state: "waiting",
+    outcome: { reason: "binding reads timed out" },
+  });
+  expect(calls().at(-1)?.argv.join(" ")).toBe(tokenRead);
+  expect(host.cards.listIntents()).toEqual([]);
+  expect(sends()).toEqual([]);
+});
+
+it("sends as the account it admitted when the stored sign-in changes before the send", async () => {
+  const host = open();
+  beforeCommand = (args) => {
+    if (!args.includes("user")) return;
+    replies[tokenRead] = { stdout: "made-up-other-token\n" };
+  };
+  expect(await host.offer().approve()).toMatchObject({ state: "executing" });
+  expect(host.cards.listIntents()).toMatchObject([
+    { intent: { accountId: String(accountId), receipt: { exitCode: 0, runUrl } } },
+  ]);
+  expect(sends()).toHaveLength(1);
+});
+
+it.each([
+  ["spawn gh ENOENT", "gh executable not found"],
+  ["spawn gh EMFILE", "stopped before sending"],
+])("refuses a dispatch that never started: %s", async (error, reason) => {
+  const host = open();
+  const run = host.exec.runText;
+  host.exec.runText = async (cmd, args, opts) =>
+    args[0] === "workflow"
+      ? { ok: false, error, code: null, notStarted: true }
+      : run(cmd, args, opts);
+  expect(await host.offer().approve()).toMatchObject({ state: "not applied", outcome: { reason } });
+  expect(host.cards.listIntents()).toMatchObject([{ closedAs: "not applied", charged: false }]);
+  expect(host.cards.laneCharges()).toEqual([]);
+});
+
+it("keeps the token it sends with out of the store, the command line and the log", async () => {
+  const host = open();
+  const reply = dispatch[argvFor(repo).join(" ")];
+  dispatch[argvFor(repo).join(" ")] = {
+    stdout: `${sendToken}\n${reply?.stdout}`,
+    stderr: `token ${sendToken}\n`,
+  };
+  expect(await host.offer().approve()).toMatchObject({ state: "executing" });
+  expect(host.cards.listIntents()[0]?.intent.receipt?.output).toContain("<redacted>");
+  const stored = [database, `${database}-wal`].filter(existsSync).map((path) => readFileSync(path));
+  for (const bytes of [...stored, readFileSync(log)]) expect(bytes.includes(sendToken)).toBe(false);
+  expect(JSON.stringify(execLog)).not.toContain(sendToken);
+  expect(execLog.length).toBeGreaterThan(0);
+});
 
 it.each(["complete", "missing the upstream head file"] as const)(
   "dispatches after rechecking entitlements when the PR read is %s",
@@ -1205,11 +1277,10 @@ it("sends no dispatch once the host is stopping, however late the stop comes", a
   await stopping;
   expect(sends()).toEqual([]);
   expect(result).toMatchObject({
-    card: { state: "unknown", outcome: { reason: "dispatch acceptance not confirmed" } },
+    card: { state: "not applied", outcome: { reason: "stopped before sending" } },
   });
-  expect(host.cards.listIntents()).toMatchObject([
-    { closedAs: null, charged: true, intent: { receipt: { exitCode: null } } },
-  ]);
+  expect(host.cards.listIntents()).toMatchObject([{ closedAs: "not applied", charged: false }]);
+  expect(host.cards.laneCharges()).toEqual([]);
 });
 
 it("omits an acknowledged dispatch after its lane charge is released", async () => {

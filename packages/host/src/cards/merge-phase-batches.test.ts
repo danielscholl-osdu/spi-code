@@ -644,6 +644,7 @@ it("raises a later failed attempt of the same main run after Hold", async () => 
 });
 
 it.each([
+  [null, "", "stopped before sending"],
   [4, noGhAuth, "not signed in"],
   [1, `unknown flag: --match-head-commit\n${ghUsage}`, "unknown flag: --match-head-commit"],
   [

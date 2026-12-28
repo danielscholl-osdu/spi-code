@@ -3,15 +3,16 @@
 
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { rightSignin } from "./merge-pr-gh.mjs";
 
 const [file, ...argv] = process.argv.slice(2);
-const { cwd, log, replies, dispatch, forbidden, checkpoint } = JSON.parse(
+const { cwd, log, replies, dispatch, forbidden, token, checkpoint } = JSON.parse(
   readFileSync(file, "utf8"),
 );
 appendFileSync(log, `${JSON.stringify({ argv, cwd: process.cwd() })}\n`);
 if (
   resolve(process.cwd()) !== resolve(cwd) ||
-  Object.keys(process.env).some((key) => forbidden.includes(key.toUpperCase()))
+  !rightSignin(argv, process.env, { forbidden, token })
 ) {
   process.stderr.write("unsafe fake gh process");
   process.exit(94);

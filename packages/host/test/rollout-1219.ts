@@ -48,6 +48,7 @@ import type { SavedSweep } from "../src/threads/context/sweep.js";
 import { endedRefusal, phaseWords } from "../src/threads/phase-words.js";
 import { projectRolloutBoards } from "../src/threads/rollout-board.js";
 import { phaseViews } from "../src/threads/rollout-phase-view.js";
+import { withSendCredential } from "./send-credential.js";
 
 // A green env-refresh that cleared maintenance, from the rib's capture, so the environment reads free.
 const greenRefresh = (
@@ -641,7 +642,7 @@ export function rolloutHarness(f: Fixture) {
   const runner = new PhaseRunner(
     store,
     cards,
-    readsNothing,
+    withSendCredential(readsNothing),
     new AbortController().signal,
     () => {},
   );

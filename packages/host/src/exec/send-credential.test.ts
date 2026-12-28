@@ -11,6 +11,7 @@ const TOKEN = "made-up-access-token";
 const REFRESH = "made-up-refresh-token";
 const GITLAB = "gitlab.example.invalid:8443";
 
+const { signal } = new AbortController();
 async function read(host: string, answer: ExecResult<string>) {
   const calls: [string, string[], ExecOptions | undefined][] = [];
   const remembered: string[] = [];
@@ -18,16 +19,17 @@ async function read(host: string, answer: ExecResult<string>) {
     calls.push([tool, args, opts]);
     return answer;
   };
-  const result = await readSendCredential({ runText }, host, "/forge", (secret) =>
-    remembered.push(secret),
-  );
+  const remember = (secret: string) => remembered.push(secret);
+  const result = await readSendCredential({ runText }, host, "/forge", remember, signal);
   return { calls, remembered, result };
 }
 const said = (data: string): ExecResult<string> => ({ ok: true, data, exitCode: 0 });
 
 it("reads gh's token for github.com, which goes to gh and Git and is never printed", async () => {
   const { calls, remembered, result } = await read("github.com", said(`${TOKEN}\n`));
-  expect(calls).toEqual([["gh", ["auth", "token", "--hostname", "github.com"], { cwd: "/forge" }]]);
+  expect(calls).toEqual([
+    ["gh", ["auth", "token", "--hostname", "github.com"], { cwd: "/forge", signal }],
+  ]);
   expect(remembered).toEqual([TOKEN]);
   if (!result.ok) throw new Error(result.error);
   expect(result.data.env()).toMatchObject({ GH_HOST: "github.com", GH_TOKEN: TOKEN });
@@ -50,7 +52,7 @@ it("reads glab's sign-in as Git would, and keeps the refresh token only to redac
     [
       "glab",
       ["auth", "git-credential", "get"],
-      { cwd: "/forge", stdin: `protocol=https\nhost=${GITLAB}\n\n` },
+      { cwd: "/forge", signal, stdin: `protocol=https\nhost=${GITLAB}\n\n` },
     ],
   ]);
   expect(remembered).toEqual([TOKEN, REFRESH]);

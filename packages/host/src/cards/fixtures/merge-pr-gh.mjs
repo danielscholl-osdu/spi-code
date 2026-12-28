@@ -15,13 +15,31 @@ export function replyTo(argv, { replies }) {
   ];
 }
 
+/** True when the environment is the one this call must have: a send's own token, or none at all. */
+export function rightSignin(argv, env, { forbidden, token }) {
+  const endpoint = argv[1] === "--hostname" ? argv[3] : argv[1];
+  if (argv[0] !== "pr" && argv[0] !== "workflow" && endpoint !== "user")
+    return !Object.keys(env).some((key) => forbidden.includes(key.toUpperCase()));
+  const traces = ["GIT_TRACE2", "GIT_TRACE2_PERF", "GIT_TRACE2_EVENT"];
+  return (
+    env.GH_TOKEN === token &&
+    env.GH_HOST === "github.com" &&
+    traces.every((name) => env[name] === "0") &&
+    !Object.keys(env).some(
+      (key) => !["GH_TOKEN", "GH_HOST"].includes(key) && forbidden.includes(key.toUpperCase()),
+    )
+  );
+}
+
 if (import.meta.main) {
   const [config, ...argv] = process.argv.slice(2);
-  const { cwd, log, forbidden, waitAtSend, ...answers } = JSON.parse(readFileSync(config, "utf8"));
+  const { cwd, log, forbidden, token, waitAtSend, ...answers } = JSON.parse(
+    readFileSync(config, "utf8"),
+  );
   appendFileSync(log, `${JSON.stringify(argv)}\n`);
   if (
     resolve(process.cwd()) !== resolve(cwd) ||
-    Object.keys(process.env).some((key) => forbidden.includes(key.toUpperCase()))
+    !rightSignin(argv, process.env, { forbidden, token })
   ) {
     process.stderr.write("unsafe fixture gh process");
     process.exit(94);

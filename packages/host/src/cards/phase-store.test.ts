@@ -20,7 +20,7 @@ import {
 } from "@spi-code/contracts";
 import {
   createContext,
-  type Exec,
+  type ExecOptions,
   emptyFacts,
   forkBorrow,
   type PrFact,
@@ -31,6 +31,8 @@ import {
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { sendCredential, sendToken, withSendCredential } from "../../test/send-credential.js";
+import type { SendExec } from "../exec/send-credential.js";
 import { attachHostPort } from "../process/port.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
@@ -317,10 +319,10 @@ function evidence(
     },
   } satisfies NonNullable<PhaseEvidence>;
 }
-const readsNothing = {
+const readsNothing = withSendCredential({
   runText: async () => ({ ok: false as const, error: "not read", code: null }),
   runJSON: async () => ({ ok: false as const, error: "not read", code: null }),
-};
+});
 const signal = new AbortController().signal;
 let dir: string;
 let close: (() => Promise<void>) | undefined;
@@ -473,14 +475,15 @@ function deliverGh(
   main: () => string = () => commit.sha,
   onDispatch?: (repo: string) => void,
   repos: readonly string[] = targets.map(({ repo }) => repo),
-): Exec {
+): SendExec {
   const signedIn = readFileSync(
     new URL("../setup/fixtures/gh-status-ok.txt", import.meta.url),
     "utf8",
   );
-  return {
-    async runJSON<T>(cmd: string, args: string[]) {
+  return withSendCredential({
+    async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
       expect(cmd).toBe("gh");
+      expect(opts?.credential).toBe(args.includes("user") ? sendCredential : undefined);
       const path = args[1] === "--hostname" ? args[3] : args[1];
       let data: unknown;
       if (path === `repos/${TEMPLATE_REPO}/commits/main`) data = { sha: main() };
@@ -503,8 +506,10 @@ function deliverGh(
       else throw new Error(`Unexpected fixture request: ${path}`);
       return { ok: true, data: data as T };
     },
-    async runText(cmd, args) {
+    async runText(cmd: string, args: string[], opts?: ExecOptions) {
       expect(cmd).toBe("gh");
+      expect(opts?.credential).toBe(args[0] === "workflow" ? sendCredential : undefined);
+      if (args[1] === "token") return { ok: true, data: `${sendToken}\n`, exitCode: 0 };
       if (args[0] === "auth") return { ok: true, data: signedIn, exitCode: 0 };
       const repo = args[4];
       expect(args).toEqual(["workflow", "run", "sync-template.yml", "-R", repo, "--ref", "main"]);
@@ -513,7 +518,7 @@ function deliverGh(
       onDispatch?.(repo);
       return { ok: true, exitCode: 0, data: `https://github.com/${repo}/actions/runs/99\n` };
     },
-  };
+  });
 }
 
 it("sends only after that read has reconciled the phase", async () => {
@@ -710,9 +715,9 @@ it.each(["pause", "end", "hold", "newer commit", "moved main", "scheduled sync"]
     const writes: string[] = [];
     const exec = deliverGh(writes, () => main);
     let cutAtRead = false;
-    const forge: Exec = {
+    const forge: SendExec = {
       ...exec,
-      async runJSON<T>(cmd: string, args: string[]) {
+      async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
         if (!cutAtRead && args.at(-1)?.startsWith("repos/Azure/search/actions/variables")) {
           cutAtRead = true;
           if (cut === "pause" || cut === "end") phases.operate(cut, input, "You");
@@ -738,7 +743,7 @@ it.each(["pause", "end", "hold", "newer commit", "moved main", "scheduled sync"]
             }
           }
         }
-        return exec.runJSON<T>(cmd, args);
+        return exec.runJSON<T>(cmd, args, opts);
       },
     };
     const runner = new PhaseRunner(phases, cards, forge, signal, () => {});
@@ -802,15 +807,15 @@ it("records a refused fork binding and continues with another fork the plan allo
   const { card } = ready(phases, thread(engine));
   const writes: string[] = [];
   const exec = deliverGh(writes);
-  const fixture: Exec = {
+  const fixture: SendExec = {
     ...exec,
-    async runJSON<T>(cmd: string, args: string[]) {
+    async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
       if (args.at(-1)?.startsWith("repos/Azure/search/actions/variables"))
         return {
           ok: true,
           data: { total_count: 1, variables: [{ name: "SYNC_MODE", value: "mirror" }] } as T,
         };
-      return exec.runJSON<T>(cmd, args);
+      return exec.runJSON<T>(cmd, args, opts);
     },
   };
   await new PhaseRunner(phases, cards, fixture, signal, () => {}).afterRead(deliverRead);
@@ -822,20 +827,81 @@ it("records a refused fork binding and continues with another fork the plan allo
   });
 });
 
+it("fails a fork whose dispatch never started, and does not send it again", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const writes: string[] = [];
+  const exec = deliverGh(writes);
+  const search = vi.fn();
+  const fixture: SendExec = {
+    ...exec,
+    async runText(cmd, args, opts) {
+      if (args[4] !== "Azure/search") return exec.runText(cmd, args, opts);
+      search();
+      return { ok: false, error: "Command aborted.", code: null, notStarted: true };
+    },
+  };
+  const runner = new PhaseRunner(phases, cards, fixture, signal, () => {});
+  await runner.afterRead(deliverRead);
+  await runner.afterRead(deliverRead);
+  expect(phases.attempt(card.id, "search")).toMatchObject({
+    state: "failed",
+    outcome: { reason: "stopped before sending" },
+  });
+  expect(phases.attempt(card.id, "search")?.intent?.receipt).toBeUndefined();
+  expect(search).toHaveBeenCalledOnce();
+  expect(writes).toEqual([targets[1].repo]);
+});
+
+it("gives up the token read with the other send checks when their time is up", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const writes: string[] = [];
+  const expired = new AbortController();
+  using _limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(expired.signal);
+  const fixture: SendExec = {
+    ...deliverGh(writes),
+    sendCredential: (_host, given) =>
+      new Promise((resolve) => {
+        given?.addEventListener("abort", () =>
+          resolve({ ok: false, error: "Command aborted.", code: null }),
+        );
+        expired.abort();
+      }),
+  };
+  await new PhaseRunner(phases, cards, fixture, signal, () => {}).afterRead(deliverRead);
+  expect(writes).toEqual([]);
+  expect(phases.attempt(card.id, "search")).toMatchObject({ state: "pending", intent: null });
+});
+
+it("records no intent for a fork while the token is not read", async () => {
+  const { phases, cards, engine } = await open();
+  const { card } = ready(phases, thread(engine));
+  const writes: string[] = [];
+  const fixture: SendExec = {
+    ...deliverGh(writes),
+    sendCredential: async () => ({ ok: false, error: "gh gave no token.", code: null }),
+  };
+  await new PhaseRunner(phases, cards, fixture, signal, () => {}).afterRead(deliverRead);
+  expect(writes).toEqual([]);
+  expect(phases.attempt(card.id, "search")).toMatchObject({ state: "pending", intent: null });
+  expect(phases.bindingFact(card.id, "Azure/search:binding:live")).toBe("GitHub token not read.");
+});
+
 it("waits for the next read when a binding request is unread", async () => {
   const { phases, cards, engine } = await open();
   const { card } = ready(phases, thread(engine));
   const writes: string[] = [];
   const exec = deliverGh(writes);
   let unread = true;
-  const fixture: Exec = {
+  const fixture: SendExec = {
     ...exec,
-    async runJSON<T>(cmd: string, args: string[]) {
+    async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
       if (unread && args.at(-1)?.startsWith("repos/Azure/search/actions/workflows/")) {
         unread = false;
         return { ok: false, code: 502, error: "Bad Gateway" };
       }
-      return exec.runJSON<T>(cmd, args);
+      return exec.runJSON<T>(cmd, args, opts);
     },
   };
   const runner = new PhaseRunner(phases, cards, fixture, signal, () => {});
@@ -861,12 +927,12 @@ it("stops a binding that stays unread and starts the same clock again on Keep wa
     cards,
     {
       ...exec,
-      async runJSON<T>(cmd: string, args: string[]) {
+      async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
         const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
         if (path.includes("status=success")) return { ok: true, data: { total: 0, runs: [] } as T };
         if (path.startsWith("repos/Azure/search/actions/workflows/"))
           return { ok: false, code: 502, error: "Bad Gateway" };
-        return exec.runJSON<T>(cmd, args);
+        return exec.runJSON<T>(cmd, args, opts);
       },
     },
     signal,
@@ -975,7 +1041,7 @@ async function firstSingle(
     search.repo,
     storage.repo,
   ]);
-  const exec: Exec = {
+  const exec: SendExec = {
     ...fixture,
     async runText(cmd, args, opts) {
       const response = await fixture.runText(cmd, args, opts);
@@ -1650,7 +1716,7 @@ it("floors the main limit at an hour even with a short captured run duration", a
   const duration = Date.parse(run.updated_at) - Date.parse(run.created_at);
   expect(2 * duration).toBeLessThan(60 * 60_000);
   const asked: string[] = [];
-  const exec: Exec = {
+  const exec: SendExec = {
     ...readsNothing,
     async runJSON<T>(_: string, args: string[]) {
       asked.push(args[1] ?? "");
@@ -2137,12 +2203,12 @@ it("fails an ended dispatch only after a full read sees its run and no PR or for
   };
   const writes: string[] = [];
   const exec = deliverGh(writes);
-  const forge: Exec = {
+  const forge: SendExec = {
     ...exec,
-    async runJSON<T>(cmd: string, args: string[]) {
+    async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
       if (args.at(-1) === `repos/${target.repo}/actions/runs/99`)
         return { ok: true, data: rawRun as T };
-      return exec.runJSON<T>(cmd, args);
+      return exec.runJSON<T>(cmd, args, opts);
     },
   };
   phases.recordIntent(card.id, target.service, intent);
@@ -2219,7 +2285,7 @@ it("writes the approval, refusal and which forks could not be sent after the ref
   repos[extraFork.repo] = { ...observed, repo: extraFork.repo };
   const writes: string[] = [];
   const exec = deliverGh(writes);
-  const forge: Exec = {
+  const forge: SendExec = {
     ...exec,
     async runText(cmd, args, options) {
       if (args[0] !== "workflow") return exec.runText(cmd, args, options);
@@ -2284,7 +2350,7 @@ it.each([
   const approve = () => cards.decide({ threadId: id, cardId: legacy.card.id, decision: "approve" });
   const exec = deliverGh(writes);
   let reconciled = false;
-  const sharedExec: Exec = {
+  const sharedExec: SendExec = {
     ...exec,
     async runText(cmd, args, opts) {
       if (args[0] === "workflow") {
@@ -2578,16 +2644,16 @@ it.each([
     const run = capture.runs.runs[0];
     if (seed % 2 === 0) run.updated_at = stamp(Date.parse(run.created_at) + 3 * minute);
     const wait = 60 * minute;
-    const exec: Exec = {
+    const exec: SendExec = {
       ...base,
-      async runJSON<T>(cmd: string, args: string[]) {
+      async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
         if (
           args.includes(
             `repos/${blocking.repo}/actions/workflows/sync-template.yml/runs?status=success&per_page=10`,
           )
         )
           return { ok: true, data: { total: 1, runs: [run] } as T };
-        return base.runJSON<T>(cmd, args);
+        return base.runJSON<T>(cmd, args, opts);
       },
     };
     const makeRunner = () => new PhaseRunner(host.phases, host.cards, exec, signal, () => {});
@@ -2790,7 +2856,7 @@ it("keeps awake between dispatches and drains an outstanding result before ackno
   const blocked = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const forge: Exec = {
+  const forge: SendExec = {
     ...exec,
     async runText(cmd, args, options) {
       if (args[0] === "workflow") {

@@ -7,6 +7,7 @@ import { ThreadEngine } from "@spi-code/threads";
 import { PhaseRunner } from "../../../dist/cards/phase-runner.js";
 import { PhaseStore } from "../../../dist/cards/phase-store.js";
 import { CardStore } from "../../../dist/cards/store.js";
+import { SendCredential } from "../../../dist/exec/send-credential.js";
 import { openStore } from "../../../dist/store/open.js";
 
 const [dbPath, inputPath, log, stopAt] = process.argv.slice(2);
@@ -82,6 +83,10 @@ const exec = {
     checkpoint("after dispatch");
     return { ok: true, exitCode: 0, data: "https://github.com/Azure/search/actions/runs/99\n" };
   },
+  sendCredential: async (host) => ({
+    ok: true,
+    data: new SendCredential(host, "x-access-token", "made-up-send-token-0001"),
+  }),
 };
 await new PhaseRunner(phases, cards, exec, new AbortController().signal, () => {}).afterRead(
   () => found,

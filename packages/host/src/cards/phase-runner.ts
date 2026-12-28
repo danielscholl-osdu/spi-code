@@ -6,7 +6,6 @@ import type { Card } from "@spi-code/contracts";
 import {
   AREAS,
   carriesTemplateTarget,
-  type Exec,
   Gh,
   latestTemplateMerge,
   median,
@@ -21,6 +20,7 @@ import {
   toCrons,
 } from "@spi-code/core";
 import { z } from "zod";
+import type { SendExec } from "../exec/send-credential.js";
 import { allApproved, leftOutSentence, shownCounts } from "../threads/phase-words.js";
 import { observePhaseMerge } from "./merge-pr-reconcile.js";
 import { bindMergePr, MERGE_SEND_TIMEOUT_MS, mergeBinding, sendMergePr } from "./merge-pr-send.js";
@@ -258,7 +258,7 @@ export class PhaseRunner {
   constructor(
     private readonly phases: PhaseStore,
     private readonly cards: CardStore,
-    private readonly exec: Exec,
+    private readonly exec: SendExec,
     private readonly signal: AbortSignal,
     private readonly changed: () => void,
     private readonly sending?: (active: boolean) => void,
@@ -1195,7 +1195,7 @@ export class PhaseRunner {
   private dispatch(
     phase: Phase,
     { repo, service }: Phase["targets"][number],
-    intent: Extract<TemplateWriteBinding, { kind: "holds" }>["intent"],
+    { intent, credential }: Extract<TemplateWriteBinding, { kind: "holds" }>,
     now: () => number,
   ) {
     const { id } = phase;
@@ -1209,7 +1209,7 @@ export class PhaseRunner {
       if (phase.kind === "merge" && intent.mergePr) {
         let response: Awaited<ReturnType<typeof sendMergePr>>;
         try {
-          response = await sendMergePr(this.exec, intent.argv, now);
+          response = await sendMergePr(this.exec, intent.argv, credential, now);
         } catch (error) {
           console.error("Could not confirm the rollout merge command.", error);
           response = { receipt: { exitCode: null } };
@@ -1255,7 +1255,7 @@ export class PhaseRunner {
         this.changed();
         return result.state === "applied";
       }
-      const result = await dispatchSyncTemplate(this.exec, intent.argv, repo, now);
+      const result = await dispatchSyncTemplate(this.exec, intent.argv, repo, credential, now);
       this.phases.recordResult(id, service, {
         state:
           result.kind === "accepted" ? "sent" : result.kind === "refused" ? "failed" : "unknown",
@@ -1283,7 +1283,7 @@ export class PhaseRunner {
     phase: Phase,
     target: Phase["targets"][number],
     evidence: NonNullable<PhaseEvidence>,
-    exec: Exec,
+    exec: SendExec,
     read: string,
     alone: boolean,
   ): ReturnType<typeof bindMergePr> {
@@ -1515,7 +1515,7 @@ export class PhaseRunner {
             templateMain: observedMain,
           });
           return {
-            dispatch: this.dispatch(phase, target, bound.intent, now),
+            dispatch: this.dispatch(phase, target, bound, now),
             service,
             evidence: current,
             target,

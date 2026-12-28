@@ -10,11 +10,16 @@ import {
   Gh,
   projectTemplateMerges,
   type ReadRecord,
-  readDispatchAccount,
   readMergePull,
   readTemplateMergeProof,
 } from "@spi-code/core";
 import { journalOutputRedactor } from "@spi-code/threads";
+import {
+  neverStarted,
+  readGithubSender,
+  type SendCredential,
+  type SendExec,
+} from "../exec/send-credential.js";
 import { pressedTemplateMerges, templateMergeBorrow } from "../sweep/template-dispatch.js";
 import type { ActionEvidence, LatestSweep } from "../threads/context/sweep.js";
 import { mergePrArgs } from "../tools/merge-pr.js";
@@ -38,7 +43,7 @@ const BAD_ARGUMENT_COUNT = /^accepts at most 1 arg\(s\), received (?:[2-9]|[1-9]
 
 interface Options extends AdmissionOptions {
   cards: AdmissionOptions["cards"] & Pick<CardStore, "listCards">;
-  exec: Exec;
+  exec: SendExec;
   latest: LatestSweep;
   reconcile: (id: string) => void;
 }
@@ -53,7 +58,7 @@ export function mergeArgv({ repo, number, headSha }: MergeBinding) {
 export async function bindMergePr(
   mergePr: MergeBinding,
   bindings: Card["bindings"],
-  exec: Exec,
+  exec: SendExec,
   evidence: () => { source: ActionEvidence; row: () => MergeRow | undefined } | undefined,
   approvedBefore?: number,
 ): Promise<TemplateWriteBinding & { merged?: true }> {
@@ -65,10 +70,10 @@ export async function bindMergePr(
 
   const clock = source.context.clock;
   const gh = new Gh(exec);
-  const [live, sync, accountId] = await Promise.all([
+  const [live, sync, sender] = await Promise.all([
     readMergePull(gh, repo, number, clock.now()).catch(() => undefined),
     readSyncMode(exec, repo),
-    readDispatchAccount(exec).catch(() => undefined),
+    readGithubSender(exec),
   ]);
   if (!live) return { kind: "unread", reason: "Pull request not read." };
   const observedAt = clock.now();
@@ -135,7 +140,7 @@ export async function bindMergePr(
     return unread("Template commit moved or is not read.");
   if (observedMarker.data !== approvedMarker.data)
     return fail("Template commit moved or is not read.");
-  if (!accountId) return unread("GitHub account id not read.");
+  if ("unread" in sender) return unread(`${sender.unread}.`);
   const { borrow } = collected;
   return {
     kind: "holds",
@@ -143,8 +148,9 @@ export async function bindMergePr(
       argv: mergeArgv(mergePr),
       mergePr,
       bindings,
-      accountId,
+      accountId: sender.accountId,
     },
+    credential: sender.credential,
     borrow:
       !borrow.proved.run || !borrow.proved.merge
         ? "unread"
@@ -172,11 +178,17 @@ export function mergeBinding(card: Card) {
   return { repo, number: args.data.number, headSha: head.data, baseSha: base.data };
 }
 
-export async function sendMergePr(exec: Exec, argv: string[], now = Date.now) {
+export async function sendMergePr(
+  exec: Exec,
+  argv: string[],
+  credential: SendCredential,
+  now = Date.now,
+) {
   let sendEndedAt: number | undefined;
   let stderr = "";
   const result = await exec.runText("gh", argv, {
     env: { GH_FORCE_TTY: "true", GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
+    credential,
     acceptNonZeroExit: true,
     timeoutMs: MERGE_SEND_TIMEOUT_MS,
     onExit: () => {
@@ -208,14 +220,8 @@ export async function sendMergePr(exec: Exec, argv: string[], now = Date.now) {
     (REFUSED_STATUS.test(diagnostic) || HEAD_REFUSAL.test(diagnostic))
   )
     return { receipt, refusal: journalOutputRedactor.text(diagnostic).slice(0, 300) };
-  if (
-    !result.ok &&
-    result.code === null &&
-    result.error === "spawn gh ENOENT" &&
-    sendEndedAt === undefined &&
-    !output
-  )
-    return { receipt, localRefusal: "gh executable not found" };
+  const unsent = neverStarted(result);
+  if (unsent) return { receipt, localRefusal: unsent, unsent };
   if (result.ok && !result.data.trim() && stderr.length <= 4000) {
     const text = stripVTControlCharacters(stderr).trimEnd().replace(/\r\n/gu, "\n");
     const first = text.split("\n", 1)[0] ?? "";
@@ -233,7 +239,7 @@ export async function sendMergePr(exec: Exec, argv: string[], now = Date.now) {
 
 export function mergePrSender(options: Options): CardExecutor {
   return async (card, writes) => {
-    const intent = await admitTemplateWrite(
+    const admitted = await admitTemplateWrite(
       options,
       card,
       writes,
@@ -269,11 +275,14 @@ export function mergePrSender(options: Options): CardExecutor {
         return binding ? templateMergeBorrow(options.latest()?.actionEvidence, binding) : "unread";
       },
     );
-    if (!intent) return;
+    if (!admitted) return;
     try {
       writes.executing();
-      const { receipt, refusal } = await sendMergePr(options.exec, intent.argv);
-      if (refusal) writes.close({ state: "not applied", outcome: { reason: refusal } }, receipt);
+      const { argv, credential } = admitted;
+      const { receipt, refusal, unsent } = await sendMergePr(options.exec, argv, credential);
+      if (unsent) writes.close({ state: "not applied", outcome: { reason: unsent } });
+      else if (refusal)
+        writes.close({ state: "not applied", outcome: { reason: refusal } }, receipt);
       else writes.attachReceipt(receipt);
     } catch {
       writes.markUnknown({ reason: "Merge acceptance not confirmed." });

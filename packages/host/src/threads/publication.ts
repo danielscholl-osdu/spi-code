@@ -4,18 +4,13 @@
 import type { Message } from "@spi-code/contracts";
 import type { Exec, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition, ThreadLanding, ThreadRequest } from "@spi-code/threads";
-import type { SendCredential } from "../exec/send-credential.js";
+import type { SendExec } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
 import type { RepositoryScope, Scope } from "../scopes/registry.js";
 import { type CommitGit, commitChanges, parseStatusPaths, readChanges } from "./changes.js";
 
 export type PublicationGit = CommitGit &
   Pick<PrivilegedGit, "addRemote" | "changedPaths" | "push" | "remoteHead">;
-
-/** The forge tools, and the sign-in a push and a new pull request carry. */
-export interface PublicationExec extends Exec {
-  sendCredential(host: string): Promise<ExecResult<SendCredential>>;
-}
 
 type Publication = Extract<
   Message,
@@ -768,7 +763,7 @@ function gitOutcome(
 
 /** Pushes at the displayed head, then opens a draft only when the landing is not an existing request. */
 export async function publishChanges(
-  exec: PublicationExec,
+  exec: SendExec,
   git: PublicationGit,
   target: WorktreeTarget,
   threadId: string,

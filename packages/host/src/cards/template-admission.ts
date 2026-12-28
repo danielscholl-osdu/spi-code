@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { Card } from "@spi-code/contracts";
-import type { Exec, ExecOptions, LaneLoad } from "@spi-code/core";
+import type { ExecOptions, LaneLoad } from "@spi-code/core";
+import type { SendCredential, SendExec } from "../exec/send-credential.js";
 import type { CardStore, IntentInput, IntentWriter } from "./store.js";
 
 export interface AdmissionLanes {
@@ -22,7 +23,7 @@ export interface AdmissionOptions {
 export type TemplateBorrow = "borrows" | "no borrow" | "no run" | "unread";
 export type TemplateWriteBinding =
   | { kind: "unread" | "false"; reason: string }
-  | { kind: "holds"; intent: IntentInput; borrow: TemplateBorrow };
+  | { kind: "holds"; intent: IntentInput; borrow: TemplateBorrow; credential: SendCredential };
 
 const borrowsLane = (borrow: TemplateBorrow) => borrow !== "no borrow" && borrow !== "no run";
 
@@ -64,7 +65,7 @@ export function withTemplateAdmission<T>(cards: AdmissionOptions["cards"], admit
 }
 
 /** Use for binding reads. The sender uses its ordinary exec after admission has finished. */
-export function bindingExec(exec: Exec, signal: AbortSignal): Exec {
+export function bindingExec(exec: SendExec, signal: AbortSignal): SendExec {
   const options = (opts: ExecOptions = {}) => {
     signal.throwIfAborted();
     return { ...opts, signal: opts.signal ? AbortSignal.any([opts.signal, signal]) : signal };
@@ -73,6 +74,10 @@ export function bindingExec(exec: Exec, signal: AbortSignal): Exec {
     runJSON: <T>(cmd: string, args: string[], opts?: ExecOptions) =>
       exec.runJSON<T>(cmd, args, options(opts)),
     runText: (cmd, args, opts) => exec.runText(cmd, args, options(opts)),
+    sendCredential: async (host) => {
+      signal.throwIfAborted();
+      return exec.sendCredential(host, signal);
+    },
   };
 }
 
@@ -141,7 +146,7 @@ export function admitTemplateWrite(
       writes.wait(stillHeld);
       return;
     }
-    const { intent, borrow } = bound;
+    const { intent, borrow, credential } = bound;
     const borrows = borrowsLane(borrow);
     const room = borrows
       ? laneRoom(lanes(), charges)
@@ -154,7 +159,7 @@ export function admitTemplateWrite(
       writes.wait("Earlier cards are waiting for lane room.");
       return;
     }
-    return writes.record(
+    const recorded = writes.record(
       {
         ...intent,
         bindings: intent.bindings.map((binding) =>
@@ -163,5 +168,6 @@ export function admitTemplateWrite(
       },
       borrows,
     );
+    return { argv: recorded.argv, credential };
   });
 }

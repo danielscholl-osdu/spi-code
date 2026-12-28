@@ -13,13 +13,12 @@ import type { ExecOptions, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostExec, type HostExecLog } from "../exec/host-exec.js";
-import { SendCredential } from "../exec/send-credential.js";
+import { SendCredential, type SendExec } from "../exec/send-credential.js";
 import { PrivilegedGit, type PushResult } from "../scopes/git.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { spiReadTools } from "../tools/spi-reads.js";
 import {
   observePublication,
-  type PublicationExec,
   type PublicationGit,
   preparePublication,
   publishChanges,
@@ -55,7 +54,7 @@ type ForgeMode =
   | "spoof-fork"
   | "source-fork";
 
-class ForgeExec implements PublicationExec {
+class ForgeExec implements SendExec {
   /** Why the sign-in was not read, when it was not. */
   unread: string | undefined;
   /** Each sign-in read, and the one each command carried. */
@@ -1437,7 +1436,7 @@ describe("publication gates", () => {
       log: (entry) => logs.push(entry),
     });
     const recorder = forge("direct");
-    const exec: PublicationExec = {
+    const exec: SendExec = {
       sendCredential: (host) => recorder.sendCredential(host),
       runJSON: (cmd, args, opts) => recorder.runJSON(cmd, args, opts),
       runText: async (cmd, args, opts) => {

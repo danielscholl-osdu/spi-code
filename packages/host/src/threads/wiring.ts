@@ -47,7 +47,7 @@ import {
 import { syncTemplateSender } from "../cards/sync-template-send.js";
 import { occupiedLanes } from "../cards/template-admission.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
-import { readSendCredential } from "../exec/send-credential.js";
+import { readSendCredential, type SendExec } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
@@ -81,7 +81,6 @@ import { operatorIdentity } from "./identity.js";
 import { endedRefusal, phaseWords, targetReason } from "./phase-words.js";
 import {
   observePublication,
-  type PublicationExec,
   preparePublication,
   publishChanges,
   requestFromLanding,
@@ -150,11 +149,6 @@ export function openThreadHost(options: ThreadHostOptions) {
     await madeForgeCwd;
     return { ...opts, cwd: forgeCwd, signal };
   };
-  const cardExec: Exec = {
-    runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
-      exec.runJSON<T>(cmd, args, await cardCommand(opts)),
-    runText: async (cmd, args, opts) => exec.runText(cmd, args, await cardCommand(opts)),
-  };
   const lock = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
@@ -220,11 +214,31 @@ export function openThreadHost(options: ThreadHostOptions) {
       secrets.add(token);
       profiles = createToolOutputRedactor(secrets);
     };
+    const cardExec: SendExec = {
+      runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
+        exec.runJSON<T>(cmd, args, await cardCommand(opts)),
+      runText: async (cmd, args, opts) => {
+        let ready: ExecOptions;
+        try {
+          ready = await cardCommand(opts);
+        } catch (error) {
+          return {
+            ok: false,
+            error: reason(error, "Command aborted."),
+            code: null,
+            notStarted: true,
+          };
+        }
+        return exec.runText(cmd, args, ready);
+      },
+      sendCredential: (host, signal) =>
+        readSendCredential(cardExec, host, forgeCwd, remember, signal),
+    };
     // The push and its request go out as the sign-in Readiness checks, not one from the shell.
     const storedGlab = { ...glabEnv(), GLAB_IS_OAUTH2: "" };
     const publicationCommand = (cmd: string, opts: ExecOptions = {}) =>
       cmd === "glab" ? { ...opts, env: { ...opts.env, ...storedGlab } } : opts;
-    const publicationExec: PublicationExec = {
+    const publicationExec: SendExec = {
       runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, publicationCommand(cmd, opts)),
       runText: (cmd, args, opts) => exec.runText(cmd, args, publicationCommand(cmd, opts)),
       sendCredential: (host) => readSendCredential(publicationExec, host, forgeCwd, remember),

@@ -3,6 +3,7 @@
 
 import { join } from "node:path";
 import { HostExec } from "../../../dist/exec/host-exec.js";
+import { readSendCredential } from "../../../dist/exec/send-credential.js";
 
 /** The forge a crash writer talks to: every command runs `gh`, which answers from `config`. */
 export function crashForge(root, config, gh) {
@@ -14,15 +15,14 @@ export function crashForge(root, config, gh) {
     installer: { binDir: async () => bin },
     env: { PATH: bin },
   });
-  return {
-    cwd,
-    exec: {
-      runText: (_cmd, args, opts) =>
-        host.runText(process.execPath, [gh, config, ...args], { ...opts, cwd }),
-      runJSON: (_cmd, args, opts) =>
-        host.runJSON(process.execPath, [gh, config, ...args], { ...opts, cwd }),
-    },
+  const exec = {
+    runText: (_cmd, args, opts) =>
+      host.runText(process.execPath, [gh, config, ...args], { ...opts, cwd }),
+    runJSON: (_cmd, args, opts) =>
+      host.runJSON(process.execPath, [gh, config, ...args], { ...opts, cwd }),
+    sendCredential: (host, signal) => readSendCredential(exec, host, cwd, () => {}, signal),
   };
+  return { cwd, exec };
 }
 
 /** Freezes the process at a synchronous store boundary until the parent kills it. */

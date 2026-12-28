@@ -7,3 +7,9 @@ export function replyTo(
   argv: string[],
   answers: { replies: Record<string, Reply> },
 ): Reply | undefined;
+
+export function rightSignin(
+  argv: string[],
+  env: NodeJS.ProcessEnv,
+  config: { forbidden: string[]; token: string },
+): boolean;

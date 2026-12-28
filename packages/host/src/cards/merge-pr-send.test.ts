@@ -44,6 +44,7 @@ import {
   sends,
   services,
   setMerged,
+  tokenRead,
   url,
   useMergeFixture,
   validSweep,
@@ -51,6 +52,7 @@ import {
   world,
   writeConfig,
 } from "../../test/merge-pr-fixture.js";
+import { sendCredential, sendToken } from "../../test/send-credential.js";
 import { HostExec } from "../exec/host-exec.js";
 import { admissionLanes } from "../sweep/template-dispatch.js";
 import { sendMergePr } from "./merge-pr-send.js";
@@ -91,11 +93,14 @@ it.each([
   "does not mistake an unproved Merge error at exit %i for a local refusal",
   async (exit, stderr) => {
     world.replies[sendKey] = { exit, stderr };
-    expect(await sendMergePr(fixtureExec(), mergeArgv)).toEqual({ receipt: expect.anything() });
+    expect(await sendMergePr(fixtureExec(), mergeArgv, sendCredential)).toEqual({
+      receipt: expect.anything(),
+    });
   },
 );
 
 it.each([
+  [null, false, ""],
   [null, false, "x"],
   [null, true, ""],
   [1, false, ""],
@@ -110,7 +115,9 @@ it.each([
         return { ok: false, code, error: "spawn gh ENOENT" };
       },
     };
-    expect(await sendMergePr(exec, mergeArgv)).toEqual({ receipt: expect.anything() });
+    expect(await sendMergePr(exec, mergeArgv, sendCredential)).toEqual({
+      receipt: expect.anything(),
+    });
   },
 );
 
@@ -130,7 +137,9 @@ it.each([
         return { ok: true, data, exitCode };
       },
     };
-    expect(await sendMergePr(exec, mergeArgv)).toEqual({ receipt: expect.anything() });
+    expect(await sendMergePr(exec, mergeArgv, sendCredential)).toEqual({
+      receipt: expect.anything(),
+    });
   },
 );
 
@@ -139,7 +148,7 @@ it("preserves the flag-off single-fork merge path for the same local diagnostic"
   const { host, threadId, raise } = open();
   const id = cardId(await raise());
   world.replies[sendKey] = { exit: 4, stderr: noGhAuth };
-  expect(await sendMergePr(fixtureExec(), mergeArgv)).toMatchObject({
+  expect(await sendMergePr(fixtureExec(), mergeArgv, sendCredential)).toMatchObject({
     localRefusal: "gh is not signed in",
   });
   expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
@@ -158,7 +167,7 @@ it("reports a missing gh executable as a local Merge refusal", async () => {
     installer: { binDir: async () => undefined },
     env: { PATH: missing },
   });
-  expect(await sendMergePr(exec, ["pr", "merge", "--help"])).toMatchObject({
+  expect(await sendMergePr(exec, ["pr", "merge", "--help"], sendCredential)).toMatchObject({
     localRefusal: expect.stringMatching(/gh.*not found/i),
   });
 });
@@ -296,6 +305,7 @@ it("records the bound merge and charge before sending once, then looks up the re
       args: mergeArgv,
       opts: {
         env: { GH_FORCE_TTY: "true", GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
+        credential: sendCredential,
         acceptNonZeroExit: true,
         timeoutMs: 30_000,
         onExit: expect.any(Function),
@@ -320,7 +330,11 @@ it("records the bound merge and charge before sending once, then looks up the re
   });
   expect(proof).toEqual(
     [
-      read(15_000, "--hostname", "github.com", "user"),
+      { args: ["auth", "token", "--hostname", "github.com"], opts: {} },
+      {
+        args: ["api", "--hostname", "github.com", "user"],
+        opts: { timeoutMs: 15_000, credential: sendCredential },
+      },
       read(15_000, "--hostname", "github.com", variableUrl(repo)),
       ...[
         ["user"],
@@ -624,25 +638,97 @@ it("records GitHub's refusal when the head moves between approval and send", asy
   expect(sends()).toEqual([mergeArgv]);
 });
 
-it("sends no merge once the host is stopping, however late the stop comes", async () => {
+it.each([
+  ["token", tokenRead, "GitHub token not read."],
+  ["account id", "user", "GitHub account id not read."],
+])("writes and sends nothing when the %s is not read", async (_what, key, reason) => {
   world.saved = await validSweep();
   const { host, threadId, raise } = open();
   const id = cardId(await raise());
-  let stopping: Promise<void> | undefined;
-  world.beforeCommand = ([command]) => {
-    // Not awaited here: stopping waits for the approval that is asking for this command.
-    if (command === "pr") stopping = host.stop();
-  };
-  const result = await host.decideCard({ threadId, cardId: id, decision: "approve" });
-  expect(stopping).toBeDefined();
-  await stopping;
+  world.replies[key] = { exit: 1, stderr: "not read" };
+  expect(await host.decideCard({ threadId, cardId: id, decision: "approve" })).toMatchObject({
+    card: { state: "waiting", outcome: { reason } },
+  });
+  expect(host.cards.listIntents()).toEqual([]);
+  expect(host.cards.laneCharges()).toEqual([]);
   expect(sends()).toEqual([]);
-  // Nothing proves the merge was not sent, so the card and its lane stay open for the next sweep.
-  expect(result).toMatchObject({ card: { state: "executing" } });
-  expect(host.cards.listIntents()).toMatchObject([
-    { closedAs: null, charged: true, intent: { receipt: { exitCode: null } } },
-  ]);
 });
+
+it("merges as the account it admitted when the stored sign-in changes before the send", async () => {
+  world.saved = await validSweep();
+  const { host, threadId, raise } = open();
+  const id = cardId(await raise());
+  world.beforeCommand = (args) => {
+    if (args.includes("user")) world.replies[tokenRead] = { stdout: "made-up-other-token\n" };
+  };
+  await host.decideCard({ threadId, cardId: id, decision: "approve" });
+  expect(host.cards.listIntents()).toMatchObject([
+    { intent: { accountId: String(account.id), receipt: { exitCode: 0 } } },
+  ]);
+  expect(sends()).toEqual([mergeArgv]);
+});
+
+it("refuses a merge that never started, and keeps its token out of the store", async () => {
+  const exec = fixtureExec();
+  world.saved = await validSweep(exec);
+  const { host, threadId, raise } = open(exec);
+  const first = cardId(await raise());
+  const run = exec.runText;
+  exec.runText = async (cmd, args, opts) =>
+    args[0] === "pr"
+      ? { ok: false, error: "spawn gh ENOENT", code: null, notStarted: true }
+      : run(cmd, args, opts);
+  expect(await host.decideCard({ threadId, cardId: first, decision: "approve" })).toMatchObject({
+    card: { state: "not applied", outcome: { reason: "gh executable not found" } },
+  });
+  expect(host.cards.listIntents()).toMatchObject([{ closedAs: "not applied", charged: false }]);
+  // Printed raw, as no real call does, so only the host's own list of secrets can hide it.
+  exec.runText = async (cmd, args, opts) => {
+    if (args[0] !== "pr") return run(cmd, args, opts);
+    opts?.onOutput?.("stderr", `token ${sendToken}\n`);
+    opts?.onExit?.();
+    return { ok: true, data: "", exitCode: 1 };
+  };
+  const second = cardId(await raise());
+  await host.decideCard({ threadId, cardId: second, decision: "approve" });
+  const { intent } = need(host.cards.listIntents().find(({ card }) => card.id === second));
+  expect(intent.receipt?.output).toMatch(/^token .?redacted.?$/mu);
+  const database = join(world.directory, "store.sqlite");
+  for (const path of [database, `${database}-wal`, join(world.directory, "gh.log")])
+    if (existsSync(path)) expect(readFileSync(path).includes(sendToken), path).toBe(false);
+});
+
+it.each(["before the command is asked for", "as the command starts"])(
+  "sends no merge once the host is stopping, when the stop comes %s",
+  async (when) => {
+    world.saved = await validSweep();
+    const { host, threadId, raise } = open();
+    const id = cardId(await raise());
+    let stopping: Promise<void> | undefined;
+    // Not awaited here: stopping waits for the approval that is asking for this command.
+    if (when === "as the command starts")
+      world.beforeCommand = ([command]) => {
+        if (command === "pr") stopping = host.stop();
+      };
+    else {
+      const cards = host.cards as unknown as { executing(id: string): unknown };
+      const executing = cards.executing.bind(cards);
+      cards.executing = (card) => {
+        stopping = host.stop();
+        return executing(card);
+      };
+    }
+    const result = await host.decideCard({ threadId, cardId: id, decision: "approve" });
+    expect(stopping).toBeDefined();
+    await stopping;
+    expect(sends()).toEqual([]);
+    expect(result).toMatchObject({
+      card: { state: "not applied", outcome: { reason: "stopped before sending" } },
+    });
+    expect(host.cards.listIntents()).toMatchObject([{ closedAs: "not applied", charged: false }]);
+    expect(host.cards.laneCharges()).toEqual([]);
+  },
+);
 
 it.skipIf(process.platform === "win32")(
   "records a killed merge's observed send end without treating it as an acknowledgment",
@@ -717,8 +803,8 @@ it("admits one write when merge and Sync Template race for the last lane", async
   });
   const readWhileSending = vi.fn(readStarted);
   let sending = false;
-  world.beforeCommand = async ([command]) => {
-    if (command === "auth" && sending) readWhileSending();
+  world.beforeCommand = async ([command, what]) => {
+    if (command === "auth" && what === "status" && sending) readWhileSending();
     if (command !== "pr") return;
     sending = true;
     // The send ends only once the other card reads, so a lock held through the send hangs here.

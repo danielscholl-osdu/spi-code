@@ -7,10 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import { type Exec, type ExecOptions, type ReadRecord, TEMPLATE_REPO } from "@spi-code/core";
+import { type ExecOptions, type ReadRecord, TEMPLATE_REPO } from "@spi-code/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { commitSweep } from "../../test/committed-sweep.js";
+import { sendCredential, sendToken, withSendCredential } from "../../test/send-credential.js";
 import { repo, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
+import type { SendExec } from "../exec/send-credential.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import * as dispatch from "../sweep/template-dispatch.js";
@@ -82,11 +84,11 @@ afterEach(async () => {
 function fakeGh(
   before?: (args: string[], opts?: ExecOptions) => Promise<void>,
   dispatched = "",
-): Exec {
+): SendExec {
   const graph = structuredClone(captured.fork);
   for (const pr of graph.data.repository.pullRequests.nodes)
     pr.headRef.target.file.object.text = graph.data.repository.marker.text;
-  return {
+  return withSendCredential({
     async runJSON<T>(cmd: string, args: string[], opts?: ExecOptions) {
       expect(cmd).toBe("gh");
       await before?.(args, opts);
@@ -122,9 +124,10 @@ function fakeGh(
         throw new Error(`Unexpected read: ${args.join(" ")}`);
       return { ok: true, data: replies[path] as T };
     },
-    async runText(cmd, args, opts) {
+    async runText(cmd: string, args: string[], opts?: ExecOptions) {
       expect(cmd).toBe("gh");
       await before?.(args, opts);
+      if (args[1] === "token") return { ok: true, data: `${sendToken}\n`, exitCode: 0 };
       if (args[0] === "auth") return { ok: true, data: signedIn, exitCode: 0 };
       if (args[0] === "workflow" || args[0] === "pr") {
         writes.push(args[0]);
@@ -132,7 +135,7 @@ function fakeGh(
       }
       throw new Error(`Unexpected command: ${args.join(" ")}`);
     },
-  };
+  });
 }
 
 function openHost(options: Partial<Parameters<typeof openThreadHost>[0]> = {}) {
@@ -238,6 +241,7 @@ function open(
               accountId: String(accountId),
             },
             borrow,
+            credential: sendCredential,
           };
         },
         wakeBorrow,
@@ -715,6 +719,7 @@ it.each(["no borrow", "no run", "no cap"] as const)(
             ? {
                 kind: "holds",
                 borrow,
+                credential: sendCredential,
                 intent: { argv: ["pr"], accountId: "123", bindings: card.bindings },
               }
             : { kind: "unread", reason: "Proof not read." },
