@@ -365,15 +365,15 @@ export function serviceHome(input: HomeInput): Map<string, ServiceHome> {
     const { pulls: complete, runs: runsRead, upstream: upstreamRead } = sources;
     const evidence = forkEvidence(input, line, sources);
     const rows = overviewOf(input, line, flights);
-    const members = forkMembers(input.lines, id, evidence);
+    const members = forkMembers(input.lines, id, evidence, evidence.requests.finished);
     const { blocked, waiting } = statusSums(members);
+    const works = members.some(({ id, line, held }) =>
+      !(held && isAlert({ id })) && (line.section === "blocked" || line.section === "waiting"));
+    // Work with no count is a dispatch whose number was not read.
     const mark: ServiceHome["mark"] = blocked + waiting > 0
       ? { kind: "count", count: blocked + waiting, tone: blocked > 0 ? "error" : "warning" }
-      : { kind: evidence.gaps.length > 0 ? "unread" : "check" };
-    // These rows have none for a dispatch or a shared alert, and do not say which alerts are held.
-    const works = rows.some((row) => !isAlert(row) && (row.section === "blocked" || row.section === "waiting"));
-    const forks = works || blocked + waiting > 0 ? "count"
-      : evidence.forksRead ? "check" : "unread";
+      : { kind: works || evidence.gaps.length > 0 ? "unread" : "check" };
+    const forks = works ? "count" : evidence.forksRead ? "check" : "unread";
     const slot = slots.find((candidate) => candidate.service === id);
     const template = !slot || slot.state === "unknown" ? "unknown" : slot.state === "done" ? "current" : "behind";
     const templateRow = template === "unknown" ? undefined : model.template.rows.find((row) => row.service === id);

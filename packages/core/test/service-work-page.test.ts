@@ -1358,7 +1358,7 @@ describe("a scheduled sync says how its last run ended", () => {
   });
 });
 
-test("the sidebar's mark is Today's while the page reads one of its requests closed since", () => {
+test("the sidebar and Forks drop a request the page reads closed since, as its Overview does", () => {
   const edits = [
     quiet,
     noAlerts,
@@ -1366,13 +1366,11 @@ test("the sidebar's mark is Today's while the page reads one of its requests clo
     closedPr(5, ago(0.01), SYNC),
     lists({ kept: true }),
   ];
-  const { homes, views } = pages("16 Nov", "file", edits);
+  const { homes, views, fleet } = pages("16 Nov", "file", edits);
   const { mark, forks } = homes.get("file") ?? {};
-  expect({ mark, forks }).toEqual({
-    mark: { kind: "count", count: 1, tone: "warning" },
-    forks: undefined,
-  });
+  expect({ mark, forks }).toEqual({ mark: { kind: "unread" }, forks: undefined });
   expect(views.get("file")?.chips.todo.n).toBe(0);
+  expect(fleet.forks.yours).not.toContain("file");
 });
 
 test("a request two members name is the first one's", () => {

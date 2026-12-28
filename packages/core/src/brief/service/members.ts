@@ -50,8 +50,9 @@ export function forkMembers(
       add(
         line,
         member.id,
-        first?.n === 0 ? 0 : members.length === 1 ? (first?.n ?? 1) : 1,
+        first?.n === 0 ? 0 : members.length === 1 && !line.rollout ? (first?.n ?? 1) : 1,
         member,
+        !!line.rollout && first?.n !== 0,
       );
     if (own.length > 0 || !line.forks?.includes(fork)) continue;
     if (line.rollout) add(line, `rollout:${fork}`, first?.n === 0 ? 0 : 1, undefined, first?.n !== 0);
