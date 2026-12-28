@@ -469,7 +469,8 @@ export async function sandboxHostRefusal(
     : (isRecord(reply) && reply.reason) || feature?.reason;
   const detail =
     typeof reason === "string"
-      ? liveText(token ? reason.replaceAll(token, "[redacted]") : reason)
+      ? liveText(reason)
+          .replaceAll(token || "[redacted]", "[redacted]")
           .replace(/\b(?:gh[oprsu]_|github_pat_|glpat-)[\w-]+/gu, "[redacted]")
           .replace(/[\p{Cc}\p{Cf}]/gu, " ")
           .trim()

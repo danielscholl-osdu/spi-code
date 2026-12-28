@@ -28,7 +28,7 @@ import { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
 import { captureLoginShellPath, LoginPath } from "./env/shell-environment.js";
 import { onGhProcess } from "./exec/gh-processes.js";
 import { HostExec } from "./exec/host-exec.js";
-import { maskedExec, remember, rememberEnvironment } from "./exec/live-redactor.js";
+import { remember, rememberEnvironment } from "./exec/live-redactor.js";
 import { attachHostConnections, type HostConnection } from "./process/connections.js";
 import {
   type ConversationBackend,
@@ -148,13 +148,12 @@ export function startHost(options: HostOptions) {
   const fleet = watchFleet(ctx);
   const knownServices = createKnownServiceStore(db, console.error);
   const scopes = new ScopeRegistry(ctx.fleet.services, knownServices.list(fleet));
-  const coreExec = maskedExec(exec);
   const watch = new WatchRoutes({
     db: () => db,
     fleet,
     ctx,
     appData,
-    exec: coreExec,
+    exec,
     onError: console.error,
     requestSweep: (request) => setup.requestSweep(request),
     sweepProgress: () => setup.progress,
@@ -196,7 +195,7 @@ export function startHost(options: HostOptions) {
         fleet: watchFleet(ctx),
         appData,
         ctx,
-        exec: coreExec,
+        exec,
         budget,
         factsSchema,
         ...(ctx.paths.servicesFile

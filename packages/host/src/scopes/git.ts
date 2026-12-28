@@ -10,7 +10,7 @@ import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } f
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
 import { windowsSystemRoot } from "@spi-code/tools";
 import { HostExec } from "../exec/host-exec.js";
-import { liveText } from "../exec/live-redactor.js";
+import { failureText } from "../exec/live-redactor.js";
 import type { SendCredential } from "../exec/send-credential.js";
 import {
   type ConfinedResult,
@@ -466,12 +466,12 @@ async function execGit(
     },
   );
   if (!output.error && output.exit !== 0) {
-    const diagnostic = liveText(output.stderr)
+    const diagnostic = failureText(output.stderr)
       .split(/[\r\n]/u)
       .find((line) => /^(fatal|error):/u.test(line));
     if (diagnostic) return { ok: false, error: diagnostic.slice(0, 500), code: output.exit };
   }
-  return textResult(output, options, liveText);
+  return textResult(output, options, failureText);
 }
 
 type GitBatchRecord = { readonly data: Buffer; readonly type: string } | { readonly missing: true };
@@ -508,7 +508,9 @@ class GitBatchReader {
       this.#child.once("close", (code) => {
         if (!this.#failure && code !== 0)
           this.#fail(
-            new Error(liveText(this.#stderr).slice(-4096) || `Git cat-file exited with ${code}.`),
+            new Error(
+              failureText(this.#stderr).slice(-4096) || `Git cat-file exited with ${code}.`,
+            ),
           );
         resolve();
       });

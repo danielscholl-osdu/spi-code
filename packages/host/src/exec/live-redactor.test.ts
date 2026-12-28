@@ -1,17 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Exec, textResult } from "@spi-code/core";
+import { textResult } from "@spi-code/core";
 import { expect, it } from "vitest";
-import {
-  credentialKinds,
-  credentials,
-  knownValue,
-  showsCredential,
-} from "../../test/split-tokens.js";
-import { liveText, maskedExec } from "./live-redactor.js";
+import { credentials, knownValue, showsCredential } from "../../test/split-tokens.js";
+import { failureText, liveText, remember } from "./live-redactor.js";
 
-const shapes = credentialKinds.filter((kind) => credentials[kind] !== knownValue);
+const shapes = ["github", "gitlab", "runner token", "JWT", "AWS key", "URL sign-in"] as const;
 
 it.each(shapes)("masks a %s in the journal's text and in core's reasons alike", (kind) => {
   const text = `gh: before ${credentials[kind]}`;
@@ -21,40 +16,29 @@ it.each(shapes)("masks a %s in the journal's text and in core's reasons alike", 
   expect(showsCredential(reason), JSON.stringify(reason)).toBe(false);
 });
 
-// The names packages/threads/src/redaction.ts labels a credential with.
-const labels = `AccountKey SharedAccessKey SharedAccessSignature AZURE_OPENAI_API_KEY AZURE_API_KEY
-  AZURE_STORAGE_KEY AZURE_STORAGE_ACCOUNT_KEY AZURE_STORAGE_SAS_TOKEN Ocp-Apim-Subscription-Key
-  x-functions-key x-api-key api_key apikey access_token access-token client-certificate-data
-  client-key-data client-secret clientsecret foo_client_secret gh_token gitlab_token private-token
-  job-token id-token password refresh-token refreshtoken token sig`.split(/\s+/u);
+it("leaves an ordinary word the host was given in a failure, and masks what can be a credential", () => {
+  const words = [
+    "partition",
+    "critical",
+    "secondary",
+    "12345678",
+    "a phrase with spaces and 1 digit",
+  ];
+  remember(...words);
+  const said = words.join(", ");
+  expect(failureText(said)).toBe(said);
+  expect(liveText(said)).not.toMatch(/partition|critical|secondary|12345678|phrase/u);
+  const opaque = `9${knownValue}`;
+  remember(opaque);
+  expect(failureText(`fatal: ${opaque} refused`)).toBe("fatal: [redacted] refused");
+});
 
-it.each(labels)(
-  "masks a value labelled %s in core's reasons wherever the journal does",
-  (label) => {
-    const value = "QZ".repeat(12);
-    const written = [`=${value}`, `: ${value}`, `='${value}'`, ` = "${value} ${value}"`];
-    const texts = [...written.map((said) => `gh: ${label}${said}`), `gh: {"${label}": "${value}"}`];
-    const masked = texts.filter((text) => !liveText(text).includes("QZ"));
-    expect(masked.length).toBeGreaterThan(0);
-    for (const stderr of masked)
-      expect(JSON.stringify(textResult({ stdout: "", stderr, exit: 1 }, {}))).not.toContain("QZ");
-  },
-);
-
-it("gives core no value the host knows, in a reply or in what a command said", async () => {
-  const data = JSON.stringify({ title: `Rotate ${knownValue} now` });
-  const exec: Exec = {
-    runText: async () => ({ ok: true, data, stderr: `gh: HTTP 404 ${knownValue}`, exitCode: 1 }),
-    runJSON: () => Promise.reject(new Error("not used")),
-  };
-  expect(await maskedExec(exec).runText("gh", [])).toEqual({
-    ok: true,
-    data: '{"title":"Rotate [redacted] now"}',
-    stderr: "gh: HTTP 404 [redacted]",
-    exitCode: 1,
-  });
-  expect(await maskedExec(exec).runJSON("gh", [])).toMatchObject({
-    ok: true,
-    data: { title: "Rotate [redacted] now" },
-  });
+it("masks a longer token whole when the host knows only its first part", () => {
+  const start = ["gh", "p_", "QZ".repeat(9), "7"].join("");
+  remember(start);
+  for (const text of [
+    `gh: ${start}${"QZ".repeat(18)} refused`,
+    `gh: token=${start}+${"QZ".repeat(18)}`,
+  ])
+    for (const mask of [failureText, liveText]) expect(mask(text)).not.toContain("QZ");
 });

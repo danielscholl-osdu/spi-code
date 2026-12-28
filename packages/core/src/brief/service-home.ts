@@ -17,7 +17,7 @@ import { prSubstate, stationSubstateOf } from "../model/substate.js";
 import type { UpFork } from "../model/upstream.js";
 import type { SweepReads } from "../sweep/index.js";
 import { plainText } from "../readings/index.js";
-import { age, clipWords, plural } from "../util.js";
+import { age, plural } from "../util.js";
 import { sentenceHeadline } from "./headline.js";
 import type { FocusItem } from "./index.js";
 import { type TodayFlight, todayInFlight, type TodayLine } from "./lines.js";
@@ -123,10 +123,11 @@ function overviewOf(input: HomeInput, line: LineModel, flights: readonly TodayFl
         if (!object || seen.has(url)) continue;
         seen.add(url);
         const title = plainText(object.title);
+        const words = title.split(/\s+/);
         const gate = object.kind === "PR" ? gates.get(url) : undefined;
         rows.push({
           id: `can:${pile.id}:${url}`, section: "can-wait",
-          headline: sentenceHeadline(clipWords(title)),
+          headline: sentenceHeadline(words.length > 12 ? `${words.slice(0, 11).join(" ")}…` : title),
           cause: title,
           steps: [],
           links: [{ label: object.number && object.kind !== "Alert" ? `${object.kind} #${object.number}` : object.kind, url, kind: linkKind(url) }],

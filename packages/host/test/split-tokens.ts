@@ -5,7 +5,7 @@ import { remember } from "../src/exec/live-redactor.js";
 
 const value = "QZ".repeat(20);
 /** Has no shape of its own: it is masked only because the host was told of it. */
-export const knownValue = "QQZZ".repeat(10);
+export const knownValue = `QQ7${"QQZZ".repeat(10)}`;
 remember(knownValue);
 
 /** Made-up credentials, joined here so the source holds none. */

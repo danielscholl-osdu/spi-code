@@ -11,9 +11,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type ExecOptions, RecordingExec } from "@spi-code/core";
 import { ToolInstaller } from "@spi-code/tools";
 import { afterEach, expect, it, vi } from "vitest";
+import { showsCredential, splitAt } from "../../test/split-tokens.js";
 import { createManagedToolEnvironment } from "../env/tool-environment.js";
 import { onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog, taskkillCommand } from "./host-exec.js";
+import { remember } from "./live-redactor.js";
 import { SendCredential } from "./send-credential.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
@@ -844,4 +846,20 @@ it.each([
   const { signal } = controller;
   const result = await new HostExec(await fixture()).runText("git", ["push"], { signal });
   expect(result).toEqual({ ok: false, error: "Command aborted.", code });
+});
+
+it("masks a known credential whole where an error is cut, and keeps an ordinary word it was given", async () => {
+  const exec = new HostExec(await fixture());
+  const fail = (stderr: string) => {
+    Object.assign(exec, { run: async () => ({ stdout: "", stderr, exit: 1 }) });
+    return exec.runText("gh", ["api", "x"]);
+  };
+  for (const text of splitAt(200, "value the host knows", "gh: ")) {
+    const failed = await fail(text);
+    expect(failed).toMatchObject({ ok: false, error: expect.stringMatching(/^gh: x/u) });
+    expect(showsCredential(failed)).toBe(false);
+  }
+  remember("secondary");
+  const throttle = "gh: You have exceeded a secondary rate limit (HTTP 403)";
+  expect(await fail(throttle)).toMatchObject({ error: throttle });
 });

@@ -30,3 +30,12 @@ it.each(credentialKinds)(
     }
   },
 );
+
+it("masks a longer token whole in the sandbox's reason when the session's is its first part", async () => {
+  const token = ["gh", "p_", "QZ".repeat(9)].join("");
+  const reason = `refused ${token}${"QZ".repeat(18)}`;
+  const client = {
+    rpc: { sandbox: { getHostSupport: async () => ({ supported: false, reason }) } },
+  } as unknown as CopilotClient;
+  expect((await sandboxHostRefusal(client, token))?.detail).toBe("refused [redacted]");
+});

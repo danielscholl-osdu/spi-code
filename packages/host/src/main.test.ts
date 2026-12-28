@@ -231,11 +231,13 @@ it("serializes backend startup and in-flight turns across reloads with correct e
           parentPort: { on(event: "message", listener: (event: HostConnection) => void): void };
         }
       ).parentPort,
-      env: process.env,
+      env: { ...process.env, GLAB_TOKEN: "opaque0token0of0the0environment" },
       platform: process.platform,
       pid: process.pid,
       lifecycle: process,
     });
+    const { failureText } = await import("./exec/live-redactor.js");
+    expect(failureText("glab: opaque0token0of0the0environment")).toBe("glab: [redacted]");
     const first = port();
     connect({ data: ping, ports: [first] });
     first.request("first");
@@ -464,6 +466,17 @@ it.skipIf(process.platform === "win32")(
         },
         start() {},
         close() {},
+        signIn(id: string, token: string) {
+          receive({
+            data: {
+              version: PROTOCOL_VERSION,
+              id,
+              kind: "request",
+              type: "setup.signin",
+              payload: { tool: "glab", token },
+            },
+          });
+        },
         check(id: string) {
           return new Promise<void>((resolve) => {
             completions.set(id, resolve);
@@ -515,15 +528,6 @@ it.skipIf(process.platform === "win32")(
       await vi.waitFor(() => expect(start).toHaveBeenCalledOnce(), wait);
       expect(stop).not.toHaveBeenCalled();
       const wired = (start.mock.contexts[0] as unknown as { options: SweepServiceOptions }).options;
-      const { HostExec } = await import("./exec/host-exec.js");
-      (await import("./exec/live-redactor.js")).remember("fixture-known-to-the-host");
-      const read = vi
-        .spyOn(HostExec.prototype, "runText")
-        .mockResolvedValueOnce({ ok: true, data: "title: fixture-known-to-the-host" });
-      expect(await wired.exec.runText("gh", ["api", "x"])).toMatchObject({
-        data: "title: [redacted]",
-      });
-      read.mockRestore();
       const publishStatus = vi
         .spyOn(WatchRoutes.prototype, "publishStatus")
         .mockImplementation(() => {});
@@ -622,6 +626,93 @@ it.skipIf(process.platform === "win32")(
       expect(malformed.error?.issues).toContainEqual(
         expect.objectContaining({ path: ["auth", "data", "gh", "ok"] }),
       );
+
+      // Any of these can be typed into the GitLab token field, and none is a credential.
+      const words = ["partition", "critical", "secondary", "12345678"];
+      const known = ["gh", "p_", "QZ".repeat(9), "7"].join("");
+      const { KNOWN_SERVICES } = core;
+      const alert = {
+        number: 12345678,
+        severity: "critical",
+        package: "spring-core",
+        ecosystem: "maven",
+        manifest: "pom.xml",
+        url: "https://github.com/Azure/osdu-spi-partition/security/dependabot/12345678",
+        createdAt: "2026-11-01T00:00:00Z",
+      };
+      const throttle = "You have exceeded a secondary rate limit. Please wait 12345678 seconds.";
+      const { HostExec } = await import("./exec/host-exec.js");
+      const { runText } = HostExec.prototype;
+      let throttled = false;
+      const answer = (cmd: string, args: string[]) => {
+        if (cmd === "glab") return { stdout: "", stderr: "glab: 401 Unauthorized", exit: 1 };
+        const at = args.find((arg) => arg.startsWith("repos/")) ?? "";
+        const reply = (stdout: unknown) => ({
+          stdout: JSON.stringify(stdout),
+          stderr: "",
+          exit: 0,
+        });
+        if (args[1] === "graphql") {
+          if (throttled) return { stdout: "", stderr: `gh: ${throttle} (HTTP 403)`, exit: 1 };
+          const forks = KNOWN_SERVICES.map(
+            ({ id }) => `  - service: ${id}\n    repo: Azure/osdu-spi-${id}`,
+          );
+          const text = `forks:\n${forks.join("\n")}`;
+          return reply({ data: { stack: { object: { text } }, template: { object: null } } });
+        }
+        if (at.endsWith("SYNC_LAST_EVALUATED_SHA"))
+          return { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 };
+        if (at.includes("/actions/variables")) return reply({ total_count: 0, variables: [] });
+        if (at.startsWith("repos/Azure/osdu-spi-partition/dependabot/")) return reply(alert);
+        if (at.startsWith("repos/Azure/osdu-spi-legal/dependabot/"))
+          return { stdout: "", stderr: `gh: ${known}${"QZ".repeat(18)} refused`, exit: 1 };
+        if (at.includes("/dependabot/") || at.includes("/code-scanning/"))
+          return { stdout: "", stderr: "", exit: 0 };
+        return undefined;
+      };
+      const replies = vi.spyOn(HostExec.prototype, "runText").mockImplementation(function (
+        this: InstanceType<typeof HostExec>,
+        cmd,
+        args,
+        opts,
+      ) {
+        const said = answer(cmd, args);
+        const from = said ? Object.assign(Object.create(this), { run: async () => said }) : this;
+        return runText.call(from, cmd, args, opts);
+      });
+      try {
+        for (const token of [...words, known]) first.signIn(`sign-in-${token}`, token);
+        await vi.waitFor(() => {
+          const refused = first.sent.flatMap((message) =>
+            message.type === "setup.signin.progress" && message.payload.state === "failed"
+              ? [message.payload.requestId]
+              : [],
+          );
+          for (const token of [...words, known]) expect(refused).toContain(`sign-in-${token}`);
+        }, wait);
+        const { liveText } = await import("./exec/live-redactor.js");
+        for (const word of words) expect(liveText(`a ${word}`)).toBe("a [redacted]");
+        const { exec, ctx } = wired;
+        const clock = { now: () => new Date("2026-11-08T15:05:00Z") };
+        const gh = new core.Gh(exec, undefined, new core.GraphqlBudget(clock));
+        const swept = await core.readFleet(gh, undefined, clock.now());
+        expect(swept.forks?.map(({ service }) => service)).toEqual(
+          KNOWN_SERVICES.map(({ id }) => id),
+        );
+        expect(swept.forks).toHaveLength(13);
+        expect(swept.reads.filter(({ failure }) => failure)).toEqual([]);
+        const { data, reads } = await core.readSecurity(exec, undefined, ctx);
+        expect(data["Azure/osdu-spi-partition"]?.dependabot).toMatchObject([
+          { number: 12345678, severity: "critical" },
+        ]);
+        const failures = reads.flatMap(({ failure }) => failure ?? []);
+        expect(failures.join("\n")).not.toContain("QZ");
+        expect(failures).toEqual([expect.stringMatching(/gh: \S+ refused$/u)]);
+        throttled = true;
+        await expect(gh.graphql("query { viewer { login } }")).rejects.toThrow(throttle);
+      } finally {
+        replies.mockRestore();
+      }
 
       rmSync(join(directory, "signed-in"));
       const second = port();

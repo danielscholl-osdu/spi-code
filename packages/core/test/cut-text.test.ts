@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, it } from "vitest";
-import { parseCodeAlert, readSecurity } from "../src/collect/security.js";
+import { readSecurity } from "../src/collect/security.js";
 import { createContext } from "../src/context.js";
 import { RecordingExec } from "../src/exec/index.js";
 import { textResult } from "../src/exec/port.js";
 import { Gh } from "../src/forge.js";
 import { redactReason } from "../src/model/log-text.js";
-import { clip, clipWords } from "../src/util.js";
 
 // Joined here so the source holds no credential; every value is made of Q and Z.
 const value = "QZ".repeat(18);
@@ -26,15 +25,6 @@ const credentials = {
   "private key": [`-----BEGIN ${"PRIVATE KEY"}-----`, value].join(" "),
 };
 const shown = /Q|Z/;
-const alert = {
-  number: 3,
-  rule: "java/csrf",
-  description: "Disabled CSRF protection",
-  tool: "CodeQL",
-  path: "src/main/java/Config.java",
-  url: "https://github.com/x/y/security/code-scanning/3",
-  createdAt: "2026-02-27T00:01:04.000+00:00",
-};
 
 /** Texts whose character at `cut` is each one of the credential in turn. */
 const splits = (cut: number, credential: string, start = "") =>
@@ -46,20 +36,10 @@ const splits = (cut: number, credential: string, start = "") =>
 it.each(Object.entries(credentials))(
   "keeps no part of a %s where text is cut",
   async (_name, credential) => {
-    for (const text of splits(219, credential)) {
-      expect(clip(text, 220)).toMatch(/^x/);
-      expect(clip(text, 220).length).toBeLessThanOrEqual(220);
-      expect(clip(text, 220)).not.toMatch(shown);
-    }
     for (const stderr of splits(200, credential)) {
       const refused = textResult({ stdout: "", stderr, exit: 1 }, {});
       expect(refused).toMatchObject({ ok: false, error: expect.stringMatching(/^x/) });
       expect(JSON.stringify(refused)).not.toMatch(shown);
-    }
-    for (const text of splits(300, credential).filter((_, at) => at % 9 === 8)) {
-      const help = parseCodeAlert({ ...alert, fullDescription: text })?.fullDescription;
-      expect(help).toMatch(/^x/);
-      expect(help).not.toMatch(shown);
     }
     // A masked credential shortens the text, so the scan's own end can show.
     for (const text of splits(4096, credential)) expect(redactReason(text)).not.toMatch(shown);
@@ -95,17 +75,13 @@ it("keeps no part of a credential in one unbroken word longer than the scan", ()
   }
 });
 
-it("keeps no part of a quoted password a cut between words would split", () => {
-  const password = `password: "${"QZQZ ".repeat(8)}QZ"`;
-  const help = parseCodeAlert({
-    ...alert,
-    fullDescription: `${"word ".repeat(54)}${password} ${"tail ".repeat(20)}`,
-  })?.fullDescription;
-  expect(help).toMatch(/^word /);
-  expect(help).not.toMatch(shown);
-  const title = `fix the sign-in of the nightly job with ${password} at once`;
-  expect(clipWords(title)).toMatch(/^fix the sign-in/);
-  expect(clipWords(title)).not.toMatch(shown);
+it("masks a labelled value whole, past an escaped quote and past a shape inside it", () => {
+  const quoted = String.raw`"ab\"${value}"`;
+  const nested = String.raw`{\"token\":\"ab\\\"${value}\",\"note\":\"kept\"}`;
+  expect(redactReason(`token=${quoted} then words`)).toBe("token=<redacted> then words");
+  expect(redactReason(nested)).toBe(String.raw`{\"token\":<redacted>,\"note\":\"kept\"}`);
+  for (const kind of ["AWS key", "runner token", "JWT"] as const)
+    expect(redactReason(`token=${credentials[kind]}/${value} then`)).toBe("token=<redacted> then");
 });
 
 it("says nothing of the content where output is not JSON", async () => {

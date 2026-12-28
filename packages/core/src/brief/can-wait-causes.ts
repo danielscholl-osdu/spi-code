@@ -5,7 +5,7 @@ import type { CanWaitCause, CanWaitCauses } from "@spi-code/contracts";
 import { z } from "zod";
 import type { ProgramPrGate } from "../model/queue.js";
 import { plainText } from "../readings/index.js";
-import { age, clipWords } from "../util.js";
+import { age } from "../util.js";
 import { sentenceHeadline } from "./headline.js";
 
 type CauseKind = CanWaitCause["kind"];
@@ -84,7 +84,8 @@ function grouped<T>(objects: readonly T[], keyOf: (object: T) => string): Map<st
 
 function headline(title: string): string {
   const text = plainText(title);
-  const clipped = clipWords(text);
+  const words = text.split(/\s+/);
+  const clipped = words.length > 12 ? `${words.slice(0, 11).join(" ")}…` : words.join(" ");
   return CONVENTIONAL_PREFIX.test(text) ? clipped : sentenceHeadline(clipped);
 }
 

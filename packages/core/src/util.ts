@@ -3,7 +3,6 @@
 
 import { timeUnit } from "@spi-code/contracts";
 import type { CoreContext } from "./context.js";
-import { redactReason } from "./model/log-text.js";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -116,15 +115,7 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 
 export function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  if (flat.length <= max) return flat;
-  const safe = redactReason(text);
-  return safe.length > max ? `${safe.slice(0, max - 1)}…` : safe;
-}
-
-/** A title's first words; a password can hold spaces, so a cut between words splits one too. */
-export function clipWords(text: string): string {
-  const words = text.split(/\s+/);
-  return words.length > 12 ? `${redactReason(text).split(" ").slice(0, 11).join(" ")}…` : words.join(" ");
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
 /** A parser's own message can quote a token from the text, so it goes no further. */

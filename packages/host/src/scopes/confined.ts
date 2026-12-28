@@ -6,7 +6,7 @@ import { lstat, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs
 import { dirname, isAbsolute, join, parse, relative, sep } from "node:path";
 import type { ContainerRequest, ExecutionResult } from "@microsoft/mxc-sdk/v1";
 import { buildSandboxConfig, canonicalSandboxWorkspace, quoteShell } from "../copilot/sandbox.js";
-import { liveText } from "../exec/live-redactor.js";
+import { failureText } from "../exec/live-redactor.js";
 import {
   insideCanaryByte,
   windowsCommandLine,
@@ -174,7 +174,7 @@ export function installRoot(binary: string, protectedPaths: readonly string[]): 
 }
 
 function diagnostic(stderr: string, exit: number): string {
-  const lines = liveText(stderr).split(/\r?\n/u);
+  const lines = failureText(stderr).split(/\r?\n/u);
   const line = lines.find((text) => /^(fatal|error):/u.test(text)) ?? lines.find(Boolean);
   return (line ?? `exit ${exit}`).slice(0, 500);
 }
@@ -231,7 +231,7 @@ function windowsUnavailable(detail: unknown): ConfinedResult {
     refused: "mxc-unavailable",
     error:
       typeof message === "string" && message.trim()
-        ? liveText(message).trim().slice(0, 500)
+        ? failureText(message).trim().slice(0, 500)
         : messages["mxc-unavailable"],
     code: null,
   };

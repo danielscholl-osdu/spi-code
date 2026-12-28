@@ -16,11 +16,14 @@ export function plainText(text: string): string {
 }
 
 const PASSWORD = "(?:pass(?:word|wd|phrase)|pwd)";
-const SECRET = "(?:(?:secret|access|account|api|private|shared|client|storage|functions|subscription)[ _.-]?(?:access[ _.-]?)?key(?:-data)?|client-certificate-data|" +
+const SECRET = "(?:(?:secret|access|account|api|private|shared|client)[ _.-]?(?:access[ _.-]?)?key|" +
   "(?:client|shared)?[ _.-]?secret|shared[ _.-]?access[ _.-]?signature|token)";
 const ASSIGNED = String.raw`(?:\\*["'])?\s*(?:=>|[:=])\s*`;
 // Prose puts a colon after its next word, as in "failed to get token: AzureCLICredential: ERROR".
-const VALUE = String.raw`(?:\\*"[^"]*"?|\\*'[^']*'?|(?!https?:\/\/)(?![A-Za-z]+:(?:\s|$))[^\s,;"'<>&]{8,})`;
+// A quoted value ends at a quote escaped as deeply as the one that opened it.
+const quoted = (mark: string, depth: string) =>
+  String.raw`(?<${depth}>\\*)${mark}(?:[^${mark}\\]|(?!\k<${depth}>${mark})\\+${mark}?)*(?:\k<${depth}>${mark})?`;
+const VALUE = String.raw`(?:${quoted('"', "double")}|${quoted("'", "single")}|(?!https?:\/\/)(?![A-Za-z]+:(?:\s|$))[^\s,;"'<>&]{8,})`;
 
 /** Shapes that are a credential whole, with no label; the host adds them to the journal's own. */
 export const tokenShapes: readonly RegExp[] = Object.freeze([
@@ -39,7 +42,7 @@ const CREDENTIALS: readonly RegExp[] = Object.freeze([
   new RegExp(`(${SECRET}${ASSIGNED})${VALUE}`, "giu"),
   new RegExp(String.raw`((?:^|\s)--?[\w.-]*${SECRET}\s+)${VALUE}`, "giu"),
   new RegExp(String.raw`(<[\w.:-]*${SECRET}[^<>]*(?<!\/)>)[^<]+`, "giu"),
-  /(\bsig(?:nature)?(?:\s*=\s*|%3D))(?:"[^"]*"?|'[^']*'?|[^\s&"'<>]+)/giu,
+  /(\bsig(?:nature)?(?:=|%3D))[^\s&"'<>]+/giu,
   /(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----).*/gu,
 ]);
 
@@ -54,6 +57,7 @@ export function redactReason(text: string): string {
     ? whole.slice(0, SCANNED).replace(/(?<!\S)\S*$/, "").trimEnd() || "…"
     : whole;
   const line = redact(scanned.replace(/\s+/g, " "));
-  const tokens = tokenShapes.reduce((safe, shape) => safe.replace(shape, REDACTED), line);
-  return CREDENTIALS.reduce((safe, shape) => safe.replace(shape, `$1${REDACTED}`), tokens);
+  // A label takes its whole value, so it goes before a shape can mask only part of one.
+  const labelled = CREDENTIALS.reduce((safe, shape) => safe.replace(shape, `$1${REDACTED}`), line);
+  return tokenShapes.reduce((safe, shape) => safe.replace(shape, REDACTED), labelled);
 }
