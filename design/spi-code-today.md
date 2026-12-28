@@ -148,7 +148,7 @@ Backlog holds work a person can take later, on forks only: osdu-spi's PRs live o
 - Release PRs: each fork's release PR and its age.
 - Dependabot PRs: grouped by package family and target version, as “netty → 4.1.142.Final”, when the same bump is open on two or more forks; then Others, one line per fork with each PR and its package.
 - Other PRs and Issues: grouped by title, the title on most forks first.
-- High alerts: forks by count, most first, with the SPI and upstream split above them. Alerts kept from a list this sweep did not read have a line of their own, “3 open, not read this sweep”, and are in no count.
+- High alerts: forks by count, most first, with the SPI and upstream split above them. Alerts kept from a list this sweep did not read have a line of their own, “3 open, not read this sweep”, and are in no count of alerts. The pill counts every repository the card lists, once each; one repository is named, and its pill opens the card when any of its alerts were kept. When every alert was kept, the row reads “? open” and its card starts with how many the last read found, “26 open, not read this sweep”.
 
 A row of one fork names the fork; its Open is the PR, or an “n PRs” pill with the same card when it holds several. A remainder counted above, such as “2 more in To do”, sits at the card's foot.
 

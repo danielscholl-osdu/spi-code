@@ -16,6 +16,12 @@ const unread = ({ failure, retainedFrom, inferred }: ReadRecord) =>
 const putOff = ({ source, object, failure }: ReadRecord) => source === object && failure !== undefined;
 export const missed = (records: readonly ReadRecord[] | undefined): boolean => records?.some(putOff) ?? false;
 
+/** How the record of an area the sweep's budget put off begins; one whose read failed carries its own error. */
+export const DEFERRED_READ = "Read deferred: ";
+/** Only the budget: an area whose first read failed leaves one record of the same shape. */
+export const deferred = (records: readonly ReadRecord[] | undefined): boolean =>
+  records?.some((record) => putOff(record) && record.failure?.startsWith(DEFERRED_READ)) ?? false;
+
 /** The records of an area's last reads, for a fact that being put off since cannot change. */
 export const lastReads = (records: readonly ReadRecord[] | undefined): readonly ReadRecord[] | undefined =>
   records?.filter((record) => !putOff(record));

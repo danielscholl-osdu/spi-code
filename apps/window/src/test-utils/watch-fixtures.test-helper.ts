@@ -10,6 +10,7 @@ export const WATCH_SNAPSHOTS = [
   "snapshot-59d6895.json",
   "snapshot-bad.json",
   "snapshot-busy.json",
+  "snapshot-updated.json",
   "snapshot-calm.json",
   "snapshot-mixed-59d6895.json",
 ] as const;

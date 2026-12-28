@@ -105,6 +105,7 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
     cause.forks.some(({ group }) => group === undefined || group === "unknown");
   const programOnly =
     cause.forks.length > 0 && cause.forks.every(({ group }) => group === "program");
+  if (cause.kind === "alert" && cause.forks.length > 0) return alertReading(cause, forks, gap);
   const [repository] = cause.forks;
   const subject =
     one?.fork ??
@@ -115,7 +116,26 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
       : forks.length || !gap
         ? forksWord(forks.length)
         : "Not read");
-  return { subject, forks, one, gap, programOnly };
+  return { subject, forks, one, gap, programOnly, carded: !one && forks.length > 1 };
+}
+
+/** Alerts kept from an earlier read are in no count, but the row stands for them and its card lists them. */
+function alertReading(cause: CanWaitCause, forks: readonly Fork[], gap: boolean) {
+  const programOnly = cause.forks.every(({ group }) => group === "program");
+  const names = new Set(cause.forks.map(({ fork }) => fork));
+  const inFleet = new Set(
+    cause.forks.filter(({ group }) => group === "fork").map(({ fork }) => fork),
+  );
+  const [first] = cause.forks;
+  const one = names.size === 1 && first?.group === "fork" ? first : undefined;
+  const subject =
+    names.size === 1 && first
+      ? first.fork
+      : inFleet.size > 1
+        ? forksFigure(inFleet.size, gap)
+        : `${names.size} repositories`;
+  const carded = cause.forks.length > 1 || cause.forks.some(({ notRead }) => notRead);
+  return { subject, forks, one, gap, programOnly, carded };
 }
 
 /** A cause's noun, with the words a shared title adds under it. */
@@ -144,7 +164,10 @@ export function causeRow(cause: CanWaitCause, notRead: readonly string[]) {
   const count = forks.length || programOnly ? cause.count : 0;
   const single = count === 1 && !gap;
   const title = plainTitle(cause.headline);
-  const where = one || programOnly || !forks.length ? subject : forksFigure(forks.length, gap);
+  const where =
+    one || programOnly || !forks.length || cause.kind === "alert"
+      ? subject
+      : forksFigure(forks.length, gap);
   if (cause.repository)
     return {
       ...reading,
@@ -271,8 +294,12 @@ function objectRows(cause: CanWaitCause) {
 }
 
 /** What a row's card says first: how its alerts split and the rules behind most, or how many are ready. */
-function leadOf({ split, rules, kind }: CanWaitCause, ready: number) {
+function leadOf(cause: CanWaitCause, ready: number) {
+  const { split, rules, kind, forks } = cause;
   const parts = [
+    kind === "alert" && forks.length > 1 && forks.every(({ notRead }) => notRead)
+      ? `${lastKnown(cause)} open, not read this sweep`
+      : undefined,
     split && `${split.spi} SPI · ${split.upstream} upstream`,
     kind === "release" && ready ? `${ready} ready to merge` : undefined,
     rules &&
@@ -420,7 +447,7 @@ export function CanWait({
         {causes.rows.map((cause) => {
           const marked = isCause(open, cause.id);
           const notRead = causeNotRead(causes, cause);
-          const { where, what, detail, count, forks, one, gap, programOnly } = causeRow(
+          const { where, what, detail, count, forks, one, gap, programOnly, carded } = causeRow(
             cause,
             notRead,
           );
@@ -453,7 +480,6 @@ export function CanWait({
           const counted = cause.forks.filter(
             ({ notRead, objects }) => !notRead || objects.length > 0,
           );
-          const several = !one && forks.length > 1;
           const lone =
             one ?? (programOnly && cause.forks.length === 1 ? cause.forks[0] : undefined);
           const card = {
@@ -484,7 +510,7 @@ export function CanWait({
               icon={ICONS[cause.kind]}
               strong={lone !== undefined}
               where={
-                several ? (
+                carded ? (
                   <RowCard
                     pill
                     trigger={where}

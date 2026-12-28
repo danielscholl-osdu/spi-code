@@ -3,9 +3,9 @@
 
 import { SECURITY_EVERY_MS, SWEEP_MS } from "../config.js";
 import type { ReadRecord } from "../evidence/index.js";
-import type { AlertSource, CodeAlertFact, DependencyAlertFact, Facts, RepoAlerts } from "../facts.js";
+import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, Facts, RepoAlerts } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
-import { missed } from "../upstream/source-read.js";
+import { deferred } from "../upstream/source-read.js";
 
 export function inFlightReadFresh(
   area: "runs" | "github",
@@ -107,7 +107,7 @@ export function alertLists(
     if (hidden || !rows) return { read: hidden ? "hidden" : "unread", record };
     const kept = record.retainedFrom ?? (old(record, SECURITY_EVERY_MS, facts, now) ? record.observedAt : undefined);
     if (kept) return { read: "retained", rows, record, at: kept };
-    const whole = record.failure === undefined && record.completeness.kind === "complete" && !missed(reads?.security);
+    const whole = record.failure === undefined && record.completeness.kind === "complete" && !deferred(reads?.security);
     return { read: whole ? "complete" : "capped", rows, record };
   };
   return { dependabot: list(own.dependabot), code: list(own.code) };
@@ -117,13 +117,16 @@ export function alertLists(
 export const listAt = ({ at, record, rows }: AlertList<unknown>): string | undefined =>
   at ?? (rows ? record?.observedAt : undefined);
 
-/** The security area's reads with each repository's combined record as its two lists' own. */
+/** The security area's reads as its lists' own, for each repository's combined record and for a failure of them all. */
 export function alertReads(
   sources: Facts["securitySources"], records: readonly ReadRecord[],
 ): readonly ReadRecord[] {
+  const reads = (own: AlertSources) => [own.dependabot.read, own.code.read];
   return records.flatMap((record) => {
+    if (sources && record.source === "security" && record.failure !== undefined && !deferred([record]))
+      return Object.values(sources).flatMap(reads);
     const own = record.object === "security" ? sources?.[record.source] : undefined;
-    return own ? [own.dependabot.read, own.code.read] : [record];
+    return own ? reads(own) : [record];
   });
 }
 

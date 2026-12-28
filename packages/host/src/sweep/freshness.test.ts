@@ -19,6 +19,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WatchRoutes } from "../process/routes.js";
 import { openRunStore } from "../store/store.js";
+import { ruleReading } from "../threads/context/security.js";
 import { SweepService, type SweepServiceOptions } from "./service.js";
 
 const START = "2026-10-14T00:00:00.000Z";
@@ -422,6 +423,65 @@ it("exposes a due area's budget skip reason without refreshing its last good obs
     instance.latest()?.reads.filter((read) => read.failure?.startsWith("Read deferred:")),
   ).toEqual([]);
 });
+
+it.each([
+  [
+    "code scanning",
+    "code-scanning",
+    "dependabot alerts",
+    "shipped:code:CodeQL:x",
+    "shipped:dep:maven:x",
+  ],
+  [
+    "vulnerabilities",
+    "dependabot",
+    "code scanning alerts",
+    "shipped:dep:maven:x",
+    "shipped:code:CodeQL:x",
+  ],
+])(
+  "a first sweep whose %s lists all failed keeps the other scanner's whole, until the budget puts it off",
+  async (lost, path, whole, lostRule, wholeRule) => {
+    const fixture = recording();
+    const runText: Exec["runText"] = (cmd, args, options) =>
+      args.some((arg) => arg.includes(`/${path}/`))
+        ? Promise.resolve({ ok: true, data: "", exitCode: 1, stderr: "HTTP 502" })
+        : fixture.exec.runText(cmd, args, options);
+    const exec: Exec = { runText, runJSON: (...args) => fixture.exec.runJSON(...args) };
+    const instance = service(exec, "first");
+    await instance.start();
+    const seen = () => {
+      const view = instance.latest();
+      if (!view) throw new Error("No view");
+      const reads = view.reads.filter(({ object }) => /security|alerts/.test(object));
+      return { view, reads, notRead: view.briefing.today?.causes?.notRead.alert };
+    };
+    const first = seen();
+    const names = ["osdu-spi", "osdu-spi-stack", "partition"];
+    expect(first.notRead).toEqual(names.map((name) => `${name}: ${lost}`));
+    expect(first.view.security?.unread.map(({ list }) => list)).toEqual(
+      names.map(() => (lost === "code scanning" ? "code" : "dependabot")),
+    );
+    const [stack] = first.view.briefing.repositories.rows.filter(
+      ({ id }) => id === "repo:osdu-spi",
+    );
+    expect(stack?.sub).not.toContain("not read whole");
+    expect(first.reads).toHaveLength(6);
+    for (const { object, failure } of first.reads)
+      expect(failure === undefined, object).toBe(object === whole);
+    expect(first.view.areas.find(({ area }) => area === "security")?.envelope.state).toBe("failed");
+    expect(JSON.stringify(ruleReading(first.view, lostRule))).toContain("may still hold it");
+    expect(JSON.stringify(ruleReading(first.view, wholeRule))).toContain(
+      "No open alert this sweep.",
+    );
+
+    fixture.setBudget(50);
+    vi.setSystemTime(Date.parse(START) + 5 * 60_000);
+    await instance.sweep();
+    expect(seen().notRead).toHaveLength(6);
+    expect(fixture.unexpected).toEqual([]);
+  },
+);
 
 it("promises no sync PR once GitHub is put off, though the older reads were whole", async () => {
   const fixture = recording(QUEUE);

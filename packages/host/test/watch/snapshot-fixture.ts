@@ -448,6 +448,17 @@ export const badSnapshotPath = fileURLToPath(
   new URL("../../../../fixtures/watch/generated/snapshot-bad.json", import.meta.url),
 );
 
+export const updatedSnapshotPath = fileURLToPath(
+  new URL("../../../../fixtures/watch/generated/snapshot-updated.json", import.meta.url),
+);
+
+/** The busy sweep as 0.20 saved it, before each alert list had its own read: what an update opens on. */
+export function updatedInput(): WatchInput {
+  const input = busyInput();
+  delete input.facts.securitySources;
+  return input;
+}
+
 const MORNING_AT = "2026-11-06T14:02:00.133Z";
 const LAST_GOOD_GITHUB = "2026-11-06T13:52:00Z";
 const TARGET = "7d269b5e84cb90daa7e07f41a0fb163e030ccfd4";

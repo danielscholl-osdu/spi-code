@@ -1520,8 +1520,7 @@ function causeCases(today: Summary, add: Add) {
         ? home("Template", STARTS.engineering)
         : home("Environment", STARTS.environment);
     const missed = causeNotRead(causes, cause);
-    const { one, forks, programOnly, count } = causeRow(cause, missed);
-    const several = !one && forks.length > 1;
+    const { one, programOnly, count, carded: several } = causeRow(cause, missed);
     const lone = one ?? (programOnly && cause.forks.length === 1 ? cause.forks[0] : undefined);
     const trigger = `${tr} .row-card-trigger`;
     const carded = home(`${where.name}, Backlog ${cause.id} card`, where.start, trigger);
