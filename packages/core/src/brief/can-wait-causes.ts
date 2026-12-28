@@ -15,6 +15,7 @@ export type CauseObject = {
   fork: string;
   group: NonNullable<CanWaitCause["forks"][number]["group"]>;
   notRead?: true;
+  putOff?: true;
   label: string;
   url: string;
   title: string;
@@ -192,6 +193,7 @@ export function canWaitCauses(
       forks: groups.map((members) => ({
         fork: members[0].fork, group: members[0].group, count: countOf(members),
         ...(members[0].notRead ? { notRead: true as const } : {}),
+        ...(members[0].putOff ? { putOff: true as const } : {}),
         objects: members.map(({ id, url, label, since, count, gate, what }) => ({
           id, url, label, age: age(since, now), count: count ?? 1,
           ...(marked.has(kind) && OpenedAtSchema.safeParse(since).success ? { since } : {}),

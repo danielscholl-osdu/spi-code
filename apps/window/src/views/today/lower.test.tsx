@@ -611,6 +611,13 @@ it.each([
     1,
     1,
   ],
+  [
+    "a fork put off beside one read",
+    [held("legal", { objects: [NEW], putOff: true }), held("file", { objects: [NEW] })],
+    1,
+    1,
+  ],
+  ["a fork put off", [held("legal", { objects: [NEW], putOff: true })], 0, 0],
   ["an unknown group", [held("x", { group: "unknown", objects: [NEW] })], 0, 0],
   ["a program PR", [held("legal"), held(STACK, program)], 1, 0],
   [

@@ -58,6 +58,8 @@ const CauseSchema = z.strictObject({
       count: Count,
       group: z.enum(["fork", "program", "unknown"]).optional(),
       notRead: z.literal(true).optional(),
+      // Its latest read was put off: the last one's objects count, as at least, and none is new.
+      putOff: z.literal(true).optional(),
       objects: z.array(
         z.strictObject({
           id: z.string(),

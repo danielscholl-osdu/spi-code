@@ -3669,6 +3669,68 @@ describe("Can wait by cause", () => {
     ).toContain("not read whole");
   });
 
+  it("a Release card counts at least what its row does when a fork was put off", async () => {
+    const snapshot = current();
+    const today = snapshot.briefing.today;
+    const release = today?.causes?.rows.find(({ id }) => id === "release");
+    const [first, second] = release?.forks ?? [];
+    const ready = today?.canWait
+      .find(({ id }) => id === "releases")
+      ?.counts.find(({ kind }) => kind === "ready");
+    if (!today?.causes || !release || !first || !second || !ready)
+      throw new Error("6 Nov has its Release cause and the ready count");
+    release.remainder = { blocked: 0, waiting: 1 };
+    ready.names = [`${first.fork} #1`];
+    const words = () => {
+      const row = causeRow("release");
+      const line = (fork: string) =>
+        row?.querySelector(`.row-card-line[data-fork=${fork}] .row-card-what`)?.textContent ?? "";
+      return {
+        row: row?.querySelector(".yours-n2")?.textContent,
+        lead: row?.querySelector(".row-card-lead")?.textContent,
+        foot: row?.querySelector(".row-card-foot")?.textContent,
+        marked: [first, second].map(({ fork }) => line(fork).includes("not read whole")),
+      };
+    };
+    await render(snapshot);
+    expect(words()).toEqual({
+      row: "1ready",
+      lead: "1 ready to merge",
+      foot: "1 more in To do",
+      marked: [false, false],
+    });
+    await unmount();
+    container.remove();
+    first.putOff = true;
+    today.causes.notRead.release = [`${first.fork}: release PRs`];
+    await render(snapshot);
+    expect(words()).toEqual({
+      row: "1+ready",
+      lead: "1+ ready to merge",
+      foot: "1+ more in To do",
+      marked: [true, false],
+    });
+  });
+
+  it.each([
+    ["put off", { putOff: true as const }, "2+ PRs"],
+    ["read, another not", {}, "2 PRs"],
+  ])("one fork's pull requests %s open from their count", async (_case, change, pill) => {
+    const snapshot = current();
+    const causes = snapshot.briefing.today?.causes;
+    const row = causes?.rows.find(({ id }) => id === "other");
+    const fork = row?.forks[0];
+    const pull = fork?.objects[0];
+    if (!causes || !fork || !pull) throw new Error("6 Nov has its one-PR NOTICE chore");
+    fork.objects = [pull, { ...pull, id: `${pull.id}0`, url: `${pull.url}0` }];
+    Object.assign(fork, change);
+    causes.notRead.other = ["storage"];
+    await render(snapshot);
+    expect(causeRow("other")?.querySelector(".yours-open .row-card-trigger")?.textContent).toBe(
+      pill,
+    );
+  });
+
   it.each([
     [0, 1, "1 more in To do"],
     [2, 0, "2 more in Blocked"],

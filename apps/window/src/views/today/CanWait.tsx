@@ -77,8 +77,8 @@ function onePull(cause: CanWaitCause, count: number, gap: boolean) {
     : undefined;
 }
 
-const remainder = (n: number | undefined, section: string) =>
-  n ? `${n} more in ${section}` : undefined;
+const remainder = (n: number | undefined, section: string, gap: boolean) =>
+  n ? `${figure(n, gap)} more in ${section}` : undefined;
 
 const isCause = (open: { kind: string; id: string } | null, id: string) =>
   open?.kind === "cause" && open.id === id;
@@ -255,7 +255,7 @@ function forksCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
         held.map((pull, at) => {
           const whats = [
             ...(pull.what && pull.what !== label ? [pull.what] : []),
-            ...(at === 0 && fork.notRead ? ["not read whole"] : []),
+            ...(at === 0 && (fork.notRead || fork.putOff) ? ["not read whole"] : []),
           ];
           return {
             key: `${label ?? ""}/${fork.fork}/${pull.id}`,
@@ -299,7 +299,7 @@ function objectRows(cause: CanWaitCause) {
 }
 
 /** What a row's card says first: how its alerts split and the rules behind most, or how many are ready. */
-function leadOf(cause: CanWaitCause, ready: number) {
+function leadOf(cause: CanWaitCause, ready: number, gap: boolean) {
   const { split, rules, kind } = cause;
   const scope = alertScope(cause);
   const parts = [
@@ -307,7 +307,7 @@ function leadOf(cause: CanWaitCause, ready: number) {
       ? `${lastKnown(scope)} open, not read this sweep`
       : undefined,
     split && `${split.spi} SPI · ${split.upstream} upstream`,
-    kind === "release" && ready ? `${ready} ready to merge` : undefined,
+    kind === "release" && ready ? `${figure(ready, gap)} ready to merge` : undefined,
     rules &&
       `Most alerts: ${rules.mostAlerts.name} (${rules.mostAlerts.count}). On the most forks: ${rules.mostForks.name} (${forksWord(rules.mostForks.count)}).`,
   ].filter(Boolean);
@@ -493,12 +493,12 @@ export function CanWait({
           const card = {
             name: `${what}: ${where}`,
             foot: [
-              remainder(cause.remainder?.blocked, "Blocked"),
-              remainder(cause.remainder?.waiting, "To do"),
+              remainder(cause.remainder?.blocked, "Blocked", gap),
+              remainder(cause.remainder?.waiting, "To do", gap),
             ]
               .filter(Boolean)
               .join(" · "),
-            lead: leadOf(cause, ready),
+            lead: leadOf(cause, ready, gap),
             services,
             above: true,
             pullRequests: PR_KINDS.has(cause.kind),
@@ -557,7 +557,7 @@ export function CanWait({
                 ) : lonePulls ? (
                   <RowCard
                     pill
-                    trigger={`${lonePulls.objects.length} PRs`}
+                    trigger={`${figure(lonePulls.objects.length, !!lonePulls.putOff)} PRs`}
                     end
                     groups={pullsCard(cause, [lonePulls])}
                     {...card}

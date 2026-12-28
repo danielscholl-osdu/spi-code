@@ -1414,6 +1414,9 @@ describe("a fork whose GitHub read was put off", () => {
       fleet,
       behind: fleet.stations.find(({ id }) => id === "upstream")?.behind?.includes(service),
       counted: counted.map(({ kind }) => kind).filter((kind) => kind !== "alert"),
+      kept: counted
+        .filter(({ forks }) => forks.find(({ fork }) => fork === service)?.putOff)
+        .map(({ kind }) => kind),
       partial: (["dependabot", "other", "issue"] as const).filter((kind) =>
         causes.notRead[kind].includes(service),
       ),
@@ -1433,6 +1436,7 @@ describe("a fork whose GitHub read was put off", () => {
     expect(state.held).toEqual(["dependabot", "other"]);
     expect(state.behind).toBe(true);
     expect(state.counted).toEqual(["dependabot", "other", "issue"]);
+    expect(state.kept).toEqual(["dependabot", "other", "issue"]);
     expect(state.partial).toEqual(["dependabot", "other", "issue"]);
     expect(state.fleet.notRead).toContain(`${service}'s pull requests`);
   });
@@ -1445,6 +1449,7 @@ describe("a fork whose GitHub read was put off", () => {
     expect(state.fleet.putOff ?? []).not.toContain(service);
     expect(state.behind).toBe(false);
     expect(state.counted).toEqual(["issue"]);
+    expect(state.kept).toEqual([]);
     expect(state.partial).toEqual(["dependabot", "other"]);
     expect(state.marked).toEqual(["upstream", "sync", "integration", ...DOORS]);
   });
@@ -1455,6 +1460,7 @@ describe("a fork whose GitHub read was put off", () => {
     expect(state.marked).toEqual([]);
     expect(state.behind).toBe(true);
     expect(state.partial).toEqual([]);
+    expect(state.kept).toEqual([]);
   });
 });
 

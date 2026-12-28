@@ -117,7 +117,7 @@ function dependencyObject(repository: Repository, pr: PrFact, pkg?: string) {
 }
 
 type PrDoor = "release" | "dependabot" | "other";
-type PrObject = ReturnType<typeof dependencyObject> & Pick<CauseObject, "notRead">;
+type PrObject = ReturnType<typeof dependencyObject> & Pick<CauseObject, "notRead" | "putOff">;
 
 function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sources: ReturnType<typeof todaySources>) {
   const { model, facts, reads, context } = input;
@@ -145,7 +145,7 @@ function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sourc
         const pr = byUrl.get(url);
         if (pr) objects[kind].push({
           ...dependencyObject(repository, pr, kind === "dependabot" ? packages.get(url) : undefined),
-          ...(!complete ? { notRead: true } : {}),
+          ...(!complete ? { notRead: true } : off ? { putOff: true } : {}),
         });
       }
     }
@@ -237,7 +237,9 @@ function canWait(input: Input) {
     });
   const unreadPulls = repos.filter((r) => r.group === "fork" && known.get(r.repo) !== true);
   const issues = repos.filter((r) => r.group !== "program").flatMap((r) => Object.values(r.issues).flat()
-    .filter((i) => needsHuman(i) && !sources.has(i.url)).map((i) => sourceObject(r, i, "Issue")));
+    .filter((i) => needsHuman(i) && !sources.has(i.url)).map((i) => ({
+      ...sourceObject(r, i, "Issue"), ...(pullsPutOff(r.repo, facts, input.reads) ? { putOff: true as const } : {}),
+    })));
   const programRepos = new Set(repos.filter((r) => r.group === "program").map((r) => r.name));
   const forksOnly = (names: readonly string[]) =>
     names.filter((name) => !programRepos.has(name.split(":")[0] ?? name));
