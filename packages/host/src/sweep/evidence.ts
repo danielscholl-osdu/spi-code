@@ -5,6 +5,7 @@ import {
   AREAS,
   type AreaName,
   type CollectorCache,
+  DEFERRED_READ,
   envelopeOf,
   GITLAB_EVERY_MS,
   type ReadRecord,
@@ -93,7 +94,7 @@ export function sweepEvidence(
         object: area,
         observedAt: now.toISOString(),
         completeness: { kind: "complete" },
-        failure: `Read deferred: ${deferred.reason}`,
+        failure: `${DEFERRED_READ}${deferred.reason}`,
         ...(retainedFrom === undefined ? {} : { retainedFrom }),
       };
       sourceReads[area] = [...records, skipped];

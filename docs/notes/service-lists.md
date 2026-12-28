@@ -4,7 +4,7 @@
 
 Alerts in tooling paths (`.github`, `scripts`, `docs` and the like) do not ship, so they join the tests group, which then reads "Tests and tooling". Neither counts toward the Security tab.
 
-The security area keeps a repository's two alert lists whole together: one failed list keeps both old ones, and one failed in every repository fails the area. `facts.securitySources` is the same two requests kept apart, saved even where the area failed. Every place judges alerts by it, through `alertLists` and the `reads` on each repository row; an array of alerts being present proves no read. A list GitHub hides (403 or 404) keeps no rows.
+The security area keeps a repository's two alert lists whole together: one failed list keeps both old ones, and one failed in every repository fails the area. `facts.securitySources` is the same two requests kept apart, saved even where the area failed. Every place judges alerts by it, through `alertLists` and the `reads` on each repository row; an array of alerts being present proves no read. An area whose first read failed and one the budget put off leave the same shape of record, one that names only the area: `deferred` tells them apart by `DEFERRED_READ`, and only the second makes a whole list read as cut. A list GitHub hides (403 or 404) keeps no rows.
 
 A failed GitHub read of a fork keeps the rows `retain()` put back as held rows, in no count.
 

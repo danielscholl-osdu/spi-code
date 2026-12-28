@@ -3462,6 +3462,70 @@ describe("Can wait by cause", () => {
     },
   );
 
+  it("a sweep saved before lists had their own reads opens every alert on its card", async () => {
+    await render(loadFixture("snapshot-updated.json"));
+    const row = causeRow("alert");
+    const trigger = row?.querySelector(".row-card-trigger");
+    expect(trigger?.textContent).toBe("13+ forks");
+    expect(row?.querySelector(".yours-status")?.textContent).toBe("?open");
+    expect(row?.querySelector(".row-card-lead")?.textContent).toBe("26 open, not read this sweep");
+    const lines = [...(row?.querySelectorAll(".row-card-line") ?? [])].map((line) => [
+      line.getAttribute("data-fork"),
+      line.querySelector(".row-card-what")?.textContent,
+    ]);
+    expect(new Set(lines.map(([fork]) => fork)).size).toBe(13);
+    expect(lines).toHaveLength(13);
+    for (const [, what] of lines) expect(what).toMatch(/^\d+ open, not read this sweep$/);
+    await click(trigger);
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it.each<[string, [fork: string, held?: true | undefined, group?: "program"][], string, number]>([
+    ["one current and one held fork", [["file"], ["legal", true]], "2+ forks", 2],
+    ["a fork current and held", [["file"], ["file", true]], "file", 2],
+    ["one held fork", [["file", true]], "file", 1],
+    [
+      "a fork and a program repository",
+      [["file"], ["stack", true, "program"]],
+      "2 repositories",
+      2,
+    ],
+    [
+      "one program repository, current and held",
+      [
+        ["stack", undefined, "program"],
+        ["stack", true, "program"],
+      ],
+      "stack",
+      2,
+    ],
+    ["one current fork", [["file"]], "file", 0],
+  ])(
+    "High alerts for %s name or count its repositories, and open",
+    async (_, held, where, lines) => {
+      const body = loadFixture("snapshot-busy.json");
+      const causes = body.briefing.today?.causes;
+      const alert = causes?.rows.find(({ kind }) => kind === "alert");
+      const sample = alert?.forks[0];
+      if (!causes || !alert || !sample) throw new Error("The sweep has high alerts");
+      alert.forks = held.map(([fork, notRead, group]) => ({
+        ...structuredClone(sample),
+        fork,
+        group: group ?? "fork",
+        ...(notRead ? { notRead } : {}),
+      }));
+      const counted = alert.forks.filter(({ notRead, group }) => !notRead && group === "fork");
+      alert.count = counted.length * sample.count;
+      alert.forkCount = counted.length;
+      delete alert.split;
+      causes.notRead.alert = held.some(([, notRead]) => notRead) ? ["legal: vulnerabilities"] : [];
+      await render(body);
+      const row = causeRow("alert");
+      expect(row?.querySelector(".row-card-trigger, .today-fork-name")?.textContent).toBe(where);
+      expect(row?.querySelectorAll(".row-card-line")).toHaveLength(lines);
+    },
+  );
+
   it("the alert card gives a fork's held alerts a line of their own", async () => {
     const body = loadFixture("snapshot-busy.json");
     const alert = body.briefing.today?.causes?.rows.find(({ kind }) => kind === "alert");

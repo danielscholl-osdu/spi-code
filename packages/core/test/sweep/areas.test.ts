@@ -30,14 +30,14 @@ import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/f
 import { itemEvidence } from "../../src/inspect/item-evidence.js";
 import { inspectRepo } from "../../src/inspect/repo.js";
 import { syncRunFailure } from "../../src/inspect/run-failure.js";
-import { buildModel } from "../../src/model/index.js";
+import { buildModel, type Model } from "../../src/model/index.js";
 import { nextText } from "../../src/model/next.js";
-import { openListRead } from "../../src/model/read-freshness.js";
+import { alertLists, openListRead } from "../../src/model/read-freshness.js";
 import { detailsRead, prEvidence } from "../../src/model/rollout-stop.js";
 import { createSweeper } from "../../src/sweep/areas.js";
 import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
-import type { SweepProgress, SweepState } from "../../src/sweep/sweeper.js";
+import type { SweepProgress, SweepReads, SweepState } from "../../src/sweep/sweeper.js";
 import { APP_VOICE } from "../../src/voice.js";
 import {
   capturedLiveFacts,
@@ -1009,6 +1009,46 @@ test("a security list read beside one that failed in every repository is saved, 
     expect(own?.code.read.failure).toBeDefined();
   }
 });
+
+test.each([
+  ["dependabot", "code", "code-scanning"],
+  ["code", "dependabot", "dependabot"],
+] as const)(
+  "a first sweep's %s lists are whole though every %s one failed, and only a deferral cuts them",
+  async (whole, lost, path) => {
+    const h = harness();
+    h.setRoute((cmd, args) =>
+      cmd === "gh" && args.some((arg) => arg.includes(`/${path}/`))
+        ? { stdout: "", stderr: "GitHub timed out", exit: 1 }
+        : undefined,
+    );
+    const sweeper = createSweeper(h.options);
+    await sweeper.sweep();
+    expect(sweeper.facts.security.data).toBeUndefined();
+    const { sweep, ...facts } = sweeper.facts;
+    const lists = (reads: SweepReads) =>
+      alertLists("owner/partition", { sweep, ...facts }, h.options.ctx.clock.now(), reads);
+    const read = lists(sweeper.reads);
+    expect([read[whole].read, read[lost].read]).toEqual(["complete", "unread"]);
+    const rows = sweeper.model?.repositories.rows ?? [];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect([row.reads[whole], row.reads[lost]]).toEqual(["complete", "unread"]);
+      const chip = inspectRepo(
+        sweeper.model as Model,
+        `repo:${row.name}`,
+        h.options.ctx.clock.now(),
+      );
+      expect(chip?.chip).toContain(
+        `${lost === "code" ? "code scanning" : "vulnerabilities"} not read yet`,
+      );
+    }
+    const [area] = sweeper.reads.security ?? [];
+    if (!area) throw new Error("The failed area has a record");
+    const putOff = { ...area, failure: "Read deferred: insufficient budget" };
+    expect(lists({ security: [area, putOff] })[whole].read).toBe("capped");
+  },
+);
 
 test("a fork that leaves the fleet in an outage and returns still unread keeps its last alerts and their time", async () => {
   const h = harness();

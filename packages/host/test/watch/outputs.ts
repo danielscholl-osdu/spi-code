@@ -35,6 +35,8 @@ import {
   unreadSnapshotPath,
   unverifiedForkInput,
   unverifiedSnapshotPath,
+  updatedInput,
+  updatedSnapshotPath,
   withWholeLists,
 } from "./snapshot-fixture.js";
 
@@ -55,6 +57,7 @@ const output = (path: string, value: () => unknown): WatchOutput => ({
 export const watchOutputs: readonly WatchOutput[] = [
   output(calmSnapshotPath, () => projectWatch(appStyle(calmInput()))),
   output(busySnapshotPath, () => projectWatch(appStyle(busyInput()))),
+  output(updatedSnapshotPath, () => projectWatch(appStyle(updatedInput()))),
   output(badSnapshotPath, () => projectWatch(appStyle(badInput()))),
   output(snapshotPath, () => projectWatch(appStyle(fixtureInput()))),
   output(mixedSnapshotPath, () => projectWatch(appStyle(mixedFixtureInput()))),
