@@ -1716,6 +1716,31 @@ describe("E: green, counts and transitions", () => {
     }
   });
 
+  test("a missing read holds the rollout only when nothing else it waits on is still going", () => {
+    const missing = (value: PhasePlanInput) => planRolloutPhase(value).missingReads;
+    const sent = input([fork("a", { sync: "not-read" }), fork("b")]);
+    sent.phase = { ...sent.phase, ledger: { a: { state: "sent" }, b: { state: "applied" } } };
+    expect(missing(sent)).toEqual([
+      { id: "a:read", service: "a", what: "Sync Template run", blocks: true },
+    ]);
+    patchFork(sent, "a", { sync: "active" });
+    expect(missing(sent)).toEqual([]);
+
+    const outside = (settle?: Settlement) => {
+      const value = input(
+        [merged("a", settle), mergeFork("b"), fork("c", { prsRead: false })],
+        "merge",
+        ["a"],
+      );
+      value.phase = { ...value.phase, ledger: { a: { state: "applied" } } };
+      return missing(value);
+    };
+    expect(outside({ state: "pending", why: "running", run: run("a") })).toEqual([
+      { id: "c:read", service: "c", blocks: false },
+    ]);
+    expect(outside()).toEqual([{ id: "c:read", service: "c", blocks: true }]);
+  });
+
   test("a fork whose open pull requests were cut is charged a lane, and reaches the read limit when that is the last", () => {
     const value = input([merged("first"), merged("a"), mergeFork("b")], "merge", ["b"], 3);
     const load = value.model.phaseEvidence?.laneLoad;

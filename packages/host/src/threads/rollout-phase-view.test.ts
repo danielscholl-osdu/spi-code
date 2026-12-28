@@ -88,6 +88,7 @@ const base = (over: Partial<PhasePlan>): PhasePlan => ({
   waiting: [],
   holds: [],
   waits: [],
+  missingReads: [],
   finishable: false,
   word: "delivering",
   stops: [],

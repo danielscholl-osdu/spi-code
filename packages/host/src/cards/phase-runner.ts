@@ -449,12 +449,31 @@ export class PhaseRunner {
     return this.cards.wakeWaiting(this.signal);
   }
 
+  /** What only feeds a notice never keeps a phase from being reconciled. */
+  private alert(run: () => void) {
+    try {
+      run();
+    } catch (error) {
+      console.error("Could not prepare a rollout notice.", error);
+    }
+  }
+
+  /** The gate, or what stops a rollout no phase is sending: a newer commit or a failed main run. */
+  private stopOf(phase: Phase, { gate, word, stoppedBy }: PhasePlan) {
+    if (phase.state !== "finished" || word !== "stopped" || gate?.code !== "inactive") return gate;
+    if (stoppedBy?.code !== "stopped") return stoppedBy;
+    return { ...stoppedBy, stops: stoppedBy.stops.filter(({ code }) => code === "main-failed") };
+  }
+
   observe(evidence: PhaseEvidence, phase: Phase, plan: PhasePlan) {
-    rememberRead(
-      this.phases,
-      evidence,
-      phase,
-      plan.gate?.code === "not-read" ? waitWords(plan.gate) : undefined,
+    this.alert(() =>
+      rememberRead(
+        this.phases,
+        evidence,
+        phase,
+        plan,
+        plan.gate?.code === "not-read" ? waitWords(plan.gate) : undefined,
+      ),
     );
     if (evidence?.targetRead) {
       this.observeReturn(evidence, phase, plan);
@@ -476,7 +495,7 @@ export class PhaseRunner {
             phase.state === "finished" && !endingNext ? "done" : "progress",
           );
       }
-      noteSyncWarning(this.phases, evidence, phase, plan);
+      this.alert(() => noteSyncWarning(this.phases, evidence, phase, plan));
     }
     if (!phase.authorization) return;
     this.sendNotes(phase);
@@ -508,7 +527,7 @@ export class PhaseRunner {
     }
     const model = evidence?.model;
     if (!evidence?.targetRead || !model?.phaseEvidence) return;
-    const { gate } = plan;
+    const gate = this.stopOf(phase, plan);
     if (gate?.code === "newer-commit") {
       this.phases.note(
         phase.id,
@@ -516,7 +535,7 @@ export class PhaseRunner {
         `${gate.sha.slice(0, 7)} is on osdu-spi main. Paused: nothing more is sent.`,
         "stop",
       );
-      return;
+      if (phase.state !== "finished") return;
     }
     if (gate?.code === "stopped") {
       for (const stop of gate.stops) {
@@ -818,8 +837,9 @@ export class PhaseRunner {
       );
     }
     this.scheduleNotes(evidence, phase, plan);
-    if (plan.gate?.code === "newer-commit") {
-      const { sha } = plan.gate;
+    const gate = this.stopOf(phase, plan);
+    if (gate?.code === "newer-commit") {
+      const { sha } = gate;
       this.phases.note(
         id,
         [`newer:${sha}`, ...(phase.newer ? [`newer-back:${sha}`] : [])],
@@ -828,7 +848,7 @@ export class PhaseRunner {
       );
       return;
     }
-    if (plan.gate?.code === "stopped") {
+    if (gate?.code === "stopped") {
       const waiting = phase.targets.filter(({ service, repo, number, headSha }) => {
         const fork = evidence.model?.forks.find((row) => row.repo === repo)?.phaseEvidence;
         return (
@@ -840,7 +860,7 @@ export class PhaseRunner {
           fork.autoMerge === false
         );
       }).length;
-      for (const stop of plan.gate.stops) {
+      for (const stop of gate.stops) {
         const word =
           stop.code === "main-failed" ? `${stopWords(stop)} after its merge` : stopWords(stop);
         const rest = waiting

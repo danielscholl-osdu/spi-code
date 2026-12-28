@@ -124,10 +124,23 @@ const HOLD_WORDS: Readonly<Record<MergeHold, string>> = Object.freeze({
   main: "its CI on main was not read",
   reverted: "its template change was reverted",
 });
+const HOLD_READS: Readonly<Partial<Record<MergeHold, string>>> = Object.freeze({
+  marker: "template marker",
+  history: "merge history",
+  main: "CI on main",
+});
 
 export type PhaseReason = PhaseGate | ForkReason;
 export type RolloutWord = "not-started" | "delivering" | "reviews" | "merging" |
   "paused" | "stopped" | "held" | "done" | "ended" | "superseded";
+
+export interface MissingRead {
+  id: string;
+  service: string;
+  /** The one thing not read, when it is known. */
+  what?: string;
+  blocks: boolean;
+}
 
 export interface PhasePlan {
   send: PhaseTarget[];
@@ -139,6 +152,8 @@ export interface PhasePlan {
   }[];
   word: RolloutWord;
   gate?: PhaseGate;
+  /** What stops the rollout, also when no phase is sending and the gate says only that. */
+  stoppedBy?: Extract<PhaseGate, { code: "newer-commit" | "stopped" }>;
   stops: PhaseStop[];
   allStops: PhaseStop[];
   finished: boolean;
@@ -159,6 +174,8 @@ export interface PhasePlan {
   /** Forks proved to have lost the commit to a revert. */
   reverted: string[];
   waits: PhaseWait[];
+  /** Reads that failed or are missing, and whether the rollout can go no further until each succeeds. */
+  missingReads: MissingRead[];
   waitsOn?: { service: string; stage: boolean }[];
   finishable: boolean;
   mainSettled: { service: string; how: "green" | "unvalidated" }[];
@@ -367,7 +384,7 @@ function stopsOf(
 }
 
 function scheduledGate(
-  input: PhasePlanInput, targets: readonly PhaseTarget[], late: Set<string>,
+  input: PhasePlanInput, targets: readonly PhaseTarget[], late: Set<string>, unreadRuns: Set<string>,
 ): PhaseGate | undefined {
   const { crons, read, currentReadAt } = input.schedule;
   if (crons === undefined) return notRead("schedule");
@@ -384,9 +401,12 @@ function scheduledGate(
   const waiting = targets.filter(({ repo }) => {
     const row = sameSlot ? read?.forks[repo] : undefined;
     if (!row || row.repo !== repo || row.slot !== atIso || row.readAt !== read?.at ||
-        row.scheduledRun === "not read") return true;
+        row.scheduledRun === "not read") {
+      if (now >= at) unreadRuns.add(repo);
+      return true;
+    }
     if (row.scheduledRun === "ended" && row.checksEnded) return false;
-    if (read.at === currentReadAt) late.add(repo);
+    (read.at === currentReadAt ? late : unreadRuns).add(repo);
     return true;
   });
   return waiting.length ? {
@@ -623,10 +643,11 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
   const load = model?.phaseEvidence?.laneLoad;
   const openPhase = phase.state === "active" || phase.state === "paused";
   const late = new Set<string>();
+  const unreadRuns = new Set<string>();
   const scheduled = openPhase && !done
-    ? scheduledGate(input, targets.filter(({ service }) => !heldBy(service).length), late)
+    ? scheduledGate(input, targets.filter(({ service }) => !heldBy(service).length), late, unreadRuns)
     : undefined;
-  const stopGate = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
+  const stopGate: PhasePlan["stoppedBy"] = newer && (phase.newer !== "finish-first" || phase.kind === "deliver")
     ? newer : stops.length ? { code: "stopped" as const, stops } : undefined;
   const unreadFailure = targets.some((t) => {
     if (held.has(t.service)) return false;
@@ -927,6 +948,35 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
         });
     }
   }
+  const unreadBy = new Map<string, string | undefined>();
+  for (const { service, step } of waits) {
+    const settlement = byName.get(service)?.settlement;
+    if (step !== "read" ||
+        (settlement?.state === "held" && settlement.reason === "expected main run absent")) continue;
+    const hold = holdOf(service)?.why;
+    unreadBy.set(service, hold && HOLD_READS[hold]);
+  }
+  for (const { service } of targets)
+    if (sentDelivery(service) && !held.has(service) && byName.get(service)?.data?.sync === "not-read" &&
+        !unreadBy.has(service)) unreadBy.set(service, "Sync Template run");
+  const moving = waits.some(({ service }) => !unreadBy.has(service)) ||
+    [...batch, ...targets.flatMap(({ service }) => sentDelivery(service) && !held.has(service) ? [service] : [])]
+      .some((service) => !unreadBy.has(service)) ||
+    (!!singleFirst && !unreadBy.has(singleFirst.service) && watching(singleFirst.service)) ||
+    waiting.some(({ target, reason }) => !unreadBy.has(target.service) &&
+      (reason.code === "lane-busy" || (reason.code === "room" && !shortOf.length)));
+  const missingReads: MissingRead[] = [
+    ...[...unreadBy].map(([service, what]) => ({
+      id: `${service}:read`, service, ...(what ? { what } : {}),
+      blocks: !gate && !finished && !send.length && (!moving || !!holdOf(service) ||
+        shortOf.includes(service) || waiting.some(({ reason }) =>
+        "forks" in reason && reason.forks.includes(service))),
+    })),
+    ...targets.filter(({ repo }) => unreadRuns.has(repo)).map(({ service }) => ({
+      id: `${service}:scheduled`, service, what: "scheduled sync run",
+      blocks: gate?.code === "scheduled-sync",
+    })),
+  ];
   const displayWaits = phase.kind === "deliver" ? new Set(targets.flatMap((target) => {
     const decision = decisions.get(target.service);
     return decision?.reason && decision.alive && !held.has(target.service) ? [target.service] : [];
@@ -947,7 +997,8 @@ export function planRolloutPhase(input: PhasePlanInput): PhasePlan {
       : [];
   }));
   return {
-    send, waiting, word, gate: showNewer ?? gate, stops, allStops,
+    send, waiting, word, gate: showNewer ?? gate, stops, allStops, missingReads,
+    ...(stopGate ? { stoppedBy: stopGate } : {}),
     finished: finished && !showNewer, order: applies, counts, mainSettled, waits, finishable,
     unread: facts.flatMap((f) => f.member === "not-read" ? [f.fork.service] : []),
     kept: facts.flatMap((f) => f.member === "not-read" && f.kept ? [f.fork.service] : []),

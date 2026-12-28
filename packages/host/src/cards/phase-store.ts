@@ -885,6 +885,15 @@ export class PhaseStore {
     );
   }
 
+  /** The line is already durable, so nothing that hears of it may fail the read or send that wrote it. */
+  private tell(line: PhaseLine) {
+    try {
+      this.onNote?.(line);
+    } catch (error) {
+      console.error("Could not tell a rollout line.", error);
+    }
+  }
+
   note(
     id: string,
     event: string | readonly string[],
@@ -915,7 +924,7 @@ export class PhaseStore {
       }
     });
     if (written?.events.length)
-      this.onNote?.({
+      this.tell({
         phaseId: id,
         threadId: written.card.threadId,
         commit: written.card.commit.sha,
@@ -1072,7 +1081,7 @@ export class PhaseStore {
       if (done) return { card, text };
     });
     if (closed)
-      this.onNote?.({
+      this.tell({
         phaseId: id,
         threadId: closed.card.threadId,
         commit: closed.card.commit.sha,

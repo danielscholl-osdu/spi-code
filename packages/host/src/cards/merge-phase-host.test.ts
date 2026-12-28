@@ -500,6 +500,51 @@ it.each([
   },
 );
 
+it("sends the merge an admitted read allows when the host's notifier throws", async () => {
+  const exec = fixtureExec();
+  world.saved = await mergeReadySweep(exec);
+  const source = need(world.saved.actionEvidence);
+  const at = source.context.clock.now();
+  const next = new Date(+at + 90 * 60_000);
+  const slot = new Date(+next - 24 * 60 * 60_000);
+  slot.setUTCSeconds(0, 0);
+  const repos = need(source.facts.github.data?.repos);
+  for (const fact of Object.values(repos))
+    fact.syncCrons = [`${next.getUTCMinutes()} ${next.getUTCHours()} * * *`];
+  const main = need(repos[TEMPLATE_REPO]?.head?.sha);
+  source.facts.rolloutRead = {
+    at: at.toISOString(),
+    templateMain: main,
+    forks: Object.fromEntries(
+      services.map(({ repo }) => [
+        repo,
+        {
+          repo,
+          slot: slot.toISOString(),
+          readAt: at.toISOString(),
+          scheduledRun: "ended" as const,
+          checksEnded: true,
+        },
+      ]),
+    ),
+  };
+  world.replies[`repos/${TEMPLATE_REPO}/commits/main`] = { json: { sha: main } };
+  world.beforeCommand = (args) => {
+    if (args.join(" ") === sendKey) setMerged(snapshot.sweptAt);
+  };
+  const notify = vi.fn((_notice: RolloutNotice) => {
+    throw new Error("No banner.");
+  });
+  const { host } = open(exec, true, true, notify);
+  const { threadId } = startMerge(host);
+  await host.reconcileAll(undefined, undefined, true);
+  expect(notify.mock.calls.map(([{ body }]) => body)).toEqual([
+    expect.stringContaining("The scheduled sync runs at"),
+  ]);
+  expect(sends()).toEqual([mergeArgv]);
+  expect(host.engine.list().find(({ id }) => id === threadId)?.unread).toBe(true);
+});
+
 it("does not send an active approved Merge reopened with SPI_CODE_ROLLOUT=0", async () => {
   const exec = fixtureExec();
   world.saved = await mergeReadySweep(exec);

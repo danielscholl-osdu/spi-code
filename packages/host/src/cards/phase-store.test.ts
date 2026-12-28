@@ -2237,6 +2237,41 @@ it("tells the end of a delivery, then its approvals once for each set of heads",
   expect(notices().slice(1)).toEqual([approved, approved]);
 });
 
+it("tells a newer commit once after a delivery has ended", async () => {
+  let host = await open();
+  const { card } = ready(host.phases, thread(host.engine));
+  const read = async (target = commit) => {
+    now += 60_000;
+    const found = deliverRead(now);
+    found.model.target = { ...found.model.target, ...target };
+    found.model.head = { sha: target.sha };
+    found.model.forks = [
+      structuredClone(firstGreen),
+      ...targets.map((target, i) =>
+        fork(target, {
+          pr: {
+            ...openPr(target.repo, i + 1, String(i).repeat(40)),
+            reviewDecision: "REVIEW_REQUIRED",
+          },
+        }),
+      ),
+    ];
+    await new PhaseRunner(host.phases, host.cards, readsNothing, signal, () => {}).afterRead(
+      () => found,
+    );
+  };
+  await read();
+  expect(host.phases.read(card.id)?.state).toBe("finished");
+  await read(newer);
+  await read(newer);
+  host = await open();
+  await read(newer);
+  expect(notices().slice(1)).toEqual([
+    `Needs you · Rollout ${commit.label} | ${newer.label} is on osdu-spi main. Paused: nothing more is sent.`,
+  ]);
+  expect(host.phases.read(card.id)?.state).toBe("finished");
+});
+
 it.each(["stale after End", "covering before reconciliation"])(
   "holds single-fork admission %s and retries after the return",
   async (kind) => {

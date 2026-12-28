@@ -835,14 +835,12 @@ export function mergeSimulation(
     transactCards: (write) => engine.transactCards(write),
   };
   const lines: PhaseLine[] = [];
-  let phases = new PhaseStore(
-    db,
-    journal,
-    true,
-    undefined,
-    () => t,
-    (line) => lines.push(line),
-  );
+  let onLine: ((line: PhaseLine) => void) | undefined;
+  const heard = (line: PhaseLine) => {
+    lines.push(line);
+    onLine?.(line);
+  };
+  let phases = new PhaseStore(db, journal, true, undefined, () => t, heard);
   if (from) {
     // Phases opened on a store with a phase in it record a restart, so the store comes after them.
     forgetStatements();
@@ -1431,6 +1429,9 @@ export function mergeSimulation(
     onSend: (hook: typeof onSend) => {
       onSend = hook;
     },
+    onLine: (hook: typeof onLine) => {
+      onLine = hook;
+    },
     delayScheduled: (state: typeof delayed) => {
       delayed = state;
     },
@@ -1483,14 +1484,7 @@ export function mergeSimulation(
     },
     kill: () => abort.abort(),
     restart: (enabled = true) => {
-      phases = new PhaseStore(
-        db,
-        engine,
-        enabled,
-        undefined,
-        () => t,
-        (line) => lines.push(line),
-      );
+      phases = new PhaseStore(db, engine, enabled, undefined, () => t, heard);
       abort = new AbortController();
       runner = runnerFor();
     },

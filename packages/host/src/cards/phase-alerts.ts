@@ -22,7 +22,21 @@ const WARN_MS = 2 * 60 * MINUTE;
 const TICK_MS = MINUTE;
 
 const READ = "silence:read";
-const lastRead = z.object({ at: z.number(), blocked: z.string().optional() });
+const lastRead = z.object({
+  at: z.number(),
+  blocked: z.string().optional(),
+  /** The newest read seen, whatever it lacked. */
+  seen: z.number(),
+  missing: z.record(
+    z.string(),
+    z.object({
+      since: z.number(),
+      service: z.string(),
+      what: z.string().optional(),
+      blocks: z.boolean(),
+    }),
+  ),
+});
 const sendSilence = z.object({ since: z.number() }).nullish();
 
 export const clockAt = (at: number, evidence?: PhaseEvidence) =>
@@ -80,24 +94,42 @@ export function noteSyncWarning(phases: PhaseStore, evidence: Read, phase: Phase
   );
 }
 
-/** Records the last read a phase could act on, or why the newest one could not be acted on. */
+/** Records the last read a phase could act on, why the newest one could not be, and which reads it lacked. */
 export function rememberRead(
   phases: PhaseStore,
   evidence: PhaseEvidence,
   phase: Phase,
+  { missingReads }: PhasePlan,
   blocked: string | undefined,
 ) {
   if (!phases.enabled || !phase.authorization || !evidence?.targetRead) return;
   const at = Date.parse(evidence.schedule.currentReadAt ?? evidence.source.facts.sweep?.at ?? "");
   if (!Number.isFinite(at)) return;
   const known = lastRead.safeParse(phases.noteData(phase.id, READ)).data;
-  const next = blocked ? { at: known?.at ?? phase.authorization.at, blocked } : { at };
-  if (known && (next.at < known.at || (next.at === known.at && next.blocked === known.blocked)))
-    return;
-  phases.rememberSilence(phase.id, READ, next);
+  if (known && at < known.seen) return;
+  const missing = Object.fromEntries(
+    missingReads.map(({ id, ...read }) => [
+      id,
+      { ...read, since: known?.missing[id]?.since ?? at },
+    ]),
+  );
+  phases.rememberSilence(phase.id, READ, {
+    ...(blocked ? { at: known?.at ?? phase.authorization.at, blocked } : { at }),
+    seen: at,
+    missing,
+  });
 }
 
-/** Tells each started rollout once when GitHub, or what one send needs from it, stays unread for 10 minutes. */
+function missingWords(reads: readonly { service: string; what?: string | undefined }[]) {
+  const names =
+    reads.length === 1
+      ? reads.map(({ service, what }) => (what ? `${service}'s ${what}` : service))
+      : [...new Set(reads.map(({ service }) => service))];
+  const one = names.length === 1;
+  return `${names.join(", ")} ${one ? "has" : "have"} not been read for 10 minutes. The rollout waits until ${one ? "it is" : "they are"} read.`;
+}
+
+/** Tells each started rollout once when GitHub, or one read it waits on, stays unread for 10 minutes. */
 export function phaseSilence(phases: PhaseStore) {
   const silent = new Map<string, { since: number; ms: number }>();
   let last = phases.now();
@@ -119,7 +151,19 @@ export function phaseSilence(phases: PhaseStore) {
       if (!phase?.authorization) continue;
       const known = lastRead.safeParse(phases.noteData(id, READ)).data;
       const since = known?.at ?? phase.authorization.at;
-      if (unreadFor(id, since))
+      const missing = Object.entries(known?.missing ?? {}).flatMap(([key, read]) =>
+        unreadFor(`${id}:${key}`, read.since) && read.blocks
+          ? [[`unread:${key}:${read.since}`, read] as const]
+          : [],
+      );
+      phases.note(
+        id,
+        missing.map(([event]) => event),
+        (fresh) =>
+          missingWords(missing.flatMap(([event, read]) => (fresh.includes(event) ? [read] : []))),
+        "receipt",
+      );
+      if (unreadFor(id, since) && !missing.length)
         phases.note(
           id,
           `unread:${since}`,
@@ -141,7 +185,7 @@ export function phaseSilence(phases: PhaseStore) {
         }
         if (!record) phases.rememberSilence(id, event, { since: now });
         const from = record?.since ?? now;
-        if (unreadFor(`${id}:${service}`, from))
+        if (unreadFor(`${id}:${service}:send`, from))
           phases.note(
             id,
             `unread:${service}:${from}`,
