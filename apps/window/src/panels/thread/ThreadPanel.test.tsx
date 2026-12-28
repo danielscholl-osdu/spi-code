@@ -718,8 +718,13 @@ describe("Changes and the changes bar", () => {
     const thread = { ...LANDED.thread, request: REQUEST, pushedHead: HEAD };
     const shell = await mountShell("#thread/t1", [summary(thread)]);
     await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    const older = {
+      guardedPath: ".github/CODEOWNERS",
+      githubConfirmation:
+        state === "finished" ? { kind: "request", value: "42" } : { kind: "branch", value: "main" },
+    };
     const open = state === "finished" ? { opens: "none", request: REQUEST } : {};
-    const found = ready({ observedHead: HEAD, ...open });
+    const found = ready({ observedHead: HEAD, ...older, ...open });
     await answer(shell, "thread.publication", "thread.publication.result", found);
     const sweep = async (minutes: number) => {
       const body = closedInSweep();
@@ -733,14 +738,24 @@ describe("Changes and the changes bar", () => {
       await act(async () => watchStore.setState({ snapshot: { cursor: body.cursor, body } }));
     };
     await sweep(-1);
-    expect(button(bar(shell), before).disabled).toBe(false);
     expect(shell.layout.textContent).toContain(`Into main · ${answered}`);
     expect(shell.layout.textContent).not.toContain(`${answered} at the last sweep`);
+    await act(async () => button(bar(shell), before).click());
+    expect(shell.$(".thread-confirm") !== null).toBe(state === "open");
     await sweep(1);
-    expect(button(bar(shell), after).disabled).toBe(false);
+    expect(shell.$(".thread-confirm")).toBeNull();
+    button(bar(shell), after);
     expect(shell.layout.textContent).toContain(`Into main · ${swept} at the last sweep`);
-    const asked = shell.posted().filter(({ type }) => type === "thread.publication");
-    expect(asked).toHaveLength(1);
+    const asked = (request: string) => shell.posted().filter(({ type }) => type === request);
+    expect(asked("thread.publication")).toHaveLength(1);
+    if (state === "finished") await press1(shell, after);
+    const word = state === "finished" ? "main" : "42";
+    expect(bar(shell)?.textContent).toContain(`type ${word} to push`);
+    await fill(shell.$<HTMLInputElement>(".thread-guard"), word);
+    await act(async () => shell.$<HTMLButtonElement>(".thread-go")?.click());
+    const [sent] = asked("thread.publish").map(({ payload }) => payload);
+    expect(sent).toMatchObject({ githubConfirmation: word });
+    expect((sent as { updates?: number }).updates).toBe(state === "finished" ? undefined : 42);
   });
 
   it("drops an answer asked for before a press, and takes the press's own", async () => {

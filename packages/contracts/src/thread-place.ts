@@ -603,7 +603,7 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
   const { request } = thread;
   const gitlab = goesUpstream(landing);
   const forge = gitlab ? "gitlab" : "github";
-  const base = landingBase(landing, publication);
+  const into = landingBase(landing, publication) ?? mergesInto(landing, undefined);
   const all = pushedAll(facts) === true;
   const ready = publication?.state === "ready" ? publication : undefined;
   const disabled = ready
@@ -618,7 +618,6 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
         ? publication.reason
         : "SPI Code is reading where this goes";
   const short = gitlab ? "MR" : "PR";
-  const guard = ready?.githubConfirmation;
   const finished = !!request && !all && facts.requestState === "finished";
   const startedFrom = landing.target === "request";
   const action: LandingAction | undefined =
@@ -649,7 +648,7 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
           ? `Updates ${requestName(request)}`
           : publication?.state === "unavailable"
             ? "No push remote"
-            : `${short} → ${base ?? mergesInto(landing, base)}`,
+            : `${short} → ${into}`,
     discards: !thread.pushedHead && !request,
     ...(action ? { action } : {}),
     ...(request
@@ -660,12 +659,14 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
           },
         }
       : {}),
-    ...(guard
+    // The host asks for the number of a request the push goes to, finished or not, else for the base.
+    ...(ready?.githubConfirmation && action
       ? {
           guard: {
-            path: ready?.guardedPath ?? ".github/",
-            expects: guard.value,
-            kind: guard.kind,
+            path: ready.guardedPath ?? ".github/",
+            ...(request && action.kind === "push"
+              ? { expects: String(request.requestNumber), kind: "request" as const }
+              : { expects: into, kind: "branch" as const }),
           },
         }
       : {}),
