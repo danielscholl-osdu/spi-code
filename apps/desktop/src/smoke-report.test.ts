@@ -1426,7 +1426,7 @@ it("compares the sidebar with core membership when a morning regroups", () => {
 
 it("names the Today design sections per morning, width and pinned row card", () => {
   const section = (heading: string) =>
-    expect.stringMatching(new RegExp(`^\\S+today\\.md, ${heading}: `));
+    expect.stringMatching(new RegExp(`^design[/]spi-code-today\\.md, ${heading}: `));
   expect(morningSections("calm", false, 1440)).toEqual([
     section("The fleet flow"),
     section("Overview"),
@@ -1438,7 +1438,11 @@ it("names the Today design sections per morning, width and pinned row card", () 
   expect(morningSections("bad", false, 740)).toEqual(
     expect.arrayContaining([section("Not read"), section("Narrow window")]),
   );
-  expect(morningSections("busy", true, 1440)).toContainEqual(section("Rows"));
+  expect(morningSections("busy", true, 1440)).toContainEqual(
+    expect.stringMatching(
+      /^design[/]spi-code-today\.md, Rows: .*pins its card; no row opens in place$/,
+    ),
+  );
 });
 
 it("logs each smoke section's own seconds and the run's seconds since launch", () => {

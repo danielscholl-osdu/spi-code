@@ -210,7 +210,7 @@ before their `sidebar-status-<scene>` shots.
 The acknowledged Nov 6 capture replays the same runs observation (14:02:14.914Z) after the 14:05
 acknowledgement. Its shared `seenBriefing` path intentionally keeps the 24-hour fallback: equal
 observation bounds cannot prove a last-look window; do not invent a later read to obtain a `seen` basis.
-Today no longer draws since pips (spicode-eib R2); the capture cannot visually prove this contract field.
+Today draws no since pips, so the capture cannot visually prove this contract field.
 
 The service page draws no envelope qualifier, so its `service` and `service-calm` captures are not
 `qualified`; the sweep line in the sidebar footer carries the read state. In the 6 Nov fixture no
