@@ -1,9 +1,14 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { tokenShapes } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 
+/** Credentials with no label that the journal's own shapes leave out: a URL's sign-in, a JWT and an AWS key. */
+const tokenShapes = [
+  /(?<=:\/\/)[^\s/@]+(?=@)/gu,
+  /\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?/gu,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/gu,
+];
 const secrets = new Set<string>();
 type Profiles = ReturnType<typeof createToolOutputRedactor>;
 const build = (values: readonly string[]): Profiles =>

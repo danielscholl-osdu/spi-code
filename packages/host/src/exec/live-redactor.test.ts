@@ -1,19 +1,21 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { textResult } from "@spi-code/core";
 import { expect, it } from "vitest";
-import { credentials, knownValue, showsCredential } from "../../test/split-tokens.js";
+import {
+  credentialKinds,
+  credentials,
+  knownValue,
+  showsCredential,
+} from "../../test/split-tokens.js";
 import { failureText, liveText, remember } from "./live-redactor.js";
 
-const shapes = ["github", "gitlab", "runner token", "JWT", "AWS key", "URL sign-in"] as const;
-
-it.each(shapes)("masks a %s in the journal's text and in core's reasons alike", (kind) => {
-  const text = `gh: before ${credentials[kind]}`;
-  expect(showsCredential(liveText(text)), liveText(text)).toBe(false);
-  const reason = textResult({ stdout: "", stderr: text, exit: 1 }, {});
-  expect(reason).toMatchObject({ ok: false, error: expect.stringContaining("gh: before") });
-  expect(showsCredential(reason), JSON.stringify(reason)).toBe(false);
+it.each(credentialKinds)("masks a %s in a failure and in the journal's text", (kind) => {
+  for (const mask of [failureText, liveText]) {
+    const text = mask(`gh: before ${credentials[kind]}`);
+    expect(text).toMatch(/^gh: before /u);
+    expect(showsCredential(text), text).toBe(false);
+  }
 });
 
 it("leaves an ordinary word the host was given in a failure, and masks what can be a credential", () => {

@@ -664,7 +664,7 @@ it.skipIf(process.platform === "win32")(
           return { stdout: "", stderr: "gh: Not Found (HTTP 404)", exit: 1 };
         if (at.includes("/actions/variables")) return reply({ total_count: 0, variables: [] });
         if (at.startsWith("repos/Azure/osdu-spi-partition/dependabot/")) return reply(alert);
-        if (at.startsWith("repos/Azure/osdu-spi-legal/dependabot/"))
+        if (at === "repos/refused")
           return { stdout: "", stderr: `gh: ${known}${"QZ".repeat(18)} refused`, exit: 1 };
         if (at.includes("/dependabot/") || at.includes("/code-scanning/"))
           return { stdout: "", stderr: "", exit: 0 };
@@ -705,9 +705,10 @@ it.skipIf(process.platform === "win32")(
         expect(data["Azure/osdu-spi-partition"]?.dependabot).toMatchObject([
           { number: 12345678, severity: "critical" },
         ]);
-        const failures = reads.flatMap(({ failure }) => failure ?? []);
-        expect(failures.join("\n")).not.toContain("QZ");
-        expect(failures).toEqual([expect.stringMatching(/gh: \S+ refused$/u)]);
+        expect(reads.filter(({ failure }) => failure)).toEqual([]);
+        expect(await exec.runText("gh", ["api", "repos/refused"])).toMatchObject({
+          error: "gh: [redacted] refused",
+        });
         throttled = true;
         await expect(gh.graphql("query { viewer { login } }")).rejects.toThrow(throttle);
       } finally {

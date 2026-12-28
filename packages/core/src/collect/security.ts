@@ -4,7 +4,7 @@
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { AlertSource, AlertSources, CodeAlertFact, DependencyAlertFact, RepoAlerts, Severity } from "../facts.js";
-import { type Exec, failureLine } from "../exec/index.js";
+import type { Exec } from "../exec/index.js";
 import { failureOf } from "../forge.js";
 import { errorText, parseJson, pool } from "../util.js";
 
@@ -142,7 +142,7 @@ async function list<T>(exec: Exec, path: string, jq: string, parse: (r: Raw) => 
     const said = (res.stderr ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? `exit ${res.exitCode}`;
     const rows = lines.flatMap((line) => parse(rowOf(line)) ?? []);
     if (rows.length === 0 && hidden(said)) return { hidden: true };
-    return { rows, raw: rows.length, failure: `gh api ${url}: ${failureLine(res.stderr ?? "", res.exitCode)}` };
+    return { rows, raw: rows.length, failure: `gh api ${url}: ${said.slice(0, 200)}` };
   } catch (err) {
     return { rows: [], raw: 0, failure: errorText(err) || "Unknown error" };
   }

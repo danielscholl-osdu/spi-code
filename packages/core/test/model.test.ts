@@ -8,6 +8,7 @@ import { itemEvidence } from "../src/inspect/item-evidence";
 import { classOf } from "../src/model/attribution";
 import { buildModel } from "../src/model/index";
 import { nextText, verbOf } from "../src/model/next";
+import { reasonFromLog } from "../src/model/reason";
 import { consequenceOf } from "../src/model/template";
 import { FIXTURE_NOW, fixtureFacts } from "./harness";
 import { fixtureContext } from "./model-fleet";
@@ -478,6 +479,12 @@ test.each(["Java Build", "Sync Build"])(
       "TOOLCHAIN",
     );
     expect(cls("Connect to repo.example.com:443 failed: Connection refused")).toBe("INFRA");
+    for (const said of [String.raw`"\"`, String.raw`"\\"`])
+      expect(
+        cls(
+          reasonFromLog(`[ERROR] Unexpected token: ${said} in server response (502 Bad Gateway)`),
+        ),
+      ).toBe("INFRA");
     expect(cls("Compilation failure")).toBe("BUILD");
     expect(cls()).toBe("BUILD");
     expect(classOf(name, "sync", undefined, undefined)).toBe("UNREAD");

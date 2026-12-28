@@ -1,7 +1,6 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { redactReason } from "../model/log-text.js";
 import { MIN_SECRET_LENGTH, REDACTED, redact } from "./redact.js";
 
 /** Starts the error of a gh or glab that never ran, because the most the app runs at once had not finished. */
@@ -151,20 +150,16 @@ export interface ExecOutput {
 
 export type ExecRunner = (cmd: string, args: string[], opts: ExecOptions) => Promise<ExecOutput>;
 
-/** What a failed command said first. The host passes its whole redactor, which goes before any cut. */
-export function failureLine(stderr: string, exit: number | null | undefined, whole = (text: string) => text): string {
-  const said = whole(stderr).split("\n").map((line) => line.trim()).find(Boolean);
-  return redactReason(said ?? `exit ${exit}`).slice(0, 200);
-}
-
-export function textResult(output: ExecOutput, opts: ExecOptions, whole?: (text: string) => string): ExecResult<string> {
+/** The host passes its whole redactor, which goes before the cut. */
+export function textResult(output: ExecOutput, opts: ExecOptions, whole = (text: string) => text): ExecResult<string> {
   if (output.error !== undefined)
     return {
       ok: false, error: output.error, code: output.exit,
       ...(output.notStarted ? { notStarted: true as const } : {}),
     };
   if (output.exit !== 0 && !(opts.acceptNonZeroExit && output.exit !== null)) {
-    return { ok: false, error: failureLine(output.stderr, output.exit, whole), code: output.exit };
+    const reason = whole(output.stderr).split("\n").map((line) => line.trim()).find(Boolean);
+    return { ok: false, error: (reason ?? `exit ${output.exit}`).slice(0, 200), code: output.exit };
   }
   // An accepted failure keeps its stderr: it is where gh names the HTTP status.
   return {
