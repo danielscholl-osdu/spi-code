@@ -253,7 +253,20 @@ export async function assertNoProcessListeners(
   const scannedPids = [mainPid, ...children.map(({ pid }) => pid)].filter((pid) =>
     sampled.has(pid),
   );
-  const listeners = sockets.filter(({ pid }) => sampled.has(pid)).map(({ listener }) => listener);
+  let found = sockets.filter(({ pid }) => sampled.has(pid));
+  // ps rounds a birth down to its second, so a pid born in the scan's second may be a reused one.
+  const resolution = process.platform === "win32" ? 0 : 1000;
+  const unsure = processes
+    .filter(({ startedAt }) => (startedAt ?? 0) + resolution > socketStartedAt)
+    .map(({ pid }) => pid)
+    .filter((born) => found.some(({ pid }) => pid === born));
+  if (unsure.length > 0) {
+    const still = await socketSnapshot(exec, remaining(), unsure);
+    found = found.filter(
+      ({ pid }) => !unsure.includes(pid) || still.some((again) => again.pid === pid),
+    );
+  }
+  const listeners = found.map(({ listener }) => listener);
   assert.deepEqual(listeners, [], "TCP listener found in the app process tree");
   remaining();
   const scanDurationMs = performance.now() - started;

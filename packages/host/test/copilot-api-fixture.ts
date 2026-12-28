@@ -10,6 +10,9 @@ type Call = { readonly token: string; readonly path: string; readonly status: nu
 type Refusal = { status: number; message: string };
 type Reply = { tool: string } | { text: string };
 
+/** Asked by each session as it opens, and waited for by nothing: it can arrive at any later time. */
+export const BACKGROUND = "/copilot_internal/team_customizations";
+
 const limits = {
   max_context_window_tokens: 100_000,
   max_output_tokens: 1000,
@@ -159,6 +162,8 @@ export async function copilotApi(accounts: Record<string, string>) {
     socket: false,
     /** What GitHub answers when asked whose token it is. */
     account: async (_token: string): Promise<number> => 200,
+    /** Holds a session's background request on its way to GitHub. */
+    background: async () => {},
     /** Runs once GitHub's answer to a call is on its way. */
     answered: (_call: Call) => {},
     reply: async (_prompt: string): Promise<Reply | Refusal> => ({ text: "Done." }),
@@ -176,6 +181,7 @@ export async function copilotApi(accounts: Record<string, string>) {
       const body = Buffer.concat(chunks).toString();
       const token = bearer(request);
       const path = request.url?.split("?")[0] ?? "";
+      if (path === BACKGROUND) await api.background();
       const model = path === "/chat/completions" || path === "/responses";
       const send = (status: number, value: unknown) => {
         calls.push({ token, path: model ? "model" : path, status });

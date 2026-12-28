@@ -236,16 +236,36 @@ describe("TCP listener evidence", () => {
       expect(exec).toHaveBeenCalledTimes(2);
     });
 
-    it("does not attribute an old listener to a pid reused during the scan", async () => {
-      const exec = fixture(
-        109,
-        tree.map((row) => (row.pid === 109 ? { ...row, startedAt: Date.now() + 1000 } : row)),
-      );
-      await expect(
-        assertNoProcessListeners(100, 101, { runtimePath, exec }),
-      ).resolves.toMatchObject({
-        listeners: [],
-        scannedPids: [100, 101, 102, 103, 104, 106, 107, 108],
+    describe("with a clock the test holds", () => {
+      const scannedAt = Date.UTC(2026, 10, 6, 12, 0, 0, 400);
+      const born = (startedAt: number) =>
+        tree.map((row) => (row.pid === 109 ? { ...row, startedAt } : row));
+      beforeEach(() => {
+        vi.spyOn(Date, "now").mockReturnValue(scannedAt);
+      });
+
+      it.each([
+        ["a later second", 1000],
+        ["the scan's second", 30],
+      ])("does not attribute an old listener to a pid reused in %s", async (_, after) => {
+        const processes = born(scannedAt + after);
+        const [before, gone] = [fixture(109, processes), fixture(undefined, processes)];
+        let scans = 0;
+        const exec: Exec = (file, args, timeout) =>
+          (["lsof", netstat].includes(file) && ++scans > 1 ? gone : before)(file, args, timeout);
+        const { listeners, scannedPids } = await assertNoProcessListeners(100, 101, {
+          runtimePath,
+          exec,
+        });
+        expect(listeners).toEqual([]);
+        if (after === 1000) expect(scannedPids).toEqual([100, 101, 102, 103, 104, 106, 107, 108]);
+      });
+
+      it("fails when a process born in the scan's second listens", async () => {
+        const exec = fixture(109, born(scannedAt - 30));
+        await expect(assertNoProcessListeners(100, 101, { runtimePath, exec })).rejects.toThrow(
+          "TCP listener",
+        );
       });
     });
 

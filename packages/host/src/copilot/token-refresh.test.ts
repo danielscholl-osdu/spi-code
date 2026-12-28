@@ -8,7 +8,7 @@ import { inspect } from "node:util";
 import type { CopilotClientOptions, SessionEvent } from "@microsoft/copilot-sdk";
 import { journalOutputRedactor } from "@spi-code/threads";
 import { expect, it, vi } from "vitest";
-import { copilotApi } from "../../test/copilot-api-fixture.js";
+import { BACKGROUND, copilotApi } from "../../test/copilot-api-fixture.js";
 import { CopilotThreadAdapter } from "../threads/adapter.js";
 import { CopilotRuntime, type ThreadCopilotSession } from "./runtime.js";
 
@@ -57,6 +57,20 @@ function gate() {
   });
   return { open, opened };
 }
+
+/** Holds what sessions ask in the background until the token is replaced, then lets it all arrive. */
+function lateBackground(github: Awaited<ReturnType<typeof copilotApi>>) {
+  const held = gate();
+  github.background = () => held.opened;
+  return async () => {
+    held.open();
+    const late = { token: OLD, path: BACKGROUND, status: 401 };
+    await vi.waitFor(() => expect(github.calls).toContainEqual(late), 15_000);
+  };
+}
+
+const asked = (calls: readonly { token: string; path: string; status: number }[]) =>
+  calls.filter(({ path }) => path !== BACKGROUND);
 
 async function setup() {
   const github = await copilotApi({
@@ -212,6 +226,7 @@ it.each([
     await using host = await setup();
     const { github, runtime, open, refresh } = host;
     github.socket = socket;
+    const arrive = lateBackground(github);
     let thread = await open({ model });
     expect(await turn(thread, "First")).toEqual({ text: "Done.", failure: undefined });
     if (kind === "resumed") {
@@ -222,10 +237,11 @@ it.each([
     const generation = runtime.clientGeneration;
     github.calls.length = 0;
     refresh();
+    await arrive();
 
     expect(await turn(thread, "After")).toEqual({ text: "Done.", failure: undefined });
     expect(github.modelCalls()).toEqual([NEW]);
-    expect(github.calls.filter(({ token }) => token === OLD)).toEqual([]);
+    expect(asked(github.calls).filter(({ token }) => token === OLD)).toEqual([]);
     expect(runtime.clientGeneration).toBe(generation);
     expect(host.remembered).toEqual([OLD, NEW]);
     expect(host.unregistered).toEqual([]);
@@ -239,14 +255,16 @@ it.each([
 it("changes the model on the refreshed token, before any turn has read the models", async () => {
   await using host = await setup();
   const { github, open, refresh } = host;
+  const arrive = lateBackground(github);
   const first = await open();
   await turn(first, "First");
   await first.release();
   await host.runtime.reset();
   const thread = await open({ resumeId: first.sessionId });
   refresh();
+  await arrive();
   await expect(thread.setModel("auto", undefined)).resolves.toBe("confirmed");
-  expect(github.calls.filter(({ status }) => status === 401)).toEqual([]);
+  expect(asked(github.calls).filter(({ status }) => status === 401)).toEqual([]);
 });
 
 it("keeps one thread's running turn while another takes the refreshed token", async () => {
