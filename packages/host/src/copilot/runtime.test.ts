@@ -929,12 +929,16 @@ describe("Copilot runtime boundary", () => {
     }
   });
 
-  it("keeps a refreshed token out of the errors of the session that took it", async () => {
+  it("keeps a refreshed token out of a session's errors, and gives a released one none", async () => {
     const root = await mkdtemp(join(tmpdir(), "spicode-refreshed-error-"));
     let token = "first-secret";
+    let reading = Promise.resolve();
     const runtime = new CopilotRuntime(
       { appDataDir: join(root, "app"), capturedPath: "" },
-      async () => token,
+      async () => {
+        await reading;
+        return token;
+      },
     );
     const setCredentials = vi.fn(async () => ({ success: true, copilotUserResolved: true }));
     const send = vi.fn().mockRejectedValue(new Error("first-secret, second-secret, third-secret"));
@@ -965,6 +969,17 @@ describe("Copilot runtime boundary", () => {
       await expect(thread.send({ prompt: "Ask" })).rejects.toThrow(
         "[redacted], [redacted], [redacted]",
       );
+      expect(setCredentials).toHaveBeenCalledTimes(3);
+
+      token = "fourth-secret";
+      let read = () => {};
+      reading = new Promise((resolve) => {
+        read = resolve;
+      });
+      const late = expect(thread.send({ prompt: "Ask" })).rejects.toThrow("Reopen");
+      const released = thread.release();
+      read();
+      await Promise.all([late, released]);
       expect(setCredentials).toHaveBeenCalledTimes(3);
       expect(fake.stop).not.toHaveBeenCalled();
     } finally {
@@ -1793,6 +1808,92 @@ describe("Copilot runtime boundary", () => {
         });
       }
     } finally {
+      await runtime.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    "the check ends",
+    "the check ends but the session hangs",
+    "the other thread closes",
+    "no other thread is open",
+    "the check had ended before",
+  ] as const)("releases a session that waits for its token check when %s", async (kind) => {
+    const alone = kind === "no other thread is open";
+    const checked = kind === "the check had ended before";
+    const hangs = checked || kind === "the check ends but the session hangs";
+    const root = await mkdtemp(join(tmpdir(), "spicode-unanswered-token-"));
+    let token = "first-secret";
+    const runtime = new CopilotRuntime({ appDataDir: root, capturedPath: "" }, async () => token);
+    let answer = () => {};
+    const answered = new Promise<{ success: true; copilotUserResolved: true }>((resolve) => {
+      answer = () => resolve({ success: true, copilotUserResolved: true });
+    });
+    const session = {
+      sessionId: "thread",
+      on: () => () => {},
+      getEvents: async () => [],
+      send: async () => "message",
+      // The runtime takes a session's calls in turn, so this one waits for the check.
+      disconnect: vi.fn(() => answered.then(() => (hangs ? new Promise(() => {}) : {}))),
+      rpc: {
+        options: { update: async () => ({ success: true }) },
+        gitHubAuth: {
+          setCredentials: vi.fn(() => answered),
+          getStatus: async () => ({ login: "octo" }),
+        },
+      },
+    };
+    fake.createSession
+      .mockResolvedValueOnce(session)
+      .mockResolvedValueOnce({ ...session, sessionId: "other", disconnect: async () => {} });
+    fake.resumeSession.mockResolvedValueOnce({ ...session, disconnect: async () => {} });
+    const workspace = { tempPath: root };
+    const options = { onPermissionRequest: stubToolSource.onPermissionRequest };
+    const reopen = () => runtime.openThreadSession(workspace, { ...options, resumeId: "thread" });
+    try {
+      const thread = await runtime.openThreadSession(workspace, options);
+      const other = alone ? undefined : await runtime.openThreadSession(workspace, options);
+      token = "second-secret";
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      if (checked) {
+        answer();
+        await thread.send({ prompt: "Ask" });
+      } else {
+        const refused = expect(thread.send({ prompt: "Ask" })).rejects.toThrow("nothing was sent");
+        await vi.waitFor(() => expect(session.rpc.gitHubAuth.setCredentials).toHaveBeenCalled());
+        await vi.advanceTimersByTimeAsync(15_000);
+        await refused;
+      }
+
+      const released = thread.release();
+      await vi.waitFor(() => expect(session.disconnect).toHaveBeenCalledOnce());
+      await vi.advanceTimersByTimeAsync(700);
+      await released;
+      expect(thread.connected).toBe(false);
+      expect(fake.forceStop).toHaveBeenCalledTimes(alone || checked ? 1 : 0);
+      if (!other || checked) return;
+      expect(other.connected).toBe(true);
+
+      const early = expect(reopen()).rejects.toThrow("Copilot session resume timed out");
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0));
+      await vi.advanceTimersByTimeAsync(15_000);
+      await early;
+      expect(fake.resumeSession).not.toHaveBeenCalled();
+      expect([fake.forceStop.mock.calls.length, other.connected]).toEqual([0, true]);
+
+      if (kind === "the other thread closes") await other.release();
+      const reopened = reopen();
+      if (kind !== "the other thread closes") answer();
+      await vi.advanceTimersByTimeAsync(700);
+      await expect(reopened).resolves.toMatchObject({ sessionId: "thread", connected: true });
+      expect(fake.resumeSession).toHaveBeenCalledOnce();
+      expect(fake.forceStop).toHaveBeenCalledTimes(kind === "the check ends" ? 0 : 1);
+      expect(other.connected).toBe(kind === "the check ends");
+    } finally {
+      vi.useRealTimers();
+      answer();
       await runtime.stop();
       await rm(root, { recursive: true, force: true });
     }

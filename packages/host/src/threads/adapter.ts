@@ -27,7 +27,7 @@ import {
   sandboxFailureMessage,
 } from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
-import { CopilotTurnError, trackTurn } from "./events.js";
+import { isTokenRefused, trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 
 type Runtime = Pick<
@@ -179,8 +179,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         const replaced =
           !signal.aborted &&
           !disconnected &&
-          error instanceof CopilotTurnError &&
-          (error.errorType === "authorization" || error.statusCode === 401) &&
+          isTokenRefused(error) &&
           (await session.tokenReplaced?.());
         if (!input.host)
           await this.release(threadId, lease, disconnected && !this.closed).catch(() => {});
@@ -267,6 +266,10 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         existing.settings.model !== settings.model ||
         existing.settings.reasoningEffort !== settings.reasoningEffort
       ) {
+        const stop = () => {
+          if (existing.session.checkingToken) void this.release(threadId, existing).catch(() => {});
+        };
+        signal.addEventListener("abort", stop, { once: true });
         try {
           const applied = await existing.session.setModel(settings.model, settings.reasoningEffort);
           existing.settings = settings;
@@ -274,10 +277,14 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
             record(events, "session.settings", { reasoningEffort: applied });
           }
         } catch (error) {
+          const replaced =
+            !signal.aborted && isTokenRefused(error) && (await existing.session.tokenReplaced?.());
           await this.release(threadId, existing, !existing.session.connected && !this.closed).catch(
             () => {},
           );
-          throw error;
+          throw replaced ? new Error(TOKEN_REPLACED) : error;
+        } finally {
+          signal.removeEventListener("abort", stop);
         }
       }
       existing.tools = tools;

@@ -308,6 +308,8 @@ export class CopilotRuntime {
   private readonly tokens = new Set<string>();
   private readonly threadSessions = new Map<string, ThreadCopilotSession>();
   private readonly openingThreads = new Map<CopilotClient, number>();
+  /** Released sessions whose token GitHub has not answered for yet, by session ID. */
+  private readonly leaving = new Map<string, Promise<void>>();
   private threadIdleTimer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
   private packagesLinked = false;
@@ -477,16 +479,34 @@ export class CopilotRuntime {
     thread: ThreadCopilotSession,
     reopenClient?: CopilotClient,
   ): Promise<void> {
-    const detached = await withinRuntimeDeadline(
-      Promise.resolve()
-        .then(() => thread.release())
-        .then(
-          () => true,
-          () => false,
-        ),
-      threadDetachMs,
-    );
-    if (detached === undefined) {
+    const { client } = this;
+    const checked = thread.checkingToken;
+    const detach = () =>
+      withinRuntimeDeadline(
+        Promise.resolve()
+          .then(() => thread.release())
+          .then(
+            () => true,
+            () => false,
+          ),
+        threadDetachMs,
+      );
+    const detached = await detach();
+    if (detached === undefined && checked && client && this.hasThreadWork(client)) {
+      // Copilot ends a session only after its token check, so other threads keep the client.
+      const left = checked
+        .then(detach)
+        .then((ended) =>
+          ended === undefined
+            ? this.serialize(async () => {
+                if (this.client === client) await this.disposeClient(true);
+              })
+            : undefined,
+        )
+        .catch(() => console.error("Copilot runtime shutdown failed."))
+        .finally(() => this.leaving.delete(thread.sessionId));
+      this.leaving.set(thread.sessionId, left);
+    } else if (detached === undefined) {
       await this.disposeClient(true);
     } else if (!detached && reopenClient) {
       // Ping the existing transport. CopilotClient.ping() can start a process.
@@ -529,6 +549,12 @@ export class CopilotRuntime {
             await this.detachThread(previous, client);
             ({ client, token } = await this.acquire("thread"));
           }
+          const leaving = this.leaving.get(options.resumeId);
+          if (leaving) {
+            if (this.hasThreadWork(client)) return { leaving };
+            await this.disposeClient(true);
+            ({ client, token } = await this.acquire("thread"));
+          }
         }
         this.openingThreads.set(client, (this.openingThreads.get(client) ?? 0) + 1);
         try {
@@ -539,9 +565,15 @@ export class CopilotRuntime {
           throw error;
         }
       });
-    let prepared: Awaited<ReturnType<typeof prepare>>;
+    let prepared: Exclude<Awaited<ReturnType<typeof prepare>>, { leaving: Promise<void> }>;
     try {
-      prepared = await prepare();
+      let next = await prepare();
+      while ("leaving" in next) {
+        const { leaving } = next;
+        await openWithin("session resume", () => leaving, this.shutdown.signal);
+        next = await prepare();
+      }
+      prepared = next;
     } catch (error) {
       let cleanupError: unknown;
       if (confined && this.client && !this.shutdown.signal.aborted)
@@ -586,7 +618,7 @@ export class CopilotRuntime {
             (operation, adopt) =>
               this.serialize(() => this.acquire("thread"))
                 .then(async (current) => {
-                  if (current.client === client && current.token !== held) {
+                  if (!released && current.client === client && current.token !== held) {
                     credentials.add(current.token);
                     held = undefined;
                     const login = await adopt(current.token).catch(() => undefined);
@@ -628,9 +660,12 @@ export class CopilotRuntime {
         await this.retireAccount(client);
         return this.openThread(workspace, options);
       }
-      if (cleanupError)
-        throw new AggregateError([error, cleanupError], "Copilot session cleanup failed.");
-      throw error;
+      throw redactError(
+        cleanupError
+          ? new AggregateError([error, cleanupError], "Copilot session cleanup failed.")
+          : error,
+        credentials,
+      );
     }
     const thread = opened;
     const tokens = this.tokens;
@@ -641,6 +676,9 @@ export class CopilotRuntime {
           (current) => current !== held,
           () => false,
         ),
+      get checkingToken() {
+        return thread.checkingToken;
+      },
       get connected() {
         return thread.connected;
       },

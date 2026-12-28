@@ -155,6 +155,7 @@ it.each([
   ],
   ["gh auth token timed out.", false],
   ["Authorization error. Your credentials may be expired or invalid.", true],
+  ["Request session.resume failed with message: 401 Unauthorized: Bad credentials", true],
 ])("points a failed turn to Readiness only when the sign-in failed: %s", (failure, readiness) => {
   const { entries } = threadEntries(
     [

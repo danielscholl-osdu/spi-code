@@ -1564,11 +1564,36 @@ it("restarts after disconnect, keeps tool effects unknown and drops a synthetic 
 
 const REFUSED = "Authorization error. Your credentials may be expired or invalid.";
 const REPLACED = "GitHub replaced the token while Copilot was working. Send again.";
+const modelsFailed = (status: number) =>
+  `Execution failed: model resolution leaf failed: GenericFailure, {"kind":"http","status":${status},"body":"{}"}`;
+const NOT_ALLOWED = "the request was not authorized";
+const autoFailed = (reason: string) =>
+  `Execution failed: Auto couldn't pick a model: the routing service is unavailable (${reason}). Try again, or choose a different model.`;
 it.each([
   ["a replaced token", { errorType: "authorization", statusCode: 401 }, true, REPLACED],
   ["a replaced token under Auto", { errorType: "authorization" }, true, REPLACED],
   ["a refused account", { errorType: "authorization", statusCode: 401 }, false, REFUSED],
   ["another error", { errorType: "query" }, true, REFUSED],
+  ["a refused model list", { errorType: "query", message: modelsFailed(401) }, true, REPLACED],
+  [
+    "a refused model list on the token gh holds",
+    { errorType: "query", message: modelsFailed(401) },
+    false,
+    modelsFailed(401),
+  ],
+  [
+    "a model list that failed for another reason",
+    { errorType: "query", message: modelsFailed(503) },
+    true,
+    modelsFailed(503),
+  ],
+  ["a refused Auto pick", { errorType: "query", message: autoFailed(NOT_ALLOWED) }, true, REPLACED],
+  [
+    "an Auto pick that failed for another reason",
+    { errorType: "query", message: autoFailed("it did not answer in time") },
+    true,
+    autoFailed("it did not answer in time"),
+  ],
 ] as const)(
   "says why a turn ended on %s, and sends nothing again",
   async (_case, error, replaced, failure) => {
@@ -1584,12 +1609,12 @@ it.each([
     const first = port.send({ prompt: "Read this" });
     await port.waitForSend(before, first);
     before.begin("first");
-    before.event("session.error", { ...error, message: REFUSED });
+    before.event("session.error", { message: REFUSED, ...error });
     expect(await port.response(first)).toMatchObject({ payload: { outcome: "failed" } });
     expect(port.events()).toContainEqual(
       expect.objectContaining({ type: "turn.finished", failure }),
     );
-    expect(before.tokenReplaced).toHaveBeenCalledTimes(error.errorType === "query" ? 0 : 1);
+    expect(before.tokenReplaced).toHaveBeenCalledTimes(failure === REPLACED || !replaced ? 1 : 0);
     expect(before.send).toHaveBeenCalledOnce();
     expect(restart).not.toHaveBeenCalled();
 

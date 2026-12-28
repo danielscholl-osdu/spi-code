@@ -158,6 +158,8 @@ export async function copilotApi(accounts: Record<string, string>) {
     socket: false,
     /** What GitHub answers when asked whose token it is. */
     account: async (_token: string): Promise<number> => 200,
+    /** Runs once GitHub's answer to a call is on its way. */
+    answered: (_call: Call) => {},
     reply: async (_prompt: string): Promise<Reply> => ({ text: "Done." }),
     modelCalls: () => calls.filter(({ path }) => path === "model").map(({ token }) => token),
     async [Symbol.asyncDispose]() {
@@ -178,11 +180,12 @@ export async function copilotApi(accounts: Record<string, string>) {
         calls.push({ token, path: model ? "model" : path, status });
         response.writeHead(status, { "content-type": "application/json" });
         response.end(JSON.stringify(value));
+        api.answered({ token, path, status });
       };
       if (!known(token)) return send(401, { message: "Bad credentials" });
       if (path === "/copilot_internal/user") {
         const status = await api.account(token);
-        if (status !== 200) return send(status, { message: "Unavailable" });
+        if (status !== 200) return send(status, { message: `Unavailable ${token}` });
         return send(200, {
           login: accounts[token],
           copilot_plan: "business",

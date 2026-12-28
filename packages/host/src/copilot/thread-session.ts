@@ -129,6 +129,8 @@ export interface ThreadCopilotSession {
   send(message: MessageOptions): Promise<{ messageId: string; sandbox: CopilotSandboxState }>;
   /** The GitHub login the session acts as, or undefined when Copilot does not know it. */
   account?(): Promise<string | undefined>;
+  /** Set while a send or model change waits for the token gh holds. Ends when GitHub answers. */
+  readonly checkingToken?: Promise<void> | undefined;
   /** Whether gh now holds another token than the one this session uses. */
   tokenReplaced?(): Promise<boolean>;
   /** Adds to the run in flight, under the confinement that run already has. */
@@ -953,20 +955,39 @@ export async function openSandboxedThread(
   }
 
   const account = async () => (await sandboxRpc(() => session.rpc.gitHubAuth.getStatus())).login;
+  let checkingToken: Promise<void> | undefined;
+  const endCheck = (check: Promise<void>) => {
+    if (checkingToken === check) checkingToken = undefined;
+  };
   // The SDK takes any token, so the login it reports afterwards is what shows whose it is.
   async function adopt(next: string) {
     token = next;
-    const { copilotUserResolved } = await sandboxRpc(() =>
-      session.rpc.gitHubAuth.setCredentials({
-        credentials: { type: "token", host: "https://github.com", token: next },
-      }),
+    const taken = session.rpc.gitHubAuth.setCredentials({
+      credentials: { type: "token", host: "https://github.com", token: next },
+    });
+    const check: Promise<void> = taken.then(
+      () => endCheck(check),
+      () => endCheck(check),
     );
-    return copilotUserResolved ? account() : undefined;
+    checkingToken = check;
+    const answer = await sandboxRpc(() => Promise.race([taken, stopping]));
+    return answer?.copilotUserResolved ? account() : undefined;
+  }
+  function onCurrentToken<T>(operation: () => Promise<T>): Promise<T> {
+    const check = Promise.resolve();
+    checkingToken = check;
+    return withCurrentCredential(() => {
+      endCheck(check);
+      return operation();
+    }, adopt).finally(() => endCheck(check));
   }
 
   return {
     sessionId: session.sessionId,
     account,
+    get checkingToken() {
+      return checkingToken;
+    },
     get connected() {
       return active();
     },
@@ -984,14 +1005,14 @@ export async function openSandboxedThread(
     abort: () => (active() ? session.abort() : Promise.resolve()),
     async setModel(model, reasoningEffort) {
       // Copilot may ask GitHub for the models, so a replaced token fails here too.
-      const switched = await withCurrentCredential(async () => {
+      const switched = await onCurrentToken(async () => {
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
         return session.rpc.model.switchTo({
           modelId: model,
           reasoningEffort: reasoningEffort ?? null,
           requireAvailable: true,
         });
-      }, adopt);
+      });
       if (!switched.deferred && !switched.confirmation) {
         if (switched.modelId === model) return "confirmed";
         if (model === "auto") return "not known";
@@ -1000,7 +1021,7 @@ export async function openSandboxedThread(
     },
     async send(message) {
       if (!active()) throw new Error("Reopen the Copilot session before sending.");
-      return withCurrentCredential(async () => {
+      return onCurrentToken(async () => {
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
         // Every compile check started before the dispatch must end first, including those a
         // turn ends while this send waits; one that outlasts the deadline is unchecked.
@@ -1033,7 +1054,7 @@ export async function openSandboxedThread(
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
         const messageId = await session.send(message);
         return { messageId, sandbox: currentState() };
-      }, adopt);
+      });
     },
     async steer(prompt) {
       if (!active()) throw new Error("Reopen the Copilot session before sending.");

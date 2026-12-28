@@ -17,6 +17,20 @@ export class CopilotTurnError extends Error {
   }
 }
 
+// Copilot gives these no status of their own when GitHub refuses the token.
+const MODELS_REFUSED =
+  /model resolution leaf failed: GenericFailure, \{"kind":"http","status":401,|Auto couldn't pick a model: [^()]*\(the request was not authorized\)/u;
+
+/** Whether GitHub refused the session's token, in a turn or while Copilot chose its model. */
+export function isTokenRefused(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    (error instanceof CopilotTurnError &&
+      (error.errorType === "authorization" || error.statusCode === 401)) ||
+    MODELS_REFUSED.test(error.message)
+  );
+}
+
 /** A turn's events when it may run twice: what the second run writes starts its own paragraph. */
 export function rerunEvents(events: RuntimeEvents): RuntimeEvents & { rerun(): void } {
   let wrote = false;

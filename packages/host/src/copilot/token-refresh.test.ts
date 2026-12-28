@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inspect } from "node:util";
 import type { CopilotClientOptions, SessionEvent } from "@microsoft/copilot-sdk";
+import { journalOutputRedactor } from "@spi-code/threads";
 import { expect, it, vi } from "vitest";
 import { copilotApi } from "../../test/copilot-api-fixture.js";
+import { CopilotThreadAdapter } from "../threads/adapter.js";
 import { CopilotRuntime, type ThreadCopilotSession } from "./runtime.js";
 
 // The shipped runtime, against GitHub and the Copilot API on this machine. An SDK upgrade that
@@ -42,9 +44,11 @@ vi.mock("@microsoft/copilot-sdk", async (original) => {
 
 const OLD = "made-up-old-token";
 const NEW = "made-up-new-token";
+const THIRD = "made-up-third-token";
 const OTHER = "made-up-other-token";
 const NOT_CHECKED =
   "GitHub did not say which account the new token belongs to, so nothing was sent. Send again.";
+const REPLACED = "GitHub replaced the token while Copilot was working. Send again.";
 
 function gate() {
   let open = () => {};
@@ -55,7 +59,12 @@ function gate() {
 }
 
 async function setup() {
-  const github = await copilotApi({ [OLD]: "octo", [NEW]: "octo", [OTHER]: "someone-else" });
+  const github = await copilotApi({
+    [OLD]: "octo",
+    [NEW]: "octo",
+    [THIRD]: "octo",
+    [OTHER]: "someone-else",
+  });
   api.url = github.url;
   const root = await mkdtemp(join(tmpdir(), "spicode-token-refresh-"));
   const remembered: string[] = [];
@@ -103,9 +112,47 @@ async function setup() {
       },
     );
   };
+  const adapter = new CopilotThreadAdapter(runtime, new Map(), journalOutputRedactor, () => {});
+  const tempPath = join(root, "asked");
+  await mkdir(tempPath);
+  /** One turn as a thread runs it: Copilot's reply, or the words the turn failed with. */
+  const ask = async (
+    threadId: string,
+    model = "fake-model",
+    { signal } = new AbortController(),
+  ): Promise<string> => {
+    let text = "";
+    const ignore = () => {};
+    const events = { toolStarted: ignore, toolFinished: ignore, thinking: ignore };
+    const input = {
+      threadId,
+      turnId: "turn",
+      message: { model, prompt: `Question ${threadId}` },
+      workspace: { sandbox: { tempPath } },
+      context: {},
+      tools: [],
+      signal,
+    };
+    try {
+      await adapter.run(
+        input as unknown as Parameters<typeof adapter.run>[0],
+        {
+          ...events,
+          delta: (part: string) => {
+            text += part;
+          },
+        } as unknown as Parameters<typeof adapter.run>[1],
+      );
+      return text;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  };
   return {
     github,
     runtime,
+    adapter,
+    ask,
     open,
     remembered,
     unregistered,
@@ -313,8 +360,13 @@ it("opens no thread on a token GitHub cannot check, and leaves the other threads
   const generation = runtime.clientGeneration;
   github.account = async (token) => (token === NEW ? 503 : 200);
   refresh();
-  await expect(open()).rejects.toThrow("503");
-  await expect(open({ resumeId: thread.sessionId })).rejects.toThrow("503");
+  for (const options of [{}, { resumeId: thread.sessionId }]) {
+    const refused = await open(options).catch((error: unknown) => error);
+    expect(refused).toMatchObject({
+      message: expect.stringMatching(/503 Service Unavailable: .*Unavailable \[redacted\]/u),
+    });
+    expect(inspect(refused, { depth: null })).not.toContain(NEW);
+  }
   expect(other.connected).toBe(true);
 
   github.account = async () => 200;
@@ -354,4 +406,104 @@ it("throws away an answer for the old account that arrives after the account cha
   expect(reopened.connected).toBe(true);
   expect(await turn(reopened, "Again")).toEqual({ text: "Done.", failure: undefined });
   expect(github.modelCalls()).toEqual([OTHER]);
+});
+
+it.each(["stop", "stop before a model change", "settle"] as const)(
+  "keeps another thread's turn on %s while GitHub has not said whose token it is",
+  async (leave) => {
+    await using host = await setup();
+    const { github, runtime, adapter, ask } = host;
+    expect([await ask("1"), await ask("2")]).toEqual(["Done.", "Done."]);
+    const generation = runtime.clientGeneration;
+    const sent = gate();
+    const reply = gate();
+    github.reply = async (body) => {
+      if (!body.includes("Question 2")) return { text: "Done." };
+      sent.open();
+      await reply.opened;
+      return { text: "Still here." };
+    };
+    const running = ask("2");
+    await sent.opened;
+    host.refresh();
+    const asked = gate();
+    const answer = gate();
+    let answered = false;
+    github.account = async () => {
+      asked.open();
+      await answer.opened;
+      return 200;
+    };
+    const stop = new AbortController();
+    const started = performance.now();
+    const left = ask("1", leave === "stop before a model change" ? "auto" : "fake-model", stop);
+    await asked.opened;
+    if (leave === "settle") await adapter.settle("1");
+    else stop.abort("operator");
+    await left;
+    // Copilot gives an unanswered check 15 seconds; a stopped thread does not wait for it.
+    expect(performance.now() - started).toBeLessThan(10_000);
+
+    const again = ask("1").finally(() => {
+      expect(answered).toBe(true);
+    });
+    reply.open();
+    expect(await running).toBe("Still here.");
+    answered = true;
+    answer.open();
+    expect(await again).toBe("Done.");
+    expect(await ask("2")).toBe("Still here.");
+    expect(runtime.clientGeneration).toBe(generation);
+    expect(github.modelCalls().slice(-2)).toEqual([NEW, NEW]);
+  },
+);
+
+it.each([
+  ["a turn", "fake-model", "fake-model", "/copilot_internal/user"],
+  ["Auto reading the models", "auto", "auto", "/copilot_internal/user"],
+  ["Auto picking a model", "auto", "auto", "/meta"],
+  ["a model change", "fake-model", "auto", "/copilot_internal/user"],
+] as const)(
+  "says a token was replaced again after its check, in %s",
+  async (_case, first, model, last) => {
+    await using host = await setup();
+    const { github, runtime, ask } = host;
+    expect(await ask("1", first)).toBe("Done.");
+    const generation = runtime.clientGeneration;
+    github.calls.length = 0;
+    host.refresh();
+    github.answered = ({ token, path }) => {
+      if (token !== NEW || path !== last) return;
+      github.revoked.add(NEW);
+      host.refresh(THIRD);
+    };
+    expect(await ask("1", model)).toBe(REPLACED);
+    expect(github.calls).toContainEqual(expect.objectContaining({ token: NEW, status: 401 }));
+    expect(await ask("1", model)).toBe("Done.");
+    expect(github.modelCalls().at(-1)).toBe(THIRD);
+    expect(runtime.clientGeneration).toBe(generation);
+  },
+);
+
+it("keeps Copilot's own words when GitHub refuses the token gh still holds", async () => {
+  await using host = await setup();
+  const { github, ask } = host;
+  expect(await ask("1")).toBe("Done.");
+  host.refresh();
+  github.answered = ({ token }) => {
+    if (token === NEW) github.revoked.add(NEW);
+  };
+  expect(await ask("1", "auto")).toMatch(/model resolution leaf failed.*"status":401.*Bad cred/u);
+});
+
+it("says GitHub refused a new token on the send after the one that could not check it", async () => {
+  await using host = await setup();
+  const { github, ask } = host;
+  expect([await ask("1"), await ask("2")]).toEqual(["Done.", "Done."]);
+  github.calls.length = 0;
+  host.refresh();
+  github.revoked.add(NEW);
+  expect(await ask("1")).toBe(NOT_CHECKED);
+  expect(await ask("1")).toContain("Failed to fetch Copilot user info: 401 Unauthorized");
+  expect(github.modelCalls()).toEqual([]);
 });

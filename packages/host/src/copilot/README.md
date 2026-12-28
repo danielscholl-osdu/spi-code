@@ -61,6 +61,12 @@ running keeps the token it started with, so it can end with a 401. The host then
 again to tell a replaced token from a refused one. It sends nothing again by itself, because
 a tool may have run. `token-refresh.test.ts` checks this on the shipped runtime.
 
+The runtime ends a session only after its `setCredentials` call, and that call has no limit
+of its own. So a thread that is stopped, settled or released while GitHub has not answered
+leaves the client running for the other threads and disconnects when the answer comes.
+Opening the same session again waits for that, up to 15 seconds. With no other thread open,
+the host stops the client as it does for any detach that hangs.
+
 The legacy conversation and seat probe use the client-level `github.token` with
 custom tools only. That fallback puts `COPILOT_SDK_AUTH_TOKEN` into the runtime
 process environment. Keep its app-owned base directory free of MCP configuration.
