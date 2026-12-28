@@ -63,6 +63,9 @@ function OwnerStrip({ facts, scope }: { facts: PlaceFacts; scope: string }) {
   );
 }
 
+const guardWords = ({ path, expects }: NonNullable<ChangesBar["guard"]>) =>
+  `Changes ${path} · type ${expects} to push`;
+
 function GuardInput({
   guard,
   value,
@@ -139,13 +142,25 @@ export function ChangesDock({
   const { landsIn } = facts.thread;
   const owner = summary.thread.scope;
   const moved = outcome?.outcome === "refused" && outcome.code === "moved";
-  const failed =
+  /** A refused press asked for a value; once the push is read again, that read says which. */
+  const asks =
+    outcome?.outcome === "refused" &&
+    outcome.code === "confirm" &&
+    facts.publication?.state === "ready";
+  const kept =
     !moved &&
+    !(asks && !guard) &&
     (outcome?.outcome === "refused" ||
       outcome?.outcome === "failed" ||
       outcome?.outcome === "not known")
       ? outcome
       : undefined;
+  const branchPushed = kept !== undefined && kept.outcome !== "refused" && kept.pushed;
+  /** The branch reached its remote, so only its request can be missing. */
+  const onlyRequest = branchPushed || bar.pushed !== undefined;
+  const landed = kept?.outcome === "not known" && !branchPushed && bar.pushed === "read";
+  const failed = landed || (onlyRequest && request) ? undefined : kept;
+  const why = bar.pushed ? failed?.reason.replace(/ Nothing was pushed\.$/u, "") : failed?.reason;
   const opening = asking === "open" && action?.kind === "open" ? openingWords(facts) : undefined;
   const remote = facts.thread.request
     ? `${threadRequestName(facts.thread.request)}'s branch`
@@ -169,15 +184,15 @@ export function ChangesDock({
           </button>
         </div>
       )}
-      {failed && !(failed.outcome !== "refused" && failed.pushed && request) && (
+      {failed && (
         <div className="thread-bar thread-bar--warn" role="status">
           <span className="thread-bar-words">
-            {failed.outcome !== "refused" && failed.pushed
+            {onlyRequest
               ? `${bar.forge === "gitlab" ? "MR" : "PR"} not confirmed`
               : failed.outcome === "not known"
                 ? "Push not confirmed"
                 : "Not pushed"}{" "}
-            <span>· {failed.reason}</span>
+            <span>· {asks && guard ? guardWords(guard) : why}</span>
           </span>
           <button
             type="button"
@@ -188,7 +203,19 @@ export function ChangesDock({
           </button>
         </div>
       )}
-      {discarding?.state === "kept" && (
+      {bar.blocked && !failed && !moved && !publishing && (
+        <div className="thread-bar thread-bar--warn" role="status">
+          <span className="thread-bar-words">{bar.blocked}</span>
+          <button
+            type="button"
+            className="thread-btn"
+            onClick={() => publicationStore.getState().update(id)}
+          >
+            Check again
+          </button>
+        </div>
+      )}
+      {discarding?.state === "kept" && !request && (
         <div className="thread-bar thread-bar--warn" role="status">
           <span className="thread-bar-words">
             Not discarded <span>· {discarding.reason}</span>
@@ -255,7 +282,8 @@ export function ChangesDock({
             className="thread-btn thread-btn--danger"
             onClick={() => {
               setAsking(null);
-              threadStore.getState().discard(id);
+              const { read } = publicationStore.getState();
+              threadStore.getState().discard(id, () => read(id));
             }}
           >
             Discard

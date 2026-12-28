@@ -171,11 +171,30 @@ export function ownerMismatch(
   return file?.owner ? { path: file.path, owner: file.owner } : undefined;
 }
 
-/** Whether everything the branch holds is on its remote; undefined until the worktree is read. */
-function pushedAll(facts: PlaceFacts): boolean | undefined {
+const readyOf = ({ publication }: PlaceFacts) =>
+  publication?.state === "ready" ? publication : undefined;
+
+/** The remote head the thread's own pushes made; a request it started from was there before them. */
+function onRemote(facts: PlaceFacts) {
   const { changes, thread } = facts;
-  if (changes?.state !== "read") return undefined;
-  return !!thread.pushedHead && changes.head === thread.pushedHead && !changes.uncommitted;
+  const { landsIn, pushedHead } = thread;
+  const head = readyOf(facts)?.observedHead;
+  if (pushedHead || landsIn?.target !== "request") return head;
+  return changes?.state === "read" && changes.head === head && head !== landsIn.head
+    ? head
+    : undefined;
+}
+/** Whether the thread pushed its branch, by its record or by the remote. */
+const wasPushed = (facts: PlaceFacts) => !!(facts.thread.pushedHead ?? onRemote(facts));
+
+/** What says everything the branch holds is on its remote: the remote as last read, or the thread's own record. */
+function pushedAll(facts: PlaceFacts): "read" | "recorded" | undefined {
+  const { changes, publication, thread } = facts;
+  if (changes?.state !== "read" || changes.uncommitted) return undefined;
+  if (changes.head === onRemote(facts)) return "read";
+  const back =
+    readyOf(facts)?.movedBack || (publication?.state === "unavailable" && publication.gone);
+  return changes.head === thread.pushedHead && !back ? "recorded" : undefined;
 }
 
 function branchWords(facts: PlaceFacts, landing: Branched, mismatch: boolean): string {
@@ -191,7 +210,8 @@ function branchWords(facts: PlaceFacts, landing: Branched, mismatch: boolean): s
       ? `Pushed · ${requestName(request)} updated`
       : `Pushed · up to date with the ${request.forge === "github" ? "PR" : "MR"}`;
   }
-  if (thread.pushedHead) return "Changed since the last push";
+  if (wasPushed(facts) && (changes.uncommitted || changes.head !== thread.pushedHead))
+    return "Changed since the last push";
   if (mismatch)
     return `Not pushed · ${goesUpstream(landing) ? "the fork" : "upstream"} owns a changed file`;
   if (changes.files.length === 0) return "No changes yet";
@@ -318,16 +338,18 @@ function requestStation(
       icon: "pull",
       tone: "off",
       label: long,
-      value: facts.thread.pushedHead ? "Not confirmed" : "Not opened",
+      value: wasPushed(facts) ? "Not confirmed" : "Not opened",
       sub: gitlab ? `Into ${into}` : `Into ${into} · set by Lands in`,
       dashed: true,
     };
   const { publication } = facts;
   const finished = facts.requestState === "finished";
   const answered = publication?.state === "ready" && (publication.opens !== "none") === finished;
-  const read = facts.requestState
-    ? `${finished ? "merged or closed" : "open"}${answered ? "" : " at the last sweep"}`
-    : "pending until the next sweep reads it";
+  const read = readyOf(facts)?.elsewhere
+    ? "open"
+    : facts.requestState
+      ? `${finished ? "merged or closed" : "open"}${answered ? "" : " at the last sweep"}`
+      : "pending until the next sweep reads it";
   return {
     id: "request",
     icon: "pull",
@@ -356,8 +378,8 @@ function branchStation(facts: PlaceFacts, landing: Branched, joint: string): Rai
 }
 
 function pushStation(facts: PlaceFacts): RailStation {
-  const { publication, thread, journey } = facts;
-  const pushed = !!thread.pushedHead;
+  const { publication, journey } = facts;
+  const pushed = wasPushed(facts);
   const joint = pushed ? "Pushed to" : "Pushes to";
   if (publication?.state === "unavailable")
     return {
@@ -431,9 +453,11 @@ function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
     ];
   }
   const into = mergesInto(landing, base);
+  const requestBase = readyOf(facts)?.elsewhere?.base ?? base;
+  const requestInto = mergesInto(landing, requestBase);
   if (landing.target === "upstream") {
     const push = pushStation(facts);
-    const opened = requestStation(facts, landing, base);
+    const opened = requestStation(facts, landing, requestBase);
     return [
       ...upstreamStation(facts, base ?? "Default branch not read yet"),
       branchStation(facts, landing, `Branched from ${base ?? "upstream"}`),
@@ -441,7 +465,7 @@ function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
       {
         ...opened,
         ...(request
-          ? { joint: `${isDraft(facts) ? "Draft MR" : "MR"} into ${into}` }
+          ? { joint: `${isDraft(facts) ? "Draft MR" : "MR"} into ${requestInto}` }
           : push.value === "None"
             ? { sub: `Into ${into} · needs a push remote` }
             : { joint: "Opens a merge request" }),
@@ -454,9 +478,9 @@ function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
     forkStation(facts, into, upstream.length ? behindWords(facts) : undefined),
     branchStation(facts, landing, `Branched from origin/${into}`),
     {
-      ...requestStation(facts, landing, base),
+      ...requestStation(facts, landing, requestBase),
       joint: request
-        ? `${isDraft(facts) ? "Draft PR" : "PR"} into ${into}`
+        ? `${isDraft(facts) ? "Draft PR" : "PR"} into ${requestInto}`
         : "Create draft PR… pushes it to origin",
     },
   ];
@@ -587,9 +611,13 @@ export interface ChangesBar {
   branch: string;
   forge: "github" | "gitlab";
   where: string;
+  /** Everything the branch holds is on its remote, and what says so. */
+  pushed?: "read" | "recorded";
   /** Nothing the branch holds has left this machine. */
   discards: boolean;
   action?: LandingAction;
+  /** Why the action is off, when nothing else on the bar says it. */
+  blocked?: string;
   request?: { words: string; url: string };
   /** The first `.github/` path in the push and what must be typed to send it. */
   guard?: { path: string; expects: string; kind: "request" | "branch" };
@@ -603,20 +631,21 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
   const { request } = thread;
   const gitlab = goesUpstream(landing);
   const forge = gitlab ? "gitlab" : "github";
-  const into = landingBase(landing, publication) ?? mergesInto(landing, undefined);
-  const all = pushedAll(facts) === true;
-  const ready = publication?.state === "ready" ? publication : undefined;
-  const disabled = ready
-    ? ready.observedHead === undefined
-      ? "The branch's remote was not read"
-      : undefined
-    : publication?.state === "unavailable"
-      ? publication.url
-        ? "No remote to push to"
-        : publication.reason
-      : publication?.state === "not read"
-        ? publication.reason
-        : "SPI Code is reading where this goes";
+  const ready = readyOf(facts);
+  const { elsewhere } = ready ?? {};
+  const into =
+    elsewhere?.base ?? landingBase(landing, publication) ?? mergesInto(landing, undefined);
+  const all = pushedAll(facts);
+  const noRemote = publication?.state === "unavailable" && publication.url !== undefined;
+  const blocked = ready
+    ? (elsewhere?.reason ??
+      (ready.observedHead === undefined ? "The branch's remote was not read" : undefined))
+    : (publication?.state === "unavailable" && !noRemote) || publication?.state === "not read"
+      ? publication.reason
+      : undefined;
+  const disabled =
+    blocked ??
+    (noRemote ? "No remote to push to" : ready ? undefined : "SPI Code is reading where this goes");
   const short = gitlab ? "MR" : "PR";
   const finished = !!request && !all && facts.requestState === "finished";
   const startedFrom = landing.target === "request";
@@ -644,13 +673,15 @@ export function changesBar(facts: PlaceFacts): ChangesBar | undefined {
       ? "Pushed · up to date"
       : finished && startedFrom
         ? "Merged or closed"
-        : request && !finished
+        : request && !finished && !elsewhere
           ? `Updates ${requestName(request)}`
           : publication?.state === "unavailable"
             ? "No push remote"
             : `${short} → ${into}`,
-    discards: !thread.pushedHead && !request,
+    ...(all ? { pushed: all } : {}),
+    discards: !wasPushed(facts) && !request,
     ...(action ? { action } : {}),
+    ...(action && blocked ? { blocked } : {}),
     ...(request
       ? {
           request: {

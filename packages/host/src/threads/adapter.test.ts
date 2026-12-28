@@ -5268,6 +5268,27 @@ describe("a thread that starts its branch from Asking", () => {
       port.dispatch("thread.land", { threadId, landsIn: { target: "fork-main" } }),
     );
     rollback.mockClear();
+    const clone = vi.spyOn(ScopeWorkspaces.prototype, "cloneOf").mockReturnValue("/clone");
+    const remote = vi.spyOn(PrivilegedGit.prototype, "remoteHead");
+    spies.push(clone, remote);
+    remote.mockResolvedValueOnce({ ok: true, data: head });
+    expect(await discard()).toMatchObject({
+      payload: { discarded: { outcome: "refused", reason: expect.stringMatching(/was pushed/u) } },
+    });
+    expect(remote).toHaveBeenCalledWith({ clone: "/clone" }, "origin", landed().branch);
+    remote.mockResolvedValueOnce({ ok: false, error: "Offline.", code: 128 });
+    expect(await discard()).toMatchObject({
+      payload: {
+        discarded: { outcome: "refused", reason: "The remote branch was not read. Offline." },
+      },
+    });
+    expect(rollback).not.toHaveBeenCalled();
+    remote.mockResolvedValueOnce({ ok: true, data: null });
+    expect(await discard()).toMatchObject({ payload: { discarded: { outcome: "discarded" } } });
+    await port.response(
+      port.dispatch("thread.land", { threadId, landsIn: { target: "fork-main" } }),
+    );
+    rollback.mockClear();
     vi.spyOn(ThreadEngine.prototype, "read").mockImplementationOnce(
       () => ({ thread: { landsIn: landed(), pushedHead: head } }) as never,
     );

@@ -819,3 +819,29 @@ it("never says a command did not start when telling of its new process failed", 
     onGhProcess(undefined);
   }
 });
+
+it.each([
+  ["was still running", null, null],
+  ["had exited 0 with its output held open", 0, 0],
+])("reports the exit code a command left, not its ending's, when it %s", async (_, left, code) => {
+  const controller = new AbortController();
+  const child = Object.assign(new EventEmitter(), {
+    // Above every real process id, so ending it finds no process.
+    pid: 2 ** 30,
+    exitCode: left as number | null,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  });
+  vi.mocked(spawn).mockImplementationOnce(() => {
+    setImmediate(() => {
+      controller.abort();
+      child.exitCode ??= 1;
+      child.emit("close", child.exitCode);
+    });
+    return child as unknown as ChildProcess;
+  });
+  const { signal } = controller;
+  const result = await new HostExec(await fixture()).runText("git", ["push"], { signal });
+  expect(result).toEqual({ ok: false, error: "Command aborted.", code });
+});

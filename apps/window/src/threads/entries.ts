@@ -60,7 +60,8 @@ const EDIT_LOST: Record<string, string> = {
   restart: "SPI Code restarted before you decided",
   shutdown: "SPI Code quit before you decided",
 };
-const SIGN_IN = /sign(?:ed)?[- ]?in|authenticat|credential|unauthori[sz]ed/iu;
+const SIGN_IN =
+  /sign(?:ed)?[- ]?in|authenticat|credential|unauthori[sz]ed|the request was not authorized/iu;
 
 /** "Claude Opus 5.6 High", or "Auto → Claude Opus 5.6" once Copilot said which model ran. */
 function modelLine(

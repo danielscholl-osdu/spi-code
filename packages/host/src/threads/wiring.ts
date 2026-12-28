@@ -81,8 +81,10 @@ import { operatorIdentity } from "./identity.js";
 import { endedRefusal, phaseWords, targetReason } from "./phase-words.js";
 import {
   observePublication,
+  PUSHED,
   preparePublication,
   publishChanges,
+  pushedUnrecorded,
   requestFromLanding,
 } from "./publication.js";
 import { projectRolloutBoards } from "./rollout-board.js";
@@ -1273,13 +1275,12 @@ export function openThreadHost(options: ThreadHostOptions) {
             const { landsIn, pushedHead } = engine.read(id).thread;
             if (!landsIn || landsIn.target === "asking")
               return { outcome: "refused", reason: "The thread has no branch to discard." };
-            if (pushedHead)
-              return {
-                outcome: "refused",
-                reason: "The branch was pushed. Close its request on its forge instead.",
-              };
+            if (pushedHead) return { outcome: "refused", reason: PUSHED };
             const git = await options.git();
             workspaces ??= options.workspaces(git);
+            const clone = workspaces.cloneOf(db, id);
+            const pushed = clone && (await pushedUnrecorded(git, { clone }, landsIn));
+            if (pushed) return { outcome: "refused", reason: chipRedactor.text(pushed) };
             const { branch } = await workspaces.rollbackLanding(db, id);
             engine.discard(id, branch);
             options.onThreadsChanged?.();

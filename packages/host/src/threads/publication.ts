@@ -5,12 +5,12 @@ import type { Message } from "@spi-code/contracts";
 import type { Exec, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition, ThreadLanding, ThreadRequest } from "@spi-code/threads";
 import type { SendExec } from "../exec/send-credential.js";
-import type { CommitIdentity, PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
+import type { CommitIdentity, GitTarget, PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
 import type { RepositoryScope, Scope } from "../scopes/registry.js";
 import { type CommitGit, commitChanges, parseStatusPaths, readChanges } from "./changes.js";
 
 export type PublicationGit = CommitGit &
-  Pick<PrivilegedGit, "addRemote" | "changedPaths" | "push" | "remoteHead">;
+  Pick<PrivilegedGit, "addRemote" | "changedPaths" | "isAncestor" | "push" | "remoteHead">;
 
 type Publication = Extract<
   Message,
@@ -572,12 +572,19 @@ function parsedRequest(
 const nameOf = (creates: Prepared["creates"], requestNumber: number) =>
   `${creates === "merge-request" ? "MR !" : "PR #"}${requestNumber}`;
 
+type NoRequest = {
+  ok: false;
+  reason: string;
+  /** The branch's request is open, into another base. */
+  elsewhere?: { base: string; request: ThreadRequest };
+};
+
 async function existingRequest(
   exec: Exec,
   prepared: Prepared,
   creates: NonNullable<Prepared["creates"]>,
   forgeCwd: string,
-): Promise<{ ok: true; request?: ThreadRequest } | { ok: false; reason: string }> {
+): Promise<{ ok: true; request?: ThreadRequest } | NoRequest> {
   const { publication } = prepared;
   const listed = await exec.runJSON<unknown>(
     creates === "pull-request" ? "gh" : "glab",
@@ -647,7 +654,11 @@ async function existingRequest(
     }
     if (into !== prepared.base) {
       const name = nameOf(creates, request.requestNumber);
-      return { ok: false, reason: `${name} is open from ${publication.branch} into ${into}.` };
+      return {
+        ok: false,
+        reason: `${name} is open from ${publication.branch} into ${into}.`,
+        elsewhere: { base: into, request },
+      };
     }
     found ??= request;
   }
@@ -665,7 +676,7 @@ async function withOpenRequest(
   exec: Exec,
   prepared: Prepared,
   forgeCwd: string,
-): Promise<{ ok: true; prepared: Prepared } | { ok: false; reason: string }> {
+): Promise<{ ok: true; prepared: Prepared } | NoRequest> {
   if (!prepared.creates) return { ok: true, prepared };
   const open = await existingRequest(exec, prepared, prepared.creates, forgeCwd);
   if (!open.ok) return open;
@@ -685,7 +696,7 @@ async function withOpenRequest(
 /** Reads the remote head, the open request and the pushed range into what the Thread tab shows. */
 export async function observePublication(
   exec: Exec,
-  git: Pick<PublicationGit, "changedPaths" | "head" | "remoteHead" | "statusAll">,
+  git: Pick<PublicationGit, "changedPaths" | "head" | "isAncestor" | "remoteHead" | "statusAll">,
   target: WorktreeTarget,
   recorded: PreparedPublication,
   baseHead: string,
@@ -706,13 +717,38 @@ export async function observePublication(
   const asked = onRemote
     ? await withOpenRequest(exec, recorded, forgeCwd)
     : { ok: true as const, prepared: recorded };
-  if (!asked.ok) return { state: "not read", reason: asked.reason };
+  const { previousHead } = recorded;
+  const older =
+    observed.data && previousHead && observed.data !== previousHead
+      ? await git.isAncestor(target, observed.data, previousHead)
+      : undefined;
+  const place = {
+    observedHead: observed.data,
+    ...(older?.ok && older.data ? { movedBack: true as const } : {}),
+    repository: recorded.repository,
+    ...(recorded.publication.remote === "operator"
+      ? { pushRepository: recorded.sourceRepository }
+      : {}),
+  };
+  if (!asked.ok) {
+    const { reason, elsewhere } = asked;
+    if (!elsewhere) return { state: "not read", reason };
+    const { base, request } = elsewhere;
+    return {
+      ...recorded.publication,
+      ...place,
+      opens: "none",
+      request,
+      elsewhere: { base, reason },
+    };
+  }
   const { prepared } = asked;
   const finished = recorded.request !== undefined && prepared.request === undefined;
   if (observed.data === null && prepared.previousHead !== undefined && !finished) {
     return {
       state: "unavailable",
       reason: "The remote branch was deleted. Update the thread's landing before pushing.",
+      gone: true,
     };
   }
   const head = await git.head(target);
@@ -740,20 +776,39 @@ export async function observePublication(
   const guardedPath = changed.data.find(isGitHubPath) ?? uncommitted.data;
   return {
     ...prepared.publication,
-    observedHead: observed.data,
-    repository: prepared.repository,
-    ...(prepared.publication.remote === "operator"
-      ? { pushRepository: prepared.sourceRepository }
-      : {}),
+    ...place,
     ...(guardedPath ? { githubConfirmation: githubConfirmationFor(prepared), guardedPath } : {}),
   };
 }
+
+/** Why a branch the thread recorded no push of may still not be discarded: a push can land unrecorded. */
+export async function pushedUnrecorded(
+  git: Pick<PrivilegedGit, "remoteHead" | "remoteUrl">,
+  target: GitTarget,
+  landing: Exclude<ThreadLanding, { target: "asking" }>,
+): Promise<string | undefined> {
+  if (landing.target === "request") return undefined;
+  for (const remote of landing.target === "upstream" ? ["upstream", "operator"] : ["origin"]) {
+    if (remote === "operator") {
+      // Only a push adds this remote; Git says 2 for one that is not there.
+      const url = await git.remoteUrl(target, remote);
+      if (!url.ok && url.code === 2) continue;
+    }
+    const read = await git.remoteHead(target, remote, landing.branch);
+    if (!read.ok) return `The remote branch was not read. ${resultError(read, "Git failed.")}`;
+    if (read.data) return PUSHED;
+  }
+  return undefined;
+}
+
+export const PUSHED = "The branch was pushed. Close its request on its forge instead.";
 
 function gitOutcome(
   result: ExecResult<unknown>,
   operation: string,
 ): Extract<PublicationOutcome, { outcome: "failed" | "not known" }> {
-  return !result.ok && result.code === null && !result.notStarted
+  // A command that exited 0 and still failed was ended while something held its output.
+  return !result.ok && !result.code && !result.notStarted
     ? {
         outcome: "not known",
         reason: `${operation} may still have run. Read the branch before trying again.`,
@@ -866,6 +921,7 @@ export async function publishChanges(
       return {
         publication: {
           outcome: "refused",
+          code: "confirm",
           reason: githubConfirmationReason(expected),
         },
       };
@@ -902,7 +958,11 @@ export async function publishChanges(
     const expected = githubConfirmationFor(prepared);
     if (guarded.data.some(isGitHubPath) && githubConfirmation?.trim() !== expected.value)
       return {
-        publication: { outcome: "refused", reason: githubConfirmationReason(expected) },
+        publication: {
+          outcome: "refused",
+          code: "confirm",
+          reason: githubConfirmationReason(expected),
+        },
       };
   }
   const pushed = await git.push(

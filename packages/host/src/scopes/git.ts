@@ -872,10 +872,14 @@ export class PrivilegedGit {
     );
     if (!result.ok && result.code === 2) return { ok: true, data: null };
     if (!result.ok) return result;
-    const [head] = result.data.trim().split(/\s+/u);
-    if (!head || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(head))
+    // Git matches the name against the end of every ref, so another one can answer too.
+    const refs = result.data
+      .trim()
+      .split("\n")
+      .map((line) => /^([0-9a-f]{40}|[0-9a-f]{64})\t(\S+)\s*$/u.exec(line));
+    if (refs.includes(null))
       return { ok: false, error: "The remote head could not be read.", code: null };
-    return { ok: true, data: head };
+    return { ok: true, data: refs.find((found) => found?.[2] === ref)?.[1] ?? null };
   }
 
   /** The working tree against HEAD or a named ref, as a patch; one worktree path narrows it. */
@@ -959,6 +963,44 @@ export class PrivilegedGit {
       ],
       options,
     );
+  }
+
+  /** The mode and object the ref holds at one path. */
+  async treeEntry(
+    target: GitTarget,
+    against: string,
+    path: string,
+    options: GitOptions = {},
+  ): Promise<ExecResult<{ mode: string; id: string }>> {
+    const listed = await this.#run(
+      target,
+      [
+        "--literal-pathspecs",
+        "ls-tree",
+        "--full-tree",
+        "-z",
+        revision(against),
+        "--",
+        worktreePath(path),
+      ],
+      options,
+    );
+    if (!listed.ok) return listed;
+    const [, mode, id] = /^(\d{6}) \w+ ([0-9a-f]+)\t/u.exec(listed.data) ?? [];
+    return mode && id
+      ? { ok: true, data: { mode, id } }
+      : { ok: false, error: "The base does not hold the file.", code: null };
+  }
+
+  /** Whether Git takes a new file's execute bit from the disk; Windows clones say no. */
+  async keepsModes(target: GitTarget, options: GitOptions = {}): Promise<ExecResult<boolean>> {
+    const read = await this.#run(
+      target,
+      ["config", "--local", "--type=bool", "--get", "core.filemode"],
+      options,
+    );
+    if (!read.ok && read.code !== 1) return read;
+    return { ok: true, data: !read.ok || read.data.trim() === "true" };
   }
 
   /** A blob's content, refused when it is larger than the limit. */
@@ -1154,7 +1196,7 @@ export class PrivilegedGit {
     return this.#confined(target, ["add", "--", ...pathspecs], {}, options);
   }
 
-  /** Writes each worktree file to the object store, confined, and prints one id per path. */
+  /** Writes each worktree file to the object store as staging would, confined, and prints one id per path. */
   async hashFiles(
     target: WorktreeTarget,
     paths: readonly string[],
@@ -1162,12 +1204,7 @@ export class PrivilegedGit {
   ): Promise<ConfinedResult> {
     if (paths.length === 0) throw new Error("Invalid worktree path.");
     const files = paths.map(worktreePath);
-    return this.#confined(
-      target,
-      ["hash-object", "-w", "--no-filters", "--", ...files],
-      {},
-      options,
-    );
+    return this.#confined(target, ["hash-object", "-w", "--", ...files], {}, options);
   }
 
   async commit(
