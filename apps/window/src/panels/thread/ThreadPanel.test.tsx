@@ -710,22 +710,37 @@ describe("Changes and the changes bar", () => {
     expect(button(bar(shell), words).disabled).toBe(false);
   });
 
-  it("asks the forge again when a sweep finds the open request finished", async () => {
+  it.each([
+    ["finished", "open", "Push to PR #42", "Create draft PR…", "merged or closed"],
+    ["open", "merged or closed", "Create draft PR…", "Push to PR #42", "open"],
+  ])("takes a request a later sweep read as %s over the forge's answer", async (...row) => {
+    const [state, answered, before, after, swept] = row;
     const thread = { ...LANDED.thread, request: REQUEST, pushedHead: HEAD };
     const shell = await mountShell("#thread/t1", [summary(thread)]);
     await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
-    const open = ready({ opens: "none", observedHead: HEAD, request: REQUEST });
-    await answer(shell, "thread.publication", "thread.publication.result", open);
-    const reads = () => shell.posted().filter(({ type }) => type === "thread.publication").length;
-    expect(reads()).toBe(1);
-    const body = closedInSweep();
-    const snapshot = { cursor: body.cursor, body };
-    await act(async () => watchStore.setState({ snapshot }));
-    expect(reads()).toBe(2);
-    const none = ready({ observedHead: HEAD });
-    await answer(shell, "thread.publication", "thread.publication.result", none);
-    expect(button(bar(shell), "Create draft PR…").disabled).toBe(false);
-    expect(reads()).toBe(2);
+    const open = state === "finished" ? { opens: "none", request: REQUEST } : {};
+    const found = ready({ observedHead: HEAD, ...open });
+    await answer(shell, "thread.publication", "thread.publication.result", found);
+    const sweep = async (minutes: number) => {
+      const body = closedInSweep();
+      const pulls = body.services?.find(({ service }) => service === "partition")?.work?.pulls;
+      if (!pulls?.rows[0]) throw new Error("No pull requests");
+      const checks = { state: null, passed: 0, failed: [] };
+      if (state === "open")
+        Object.assign(pulls.rows[0], { state, draft: false, labels: [], checks });
+      pulls.at = new Date(Date.now() + minutes * 60_000).toISOString();
+      body.sweptAt = new Date(Date.now() + 3_600_000).toISOString();
+      await act(async () => watchStore.setState({ snapshot: { cursor: body.cursor, body } }));
+    };
+    await sweep(-1);
+    expect(button(bar(shell), before).disabled).toBe(false);
+    expect(shell.layout.textContent).toContain(`Into main · ${answered}`);
+    expect(shell.layout.textContent).not.toContain(`${answered} at the last sweep`);
+    await sweep(1);
+    expect(button(bar(shell), after).disabled).toBe(false);
+    expect(shell.layout.textContent).toContain(`Into main · ${swept} at the last sweep`);
+    const asked = shell.posted().filter(({ type }) => type === "thread.publication");
+    expect(asked).toHaveLength(1);
   });
 
   it("drops an answer asked for before a press, and takes the press's own", async () => {

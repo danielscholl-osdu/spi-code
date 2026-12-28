@@ -53,20 +53,19 @@ function repositories(scope: string, body: Body): Pick<PlaceFacts, "fork" | "ups
   };
 }
 
-/** What the newest sweep says of a request; nothing until one read it. */
-export function sweptRequest(
-  body: Body,
-  scope: string,
-  request: ThreadSummary["thread"]["request"],
-): PlaceFacts["requestState"] {
+/** What the newest sweep says of a request, and when it read the pull request it says it from. */
+function sweptAt(body: Body, scope: string, request: ThreadSummary["thread"]["request"]) {
   if (!body || !request) return undefined;
   const key = requestKey(request.url);
-  const row = body.services
-    ?.find(({ service }) => service === scope)
-    ?.work?.pulls.rows.find(({ url }) => requestKey(url) === key);
-  if (row) return row.state !== "open" ? "finished" : row.draft ? "draft" : "open";
-  return requestInSweep(body, request.url) ? "open" : undefined;
+  const pulls = body.services?.find(({ service }) => service === scope)?.work?.pulls;
+  const row = pulls?.rows.find(({ url }) => requestKey(url) === key);
+  if (!row) return requestInSweep(body, request.url) ? { state: "open" as const } : undefined;
+  const state = row.state !== "open" ? "finished" : row.draft ? "draft" : "open";
+  return { state, at: pulls?.at } as const;
 }
+
+/** What the newest sweep says of a request; nothing until one read it. */
+export const sweptRequest = (...asked: Parameters<typeof sweptAt>) => sweptAt(...asked)?.state;
 
 export const placeScope = (scope: string): PlaceFacts["scope"] =>
   scope === PROGRAM
@@ -77,33 +76,22 @@ export const placeScope = (scope: string): PlaceFacts["scope"] =>
 
 const clock = (at: string | number) => clockTime(at, { hint: false });
 
-/** Reads the branch and where it goes when the thread opens, when it lands, when a turn or a push ends and when a sweep finds its request finished. */
-function useBranchReads(
-  id: string,
-  summary: ThreadSummary | undefined,
-  running: boolean,
-  finished: boolean,
-) {
+/** Reads the branch and where it goes when the thread opens, when it lands, when a turn ends and when a push did. */
+function useBranchReads(id: string, summary: ThreadSummary | undefined, running: boolean) {
   const branch = branchOf(summary?.thread.landsIn)?.branch;
-  const last = useRef<{
-    id: string;
-    branch: string | undefined;
-    running: boolean;
-    finished: boolean;
-  }>(undefined);
+  const last = useRef<{ id: string; branch: string | undefined; running: boolean }>(undefined);
   useEffect(() => {
     const was = last.current;
-    last.current = { id, branch, running, finished };
+    last.current = { id, branch, running };
     const known = changesStore.getState().changes[id];
     if (!branch) {
       if (known && known.state !== "asking") changesStore.getState().refresh(id);
       return;
     }
-    const ended = (was?.running && !running) || (finished && !was?.finished);
-    if (was?.id === id && was.branch === branch && !ended) return;
+    if (was?.id === id && was.branch === branch && !(was.running && !running)) return;
     changesStore.getState().refresh(id);
     publicationStore.getState().read(id);
-  }, [id, branch, running, finished]);
+  }, [id, branch, running]);
   const publishing = useStore(
     publicationStore,
     (state) => state.outcomes[id]?.outcome === "publishing",
@@ -123,12 +111,10 @@ export function usePlaceFacts(
   running: boolean,
   body: Body,
 ): PlaceFacts | undefined {
+  useBranchReads(id, summary, running);
   const changes = useStore(changesStore, (state) => state.changes[id]);
   const publication = useStore(publicationStore, (state) => state.publications[id]);
-  const ready = publication?.state === "ready" ? publication : undefined;
-  const request = ready?.request ?? summary?.thread.request;
-  const swept = summary && sweptRequest(body, summary.thread.scope, request);
-  useBranchReads(id, summary, running, swept === "finished");
+  const readAt = useStore(publicationStore, (state) => state.readAt[id] ?? 0);
   /** The last whole read, which stands while the host reads again. */
   const held = useRef<{ id: string; changes: typeof changes }>(undefined);
   if (changes && changes.state !== "reading") held.current = { id, changes };
@@ -137,8 +123,12 @@ export function usePlaceFacts(
   const journey = useMemo(() => threadJourney(events ?? []), [events]);
   return useMemo(() => {
     if (!summary) return undefined;
+    const ready = publication?.state === "ready" ? publication : undefined;
+    const request = ready?.request ?? summary.thread.request;
     const thread = request ? { ...summary.thread, request } : summary.thread;
     const scope = placeScope(thread.scope);
+    const swept = sweptAt(body, thread.scope, request);
+    const sweptLast = Date.parse(swept?.at ?? "") > readAt;
     return {
       scope,
       thread,
@@ -146,17 +136,17 @@ export function usePlaceFacts(
       changes: read,
       publication,
       ...(scope === "program" ? {} : repositories(thread.scope, body)),
-      // The host asks the forge about every request but one the thread started from.
+      // The later read decides; the host asks the forge about no request a thread started from.
       requestState:
-        !request || !ready || thread.landsIn?.target === "request"
-          ? swept
+        !request || !ready || sweptLast || thread.landsIn?.target === "request"
+          ? swept?.state
           : ready.opens !== "none"
             ? "finished"
-            : swept === "finished"
+            : swept?.state === "finished"
               ? "open"
-              : swept,
+              : swept?.state,
       live: running ? (branchOf(thread.landsIn) ? "editing" : "reading") : undefined,
       clock,
     };
-  }, [summary, journey, read, publication, ready, request, swept, body, running]);
+  }, [summary, journey, read, publication, readAt, body, running]);
 }
