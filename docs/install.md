@@ -21,7 +21,7 @@ The script reads the newest published release and downloads its file and `SHA256
 - **macOS:** Apple's notarization, and the Developer ID of team `UPFKZ3V7LY`. SPI Code goes into Applications, or into the Applications folder in your home folder when you can't write to the main one.
 - **Windows:** a valid Authenticode signature from Daniel Scholl. The installer runs silently and puts SPI Code in your own user profile.
 
-A file downloaded by a script carries no "downloaded from the internet" mark, so Gatekeeper and SmartScreen don't check it. The script makes that check itself, so you see no SmartScreen prompt. If SPI Code is running, the script stops and asks you to quit it. Set `SPI_CODE_NO_OPEN=1` to install without opening the app. Run the same command again later to reinstall the newest release, though SPI Code updates itself once it is installed.
+A file downloaded by a script carries no "downloaded from the internet" mark, so Gatekeeper and SmartScreen don't check it. The script makes that check itself, so you see no SmartScreen prompt. If SPI Code is running, the script stops and asks you to quit it. Set `SPI_CODE_NO_OPEN=1` to install without opening the app. On macOS, set `SPI_CODE_INSTALL_DIR` to install into another folder. Run the same command again later to reinstall the newest release, though SPI Code updates itself once it is installed.
 
 ## Install by hand
 

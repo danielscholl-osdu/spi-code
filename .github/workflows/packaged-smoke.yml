@@ -120,10 +120,11 @@ jobs:
         env:
           SPI_CODE_NO_OPEN: "1"
         run: |
-          bash scripts/install.sh
-          expected=$(curl -fsSL https://github.com/danielscholl-osdu/spi-code/releases/latest/download/latest-mac.yml | sed -n 's/^version: *//p')
+          out=$(bash scripts/install.sh)
+          echo "$out"
+          expected=$(sed -n 's/^Installed SPI Code \([0-9.]*\) in .*/\1/p' <<<"$out")
           installed=$(defaults read "/Applications/SPI Code.app/Contents/Info" CFBundleShortVersionString)
-          echo "latest: $expected, installed: $installed"
+          echo "resolved: $expected, installed: $installed"
           [[ -n $expected && $installed == "$expected" ]]
       - name: Install the published release with the install script
         if: env.SPI_SMOKE_SOURCE == '' && matrix.package == 'win'

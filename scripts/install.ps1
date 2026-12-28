@@ -10,6 +10,7 @@
   $ProgressPreference = 'SilentlyContinue'
   $repo = 'danielscholl-osdu/spi-code'
   $publisher = 'Daniel Scholl'
+  $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ebf79690-99e3-5f65-8407-c6fb7ec3a36c'
 
   function Fail([string] $message) {
     throw "SPI Code install: $message"
@@ -21,15 +22,18 @@
 
   if ($env:OS -ne 'Windows_NT') { Fail 'this script is for Windows. On macOS, run install.sh.' }
   if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { Fail 'SPI Code needs Windows on x64.' }
-  if (Get-Process -Name 'SPI Code' -ErrorAction SilentlyContinue) {
-    Fail 'SPI Code is running. Quit it, then run this again.'
+  function Refuse-Running {
+    if (Get-Process -Name 'SPI Code' -ErrorAction SilentlyContinue) {
+      Fail 'SPI Code is running. Quit it, then run this again.'
+    }
   }
+  Refuse-Running
 
-  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-
+  $protocols = [Net.ServicePointManager]::SecurityProtocol
   $work = Join-Path ([IO.Path]::GetTempPath()) ("spi-code-install-" + [Guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $work | Out-Null
   try {
+    [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
     $manifest = Join-Path $work 'latest.yml'
     try { Fetch "https://github.com/$repo/releases/latest/download/latest.yml" $manifest }
     catch { Fail 'could not read the latest release from GitHub.' }
@@ -60,12 +64,11 @@
     $signer = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
     if ($signer -ne $publisher) { Fail "$file is signed by '$signer', not $publisher. Nothing was installed." }
 
+    Refuse-Running
     $run = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
     if ($run.ExitCode -ne 0) { Fail "the installer stopped with exit code $($run.ExitCode)." }
 
-    $entry = Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-      Where-Object { $_.DisplayName -like 'SPI Code*' -and $_.UninstallString } |
-      Select-Object -First 1
+    $entry = Get-ItemProperty -LiteralPath $uninstallKey -ErrorAction SilentlyContinue
     if (-not $entry -or $entry.UninstallString -notmatch '^"([^"]+)"') { Fail 'the installer finished, but SPI Code is not registered.' }
     $app = Join-Path (Split-Path -Parent $Matches[1]) 'SPI Code.exe'
     if (-not (Test-Path -LiteralPath $app)) { Fail "the installer finished, but $app is missing." }
@@ -75,6 +78,7 @@
     if ($env:SPI_CODE_NO_OPEN -ne '1') { Start-Process -FilePath $app }
   }
   finally {
+    [Net.ServicePointManager]::SecurityProtocol = $protocols
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
   }
 }
