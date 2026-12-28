@@ -410,6 +410,28 @@ describe("each scanner's list by its own read", () => {
     expect(pane.alerts.code).toEqual(exact(0));
   });
 
+  it("counts what an area put off found last as at least that, and leaves every other state", () => {
+    const deferred = { ...FAILED, source: "security", object: "security", retainedFrom: NOW };
+    const putOff = {
+      security: [{ ...deferred, failure: "Read deferred: insufficient budget" }],
+    };
+    const states: [State, string, number][] = [
+      [{ read: record, numbers: [902] }, "capped", 1],
+      [{ read: record, numbers: [] }, "capped", 0],
+      [{ read: CUT, numbers: [902] }, "capped", 1],
+      [{ read: HELD, numbers: [901] }, "retained", 1],
+      [{ read: { ...record, observedAt: OLD }, numbers: [901] }, "retained", 1],
+      [{ read: record, hidden: true }, "hidden", 0],
+      [{ read: FAILED }, "unread", 0],
+    ];
+    for (const [state, read, rows] of states)
+      for (const list of ["dependabot", "code"] as const) {
+        const { facts, now } = sweepOf(pair(list, state, { read: record, numbers: [902] }));
+        const own = alertLists(REPO, facts, now, putOff)[list];
+        expect([own.read, own.rows?.length ?? 0], `${list} ${read}`).toEqual([read, rows]);
+      }
+  });
+
   it("holds an older store's combined rows as history, with the time their record gives", () => {
     const source = sweepOf(sourcesOf({ read: record }, { read: record }));
     delete source.facts.securitySources;

@@ -42,6 +42,7 @@ A list is one scanner's alerts in one repository. Each list has its own read, ju
 | A later page failed with older alerts kept beside the new | Both, counted from an earlier read | No |
 | Failed, with alerts kept from an earlier read | Those kept, counted from an earlier read | No |
 | Failed, with an empty list or nothing kept | None counted | No |
+| Put off by the sweep's budget, last read within two of its intervals | The last ones, counted as at least that many | In part |
 | Read last more than two of its intervals ago | The last ones, counted from an earlier read | No |
 | Hidden or off: GitHub says so in a 403 or 404 it is known to give | None counted; the older ones go | No |
 | Saved before each list had its own read | The repository's older alerts, counted from an earlier read | No |

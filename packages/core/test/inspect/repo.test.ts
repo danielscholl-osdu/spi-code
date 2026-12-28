@@ -84,14 +84,13 @@ const oracle: Oracle = JSON.parse(
 );
 
 // The rib reaches a finding that names no file as shipped code; SPI Code reaches it as
-// repository settings. The rib counts 0 in a list GitHub hides; SPI Code says ?.
+// repository settings. The rib counts 0 in a list GitHub hides and gives it a read time; SPI Code does neither.
 function diverged(c: Oracle["cases"][number]): Oracle["cases"][number]["board"] {
   if (c.variant === "code-hidden" && c.id === "repo:legal")
     return JSON.parse(
-      JSON.stringify(c.board).replace(
-        /"label":"Code scanning","badge":"0"/,
-        '"label":"Code scanning","badge":"?"',
-      ),
+      JSON.stringify(c.board)
+        .replace(/"label":"Code scanning","badge":"0"/, '"label":"Code scanning","badge":"?"')
+        .replace("alerts read 21:58", "vulnerabilities read 21:58 · code scanning not readable"),
     );
   if (c.variant !== "fixture" || c.id !== "repo:osdu-spi") return c.board;
   const text = JSON.stringify(c.board)

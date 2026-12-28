@@ -16,6 +16,7 @@ import { environmentReading } from "../src/readings/environment.js";
 import { NOT_READ } from "../src/readings/index.js";
 import type { SweepReads } from "../src/sweep/index.js";
 import sweep from "./fixtures/upstream-1106.json";
+import { withAlertSources } from "./harness.js";
 import { internalNames, readingText } from "./reading-text.js";
 import { sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116.js";
 
@@ -201,9 +202,9 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       },
     };
     proved.lifecycle = { ...proved.lifecycle, at, error: undefined };
-    proved.security = { ...proved.security, at, error: undefined };
+    proved.security = { at, data: { [stackRepo]: { dependabot: [], code: [] } } };
     const emptyModel: Model = {
-      ...model,
+      ...buildModel(withAlertSources(proved), now, {}, context),
       queue: { ...model.queue, items: [], dismissed: [] },
     };
     const complete = (source: string, object: string): ReadRecord => ({
@@ -316,6 +317,16 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       Object.assign(reads, before.reads);
       emptyModel.queue.items = before.model.queue.items;
     }
+    const row = emptyModel.repositories.rows.find(({ repo }) => repo === stackRepo);
+    if (!row) throw new Error("The proof has a Stack row");
+    for (const list of ["dependabot", "code"] as const)
+      for (const read of ["hidden", "capped", "retained", "unread"] as const) {
+        const { reads: whole } = row;
+        row.reads = { ...whole, [list]: read };
+        expect(briefingOf().environment, `${list} ${read}`).not.toHaveProperty("ownEmpty");
+        row.reads = whole;
+      }
+    expect(briefingOf().environment.ownEmpty).toBe(true);
   });
 
   it("publishes ownEmpty from current 16 Nov work areas with reused complete records", () => {
@@ -338,7 +349,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     };
     delete proved.github.error;
     delete proved.lifecycle.error;
-    const recordedModel = sweep1116Model(proved);
+    const recordedModel = sweep1116Model(withAlertSources(proved));
     const empty: Model = {
       ...recordedModel,
       queue: { ...recordedModel.queue, items: [], dismissed: [] },

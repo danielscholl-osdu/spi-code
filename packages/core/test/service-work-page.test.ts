@@ -18,6 +18,7 @@ import type {
 import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
+import { withAlertSources } from "./harness";
 import { type PageSection, sectionLines, servicePages, tabLines } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
@@ -56,6 +57,7 @@ function pages(sweep: "6 Nov" | "16 Nov", fork: string, edits: readonly Edit[]) 
   if (!github || !runs) throw new Error(`The sweep lacks ${fork}`);
   const entry = { facts, reads: {}, fork, repo, url: `https://github.com/${repo}`, github, runs };
   for (const edit of edits) edit(entry);
+  if (!facts.securitySources) withAlertSources(facts);
   const now = sweep === "16 Nov" ? SWEEP_1116_NOW : clockOf(facts);
   const context = { ...sweep1116Context, words: "app" as const, clock: { now: () => now } };
   return servicePages(facts, entry.reads, now, context);
@@ -1029,8 +1031,24 @@ const broughtNothingBy =
       template: { from: ago(9), complete: false },
     };
   };
+/** The fork's alert lists with these reads, over the rows its facts hold. */
+const alertsRead =
+  (reads: Partial<Record<"dependabot" | "code", "cut" | "kept" | "lost" | "hidden">>): Edit =>
+  ({ facts, repo }) => {
+    const own = withAlertSources(facts).securitySources?.[repo];
+    if (!own) throw new Error("No alert lists");
+    for (const [name, how] of Object.entries(reads) as [keyof typeof reads, string][]) {
+      const list = own[name];
+      const failure = "HTTP 504";
+      if (how === "cut") Object.assign(list.read, { completeness: CUT });
+      else if (how === "hidden") list.hidden = true;
+      else Object.assign(list.read, { failure, ...(how === "kept" ? { retainedFrom: KEPT } : {}) });
+      if (how === "lost") delete list.rows;
+    }
+  };
+const CUT = { kind: "cut", reason: "malformed alerts", read: 1, total: 2 } as const;
 const error =
-  (area: "security" | "runs"): Edit =>
+  (area: "runs"): Edit =>
   ({ facts }) =>
     void Object.assign(facts[area], { error: "HTTP 504" });
 const high =
@@ -1050,6 +1068,14 @@ const high =
         ...{ url: `${url}/security/dependabot/${number + at}`, createdAt: "2026-10-01T00:00:00Z" },
       } as never);
   };
+const scanned =
+  (number: number): Edit =>
+  ({ facts, repo, url }) =>
+    void facts.security.data?.[repo]?.code?.push({
+      ...{ number, severity: "high", rule: "java/sqli", description: "SQL injection" },
+      ...{ tool: "CodeQL", path: "provider/file-azure/src/main/java/A.java" },
+      ...{ url: `${url}/security/code-scanning/${number}`, createdAt: "2026-10-01T00:00:00Z" },
+    } as never);
 const noAlerts: Edit = ({ facts, repo }) => {
   const alerts = facts.security.data?.[repo];
   if (alerts) Object.assign(alerts, { dependabot: [], code: [] });
@@ -1106,11 +1132,49 @@ describe("Overview's Backlog holds what Today's does", () => {
       ["Backlog", "  backlog:alerts | 1+ open | △ file's code scanning"],
     ],
     [
-      "alerts kept from before",
-      [high(1, "com.example:a"), error("security")],
-      ["Backlog", "  Security not read 00:39", "  ~backlog:alerts | 1 open"],
+      "Dependabot alerts kept from before",
+      [high(1, "com.example:a"), alertsRead({ dependabot: "kept" })],
+      ["Backlog", "  Dependabot alerts not read 00:52", "  ~backlog:alerts:dependabot | 1 open"],
     ],
-    ["no alert, and security not read", [error("security")], ["Backlog △ file's security"]],
+    [
+      "a fresh Dependabot alert beside code scanning kept from before",
+      [high(1, "com.example:a"), scanned(2), alertsRead({ code: "kept" })],
+      [
+        "Backlog",
+        "  backlog:alerts | 1+ open | △ file's code scanning",
+        "  Code scanning alerts not read 00:52",
+        "  ~backlog:alerts:code | 1 open",
+      ],
+    ],
+    [
+      "a fresh code scanning alert beside Dependabot kept from before",
+      [high(1, "com.example:a"), scanned(2), alertsRead({ dependabot: "kept" })],
+      [
+        "Backlog",
+        "  backlog:alerts | 1+ open | △ file's vulnerabilities",
+        "  Dependabot alerts not read 00:52",
+        "  ~backlog:alerts:dependabot | 1 open",
+      ],
+    ],
+    [
+      "alerts read in part",
+      [high(1, "com.example:a"), alertsRead({ dependabot: "cut" })],
+      ["Backlog", "  backlog:alerts | 1+ open | △ file's vulnerabilities"],
+    ],
+    [
+      "Dependabot alerts kept, code scanning lost",
+      [high(1, "com.example:a"), alertsRead({ dependabot: "kept", code: "lost" })],
+      [
+        "Backlog △ file's code scanning",
+        "  Dependabot alerts not read 00:52",
+        "  ~backlog:alerts:dependabot | 1 open",
+      ],
+    ],
+    [
+      "no alert, and neither list read",
+      [alertsRead({ dependabot: "lost", code: "kept" })],
+      ["Backlog △ file's vulnerabilities and code scanning"],
+    ],
     [
       "pull requests not read",
       [bump(5), bump(6), issue(8), lists({ pullRequests: "failed" })],

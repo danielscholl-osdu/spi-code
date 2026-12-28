@@ -6,7 +6,7 @@ import { attentionOf, LEAD_TIME_MS } from "../src/attention.js";
 import { buildBriefing } from "../src/brief/index.js";
 import { repositoriesOf } from "../src/brief/repos.js";
 import type { ReadRecord } from "../src/evidence/index.js";
-import { emptyFacts, type Facts } from "../src/facts.js";
+import { type AlertSources, emptyFacts, type Facts } from "../src/facts.js";
 import { detectCampaigns } from "../src/model/campaigns.js";
 import { buildModel } from "../src/model/index.js";
 import { NOT_READ, serviceReading } from "../src/readings/index.js";
@@ -17,8 +17,14 @@ import { FIXTURE_NOW, fixtureFacts, withWholeLists } from "./harness.js";
 import { fixtureContext } from "./model-fleet.js";
 import { internalNames } from "./reading-text.js";
 
-function recorded(facts: Facts = fixtureFacts(), now = FIXTURE_NOW) {
-  const model = buildModel(withWholeLists(facts), now, {}, fixtureContext);
+function recorded(
+  facts: Facts = fixtureFacts(),
+  now = FIXTURE_NOW,
+  amend: (facts: Facts) => void = () => undefined,
+) {
+  const whole = withWholeLists(facts);
+  amend(whole);
+  const model = buildModel(whole, now, {}, fixtureContext);
   const briefing = buildBriefing(model, { state: "clear", problems: [] }, now, fixtureContext);
   const items: SecurityReadingItem[] = [...briefing.focus, ...briefing.rest].map((item) => ({
     ...item,
@@ -109,8 +115,8 @@ describe("Service security reading", () => {
       "No SPI-owned security findings in the lists read",
     );
     delete alerts.code;
-    expect(legalReading(facts)?.items.find((item) => item.cls === "SECURITY")?.sub).toContain(
-      "Code scanning not read yet",
+    expect(legalReading(facts)?.items.find((item) => item.cls === "SECURITY")?.sub).toBe(
+      "Code scanning not readable",
     );
     alerts.code = [{ ...base, path: ".github/workflows/build.yml" }];
     const security = legalReading(facts)?.items.find((item) => item.cls === "SECURITY");
@@ -408,9 +414,84 @@ describe("Security evidence on Today's row", () => {
     expect(securityPlace(recorded(facts)).tiles[0].value).toBe("0");
     delete facts.security.data["Azure/osdu-spi-file"]?.code;
     const partial = securityPlace(recorded(facts));
-    expect(partial.tiles[0].counts).toContain("1 list not read yet");
+    expect(partial.tiles[0]).toMatchObject({
+      value: "?",
+      counts: "high or critical in SPI-owned shipped code · 1 list not readable",
+    });
     expect(partial.headline).toBe("No SPI-owned findings in the lists read.");
     expect(partial).not.toHaveProperty("qualifier");
+  });
+
+  type Code = AlertSources["code"];
+  const failed = { failure: "HTTP 502" };
+  const cut = {
+    completeness: { kind: "cut" as const, reason: "malformed alerts", read: 1, total: 2 },
+  };
+  it.each<[string, (rows: Code["rows"], at: string) => Partial<Code>, string, string, string]>([
+    [
+      "cut",
+      (rows) => ({ read: cut as never, rows }),
+      "At least 2 SPI-owned CodeQL findings",
+      "at least 2 high or critical in SPI-owned shipped code · at least 4 upstream-origin findings · Code scanning not read whole",
+      "not read whole",
+    ],
+    [
+      "kept",
+      (rows, at) => ({ read: { ...failed, retainedFrom: at } as never, rows }),
+      "At least 2 SPI-owned CodeQL findings",
+      "at least 2 high or critical in SPI-owned shipped code · at least 4 upstream-origin findings · Code scanning not read this sweep",
+      "not read this sweep",
+    ],
+    [
+      "kept empty",
+      (_, at) => ({ read: { ...failed, retainedFrom: at } as never, rows: [] }),
+      "No SPI-owned security findings in the lists read",
+      "at least 3 upstream-origin findings · Code scanning not read this sweep",
+      "not read this sweep",
+    ],
+    [
+      "lost",
+      () => ({ read: failed as never }),
+      "No SPI-owned security findings in the lists read",
+      "at least 3 upstream-origin findings · Code scanning not read yet",
+      "not read yet",
+    ],
+  ])("a %s list is never counted as read", (_, edit, title, sub, words) => {
+    const repo = "Azure/osdu-spi-legal";
+    const at = new Date(FIXTURE_NOW.getTime() - 86_400_000).toISOString();
+    const amend = (facts: Facts) => {
+      const own = facts.securitySources?.[repo];
+      if (!own) throw new Error("Missing legal's lists");
+      const { read, ...rest } = edit(own.code.rows, at);
+      const { rows: _rows, ...code } = own.code;
+      own.code = { ...code, ...rest, read: { ...own.code.read, ...read } };
+    };
+    const input = recorded(fixtureFacts(), FIXTURE_NOW, amend);
+    const reading = serviceReading({ ...input, service: "legal", now: FIXTURE_NOW });
+    expect(reading?.items.find((item) => item.cls === "SECURITY")).toMatchObject({ title, sub });
+    const place = securityPlace(input);
+    expect(place.headline).toMatch(/^At least \d+ high or critical findings need SPI fixes\.$/);
+    expect(place.tiles[0].value).toMatch(/^\d+\+$/);
+    expect(place.tiles[0].counts).toBe(
+      `high or critical in SPI-owned shipped code · 1 list ${words}`,
+    );
+  });
+
+  it("no list read whole says no none, though upstream alerts are held", () => {
+    const facts = fixtureFacts();
+    const code = facts.security.data?.["Azure/osdu-spi-legal"]?.code;
+    if (!code) throw new Error("Missing recorded legal findings");
+    const upstream = code.filter(({ path }) => !path?.includes("azure"));
+    const input = recorded(facts, FIXTURE_NOW, ({ securitySources }) => {
+      const own = securitySources?.["Azure/osdu-spi-legal"];
+      if (!own) throw new Error("Missing legal's lists");
+      Object.assign(own.code, { rows: upstream, read: { ...own.code.read, ...cut } });
+      Object.assign(own.dependabot, { rows: [], read: { ...own.dependabot.read, ...cut } });
+    });
+    const reading = serviceReading({ ...input, service: "legal", now: FIXTURE_NOW });
+    const item = reading?.items.find((entry) => entry.cls === "SECURITY");
+    expect(item?.title).toBe("Security not read yet");
+    expect(item?.sub).toMatch(/^at least \d+ upstream-origin findings? · /);
   });
 
   it("qualifies only failed or incomplete security provenance", () => {

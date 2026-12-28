@@ -4,6 +4,7 @@
 import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import {
   type AreaName,
+  alertReads,
   buildModel,
   type CoreContext,
   type DoctorView,
@@ -140,9 +141,13 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
   });
   releases.today = today;
   const platform = platformReleased(documents, input.facts, input.context);
+  const byList = (reads: SweepReads): SweepReads => ({
+    ...reads,
+    security: alertReads(input.facts.securitySources, reads.security ?? []),
+  });
   const readings = placeReadings(model, input, briefing, documents, campaigns);
   const areas = areaEnvelopes(
-    input.envelopeReads ?? input.reads,
+    byList(input.envelopeReads ?? input.reads),
     (area, record) =>
       input.readIntervals?.get(record) ?? input.intervals?.[area] ?? input.intervalMs,
     now,
@@ -173,7 +178,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     upstreamPlace: projectUpstream(model, input, briefing, now),
     tree: input.context.fleet.forks.map(({ id }) => ({ id: `service:${id}` })),
     reads: [
-      ...Object.entries(input.reads).flatMap(([area, records]) =>
+      ...Object.entries(byList(input.reads)).flatMap(([area, records]) =>
         (records ?? []).map((record) =>
           record.failure === undefined ? record : { ...record, area },
         ),

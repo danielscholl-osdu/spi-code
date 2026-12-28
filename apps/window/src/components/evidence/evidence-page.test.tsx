@@ -530,6 +530,47 @@ it("says Template's failed reads once, on its row, and keeps an unrelated GitHub
   ).toEqual(["GitHub issues and PRs · access denied · legal"]);
 });
 
+it("files a failed alert list under Security alerts and names the scanner", async () => {
+  const failed = (service: string, object: string): ReadRecord => ({
+    ...readRecord(`Azure/osdu-spi-${service}`, object, 1),
+    area: "security",
+    failure: "HTTP 502 bad gateway",
+  });
+  const reads = [
+    failed("partition", "dependabot alerts"),
+    failed("file", "dependabot alerts"),
+    failed("partition", "code scanning alerts"),
+  ];
+  const view = await render(
+    { kind: "evidence" },
+    { ...snapshot, reads },
+    sweepOf(AREAS.map((source) => read(source))),
+  );
+  expect(
+    [...(view.page?.querySelectorAll(".evidence-failure") ?? [])].map((row) =>
+      row.getAttribute("aria-label"),
+    ),
+  ).toEqual([
+    "Security alerts · unavailable for vulnerabilities · partition, file",
+    "Security alerts · unavailable for code scanning · partition",
+  ]);
+
+  const services = "Reads failed for 2 services: partition, file.";
+  const onRow = await render(
+    { kind: "evidence" },
+    { ...snapshot, reads },
+    sweepOf(
+      AREAS.map((source) =>
+        source === "security" ? { ...partly, source, failure: services } : read(source),
+      ),
+    ),
+  );
+  expect(rowOf(onRow.page, "security").line).toBe(
+    "Unavailable for vulnerabilities: partition, file; unavailable for code scanning: partition.",
+  );
+  expect(onRow.page?.querySelector(".evidence-failures")).toBeNull();
+});
+
 it("says every cause of a failed source's reads on its row, beside its own reason", async () => {
   const mixed = [
     timedOut("storage"),

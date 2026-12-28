@@ -3462,6 +3462,22 @@ describe("Can wait by cause", () => {
     },
   );
 
+  it("the alert card gives a fork's held alerts a line of their own", async () => {
+    const body = loadFixture("snapshot-busy.json");
+    const alert = body.briefing.today?.causes?.rows.find(({ kind }) => kind === "alert");
+    const fork = alert?.forks[0];
+    if (!alert || !fork) throw new Error("The sweep has high alerts");
+    alert.forks.unshift({ ...structuredClone(fork), notRead: true });
+    await render(body);
+    const lines = causeRow("alert")?.querySelectorAll(
+      `.row-card-line[data-fork=${fork.fork}] .row-card-what`,
+    );
+    expect([...(lines ?? [])].map(({ textContent }) => textContent)).toEqual([
+      `${fork.count} open`,
+      `${fork.count} open, not read this sweep`,
+    ]);
+  });
+
   it("a cause kind core could not read says so, never zero", async () => {
     const body = current();
     const summary = body.briefing.today;

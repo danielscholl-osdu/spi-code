@@ -966,6 +966,26 @@ describe("a Security subject the latest sweep cannot show", () => {
     });
   });
 
+  it("says a list not read may still hold a closed rule only for that rule's own scanner", async () => {
+    const { pane, view, sweep } = scenario("1116");
+    const opened = async (rule: string, list?: "dependabot" | "code") => {
+      const unread = [{ repository: "partition", retained: false, ...(list ? { list } : {}) }];
+      const saved = { ...sweep, view: { ...view, security: { ...pane, unread } } };
+      return (await chip(saved, `security-rule:${rule}`)).chip.reading;
+    };
+    const whole = { open: "No open alert this sweep." };
+    const unread = {
+      open: "No open alert in the lists read this sweep; a list not read may still hold it.",
+    };
+    const [dep, code] = ["spi:dep:org.example:code:gone", "spi:code:CodeQL:java/gone"];
+    expect(await opened(dep, "dependabot")).toMatchObject(unread);
+    expect(await opened(dep, "code")).toMatchObject(whole);
+    expect(await opened(code, "code")).toMatchObject(unread);
+    expect(await opened(code, "dependabot")).toMatchObject(whole);
+    expect(await opened(dep)).toMatchObject(unread);
+    expect(await opened(code)).toMatchObject(unread);
+  });
+
   it("finds a rule that moved lane in its lane now, and names the lanes when it is open in several", async () => {
     const { pane } = scenario("1116");
     const lanes = new Map(pane.lanes.map((lane) => [lane.id, lane.figure.label]));

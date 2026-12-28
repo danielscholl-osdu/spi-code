@@ -5,6 +5,7 @@ import { plainText } from "../../readings/index.js";
 import { bumpOf } from "../can-wait-causes.js";
 import type { todaySummary } from "../today-summary.js";
 import type { ServiceRow } from "@spi-code/contracts";
+import type { AlertGroup } from "../../model/repos.js";
 import type { HeldSource } from "./evidence.js";
 import type { ViewInput } from "./index.js";
 import { foldRow, foldWhat, heldGroups, inOrder, ONE, openRow, oldestOf, type TabSection } from "./request-rows.js";
@@ -21,36 +22,43 @@ function release({ home }: ViewInput, row: ServiceRow): ServiceRow {
   return { ...row, what: `v${version}`, ...(notes.length ? { notes } : {}) };
 }
 
-/** This fork's High alerts as one row: Today's groups of them, each with its own link. */
-function alertsRow({ model, fork, line, evidence }: ViewInput, causes: Causes): Row[] {
-  const objects = causes.rows.filter(({ kind }) => kind === "alert")
-    .flatMap(({ forks }) => forks.filter((entry) => entry.fork === fork)).flatMap((entry) => entry.objects);
-  if (!objects.length) return [];
+/** This fork's High alerts, Today's groups of them each with its own link: one row, and one for each scanner whose alerts are held. */
+function alertRows({ model, fork, line }: ViewInput, causes: Causes, missing: readonly string[]): Row[] {
   const groups = model.repositories.rows.find(({ repo }) => repo === line.fork.repo)?.alerts ?? [];
-  const named = objects.map((object) => ({
-    ...object, group: groups.find(({ id }) => object.id === `alert:${line.fork.repo}:${id}`),
-  })).sort((a, b) => b.count - a.count);
+  const named = causes.rows.filter(({ kind }) => kind === "alert")
+    .flatMap(({ forks }) => forks.filter((entry) => entry.fork === fork))
+    .flatMap(({ notRead, objects }) => objects.map((object) => {
+      const group = groups.find(({ id }) => object.id === `alert:${line.fork.repo}:${id}`);
+      return { ...object, group, from: notRead && group?.source };
+    }));
+  return ([undefined, "dependabot", "code"] as const)
+    .flatMap((from) => alertsRow(fork, named.filter((entry) => entry.from === from), missing, from));
+}
+
+type NamedAlert = Causes["rows"][number]["forks"][number]["objects"][number] & { group: AlertGroup | undefined };
+
+function alertsRow(fork: string, objects: readonly NamedAlert[], missing: readonly string[], from?: AlertGroup["source"]): Row[] {
+  if (!objects.length) return [];
+  const named = [...objects].sort((a, b) => b.count - a.count);
   const counts = new Map<string, number>();
   for (const { group, count } of named) {
     const name = group && plainText(group.name).split(":").at(-1);
     if (name) counts.set(name, (counts.get(name) ?? 0) + count);
   }
   const names = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name));
-  const held = !evidence.held.security.read;
-  const missing = causes.notRead.alert.filter((text) => text.startsWith(`${fork}: `)).map((text) => text.slice(fork.length + 2));
   const at = oldestOf(named.map(({ group }) => group?.since));
   return [{
-    id: "backlog:alerts", ids: [...objects.map(({ id }) => id), ...objects.map(({ url }) => `can:security:${url}`)],
+    id: `backlog:alerts${from ? `:${from}` : ""}`, ids: [...objects.map(({ id }) => id), ...objects.map(({ url }) => `can:security:${url}`)],
     part: "High alerts", icon: "shield",
     what: names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more` : names.join(", ") || "High alerts",
-    status: [{ count: { n: objects.reduce((n, { count }) => n + count, 0), atLeast: missing.length > 0 && !held }, word: "open" }],
-    ...(missing.length ? { gaps: [{ id: fork, text: `${fork}'s ${missing.join(" and ")}` }] } : {}),
+    status: [{ count: { n: named.reduce((n, { count }) => n + count, 0), atLeast: !from && missing.length > 0 }, word: "open" }],
+    ...(!from && missing.length ? { gaps: [{ id: fork, text: `${fork}'s ${missing.join(" and ")}` }] } : {}),
     opens: "security", ...(at ? { at } : {}),
     groups: [{ id: "alerts", items: named.map(({ id, url, label, count, group }) => ({
       id, lead: label, title: plainText(group?.name ?? label), link: { kind: "other" as const, label, url },
       detail: `${count} open`,
     })) }],
-    ...(held ? { held: true as const, from: "security" as const } : {}),
+    ...(from ? { held: true as const, from } : {}),
   }];
 }
 
@@ -62,7 +70,7 @@ function bumpWords(title: string): string {
 
 /** Today's Backlog for this fork, less what a fresher list proves merged or closed. */
 export function backlogSection(input: ViewInput, causes: Causes): TabSection | undefined {
-  const { fork, requests, evidence } = input;
+  const { fork, requests } = input;
   const listed = new Map([...requests.pulls.rows, ...requests.issues.rows].map((open) => [open.url, open]));
   const ids = causes.rows.filter(({ kind }) => kind !== "alert")
     .flatMap(({ forks }) => forks.filter((entry) => entry.fork === fork)).flatMap((entry) => entry.objects.map(({ id }) => id));
@@ -98,14 +106,15 @@ export function backlogSection(input: ViewInput, causes: Causes): TabSection | u
     const own: Entry[] = rows.filter((entry) => entry.held === held).map(({ open, row }) => ({ open, row }));
     return fold(fold(own, "dependabot", held), "other", held).map(({ row }) => row);
   });
-  const alerts = alertsRow(input, causes);
+  const missing = causes.notRead.alert.filter((text) => text.startsWith(`${fork}: `)).map((text) => text.slice(fork.length + 2));
+  const alerts = alertRows(input, causes, missing);
   const all = [...folded, ...alerts];
   const held = heldGroups(input, all.flatMap((row) => (row.from ? [{ ...row, from: row.from }] : [])));
   const unread = [
     ...(["pulls", "issues"] as const).filter((kind) => !requests[kind].read && !rows.some(({ row }) => row.from === kind))
       .map((kind) => (kind === "pulls" ? "pull requests" : "issues")),
-    ...(alerts.length ? [] : causes.notRead.alert.filter((text) => text.startsWith(`${fork}: `)).map((text) => text.slice(fork.length + 2))),
-    ...(alerts.length || evidence.held.security.read ? [] : ["security"]),
+    ...(alerts.some(({ from }) => !from) ? []
+      : missing.filter((text) => !alerts.some(({ from }) => text === (from === "code" ? "code scanning" : "vulnerabilities")))),
   ];
   if (!all.length && !unread.length) return undefined;
   return {

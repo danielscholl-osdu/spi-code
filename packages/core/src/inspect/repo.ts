@@ -210,6 +210,16 @@ function find(model: Model, id: string): RepoRow | undefined {
   return model.repositories.rows.find((r) => `${REPO_PREFIX}${r.name}` === id);
 }
 
+/** When each scanner's alerts were read, said once where both say the same. */
+function alertsRead(r: RepoRow, now: Date, context?: Pick<CoreContext, "timeStyle">): string {
+  const said = (source: AlertGroup["source"]) => {
+    const at = stamp(r.alertsAt[source], now, context);
+    return at ? `read ${at}` : r.reads[source] === "hidden" ? READ_WORDS.hidden : "not read yet";
+  };
+  const [dependabot, code] = [said("dependabot"), said("code")];
+  return dependabot === code ? `alerts ${code}` : `vulnerabilities ${dependabot} · code scanning ${code}`;
+}
+
 /** A watched repository's detail; undefined when the id names no watched repository. */
 export function inspectRepo(
   model: Model,
@@ -220,11 +230,10 @@ export function inspectRepo(
   const r = find(model, id);
   const entry = repositoriesOf(model, now).rows.find((e) => e.id === id);
   if (!r || !entry) return undefined;
-  const read = stamp(model.repositories.alertsAt, now, context);
   return {
     title: entry.title,
     status: { label: r.group === "program" ? "PROGRAM" : "FORK", tone: TONE[entry.tone] },
-    chip: [r.repo, read ? `alerts read ${read}` : "alerts not read yet"].join(" · "),
+    chip: [r.repo, alertsRead(r, now, context)].join(" · "),
     summary: entry.sub,
     tabs: [issuesTab(r, now, context), prsTab(r, now), alertsTab(r, "dependabot"), alertsTab(r, "code")],
     links: [

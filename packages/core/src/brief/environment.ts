@@ -10,6 +10,7 @@ import { envelopeOf, type ReadRecord } from "../evidence/index.js";
 import { AREAS, type DeploymentFact, type Facts, type LifecycleRun } from "../facts.js";
 import { MISSED_AFTER_MS, median } from "../model/history.js";
 import type { ForkDeployments, Model } from "../model/index.js";
+import { mayBeNone } from "../model/read-freshness.js";
 import { cadence, firesBetween } from "../model/schedule.js";
 import { replayHolds, type RunView, runResult, semverCmp, viewRun } from "../model/stack.js";
 import { aboutStack } from "../readings/environment.js";
@@ -146,6 +147,8 @@ export function environmentOwnOpen(
   if (!workAreaFresh("lifecycle", lifecycle, facts, sweptAt)) return undefined;
   const security = (reads.security ?? []).filter((read) => aboutStack(read, stackRepo));
   if (!workAreaFresh("security", security, facts, sweptAt)) return undefined;
+  const alerts = model.repositories.rows.find(({ repo }) => repo === stackRepo)?.reads;
+  if (!alerts || !mayBeNone(alerts, "dependabot", "code")) return undefined;
   for (const area of AREAS) {
     if (area === "lifecycle" || area === "security") continue;
     const records = (reads[area] ?? []).filter((read) => aboutStack(read, stackRepo));

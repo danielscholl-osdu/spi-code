@@ -388,6 +388,7 @@ function lead(r: RepoRow, now: Date): { title: string; sub: string; tone: Tone }
       sub: [
         `${cap(counted(top))} in ${at}, ${top.source === "code" ? fixText(top) : top.fix ? `fixed in ${top.fix}` : "no fix published"}.`,
         top.elsewhere.length > 0 ? `Also ours on ${list(top.elsewhere)}.` : undefined,
+        ...missedLines(r, SCANNERS),
       ]
         .filter(Boolean)
         .join(" "),
@@ -400,7 +401,10 @@ function lead(r: RepoRow, now: Date): { title: string; sub: string; tone: Tone }
   if (inherited) {
     return {
       title: `${alertTitle(inherited)}, from upstream`,
-      sub: `${cap(counted(inherited))} at ${whereText(inherited)}${inherited.fix ? `, fixed in ${inherited.fix}` : ""}. The fix arrives with Sync Upstream.`,
+      sub: [
+        `${cap(counted(inherited))} at ${whereText(inherited)}${inherited.fix ? `, fixed in ${inherited.fix}` : ""}. The fix arrives with Sync Upstream.`,
+        ...missedLines(r, SCANNERS),
+      ].join(" "),
       tone: "neutral",
     };
   }
@@ -409,7 +413,7 @@ function lead(r: RepoRow, now: Date): { title: string; sub: string; tone: Tone }
     const reads = missed.map((l) => READ_WORDS[r.reads[l] as Missed]);
     return {
       title: `${cap(list(missed.map((l) => LIST_NAMES[l]), LISTS.length))} ${reads.every((w) => w === reads[0]) ? reads[0] : "not read"}`,
-      sub: [...missed.map((l, i) => `${cap(LIST_NAMES[l])} ${l === "code" ? "was" : "were"} ${reads[i]}.`), noneText(r)]
+      sub: [...missedLines(r), noneText(r)]
         .filter(Boolean)
         .join(" "),
       tone: "neutral",
@@ -432,6 +436,14 @@ export const READ_WORDS: Readonly<Record<Missed, string>> = Object.freeze({
   retained: "not read this sweep",
   capped: "not read whole",
 });
+
+const SCANNERS: readonly OpenList[] = Object.freeze(["dependabot", "code"]);
+
+/** One sentence for each of these lists that was not read whole. */
+function missedLines(r: RepoRow, lists = LISTS): string[] {
+  return lists.flatMap((l) => r.reads[l] === "complete" ? []
+    : [`${cap(LIST_NAMES[l])} ${l === "code" ? "was" : "were"} ${READ_WORDS[r.reads[l]]}.`]);
+}
 
 /** What the lists read whole prove absent, and nothing of the others. */
 function noneText(r: RepoRow): string | undefined {

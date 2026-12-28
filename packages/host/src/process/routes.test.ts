@@ -42,6 +42,7 @@ import {
   type LifecycleRun,
   type QueueItem,
   REPO_PREFIX,
+  type ReadRecord,
   readLifecycle,
   readTemplateRuns,
   STEP_PREFIX,
@@ -2401,6 +2402,14 @@ describe("inspect.request", () => {
   });
 
   it("inspects every watched repository from the persisted fixture sweep", async () => {
+    const putOff: ReadRecord = {
+      source: "security",
+      object: "security",
+      observedAt: ctx.clock.now().toISOString(),
+      completeness: { kind: "complete" },
+      failure: "Read deferred: budget",
+    };
+    const model = buildModel(input.facts, ctx.clock.now(), { reads: { security: [putOff] } }, ctx);
     const ids = model.repositories.rows.map((row) => `${REPO_PREFIX}${row.name}`);
     expect(ids.length).toBeGreaterThan(0);
     const storedAreas = areas.map(({ area }) => ({

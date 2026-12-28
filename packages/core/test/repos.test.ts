@@ -315,7 +315,6 @@ describe("the repositories model", () => {
     });
     const legal = r.find((x) => x.name === "legal");
     expect(legal?.codeScanning).toBeUndefined();
-    expect(legal?.codeAlerts).toBeUndefined();
     expect(legal?.vulnerabilities).toBeDefined();
   });
 });

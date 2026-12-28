@@ -206,7 +206,8 @@ export function ruleReading(view: ViewSnapshot, key: string) {
     if (!pane?.read) return { title: key, at: undefined, reading: UNREAD };
     const others = elsewhere(pane, key);
     const [only] = others;
-    const unread = pane.unread.length > 0;
+    const scanner = /^[^:]+:code:/.test(key) ? "code" : "dependabot";
+    const unread = pane.unread.some(({ list }) => list === undefined || list === scanner);
     const was = pane.lanes.find(({ id }) => key.startsWith(`${id}:`))?.figure.label;
     if (only && others.length === 1)
       return packed(only, {

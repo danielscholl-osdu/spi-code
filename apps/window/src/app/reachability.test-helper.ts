@@ -1615,7 +1615,9 @@ function causeCases(today: Summary, add: Add) {
           read: (element) =>
             String(
               !!element.closest(".today-gap, .evidence-not-read") ||
-                !!element.querySelector(".row-card-what")?.textContent?.includes("not read whole"),
+                !!element
+                  .querySelector(".row-card-what")
+                  ?.textContent?.match(/not read (whole|this sweep)/),
             ),
         });
     });
