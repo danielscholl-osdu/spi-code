@@ -43,8 +43,9 @@ export interface PendingSend {
 }
 
 const CHIP_PREFIX = "context:";
+export const NOT_RUN = "Not run: SPI Code restarted before it started.";
 const CANCELLED: Record<string, string> = {
-  restart: "Not run: SPI Code restarted before it started.",
+  restart: NOT_RUN,
   shutdown: "Not run: SPI Code quit before it started.",
 };
 const ENDED: Record<string, string> = {

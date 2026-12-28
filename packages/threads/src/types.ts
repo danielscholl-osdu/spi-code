@@ -147,6 +147,8 @@ export interface ToolProvider<Tool> {
 }
 export interface ThreadTransport {
   send(events: readonly ThreadEvent[]): void;
+  /** The journal could not be read or sent, so no later batch comes. */
+  failed?(): void;
 }
 
 export interface RuntimeTurn<Tool> extends TurnRequest {

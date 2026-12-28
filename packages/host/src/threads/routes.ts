@@ -521,6 +521,7 @@ export class ThreadRoutes {
             recorded = true;
           },
           mode,
+          request.id,
         );
         send({
           version: PROTOCOL_VERSION,
@@ -613,16 +614,14 @@ export class ThreadRoutes {
     "thread.stop": async (request, send) => {
       if (request.type !== "thread.stop") return;
       const { threadId } = request.payload;
-      const unread = this.engine()
-        .cancelQueued(threadId)
-        .map(({ prompt }) => prompt);
+      const cancelled = this.engine().cancelQueued(threadId);
       await this.engine().stop(threadId);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
         kind: "response",
         type: "thread.stopped",
-        payload: { threadId, ...(unread.length ? { unread } : {}) },
+        payload: { threadId, cancelled },
       });
     },
     "thread.cancel-message": (request, send) => {
@@ -753,6 +752,7 @@ export class ThreadRoutes {
             type: "thread.events",
             payload: { threadId, events: events.map((event) => ThreadEventSchema.parse(event)) },
           }),
+        failed: () => this.failed(request, send, new Error("Host request failed"), "host_failed"),
       });
       this.subscriptions.get(threadId)?.();
       this.subscriptions.set(threadId, unsubscribe);

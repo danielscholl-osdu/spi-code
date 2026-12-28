@@ -109,6 +109,8 @@ function fakeHost() {
   const answer = (request: Request) => {
     if (offline) throw new Error("Host port is not connected");
     posted.push(request);
+    if (request.type === "thread.subscribe")
+      subscriptions.set(request.payload.threadId, request.id);
     if (silent.has(request.type)) return;
     if (failing.has(request.type))
       return send("error", request.id, {
@@ -184,8 +186,12 @@ function fakeHost() {
         });
       }
       case "thread.subscribe":
-        subscriptions.set(request.payload.threadId, request.id);
-        return;
+        return send(
+          "thread.events",
+          request.id,
+          { threadId: request.payload.threadId, events: [] },
+          "event",
+        );
       case "thread.send":
         return send("thread.sent", request.id, {
           threadId: request.payload.threadId,
@@ -286,9 +292,13 @@ function fakeHost() {
             : "thread.unsettled";
       send(reply, request.id, payload);
     },
-    /** Answers the latest request of a type the host held silent with this reply. */
-    reply: (type: Request["type"], reply: string, payload: unknown) =>
-      send(reply, posted.filter((request) => request.type === type).at(-1)?.id ?? "", payload),
+    /** Answers a request the host held silent, by default the latest of its type, with this reply. */
+    reply: (type: Request["type"], reply: string, payload: unknown, id?: string) =>
+      send(
+        reply,
+        id ?? posted.filter((request) => request.type === type).at(-1)?.id ?? "",
+        payload,
+      ),
     sent: (type: Request["type"]) => posted.filter((request) => request.type === type),
     /** Answers the latest request of a type the host held silent, as it would have. */
     release: (type: Request["type"]) => {
@@ -301,8 +311,8 @@ function fakeHost() {
     relist: (id = "push") => send("threads.result", id, listing()),
     fail: (id: string, extra: Record<string, unknown> = refusal) =>
       send("error", id, { code: "host_failed", message: "Host request failed", ...extra }),
-    events: (threadId: string, events: ThreadWireEvent[]) =>
-      send("thread.events", subscriptions.get(threadId) ?? "", { threadId, events }, "event"),
+    events: (threadId: string, events: ThreadWireEvent[], id = subscriptions.get(threadId) ?? "") =>
+      send("thread.events", id, { threadId, events }, "event"),
   };
 }
 
@@ -342,6 +352,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // The store outlives a test, and so does a message no host answered.
+  await act(async () => host.unavailable("The test ended."));
   for (const root of roots) await act(async () => root.unmount());
   localStorage.removeItem(MODELS_STORAGE_KEY);
   container.remove();
@@ -1641,6 +1653,7 @@ it("clears only the displayed unread mark while a send is optimistic", async () 
 
 describe("a running turn's messages", () => {
   const state = () => threadStore.getState();
+  beforeEach(() => act(async () => state().open("run")));
 
   it("says how a message is meant to arrive, to the host and in its echo", async () => {
     host.silent.add("thread.send");
@@ -1657,41 +1670,102 @@ describe("a running turn's messages", () => {
 
   it("puts a message's words back only once the host took it back", async () => {
     host.silent.add("thread.cancel-message");
-    const cancel = (edit?: string) =>
-      act(async () => state().cancelMessage("run", "m1", ...(edit ? [edit] : [])));
-    const cancelled = (taken: boolean) =>
+    host.silent.add("thread.send");
+    for (const words of ["Skip the tests", "Then open it", "And push"])
+      await act(async () => state().send("run", words, words));
+    await journal({ 0: "Skip the tests", 1: "Then open it", 2: "And push" }, "run");
+    const cancel = (index: number, edit?: string) =>
       act(async () =>
-        host.reply("thread.cancel-message", "thread.message-cancelled", {
-          threadId: "run",
-          messageId: "m1",
-          cancelled: taken,
-        }),
+        state().cancelMessage("run", host.sent("thread.send")[index]?.id ?? "", edit),
       );
-    await cancel("Skip the tests");
+    const cancelled = (taken: boolean) =>
+      act(async () => {
+        const { payload } = host.sent("thread.cancel-message").at(-1) ?? {};
+        host.reply("thread.cancel-message", "thread.message-cancelled", {
+          ...payload,
+          cancelled: taken,
+        });
+      });
+    await cancel(0, "Skip the tests");
     await cancelled(false);
     expect(state().unsent.run).toBeUndefined();
     expect(state().failures.run).toBe("Copilot already read that message.");
-    await cancel();
+    await cancel(1);
     await cancelled(true);
+    await journal({}, "run", [1]);
     expect(state().unsent.run).toBeUndefined();
-    await cancel("Skip the tests");
+    await cancel(2, "And push");
     await cancelled(true);
-    expect(state().unsent.run).toEqual({ words: ["Skip the tests"], focus: true });
+    await journal({}, "run", [2]);
+    expect(state().unsent.run).toEqual({ words: ["And push"], focus: true });
+  });
+
+  it("puts a message's words back once when Stop took it back before Edit reached the host", async () => {
+    host.silent.add("thread.cancel-message").add("thread.send").add("thread.stop");
+    await act(async () => state().send("run", "Skip the tests", "Skip the tests"));
+    await journal({ 0: "Skip the tests" }, "run");
+    const messageId = host.sent("thread.send")[0]?.id ?? "";
+    await act(async () => state().stop("run"));
+    await act(async () => state().cancelMessage("run", messageId, "Skip the tests"));
+    await journal({}, "run", [0]);
+    await act(async () =>
+      host.reply("thread.cancel-message", "thread.message-cancelled", {
+        threadId: "run",
+        messageId,
+        cancelled: false,
+      }),
+    );
+    expect(state().unsent.run?.words).toEqual(["Skip the tests"]);
+    expect(state().failures.run).toBeUndefined();
   });
 
   it("returns the messages Copilot had not read when Stop ends the turn", async () => {
-    host.silent.add("thread.stop");
+    host.silent.add("thread.stop").add("thread.send");
+    await act(async () => state().send("run", "Skip the tests", "Skip the tests"));
+    // Run again sends a message its composer never held.
+    await act(async () => state().send("run", "Then open it"));
+    await journal({ 0: "Skip the tests", 1: "Then open it" }, "run");
     await act(async () => state().stop("run"));
     expect(state().stopping.run).toBe(true);
-    await act(async () =>
-      host.reply("thread.stop", "thread.stopped", {
-        threadId: "run",
-        unread: ["Skip the tests", "Then open it"],
-      }),
-    );
+    await journal({}, "run", [0, 1]);
+    expect(state().unsent.run?.words).toEqual(["Skip the tests", "Then open it"]);
+    await stopped("run", [0, 1]);
     expect(state().stopping.run).toBeUndefined();
     expect(state().unsent.run?.words).toEqual(["Skip the tests", "Then open it"]);
   });
+
+  it.each(["the journal", "the reply"])(
+    "returns a message sent before the window was reloaded, but not one taken back by then, from %s",
+    async (source) => {
+      const earlier = { threadId: "run", at: 1 };
+      const sent = (sequence: number, messageId: string, prompt: string) =>
+        ({ ...earlier, sequence, type: "message.sent", messageId, message: { prompt } }) as const;
+      const taken = (sequence: number, messageId: string) =>
+        ({
+          ...earlier,
+          sequence,
+          type: "message.cancelled",
+          messageId,
+          reason: "operator",
+        }) as const;
+      await act(async () =>
+        host.events("run", [
+          sent(1, "a", "Skip the tests"),
+          taken(2, "a"),
+          sent(3, source, "Then open it"),
+        ]),
+      );
+      expect(state().unsent.run).toBeUndefined();
+      host.silent.add("thread.stop");
+      await act(async () => state().stop("run"));
+      if (source === "the journal") await act(async () => host.events("run", [taken(4, source)]));
+      const cancelled = [{ messageId: source, prompt: "Then open it" }];
+      await act(async () =>
+        host.reply("thread.stop", "thread.stopped", { threadId: "run", cancelled }),
+      );
+      expect(state().unsent.run?.words).toEqual(["Then open it"]);
+    },
+  );
 });
 
 describe("a send the host refuses", () => {
@@ -2195,6 +2269,44 @@ it("keeps an early Stop across a reconnect that replays the held start", async (
   ]);
 });
 
+/** The journal holds these of the messages sent, by their place in that order, in these words. */
+const journal = (held: Record<number, string>, threadId = "t1", takenBack: number[] = []) =>
+  act(async () => {
+    const last = threadStore.getState().events[threadId]?.at(-1)?.sequence ?? 0;
+    const messageId = (index: number) =>
+      host.sent("thread.send")[index]?.id ?? "an earlier message";
+    host.events(
+      threadId,
+      [
+        ...Object.entries(held).map(([index, prompt]) => ({
+          type: "message.sent" as const,
+          messageId: messageId(Number(index)),
+          message: { prompt },
+        })),
+        ...takenBack.map((index) => ({
+          type: "message.cancelled" as const,
+          messageId: messageId(index),
+          reason: "operator" as const,
+        })),
+      ].map((event, place) => ({
+        ...event,
+        threadId,
+        at: Date.now(),
+        sequence: last + place + 1,
+      })),
+    );
+  });
+/** The host's answer to the last Stop, naming the sends it took back by their place. */
+const stopped = (threadId: string, takenBack: number[]) =>
+  act(async () =>
+    host.reply("thread.stop", "thread.stopped", {
+      threadId,
+      cancelled: takenBack.map((index) => ({
+        messageId: host.sent("thread.send")[index]?.id,
+        prompt: prompts()[index],
+      })),
+    }),
+  );
 const prompts = () =>
   host.sent("thread.send").map(({ payload }) => "message" in payload && payload.message.prompt);
 
@@ -2212,8 +2324,6 @@ describe("a message in a thread whose host is lost for good", () => {
     await act(async () => host.relist());
     await go("#thread/t1");
   });
-  // The store outlives a test, and so does a message no host answered.
-  afterEach(() => act(async () => host.hello()));
 
   const orders = {
     "no host ever started": async () => {
@@ -2277,20 +2387,6 @@ describe("a message in a thread whose host is lost for good", () => {
     expect(notice()).toBe(reason);
   });
 
-  const journal = (prompts: string[], at = Date.now()) =>
-    act(async () =>
-      host.events(
-        "t1",
-        prompts.map((prompt, index) => ({
-          threadId: "t1",
-          at,
-          sequence: index + 1,
-          type: "message.sent" as const,
-          messageId: `m${index + 1}`,
-          message: { prompt },
-        })),
-      ),
-    );
   const attachPage = async (label: string) => {
     const id = `page:${label}`;
     host.chips.set(id, { ...PACKED, id });
@@ -2302,7 +2398,7 @@ describe("a message in a thread whose host is lost for good", () => {
     await send("Look again.");
     await send("Also the lag.");
     await send("And the release.");
-    await journal(["Look again."]);
+    await journal({ 0: "Look again." });
     await lose();
     expect(box()).toBe("Also the lag.\nAnd the release.");
     expect(all(".thread-user-bubble p").map(({ textContent }) => textContent)).toEqual([
@@ -2312,7 +2408,7 @@ describe("a message in a thread whose host is lost for good", () => {
 
   it("goes back when the journal holds the same words from an earlier message", async () => {
     await send("Look again.");
-    await journal(["Look again."], 1);
+    await journal({ [-1]: "Look again." });
     await lose();
     expect(box()).toBe("Look again.");
   });
@@ -2320,7 +2416,7 @@ describe("a message in a thread whose host is lost for good", () => {
   it("goes back once when it was sent twice and recorded once", async () => {
     await send("Look again.");
     await send("Look again.");
-    await journal(["Look again."]);
+    await journal({ 1: "Look again." });
     await lose();
     expect(box()).toBe("Look again.");
   });
@@ -2328,22 +2424,13 @@ describe("a message in a thread whose host is lost for good", () => {
   it("stays out of the box, with its page, when the journal recorded it in other words", async () => {
     await attachPage("Today");
     await send("Explain client-key-data: example in this document");
-    await journal(["Explain client-key-data: [REDACTED] in this document"]);
+    await journal({ 0: "Explain client-key-data: [REDACTED] in this document" });
     await attachPage("Upstream");
     await type("Also the lag.");
     await lose();
     expect(box()).toBe("Also the lag.");
     expect(attached()).toBe("Upstream");
     expect(notice()).toBe(reason);
-  });
-
-  it("does not take a later message's journal entry for one an earlier restart lost", async () => {
-    await send("Look again.");
-    await act(async () => host.hello());
-    await send("Also the lag.");
-    await journal(["Also the lag."]);
-    await lose();
-    expect(box()).toBe("");
   });
 
   it.each([
@@ -2366,6 +2453,377 @@ describe("a message in a thread whose host is lost for good", () => {
     await lose();
     expect(box()).toBe("Look again.\nAlso the lag.");
     expect(attached()).toBe("Upstream");
+  });
+});
+
+describe("a message the host restarted on", () => {
+  const box = () => container.querySelector("textarea")?.value;
+  const shown = () => all(".thread-user-bubble p").map(({ textContent }) => textContent);
+  const restart = () => act(async () => host.hello());
+  const press = async (words: string) => {
+    await type(words);
+    await click(buttonNamed("Send"));
+  };
+  beforeEach(async () => {
+    host.addThread("t1", { scope: "indexer", title: "First" }, "Open");
+    host.addThread("t2", { scope: "legal", title: "Second" }, "Open");
+    host.silent.add("thread.send");
+    await act(async () => host.relist());
+    await go("#thread/t1");
+    host.silent.add("thread.subscribe");
+  });
+
+  const reason = "Not run: SPI Code restarted before it started.";
+
+  it("stays shown until the new host's journal is read, then goes back above what was typed since", async () => {
+    await press("Look again.");
+    await type("Also the lag.");
+    await restart();
+    expect(shown()).toEqual(["Look again."]);
+    expect(box()).toBe("Also the lag.");
+
+    await journal({});
+    for (const _ of ["first", "again"]) {
+      expect(box()).toBe("Look again.\nAlso the lag.");
+      expect(shown()).toEqual([]);
+      expect(notice()).toBe(reason);
+      await go("#today");
+      await go("#thread/t1");
+    }
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it("stays in the thread when the journal holds it, in whatever words", async () => {
+    await press("Explain client-key-data: example");
+    await restart();
+    await journal({ 0: "Explain client-key-data: [REDACTED]" });
+    expect(shown()).toEqual(["Explain client-key-data: [REDACTED]"]);
+    expect(box()).toBe("");
+    expect(notice()).toBeNull();
+  });
+
+  it("goes back without the one sent after it, which the journal holds", async () => {
+    await press("Look again.");
+    await press("Also the lag.");
+    await press("And the release.");
+    await restart();
+    await journal({ 1: "Also the lag." });
+    expect(box()).toBe("Look again.\nAnd the release.");
+    expect(shown()).toEqual(["Also the lag."]);
+    expect(prompts()).toHaveLength(3);
+  });
+
+  it("is not settled by the batch of a subscription made before the restart", async () => {
+    const before = host.sent("thread.subscribe").at(-1)?.id;
+    await press("Look again.");
+    await restart();
+    await act(async () => host.events("t1", [], before));
+    expect(shown()).toEqual(["Look again."]);
+    await journal({ 0: "Look again." });
+    expect(shown()).toEqual(["Look again."]);
+    expect(box()).toBe("");
+    expect(notice()).toBeNull();
+  });
+
+  it("does not hold back a message or a Stop that follows the restart", async () => {
+    await press("Look again.");
+    await restart();
+    await press("Also the lag.");
+    await click(buttonNamed("Stop"));
+    expect(prompts()).toEqual(["Look again.", "Also the lag."]);
+    expect(host.sent("thread.stop")).toHaveLength(1);
+    await journal({});
+    expect(box()).toBe("Look again.");
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it("goes back with its Stop, which does not reach the message sent after it", async () => {
+    await press("Look again.");
+    await click(buttonNamed("Stop"));
+    await press("Also the lag.");
+    await restart();
+    await journal({ 1: "Also the lag." });
+    expect(box()).toBe("Look again.");
+    expect(shown()).toEqual(["Also the lag."]);
+    expect(host.sent("thread.stop")).toHaveLength(1);
+  });
+
+  describe("and a Stop took back", () => {
+    const answered = () => stopped("t1", [2]);
+    beforeEach(async () => {
+      host.silent.add("thread.stop");
+      for (const words of ["Look again.", "Run it.", "Open it."]) await press(words);
+      await click(buttonNamed("Stop"));
+      await type("Also the lag.");
+      await restart();
+    });
+
+    it.each(["before", "after"])(
+      "goes back below an earlier one the journal lacks, when Stop answers %s the read",
+      async (order) => {
+        if (order === "before") await answered();
+        await journal({ 1: "Run it.", 2: "Open it." }, "t1", [2]);
+        if (order === "after") await answered();
+        expect(box()).toBe("Look again.\nOpen it.\nAlso the lag.");
+        expect(shown()).toEqual(["Run it."]);
+        expect(notice()).toBe(reason);
+        expect(prompts()).toHaveLength(3);
+      },
+    );
+
+    it.each([
+      ["its thread cannot be read", "Host request failed"],
+      ["the host is lost for good", "Host stopped."],
+    ])("goes back once when %s, also after a later read", async (why, said) => {
+      await answered();
+      await act(async () =>
+        said === "Host stopped."
+          ? host.unavailable(said)
+          : host.fail(host.sent("thread.subscribe").at(-1)?.id ?? ""),
+      );
+      expect(box(), why).toBe("Look again.\nRun it.\nOpen it.\nAlso the lag.");
+      expect(notice()).toBe(said);
+      await journal({ 1: "Run it." });
+      await journal({ 2: "Open it." }, "t1", [2]);
+      expect(box()).toBe("Look again.\nRun it.\nOpen it.\nAlso the lag.");
+    });
+  });
+
+  it.each([
+    ["the last host took it back and never answered the Stop", false],
+    ["a Stop takes it back after the read", true],
+  ])("goes back as typed, with its page, when %s", async (_, after) => {
+    host.silent.add("thread.stop");
+    host.chips.set("page:Today", { ...PACKED, id: "page:Today" });
+    await act(async () =>
+      threadStore.getState().attachChip("t1", { subject: "page:Today", label: "Today" }),
+    );
+    await press("Explain client-key-data: example");
+    await journal({ 0: "Explain client-key-data: [REDACTED]" });
+    if (!after) await click(buttonNamed("Stop"));
+    await type("Also the lag.");
+    await restart();
+    if (after) await journal({});
+    expect(box()).toBe("Also the lag.");
+    await journal({}, "t1", [0]);
+    expect(box()).toBe("Explain client-key-data: example\nAlso the lag.");
+    expect(threadStore.getState().chips.t1?.subject.label).toBe("Today");
+    expect(notice()).toBeNull();
+  });
+
+  describe("or did not, and the operator took back", () => {
+    const failRead = () =>
+      act(async () => host.fail(host.sent("thread.subscribe").at(-1)?.id ?? ""));
+    const actions = {
+      Stop: { taken: [1, 2, 3], back: ["Look again.", "Look again.", "Open it."] },
+      Edit: { taken: [2, 3], back: ["Look again.", "Open it."] },
+      Cancel: { taken: [2, 3], back: [] },
+    };
+    type Action = keyof typeof actions;
+    const take = async (action: Action) => {
+      if (action === "Stop") return click(buttonNamed("Stop"));
+      for (const index of actions[action].taken)
+        await act(async () =>
+          threadStore
+            .getState()
+            .cancelMessage(
+              "t1",
+              host.sent("thread.send")[index]?.id ?? "",
+              action === "Edit" ? String(prompts()[index]) : undefined,
+            ),
+        );
+    };
+    const settle = async (action: Action) => {
+      for (const index of actions[action].taken)
+        await act(async () =>
+          host.reply(
+            "thread.send",
+            "thread.sent",
+            { threadId: "t1", outcome: "cancelled" },
+            host.sent("thread.send")[index]?.id,
+          ),
+        );
+    };
+    /** A taken-back send is answered too: ahead of a Stop, which waits for the turn, and after a Cancel. */
+    const reply = async (action: Action) => {
+      const { taken } = actions[action];
+      if (action === "Stop") {
+        await settle(action);
+        return stopped("t1", taken);
+      }
+      for (const { id, payload } of host.sent("thread.cancel-message"))
+        await act(async () =>
+          host.reply(
+            "thread.cancel-message",
+            "thread.message-cancelled",
+            { ...payload, cancelled: true },
+            id,
+          ),
+        );
+      await settle(action);
+    };
+    const orders: Record<string, (action: Action) => Promise<unknown>> = {
+      "the reply, then the journal": async (action) => {
+        await reply(action);
+        await journal({}, "t1", actions[action].taken);
+      },
+      "the journal, then the reply": async (action) => {
+        await journal({}, "t1", actions[action].taken);
+        await reply(action);
+      },
+      "only the reply, as the journal cannot be read": async (action) => {
+        await failRead();
+        await reply(action);
+      },
+      "only the journal, as the host restarted before it replied": async (action) => {
+        await restart();
+        await journal({}, "t1", actions[action].taken);
+      },
+      "only the journal, as the host answered the sends and no more": async (action) => {
+        await failRead();
+        await settle(action);
+        await restart();
+        await journal({}, "t1", actions[action].taken);
+      },
+      "neither until a second restart": async (action) => {
+        await failRead();
+        await restart();
+        await failRead();
+        await restart();
+        await journal({}, "t1", actions[action].taken);
+      },
+    };
+    const rows = Object.keys(orders).flatMap((order) =>
+      (Object.keys(actions) as Action[]).map((action) => [action, order] as const),
+    );
+
+    it.each(rows)(
+      "settles once what %s took back when the window hears %s",
+      async (action, order) => {
+        const sends = ["Run it.", "Look again.", "Look again.", "Open it."];
+        for (const words of sends) await press(words);
+        await journal({ ...sends });
+        host.silent.add("thread.stop").add("thread.cancel-message");
+        await take(action);
+        await type("Also the lag.");
+        await orders[order]?.(action);
+        const words = [...actions[action].back, "Also the lag."].join("\n");
+        expect(box()).toBe(words);
+
+        await restart();
+        await journal({}, "t1", actions[action].taken);
+        expect(box()).toBe(words);
+        expect(prompts()).toEqual(sends);
+      },
+    );
+  });
+
+  it("waits for the last host's journal when a second one crashes during the read", async () => {
+    await press("Look again.");
+    await restart();
+    const first = host.sent("thread.subscribe").at(-1)?.id;
+    await press("Also the lag.");
+    await restart();
+    await act(async () => host.events("t1", [], first));
+    expect(shown()).toEqual(["Also the lag."]);
+    expect(box()).toBe("");
+    await journal({});
+    expect(box()).toBe("Look again.\nAlso the lag.");
+    expect(prompts()).toHaveLength(2);
+  });
+
+  it("goes back when the host is lost for good during the read", async () => {
+    await press("Look again.");
+    await restart();
+    await act(async () => host.unavailable("Host stopped."));
+    expect(box()).toBe("Look again.");
+    expect(shown()).toEqual([]);
+    expect(notice()).toBe("Host stopped.");
+    // The desktop says so again for each later request, so asking again each time would never end.
+    const lists = host.sent("threads.list").length;
+    await act(async () => host.unavailable("Host stopped."));
+    expect(host.sent("threads.list")).toHaveLength(lists);
+    await restart();
+    await journal({});
+    expect(box()).toBe("Look again.");
+    expect(notice()).toBe("Host stopped.");
+  });
+
+  it("goes back, with the host's reason, when its thread cannot be read", async () => {
+    await press("Look again.");
+    host.silent.delete("thread.subscribe");
+    host.failing.add("thread.subscribe");
+    await restart();
+    expect(box()).toBe("Look again.");
+    expect(shown()).toEqual([]);
+    expect(notice()).toBe("Host request failed");
+  });
+
+  it("leaves its thread not working when the journal held it and can no longer be read", async () => {
+    await press("Look again.");
+    await journal({ 0: "Look again." });
+    host.silent.delete("thread.subscribe");
+    host.failing.add("thread.subscribe");
+    await restart();
+    expect(shown()).toEqual(["Look again."]);
+    expect(box()).toBe("");
+    expect(threadStore.getState().pending.t1).toBeUndefined();
+  });
+
+  it("is settled by its own thread's journal, whichever page is open", async () => {
+    await press("Look again.");
+    host.silent.delete("thread.subscribe");
+    await go("#thread/t2");
+    host.silent.add("thread.subscribe");
+    await press("Which release?");
+    await go("#today");
+    await restart();
+    await journal({}, "t2");
+    await go("#thread/t1");
+    expect(shown()).toEqual(["Look again."]);
+    expect(box()).toBe("");
+    await journal({ 0: "Look again." });
+    await go("#thread/t2");
+    expect(box()).toBe("Which release?");
+  });
+
+  it("goes with its thread when that is deleted during the read", async () => {
+    await press("Look again.");
+    await restart();
+    await act(async () =>
+      host.events("t1", [{ threadId: "t1", at: 1, sequence: 1, type: "thread.deleted" }]),
+    );
+    const read = host.sent("thread.subscribe").length;
+    await restart();
+    expect(host.sent("thread.subscribe")).toHaveLength(read);
+  });
+
+  it("is not looked for again once its thread is deleted, though the journal held it", async () => {
+    await press("Look again.");
+    await restart();
+    await journal({ 0: "Look again." });
+    await act(async () =>
+      host.events("t1", [{ threadId: "t1", at: 1, sequence: 2, type: "thread.deleted" }]),
+    );
+    const read = host.sent("thread.subscribe").length;
+    await restart();
+    expect(host.sent("thread.subscribe")).toHaveLength(read);
+  });
+
+  it("goes back in a thread no page opened, when a second draft replaced its first", async () => {
+    host.silent.add("thread.start");
+    await go("#service/partition");
+    await click(buttonNamed("New thread in partition"));
+    await press("Look again.");
+    await go("#service/legal");
+    await click(buttonNamed("New thread in legal"));
+    await act(async () => host.release("thread.start"));
+    expect(prompts()).toEqual(["Look again."]);
+    await restart();
+    await journal({}, "t3");
+    await go("#thread/t3");
+    expect(box()).toBe("Look again.");
+    expect(notice()).toBe(reason);
   });
 });
 

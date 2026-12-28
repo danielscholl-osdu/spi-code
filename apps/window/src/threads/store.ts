@@ -13,7 +13,7 @@ import {
 } from "@spi-code/contracts";
 import { createStore } from "zustand/vanilla";
 import type { Route } from "../app/navigation.js";
-import type { PendingSend } from "./entries.js";
+import { NOT_RUN, type PendingSend } from "./entries.js";
 import { LANDS_IN_LABELS, type LandsInChoice, landsInChoices } from "./lands-in.js";
 import { AUTO, type ModelPrefs, readModelPrefs } from "./model-prefs.js";
 import { startChoice } from "./models.js";
@@ -359,8 +359,14 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
   type Held = { message: Message; then?: (message: Message) => void; serial?: number };
   let held: Held[] = [];
   const waiting = new Map<string, Held>();
-  /** Sends the journal has not shown, oldest first, by request. */
-  const unrecorded = new Map<string, { threadId: string; at: number }>();
+  /** Sends the journal has not shown, by request, which is also the id it records them under. */
+  const unrecorded = new Set<string>();
+  /** Each thread's sends the last host had not answered, until the next one's journal is read. */
+  const lost = new Map<string, Held[]>();
+  /** Messages the operator took back or a refusal gave back: each is settled once. */
+  const back = new Set<string>();
+  /** Messages taken back from their own row, with the words to edit. */
+  const asked = new Map<string, string | undefined>();
   const deliver = ({ message, then, serial }: Held) => {
     if (then) waiting.set(message.id, { message, then });
     try {
@@ -453,10 +459,38 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       });
     const subscribe = (threadId: string) => {
       const fromSequence = get().events[threadId]?.at(-1)?.sequence ?? 0;
-      request("thread.subscribe", { threadId, fromSequence });
+      request("thread.subscribe", { threadId, fromSequence }, (reply) => {
+        const sends = lost.get(threadId) ?? [];
+        lost.delete(threadId);
+        const payload = { code: "not_run", message: failed(reply) ?? NOT_RUN, recorded: false };
+        const refusal = { ...reply, kind: "response", type: "error", payload } as const;
+        for (const entry of sends) {
+          const { id } = entry.message;
+          if (unrecorded.has(id)) entry.then?.(refusal);
+          else if (back.has(id) && !asked.has(id)) entry.then?.(entry.message);
+          else waiting.set(id, entry);
+        }
+      });
+    };
+    /** Settles a message the operator took back, once; `prompt` serves one whose send is not waiting. */
+    const takeBack = (threadId: string, id: string, prompt?: string) => {
+      if (back.has(id)) return;
+      back.add(id);
+      const edit = asked.get(id);
+      if (edit) get().fill(threadId, edit);
+      // A lost send goes back with the others, once its thread is read.
+      if (asked.has(id) || lost.get(threadId)?.some(({ message }) => message.id === id)) return;
+      const own = waiting.get(id);
+      waiting.delete(id);
+      if (own) own.then?.(own.message);
+      else if (prompt) set(({ unsent }) => ({ unsent: withWords(unsent, threadId, [prompt]) }));
     };
     const forget = (threadId: string) => {
       phase.forget(threadId);
+      lost.delete(threadId);
+      for (const [id, { message }] of waiting)
+        if (message.type === "thread.send" && message.payload.threadId === threadId)
+          waiting.delete(id);
       set((state) => ({
         deleted: { ...state.deleted, [threadId]: true },
         events: without(state.events, threadId),
@@ -516,21 +550,26 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       }));
       showThreads();
       const id = crypto.randomUUID();
-      unrecorded.set(id, { threadId, at });
+      unrecorded.add(id);
       // The host answers when the turn ends, so the journal, not this reply, usually ends the echo.
       const onReply = (reply: Message) => {
         const reason = failed(reply);
         const gone = reply.type === "error" && reply.payload.code === "host_unavailable";
         const recorded = !unrecorded.delete(id);
         const kept = get().chips[threadId];
+        // A message the operator took back is answered with itself.
+        const takenBack = reply.kind === "request";
         // Words go back when the host was lost before it recorded them, or says it did not record them.
         const refused =
-          reply.type === "error" && (gone ? !recorded : reply.payload.recorded === false);
-        const stale = refused && reply.payload.code === STALE_PREVIEW;
+          takenBack ||
+          (reply.type === "error" && (gone ? !recorded : reply.payload.recorded === false));
+        if (refused) back.add(id);
+        const text = words.trim() || !takenBack || chip ? words : payload.prompt;
+        const stale = refused && reply.type === "error" && reply.payload.code === STALE_PREVIEW;
         set(({ failures, pending, unsent, chips }) => ({
           pending: pending[threadId] === echo ? without(pending, threadId) : pending,
           ...(reason ? { failures: { ...failures, [threadId]: reason } } : {}),
-          ...(refused && words.trim() ? { unsent: withWords(unsent, threadId, [words]) } : {}),
+          ...(refused && text.trim() ? { unsent: withWords(unsent, threadId, [text]) } : {}),
           ...(chip && refused && (!kept || (kept.sentAt ?? Number.POSITIVE_INFINITY) <= at)
             ? {
                 chips: {
@@ -621,16 +660,20 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         next = { ...next, chip: { state: "done", ok: false, id: next.subject.id, reason: gone } };
       for (const leave of leaving) leave([]);
       for (const serial of stopAsked) if (!replayed.has(serial)) stopAsked.delete(serial);
-      set({
+      set(({ pending }) => ({
         threads: null,
         listed: null,
         started: {},
-        pending: {},
+        pending: Object.fromEntries(
+          Object.entries(pending).filter(([id]) =>
+            lost.get(id)?.some(({ message }) => unrecorded.has(message.id)),
+          ),
+        ),
         stopping: {},
         landing: {},
         discarding: {},
         ...(next === draft ? {} : { draft: next }),
-      });
+      }));
       for (const [serial, behind] of replaced)
         if (!replayed.has(serial)) {
           replaced.delete(serial);
@@ -860,10 +903,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         sendMessage(threadId, payload, Date.now(), words, held && chip && { ...held, chip }, mode);
       },
       cancelMessage(threadId, messageId, edit) {
+        asked.set(messageId, edit);
         request("thread.cancel-message", { threadId, messageId }, (reply) => {
           if (reply.type === "thread.message-cancelled" && reply.payload.cancelled) {
-            if (edit) get().fill(threadId, edit);
-          } else
+            takeBack(threadId, messageId);
+          } else if (asked.delete(messageId) && !back.has(messageId))
             set(({ failures }) => ({
               failures: {
                 ...failures,
@@ -997,11 +1041,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       stop(threadId) {
         set(({ stopping }) => ({ stopping: { ...stopping, [threadId]: true } }));
         request("thread.stop", { threadId }, (reply) => {
-          const unread = reply.type === "thread.stopped" ? (reply.payload.unread ?? []) : [];
-          set(({ stopping, unsent }) => ({
-            stopping: without(stopping, threadId),
-            ...(unread.length ? { unsent: withWords(unsent, threadId, unread) } : {}),
-          }));
+          if (reply.type === "thread.stopped")
+            for (const { messageId, prompt } of reply.payload.cancelled)
+              takeBack(threadId, messageId, prompt);
+          set(({ stopping }) => ({ stopping: without(stopping, threadId) }));
           list();
         });
       },
@@ -1118,14 +1161,19 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const queued = held;
           const replayed = heldStarts();
           held = [];
-          for (const id of waiting.keys()) unrecorded.delete(id);
+          for (const entry of waiting.values()) {
+            const { type, payload } = entry.message;
+            if (type === "thread.send")
+              lost.set(payload.threadId, [...(lost.get(payload.threadId) ?? []), entry]);
+          }
           waiting.clear();
           set({ rollouts: {} });
           keepDecisions(new Set(queued.map(({ message }) => message.id)));
           lose(null, replayed);
           phase.hello();
           list();
-          for (const threadId of Object.keys(get().events)) subscribe(threadId);
+          for (const threadId of new Set([...Object.keys(get().events), ...lost.keys()]))
+            subscribe(threadId);
           for (const entry of queued)
             if (!REDONE_AT_HELLO.has(entry.message.type as Request["type"])) deliver(entry);
           return;
@@ -1133,7 +1181,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         if (reply.type === "error" && reply.payload.code === "host_unavailable") {
           const hasWords = ({ message: { type } }: Held) =>
             type === "thread.start" || type === "thread.send";
-          const unsent = [...waiting.values(), ...held].filter(hasWords);
+          const unsent = [...lost.values(), [...waiting.values()], held].flat().filter(hasWords);
+          lost.clear();
           held = held.filter((entry) => !hasWords(entry));
           waiting.clear();
           for (const { then } of unsent) then?.(reply);
@@ -1169,14 +1218,21 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const known = get().events[threadId] ?? [];
           const after = known.at(-1)?.sequence ?? 0;
           const fresh = events.filter(({ sequence }) => sequence > after);
+          for (const event of fresh)
+            if (event.type === "message.sent") unrecorded.delete(event.messageId);
+            else if (event.type === "message.cancelled" && event.reason === "operator") {
+              const sent = [...known, ...fresh].find(
+                (each) => each.type === "message.sent" && each.messageId === event.messageId,
+              );
+              // A first read also shows what an earlier window took back.
+              const prompt = known.length && sent?.type === "message.sent" && sent.message.prompt;
+              takeBack(threadId, event.messageId, prompt || undefined);
+            }
+          // A subscription's first batch brings its thread up to date.
+          const caughtUp = waiting.get(reply.id)?.then;
+          waiting.delete(reply.id);
+          caughtUp?.(reply);
           if (fresh.length === 0) return;
-          // A thread's journal takes its sends in order, and may have changed their words.
-          for (const { type, at } of fresh)
-            for (const [id, sent] of type === "message.sent" ? unrecorded : [])
-              if (sent.threadId === threadId && sent.at <= at) {
-                unrecorded.delete(id);
-                break;
-              }
           const echo = get().pending[threadId];
           const begun = (type: ThreadWireEvent["type"]) =>
             fresh.some((event) => event.type === type && (!echo || event.sequence > echo.after));

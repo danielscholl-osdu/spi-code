@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
+import { MessageChannel } from "node:worker_threads";
 import { CopilotClient, type SessionEvent } from "@microsoft/copilot-sdk";
 import {
   type Message,
@@ -462,6 +463,80 @@ async function connect(
     output,
   };
 }
+
+describe("a send whose host died, read back from the next host", () => {
+  const channel = () => {
+    const { port1, port2 } = new MessageChannel();
+    const received: Message[] = [];
+    port1.on("message", (reply: Message) => received.push(reply));
+    return {
+      post: (id: string, type: string, payload: unknown) =>
+        port1.postMessage({
+          data: { version: PROTOCOL_VERSION, id, kind: "request", type, payload },
+        }),
+      attach: (host: ThreadRoutes) => attachHostPort(port2, 1, host.routes),
+      answer: (id: string) => received.find((reply) => reply.id === id),
+      close: () => port1.close(),
+    };
+  };
+  const send = "3f0c5a52-7a0e-4a55-9a3a-0b6b8a6d1c11";
+  const sends = (db: DatabaseSync) =>
+    db
+      .prepare("SELECT payload FROM thread_engine_journal")
+      .all()
+      .filter(({ payload }) => String(payload).includes('"message.sent"')).length;
+
+  it.each([
+    ["holds it when that host recorded it", "recorded"],
+    ["does not hold it when that host never took it", "never taken"],
+    ["holds it when it was posted while the next host started", "posted early"],
+    ["says so when the journal cannot be read", "unreadable"],
+  ] as const)("%s", async (_, when) => {
+    const { runtime } = recordedRuntime("s1", "s2");
+    const options = dependencies(runtime);
+    const setup = openThreadHost(options);
+    const threadId = setup.engine.create({ scope: "program" });
+    await setup.stop();
+    const first = new ThreadRoutes(options);
+    hosts.push(first);
+    const [dead, next] = [channel(), channel()];
+    const request = ["thread.send", { threadId, message: { prompt: "Look again." } }] as const;
+    if (when === "recorded") dead.attach(first);
+    (when === "posted early" ? next : dead).post(send, ...request);
+    if (when === "recorded") await vi.waitFor(() => expect(sends(database)).toBe(1));
+
+    // What a dead process leaves is its database as it stood.
+    const left = join(root, "left.sqlite");
+    database.prepare("VACUUM INTO ?").run(left);
+    const db = openStore(left);
+    const second = new ThreadRoutes({ ...options, db, storePath: left });
+    try {
+      second.start();
+      if (when === "unreadable") db.exec("ALTER TABLE thread_engine_journal RENAME TO gone");
+      next.attach(second);
+      next.post("read", "thread.subscribe", { threadId, fromSequence: 1 });
+      const answer = await vi.waitFor(() => {
+        const found = next.answer("read");
+        if (!found) throw new Error("No answer");
+        return found;
+      });
+      if (answer.type !== "thread.events") {
+        expect(when).toBe("unreadable");
+        expect(answer).toMatchObject({ type: "error", payload: { code: "host_failed" } });
+        return;
+      }
+      const held = answer.payload.events.flatMap((event) =>
+        event.type === "message.sent" ? [event.messageId] : [],
+      );
+      expect(held).toEqual(when === "never taken" ? [] : [send]);
+    } finally {
+      await second.stop();
+      db.close();
+      dead.close();
+      next.close();
+    }
+  });
+});
 
 it("counts unopened threads without opening the journal for recovery", async () => {
   const { runtime } = recordedRuntime();
@@ -5157,7 +5232,7 @@ describe("a thread that starts its branch from Asking", () => {
   });
 });
 
-it("steers the running turn after a tool finishes and returns unread messages on Stop", async () => {
+it("steers the running turn after a tool finishes and names the messages a Stop took back", async () => {
   const { runtime, sessions } = recordedRuntime("first");
   const port = await connect(runtime);
   const { threadId } = port;
@@ -5192,13 +5267,17 @@ it("steers the running turn after a tool finishes and returns unread messages on
       model: "gpt-fixture",
     });
   port.dispatch("thread.send", { threadId, message: { prompt: "And search" }, mode: "steer" });
-  await port.waitForEvent(
+  const unread = await port.waitForEvent(
     (event) => event.type === "message.sent" && event.message.prompt === "And search",
   );
+  if (unread.type !== "message.sent") throw new Error("Not a sent message");
   expect(await port.response(port.stop())).toMatchObject({
     type: "thread.stopped",
-    payload: { threadId, unread: ["And search"] },
+    payload: { threadId, cancelled: [{ messageId: unread.messageId, prompt: "And search" }] },
   });
+  expect(port.events().filter(({ type }) => type === "message.cancelled")).toEqual([
+    expect.objectContaining({ messageId: unread.messageId, reason: "operator" }),
+  ]);
   expect(session?.steer).toHaveBeenCalledOnce();
   const events = port.events();
   expect(

@@ -221,6 +221,7 @@ export class ThreadEngine<Tool> {
     return this.journal.since(id, sequence);
   }
 
+  /** The first batch is sent even when empty: it brings the subscriber up to date. */
   subscribe(id: string, sequence: number, transport: ThreadTransport): () => void {
     this.assertOpen();
     this.get(id);
@@ -229,6 +230,7 @@ export class ThreadEngine<Tool> {
     this.subscriptions.set(id, listeners);
     let cursor = sequence;
     let scheduled = false;
+    let caughtUp = false;
     const unsubscribe = () => {
       listeners.delete(subscription);
       if (!listeners.size && this.subscriptions.get(id) === listeners)
@@ -242,12 +244,13 @@ export class ThreadEngine<Tool> {
         if (!listeners.has(subscription)) return;
         try {
           const events = this.journal.since(id, cursor);
-          const last = events.at(-1);
-          if (!last) return;
-          cursor = last.sequence;
+          if (events.length === 0 && caughtUp) return;
+          caughtUp = true;
+          cursor = events.at(-1)?.sequence ?? cursor;
           transport.send(events);
         } catch {
           unsubscribe();
+          transport.failed?.();
         }
       });
     };
@@ -280,6 +283,7 @@ export class ThreadEngine<Tool> {
     message: ThreadMessage,
     recorded?: () => void,
     mode: DeliveryMode = "next",
+    messageId: string = randomUUID(),
   ): Promise<TurnOutcome> {
     this.assertOpen();
     const timeline = this.get(id);
@@ -288,7 +292,6 @@ export class ThreadEngine<Tool> {
     if (timeline.active && !this.running.has(id))
       throw new Error("Thread requires journal recovery");
     this.refuseReopen(timeline);
-    const messageId = randomUUID();
     const input = structuredClone(message);
     const { text } = this.redactor;
     const { prompt, attachments, model, reasoningEffort } = input;
@@ -356,10 +359,10 @@ export class ThreadEngine<Tool> {
   }
 
   /** Takes back every message no turn has read, oldest first. */
-  cancelQueued(id: string): ThreadMessage[] {
+  cancelQueued(id: string): { messageId: string; prompt: string }[] {
     this.get(id);
-    return [...(this.queues.get(id) ?? [])].flatMap(({ id: messageId, message }) =>
-      this.cancelMessage(id, messageId) ? [message] : [],
+    return [...(this.queues.get(id) ?? [])].flatMap(({ id: messageId, message: { prompt } }) =>
+      this.cancelMessage(id, messageId) ? [{ messageId, prompt }] : [],
     );
   }
 

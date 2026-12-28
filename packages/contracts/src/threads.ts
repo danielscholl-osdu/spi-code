@@ -549,8 +549,10 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope(
     "thread.stopped",
     "response",
-    /** The operator's messages that Copilot had not read, cancelled with the turn. */
-    threadId.extend({ unread: z.array(z.string()).optional() }).strict(),
+    /** The operator's messages that Copilot had not read, oldest first, cancelled with the turn. */
+    threadId
+      .extend({ cancelled: z.array(z.strictObject({ messageId: id, prompt: z.string() })) })
+      .strict(),
   ),
   envelope("thread.settle", "request", threadId.strict()),
   envelope("thread.settled", "response", threadId.strict()),

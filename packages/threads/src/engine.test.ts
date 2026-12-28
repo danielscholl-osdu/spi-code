@@ -16,6 +16,7 @@ import type {
   WorkspacePreparation,
 } from "./index.js";
 import { accessModeOf, ThreadEngine } from "./index.js";
+import { ThreadJournal } from "./journal.js";
 
 function harness(
   database = new DatabaseSync(":memory:"),
@@ -1045,6 +1046,31 @@ it("subscribes after a sequence and delivers only that thread's later events acr
   database.close();
 });
 
+it("tells a subscriber with nothing to read that it is up to date, once", async () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const batches: ThreadEvent[][] = [];
+  engine.subscribe(id, 1, { send: (events) => batches.push([...events]) });
+  await Promise.resolve();
+  expect(batches).toEqual([[]]);
+  engine.rename(id, "Partition");
+  await Promise.resolve();
+  expect(batches.map((batch) => batch.length)).toEqual([0, 1]);
+  database.close();
+});
+
+it("tells a subscriber once when its thread cannot be read", async () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const [send, failed] = [vi.fn(), vi.fn()];
+  database.exec("ALTER TABLE thread_engine_journal RENAME TO gone");
+  engine.subscribe(id, 1, { send, failed });
+  await Promise.resolve();
+  expect(send).not.toHaveBeenCalled();
+  expect(failed).toHaveBeenCalledTimes(1);
+  database.close();
+});
+
 it("stores manual settlement and a hand-unsettled hold, and refuses both running states", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-01T10:00:00Z"));
@@ -1764,7 +1790,16 @@ it("takes back only a message no turn has read", async () => {
   await expect(held).resolves.toBe("cancelled");
   void engine.send(id, { prompt: "One" });
   void engine.send(id, { prompt: "Two" });
-  expect(engine.cancelQueued(id).map(({ prompt }) => prompt)).toEqual(["One", "Two"]);
+  // What it took back is known without reading the journal.
+  const since = vi.spyOn(ThreadJournal.prototype, "since").mockImplementation(() => {
+    throw new Error("Invalid thread journal row");
+  });
+  const [one, two] = engine.read(id).messages.slice(-2);
+  expect(engine.cancelQueued(id)).toEqual([
+    { messageId: one?.id, prompt: "One" },
+    { messageId: two?.id, prompt: "Two" },
+  ]);
+  since.mockRestore();
   finish();
   await Promise.all([first, taken]);
   expect(engine.isRunning(id)).toBe(false);
