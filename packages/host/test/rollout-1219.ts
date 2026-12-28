@@ -15,6 +15,7 @@ import {
   buildModel,
   createContext,
   type Exec,
+  emptyCache,
   emptyFacts,
   type Facts,
   type FleetFacts,
@@ -23,12 +24,15 @@ import {
   type GithubFacts,
   type LifecycleRun,
   placesOf,
+  pollInflight,
   projectTemplateMerges,
   type RunFact,
+  readRolloutScope,
   SWEEP_MS,
   type SweepReads,
   TEMPLATE_REPO,
   type TemplateFacts,
+  unreadRolloutScope,
 } from "@spi-code/core";
 import { ThreadEngine } from "@spi-code/threads";
 import { expect } from "vitest";
@@ -39,6 +43,7 @@ import { PhaseRunner } from "../src/cards/phase-runner.js";
 import { type PhaseDraft, PhaseStore, phaseBlocksSettlement } from "../src/cards/phase-store.js";
 import { CardStore } from "../src/cards/store.js";
 import { openStore } from "../src/store/open.js";
+import { sweepEvidence } from "../src/sweep/evidence.js";
 import type { SavedSweep } from "../src/threads/context/sweep.js";
 import { endedRefusal, phaseWords } from "../src/threads/phase-words.js";
 import { projectRolloutBoards } from "../src/threads/rollout-board.js";
@@ -268,6 +273,22 @@ export function recordMerge(f: Fixture, repo: string, sha: string, mergedAt = ca
   };
 }
 
+const recordedRun = (repo: string, sha: string, status: string, conclusion?: string): RunFact => ({
+  id: 123,
+  name: "Build",
+  path: ".github/workflows/build.yml",
+  event: "push",
+  status,
+  ...(conclusion ? { conclusion } : {}),
+  createdAt: captured.sweptAt,
+  updatedAt: captured.sweptAt,
+  branch: "main",
+  sha,
+  title: "Template merge",
+  attempt: 1,
+  url: `https://github.com/${repo}/actions/runs/123`,
+});
+
 export function recordMain(
   f: Fixture,
   repo: string,
@@ -275,21 +296,7 @@ export function recordMain(
   status: string,
   conclusion?: string,
 ) {
-  const run: RunFact = {
-    id: 123,
-    name: "Build",
-    path: ".github/workflows/build.yml",
-    event: "push",
-    status,
-    ...(conclusion ? { conclusion } : {}),
-    createdAt: captured.sweptAt,
-    updatedAt: captured.sweptAt,
-    branch: "main",
-    sha,
-    title: "Template merge",
-    attempt: 1,
-    url: `https://github.com/${repo}/actions/runs/123`,
-  };
+  const run = recordedRun(repo, sha, status, conclusion);
   f.facts.runs = {
     at: captured.sweptAt,
     data: { ...f.facts.runs.data, [repo]: { main: [run], template: [], cascade: [], sync: [] } },
@@ -371,17 +378,14 @@ export function noMainRun(f: Fixture, repo: string) {
   ];
 }
 
-/** Main's run lists for a fork, read by the sweep's own reader from this answer of GitHub's. */
-export async function readMain(
-  f: Fixture,
-  repo: string,
-  shown: { sha: string; minutesAgo: number; conclusion: string }[],
-  total: number,
-) {
-  const runs = shown.map(({ sha, minutesAgo, conclusion }, i) => {
+type ShownRun = { sha: string; minutesAgo: number; conclusion: string };
+
+/** GitHub's answer for a fork's run lists: these runs on main, `total` in all, and none of any other workflow. */
+function runsExec(repo: string, shown: ShownRun[], total: number, polled?: string): Exec {
+  const raw = ({ sha, minutesAgo, conclusion }: ShownRun, id: number) => {
     const at = new Date(+readAt - minutesAgo * 60_000).toISOString();
     return {
-      id: 900 + i,
+      id,
       name: "Validation",
       path: ".github/workflows/validate.yml",
       event: "push",
@@ -392,24 +396,116 @@ export async function readMain(
       head_branch: "main",
       head_sha: sha,
       display_title: "Push",
-      html_url: `https://github.com/${repo}/actions/runs/${900 + i}`,
+      html_url: `https://github.com/${repo}/actions/runs/${id}`,
       run_attempt: 1,
+      ...(polled ? { workflow_id: 7, run_started_at: at, pull_request: null } : {}),
     };
-  });
-  const exec: Exec = {
+  };
+  const runs = shown.map((run, i) => raw(run, 900 + i));
+  return {
     runText: readsNothing.runText,
     runJSON: async <T>(_tool: string, args: string[]) => ({
       ok: true as const,
-      data: (args[1]?.includes("validate.yml") ? { total, runs } : { total: 0, runs: [] }) as T,
+      data: (args[1]?.includes(polled ?? "validate.yml")
+        ? { total, runs }
+        : { total: 0, runs: [] }) as T,
     }),
   };
-  const fork = createContext({
-    fleet: fleetOf([{ id: repo, repo, upstream: "" }]),
-    clock: { now: () => now },
-  });
-  const { data, reads } = await readForkRuns(new Gh(exec), fork);
+}
+
+/** A read of one fork at `minutesAgo`, which leaves every other fork's records as they were. */
+function readOf(f: Fixture, repo: string, exec: Exec, minutesAgo = 1) {
+  const at = new Date(+readAt - minutesAgo * 60_000);
+  const fleet = fleetOf([{ id: repo, repo, upstream: "" }]);
+  const ctx = createContext({ fleet, clock: { now: () => at } });
+  const { facts, reads } = f;
+  return { ctx, exec, clock: ctx.clock, force: false, facts, reads, cache: emptyCache() };
+}
+
+/** Main's run lists for a fork, read by the sweep's own reader from this answer of GitHub's. */
+export async function readMain(
+  f: Fixture,
+  repo: string,
+  shown: ShownRun[],
+  total: number,
+  minutesAgo = 1,
+) {
+  const { ctx, exec } = readOf(f, repo, runsExec(repo, shown, total), minutesAgo);
+  const { data, reads } = await readForkRuns(new Gh(exec), ctx);
   f.facts.runs = { ...f.facts.runs, data: { ...f.facts.runs.data, ...data } };
   f.reads.runs = [...(f.reads.runs ?? []).filter(({ source }) => source !== repo), ...reads];
+}
+
+/** The runs and the one-minute read both put off by the budget since, as the host records it. */
+export function putOffRuns(f: Fixture) {
+  const input = { ...readOf(f, catalog, readsNothing, 2), ctx: readContext };
+  unreadRolloutScope(input, "insufficient budget");
+  input.cache.budget.deferred.push({ area: "runs", reason: "insufficient budget" });
+  f.reads.runs = [...(sweepEvidence(input, SWEEP_MS, now).reads.runs ?? [])];
+  // Without a schedule, the gate for the scheduled sync cannot be what holds a send.
+  for (const { repo } of context.fleet.forks)
+    if (repo !== catalog) required(f.github.repos[repo]).syncCrons = [];
+}
+
+/** The one-minute rollout read of one merged fork, by its own reader. */
+export async function readScope(f: Fixture, repo: string, shown: ShownRun[], total: number) {
+  const { head, marker, url } = required(f.github.repos[repo]);
+  const [merge] = required(f.github.lists?.[repo]?.pastPrs.data).rows;
+  const past = required(merge);
+  const template = required(f.github.repos[TEMPLATE_REPO]?.head).sha;
+  const answer = (query: string) =>
+    query.includes("template: repository")
+      ? { template: { nameWithOwner: TEMPLATE_REPO, main: { target: { oid: template } } } }
+      : {
+          fork: {
+            nameWithOwner: repo,
+            url,
+            main: { target: { oid: head?.sha, committedDate: head?.at } },
+            marker: { text: marker },
+            pullRequests: { totalCount: 0, nodes: [] },
+            pastPrs: {
+              nodes: [
+                {
+                  number: past.number,
+                  title: past.title,
+                  url: past.url,
+                  headRefName: past.head,
+                  baseRefName: past.base,
+                  createdAt: past.createdAt,
+                  updatedAt: past.mergedAt,
+                  mergedAt: past.mergedAt,
+                  closedAt: past.mergedAt,
+                  mergeCommit: {
+                    oid: past.mergeSha,
+                    file: { object: { text: past.templateCommit } },
+                  },
+                },
+              ],
+            },
+          },
+        };
+  const exec: Exec = {
+    ...runsExec(repo, shown, total),
+    runText: async (_tool, args) => ({
+      ok: true as const,
+      stderr: "",
+      data: JSON.stringify({
+        data: {
+          ...answer(args.find((arg) => arg.startsWith("query=")) ?? ""),
+          spicodeBudget: { cost: 1, remaining: 500, resetAt: "2026-12-19T16:00:00Z" },
+        },
+      }),
+    }),
+  };
+  return readRolloutScope(readOf(f, repo, exec, 0.5));
+}
+
+/** A poll that reads a fork's Sync Template end green, on this commit. */
+export async function pollTemplate(f: Fixture, repo: string, sha: string) {
+  const runs = required(f.facts.runs.data?.[repo]);
+  const exec = runsExec(repo, [{ sha, minutesAgo: 20, conclusion: "success" }], 1, "sync-template");
+  runs.template = [recordedRun(repo, sha, "in_progress")];
+  expect(await pollInflight(readOf(f, repo, exec, 0.5))).toMatchObject({ settled: true });
 }
 
 /**

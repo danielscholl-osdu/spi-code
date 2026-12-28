@@ -108,13 +108,14 @@ export function withAlertSources(
 export function proveTemplateFacts(facts: Facts): {
   github: ReadRecord[];
   template: ReadRecord[];
+  runs: ReadRecord[];
 } {
   const template = facts.template.data;
   if (!template) throw new Error("fixture has template facts");
   template.proofs = {};
   const github: ReadRecord[] = [];
   const templateReads: ReadRecord[] = [];
-  const read = (source: "github" | "template" | typeof TEMPLATE_REPO, object: string) => ({
+  const read = (source: string, object: string) => ({
     source,
     object,
     observedAt: FIXTURE_NOW.toISOString(),
@@ -185,7 +186,8 @@ export function proveTemplateFacts(facts: Facts): {
       );
     }
   }
-  return { github, template: templateReads };
+  const runs = Object.keys(facts.github.data?.repos ?? {}).map((repo) => read(repo, "fork-runs"));
+  return { github, template: templateReads, runs };
 }
 
 export const NEW_HEAD = "c0de000000000000000000000000000000000130";

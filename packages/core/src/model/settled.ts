@@ -139,6 +139,11 @@ export function pastHistory(
   };
 }
 
+/**
+ * The one decision that a fork's merge settled, for the board, the Template tab, the phases and spi_template. It needs
+ * a template merge into main (`latestTemplateMerge`), main's runs read whole and lately (`mainRunsRead`), and a green
+ * run or a path-filter proof of that merge's own commit. A proof is of a fixed commit, so it has no age; the runs do.
+ */
 export function settleMerge(input: {
   merge: CampaignMerge;
   runs: ForkRuns | undefined;

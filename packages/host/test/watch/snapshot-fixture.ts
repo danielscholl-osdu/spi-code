@@ -435,7 +435,17 @@ export function unverifiedForkInput(): WatchInput {
         : {};
   }
   withWholeLists(input.facts);
-  return input;
+  const observedAt = input.context.clock.now().toISOString();
+  const runReads = input.context.fleet.forks.map(({ repo }) => ({
+    source: repo,
+    object: "fork-runs",
+    observedAt,
+    completeness: { kind: "complete" as const },
+  }));
+  return {
+    ...input,
+    reads: { ...input.reads, runs: [...(input.reads.runs ?? []), ...runReads] },
+  };
 }
 
 export const calmSnapshotPath = fileURLToPath(
@@ -627,6 +637,7 @@ function morningInput(adopted: number): WatchInput {
     reads: {
       ...Object.fromEntries(AREAS.map((area) => [area, [read(area, area)]])),
       github: Object.keys(facts.github.data?.repos ?? {}).map((repo) => read("github", repo)),
+      runs: input.context.fleet.forks.map(({ repo }) => read(repo, "fork-runs")),
       upstream: input.context.fleet.forks.map((fork) =>
         read(fork.upstream, "repository/branches/master"),
       ),

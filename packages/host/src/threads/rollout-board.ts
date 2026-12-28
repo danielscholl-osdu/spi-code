@@ -369,7 +369,7 @@ export function projectRolloutBoards({
     sweep &&
     buildModel(
       sweep.facts,
-      readAt ? new Date(readAt) : new Date(now),
+      new Date(now),
       {
         reads: sweep.modelReads ?? sweep.reads,
         pressed: pressedTemplateMerges(cards, readAt ?? sweep.facts.sweep?.at),

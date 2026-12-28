@@ -7,8 +7,10 @@ import {
   evaluateTemplateMerge,
   type JobDetail,
   type PhasePlan,
+  type ReadRecord,
   RecordingExec,
   type RolloutFork,
+  TEMPLATE_REPO,
 } from "@spi-code/core";
 import { createToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
@@ -21,9 +23,12 @@ import {
   merged77e,
   mergedWithoutRun,
   noMainRun,
+  pollTemplate,
+  putOffRuns,
   readAt,
   readContext,
   readMain,
+  readScope,
   required,
   rollout77e,
   rolloutHarness,
@@ -1381,6 +1386,15 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
       evidence.merge = { ...merge, number: 999, sha: other, reads };
     };
     const red = { sha: merged77e["crs-catalog"], minutesAgo: 55, conclusion: "failure" };
+    const aged = async (f: Fixture, minutesAgo: number, then?: "read" | "cut" | "poll") => {
+      await readMain(f, catalog, later(5), 40, minutesAgo);
+      putOffRuns(f);
+      if (then === "poll") await pollTemplate(f, catalog, merged77e["crs-catalog"]);
+      else if (then) {
+        const read = await readScope(f, catalog, later(then === "cut" ? 4 : 5), 40);
+        expect(read).toEqual({ failed: then === "cut" });
+      }
+    };
 
     it.each<[string, boolean, (f: Fixture) => Promise<void> | void]>([
       ["its proof and a whole run list", true, () => {}],
@@ -1413,6 +1427,37 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
           );
         },
       ],
+      ["a whole run list 16 minutes old, its next reads put off", false, (f) => aged(f, 16)],
+      ["the same list read again by the one-minute read", true, (f) => aged(f, 16, "read")],
+      [
+        "the same list when the one-minute read gets four of the five runs",
+        false,
+        (f) => aged(f, 16, "cut"),
+      ],
+      ["the same list with only Sync Template polled since", false, (f) => aged(f, 16, "poll")],
+      [
+        "a list ten and a half minutes old, fresh when the sweep ended",
+        false,
+        (f) => aged(f, 10.5),
+      ],
+      ["a list nine minutes old, its next reads put off", true, (f) => aged(f, 9)],
+      ...(
+        [
+          ["no read dates", () => []],
+          ["only inferred", (read) => [{ ...read, inferred: true }]],
+          ["not read, with nothing kept", (read) => [{ ...read, failure: "HTTP 502" }]],
+          ["kept from an earlier read", (read) => [{ ...read, retainedFrom: read.observedAt }]],
+        ] satisfies [string, (read: ReadRecord) => ReadRecord[]][]
+      ).map(([name, record]): [string, boolean, (f: Fixture) => void] => [
+        `a run list ${name}`,
+        false,
+        (f) => {
+          putOffRuns(f);
+          f.reads.runs = (f.reads.runs ?? []).flatMap((read) =>
+            read.source === catalog ? record(read) : [read],
+          );
+        },
+      ]),
     ])("%s: done is %s", async (_name, done, change) => {
       for (const newer of [false, true]) {
         const f = rollout77e();
@@ -1450,6 +1495,46 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
         }
       }
     });
+
+    it.each([6, 8, 40])(
+      "merges %i days old, past the end of a full run list, stay done on a proof as old",
+      async (days) => {
+        for (const newer of [false, true]) {
+          const f = rollout77e();
+          approve(f, "legal");
+          for (const { repo } of context.fleet.forks)
+            if (!f.facts.runs.data?.[repo]) noMainRun(f, repo);
+          const began = new Date(minutes((days + 1) * 1_440)).toISOString();
+          required(f.github.repos[TEMPLATE_REPO]?.head).at = began;
+          for (const { changes } of Object.values(f.template.compares))
+            for (const change of changes) change.at = began;
+          for (const service of ["partition", "entitlements", "crs-catalog", "crs-conversion"]) {
+            mergedWithoutRun(f, service, days * 1_440);
+            await readMain(f, `Azure/osdu-spi-${service}`, later(5), 40);
+          }
+          f.reads.template = f.reads.template.map((read) =>
+            read.object.startsWith("borrow:")
+              ? { ...read, observedAt: new Date(minutes(days * 1_440 - 5)).toISOString() }
+              : read,
+          );
+          const h = rolloutHarness(f);
+          try {
+            const phaseId = h.startMerge();
+            if (newer) {
+              const files = [".github/template-workflows/build.yml"];
+              const sha = templateMoved(f, files, new Date(minutes(3)).toISOString());
+              const input = { threadId: h.threadId, phaseId, confirmation: "" as const };
+              h.store.operate("finish-first", input, "You", [], sha);
+            }
+            expect(h.board().onTarget).toBe(4);
+            expect(h.view().count).toMatchObject({ green: 4, noRun: 4 });
+            expect(h.sends(phaseId)).toEqual(["legal"]);
+          } finally {
+            await h.close();
+          }
+        }
+      },
+    );
 
     it.each<[string, (f: Fixture) => void]>([
       [

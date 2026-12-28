@@ -15,7 +15,7 @@ import { type LaneLoad, laneLoad } from "./lanes.js";
 import { buildLine, type LineModel, upstreamStation } from "./lines.js";
 import { withoutNoise } from "./noise.js";
 import { buildQueue, type Queue } from "./queue.js";
-import { inFlightReadFresh, openListRead } from "./read-freshness.js";
+import { inFlightReadFresh, mainRunsRead, openListRead } from "./read-freshness.js";
 import { buildRadar, predictAll, type RadarModel } from "./radar.js";
 import { predictNextSync } from "./next-sync.js";
 import { buildRepos, type ReposModel } from "./repos.js";
@@ -283,6 +283,9 @@ export function buildModel(
     ),
     runsRead: Object.fromEntries(
       forks.map(({ repo }) => [repo, inFlightReadFresh("runs", repo, facts, opts.reads)]),
+    ),
+    mainRead: Object.fromEntries(
+      forks.map(({ repo }) => [repo, mainRunsRead(repo, facts, now, opts.reads)]),
     ),
     repairs: Object.fromEntries(forks.map(({ repo }) => [repo, {
       head: repos[repo]?.head?.sha,

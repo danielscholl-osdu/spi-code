@@ -457,6 +457,8 @@ export function buildRollout(input: {
   // Each fork's three borrow facts by repository, and what proves its main runs and release were read.
   borrows?: Record<string, ForkBorrow>;
   runsRead?: Record<string, boolean>;
+  // Whether each fork's main runs were read lately enough to settle a merge.
+  mainRead?: Record<string, boolean>;
   repairs?: Record<string, { head: string | undefined; read: boolean }>;
   // Whether each fork's past PRs came from a read that finished and returned every node.
   historyRead?: Record<string, boolean>;
@@ -516,7 +518,7 @@ export function buildRollout(input: {
       ? settleMerge({
           merge: campaign,
           runs: forkRuns,
-          runsRead: input.runsRead?.[row.repo] ?? forkRuns !== undefined,
+          runsRead: input.mainRead?.[row.repo] ?? forkRuns !== undefined,
           borrow,
           ...(repair ? { repair: { ...repair, marker: row.marker } } : {}),
           now,

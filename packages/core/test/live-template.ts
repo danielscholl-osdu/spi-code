@@ -286,6 +286,22 @@ export function githubEvidence(facts: Facts) {
   }));
 }
 
+/** The record a sweep writes for each fork's run lists, unless `own` already holds that fork's. */
+export function runsEvidence(own: readonly ReadRecord[] = [], at = LIVE_NOW): ReadRecord[] {
+  const held = new Set(own.map(({ source, object }) => `${source}:${object}`));
+  return [
+    ...liveServices
+      .filter(({ repo }) => !held.has(`${repo}:fork-runs`))
+      .map(({ repo }) => ({
+        source: repo,
+        object: "fork-runs",
+        observedAt: at.toISOString(),
+        completeness: { kind: "complete" as const },
+      })),
+    ...own,
+  ];
+}
+
 export function templateEvidence(facts: Facts) {
   const head = required(facts.github.data?.repos[TEMPLATE_REPO]?.head).sha;
   return [
@@ -430,7 +446,7 @@ export async function collectedLiveModel(
   const evidence = {
     github: options.github ?? githubEvidence(facts),
     template: reads,
-    ...(options.runs ? { runs: options.runs } : {}),
+    runs: runsEvidence(options.runs, at),
     ...(options.details ? { details: options.details } : {}),
   };
   return {

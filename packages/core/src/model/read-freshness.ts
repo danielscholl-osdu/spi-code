@@ -20,6 +20,22 @@ export function inFlightReadFresh(
   );
 }
 
+/**
+ * Whether a fork's main runs were read lately enough to call its merge settled: the last sweep to read them did not
+ * fail, and that read or a later one-minute rollout read, which writes no record when it works, is recent at `now`.
+ */
+export function mainRunsRead(
+  repo: string, facts: Pick<Facts, "runs" | "github" | "rolloutRead">, now: Date, reads?: SweepReads,
+): boolean {
+  if (!inFlightReadFresh("runs", repo, facts, reads)) return false;
+  if (!reads) return true;
+  const own = reads.runs?.filter((read) => read.source === repo && read.object === "fork-runs") ?? [];
+  const at = [...own.map((read) => read.observedAt), facts.rolloutRead?.forks[repo]?.readAt ?? ""]
+    .map((time) => Date.parse(time)).filter(Number.isFinite);
+  return own.every((read) => !read.inferred && read.retainedFrom === undefined) &&
+    now.getTime() - Math.max(...at) <= 2 * SWEEP_MS;
+}
+
 /** How a repository's open list was read: whole, cut short, not read, or kept from an earlier read. */
 export type ListRead =
   | { kind: "complete" }

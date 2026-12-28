@@ -2352,6 +2352,17 @@ describe("a stopped rollout recovers forward", () => {
       });
       expect(services(next.rollout.mergeNext)).toEqual(services(after.rollout.mergeNext));
     }
+
+    const late = await resweep(
+      { facts: after.facts, reads: after.reads, cache: emptyCache() },
+      { at: new Date(NOW.getTime() + 16 * 60_000), rollout },
+    );
+    expect(late.rollout.forks.filter(({ stage }) => stage === "Current")).toEqual([]);
+    expect(late.rollout.forks.find(({ service }) => service === "file")).toMatchObject({
+      stage: "Verify",
+      settle: { state: "held", reason: "main runs not read" },
+    });
+    expect(late.rollout.mergeNext).toEqual([]);
   });
 
   test("a later main repair does not clear a stop on a different main run", async () => {
