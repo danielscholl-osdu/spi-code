@@ -1510,9 +1510,17 @@ it.each([true, false])(
     openRunStore(path).close();
     const db = new DatabaseSync(path);
     let instance: SweepService | undefined;
+    let started: (run: Promise<boolean>) => void = () => {};
+    let corrected: (run: Promise<boolean>) => void = () => {};
+    const first = new Promise<boolean>((resolve) => {
+      started = resolve;
+    });
+    const second = new Promise<boolean>((resolve) => {
+      corrected = resolve;
+    });
     const { service, answerGlab, answerSeat } = heldReads({
       createSweep: () => {
-        instance = new SweepService({
+        const sweeps = new SweepService({
           db,
           fleet: "test",
           appData: directory,
@@ -1526,20 +1534,33 @@ it.each([true, false])(
           createSweeper: (options) =>
             new Sweeper({ ...options, areas: [], cacheSchema, emptyCache }),
         });
-        return instance;
+        instance = sweeps;
+        return {
+          start: () => {
+            const run = sweeps.start();
+            started(run);
+            return run;
+          },
+          sweep: () => {
+            const run = sweeps.sweep();
+            corrected(run);
+            return run;
+          },
+          stop: () => sweeps.stop(),
+        };
       },
     });
     try {
-      await vi.waitFor(() =>
-        expect(instance?.latest()?.briefing.doctor).toEqual({
-          state: "partial",
-          problems: [GLAB_UNREAD_REASON],
-        }),
-      );
+      expect(await first).toBe(true);
+      expect(instance?.latest()?.briefing.doctor).toEqual({
+        state: "partial",
+        problems: [GLAB_UNREAD_REASON],
+      });
       const cursor = instance?.latest()?.cursor ?? 0;
       answerGlab(signedIn);
       // The seat is still unread, so the correction waited for glab alone.
-      await vi.waitFor(() => expect(instance?.latest()?.cursor).toBe(cursor + 1));
+      expect(await second).toBe(true);
+      expect(instance?.latest()?.cursor).toBe(cursor + 1);
       expect(instance?.latest()?.briefing.doctor).toEqual(
         signedIn
           ? { state: "clear", problems: [] }

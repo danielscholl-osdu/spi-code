@@ -405,7 +405,12 @@ export function useMergeFixture({ spawnReads = false } = {}) {
       await world.dispose?.();
     } finally {
       world.dispose = undefined;
-      await rm(world.directory, { recursive: true, force: true });
+      await rm(world.directory, {
+        recursive: true,
+        force: true,
+        maxRetries: 20,
+        retryDelay: 250,
+      });
     }
     // The host turns a failed read into "not read", so a bad call may change nothing else here.
     expect(world.faults).toEqual([]);

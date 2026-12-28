@@ -365,7 +365,7 @@ function offerCard(
 afterEach(async () => {
   await dispose?.();
   dispose = undefined;
-  await rm(directory, { force: true, recursive: true });
+  await rm(directory, { force: true, recursive: true, maxRetries: 20, retryDelay: 250 });
 });
 
 const bindingCases: Array<[string, () => void, string | RegExp]> = [
@@ -1152,7 +1152,7 @@ it.each(["approved", "intent", "executing", "sent", "receipt", "closed"])(
         child.kill("SIGKILL");
       }
       await exit;
-      killSent(`${configFile}.sent`);
+      await killSent(`${configFile}.sent`);
     }
     const { cards } = open();
     const expected = ["sent", "receipt", "closed"].includes(step) ? 1 : 0;

@@ -887,7 +887,7 @@ it.each([
   } finally {
     child.kill("SIGKILL");
     await ended;
-    killSent(sentFile);
+    await killSent(sentFile);
   }
   if (point === "receipt") setMerged();
   const { host } = open();
