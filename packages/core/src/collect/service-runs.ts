@@ -8,16 +8,15 @@ import type { RunFact } from "../facts.js";
 import { ForgeError, type Gh } from "../forge.js";
 import { workflowRunFailed } from "../model/workflow-failure.js";
 import {
-  attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, RECENT_LIMIT as LIMIT, runOrder, serviceRun,
+  attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, ONLY_PR, RECENT_LIMIT as LIMIT, runOrder, serviceRun,
   type ServiceRun, type ServiceRunsFact, serviceWorkflow, unfinishedRun, WINDOW_MS, workflowGroups, type WorkflowHistory,
-  workflowPath,
 } from "../service-runs.js";
 import { errorText, pool } from "../util.js";
 import { jobsKey, type LifecycleState, readRunJobs, settledJobReads } from "./lifecycle.js";
 
 const WORKFLOW_LIMIT = 30;
 const REFRESH_MS = 6 * 60 * 60 * 1000;
-const RUN_FIELDS = '{id, workflowId: .workflow_id, name, path, branch: .head_branch, attempt: .run_attempt, status, conclusion, createdAt: .created_at, startedAt: .run_started_at, updatedAt: .updated_at, url: .html_url, event, prNumber: (if (.pull_requests | length) == 1 then .pull_requests[0].number else null end), revision: .head_sha, title: .display_title}';
+const RUN_FIELDS = `{id, workflowId: .workflow_id, name, path, branch: .head_branch, attempt: .run_attempt, status, conclusion, createdAt: .created_at, startedAt: .run_started_at, updatedAt: .updated_at, url: .html_url, event, prNumber: ${ONLY_PR}, revision: .head_sha, title: .display_title}`;
 const PAGE_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS}]}`;
 const LIST_JQ = '{total: .total_count, workflows: [.workflows[] | {id, name, path, state}]}';
 const listSchema = z.object({
@@ -140,15 +139,16 @@ export function decideWorkflow(
 }
 
 /** The history with one attempt as a later poll read it; every other attempt and read time stays. */
-export function withAttempt(fact: ServiceRunsFact, { sha, ...read }: RunFact): ServiceRunsFact {
+export function withAttempt(fact: ServiceRunsFact, { sha, polled, ...read }: RunFact): ServiceRunsFact {
   const { history } = fact;
-  const known = history?.runs.find((run) => run.id === read.id && run.attempt === read.attempt);
-  const state = history?.workflows?.find(({ id, path }) =>
-    known ? id === known.workflowId : workflowPath(path) === workflowPath(read.path));
-  const workflowId = known?.workflowId ?? state?.id;
+  const parsed = observedRun.safeParse({ ...read, ...polled, revision: sha });
   const aged = Date.parse(read.createdAt) < Date.parse(fact.read.observedAt) - WINDOW_MS;
-  if (!history || !workflowId || aged || (known && finished(known))) return fact;
-  const run: ServiceRun = { ...known, ...read, workflowId, revision: sha };
+  if (!history || !parsed.success || aged) return fact;
+  const run: ServiceRun = parsed.data;
+  const { workflowId } = run;
+  const known = history.runs.find((own) => attemptKey(own) === attemptKey(run));
+  if (known && finished(known)) return fact;
+  const state = history.workflows?.find(({ id }) => id === workflowId);
   const runs = known ? history.runs.map((own) => (own === known ? run : own)) : [...history.runs, run];
   // Only the standing result and this attempt may pass: the poll read no other attempt.
   const passable = { total: 0, runs: [...(state?.result ? [state.result] : []), run] };
@@ -158,7 +158,7 @@ export function withAttempt(fact: ServiceRunsFact, { sha, ...read }: RunFact): S
     ...history, runs,
     failures: next?.result === run ? [
       ...history.failures.filter((failure) => failure.run.workflowId !== workflowId),
-      ...(workflowRunFailed(run) ? [{ run }] : []),
+      ...(workflowRunFailed(run) ? [{ run: { ...run, path: run.path ?? state?.path } }] : []),
     ] : history.failures,
     ...(history.workflows && next ? { workflows: history.workflows.map((own) => (own === state ? next : own)) } : {}),
   } };

@@ -8,11 +8,14 @@ import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import type { ForkRuns, OutsidePr, RunFact, WaitingRun } from "../facts.js";
 import { runFact } from "../facts-schema.js";
 import type { Gh } from "../forge.js";
+import { ONLY_PR } from "../service-runs.js";
 import { errorText, pool } from "../util.js";
 
 const RUN_FIELDS =
   "{id, name, path, event, status, conclusion, created_at, updated_at, head_branch, head_sha, display_title, html_url, run_attempt}";
-const RUN_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS}]}`;
+const pageJq = (fields: string) => `{total: .total_count, runs: [.workflow_runs[] | ${fields}]}`;
+const RUN_JQ = pageJq(RUN_FIELDS);
+const POLL_JQ = pageJq(`${RUN_FIELDS} + {workflow_id, run_started_at, pull_request: ${ONLY_PR}}`);
 
 export interface RawRun {
   id: number;
@@ -28,6 +31,9 @@ export interface RawRun {
   display_title: string;
   html_url: string;
   run_attempt: number;
+  workflow_id?: number;
+  run_started_at?: string | null;
+  pull_request?: number | null;
 }
 
 const mainPage = z.object({
@@ -55,6 +61,9 @@ export function toRun(r: RawRun): RunFact {
     conclusion: r.conclusion ?? undefined, createdAt: r.created_at, updatedAt: r.updated_at,
     branch: r.head_branch ?? undefined, sha: r.head_sha, title: r.display_title,
     url: r.html_url, attempt: r.run_attempt,
+    ...(r.workflow_id === undefined ? {} : { polled: {
+      workflowId: r.workflow_id, startedAt: r.run_started_at ?? undefined, prNumber: r.pull_request ?? undefined,
+    } }),
   };
 }
 
@@ -86,14 +95,14 @@ function combine(parts: readonly ReadCompleteness[]): ReadCompleteness {
 
 // A recency window is complete when the API returned all it was asked for; a paged
 // read (`window` undefined) is complete only when every run was read.
-async function runs(gh: Gh, path: string, window?: number, strictMain = false) {
+async function runs(gh: Gh, path: string, window?: number, strictMain = false, jq = RUN_JQ) {
   const byId = new Map<number, RunFact>();
   let total = 0;
   let wanted = 0;
   for (let page = 1; ; page++) {
     const raw = await gh.rest<{ total: number; runs: RawRun[] }>(
       `${path}${page === 1 ? "" : `&page=${page}`}`,
-      RUN_JQ,
+      jq,
     );
     const result = strictMain ? mainPage.parse(raw) : raw;
     if (strictMain && result.runs.length > Math.min(window ?? result.total, result.total)) {
@@ -202,7 +211,7 @@ export async function readTemplateRuns(
     const result = await runs(
       gh,
       `repos/${repo}/actions/workflows/${SYNC_TEMPLATE_WORKFLOW}/runs?per_page=5`,
-      5,
+      5, false, POLL_JQ,
     );
     return { data: result.data, reads: [{ ...read, completeness: result.completeness }] };
   } catch (error) {

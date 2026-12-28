@@ -205,6 +205,9 @@ export const runFact = z.object({
   title: z.string(),
   url: z.string(),
   attempt: z.number(),
+  polled: z.object({
+    workflowId: z.number(), startedAt: z.string().optional(), prNumber: z.number().optional(),
+  }).optional(),
 });
 
 const outsidePr = z.object({

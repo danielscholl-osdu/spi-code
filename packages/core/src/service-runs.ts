@@ -7,6 +7,8 @@ import { readRecordSchema } from "./sweep/record.js";
 
 export const RECENT_LIMIT = 60;
 export const WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+/** The jq for a run's pull request, when GitHub names exactly one. */
+export const ONLY_PR = "(if (.pull_requests | length) == 1 then .pull_requests[0].number else null end)";
 const HOUSEKEEPING: ReadonlySet<string> = new Set([
   "Cascade Monitor", "Integration Branch Cleanup", "OpenSSF Scorecard", "Dependabot Validation", "GHCR Retention",
   "Settings Apply", "Adopt Fork", "Copilot Setup Steps",

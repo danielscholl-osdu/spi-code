@@ -1150,16 +1150,21 @@ describe("a running run's step between sweeps", () => {
   type Attempt = {
     id: number;
     status?: string;
-    conclusion?: string;
+    conclusion?: string | undefined;
     attempt?: number;
     ago: number;
+    /** When this attempt started; the first starts when its run is created. */
+    began?: number;
   };
   /** One fork's Sync Template runs, answered to a poll and to every read of a sweep alike. */
   function templates(live: Attempt, before: Attempt[]) {
     const state = { runs: [live, ...before], total: undefined as number | undefined };
     const workflow = { id: 3, name: "Sync Template", path: ".github/workflows/sync-template.yml" };
-    const raw = ({ id, status = "completed", conclusion, attempt = 1, ago }: Attempt) => ({
+    const raw = ({ id, status = "completed", conclusion, attempt = 1, ago, began }: Attempt) => ({
       id,
+      workflow_id: workflow.id,
+      run_started_at: at(began ?? ago),
+      pull_request: null,
       name: workflow.name,
       path: workflow.path,
       event: "workflow_dispatch",
@@ -1185,7 +1190,7 @@ describe("a running run's step between sweeps", () => {
         conclusion: run.conclusion,
         attempt: run.run_attempt,
         createdAt: run.created_at,
-        startedAt: run.created_at,
+        startedAt: run.run_started_at,
         updatedAt: run.updated_at,
         branch: run.head_branch,
         prNumber: null,
@@ -1227,19 +1232,25 @@ describe("a running run's step between sweeps", () => {
   const PASSED = { id: 650, conclusion: "success", ago: 4400 };
   const LIVE = { id: 701, status: "queued", ago: 5 };
 
-  /** Polls one move, then lets a sweep read the same GitHub; both must draw the same window. */
-  async function agrees(github: GitHub, move: () => void, ended: boolean) {
+  /** Polls each move, then lets a sweep read the same GitHub; both must draw the same window. */
+  async function agrees(github: GitHub, move: () => void, ended: boolean, first?: () => void) {
     const { script, service, watch, poll, release } = wired(github);
     await service.start();
     await service.sweep();
     const port = host(watch);
     port.request("view.subscribe", { fromCursor: 0 });
     await settle();
+    if (first) {
+      first();
+      await poll();
+    }
     move();
     script.hold = true;
     await poll();
-    const [swept, polled, ...more] = views(port);
-    expect(more).toEqual([]);
+    const seen = views(port);
+    expect(seen).toHaveLength(first ? 3 : 2);
+    const swept = seen[0];
+    const polled = seen.at(-1);
     expect(polled?.cursor).toBe(swept?.cursor);
     expect(polled?.reads).toEqual(swept?.reads);
     script.hold = false;
@@ -1276,6 +1287,30 @@ describe("a running run's step between sweeps", () => {
       `701#${attempt} ${bar}`,
     ]);
   });
+
+  it.each([
+    { conclusion: "failure", chip: { blocked: 0, other: 1 }, result: "failed" },
+    { conclusion: "success", chip: { blocked: 0, other: 0 }, result: "passed" },
+    { chip: { blocked: 0, other: 0 }, result: "passed" },
+  ])(
+    "orders a rerun of an older run by its own start: %o",
+    async ({ conclusion, chip, result }) => {
+      const { state, github } = templates(LIVE, [FAILED, PASSED]);
+      const passed = { ...LIVE, status: "completed", conclusion: "success" };
+      const rerun = { ...FAILED, attempt: 2, began: 1, conclusion: undefined };
+      const first = () => {
+        state.runs = [passed, { ...rerun, status: conclusion ? "in_progress" : "queued" }, PASSED];
+      };
+      const move = () => {
+        const status = conclusion ? "completed" : "in_progress";
+        state.runs = [passed, { ...rerun, status, conclusion }, PASSED];
+      };
+      const view = await agrees(github, move, !!conclusion, first);
+      expect(view?.runs?.chip).toEqual({ ...chip, atLeast: false });
+      const strip = view?.runs?.sections.flatMap(({ rows }) => rows).find((row) => row.bars);
+      expect(strip?.result).toBe(result);
+    },
+  );
 
   it.each(
     (["refresh", "upgrade", "reset"] as const).flatMap((kind) =>

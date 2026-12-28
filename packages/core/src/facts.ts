@@ -220,6 +220,8 @@ export interface RunFact {
   title: string;
   url: string;
   attempt: number;
+  /** What a poll read besides, to place the attempt in the sweep's run history. */
+  polled?: { workflowId: number; startedAt?: string | undefined; prNumber?: number | undefined };
 }
 
 // An open PR from outside the repository, as a maintainer weighs approving its runs.

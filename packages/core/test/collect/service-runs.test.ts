@@ -1089,12 +1089,16 @@ test("a polled attempt moves alone in the history, by the sweep's own rule", asy
   history.runs.push(other);
   history.failures.push({ run: other, job: "Test" });
   const poll = (edit: Partial<ServiceRun>) => {
-    const { workflowId: _id, revision: _sha, ...own } = { ...live, ...edit };
-    const next = withAttempt(fact, {
-      ...{ path: ".github/workflows/workflow-1.yml", event: "push", title: "", updatedAt: now },
-      ...own,
-      sha: "b".repeat(40),
-    });
+    const whole = {
+      ...live,
+      ...{ path: ".github/workflows/workflow-1.yml", event: "push", title: "Bump", updatedAt: now },
+      ...{ revision: "b".repeat(40), startedAt: now, prNumber: 7 },
+      ...edit,
+    };
+    const { workflowId, startedAt, prNumber, revision: sha, ...own } = whole;
+    const next = withAttempt(fact, { ...own, sha, polled: { workflowId, startedAt, prNumber } });
+    const placed = next.history?.runs.find((r) => r.id === whole.id && r.revision === sha);
+    if (placed) expect(placed).toEqual(whole);
     expect({ ...next, history: undefined }).toEqual({ ...fact, history: undefined });
     for (const { id, attempt } of [red, pass, other]) {
       const at = (from: ServiceRunsFact) =>
@@ -1129,8 +1133,11 @@ test("a polled attempt brings back no pass the sweep did not take", async () => 
   const [state] = fact?.history?.workflows ?? [];
   if (!fact || !state) throw new Error("no history");
   delete state.result;
-  const { workflowId: _id, revision: _sha, ...own } = { ...live, path: state.path };
+  const { workflowId, revision: _sha, ...own } = { ...live, path: state.path };
   const polled = { ...own, event: "push", title: "", updatedAt: now, sha: "b".repeat(40) };
-  const next = withAttempt(fact, { ...polled, status: "completed", conclusion: "cancelled" });
+  const next = withAttempt(fact, {
+    ...polled,
+    ...{ status: "completed", conclusion: "cancelled", polled: { workflowId } },
+  });
   expect(next.history?.workflows?.[0]?.result).toBeUndefined();
 });

@@ -40,14 +40,14 @@ const pr = (number = 343, sha = raw().head_sha) => ({
   sha,
 });
 const files = [{ path: ".github/workflows/validate.yml" }, { path: "k8s/reference/download.sh" }];
-type Handler = (path: string) => unknown;
+type Handler = (path: string, jq?: string) => unknown;
 
 async function replay<T>(read: (gh: Gh) => Promise<T>, fixture: Handler): Promise<T> {
   let log = "";
   const recorded = new RecordingExec(
     async (_cmd, args) => {
       const path = args[args.includes("--paginate") ? 2 : 1] ?? "";
-      const value = fixture(path);
+      const value = fixture(path, args.join(" "));
       if (value instanceof Error) return { stdout: "", stderr: value.message, exit: 1 };
       const stdout = args.includes("--paginate")
         ? (value as unknown[]).map((v) => JSON.stringify(v)).join("\n")
@@ -80,11 +80,14 @@ function approvals(path: string): unknown {
 test("template run replay preserves conversion, nulls and the bounded history's evidence", async () => {
   const result = await replay(
     (gh) => readTemplateRuns(gh, STACK, ctx()),
-    (path) => {
+    (path, jq) => {
       expect(path).toBe(`repos/${STACK}/actions/workflows/sync-template.yml/runs?per_page=5`);
+      for (const field of ["workflow_id", "run_started_at", ".pull_requests[0].number"])
+        expect(jq).toContain(field);
+      const place = { workflow_id: 3, run_started_at: raw().created_at, pull_request: 9 };
       return {
         total: 8,
-        runs: Array.from({ length: 5 }, (_, i) => ({ ...raw(i), conclusion: null })),
+        runs: Array.from({ length: 5 }, (_, i) => ({ ...raw(i), ...place, conclusion: null })),
       };
     },
   );
@@ -102,6 +105,7 @@ test("template run replay preserves conversion, nulls and the bounded history's 
     title: raw().display_title,
     url: raw(0).html_url,
     attempt: 1,
+    polled: { workflowId: 3, startedAt: raw().created_at, prNumber: 9 },
   });
   expect(result.reads[0]).toMatchObject({
     source: STACK,
