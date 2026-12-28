@@ -119,6 +119,13 @@ const noHome: Change = ({ body }) => {
   for (const service of body.services ?? []) if (service.service === FORK) delete service.home;
 };
 
+/** Legal's GitHub read put off: what the last good one found stays, marked by core as not all read. */
+const putOff: Change = ({ fleet }) => {
+  fleet.putOff = [FORK];
+  for (const { id, notRead } of [...fleet.stations, ...fleet.doors])
+    if (id !== "main") notRead.push(FORK);
+};
+
 /** A cell as drawn: ⚠ for its triangle, then its glyph and words, its tone in brackets. */
 const words = ({ chip, value, age, unread, parts }: ForkCell) =>
   [
@@ -212,6 +219,26 @@ it.each<[string, keyof ReturnType<typeof forkCells>, Change[], string]>([
     "◐ Running (work)",
   ],
   ["not read", "upstream", [notRead("upstream")], "⚠ ?"],
+  [
+    "behind when its read was put off",
+    "upstream",
+    [station("upstream", { state: "waiting-on-clock", word: "13 behind · sync" }), putOff],
+    "⚠ 13+ behind",
+  ],
+  [
+    "behind when its read failed",
+    "upstream",
+    [station("upstream", { state: "waiting-on-clock", word: "13 behind" }), notRead("upstream")],
+    "⚠ ?",
+  ],
+  ["not behind when its read was put off", "upstream", [putOff], "⚠ ?"],
+  [
+    "a backlog put off",
+    "backlog",
+    [issues({ human: 2 }), door("dependabot", { count: 1, prs: [PR] }), putOff],
+    "⚠ dependabot 1+ other ? human 2+",
+  ],
+  ["an empty backlog put off", "backlog", [putOff], "⚠ dependabot ? other ? issue ?"],
   ["not read by its own word", "upstream", [station("upstream", { word: "not read" })], "⚠ ?"],
   [
     "stopped, the rest not read",
@@ -420,6 +447,7 @@ it.each<[string, Change[], string]>([
   ["capped issues with no human one seen", [issues({ other: 2 }, capped)], "holding"],
   ["an issue whose labels were cut", [issues({ unclassified: 1 })], "unread"],
   ["a retained human-required issue", [issues({ human: 1 }, retained)], "unread"],
+  ["a put-off human-required issue", [issues({ human: 1 }), putOff], "unread"],
   [
     "retained issues and a Dependabot PR",
     [issues({ human: 1 }, retained), door("dependabot", { count: 1 })],
@@ -478,6 +506,16 @@ it.each<[string, Change[], string]>([
   ["a fork with a door's count missing", [door("other", { count: null })], "4+"],
   ["a fork whose total core did not send", [({ home }) => delete home.openPrTotal], "4+"],
   ["Upstream alone not read", [notRead("upstream")], "7"],
+  ["a fork whose pulls were put off", [pullsGap(FORK), putOff], "7+"],
+  [
+    "put off with none held",
+    [
+      putOff,
+      ({ home }) => Object.assign(home, { openPrTotal: 0 }),
+      (state) => Object.assign((state as ReturnType<typeof two>).other, { openPrTotal: 0 }),
+    ],
+    "?",
+  ],
   ["no fork's pulls read", [pullsGap(FORK, OTHER)], "?"],
   ["no fork's doors read", [everyDoor(FORK, OTHER)], "?"],
 ])("the Forks total reads %s", (_case, changes, expected) => {

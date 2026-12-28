@@ -11,6 +11,7 @@ import type { WorkRow } from "../model/work.js";
 import { plural, span, stamp } from "../util.js";
 import {
   beforeTime,
+  missedReads,
   NOT_READ,
   type PlaceReading,
   placeReading,
@@ -113,16 +114,14 @@ function repoLine(row: WorkRow): string | undefined {
 }
 
 const isCut = (read: ReadRecord): boolean => read.completeness.kind === "cut";
-const isFailed = (read: ReadRecord): boolean => read.failure !== undefined;
 
 function environmentQualifier(reads: readonly ReadRecord[]): string | undefined {
   const cut = reads.some(isCut);
-  const failed = reads.filter(isFailed).length;
-  const failure = failed === 1 ? "a read failed" : `${failed} reads failed`;
-  if (cut && failed > 0)
+  const failure = missedReads(reads);
+  if (cut && failure)
     return `GitHub truncated a read of the environment and ${failure}, so this reading could be missing something.`;
   if (cut) return "GitHub truncated a read of the environment, so this reading could be missing something.";
-  if (failed > 0)
+  if (failure)
     return `${failure.charAt(0).toUpperCase()}${failure.slice(1)} for the environment, so this reading could be missing something.`;
   return undefined;
 }

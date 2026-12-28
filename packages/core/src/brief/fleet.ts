@@ -31,7 +31,8 @@ export type FleetReads = {
 const STATIONS = Object.freeze(["upstream", "sync", "integration", "main"] as const satisfies readonly TodayFleet["stations"][number]["id"][]);
 const DOORS = Object.freeze(["template", "release", "dependabot", "other"] as const satisfies readonly TodayFleet["doors"][number]["id"][]);
 
-function stationFigures(homes: readonly ForkHome[], upstream: FleetReads["upstream"]): TodayFleet["stations"] {
+function stationFigures(homes: readonly ForkHome[], { upstream, sources }: FleetReads): TodayFleet["stations"] {
+  const off = sources.filter((source) => source.off);
   return STATIONS.map((id) => {
     const readings = homes.map(({ service, home }) => ({
       service,
@@ -45,11 +46,13 @@ function stationFigures(homes: readonly ForkHome[], upstream: FleetReads["upstre
       readings.filter(({ station }) =>
         station?.state === state && !station.pr && station.nextAt,
       ).map(({ service }) => service);
-    const notRead = readings.filter(({ station }) =>
-      !station || station.state === "unread" || station.notRead,
+    const notRead = readings.filter(({ service, station }) =>
+      !station || station.state === "unread" || station.notRead ||
+        (STANDS_ON[id].includes("pulls") && off.some((source) => source.service === service)),
     ).map(({ service }) => service);
+    const held = (service: string) => off.some((source) => source.service === service && source.upstream && source.runs);
     const behind = id === "upstream"
-      ? readings.filter(({ service }) => !notRead.includes(service) &&
+      ? readings.filter(({ service }) => (!notRead.includes(service) || held(service)) &&
         (upstream.find((fork) => fork.service === service)?.behind ?? 0) > 0).map(({ service }) => service)
       : undefined;
     return {
@@ -91,7 +94,7 @@ function notReadGaps(
   return [...new Set([...forks, ...deployments])].flatMap((fork) => {
     const read = sources.find(({ service }) => service === fork);
     const failed = forks.includes(fork) && read
-      ? (Object.keys(SOURCE_NAMES) as Source[]).filter((source) => !read[source])
+      ? (Object.keys(SOURCE_NAMES) as Source[]).filter((source) => !read[source] || (source === "pulls" && read.off))
       : [];
     const unexplained = [...stations, ...doors]
       .filter(({ id, notRead }) => notRead.includes(fork) && !STANDS_ON[id].some((source) => failed.includes(source)))
@@ -112,7 +115,7 @@ function notReadGaps(
   });
 }
 
-function doorFigures(homes: readonly ForkHome[]): TodayFleet["doors"] {
+function doorFigures(homes: readonly ForkHome[], sources: FleetReads["sources"]): TodayFleet["doors"] {
   return DOORS.map((id) => {
     const readings = homes.map(({ service, home }) => ({
       service,
@@ -123,7 +126,8 @@ function doorFigures(homes: readonly ForkHome[]): TodayFleet["doors"] {
       id,
       count: known.reduce((sum, entry) => sum + entry.count, 0),
       forks: known.filter(({ count }) => count > 0).map(({ service }) => service),
-      notRead: readings.filter(({ door }) => door?.count == null).map(({ service }) => service),
+      notRead: readings.filter(({ service, door }) =>
+        door?.count == null || sources.some((source) => source.service === service && source.off)).map(({ service }) => service),
     };
   });
 }
@@ -136,7 +140,7 @@ export function todayFleet(
   lines: readonly TodayLine[],
   reads: FleetReads,
 ): TodayFleet {
-  const stations = stationFigures(homes, reads.upstream);
+  const stations = stationFigures(homes, reads);
   const templateHeld = lines.some(({ members }) => members.some(({ station }) => station === "template"));
   const states = reads.rollout ? classifyRolloutForks(reads.rollout).map(({ state }) => state) : undefined;
   const templateRows = reads.template?.rows ?? [];
@@ -171,7 +175,7 @@ export function todayFleet(
         review: states.filter((state) => state === "to-review").length,
       }
     : coverage?.read ? { dispatch: 0, review: 0 } : undefined;
-  const doors = doorFigures(homes).map((figure) => {
+  const doors = doorFigures(homes, reads.sources).map((figure) => {
     const door =
       figure.id === "template" && (owed || coverage)
         ? { ...figure, ...(owed ? { owed } : {}), ...(coverage ? { coverage } : {}) }
@@ -198,6 +202,7 @@ export function todayFleet(
     unread,
   );
   const status = environment.status;
+  const putOff = reads.sources.filter(({ off }) => off).map(({ service }) => service);
   const lanes = status?.state === "in-use" ? status.live?.length
     : status?.state === "idle" ? 0 : undefined;
   return {
@@ -216,13 +221,14 @@ export function todayFleet(
     },
     notRead: gaps.map(({ text }) => text),
     gaps,
+    ...(putOff.length ? { putOff } : {}),
     forks: {
       yours: yours.map(({ service }) => service),
       stopped: homes.filter(({ service }) => stopped.has(service)).map(({ service }) => service),
       rest: {
         forks: rest.map(({ service }) => service),
-        stations: stationFigures(rest, reads.upstream),
-        doors: doorFigures(rest),
+        stations: stationFigures(rest, reads),
+        doors: doorFigures(rest, reads.sources),
       },
     },
   };

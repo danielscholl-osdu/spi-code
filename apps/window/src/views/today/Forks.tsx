@@ -69,8 +69,11 @@ function doorUnread(id: Door, home: ServiceHome | undefined) {
   );
 }
 
-/** A fork's open pull requests, when its pulls and every one of its PR doors were read. */
-function provenPulls(fleet: TodayFleet, fork: string, home: ServiceHome | undefined) {
+const isPutOff = (fleet: TodayFleet, fork: string) => fleet.putOff?.includes(fork) ?? false;
+
+/** A fork's open pull requests, when its pulls and every one of its PR doors were read, or a put-off read kept them. */
+function heldPulls(fleet: TodayFleet, fork: string, home: ServiceHome | undefined) {
+  if (isPutOff(fleet, fork)) return home?.openPrTotal;
   const unread =
     fleet.gaps?.some((gap) => gap.fork === fork && gap.parts.some((part) => part === "pulls")) ||
     [...fleet.stations, ...fleet.doors].some(
@@ -82,16 +85,16 @@ function provenPulls(fleet: TodayFleet, fork: string, home: ServiceHome | undefi
   return unread ? undefined : home?.openPrTotal;
 }
 
-/** "19" when every fork proves its own total, "19+" when some do, "?" when none does. */
+/** "19" when every fork proves its own total, "19+" when some do or a read was put off, "?" when none does. */
 export function pullsTotal(snapshot: Pick<ViewSnapshot, "services">, fleet: TodayFleet) {
   const forks = new Set([...fleet.forks.yours, ...fleet.forks.rest.forks]);
   const totals = [...forks].map((fork) =>
-    provenPulls(fleet, fork, snapshot.services?.find(({ service }) => service === fork)?.home),
+    heldPulls(fleet, fork, snapshot.services?.find(({ service }) => service === fork)?.home),
   );
-  const proven = totals.filter((total) => total !== undefined);
+  const held = totals.filter((total) => total !== undefined);
   return figure(
-    proven.reduce((n, total) => n + total, 0),
-    proven.length < totals.length,
+    held.reduce((n, total) => n + total, 0),
+    held.length < totals.length || !!fleet.putOff?.length,
   );
 }
 
@@ -134,12 +137,12 @@ export type ForkIssues = {
   at?: string;
 };
 
-export function forkIssues(work: ServiceWork | undefined): ForkIssues {
+export function forkIssues(work: ServiceWork | undefined, putOff = false): ForkIssues {
   const issues = work?.issues;
   const split = issues?.split;
   if (!issues || issues.read === undefined || !split)
     return { source: "unread", human: null, sync: null, other: null, partial: true };
-  const partial = issues.partial || split.unclassified > 0;
+  const partial = issues.partial || split.unclassified > 0 || putOff;
   const figure = (n: number): IssueFigure =>
     partial ? (n > 0 ? { n, atLeast: true } : null) : { n, atLeast: false };
   // A snapshot from before the sync count holds its upstream-sync issues in other.
@@ -151,7 +154,7 @@ export function forkIssues(work: ServiceWork | undefined): ForkIssues {
         .length,
     );
   return {
-    source: issues.read ? "read" : "retained",
+    source: issues.read && !putOff ? "read" : "retained",
     human: figure(split.human),
     sync: figure(sync),
     other: figure(split.sync === undefined ? split.other - sync : split.other),
@@ -207,7 +210,7 @@ export function sortForks(
   const quiet: string[] = [];
   for (const fork of rest.forks) {
     const home = homes.get(fork);
-    const issues = forkIssues(works.get(fork));
+    const issues = forkIssues(works.get(fork), isPutOff(fleet, fork));
     if (issuesHold(issues)) holding.push(fork);
     else if (!home || readings.get(fork)?.unread) unread.push(fork);
     else if (members.has(fork) || holdsWork(home) || issuesHeld(issues)) holding.push(fork);
@@ -323,6 +326,7 @@ function stationCell(
   action: Chip | undefined,
   waiting: boolean,
   flow: ServiceCell | undefined,
+  putOff: boolean,
 ): ForkCell {
   const chip = (held: Chip): ForkCell => ({ chip: held, unread });
   const stopped = station?.state === "stopped";
@@ -335,8 +339,10 @@ function stationCell(
     if (stopped) return chip(station?.pr ? FAILING : BLOCKED);
   }
   if (!unread && station?.state === "in-progress") return chip(RUNNING);
+  const word = station?.word.trim() ?? "";
+  const behind = id === "upstream" && putOff && /^[1-9]\d*(?= behind)/.exec(word)?.[0];
+  if (behind) return { value: `${behind}+ behind`, unread: true };
   if (unread || !station) return { value: station?.pr ? "1+" : "?", unread: true };
-  const word = station.word.trim();
   if (id === "upstream") {
     const value = /^sync current$/i.test(word)
       ? "0 behind"
@@ -489,6 +495,7 @@ export function forkCells(
       actions.get(`${fork}/${id}`),
       id === "integration" && waiting,
       view?.cells.find((cell) => cell.id === id),
+      isPutOff(fleet, fork),
     );
   const notRead = (id: Door) =>
     !!fleet.doors.find((figure) => figure.id === id)?.notRead.includes(fork);
@@ -507,7 +514,7 @@ export function forkCells(
       running,
     ),
     release: releaseCell(home, notRead("release")),
-    backlog: backlogCell(fork, home, notRead, forkIssues(work)),
+    backlog: backlogCell(fork, home, notRead, forkIssues(work, isPutOff(fleet, fork))),
   };
 }
 

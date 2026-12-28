@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { readFailed } from "@spi-code/contracts";
 import { defaultContext, type CoreContext } from "../context.js";
 import { dueAtSync } from "../attention.js";
 import type { Fleet } from "../config.js";
@@ -294,14 +295,22 @@ function templateLine(line: LineModel): string | undefined {
   return `Template: ${plural(behind, "commit")} behind osdu-spi${pr}.`;
 }
 
+/** "2 reads failed and some reads were put off": a read put off is never called failed. */
+export function missedReads(reads: readonly ReadRecord[]): string {
+  const failed = reads.filter(readFailed).length;
+  return [
+    failed === 1 ? "a read failed" : failed > 1 ? `${failed} reads failed` : "",
+    reads.some((read) => isFailed(read) && !readFailed(read)) ? "some reads were put off" : "",
+  ].filter(Boolean).join(" and ");
+}
+
 function serviceQualifier(reads: readonly ReadRecord[]): string | undefined {
   const cut = reads.some(isCut);
-  const failed = reads.filter(isFailed).length;
-  const failure = failed === 1 ? "a read failed" : `${failed} reads failed`;
-  if (cut && failed > 0)
+  const failure = missedReads(reads);
+  if (cut && failure)
     return `GitLab truncated this service's upstream diffs and ${failure}, so this reading could be missing something.`;
   if (cut) return "GitLab truncated this service's upstream diffs, so a toolchain move could be missing.";
-  if (failed > 0) return `${cap(failure)} for this service, so this reading could be missing something.`;
+  if (failure) return `${cap(failure)} for this service, so this reading could be missing something.`;
   return undefined;
 }
 

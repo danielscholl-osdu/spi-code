@@ -436,6 +436,28 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     );
   });
 
+  it("does not call a read that was put off failed", () => {
+    const retainedFrom = "2026-11-05T22:20:00.000Z";
+    const skipped = {
+      ...read("lifecycle", { failure: "Read deferred: insufficient budget", retainedFrom }),
+      source: "lifecycle",
+    };
+    const throttled = read(`repos/${stackRepo}/actions/runs`, {
+      failure: "GitHub throttled REST until later",
+      retainedFrom,
+    });
+    for (const lifecycle of [[skipped], [throttled], [skipped, throttled]])
+      expect(environment({ lifecycle }).qualifier).toBe(
+        "Some reads were put off for the environment, so this reading could be missing something.",
+      );
+    expect(
+      environment({ reads: [read(stackRepo, { failure: "boom" })], lifecycle: [skipped] })
+        .qualifier,
+    ).toBe(
+      "A read failed and some reads were put off for the environment, so this reading could be missing something.",
+    );
+  });
+
   it("words a held or running environment's headline", () => {
     const run = model.stack.lastGreen;
     if (!run) throw new Error("no green run");

@@ -176,6 +176,8 @@ export const TodayFleetSchema = z.strictObject({
   notRead: z.array(z.string()).optional(),
   // One structured entry for each notRead name; absent in snapshots stored before it was drawn.
   gaps: z.array(TodayGapSchema).optional(),
+  // Forks whose GitHub read was put off: what the last good one found stands, and there may be more.
+  putOff: Forks.optional(),
   forks: z.strictObject({
     // Row keys into services[].home, grouped in fleet order.
     yours: Forks,

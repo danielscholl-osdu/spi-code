@@ -1,11 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { deferredRead } from "@spi-code/contracts";
 import type { Facts, IssueFact, PastPrFact, PrFact } from "../facts.js";
 import { classifyPr } from "../model/attribution.js";
 import type { Model } from "../model/index.js";
 import { needsHuman } from "../model/work.js";
 import type { SweepReads } from "../sweep/index.js";
+import { readsPutOff } from "../upstream/source-read.js";
 import type { FocusItem } from "./index.js";
 import type { TodayLine } from "./lines.js";
 
@@ -26,6 +28,13 @@ export function pullsComplete(repo: string, facts: Pick<Facts, "github">, reads?
     (github.openPrs === undefined || github.openPrs === github.prs.length) &&
     !reads?.github?.some(({ source, object, failure }) =>
       (source === repo || object === repo) && failure !== undefined);
+}
+
+/** Whether a repository's open pull requests are kept from its last good read because the latest was put off. */
+export function pullsPutOff(repo: string, facts: Pick<Facts, "github">, reads?: SweepReads): boolean {
+  const github = facts.github.data?.repos[repo];
+  return !!github && !github.prsUnread && readsPutOff((reads?.github ?? []).filter((read) =>
+    deferredRead(read) || read.source === repo || read.object === repo));
 }
 
 /** The sync PR one open tracker was opened for: the only one open or merged that it was opened during. */

@@ -25,7 +25,7 @@ import { stamp } from "../util.js";
 import type { FocusItem, Tone } from "./index.js";
 import { canWaitCauses, type CauseObject, type ProgramObjects, type ProgramRead } from "./can-wait-causes.js";
 import { type TodayFlight, type TodayLine, type TodayMember, todayInFlight, todaySources } from "./lines.js";
-import { pullsComplete, syncCompanions } from "./repo-today.js";
+import { pullsComplete, pullsPutOff, syncCompanions } from "./repo-today.js";
 import { doorsOf } from "./service-home.js";
 import type { Since } from "./since.js";
 
@@ -128,8 +128,9 @@ function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sourc
     const repo = line.fork.repo;
     const repository = repos.get(repo);
     if (repository?.group !== "fork") continue;
-    const complete = pullsComplete(repo, facts, reads);
-    known.set(repo, complete);
+    const off = pullsPutOff(repo, facts, reads);
+    const complete = off || pullsComplete(repo, facts, reads);
+    known.set(repo, complete && !off);
     const byUrl = new Map(line.prs.map(({ pr }) => [pr.url, pr]));
     const packages = new Map(repository.dependabot.map(({ pr, package: pkg }) => [pr.url, pkg]));
     for (const door of doorsOf(line, [], complete)) {
@@ -288,7 +289,8 @@ function canWait(input: Input) {
       { ...objects, issue: issues, alert: alerts },
       { release: forksOnly(release.notRead), dependabot: unreadPulls.map(({ name }) => name),
         other: unreadPulls.map(({ name }) => name),
-        issue: forksOnly(repositories.notRead), alert: security.notRead },
+        issue: [...forksOnly(repositories.notRead), ...unreadPulls.filter(({ repo }) =>
+          pullsPutOff(repo, facts, input.reads)).map(({ name }) => name)], alert: security.notRead },
       remainders,
       now,
       program,

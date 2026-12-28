@@ -24,6 +24,7 @@ import { type TodayFlight, todayInFlight, type TodayLine } from "./lines.js";
 import { linkKind } from "./move.js";
 import { gateOf } from "./pr-gate.js";
 import { rolloutVisual } from "./place-visuals.js";
+import { pullsPutOff } from "./repo-today.js";
 import { failedRead, forkEvidence } from "./service/evidence.js";
 import { forkMembers, isAlert, statusSums } from "./service/members.js";
 import type { TodayPile } from "./today-summary.js";
@@ -348,6 +349,7 @@ export function forkReads(facts: Facts, reads: SweepReads, line: LineModel) {
     pulls: pullsRead && (github.openPrs === undefined || github.openPrs === github.prs.length),
     runs: !!facts.runs.data?.[repo] && !facts.runs.error && !failedRead(reads, "runs", repo),
     upstream: !!line.upstream && !facts.upstream.error && !failedRead(reads, "upstream", upstream),
+    off: pullsPutOff(repo, facts, reads),
   };
 }
 

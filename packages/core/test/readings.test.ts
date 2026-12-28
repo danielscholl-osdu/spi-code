@@ -343,6 +343,27 @@ describe("Service readings on the recorded 6 Nov sweep", () => {
     expect(blocked).not.toHaveProperty("qualifier");
   });
 
+  it("does not call a read that was put off failed", () => {
+    const [record] = radar;
+    if (!record) throw new Error("no radar record");
+    const { failure: _failure, ...good } = record;
+    const put = {
+      ...good,
+      source: "Azure/osdu-spi-unit",
+      completeness: { kind: "complete" } as const,
+      failure: "GitHub throttled REST until later",
+      retainedFrom: now.toISOString(),
+    };
+    const qualifier = (...reads: (typeof radar)[number][]) =>
+      serviceReading({ model, service: "unit", items, reads, now })?.qualifier;
+    expect(qualifier(put)).toBe(
+      "Some reads were put off for this service, so this reading could be missing something.",
+    );
+    expect(qualifier(put, { ...put, failure: "HTTP 502" })).toBe(
+      "A read failed and some reads were put off for this service, so this reading could be missing something.",
+    );
+  });
+
   it.each([false, true])(
     "uses window wording for truncated service reads (failed: %s)",
     (failed) => {

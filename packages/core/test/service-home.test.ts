@@ -118,6 +118,7 @@ function project(
     since: undefined,
     now,
     context,
+    reads,
   });
   const homes = serviceHome({ model, facts, lines, items, canWait, versions, now, context, reads });
   const home = homes.get(service);
@@ -1244,7 +1245,7 @@ describe("the fleet's behind, lanes and not-read names", () => {
     { service: "legal", behind: 0 },
     { service: "file" },
   ];
-  const read = { pulls: true, runs: true, upstream: true };
+  const read = { pulls: true, runs: true, upstream: true, off: false };
   const sources = [
     { service: "unit", ...read },
     { service: "search", ...read, upstream: false },
@@ -1382,6 +1383,78 @@ describe("the fleet names the source a fork was not read from", () => {
       ],
     });
     expect(searchGaps(fleet)).toEqual([`${service}'s upstream and pull requests`]);
+  });
+});
+
+describe("a fork whose GitHub read was put off", () => {
+  const throttle = "GitHub throttled GraphQL until 2026-11-17T20:30:00.000Z (secondary rate limit)";
+  const record = (failure: string, object = repo, source = "github") => ({
+    source,
+    object,
+    observedAt: sweep.toISOString(),
+    completeness: { kind: "complete" } as const,
+    failure,
+    retainedFrom: "2026-11-17T18:00:00.000Z",
+  });
+  const skipped = record("Read deferred: insufficient budget", "github");
+  const DOORS = ["template", "release", "dependabot", "other"];
+  const fleetOf = (...github: ReturnType<typeof record>[]) => {
+    const { facts, github: held } = handBuilt();
+    held.prs = [pr(73, "feature/one"), pr(75, "dependabot/two")];
+    held.openPrs = 2;
+    held.issues = [issue({ number: 33, labels: ["human-required"], url: `${url}/issues/33` })];
+    held.openIssues = 1;
+    const { fleet, causes } = project(facts, sweep, [], { github });
+    const figures = [...fleet.stations, ...fleet.doors];
+    /** Overview's rows that count the fork's own, and the ones that say it was not all read. */
+    const counted = causes.rows.filter(({ forks }) =>
+      forks.some(({ fork, notRead }) => fork === service && !notRead),
+    );
+    return {
+      fleet,
+      behind: fleet.stations.find(({ id }) => id === "upstream")?.behind?.includes(service),
+      counted: counted.map(({ kind }) => kind).filter((kind) => kind !== "alert"),
+      partial: (["dependabot", "other", "issue"] as const).filter((kind) =>
+        causes.notRead[kind].includes(service),
+      ),
+      marked: figures.filter(({ notRead }) => notRead.includes(service)).map(({ id }) => id),
+      held: fleet.doors.filter(({ forks }) => forks.includes(service)).map(({ id }) => id),
+    };
+  };
+
+  test.each([
+    ["by a throttle on it alone", [record(throttle)], [service]],
+    ["with the whole area", [skipped], "every fork"],
+  ])("%s keeps its counts, marked as at least", (_case, github, off) => {
+    const state = fleetOf(...github);
+    const all = [...state.fleet.forks.yours, ...state.fleet.forks.rest.forks].sort();
+    expect([...(state.fleet.putOff ?? [])].sort()).toEqual(off === "every fork" ? all : off);
+    expect(state.marked).toEqual(["upstream", "sync", "integration", ...DOORS]);
+    expect(state.held).toEqual(["dependabot", "other"]);
+    expect(state.behind).toBe(true);
+    expect(state.counted).toEqual(["dependabot", "other", "issue"]);
+    expect(state.partial).toEqual(["dependabot", "other", "issue"]);
+    expect(state.fleet.notRead).toContain(`${service}'s pull requests`);
+  });
+
+  test.each([
+    ["a real failure", [record("HTTP 502")]],
+    ["a real failure, then put off", [record("HTTP 502"), skipped]],
+  ])("%s is not read as put off", (_case, github) => {
+    const state = fleetOf(...github);
+    expect(state.fleet.putOff ?? []).not.toContain(service);
+    expect(state.behind).toBe(false);
+    expect(state.counted).toEqual(["issue"]);
+    expect(state.partial).toEqual(["dependabot", "other"]);
+    expect(state.marked).toEqual(["upstream", "sync", "integration", ...DOORS]);
+  });
+
+  test("a good read marks nothing", () => {
+    const state = fleetOf();
+    expect(state.fleet).not.toHaveProperty("putOff");
+    expect(state.marked).toEqual([]);
+    expect(state.behind).toBe(true);
+    expect(state.partial).toEqual([]);
   });
 });
 
