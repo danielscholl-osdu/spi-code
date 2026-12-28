@@ -257,12 +257,11 @@ it("runs only the dependents of a package file the watch fixture generator neith
 });
 
 it("runs whole the projects whose tests read a changed design page, and no other", () => {
-  expect(wholeFor(["design/spi-code-visual-design.html"])).toEqual(["apps/window"]);
   expect(wholeFor(["design/spi-code-prd.md"])).toEqual(["packages/host"]);
 });
 
 it("runs nothing whole for a design page no test reads", () => {
-  expect(wholeFor(["design/spi-code-window-layout.html"])).toEqual([]);
+  expect(wholeFor(["design/spi-code-unread.md"])).toEqual([]);
 });
 
 it("leaves to the import-following run every project that does not run whole", () => {

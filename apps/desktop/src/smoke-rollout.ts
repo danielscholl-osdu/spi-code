@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   type TemplateProjection,
   type ViewSnapshot,
@@ -79,12 +79,11 @@ export async function captureRollout(
   window: BrowserWindow,
   snapshot: ViewSnapshot,
   output: string,
-  designPath: string,
+  root: string,
   appearance: "light" | "dark",
   rendered: (condition: string) => Promise<void>,
   fixture: (snapshot: ViewSnapshot) => void,
 ): Promise<void> {
-  const root = join(dirname(designPath), "..");
   const states: States = JSON.parse(
     readFileSync(join(root, "apps/window/src/views/template/states-1215.json"), "utf8"),
   );

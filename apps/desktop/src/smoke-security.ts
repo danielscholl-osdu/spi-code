@@ -396,7 +396,7 @@ export async function captureSecurity(
     join(output, "security.html"),
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>Security</title>
 <style>body{font:14px system-ui;margin:24px}figure{margin:24px 0}img{max-width:100%}</style>
-<h1>Security</h1><p>The 16 Nov sweep's pane, one list not read (partial) and a clean bar, at 1440, 900 and 740 × 800 in both themes, then an opened rule, one with Ask about this, one with the scanner's help and a CWE, and an opened repository at 740. Compare with design/spi-code-security.html; design/spi-code-security.md wins where they differ.</p>
+<h1>Security</h1><p>The 16 Nov sweep's pane, one list not read (partial) and a clean bar, at 1440, 900 and 740 × 800 in both themes, then an opened rule, one with Ask about this, one with the scanner's help and a CWE, and an opened repository at 740. Compare with design/spi-code-security.md.</p>
 ${figures.join("\n")}`,
   );
   return files;

@@ -31,7 +31,7 @@ commands are documented in `assets/icons/README.md`.
 Before starting the host proof, it renders `fixtures/watch/snapshot-1106.json`
 at 1440, 900 and 740 x 800 content bounds and pins the app's Appearance selector
 to light and dark. `build/package-<mac|win>/views/` holds a PNG per shot, a side-by-side
-`index.html` review report and a copy of the window layout design. `smoke.json.views`
+`index.html` review report. `smoke.json.views`
 lists every surface/viewport width/appearance combination, its image and DOM
 qualifier evidence, and its measured geometry. Missing combinations fail.
 Every surface also measures the viewport, document scroll size and visible pane
@@ -134,7 +134,7 @@ Detail's place and the affected service must also carry their failed-read or
 truncation qualifier. The sweep segment opens a popover, so probes reach the sweep's
 Evidence through its Evidence button (`openSweepEvidence`); at 1440 px
 `views/sweep-states-<appearance>.html` holds the segment idle, stale, failed, sweeping
-and open. The report names the corresponding window-design section;
+and open. The report names the design page each surface is checked against;
 the reviewer records match or mismatch per surface on the bead, not the smoke.
 The listener scan checks the main pid and every app descendant, including the
 Copilot runtime before it stops. Each scan takes one socket snapshot (`lsof` on

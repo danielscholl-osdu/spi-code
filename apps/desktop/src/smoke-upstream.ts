@@ -55,7 +55,7 @@ const page = (kind: "pr" | "issue" | "run" | "commit", label: string) => ({
 });
 const RUN = page("run", "Sync Upstream");
 
-/** Every state of design/spi-code-upstream-queued.html, from the same rows core draws. */
+/** Every state of Upstream's Queued by fork tab, from the same rows core draws. */
 function queuedStates(stage: Stage, now: number): Record<string, Stage> {
   const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
   const row = (
@@ -463,7 +463,7 @@ export async function captureUpstream(
     join(output, "upstream.html"),
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>Upstream</title>
 <style>body{font:14px system-ui;margin:24px}figure{margin:24px 0}img{max-width:100%}</style>
-<h1>Upstream</h1><p>Compare with design/spi-code-upstream.html; design/spi-code-upstream.md wins where they differ.</p>
+<h1>Upstream</h1><p>Compare with design/spi-code-upstream.md.</p>
 ${files.map((file) => `<figure><figcaption>${file}</figcaption><img src="${file}" alt="${file}"></figure>`).join("\n")}`,
   );
   return files;

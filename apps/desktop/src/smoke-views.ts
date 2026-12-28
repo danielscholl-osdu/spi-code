@@ -600,7 +600,7 @@ async function captureFindRepository(
   writeFileSync(join(output, file), (await window.webContents.capturePage(bounds)).toPNG());
   writeFileSync(
     join(output, `find-repository-${appearance}.html`),
-    `<!doctype html><meta charset="utf-8"><title>Find or ask repository</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask repository / ${appearance}</h1><p>Design: spi-code-today-tabs.md decision 31. "stack" finds osdu-spi-stack's Code and Pull requests pages under Repository, with no count.</p><img src="${file}" alt="Find or ask with stack typed and the Repository group">`,
+    `<!doctype html><meta charset="utf-8"><title>Find or ask repository</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask repository / ${appearance}</h1><p>Design: design/spi-code-today.md. "stack" finds osdu-spi-stack's Code and Pull requests pages under Repository, with no count.</p><img src="${file}" alt="Find or ask with stack typed and the Repository group">`,
   );
   await window.webContents.executeJavaScript(
     `${input}.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
@@ -1183,7 +1183,7 @@ export async function captureSmokeViews(
   window: BrowserWindow,
   reportPath: string,
   fixturePath: string,
-  designPath: string,
+  root: string,
   morningPaths: Readonly<Record<Morning, string>>,
   section: (name: string) => void,
 ): Promise<SmokeShot[]> {
@@ -1211,12 +1211,7 @@ export async function captureSmokeViews(
     ),
   );
   const serviceSnapshot = ViewSnapshotSchema.parse(
-    JSON.parse(
-      readFileSync(
-        join(dirname(designPath), "../apps/window/src/views/today/snapshot-1116.json"),
-        "utf8",
-      ),
-    ),
+    JSON.parse(readFileSync(join(root, "apps/window/src/views/today/snapshot-1116.json"), "utf8")),
   );
   const progress = smokeSweepProgress();
   const [originalWidth, originalHeight] = window.getContentSize();
@@ -1224,7 +1219,6 @@ export async function captureSmokeViews(
   assert.equal(snapshot.sweptAt, "2026-11-06T14:02:00.133Z", "Views require the Nov 6 projection");
   const output = join(dirname(reportPath), "views");
   mkdirSync(output, { recursive: true });
-  writeFileSync(join(output, "design.html"), readFileSync(designPath));
   const checkedAt = "2026-11-06T15:04:00.000Z";
   const ready: SetupState = {
     checkedAt,
@@ -1926,7 +1920,7 @@ export async function captureSmokeViews(
             window,
             { ...snapshot, cursor: scheduledCursor + 50 },
             output,
-            designPath,
+            root,
             appearance,
             (condition) => rendered(window, condition),
             (body) => fixture(window, "view.snapshot", body),
@@ -2169,10 +2163,6 @@ export async function captureSmokeViews(
     await loaded;
   }
   writeFileSync(
-    join(output, "service-design.html"),
-    readFileSync(join(dirname(designPath), "spi-code-service-home.html")),
-  );
-  writeFileSync(
     join(output, "index.html"),
     `<!doctype html><html lang="en"><meta charset="utf-8"><title>Packaged Watch views</title>
 <style>body{font-family:system-ui;margin:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #888;padding:8px;vertical-align:top}img{width:100%}td{width:50%}</style>
@@ -2193,7 +2183,7 @@ view.snapshot fixtures. Each named header, schedule line and Sweep now control m
 its panel and viewport. At 740 px the native picker must select Sweep and every cadence and
 last-read cell must sit below its source, with the last-read label visible.
 These captures support the maintainer's checkpoint; the smoke gives no visual verdict.</p>
-<p><a href="design.html">design/spi-code-window-layout.html</a> is the layout authority.
+<p>design/spi-code-window.md holds the window-wide rules.
 Blank gate: 640 x 400 pixels, 1024 PNG bytes, no quantized RGB bucket at 99.5%.</p>
 ${VIEW_SURFACES.map(
   (surface) => `<section><h2>${surface.name}</h2><p>Design: ${surface.designSection}</p>
@@ -2240,8 +2230,8 @@ ${VIEW_WIDTHS.map(
             .join(" · ")}</li>`,
       )
       .join("")}</ul>
-<h1>Search's PRs and issues</h1><p>Compare the open row of each kind with the
-<a href="service-design.html">service home mock</a>.</p>
+<h1>Search's PRs and issues</h1><p>Compare the open row of each kind with
+design/spi-code-service-views.md.</p>
 ${["pulls", "issues"]
   .map(
     (tab) => `<table><tr><th colspan="2">${tab === "pulls" ? "Pull requests" : "Issues"}</th></tr>
@@ -2265,7 +2255,7 @@ continues its last row below the window's height. The blocks line under each ima
 each block's top and height in the image, in CSS pixels. Yours is the tab Today opens on; Row opened
 clicks the first Blocked or To do headline, which opens in place under the row. Sync PR pressed
 loads #today/yours/sync on the busy morning, also at a 520 px centre where the scope wraps under the tabs.
-Design: spi-code-today.md (Tabs, Yours, Filter) and spi-code-service-home.md (rulings D5, D6) win over their mocks.
+Design: design/spi-code-today.md.
 Record match or mismatch per surface against the rulings named under it.</p>
 ${MORNING_SURFACES.map(
   (
@@ -2282,7 +2272,7 @@ ${surface.widths
       ),
     );
     const evidence = row[0]?.morning;
-    return `<h3>${width} px</h3><p>spi-code-service-home.md: ${evidence?.sections.join("; ") ?? ""}</p>
+    return `<h3>${width} px</h3><p>Sections: ${evidence?.sections.join("; ") ?? ""}</p>
 <p>Headline: ${escapeHtml(evidence?.headline ?? "")}${row[0]?.qualifiers[1] ? `<br>Caveat band: ${escapeHtml(row[0].qualifiers[1])}` : ""}${evidence?.opened ? `<br>Opened: ${escapeHtml(evidence.opened)}` : ""}</p>
 <table><tr><th>Light</th><th>Dark</th></tr><tr>${row
       .map((shot) => {
