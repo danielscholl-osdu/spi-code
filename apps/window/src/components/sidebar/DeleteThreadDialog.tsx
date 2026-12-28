@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { AlertDialog } from "@base-ui/react/alert-dialog";
+import { useCovers } from "../../app/covered.js";
 import type { ThreadSummary } from "../../threads/store.js";
 
 export function DeleteThreadDialog({
@@ -15,6 +16,7 @@ export function DeleteThreadDialog({
   onOpenChange(open: boolean): void;
   onDelete(): void;
 }) {
+  useCovers(open);
   const { title, landsIn } = thread.thread;
   return (
     <AlertDialog.Root open={open} onOpenChange={onOpenChange}>

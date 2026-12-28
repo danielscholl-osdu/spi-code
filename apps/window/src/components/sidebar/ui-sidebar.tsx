@@ -30,6 +30,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { useCovers } from "../../app/covered.js";
 
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
@@ -163,6 +164,7 @@ export function Sidebar({ children, ...props }: ComponentProps<"nav">) {
   const { isMobile, openMobile, visible, setOpenMobile } = useSidebar();
   const ref = useRef<HTMLElement>(null);
   const offCanvas = isMobile && openMobile;
+  useCovers(offCanvas);
   useEffect(() => {
     if (!visible && ref.current?.contains(document.activeElement)) focusTrigger(ref.current);
   }, [visible]);

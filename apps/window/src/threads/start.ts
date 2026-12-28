@@ -21,12 +21,22 @@ function from(): DraftFrom | undefined {
   return { label: routeLabel(route), route };
 }
 
-/** ⌘N and the compose icon: the scope picker over the page. Inside a draft it moves that draft. */
-export function newThread() {
+/** The draft on the page, unless it is on its way to the host. */
+function openDraft() {
   const { draft } = threadStore.getState();
-  if (draft && isDraftRoute(parseRoute(window.location.hash)))
-    openScopePicker({ mode: "change", current: draft.scope });
-  else openScopePicker({ mode: "new" });
+  return isDraftRoute(parseRoute(window.location.hash)) && !draft?.sending ? draft : null;
+}
+
+/** ⌘N and the compose icon: the scope picker over the page. */
+export function newThread() {
+  const draft = openDraft();
+  openScopePicker(draft ? { mode: "change", current: draft.scope } : { mode: "new" });
+}
+
+/** Moves the open draft to the picked scope, or starts one there. The host may have answered since the picker opened. */
+export function askInPicked(scope: string, target?: AskTarget) {
+  if (!target && openDraft()) threadStore.getState().setDraftScope(scope);
+  else askIn(scope, target);
 }
 
 /** A draft in one scope, cursor in its text box, carrying a row as its chip when given one. */

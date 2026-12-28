@@ -5,6 +5,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 import type { Appearance } from "../app/appearance.js";
+import { useCovers } from "../app/covered.js";
 import { navigate } from "../app/navigation.js";
 import { type PaletteChoice, setPalette, usePalette } from "../app/palette-choice.js";
 import { Icon, type IconName } from "../components/icons/Icon.js";
@@ -183,6 +184,7 @@ export function SettingsDialog({
   theme: Appearance | undefined;
   onTheme(theme: Appearance): void;
 }) {
+  useCovers(open);
   const picker = useMediaQuery(SETTINGS_PICKER_MEDIA_QUERY);
   const setup = useStore(watchStore, (state) => state.setup);
   const count = readinessCount(setup);

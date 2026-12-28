@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isCovered } from "../app/covered.js";
 import { isMacPlatform } from "../app/shortcuts.js";
 import { Icon } from "../components/icons/Icon.js";
 import { LandsInChip } from "./LandsInChip.js";
@@ -77,7 +78,8 @@ export function Composer(props: ComposerProps) {
     };
   }, [adding]);
   useEffect(() => {
-    if (props.draft) input.current?.focus();
+    // A refused draft can come back under a dialog, whose next key is not for this box.
+    if (props.draft && !isCovered()) input.current?.focus();
   }, [props.draft]);
   useEffect(() => {
     if (!running || stopping) return;

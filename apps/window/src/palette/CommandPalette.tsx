@@ -25,6 +25,7 @@ import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
 import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
+import { useCovers } from "../app/covered.js";
 import { parseRoute } from "../app/navigation.js";
 import {
   type Destination,
@@ -135,6 +136,7 @@ export function PaletteFrame({
   children: ReactNode;
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
+  useCovers(open);
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>

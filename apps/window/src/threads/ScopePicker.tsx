@@ -15,8 +15,7 @@ import { usePins } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { closeScopePicker, scopePickerStore } from "./picker.js";
 import { ALL_SERVICES, PLACE_SCOPES, PROGRAM, scopeIcon } from "./scopes.js";
-import { askIn } from "./start.js";
-import { threadStore } from "./store.js";
+import { askInPicked } from "./start.js";
 import "./threads.css";
 
 interface ScopeRow {
@@ -70,8 +69,7 @@ export function ScopePicker({ findOpen, closeFind }: { findOpen: boolean; closeF
   }, [picking]);
   const pick = (id: string) => {
     picked.current = true;
-    if (picking?.mode === "change") threadStore.getState().setDraftScope(id);
-    else askIn(id, picking?.target);
+    askInPicked(id, picking?.mode === "new" ? picking.target : undefined);
     closeScopePicker();
   };
   return (
@@ -82,7 +80,7 @@ export function ScopePicker({ findOpen, closeFind }: { findOpen: boolean; closeF
       }}
       label="Choose where to ask"
       className="scope-picker"
-      finalFocus={() => (picked.current ? (draftInput() ?? false) : true)}
+      finalFocus={() => draftInput() ?? !picked.current}
     >
       {picking && (
         <ScopeList

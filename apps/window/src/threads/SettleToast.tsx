@@ -19,7 +19,7 @@ export function SettleToast() {
     <div className="pin-notice settle-toast" data-placement="window" role="status">
       {refused && (
         <span className="pin-notice-body">
-          <span className="pin-notice-text">{refused}</span>
+          <span className="pin-notice-text">{refused.reason}</span>
         </span>
       )}
     </div>

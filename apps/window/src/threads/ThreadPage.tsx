@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { useStore } from "zustand";
+import { useCovered } from "../app/covered.js";
 import { navigate, type Route, replaceRoute, routeHash } from "../app/navigation.js";
 import { treeServices } from "../app/queue.js";
 import { useRegistry } from "../app/routes.js";
@@ -100,6 +101,7 @@ export function ThreadPage({ id }: { id: string }) {
 
 function DraftPage() {
   const draft = useStore(threadStore, (state) => state.draft);
+  const unsent = useStore(threadStore, (state) => state.unsent[NEW_THREAD]);
   const body = useStore(watchStore, (watch) => watch.snapshot?.body);
   const registry = useRegistry();
   const models = useModels("draft");
@@ -109,6 +111,10 @@ function DraftPage() {
     if (!draft && window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
       replaceRoute(registry.fallback);
   }, [draft, registry.fallback]);
+  const covered = useCovered();
+  useEffect(() => {
+    if (draft?.failure?.unread && !covered) threadStore.getState().readFailure();
+  }, [draft, covered]);
   const sent = draft?.sending?.message;
   const stopping = draft?.sending?.stopping === true;
   const { entries } = useMemo(
@@ -164,8 +170,8 @@ function DraftPage() {
             if (target) state.attachDraftChip(target);
           }}
           initialText={draft.failure?.words ?? draft.text}
-          returned={filled}
-          onReturned={() => setFilled(undefined)}
+          returned={covered ? undefined : (filled ?? unsent)}
+          onReturned={() => (filled ? setFilled(undefined) : state.takeUnsent(NEW_THREAD))}
           draft
           running={false}
           scope={name}
@@ -271,6 +277,8 @@ function useSeen(id: string) {
 
 function Conversation({ id }: { id: string }) {
   const state = useStore(threadStore);
+  // Words the composer takes are lost if the operator then leaves this thread.
+  const covered = useCovered();
   const body = useStore(watchStore, (watch) => watch.snapshot?.body);
   const side = useStore(surfaceStore, (surfaces) => sideOf(surfaces, id));
   const cardKept = useStore(surfaceStore, (surfaces) => surfaces.cards[id]);
@@ -497,7 +505,7 @@ function Conversation({ id }: { id: string }) {
             (held && draftNotice(held)) ??
             (state.threads && !summary ? "The host does not know this thread." : undefined)
           }
-          returned={state.unsent[id]}
+          returned={covered ? undefined : state.unsent[id]}
           onReturned={() => state.takeUnsent(id)}
           onSend={({ text, words, mode }) => {
             for (const { turnId, approvalId } of approvals)

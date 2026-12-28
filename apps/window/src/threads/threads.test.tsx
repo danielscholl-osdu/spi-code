@@ -1229,7 +1229,7 @@ describe("deleting a done thread", () => {
     await ask("other");
     await answer("Delete");
     expect(threadStore.getState().undo?.id).toBe("open");
-    expect(threadStore.getState().refused).toContain("Not deleted: Other.");
+    expect(threadStore.getState().refused?.reason).toContain("Not deleted: Other.");
   });
 
   it("keeps the row and says why when the host refuses", async () => {
@@ -1269,6 +1269,26 @@ it.each<[string, Request["type"], string | RegExp, string]>([
     expect(window.location.hash).toBe("#today/template");
   },
 );
+
+it("shows the same refusal for its full time from the last press", async () => {
+  host.addThread("open", { scope: "legal", title: "Still open" }, "Open");
+  await act(async () => host.relist());
+  host.failing.add("thread.settle");
+  const toast = () => document.querySelector(".settle-toast")?.textContent;
+  const pass = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await click(buttonNamed("Settle Still open"));
+    await pass(5000);
+    await click(buttonNamed("Settle Still open"));
+    await pass(5999);
+    expect(toast()).toBe("Not settled: Still open. Host request failed");
+    await pass(1);
+    expect(toast()).toBe("");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("says a refused Settle in the open thread's own title menu in that thread", async () => {
   host.addThread("open", { scope: "legal", title: "Still open" }, "Open");
@@ -2192,6 +2212,8 @@ describe("a start held until the host port arrives", () => {
     await click(buttonNamed("Send"));
     await type("Also the lag.");
   });
+  // The store outlives a test, and so does a start no hello has posted.
+  afterEach(() => act(async () => host.hello()));
 
   it("keeps its draft starting, and the words typed since, when a hello posts it", async () => {
     host.silent.add("thread.start");
@@ -2256,6 +2278,321 @@ describe("a start held until the host port arrives", () => {
     expect(notice()).toBe(reason);
     expect(box()).toBe("Why did the last sync stop?\nAlso the lag.");
     expect(buttonNamed("Send").hasAttribute("disabled")).toBe(false);
+  });
+
+  describe("and replaced by another draft", () => {
+    const every = "Why did the last sync stop?\nAlso the lag.";
+    beforeEach(async () => {
+      await go("#service/legal");
+      await click(buttonNamed("New thread in legal"));
+      await type("Is legal green?");
+    });
+
+    it.each([
+      ["the host comes up", false],
+      ["a lost host comes back", true],
+    ])("puts the words typed since in the thread it starts once %s", async (_, lost) => {
+      if (lost) await act(async () => host.unavailable("Host stopped after repeated crashes."));
+      await act(async () => host.hello());
+      expect(window.location.hash).toBe("#thread/new");
+      expect(box()).toBe("Is legal green?");
+      expect(notice()).toBeNull();
+      await go("#thread/t1");
+      expect(box()).toBe("Also the lag.");
+      await go("#service/legal");
+      await click(buttonNamed("New thread in legal"));
+      expect(box()).toBe("");
+    });
+
+    it.each([
+      ["the host refuses it", "Host request failed"],
+      ["the host that got it restarts", "The host restarted before the thread started."],
+      ["the host that got it is gone", "Host stopped after repeated crashes."],
+    ])("puts every word ahead of the open draft's when %s", async (_, reason) => {
+      host.silent.add("thread.start");
+      await act(async () => host.hello());
+      if (reason.startsWith("The host")) await act(async () => host.hello());
+      else if (reason.startsWith("Host stopped")) await act(async () => host.unavailable(reason));
+      else await act(async () => host.fail(host.sent("thread.start").at(-1)?.id ?? ""));
+      expect(notice()).toBe(reason);
+      expect(box()).toBe(`${every}\nIs legal green?`);
+    });
+
+    it("keeps every word for the next draft when it is refused while the second one starts", async () => {
+      host.silent.add("thread.start");
+      await act(async () => host.hello());
+      await click(buttonNamed("Send"));
+      const [first] = host.sent("thread.start");
+      await act(async () => host.fail(first?.id ?? ""));
+      expect(box()).toBe("");
+      await act(async () => host.release("thread.start"));
+      expect(window.location.hash).toBe("#thread/t1");
+      expect(box()).toBe("");
+      await go("#service/legal");
+      await click(buttonNamed("New thread in legal"));
+      expect(box()).toBe(every);
+    });
+  });
+
+  it("opens another draft from ⌘N, and leaves the one starting in its own scope", async () => {
+    await newKey();
+    await filterPicker("legal");
+    await pickerKey("Enter");
+    expect(heading()).toContain("legal");
+    expect(box()).toBe("");
+    await act(async () => host.hello());
+    expect(host.sent("thread.start").map(({ payload }) => payload)).toMatchObject([
+      { scope: "partition" },
+    ]);
+    expect(window.location.hash).toBe("#thread/new");
+    await go("#thread/t1");
+    expect(box()).toBe("Also the lag.");
+  });
+
+  describe("and answered while the operator does something else", () => {
+    const every = "Why did the last sync stop?\nAlso the lag.";
+    const answers = {
+      refuses: () => host.fail(host.sent("thread.start").at(-1)?.id ?? ""),
+      restarts: () => host.hello(),
+      starts: () => host.release("thread.start"),
+    };
+    const answer = (how: keyof typeof answers) => act(async () => answers[how]());
+    beforeEach(async () => {
+      host.silent.add("thread.start");
+      await act(async () => host.hello());
+    });
+
+    it.each([
+      ["refuses", "legal"],
+      ["restarts", "legal"],
+      ["refuses", "partition"],
+      ["restarts", "partition"],
+    ] as const)(
+      "moves the draft with every word when the host %s before %s is picked",
+      async (how, scope) => {
+        await newKey();
+        await filterPicker(scope);
+        picker()?.querySelector("input")?.focus();
+        await answer(how);
+        expect(document.activeElement).toBe(picker()?.querySelector("input"));
+        await pickerKey("Enter");
+        expect(heading()).toContain(scope);
+        expect(box()).toBe(every);
+      },
+    );
+
+    it.each(["legal", "partition"])(
+      "keeps the words typed since for the thread that started before %s is picked",
+      async (scope) => {
+        await newKey();
+        await filterPicker(scope);
+        await answer("starts");
+        await pickerKey("Enter");
+        expect(heading()).toContain(scope);
+        expect(box()).toBe("");
+        await go("#thread/t1");
+        expect(box()).toBe("Also the lag.");
+        expect(host.sent("thread.send")).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ["refuses", every],
+      ["restarts", every],
+      ["starts", "Also the lag."],
+    ] as const)(
+      "shows the words when the host %s and the picker is closed, or opened again",
+      async (how, words) => {
+        await newKey();
+        await answer(how);
+        await newKey();
+        await pickerKey("Escape");
+        expect(picker()).toBeNull();
+        expect(box()).toBe(words);
+        if (how !== "starts") expect(document.activeElement?.tagName).toBe("TEXTAREA");
+      },
+    );
+
+    it("keeps the words typed since when another thread is opened from under the picker", async () => {
+      await newKey();
+      await answer("starts");
+      await go("#service/legal");
+      await pickerKey("Escape");
+      await go("#thread/t1");
+      expect(box()).toBe("Also the lag.");
+    });
+
+    it.each(["refuses", "restarts"] as const)(
+      "puts every word in the next draft, once, when the host %s on another page",
+      async (how) => {
+        await go("#service/legal");
+        await answer(how);
+        await click(buttonNamed("New thread in legal"));
+        expect(box()).toBe(every);
+        expect(notice()).toBe(
+          how === "refuses"
+            ? "Host request failed"
+            : "The host restarted before the thread started.",
+        );
+        await go("#service/legal");
+        await click(buttonNamed("New thread in legal"));
+        expect(box()).toBe("");
+      },
+    );
+
+    describe("with something over the page", () => {
+      const press = (init: KeyboardEventInit) =>
+        act(async () => {
+          window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+        });
+      const resize = (width: number) =>
+        act(async () => {
+          Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+          window.dispatchEvent(new Event("resize"));
+        });
+      const settings = () => document.querySelector<HTMLElement>(".settings");
+      const cancel = () =>
+        [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] button')].find(
+          ({ textContent }) => textContent === "Cancel",
+        );
+      const veil = () => container.querySelector<HTMLElement>('[data-slot="sidebar-backdrop"]');
+      const covers = {
+        "the scope picker": { open: newKey, over: picker, close: () => pickerKey("Escape") },
+        Find: {
+          open: () => press({ key: "k", ctrlKey: true }),
+          over: find,
+          close: () => press({ key: "k", ctrlKey: true }),
+        },
+        Settings: {
+          open: () => press({ key: ",", ctrlKey: true }),
+          over: settings,
+          close: () =>
+            click(settings()?.querySelector('[aria-label="Close settings"]') as HTMLElement),
+        },
+        "the delete dialog": {
+          open: async () => {
+            host.addThread("t8", { scope: "indexer", title: "Old" }, "Settled");
+            await act(async () => host.relist());
+            await click(buttonNamed(/^Settled 1/));
+            await act(async () =>
+              container
+                .querySelector('#app-sidebar [data-thread-row="t8"]')
+                ?.dispatchEvent(
+                  new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
+                ),
+            );
+            const item = [
+              ...document.querySelectorAll<HTMLElement>(
+                '[data-thread-menu="t8"] [role="menuitem"]',
+              ),
+            ].find(({ textContent }) => textContent === "Delete");
+            await click(item as HTMLElement);
+          },
+          over: cancel,
+          close: () => click(cancel() as HTMLElement),
+        },
+        "the narrow window's sidebar": {
+          open: async () => {
+            await resize(740);
+            await press({ key: "b", ctrlKey: true });
+          },
+          over: veil,
+          close: () => click(veil() as HTMLElement),
+        },
+      };
+      const width = window.innerWidth;
+      afterEach(() => resize(width));
+
+      describe.each(Object.keys(covers) as (keyof typeof covers)[])("%s", (name) => {
+        const { open, over, close } = covers[name];
+
+        it("puts the refused words in the next draft when the page is left before it closes", async () => {
+          await open();
+          expect(over()).toBeTruthy();
+          await answer("refuses");
+          expect(notice()).toBe("Host request failed");
+          expect(document.activeElement?.tagName).not.toBe("TEXTAREA");
+          await press({ key: "l", ctrlKey: true });
+          expect(window.location.hash).toBe("#today/forks");
+          expect(over()).toBeTruthy();
+          await close();
+          expect(over()).toBeFalsy();
+          await go("#service/legal");
+          await click(buttonNamed("New thread in legal"));
+          expect(box()).toBe(every);
+        });
+
+        it("leaves the refused words out of the next draft once it closes over them", async () => {
+          await open();
+          await answer("refuses");
+          await close();
+          expect(over()).toBeFalsy();
+          expect(box()).toBe(every);
+          await go("#service/legal");
+          await click(buttonNamed("New thread in legal"));
+          expect(box()).toBe("");
+        });
+
+        it("keeps the words typed since for the started thread when it is left before it closes", async () => {
+          await open();
+          await answer("starts");
+          const started = window.location.hash;
+          expect(started).toMatch(/^#thread\/t\d$/);
+          await press({ key: "l", ctrlKey: true });
+          expect(over()).toBeTruthy();
+          await close();
+          await go(started);
+          expect(box()).toBe("Also the lag.");
+        });
+      });
+
+      it("puts every word in the draft picked from another page than the one it was refused on", async () => {
+        await newKey();
+        await filterPicker("legal");
+        await answer("refuses");
+        await press({ key: "l", ctrlKey: true });
+        await pickerKey("Enter");
+        for (const _ of ["picked", "again"]) {
+          expect(heading()).toContain("legal");
+          expect(box()).toBe(every);
+          expect(notice()).toBe("Host request failed");
+          await go("#today/forks");
+          await go("#thread/new");
+        }
+      });
+
+      it("puts every word ahead of the question asked from Find over the refusal", async () => {
+        await covers.Find.open();
+        await answer("refuses");
+        await askFind("Is legal green?");
+        expect(box()).toBe(`${every}\nIs legal green?`);
+      });
+
+      it("keeps a replaced draft's words when the open draft is left before the picker closes", async () => {
+        await go("#service/legal");
+        await click(buttonNamed("New thread in legal"));
+        await newKey();
+        await answer("refuses");
+        await press({ key: "l", ctrlKey: true });
+        await pickerKey("Escape");
+        await go("#service/legal");
+        await click(buttonNamed("New thread in legal"));
+        expect(box()).toBe(every);
+      });
+    });
+
+    it("shows every word in the draft refused on another page each time it is opened, and not in the next one", async () => {
+      await go("#service/legal");
+      await answer("refuses");
+      for (const _ of ["first", "again"]) {
+        await go("#thread/new");
+        expect(box()).toBe(every);
+        expect(notice()).toBe("Host request failed");
+        await go("#service/legal");
+      }
+      await click(buttonNamed("New thread in legal"));
+      expect(box()).toBe("");
+    });
   });
 });
 
@@ -2643,9 +2980,12 @@ const go = (hash: string) =>
 const find = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Find or ask"]');
 
 async function askFind(text: string) {
-  await act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
-  });
+  if (!find())
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
+      );
+    });
   const field = find()?.querySelector("input");
   if (!field) throw new Error("No Find");
   await act(async () => {

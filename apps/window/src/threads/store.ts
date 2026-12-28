@@ -77,8 +77,8 @@ export interface Draft {
   chip?: { state: "packing" } | ({ state: "done" } & ChipResult);
   /** The message on its way while the host starts the thread, the words sent and those typed since. */
   sending?: { words: string; message: PendingSend; stopping?: true; typed?: string };
-  /** Why the last send started no thread, and the words to put back in the composer. */
-  failure?: { reason: string; words?: string };
+  /** Why the last send started no thread, and the words to put back in the composer; unread until it is shown. */
+  failure?: { reason: string; words?: string; unread?: true };
 }
 
 /** A packed chip and what it was packed from. */
@@ -118,7 +118,7 @@ type ThreadsState = {
   target: AskTarget | null;
   undo: { id: string; title: string } | null;
   /** Why the last press in the sidebar, or on a control that opens a rollout, was refused. */
-  refused: string | null;
+  refused: { reason: string } | null;
   /** Card decisions sent from this window, by thread and card, until the host answers or refuses. */
   cardDecisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
   /** A branch being started, or why it did not start. */
@@ -142,6 +142,8 @@ type ThreadsState = {
     text?: string,
     landsIn?: Draft["landsIn"],
   ): void;
+  /** The draft's page showed why its last send started no thread. */
+  readFailure(): void;
   setDraftScope(scope: string): void;
   setDraftLandsIn(choice: LandsInChoice): void;
   setDraftAccess(accessMode: AccessMode): void;
@@ -284,7 +286,10 @@ const failDraft = (draft: Draft, reason: string): Draft => {
   const sent = draft.sending?.words ?? "";
   const typed = draft.sending?.typed ?? "";
   const words = sent.trim() ? putBack(typed, "", sent).text : typed;
-  return { ...withoutSending(draft), failure: { reason, ...(words ? { words } : {}) } };
+  return {
+    ...withoutSending(draft),
+    failure: { reason, ...(words ? { words } : {}), unread: true },
+  };
 };
 const withWords = (unsent: ThreadsState["unsent"], threadId: string, words: readonly string[]) => ({
   ...unsent,
@@ -384,6 +389,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
   let packSerial = 0;
   /** Drafts whose Stop was pressed before the host started their thread, by serial. */
   const stopAsked = new Set<number>();
+  /** Drafts another one replaced before the host started their thread, by serial. */
+  const replaced = new Map<number, Draft>();
   /** Deletes waiting on a fresh list to say where to go; without one they go as if none is open. */
   const leaving = new Set<(threads: readonly ThreadSummary[]) => void>();
   return createStore<ThreadsState>()((set, get) => {
@@ -570,13 +577,24 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         };
       });
 
+    /** Puts the words of a replaced draft whose start made no thread in the open draft, or the next one. */
+    const giveBack = ({ failure: { words, reason } = { reason: "" } }: Draft) => {
+      if (!words) return;
+      set(({ draft: open, unsent }) => ({
+        unsent: withWords(unsent, NEW_THREAD, [words]),
+        ...(open && !open.sending
+          ? { draft: { ...open, failure: { ...open.failure, reason } } }
+          : {}),
+      }));
+    };
+
     /** The host went away: its threads are not known, and what it was doing ends or starts again. */
     const lose = (gone: string | null, replayed: ReadonlySet<number> = new Set()) => {
       const { draft } = get();
       let next = draft;
       const starting = gone === null && replayed.has(draftSerial);
-      if (next?.sending !== undefined && !starting)
-        next = failDraft(next, gone ?? "The host restarted before the thread started.");
+      const reason = gone ?? "The host restarted before the thread started.";
+      if (next?.sending !== undefined && !starting) next = failDraft(next, reason);
       if (gone && next?.chip?.state === "packing" && next.subject)
         next = { ...next, chip: { state: "done", ok: false, id: next.subject.id, reason: gone } };
       for (const leave of leaving) leave([]);
@@ -591,6 +609,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         discarding: {},
         ...(next === draft ? {} : { draft: next }),
       });
+      for (const [serial, behind] of replaced)
+        if (!replayed.has(serial)) {
+          replaced.delete(serial);
+          giveBack(failDraft(behind, reason));
+        }
       if (next?.chip?.state === "packing" && next.subject) pack(next.subject.id);
     };
 
@@ -626,7 +649,10 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       ...phase.actions,
       setTarget: (target) => set({ target }),
       startDraft(scope, target, from, text, landsIn) {
+        const { draft: before } = get();
+        if (before?.sending) replaced.set(draftSerial, before);
         draftSerial += 1;
+        const { words, unread } = before?.failure ?? {};
         const draft: Draft = {
           scope,
           opened: draftSerial,
@@ -637,6 +663,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           ...(target ? { subject: { id: target.subject, label: target.label } } : {}),
           ...(target?.origin ? { origin: target.origin } : {}),
           ...(target ? { chip: { state: "packing" } as const } : {}),
+          ...(before?.failure && unread && words
+            ? { failure: { ...before.failure, words: putBack(text ?? "", "", words).text } }
+            : {}),
         };
         set(({ choices }) => {
           const { draft: _, ...rest } = choices;
@@ -644,6 +673,12 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         });
         if (target) pack(target.subject);
         if (!get().catalog) get().listModels();
+      },
+      readFailure() {
+        const { draft } = get();
+        if (!draft?.failure?.unread) return;
+        const { unread: _, ...failure } = draft.failure;
+        set({ draft: { ...draft, failure } });
       },
       setDraftScope(scope) {
         const { draft } = get();
@@ -738,14 +773,18 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         const serial = draftSerial;
         const onReply = (reply: Message) => {
           const current = serial === draftSerial ? get().draft : null;
+          const behind = replaced.get(serial);
+          replaced.delete(serial);
           const stopNow = stopAsked.delete(serial);
           if (reply.type !== "thread.started") {
             const stale =
               reply.type === "error" && reply.payload.code === STALE_PREVIEW && current?.subject;
+            const reason = failed(reply) ?? "The thread did not start.";
+            if (behind) giveBack(failDraft(behind, reason));
             if (current)
               set({
                 draft: {
-                  ...failDraft(current, failed(reply) ?? "The thread did not start."),
+                  ...failDraft(current, reason),
                   ...(stale ? { chip: { state: "packing" } as const } : {}),
                 },
               });
@@ -758,16 +797,13 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           set(({ started }) => ({ started: { ...started, [threadId]: thread } }));
           if (choice) set(({ choices }) => ({ choices: { ...choices, [threadId]: choice } }));
           const payload = message(threadId, text, chip?.attachment);
-          if (current) {
-            const typed = current.sending?.typed ?? "";
-            onStarted(threadId);
-            set(({ events, unsent }) => ({
-              draft: null,
-              events: { ...events, [threadId]: [] },
-              ...(typed ? { unsent: { ...unsent, [threadId]: { words: [], typed } } } : {}),
-            }));
-            subscribe(threadId);
-          }
+          if (current) onStarted(threadId);
+          const typed = (current ?? behind)?.sending?.typed;
+          set(({ events, unsent }) => ({
+            ...(current ? { draft: null, events: { ...events, [threadId]: [] } } : {}),
+            ...(typed ? { unsent: { ...unsent, [threadId]: { words: [], typed } } } : {}),
+          }));
+          if (current) subscribe(threadId);
           const held = chip && draft.subject && { subject: draft.subject, chip };
           if (notLanded) {
             const why = `Not sent. ${LANDS_IN_LABELS[wanted]} did not start${notice ? `: ${notice}` : "."}`;
@@ -946,7 +982,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         request("thread.rollout", { sha }, (reply) => {
           if (reply.type !== "thread.rollout.result") {
             const reason = failed(reply) ?? "The host gave no result.";
-            set({ refused: refusal("opened", `Rollout ${sha.slice(0, 7)}`, reason) });
+            set({ refused: { reason: refusal("opened", `Rollout ${sha.slice(0, 7)}`, reason) } });
             return;
           }
           const { threadId, thread } = reply.payload;
@@ -971,7 +1007,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             set(({ failures }) =>
               inThread
                 ? { failures: { ...failures, [thread.id]: reason } }
-                : { refused: refusal("settled", thread.thread.title, reason) },
+                : { refused: { reason: refusal("settled", thread.thread.title, reason) } },
             );
             return;
           }
@@ -990,11 +1026,13 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
                 options.inThread
                   ? { failures: { ...failures, [threadId]: reason } }
                   : {
-                      refused: refusal(
-                        "reopened",
-                        threads?.find(({ id }) => id === threadId)?.thread.title,
-                        reason,
-                      ),
+                      refused: {
+                        reason: refusal(
+                          "reopened",
+                          threads?.find(({ id }) => id === threadId)?.thread.title,
+                          reason,
+                        ),
+                      },
                     },
               );
               return;
@@ -1012,7 +1050,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         request("thread.delete", { threadId: thread.id }, (reply) => {
           const reason = failed(reply);
           if (reason) {
-            set({ refused: refusal("deleted", thread.thread.title, reason) });
+            set({ refused: { reason: refusal("deleted", thread.thread.title, reason) } });
             list();
             return;
           }
