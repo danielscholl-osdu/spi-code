@@ -208,6 +208,7 @@ export interface ComposerProps {
   /** Words put in the box ahead of the text typed since; `focus` where the operator asked for them. */
   returned?: { words: readonly string[]; typed?: string; focus?: true } | undefined;
   onReturned?(): void;
+  /** Each change to the box but a send, which empties it. */
   onType?(words: string): void;
   /** False holds send, as while a chip is packing or no scope can start. */
   canSend?: boolean;

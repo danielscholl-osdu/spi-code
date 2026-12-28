@@ -82,7 +82,10 @@ export interface Draft {
 }
 
 /** A packed chip and what it was packed from. */
-type HeldChip = Required<Pick<Draft, "subject" | "chip">>;
+type HeldChip = Required<Pick<Draft, "subject" | "chip">> & {
+  /** When the message it came back from was sent; absent on one the operator attached. */
+  sentAt?: number;
+};
 
 type ThreadsState = {
   /** null until the host lists its threads. */
@@ -95,6 +98,8 @@ type ThreadsState = {
   pending: Readonly<Record<string, PendingSend>>;
   /** Words the host refused unrecorded, in the order sent, and those typed while their thread started, until its composer takes them. */
   unsent: Readonly<Record<string, { words: readonly string[]; typed?: string; focus?: true }>>;
+  /** What each thread's composer has held since it took words back, until its next send. */
+  boxes: Readonly<Record<string, string>>;
   /** The chip of a first message the host refused unrecorded, which its thread's next message carries. */
   chips: Readonly<Record<string, HeldChip>>;
   /** Threads whose Stop was pressed and whose turn has not ended. */
@@ -173,7 +178,10 @@ type ThreadsState = {
   land(threadId: string, target: Exclude<LandsInChoice, "asking">): void;
   /** Removes the thread's branch and worktree, which nothing was pushed from. */
   discard(threadId: string, onDiscarded?: () => void): void;
+  /** The composer took the words back, so what it holds is kept from here on. */
   takeUnsent(threadId: string): void;
+  /** What a composer holds now, kept if it took words back so leaving the page does not lose them. */
+  typeInBox(threadId: string, box: string): void;
   removeChip(threadId: string): void;
   /** What the operator typed while the host starts the draft's thread. */
   typeWhileStarting(words: string): void;
@@ -347,12 +355,14 @@ function withProofs(
 }
 
 export function createThreadStore(post: (message: Message) => void = postToHost) {
-  const waiting = new Map<string, (message: Message) => void>();
   /** Requests made before the host port arrived, posted after the next hello; a start keeps its draft's serial. */
   type Held = { message: Message; then?: (message: Message) => void; serial?: number };
   let held: Held[] = [];
+  const waiting = new Map<string, Held>();
+  /** Sends the journal has not shown, oldest first, by request. */
+  const unrecorded = new Map<string, { threadId: string; at: number }>();
   const deliver = ({ message, then, serial }: Held) => {
-    if (then) waiting.set(message.id, then);
+    if (then) waiting.set(message.id, { message, then });
     try {
       post(message);
     } catch {
@@ -455,6 +465,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         choices: without(state.choices, threadId),
         pending: without(state.pending, threadId),
         unsent: without(state.unsent, threadId),
+        boxes: without(state.boxes, threadId),
         chips: without(state.chips, threadId),
         stopping: without(state.stopping, threadId),
         started: without(state.started, threadId),
@@ -504,21 +515,31 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         pending: { ...pending, [threadId]: echo },
       }));
       showThreads();
+      const id = crypto.randomUUID();
+      unrecorded.set(id, { threadId, at });
       // The host answers when the turn ends, so the journal, not this reply, usually ends the echo.
-      request("thread.send", { threadId, message: payload, ...(mode ? { mode } : {}) }, (reply) => {
+      const onReply = (reply: Message) => {
         const reason = failed(reply);
-        // Only a refusal the host says it did not record gives anything back; any other is not known.
-        const refused = reply.type === "error" && reply.payload.recorded === false;
+        const gone = reply.type === "error" && reply.payload.code === "host_unavailable";
+        const recorded = !unrecorded.delete(id);
+        const kept = get().chips[threadId];
+        // Words go back when the host was lost before it recorded them, or says it did not record them.
+        const refused =
+          reply.type === "error" && (gone ? !recorded : reply.payload.recorded === false);
         const stale = refused && reply.payload.code === STALE_PREVIEW;
         set(({ failures, pending, unsent, chips }) => ({
           pending: pending[threadId] === echo ? without(pending, threadId) : pending,
           ...(reason ? { failures: { ...failures, [threadId]: reason } } : {}),
           ...(refused && words.trim() ? { unsent: withWords(unsent, threadId, [words]) } : {}),
-          ...(refused && chip
+          ...(chip && refused && (!kept || (kept.sentAt ?? Number.POSITIVE_INFINITY) <= at)
             ? {
                 chips: {
                   ...chips,
-                  [threadId]: stale ? { ...chip, chip: { state: "packing" } as const } : chip,
+                  [threadId]: {
+                    ...chip,
+                    ...(stale ? { chip: { state: "packing" } as const } : {}),
+                    sentAt: at,
+                  },
                 },
               }
             : {}),
@@ -526,7 +547,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         if (stale && chip) pack(chip.subject.id, threadId);
         showThreads();
         list();
-      });
+      };
+      const body = { threadId, message: payload, ...(mode ? { mode } : {}) };
+      request("thread.send", body, onReply, undefined, id);
     };
     /** Packs the draft's chip, or the chip a thread holds when a thread is named. */
     const pack = (subject: string, threadId?: string) => {
@@ -592,9 +615,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
     const lose = (gone: string | null, replayed: ReadonlySet<number> = new Set()) => {
       const { draft } = get();
       let next = draft;
-      const starting = gone === null && replayed.has(draftSerial);
       const reason = gone ?? "The host restarted before the thread started.";
-      if (next?.sending !== undefined && !starting) next = failDraft(next, reason);
+      if (next?.sending !== undefined && !replayed.has(draftSerial)) next = failDraft(next, reason);
       if (gone && next?.chip?.state === "packing" && next.subject)
         next = { ...next, chip: { state: "done", ok: false, id: next.subject.id, reason: gone } };
       for (const leave of leaving) leave([]);
@@ -625,6 +647,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       failures: {},
       pending: {},
       unsent: {},
+      boxes: {},
       chips: {},
       stopping: {},
       deleted: {},
@@ -703,10 +726,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       attachDraftChip(target) {
         const { draft } = get();
         if (!draft || draft.sending !== undefined) return;
-        const { failure: _, origin: __, parent: ___, ...rest } = draft;
+        const { failure, origin: __, parent: ___, ...rest } = draft;
         set({
           draft: {
             ...rest,
+            ...(failure?.words === undefined ? {} : { text: failure.words }),
             ...(target.parent ? { parent: target.parent } : {}),
             subject: { id: target.subject, label: target.label },
             ...(target.origin ? { origin: target.origin } : {}),
@@ -831,6 +855,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         const held = words === undefined ? undefined : get().chips[threadId];
         const chip = held?.chip.state === "done" && held.chip.ok ? held.chip : undefined;
         if (held) get().removeChip(threadId);
+        if (words !== undefined) set(({ boxes }) => ({ boxes: without(boxes, threadId) }));
         const payload = message(threadId, text, chip?.attachment);
         sendMessage(threadId, payload, Date.now(), words, held && chip && { ...held, chip }, mode);
       },
@@ -917,7 +942,27 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           list();
         });
       },
-      takeUnsent: (threadId) => set(({ unsent }) => ({ unsent: without(unsent, threadId) })),
+      takeUnsent: (threadId) =>
+        set(({ unsent, boxes, draft }) => ({
+          unsent: without(unsent, threadId),
+          ...(threadId !== NEW_THREAD
+            ? { boxes: { ...boxes, [threadId]: "" } }
+            : draft && { draft: { ...draft, text: "" } }),
+        })),
+      typeInBox: (threadId, box) =>
+        set(({ boxes, draft }) => {
+          if (threadId !== NEW_THREAD)
+            return threadId in boxes ? { boxes: { ...boxes, [threadId]: box } } : {};
+          const { text, failure } = draft ?? {};
+          if (!draft || (text ?? failure?.words) === undefined) return {};
+          return {
+            draft: {
+              ...draft,
+              text: box,
+              ...(failure ? { failure: { ...failure, words: box } } : {}),
+            },
+          };
+        }),
       removeChip: (threadId) => set(({ chips }) => ({ chips: without(chips, threadId) })),
       typeWhileStarting(typed) {
         const { draft } = get();
@@ -1073,6 +1118,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const queued = held;
           const replayed = heldStarts();
           held = [];
+          for (const id of waiting.keys()) unrecorded.delete(id);
           waiting.clear();
           set({ rollouts: {} });
           keepDecisions(new Set(queued.map(({ message }) => message.id)));
@@ -1085,13 +1131,18 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           return;
         }
         if (reply.type === "error" && reply.payload.code === "host_unavailable") {
+          const hasWords = ({ message: { type } }: Held) =>
+            type === "thread.start" || type === "thread.send";
+          const unsent = [...waiting.values(), ...held].filter(hasWords);
+          held = held.filter((entry) => !hasWords(entry));
           waiting.clear();
+          for (const { then } of unsent) then?.(reply);
           keepDecisions(new Set(held.map(({ message }) => message.id)));
           phase.unavailable();
-          lose(reply.payload.message, heldStarts());
+          lose(reply.payload.message);
           return;
         }
-        const then = waiting.get(reply.id);
+        const then = waiting.get(reply.id)?.then;
         if (then && reply.kind === "response") {
           waiting.delete(reply.id);
           then(reply);
@@ -1119,6 +1170,13 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const after = known.at(-1)?.sequence ?? 0;
           const fresh = events.filter(({ sequence }) => sequence > after);
           if (fresh.length === 0) return;
+          // A thread's journal takes its sends in order, and may have changed their words.
+          for (const { type, at } of fresh)
+            for (const [id, sent] of type === "message.sent" ? unrecorded : [])
+              if (sent.threadId === threadId && sent.at <= at) {
+                unrecorded.delete(id);
+                break;
+              }
           const echo = get().pending[threadId];
           const begun = (type: ThreadWireEvent["type"]) =>
             fresh.some((event) => event.type === type && (!echo || event.sequence > echo.after));

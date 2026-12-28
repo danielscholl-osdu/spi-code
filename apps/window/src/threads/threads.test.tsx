@@ -2175,10 +2175,7 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
   expect(all(".thread-user-bubble p")).toHaveLength(1);
 });
 
-it.each([
-  ["a reconnect", false],
-  ["an unavailable host and then a reconnect", true],
-])("keeps an early Stop across %s that replays the held start", async (_, unavailable) => {
+it("keeps an early Stop across a reconnect that replays the held start", async () => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
   await click(buttonNamed("New thread in partition"));
@@ -2187,8 +2184,6 @@ it.each([
   await click(buttonNamed("Send"));
   await click(buttonNamed("Stop"));
   expect(host.posted.filter(({ type }) => type === "thread.start")).toEqual([]);
-  if (unavailable) await act(async () => host.unavailable("Host stopped after repeated crashes."));
-
   await act(async () => host.hello());
   const order = host.posted
     .filter(({ type }) => ["thread.start", "thread.send", "thread.stop"].includes(type))
@@ -2198,6 +2193,262 @@ it.each([
     ["thread.send", "t1"],
     ["thread.stop", "t1"],
   ]);
+});
+
+const prompts = () =>
+  host.sent("thread.send").map(({ payload }) => "message" in payload && payload.message.prompt);
+
+describe("a message in a thread whose host is lost for good", () => {
+  const reason = "Host stopped after repeated crashes. Restart SPI Code to reconnect.";
+  const box = () => container.querySelector("textarea")?.value;
+  const lose = () => act(async () => host.unavailable(reason));
+  const send = async (words: string) => {
+    await type(words);
+    await click(buttonNamed("Send"));
+  };
+  beforeEach(async () => {
+    host.addThread("t1", { scope: "indexer", title: "First" }, "Open");
+    host.silent.add("thread.send");
+    await act(async () => host.relist());
+    await go("#thread/t1");
+  });
+  // The store outlives a test, and so does a message no host answered.
+  afterEach(() => act(async () => host.hello()));
+
+  const orders = {
+    "no host ever started": async () => {
+      host.disconnect();
+      await send("Look again.");
+      await type("Also the lag.");
+      await lose();
+    },
+    "it was lost before it answered": async () => {
+      await send("Look again.");
+      await type("Also the lag.");
+      await lose();
+      // The desktop says so again for each later request.
+      await lose();
+    },
+    "it was lost before the message was sent": async () => {
+      await lose();
+      await send("Look again.");
+      await type("Also the lag.");
+      const { id } = host.sent("thread.send").at(-1) ?? { id: "" };
+      await act(async () => host.fail(id, { code: "host_unavailable", message: reason }));
+    },
+  };
+  describe.each(Object.keys(orders) as (keyof typeof orders)[])("because %s", (order) => {
+    beforeEach(() => orders[order]());
+
+    it("goes back above what was typed since, with the reason, on every visit", async () => {
+      for (const _ of ["first", "again"]) {
+        expect(box()).toBe("Look again.\nAlso the lag.");
+        expect(notice()).toBe(reason);
+        expect(all(".thread-user-bubble")).toEqual([]);
+        await go("#today");
+        await go("#thread/t1");
+      }
+    });
+
+    it("is sent again only by the operator, as it was left, and then is gone from the box", async () => {
+      const before = host.sent("thread.send").length;
+      await type("Look at the lag.");
+      await go("#today");
+      await go("#thread/t1");
+      expect(box()).toBe("Look at the lag.");
+      await act(async () => host.hello());
+      expect(host.sent("thread.send")).toHaveLength(before);
+
+      await click(buttonNamed("Send"));
+      expect(prompts().slice(before)).toEqual(["Look at the lag."]);
+      expect(notice()).toBeNull();
+      await go("#today");
+      await go("#thread/t1");
+      expect(box()).toBe("");
+    });
+  });
+
+  it("goes back when the host is lost on another page", async () => {
+    await send("Look again.");
+    await go("#today");
+    await lose();
+    await go("#thread/t1");
+    expect(box()).toBe("Look again.");
+    expect(notice()).toBe(reason);
+  });
+
+  const journal = (prompts: string[], at = Date.now()) =>
+    act(async () =>
+      host.events(
+        "t1",
+        prompts.map((prompt, index) => ({
+          threadId: "t1",
+          at,
+          sequence: index + 1,
+          type: "message.sent" as const,
+          messageId: `m${index + 1}`,
+          message: { prompt },
+        })),
+      ),
+    );
+  const attachPage = async (label: string) => {
+    const id = `page:${label}`;
+    host.chips.set(id, { ...PACKED, id });
+    await act(async () => threadStore.getState().attachChip("t1", { subject: id, label }));
+  };
+  const attached = () => threadStore.getState().chips.t1?.subject.label;
+
+  it("goes back in the order sent, without the one the journal already holds", async () => {
+    await send("Look again.");
+    await send("Also the lag.");
+    await send("And the release.");
+    await journal(["Look again."]);
+    await lose();
+    expect(box()).toBe("Also the lag.\nAnd the release.");
+    expect(all(".thread-user-bubble p").map(({ textContent }) => textContent)).toEqual([
+      "Look again.",
+    ]);
+  });
+
+  it("goes back when the journal holds the same words from an earlier message", async () => {
+    await send("Look again.");
+    await journal(["Look again."], 1);
+    await lose();
+    expect(box()).toBe("Look again.");
+  });
+
+  it("goes back once when it was sent twice and recorded once", async () => {
+    await send("Look again.");
+    await send("Look again.");
+    await journal(["Look again."]);
+    await lose();
+    expect(box()).toBe("Look again.");
+  });
+
+  it("stays out of the box, with its page, when the journal recorded it in other words", async () => {
+    await attachPage("Today");
+    await send("Explain client-key-data: example in this document");
+    await journal(["Explain client-key-data: [REDACTED] in this document"]);
+    await attachPage("Upstream");
+    await type("Also the lag.");
+    await lose();
+    expect(box()).toBe("Also the lag.");
+    expect(attached()).toBe("Upstream");
+    expect(notice()).toBe(reason);
+  });
+
+  it("does not take a later message's journal entry for one an earlier restart lost", async () => {
+    await send("Look again.");
+    await act(async () => host.hello());
+    await send("Also the lag.");
+    await journal(["Also the lag."]);
+    await lose();
+    expect(box()).toBe("");
+  });
+
+  it.each([
+    ["the page attached since", "Upstream", "Upstream"],
+    ["its own page when none was attached since", undefined, "Today"],
+  ])("goes back with %s", async (_, since, page) => {
+    await attachPage("Today");
+    await send("Look again.");
+    if (since) await attachPage(since);
+    await lose();
+    expect(box()).toBe("Look again.");
+    expect(attached()).toBe(page);
+  });
+
+  it("goes back with the last of two messages' pages", async () => {
+    await attachPage("Today");
+    await send("Look again.");
+    await attachPage("Upstream");
+    await send("Also the lag.");
+    await lose();
+    expect(box()).toBe("Look again.\nAlso the lag.");
+    expect(attached()).toBe("Upstream");
+  });
+});
+
+describe("a box that took words back", () => {
+  const box = () => container.querySelector("textarea")?.value;
+  const tab = () =>
+    act(async () =>
+      container
+        .querySelector("textarea")
+        ?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+        ),
+    );
+  const revisit = async (hash: string) => {
+    await go("#today");
+    await go(hash);
+  };
+
+  it("keeps a completed mention out of a thread's box, and sends only the place", async () => {
+    host.addThread("t1", { scope: "indexer", title: "First" }, "Open");
+    host.silent.add("thread.send");
+    await act(async () => host.relist());
+    await go("#thread/t1");
+    await type("Look again.");
+    await click(buttonNamed("Send"));
+    await act(async () =>
+      host.fail(host.sent("thread.send").at(-1)?.id ?? "", { recorded: false }),
+    );
+    expect(box()).toBe("Look again.");
+    host.chips.set("place:program", { ...PACKED, id: "place:program" });
+    await type("@tod");
+    await tab();
+    await revisit("#thread/t1");
+    expect(box()).toBe("");
+    expect(chipLabels()).toHaveLength(1);
+    await click(buttonNamed("Send"));
+    expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+      message: { prompt: CHIP_ONLY_PROMPT },
+    });
+  });
+
+  describe("in a refused draft", () => {
+    beforeEach(async () => {
+      await go("#service/entitlements");
+      await click(buttonNamed("New thread in entitlements"));
+      await type("Why?");
+      host.silent.add("thread.start");
+      await click(buttonNamed("Send"));
+      await act(async () => host.fail(host.sent("thread.start").at(-1)?.id ?? ""));
+      expect(box()).toBe("Why?");
+    });
+
+    it("keeps what was typed over the words", async () => {
+      await type("Why not?");
+      await revisit("#thread/new");
+      expect(box()).toBe("Why not?");
+      expect(notice()).toBe("Host request failed");
+    });
+
+    it("keeps the rest of the words when a mention is completed", async () => {
+      host.chips.set("place:program", { ...PACKED, id: "place:program" });
+      await type("Why? @tod");
+      await tab();
+      await revisit("#thread/new");
+      expect(box()).toBe("Why? ");
+      expect(chipLabels()).toHaveLength(1);
+    });
+
+    it("keeps the words when a page is attached from the menu", async () => {
+      await attach("Today");
+      await revisit("#thread/new");
+      expect(box()).toBe("Why?");
+    });
+
+    it("keeps a picked suggestion", async () => {
+      const suggestion = all('[aria-label="Suggestions"] button')[0] as HTMLElement;
+      const words = `${suggestion.textContent}\nWhy?`;
+      await click(suggestion);
+      expect(box()).toBe(words);
+      await revisit("#thread/new");
+      expect(box()).toBe(words);
+    });
+  });
 });
 
 describe("a start held until the host port arrives", () => {
@@ -2280,6 +2531,25 @@ describe("a start held until the host port arrives", () => {
     expect(buttonNamed("Send").hasAttribute("disabled")).toBe(false);
   });
 
+  it.each(["", "Stop"])(
+    "drops the start with its host, %s pressed or not, and sends only what the operator sends next",
+    async (stop) => {
+      if (stop) await click(buttonNamed("Stop"));
+      await act(async () => host.unavailable("Host stopped after repeated crashes."));
+      expect(box()).toBe("Why did the last sync stop?\nAlso the lag.");
+      await type("Is partition green?");
+      await act(async () => host.hello());
+      expect(window.location.hash).toBe("#thread/new");
+      expect(box()).toBe("Is partition green?");
+      expect(host.sent("thread.start")).toEqual([]);
+
+      await click(buttonNamed("Send"));
+      expect(host.sent("thread.start")).toHaveLength(1);
+      expect(host.sent("thread.stop")).toEqual([]);
+      expect(prompts()).toEqual(["Is partition green?"]);
+    },
+  );
+
   describe("and replaced by another draft", () => {
     const every = "Why did the last sync stop?\nAlso the lag.";
     beforeEach(async () => {
@@ -2288,11 +2558,7 @@ describe("a start held until the host port arrives", () => {
       await type("Is legal green?");
     });
 
-    it.each([
-      ["the host comes up", false],
-      ["a lost host comes back", true],
-    ])("puts the words typed since in the thread it starts once %s", async (_, lost) => {
-      if (lost) await act(async () => host.unavailable("Host stopped after repeated crashes."));
+    it("puts the words typed since in the thread it starts once the host comes up", async () => {
       await act(async () => host.hello());
       expect(window.location.hash).toBe("#thread/new");
       expect(box()).toBe("Is legal green?");
@@ -2318,6 +2584,27 @@ describe("a start held until the host port arrives", () => {
       expect(box()).toBe(`${every}\nIs legal green?`);
     });
 
+    it("puts every word ahead of the open draft's, and starts nothing later, when no host comes up", async () => {
+      await act(async () => host.unavailable("Host stopped after repeated crashes."));
+      await act(async () => host.hello());
+      expect(host.sent("thread.start")).toEqual([]);
+      expect(notice()).toBe("Host stopped after repeated crashes.");
+      expect(box()).toBe(`${every}\nIs legal green?`);
+    });
+
+    it("keeps all four messages on every visit when both starts are refused", async () => {
+      host.silent.add("thread.start");
+      await act(async () => host.hello());
+      await click(buttonNamed("Send"));
+      await type("And its lag?");
+      for (const { id } of host.sent("thread.start")) await act(async () => host.fail(id));
+      for (const _ of ["first", "again"]) {
+        expect(box()).toBe(`${every}\nIs legal green?\nAnd its lag?`);
+        await go("#service/legal");
+        await go("#thread/new");
+      }
+    });
+
     it("keeps every word for the next draft when it is refused while the second one starts", async () => {
       host.silent.add("thread.start");
       await act(async () => host.hello());
@@ -2330,6 +2617,9 @@ describe("a start held until the host port arrives", () => {
       expect(box()).toBe("");
       await go("#service/legal");
       await click(buttonNamed("New thread in legal"));
+      expect(box()).toBe(every);
+      await go("#service/legal");
+      await go("#thread/new");
       expect(box()).toBe(every);
     });
   });

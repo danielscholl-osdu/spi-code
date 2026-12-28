@@ -95,7 +95,7 @@ export function Composer(props: ComposerProps) {
   const restored = useRef("");
   const took = useRef<object | undefined>(undefined);
   const selection = useRef<[number, number] | null>(null);
-  const { returned, onReturned } = props;
+  const { returned, onReturned, onType } = props;
   useEffect(() => {
     if (!returned || took.current === returned) return;
     took.current = returned;
@@ -117,7 +117,8 @@ export function Composer(props: ComposerProps) {
     setCaret(end);
     if (returned.focus) field?.focus();
     onReturned?.();
-  }, [returned, onReturned]);
+    onType?.(next);
+  }, [returned, onReturned, onType]);
   useLayoutEffect(() => {
     if (!selection.current) return;
     input.current?.setSelectionRange(...selection.current);
@@ -126,8 +127,10 @@ export function Composer(props: ComposerProps) {
 
   const addPlace = (place: PlaceOption) => {
     if (mentioned) {
-      setText(`${text.slice(0, mention.from)}${text.slice(caret)}`);
+      const rest = `${text.slice(0, mention.from)}${text.slice(caret)}`;
+      setText(rest);
       setCaret(mention.from);
+      onType?.(rest);
     }
     setAdding(false);
     setHighlight(0);
@@ -198,7 +201,7 @@ export function Composer(props: ComposerProps) {
           setCaret(at);
           setHighlight(0);
           setAdding(false);
-          props.onType?.(value);
+          onType?.(value);
           if (mentionKey(mentionAt(value, at)) !== dismissed) setDismissed(null);
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}

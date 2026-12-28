@@ -172,6 +172,7 @@ function DraftPage() {
           initialText={draft.failure?.words ?? draft.text}
           returned={covered ? undefined : (filled ?? unsent)}
           onReturned={() => (filled ? setFilled(undefined) : state.takeUnsent(NEW_THREAD))}
+          onType={(box) => state.typeInBox(NEW_THREAD, box)}
           draft
           running={false}
           scope={name}
@@ -507,6 +508,8 @@ function Conversation({ id }: { id: string }) {
           }
           returned={covered ? undefined : state.unsent[id]}
           onReturned={() => state.takeUnsent(id)}
+          initialText={state.boxes[id]}
+          onType={(box) => state.typeInBox(id, box)}
           onSend={({ text, words, mode }) => {
             for (const { turnId, approvalId } of approvals)
               decideApproval(id, turnId, approvalId, false);
