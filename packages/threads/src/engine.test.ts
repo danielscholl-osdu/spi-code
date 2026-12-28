@@ -1851,6 +1851,36 @@ it("can't read a thread whose edit choice is not one it knows", () => {
   database.close();
 });
 
+it("counts a title's 200 characters after redaction, on a new thread and on a rename", () => {
+  const { engine } = harness();
+  const lengthened = `${"a".repeat(189)} sig=a`;
+  const stored = `${"a".repeat(189)} sig=[redac`;
+  const id = engine.create({ scope: "partition", title: lengthened });
+  expect(engine.read(id).thread.title).toBe(stored);
+  expect(engine.rename(id, `${"b".repeat(199)} b`)).toBe("b".repeat(199));
+  expect(engine.rename(id, lengthened)).toBe(stored);
+  expect(engine.read(id).thread.title).toBe(stored);
+});
+
+it("gives a tool call and an approval that come without an id one of their own", async () => {
+  const { engine, turn } = harness();
+  const id = engine.create({ scope: "partition" });
+  const sent = engine.send(id, { prompt: "Look" });
+  const { events, finish } = await turn();
+  events.toolStarted({ callId: "", name: "view", kind: "tool", arguments: {} });
+  events.toolFinished({ callId: "", outcome: "completed", result: "read" });
+  await events.requestApproval({ approvalId: "", kind: "read", detail: "Read" }, false);
+  finish();
+  await sent;
+  const ids = engine
+    .eventsSince(id, 0)
+    .flatMap((event) =>
+      "callId" in event ? [event.callId] : "approvalId" in event ? [event.approvalId] : [],
+    );
+  expect(ids).toHaveLength(4);
+  expect(ids.every(Boolean)).toBe(true);
+});
+
 it("lands inside its own running turn only, renames, and discards back to Asking", async () => {
   const { engine, turn, database } = harness();
   const id = engine.create({ scope: "partition", title: "First words" });

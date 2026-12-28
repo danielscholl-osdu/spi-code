@@ -98,7 +98,14 @@ const message = z.strictObject({
 const outcome = z.enum(["completed", "failed", "stopped", "cancelled"]);
 const interruption = z.enum(["restart", "shutdown", "host-interrupted"]);
 const deliveryMode = z.enum(["steer", "next"]);
-const threadTitle = z.string().trim().min(1).max(200);
+const TITLE_MAX = 200;
+const threadTitle = z.string().trim().min(1).max(TITLE_MAX);
+/** An older journal can hold a title that redaction lengthened past the request's limit. */
+const recordedTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .overwrite((title) => title.slice(0, TITLE_MAX).trimEnd());
 /** A sub-agent Copilot ran inside a thread, as its last journal entry left it. */
 export const ThreadAgentSchema = z.strictObject({
   id,
@@ -174,7 +181,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     /** This push opened the request; absent when it only updated one. */
     opened: z.literal(true).optional(),
   }),
-  z.strictObject({ ...event, type: z.literal("thread.renamed"), title: threadTitle }),
+  z.strictObject({ ...event, type: z.literal("thread.renamed"), title: recordedTitle }),
   z.strictObject({ ...event, type: z.literal("thread.access-changed"), accessMode }),
   z.strictObject({ ...event, type: z.literal("thread.discarded"), branch: id }),
   z.strictObject({ ...event, type: z.literal("agent.state"), agent: ThreadAgentSchema }),
