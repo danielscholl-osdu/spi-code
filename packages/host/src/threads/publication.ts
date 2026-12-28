@@ -4,12 +4,18 @@
 import type { Message } from "@spi-code/contracts";
 import type { Exec, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition, ThreadLanding, ThreadRequest } from "@spi-code/threads";
+import type { SendCredential } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
 import type { RepositoryScope, Scope } from "../scopes/registry.js";
 import { type CommitGit, commitChanges, parseStatusPaths, readChanges } from "./changes.js";
 
 export type PublicationGit = CommitGit &
   Pick<PrivilegedGit, "addRemote" | "changedPaths" | "push" | "remoteHead">;
+
+/** The forge tools, and the sign-in a push and a new pull request carry. */
+export interface PublicationExec extends Exec {
+  sendCredential(host: string): Promise<ExecResult<SendCredential>>;
+}
 
 type Publication = Extract<
   Message,
@@ -752,9 +758,7 @@ function gitOutcome(
   result: ExecResult<unknown>,
   operation: string,
 ): Extract<PublicationOutcome, { outcome: "failed" | "not known" }> {
-  return !result.ok &&
-    result.code === null &&
-    !/spawn .*ENOENT|not found|EACCES/iu.test(result.error)
+  return !result.ok && result.code === null && !result.notStarted
     ? {
         outcome: "not known",
         reason: `${operation} may still have run. Read the branch before trying again.`,
@@ -764,7 +768,7 @@ function gitOutcome(
 
 /** Pushes at the displayed head, then opens a draft only when the landing is not an existing request. */
 export async function publishChanges(
-  exec: Exec,
+  exec: PublicationExec,
   git: PublicationGit,
   target: WorktreeTarget,
   threadId: string,
@@ -872,6 +876,19 @@ export async function publishChanges(
       };
     }
   }
+  const signIn = await exec.sendCredential(prepared.forgeHost);
+  if (!signIn.ok) {
+    const forge = publication.remote === "origin" ? "GitHub" : "GitLab";
+    const unread = `The ${forge} sign-in was not read. ${signIn.error.replace(/[\s.]*$/u, ".")}`;
+    const onlyRequest =
+      publication.opens !== "none" && !changes.uncommitted && observed.data === displayedHead;
+    return {
+      publication: onlyRequest
+        ? { outcome: "failed", reason: unread, pushed: true }
+        : { outcome: "refused", reason: `${unread} Nothing was pushed.` },
+    };
+  }
+  const credential = signIn.data;
   let head = displayedHead;
   if (changes.uncommitted && commit) {
     const operator = await commit.identity();
@@ -893,12 +910,16 @@ export async function publishChanges(
         publication: { outcome: "refused", reason: githubConfirmationReason(expected) },
       };
   }
-  const pushed = await git.push(target, {
-    remote: publication.remote,
-    source: head,
-    destination: `refs/heads/${publication.branch}`,
-    expectedHead: observed.data,
-  });
+  const pushed = await git.push(
+    target,
+    {
+      remote: publication.remote,
+      source: head,
+      destination: `refs/heads/${publication.branch}`,
+      expectedHead: observed.data,
+    },
+    { credential },
+  );
   if (!pushed.ok)
     return {
       publication:
@@ -958,7 +979,7 @@ export async function publishChanges(
             "--body",
             body,
           ],
-          { cwd: forgeCwd },
+          { cwd: forgeCwd, credential },
         )
       : await exec.runText(
           "glab",

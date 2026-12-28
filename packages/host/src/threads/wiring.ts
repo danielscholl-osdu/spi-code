@@ -47,6 +47,7 @@ import {
 import { syncTemplateSender } from "../cards/sync-template-send.js";
 import { occupiedLanes } from "../cards/template-admission.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
+import { readSendCredential } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
@@ -79,6 +80,7 @@ import { operatorIdentity } from "./identity.js";
 import { endedRefusal, phaseWords, targetReason } from "./phase-words.js";
 import {
   observePublication,
+  type PublicationExec,
   preparePublication,
   publishChanges,
   requestFromLanding,
@@ -216,6 +218,11 @@ export function openThreadHost(options: ThreadHostOptions) {
       if (secrets.has(token)) return;
       secrets.add(token);
       profiles = createToolOutputRedactor(secrets);
+    };
+    const publicationExec: PublicationExec = {
+      runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, opts),
+      runText: (cmd, args, opts) => exec.runText(cmd, args, opts),
+      sendCredential: (host) => readSendCredential(exec, host, forgeCwd, remember),
     };
     let adapter: Promise<CopilotThreadAdapter> | undefined;
     const getAdapter = () => {
@@ -924,7 +931,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             if (!at || !summary.thread.landsIn || summary.thread.landsIn.target === "asking")
               return { outcome: "refused" as const, reason: "The thread has no worktree." };
             const result = await publishChanges(
-              exec,
+              publicationExec,
               at.git,
               at.target,
               id,

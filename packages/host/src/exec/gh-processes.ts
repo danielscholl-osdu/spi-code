@@ -14,7 +14,7 @@ const TOOLS = {
     // gh colours JSON even through a pipe when told to, and spreads it over lines for a terminal.
     // Empty counts as unset to gh.
     plain: { CLICOLOR_FORCE: "", GH_FORCE_TTY: "" },
-    mayBeEnded: new Set(["auth login", "pr merge", "workflow run", "pr create"]),
+    mayBeEnded: new Set(["auth login", "pr merge", "workflow run"]),
     // With these off, a tool writes nothing between getting a new sign-in and storing it.
     env: { GH_DEBUG: "" },
     running: 0,

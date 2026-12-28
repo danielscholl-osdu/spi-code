@@ -10,6 +10,7 @@ import { delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } f
 import { type ExecOptions, type ExecResult, textResult } from "@spi-code/core";
 import { windowsSystemRoot } from "@spi-code/tools";
 import { HostExec } from "../exec/host-exec.js";
+import type { SendCredential } from "../exec/send-credential.js";
 import {
   type ConfinedResult,
   installRoot,
@@ -25,8 +26,6 @@ export interface PrivilegedGitOptions {
   readonly capturedPath: string;
   /** Supply Setup's installed Git bin directory on Windows. */
   readonly managedGitBinDir?: () => Promise<string | undefined>;
-  /** Supply the installed gh or glab directory for a push credential helper. */
-  readonly managedToolBinDir?: (tool: "gh" | "glab") => Promise<string | undefined>;
   readonly env?: NodeJS.ProcessEnv;
   /** Local bare repositories used by offline fixtures. */
   readonly allowLocalRemotes?: boolean;
@@ -312,7 +311,6 @@ interface Runtime {
   readonly cwd: string;
   readonly empty: string;
   readonly binary: string;
-  readonly credentialEnv: Readonly<Record<string, string>>;
   readonly env: Readonly<Record<string, string>>;
   readonly exec: HostExec;
 }
@@ -383,15 +381,6 @@ async function createRuntime(options: PrivilegedGitOptions, binary: string): Pro
     cwd,
     empty,
     binary,
-    credentialEnv: Object.fromEntries(
-      Object.entries(options.env ?? process.env).filter(
-        (entry): entry is [string, string] =>
-          entry[1] !== undefined &&
-          /^(?:APPDATA|GH_CONFIG_DIR|GLAB_CONFIG_DIR|HOME|LOCALAPPDATA|USERPROFILE|XDG_CONFIG_HOME)$/iu.test(
-            entry[0],
-          ),
-      ),
-    ),
     // The sandbox cannot read the runner's own directory, only its empty one.
     env: {
       ...env,
@@ -402,30 +391,6 @@ async function createRuntime(options: PrivilegedGitOptions, binary: string): Pro
     },
     exec,
   };
-}
-
-function shellQuote(path: string, platform: NodeJS.Platform): string {
-  return platform === "win32"
-    ? `"${path.replaceAll('"', '""')}"`
-    : `'${path.replaceAll("'", "'\\''")}'`;
-}
-
-async function managedExecutable(
-  options: PrivilegedGitOptions,
-  tool: "gh" | "glab",
-): Promise<ExecResult<string>> {
-  const directory = await options.managedToolBinDir?.(tool);
-  if (!directory)
-    return { ok: false, error: `Managed ${tool} is unavailable. Check Setup.`, code: null };
-  const path = join(directory, process.platform === "win32" ? `${tool}.exe` : tool);
-  try {
-    const binary = await realpath(path);
-    await access(binary, constants.X_OK);
-    if (!(await lstat(binary)).isFile()) throw new Error("not a file");
-    return { ok: true, data: binary, exitCode: 0 };
-  } catch {
-    return { ok: false, error: `Managed ${tool} is unavailable. Check Setup.`, code: null };
-  }
 }
 
 function worktreePointer(text: string): string | undefined {
@@ -1108,7 +1073,7 @@ export class PrivilegedGit {
   async push(
     target: GitTarget,
     request: PushRequest,
-    options: GitOptions = {},
+    { credential, ...options }: GitOptions & { credential?: SendCredential } = {},
   ): Promise<PushResult> {
     const remote = remoteName(request.remote);
     const source = revision(request.source);
@@ -1121,7 +1086,7 @@ export class PrivilegedGit {
           : objectId(request.expectedHead);
     if (expectedHead) {
       const sourceHead = await this.resolveRef(target, source, options);
-      if (!sourceHead.ok) return sourceHead;
+      if (!sourceHead.ok) return { ...sourceHead, notStarted: true };
       const ancestor = await this.isAncestor(target, expectedHead, sourceHead.data.trim(), options);
       if (!ancestor.ok)
         return {
@@ -1138,34 +1103,31 @@ export class PrivilegedGit {
           ancestryRefused: true,
         };
     }
-    const runtime = await this.#getRuntime();
     const url = await this.remoteUrl(target, remote, options);
-    if (!url.ok) return url;
+    if (!url.ok) return { ...url, notStarted: true };
     let parsed: URL;
     try {
       parsed = new URL(url.data.trim());
     } catch {
-      return { ok: false, error: "The remote URL could not be read.", code: null };
+      return {
+        ok: false,
+        error: "The remote URL could not be read.",
+        code: null,
+        notStarted: true,
+      };
     }
-    let credentialArgs: string[] = [];
-    let credentialEnv: Record<string, string> = {};
-    if (parsed.protocol === "https:") {
-      const tool = parsed.hostname.toLowerCase() === "github.com" ? "gh" : "glab";
-      const helper = await managedExecutable(this.#options, tool);
-      if (!helper.ok) return helper;
-      const scope = `credential.https://${parsed.host}`;
-      credentialArgs = [
-        "-c",
-        `${scope}.helper=`,
-        "-c",
-        `${scope}.helper=!${shellQuote(helper.data, process.platform)} auth git-credential`,
-      ];
-      credentialEnv = runtime.credentialEnv;
-    }
+    const https = parsed.protocol === "https:";
+    if (https && credential?.host !== parsed.host)
+      return {
+        ok: false,
+        error: `No sign-in was read for ${parsed.host}.`,
+        code: null,
+        notStarted: true,
+      };
     return this.#run(
       target,
       [
-        ...credentialArgs,
+        ...(https && credential ? credential.gitArgs() : []),
         "push",
         "--porcelain",
         "--no-recurse-submodules",
@@ -1177,7 +1139,7 @@ export class PrivilegedGit {
         remote,
         `${source}:${destination}`,
       ],
-      { ...options, env: { ...options.env, ...credentialEnv } },
+      https ? { ...options, env: { ...options.env, ...credential?.gitEnv() } } : options,
     );
   }
 

@@ -9,7 +9,8 @@ export const GH_NOT_STARTED = notStarted("gh");
 
 export type ExecResult<T> =
   | { ok: true; data: T; exitCode?: number | null; stderr?: string }
-  | { ok: false; error: string; code: number | null };
+  /** notStarted: the command never ran, so it changed nothing. */
+  | { ok: false; error: string; code: number | null; notStarted?: true };
 
 export interface ExecOptions {
   timeoutMs?: number;
@@ -20,6 +21,8 @@ export interface ExecOptions {
   signal?: AbortSignal;
   /** Says this gh or glab renews no stored sign-in, so a cancel, the limit and quit may end it. */
   mayBeEnded?: true;
+  /** A sign-in this gh uses in place of the stored one, so it renews nothing and may be ended. */
+  credential?: { env(): Record<string, string> };
   /** Called when the spawned process is observed to exit, including termination by signal. */
   onExit?: () => void;
   /**
@@ -140,6 +143,7 @@ export interface ExecOutput {
   stderr: string;
   exit: number | null;
   error?: string;
+  notStarted?: true;
   /** stdout and stderr are already the redacted snapshot the runner delivered; keep them as is. */
   snapshot?: true;
 }
@@ -147,7 +151,11 @@ export interface ExecOutput {
 export type ExecRunner = (cmd: string, args: string[], opts: ExecOptions) => Promise<ExecOutput>;
 
 export function textResult(output: ExecOutput, opts: ExecOptions): ExecResult<string> {
-  if (output.error !== undefined) return { ok: false, error: output.error, code: output.exit };
+  if (output.error !== undefined)
+    return {
+      ok: false, error: output.error, code: output.exit,
+      ...(output.notStarted ? { notStarted: true as const } : {}),
+    };
   if (output.exit !== 0 && !(opts.acceptNonZeroExit && output.exit !== null)) {
     const reason = output.stderr.split("\n").map((line) => line.trim()).find(Boolean);
     return { ok: false, error: (reason ?? `exit ${output.exit}`).slice(0, 200), code: output.exit };

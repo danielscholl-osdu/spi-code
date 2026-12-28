@@ -329,7 +329,6 @@ export function startHost(options: HostOptions) {
           return loginPath.path;
         },
         env,
-        managedToolBinDir: async (tool) => (await toolInstaller()).binDir(tool),
         ...(platform === "win32"
           ? { managedGitBinDir: async () => (await gitInstaller()).binDir?.() }
           : {}),

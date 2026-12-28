@@ -9,15 +9,17 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { changesBar } from "@spi-code/contracts";
-import type { Exec, ExecOptions, ExecResult } from "@spi-code/core";
+import type { ExecOptions, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostExec, type HostExecLog } from "../exec/host-exec.js";
+import { SendCredential } from "../exec/send-credential.js";
 import { PrivilegedGit, type PushResult } from "../scopes/git.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { spiReadTools } from "../tools/spi-reads.js";
 import {
   observePublication,
+  type PublicationExec,
   type PublicationGit,
   preparePublication,
   publishChanges,
@@ -48,11 +50,17 @@ type ForgeMode =
   | "unparsed"
   | "timeout"
   | "refused"
+  | "not-started"
   | "bad-url"
   | "spoof-fork"
   | "source-fork";
 
-class ForgeExec implements Exec {
+class ForgeExec implements PublicationExec {
+  /** Why the sign-in was not read, when it was not. */
+  unread: string | undefined;
+  /** Each sign-in read, and the one each command carried. */
+  readonly signIns: SendCredential[] = [];
+  readonly carried: [string, ExecOptions["credential"]][] = [];
   /** The number of the request open for the branch. */
   open: number | undefined;
   /** The number of a request open for the branch into another base. */
@@ -156,9 +164,20 @@ class ForgeExec implements Exec {
     };
   }
 
+  async sendCredential(host: string): Promise<ExecResult<SendCredential>> {
+    appendFileSync(record, `sign-in ${host}\n`);
+    if (this.unread) return { ok: false, error: this.unread, code: 1 };
+    const data = new SendCredential(host, "oauth2", TOKEN);
+    this.signIns.push(data);
+    return { ok: true, data, exitCode: 0 };
+  }
+
   async runText(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult<string>> {
     this.record(cmd, args, opts);
+    this.carried.push([`${args[0]} ${args[1]}`, opts.credential]);
     if (cmd === "gh" && args[0] === "pr" && args[1] === "create") {
+      if (this.mode === "not-started")
+        return { ok: false, error: "spawn gh EMFILE", code: null, notStarted: true };
       if (this.mode === "refused") {
         this.mode = "direct";
         return { ok: false, error: "HTTP 422: Validation Failed", code: 1 };
@@ -286,6 +305,7 @@ function runner({
   const calls = {
     remote: [] as { remote: string; url: string }[],
     push: [] as Parameters<PrivilegedGit["push"]>[1][],
+    credentials: [] as unknown[],
     ranges: [] as { from: string; to: string }[],
     commits: [] as string[],
   };
@@ -303,6 +323,7 @@ function runner({
     diffBlob: async () => ({ ok: true, data: "" }),
     add: async () => ({ ok: true, data: "", afterExit: "not-known" }),
     commit: async (_target, message) => {
+      appendFileSync(record, "git commit\n");
       calls.commits.push(message);
       return { ok: true, data: "", afterExit: "not-known" };
     },
@@ -317,8 +338,10 @@ function runner({
         : { ok: true, data: to === COMMITTED ? (committedPaths ?? paths) : paths };
     },
     remoteHead: async () => ({ ok: true, data: remote }),
-    push: async (_target, request) => {
+    push: async (_target, request, options) => {
+      appendFileSync(record, "git push\n");
       calls.push.push(request);
+      calls.credentials.push(options?.credential);
       return pushResult;
     },
   };
@@ -779,6 +802,7 @@ describe("publication destinations", () => {
     ["adopts the request an unread answer opened", "unparsed", "not known", "pushed", 1],
     ["adopts the request a timed-out command opened", "timeout", "not known", "pushed", 1],
     ["opens the request the forge refused", "refused", "failed", "published", 2],
+    ["opens the request a gh that never ran did not", "not-started", "failed", "published", 2],
   ] as const)(
     "%s when the pushed branch is published again",
     async (_, mode, outcome, then, creates) => {
@@ -809,6 +833,7 @@ describe("publication destinations", () => {
         forgeCwd,
       );
       if (!again.ok) throw new Error("Expected ready");
+      if (mode === "not-started") exec.mode = "direct";
       await expect(
         publishChanges(
           exec,
@@ -1412,7 +1437,8 @@ describe("publication gates", () => {
       log: (entry) => logs.push(entry),
     });
     const recorder = forge("direct");
-    const exec: Exec = {
+    const exec: PublicationExec = {
+      sendCredential: (host) => recorder.sendCredential(host),
       runJSON: (cmd, args, opts) => recorder.runJSON(cmd, args, opts),
       runText: async (cmd, args, opts) => {
         await recorder.runText(cmd, args, opts);
@@ -2054,5 +2080,116 @@ describe("Push with uncommitted work", () => {
       expect(calls.commits).toEqual([]);
       expect(calls.push).toEqual([]);
     }
+  });
+});
+
+describe("The sign-in a send carries", () => {
+  const publish = async (
+    target: "fork-main" | "upstream",
+    options: Parameters<typeof runner>[0] = {},
+    exec = forge("direct"),
+  ) => {
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const prepared = await preparePublication(exec, scope, landing(target), forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    writeFileSync(record, "");
+    const { git, calls } = runner(options);
+    const result = await publishChanges(
+      exec,
+      git,
+      gitTarget(),
+      "thread-1",
+      "Retry the port",
+      BASE,
+      HEAD,
+      options.remote ?? null,
+      prepared,
+      forgeCwd,
+      undefined,
+      {
+        message: "Retry the port",
+        identity: async () => ({ name: "O", email: "o@example.com" }),
+      },
+    );
+    const steps = (await readFile(record, "utf8")).trim().split("\n");
+    return {
+      exec,
+      calls,
+      result,
+      steps: steps.map((step) => step.replace(/^(gh|glab) \["(\w+)","(\w+)".*/u, "$1 $2 $3")),
+    };
+  };
+
+  it.each([
+    ["fork-main", "github.com", ["gh pr list", "gh pr create"]],
+    ["upstream", GITLAB_HOST, ["glab mr list", "glab mr create"]],
+  ] as const)(
+    "is read once before the commit and the push to %s",
+    async (target, host, request) => {
+      const { exec, calls, result, steps } = await publish(target, { status: " M src/app.ts\0" });
+      expect(result.publication).toMatchObject({ outcome: "published" });
+      // The list uses glab's stored sign-in and is left to finish, so the create finds it renewed.
+      expect(steps).toEqual([`sign-in ${host}`, "git commit", "git push", ...request]);
+      const [signIn] = exec.signIns;
+      expect(signIn).toBeDefined();
+      expect(calls.credentials).toEqual([signIn]);
+      expect(calls.credentials[0]).toBe(signIn);
+      expect(exec.carried).toHaveLength(1);
+      expect(exec.carried[0]?.[1]).toBe(target === "fork-main" ? signIn : undefined);
+    },
+  );
+
+  it.each([
+    ["fork-main", "GitHub", " M src/app.ts\0"],
+    ["upstream", "GitLab", ""],
+  ] as const)(
+    "not read, commits and pushes nothing to %s and says so",
+    async (target, name, status) => {
+      const exec = forge("direct");
+      exec.unread = "exit 1";
+      const { result, calls, steps } = await publish(target, { status }, exec);
+      expect(result).toEqual({
+        publication: {
+          outcome: "refused",
+          reason: `The ${name} sign-in was not read. exit 1. Nothing was pushed.`,
+        },
+      });
+      expect(calls).toMatchObject({ commits: [], push: [] });
+      expect(steps).toHaveLength(1);
+    },
+  );
+
+  it.each(["fork-main", "upstream"] as const)(
+    "not read, says nothing of a push when only the request to %s is missing",
+    async (target) => {
+      const exec = forge("direct");
+      exec.unread = "Command timed out after 30000ms.";
+      const { result, calls } = await publish(target, { remote: HEAD }, exec);
+      expect(result).toEqual({
+        publication: {
+          outcome: "failed",
+          reason: `The ${target === "upstream" ? "GitLab" : "GitHub"} sign-in was not read. Command timed out after 30000ms.`,
+          pushed: true,
+        },
+      });
+      expect(calls.push).toEqual([]);
+      const ahead = await publish(target, { remote: OBSERVED }, exec);
+      expect(ahead.result.publication).toMatchObject({
+        reason: expect.stringMatching(/Nothing was pushed\.$/u),
+      });
+    },
+  );
+
+  it("is not left in doubt by a push that never started, only by one that did", async () => {
+    const failed = { ok: false, error: "spawn git EMFILE", code: null } as const;
+    const never = await publish("fork-main", { pushResult: { ...failed, notStarted: true } });
+    expect(never.result).toEqual({
+      publication: { outcome: "failed", reason: "spawn git EMFILE" },
+    });
+    const cut = await publish("fork-main", { pushResult: failed });
+    expect(cut.result.publication).toMatchObject({ outcome: "not known" });
+    for (const { steps } of [never, cut])
+      expect(steps.filter((step) => step === "git push")).toHaveLength(1);
   });
 });

@@ -99,14 +99,16 @@ export class HostExec implements Exec {
       ...plainOutput(cmd),
       ...opts.env,
     };
+    const credential = opts.credential?.env();
     const secrets = Object.fromEntries(
-      Object.entries(inherited).filter(
+      Object.entries({ ...inherited, ...credential }).filter(
         (entry): entry is [string, string] => entry[1] !== undefined,
       ),
     );
     const safe = execRedactor(opts, secrets);
     const timeoutMs = opts.timeoutMs ?? 30_000;
     let output: ExecOutput | HostExecRawOutput;
+    let started = false;
     try {
       if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647) {
         throw new Error("Invalid command timeout.");
@@ -118,24 +120,30 @@ export class HostExec implements Exec {
         mkdir(join(this.options.appData, "azure"), { recursive: true }),
       ]);
       if (opts.signal?.aborted) throw new Error("Command aborted.");
-      const tool = await admitTool(cmd, args, timeoutMs, opts.signal, opts.mayBeEnded);
+      const tool = await admitTool(
+        cmd,
+        args,
+        timeoutMs,
+        opts.signal,
+        opts.mayBeEnded || !!credential,
+      );
       output = await new Promise<ExecOutput | HostExecRawOutput>((resolve) => {
         const child = tool.spawn(() =>
           spawn(cmd, args, {
             detached: process.platform !== "win32",
             ...tool.options,
-            env: { ...env, ...tool.env },
+            env: { ...env, ...tool.env, ...credential },
             cwd: opts.cwd,
             shell: false,
             stdio: ["pipe", "pipe", "pipe"],
           }),
         );
+        started = child.pid !== undefined;
         const stdoutDecoder = new StringDecoder("utf8");
         const stdoutBytes: Buffer[] = [];
         let stdout = "";
         let stderr = "";
         let error: string | undefined;
-        let spawnFailed = false;
         let interrupted = false;
         let settled = false;
         let termination: Promise<void> | undefined;
@@ -152,8 +160,9 @@ export class HostExec implements Exec {
           }
           const common = {
             stderr: interrupted ? delivery.snapshot(stderr) : safe(stderr),
-            exit: spawnFailed ? null : exit,
+            exit: started ? exit : null,
             ...(error === undefined ? {} : { error }),
+            ...(started ? {} : { notStarted: true as const }),
             ...(interrupted ? { snapshot: true as const } : {}),
           };
           resolve(
@@ -229,7 +238,6 @@ export class HostExec implements Exec {
           if (failure.code !== "EPIPE") fail(failure.message);
         });
         child.on("error", (failure) => {
-          if (child.pid === undefined) spawnFailed = true;
           error ??= safe(failure.message);
         });
         child.on("exit", () => {
@@ -248,19 +256,13 @@ export class HostExec implements Exec {
         child.stdin.end(opts.stdin);
       });
     } catch (error) {
-      output = raw
-        ? {
-            stdout: Buffer.alloc(0),
-            stderr: "",
-            exit: null,
-            error: safe(error instanceof Error ? error.message : String(error)),
-          }
-        : {
-            stdout: "",
-            stderr: "",
-            exit: null,
-            error: safe(error instanceof Error ? error.message : String(error)),
-          };
+      const failed = {
+        stderr: "",
+        exit: null,
+        error: safe(error instanceof Error ? error.message : String(error)),
+        ...(started ? {} : { notStarted: true as const }),
+      };
+      output = raw ? { ...failed, stdout: Buffer.alloc(0) } : { ...failed, stdout: "" };
     }
     this.options.log?.({
       cmd: safe(cmd),

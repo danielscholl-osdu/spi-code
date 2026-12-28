@@ -35,6 +35,7 @@ import {
   type TestContext,
   vi,
 } from "vitest";
+import { SendCredential } from "../exec/send-credential.js";
 import { type ConfinedResult, loadMxc, type MxcApi } from "./confined.js";
 import {
   type GitOptions,
@@ -2477,81 +2478,102 @@ committer A <a@example.invalid> 0 +0000
     },
   );
 
-  it.each([
-    ["github.com", "gh"],
-    ["gitlab.example.invalid", "glab"],
-  ] as const)("scopes the push credential helper to %s through managed %s", async (host, tool) => {
-    if (process.platform === "win32") return;
-    const setup = gitRunner();
-    const workspace = await copiedCheckout(setup);
-    const target = { clone: workspace.cwd };
-    const remote = "credential";
-    const url = `https://${host}/fixture/repository.git`;
-    expect(await setup.addRemote(target, remote, url)).toMatchObject({ ok: true });
+  it.each(["github.com", "gitlab.example.invalid"])(
+    "gives a push to %s the sign-in it was handed, through Git's environment alone",
+    async (host) => {
+      if (process.platform === "win32") return;
+      const setup = gitRunner();
+      const workspace = await copiedCheckout(setup);
+      const target = { clone: workspace.cwd };
+      const remote = "credential";
+      const url = `https://${host}/fixture/repository.git`;
+      expect(await setup.addRemote(target, remote, url)).toMatchObject({ ok: true });
 
-    const tools = join(root, "credential-tools");
-    const wrappers = join(root, "credential-git");
-    const operatorHome = join(root, "operator-home");
-    const argumentsFile = join(root, "credential-argv");
-    const helperFile = join(root, "credential-helper");
-    await Promise.all([
-      mkdir(tools, { recursive: true }),
-      mkdir(wrappers, { recursive: true }),
-      mkdir(operatorHome, { recursive: true }),
-    ]);
-    await writeFile(
-      join(tools, tool),
-      `#!/bin/sh
-cat >/dev/null
-printf 'username=x-access-token\\npassword=${helperToken}\\n'
-`,
-      { mode: 0o755 },
-    );
-    const { stdout: realGit } = await exec("which", ["git"]);
-    await writeFile(
-      join(wrappers, "git"),
-      `#!/bin/sh
+      const wrappers = join(root, "credential-git");
+      const argumentsFile = join(root, "credential-argv");
+      const helperFile = join(root, "credential-helper");
+      await mkdir(wrappers, { recursive: true });
+      const { stdout: realGit } = await exec("which", ["git"]);
+      await writeFile(
+        join(wrappers, "git"),
+        `#!/bin/sh
 is_push=
 helper=
 for arg in "$@"; do
   [ "$arg" = push ] && is_push=1
   case "$arg" in
-    credential.*.helper=\\!*) helper=\${arg#*=!} ;;
+    credential.https://${host}.helper=\\!*) helper=\${arg#*=!} ;;
   esac
 done
 if [ -n "$is_push" ]; then
-  printf '%s\\n' "$@" > ${shellQuote(argumentsFile)}
-  printf 'HOME=%s\\n' "$HOME" >> ${shellQuote(argumentsFile)}
+  printf '%s\\n' "$@" "GH_TOKEN=$GH_TOKEN" > ${shellQuote(argumentsFile)}
   printf 'protocol=https\\nhost=${host}\\n\\n' | sh -c "$helper get" > ${shellQuote(helperFile)}
-  exit 0
+  echo "fatal: refused ${helperToken}" >&2
+  exit 1
 fi
 exec ${shellQuote(realGit.trim())} "$@"
 `,
-      { mode: 0o755 },
-    );
-    const git = new PrivilegedGit({
-      appData,
-      capturedPath: wrappers,
-      allowLocalRemotes: true,
-      env: { ...process.env, HOME: operatorHome },
-      managedToolBinDir: async () => tools,
-    });
-    expect(
-      await git.push(target, {
-        remote,
-        source: "HEAD",
-        destination: "refs/heads/spi/credential",
-        expectedHead: null,
-      }),
-    ).toMatchObject({ ok: true });
-    const argumentsText = await readFile(argumentsFile, "utf8");
-    expect(argumentsText).toContain(
-      `credential.https://${host}.helper=!${shellQuote(join(tools, tool))} auth git-credential`,
-    );
-    expect(argumentsText).toContain(`HOME=${operatorHome}`);
-    expect(argumentsText).not.toContain(helperToken);
-    expect(await readFile(helperFile, "utf8")).toContain(`password=${helperToken}`);
-  });
+        { mode: 0o755 },
+      );
+      const git = new PrivilegedGit({ appData, capturedPath: wrappers, allowLocalRemotes: true });
+      const push = (credential?: SendCredential) =>
+        git.push(
+          target,
+          {
+            remote,
+            source: "HEAD",
+            destination: "refs/heads/spi/credential",
+            expectedHead: null,
+          },
+          credential && { credential },
+        );
+      for (const other of [undefined, new SendCredential("other.invalid", "oauth2", helperToken)])
+        expect(await push(other)).toEqual({
+          ok: false,
+          error: `No sign-in was read for ${host}.`,
+          code: null,
+          notStarted: true,
+        });
+      await expect(readFile(argumentsFile, "utf8")).rejects.toThrow("ENOENT");
+
+      expect(await push(new SendCredential(host, "oauth2", helperToken))).toEqual({
+        ok: false,
+        error: "fatal: refused <redacted>",
+        code: 1,
+      });
+      const argumentsText = await readFile(argumentsFile, "utf8");
+      expect(argumentsText).toContain(`credential.https://${host}.helper=\n`);
+      expect(argumentsText).toMatch(/^GH_TOKEN=$/mu);
+      expect(argumentsText).not.toContain(helperToken);
+      expect(await readFile(helperFile, "utf8")).toBe(`username=oauth2\npassword=${helperToken}\n`);
+    },
+  );
+
+  it.each(["resolveRef", "remoteUrl"] as const)(
+    "says a push never started when its own %s is cut short",
+    async (read) => {
+      const git = gitRunner();
+      const cut = { ok: false, error: "Command timed out after 120000ms.", code: null } as const;
+      vi.spyOn(git, "isAncestor").mockResolvedValue({ ok: true, data: true, exitCode: 0 });
+      vi.spyOn(git, "resolveRef").mockResolvedValue({
+        ok: true,
+        data: "1".repeat(40),
+        exitCode: 0,
+      });
+      vi.spyOn(git, read).mockResolvedValue(cut);
+      expect(
+        await git.push(
+          { clone: "/nowhere" },
+          {
+            remote: "origin",
+            source: "HEAD",
+            destination: "refs/heads/x",
+            expectedHead: "1".repeat(40),
+          },
+        ),
+      ).toEqual({ ...cut, notStarted: true });
+    },
+  );
 
   it("leases an existing branch to the observed head so a move between check and push is refused", async () => {
     const git = gitRunner();

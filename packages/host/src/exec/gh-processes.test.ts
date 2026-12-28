@@ -27,6 +27,7 @@ import { ghAuthToken } from "../env/shell-environment.js";
 import { glabScopes } from "../setup/status.js";
 import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog } from "./host-exec.js";
+import { readSendCredential, SendCredential } from "./send-credential.js";
 
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -46,8 +47,8 @@ const mark = (name, text) => {
   fs.renameSync(dir + "/part-" + process.pid, dir + "/" + name + "-" + process.pid);
 };
 const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-const { GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG, GLAB_IS_OAUTH2 } = process.env;
-mark("exchanged", JSON.stringify({ cwd: process.cwd(), GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG, GLAB_IS_OAUTH2 }));
+const { GH_HOST, GH_TOKEN, GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG, GLAB_IS_OAUTH2 } = process.env;
+mark("exchanged", JSON.stringify({ cwd: process.cwd(), GH_HOST, GH_TOKEN, GH_DEBUG, GLAB_DEBUG, GLAB_DEBUG_HTTP, DEBUG, GLAB_IS_OAUTH2 }));
 const end = Date.now() + 60000;
 while (!fs.existsSync(dir + "/go") && Date.now() < end) pause();
 const chunk = Buffer.alloc(65536, "x");
@@ -304,7 +305,6 @@ it.each([
   ["gh", "auth", "login", "--web"],
   ["gh", "pr", "merge", "1"],
   ["gh", "workflow", "run", "x.yml"],
-  ["gh", "pr", "create", "--draft"],
   ["glab", "auth", "login", "--stdin"],
   ["glab", "mr", "create", "--draft"],
 ])("still ends %s %s %s, and reports it as one quit may end", async (tool, ...args) => {
@@ -318,6 +318,55 @@ it.each([
   await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
   await gh.go();
   expect(await gh.marked("stored")).toEqual([]);
+});
+
+it.each([
+  ["gh", "github.com"],
+  ["glab", "gitlab.example.invalid"],
+])("lets %s store its sign-in when the read before a send gives up", async (tool, host) => {
+  const forge = await refreshing(0, tool);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const read = readSendCredential(
+    { runText: (_tool, args, opts) => forge.read(opts, args) },
+    host,
+    forge.dir,
+    () => {},
+  );
+  const [pid] = await forge.reach("exchanged");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await read).toMatchObject({ ok: false, error: "Command timed out after 30000ms." });
+  await forge.go();
+  expect(await forge.reach("stored")).toEqual([pid]);
+});
+
+it("ends gh pr create only when it carries its own sign-in", async () => {
+  const token = "made-up-access-token";
+  const carrying = await refreshing();
+  const controller = new AbortController();
+  const args = ["pr", "create", "--draft"];
+  const credential = new SendCredential("github.com", "x-access-token", token);
+  const env = { GH_TOKEN: "made-up-other-token", GH_HOST: "other.invalid" };
+  const send = carrying.read({ signal: controller.signal, credential, env }, args);
+  const [pid] = await carrying.reach("exchanged");
+  expect(messages).toMatchObject([{ pid, mayBeEnded: true }]);
+  const seen = await readFile(join(carrying.dir, `exchanged-${pid}`), "utf8");
+  expect(JSON.parse(seen)).toMatchObject({ GH_HOST: "github.com", GH_TOKEN: token });
+  controller.abort();
+  const result = await send;
+  expect(result).toMatchObject({ ok: false, error: "Command aborted." });
+  expect(result).not.toHaveProperty("notStarted");
+  await vi.waitFor(() => expect(active()).toBe(0), PROCESS_WAIT);
+  expect(await carrying.marked("stored")).toEqual([]);
+  expect(JSON.stringify(carrying.logs)).not.toContain(token);
+
+  const without = await refreshing();
+  const stopping = new AbortController();
+  const left = without.read({ signal: stopping.signal }, args);
+  const [kept] = await without.reach("exchanged");
+  stopping.abort();
+  await left;
+  await without.go();
+  expect(await without.reach("stored")).toContain(kept);
 });
 
 it.each(["it is cancelled", "its limit passes"])(
@@ -432,7 +481,7 @@ it.skipIf(windows)("runs at most 68 of 69 reads at once over both runners", asyn
   ];
   try {
     await vi.waitFor(async () => expect(await started()).toHaveLength(GH_LIMIT), PROCESS_WAIT);
-    const refused = { ok: false, error: FULL, code: null };
+    const refused = { ok: false, error: FULL, code: null, notStarted: true };
     expect(await exec.runText("gh", ["api", "user"], { timeoutMs: 100 })).toEqual(refused);
     await expect(ghAuthToken({ PATH: path }, { timeoutMs: 100 })).rejects.toThrow(FULL);
     for (const free of [["--version"], ["config", "get", "git_protocol"]])
@@ -511,6 +560,7 @@ it("starts gh while glab commands that never finish hold every place of glab's o
     ok: false,
     error: "glab did not start: 68 glab commands have not finished.",
     code: null,
+    notStarted: true,
   });
   held.push(read());
   await spawned(GH_LIMIT + 1);
@@ -526,9 +576,14 @@ it("gives a place to the first call still waiting, and spends the wait from its 
   const cancelled = read({ signal: controller.signal });
   const late = read({ timeoutMs: 50 });
   const next = read({ timeoutMs: 25_000 });
-  expect(await late).toEqual({ ok: false, error: FULL, code: null });
+  expect(await late).toEqual({ ok: false, error: FULL, code: null, notStarted: true });
   controller.abort();
-  expect(await cancelled).toEqual({ ok: false, error: "Command aborted.", code: null });
+  expect(await cancelled).toEqual({
+    ok: false,
+    error: "Command aborted.",
+    code: null,
+    notStarted: true,
+  });
   await delay(300);
   const timers = vi.spyOn(globalThis, "setTimeout");
   end(children[0]);
@@ -565,7 +620,7 @@ it.each([
     const clock = vi.spyOn(performance, "now");
     if (why === "it is cancelled") controller.abort();
     else clock.mockReturnValue(now);
-    expect(await late).toEqual({ ok: false, error, code: null });
+    expect(await late).toEqual({ ok: false, error, code: null, notStarted: true });
     clock.mockRestore();
     expect(children).toHaveLength(GH_LIMIT);
     held.push(read());
@@ -605,6 +660,6 @@ it("gives a place back when gh cannot start", async () => {
     ),
   );
   for (const result of missing) {
-    expect(result).toEqual({ ok: false, error: "spawn gh ENOENT", code: null });
+    expect(result).toEqual({ ok: false, error: "spawn gh ENOENT", code: null, notStarted: true });
   }
 });

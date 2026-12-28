@@ -483,7 +483,10 @@ it.each(["an idle thread", "another thread's turn", "a rollout's report"] as con
   async (beside) => {
     await using host = await setup();
     const { github, runtime, ask } = host;
-    expect([await ask("1"), await ask("2")]).toEqual(["Done.", "Done."]);
+    const report = beside === "a rollout's report";
+    expect(await ask("1")).toBe("Done.");
+    // A warm session of the operator's would hide a report counted under the wrong lease.
+    if (!report) expect(await ask("2")).toBe("Done.");
     const generation = runtime.clientGeneration;
     const idle = beside === "an idle thread";
     const sent = gate();
@@ -494,7 +497,6 @@ it.each(["an idle thread", "another thread's turn", "a rollout's report"] as con
       await reply.opened;
       return { text: "Still here." };
     };
-    const report = beside === "a rollout's report";
     const running = idle ? undefined : ask("2", "fake-model", undefined, report);
     if (running) await sent.opened;
     host.refresh();

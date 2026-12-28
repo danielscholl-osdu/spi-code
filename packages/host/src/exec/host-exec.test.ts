@@ -514,7 +514,14 @@ it("terminates a running child on abort and does not spawn for a pre-aborted sig
     await exec.runText("nonexistent-command", [], {
       signal: AbortSignal.abort("opaque.abort-reason"),
     }),
-  ).toEqual({ ok: false, error: "Command aborted.", code: null });
+  ).toEqual({ ok: false, error: "Command aborted.", code: null, notStarted: true });
+  expect(result).not.toHaveProperty("notStarted");
+  expect(await exec.runText("nonexistent-command", [])).toEqual({
+    ok: false,
+    error: "spawn nonexistent-command ENOENT",
+    code: null,
+    notStarted: true,
+  });
 }, 25_000);
 
 it.skipIf(process.platform === "win32")("runs managed gh before login PATH gh", async () => {
@@ -648,12 +655,20 @@ it("redacts argv, stderr and spawn errors before the host log", async () => {
     "opaque-token-secret",
   ]);
   const missing = await exec.runText(join(options.appData, token), []);
+  const carried = "opaque-carried-value";
+  const echoed = await exec.runText(
+    process.execPath,
+    ["-e", "process.stderr.write(process.env.GH_TOKEN); process.exitCode=1"],
+    { credential: { env: () => ({ GH_TOKEN: carried }) } },
+  );
+  expect(echoed).toMatchObject({ ok: false, error: "<redacted>" });
   expect(missing.ok).toBe(false);
   const text = JSON.stringify(logs);
   expect(text).not.toContain(token);
   expect(text).not.toContain("opaque-token-secret");
+  expect(text).not.toContain(carried);
   expect(text).toContain("<redacted>");
-  expect(logs).toHaveLength(2);
+  expect(logs).toHaveLength(3);
 });
 
 it("kills the entire hung process tree including a SIGTERM-ignoring grandchild", async () => {

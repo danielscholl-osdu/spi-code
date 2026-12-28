@@ -5015,7 +5015,10 @@ describe("a thread that starts its branch from Asking", () => {
           const open = first ? [entry(42)] : step.includes("not opened") ? [] : [entry(90)];
           return { ok: true, data: open as T, exitCode: 0 };
         },
-        runText: async () => ({ ok: false, error: "HTTP 422", code: 1 }),
+        runText: async (_tool, args) =>
+          args[0] === "auth"
+            ? { ok: true, data: "made-up-access-token\n", exitCode: 0 }
+            : { ok: false, error: "HTTP 422", code: 1 },
       },
     });
     const id = host.engine.create({ scope: "partition", title: "Retry the port" });
@@ -5035,8 +5038,15 @@ describe("a thread that starts its branch from Asking", () => {
       expect(await host.publish(id, head, head, undefined, "Retry the port")).toMatchObject(
         recorded
           ? { outcome: "pushed", request: { requestNumber: recorded } }
-          : { outcome: "failed", pushed: true },
+          : { outcome: "failed", pushed: true, reason: "HTTP 422" },
       );
+    if (step.includes("not opened")) {
+      vi.mocked(git.push).mockRejectedValueOnce(new Error("Sent made-up-access-token"));
+      expect(await host.publish(id, head, head, undefined, "Retry the port")).toEqual({
+        outcome: "failed",
+        reason: "Sent [redacted]",
+      });
+    }
     if (step.includes("settled")) host.engine.settle(id);
     if (step.includes("newer read"))
       expect(await host.publication(id)).toMatchObject({ request: { requestNumber: 90 } });

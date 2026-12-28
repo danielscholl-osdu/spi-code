@@ -574,7 +574,7 @@ Each row names where a capability already exists and what SPI Code does with it.
 | Tool | Group | Install | Sign-in |
 |---|---|---|---|
 | Copilot runtime | Watch | Inside the app (SDK platform package) | The gh OAuth token, per session; needs a Copilot seat |
-| git | Watch | macOS: Xcode command line tools prompt. Windows: PortableGit into `tools/` | gh as credential helper for SPI Code's own git; none in the sandbox |
+| git | Watch | macOS: Xcode command line tools prompt. Windows: PortableGit into `tools/` | gh's or glab's token, read before each push, for SPI Code's own git; none in the sandbox |
 | gh | Watch | Release archive into `tools/`, checksum verified | `gh auth login --web`, repo and workflow scopes |
 | glab | Watch | Release archive, checksum verified | Login against `community.opengroup.org` |
 | JDK 25, Maven | Code | Release archives, checksum verified; one Maven repository under app data | None |
