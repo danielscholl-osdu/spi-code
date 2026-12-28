@@ -133,7 +133,7 @@ export interface ForkBorrow {
   run: boolean;
   /** Which facts were read, so a false is proved rather than defaulted. */
   proved: { pr: boolean; merge: boolean; run: boolean };
-  /** What the latest campaign merge's own push did, kept apart from the estimate above for what is ahead. */
+  /** What the newest template merge's own push did, kept apart from the estimate above for what is ahead. */
   push?: {
     sha: string;
     merge: boolean;
@@ -237,7 +237,10 @@ export function borrowOf(input: {
   repo: RepoFact | undefined;
   facts: TemplateFacts | undefined;
   templateHead: string | undefined;
+  /** The campaign's merge, which the estimate below reads; undefined when the campaign has none. */
   mergeSha: string | undefined;
+  /** The newest template merge of any campaign, whose push proof settlement reads. */
+  pushSha: string | undefined;
   reads: readonly ReadRecord[] | undefined;
 }): ForkBorrow {
   const { row, repo, facts, reads } = input;
@@ -263,7 +266,7 @@ export function borrowOf(input: {
 
   const merged = evidence.merge;
   const settled =
-    merged && merged.sha === input.mergeSha && current(merged.reads.rules) && current(merged.reads.delta)
+    merged && merged.sha === input.pushSha && current(merged.reads.rules) && current(merged.reads.delta)
       ? { files: merged.files, rules: merged.rules }
       : undefined;
   // An open PR's merge is estimated from the PR, never from the merge that came before it.

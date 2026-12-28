@@ -468,7 +468,7 @@ export interface TemplateBorrowEvidence {
   // validate.yml at the fork's main head, and at the open PR's head when the PR changes it.
   main?: { rules?: ValidationRules; read: string };
   pr?: { number: number; headSha: string; rules?: ValidationRules; read: string };
-  // The fork's latest template merge in the campaign window: its push delta and the validate.yml it ran.
+  // The fork's newest template merge, however old: its push delta and the validate.yml it ran.
   merge?: {
     number: number;
     sha: string;

@@ -19,6 +19,7 @@ import {
   type RunFact,
   SWEEP_MS,
   type SweepReads,
+  settleMerge,
   TEMPLATE_REPO,
   templateDispatchRunId,
   templatePosition,
@@ -261,26 +262,41 @@ function latestTemplateMerge(past: readonly PastPrFact[] | undefined, target: st
     .sort((a, b) => Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""))[0];
 }
 
-/** What the main run on a fork's merge of the board's commit proved: Done needs it read green. */
+/**
+ * What main did after a fork's merge of the board's commit, by the campaign's own rule: Done needs a
+ * green run, or proof that the push starts none.
+ */
 function mainProof(
-  mergeSha: string | undefined,
+  merge: PastPrFact | undefined,
+  borrow: RolloutFork["borrow"] | undefined,
   sweep: Sweep | undefined,
   repo: string,
   now: number,
-): { state: "green" | "red" | "running" | "unread"; run?: RunFact } {
+): { state: "green" | "red" | "running" | "unread"; text: string; run?: RunFact | undefined } {
   const runsRead = fresh(
     (sweep?.reads.runs ?? []).filter(
       ({ source, object }) => source === repo && object === "fork-runs",
     ),
     now,
   );
-  if (!mergeSha || !runsRead) return { state: "unread" };
-  const run = (sweep?.facts.runs.data?.[repo]?.main ?? [])
-    .filter(({ sha }) => sha === mergeSha)
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-  if (!run) return { state: "unread" };
-  if (run.status !== "completed") return { state: "running", run };
-  return { state: run.conclusion === "success" ? "green" : "red", run };
+  const unread = { state: "unread", text: VERIFY_WORDS.held } as const;
+  if (!merge?.mergeSha || !merge.mergedAt) return unread;
+  const settle = settleMerge({
+    merge: { number: merge.number, at: merge.mergedAt, url: merge.url, sha: merge.mergeSha },
+    runs: sweep?.facts.runs.data?.[repo],
+    runsRead,
+    ...(borrow ? { borrow } : {}),
+    now: new Date(now),
+  });
+  if (settle.state === "red") return { state: "red", text: VERIFY_WORDS.failed, run: settle.run };
+  if (settle.state === "settled")
+    return {
+      state: "green",
+      text: settle.how === "green" ? "CI passed" : VERIFY_WORDS.filtered,
+      run: settle.run,
+    };
+  if (settle.state === "held" || settle.why === "awaiting") return unread;
+  return { state: "running", text: VERIFY_WORDS[settle.why], run: settle.run };
 }
 
 const MAIN_WORDS: Readonly<Record<string, string>> = {
@@ -291,12 +307,6 @@ const MAIN_WORDS: Readonly<Record<string, string>> = {
   red: VERIFY_WORDS.failed,
   env: VERIFY_WORDS.failed,
 };
-const PROOF_WORDS = {
-  green: "CI passed",
-  red: VERIFY_WORDS.failed,
-  running: VERIFY_WORDS.running,
-  unread: VERIFY_WORDS.held,
-} as const;
 
 /** What the main run did after the merge, in Next move's words (T22). */
 function verifyRun(fork: RolloutFork | undefined, provisional: boolean) {
@@ -524,10 +534,9 @@ export function projectRolloutBoards({
         const proof =
           onMarker && target !== current
             ? mainProof(
-                receiptForTarget?.mergeSha ??
-                  (templateRow?.marker === target
-                    ? latestTemplateMerge(past, target)?.mergeSha
-                    : undefined),
+                receiptForTarget ??
+                  (templateRow?.marker === target ? latestTemplateMerge(past, target) : undefined),
+                fork?.borrow,
                 sweep,
                 repo,
                 now,
@@ -643,11 +652,12 @@ export function projectRolloutBoards({
           );
         const merged =
           (provisional ? undefined : receipt) ?? (primary ? recorded?.mergeSha : undefined);
-        const verified = proof?.run
-          ? { text: PROOF_WORDS[proof.state], url: proof.run.url }
-          : read || provisional || redRead
-            ? verify
-            : undefined;
+        const verified =
+          proof && proof.state !== "unread"
+            ? { text: proof.text, ...(proof.run ? { url: proof.run.url } : {}) }
+            : read || provisional || redRead
+              ? verify
+              : undefined;
         const stop = stopped
           ? (fork?.note ?? (fork?.stop ? stopWords(fork.stop) : "stopped"))
           : primary && fork?.stop

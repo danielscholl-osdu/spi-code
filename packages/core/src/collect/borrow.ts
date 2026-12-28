@@ -107,7 +107,7 @@ export async function readReleaseEvidence(
   return out;
 }
 
-/** Each fork's validate.yml at its main and at its latest campaign merge, and the push that merge made. */
+/** Each fork's validate.yml at its main and at its newest template merge, however old, and the push that merge made. */
 export async function readBorrowEvidence(
   ctx: CoreContext,
   gh: Gh,
@@ -115,7 +115,6 @@ export async function readBorrowEvidence(
   facts: TemplateFacts,
   releases: Record<string, NonNullable<TemplateBorrowEvidence["release"]>>,
   read: Reader,
-  since: number,
 ): Promise<Record<string, TemplateBorrowEvidence>> {
   const out: Record<string, TemplateBorrowEvidence> = {};
   for (const { repo } of ctx.fleet.forks) {
@@ -141,7 +140,7 @@ export async function readBorrowEvidence(
       };
     }
 
-    const merged = latestTemplateMerge(fact.pastPrs, since);
+    const merged = latestTemplateMerge(fact.pastPrs);
     if (merged?.mergeSha) {
       const sha = merged.mergeSha;
       const own = await rules(read, gh, repo, sha);
@@ -177,7 +176,7 @@ export async function readBorrowEvidence(
               }
             : {}),
         };
-      });
+      }, undefined, object, true);
       evidence.merge = {
         number: merged.number,
         sha,

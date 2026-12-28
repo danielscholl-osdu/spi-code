@@ -215,6 +215,7 @@ export function buildModel(
       facts: facts.template.data,
       templateHead: template.head?.sha,
       mergeSha: merge?.mergeSha,
+      pushSha: latestTemplateMerge(history[row.repo]?.rows)?.mergeSha,
       reads: opts.reads?.template,
     })];
   }));

@@ -22,6 +22,8 @@ import {
   first,
   fixture,
   mergeCard,
+  merged77e,
+  mergedWithoutRun,
   mergeSha,
   now,
   old,
@@ -29,6 +31,7 @@ import {
   recordMain,
   recordMerge,
   required,
+  rollout77e,
   second,
   target,
 } from "../../test/rollout-1219.js";
@@ -680,6 +683,95 @@ describe("thread rollout boards", () => {
       storage,
     ]);
     expect(board?.onTarget).toBe(2);
+  });
+
+  describe("an old rollout's merge that starts no run on main", () => {
+    const readAll = (change: (f: Fixture) => void = () => {}, minutesAgo = 60) => {
+      const f = rollout77e();
+      mergedWithoutRun(f, "legal", minutesAgo);
+      change(f);
+      const next = moveTarget(f);
+      const [board] = f.project(first, context.fleet.forks, true, target);
+      return { f, next, board: required(board) };
+    };
+    const legal = "Azure/osdu-spi-legal";
+    const at = (board: ReturnType<typeof readAll>["board"], repo = legal) =>
+      required(board.rows.find((row) => row.repo === repo));
+
+    it("counts as Done once a newer target lands", () => {
+      const { board, next } = readAll();
+      expect(next).not.toBe(target);
+      expect(board.target).toBe(target);
+      const done = board.rows.filter(({ group }) => group === "Done");
+      expect(done.map(({ service }) => service).sort()).toEqual([
+        "crs-catalog",
+        "crs-conversion",
+        "entitlements",
+        "legal",
+        "partition",
+      ]);
+      for (const row of done) {
+        expect(row.verify).toEqual({ text: "no CI run" });
+        expect(row.status).toBe("merged · no CI run");
+      }
+      expect(board.onTarget).toBe(5);
+    });
+
+    it.each([
+      ["the proof was never read", (f: Fixture) => void delete f.template.borrow?.[legal]?.merge],
+      [
+        "the proof is of another merge",
+        (f: Fixture) => {
+          required(f.template.borrow?.[legal]?.merge).sha = "f".repeat(40);
+        },
+      ],
+      [
+        "the last read of the proof failed",
+        (f: Fixture) => {
+          const object = required(f.template.borrow?.[legal]?.merge).reads.delta;
+          const read = required(f.reads.template.find((record) => record.object === object));
+          f.reads.template = [
+            ...f.reads.template.filter((record) => record !== read),
+            { ...read, failure: "HTTP 502", retainedFrom: read.observedAt },
+          ];
+        },
+      ],
+      [
+        "the push should have started a run",
+        (f: Fixture) => {
+          required(f.template.borrow?.[legal]?.merge).files = [{ path: "build/Dockerfile" }];
+        },
+      ],
+      [
+        "main's runs were not read",
+        (f: Fixture) => {
+          f.reads.runs = (f.reads.runs ?? []).filter(({ source }) => source !== legal);
+        },
+      ],
+    ])("still reads can't read CI when %s", (_which, change) => {
+      const { board } = readAll(change);
+      expect(at(board)).toMatchObject({
+        group: "Not read",
+        reason: "can't read CI",
+        action: undefined,
+      });
+      expect(board.onTarget).toBe(4);
+    });
+
+    it("says Merged, verifying until the grace has passed", () => {
+      const { board } = readAll(undefined, 5);
+      expect(at(board)).toMatchObject({
+        group: "Merged, verifying",
+        verify: { text: "no CI run" },
+      });
+    });
+
+    it("lets a red run on the merge win over the proof", () => {
+      const { board } = readAll((f) => {
+        recordMain(f, legal, merged77e.legal, "completed", "failure");
+      });
+      expect(at(board)).toMatchObject({ group: "Held", verify: { text: "CI failed on main" } });
+    });
   });
 
   it("ties an old board to the template commit carried by its merge", () => {
