@@ -71,7 +71,10 @@ interface Program {
   env: NodeJS.ProcessEnv;
 }
 
-const asGiven = (command: string, env: NodeJS.ProcessEnv): Program => ({ command, env });
+const asGiven = (command: string, env: NodeJS.ProcessEnv, _cwd: string): Program => ({
+  command,
+  env,
+});
 
 function isFile(path: string): boolean {
   try {
@@ -88,6 +91,7 @@ function isFile(path: string): boolean {
 export function glabWithoutGit(
   command: string,
   env: NodeJS.ProcessEnv,
+  cwd: string,
   platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = isFile,
 ): Program {
@@ -95,8 +99,8 @@ export function glabWithoutGit(
     platform === "win32"
       ? (env.PATH ?? "")
           .split(";")
-          .filter((directory) => win32.isAbsolute(directory))
-          .map((directory) => win32.join(directory, "glab.exe"))
+          .filter(Boolean)
+          .map((directory) => win32.resolve(cwd, directory, "glab.exe"))
           .find(exists)
       : undefined;
   return found === undefined

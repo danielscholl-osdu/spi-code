@@ -133,7 +133,8 @@ export class HostExec implements Exec {
       );
       output = await new Promise<ExecOutput | HostExecRawOutput>((resolve) => {
         const child = tool.spawn(() => {
-          const program = tool.program(cmd, { ...env, ...tool.env, ...credential });
+          const childEnv = { ...env, ...tool.env, ...credential };
+          const program = tool.program(cmd, childEnv, opts.cwd ?? process.cwd());
           const made = spawn(program.command, args, {
             detached: process.platform !== "win32",
             windowsHide: true,

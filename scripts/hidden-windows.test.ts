@@ -10,15 +10,16 @@ import { expect, it } from "vitest";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 // The packaged app has no console, so on Windows a program started without windowsHide opens a window.
-const HIDES = [
-  "apps/desktop/src/host-tree.ts",
-  "apps/desktop/src/updates/install.ts",
-  "packages/host/src/env/shell-environment.ts",
-  "packages/host/src/exec/host-exec.ts",
-  "packages/host/src/scopes/git.ts",
-  "packages/tools/src/git/installer.ts",
-  "packages/tools/src/installer.ts",
-];
+// Each file with how many of its starts hide theirs.
+const HIDES: Record<string, number> = {
+  "apps/desktop/src/host-tree.ts": 1,
+  "apps/desktop/src/updates/install.ts": 1,
+  "packages/host/src/env/shell-environment.ts": 1,
+  "packages/host/src/exec/host-exec.ts": 2,
+  "packages/host/src/scopes/git.ts": 1,
+  "packages/tools/src/git/installer.ts": 1,
+  "packages/tools/src/installer.ts": 2,
+};
 const STARTS_NOTHING_IN_THE_WINDOWS_APP = [
   "apps/desktop/src/smoke-launch.ts",
   "packages/host/src/copilot/probe-report.ts",
@@ -30,12 +31,19 @@ const STARTS_NOTHING_IN_THE_WINDOWS_APP = [
 it("knows every file that can start a program, and that it hides the window", () => {
   const found = execFileSync(
     "git",
-    ["grep", "-l", "--untracked", "node:child_process", "--", "apps/*/src/*", "packages/*/src/*"],
+    [
+      ...["grep", "-lE", "--untracked", "[\"'](node:)?child_process[\"']"],
+      ...["--", "apps/*/src/*", "packages/*/src/*"],
+    ],
     { cwd: root, encoding: "utf8" },
   )
     .split("\n")
     .filter((path) => path && !/\.test\.|\/fixtures\//.test(path));
-  expect(found.sort()).toEqual([...HIDES, ...STARTS_NOTHING_IN_THE_WINDOWS_APP].sort());
-  for (const path of HIDES)
-    expect(readFileSync(join(root, path), "utf8"), path).toContain("windowsHide: true");
+  expect(found.sort()).toEqual(
+    [...Object.keys(HIDES), ...STARTS_NOTHING_IN_THE_WINDOWS_APP].sort(),
+  );
+  for (const [path, starts] of Object.entries(HIDES)) {
+    const source = readFileSync(join(root, path), "utf8");
+    expect(source.split("windowsHide: true").length - 1, path).toBe(starts);
+  }
 });

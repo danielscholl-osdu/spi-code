@@ -68,7 +68,7 @@ process.exit(0);
 // Colours and indents a pipe when gh 2.108 and glab 1.140 do, with the bytes their own code prints.
 const COLOUR = `
 const { env, argv, argv0 } = process;
-const glab = argv0.startsWith("glab");
+const glab = require("node:path").basename(argv0).startsWith("glab");
 const terminal = !glab && Boolean(env.GH_FORCE_TTY);
 const forced = !["", "0", undefined].includes(env.CLICOLOR_FORCE);
 const on = glab
@@ -542,22 +542,25 @@ it.each([
   expect(await exec.runText("glab", args)).toMatchObject({ ok: true, data: `${git}\n` });
 });
 
+const SYSTEM32 = "D:\\Windows\\System32";
 it.each([
-  [
-    "the first glab on PATH",
-    "tools;C:\\git;C:\\a;C:\\b",
-    "C:\\a\\glab.exe",
-    "D:\\Windows\\System32",
-  ],
-  ["its bare name when there is none", "C:\\git;tools", "glab", "C:\\git;tools"],
-])("starts a glab read on Windows by %s", (_what, PATH, command, path) => {
+  ["C:\\git;C:\\a;C:\\b", ["C:\\a", "C:\\b"], "C:\\a\\glab.exe", SYSTEM32],
+  ["tools;C:\\git", ["C:\\work\\tools"], "C:\\work\\tools\\glab.exe", SYSTEM32],
+  ["tools;C:\\git;C:\\b", ["C:\\work\\tools", "C:\\b"], "C:\\work\\tools\\glab.exe", SYSTEM32],
+  ["\\tools;C:\\git", ["C:\\tools"], "C:\\tools\\glab.exe", SYSTEM32],
+  ["C:\\git;tools", [], "glab", "C:\\git;tools"],
+  ["", ["C:\\work"], "glab", ""],
+])("finds glab on the Windows PATH %j, with one in %j", (PATH, holding, command, path) => {
   const env = { PATH, SystemRoot: "D:\\Windows", GLAB_COLOR: "never" };
-  const exists = (file: string) => ["tools", "C:\\a", "C:\\b"].includes(win32.dirname(file));
-  expect(glabWithoutGit("glab", env, "win32", exists)).toEqual({
+  const exists = (file: string) => holding.includes(win32.dirname(file));
+  expect(glabWithoutGit("glab", env, "C:\\work", "win32", exists)).toEqual({
     command,
     env: { ...env, PATH: path },
   });
-  expect(glabWithoutGit("glab", env, "darwin", exists)).toEqual({ command: "glab", env });
+  expect(glabWithoutGit("glab", env, "C:\\work", "darwin", exists)).toEqual({
+    command: "glab",
+    env,
+  });
 });
 
 it.skipIf(windows)("runs at most 68 of 69 reads at once over both runners", async () => {
