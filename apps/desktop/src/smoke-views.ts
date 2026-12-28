@@ -564,7 +564,7 @@ async function captureFindPins(
     writeFileSync(join(output, file), (await window.webContents.capturePage(bounds)).toPNG());
     writeFileSync(
       join(output, `find-pins-${appearance}.html`),
-      `<!doctype html><meta charset="utf-8"><title>Find or ask pins</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask pins / ${appearance}</h1><p>Design: epic spicode-1l9 and its rulings. Upstream, Template and Stack draw no pin control; entitlements is pinned (filled); partition is highlighted and unpinned (hollow).</p><img src="${file}" alt="Find or ask with pinned and unpinned results and Today's tabs">`,
+      `<!doctype html><meta charset="utf-8"><title>Find or ask pins</title><style>body{font:14px system-ui;padding:24px}img{max-width:100%}</style><h1>Find or ask pins / ${appearance}</h1><p>Design: design/spi-code-today.md, Pins, and design/spi-code-service-views.md, Sidebar and Find. Upstream, Template and Stack draw no pin control; entitlements is pinned (filled); partition is highlighted and unpinned (hollow).</p><img src="${file}" alt="Find or ask with pinned and unpinned results and Today's tabs">`,
     );
     await window.webContents.executeJavaScript(
       'document.querySelector("[role=dialog].palette input").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))',
@@ -2252,11 +2252,11 @@ preload channel, at the Nov 6 fixture clock: ${MORNING_SURFACES.filter(
 Each image is the whole Today frame: the window is 800 px tall, and Today's pane is captured strip by
 strip as it scrolls and joined, so sections below the fold are in the image. Beside the pane, the sidebar
 continues its last row below the window's height. The blocks line under each image is the DOM evidence:
-each block's top and height in the image, in CSS pixels. Yours is the tab Today opens on; Row opened
-clicks the first Blocked or To do headline, which opens in place under the row. Sync PR pressed
+each block's top and height in the image, in CSS pixels. Overview is the tab Today opens on; Row opened
+clicks the first Blocked or To do headline, which pins its card. Sync PR pressed
 loads #today/yours/sync on the busy morning, also at a 520 px centre where the scope wraps under the tabs.
 Design: design/spi-code-today.md.
-Record match or mismatch per surface against the rulings named under it.</p>
+Record match or mismatch per surface against the design section named under it.</p>
 ${MORNING_SURFACES.map(
   (
     surface,

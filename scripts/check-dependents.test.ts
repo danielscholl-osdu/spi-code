@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -261,7 +261,11 @@ it("runs whole the projects whose tests read a changed design page, and no other
 });
 
 it("runs nothing whole for a design page no test reads", () => {
-  expect(wholeFor(["design/spi-code-window.md"])).toEqual([]);
+  const unread = readdirSync(join(repository, "design"))
+    .map((name) => `design/${name}`)
+    .filter((path) => !readersOfDesign.has(path));
+  expect(unread.length).toBeGreaterThan(0);
+  for (const path of unread) expect(wholeFor([path]), path).toEqual([]);
 });
 
 it("leaves to the import-following run every project that does not run whole", () => {

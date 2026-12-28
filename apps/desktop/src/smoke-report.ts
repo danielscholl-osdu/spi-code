@@ -234,7 +234,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: '[data-sidebar-row="service/smoke-service-20"]',
-    designSection: "design/spi-code-window.md / The top row; today.md / Pins",
+    designSection: "design/spi-code-window.md / The top row; design/spi-code-today.md / Pins",
     qualified: true,
   },
   {
@@ -243,7 +243,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "#app-sidebar[data-state=expanded]",
-    designSection: "design/spi-code-window.md / The top row; today.md / Pins",
+    designSection: "design/spi-code-window.md / The top row; design/spi-code-today.md / Pins",
     qualified: true,
   },
   {

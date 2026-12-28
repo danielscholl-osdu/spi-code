@@ -746,7 +746,7 @@ function drawControls(): () => void {
   };
 }
 
-/** Temporary T17 marks over the sampled Today view: one sample for every state tone. */
+/** Temporary marks over the sampled Today view: one sample for every state tone. */
 function drawGateMarks(): () => void {
   const today = document.querySelector(".today");
   if (!today) throw new Error("Today needs the gate contrast samples");
