@@ -13,7 +13,7 @@ import { sinceOf } from "../src/brief/since";
 import { todayHistory, todaySummary } from "../src/brief/today-summary";
 import { STACK_REPO, TEMPLATE_REPO } from "../src/config";
 import type { ReadRecord } from "../src/evidence";
-import type { PrFact, RepoAlerts, RunFact } from "../src/facts";
+import type { AlertSources, PrFact, RepoAlerts, RunFact } from "../src/facts";
 import { workflowEvidence } from "../src/inspect/item-evidence";
 import { groupUrl } from "../src/inspect/repo";
 import { withAlertSources } from "./harness";
@@ -25,7 +25,7 @@ import {
   sweep1116Model,
 } from "./sweep-1116";
 
-const facts = sweep1116Facts();
+const facts = withAlertSources(sweep1116Facts());
 const model = sweep1116Model(facts);
 const items = sweep1116Items(model);
 const lines = todayLines(model, items, now, context);
@@ -708,7 +708,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     program.prs = [{ ...sample, repo: program.repo, url: programPr }];
     program.openPrs = 1;
     ids.push(programPr);
-    const built = sweep1116Model(input);
+    const built = sweep1116Model(withAlertSources(input));
     const { causes } = todaySummary({
       model: built,
       facts: input,
@@ -1260,8 +1260,88 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     expect(row).not.toHaveProperty("age");
   });
 
+  test("High alerts count only the lists read now, and hold a scanner's kept alerts apart", () => {
+    const repo = "Azure/osdu-spi-partition";
+    const at = "2026-11-16T20:00:00.000Z";
+    const alertsOf = (edit: (own: AlertSources) => void = () => undefined) => {
+      const input = structuredClone(facts);
+      const own = input.securitySources?.[repo];
+      if (!own) throw new Error("Partition's lists are missing");
+      own.dependabot.rows = [];
+      own.code.rows = own.code.rows?.slice(0, 1).map((alert) => ({
+        ...alert,
+        severity: "high" as const,
+        description: "Code rule",
+      }));
+      own.dependabot.rows = [
+        {
+          ...{
+            number: 901,
+            severity: "high" as const,
+            package: "org.example:a",
+            ecosystem: "maven",
+          },
+          ...{ manifest: "pom.xml", scope: "runtime", advisory: "GHSA-1", summary: "Package rule" },
+          ...{ url: `https://github.com/${repo}/security/dependabot/901`, createdAt: at },
+        },
+      ];
+      edit(own);
+      const { causes, canWait } = todaySummary({
+        model: sweep1116Model(input),
+        facts: input,
+        items: [],
+        lines: [],
+        since,
+        now,
+        context,
+      });
+      const row = causes.rows.find(({ kind }) => kind === "alert");
+      const pile = canWait.find(({ id }) => id === "security")?.counts ?? [];
+      return {
+        count: row?.count ?? 0,
+        pile: pile.reduce((sum, { count }) => sum + count, 0),
+        forks: row?.forks
+          .filter(({ fork }) => fork === "partition")
+          .map(({ count, notRead }) => [count, notRead])
+          .sort(([, held]) => (held ? 1 : -1)),
+        notRead: causes.notRead.alert,
+        split: row?.split,
+      };
+    };
+    const whole = alertsOf();
+    expect(whole).toMatchObject({ forks: [[2, undefined]], notRead: [] });
+    const held = { failure: "HTTP 502", retainedFrom: at };
+    const cut = { completeness: { kind: "cut", reason: "malformed alerts", read: 1, total: 2 } };
+    for (const [list, words] of [
+      ["dependabot", "vulnerabilities"],
+      ["code", "code scanning"],
+    ] as const) {
+      const notRead = [`partition: ${words}`];
+      const kept = alertsOf((own) => void Object.assign(own[list].read, held));
+      expect(kept).toEqual({
+        count: whole.count - 1,
+        pile: expect.any(Number),
+        forks: [
+          [1, undefined],
+          [1, true],
+        ],
+        notRead,
+        split: undefined,
+      });
+      expect(kept.pile).toBeLessThanOrEqual(whole.pile);
+      expect(
+        alertsOf((own) => void Object.assign(own[list], { read: { ...own[list].read, ...cut } })),
+      ).toMatchObject({ count: whole.count, forks: [[2, undefined]], notRead, split: undefined });
+      const empty = alertsOf((own) => {
+        Object.assign(own[list].read, held);
+        own[list].rows = [];
+      });
+      expect(empty).toMatchObject({ forks: [[1, undefined]], notRead });
+    }
+  });
+
   test("High alerts carry only an exact split of two fully read lanes", () => {
-    const whole = withAlertSources(structuredClone(facts));
+    const whole = structuredClone(facts);
     const exact = todaySummary({
       model,
       facts: whole,

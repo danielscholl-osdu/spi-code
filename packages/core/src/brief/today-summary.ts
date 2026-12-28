@@ -14,7 +14,7 @@ import {
   templatePrGate,
   templatePrGateRead,
 } from "../model/queue.js";
-import { type ListRead, openListRead } from "../model/read-freshness.js";
+import { type ListRead, openListRead, readNow } from "../model/read-freshness.js";
 import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { needsHuman } from "../model/work.js";
@@ -248,8 +248,9 @@ function canWait(input: Input) {
       rule: a.source === "code" && a.rule ? `${a.tool ?? ""}:${a.rule}` : `dependabot:${a.name}`,
       name: `${r.name}: ${a.name}`, url: groupUrl(r, a),
       count: (a.counts.critical ?? 0) + (a.counts.high ?? 0), owner: a.owner, source: a.source,
+      ...(readNow(r.reads[a.source]) ? {} : { notRead: true as const }),
     }))).filter((a) => a.count > 0);
-  const ownAlerts = alerts.filter((a) => a.owner !== "upstream");
+  const ownAlerts = alerts.filter((a) => a.owner !== "upstream" && !a.notRead);
   const [release, repositories, security]: [TodayPile, TodayPile, TodayPile] = [
     { id: "releases", label: "Release PRs", place: "releases", counts: [
       count("open", "open", piled("release")),
@@ -271,8 +272,8 @@ function canWait(input: Input) {
       count("vulnerabilities", "critical or high", ownAlerts.filter((a) => a.source === "dependabot")),
       count("code-scanning", "code scanning", ownAlerts.filter((a) => a.source === "code")),
     ], notRead: repos.flatMap((r) => [
-      ...(r.dependabotAlerts === undefined ? [`${r.name}: vulnerabilities`] : []),
-      ...(r.codeAlerts === undefined ? [`${r.name}: code scanning`] : []),
+      ...(r.reads.dependabot !== "complete" ? [`${r.name}: vulnerabilities`] : []),
+      ...(r.reads.code !== "complete" ? [`${r.name}: code scanning`] : []),
     ]) },
   ];
   // A finish counts only from a past-PR read fresh in this sweep; one kept from an earlier read clears nothing.

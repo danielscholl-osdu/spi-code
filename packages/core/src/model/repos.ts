@@ -16,10 +16,11 @@ import type {
   Severity,
   SyncedPaths,
 } from "../facts.js";
+import type { SweepReads } from "../sweep/index.js";
 import { prVerdict } from "./checks.js";
 import { parseFilter } from "./filter.js";
 import { forkOwned } from "./radar.js";
-import { alertLists, openAlerts, type OpenReads, openListRead } from "./read-freshness.js";
+import { alertLists, listAt, openAlerts, type OpenReads, openListRead } from "./read-freshness.js";
 import { type IssueKind, issueKind, outsider, prKind } from "./work.js";
 
 // Who fixes a file: the program, the template that syncs it, or the upstream project.
@@ -113,20 +114,18 @@ export interface RepoRow {
   pipeline: number;
   issues: Record<IssueKind, IssueFact[]>;
   alerts: AlertGroup[];
-  // Undefined while a list is unread or hidden from this token.
-  dependabotAlerts?: number;
-  codeAlerts?: number;
-  // Critical and high alerts in shipped code, by kind.
+  // Critical and high alerts in shipped code, by kind; undefined while a list is unread or hidden from this token.
   vulnerabilities?: Tally;
   codeScanning?: Tally;
   unreadPrs: number;
   unreadIssues: number;
   // How each open list was read: only one read whole may say it holds none.
   reads: OpenReads;
+  // When each scanner's alerts were read.
+  alertsAt: Partial<Record<AlertGroup["source"], string>>;
 }
 
 export interface ReposModel {
-  alertsAt?: string;
   rows: RepoRow[];
 }
 
@@ -405,6 +404,7 @@ interface RowInput {
   fact?: RepoFact;
   alerts: RepoAlerts;
   reads: OpenReads;
+  alertsAt: RepoRow["alertsAt"];
   paths: Paths;
 }
 
@@ -473,8 +473,6 @@ function buildRow(input: RowInput): RepoRow {
     pipeline,
     issues,
     alerts: groups,
-    ...(deps ? { dependabotAlerts: deps.length } : {}),
-    ...(alerts.code ? { codeAlerts: alerts.code.length } : {}),
     ...(deps
       ? {
           vulnerabilities: tally(groups, (g) => g.source === "dependabot" && g.reach === "shipped"),
@@ -486,6 +484,7 @@ function buildRow(input: RowInput): RepoRow {
     unreadPrs: Math.max(0, (fact?.openPrs ?? 0) - (fact?.prs.length ?? 0)),
     unreadIssues: Math.max(0, (fact?.openIssues ?? 0) - (fact?.issues.length ?? 0)),
     reads: input.reads,
+    alertsAt: input.alertsAt,
   };
 }
 
@@ -537,13 +536,16 @@ export function buildRepos(input: {
   now: Date;
   filters?: RadarFacts["filters"];
   synced?: SyncedPaths;
+  reads?: SweepReads | undefined;
 }, context: CoreContext): ReposModel {
   const FORKS = context.fleet.forks;
-  const lists = (repo: string): Pick<RowInput, "alerts" | "reads"> => {
-    const alerts = alertLists(repo, input.facts, input.now);
+  const lists = (repo: string): Pick<RowInput, "alerts" | "reads" | "alertsAt"> => {
+    const alerts = alertLists(repo, input.facts, input.now, input.reads);
+    const [dependabot, code] = [listAt(alerts.dependabot), listAt(alerts.code)];
     const open = (list: "pulls" | "issues") => openListRead(repo, list, input.facts, input.now).kind;
     return {
       alerts: openAlerts(alerts),
+      alertsAt: { ...(dependabot ? { dependabot } : {}), ...(code ? { code } : {}) },
       reads: { dependabot: alerts.dependabot.read, code: alerts.code.read, pulls: open("pulls"), issues: open("issues") },
     };
   };
@@ -573,6 +575,5 @@ export function buildRepos(input: {
     ),
   ];
   link(rows, forkMap);
-  const { at } = input.facts.security;
-  return { ...(at ? { alertsAt: at } : {}), rows };
+  return { rows };
 }

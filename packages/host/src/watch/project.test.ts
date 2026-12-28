@@ -3,7 +3,13 @@
 
 import { readFileSync } from "node:fs";
 import { ViewSnapshotSchema } from "@spi-code/contracts";
-import { buildBriefing, buildModel, detectCampaigns, emptyCache } from "@spi-code/core";
+import {
+  buildBriefing,
+  buildModel,
+  detectCampaigns,
+  emptyCache,
+  type ReadRecord,
+} from "@spi-code/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
 import {
@@ -430,6 +436,50 @@ describe("Watch projection", () => {
     expect(snapshot.tree.filter(({ id }) => id.startsWith("service:"))).toHaveLength(
       input.context.fleet.forks.length,
     );
+  });
+
+  it("names the scanner whose alert list was held or cut, in the reads and the area", () => {
+    const input = fixtureInput();
+    const repo = input.context.fleet.forks[0]?.repo ?? "";
+    const at = input.context.clock.now().toISOString();
+    const combined = {
+      source: repo,
+      object: "security",
+      observedAt: at,
+      completeness: { kind: "complete" as const },
+    };
+    const dependabot = { ...combined, object: "dependabot alerts" };
+    const code = { ...combined, object: "code scanning alerts" };
+    const cut = { kind: "cut" as const, reason: "malformed alerts", read: 1, total: 2 };
+    const held = { ...code, failure: "HTTP 502", retainedFrom: at };
+    const shown = (own: ReadRecord, whole: ReadRecord, envelope: boolean) => {
+      input.facts.securitySources = {
+        [repo]: { dependabot: { read: dependabot, rows: [] }, code: { read: own, rows: [] } },
+      };
+      input.reads.security = [whole];
+      const { envelopeReads: _, ...rest } = input;
+      const snapshot = projectWatch(
+        envelope ? { ...rest, envelopeReads: { ...input.reads } } : rest,
+      );
+      const area = snapshot.areas.find((entry) => entry.area === "security");
+      return {
+        reads: snapshot.reads.filter(
+          ({ source, object }) => source === repo && /security|alerts/.test(object),
+        ),
+        state: area?.envelope.state,
+      };
+    };
+    for (const envelope of [false, true]) {
+      expect(shown(held, { ...held, object: "security" }, envelope)).toEqual({
+        reads: [dependabot, { ...held, area: "security" }],
+        state: "failed",
+      });
+      const partial = { ...code, completeness: cut };
+      expect(shown(partial, combined, envelope)).toEqual({
+        reads: [dependabot, partial],
+        state: "incomplete",
+      });
+    }
   });
 
   it("leaves the caller's timezone unchanged when loading fixtures", () => {

@@ -18,7 +18,7 @@ import { readOf } from "../read-of.js";
 import { forkRequests } from "./requests.js";
 
 /** What a held row was kept from; "record" is the repository's, older than its own fresh lists. */
-export type HeldSource = "pulls" | "issues" | "record" | "runs" | "security" | "dependabot" | "code" | "radar" | "template";
+export type HeldSource = "pulls" | "issues" | "record" | "runs" | "dependabot" | "code" | "radar" | "template";
 
 type Sources = Readonly<Record<"pulls" | "runs" | "upstream", boolean>>;
 type EvidenceInput = { model: Model; facts: Facts; reads: SweepReads; now: Date };
@@ -76,14 +76,13 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
     issues: (listed ? listed.total === listed.rows.length : issuesWhole) && issues.read,
   };
   const record = history ? "merged pull requests" : issuesOnly ? "issues" : "pull requests";
-  const at = (area: "github" | "runs" | "security" | "upstream" | "template", ...names: string[]) =>
+  const at = (area: "github" | "runs" | "upstream" | "template", ...names: string[]) =>
     readOf(facts[area], reads[area], (read: ReadRecord) => names.includes(read.source) || names.includes(read.object), true).at;
   const held: Readonly<Record<HeldSource, { read: boolean; word: string; at: string | undefined }>> = {
     pulls: { read: pulls.read, word: "pull requests", at: pulls.at },
     issues: { read: issues.read, word: "issues", at: issues.at },
     record: { read: false, word: record, at: at("github", repo) },
     runs: { read: runs !== "not read", word: "runs", at: at("runs", repo) },
-    security: { read: !facts.security.error && !failed("security"), word: "security", at: at("security", repo) },
     dependabot: { read: readNow(alerts.dependabot.read), word: "Dependabot alerts", at: alerts.dependabot.at },
     code: { read: readNow(alerts.code.read), word: "code scanning alerts", at: alerts.code.at },
     radar: {

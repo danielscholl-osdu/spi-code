@@ -199,12 +199,17 @@ function forksCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
     return [
       {
         lines: [...forks]
-          .sort((a, b) => b.count - a.count || a.fork.localeCompare(b.fork))
+          .sort(
+            (a, b) =>
+              b.count - a.count ||
+              a.fork.localeCompare(b.fork) ||
+              Number(!!a.notRead) - Number(!!b.notRead),
+          )
           .map((fork) => ({
-            key: fork.fork,
+            key: `${fork.fork}/${!!fork.notRead}`,
             fork: fork.fork,
             links: [],
-            what: `${fork.count} open`,
+            what: `${fork.count} open${fork.notRead ? ", not read this sweep" : ""}`,
           })),
       },
     ];

@@ -14,6 +14,7 @@ import type {
 import { inspectRepo } from "../src/inspect/repo";
 import { buildModel } from "../src/model/index";
 import { nextText } from "../src/model/next";
+import { stamp } from "../src/util";
 import { fixtureContext } from "./briefing-setup";
 import { FIXTURE_NOW, fixtureFacts, withWholeLists } from "./harness";
 
@@ -356,8 +357,41 @@ describe("a list says none only from its own fresh, whole read", () => {
     expect([d.title, d.tone]).toEqual(["Critical vulnerability in async-http-client", "bad"]);
     expect(d.cells).toEqual(["1 · 0", "?"]);
     expect(d.headline).toContain("Critical vulnerability in async-http-client");
+    expect(d.sub).toMatch(/\. Code scanning was not read this sweep\.$/);
     expect(d.tabs[1]).toEqual(["?", "Code-scanning alerts were not read this sweep."]);
     expect(JSON.stringify(d)).not.toMatch(/No (critical|open code)/);
+  });
+
+  test("and the other way round, a critical code-scanning alert names the vulnerabilities not read", () => {
+    for (const [extra, words] of [
+      [kept, "not read this sweep"],
+      [cut, "not read whole"],
+    ] as const) {
+      const d = drawn({ dependabot: { read: read(extra), rows: [] }, code: whole([CODE]) });
+      expect([d.title, d.tone]).toEqual([
+        "Critical code-scanning alert: Deserialization of user-controlled data",
+        "bad",
+      ]);
+      expect(d.sub.endsWith(`. Vulnerabilities were ${words}.`)).toBe(true);
+    }
+    const both = drawn({ dependabot: whole([CRITICAL]), code: whole([CODE]) });
+    expect(both.sub).not.toMatch(/ not read/);
+  });
+
+  test("the chip gives each scanner's own time, and one time where both share it", () => {
+    const chip = (own: AlertSources) => drawn(own).detail.chip;
+    const time = (at: string) => stamp(at, FIXTURE_NOW);
+    expect(chip({ dependabot: whole(), code: whole() })).toBe(`${REPO} · alerts read ${time(NOW)}`);
+    const held = { read: read(kept), rows: [CODE] };
+    expect(chip({ dependabot: whole(), code: held })).toBe(
+      `${REPO} · vulnerabilities read ${time(NOW)} · code scanning read ${time(YESTERDAY)}`,
+    );
+    expect(chip({ dependabot: { read: read(), hidden: true }, code: whole() })).toBe(
+      `${REPO} · vulnerabilities not readable · code scanning read ${time(NOW)}`,
+    );
+    expect(chip({ dependabot: { read: read(failed) }, code: { read: read(failed) } })).toBe(
+      `${REPO} · alerts not read yet`,
+    );
   });
 
   test("alerts kept from an earlier read still show, and a partial list counts at least what it holds", () => {

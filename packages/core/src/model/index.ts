@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 export { workflowFailure } from "./workflow-failure.js";
+export { alertReads } from "./read-freshness.js";
 
 import { isStoppedFork } from "@spi-code/contracts";
 import { mainRepairRead } from "../collect/main-repair.js";
@@ -194,6 +195,7 @@ export function buildModel(
     now,
     filters: facts.radar.data?.filters,
     synced: facts.template.data?.synced,
+    reads: opts.reads,
   }, context);
   const effective = { target: template.target, history: template.history, ahead: template.ahead };
   const history = Object.fromEntries(

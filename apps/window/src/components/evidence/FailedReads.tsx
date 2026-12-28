@@ -100,8 +100,15 @@ function sourceWindowSource({ source, object }: ReadRecord): WindowSource {
 }
 
 function windowSource(record: ReadRecord): WindowSource {
-  return record.area === "radar" ? "radar" : sourceWindowSource(record);
+  return record.area === "radar" || record.area === "security"
+    ? record.area
+    : sourceWindowSource(record);
 }
+
+const ALERT_LISTS: Readonly<Record<string, string>> = {
+  "dependabot alerts": "vulnerabilities",
+  "code scanning alerts": "code scanning",
+};
 
 function serviceName(record: ReadRecord, source: WindowSource): string | undefined {
   if (
@@ -171,6 +178,7 @@ export function failedReadGroups(
     {
       source: WindowSource;
       forge: string;
+      list: string | undefined;
       row: string | undefined;
       code: FailureCode;
       services: Set<string>;
@@ -184,18 +192,21 @@ export function failedReadGroups(
     const forge = source === "radar" ? forgeName(sourceWindowSource(record)) : "";
     const service = serviceName(record, source);
     const row = rowOf({ source, service });
+    const list = source === "security" ? ALERT_LISTS[record.object] : undefined;
     const key = JSON.stringify(
-      source === "radar" ? [source, forge, code, row ?? null] : [source, code, row ?? null],
+      source === "radar"
+        ? [source, forge, code, row ?? null]
+        : [source, code, row ?? null, ...(list ? [list] : [])],
     );
     let group = groups.get(key);
     if (!group) {
-      group = { source, forge, row, code, services: new Set(), details: new Set() };
+      group = { source, forge, list, row, code, services: new Set(), details: new Set() };
       groups.set(key, group);
     }
     if (service !== undefined) group.services.add(service);
     group.details.add(`${record.source} · ${record.object}: ${record.failure}`);
   }
-  return [...groups].map(([key, { source, forge, row, code, services, details }]) => {
+  return [...groups].map(([key, { source, forge, list, row, code, services, details }]) => {
     const subject =
       code === "budget" ||
       code === "throttled" ||
@@ -211,7 +222,7 @@ export function failedReadGroups(
       row,
       name: windowName(source),
       code,
-      words: FAILURE_WORDS[code].replace("{forge} ", subject ? `${subject} ` : ""),
+      words: `${FAILURE_WORDS[code].replace("{forge} ", subject ? `${subject} ` : "")}${list ? ` for ${list}` : ""}`,
       services: [...services],
       details: [...details],
     };

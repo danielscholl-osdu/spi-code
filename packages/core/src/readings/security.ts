@@ -3,7 +3,7 @@
 
 import type { AttentionTier } from "../attention.js";
 import type { FocusItem } from "../brief/index.js";
-import { groupName } from "../brief/repos.js";
+import { countText, groupName, READ_WORDS } from "../brief/repos.js";
 import type { ReadRecord } from "../evidence/index.js";
 import { groupUrl } from "../inspect/repo.js";
 import type { Model } from "../model/index.js";
@@ -29,6 +29,9 @@ interface Finding {
   alert: AlertGroup;
 }
 
+const SCANNERS: readonly AlertGroup["source"][] = Object.freeze(["code", "dependabot"]);
+const listWords = (read: keyof typeof READ_WORDS) => (read === "unread" ? NOT_READ : READ_WORDS[read]);
+
 function spiOwned(alert: AlertGroup): boolean {
   return alert.owner !== "upstream";
 }
@@ -37,31 +40,38 @@ export function serviceSecurityItem(
   service: string,
   repo: RepoRow | undefined,
 ): SecurityReadingItem {
-  const listsRead = Number(repo?.codeAlerts !== undefined) + Number(repo?.dependabotAlerts !== undefined);
+  const missed = SCANNERS.filter((source) => repo?.reads[source] !== "complete");
+  const unread = missed.length === SCANNERS.length;
   const ours = (repo?.alerts ?? []).filter(spiOwned);
-  const counts = new Map<string, number>();
-  for (const alert of ours) {
-    const kind = alert.source === "code" ? (alert.tool || "code-scanning") : "dependency";
-    counts.set(kind, (counts.get(kind) ?? 0) + alert.count);
+  const counts = new Map<string, { source: AlertGroup["source"]; n: number }>();
+  for (const { source, tool, count } of ours) {
+    const kind = source === "code" ? (tool || "code-scanning") : "dependency";
+    counts.set(kind, { source, n: (counts.get(kind)?.n ?? 0) + count });
   }
   const title =
-    listsRead === 0
+    unread && counts.size === 0
       ? `Security ${NOT_READ}`
       : counts.size === 0
         ? "No SPI-owned security findings in the lists read"
-        : [...counts].map(([kind, count]) => plural(count, `SPI-owned ${kind} finding`)).join(" · ");
+        : [...counts].map(([kind, { source, n }]) =>
+            `${missed.includes(source) ? "At least " : ""}${plural(n, `SPI-owned ${kind} finding`)}`).join(" · ");
   const upstream = (repo?.alerts ?? [])
     .filter((alert) => !spiOwned(alert))
     .reduce((sum, alert) => sum + alert.count, 0);
   const high = (repo?.vulnerabilities?.ours ?? 0) + (repo?.codeScanning?.ours ?? 0);
+  // A count is exact only from two whole lists, and none is said only of them.
+  const atLeast = (n: number, text: string) => !missed.length ? text : n > 0 ? `at least ${text}` : undefined;
   const sub =
-    listsRead === 0
+    unread && !repo?.alerts.length
       ? "Code scanning and dependency alerts"
       : [
-          `${high} high or critical in SPI-owned shipped code`,
-          plural(upstream, "upstream-origin finding"),
-          repo?.codeAlerts === undefined ? `Code scanning ${NOT_READ}` : undefined,
-          repo?.dependabotAlerts === undefined ? `Dependency alerts ${NOT_READ}` : undefined,
+          atLeast(high, `${high} high or critical in SPI-owned shipped code`),
+          atLeast(upstream, plural(upstream, "upstream-origin finding")),
+          ...missed.map((source) => {
+            const read = repo?.reads[source] ?? "unread";
+            return read === "complete" ? undefined
+              : `${source === "code" ? "Code scanning" : "Dependency alerts"} ${listWords(read)}`;
+          }),
         ]
           .filter(Boolean)
           .join(" · ");
@@ -189,13 +199,12 @@ export interface SecurityPlace {
 /** What Today's Security place row reads; the Security page itself draws the pane. */
 export function securityPlace(input: SecurityPlaceInput): SecurityPlace {
   const rows = input.model.repositories.rows;
-  const listsRead = rows.reduce(
-    (sum, row) =>
-      sum + Number(row.dependabotAlerts !== undefined) + Number(row.codeAlerts !== undefined),
-    0,
-  );
-  const unread = rows.length * 2 - listsRead;
-  const missing = unread > 0 ? ` · ${plural(unread, "list")} ${NOT_READ}` : "";
+  const lists = rows.flatMap(({ reads }) => SCANNERS.map((source) => reads[source]));
+  const unread = lists.filter((read) => read !== "complete").length;
+  const missing = (["unread", "retained", "capped", "hidden"] as const).map((state) => {
+    const n = lists.filter((read) => read === state).length;
+    return n > 0 ? ` · ${plural(n, "list")} ${listWords(state)}` : "";
+  }).join("");
   const high = rows.reduce(
     (sum, row) => sum + (row.vulnerabilities?.ours ?? 0) + (row.codeScanning?.ours ?? 0),
     0,
@@ -204,6 +213,8 @@ export function securityPlace(input: SecurityPlaceInput): SecurityPlace {
     .flatMap((repo) => repo.alerts.map((alert) => ({ repo, alert })))
     .filter(({ alert }) => spiOwned(alert));
   const total = ours.reduce((sum, { alert }) => sum + alert.count, 0);
+  const nothing = unread === lists.length && total === 0;
+  const atLeast = unread > 0 ? "At least " : "";
   const rules = new Map<string, Finding[]>();
   for (const finding of ours) {
     const key = keyOf(finding.alert);
@@ -220,19 +231,19 @@ export function securityPlace(input: SecurityPlaceInput): SecurityPlace {
   const qualifier = qualifierOf(input.reads);
   return {
     headline: plainText(
-      listsRead === 0
+      nothing
         ? `Security ${NOT_READ}.`
         : high > 0
-          ? `${unread > 0 ? "At least " : ""}${plural(high, "high or critical finding")} ${high === 1 ? "needs" : "need"} SPI fixes.`
+          ? `${atLeast}${plural(high, "high or critical finding")} ${high === 1 ? "needs" : "need"} SPI fixes.`
           : total > 0
-            ? `${plural(total, "SPI-owned finding")} ${total === 1 ? "remains" : "remain"} across the lists read.`
+            ? `${atLeast}${plural(total, "SPI-owned finding")} ${total === 1 ? "remains" : "remain"}${unread > 0 ? "" : " across the lists read"}.`
             : "No SPI-owned findings in the lists read.",
     ),
     ...(qualifier ? { qualifier: plainText(qualifier) } : {}),
     tiles: [
       {
         label: "High",
-        value: listsRead === 0 ? NOT_READ : String(high),
+        value: nothing ? NOT_READ : countText(high, unread > 0 ? "capped" : "complete"),
         counts: plainText(`high or critical in SPI-owned shipped code${missing}`),
       },
     ],

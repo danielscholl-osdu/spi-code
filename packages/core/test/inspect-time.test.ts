@@ -215,7 +215,7 @@ describe("boards that list a time beside each row", () => {
     const row = model.repositories.rows.find((r) => Object.values(r.issues).flat().length > 0);
     if (!row) throw new Error("fixture has an open issue");
     for (const issue of Object.values(row.issues).flat()) issue.createdAt = at as string;
-    model.repositories.alertsAt = at;
+    row.alertsAt = { dependabot: at as string, code: at as string };
     const repo = inspectRepo(model, `repo:${row.name}`, FIXTURE_NOW, context);
     const issues = repo?.tabs.find((t) => t.label === "Issues");
     const text = JSON.stringify(issues);

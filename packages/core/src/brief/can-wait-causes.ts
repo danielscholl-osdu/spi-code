@@ -173,7 +173,8 @@ export function canWaitCauses(
   const make = (kind: CauseKind, id: string, title: string, entries: readonly CauseObject[],
     own = false): CanWaitCause => {
     const marked = own ? PROGRAM_MARKED : MARKED;
-    const groups = [...grouped(entries, (entry) => entry.repo).values()];
+    // One scanner's alerts can be kept beside the other's read now, so a repository can have a group of each.
+    const groups = [...grouped(entries, ({ repo, notRead }) => `${repo} ${!!notRead}`).values()];
     const counted = entries.filter(({ group, notRead }) => group === "fork" && !notRead);
     const programOnly = entries.every(({ group }) => group === "program");
     const oldest =
@@ -184,7 +185,8 @@ export function canWaitCauses(
       ? [...entries].sort((a, b) => Date.parse(a.since ?? "") - Date.parse(b.since ?? ""))[0]?.since
       : undefined;
     return {
-      id, kind, headline: headline(title), count: countOf(programOnly ? entries : counted),
+      id, kind, headline: headline(title),
+      count: countOf(!programOnly ? counted : own ? entries : entries.filter(({ notRead }) => !notRead)),
       forkCount: new Set(counted.map(({ repo }) => repo)).size,
       ...(oldest ? { age: age(oldest, now) } : {}),
       forks: groups.map((members) => ({
@@ -251,6 +253,6 @@ export function canWaitCauses(
   rows.push(...programRows("other"), ...programRows("issue"));
   if (objects.alert.length)
     rows.push({ ...make("alert", "alert", "High alerts", objects.alert), place: "security",
-      rules: topRules(objects.alert.filter(({ group }) => group === "fork")) });
+      rules: topRules(objects.alert.filter(({ group, notRead }) => group === "fork" && !notRead)) });
   return { rows, notRead };
 }
