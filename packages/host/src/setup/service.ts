@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   blocksWatch,
   type Message,
@@ -98,6 +99,8 @@ const REFRESH_MS = 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const BUDGET_TIMEOUT_MS = 5_000;
 const SETTLE_TIMEOUT_MS = 10_000;
+/** Half of what the desktop gives the host to stop, so its store still closes in time. */
+const SIGNIN_STOP_MS = 1_000;
 const GH_USABLE = new Set(["ready", "needs-update", "scope-missing", "classic-token"]);
 
 type Source = "managed" | "path";
@@ -182,6 +185,8 @@ export class SetupService {
   private timer: ReturnType<typeof setInterval> | undefined;
   // copilot and gh share one gh auth login flow.
   private readonly flows = new Map<"gh" | "glab", SigninFlow>();
+  /** Sign-ins still running, also those a reconnect retired. */
+  private readonly signins = new Set<Promise<void>>();
   private stopped = false;
   private sequence = 0;
 
@@ -248,11 +253,7 @@ export class SetupService {
    * progress reaches the new one, and its next sign-in request starts a fresh flow.
    */
   connect(send: HostSend): void {
-    for (const flow of this.flows.values()) {
-      flow.retired = true;
-      flow.abort.abort();
-    }
-    this.flows.clear();
+    this.endSignins();
     this.sender = send;
     if (this.state) this.post(this.state);
     void this.refresh().catch(this.options.onError);
@@ -263,6 +264,14 @@ export class SetupService {
       );
       this.timer.unref?.();
     }
+  }
+
+  private endSignins(): void {
+    for (const flow of this.flows.values()) {
+      flow.retired = true;
+      flow.abort.abort();
+    }
+    this.flows.clear();
   }
 
   /** Doctor for the sweep: partial while glab cannot read GitLab, or has not been read itself. */
@@ -385,14 +394,21 @@ export class SetupService {
     });
   }
 
-  /** Stops the sweep; await before closing its store. */
+  /** Ends the sign-ins and stops the sweep; await before closing its store. */
   async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.timer);
     this.timer = undefined;
     const sweep = this.sweep;
     this.sweep = undefined;
-    await sweep?.instance.stop();
+    this.endSignins();
+    await Promise.all([
+      sweep?.instance.stop(),
+      Promise.race([
+        Promise.allSettled(this.signins),
+        delay(SIGNIN_STOP_MS, undefined, { ref: false }),
+      ]),
+    ]);
   }
 
   /**
@@ -464,7 +480,7 @@ export class SetupService {
       flow.finished = step.state === "failed" || step.state === "completed";
       this.emit({ ...step, tool, requestId });
     };
-    try {
+    const run = (async () => {
       if (request.tool === "glab") {
         if (request.token !== undefined) {
           await signinGlab(this.options.exec, request.token, { report, signal });
@@ -479,10 +495,15 @@ export class SetupService {
           this.ghProof = undefined;
         }
       }
+    })();
+    this.signins.add(run);
+    try {
+      await run;
     } finally {
+      this.signins.delete(run);
       if (this.flows.get(key) === flow) this.flows.delete(key);
     }
-    await this.refresh();
+    if (!this.stopped) await this.refresh();
   }
 
   private async compute(force: boolean, early?: { gated: boolean }): Promise<SetupState> {

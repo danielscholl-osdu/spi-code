@@ -1,12 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-// The host's side of quit-gh.test.ts: its reads and a sign-in through HostExec, and a thread's gh.
+// The host's side of quit-gh.test.ts: its reads and sign-ins through HostExec, and a thread's gh.
 import { spawn } from "node:child_process";
 
-const { hostExec, appData, node, hung, silent, calls } = JSON.parse(process.argv.at(-1) ?? "");
-const { onGhProcess } = await import(new URL("gh-processes.js", hostExec).href);
-const { HostExec } = await import(new URL("host-exec.js", hostExec).href);
+const { host, appData, node, silent, calls, late } = JSON.parse(process.argv.at(-1) ?? "");
+const { onGhProcess } = await import(new URL("exec/gh-processes.js", host).href);
+const { HostExec } = await import(new URL("exec/host-exec.js", host).href);
+const { SetupService } = await import(new URL("setup/service.js", host).href);
 if (!silent) onGhProcess((message) => process.parentPort.postMessage(message));
 for (const { role, bin, env } of calls) {
   if (role === "thread") {
@@ -21,6 +22,22 @@ for (const { role, bin, env } of calls) {
   });
   void exec.runText("gh", role === "login" ? ["auth", "login"] : ["api", "user"], { env });
 }
-process.parentPort.on("message", () => {
-  while (hung) {}
+const services = late.map(({ bin, env }) => {
+  const exec = new HostExec({
+    appData,
+    capturedPath: bin,
+    installer: { binDir: async () => undefined },
+    env: { ...process.env, ...env },
+  });
+  return new SetupService({ exec, onError: console.error });
+});
+process.parentPort.on("message", ({ data }) => {
+  while (data === "hang") {}
+  for (const service of services) {
+    const payload = { tool: "glab", token: "glpat-MadeUpToken0123456789" };
+    void service.routes["setup.signin"]({ id: "late", type: "setup.signin", payload }, () => {});
+  }
+});
+process.once("SIGTERM", () => {
+  void Promise.all(services.map((service) => service.stop())).then(() => process.exit(0));
 });

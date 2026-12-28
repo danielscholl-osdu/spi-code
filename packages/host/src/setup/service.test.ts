@@ -2116,6 +2116,58 @@ it.each(["accepts", "rejects"] as const)(
   },
 );
 
+const TYPED = { tool: "glab", token: "glpat-Stopping0123456789" };
+
+it("ends the check of a typed token at stop, waits for it to end, and reads nothing after it", async () => {
+  const { exec, held } = heldExec();
+  const { service, progress } = setup({ exec, tools: async () => managedGh });
+  await service.settled();
+  const flow = service.routes["setup.signin"]?.(signinRequest("req-typed", TYPED), () => {});
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  const before = progress().length;
+  const refresh = vi.spyOn(service, "refresh");
+  let stopped = false;
+  const stopping = service.stop().then(() => {
+    stopped = true;
+  });
+  expect(held[0]?.opts?.signal?.aborted).toBe(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(stopped).toBe(false);
+  held[0]?.release();
+  await stopping;
+  await flow;
+  expect(refresh).not.toHaveBeenCalled();
+  expect(progress()).toHaveLength(before);
+});
+
+it("waits at stop for the check a reconnect retired", async () => {
+  const { exec, held } = heldExec();
+  const { service } = setup({ exec, tools: async () => managedGh });
+  const flow = service.routes["setup.signin"]?.(signinRequest("req-typed", TYPED), () => {});
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  service.connect(() => {});
+  let stopped = false;
+  const stopping = service.stop().then(() => {
+    stopped = true;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(stopped).toBe(false);
+  held[0]?.release();
+  await Promise.all([stopping, flow]);
+});
+
+it("stops within a second when a sign-in check does not end", async () => {
+  const { exec, held } = heldExec();
+  const { service } = setup({ exec, tools: async () => managedGh });
+  const flow = service.routes["setup.signin"]?.(signinRequest("req-typed", TYPED), () => {});
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  const asked = performance.now();
+  await service.stop();
+  expect(performance.now() - asked).toBeLessThan(1_500);
+  held[0]?.release();
+  await flow;
+});
+
 it("answers a second request for a running flow on the same connection instead of dropping it", async () => {
   const { exec, held } = heldExec();
   const { service, progress } = setup({ exec, tools: async () => managedGh });
