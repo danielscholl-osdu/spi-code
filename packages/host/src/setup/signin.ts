@@ -57,12 +57,6 @@ export function parseGhDeviceCode(text: string): { deviceCode: string; url: stri
   return { deviceCode, url };
 }
 
-// gh honours an inherited GH_FORCE_TTY or CLICOLOR_FORCE when piped, which colors the code and
-// waits for Enter. Empty values count as unset to gh; a fresh object keeps callers' env intact.
-function ghEnv(): Record<string, string> {
-  return { NO_COLOR: "1", GH_FORCE_TTY: "", CLICOLOR_FORCE: "" };
-}
-
 const TOKEN_FORM = /^[\x21-\x7e]{16,512}$/;
 
 /** True when the value looks like a pasted access token: one run of printable characters. */
@@ -98,7 +92,6 @@ export async function signinGh(exec: Exec, options: SigninOptions): Promise<Sign
     "gh",
     ["auth", "login", "--web", "-s", GH_REQUIRED_SCOPES.join(","), "--hostname", GH_HOST],
     {
-      env: ghEnv(),
       timeoutMs: options.timeoutMs ?? GH_LOGIN_TIMEOUT_MS,
       ...(options.signal ? { signal: options.signal } : {}),
       onOutput: (_stream, text) => {

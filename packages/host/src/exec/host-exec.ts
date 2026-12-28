@@ -21,7 +21,7 @@ import {
   createManagedToolEnvironment,
   type ManagedToolEnvironmentOptions,
 } from "../env/tool-environment.js";
-import { admitTool, leaveRunning } from "./gh-processes.js";
+import { admitTool, leaveRunning, plainOutput } from "./gh-processes.js";
 
 export interface HostExecLog {
   cmd: string;
@@ -94,7 +94,11 @@ export class HostExec implements Exec {
     opts: ExecOptions,
     raw: boolean,
   ): Promise<ExecOutput | HostExecRawOutput> => {
-    const inherited = { ...(this.options.env ?? process.env), ...opts.env };
+    const inherited = {
+      ...(this.options.env ?? process.env),
+      ...plainOutput(cmd),
+      ...opts.env,
+    };
     const secrets = Object.fromEntries(
       Object.entries(inherited).filter(
         (entry): entry is [string, string] => entry[1] !== undefined,

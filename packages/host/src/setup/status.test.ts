@@ -128,7 +128,6 @@ it("blanks stray GitLab tokens on every glab status call", async () => {
       GITLAB_TOKEN: "",
       GITLAB_ACCESS_TOKEN: "",
       OAUTH_TOKEN: "",
-      GLAB_COLOR: "never",
     });
   }
 });

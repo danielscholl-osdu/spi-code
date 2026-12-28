@@ -154,28 +154,6 @@ it("sends the gh device code as soon as it appears, split across chunks, before 
   for (const entry of progress) expect(SetupSigninStepSchema.safeParse(entry).success).toBe(true);
 });
 
-it("runs gh with forced TTY and color neutralised, leaving the caller's environment alone", async () => {
-  const saved = { ...process.env };
-  process.env.GH_FORCE_TTY = "1";
-  process.env.CLICOLOR_FORCE = "1";
-  try {
-    const envs: (Record<string, string> | undefined)[] = [];
-    const { exec } = fakeExec((_call, opts) => {
-      envs.push(opts.env);
-      return { ok: true, data: "", exitCode: 0 };
-    });
-    await signinGh(exec, { report: recorder().report });
-    await signinGh(exec, { report: recorder().report });
-    expect(envs[0]).toEqual({ NO_COLOR: "1", GH_FORCE_TTY: "", CLICOLOR_FORCE: "" });
-    expect(envs[1]).toEqual(envs[0]);
-    expect(envs[1]).not.toBe(envs[0]);
-    expect(process.env.GH_FORCE_TTY).toBe("1");
-    expect(process.env.CLICOLOR_FORCE).toBe("1");
-  } finally {
-    process.env = saved;
-  }
-});
-
 it("reports a fixed reason when gh fails or is cancelled, never gh's own text", async () => {
   const failing = fakeExec(() => ({
     ok: false,

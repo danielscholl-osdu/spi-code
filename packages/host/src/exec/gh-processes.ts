@@ -11,6 +11,9 @@ export const GH_LIMIT = 68;
 /** gh and glab, each with its own places, so a GitLab that hangs cannot stop GitHub's reads. */
 const TOOLS = {
   gh: {
+    // gh colours JSON even through a pipe when told to, and spreads it over lines for a terminal.
+    // Empty counts as unset to gh.
+    plain: { CLICOLOR_FORCE: "", GH_FORCE_TTY: "" },
     mayBeEnded: new Set(["auth login", "pr merge", "workflow run", "pr create"]),
     // With these off, a tool writes nothing between getting a new sign-in and storing it.
     env: { GH_DEBUG: "" },
@@ -18,6 +21,8 @@ const TOOLS = {
     waiting: new Set<() => void>(),
   },
   glab: {
+    // Its own setting beats NO_COLOR, and its config can say "always".
+    plain: { GLAB_COLOR: "never" },
     mayBeEnded: new Set(["auth login", "mr create"]),
     // glab warns on stderr about an empty value, and about any DEBUG.
     env: { GLAB_DEBUG: "false", GLAB_DEBUG_HTTP: "false", DEBUG: undefined },
@@ -26,6 +31,15 @@ const TOOLS = {
   },
 };
 type Tool = keyof typeof TOOLS;
+const toolOf = (command: string) =>
+  /^(gh|glab)(\.exe)?$/i.exec(basename(command))?.[1]?.toLowerCase() as Tool | undefined;
+
+/** Makes gh and glab answer as they do through a pipe, over what the operator's shell or their own settings ask. */
+export function plainOutput(command: string): Record<string, string> {
+  const tool = toolOf(command);
+  return tool ? TOOLS[tool].plain : {};
+}
+
 const NO_CREDENTIAL = new Set(["--version", "config get"]);
 
 /** What the desktop needs to know which gh or glab it may end at quit. */

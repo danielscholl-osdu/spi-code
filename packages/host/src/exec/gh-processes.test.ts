@@ -18,8 +18,11 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Exec, ExecOptions } from "@spi-code/core";
+import type { PhaseIntent } from "@spi-code/contracts";
+import { type Exec, type ExecOptions, Gh, Glab } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { observePhaseMerge } from "../cards/merge-pr-reconcile.js";
+import { sendMergePr } from "../cards/merge-pr-send.js";
 import { ghAuthToken } from "../env/shell-environment.js";
 import { glabScopes } from "../setup/status.js";
 import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
@@ -60,10 +63,31 @@ mark("stored", "");
 process.exit(0);
 `;
 
+// Colours and indents a pipe when gh 2.108 and glab 1.140 do, with the bytes their own code prints.
+const COLOUR = `
+const { env, argv, argv0 } = process;
+const glab = argv0.startsWith("glab");
+const terminal = !glab && Boolean(env.GH_FORCE_TTY);
+const forced = !["", "0", undefined].includes(env.CLICOLOR_FORCE);
+const on = glab
+  ? (env.GLAB_COLOR || env.CONFIG_COLOR) === "always"
+  : terminal ? !env.NO_COLOR && env.CLICOLOR !== "0" : forced;
+const [open, close] = glab ? ["\\x1b[1m", "\\x1b[0m"] : ["\\x1b[1;37m", "\\x1b[m"];
+if (argv.includes("merge")) {
+  if (terminal) console.error((on ? open + "✓" + close : "✓") + " Merged pull request org/repo#7 (Sync)");
+  process.exit(0);
+}
+const answer = env.ANSWER || (argv.includes("graphql") ? '{"data":{"id":"p"}}' : '{"id":"p"}');
+const body = JSON.stringify(JSON.parse(answer), null, terminal && argv.includes("--jq") ? 2 : 0);
+console.log(on ? body.replace(/[{}:,]/g, (mark) => open + mark + close) : body);
+process.exit(0);
+`;
+
 let bin = "";
 beforeAll(async () => {
   bin = await mkdtemp(join(tmpdir(), "spi-gh-bin-"));
   await writeFile(join(bin, "refresh.cjs"), REFRESH);
+  await writeFile(join(bin, "colour.cjs"), COLOUR);
   if (windows) {
     await copyFile(process.execPath, join(bin, "gh.exe"));
     await link(join(bin, "gh.exe"), join(bin, "glab.exe"));
@@ -141,6 +165,68 @@ async function refreshing(bytes = 0, tool = "gh") {
     go: () => writeFile(join(dir, "go"), ""),
   };
 }
+
+const coloured = async (env: Record<string, string>) =>
+  new HostExec({
+    appData: (await refreshing()).dir,
+    capturedPath: bin,
+    installer: { binDir: async () => undefined },
+    env: {
+      ...process.env,
+      NODE_OPTIONS: `--require "${join(bin, "colour.cjs").replaceAll("\\", "/")}"`,
+      ...env,
+    },
+  });
+
+it("keeps the line gh prints for a merge, which it prints only to a terminal", async () => {
+  const headSha = "a".repeat(40);
+  const pullRequest = {
+    number: 7,
+    state: "OPEN",
+    headRefOid: headSha,
+    mergeQueueEntry: null,
+    autoMergeRequest: null,
+    mergeCommit: null,
+  };
+  const exec = await coloured({
+    ANSWER: JSON.stringify({ data: { repository: { nameWithOwner: "org/repo", pullRequest } } }),
+  });
+  const { receipt } = await sendMergePr(exec, ["pr", "merge", "7", "--repo", "org/repo"]);
+  const target = { repo: "org/repo", number: 7, headSha, baseSha: headSha };
+  expect(
+    await observePhaseMerge(exec, { accountId: "1", intentAt: 0, receipt } as PhaseIntent, target),
+  ).toEqual({
+    state: "unknown",
+    outcome: {
+      reason: "GitHub acknowledged the merge, but the pull request still reads open.",
+    },
+  });
+});
+
+it.each([
+  ["glab", { GLAB_COLOR: "always" }],
+  ["glab", { CONFIG_COLOR: "always" }],
+  ["gh", { CLICOLOR_FORCE: "1" }],
+  ["gh", { GH_FORCE_TTY: "1" }],
+  ["gh", { GH_FORCE_TTY: "1", NO_COLOR: "1" }],
+])(
+  "reads %s's answers whatever the operator's shell and settings ask of it: %o",
+  async (tool, env) => {
+    const exec = await coloured(env);
+    if (tool === "glab") {
+      const glab = new Glab(exec);
+      expect(await glab.rest("projects/1")).toEqual({ id: "p" });
+      expect(await glab.graphql("{id}")).toEqual({ id: "p" });
+    } else {
+      const gh = new Gh(exec);
+      expect(await gh.rest("repos/org/repo")).toEqual({ id: "p" });
+      expect(await gh.pages("repos/org/repo/pulls", ".[]")).toEqual([{ id: "p" }]);
+    }
+    // A command the app may end is started by another path.
+    const create = [tool === "glab" ? "mr" : "pr", "create"];
+    expect(await exec.runText(tool, create)).toMatchObject({ data: '{"id":"p"}\n' });
+  },
+);
 
 it.each([
   ["gh", "its limit passes", "Command timed out after 5000ms."],

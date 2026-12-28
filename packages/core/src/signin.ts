@@ -34,8 +34,6 @@ async function ask(
   let stderr = "";
   const result = await exec.runText(tool, args, {
     ...options,
-    // glab's own setting beats NO_COLOR, and "always" colours the JSON even through a pipe.
-    ...(tool === "glab" ? { env: { ...options.env, GLAB_COLOR: "never" } } : {}),
     acceptNonZeroExit: true, timeoutMs: CHECK_TIMEOUT_MS,
     onOutput: (stream, text) => { if (stream === "stderr") stderr += text; },
   });
