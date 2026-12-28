@@ -20,6 +20,7 @@ import {
   rollout77e,
   rolloutHarness,
   target,
+  templateMoved,
 } from "../../test/rollout-1219.js";
 import { syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
@@ -1293,6 +1294,29 @@ describe("the 1219 read of 77e1a05: four forks settled with no run, legal approv
     expect(refusal({ submittedAt: before })).toEqual(["approval no longer holds"]);
     expect(refusal({})).toEqual(["review required · earlier approval not read"]);
   });
+
+  it("keeps the forks done with no run when a newer commit lands, and Finish first goes on", () =>
+    rollout((h, f) => {
+      const phaseId = h.startMerge();
+      const before = h.view().status;
+      const newer = templateMoved(
+        f,
+        [".github/template-workflows/build.yml"],
+        new Date(minutes(3)).toISOString(),
+      );
+      expect(h.view().count).toEqual({ green: 4, taking: 17, notRead: 0, noRun: 4 });
+      h.store.operate(
+        "finish-first",
+        { threadId: h.threadId, phaseId, confirmation: "" },
+        "You",
+        [],
+        newer,
+      );
+      const view = h.view();
+      expect(view.count).toEqual({ green: 4, taking: 17, notRead: 0, noRun: 4 });
+      expect(view.status?.word).toBe(before?.word);
+      expect(view.status?.text).toBe("sends the next when a lane is free.");
+    }));
 
   it("leaves search out of Start merging with its refusal and no promise to merge after", () =>
     rollout((h) => {

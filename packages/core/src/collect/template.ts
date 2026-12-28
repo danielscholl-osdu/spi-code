@@ -152,7 +152,6 @@ const CONTENT_JQ = '{text: (.content | gsub("\\n"; "") | @base64d)}';
 const LABEL_TAGS = 5;
 // The releases the timeline can draw: the newest, and two before it for a fleet that lags.
 const TIMELINE_RELEASES = 3;
-const BORROW_WINDOW_MS = 7 * 86_400_000;
 export const TEMPLATE_COMPARE_PAGES = 10;
 
 function proofDelta(
@@ -670,9 +669,7 @@ export async function readTemplate(
       .map((pr) => ({ repo, pr })),
   );
   if (proofPrs.length > 0) facts.proofs = await readProofs(gh, read, proofPrs);
-  const borrow = await readBorrowEvidence(
-    ctx, gh, repos, facts, releases, read, ctx.clock.now().getTime() - BORROW_WINDOW_MS,
-  );
+  const borrow = await readBorrowEvidence(ctx, gh, repos, facts, releases, read);
   if (Object.keys(borrow).length > 0) facts.borrow = borrow;
   facts.reads = [...new Map(reads.map((r) => [`${r.source}:${r.object}`, r])).values()];
   return facts;

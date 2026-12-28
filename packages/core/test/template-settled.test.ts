@@ -1206,6 +1206,122 @@ describe("the collector reads what each merge borrows", () => {
     expect(rollout.hold ?? []).not.toContainEqual(expect.objectContaining({ service: SERVICE }));
   });
 
+  describe("a merge older than a week while its campaign stays open", () => {
+    const DAY = 86_400_000;
+    const DAY_EIGHT = new Date(MERGED_MS + 8 * DAY);
+    const capped = (facts: Facts) => {
+      for (const service of FLEET) {
+        merged(facts, service, {
+          run: "other",
+          history: { from: new Date(MERGED_MS + 7 * DAY).toISOString(), complete: false },
+        });
+        const repo = `Azure/osdu-spi-${service}`;
+        required(facts.github.data?.repos[repo]).head = {
+          sha: "5".repeat(40),
+          at: new Date(MERGED_MS + 7 * DAY).toISOString(),
+        };
+        const runs = required(facts.runs.data?.[repo]);
+        const later = required(runs.main[0]);
+        runs.main = [5, 4, 3, 2, 1].map((n) => ({
+          ...later,
+          id: later.id + n,
+          sha: String(n).repeat(40),
+          createdAt: new Date(MERGED_MS + 7 * DAY + n * 60_000).toISOString(),
+        }));
+      }
+    };
+    const LEGAL = `repos/Azure/osdu-spi-${SERVICE}/`;
+    const counted = (route: ProofRoute) => {
+      const paths: string[] = [];
+      return {
+        paths,
+        route: (path: string) => {
+          if (path.startsWith(LEGAL) && path.includes(forkMergeSha(SERVICE))) paths.push(path);
+          return route(path);
+        },
+      };
+    };
+
+    test.each([6, 8, 40])("a proved path-filtered merge stays Current on day %i", async (day) => {
+      const { fork, rollout, model } = await campaign(capped, {
+        at: new Date(MERGED_MS + day * DAY),
+      });
+      expect(fork.settle).toMatchObject({ state: "settled", how: "unvalidated" });
+      expect(fork.stage).toBe("Current");
+      expect(rollout.forks.filter(({ stage }) => stage === "Current")).toHaveLength(FLEET.length);
+      expect(rollout.hold).toBeUndefined();
+      expect(model.template.rows).toHaveLength(FLEET.length);
+    });
+
+    test.each([
+      ["workflow was not read", proofs({ validate: new Error("HTTP 502") })],
+      ["workflow was not understood", proofs({ validate: "on: push" })],
+      ["files were not read", proofs({ files: { [SERVICE]: new Error("HTTP 500") } })],
+      [
+        "files were cut at the commit limit",
+        proofs({ files: { [SERVICE]: Array.from({ length: 300 }, (_, n) => `docs/${n}.md`) } }),
+      ],
+    ])("a merge whose %s still holds", async (_which, route) => {
+      const { fork } = await campaign(capped, { at: DAY_EIGHT, route });
+      expect(fork.borrow.push?.proved.run ?? false).toBe(false);
+      expect(fork.settle).toEqual({
+        state: "held",
+        reason: "main run history capped",
+        atLeast: true,
+      });
+      expect(fork.stage).toBe("Verify");
+    });
+
+    test("the first sweep reads the merge once and a later sweep reads nothing more", async () => {
+      const first = counted(proofs());
+      const read = await campaign(capped, { at: DAY_EIGHT, route: first.route });
+      expect(first.paths).toEqual([
+        `${LEGAL}contents/.github/workflows/validate.yml?ref=${forkMergeSha(SERVICE)}`,
+        `${LEGAL}commits/${forkMergeSha(SERVICE)}`,
+      ]);
+      const next = counted(proofs());
+      const again = await campaign(capped, {
+        at: new Date(+DAY_EIGHT + DAY),
+        route: next.route,
+        previous: read.templateRead,
+      });
+      expect(next.paths).toEqual([]);
+      expect(again.fork.settle).toEqual(read.fork.settle);
+    });
+
+    test("a commit cut at the file limit is not read again on every sweep", async () => {
+      const route = proofs({
+        files: { [SERVICE]: Array.from({ length: 300 }, (_, n) => `docs/${n}.md`) },
+      });
+      const read = await campaign(capped, { at: DAY_EIGHT, route });
+      const next = counted(route);
+      const again = await campaign(capped, {
+        at: new Date(+DAY_EIGHT + DAY),
+        route: next.route,
+        previous: read.templateRead,
+      });
+      expect(next.paths).toEqual([]);
+      expect(again.fork.settle).toMatchObject({ state: "held" });
+    });
+
+    test("a cache saved without the merge gains it, and either cache parses", async () => {
+      const read = await campaign(capped, { at: DAY_EIGHT });
+      const older = structuredClone(read.templateRead);
+      for (const key of Object.keys(older.state))
+        if (key.startsWith(`borrow:Azure/osdu-spi-${SERVICE}:`)) delete older.state[key];
+      for (const { state } of [older, read.templateRead])
+        expect(cacheSchema.parse({ ...emptyCache(), template: state }).template).toEqual(state);
+      const route = counted(proofs());
+      const { fork } = await campaign(capped, {
+        at: DAY_EIGHT,
+        route: route.route,
+        previous: older,
+      });
+      expect(route.paths).toHaveLength(2);
+      expect(fork.stage).toBe("Current");
+    });
+  });
+
   describe("the past PRs a campaign merge is looked for in", () => {
     const target = () => required(templateBase(capturedLiveFacts()));
     const page = (count: number, oldest: string) =>

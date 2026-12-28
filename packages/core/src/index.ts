@@ -50,6 +50,7 @@ export * from "./model/releases.js";
 export * from "./model/repos.js";
 export * from "./model/rollout.js";
 export * from "./model/schedule.js";
+export { settleMerge } from "./model/settled.js";
 export * from "./model/stack.js";
 export * from "./model/template.js";
 export {
