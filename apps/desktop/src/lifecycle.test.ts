@@ -1101,7 +1101,7 @@ const RELEASE_WATCHDOG_MS = 1000;
 
 /** With `gated`, the lock's `ms` count from `start()` rather than from taking the lock. */
 function lockFor(path: string, ms: number, gated = false) {
-  const gate = new Int32Array(new SharedArrayBuffer(8));
+  const gate = new Int32Array(new SharedArrayBuffer(12));
   if (!gated) gate[0] = 1;
   const worker = new Worker(
     `const { DatabaseSync } = require("node:sqlite");
@@ -1112,6 +1112,8 @@ function lockFor(path: string, ms: number, gated = false) {
     Atomics.wait(workerData.gate, 0, 0);
     Atomics.wait(workerData.gate, 1, 0, workerData.ms);
     db.exec("ROLLBACK");
+    Atomics.store(workerData.gate, 2, 1);
+    Atomics.notify(workerData.gate, 2);
     db.close();`,
     { eval: true, workerData: { path, ms, gate } },
   );
@@ -1127,6 +1129,8 @@ function lockFor(path: string, ms: number, gated = false) {
       Atomics.store(gate, 1, 1);
       Atomics.notify(gate, 1);
     },
+    /** Blocks this thread until the writer has let go; the bound only stops a dead writer hanging it. */
+    waitUntilFree: () => Atomics.wait(gate, 2, 0, 20_000) !== "timed-out",
   };
 }
 
@@ -1177,19 +1181,21 @@ it("keeps leases when a competing writer unlocks just after the release's wait o
 
 it("rolls back when the release takes a competing writer's lock after its wait has ended", async () => {
   const store = leaseStore("overshot-host");
-  // SQLite's busy wait can overshoot its timeout under load: once the release starts waiting on
-  // the writer's 50 ms lock, the clock is past the release's wait.
-  const lock = lockFor(store.path, 50, true);
+  const lock = lockFor(store.path, 60_000);
   let waited = false;
   const now = () => performance.now() + (waited ? 2 * LEASE_RELEASE_WAIT_MS : 0);
   const exec = DatabaseSync.prototype.exec;
-  const begin = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+  const run = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
     this: DatabaseSync,
     sql,
   ) {
-    if (sql === "BEGIN IMMEDIATE") {
-      lock.start();
+    if (sql === "BEGIN IMMEDIATE" && !waited) {
+      // SQLite's busy wait can overshoot its timeout under load. Here its real wait ends on the
+      // held lock, the release's own wait passes, and only then does the writer let go.
+      expect(() => exec.call(this, sql)).toThrow("database is locked");
       waited = true;
+      lock.free();
+      expect(lock.waitUntilFree()).toBe(true);
     }
     return exec.call(this, sql);
   });
@@ -1198,9 +1204,11 @@ it("rolls back when the release takes a competing writer's lock after its wait h
     await expect(
       stopHostAndReleaseLeases(async () => {}, store.path, vi.fn(), { platform: "win32", now }),
     ).rejects.toThrow(`after its ${LEASE_RELEASE_WAIT_MS} ms wait`);
+    expect(run).toHaveBeenCalledWith("ROLLBACK");
     expect(store.owner()).toBe("overshot-host");
   } finally {
-    begin.mockRestore();
+    run.mockRestore();
+    lock.free();
     await lock.done;
     store.close();
   }
