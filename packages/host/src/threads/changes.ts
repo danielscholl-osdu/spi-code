@@ -9,7 +9,16 @@ import type { CommitIdentity, PrivilegedGit, WorktreeTarget } from "../scopes/gi
 
 export type ChangesGit = Pick<
   PrivilegedGit,
-  "ahead" | "blob" | "diff" | "diffBlob" | "hashFiles" | "head" | "numstat" | "statusAll"
+  | "ahead"
+  | "blob"
+  | "diff"
+  | "diffBlob"
+  | "hashFiles"
+  | "head"
+  | "keepsModes"
+  | "numstat"
+  | "statusAll"
+  | "treeEntry"
 >;
 export type CommitGit = ChangesGit & Pick<PrivilegedGit, "add" | "commit">;
 
@@ -141,7 +150,34 @@ async function newFile(
   return { path, added, removed: added === null ? null : 0, untracked: true };
 }
 
-/** A file the base holds that is untracked now, as after a staged delete: the base against it, or nothing when they are equal. */
+/** The mode staging would give an untracked file; undefined when it could not be read. */
+async function stagedMode(
+  git: ChangesGit,
+  target: WorktreeTarget,
+  path: string,
+): Promise<string | undefined> {
+  const [info, kept] = await Promise.all([
+    lstat(join(target.worktree.cwd, path)).catch(() => undefined),
+    git.keepsModes(target),
+  ]);
+  if (!info?.isFile() || !kept.ok) return undefined;
+  return kept.data && info.mode & 0o100 ? "100755" : "100644";
+}
+
+/** The two modes of an untracked file whose content the base has, or nothing when the content differs. */
+async function sameContent(
+  git: ChangesGit,
+  target: WorktreeTarget,
+  base: string,
+  path: string,
+  id: string,
+): Promise<{ was: string; now: string | undefined } | undefined> {
+  const entry = await git.treeEntry(target, base, path);
+  if (!entry.ok || entry.data.id !== id) return undefined;
+  return { was: entry.data.mode, now: await stagedMode(git, target, path) };
+}
+
+/** A file the base holds that is untracked now, as after a staged delete: the base against it, or nothing when staging it would change nothing. */
 async function againstBase(
   git: ChangesGit,
   target: WorktreeTarget,
@@ -149,8 +185,10 @@ async function againstBase(
   path: string,
   id: string | undefined,
 ): Promise<ChangedFile | undefined> {
-  const counted = id ? await git.diffBlob(target, base, path, id, "numstat") : undefined;
-  if (counted?.ok && !counted.data.trim()) return undefined;
+  const same = id ? await sameContent(git, target, base, path, id) : undefined;
+  if (same?.now)
+    return same.was === same.now ? undefined : { path, added: 0, removed: 0, untracked: false };
+  const counted = id && !same ? await git.diffBlob(target, base, path, id, "numstat") : undefined;
   const [added, removed] = counted?.ok ? counted.data.split("\t") : [];
   return added !== undefined && removed !== undefined
     ? { path, added: count(added), removed: count(removed), untracked: false }
@@ -201,8 +239,16 @@ export async function readFileDiff(
   const ids = await hashNew(git, target, [path]);
   if (typeof ids === "string") return { state: "not read", reason: ids };
   const id = ids.get(path) ?? "";
-  if (tracked)
-    return bounded(data(await git.diffBlob(target, base, path, id, "patch")).replaceAll(id, path));
+  if (tracked) {
+    const same = await sameContent(git, target, base, path, id);
+    if (!same)
+      return bounded(
+        data(await git.diffBlob(target, base, path, id, "patch")).replaceAll(id, path),
+      );
+    const { was, now } = same;
+    if (!now) return { state: "not read", reason: "The file could not be read." };
+    return bounded(was === now ? "" : `old mode ${was}\nnew mode ${now}\n`);
+  }
   const read = await git.blob(target, id, FILE_LIMIT);
   if (!read.ok) return { state: "not read", reason: read.error };
   const text = read.data;

@@ -97,10 +97,16 @@ export function createPublicationStore(post: (message: Message) => void = postTo
                       ? reply.payload.message
                       : "The host did not read the publish destination.",
                 };
-          set((state) => ({
-            publications: { ...state.publications, [threadId]: publication },
-            readAt: { ...state.readAt, [threadId]: Date.now() },
-          }));
+          set((state) => {
+            const { [threadId]: last, ...rest } = state.outcomes;
+            // This read is the one a refused push of a moved branch asked for.
+            const moved = last?.outcome === "refused" && last.code === "moved";
+            return {
+              publications: { ...state.publications, [threadId]: publication },
+              readAt: { ...state.readAt, [threadId]: Date.now() },
+              ...(moved ? { outcomes: rest } : {}),
+            };
+          });
         },
         threadId,
       );
@@ -123,6 +129,8 @@ export function createPublicationStore(post: (message: Message) => void = postTo
           ...(updates === undefined ? {} : { updates }),
         },
         (reply) => {
+          // A read asked for before this answer can hold the remote as it was before the push.
+          latest.delete(threadId);
           const outcome: Outcome =
             reply.type === "thread.published"
               ? reply.payload.publication
@@ -141,7 +149,12 @@ export function createPublicationStore(post: (message: Message) => void = postTo
                 ? {
                     publications: {
                       ...state.publications,
-                      [threadId]: { ...current, opens: "none", request: outcome.request },
+                      [threadId]: {
+                        ...current,
+                        opens: "none",
+                        request: outcome.request,
+                        observedHead: outcome.head,
+                      },
                     },
                   }
                 : {}),
@@ -168,15 +181,17 @@ export function createPublicationStore(post: (message: Message) => void = postTo
       if (message.type === "host.hello") {
         waiting.clear();
         latest.clear();
-        const outcomes = Object.fromEntries(
-          Object.entries(get().outcomes).map(([id, outcome]) => [
-            id,
-            outcome.outcome === "publishing"
-              ? { outcome: "not known" as const, reason: "The host restarted while publishing." }
-              : outcome,
-          ]),
+        const cut = Object.entries(get().outcomes).filter(
+          ([, was]) => was.outcome === "publishing",
         );
-        set({ outcomes });
+        for (const [id] of cut) {
+          const outcome = { outcome: "not known", reason: "The host restarted while publishing." };
+          set(({ outcomes, publications }) => ({
+            outcomes: { ...outcomes, [id]: outcome as Outcome },
+            publications: { ...publications, [id]: reading },
+          }));
+          get().read(id);
+        }
         return;
       }
       if (message.kind !== "response") return;

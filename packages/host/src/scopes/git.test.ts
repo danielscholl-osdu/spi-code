@@ -2809,6 +2809,7 @@ exec ${shellQuote(realGit.trim())} "$@"
         "hashFiles",
         "head",
         "isAncestor",
+        "keepsModes",
         "numstat",
         "push",
         "remoteHead",
@@ -2817,6 +2818,7 @@ exec ${shellQuote(realGit.trim())} "$@"
         "rollbackWorktree",
         "status",
         "statusAll",
+        "treeEntry",
         "worktrees",
       ].sort(),
     );

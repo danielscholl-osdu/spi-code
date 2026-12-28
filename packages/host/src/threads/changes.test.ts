@@ -3,6 +3,8 @@
 
 import { execFile } from "node:child_process";
 import {
+  chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -13,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -127,10 +129,10 @@ it("reads an untracked diff through Windows ProcessContainer only with the switc
     const encoded = /\$start\.Arguments = .*FromBase64String\('([^']+)'\)/u.exec(script)?.[1];
     if (!encoded) throw new Error("No Git arguments");
     expect(Buffer.from(encoded, "base64").toString("utf16le")).toContain(
-      '"hash-object" "-w" "--no-filters" "--" "new file.txt"',
+      '"hash-object" "-w" "--" "new file.txt"',
     );
     await writeFile(join(temp, "inside"), "x");
-    const oid = await fixtureGit(cwd, "hash-object", "-w", "--no-filters", "--", path);
+    const oid = await fixtureGit(cwd, "hash-object", "-w", "--", path);
     return {
       stdout: `${request.containerName}:ACCESS_DENIED\r\n${oid}\n`,
       stderr: "",
@@ -293,6 +295,182 @@ describe("a thread's changes", { timeout: 120_000 }, () => {
       const { git, target, base, cwd } = await landed();
       await fixtureGit(cwd, "rm", "--quiet", "--cached", "--", "answer.txt");
       expect(await readChanges(git, target, base)).toMatchObject({ uncommitted: true, files: [] });
+    },
+  );
+
+  it.skipIf(macOnly).each(["gained", "lost"])(
+    "lists a file only the index lost once it %s its execute bit",
+    async (how) => {
+      const { git, target, cwd, ...at } = await landed();
+      const path = join(cwd, "answer.txt");
+      let { base } = at;
+      const modes = how === "gained" ? [0o644, 0o755] : [0o755, 0o644];
+      if (how === "lost") {
+        await chmod(path, 0o755);
+        const as = ["-c", "user.name=F", "-c", "user.email=f@example.invalid"];
+        await fixtureGit(cwd, ...as, "commit", "--quiet", "--all", "-m", "Executable");
+        base = await fixtureGit(cwd, "rev-parse", "HEAD");
+      }
+      await fixtureGit(cwd, "rm", "--quiet", "--cached", "--", "answer.txt");
+      expect(await readChanges(git, target, base)).toMatchObject({ files: [] });
+      await chmod(path, modes[1] ?? 0);
+      expect(await readChanges(git, target, base)).toMatchObject({
+        files: [{ path: "answer.txt", added: 0, removed: 0, untracked: false }],
+      });
+      expect(await readFileDiff(git, target, base, "answer.txt")).toEqual({
+        state: "read",
+        patch: `old mode 100${modes[0]?.toString(8)}\nnew mode 100${modes[1]?.toString(8)}\n`,
+        truncated: false,
+      });
+    },
+  );
+
+  const text = "one\ntwo\nthree\n";
+  /** What the base holds at each path, then what becomes of it; what staging would commit, and what Changes may add. */
+  type Case = {
+    base?: (at: (path: string) => string) => Promise<unknown>;
+    change: (at: (path: string) => string, git: (...args: string[]) => Promise<string>) => unknown;
+    commits: string[];
+  };
+  const lose = (git: (...args: string[]) => Promise<string>, path = "answer.txt") =>
+    git("rm", "--quiet", "--cached", "--", path);
+  const executable = (at: (path: string) => string) => chmod(at("answer.txt"), 0o755);
+  const linked = (at: (path: string) => string) => symlink("scripts/run.sh", at("x"));
+  const keepNoModes = (git: (...args: string[]) => Promise<string>) =>
+    git("config", "core.filemode", "false");
+  const cases: Record<string, Case> = {
+    "a file only the index lost": { change: (_, git) => lose(git), commits: [] },
+    "an executable only the index lost": {
+      base: executable,
+      change: (_, git) => lose(git),
+      commits: [],
+    },
+    "a binary executable only the index lost": {
+      base: (at) => writeFile(at("tool"), "a\0b", { mode: 0o755 }),
+      change: (_, git) => lose(git, "tool"),
+      commits: [],
+    },
+    "an executable only the index lost, in a clone that keeps no modes": {
+      base: executable,
+      change: async (_, git) => {
+        await keepNoModes(git);
+        await lose(git);
+      },
+      commits: ["answer.txt"],
+    },
+    "a plain file made executable, in a clone that keeps no modes": {
+      change: async (at, git) => {
+        await keepNoModes(git);
+        await lose(git);
+        await executable(at);
+      },
+      commits: [],
+    },
+    "a link replaced by an executable of the same text": {
+      base: linked,
+      change: async (at, git) => {
+        await lose(git, "x");
+        await rm(at("x"));
+        await writeFile(at("x"), "scripts/run.sh", { mode: 0o755 });
+      },
+      commits: ["x"],
+    },
+    "a link replaced by a plain file of the same text": {
+      base: linked,
+      change: async (at, git) => {
+        await lose(git, "x");
+        await rm(at("x"));
+        await writeFile(at("x"), "scripts/run.sh");
+      },
+      commits: ["x"],
+    },
+    "a file replaced by a link to the same text": {
+      base: (at) => writeFile(at("x"), "scripts/run.sh"),
+      change: async (at, git) => {
+        await lose(git, "x");
+        await rm(at("x"));
+        await linked(at);
+      },
+      commits: ["x"],
+    },
+    "a file whose line endings staging rewrites": {
+      base: async (at) => writeFile(at("crlf.txt"), "one\r\ntwo\r\n"),
+      change: async (at, git) => {
+        await writeFile(at(".gitattributes"), "* text=auto\n");
+        await lose(git, "crlf.txt");
+      },
+      commits: [".gitattributes", "crlf.txt"],
+    },
+    "a file whose line endings staging puts back": {
+      change: async (at, git) => {
+        await writeFile(at(".gitattributes"), "* text=auto\n");
+        await lose(git);
+        await writeFile(at("answer.txt"), text.replaceAll("\n", "\r\n"));
+      },
+      commits: [".gitattributes"],
+    },
+    "a file emptied, one added, one deleted and one turned into a folder": {
+      base: async (at) => {
+        await writeFile(at("gone.txt"), "gone\n");
+        await writeFile(at("folder"), "a file\n");
+      },
+      change: async (at, git) => {
+        await lose(git);
+        await writeFile(at("answer.txt"), "");
+        await writeFile(at("added.txt"), "");
+        await rm(at("gone.txt"));
+        await lose(git, "folder");
+        await rm(at("folder"));
+        await mkdir(at("folder"));
+        await writeFile(at("folder/inside.txt"), "in\n");
+      },
+      commits: ["added.txt", "answer.txt", "folder", "folder/inside.txt", "gone.txt"],
+    },
+  };
+
+  it.skipIf(macOnly).each(Object.keys(cases))(
+    "lists every path staging would commit, and no other: %s",
+    async (name) => {
+      const { base: before, change, commits } = cases[name] as Case;
+      const { git, target, cwd } = await landed();
+      const at = (path: string) => join(cwd, path);
+      const run = (...args: string[]) => fixtureGit(cwd, ...args);
+      await before?.(at);
+      const as = ["-c", "user.name=F", "-c", "user.email=f@example.invalid"];
+      await run("add", "--", ".");
+      await run(...as, "commit", "--quiet", "--allow-empty", "-m", "Base");
+      const base = await run("rev-parse", "HEAD");
+      await change(at, run);
+      // The host refuses a clone whose config is not the copy it keeps.
+      await copyFile(
+        join(target.clone, ".git", "config"),
+        join(dirname(target.clone), "clone.config"),
+      );
+      const read = await readChanges(git, target, base);
+      if (read.state !== "read") throw new Error("Not read");
+      const listed = read.files.map(({ path }) => path);
+      await run("add", "--", ".");
+      const staged = await run("diff", "--cached", "--no-renames", "--name-only", base);
+      expect(staged.split("\n").filter(Boolean)).toEqual(commits);
+      expect(listed).toEqual(commits);
+    },
+  );
+
+  it.skipIf(macOnly).each(["treeEntry", "keepsModes"])(
+    "lists a file only the index lost when its mode cannot be read: %s",
+    async (unread) => {
+      const { git, target, base, cwd } = await landed();
+      await fixtureGit(cwd, "rm", "--quiet", "--cached", "--", "answer.txt");
+      const blind = new Proxy(git, {
+        get(object, key) {
+          if (key === unread) return async () => ({ ok: false, error: "Not read.", code: 128 });
+          const value = Reflect.get(object, key);
+          return typeof value === "function" ? value.bind(object) : value;
+        },
+      });
+      expect(await readChanges(blind, target, base)).toMatchObject({
+        files: [{ path: "answer.txt", untracked: false, unread: true }],
+      });
     },
   );
 

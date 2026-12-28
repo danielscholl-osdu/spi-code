@@ -529,6 +529,11 @@ export class ScopeWorkspaces {
     return { worktree: "kept", reason };
   }
 
+  /** The clone the thread's worktree belongs to. */
+  cloneOf(db: DatabaseSync, threadId: string): string | undefined {
+    return this.storedWorktree(db, threadId)?.clonePath;
+  }
+
   /** Removes the thread's worktree and its local branch; nothing on a forge changes. */
   async rollbackLanding(db: DatabaseSync, threadId: string): Promise<{ branch: string }> {
     const stored = this.storedWorktree(db, threadId);

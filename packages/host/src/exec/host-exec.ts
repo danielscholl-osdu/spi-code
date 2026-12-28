@@ -146,6 +146,8 @@ export class HostExec implements Exec {
         let stderr = "";
         let error: string | undefined;
         let interrupted = false;
+        // What it had exited with when it was ended: Windows then reports a code that the ending gave it.
+        let leftExit: number | null = null;
         let settled = false;
         let termination: Promise<void> | undefined;
         const delivery = execOutputDelivery(opts, secrets);
@@ -161,7 +163,7 @@ export class HostExec implements Exec {
           }
           const common = {
             stderr: interrupted ? delivery.snapshot(stderr) : safe(stderr),
-            exit: started ? exit : null,
+            exit: interrupted ? leftExit : started ? exit : null,
             ...(error === undefined ? {} : { error }),
             ...(started ? {} : { notStarted: true as const }),
             ...(interrupted ? { snapshot: true as const } : {}),
@@ -178,6 +180,7 @@ export class HostExec implements Exec {
         };
         const fail = (message: string) => {
           if (settled) return;
+          if (!interrupted) leftExit = child.exitCode;
           interrupted = true;
           error ??= safe(message);
           if (tool.leave) {

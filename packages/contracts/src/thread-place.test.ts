@@ -328,6 +328,137 @@ describe("the changes bar", () => {
     );
   });
 
+  it("offers the push again when the remote branch went back, and not when it moved on", () => {
+    const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
+    const at = { ...ready, opens: "none", request: pr(127), observedHead: HEAD } as const;
+    const changes = read(undefined, PUSHED, false);
+    const back = facts({ thread, changes, publication: { ...at, movedBack: true } });
+    expect(changesBar(back)).toMatchObject({
+      where: "Updates PR #127",
+      action: { words: "Push to PR #127" },
+    });
+    expect(threadStations(back)[2]?.sub).toBe("Not pushed");
+    const on = facts({ thread, changes, publication: at });
+    expect(changesBar(on)).toMatchObject({ where: "Pushed · up to date" });
+    expect(changesBar(on)?.action).toBeUndefined();
+    const again = { ...at, observedHead: PUSHED, movedBack: true } as const;
+    expect(changesBar({ ...on, publication: again })?.action).toBeUndefined();
+  });
+
+  it.each([
+    ["in the fork", forkMain, "Pushed · PR not confirmed"],
+    ["upstream", upstream, "Pushed · MR not confirmed"],
+  ])(
+    "takes a push nobody recorded from the remote %s, and offers no Discard",
+    (_, landsIn, sub) => {
+      const thread = { landsIn };
+      const at = (observedHead: string | null, head = HEAD) =>
+        facts({
+          thread,
+          changes: read(undefined, head, false),
+          publication: { ...ready, observedHead },
+        });
+      const branch = (of: PlaceFacts) => threadStations(of).find(({ id }) => id === "branch")?.sub;
+      expect(changesBar(at(null))).toMatchObject({ discards: true });
+      expect(branch(at(null))).toBe("Not pushed");
+      expect(changesBar(at(HEAD))).toMatchObject({
+        where: "Pushed · up to date",
+        discards: false,
+        action: { kind: "open" },
+      });
+      expect(branch(at(HEAD))).toBe(sub);
+      expect(changesBar(at(HEAD, PUSHED))).toMatchObject({ discards: false });
+      expect(branch(at(HEAD, PUSHED))).toBe("Changed since the last push");
+    },
+  );
+
+  it("takes no push for the thread's own from the request it started from", () => {
+    const publication = { ...ready, opens: "none", observedHead: HEAD } as const;
+    const thread = { landsIn: existing, request: pr(121) };
+    const changes = read(undefined, PUSHED, false);
+    expect(threadStations(facts({ thread, changes, publication })).at(-1)?.sub).toBe(
+      "Not pushed · Push to PR #121 updates it",
+    );
+  });
+
+  it("knows the thread's own push of a request it started from by the branch it holds", () => {
+    const publication = { ...ready, opens: "none", observedHead: PUSHED } as const;
+    const thread = { landsIn: existing, request: pr(121) };
+    const on = (head: string, uncommitted: boolean, landsIn = existing) =>
+      bar({
+        thread: { ...thread, landsIn },
+        changes: read(undefined, head, uncommitted),
+        publication,
+      })?.pushed;
+    expect(on(PUSHED, false)).toBe("read");
+    expect(on(PUSHED, true)).toBeUndefined();
+    expect(on(HEAD, false)).toBeUndefined();
+    expect(on(PUSHED, false, { ...existing, head: PUSHED })).toBeUndefined();
+  });
+
+  it("does not say a branch is pushed once its remote dropped it", () => {
+    const thread = { landsIn: forkMain, pushedHead: PUSHED };
+    const changes = read(undefined, PUSHED, false);
+    const publication = { state: "unavailable", reason: "Deleted." } as const;
+    expect(bar({ thread, changes, publication })?.pushed).toBe("recorded");
+    expect(bar({ thread, changes, publication: { ...publication, gone: true } })).toMatchObject({
+      where: "No push remote",
+      blocked: "Deleted.",
+    });
+  });
+
+  it.each([
+    ["in the fork", forkMain, pr(42), "PR #42", "PR → other", "Into other · open", "PR into other"],
+    [
+      "upstream",
+      upstream,
+      { ...pr(73), forge: "gitlab" },
+      "MR !73",
+      "MR → other",
+      "Into upstream other · open",
+      "MR into upstream other",
+    ],
+  ] as const)(
+    "says the base a request %s is really open into, and why nothing may be pushed",
+    (_, landsIn, request, name, where, sub, joint) => {
+      const reason = `${name} is open from spi/arithmetic-check into other.`;
+      const over = {
+        thread: { landsIn, request, pushedHead: PUSHED },
+        changes: read(),
+        publication: {
+          ...ready,
+          opens: "none",
+          observedHead: PUSHED,
+          request,
+          elsewhere: { base: "other", reason },
+        },
+      } as const;
+      expect(bar(over)).toMatchObject({ where, blocked: reason, action: { disabled: reason } });
+      const stations = threadStations(facts(over));
+      expect(stations.at(-1)).toMatchObject({ value: name, sub, joint });
+      expect(stations.find(({ id }) => id === "branch")?.joint).toMatch(/main$/u);
+      if (landsIn === upstream)
+        expect(stations.find(({ id }) => id === "push")?.label).toBe(
+          "Push remote · GitLab · upstream",
+        );
+    },
+  );
+
+  it("gives the reason an action is off a line only when the bar does not say it already", () => {
+    const blocked = (publication: PlaceFacts["publication"]) => bar({ publication })?.blocked;
+    expect(blocked({ state: "not read", reason: "Offline." })).toBe("Offline.");
+    expect(blocked({ state: "unavailable", reason: "Deleted." })).toBe("Deleted.");
+    expect(
+      blocked({ state: "unavailable", reason: "none", url: "https://x.org/y" }),
+    ).toBeUndefined();
+    expect(blocked({ state: "reading" })).toBeUndefined();
+    expect(blocked({ ...ready, observedHead: null })).toBeUndefined();
+    const pushed = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
+    const publication = { state: "not read", reason: "Offline." } as const;
+    const all = read(undefined, PUSHED, false);
+    expect(bar({ thread: pushed, changes: all, publication })?.blocked).toBeUndefined();
+  });
+
   it.each([
     ["in the fork", forkMain, "Create draft PR…"],
     ["upstream", upstream, "Create draft MR…"],

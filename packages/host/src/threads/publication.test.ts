@@ -3,7 +3,7 @@
 
 import { execFile } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,9 +19,11 @@ import { ScopeRegistry } from "../scopes/registry.js";
 import { spiReadTools } from "../tools/spi-reads.js";
 import {
   observePublication,
+  PUSHED,
   type PublicationGit,
   preparePublication,
   publishChanges,
+  pushedUnrecorded,
 } from "./publication.js";
 
 const execFileAsync = promisify(execFile);
@@ -320,6 +322,8 @@ function runner({
     blob: async () => ({ ok: true, data: "" }),
     diff: async () => ({ ok: true, data: "" }),
     diffBlob: async () => ({ ok: true, data: "" }),
+    treeEntry: async () => ({ ok: false, error: "No entry", code: null }),
+    keepsModes: async () => ({ ok: true, data: true }),
     add: async () => ({ ok: true, data: "", afterExit: "not-known" }),
     commit: async (_target, message) => {
       appendFileSync(record, "git commit\n");
@@ -336,6 +340,7 @@ function runner({
         ? { ok: false, error: changedPathsError, code: 128 }
         : { ok: true, data: to === COMMITTED ? (committedPaths ?? paths) : paths };
     },
+    isAncestor: async () => ({ ok: true, data: false }),
     remoteHead: async () => ({ ok: true, data: remote }),
     push: async (_target, request, options) => {
       appendFileSync(record, "git push\n");
@@ -978,6 +983,7 @@ describe("publication destinations", () => {
       await change(".github/workflows/ci.yml", "name: CI\n");
       expect(await press({ typed: base, message: "Two" })).toEqual({
         outcome: "refused",
+        code: "confirm",
         reason: `This push changes .github/. Type request number ${number} to confirm.`,
       });
       expect(await real.run("rev-parse", "HEAD")).toBe(first);
@@ -1006,7 +1012,13 @@ describe("publication destinations", () => {
       const prepared = await preparePublication(exec, scope, thread, forgeCwd);
       expect(
         await observePublication(exec, real.git, real.target, prepared, real.baseHead, forgeCwd),
-      ).toEqual({ state: "not read", reason: elsewhere });
+      ).toMatchObject({
+        state: "ready",
+        observedHead: third,
+        opens: "none",
+        request: { requestNumber: number },
+        elsewhere: { base: "other", reason: elsewhere },
+      });
       exec.open = number;
       exec.elsewhere = 91;
       for (const last of [false, true]) {
@@ -1164,6 +1176,153 @@ describe("publication gates", () => {
     expect(calls.push).toEqual([expect.objectContaining({ expectedHead: OBSERVED })]);
   });
 
+  it("tells a remote branch that went back from one that moved on, and pushes it again", async () => {
+    const real = await realBranch("spi/moved", "README.md");
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const exec = forge("direct");
+    exec.open = 42;
+    const commit = async (text: string) => {
+      await real.write("src/app.ts", text);
+      await real.run("add", "--", "src/app.ts");
+      return real.commit(text);
+    };
+    const first = await commit("one\n");
+    const second = await commit("two\n");
+    const third = await commit("three\n");
+    const origin = join(await realpath(root), "origin.git");
+    const remote = (head: string) =>
+      real.run("push", "--quiet", "--force", origin, `${head}:refs/heads/spi/moved`);
+    const thread = { ...landing("fork-main", "spi/moved"), pushedHead: second };
+    const observe = async () => {
+      const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+      if (!prepared.ok) throw new Error("Expected ready");
+      const { git, target, baseHead } = real;
+      return [
+        prepared,
+        await observePublication(exec, git, target, prepared, baseHead, forgeCwd),
+      ] as const;
+    };
+    await remote(third);
+    await real.run("reset", "--quiet", "--hard", second);
+    expect((await observe())[1]).not.toHaveProperty("movedBack");
+    await remote(first);
+    const [prepared, back] = await observe();
+    expect(back).toMatchObject({ observedHead: first, movedBack: true });
+    exec.open = undefined;
+    exec.elsewhere = 42;
+    expect((await observe())[1]).toMatchObject({
+      elsewhere: { base: "other" },
+      movedBack: true,
+    });
+    exec.elsewhere = undefined;
+    exec.open = 42;
+    const { publication } = await publishChanges(
+      exec,
+      real.git,
+      real.target,
+      "thread-1",
+      undefined,
+      real.baseHead,
+      second,
+      first,
+      prepared,
+      forgeCwd,
+      undefined,
+      undefined,
+      42,
+    );
+    expect(publication).toMatchObject({ outcome: "pushed", head: second });
+    expect(await real.git.remoteHead(real.target, "origin", "spi/moved")).toMatchObject({
+      data: second,
+    });
+  }, 60_000);
+
+  it("opens no request when the branch moves after it was read, though nothing was left to push", async () => {
+    const real = await realBranch("spi/raced", "README.md");
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const commit = async (path: string) => {
+      await real.write(path, "one\n");
+      await real.run("add", "--", path);
+      return real.commit(path);
+    };
+    const shown = await commit("src/app.ts");
+    const theirs = await commit(".github/workflows/ci.yml");
+    await real.run("reset", "--quiet", "--hard", shown);
+    const origin = join(await realpath(root), "origin.git");
+    const remote = (head: string) =>
+      real.run("push", "--quiet", origin, `${head}:refs/heads/spi/raced`);
+    await remote(shown);
+    const exec = forge("direct");
+    const signIn = exec.sendCredential.bind(exec);
+    exec.sendCredential = async (host) => {
+      await remote(theirs);
+      return signIn(host);
+    };
+    const thread = { ...landing("fork-main", "spi/raced"), pushedHead: shown };
+    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    const result = await publishChanges(
+      exec,
+      real.git,
+      real.target,
+      "thread-1",
+      undefined,
+      real.baseHead,
+      shown,
+      shown,
+      prepared,
+      forgeCwd,
+    );
+    expect(result).toEqual({
+      publication: { outcome: "failed", reason: expect.stringContaining("failed to push") },
+    });
+    expect(
+      (await readFile(record, "utf8")).split("\n").filter((line) => CREATES_REQUEST.test(line)),
+    ).toEqual([]);
+  }, 60_000);
+
+  it.each([
+    ["fork-main", "origin"],
+    ["fork-integration", "origin"],
+    ["upstream", "upstream"],
+    ["upstream", "operator"],
+  ] as const)(
+    "finds a push of a branch landing in %s that only %s knows",
+    async (target, remote) => {
+      const real = await realBranch("spi/lost", "README.md");
+      const { landsIn } = landing(target, "spi/lost");
+      if (!landsIn || landsIn.target === "asking") throw new Error("No branch");
+      const at = { clone: real.target.clone };
+      expect(await pushedUnrecorded(real.git, at, landsIn)).toBeUndefined();
+      const bare = join(await realpath(root), `${remote}.git`);
+      if (remote === "operator") {
+        await real.run("clone", "--quiet", "--bare", real.target.clone, bare);
+        await real.run("--git-dir", bare, "branch", "-D", "spi/lost");
+        await real.run("remote", "add", remote, pathToFileURL(bare).href);
+        // The host keeps its own copy of the clone's config and refuses one that differs.
+        const config = await real.run(
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-path",
+          "config",
+        );
+        await copyFile(config, join(dirname(at.clone), "clone.config"));
+        expect(await pushedUnrecorded(real.git, at, landsIn)).toBeUndefined();
+      }
+      await real.run("push", "--quiet", bare, "HEAD:refs/backup/refs/heads/spi/lost");
+      expect(await pushedUnrecorded(real.git, at, landsIn)).toBeUndefined();
+      await real.run("push", "--quiet", bare, "HEAD:refs/heads/spi/lost");
+      expect(await pushedUnrecorded(real.git, at, landsIn)).toBe(PUSHED);
+      await rm(bare, { recursive: true });
+      expect(await pushedUnrecorded(real.git, at, landsIn)).toMatch(
+        /^The remote branch was not read\. ./u,
+      );
+    },
+    60_000,
+  );
+
   it("refuses when the worktree head differs from the Thread tab's displayed head", async () => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
@@ -1202,6 +1361,7 @@ describe("publication gates", () => {
     ).resolves.toEqual({
       state: "unavailable",
       reason: "The remote branch was deleted. Update the thread's landing before pushing.",
+      gone: true,
     });
   });
 
@@ -2251,7 +2411,9 @@ describe("The sign-in a send carries", () => {
     });
     const cut = await publish("fork-main", { pushResult: failed });
     expect(cut.result.publication).toMatchObject({ outcome: "not known" });
-    for (const { steps } of [never, cut])
+    const held = await publish("fork-main", { pushResult: { ...failed, code: 0 } });
+    expect(held.result.publication).toMatchObject({ outcome: "not known" });
+    for (const { steps } of [never, cut, held])
       expect(steps.filter((step) => step === "git push")).toHaveLength(1);
   });
 });

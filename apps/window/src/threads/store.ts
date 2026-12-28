@@ -177,7 +177,7 @@ type ThreadsState = {
   /** Starts an Asking thread's branch where it lands, with its history kept. */
   land(threadId: string, target: Exclude<LandsInChoice, "asking">): void;
   /** Removes the thread's branch and worktree, which nothing was pushed from. */
-  discard(threadId: string, onDiscarded?: () => void): void;
+  discard(threadId: string, onKept?: () => void): void;
   /** The composer took the words back, so what it holds is kept from here on. */
   takeUnsent(threadId: string): void;
   /** What a composer holds now, kept if it took words back so leaving the page does not lose them. */
@@ -969,7 +969,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           list();
         });
       },
-      discard(threadId, onDiscarded) {
+      discard(threadId, onKept) {
         if (get().discarding[threadId]?.state === "discarding") return;
         set(({ discarding }) => ({
           discarding: { ...discarding, [threadId]: { state: "discarding" } },
@@ -985,7 +985,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
                 ? without(discarding, threadId)
                 : { ...discarding, [threadId]: { state: "kept", reason: outcome.reason } },
           }));
-          if (outcome.outcome === "discarded") onDiscarded?.();
+          if (outcome.outcome !== "discarded") onKept?.();
           list();
         });
       },

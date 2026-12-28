@@ -367,6 +367,10 @@ const publication = z.discriminatedUnion("state", [
     pushRepository: id.optional(),
     /** The first `.github/` path the push changes. */
     guardedPath: id.optional(),
+    /** The remote branch went back to an older commit of what the thread pushed. */
+    movedBack: z.literal(true).optional(),
+    /** `request` is open into this base, not the thread's, so nothing may be pushed. */
+    elsewhere: z.strictObject({ base: id, reason: id }).optional(),
   }),
   z.strictObject({
     state: z.literal("unavailable"),
@@ -374,6 +378,8 @@ const publication = z.discriminatedUnion("state", [
     url: z.url({ protocol: /^https$/ }).optional(),
     /** The branch the request would merge into, when it was read. */
     base: id.optional(),
+    /** The remote no longer holds the branch the thread pushed. */
+    gone: z.literal(true).optional(),
   }),
   z.strictObject({ state: z.literal("not read"), reason: id }),
 ]);
@@ -387,8 +393,8 @@ const publicationOutcome = z.discriminatedUnion("outcome", [
   z.strictObject({
     outcome: z.literal("refused"),
     reason: id,
-    /** The remote branch is not where it was last read. */
-    code: z.literal("moved").optional(),
+    /** `moved`: the remote branch is not where it was last read. `confirm`: a value must be typed. */
+    code: z.enum(["moved", "confirm"]).optional(),
   }),
   /** `pushed`: the branch reached its remote, and only its request is in doubt. */
   z.strictObject({

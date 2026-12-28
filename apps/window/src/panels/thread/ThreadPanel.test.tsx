@@ -871,6 +871,157 @@ describe("Changes and the changes bar", () => {
     },
   );
 
+  it("asks for the word the last read wants, not the one a refused press named", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    const guarded = (value: string, more: object = {}) =>
+      ready({
+        githubConfirmation: { kind: value === "main" ? "branch" : "request", value },
+        guardedPath: ".github/ci.yml",
+        ...more,
+      });
+    const publication = (payload: object) =>
+      answer(shell, "thread.publication", "thread.publication.result", payload);
+    await publication(guarded("main"));
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    await press1(shell, "Create draft PR…");
+    await fill(shell.$<HTMLInputElement>(".thread-guard"), "main");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    const reason = "This push changes .github/. Type request number 42 to confirm.";
+    await answer(shell, "thread.publish", "thread.published", {
+      publication: { outcome: "refused", code: "confirm", reason },
+    });
+    const strip = () => shell.$(".thread-bar--warn")?.textContent;
+    await publication(guarded("42", { opens: "none", request: REQUEST }));
+    expect(strip()).toMatch(/^Not pushed · Changes \.github\/ci\.yml · type 42 to push/u);
+    await act(async () => publicationStore.getState().read("t1"));
+    await publication(guarded("main"));
+    expect(strip()).toMatch(/type main to push/u);
+    await act(async () => publicationStore.getState().read("t1"));
+    await publication(ready());
+    expect(strip()).toBeUndefined();
+  });
+
+  it("gives an off step's reason a line of its own, and Check again reads it anew", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    const publication = (payload: object) =>
+      answer(shell, "thread.publication", "thread.publication.result", payload);
+    await publication({ publication: { state: "not read", reason: "The remote was not read." } });
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(true, ONE) });
+    expect(shell.$(".thread-bar--warn")?.textContent).toMatch(/^The remote was not read\./u);
+    await press1(shell, "Check again");
+    expect(shell.$(".thread-bar--warn")).toBeNull();
+    await publication(ready());
+    expect(shell.$(".thread-bar--warn")).toBeNull();
+    expect(button(bar(shell), "Create draft PR…").disabled).toBe(false);
+  });
+
+  describe("a strip and the bar never disagree once a push answered and the remote was read", () => {
+    const OTHER = "a".repeat(40);
+    const none = { observedHead: null };
+    const reason = "PR #42 is open from spi/t1 into release.";
+    const open = { observedHead: HEAD, opens: "none", request: REQUEST };
+    const reads = (recorded: boolean): Record<string, object | undefined> => ({
+      "not back yet": undefined,
+      ...(recorded
+        ? { "went back": ready({ observedHead: OTHER, movedBack: true }) }
+        : { "is not there": ready(none) }),
+      "holds the branch": ready({ observedHead: HEAD }),
+      "holds the branch, with its request": ready(open),
+      "moved on": ready({ observedHead: OTHER }),
+      "holds it, with a request elsewhere": ready({
+        ...open,
+        elsewhere: { base: "release", reason },
+      }),
+      "was not read": { publication: { state: "not read", reason: "Offline." } },
+      ...(recorded
+        ? {
+            "dropped the branch": {
+              publication: { state: "unavailable", reason: "Deleted.", gone: true },
+            },
+          }
+        : {}),
+      "takes no push": {
+        publication: { state: "unavailable", reason: "none", url: "https://x.org/y" },
+      },
+    });
+    const outcomes: Record<string, object> = {
+      moved: { outcome: "refused", code: "moved", reason: "Moved." },
+      "wants a word": { outcome: "refused", code: "confirm", reason: "Type main." },
+      refused: { outcome: "refused", reason: "Refused. Nothing was pushed." },
+      failed: { outcome: "failed", reason: "Failed." },
+      "not known": { outcome: "not known", reason: "In doubt." },
+      "request failed": { outcome: "failed", reason: "Failed.", pushed: true },
+      "request not known": { outcome: "not known", reason: "In doubt.", pushed: true },
+    };
+
+    it.each([
+      ["clean, with no push recorded", false, false],
+      ["clean, with its push recorded", false, true],
+      ["changed again, with no push recorded", true, false],
+      ["changed again, with its push recorded", true, true],
+    ])("%s", async (_, uncommitted, recorded) => {
+      const thread = recorded ? summary({ ...LANDED.thread, pushedHead: HEAD }) : LANDED;
+      const shell = await mountShell("#thread/t1", [thread]);
+      await answer(shell, "thread.changes", "thread.changes.result", {
+        changes: read(uncommitted, ONE),
+      });
+      const pairs: string[] = [];
+      for (const [said, outcome] of Object.entries(outcomes))
+        for (const [found, later] of Object.entries(reads(recorded))) {
+          await act(async () => {
+            const store = publicationStore.getState();
+            store.update("t1");
+            store.publish("t1", HEAD, null, "Title");
+          });
+          await answer(shell, "thread.publish", "thread.published", { publication: outcome });
+          if (later) {
+            await act(async () => publicationStore.getState().read("t1"));
+            await answer(shell, "thread.publication", "thread.publication.result", later);
+          }
+          const strips = [...shell.layout.querySelectorAll(".thread-bar--warn .thread-bar-words")];
+          const strip = strips.map(({ textContent }) => textContent).join(" + ");
+          const where = shell.$(".thread-bar-where")?.textContent;
+          pairs.push(`${said} | ${found} | ${strip || "none"} | ${where}`);
+        }
+      // Nothing says more of a moved branch until the next read, which ends that strip.
+      const answered = pairs.filter((pair) => !pair.startsWith("moved | not back yet"));
+      const wrong = answered.filter((pair) =>
+        /\| (?:Not pushed|Push not confirmed|Deleted|.* moved|.*Nothing was pushed).*\| Pushed/u.test(
+          pair,
+        ),
+      );
+      expect(wrong).toEqual([]);
+      // Only a read of the request, or a push in doubt that landed, takes a reason away.
+      const silent = pairs.filter(
+        (pair) =>
+          /^(?:refused|failed|request failed|request not known) \| (?!.*, with).*\| none/u.test(
+            pair,
+          ) || /^not known .*\| none \| (?!Pushed)/u.test(pair),
+      );
+      expect(silent).toEqual([]);
+    });
+  });
+
+  it("reads the remote again when the host restarts during a push", async () => {
+    const shell = await mountShell("#thread/t1", [LANDED]);
+    await answer(shell, "thread.publication", "thread.publication.result", ready());
+    await answer(shell, "thread.changes", "thread.changes.result", { changes: read(false, ONE) });
+    await press1(shell, "Create draft PR…");
+    await act(async () => shell.$<HTMLButtonElement>(".thread-confirm .thread-go")?.click());
+    const reads = () => shell.posted().filter(({ type }) => type === "thread.publication").length;
+    const before = reads();
+    const hello = { version: PROTOCOL_VERSION, id: "hello", kind: "event", type: "host.hello" };
+    await act(async () =>
+      publicationStore.getState().receive(hostMessage({ ...hello, payload: { pid: 2 } })),
+    );
+    const strip = () => shell.$(".thread-bar--warn .thread-bar-words")?.textContent;
+    expect(strip()).toBe("Push not confirmed · The host restarted while publishing.");
+    expect(reads()).toBe(before + 1);
+    const pushed = ready({ observedHead: HEAD });
+    await answer(shell, "thread.publication", "thread.publication.result", pushed);
+    expect(strip()).toBeUndefined();
+  });
+
   it("discards the branch only once asked twice, and says why when the host keeps it", async () => {
     const shell = await mountShell("#thread/t1", [LANDED]);
     await answer(shell, "thread.publication", "thread.publication.result", ready());
@@ -900,7 +1051,17 @@ describe("Changes and the changes bar", () => {
     expect(shell.$(".thread-bar--warn")?.textContent).toBe(
       "Not discarded · The branch was pushed.",
     );
-    expect(shell.$(".thread-changes-bar")).not.toBeNull();
+    const strip = () => shell.$(".thread-bar--warn")?.textContent;
+    const offered = () => shell.$(".thread-changes-bar")?.textContent?.includes("Discard");
+    expect(offered()).toBe(true);
+    const publication = (more: object) =>
+      answer(shell, "thread.publication", "thread.publication.result", ready(more));
+    await publication({ observedHead: HEAD });
+    expect(offered()).toBe(false);
+    expect(strip()).toBe("Not discarded · The branch was pushed.");
+    await act(async () => publicationStore.getState().read("t1"));
+    await publication({ observedHead: HEAD, opens: "none", request: REQUEST });
+    expect(strip()).toBeUndefined();
   });
 });
 
