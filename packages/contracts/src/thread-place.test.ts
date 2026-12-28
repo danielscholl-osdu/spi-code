@@ -406,6 +406,23 @@ describe("the changes bar", () => {
     ).toBe("Pushed · up to date");
   });
 
+  it.each([
+    ["merged", "42", "none", "finished", "Create draft PR…", "branch", "main"],
+    ["reopened", "main", "pull-request", "open", "Push to PR #42", "request", "42"],
+  ] as const)(
+    "asks for the word of the step it shows after a request %s, not the host's older %s",
+    (_, value, opens, requestState, words, kind, expects) => {
+      const older = { kind: kind === "branch" ? "request" : "branch", value } as const;
+      const shown = bar({
+        thread: { landsIn: forkMain, request: pr(42), pushedHead: PUSHED },
+        publication: { ...ready, opens, githubConfirmation: older, guardedPath: ".github/x.yml" },
+        requestState,
+      });
+      expect(shown?.action?.words).toBe(words);
+      expect(shown?.guard).toEqual({ path: ".github/x.yml", expects, kind });
+    },
+  );
+
   it("asks for the typed value when the push changes .github, by the path the host named", () => {
     const publication = {
       ...ready,

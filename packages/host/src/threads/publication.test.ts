@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { changesBar } from "@spi-code/contracts";
 import type { Exec, ExecOptions, ExecResult } from "@spi-code/core";
 import type { ThreadDefinition } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -1476,6 +1477,83 @@ describe("publication gates", () => {
 });
 
 describe(".github/ push gate", () => {
+  const recorded = (requestNumber: number, forge: "github" | "gitlab" = "github") => ({
+    forge,
+    repository: forge === "github" ? GITHUB : GITLAB,
+    requestNumber,
+    url:
+      forge === "github"
+        ? `https://github.com/${GITHUB}/pull/${requestNumber}`
+        : `https://${GITLAB_HOST}/${GITLAB}/-/merge_requests/${requestNumber}`,
+  });
+  const fork = { ...landing("fork-main"), pushedHead: OBSERVED };
+  const above = { ...landing("upstream"), pushedHead: OBSERVED };
+  it.each([
+    ["a first PR", fork, undefined, undefined, "Create draft PR…", "main"],
+    ["a first MR", above, undefined, undefined, "Create draft MR…", "trunk"],
+    ["a PR after one finished", fork, 42, "finished", "Create draft PR…", "main"],
+    ["an MR after one finished", above, 73, "finished", "Create draft MR…", "trunk"],
+    ["a push to an open PR", fork, 42, "open", "Push to PR #42", "42"],
+    ["a push to an open MR", above, 73, "open", "Push to MR !73", "73"],
+    ["the PR it started from", landing("request"), 8, "open", "Push to PR #8", "8"],
+    ["that PR, finished", landing("request"), 8, "finished", "Push to PR #8's branch", "8"],
+    ["the MR it started from", gitlabRequest(), 8, "open", "Push to MR !8", "8"],
+    ["that MR, finished", gitlabRequest(), 8, "finished", "Push to MR !8's branch", "8"],
+  ] as const)("takes the word the bar asks for on %s", async (...row) => {
+    const [, started, number, requestState, words, word] = row;
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const gitlab = words.includes("MR");
+    const request = number ? recorded(number, gitlab ? "gitlab" : "github") : undefined;
+    const thread: ThreadDefinition = { ...started, ...(request ? { request } : {}) };
+    const exec = forge("direct");
+    if (requestState === "open") exec.open = number;
+    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
+    if (!prepared.ok) throw new Error("Expected ready");
+    const { git, calls } = runner({ remote: OBSERVED, paths: [".github/CODEOWNERS"] });
+    const read = await observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd);
+    if (read.state !== "ready") throw new Error("Expected ready");
+    const file = { path: ".github/CODEOWNERS", added: 1, removed: 0, untracked: false };
+    const bar = changesBar({
+      scope: "service",
+      thread,
+      journey: { writes: [] },
+      changes: { state: "read", head: HEAD, ahead: 1, uncommitted: false, files: [file] },
+      publication: { ...read, githubConfirmation: { kind: "branch", value: "older" } },
+      requestState,
+      clock: String,
+    });
+    expect(bar?.action?.words).toBe(words);
+    expect(bar?.guard).toEqual({
+      path: file.path,
+      expects: word,
+      kind: read.githubConfirmation?.kind,
+    });
+    const press = async (typed: string | undefined) => {
+      const updates = bar?.action?.kind === "push" ? bar.action.updates : undefined;
+      const { publication } = await publishChanges(
+        exec,
+        git,
+        gitTarget(),
+        "thread-1",
+        undefined,
+        BASE,
+        HEAD,
+        OBSERVED,
+        prepared,
+        forgeCwd,
+        typed,
+        undefined,
+        updates,
+      );
+      return publication.outcome;
+    };
+    expect(await press("older")).toBe("refused");
+    expect(calls.push).toHaveLength(0);
+    expect(await press(bar?.guard?.expects)).toMatch(/^(?:pushed|published)$/u);
+    expect(calls.push).toHaveLength(1);
+  });
+
   it("refuses an existing request push that changes .github/ until the request number matches", async () => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");

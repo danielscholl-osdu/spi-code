@@ -146,7 +146,7 @@ export function ChangesDock({
       outcome?.outcome === "not known")
       ? outcome
       : undefined;
-  const opening = asking === "open" ? openingWords(facts) : undefined;
+  const opening = asking === "open" && action?.kind === "open" ? openingWords(facts) : undefined;
   const remote = facts.thread.request
     ? `${threadRequestName(facts.thread.request)}'s branch`
     : landsIn && landsIn.target !== "asking"
