@@ -178,6 +178,7 @@ async function commandOutput(
       try {
         return spawn(command, args, {
           detached: process.platform !== "win32",
+          windowsHide: true,
           ...tool.options,
           env: { ...env, ...tool.env },
           shell: false,

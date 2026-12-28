@@ -50,7 +50,10 @@ async function killTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
     const taskkill = taskkillCommand();
     try {
-      await promisify(execFile)(taskkill, ["/pid", String(pid), "/T", "/F"], { timeout: 5000 });
+      await promisify(execFile)(taskkill, ["/pid", String(pid), "/T", "/F"], {
+        timeout: 5000,
+        windowsHide: true,
+      });
     } catch (error) {
       // 128: the process exited on its own before taskkill reached it.
       if (!(error instanceof Error) || !("code" in error) || error.code !== 128) throw error;
@@ -130,10 +133,12 @@ export class HostExec implements Exec {
       );
       output = await new Promise<ExecOutput | HostExecRawOutput>((resolve) => {
         const child = tool.spawn(() => {
-          const made = spawn(cmd, args, {
+          const program = tool.program(cmd, { ...env, ...tool.env, ...credential });
+          const made = spawn(program.command, args, {
             detached: process.platform !== "win32",
+            windowsHide: true,
             ...tool.options,
-            env: { ...env, ...tool.env, ...credential },
+            env: program.env,
             cwd: opts.cwd,
             shell: false,
             stdio: ["pipe", "pipe", "pipe"],

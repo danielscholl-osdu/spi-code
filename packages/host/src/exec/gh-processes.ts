@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 import type { ChildProcess } from "node:child_process";
-import { basename } from "node:path";
+import { statSync } from "node:fs";
+import { basename, win32 } from "node:path";
 import { notStarted } from "@spi-code/core";
+import { windowsSystemRoot } from "@spi-code/tools";
 
 /** A ceiling: a read that gives up leaves its gh running, and that gh keeps its place until it ends. */
 export const GH_LIMIT = 68;
@@ -58,9 +60,48 @@ export interface GhStart {
   /** What is left of the caller's limit. */
   timeoutMs: number;
   env: Record<string, string | undefined>;
-  options: { detached?: true; windowsHide?: true };
+  options: { detached?: true };
+  program: typeof asGiven;
   /** Must be called at once, for only this gives the place back. Throws when the caller has given up. */
   spawn<C extends ChildProcess>(start: () => C): C;
+}
+
+interface Program {
+  command: string;
+  env: NodeJS.ProcessEnv;
+}
+
+const asGiven = (command: string, env: NodeJS.ProcessEnv): Program => ({ command, env });
+
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A detached glab has no console on Windows, so each git it looks up its repository with would open
+ * a window. No read needs that git, so glab gets a PATH without one (docs/notes/gh-sign-in.md).
+ */
+export function glabWithoutGit(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => boolean = isFile,
+): Program {
+  const found =
+    platform === "win32"
+      ? (env.PATH ?? "")
+          .split(";")
+          .filter((directory) => win32.isAbsolute(directory))
+          .map((directory) => win32.join(directory, "glab.exe"))
+          .find(exists)
+      : undefined;
+  return found === undefined
+    ? { command, env }
+    : { command: found, env: { ...env, PATH: win32.join(windowsSystemRoot(env), "System32") } };
 }
 
 const full = (tool: Tool) => `${notStarted(tool)}${GH_LIMIT} ${tool} commands have not finished.`;
@@ -115,7 +156,7 @@ export async function admitTool(
   signal?: AbortSignal,
   mayBeEnded = false,
 ): Promise<GhStart> {
-  const ended = { leave: false, timeoutMs, env: {}, options: {} };
+  const ended = { leave: false, timeoutMs, env: {}, options: {}, program: asGiven };
   const found = /^(gh|glab)(\.exe)?$/i.exec(basename(command))?.[1]?.toLowerCase();
   if (found === undefined) return { ...ended, spawn: (start) => start() };
   const tool = found as Tool;
@@ -130,7 +171,8 @@ export async function admitTool(
     leave: true,
     timeoutMs: Math.max(1, timeoutMs - (performance.now() - asked)),
     env: TOOLS[tool].env,
-    options: { detached: true, windowsHide: true },
+    options: { detached: true },
+    program: tool === "glab" ? glabWithoutGit : asGiven,
     spawn: <C extends ChildProcess>(start: () => C) => {
       let child: C | undefined;
       try {

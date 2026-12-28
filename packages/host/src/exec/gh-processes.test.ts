@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join, win32 } from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PhaseIntent } from "@spi-code/contracts";
@@ -26,7 +26,7 @@ import { observePhaseMerge } from "../cards/merge-pr-reconcile.js";
 import { sendMergePr } from "../cards/merge-pr-send.js";
 import { ghAuthToken } from "../env/shell-environment.js";
 import { glabEnv, glabScopes } from "../setup/status.js";
-import { GH_LIMIT, type GhProcessMessage, onGhProcess } from "./gh-processes.js";
+import { GH_LIMIT, type GhProcessMessage, glabWithoutGit, onGhProcess } from "./gh-processes.js";
 import { HostExec, type HostExecLog } from "./host-exec.js";
 import { readSendCredential, SendCredential } from "./send-credential.js";
 
@@ -516,6 +516,50 @@ it.each(["ends by itself after giving up", "is killed"])(
   },
 );
 
+it.each([
+  ["an api read", ["api", "projects/1"], windows ? "ENOENT" : "started"],
+  ["mr create", ["mr", "create"], "started"],
+])("gives glab a git for %s only where that opens no window", async (_what, args, git) => {
+  const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
+  directories.push(dir);
+  const look = join(dir, "look.cjs");
+  await writeFile(
+    look,
+    `const { spawnSync } = require("node:child_process");
+    const { error } = spawnSync("git", ["--version"], { env: { ...process.env, NODE_OPTIONS: "" } });
+    console.log(error ? error.code : "started");
+    process.exit(0);`,
+  );
+  const name = windows ? "git.exe" : "git";
+  if (windows) await link(join(bin, "gh.exe"), join(dir, name));
+  else await symlink(process.execPath, join(dir, name));
+  const exec = new HostExec({
+    appData: dir,
+    capturedPath: [dir, bin].join(delimiter),
+    installer: { binDir: async () => undefined },
+    env: { ...process.env, NODE_OPTIONS: `--require "${look.replaceAll("\\", "/")}"` },
+  });
+  expect(await exec.runText("glab", args)).toMatchObject({ ok: true, data: `${git}\n` });
+});
+
+it.each([
+  [
+    "the first glab on PATH",
+    "tools;C:\\git;C:\\a;C:\\b",
+    "C:\\a\\glab.exe",
+    "D:\\Windows\\System32",
+  ],
+  ["its bare name when there is none", "C:\\git;tools", "glab", "C:\\git;tools"],
+])("starts a glab read on Windows by %s", (_what, PATH, command, path) => {
+  const env = { PATH, SystemRoot: "D:\\Windows", GLAB_COLOR: "never" };
+  const exists = (file: string) => ["tools", "C:\\a", "C:\\b"].includes(win32.dirname(file));
+  expect(glabWithoutGit("glab", env, "win32", exists)).toEqual({
+    command,
+    env: { ...env, PATH: path },
+  });
+  expect(glabWithoutGit("glab", env, "darwin", exists)).toEqual({ command: "glab", env });
+});
+
 it.skipIf(windows)("runs at most 68 of 69 reads at once over both runners", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spi-gh-"));
   directories.push(dir);
@@ -583,6 +627,7 @@ async function heldChildren() {
     capturedPath: "",
     installer: { binDir: async () => undefined },
   });
+  const run = (tool: string, args: string[]) => exec.runText(tool, args);
   const read = (opts?: ExecOptions, tool = "gh") => exec.runText(tool, ["api", "user"], opts);
   const end = (child: ChildProcess | undefined, code = 0) => {
     child?.emit("exit", code, null);
@@ -590,8 +635,23 @@ async function heldChildren() {
   };
   const spawned = (count: number) =>
     vi.waitFor(() => expect(children).toHaveLength(count), PROCESS_WAIT);
-  return { children, read, end, spawned };
+  return { children, run, read, end, spawned };
 }
+
+it.each([
+  ["a gh read", "gh", ["api", "x"], true],
+  ["a glab read", "glab", ["api", "x"], true],
+  ["glab mr create", "glab", ["mr", "create"], !windows],
+  ["gh auth login", "gh", ["auth", "login"], !windows],
+  ["git", "git", ["fetch"], !windows],
+])("starts %s with no window of its own", async (_what, tool, args, detached) => {
+  const { children, run, end, spawned } = await heldChildren();
+  const result = run(tool, args);
+  await spawned(1);
+  expect(vi.mocked(spawn).mock.lastCall?.[2]).toMatchObject({ detached, windowsHide: true });
+  end(children[0]);
+  await result;
+});
 
 it("counts the three siblings a failed read leaves running", async () => {
   const { children, read, end, spawned } = await heldChildren();

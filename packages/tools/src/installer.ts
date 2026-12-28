@@ -59,7 +59,7 @@ export interface PayloadOptions {
 }
 
 export const extractBinary: Extractor = async (archive, binary, signal) => {
-  const { stdout } = await exec(tar, ["-tf", archive], { signal });
+  const { stdout } = await exec(tar, ["-tf", archive], { signal, windowsHide: true });
   const entries = stdout
     .split(/\r?\n/)
     .filter(
@@ -72,6 +72,7 @@ export const extractBinary: Extractor = async (archive, binary, signal) => {
   // Extract only the executable to stdout: archive paths never become filesystem writes.
   const result = await exec(tar, ["-xOf", archive, entry], {
     signal,
+    windowsHide: true,
     encoding: "buffer",
     maxBuffer: 128 * 1024 * 1024,
   });
