@@ -517,6 +517,41 @@ describe("the bar table, each line on file, and the press it offers", () => {
     if (says) expect(bar.facts.map(({ text }) => text)).toContain(says);
   });
 
+  test("Done: main CI proved not to run, 10 minutes after the merge", () => {
+    const at = (minutes: number, path: string) => {
+      const w = new World();
+      w.merge("file", minutes);
+      const template = w.facts.template.data;
+      if (!template) throw new Error("template");
+      const rules = {
+        pushIgnore: ["docs/**"],
+        configRegex: "^docs/",
+        never: [".github/"],
+        legal: ["LICENSE"],
+        pushBorrowsConfigOnly: false,
+      };
+      const reads = { rules: "merge rules", delta: "merge delta" };
+      template.borrow = {
+        ...template.borrow,
+        [repoOf("file")]: {
+          forkHead: w.row("file").main,
+          merge: { number: 904, sha: w.row("file").main, files: [{ path }], rules, reads },
+        },
+      };
+      w.reads.template.push(
+        ...Object.values(reads).map((object) => ({
+          source: "Azure/osdu-spi",
+          object,
+          observedAt: w.ago(1),
+          completeness: { kind: "complete" as const },
+        })),
+      );
+      return w.bar("file").state;
+    };
+    expect(at(9, "docs/a.md")).toBe("merging");
+    expect(at(11, "docs/a.md")).toBe("done");
+    expect(at(11, "pom.xml")).toBe("stuck");
+  });
   test("Done: a later run is core's proven repair", () => {
     const w = new World();
     const red = w.merge("file", 200, { conclusion: "failure" });
