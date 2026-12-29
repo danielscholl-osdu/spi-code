@@ -100,6 +100,18 @@ export function stillOffered(page: RolloutPage, act: Act): boolean {
   });
 }
 
+const pullsOf = (button: ActButton) =>
+  "command" in button && button.command.type === "approve" ? button.command.pulls : [];
+
+/** Whether an act only approves, and only forks the approval before it was for. */
+export function narrows(before: Act, act: Act): boolean {
+  const repos = before.buttons.flatMap(pullsOf).map(({ repo }) => repo);
+  return act.buttons.every((button) => {
+    const pulls = pullsOf(button);
+    return pulls.length > 0 && pulls.every(({ repo }) => repos.includes(repo));
+  });
+}
+
 /**
  * A held act as it is now, or undefined once it can no longer be what it says. An approval keeps
  * the pull requests it showed. `auto` is the switch it was drawn under, which decides whether an

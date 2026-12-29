@@ -225,9 +225,14 @@ export function ActArea({
         setOn(true);
         enter("pointer");
       }}
-      onFocus={() => enter("focus")}
+      onFocus={(event) => {
+        // A click on a button that is off lands the focus here, which is on no control.
+        if (event.target !== event.currentTarget || awaiting.current) enter("focus");
+      }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) leave("focus");
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        awaiting.current = false;
+        leave("focus");
       }}
     >
       {act.words && <span className="rp-words">{act.words}</span>}
