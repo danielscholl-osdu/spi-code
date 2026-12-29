@@ -60,7 +60,7 @@ export interface LinkPillProps {
   label?: string;
   /** Sit on the tone's surface at rest, for a pill on a neutral row. */
   filled?: boolean;
-  /** Its accessible name, where the visible words leave out what the place knows. */
+  /** Its accessible name, where the visible words leave out what the place knows; the label, where core gave shorter words. */
   accessibleName?: string;
   /** Its hover text, where the place may cut the visible words short; the URL otherwise. */
   title?: string;
@@ -70,6 +70,7 @@ export interface LinkPillProps {
 export function LinkPill({ link, label, filled, accessibleName, title }: LinkPillProps) {
   const kind = link.kind ?? "other";
   const { icon, tone } = KINDS[kind];
+  const name = accessibleName ?? (label === undefined && link.short ? link.label : undefined);
   const open = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -80,13 +81,13 @@ export function LinkPill({ link, label, filled, accessibleName, title }: LinkPil
       className={`kit-link kit-link--${tone}`}
       data-kind={kind}
       {...(filled ? { "data-filled": "" } : {})}
-      {...(accessibleName ? { "aria-label": accessibleName } : {})}
+      {...(name ? { "aria-label": name } : {})}
       href={link.url}
       title={title ?? link.url}
       onClick={open}
     >
       {icon && <Octicon name={icon} />}
-      {label ?? linkPillText(link)}
+      {label ?? link.short ?? linkPillText(link)}
       <span className="kit-link-out" aria-hidden="true">
         ↗
       </span>

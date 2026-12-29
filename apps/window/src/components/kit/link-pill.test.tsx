@@ -110,6 +110,21 @@ it("takes an accessible name only when the place gives one", async () => {
   expect(plain.querySelector("a.kit-link")?.hasAttribute("aria-label")).toBe(false);
 });
 
+it("shows core's short words, and keeps the label as its name", async () => {
+  const link: Link = {
+    kind: "other",
+    label: "Dependabot #24",
+    short: "Alert #24",
+    url: `${GH}/security/dependabot/24`,
+  };
+  const pillOf = async (content: ReactNode) => {
+    const pill = (await mount(content)).querySelector("a");
+    return [pill?.textContent, pill?.getAttribute("aria-label")];
+  };
+  expect(await pillOf(<LinkPill link={link} />)).toEqual(["Alert #24↗", "Dependabot #24"]);
+  expect(await pillOf(<LinkPill link={link} label="Package" />)).toEqual(["Package↗", null]);
+});
+
 it("clicking a pill opens its URL through the bridge and does not reach the row", async () => {
   const spi = installSpi();
   cleanups.push(() => spi.restore());

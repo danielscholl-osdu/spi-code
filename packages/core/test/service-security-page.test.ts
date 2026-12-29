@@ -425,6 +425,47 @@ test("a critical shipped SPI package is Overview's one action, and the tab count
   expect(upstream?.rows[0]?.tone).toBeUndefined();
 });
 
+test("one alert is Open and more a number, and a link says Alert with its scanner in its label", () => {
+  const one = [code(3, "java/csrf", "search-core/src/main/java/A.java")];
+  const words = (facts: Facts) =>
+    page(facts)
+      .sections.flatMap(({ rows, held = [] }) => [...rows, ...held.flatMap((band) => band.rows)])
+      .map(({ states, link }) => [states, link?.short, link?.label]);
+  const open = [{ text: "Open", tone: "quiet" }];
+  const whole = { read, rows: [] };
+  expect(words(apart(whole, { read, rows: one }))).toEqual([[open, "Alert #3", "CodeQL #3"]]);
+  expect(words(apart(whole, { ...failed, rows: one }))).toEqual([[open, "Alert #3", "CodeQL #3"]]);
+  expect(words(apart(whole, { read: cut, rows: one }))).toEqual([
+    [undefined, "Alert #3", "CodeQL #3"],
+  ]);
+  const two = [...one, code(4, "java/csrf", "search-core/src/main/java/B.java")];
+  const facts = apart(whole, { read, rows: two });
+  expect(words(facts)).toEqual([[undefined, undefined, undefined]]);
+  const items = page(facts).sections[0]?.rows[0]?.groups?.flatMap((group) => group.items) ?? [];
+  expect(items.flatMap(({ link }) => link ?? []).map(({ short, label }) => [short, label])).toEqual(
+    [
+      ["Alert #4", "CodeQL #4"],
+      ["Alert #3", "CodeQL #3"],
+    ],
+  );
+});
+
+test("Overview's To do row for a critical in SPI code links its alert by number, the scanner in its label", () => {
+  const spi = "provider/search-azure";
+  const links = (alerts: Alerts) =>
+    viewOf(withAlerts({ dependabot: [], code: [], ...alerts }))
+      .overview.sections.flatMap(({ rows }) => rows)
+      .filter(({ id }) => id.startsWith("security:"))
+      .map(({ link }) => [link?.short, link?.label]);
+  const severity = "critical" as const;
+  expect(links({ dependabot: [dep(24, "x:a", `${spi}/pom.xml`, { severity })] })).toEqual([
+    ["Alert #24", "Dependabot #24"],
+  ]);
+  expect(
+    links({ code: [code(5, "java/sqli", `${spi}/src/main/java/A.java`, { severity })] }),
+  ).toEqual([["Alert #5", "CodeQL #5"]]);
+});
+
 test("both lists read with no open alert is no section and an exact 0", () => {
   expect(page(withAlerts({ dependabot: [], code: [] }))).toEqual({
     chip: { open: { n: 0, atLeast: false } },

@@ -99,7 +99,7 @@ Workflows has one row per workflow, failing first. Its What is one bar per attem
 
 ## Security
 
-The sections are Shipped SPI code, Shipped upstream code and Tests, with "and tooling" added to a group holding tooling alerts. The critical SPI row comes first. Severity is in weight, never colour. A pull request that fixed an alert and was closed unmerged is a grey link on its row. What counts as shipped SPI code, shipped upstream code and tests is in [Security](spi-code-security.md).
+The sections are Shipped SPI code, Shipped upstream code and Tests, with "and tooling" added to a group holding tooling alerts. The critical SPI row comes first. Severity is in weight, never colour. Status is "Open" for one alert and "2 open" for more; a count not read whole keeps its number. A link to an alert reads "Alert #24", and its hover and accessible name give the scanner, "Dependabot #24", because two scanners can both have a #5. Overview's To do row for a critical in SPI code links the same way. A pull request that fixed an alert and was closed unmerged is a grey link on its row. What counts as shipped SPI code, shipped upstream code and tests is in [Security](spi-code-security.md).
 
 ## Threads
 

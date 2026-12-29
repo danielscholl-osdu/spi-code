@@ -93,10 +93,40 @@ it("opens a mixed group to each alert at its own address", async () => {
     row: id,
   });
   expect(all(".upstream-opened .upstream-item-link").map((link) => link.textContent)).toEqual([
-    "Dependabot #4 ↗",
-    "Dependabot #1 ↗",
-    "Dependabot #2 ↗",
+    "Alert #4 ↗",
+    "Alert #1 ↗",
+    "Alert #2 ↗",
   ]);
+  const [first] = all(".upstream-opened .upstream-item-link");
+  expect(first?.getAttribute("aria-label")).toBe("Dependabot #4");
+  expect(first?.title).toMatch(/^Dependabot #4\n/);
+});
+
+it("says Open for one alert and names its scanner on hover, and still draws a sweep saved before either", async () => {
+  const id = "tests:dep:org.apache.commons:commons-lang3";
+  const read = () => {
+    const link = row(id)?.querySelector<HTMLElement>(".yours-open a");
+    return [
+      row(id)?.querySelector(".yours-status")?.textContent,
+      link?.textContent,
+      link?.getAttribute("aria-label"),
+      link?.title.split("\n")[0],
+    ];
+  };
+  await mount("legal");
+  expect(read()).toEqual(["Open", "Alert #3↗", "Dependabot #3", "Dependabot #3"]);
+  await unmount();
+  await mount("legal", (page) => ({
+    ...page,
+    sections: page.sections.map((own) => ({
+      ...own,
+      rows: own.rows.map(({ states: _, link, ...rest }) => {
+        const { short: __, ...saved } = link ?? { label: "", url: "" };
+        return { ...rest, ...(link ? { link: saved } : {}) };
+      }),
+    })),
+  }));
+  expect(read()).toEqual(["1open", "Dependabot #3↗", null, "Dependabot #3"]);
 });
 
 it("keeps a critical count in its tone where grey counts drop, and a lower bound beside the triangle", async () => {

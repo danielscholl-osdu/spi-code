@@ -194,10 +194,16 @@ function wordsOf(input: ViewInput, entry: ForkMember, queued: QueueItem | undefi
   };
 }
 
-/** A package open on several forks links to one of them; this fork's row opens its own alerts, named by number beside the package's name. */
-function ownAlerts(repo: string, link: Link | undefined): Link | undefined {
+type NamedLink = Link & { short?: string };
+
+/** A package open on several forks links to one of them; this fork's row opens its own alerts, one named by its scanner and number. */
+function ownAlerts({ line, alerts }: ViewInput, link: Link | undefined): NamedLink | undefined {
+  const { repo } = line.fork;
   const [, owner, page, n] = link?.url.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/security\/([a-z-]+)\/(\d+)?/) ?? [];
-  if (link && owner === repo && page === "dependabot" && n) return { ...link, label: `Dependabot #${n}` };
+  if (link && owner === repo && n) {
+    const scanner = page === "dependabot" ? "Dependabot" : alerts.code?.find(({ url }) => url === link.url)?.tool || "Code scanning";
+    return { ...link, label: `${scanner} #${n}`, short: `Alert #${n}` };
+  }
   return owner && owner !== repo ? { label: "Alerts", url: `https://github.com/${repo}/security/${page}`, kind: "other" } : link;
 }
 
@@ -230,8 +236,8 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
   const attempt = (n: number | undefined) =>
     again && n ? { kind: "run" as const, label: `Attempt ${n}`, url: attemptUrl(again.run.url, n) } : undefined;
   const retry = attempt(again?.later);
-  const link = (retry && attempt(again?.run.attempt)) ??
-    ownAlerts(input.line.fork.repo, row?.failure ? row.links[0] : member?.primary);
+  const link: NamedLink | undefined = (retry && attempt(again?.run.attempt)) ??
+    ownAlerts(input, row?.failure ? row.links[0] : member?.primary);
   const red = !flying && pr && !["failing", "failed"].includes(word) && prVerdict(pr) === "red";
   const repeated = repeats(input, row, groups);
   const also = (row?.links ?? []).filter((other) => other.url !== link?.url && other.url !== retry?.url && !repeated(other))
@@ -260,7 +266,7 @@ export function rowOf(input: ViewInput, entry: ForkMember, flying = false): Serv
       ...(red ? [{ count: one, word: "failing" }]
         : again ? [{ count: one, word: "running" }] : []),
     ],
-    ...(link ? { link: { label: link.label, url: link.url, kind: link.kind ?? "other" } } : {}),
+    ...(link ? { link: { label: link.label, ...(link.short ? { short: link.short } : {}), url: link.url, kind: link.kind ?? "other" } } : {}),
     ...(link && retry ? { retry } : {}),
     ...(!link && part.icon === "layers" ? { place: "template" as const } : {}),
     ...(member?.since ? { at: member.since } : {}),

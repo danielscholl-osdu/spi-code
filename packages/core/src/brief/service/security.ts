@@ -26,7 +26,8 @@ const FILES = 3;
 const word = (text: string | undefined) => (text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : "");
 const note = (text: string | undefined): ServicePart[] => (text ? [{ text }] : []);
 const nameOf = ({ tool, number }: Alert) => `${tool} #${number}`;
-const linkOf = (alert: Alert): NonNullable<ServiceRow["link"]> => ({ kind: "other", label: nameOf(alert), url: alert.url });
+const linkOf = (alert: Alert): NonNullable<ServiceRow["link"]> =>
+  ({ kind: "other", label: nameOf(alert), short: `Alert #${alert.number}`, url: alert.url });
 
 /** The severities of a row that has more than one, the alerts with none said so. */
 function splitOf(alerts: readonly Alert[]): string | undefined {
@@ -97,6 +98,7 @@ function rowOf(row: AlertRow, held: boolean, atLeast: boolean): ServiceRow {
     ...(notes.length ? { notes } : {}),
     ...(closed.size ? { closed: [...closed.values()].map(({ number, url }) => ({ kind: "pr" as const, label: `PR #${number} closed`, url })) } : {}),
     status: [{ count: { n: alerts.length, atLeast }, word: "open" }],
+    ...(alerts.length === 1 && !atLeast ? { states: [{ text: "Open", tone: "quiet" as const }] } : {}),
     ...(first && alerts.length === 1 ? { link: linkOf(first) } : {}),
     ...(at ? { at } : {}),
     groups: groupsOf(row),

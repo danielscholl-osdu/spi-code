@@ -149,16 +149,11 @@ function When({ row }: { row: UpstreamRow }) {
   return row.at ? <Relative at={row.at} /> : <Ago age={row.age} />;
 }
 
-export function ItemLink({
-  link,
-  text = `${itemLinkText(link)} ↗`,
-}: {
-  link: Link;
-  text?: string;
-}) {
+export function ItemLink({ link, text }: { link: Link; text?: string }) {
   return (
     <a
       className="upstream-item-link"
+      {...(text === undefined && link.short ? { "aria-label": link.label } : {})}
       href={link.url}
       title={`${linkPillText(link)}\n${link.url}`}
       onClick={(event) => {
@@ -166,7 +161,7 @@ export function ItemLink({
         void window.spi?.openExternal(link.url);
       }}
     >
-      {text}
+      {text ?? `${link.short ?? itemLinkText(link)} ↗`}
     </a>
   );
 }

@@ -62,6 +62,8 @@ export const LinkKindSchema = z.enum([
 ]);
 export const LinkSchema = z.strictObject({
   label: z.string(),
+  /** The words to show where the label is too long; the label stays its name. */
+  short: z.string().optional(),
   url: z.string(),
   kind: LinkKindSchema.optional(),
 });
