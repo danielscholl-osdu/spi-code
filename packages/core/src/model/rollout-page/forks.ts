@@ -71,7 +71,7 @@ export interface Projection {
   target?: { sha: string; at: string };
   page?: RolloutPageFacts;
   forks: PageFork[];
-  /** The sends still kept: one GitHub may yet show, or one a bar draws. */
+  /** The sends still kept: one GitHub may yet show, one a bar draws, or one Auto could otherwise repeat. */
   sends: RolloutSend[];
 }
 
@@ -318,6 +318,10 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const repeats = ({ can }: Judged, send: RolloutSend, target: string) => send.target === target && can?.verb === send.verb &&
   isDeepStrictEqual([can.on?.head, can.on?.run], [send.head, send.run]);
 
+/** Whether Auto's own press for it can come back: its merge at the same open head, its first sync while nothing has shown. */
+const returns = ({ pull, pulls, row }: PageFork, send: RolloutSend) =>
+  send.verb === "merge" ? pull?.headSha === send.head : !pulls.length && !row?.sync.length;
+
 /** A send GitHub may still show stands before everything but an unread fork; a spent one only over the press it was. */
 function withSend(own: Judged, sends: readonly RolloutSend[], row: RolloutPageFork | undefined, target: string, now: Date): Judged {
   const send = own.state === "not-read" ? undefined : [...sends].sort((a, b) => time(b.at) - time(a.at))
@@ -425,7 +429,8 @@ export function project(given: Facts, records: SweepReads, held: RolloutHeld, no
   const known = new Set(rollout.forks.map(({ repo }) => repo));
   const kept = sends.filter((send) => {
     const fork = forks.find(({ repo }) => repo === send.repo);
-    return !spent(send, now) || !known.has(send.repo) || fork?.state === "not-read" || fork?.sent === send;
+    return !spent(send, now) || !known.has(send.repo) || fork?.state === "not-read" ||
+      (send.target === target.sha && (!fork || fork.sent === send || returns(fork, send)));
   });
   return { context, facts, reads, model, rollout, target, ...(page ? { page } : {}), forks: inOrder(forks, context), sends: kept };
 }

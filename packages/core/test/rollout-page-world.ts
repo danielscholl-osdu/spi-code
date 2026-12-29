@@ -417,21 +417,18 @@ export class World {
   get args() {
     return [this.facts, this.reads as SweepReads, this.held, this.now, this.context] as const;
   }
-  /** The lines kept, which must agree with the bars and with what Auto would do. */
+  /** The lines kept: Auto never moves a fork that has one, and its bar never offers Auto a move. */
   kept(): RolloutSend[] {
     const [facts, reads, held, now, context] = this.args;
     const auto = { ...held, auto: { target: T, since: now.toISOString() } };
     const kept = unsettledSends(facts, reads, held, now, context);
-    const bars = rolloutPage(facts, reads, held, now, context)?.bars ?? [];
-    const holding = ["checking", "merging", "stuck", "not-read"];
+    const lined = ({ repo }: { repo: string }) => kept.some((line) => line.repo === repo);
     const wrong = [
-      ...nextMoves(facts, reads, auto, now, context).filter(({ repo }) =>
-        kept.some((line) => line.repo === repo),
+      ...nextMoves(facts, reads, auto, now, context),
+      ...(rolloutPage(facts, reads, held, now, context)?.bars ?? []).filter(({ state }) =>
+        ["unsent", "approved", "waiting"].includes(state),
       ),
-      ...bars.filter(
-        ({ repo, state }) => kept.some((line) => line.repo === repo) && !holding.includes(state),
-      ),
-    ];
+    ].filter(lined);
     if (wrong.length > 0) throw new Error(`a kept line disagrees: ${JSON.stringify(wrong)}`);
     return kept;
   }

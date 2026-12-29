@@ -5,7 +5,7 @@ import { type RolloutBar, RolloutPageSchema } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { mainRunsPath } from "../src/collect/runs.js";
 import { createContext } from "../src/context.js";
-import type { RolloutRun } from "../src/facts.js";
+import type { RolloutPull, RolloutRun } from "../src/facts.js";
 import { type RolloutSend, unsettledSends } from "../src/model/rollout-page/index.js";
 import { repoOf, type Service, T, World } from "./rollout-page-world.js";
 
@@ -1783,7 +1783,73 @@ describe("what settles a send, and what it holds until then", () => {
     w.sent("schema", "send", 5);
     expect(w.kept()).toHaveLength(1);
     w.sent("schema", "send", 11);
+    expect(w.kept()).toHaveLength(1);
+    w.sent("schema", "send", 11, { target: HEAD });
     expect(w.kept()).toEqual([]);
+  });
+
+  // What stands in the merge's way for a time, at the same head.
+  const pauses: Record<string, [Partial<RolloutPull>, RolloutBar["state"]]> = {
+    "an open conversation": [{ openThreads: 1 }, "blocked"],
+    "a block": [{ mergeState: "BLOCKED" }, "blocked"],
+    "a draft": [{ draft: true }, "blocked"],
+  };
+  const spentBy: Record<string, [number, string | undefined]> = {
+    refused: [5, "No"],
+    unseen: [11, undefined],
+  };
+  test.each(
+    Object.keys(pauses).flatMap((pause) =>
+      Object.keys(spentBy).map((how) => [how, pause] as const),
+    ),
+  )("a merge %s stays through %s, and only a person repeats it", (how, pause) => {
+    const [over, state] = pauses[pause] ?? [{}, "blocked"];
+    const [minutes, refused] = spentBy[how] ?? [5, undefined];
+    const w = new World().done("legal").approved("storage", "indexer").auto();
+    const pull = w.row("storage").pulls[0];
+    const head = pull?.headSha;
+    w.sent("storage", "merge", minutes, { head, ...(refused ? { refused } : {}) });
+    const read = (at: number, change: Partial<RolloutPull>) => {
+      w.row("storage").readAt = w.ago(at);
+      w.row("storage").pulls = pull ? [{ ...pull, ...change }] : [];
+      // The host writes back only what is kept.
+      w.held = { ...w.held, sends: w.kept() };
+      const merges = w.moves().filter((move) => move.startsWith("merge"));
+      return [w.held.sends.length, w.bar("storage").state, merges];
+    };
+    expect(read(3, {})).toEqual([1, "stuck", ["merge indexer"]]);
+    expect(read(2, over)).toEqual([1, state, ["merge indexer"]]);
+    expect(read(1, {})).toEqual([1, "stuck", ["merge indexer"]]);
+    expect(w.bar("storage").press).toMatchObject({ verb: "merge", label: "Merge again" });
+    expect(w.may("merge", "storage", { head: head ?? "" }).ok).toBe(true);
+    expect(read(0.5, { headSha: HEAD })[0]).toBe(0);
+  });
+
+  test("a refused merge goes once another pull request for the commit takes its place", () => {
+    const w = new World().done("legal").auto();
+    const { headSha: head } = w.pull("storage", { approved: true });
+    w.sent("storage", "merge", 5, { head, refused: "No" });
+    w.pull("storage", { number: 990, headSha: HEAD, approved: true });
+    w.row("storage").readAt = w.ago(0.5);
+    expect([w.kept(), w.bar("storage").state]).toEqual([[], "approved"]);
+    expect(w.moves()).toContain("merge storage");
+  });
+
+  test("a refused first send stays while an older sync runs, and Auto does not repeat it after", () => {
+    const w = new World().done("legal").auto();
+    w.sent("file", "send", 5, { refused: "No" });
+    const older = w.syncRun({ status: "in_progress" }, 900);
+    w.swept("file", "template", older);
+    const read = () => {
+      w.row("file").readAt = w.ago(0.5);
+      w.held = { ...w.held, sends: w.kept() };
+      return [w.held.sends.length, w.bar("file").state, w.moves().includes("send file")];
+    };
+    expect(read()).toEqual([1, "checking", false]);
+    Object.assign(older, { status: "completed", conclusion: "success" });
+    expect(read()).toEqual([1, "stuck", false]);
+    w.sync("file", 6);
+    expect(read()[0]).toBe(0);
   });
 
   test("a line whose fork the context does not know is kept", () => {
