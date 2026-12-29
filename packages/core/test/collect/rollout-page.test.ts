@@ -61,6 +61,7 @@ let facts: Facts;
 let head: Tree;
 let trees: Record<string, { truncated?: boolean; fail?: boolean }>;
 let mergeState: string;
+let pushed: string;
 let calls: string[];
 let now: Date;
 
@@ -71,6 +72,7 @@ beforeEach(() => {
   head = exactHead();
   trees = {};
   mergeState = "BLOCKED";
+  pushed = HEAD;
   calls = [];
   const data = required(facts.template.data);
   data.synced = {
@@ -93,6 +95,7 @@ const exec: Exec = {
     calls.push(path);
     const sha = /\/git\/trees\/(\w+)/.exec(path)?.[1];
     if (sha === undefined) return { ok: true as const, data: { total: 0, runs: [] } as T };
+    expect(args[3]).toContain('[.path, .mode + " " + .sha]');
     if (trees[sha]?.fail) return { ok: false as const, error: "HTTP 502", code: 1 };
     const tree = sha === T ? template : sha === HEAD ? head : base;
     return {
@@ -139,7 +142,7 @@ const exec: Exec = {
                 nodes: [
                   {
                     commit: {
-                      oid: HEAD,
+                      oid: pushed,
                       committedDate: "2026-12-10T11:00:00Z",
                       file: { object: { text: `${T}\n` } },
                     },
@@ -296,6 +299,14 @@ describe("exactly the template", () => {
     expect((await pull())?.exact?.differs).toEqual([]);
   });
 
+  test.each(["paths", "codeowners", "notice", "dependabot"] as const)(
+    "an expected change whose %s was not read proves nothing",
+    async (part) => {
+      delete required(facts.template.data?.syncs?.[REPO])[part];
+      expect((await pull())?.exact).toBeUndefined();
+    },
+  );
+
   test("an expected change that was not read whole proves nothing", async () => {
     required(facts.template.data?.syncs?.[REPO]).pathRead = "cut";
     expect((await pull())?.exact).toBeUndefined();
@@ -330,6 +341,13 @@ test("a proved pull request's trees are read once for its head and main", async 
   calls = [];
   expect((await pull())?.exact?.differs).toEqual([]);
   expect(calls.filter((path) => path.includes("/git/trees/"))).toEqual([]);
+});
+
+test("a head that moved during the read leaves the fork not read", async () => {
+  pushed = "a".repeat(40);
+  const page = await read();
+  expect(page.failing).toEqual({ [REPO]: LIVE_NOW.toISOString() });
+  expect(page.forks[REPO]).toBeUndefined();
 });
 
 test("each review's commit, login and time; threads past the page count as open; since when GitHub does not know", async () => {

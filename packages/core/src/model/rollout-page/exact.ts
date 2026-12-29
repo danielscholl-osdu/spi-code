@@ -32,8 +32,7 @@ export function differsFromTemplate({ base, head, template, synced, sync }: {
   sync: TemplateSyncEvidence;
 }): string[] | undefined {
   const { paths, codeowners, notice, dependabot } = sync;
-  if (sync.pathRead !== "complete" || !paths || codeowners === undefined || notice === undefined ||
-    dependabot === undefined) return undefined;
+  if (!paths || codeowners === undefined || notice === undefined || dependabot === undefined) return undefined;
   const all = paths.includes(".github/sync-config.json");
   const changed = (path: string) => all || paths.includes(path);
   const changedIn = (dir: string) => all || paths.some((path) => under(path, dir));
