@@ -121,6 +121,8 @@ export const CORE_LIB_REPO = "Azure/osdu-spi-core-lib-azure";
 export const AUTOMATION_APP = "osdu-spi-automation";
 export const GITLAB_HOST = "community.opengroup.org";
 export const DECLARATION_PATH = "ops/environments/shared.yaml";
+/** Services whose deploy takes far longer than the others: only one of them runs at a time. */
+export const SLOW_SERVICES: readonly string[] = Object.freeze(["storage", "indexer", "search"]);
 export const MARKER_PATH = ".github/.template-sync-commit";
 export const SYNC_TEMPLATE_WORKFLOW = "sync-template.yml";
 // Sync Upstream runs daily at 00:00 UTC on every fork; the sweep does not read its cron.

@@ -86,6 +86,8 @@ export function buildModel(
     dismissed?: readonly DismissEntry[];
     reads?: SweepReads;
     rolloutPhaseEvidence?: boolean;
+    /** Keep a rollout every fork has finished. */
+    rolloutKept?: boolean;
   } = {},
   context: CoreContext,
 ): Model {
@@ -267,6 +269,7 @@ export function buildModel(
     ...(facts.rolloutCampaign ? { campaign: facts.rolloutCampaign } : {}),
     details,
     detailRead: detailsRead(opts.reads?.details),
+    kept: opts.rolloutKept,
     phaseEvidence: opts.rolloutPhaseEvidence
       ? {
           autoMerge: (pr) => {

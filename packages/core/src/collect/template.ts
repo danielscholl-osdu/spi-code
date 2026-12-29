@@ -1032,6 +1032,15 @@ async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: strin
   return proofs;
 }
 
+/** The pull requests' proofs read again, over the reads the sweep keeps. */
+export async function readTemplateProofs(
+  gh: Gh, prs: readonly { repo: string; pr: PrFact }[], now: Date, stored: unknown,
+) {
+  const { state, reads, read } = templateReader(now, stored);
+  const proofs = await readProofs(gh, read, prs);
+  return { proofs, state, reads };
+}
+
 export async function readTemplateMergeProof(gh: Gh, repo: string, pr: PrFact, now: Date) {
   const { reads, read } = templateReader(now, {});
   const proofs = await readProofs(gh, read, [{ repo, pr }]);

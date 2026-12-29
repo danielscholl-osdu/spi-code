@@ -6,6 +6,7 @@ import { ModelCatalogSchema, ThreadMessageSchema } from "./threads.js";
 import { PROTOCOL_VERSION, WatchMessageSchema } from "./watch/messages.js";
 
 export * from "./cards.js";
+export * from "./rollout-page.js";
 export * from "./threads.js";
 export { timeUnit, type WhenOptions, when } from "./time.js";
 export * from "./watch/index.js";

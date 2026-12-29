@@ -6,7 +6,7 @@ import { z } from "zod";
 import { SYNC_TEMPLATE_WORKFLOW } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
-import type { ForkRuns, OutsidePr, RunFact, WaitingRun } from "../facts.js";
+import type { ForkRuns, OutsidePr, RolloutRun, RunFact, WaitingRun } from "../facts.js";
 import { runFact } from "../facts-schema.js";
 import { failureOf, type Gh } from "../forge.js";
 import { ONLY_PR } from "../service-runs.js";
@@ -198,6 +198,21 @@ export async function readPhaseRunDurations(gh: Gh, repo: string, step: "sync" |
     return run.status === "completed" && run.conclusion === "success" && duration > 0
       ? [duration] : [];
   });
+}
+
+/** One workflow's runs created since a time, newest first, with who started each. */
+export async function readRunsSince(gh: Gh, repo: string, workflow: string, since: string) {
+  const path = `repos/${repo}/actions/workflows/${workflow}/runs?created=%3E%3D${since}&per_page=100`;
+  const page = await gh.rest<{ total: number; runs: (RawRun & { by?: string | null })[] }>(
+    path, pageJq(`${RUN_FIELDS} + {run_started_at, by: .actor.login}`));
+  return {
+    cut: page.runs.length < page.total,
+    runs: page.runs.map((run): RolloutRun => ({
+      ...toRun(run),
+      ...(run.run_started_at ? { startedAt: run.run_started_at } : {}),
+      ...(run.by ? { by: run.by } : {}),
+    })),
+  };
 }
 
 export function readMainRuns(gh: Gh, repo: string) {

@@ -457,6 +457,7 @@ export function buildRollout(input: {
   detailRead?: (repo: string, id: number) => boolean;
   // Whether each fork's open PRs and their checks came whole from this sweep's own read.
   prsRead?: Record<string, boolean>;
+  kept?: boolean;
   phaseEvidence?: {
     autoMerge: (pr: PrFact) => boolean | undefined;
     // Whether the repository's read, which holds main's marker, succeeded, cut or not.
@@ -842,6 +843,7 @@ export function buildRollout(input: {
     t.steps.every((step) =>
       step.unread === 0 && step.templateOnly === step.changes.length);
   if (
+    !input.kept &&
     reaching.length === 0 &&
     cohort.length === 0 &&
     !recentDone &&

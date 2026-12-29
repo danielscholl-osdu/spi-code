@@ -203,7 +203,7 @@ function topFolders(files: readonly ChangedFile[]): string[] {
 const inSynced = (path: string, synced: NonNullable<TemplateFacts["synced"]>) =>
   consequenceOf(path, synced) !== null;
 
-function predicted(
+export function predicted(
   row: TemplateRow,
   facts: TemplateFacts,
   head: string | undefined,

@@ -8,17 +8,20 @@ import { readJob } from "../packages/core/src/collect/lifecycle.js";
 import { readMainRepair } from "../packages/core/src/collect/main-repair.js";
 import { emptyRadarState, readRadar } from "../packages/core/src/collect/radar.js";
 import { ReleaseReader } from "../packages/core/src/collect/releases.js";
+import { readRolloutPage } from "../packages/core/src/collect/rollout-page.js";
 import { readForkRuns, readRun } from "../packages/core/src/collect/runs.js";
 import { readTemplate } from "../packages/core/src/collect/template.js";
 import { readUpstream } from "../packages/core/src/collect/upstream.js";
 import { fleetOf } from "../packages/core/src/config.js";
 import { createContext } from "../packages/core/src/context.js";
+import type { ReadRecord } from "../packages/core/src/evidence/index.js";
 import type { Exec } from "../packages/core/src/exec/port.js";
 import { RecordingExec } from "../packages/core/src/exec/recording.js";
 import type { Facts } from "../packages/core/src/facts.js";
 import { factsSchema } from "../packages/core/src/facts-schema.js";
 import { BUDGET_KEY, Gh, Glab } from "../packages/core/src/forge.js";
 import { createSweeper } from "../packages/core/src/sweep/areas.js";
+import { emptyCache } from "../packages/core/src/sweep/cache.js";
 import { classify } from "./audit-exec-log.js";
 
 const CORE = join(import.meta.dirname, "..", "packages", "core", "src");
@@ -29,8 +32,18 @@ const FIXTURES = join(CORE, "..", "test", "fixtures");
 const repair = JSON.parse(readFileSync(join(FIXTURES, "file-main-repair.json"), "utf8"));
 // core's tests are a type-checking project of their own, which this one cannot import from by name.
 const LIVE: string = "../packages/core/test/live-template.js";
-const { capturedLiveFacts, liveCollectorExec, required } = (await import(LIVE)) as {
+const {
+  capturedLiveFacts,
+  githubEvidence,
+  liveCollectorExec,
+  required,
+  templateBase,
+  templateEvidence,
+} = (await import(LIVE)) as {
   capturedLiveFacts: () => Facts;
+  githubEvidence: (facts: Facts) => ReadRecord[];
+  templateBase: (facts: Facts) => { sha: string } | undefined;
+  templateEvidence: (facts: Facts) => ReadRecord[];
   liveCollectorExec: (facts: Facts) => Exec;
   required: <T>(value: T | undefined) => T;
 };
@@ -352,6 +365,70 @@ async function template() {
   await readTemplate(contextAt(NOW), new Gh(checked(answering)), repos);
 }
 
+/** What the rollout page reads beside the sweep, of a fork with an open template pull request. */
+async function rolloutPage() {
+  const facts = capturedLiveFacts();
+  const fork = required(facts.github.data?.repos[REPO]);
+  const head = sha("f");
+  const main = required(fork.head).sha;
+  const target = required(templateBase(facts)).sha;
+  const runs = { total: 1, runs: [run(1)] };
+  const pull = {
+    number: 4,
+    url: "u",
+    state: "OPEN",
+    updatedAt: NOW.toISOString(),
+    baseRefName: "main",
+    headRefName: "template-sync/a",
+    headRefOid: head,
+    changedFiles: 1,
+    additions: 1,
+    deletions: 0,
+    mergeStateStatus: "BLOCKED",
+    isDraft: false,
+    reviewThreads: { totalCount: 0, nodes: [] },
+    reviews: { nodes: [] },
+    commits: {
+      nodes: [{ commit: { oid: head, committedDate: AT, file: { object: { text: target } } } }],
+    },
+  };
+  const page = {
+    fork: { nameWithOwner: REPO, main: { target: { oid: main } }, pulls: { nodes: [pull] } },
+  };
+  const answering: Exec = {
+    runJSON: async <T>(_cmd: string, args: string[]) => ({
+      ok: true as const,
+      data: ((args[1] ?? "").includes("/git/trees/")
+        ? { truncated: false, blobs: [["a.txt", "100644 a"]] }
+        : runs) as T,
+    }),
+    runText: async () => ({
+      ok: true as const,
+      data: JSON.stringify({
+        data: {
+          ...page,
+          [BUDGET_KEY]: { cost: 1, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" },
+        },
+      }),
+      exitCode: 0,
+    }),
+  };
+  await readRolloutPage({
+    ctx: contextAt(NOW),
+    exec: checked(answering),
+    facts,
+    cache: emptyCache(),
+    reads: { github: githubEvidence(facts), template: templateEvidence(facts) },
+    clock: { now: () => NOW },
+    force: false,
+  });
+  expect(facts.rolloutPage?.failing).toBeUndefined();
+  expect(facts.rolloutPage?.forks[REPO]?.pulls[0]?.exact).toEqual({
+    base: main,
+    differs: [".github/.template-sync-commit"],
+  });
+}
+
 /** The proof that a later push repaired a red template merge, from the capture of one. */
 async function mainRepair() {
   const facts: Facts = capturedLiveFacts();
@@ -442,7 +519,7 @@ function sweptSites(): string[] {
 }
 
 test("every read core's sweep sends is on the allowlist", async () => {
-  await Promise.all([template(), mainRepair(), sweep()]);
+  await Promise.all([template(), rolloutPage(), mainRepair(), sweep()]);
 
   expect([...refused]).toEqual([]);
   expect(sweptSites().filter((site) => !sites.has(site))).toEqual([]);

@@ -210,6 +210,55 @@ export const runFact = z.object({
   }).optional(),
 });
 
+const rolloutPull = z.object({
+  number: z.number(),
+  url: z.string(),
+  state: z.string(),
+  base: z.string(),
+  branch: z.string(),
+  headSha: z.string(),
+  headAt: z.string().optional(),
+  marker: z.string().optional(),
+  closedAt: z.string().optional(),
+  mergedAt: z.string().optional(),
+  mergedBy: z.string().optional(),
+  mergeSha: z.string().optional(),
+  files: z.number(),
+  added: z.number(),
+  removed: z.number(),
+  mergeState: z.string(),
+  draft: z.boolean(),
+  decision: z.string().optional(),
+  unknownSince: z.string().optional(),
+  autoMerge: z.boolean(),
+  openThreads: z.number(),
+  reviews: z.array(z.object({
+    headSha: z.string(), state: z.string(), at: z.string(), by: z.string().optional(),
+  })),
+  exact: z.object({ base: z.string(), differs: strings }).optional(),
+});
+const rolloutRun = runFact.extend({ startedAt: z.string().optional(), by: z.string().optional() });
+const rolloutPageFacts = z.object({
+  target: z.string(),
+  templateMain: z.string().optional(),
+  tree: z.record(z.string(), z.string()).optional(),
+  forks: z.record(z.string(), z.object({
+    readAt: z.string(),
+    sync: z.array(rolloutRun),
+    validation: z.array(rolloutRun),
+    validationCut: z.literal(true).optional(),
+    pulls: z.array(rolloutPull),
+    main: z.string(),
+    marked: z.object({
+      sha: z.string(), at: z.string(), url: z.string(), by: z.string().optional(),
+    }).optional(),
+  })),
+  failing: z.record(z.string(), z.string()).optional(),
+  usual: z.record(z.string(), z.object({
+    at: z.string(), sync: z.number().optional(), checks: z.number().optional(), main: z.number().optional(),
+  })).optional(),
+});
+
 const outsidePr = z.object({
   number: z.number(),
   title: z.string(),
@@ -655,6 +704,7 @@ const schema = z.strictObject({
       ),
     })
     .optional(),
+  rolloutPage: rolloutPageFacts.optional(),
   sweep: z
     .object({ at: z.string(), ms: z.number(), calls: z.number(), errors: z.number() })
     .optional(),

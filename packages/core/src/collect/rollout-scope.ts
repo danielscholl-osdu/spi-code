@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ReadRecord } from "../evidence/index.js";
-import type { RolloutReadFork, ScheduledTemplateRunState } from "../facts.js";
+import type { Facts, RolloutReadFork, ScheduledTemplateRunState } from "../facts.js";
 import { failureOf, ForgeError, Gh, type GraphqlBudget } from "../forge.js";
 import { isTemplateProofCandidate } from "../model/template-proof.js";
 import { firesBetween, nextFire, toCrons } from "../model/schedule.js";
@@ -97,6 +97,33 @@ function retainedFailure(
     ? previous?.retainedFrom ?? (previous?.failure === undefined ? previous?.observedAt : undefined)
     : undefined;
   return { ...record, ...(retainedFrom ? { retainedFrom } : {}) };
+}
+
+export function keepRolloutFork(
+  facts: Facts, repo: string, read: Awaited<ReturnType<typeof readRolloutFork>>,
+): void {
+  const github = facts.github.data;
+  const previous = github?.repos[repo];
+  const lists = github?.lists?.[repo];
+  if (!github || !previous || !lists) return;
+  const { prsUnread: _oldPrsUnread, ...retained } = previous;
+  facts.github = {
+    ...facts.github,
+    data: {
+      ...github,
+      repos: {
+        ...github.repos,
+        [repo]: {
+          ...retained, ...read.repo,
+          issues: previous.issues ?? [], deployments: previous.deployments ?? [],
+        },
+      },
+      lists: {
+        ...github.lists,
+        [repo]: { ...lists, pullRequests: read.pullRequests, pastPrs: read.pastPrs },
+      },
+    },
+  };
 }
 
 /** Refresh only rollout-owned GitHub facts; failed evidence replaces rather than retains a row. */
@@ -194,33 +221,7 @@ export async function readRolloutScope(
       input.reads.github = replaceRead(input.reads.github, repoRecord);
     }
 
-    if (pullRead) {
-      const { prsUnread: _oldPrsUnread, ...retained } = previous;
-      const githubAtWrite = facts.github.data ?? github;
-      facts.github = {
-        ...facts.github,
-        data: {
-          ...githubAtWrite,
-          repos: {
-            ...githubAtWrite.repos,
-            [fork.repo]: {
-              ...retained,
-              ...pullRead.repo,
-              issues: previous?.issues ?? [],
-              deployments: previous?.deployments ?? [],
-            },
-          },
-          lists: {
-            ...githubAtWrite.lists,
-            [fork.repo]: {
-              ...previousLists,
-              pullRequests: pullRead.pullRequests,
-              pastPrs: pullRead.pastPrs,
-            },
-          },
-        },
-      };
-    }
+    if (pullRead) keepRolloutFork(facts, fork.repo, pullRead);
 
     const oldRuns = facts.runs.data?.[fork.repo];
     if (runRead.failures.length === 0 && runRead.sync && runRead.main) {

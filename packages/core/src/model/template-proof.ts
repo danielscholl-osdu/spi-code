@@ -118,7 +118,7 @@ function checkPasses(
     );
 }
 
-function assessed(
+export function assessed(
   row: TemplateRow,
   proof: TemplateProofFact | undefined,
   reads: { github?: readonly ReadRecord[]; template?: readonly ReadRecord[] },

@@ -1,0 +1,350 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { beforeEach, describe, expect, test } from "vitest";
+import { readRolloutPage } from "../../src/collect/rollout-page.js";
+import { fleetOf } from "../../src/config.js";
+import { createContext } from "../../src/context.js";
+import type { Exec } from "../../src/exec/port.js";
+import type { Facts } from "../../src/facts.js";
+import { factsSchema } from "../../src/facts-schema.js";
+import { BUDGET_KEY } from "../../src/forge.js";
+import { emptyCache } from "../../src/sweep/cache.js";
+import {
+  capturedLiveFacts,
+  githubEvidence,
+  LIVE_NOW,
+  landFix,
+  required,
+  templateEvidence,
+} from "../live-template.js";
+
+const REPO = "Azure/osdu-spi-file";
+const T = "e".repeat(40);
+const HEAD = "f".repeat(40);
+const MARKER = ".github/.template-sync-commit";
+const ACTION = ".github/actions/java-build/build-env.sh";
+const FLOW = ".github/workflows/dev-ci.yml";
+type Tree = Record<string, string>;
+
+const template: Tree = {
+  [ACTION]: "100755 action-new",
+  ".github/actions/setup-maven/action.yml": "100644 maven",
+  ".github/template-workflows/dev-ci.yml": "100644 flow-new",
+  ".github/workflows/dev-ci.yml": "100644 osdu-spi-own",
+  ".github/fork-resources/copilot-instructions.md": "100644 copilot-new",
+  "build/entry.sh": "100755 entry",
+  "docs/adr.md": "100644 adr",
+};
+const base: Tree = {
+  [MARKER]: "100644 old-marker",
+  [ACTION]: "100755 action-old",
+  ".github/actions/setup-maven/action.yml": "100644 maven",
+  ".github/actions/retired/action.yml": "100644 retired",
+  [FLOW]: "100644 flow-old",
+  ".github/copilot-instructions.md": "100644 copilot-old",
+  "build/entry.sh": "100755 entry",
+  "pom.xml": "100644 pom",
+};
+const exactHead = (): Tree => {
+  const { ".github/actions/retired/action.yml": _gone, ...kept } = base;
+  return {
+    ...kept,
+    [MARKER]: "100644 new-marker",
+    [ACTION]: "100755 action-new",
+    [FLOW]: "100644 flow-new",
+    ".github/copilot-instructions.md": "100644 copilot-new",
+  };
+};
+
+let facts: Facts;
+let head: Tree;
+let trees: Record<string, { truncated?: boolean; fail?: boolean }>;
+let mergeState: string;
+let calls: string[];
+let now: Date;
+
+beforeEach(() => {
+  facts = capturedLiveFacts();
+  landFix(facts, "2026-12-10T10:00:00Z", T);
+  now = LIVE_NOW;
+  head = exactHead();
+  trees = {};
+  mergeState = "BLOCKED";
+  calls = [];
+  const data = required(facts.template.data);
+  data.synced = {
+    dirs: [".github/actions", ".github/fork-resources", "build"],
+    files: [".github/template-workflows/dev-ci.yml", ".github/rulesets.json"],
+  };
+  Object.assign(required(data.syncs?.[REPO]), {
+    paths: [
+      ACTION,
+      ".github/template-workflows/dev-ci.yml",
+      ".github/fork-resources/copilot-instructions.md",
+      "docs/adr.md",
+    ],
+  });
+});
+
+const exec: Exec = {
+  async runJSON<T>(_cmd: string, args: string[]) {
+    const path = args[1] ?? "";
+    calls.push(path);
+    const sha = /\/git\/trees\/(\w+)/.exec(path)?.[1];
+    if (sha === undefined) return { ok: true as const, data: { total: 0, runs: [] } as T };
+    if (trees[sha]?.fail) return { ok: false as const, error: "HTTP 502", code: 1 };
+    const tree = sha === T ? template : sha === HEAD ? head : base;
+    return {
+      ok: true as const,
+      data: { truncated: trees[sha]?.truncated ?? false, blobs: Object.entries(tree) } as T,
+    };
+  },
+  async runText(_cmd: string, args: string[]) {
+    calls.push("graphql");
+    const repo = /name: "([^"]+)"/.exec(args.join(" "))?.[1];
+    const nodes =
+      `Azure/${repo}` === REPO
+        ? [
+            {
+              number: 4,
+              url: `https://github.com/${REPO}/pull/4`,
+              state: "OPEN",
+              updatedAt: now.toISOString(),
+              baseRefName: "main",
+              headRefName: "template-sync/a",
+              headRefOid: HEAD,
+              changedFiles: 5,
+              additions: 9,
+              deletions: 5,
+              mergeStateStatus: mergeState,
+              isDraft: false,
+              reviewDecision: "REVIEW_REQUIRED",
+              autoMergeRequest: null,
+              reviewThreads: {
+                totalCount: 102,
+                nodes: [{ isResolved: true }, { isResolved: false }],
+              },
+              reviews: {
+                nodes: [
+                  {
+                    state: "APPROVED",
+                    submittedAt: "2026-12-10T16:00:00Z",
+                    author: { login: "octocat" },
+                    commit: { oid: HEAD },
+                  },
+                ],
+              },
+              commits: {
+                nodes: [
+                  {
+                    commit: {
+                      oid: HEAD,
+                      committedDate: "2026-12-10T11:00:00Z",
+                      file: { object: { text: `${T}\n` } },
+                    },
+                  },
+                ],
+              },
+            },
+          ]
+        : [];
+    const main = required(facts.github.data?.repos[`Azure/${repo}`]?.head).sha;
+    return {
+      ok: true as const,
+      exitCode: 0,
+      data: JSON.stringify({
+        data: {
+          fork: {
+            nameWithOwner: `Azure/${repo}`,
+            main: { target: { oid: main } },
+            pulls: { nodes },
+          },
+          [BUDGET_KEY]: { cost: 1, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" },
+        },
+      }),
+    };
+  },
+};
+
+async function read() {
+  const ctx = createContext({
+    fleet: fleetOf([{ id: "file", repo: REPO, upstream: "osdu/file" }]),
+    clock: { now: () => now },
+  });
+  await readRolloutPage({
+    ctx,
+    exec,
+    facts,
+    cache: emptyCache(),
+    clock: ctx.clock,
+    force: false,
+    reads: { github: githubEvidence(facts), template: templateEvidence(facts) },
+  });
+  return required(facts.rolloutPage);
+}
+const pull = async () => (await read()).forks[REPO]?.pulls[0];
+
+describe("exactly the template", () => {
+  test("the whole change and nothing else, each file where Sync Template puts it", async () => {
+    expect((await pull())?.exact).toEqual({
+      base: facts.github.data?.repos[REPO]?.head?.sha,
+      differs: [],
+    });
+    expect(factsSchema.safeParse(facts).error).toBeUndefined();
+  });
+
+  test.each<[string, (tree: Tree) => void, string]>([
+    [
+      "a changed mode",
+      (tree) => {
+        tree[ACTION] = "100644 action-new";
+      },
+      ACTION,
+    ],
+    [
+      "changed content",
+      (tree) => {
+        tree[ACTION] = "100755 other";
+      },
+      ACTION,
+    ],
+    [
+      "an extra file",
+      (tree) => {
+        tree["src/Extra.java"] = "100644 extra";
+      },
+      "src/Extra.java",
+    ],
+    [
+      "another file changed",
+      (tree) => {
+        tree["pom.xml"] = "100644 pom2";
+      },
+      "pom.xml",
+    ],
+    [
+      "a file removed that the template kept",
+      (tree) => {
+        delete tree["pom.xml"];
+      },
+      "pom.xml",
+    ],
+    [
+      "a file the template dropped, still there",
+      (tree) => {
+        tree[".github/actions/retired/action.yml"] = "100644 retired";
+      },
+      ".github/actions/retired/action.yml",
+    ],
+    [
+      "a missing file",
+      (tree) => {
+        tree[ACTION] = base[ACTION] ?? "";
+      },
+      ACTION,
+    ],
+    [
+      "a moved workflow left as it was",
+      (tree) => {
+        tree[FLOW] = "100644 flow-old";
+      },
+      FLOW,
+    ],
+    [
+      "a moved workflow taken from the wrong path",
+      (tree) => {
+        tree[FLOW] = "100644 osdu-spi-own";
+      },
+      FLOW,
+    ],
+    [
+      "a workflow left at the path it moves from",
+      (tree) => {
+        tree[".github/template-workflows/dev-ci.yml"] = "100644 flow-new";
+      },
+      ".github/template-workflows/dev-ci.yml",
+    ],
+    [
+      "no marker",
+      (tree) => {
+        delete tree[MARKER];
+      },
+      MARKER,
+    ],
+  ])("Different: %s", async (_name, change, path) => {
+    change(head);
+    expect((await pull())?.exact?.differs).toEqual([path]);
+  });
+
+  test("a file rendered for this fork is not proved the template's", async () => {
+    Object.assign(required(facts.template.data?.syncs?.[REPO]), { codeowners: true });
+    head[".github/CODEOWNERS"] = "100644 planted";
+    expect((await pull())?.exact?.differs).toEqual([".github/CODEOWNERS"]);
+  });
+
+  test("a new sync-config takes everything it lists", async () => {
+    required(facts.template.data?.syncs?.[REPO]).paths = [".github/sync-config.json"];
+    head["build/entry.sh"] = "100644 entry";
+    expect((await pull())?.exact?.differs).toEqual(["build/entry.sh"]);
+  });
+
+  test("osdu-spi's tree not read proves nothing, and is asked again", async () => {
+    trees[T] = { fail: true };
+    expect((await pull())?.exact).toBeUndefined();
+    trees = {};
+    expect((await pull())?.exact?.differs).toEqual([]);
+  });
+
+  test("an expected change that was not read whole proves nothing", async () => {
+    required(facts.template.data?.syncs?.[REPO]).pathRead = "cut";
+    expect((await pull())?.exact).toBeUndefined();
+  });
+
+  test.each([
+    ["cut", { truncated: true }],
+    ["failed", { fail: true }],
+  ])(
+    "a fork's tree read %s leaves the fork not read, since when, and keeps its last row",
+    async (_name, reply) => {
+      await read();
+      const kept = facts.rolloutPage?.forks[REPO];
+      now = new Date(LIVE_NOW.getTime() + 60_000);
+      const row = required(kept?.pulls[0]);
+      delete row.exact;
+      trees[HEAD] = reply;
+      const page = await read();
+      expect(page.failing).toEqual({ [REPO]: now.toISOString() });
+      expect(page.forks[REPO]).toBe(kept);
+      const since = now.toISOString();
+      now = new Date(LIVE_NOW.getTime() + 120_000);
+      expect((await read()).failing).toEqual({ [REPO]: since });
+      trees = {};
+      expect((await read()).failing).toBeUndefined();
+    },
+  );
+});
+
+test("a proved pull request's trees are read once for its head and main", async () => {
+  await read();
+  calls = [];
+  expect((await pull())?.exact?.differs).toEqual([]);
+  expect(calls.filter((path) => path.includes("/git/trees/"))).toEqual([]);
+});
+
+test("each review's commit, login and time; threads past the page count as open; since when GitHub does not know", async () => {
+  mergeState = "UNKNOWN";
+  const first = await pull();
+  expect(first).toMatchObject({
+    openThreads: 101,
+    autoMerge: false,
+    unknownSince: LIVE_NOW.toISOString(),
+    marker: T,
+    decision: "REVIEW_REQUIRED",
+    reviews: [{ headSha: HEAD, state: "APPROVED", at: "2026-12-10T16:00:00Z", by: "octocat" }],
+  });
+  now = new Date(LIVE_NOW.getTime() + 60_000);
+  expect((await pull())?.unknownSince).toBe(LIVE_NOW.toISOString());
+  mergeState = "BLOCKED";
+  expect((await pull())?.unknownSince).toBeUndefined();
+});

@@ -49,6 +49,9 @@ export * from "./model/reason.js";
 export * from "./model/releases.js";
 export * from "./model/repos.js";
 export * from "./model/rollout.js";
+export {
+  mayPress, nextMoves, type RolloutHeld, rolloutPage, type RolloutSend, unsettledSends,
+} from "./model/rollout-page/index.js";
 export * from "./model/schedule.js";
 export * from "./model/stack.js";
 export * from "./model/template.js";

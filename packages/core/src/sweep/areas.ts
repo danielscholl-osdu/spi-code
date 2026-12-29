@@ -10,6 +10,7 @@ import { CLOSED_ISSUE_PAGE, GITHUB_LIST_SOURCE, githubListKey, historySince, rea
 import { jobsKey, settledJobReads, readFailedRun, readJob, readLifecycle, readRunJobs } from "../collect/lifecycle.js";
 import { readMainRepair } from "../collect/main-repair.js";
 import { readRadar } from "../collect/radar.js";
+import { readRolloutPage } from "../collect/rollout-page.js";
 import { ReleaseReader } from "../collect/releases.js";
 import { readApprovals, readForkRuns, readRun } from "../collect/runs.js";
 import { readSecurity } from "../collect/security.js";
@@ -523,7 +524,8 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       cache.budget.deferred = cache.budget.deferred.filter(({ area }) =>
         area === "releases" || areas.some(({ name }) => name === area));
     },
-    afterAreas: async ({ ctx, exec, facts, cache, reads, force, clock, progress }) => {
+    afterAreas: async (input) => {
+      const { ctx, exec, facts, cache, reads, force, clock, progress } = input;
       dropAsked(cache);
       // Kept even where the area failed: one list can be read in every repository that lost the other.
       if (securitySources) facts.securitySources = securitySources;
@@ -532,6 +534,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           facts.serviceRuns, cache.lifecycle.runJobs,
           [...ctx.fleet.forks.map(({ repo }) => repo), TEMPLATE_REPO]);
       }
+      if (!throttledReason()) await readRolloutPage(input, { budget: account });
       // A read that failed or was cut by failures is due again before its interval.
       const releasesDue = due(cache.releases.at, RELEASES_EVERY_MS, clock.now(), force) ||
         cache.releases.records.some((r) => r.failure) || isDeferred(cache, "releases");

@@ -206,6 +206,70 @@ export interface RolloutRead {
   forks: Record<string, RolloutReadFork>;
 }
 
+export interface RolloutRun extends RunFact {
+  /** When its newest attempt began. */
+  startedAt?: string;
+  /** The login that started it. */
+  by?: string;
+}
+
+/** One template-sync pull request updated since the rollout's commit landed, open or not. */
+export interface RolloutPull {
+  number: number;
+  url: string;
+  state: string;
+  base: string;
+  branch: string;
+  headSha: string;
+  headAt?: string;
+  marker?: string;
+  closedAt?: string;
+  mergedAt?: string;
+  mergedBy?: string;
+  mergeSha?: string;
+  files: number;
+  added: number;
+  removed: number;
+  mergeState: string;
+  draft: boolean;
+  decision?: string;
+  /** Since when every read found GitHub still working out whether it merges. */
+  unknownSince?: string;
+  autoMerge: boolean;
+  openThreads: number;
+  reviews: { headSha: string; state: string; at: string; by?: string }[];
+  /** Paths that keep it from being exactly the template, for this base and head; empty when it is. */
+  exact?: { base: string; differs: string[] };
+}
+
+export interface RolloutPageFork {
+  /** When the read began. */
+  readAt: string;
+  sync: RolloutRun[];
+  /** Validation runs since the commit landed: pull requests and main. */
+  validation: RolloutRun[];
+  /** Older Validation runs since the commit were not read. */
+  validationCut?: true;
+  pulls: RolloutPull[];
+  /** main's head, and the last commit there to change its template marker. */
+  main: string;
+  marked?: { sha: string; at: string; url: string; by?: string };
+}
+
+/** What the rollout page reads beside the sweep, for one osdu-spi commit. */
+export interface RolloutPageFacts {
+  target: string;
+  /** osdu-spi main's head when it was last read. */
+  templateMain?: string;
+  /** osdu-spi's blobs at the commit, as "mode sha" by path. */
+  tree?: Record<string, string>;
+  forks: Record<string, RolloutPageFork>;
+  /** Forks whose reads fail, and since when. */
+  failing?: Record<string, string>;
+  /** Median milliseconds of each step's last green runs. */
+  usual?: Record<string, { at: string; sync?: number; checks?: number; main?: number }>;
+}
+
 export interface RunFact {
   id: number;
   name: string;
@@ -715,6 +779,7 @@ export interface Facts {
   /** A retargeted campaign's start, kept after its stops clear until the merges made since it settle. */
   rolloutCampaign?: { from: string } | undefined;
   rolloutRead?: RolloutRead | undefined;
+  rolloutPage?: RolloutPageFacts | undefined;
   sweep?: { at: string; ms: number; calls: number; errors: number };
 }
 

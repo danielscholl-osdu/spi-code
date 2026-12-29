@@ -193,6 +193,10 @@ const GITLAB_PAGE = `per_page=${N}&page=${N}`;
 const RUN_FIELDS =
   "{id, name, path, event, status, conclusion, created_at, updated_at, head_branch, head_sha, display_title, html_url, run_attempt}";
 const RUNS_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS}]}`;
+const SINCE = "created=%3E%3D\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d+)?Z";
+const ROLLOUT_RUNS_JQ = `{total: .total_count, runs: [.workflow_runs[] | ${RUN_FIELDS} + {run_started_at, by: .actor.login}]}`;
+const ROLLOUT_TREE_JQ =
+  '{truncated: (.truncated // false), blobs: [.tree[] | select(.type != "tree") | [.path, .mode + " " + .sha]]}';
 const SERVICE_RUN_PAGE = `${REPO}actions/runs\\?per_page=60&created=%3E%3D\\d{4}-\\d\\d-\\d\\dT\\d\\d%3A\\d\\d%3A\\d\\dZ`;
 const SERVICE_RUN_JQ =
   "{total: .total_count, runs: [.workflow_runs[] | {id, workflowId: .workflow_id, name, path, branch: .head_branch, attempt: .run_attempt, status, conclusion, createdAt: .created_at, startedAt: .run_started_at, updatedAt: .updated_at, url: .html_url}]}";
@@ -238,6 +242,21 @@ function shape(
 
 /** The REST shapes, from packages/core/src/forge.ts and collect/**: path, exact jq, class. */
 export const REST_SHAPES: readonly RestShape[] = [
+  shape(
+    "rollout runs",
+    "gh",
+    "rest",
+    `${REPO}actions/workflows/(?:sync-template|validate)\\.yml/runs\\?${SINCE}&per_page=100`,
+    ROLLOUT_RUNS_JQ,
+  ),
+  shape(
+    "usual run times",
+    "gh",
+    "rest",
+    `${REPO}actions/workflows/(?:sync-template|validate)\\.yml/runs\\?status=success(?:&branch=main&event=push|&event=pull_request)?&per_page=${N}`,
+    RUNS_JQ,
+  ),
+  shape("rollout tree", "gh", "rest", `${REPO}git/trees/${SHA}\\?recursive=1`, ROLLOUT_TREE_JQ),
   shape(
     "runs",
     "gh",
@@ -646,6 +665,13 @@ export const GRAPHQL_BLOCKS: readonly BlockTemplate[] = [
     pattern: tpl`${"(?<key>r_fork\\d+)"} : repository ( owner : ${OWNER} name : ${REPO_NAME} ) { ... Base ... Fork }`,
   },
   {
+    id: "rollout page",
+    cmd: "gh",
+    class: "public-content",
+    spreads: ["RolloutPage"],
+    pattern: tpl`${"(?<key>fork)"} : repository ( owner : ${OWNER} name : ${REPO_NAME} ) { ... RolloutPage }`,
+  },
+  {
     id: "rollout fork",
     cmd: "gh",
     class: "public-content",
@@ -729,6 +755,7 @@ export const FRAGMENT_HASHES: Readonly<Record<string, readonly string[]>> = {
     "7e9be32536546dd43de851827f6041a4c3c6184591934481e552906e49f6068f",
     "63ac4ee097988ff3deb29c264527fc14c44a1d24e764cacc02dcbae48dce0709",
   ],
+  RolloutPage: ["de1cc5ea5feef934ec4158ec3b3423d757625a689007481f29242e0fa24bfa0e"],
   RolloutFork: [
     "b7956a0513433e29226ed575e99a4bdaa32a3db1e0a4c4d4b2b276d03e3249da",
     "28dd5f07ee432cfbc3336765e34ca8270d553cc42230dafbd5d1dbde84e1aac3",
