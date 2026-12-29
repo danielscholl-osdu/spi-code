@@ -26,9 +26,10 @@ const WORDS: Readonly<Record<string, { text: string; kind: Kind }>> = Object.fre
   "Update branch, then approve": { text: "Update branch", kind: "update" },
 });
 const quiet = (text: string): State => ({ text, tone: "quiet" });
-const started = ({ startedAt }: CheckFact) => Date.parse(startedAt ?? "");
+/** GitHub also dates a check that only waits in the queue. */
+const started = ({ status, startedAt }: CheckFact) => (status === "IN_PROGRESS" ? Date.parse(startedAt ?? "") : Number.NaN);
 
-/** The workflow whose check started first, and since when. */
+/** The workflow whose running check started first, and since when. */
 function runningNotes(pending: readonly CheckFact[]): ServicePart[] {
   const [first] = pending.filter((check) => Number.isFinite(started(check))).sort((a, b) => started(a) - started(b));
   const workflow = (first ?? pending[0])?.workflow;

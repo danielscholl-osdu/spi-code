@@ -99,6 +99,22 @@ test.each<[string, Partial<PrFact>, string]>([
     { ...APPROVED, checks: [pending({ status: "QUEUED", startedAt: undefined })] },
     "◐ Checks running (work) · Validation · queued",
   ],
+  [
+    "3 a queued check's date is no start",
+    { ...APPROVED, checks: [pending({ status: "QUEUED" })] },
+    "◐ Checks running (work) · Validation · queued",
+  ],
+  [
+    "3 a queued check's date is not the first start",
+    {
+      ...APPROVED,
+      checks: [
+        pending({ workflow: "Later", status: "QUEUED", startedAt: "2026-11-17T00:10:00Z" }),
+        pending(),
+      ],
+    },
+    RUNNING,
+  ],
   ["3 before 5", { ...APPROVED, mergeState: "BLOCKED", checks: [pending()] }, RUNNING],
   ["3 before 6", { ...APPROVED, checksCut: true, checks: [pending()] }, RUNNING],
   ["3 before 7", { reviewDecision: "APPROVED", checks: [pending()] }, RUNNING],

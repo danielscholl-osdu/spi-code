@@ -82,7 +82,7 @@ One gate for a fork's open pull request, on every tab. It is for a row that only
 | ✕ Failing | a check fails | the failed checks |
 | Draft, Merge conflicts, Update branch, Changes requested, Needs review, Needs reviewer | Today's gate says so | |
 | Open | GitHub gives no review decision | |
-| ◐ Checks running | approved, and a workflow's check has not finished | "Validation · 38m", the one that started first, or "Validation · queued" when none has started |
+| ◐ Checks running | approved, and a workflow's check has not finished | "Validation · 38m", the running one that started first, or "Validation · queued" when none is running yet |
 | Ready to merge | approved, the checks all read, GitHub's merge state is clean, and at least one workflow's check ran and all that ran passed | |
 | Approved | approved, and GitHub blocks the merge | "GitHub blocks the merge" |
 | Approved ⚠ | approved, and the checks were not all read | "checks not all read" |
