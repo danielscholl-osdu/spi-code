@@ -117,16 +117,18 @@ const PlainRowSchema = UpstreamRowSchema.omit({ detail: true, where: true, what:
   daily: z.literal(true).optional(),
   /** The fork's tabs that say more. */
   tabs: z.array(z.enum(["overview", "upstream", "pulls", "runs"])).optional(),
+  /** Status in words, where each count is one or none; absent, the counts are drawn. */
+  states: z.array(StateSchema).optional(),
   /** The attempt in flight, linked after the failed one. */
   retry: LinkSchema.optional(),
+  /** A workflow's newest run in flight, linked after the run its Status names. */
+  live: LinkSchema.optional(),
   /** A workflow's strip in place of What, oldest first, and its Status as bare words. */
   bars: z.array(BarSchema).optional(),
   result: z.string().optional(),
   running: PartSchema.optional(),
 });
 const RowSchema = PlainRowSchema.extend({
-  /** Overview's Status in words, where each count is one or none; absent, the counts are drawn. */
-  states: z.array(StateSchema).optional(),
   hover: HoverSchema.optional(),
   last: LastRunSchema.optional(),
   /** The rows it folds, each with its own route. */
@@ -233,6 +235,8 @@ export const ServiceViewSchema = z.strictObject({
   overview: z.strictObject({
     /** The line above the sections when nothing in them needs action. */
     calm: z.enum(["clear", "partial"]).optional(),
+    /** What the clear line says Backlog holds: "1 critical, 1 to review". */
+    backlog: z.string().optional(),
     sections: z.array(SectionSchema),
     /** Backlog; on a sweep saved before 0.20, Activity too. */
     after: z.array(TabSectionSchema).optional(),
