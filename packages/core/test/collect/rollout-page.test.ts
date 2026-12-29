@@ -62,6 +62,7 @@ let head: Tree;
 let trees: Record<string, { truncated?: boolean; fail?: boolean }>;
 let mergeState: string;
 let pushed: string;
+let listed: { total: number; ids: number[] };
 let calls: string[];
 let now: Date;
 
@@ -73,6 +74,7 @@ beforeEach(() => {
   trees = {};
   mergeState = "BLOCKED";
   pushed = HEAD;
+  listed = { total: 0, ids: [] };
   calls = [];
   const data = required(facts.template.data);
   data.synced = {
@@ -94,7 +96,25 @@ const exec: Exec = {
     const path = args[1] ?? "";
     calls.push(path);
     const sha = /\/git\/trees\/(\w+)/.exec(path)?.[1];
-    if (sha === undefined) return { ok: true as const, data: { total: 0, runs: [] } as T };
+    if (sha === undefined) {
+      const page = Number(/&page=(\d+)/.exec(path)?.[1] ?? 1);
+      const ids = path.includes("created=") ? listed.ids.slice((page - 1) * 100, page * 100) : [];
+      const runs = ids.map((id) => ({
+        id,
+        name: "Validation",
+        path: ".github/workflows/validate.yml",
+        event: "push",
+        status: "completed",
+        conclusion: "success",
+        created_at: now.toISOString(),
+        updated_at: now.toISOString(),
+        head_branch: "main",
+        head_sha: HEAD,
+        html_url: `https://github.com/${REPO}/actions/runs/${id}`,
+        run_attempt: 1,
+      }));
+      return { ok: true as const, data: { total: ids.length ? listed.total : 0, runs } as T };
+    }
     expect(args[3]).toContain('[.path, .mode + " " + .sha]');
     if (trees[sha]?.fail) return { ok: false as const, error: "HTTP 502", code: 1 };
     const tree = sha === T ? template : sha === HEAD ? head : base;
@@ -198,6 +218,13 @@ describe("exactly the template", () => {
   });
 
   test.each<[string, (tree: Tree) => void, string]>([
+    [
+      "a marker that is not a plain file",
+      (tree) => {
+        tree[MARKER] = "100755 new-marker";
+      },
+      MARKER,
+    ],
     [
       "a changed mode",
       (tree) => {
@@ -365,4 +392,65 @@ test("each review's commit, login and time; threads past the page count as open;
   expect((await pull())?.unknownSince).toBe(LIVE_NOW.toISOString());
   mergeState = "BLOCKED";
   expect((await pull())?.unknownSince).toBeUndefined();
+});
+
+describe("runs since the commit", () => {
+  const ids = (count: number) => Array.from({ length: count }, (_, i) => i + 1);
+
+  test("a list past one page is read whole", async () => {
+    listed = { total: 101, ids: ids(101) };
+    const row = (await read()).forks[REPO];
+    expect([row?.sync.length, row?.validation.length]).toEqual([101, 101]);
+  });
+
+  test("a list never read whole leaves the fork not read", async () => {
+    listed = { total: 900, ids: ids(900) };
+    const page = await read();
+    expect(page.failing).toEqual({ [REPO]: LIVE_NOW.toISOString() });
+    expect(page.forks[REPO]).toBeUndefined();
+  });
+});
+
+test("a Done fork is read again once the sweep shows a newer attempt or run on main, or one of its own still ran", async () => {
+  await read();
+  const page = required(facts.rolloutPage);
+  const row = required(page.forks[REPO]);
+  const fact = required(facts.github.data?.repos[REPO]);
+  const run = {
+    id: 7,
+    name: "Validation",
+    path: ".github/workflows/validate.yml",
+    event: "push",
+    status: "completed",
+    conclusion: "success",
+    createdAt: LIVE_NOW.toISOString(),
+    updatedAt: LIVE_NOW.toISOString(),
+    branch: "main",
+    sha: HEAD,
+    title: "run",
+    url: `https://github.com/${REPO}/actions/runs/7`,
+    attempt: 1,
+  };
+  const pulls = row.pulls.map((one) => ({
+    ...one,
+    state: "MERGED",
+    mergedAt: run.createdAt,
+    mergeSha: HEAD,
+  }));
+  const settled = { ...row, pulls, validation: [run] };
+  Object.assign(fact, { marker: T, prs: [] });
+  const swept = required(facts.runs.data?.[REPO]);
+  const reads = async (main: (typeof run)[], own = settled) => {
+    swept.main = main;
+    facts.rolloutPage = { ...page, forks: { [REPO]: own } };
+    calls = [];
+    await read();
+    return calls.length > 0;
+  };
+  expect(await reads([run])).toBe(false);
+  expect(await reads([{ ...run, attempt: 2, status: "in_progress" }])).toBe(true);
+  const later = new Date(LIVE_NOW.getTime() + 1000).toISOString();
+  expect(await reads([{ ...run, id: 8, createdAt: later }, run])).toBe(true);
+  const running = { ...run, id: 9, status: "in_progress" };
+  expect(await reads([run], { ...settled, validation: [run, running] })).toBe(true);
 });

@@ -248,8 +248,6 @@ export interface RolloutPageFork {
   sync: RolloutRun[];
   /** Validation runs since the commit landed: pull requests and main. */
   validation: RolloutRun[];
-  /** Older Validation runs since the commit were not read. */
-  validationCut?: true;
   pulls: RolloutPull[];
   /** main's head, and the last commit there to change its template marker. */
   main: string;

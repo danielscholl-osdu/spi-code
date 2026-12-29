@@ -201,18 +201,25 @@ export async function readPhaseRunDurations(gh: Gh, repo: string, step: "sync" |
 }
 
 /** One workflow's runs created since a time, newest first, with who started each. */
+/** Pages of 100 before a list since the commit counts as cut. */
+const RUN_PAGES = 5;
+
 export async function readRunsSince(gh: Gh, repo: string, workflow: string, since: string) {
   const path = `repos/${repo}/actions/workflows/${workflow}/runs?created=%3E%3D${since}&per_page=100`;
-  const page = await gh.rest<{ total: number; runs: (RawRun & { by?: string | null })[] }>(
-    path, pageJq(`${RUN_FIELDS} + {run_started_at, by: .actor.login}`));
-  return {
-    cut: page.runs.length < page.total,
-    runs: page.runs.map((run): RolloutRun => ({
+  const runs = new Map<number, RolloutRun>();
+  let total = 1;
+  for (let n = 1; n <= RUN_PAGES && runs.size < total; n++) {
+    const page = await gh.rest<{ total: number; runs: (RawRun & { by?: string | null })[] }>(
+      n === 1 ? path : `${path}&page=${n}`, pageJq(`${RUN_FIELDS} + {run_started_at, by: .actor.login}`));
+    total = page.total;
+    for (const run of page.runs) runs.set(run.id, {
       ...toRun(run),
       ...(run.run_started_at ? { startedAt: run.run_started_at } : {}),
       ...(run.by ? { by: run.by } : {}),
-    })),
-  };
+    });
+    if (page.runs.length === 0) break;
+  }
+  return { cut: runs.size < total, runs: [...runs.values()] };
 }
 
 export function readMainRuns(gh: Gh, repo: string) {

@@ -1020,6 +1020,25 @@ describe("the next move", () => {
 });
 
 describe("a press is held to what it was drawn from", () => {
+  test("a sync drawn from no run is refused once one has shown", () => {
+    const w = new World().done("legal");
+    const on = w.bar("file").press?.on;
+    expect(w.may("send", "file", on)).toEqual({ ok: true });
+    w.sync("file", 2, { conclusion: "failure" });
+    expect(w.may("send", "file", on)).toMatchObject({ ok: false });
+    expect(w.may("send", "file", w.bar("file").press?.on)).toEqual({ ok: true });
+  });
+
+  test("a sync sent again on a pull request is held to its newest run too", () => {
+    const w = new World().done("legal");
+    w.sync("file", 90);
+    w.pull("file", { mergeState: "DIRTY" });
+    const on = w.bar("file").press?.on;
+    expect(w.may("send", "file", on)).toEqual({ ok: true, head: on?.head, number: 904 });
+    w.sync("file", 2);
+    expect(w.may("send", "file", on)).toMatchObject({ ok: false });
+  });
+
   test("a pull request press answers with its number and head, and refuses another head", () => {
     const w = new World().done("legal").toApprove("file");
     const on = w.bar("file").press?.on;
@@ -1115,9 +1134,54 @@ describe("a send on disk", () => {
       1,
     ],
     [
-      "one for another commit goes",
+      "one for an older commit stays while it could still show",
+      (w) => {
+        w.sent("file", "send", 9, { target: HEAD });
+        w.row("file").readAt = w.ago(1);
+      },
+      1,
+    ],
+    [
+      "one for an older commit goes when its run shows, begun before this commit landed",
       (w) => {
         w.sent("file", "send", 5, { target: HEAD });
+        w.row("file").readAt = w.ago(1);
+        w.swept("file", "template", w.syncRun({}, 4));
+      },
+      0,
+    ],
+    [
+      "one for an older commit goes after 10 minutes",
+      (w) => {
+        w.sent("file", "send", 11, { target: HEAD });
+        w.row("file").readAt = w.ago(1);
+      },
+      0,
+    ],
+    [
+      "a refused one for an older commit goes",
+      (w) => {
+        w.sent("file", "send", 5, { target: HEAD, refused: "No" });
+        w.row("file").readAt = w.ago(1);
+      },
+      0,
+    ],
+    [
+      "a sync sent again stays while only the failure it was drawn from shows",
+      (w) => {
+        const run = w.sync("file", 5, { conclusion: "failure" }, 0);
+        w.sent("file", "send", 4.5, { run: { id: run.id, attempt: 1 } });
+        w.row("file").readAt = w.ago(1);
+      },
+      1,
+    ],
+    [
+      "a sync sent again goes when another run shows",
+      (w) => {
+        const run = w.sync("file", 5, { conclusion: "failure" }, 0);
+        w.sent("file", "send", 4.5, { run: { id: run.id, attempt: 1 } });
+        w.sync("file", 4, { status: "in_progress" });
+        w.row("file").readAt = w.ago(1);
       },
       0,
     ],
@@ -1215,5 +1279,254 @@ describe("the time bar and Activity", () => {
       service: "partition",
       press: { verb: "send", label: "Send partition" },
     });
+  });
+});
+
+describe("what is not proved holds", () => {
+  const approve = (w: World) =>
+    w.may("approve", "legal", { head: w.row("legal").pulls[0]?.headSha });
+
+  test("no approval or merge once osdu-spi has moved, though an approval waits for no lane", () => {
+    const w = new World().toApprove("legal").approved("file").done("schema");
+    delete w.facts.runs.data;
+    expect(approve(w).ok).toBe(true);
+    const moved = new World().toApprove("legal").approved("file").done("schema");
+    expect([approve(moved).ok, moved.may("merge", "file").ok]).toEqual([true, true]);
+    if (moved.facts.rolloutPage) moved.facts.rolloutPage.templateMain = HEAD;
+    expect([approve(moved).ok, moved.may("merge", "file").ok]).toEqual([false, false]);
+    expect(moved.page()).toMatchObject({ headline: { text: "Not read" } });
+    expect(moved.page().approve).toBeUndefined();
+    delete moved.facts.rolloutPage?.templateMain;
+    expect(approve(moved).ok).toBe(false);
+  });
+
+  test.each<[string, (w: World) => void]>([
+    [
+      "the page's main",
+      (w) => {
+        for (const s of ["legal", "file"] as const) Object.assign(w.row(s), { main: HEAD });
+      },
+    ],
+    [
+      "the sweep's main",
+      (w) => {
+        for (const s of ["legal", "file"] as const) w.fact(s).head = { sha: HEAD, at: w.ago(1) };
+      },
+    ],
+  ])("no approval or merge when %s moved between the reads", (_name, move) => {
+    const w = new World().toApprove("legal").approved("file").done("schema");
+    move(w);
+    expect([approve(w).ok, w.may("merge", "file").ok]).toEqual([false, false]);
+    expect(w.moves()).not.toContain("merge file");
+  });
+
+  test("a pull request from another repository is Blocked", () => {
+    const w = new World().toApprove("legal");
+    const pr = w.fact("legal").prs[0];
+    if (pr) pr.headRepo = "someone/osdu-spi-legal";
+    expect(w.bar("legal").state).toBe("blocked");
+  });
+
+  test("a fork whose last read failed keeps its bar, takes no press, and holds its place and its slow turn", () => {
+    const w = new World().done("legal").toApprove("storage").approved("indexer").auto();
+    expect(w.moves()).toContain("merge indexer");
+    if (w.facts.rolloutPage) w.facts.rolloutPage.failing = { [repoOf("storage")]: w.ago(1) };
+    expect(w.bar("storage")).toMatchObject({ state: "to-approve", press: { off: true } });
+    expect(w.may("approve", "storage").ok).toBe(false);
+    expect(w.moves()).not.toContain("merge indexer");
+    expect(w.may("merge", "indexer")).toEqual({ ok: false, why: "Merge after storage" });
+  });
+
+  test.each(["pathRead", "treeRead", "absent"] as const)(
+    "a fork with no run is Not read when what it would take is not: %s",
+    (part) => {
+      const w = new World().done("legal").auto();
+      const syncs = w.facts.template.data?.syncs;
+      const sync = syncs?.[repoOf("file")];
+      if (!syncs || !sync) throw new Error("sync");
+      if (part === "absent") delete syncs[repoOf("file")];
+      else sync[part] = "cut";
+      expect(w.bar("file").state).toBe("not-read");
+      expect(w.moves()).not.toContain("send file");
+      w.sync("file", 2, { status: "in_progress" });
+      expect(w.bar("file").state).toBe("checking");
+    },
+  );
+
+  test("Validation still running on a closed pull request, or on an unrelated one, holds the place and the turn", () => {
+    for (const run of [{}, { branch: "feature", sha: HEAD }]) {
+      const w = new World().done("legal").approved("indexer").auto();
+      const pull = w.pull("storage", { state: "CLOSED", closedAt: w.ago(3) });
+      expect(w.moves()).toContain("merge indexer");
+      w.row("storage").validation.unshift(
+        w.run(
+          {
+            event: "pull_request",
+            status: "in_progress",
+            branch: pull.branch,
+            sha: pull.headSha,
+            ...run,
+          },
+          5,
+        ),
+      );
+      expect(w.bar("storage").state).toBe("taken-out");
+      expect(w.moves()).not.toContain("merge indexer");
+    }
+  });
+
+  test("after the commit moved on: an unseen send keeps the turn", () => {
+    const w = new World().done("legal").approved("indexer").auto();
+    w.sent("storage", "send", 2, { target: HEAD });
+    w.row("storage").readAt = w.ago(1);
+    expect(w.bar("storage").state).toBe("checking");
+    expect(w.moves()).not.toContain("merge indexer");
+    expect(w.moves()).not.toContain("send storage");
+  });
+
+  test("after the commit moved on: a merge whose main CI has not shown keeps the turn until a later run ends", () => {
+    const w = new World().done("legal").approved("indexer").auto();
+    w.fact("storage").pastPrs = [
+      {
+        ...w.fact("legal").pastPrs?.[0],
+        mergedAt: w.ago(600),
+        updatedAt: w.ago(600),
+        mergeSha: HEAD,
+        templateCommit: "b".repeat(40),
+      } as never,
+    ];
+    w.swept("storage", "main", w.run({ sha: "c".repeat(40) }, 700));
+    expect(w.moves()).not.toContain("merge indexer");
+    w.swept("storage", "main", w.run({ sha: "d".repeat(40), status: "in_progress" }, 60));
+    expect(w.moves()).not.toContain("merge indexer");
+    w.swept("storage", "main", w.run({ sha: "d".repeat(40) }, 60));
+    const main = w.facts.runs.data?.[repoOf("storage")]?.main;
+    main?.splice(0, main.length, ...main.filter((run) => run.status === "completed"));
+    expect(w.moves()).toContain("merge indexer");
+  });
+
+  test("after the commit moved on: an older sync still running stops another", () => {
+    const w = new World().done("legal").auto();
+    w.swept("storage", "template", w.syncRun({ status: "in_progress" }, 500));
+    expect(w.bar("storage").state).toBe("checking");
+    expect(w.moves()).not.toContain("send storage");
+    expect(w.may("send", "storage").ok).toBe(false);
+    w.sync("file", 2, { status: "in_progress" });
+    delete w.facts.runs.data;
+    expect(w.bar("file").state).toBe("checking");
+  });
+
+  test.each([
+    ["running", { status: "in_progress", conclusion: undefined }, "merging"],
+    ["red", { conclusion: "failure" }, "failed"],
+  ] as const)(
+    "the newest attempt of a run wins, whichever read brought it: %s",
+    (_name, over, state) => {
+      const w = new World().done("legal", "storage").approved("indexer").auto();
+      const run = w.row("storage").validation[0];
+      if (!run) throw new Error("run");
+      expect([w.bar("storage").state, w.moves()[0]]).toEqual(["done", "merge indexer"]);
+      w.swept("storage", "main", { ...run, attempt: 2, ...over } as never);
+      expect(w.bar("storage").state).toBe(state);
+      run.attempt = 3;
+      expect(w.bar("storage").state).toBe("done");
+    },
+  );
+
+  test("two reds: an older commit's results do not count", () => {
+    const w = new World().done("legal").auto();
+    w.pull("file", { checks: "failed" });
+    w.pull("schema", { checks: "failed" });
+    w.pull("partition", {
+      marker: w.fact("entitlements").marker,
+      branch: "template-sync/20261201",
+      headSha: HEAD,
+      checks: "none",
+    });
+    w.row("partition").validation.unshift(
+      w.run({ event: "pull_request", branch: "template-sync/20261201", sha: HEAD }, 20),
+    );
+    expect(w.page().auto.stopped).toBe(true);
+  });
+
+  test("two reds: a run going when Auto was turned on, red, then run again, still counts", () => {
+    const w = new World().done("legal");
+    for (const s of ["file", "schema"] as const) w.pull(s, { checks: "failed" });
+    w.auto(50);
+    expect(w.page().auto.stopped).toBe(true);
+    Object.assign(w.row("schema").validation[0] ?? {}, {
+      status: "in_progress",
+      conclusion: undefined,
+      attempt: 2,
+      startedAt: w.ago(2),
+    });
+    expect(w.page().auto.stopped).toBe(true);
+  });
+
+  test("two reds: a failed sync run again still counts", () => {
+    const w = new World().done("legal").auto();
+    w.sync("file", 30, { conclusion: "failure" });
+    const run = w.sync("schema", 20, { conclusion: "failure" });
+    expect(w.page().auto.stopped).toBe(true);
+    Object.assign(run, {
+      status: "in_progress",
+      conclusion: undefined,
+      attempt: 2,
+      startedAt: w.ago(2),
+    });
+    expect(w.page().auto.stopped).toBe(true);
+  });
+
+  test.each<[string, Setup, boolean]>([
+    ["an open conversation", (w) => w.pull("storage", { openThreads: 1 }), true],
+    ["a conflict", (w) => w.pull("storage", { mergeState: "DIRTY" }), true],
+    ["another red check", (w) => w.pull("storage", { other: { conclusion: "FAILURE" } }), false],
+    [
+      "a conversation and a required check that never ran",
+      (w) => {
+        w.pull("storage", { openThreads: 1 });
+        const proof = w.facts.template.data?.proofs?.[`${repoOf("storage")}#905`];
+        if (proof?.checks) proof.checks.runs = [];
+      },
+      false,
+    ],
+  ])(
+    "search syncs after storage is Blocked for %s: only when its checks passed",
+    (_name, setup, sent) => {
+      const w = new World().done("legal", "indexer").auto();
+      setup(w);
+      expect(w.bar("storage").state).toBe("blocked");
+      expect(w.moves().includes("send search")).toBe(sent);
+    },
+  );
+
+  test.each<[string, Setup]>([
+    [
+      "nobody is Done, so the first merge goes alone",
+      (w) => {
+        w.approved("partition", "schema", "file");
+        for (const s of ["entitlements", "legal", "storage", "indexer", "search"] as const)
+          w.pull(s, { state: "CLOSED", closedAt: w.ago(90) });
+      },
+    ],
+    [
+      "another change holds a place",
+      (w) => {
+        w.done(...ALL.filter((s) => s !== "file")).approved("file");
+        w.row("legal").validation.unshift(
+          w.run({ event: "pull_request", status: "in_progress", branch: "feature", sha: HEAD }, 5),
+        );
+      },
+    ],
+  ])("Finish is a time after which, when %s", (_name, setup) => {
+    const w = new World().auto();
+    setup(w);
+    expect(w.page().time.kind).toBe("after");
+  });
+
+  test("Activity shows only pull requests for the commit", () => {
+    const w = new World();
+    w.pull("file", { marker: w.fact("legal").marker });
+    expect(w.page().activity).toEqual([]);
   });
 });

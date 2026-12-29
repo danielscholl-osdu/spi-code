@@ -66,7 +66,7 @@ export function differsFromTemplate({ base, head, template, synced, sync }: {
     ...(dependabot ? [DEPENDABOT] : []),
   ]);
   for (const path of new Set([MARKER_PATH, ...wanted.keys(), ...Object.keys(base), ...Object.keys(head)])) {
-    if (path === MARKER_PATH ? !head[path] : head[path] !== (wanted.has(path) ? wanted.get(path) : base[path]))
+    if (path === MARKER_PATH ? !head[path]?.startsWith("100644 ") : head[path] !== (wanted.has(path) ? wanted.get(path) : base[path]))
       differs.add(path);
   }
   return [...differs].sort();

@@ -12,7 +12,7 @@ import type { SweepReads } from "../../sweep/index.js";
 import { names, short, stamp } from "../../util.js";
 import { failedChecks, FAILED_CONCLUSIONS, pendingChecks } from "../checks.js";
 import {
-  after, clears, failedRun, isMain, MINUTE, type PageFork, project, type Projection, sendSettled, SHOWS_MS, type Step, usualOf,
+  after, clears, failedRun, isMain, MINUTE, type PageFork, project, type Projection, SHOWS_MS, type Step, unsettled, usualOf,
 } from "./forks.js";
 import { gate, type Move, plan, type Rules, rulesOf } from "./moves.js";
 
@@ -67,12 +67,12 @@ function headlineOf(p: Projection, rules: Rules, moves: readonly Move[], auto: b
   if (osdu && forks.length > 0 && forks.every((fork) => fork.state === "done" || fork.state === "taken-out")) return {
     text: done.length === forks.length ? "Done" : `${done.length} of ${forks.length} done`, icon: "done", tone: "success",
   };
-  if (!osdu || forks.every((fork) => fork.state === "done" || fork.state === "not-read"))
+  if (!osdu || rules.moved || forks.every((fork) => fork.state === "done" || fork.state === "not-read"))
     return { text: "Not read", icon: "reading", tone: "work" };
   const failed = at("failed");
   if (failed.length) return { text: one(failed, () => "failed", "failed"), icon: "failed", tone: "error", selected: failed.slice(0, 1) };
   if (rules.nightly) return { text: "Nightly sync", icon: "clock", tone: "work" };
-  const review = at("to-approve");
+  const review = approvable(p, rules);
   if (review.length) return { text: "Approve", icon: "approve", tone: "warning", selected: review };
   const need = forks.filter((fork) => ["stuck", "blocked", "different"].includes(fork.state) ||
     (fork.state === "not-read" && now.getTime() - Date.parse(fork.unreadSince ?? "") >= SHOWS_MS));
@@ -91,6 +91,9 @@ function headlineOf(p: Projection, rules: Rules, moves: readonly Move[], auto: b
     ? { text: "Merge", icon: "merge", tone: "accent" } : { text: "Send", icon: "send", tone: "accent" };
   return { text: "Waiting", icon: "clock", tone: "work" };
 }
+
+const approvable = (p: Projection, rules: Rules) =>
+  p.forks.filter((fork) => fork.state === "to-approve" && !gate(p, rules, fork, "approve"));
 
 const untouched = (forks: readonly PageFork[]) => forks.some((fork) => fork.state === "unsent") &&
   forks.every((fork) => !fork.row?.sync.length && !fork.passed && !fork.sent && !fork.pull);
@@ -129,7 +132,7 @@ function factsOf(p: Projection, rules: Rules, fork: PageFork, auto: boolean, now
     if (text) facts.push({ label, text, ...more });
   };
   const at = (iso: string | undefined) => stamp(iso, now, p.context);
-  const merged = [...row?.pulls ?? []].filter((other) => other.mergedAt).sort((a, b) =>
+  const merged = fork.pulls.filter((other) => other.mergedAt).sort((a, b) =>
     Date.parse(b.mergedAt ?? "") - Date.parse(a.mergedAt ?? ""))[0];
   const own = pull ?? (state === "done" || step === "main" || state === "taken-out" ? merged : undefined);
   add("Fork", fork.service);
@@ -237,6 +240,9 @@ function finishOf(p: Projection, rules: Rules, auto: boolean, now: Date): Rollou
     return { fork, checks, main: rest("main"), stage: merging ? 2 : checks ? 0 : 1, live: merging || checking, ends: 0 };
   });
   if (jobs.some((job) => !Number.isFinite(job.checks + job.main))) return start;
+  // The run below does not wait for the first fork alone, nor for work it did not start.
+  const alone = !forks.some((fork) => fork.state === "done") || !forks.some((fork) => fork.passed);
+  const others = [...rules.places, ...rules.turn].some((id) => !jobs.some(({ fork, live }) => live && fork.service === id));
   let clock = now.getTime();
   for (const job of jobs) if (job.live) job.ends = clock + (job.stage === 2 ? job.main : job.checks);
   const slow = (service: string) => SLOW_SERVICES.includes(service);
@@ -262,7 +268,8 @@ function finishOf(p: Projection, rules: Rules, auto: boolean, now: Date): Rollou
   }
   // The nightly sync would rebuild what is still open by then.
   if (rules.slot !== undefined && last > rules.slot - 30 * MINUTE) return start;
-  const person = !auto || left.some((fork) => PERSON.includes(fork.state));
+  const person = !auto || alone || others || !!rules.held || rules.unread || rules.moved ||
+    left.some((fork) => PERSON.includes(fork.state));
   return { ...start, finish: new Date(clock).toISOString(), kind: person ? "after" : "exact" };
 }
 
@@ -271,10 +278,10 @@ function activityOf(p: Projection): RolloutActivity[] {
   const events = p.forks.flatMap((fork): Event[] => {
     const { row, service } = fork;
     if (!row) return [];
-    const merges = row.pulls.filter((pull) => pull.mergedAt);
+    const merges = fork.pulls.filter((pull) => pull.mergedAt);
     const end = fork.state === "done" ? Math.max(...merges.map((pull) => Date.parse(pull.mergedAt ?? ""))) : Number.POSITIVE_INFINITY;
     const syncs = row.sync.filter((run) => Date.parse(run.createdAt) <= end);
-    const heads = new Set(row.pulls.map((pull) => pull.headSha));
+    const heads = new Set(fork.pulls.map((pull) => pull.headSha));
     const ready = [...heads].flatMap((head): Event[] => {
       const runs = row.validation.filter((run) => run.sha === head && !isMain(run));
       return runs.length && runs.every((run) => run.conclusion === "success")
@@ -287,7 +294,7 @@ function activityOf(p: Projection): RolloutActivity[] {
         at: run.createdAt, kind: "Sent", service, ...(run.event === "schedule" ? { by: "nightly" } : run.by ? { by: run.by } : {}),
       })),
       ...ready,
-      ...row.pulls.flatMap((pull) => pull.reviews.filter((review) => review.state === "APPROVED").map((review): Event => ({
+      ...fork.pulls.flatMap((pull) => pull.reviews.filter((review) => review.state === "APPROVED").map((review): Event => ({
         at: review.at, kind: "Approved", service, ...(review.by ? { by: review.by } : {}),
       }))),
       ...merges.map((pull): Event => ({ at: pull.mergedAt ?? "", kind: "Merged", service, ...(pull.mergedBy ? { by: pull.mergedBy } : {}) })),
@@ -312,7 +319,7 @@ export function rolloutPage(facts: Facts, reads: SweepReads, held: RolloutHeld, 
   if (!p.target) return undefined;
   const { sha } = p.target;
   const { selected = [], ...headline } = headlineOf(p, rules, moves, auto, now);
-  const review = rules.nightly ? [] : p.forks.filter((fork) => fork.state === "to-approve");
+  const review = approvable(p, rules);
   const next = auto ? undefined : moves[0];
   const nextPress = next && pressOf(p, rules, next.fork, false, headline.text);
   const readAt = p.forks.flatMap((fork) => fork.row?.readAt ?? []).sort()[0];
@@ -352,7 +359,9 @@ export function mayPress(
   const fork = p.forks.find(({ repo }) => repo === press.repo);
   if (!fork) return { ok: false, why: "This fork takes nothing from the commit" };
   if (fork.can?.verb !== press.verb) return { ok: false, why: `${fork.service} is ${WORDS[fork.state].toLowerCase()} now` };
-  if (press.on && !isDeepStrictEqual(press.on, fork.can.on ?? {}))
+  // Auto names no head for a merge and binds to the one answered here.
+  const bound = press.on ?? (press.verb === "merge" || press.verb === "approve" ? fork.can.on : undefined);
+  if (!isDeepStrictEqual(bound ?? {}, fork.can.on ?? {}))
     return { ok: false, why: `${fork.service} changed since the button was drawn` };
   const stop = gate(p, rules, fork, press.verb);
   if (stop) return { ok: false, why: `${VERBS[press.verb]} ${stop.text}` };
@@ -365,6 +374,6 @@ export function mayPress(
 }
 
 /** The lines on disk a new read settles; the host drops the rest. */
-export function unsettledSends(facts: Facts, _reads: SweepReads, held: RolloutHeld, _now: Date): RolloutSend[] {
-  return held.sends.filter((send) => !sendSettled(send, facts.rolloutPage));
+export function unsettledSends(facts: Facts, reads: SweepReads, held: RolloutHeld, now: Date): RolloutSend[] {
+  return unsettled(facts, reads, held, now);
 }

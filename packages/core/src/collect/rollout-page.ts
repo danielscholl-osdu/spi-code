@@ -142,11 +142,16 @@ async function readTree(gh: Gh, repo: string, sha: string): Promise<BlobTree> {
   return Object.fromEntries(tree.blobs);
 }
 
-/** A fork whose main and pull requests are as its last read found them after its merge passed has nothing new to read. */
+/** A fork whose main, its runs and its pull requests are as its last read found them after its merge passed has nothing new to read. */
 function settledRow(row: RolloutPageFork, facts: Facts, repo: string, target: EffectiveTemplateTarget) {
   const fact = facts.github.data?.repos[repo];
   const merged = row.pulls.find((pull) => pull.mergedAt && carriesTemplateTarget(target, pull.marker));
-  return !!merged && !!fact && !fact.prsUnread && row.main === fact.head?.sha &&
+  const ended = [...row.sync, ...row.validation].every((run) => run.status === "completed");
+  const same = facts.runs.data?.[repo]?.main.every((run) => {
+    const known = row.validation.find(({ id }) => id === run.id);
+    return known ? run.attempt <= known.attempt : Date.parse(run.createdAt) <= Date.parse(row.readAt);
+  });
+  return !!merged && ended && !!same && !!fact && !fact.prsUnread && row.main === fact.head?.sha &&
     carriesTemplateTarget(target, fact.marker) && !fact.prs.some(isTemplateProofCandidate) &&
     !row.pulls.some((pull) => pull.state === "OPEN") &&
     row.validation.some((run) => run.sha === merged.mergeSha && run.branch === "main" && run.conclusion === "success");
@@ -197,7 +202,7 @@ export async function readRolloutPage(
         readRunsSince(gh, repo, "validate.yml", target.at),
         repos ? readRolloutFork(gh, repo, now) : undefined,
       ]);
-      if (sync.cut) throw cut("GitHub holds more template syncs than one read");
+      if (sync.cut || validation.cut) throw cut("GitHub holds more runs than one read");
       if (pullRead) {
         const old = new Map(facts.github.data?.repos[repo]?.prs.map((pr) => [pr.number, pr]));
         keepRolloutFork(facts, repo, pullRead);
@@ -215,7 +220,6 @@ export async function readRolloutPage(
       }
       forks[repo] = {
         readAt: now.toISOString(), ...pulls, sync: sync.runs, validation: validation.runs,
-        ...(validation.cut ? { validationCut: true as const } : {}),
       };
       delete failing[repo];
     } catch {

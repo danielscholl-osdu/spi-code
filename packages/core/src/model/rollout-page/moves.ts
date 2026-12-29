@@ -8,7 +8,7 @@ import { firesBetween, nextFire, toCrons } from "../schedule.js";
 import { heldText } from "../stack.js";
 import { templateMergeRolloutReads } from "../template-merge.js";
 import { latestTemplateMerge } from "../verified.js";
-import { after, clears, failedRun, isMain, MINUTE, type PageFork, type Projection, SHOWS_MS, startOf } from "./forks.js";
+import { after, clears, failedRun, isMain, lately, MINUTE, type PageFork, type Projection, SHOWS_MS, startOf } from "./forks.js";
 import type { RolloutHeld } from "./index.js";
 
 const BEFORE_SLOT_MS = 30 * MINUTE;
@@ -20,6 +20,8 @@ export interface Rules {
   /** The next nightly sync, when every fork's schedule was read. */
   slot?: number;
   held?: string;
+  /** osdu-spi has moved on from the read the commit was found in. */
+  moved: boolean;
   /** Something every send needs is not read. */
   unread: boolean;
   cap: number;
@@ -47,26 +49,28 @@ function nightly(facts: Facts, context: CoreContext, now: number): { nightly: bo
   return { nightly: running, ...(next === undefined ? {} : { slot: next }) };
 }
 
-/** One result per change tested, by when its newest attempt began: true is a pass. */
-function results({ forks, page }: Projection, since: number): boolean[] {
-  const rows = forks.flatMap(({ repo }) => {
-    const row = page?.forks[repo];
+/** One result per change tested on the commit, by when its newest attempt began: true is a pass. */
+function results({ forks }: Projection, since: number): boolean[] {
+  const again = (run: RunFact) => run.status !== "completed" && run.attempt > 1;
+  const rows = forks.flatMap(({ row, pulls }) => {
     if (!row) return [];
-    const branches = new Set(row.pulls.filter((pull) => pull.base === "main").map((pull) => pull.branch));
-    const merges = new Set(row.pulls.map((pull) => pull.mergeSha));
-    const heads = new Set(row.pulls.map((pull) => pull.headSha));
-    const tested = row.validation.filter((run) => isMain(run) ? merges.has(run.sha) : branches.has(run.branch ?? ""));
+    const branches = new Set(pulls.map((pull) => pull.branch));
+    const merges = new Set(pulls.map((pull) => pull.mergeSha));
+    const heads = new Set(pulls.map((pull) => pull.headSha));
+    // An earlier head of the branch holds the commit once a sync has begun since it landed.
+    const began = Math.min(...row.sync.map((run) => Date.parse(run.createdAt)));
+    const tested = row.validation.filter((run) => isMain(run) ? merges.has(run.sha)
+      : heads.has(run.sha) || (branches.has(run.branch ?? "") && Date.parse(run.createdAt) >= began));
     const bySha = new Map<string, RunFact[]>();
     for (const run of tested) {
       // A run stopped because its pull request was rebuilt judged nothing.
       if (run.conclusion === "cancelled" && !isMain(run) && !heads.has(run.sha)) continue;
       bySha.set(run.sha, [...bySha.get(run.sha) ?? [], run]);
     }
-    return [...bySha.values(), ...row.sync.filter(failedRun).map((run) => [run])];
+    return [...bySha.values(), ...row.sync.filter((run) => failedRun(run) || again(run)).map((run) => [run])];
   });
   return rows.flatMap((runs) => {
-    const again = runs.find((run) => run.status !== "completed" && run.attempt > 1 && Date.parse(run.createdAt) > since);
-    const red = again ?? runs.find((run) => failedRun(run) && Date.parse(run.updatedAt) > since);
+    const red = runs.find(again) ?? runs.find((run) => failedRun(run) && Date.parse(run.updatedAt) > since);
     if (!red && (runs.some((run) => run.status !== "completed" || run.conclusion !== "success") ||
       runs.every((run) => Date.parse(run.updatedAt) <= since))) return [];
     return [{ at: Math.max(...runs.map((run) => Date.parse(startOf(run)))), pass: !red }];
@@ -77,21 +81,38 @@ export function rulesOf(p: Projection, held: RolloutHeld, now: Date): Rules {
   const { model, page, target, facts, reads, context } = p;
   const { lanes } = model;
   const idOf = (repo: string) => context.fleet.forks.find((fork) => fork.repo === repo)?.id ?? repo;
+  const borrows = new Map(model.rollout?.forks.map((fork) => [fork.repo, fork.borrow]));
+  /** The run of a pull request or merge proved not to deploy. */
+  const idle = (repo: string, sha: string | undefined) => {
+    if (!sha) return false;
+    const borrow = borrows.get(repo);
+    const fork = p.forks.find((other) => other.repo === repo);
+    return (fork?.pr?.headSha === sha && !!borrow?.proved.pr && !borrow.pr) ||
+      (borrow?.push?.sha === sha && !!borrow?.push?.proved.merge && !borrow.push.merge);
+  };
   const running = p.forks.filter((fork) => {
     if (fork.state === "not-read" || (fork.sent && fork.state !== "stuck")) return true;
     if (fork.state === "checking") return fork.step === "sync" || fork.borrow.pr || !fork.borrow.proved.pr;
     return fork.state === "merging" && !(fork.borrow.proved.merge && !fork.borrow.merge);
   }).map(({ service }) => service);
-  const past = context.fleet.forks.filter(({ repo }) => {
-    const merge = latestTemplateMerge(facts.github.data?.repos[repo]?.pastPrs);
-    const borrow = model.rollout?.forks.find((fork) => fork.repo === repo)?.borrow;
-    return !!merge?.mergedAt && now.getTime() - Date.parse(merge.mergedAt) < SHOWS_MS &&
-      !(borrow?.push?.sha === merge.mergeSha && borrow?.push?.proved.merge && !borrow.push.merge) &&
-      !facts.runs.data?.[repo]?.main.some((run) => run.sha === merge.mergeSha);
+  // A read that failed or is old says nothing of what runs there now.
+  const busy = context.fleet.forks.filter(({ repo }) => {
+    const row = page?.forks[repo];
+    return !row || !!page?.failing?.[repo] || !lately(row.readAt, now) ||
+      row.validation.some((run) => run.status !== "completed" && !idle(repo, run.sha));
   }).map(({ id }) => id);
+  /** Merges of any template commit whose main CI has not shown; a later one that finished says it will not. */
+  const unstarted = context.fleet.forks.flatMap(({ id, repo }) => {
+    const merge = latestTemplateMerge(facts.github.data?.repos[repo]?.pastPrs);
+    if (!merge?.mergedAt || idle(repo, merge.mergeSha)) return [];
+    const at = Date.parse(merge.mergedAt);
+    return facts.runs.data?.[repo]?.main.some((run) => run.sha === merge.mergeSha ||
+      (run.status === "completed" && Date.parse(run.createdAt) > at)) ? [] : [{ id, at }];
+  });
   const places = new Set([
     ...lanes.inflight.map(({ repo }) => idOf(repo)), ...(lanes.claims ?? []).map(({ repo }) => idOf(repo)),
-    ...(lanes.cut ?? []), ...running, ...past,
+    ...(lanes.cut ?? []), ...running, ...busy,
+    ...unstarted.filter(({ at }) => now.getTime() - at < SHOWS_MS).map(({ id }) => id),
   ]);
   const on = held.auto !== undefined && held.auto.target === target?.sha;
   const last = on ? results(p, Date.parse(held.auto?.since ?? "")).slice(-2) : [];
@@ -99,12 +120,12 @@ export function rulesOf(p: Projection, held: RolloutHeld, now: Date): Rules {
   return {
     ...nightly(facts, context, now.getTime()),
     ...(heldBy ? { held: heldBy } : {}),
+    moved: !page?.templateMain || page.templateMain !== facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha,
     unread: !page || !!lanes.unread || model.stack.deployable.state === "unknown" ||
-      (page.templateMain !== undefined && page.templateMain !== facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha) ||
       !templateMergeRolloutReads(facts, context, reads, now.getTime()).order,
     cap: lanes.cap ?? PLACES,
     places,
-    turn: new Set([...places, ...p.forks.filter((fork) => fork.unstarted).map(({ service }) => service)].filter(slow)),
+    turn: new Set([...places, ...unstarted.map(({ id }) => id)].filter(slow)),
     auto: { on, stopped: last.length === 2 && last.every((pass) => !pass) },
   };
 }
@@ -116,6 +137,7 @@ const wait = (code: Wait["code"], text: string): Wait => ({ code, text });
 /** What stops one press or move on a fork now, in the words the button ends with. */
 export function gate(p: Projection, rules: Rules, fork: PageFork, verb: "send" | "merge" | "rerun" | "approve", auto = false): Wait | undefined {
   if (rules.nightly) return wait("nightly", "after the nightly sync");
+  if (rules.moved || p.page?.failing?.[fork.repo]) return wait("read", "when GitHub is read");
   if (verb === "approve") return undefined;
   if (rules.unread) return wait("read", "when GitHub is read");
   if (verb !== "rerun") {

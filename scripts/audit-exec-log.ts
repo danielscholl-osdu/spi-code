@@ -246,7 +246,7 @@ export const REST_SHAPES: readonly RestShape[] = [
     "rollout runs",
     "gh",
     "rest",
-    `${REPO}actions/workflows/(?:sync-template|validate)\\.yml/runs\\?${SINCE}&per_page=100`,
+    `${REPO}actions/workflows/(?:sync-template|validate)\\.yml/runs\\?${SINCE}&per_page=100(?:&page=[2-5])?`,
     ROLLOUT_RUNS_JQ,
   ),
   shape(

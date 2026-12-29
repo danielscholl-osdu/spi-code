@@ -177,8 +177,13 @@ export class World {
       ...over,
     };
   }
-  sync(service: Service, minutes: number, over: Partial<RolloutRun> = {}, took = 1): RolloutRun {
-    const run = this.run(
+  /** A run only the sweep's own lists hold. */
+  swept(service: Service, list: "main" | "template", run: RolloutRun): void {
+    const runs = required(this.facts.runs.data?.[repoOf(service)]);
+    runs[list] = [run, ...runs[list]];
+  }
+  syncRun(over: Partial<RolloutRun>, minutes: number, took = 1): RolloutRun {
+    return this.run(
       {
         name: "Sync Template",
         path: ".github/workflows/sync-template.yml",
@@ -188,6 +193,9 @@ export class World {
       minutes,
       took,
     );
+  }
+  sync(service: Service, minutes: number, over: Partial<RolloutRun> = {}, took = 1): RolloutRun {
+    const run = this.syncRun(over, minutes, took);
     this.row(service).sync.unshift(run);
     return run;
   }
@@ -262,6 +270,7 @@ export class World {
         updatedAt: this.ago(30),
         draft: pull.draft,
         head: pull.branch,
+        headRepo: repo,
         base: "main",
         headSha,
         state: "OPEN",

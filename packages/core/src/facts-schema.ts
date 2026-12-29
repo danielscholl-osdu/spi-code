@@ -246,7 +246,6 @@ const rolloutPageFacts = z.object({
     readAt: z.string(),
     sync: z.array(rolloutRun),
     validation: z.array(rolloutRun),
-    validationCut: z.literal(true).optional(),
     pulls: z.array(rolloutPull),
     main: z.string(),
     marked: z.object({

@@ -16,7 +16,6 @@ import { forkFacts } from "../phase-plan.js";
 import type { RolloutFork, RolloutModel } from "../rollout.js";
 import { carriesTemplateTarget, type EffectiveTemplateTarget, templatePosition, type TemplateRow } from "../template.js";
 import { assessed, isTemplateProofCandidate, templateProofKey } from "../template-proof.js";
-import { latestTemplateMerge } from "../verified.js";
 import type { RolloutHeld, RolloutSend } from "./index.js";
 
 export const MINUTE = 60_000;
@@ -40,6 +39,8 @@ export interface Judged {
   /** When the step now running began, or the thing waited for was due from. */
   since?: string;
   sent?: RolloutSend;
+  /** Every check that applies has passed on the commit, here or on main. */
+  passed?: boolean;
 }
 
 export interface PageFork extends Judged {
@@ -47,13 +48,12 @@ export interface PageFork extends Judged {
   repo: string;
   fact?: RepoFact;
   row?: RolloutPageFork;
+  /** Its pull requests for the commit, and the open one. */
+  pulls: RolloutPull[];
   pull?: RolloutPull;
   pr?: PrFact;
   borrow: ForkBorrow;
-  /** Checks have passed on the commit, here or on main. */
   passed: boolean;
-  /** A merge GitHub shows with no main CI yet. */
-  unstarted: boolean;
   settledAt?: string;
   slow: boolean;
   /** The forks in trouble it comes after. */
@@ -78,11 +78,23 @@ const time = (at: string | undefined) => Date.parse(at ?? "");
 const newest = <T extends { createdAt: string }>(runs: readonly T[]): T | undefined =>
   [...runs].sort((a, b) => time(b.createdAt) - time(a.createdAt))[0];
 export const startOf = (run: RolloutRun) => run.startedAt ?? run.createdAt;
-const lately = (at: string | undefined, now: Date) => {
+export const lately = (at: string | undefined, now: Date) => {
   const age = now.getTime() - time(at);
   return age >= -SKEW_MS && age <= READ_MS;
 };
 export const isMain = (run: RunFact) => run.event === "push" && run.branch === "main";
+
+/** Both lists newest first; of one run, its newest attempt, and the end of an attempt over its middle. */
+function merged(a: readonly RolloutRun[], b: readonly RolloutRun[]): RolloutRun[] {
+  const runs = new Map<number, RolloutRun>();
+  const ended = (run: RolloutRun) => Number(run.status === "completed");
+  for (const run of [...a, ...b]) {
+    const had = runs.get(run.id);
+    if (!had || (run.attempt - had.attempt || ended(run) - ended(had) || time(run.updatedAt) - time(had.updatedAt)) > 0)
+      runs.set(run.id, run);
+  }
+  return [...runs.values()].sort((x, y) => time(y.createdAt) - time(x.createdAt));
+}
 
 /** The same facts judged by the page's own rule: a read counts until it is 12 minutes old, whatever failed since. */
 function asRead(facts: Facts, reads: SweepReads, now: Date): { facts: Facts; reads: SweepReads } {
@@ -102,10 +114,14 @@ function asRead(facts: Facts, reads: SweepReads, now: Date): { facts: Facts; rea
   };
   const page = facts.rolloutPage;
   const runs = area("runs");
-  const rows = Object.entries(page?.forks ?? {}).filter(([, row]) => lately(row.readAt, now));
-  const newestFirst = (fresh: readonly RunFact[], held: readonly RunFact[]) =>
-    [...new Map([...held, ...fresh].map((run) => [run.id, run])).values()]
-      .sort((a, b) => time(b.createdAt) - time(a.createdAt));
+  const pageForks = Object.fromEntries(Object.entries(page?.forks ?? {}).map(([repo, row]) => {
+    const swept = runs.data?.[repo];
+    // The row's lists begin at the commit, so of the sweep's runs it takes those it holds or that came after it.
+    const known = (own: readonly RolloutRun[], other: readonly RunFact[] = []) => merged(own, other.filter((run) =>
+      own.some(({ id }) => id === run.id) || time(run.createdAt) > time(row.readAt)));
+    return [repo, { ...row, sync: known(row.sync, swept?.template), validation: known(row.validation, swept?.main) }];
+  }));
+  const rows = Object.entries(pageForks).filter(([, row]) => lately(row.readAt, now));
   return {
     facts: {
       ...facts,
@@ -126,10 +142,11 @@ function asRead(facts: Facts, reads: SweepReads, now: Date): { facts: Facts; rea
         const held = runs.data?.[repo];
         return held ? [[repo, {
           ...held,
-          template: newestFirst(row.sync, held.template),
-          main: newestFirst(row.validation.filter(isMain), held.main),
+          template: merged(row.sync, held.template),
+          main: merged(row.validation.filter(isMain), held.main),
         }]] : [];
       })) } } : runs,
+      ...(page ? { rolloutPage: { ...page, forks: pageForks } } : {}),
       rolloutRead: {
         at, templateMain: facts.rolloutRead?.templateMain ?? null,
         forks: Object.fromEntries(rows.map(([repo]) => [repo, {
@@ -144,20 +161,28 @@ function asRead(facts: Facts, reads: SweepReads, now: Date): { facts: Facts; rea
 }
 
 /** Whether a read begun after the send shows what it did, or that the fork has moved on from it. */
-export function sendSettled(send: RolloutSend, page: RolloutPageFacts | undefined): boolean {
-  if (page && page.target !== send.target) return true;
+function sendSettled(send: RolloutSend, facts: Facts, now: Date): boolean {
+  const page = facts.rolloutPage;
   const row = page?.forks[send.repo];
   const at = time(send.at);
   if (!row || time(row.readAt) <= at) return false;
-  const since = (runs: readonly RunFact[]) => runs.some((run) => time(run.createdAt) >= at - SKEW_MS);
-  if (send.verb === "send") return since(row.sync);
-  const pull = row.pulls.find(({ headSha }) => headSha === send.head);
-  if (send.verb === "merge") return pull?.state !== "OPEN";
-  const run = [...row.sync, ...row.validation].find(({ id }) => id === send.run?.id);
-  return (!!run && run.attempt > (send.run?.attempt ?? 0)) ||
-    (send.head !== undefined && pull?.state !== "OPEN") ||
-    (run ? since((row.sync.includes(run) ? row.sync : row.validation).filter((other) =>
-      other.id !== run.id && other.branch === run.branch)) : false);
+  // One for an older commit is this commit's business only while it could still show.
+  if (page.target !== send.target && (send.refused !== undefined || now.getTime() - at >= SHOWS_MS)) return true;
+  if (send.verb === "merge") return row.pulls.find(({ headSha }) => headSha === send.head)?.state !== "OPEN";
+  const swept = facts.runs.data?.[send.repo];
+  const syncs = merged(row.sync, swept?.template ?? []);
+  const runs = send.verb === "send" ? syncs : [...syncs, ...merged(row.validation, swept?.main ?? [])];
+  const bound = runs.find(({ id }) => id === send.run?.id);
+  if (bound && bound.attempt > (send.run?.attempt ?? 0)) return true;
+  const other = (run: RunFact) => run.id !== send.run?.id && time(run.createdAt) >= at - SKEW_MS;
+  if (send.verb === "send") return syncs.some(other);
+  return (send.head !== undefined && row.pulls.find(({ headSha }) => headSha === send.head)?.state !== "OPEN") ||
+    (!!bound && runs.some((run) => run.path === bound.path && run.branch === bound.branch && other(run)));
+}
+
+export function unsettled(given: Facts, records: SweepReads, held: RolloutHeld, now: Date): RolloutSend[] {
+  const { facts } = asRead(given, records, now);
+  return held.sends.filter((send) => !sendSettled(send, facts, now));
 }
 
 type Core = ReturnType<typeof forkFacts>;
@@ -166,9 +191,9 @@ type Core = ReturnType<typeof forkFacts>;
 function judge(input: {
   f: Core; repo: string; fact: RepoFact | undefined; row: RolloutPageFork | undefined;
   pull: RolloutPull | undefined; pr: PrFact | undefined; template: TemplateRow | undefined;
-  effective: EffectiveTemplateTarget; facts: Facts; reads: SweepReads; now: Date;
+  member: boolean; effective: EffectiveTemplateTarget; facts: Facts; reads: SweepReads; now: Date;
 }): Judged {
-  const { f, repo, fact, row, pull, pr, template, effective, facts, reads, now } = input;
+  const { f, repo, fact, row, pull, pr, template, member, effective, facts, reads, now } = input;
   const unread = (why: string): Judged => ({ state: "not-read", why });
   const old = (at: string | undefined) => now.getTime() - time(at) >= SHOWS_MS;
   if (!row || !fact) return unread("GitHub");
@@ -219,12 +244,14 @@ function judge(input: {
   }
 
   const sync = newest(row.sync);
-  const syncing = row.sync.find((run) => run.status !== "completed");
+  // One begun before the commit landed still stops another.
+  const syncing = [...row.sync, ...facts.runs.data?.[repo]?.template ?? []].find((run) => run.status !== "completed");
+  const synced = sync && { run: { id: sync.id, attempt: sync.attempt } };
   if (row.pulls.some((p) => p.state === "OPEN" && p.base === "main" && templatePosition(effective, p.marker) === undefined))
     return unread("Pull request's template");
   if (pull) {
     const open = { label: "Open PR ↗", url: pull.url };
-    const again = { verb: "send" as const, again: true as const, on: { head: pull.headSha } };
+    const again = { verb: "send" as const, again: true as const, on: { head: pull.headSha, ...synced } };
     if (syncing) return { state: "checking", step: "sync", run: syncing, since: startOf(syncing) };
     if (!pr || pr.headSha !== pull.headSha || pr.checksCut) return unread("Checks");
     const runs = row.validation.filter((run) => run.sha === pull.headSha && !isMain(run));
@@ -242,7 +269,11 @@ function judge(input: {
     };
 
     const proof = facts.template.data?.proofs?.[templateProofKey(repo, pull.number)];
-    const blocked = (why: string, press: Partial<Judged> = { link: open }): Judged => ({ state: "blocked", why, ...press });
+    const proved = template && proof?.headSha === pull.headSha ? assessed({ ...template, pr }, proof, reads, false) : undefined;
+    const other = failedChecks(pr)[0];
+    const passed = !other && runs.some((run) => run.conclusion === "success") && !!proved &&
+      !["rules not read", "checks not read", "checks not green"].some((gate) => proved.gates.includes(gate));
+    const blocked = (why: string, press: Partial<Judged> = { link: open }): Judged => ({ state: "blocked", why, passed, ...press });
     const approval = pull.reviews.some((review) => review.state === "APPROVED" && review.headSha === pull.headSha);
     const approved = approval && pull.decision === "APPROVED";
     if (pull.mergeState === "DIRTY") return blocked("Conflict", { can: again });
@@ -253,26 +284,28 @@ function judge(input: {
     if (pull.decision === "CHANGES_REQUESTED") return blocked("Changes requested");
     if (pull.openThreads > 0) return blocked("Open conversation");
     if (pull.autoMerge) return blocked("Auto-merge is on");
-    const other = failedChecks(pr)[0];
     if (other) return blocked(other.name);
     if (pull.mergeState === "UNKNOWN" && old(pull.unknownSince)) return blocked("GitHub cannot say if it merges");
-    if (!template || !proof || proof.headSha !== pull.headSha) return unread("Pull request proof");
-    const { gates, reasons } = assessed({ ...template, pr }, proof, reads, false);
+    if (pr.headRepo?.toLowerCase() !== repo.toLowerCase()) return blocked("Not from this fork");
+    if (row.main !== fact.head?.sha) return unread("main");
+    if (!proved) return unread("Pull request proof");
+    const { gates, reasons } = proved;
     if (gates.some((gate) => gate === "not read" || gate === "rules not read" || gate === "checks not read"))
       return unread("Pull request proof");
     const itself = gates.find((gate) => gate !== "stale" && gate !== "review not read" && gate !== "auto-merge on");
     if (itself) return blocked(sentence(reasons[itself] ?? itself));
     if (approval && !approved) return blocked("Needs a code owner");
     if (approved && pull.mergeState === "BLOCKED") return blocked("GitHub still blocks it");
-    if (approved) return { state: "approved", can: { verb: "merge", on: { head: pull.headSha } } };
+    if (approved) return { state: "approved", passed, can: { verb: "merge", on: { head: pull.headSha } } };
     if (!pull.exact || pull.exact.base !== row.main) return unread("Changed files");
-    if (pull.exact.differs.length > 0) return { state: "different", link: open };
-    return { state: "to-approve", can: { verb: "approve", on: { head: pull.headSha } } };
+    if (pull.exact.differs.length > 0) return { state: "different", passed, link: open };
+    return { state: "to-approve", passed, can: { verb: "approve", on: { head: pull.headSha } } };
   }
 
   if (syncing) return { state: "checking", step: "sync", run: syncing, since: startOf(syncing) };
+  if (!member) return unread("What it takes");
   if (!sync) return { state: "unsent", can: { verb: "send" } };
-  const again = { verb: "send" as const, again: true as const, on: { run: { id: sync.id, attempt: sync.attempt } } };
+  const again = { verb: "send" as const, again: true as const, on: { ...synced } };
   if (failedRun(sync)) return { state: "failed", step: "sync", run: sync, can: again };
   return old(sync.updatedAt)
     ? { state: "stuck", step: "sync", why: "Pull request", since: sync.updatedAt, can: again }
@@ -294,13 +327,13 @@ function withSend(own: Judged, send: RolloutSend | undefined, row: RolloutPageFo
   };
 }
 
-/** Whether a fork takes the commit at all, proved by what it holds when only the forecast is out of date. */
+/** Whether a fork takes the commit at all, proved by what it holds or by the files it would take. */
 function membership(f: Core, model: Model, facts: Facts, reads: SweepReads, fact: RepoFact | undefined, row: RolloutPageFork | undefined, carried: boolean) {
   if (f.member !== "not-read") return f.member;
-  if (carried || row?.sync.some((run) => run.event !== "schedule") || f.prediction !== "stale" || !facts.template.data) return "in";
+  if (carried || row?.sync.some((run) => run.event !== "schedule")) return "in";
   const line = model.template.rows.find(({ repo }) => repo === f.fork.repo);
-  const files = line && predicted(line, facts.template.data, model.template.head?.sha, fact?.head?.sha, reads.template);
-  return files?.length === 0 ? "out" : "in";
+  const files = line && facts.template.data && predicted(line, facts.template.data, model.template.head?.sha, fact?.head?.sha, reads.template);
+  return !files ? "not-read" : files.length ? "in" : "out";
 }
 
 function inOrder(forks: PageFork[], context: CoreContext): PageFork[] {
@@ -347,33 +380,31 @@ export function project(given: Facts, records: SweepReads, held: RolloutHeld, no
     const fact = facts.github.data?.repos[repo];
     const row = page?.forks[repo];
     const on = (p: RolloutPull) => carriesTemplateTarget(effective, p.marker);
-    const pull = row?.pulls.filter((p) => p.state === "OPEN" && p.base === "main" && on(p)).sort((a, b) => b.number - a.number)[0];
-    if (membership(f, model, facts, reads, fact, row, row?.pulls.some(on) ?? false) === "out") return [];
+    const pulls = row?.pulls.filter((p) => p.base === "main" && on(p)) ?? [];
+    const pull = pulls.filter((p) => p.state === "OPEN").sort((a, b) => b.number - a.number)[0];
+    const member = membership(f, model, facts, reads, fact, row, pulls.length > 0);
+    if (member === "out") return [];
     // On main since before the rollout reached it: nothing was sent here.
     if (f.on && f.historyRead && !f.campaign) return [];
     const found = fact?.prs.find((pr) => pr.number === pull?.number && isTemplateProofCandidate(pr));
     const pr = found && { ...found, checks: found.checks.filter((check) => !noiseRule(found, check)) };
     const own = judge({
-      f, repo, fact, row, pull, pr, effective, facts, reads, now,
+      f, repo, fact, row, pull, pr, member: member === "in", effective, facts, reads, now,
       template: model.template.rows.find((line) => line.repo === repo),
     });
-    const send = held.sends.filter((s) => s.repo === repo && s.target === target.sha && !sendSettled(s, page))
+    const send = held.sends.filter((s) => s.repo === repo && !sendSettled(s, facts, now))
       .sort((a, b) => time(b.at) - time(a.at))[0];
     const shown = withSend(own, send, row, now);
     const usual = usualOf(page, { repo, borrow: fork.borrow }, shown.step);
     const elapsed = now.getTime() - time(shown.since);
     const slow = (shown.state === "checking" || shown.state === "merging") && !!shown.run && !!usual &&
       elapsed > 2 * usual && elapsed >= SLOW_MS;
-    const passed = f.on || ["to-approve", "different", "approved"].includes(own.state) ||
-      (own.state === "blocked" && !!row?.validation.some((run) => run.sha === pull?.headSha && run.conclusion === "success"));
-    const latest = latestTemplateMerge(f.data?.past);
-    const main = facts.runs.data?.[repo]?.main ?? [];
+    const passed = own.state !== "not-read" && (f.on || !!own.passed);
     return [{
-      ...shown, service, repo, borrow: fork.borrow, passed, slow, waitsFor: [],
+      ...shown, service, repo, pulls, borrow: fork.borrow, passed, slow, waitsFor: [],
       ...(fact ? { fact } : {}), ...(row ? { row } : {}), ...(pull ? { pull } : {}), ...(pr ? { pr } : {}),
       ...(slow && shown.run ? { link: { label: "Open run ↗", url: shown.run.url } } : {}),
       ...(f.settlement?.state === "settled" ? { settledAt: f.settlement.at } : {}),
-      unstarted: f.on && f.settlement?.state !== "settled" && !!latest?.mergeSha && !main.some((run) => run.sha === latest.mergeSha),
       ...(shown.state === "not-read" ? { unreadSince: page?.failing?.[repo] ??
         (row && !lately(row.readAt, now) ? row.readAt : row ? pull?.headAt ?? target.at : undefined) } : {}),
     }];
