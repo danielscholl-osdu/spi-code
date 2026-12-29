@@ -1702,6 +1702,42 @@
                 "objects": ["https://github.com/Azure/osdu-spi-partition/pull/218"]
               }
             ]
+          },
+          {
+            "id": "issue:Azure/osdu-spi-stack",
+            "kind": "issue",
+            "headline": "Issues",
+            "count": 2,
+            "forkCount": 0,
+            "age": "13d",
+            "repository": "Azure/osdu-spi-stack",
+            "home": "environment",
+            "detail": "spi build fails on Dockerfiles with FROM --platform: ACR dependency scan rejects it · Service groups on top of core",
+            "forks": [
+              {
+                "fork": "osdu-spi-stack",
+                "count": 2,
+                "group": "program",
+                "objects": [
+                  {
+                    "id": "https://github.com/Azure/osdu-spi-stack/issues/463",
+                    "url": "https://github.com/Azure/osdu-spi-stack/issues/463",
+                    "label": "Issue #463",
+                    "age": "18h",
+                    "count": 1,
+                    "what": "spi build fails on Dockerfiles with FROM --platform: ACR dependency scan rejects it"
+                  },
+                  {
+                    "id": "https://github.com/Azure/osdu-spi-stack/issues/409",
+                    "url": "https://github.com/Azure/osdu-spi-stack/issues/409",
+                    "label": "Issue #409",
+                    "age": "13d",
+                    "count": 1,
+                    "what": "Service groups on top of core"
+                  }
+                ]
+              }
+            ]
           }
         ],
         "notRead": {

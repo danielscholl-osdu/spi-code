@@ -633,13 +633,9 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         const next = `${row} .env-next`;
         add(`${pointer}/next/text`, lane.next.text, place, next, { contains: true });
         add(`${pointer}/next/version`, lane.next.version, place, next, { contains: true });
-        add(`${pointer}/next/pr/number`, String(lane.next.pr.number), place, next, {
-          contains: true,
-        });
-        add(`${pointer}/next/pr/url`, lane.next.pr.url, place, `${next} a`, { attribute: "href" });
       }
       if (!lane.next && lane.pending && !range.day && first(`pending:${pointer}`))
-        add(`${pointer}/pending`, lane.pending, place, `${row} .env-pending`);
+        add(`${pointer}/pending`, lane.pending, place, `${row} .env-next`);
       lane.missed?.forEach((slot, index) => {
         if (!within(range, slot, slot, to) || !first(`missed:${pointer}:${slot}`)) return;
         add(`${pointer}/missed/${index}`, slot, place, `${row} [data-missed=${quote(slot)}]`, {
@@ -653,16 +649,10 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
         const event = `${pointer}/events/${index}`;
         const bar = `button[data-event=${quote(`${lane.id}:${e.id}`)}]`;
         if (e.byHand) add(`${event}/byHand`, "true", place, bar, { attribute: "data-by-hand" });
-        if (range.week)
+        // A hold's length is drawn only where it covers nothing; its name always holds it.
+        if (range.week || activityHold)
           add(`${event}/label`, e.label, place, bar, { attribute: "aria-label", contains: true });
-        else
-          add(
-            `${event}/label`,
-            eventText(e),
-            place,
-            `${bar} ${activityHold ? ".env-hold-label" : ".env-event-label"}`,
-            { contains: !!activityHold },
-          );
+        else add(`${event}/label`, eventText(e), place, `${bar} .env-event-label`);
         const state = activityHold ? "held" : stateWord(words, e.state);
         if (state)
           add(`${event}/state`, state, place, bar, {
@@ -2196,6 +2186,11 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     ],
     reason:
       "spicode-ab2m: Stack's title line, Up and Last reset replace the facts line and each lane's last run; an empty lane draws only its label, the 7-day view one Borrows row, and the Activity row no summary or overlap and estimated marks",
+    pending: true,
+  },
+  "environment-next-pr": {
+    patterns: ["number", "url"].map((leaf) => `/briefing/environment/lanes/#/next/pr/${leaf}`),
+    reason: "The table's own row draws the pull request the next version waits on",
     pending: true,
   },
   "environment-old-borrow-kinds": {

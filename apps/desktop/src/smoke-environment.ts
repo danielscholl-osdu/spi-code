@@ -24,7 +24,7 @@ export const ENVIRONMENT_YESTERDAY =
 export const ENVIRONMENT_BACK = ".environment .env-back";
 export const ENVIRONMENT_REPOSITORY = ".today .place-tab-actions .env-repository-name";
 export const ENVIRONMENT_VERSION = ".today .place-tab-actions .env-version";
-export const ENVIRONMENT_NEXT = '.environment [data-lane="upgrade"] .env-next a';
+export const ENVIRONMENT_NEXT = '.environment [data-lane="upgrade"] .env-lane-label .env-next';
 const STACK_REPO = "Azure/osdu-spi-stack";
 const STACK_ROWS = [`release:${STACK_REPO}`, `dependabot:${STACK_REPO}`];
 export const ENVIRONMENT_HEAD = `(() => {
@@ -37,11 +37,10 @@ export const ENVIRONMENT_HEAD = `(() => {
     JSON.stringify(rows) === ${JSON.stringify(JSON.stringify(STACK_ROWS))} &&
     !document.querySelector(".environment :is(details, .place-folded, .repository-facts-line, .scope-threads)");
 })()`;
-/** At 24 hours and 7 days the Upgrade lane names the next version and the release PR it waits on. */
+/** At 24 hours and 7 days the Upgrade lane names the next version. */
 export const ENVIRONMENT_UPGRADE_NEXT = `(() => {
   const next = document.querySelector(${JSON.stringify(ENVIRONMENT_NEXT)});
-  return next?.offsetWidth > 0 && next.textContent.includes("v2.2.0 waits on PR #529") &&
-    next.getAttribute("href") === "https://github.com/${STACK_REPO}/pull/529";
+  return next?.offsetWidth > 0 && next.textContent === "v2.2.0 next";
 })()`;
 
 /** Every day heading and fork pill ends at or before the now line. */
@@ -54,13 +53,13 @@ export const ENVIRONMENT_INSIDE_NOW = `(() => {
 
 const UPGRADE = '.environment [data-lane="upgrade"]';
 
-/** The opened day before today draws Upgrade's runs only: no last run, next pill or pending words. */
+/** The opened day before today draws Upgrade's runs only: no last run and no next version. */
 export function environmentYesterdayUpgrade(source: ViewSnapshot): string {
   const upgrade = source.briefing.environment.lanes.find(({ id }) => id === "upgrade");
   if (!upgrade?.next) throw new Error("The Environment smoke scene needs Upgrade's next release");
   return `(() => {
   const lane = document.querySelector(${JSON.stringify(UPGRADE)});
-  const extra = lane?.querySelector(".env-last, .env-next, .env-pending");
+  const extra = lane?.querySelector(".env-last, .env-next");
   return (!!lane && !extra) || (extra?.textContent ?? "no Upgrade lane");
 })()`;
 }
@@ -218,7 +217,7 @@ function stackLanes(env: ViewSnapshot["briefing"]["environment"]) {
   upgrade.next = {
     version: "2.2.0",
     pr: { number: 529, url: `https://github.com/${STACK_REPO}/pull/529` },
-    text: "v2.2.0 waits on PR #529",
+    text: "v2.2.0 next",
   };
   const smoke = env.lanes.find(({ id }) => id === "smoke");
   if (!smoke) return;

@@ -25,7 +25,6 @@ import {
 import { treeServices } from "../../app/queue.js";
 import { SectionEvidence } from "../../components/evidence/SectionEvidence.js";
 import { Icon } from "../../components/icons/Icon.js";
-import { LinkPill } from "../../components/kit/LinkPill.js";
 import { Place, type PlaceProps } from "../../components/place/Place.js";
 import { Popover } from "../../components/popover/Popover.js";
 import { RepositoryMenu, RepositoryMenuLine } from "../../components/repository/RepositoryMenu.js";
@@ -482,6 +481,14 @@ export default function Environment({
                 <div className="env-lane-label" data-pointer={pointer}>
                   {lane.label}
                   {lane.cadence && <small className="env-cadence">{lane.cadence}</small>}
+                  {!range.day && (lane.next || lane.pending) && (
+                    <small
+                      className="env-cadence env-next"
+                      data-pointer={`${pointer}/${lane.next ? "next" : "pending"}`}
+                    >
+                      {lane.next?.text ?? lane.pending}
+                    </small>
+                  )}
                 </div>
                 <div className="env-track" style={{ height: tiers * TIER_PX + 10 }}>
                   {missedIn(lane, range, now.getTime()).map((at) => {
@@ -546,19 +553,6 @@ export default function Environment({
                       </button>
                     );
                   })}
-                  {lane.next && !range.day && (
-                    <span className="env-next" data-pointer={`${pointer}/next`}>
-                      <LinkPill
-                        link={{ kind: "pr", label: lane.next.text, url: lane.next.pr.url }}
-                        label={lane.next.text}
-                      />
-                    </span>
-                  )}
-                  {!lane.next && lane.pending && !range.day && (
-                    <span className="env-next env-pending" data-pointer={`${pointer}/pending`}>
-                      {lane.pending}
-                    </span>
-                  )}
                 </div>
               </div>
             );

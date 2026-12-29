@@ -196,7 +196,7 @@ export function BorrowRows({
                     style={{
                       left: `min(${fixed(start)}%, calc(100% - 8px))`,
                       width: `${fixed(end - start)}%`,
-                      top: tier * 16 + 7,
+                      top: tier * 16 + 12,
                     }}
                     {...opener(borrow.id)}
                   />

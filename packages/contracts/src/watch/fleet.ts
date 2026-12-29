@@ -20,10 +20,13 @@ export const ProgramPrGateSchema = z.strictObject({
     "no-reviewer",
     "review-required",
     "approved",
+    "open",
     "partial",
     "unread",
   ]),
   text: z.string().optional(),
+  /** What holds it, in grey under the word. */
+  detail: z.string().optional(),
 });
 export type ProgramPrGate = z.infer<typeof ProgramPrGateSchema>;
 

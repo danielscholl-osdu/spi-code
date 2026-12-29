@@ -124,7 +124,7 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
     expect(optional.filter((entry) => used.includes(entry))).toEqual([]);
   });
 
-  it("draws the Upgrade lane's next version and the release PR it waits on where core pairs them", async () => {
+  it("draws the Upgrade lane's next version where core pairs it", async () => {
     const body = fixture();
     const upgrade = body.briefing.environment.lanes.findIndex(({ id }) => id === "upgrade");
     const lane = body.briefing.environment.lanes[upgrade];
@@ -132,13 +132,11 @@ describe("every Briefing and Releases field the 6 Nov sweep carries", () => {
     lane.next = {
       version: "2.2.0",
       pr: { number: 529, url: "https://github.com/Azure/osdu-spi-stack/pull/529" },
-      text: "v2.2.0 waits on PR #529",
+      text: "v2.2.0 next",
     };
     const next = `/briefing/environment/lanes/${upgrade}/next/`;
     const own = reachCases(body).filter(({ pointer }) => pointer.startsWith(next));
     expect(own.map(({ pointer }) => pointer.slice(next.length)).sort()).toEqual([
-      "pr/number",
-      "pr/url",
       "text",
       "version",
     ]);

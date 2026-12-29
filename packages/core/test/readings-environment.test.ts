@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { environmentOwnOpen } from "../src/brief/environment.js";
+import { environmentOwnEmpty } from "../src/brief/environment.js";
 import { buildBriefing, type FocusItem } from "../src/brief/index.js";
 import { GITHUB_LIST_SOURCE, githubListKey } from "../src/collect/github-read.js";
 import { builtInFleet, fleetOf } from "../src/config.js";
@@ -241,7 +241,6 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
         evidence ? { facts: proved, reads } : undefined,
       );
     expect(briefingOf().environment.ownEmpty).toBe(true);
-    expect(briefingOf().environment).not.toHaveProperty("ownIssues");
     expect(briefingOf(false).environment).not.toHaveProperty("ownEmpty");
 
     const issue: IssueFact = {
@@ -255,10 +254,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       comments: 0,
     };
     Object.assign(provedRepo(), { issues: [issue], openIssues: 1 });
-    expect(briefingOf().environment).toMatchObject({ ownIssues: 1 });
     expect(briefingOf().environment).not.toHaveProperty("ownEmpty");
-    provedRepo().openIssues = 2;
-    expect(briefingOf().environment).not.toHaveProperty("ownIssues");
     Object.assign(provedRepo(), { issues: [], openIssues: 0 });
 
     for (const change of [
@@ -356,11 +352,11 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
     };
     const reads = structuredClone(recorded1116);
 
-    expect(environmentOwnOpen(empty, proved, reads, stack)).toBe(0);
+    expect(environmentOwnEmpty(empty, proved, reads, stack)).toBe(true);
     const member = recordedModel.queue.items[0];
     if (!member) throw new Error("The recorded 16 Nov sweep has queue membership");
     expect(
-      environmentOwnOpen(
+      environmentOwnEmpty(
         {
           ...empty,
           queue: { ...empty.queue, items: [{ ...member, scope: "Environment" }] },
@@ -369,11 +365,11 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
         reads,
         stack,
       ),
-    ).toBeUndefined();
+    ).toBe(false);
 
     const failedArea = structuredClone(proved);
     failedArea.security.error = "GitHub did not read security work";
-    expect(environmentOwnOpen(empty, failedArea, reads, stack)).toBeUndefined();
+    expect(environmentOwnEmpty(empty, failedArea, reads, stack)).toBe(false);
 
     const staleSecurity = structuredClone(proved);
     const staleReads = structuredClone(reads);
@@ -383,7 +379,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       ...read,
       observedAt: securityAt,
     }));
-    expect(environmentOwnOpen(empty, staleSecurity, staleReads, stack)).toBeUndefined();
+    expect(environmentOwnEmpty(empty, staleSecurity, staleReads, stack)).toBe(false);
 
     for (const extra of [
       { failure: "GitHub did not read lifecycle work" },
@@ -395,7 +391,7 @@ describe("Environment reading on the recorded 6 Nov sweep", () => {
       spoiled.lifecycle = spoiled.lifecycle?.map((read, index) =>
         index === 0 ? { ...read, ...extra } : read,
       );
-      expect(environmentOwnOpen(empty, proved, spoiled, stack)).toBeUndefined();
+      expect(environmentOwnEmpty(empty, proved, spoiled, stack)).toBe(false);
     }
   });
 

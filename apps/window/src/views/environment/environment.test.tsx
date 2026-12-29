@@ -70,6 +70,15 @@ it("sorts without mutation, clips open events and bounds overlapping tiers at si
   expect(unsorted).toEqual([late, early]);
 });
 
+it("flips a label the track beside the lane names has no room for", () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  const release = { ...first, label: "v2.6.1", state: "ok" as const };
+  const placed = [900, 920].map((ms) =>
+    place([{ ...release, start: at(ms), end: at(ms) }], 0, 1000),
+  );
+  expect(placed.map(([event]) => event?.flip)).toEqual([false, true]);
+});
+
 it("reuses cleared tiers and reserves space for a flipped label", () => {
   const events = [10, 11, 50, 95].map((at, id) => ({
     ...first,
@@ -189,7 +198,7 @@ it("keeps timeline affordances; an empty lane draws only its label, Upgrade its 
   try {
     await act(async () => root.render(<Today store={store} tab="stack" />));
     expect(container.querySelector('[data-lane="refresh"]')?.textContent).toBe("Refresh");
-    expect(container.querySelector('[data-lane="upgrade"] .env-pending')?.textContent).toBe(
+    expect(container.querySelector('[data-lane="upgrade"] .env-next')?.textContent).toBe(
       "no release waiting",
     );
   } finally {

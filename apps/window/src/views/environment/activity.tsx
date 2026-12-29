@@ -6,7 +6,7 @@ import type { ComponentProps } from "react";
 import type { OpenSelection } from "../../app/navigation.js";
 import { borrowInRange } from "./borrows.js";
 import { missedIn, within } from "./range.js";
-import { eventWhen, fixed, LABEL_PX, pctOf, span, TRACK_MIN_PX } from "./timeline.js";
+import { eventWhen, fixed, pctOf, span, TRACK_PX } from "./timeline.js";
 
 export const IDLE_LABEL_SHARE = 1 / 8;
 
@@ -72,6 +72,51 @@ export function activityView(env: Environment, from: number, to: number) {
   return { label: activity.label, words, place: env.words, segments, holds, legend };
 }
 
+/** What a small label draws at the track's narrowest: about 6 px a character and its padding. */
+const drawnWidth = (text: string) => ((text.length * 6 + 8) / TRACK_PX) * 100;
+
+/** Where each hold's length goes: in its band or beside it, and nowhere when it would cover another label. */
+export function holdLabels(
+  view: Pick<ActivityView, "segments" | "holds" | "words">,
+  { from, to, week }: { from: number; to: number; week?: boolean | undefined },
+): Map<string, "inside" | "after" | "before"> {
+  const pct = (at: number) => pctOf(at, from, to);
+  const taken = view.segments.flatMap(({ segment, start, end }): [number, number][] => {
+    const text = segment.kind === "idle" ? idleLabel(view.words, start, end, to - from) : undefined;
+    if (!text) return [];
+    const middle = pct((start + end) / 2);
+    const half = drawnWidth(text) / 2;
+    return [[middle - half, middle + half]];
+  });
+  const placed = new Map<string, "inside" | "after" | "before">();
+  for (const event of view.holds) {
+    const start = Date.parse(event.start);
+    const end = event.end ? Date.parse(event.end) : to;
+    const text = holdLabel(event, from);
+    const room = ((text.length * 7) / TRACK_PX) * 100;
+    if (pct(end) - pct(start) >= room) {
+      placed.set(event.id, "inside");
+      taken.push([pct(start), pct(end)]);
+      continue;
+    }
+    if (week && end - start < HOUR_MS) continue;
+    const side = pct(end) + room > 100 ? "before" : "after";
+    const width = drawnWidth(text);
+    const [left, right] =
+      side === "after" ? [pct(end), pct(end) + width] : [pct(start) - width, pct(start)];
+    if (taken.some(([l, r]) => left < r && right > l)) continue;
+    placed.set(event.id, side);
+    taken.push([left, right]);
+  }
+  return placed;
+}
+
+const holdLabel = (event: EnvEvent, from: number) =>
+  `${Date.parse(event.start) < from ? "\u2039 " : ""}${event.label}`;
+
+const idleLabel = (words: ActivityView["words"], start: number, end: number, range: number) =>
+  end - start > range * IDLE_LABEL_SHARE ? `${words.idle} ${span(end - start)}` : undefined;
+
 type ActivityView = NonNullable<ReturnType<typeof activityView>>;
 
 export function ActivityLegend({ view }: { view: ActivityView }) {
@@ -107,6 +152,7 @@ export function ActivityRow({
     width: `${fixed(pct(end) - pct(start))}%`,
   });
   const now = new Date(to);
+  const placements = holdLabels(view, { from, to, week });
   return (
     <div className="env-row env-activity">
       <div className="env-lane-label">{view.label}</div>
@@ -114,13 +160,14 @@ export function ActivityRow({
         {view.segments.map(({ segment, start, end }) => {
           const { kind, title } = segment;
           if (kind === "idle") {
-            return end - start > (to - from) * IDLE_LABEL_SHARE ? (
+            const text = idleLabel(view.words, start, end, to - from);
+            return text ? (
               <span
                 className="env-idle-label"
                 key={segment.start}
                 style={{ left: `${fixed(pct((start + end) / 2))}%` }}
               >
-                {view.words.idle} {span(end - start)}
+                {text}
               </span>
             ) : null;
           }
@@ -141,16 +188,8 @@ export function ActivityRow({
         {view.holds.map((event: EnvEvent) => {
           const start = Date.parse(event.start);
           const end = event.end ? Date.parse(event.end) : to;
-          const label = `${start < from ? "‹ " : ""}${event.label}`;
-          const room = ((label.length * 7) / (TRACK_MIN_PX - LABEL_PX)) * 100;
-          const placement =
-            pct(end) - pct(start) >= room
-              ? "inside"
-              : week && end - start < HOUR_MS
-                ? undefined
-                : pct(end) + room > 100
-                  ? "before"
-                  : "after";
+          const label = holdLabel(event, from);
+          const placement = placements.get(event.id);
           const id = `holds:${event.id}`;
           return (
             <button

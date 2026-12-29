@@ -594,6 +594,15 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
     const { canWait, causes } = summary();
     const byKind = (kind: string) =>
       causes.rows.filter((row) => row.kind === kind).flatMap(objectsIn);
+    // osdu-spi-stack's ordinary issues have a row, and the pile counts only human-required ones.
+    const ordinary = new Set(
+      model.repositories.rows
+        .filter(({ repo }) => repo.endsWith("/osdu-spi-stack"))
+        .flatMap(({ issues }) => Object.values(issues).flat())
+        .filter(({ labels }) => !labels.includes("human-required"))
+        .map(({ url }) => url),
+    );
+    expect(ordinary.size).toBeGreaterThan(0);
     for (const [kind, pile, count] of [
       ["release", "releases", "open"],
       ["dependabot", "repositories", "dependabot"],
@@ -606,6 +615,7 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       expect(
         byKind(kind)
           .map(({ id }) => id)
+          .filter((id) => !ordinary.has(id))
           .sort(),
       ).toEqual([...(urls ?? [])].sort());
     }

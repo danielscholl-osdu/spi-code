@@ -68,9 +68,12 @@ describe("the Upgrade lane names the next version and the release PR it waits on
     expect(stack.next?.pr.number).toBe(529);
   });
 
-  test("the app's words add what the release PR's own row says; the default voice sends the same bytes", () => {
+  test("the app's words name the next version and add what the release PR's own row says; the default voice sends the same bytes", () => {
     const { lane } = upgradeLane(facts1208(), { ...context, words: "app" });
-    expect(lane.next?.waits).toBe("Upgrade to v2.2.0 waits on it");
+    expect(lane.next).toMatchObject({
+      text: "v2.2.0 next",
+      waits: "Upgrade to v2.2.0 waits on it",
+    });
     const plain = upgradeLane(facts1208()).lane;
     expect(JSON.stringify(plain.next)).toBe(
       JSON.stringify({

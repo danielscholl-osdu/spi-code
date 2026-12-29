@@ -8,6 +8,7 @@ import { workflowEvidence } from "../inspect/item-evidence.js";
 import { groupUrl } from "../inspect/repo.js";
 import type { Model } from "../model/index.js";
 import { classifyPr, prFailures } from "../model/attribution.js";
+import { plainText } from "../model/log-text.js";
 import { withoutNoise } from "../model/noise.js";
 import {
   type ReleasePr,
@@ -158,14 +159,19 @@ function partitionPulls(input: Input, repos: ReadonlyMap<string, RepoRow>, sourc
   return { objects, known, remainders, releases };
 }
 
+/** An issue's title as a row says it, without the "[feat]" or "[bug]" its template puts first. */
+const issueWords = (title: string) =>
+  plainText(title).trim().replace(/^\[[^\]\n]{1,20}\]\s*(?=\S)/, "");
+
 const PR_DOORS: readonly PrDoor[] = ["release", "dependabot", "other"];
-type Named = CauseObject & { name: string };
+type Named = CauseObject & { name: string; human?: true };
 type ProgramHeld = Omit<ProgramObjects, "objects"> & { objects: Record<PrDoor | "issue", Named[]> };
 const toRead = (read: ListRead): ProgramRead =>
   read.kind === "capped" ? { kind: "partial" } : read;
 
 /**
- * A program repository's open PRs and human-required issues not held by a Today line, by kind, from its whole list.
+ * A program repository's open PRs and issues not held by a Today line, by kind, from its whole list: every issue
+ * of osdu-spi-stack, and osdu-spi's human-required ones.
  * A cut label list proves a kind only where a visible label or the branch decides it; otherwise its kinds are partial.
  */
 function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof todaySources>,
@@ -198,7 +204,11 @@ function programObjects(input: Input, r: RepoRow, sources: ReturnType<typeof tod
   }
   for (const issue of issues.kind === "unread" ? [] : fact?.issues ?? []) {
     if (sources.has(issue.url)) continue;
-    if (needsHuman(issue)) objects.issue.push(sourceObject(r, issue, "Issue"));
+    const human = needsHuman(issue);
+    if (human || r.repo !== TEMPLATE_REPO)
+      objects.issue.push({
+        ...sourceObject(r, issue, "Issue"), what: issueWords(issue.title), ...(human ? { human: true as const } : {}),
+      });
     else if (issue.labelsCut) unproved.add("issue");
   }
   const readOf = (kind: PrDoor | "issue"): ProgramRead => {
@@ -263,7 +273,7 @@ function canWait(input: Input) {
     ], notRead: repos.filter((r) => !facts.github.data?.repos[r.repo] || known.get(r.repo) === false)
       .map((r) => `${r.name}: release PRs`) },
     { id: "repositories", label: "Repositories", place: "engineering", counts: [
-      count("issues", "human-required issues", [...issues, ...current("issue")]),
+      count("issues", "human-required issues", [...issues, ...current("issue").filter(({ human }) => human)]),
       count("changes", "chore PRs", piled("other")),
       count("dependabot", "Dependabot bumps", piled("dependabot")),
     ], notRead: repos.flatMap((r) => [

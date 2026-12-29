@@ -272,6 +272,10 @@
   grid-area: 1 / 3;
   align-self: center;
 }
+.yours-open-word { grid-column: 2 / -1; }
+.yours-open-word small {
+  display: block; color: var(--text-muted); font-size: var(--text-sm); line-height: 17px;
+}
 .today-gate-mark {
   display: inline-flex;
   align-items: center;

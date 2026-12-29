@@ -53,7 +53,7 @@ import {
 } from "../model/stack.js";
 import { age, clip, firstAndMore, fitHeadline, plural, short, span, stamp, timeClause, whose } from "../util.js";
 import {
-  environmentOwnOpen,
+  environmentOwnEmpty,
   type EnvActivity, type EnvBorrow, type EnvStatus, type EnvTextParts, type EnvWords, environmentUsage, environmentDays, environmentFrom, holdAttribution, laneRhythm, runEnd,
   runMeaning, runTrigger,
 } from "./environment.js";
@@ -188,7 +188,6 @@ export interface Environment {
   headline: string;
   facts: BriefFact[];
   ownEmpty?: true;
-  ownIssues?: number;
   deployable: "yes" | "no" | "unknown";
   lanes: EnvLane[];
   // The axis window.
@@ -1342,7 +1341,7 @@ function upgradeNextOf(
   return {
     version,
     pr: { number: pr.number, url: pr.url },
-    text: `v${version} waits on PR #${pr.number}`,
+    text: app ? `v${version} next` : `v${version} waits on PR #${pr.number}`,
     ...(app ? { waits: kind === "bump" ? "merge to start Upgrade" : `Upgrade to v${version} waits on it` } : {}),
   };
 }
@@ -1557,14 +1556,12 @@ function environmentOf(
   const lanes = envLanes(model, from, now, context);
   const held = heldReason(model, now, context);
   const dayLanes = from === day ? lanes : envLanes(model, day, now, context);
-  const ownOpen = evidence
-    ? environmentOwnOpen(model, evidence.facts, evidence.reads, context.stackRepo)
-    : undefined;
+  const ownEmpty =
+    !!evidence && environmentOwnEmpty(model, evidence.facts, evidence.reads, context.stackRepo);
   return {
     headline: envHeadline(model, dayLanes, held, now, context),
     facts: envFacts(model, env, held, now, context),
-    ...(ownOpen === 0 ? { ownEmpty: true as const } : {}),
-    ...(ownOpen ? { ownIssues: ownOpen } : {}),
+    ...(ownEmpty ? { ownEmpty: true as const } : {}),
     deployable: model.stack.deployable.state,
     lanes,
     from: new Date(from).toISOString(),

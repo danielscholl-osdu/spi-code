@@ -3,10 +3,9 @@
 
 import type { CanWaitCause, Reading, TodayLine, ViewSnapshot } from "@spi-code/contracts";
 import type { OpenSelection } from "../../app/navigation.js";
-import { LinkPill } from "../../components/kit/LinkPill.js";
 import { NotRead } from "../today/CanWait.js";
 import { homeLines, TodayTable, usePending } from "../today/Table.js";
-import { STACK, stackRepository } from "./opening.js";
+import { STACK } from "./opening.js";
 
 const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
 
@@ -94,7 +93,7 @@ export function StackTable({
     </>
   );
   const pending = usePending(snapshot, "environment").length > 0;
-  const { ownEmpty, ownIssues } = snapshot.briefing.environment;
+  const { ownEmpty } = snapshot.briefing.environment;
   const quiet =
     snapshot.briefing.lines !== undefined &&
     homeLines(snapshot.briefing.lines, "environment").length === 0 &&
@@ -102,23 +101,6 @@ export function StackTable({
     !pending &&
     stackCauses(snapshot).length === 0 &&
     !notes;
-  if (quiet && ownIssues) {
-    const issues = `${ownIssues} ${ownIssues === 1 ? "issue" : "issues"}`;
-    const repository = stackRepository(snapshot);
-    return (
-      <p className="env-quiet">
-        {"No pull requests \u00b7 "}
-        {repository ? (
-          <LinkPill
-            link={{ kind: "issue", label: issues, url: `${repository}/issues` }}
-            label={issues}
-          />
-        ) : (
-          issues
-        )}
-      </p>
-    );
-  }
   const calm = quiet && ownEmpty === true ? NOTHING_OPEN : null;
   return (
     <TodayTable

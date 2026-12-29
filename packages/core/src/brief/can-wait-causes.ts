@@ -58,9 +58,9 @@ const CONVENTIONAL_PREFIX = /^[\p{L}][\p{L}\d_-]*(?:\([^()\r\n]+\))?!?:\s/u;
 const GROUP_BUMP = /\bbump the (\S+) group\b/i;
 /** What a program row's objects are: a bump's package or group, else the title. */
 function programDetail(kind: Exclude<CauseKind, "alert">, entries: readonly CauseObject[]): string | undefined {
-  const words = entries.map(({ package: pkg, title }) => {
+  const words = entries.map(({ package: pkg, title, what }) => {
     const group = kind === "dependabot" ? GROUP_BUMP.exec(title)?.[1] : undefined;
-    return pkg?.name ?? (group ? `${group} group` : plainText(title));
+    return pkg?.name ?? (group ? `${group} group` : what ?? plainText(title));
   });
   return words.length ? [...new Set(words)].join(" · ") : undefined;
 }

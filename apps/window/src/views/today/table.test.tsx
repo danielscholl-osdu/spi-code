@@ -3300,7 +3300,7 @@ describe("Can wait by cause", () => {
     expect(ids()).toEqual(rows.filter(({ repository }) => !repository).map(({ id }) => id));
     expect(ids()).not.toContain(program.id);
     expect(ids(undefined, "engineering")).toEqual([program.id]);
-    expect(ids(undefined, "environment")).toEqual([]);
+    expect(ids(undefined, "environment")).toEqual(["issue:Azure/osdu-spi-stack"]);
     expect(ids("release")).toEqual(["release"]);
     expect(drawnCauses(withProgram, "release")?.notRead.alert).toEqual([]);
     expect(ids("upstream")).toBeUndefined();

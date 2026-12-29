@@ -174,9 +174,11 @@ export interface ProgramPrGate {
     | "no-reviewer"
     | "review-required"
     | "approved"
+    | "open"
     | "partial"
     | "unread";
   text?: string;
+  detail?: string;
 }
 
 export function programPrRow(prClass: PrClass, title: string) {
@@ -1235,6 +1237,18 @@ export function templatePrGateRead(pr: PrFact): boolean {
   return prVerdict(pr) !== "none" && pr.reviewDecision !== undefined;
 }
 
+/** A PR with no review decision: its repository asks for no review, which GitHub sends as null. */
+function openGate(pr: PrFact): ProgramPrGate {
+  if (prVerdict(pr) === "none" || !pr.mergeState || pr.mergeState === "UNKNOWN")
+    return { state: "unread", text: "Gate not read" };
+  if (pr.checksCut) return { state: "partial", text: "Gate not all read" };
+  return {
+    state: "open",
+    text: "Open",
+    ...(pr.mergeState === "BLOCKED" ? { detail: "GitHub blocks the merge" } : {}),
+  };
+}
+
 /** The T17 gate this sweep proved for one program PR. */
 export function templatePrGate(pr: PrFact, failures: readonly Failure[]): ProgramPrGate {
   const text = gateOf(pr, false);
@@ -1265,6 +1279,7 @@ export function templatePrGate(pr: PrFact, failures: readonly Failure[]): Progra
       text: text ?? "Review required",
     };
   }
+  if (!pr.reviewDecision && pr.repo !== TEMPLATE_REPO) return openGate(pr);
   if (!templatePrGateRead(pr) || !pr.mergeState)
     return { state: "unread", text: "Gate not read" };
   if (pr.reviewDecision === "APPROVED") {

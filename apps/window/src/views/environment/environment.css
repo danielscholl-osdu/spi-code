@@ -105,9 +105,6 @@
 .env-repository-dot[data-tone="warn"] { background: var(--warning); }
 .env-repository { padding: 0 8px 4px; font-size: var(--text-md); }
 .env-repository > p { margin: 4px 0; }
-.environment .env-quiet {
-  display: flex; align-items: center; gap: 6px; margin: 0 0 16px; color: var(--text-muted); font-size: var(--text-sm);
-}
 .env-repository .env-muted { color: var(--text-muted); font-size: var(--text-sm); }
 .environment .env-trigger { margin: 8px 0 0; color: var(--text-muted); font-size: var(--text-md); }
 .env-repository .env-repo-section h3 { margin: 12px 0 4px; font-size: var(--text-sm); }
@@ -209,12 +206,4 @@
 .environment .env-pill-running { width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
 .environment .env-now { position: absolute; top: 20px; bottom: 0; right: 0; border-right: 2px solid var(--accent); }
 .environment .env-day-cell[data-narrow] { padding-right: 3px; box-sizing: border-box; }
-.environment .env-pending { color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; }
-.environment .env-next {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 1;
-}
 .repo-menu:has(.env-repository) { width: min(360px, var(--available-width)); }

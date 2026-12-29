@@ -78,7 +78,7 @@ export type StatusPair = {
 
 const GATE_ICONS: Readonly<
   Record<
-    Exclude<ProgramPrGate["state"], "partial" | "unread">,
+    Exclude<ProgramPrGate["state"], "open" | "partial" | "unread">,
     { icon: OcticonName; tone: "ok" | "warn" | "bad" | "run" }
   >
 > = {
@@ -94,11 +94,28 @@ const GATE_ICONS: Readonly<
   approved: { icon: "checkCircle", tone: "ok" },
 };
 
+/** "Open", under the Status heading's word, with what holds it in grey beneath. */
+export function OpenStatus({
+  word = "Open",
+  detail,
+}: {
+  word?: string | undefined;
+  detail?: string | undefined;
+}) {
+  return (
+    <span className="yours-open-word" data-state="open">
+      {word}
+      {detail && <small>{detail}</small>}
+    </span>
+  );
+}
+
 export const gateNeedsRead = (gate: ProgramPrGate): boolean =>
   gate.state === "failed-unread" || gate.state === "partial" || gate.state === "unread";
 
-/** One T17 gate mark in a program PR's own Status cell. */
+/** One T17 gate mark in a program PR's own Status cell; an open PR with nothing asked of it says so in words. */
 export function GateStatus({ gate }: { gate: ProgramPrGate }) {
+  if (gate.state === "open") return <OpenStatus word={gate.text} detail={gate.detail} />;
   const icon =
     gate.state === "partial" || gate.state === "unread" ? undefined : GATE_ICONS[gate.state];
   const word = gate.text ?? gate.state.replaceAll("-", " ");

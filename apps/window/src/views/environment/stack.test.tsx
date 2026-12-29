@@ -175,7 +175,7 @@ it.each([
 );
 
 it.each([
-  ["a paired lane", true, undefined, "v2.2.0 waits on PR #529"],
+  ["a paired lane", true, undefined, "v2.2.0 next"],
   ["a lane core did not pair", false, undefined, null],
   ["an opened day", true, "day", null],
 ] as const)("the Upgrade lane names the next version on %s", async (_, paired, day, text) => {
@@ -186,7 +186,7 @@ it.each([
     lane.next = {
       version: "2.2.0",
       pr: { number: 529, url: pull(529) },
-      text: "v2.2.0 waits on PR #529",
+      text: "v2.2.0 next",
     };
   if (day) {
     const store = createWatchStore(vi.fn());
@@ -195,9 +195,8 @@ it.each([
     if (!key) throw new Error("6 Nov has its week's days");
     await act(async () => root.render(<Today store={store} tab="stack" range={key} />));
   } else await render(body);
-  const next = container.querySelector('[data-lane="upgrade"] .env-next a');
-  expect(next?.textContent?.replace("↗", "") ?? null).toBe(text);
-  if (text) expect(next?.getAttribute("href")).toBe(pull(529));
+  const next = container.querySelector('[data-lane="upgrade"] .env-lane-label .env-next');
+  expect(next?.textContent ?? null).toBe(text);
   expect(container.querySelectorAll(".env-next")).toHaveLength(text ? 1 : 0);
 });
 
@@ -208,7 +207,7 @@ it("on the 8 Dec shape draws #529, #522 and #521 in Stack's Backlog once, and no
   lane.next = {
     version: "2.2.0",
     pr: { number: 529, url: pull(529) },
-    text: "v2.2.0 waits on PR #529",
+    text: "v2.2.0 next",
     waits: "Upgrade to v2.2.0 waits on it",
   };
   const backlog = () =>
@@ -273,7 +272,7 @@ it("a paired release PR a failed check moved to To do keeps what the Upgrade wai
   lane.next = {
     version: "2.2.0",
     pr: { number: 529, url: pull(529) },
-    text: "v2.2.0 waits on PR #529",
+    text: "v2.2.0 next",
     waits: "Upgrade to v2.2.0 waits on it",
   };
   causes.rows = causes.rows.filter(({ id }) => id !== `release:${STACK_REPO}`);
@@ -396,7 +395,6 @@ const IN_FLIGHT = "stack:38181620856";
 const ENV_LINE = "Waiting work not read on Environment.";
 const STACK_LINE = "Pull requests not read on osdu-spi-stack.";
 const NOTHING_OPEN = "Nothing open: no pull requests or issues.";
-const ONLY_ISSUE = "No pull requests \u00b7 1 issue\u2197";
 
 it.each([
   ["an environment item on no line only", "item", "none", [IN_FLIGHT], []],
@@ -472,6 +470,29 @@ function stackBacklog(body: ViewSnapshot, unread = false, retained = false): voi
   causes.rows.push(row);
 }
 
+function stackIssues(body: ViewSnapshot, ...numbers: number[]): void {
+  const causes = body.briefing.today?.causes;
+  if (!causes) throw new Error("The empty sweep has Backlog");
+  const objects = numbers.map((number) => ({
+    id: `issue-${number}`,
+    url: `https://github.com/${STACK_REPO}/issues/${number}`,
+    label: `Issue #${number}`,
+    count: 1,
+    what: `Change ${number}`,
+  }));
+  causes.rows.push({
+    id: `issue:${STACK_REPO}`,
+    kind: "issue",
+    headline: "Issues",
+    detail: objects.map(({ what }) => what).join(" \u00b7 "),
+    count: numbers.length,
+    forkCount: 0,
+    repository: STACK_REPO,
+    home: "environment",
+    forks: [{ fork: "osdu-spi-stack", group: "program", count: numbers.length, objects }],
+  });
+}
+
 function issueUnread(body: ViewSnapshot): void {
   const causes = body.briefing.today?.causes;
   if (!causes) throw new Error("The empty sweep has Backlog");
@@ -544,13 +565,13 @@ it.each([
   ],
   [
     "N7",
-    "an ordinary open issue is omitted from Backlog and counted",
+    "one open issue is in Backlog",
     (body: ViewSnapshot) => {
       delete body.briefing.environment.ownEmpty;
-      body.briefing.environment.ownIssues = 1;
+      stackIssues(body, 552);
       return body;
     },
-    "issues",
+    "backlog",
   ],
   [
     "N8",
@@ -601,16 +622,8 @@ it.each([
   ],
 ] as const)("Stack claim %s: %s", async (_, _state, arrange, drawn) => {
   await render(arrange(ownEmpty()));
-  const line = container.querySelector(drawn === "issues" ? ".env-quiet" : ".today-calm");
-  expect(line?.textContent?.trim() ?? null).toBe(
-    drawn === "calm" ? NOTHING_OPEN : drawn === "issues" ? ONLY_ISSUE : null,
-  );
-  if (drawn === "issues") {
-    expect(line?.querySelector("a")?.getAttribute("href")).toBe(
-      "https://github.com/Azure/osdu-spi-stack/issues",
-    );
-    expect(container.querySelector(".today-calm")).toBeNull();
-  }
+  const line = container.querySelector(".today-calm");
+  expect(line?.textContent?.trim() ?? null).toBe(drawn === "calm" ? NOTHING_OPEN : null);
   if (drawn === "calm") {
     expect(line?.closest(".place-reading > .today-table--own:first-child")).not.toBeNull();
     expect(line?.querySelector(".today-tile")).toBeNull();
@@ -625,6 +638,29 @@ it.each([
   if (drawn === "note") {
     expect(container.querySelector(`${OWN} .today-not-read`)?.textContent).toContain(ENV_LINE);
   }
+});
+
+it("one open issue is its title, Open and its link; two share a row whose card links each", async () => {
+  const one = ownEmpty();
+  stackIssues(one, 552);
+  await render(one);
+  const row = () => container.querySelector(`${OWN} .yours-row[data-cause="issue"]`);
+  expect(row()?.querySelector(".yours-what")?.textContent).toBe("Change 552");
+  expect(row()?.querySelector(".yours-status")?.textContent).toBe("Open");
+  expect(row()?.querySelector(".yours-open a")?.getAttribute("href")).toBe(
+    `https://github.com/${STACK_REPO}/issues/552`,
+  );
+
+  const two = ownEmpty();
+  stackIssues(two, 552, 570);
+  await render(two);
+  expect(row()?.querySelector(".yours-status")?.textContent).toBe("2open");
+  expect(row()?.querySelector(".yours-open .row-card-trigger")?.textContent).toBe("2 issues");
+  expect(
+    [...(row()?.querySelectorAll(".row-card-line a.kit-link") ?? [])].map((a) =>
+      a.getAttribute("href"),
+    ),
+  ).toEqual([552, 570].map((n) => `https://github.com/${STACK_REPO}/issues/${n}`));
 });
 
 it("the Stack own-table claim does not change Overview's calm line", async () => {

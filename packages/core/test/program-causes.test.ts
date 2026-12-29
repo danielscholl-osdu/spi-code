@@ -95,6 +95,8 @@ type GateCase = {
   queued: boolean;
   /** Queued, but someone else's move, so it stays in Backlog. */
   later?: true;
+  /** On osdu-spi-stack, which asks for no review. */
+  stack?: Gate;
   edit: (facts: Facts, pr: PrFact) => void;
 };
 
@@ -261,6 +263,7 @@ const gateCases: GateCase[] = [
   {
     row: "R16",
     expected: { state: "unread", text: "Gate not read" },
+    stack: { state: "open", text: "Open" },
     queued: false,
     edit: (_facts, pr) => {
       delete pr.reviewDecision;
@@ -289,9 +292,46 @@ describe("the agreed program PR gate table", () => {
     });
   });
 
+  test.each<[string, Partial<PrFact>, Gate]>([
+    [
+      "blocked",
+      { mergeState: "BLOCKED" },
+      { state: "open", text: "Open", detail: "GitHub blocks the merge" },
+    ],
+    ["clean", { mergeState: "CLEAN" }, { state: "open", text: "Open" }],
+    [
+      "held by a check GitHub does not need",
+      { mergeState: "UNSTABLE" },
+      { state: "open", text: "Open" },
+    ],
+    [
+      "merge state not worked out",
+      { mergeState: "UNKNOWN" },
+      { state: "unread", text: "Gate not read" },
+    ],
+    ["merge state not read", { mergeState: undefined }, { state: "unread", text: "Gate not read" }],
+    [
+      "no check read",
+      { mergeState: "BLOCKED", checks: [] },
+      { state: "unread", text: "Gate not read" },
+    ],
+    [
+      "checks cut",
+      { mergeState: "BLOCKED", checksCut: true },
+      { state: "partial", text: "Gate not all read" },
+    ],
+  ])("a pull request with no review decision, %s", (_, edit, expected) => {
+    const pr = { ...clone(recorded.prs[0] as PrFact), ...edit } as PrFact;
+    expect(templatePrGate(pr, [])).toEqual(expected);
+    expect(templatePrGate({ ...pr, repo: TEMPLATE_REPO }, [])).toEqual({
+      state: "unread",
+      text: "Gate not read",
+    });
+  });
+
   test.each(gateCases)(
     "$row is projected on Backlog and every action path",
-    ({ row, expected, queued, later, edit }) => {
+    ({ row, expected, stack: onStack = expected, queued, later, edit }) => {
       const facts = facts1208([release309()]);
       const pr = templatePr(facts);
       pr.reviewDecision = "APPROVED";
@@ -341,15 +381,15 @@ describe("the agreed program PR gate table", () => {
         expect(stackObject, `${row} is held by Stack's release-red row`).toBeUndefined();
         expect(stackAction, `${row} has no stack release action`).toBeUndefined();
       } else if (row === "R3") {
-        expect(stackObject, `${row} Stack Backlog`).toEqual(expected);
+        expect(stackObject, `${row} Stack Backlog`).toEqual(onStack);
         expect(stackAction, `${row} has no stack release action`).toBeUndefined();
       } else {
         expect(stackObject, `${row} is not in Stack's Backlog`).toBeUndefined();
-        expect(stackAction?.gate, `${row} stack release action`).toEqual(expected);
+        expect(stackAction?.gate, `${row} stack release action`).toEqual(onStack);
         expect(
           holding(stackProjected.lines, backlogPr.url)?.members[0]?.gate,
           `${row} projected stack release`,
-        ).toEqual(expected);
+        ).toEqual(onStack);
       }
 
       const bump = {
@@ -367,7 +407,7 @@ describe("the agreed program PR gate table", () => {
       if (stackDetails && stackPr.checks[0] && sourceDetail)
         stackDetails[`${STACK_REPO}#${stackPr.checks[0].id}`] = sourceDetail;
       const bumpItem = project(stackFacts).model.queue.items.find(({ id }) => id === "bump:777");
-      expect(bumpItem?.gate, `${row} environment bump`).toEqual(expected);
+      expect(bumpItem?.gate, `${row} environment bump`).toEqual(onStack);
     },
   );
 
@@ -839,42 +879,71 @@ function issue(repo: string, number: number, labels = ["human-required"]): Issue
   };
 }
 
-describe("program repositories' human-required issues", () => {
-  test.each([
-    [TEMPLATE_REPO, "engineering"],
-    [STACK_REPO, "environment"],
-  ])("one on %s gives it an issue row homed on %s that no fork row counts", (repo, home) => {
-    const facts = facts1208([]);
-    const fact = facts.github.data?.repos[repo];
-    if (!fact) throw new Error(`16 Nov reads ${repo}`);
-    fact.issues = [issue(repo, 7), issue(repo, 8, ["question"])];
-    fact.openIssues = 2;
-    const { causes } = project(facts);
-    expect(causes.rows.filter((row) => row.kind === "issue" && row.repository)).toEqual([
-      expect.objectContaining({
-        id: `issue:${repo}`,
-        repository: repo,
-        home,
-        count: 1,
-        detail: `Review ${repo} settings`,
-        forks: [
-          expect.objectContaining({
-            group: "program",
-            objects: [expect.objectContaining({ url: pull(`${repo}/issues/7`) })],
-          }),
-        ],
-      }),
-    ]);
-    expect(
-      causes.rows
-        .filter((row) => !row.repository)
-        .flatMap(objects)
-        .filter((url) => url.includes(`${repo}/`)),
-    ).toEqual([]);
-    expect(
-      causes.notRead.issue.some((name) => name.startsWith(`${fact.repo.split("/")[1]}:`)),
-    ).toBe(false);
+describe("program repositories' issues", () => {
+  test("osdu-spi-stack's ordinary issue is in Backlog beside its open PRs, without its template's tag, in no human-required count", () => {
+    const facts = facts1208();
+    stack(facts).issues = [
+      {
+        ...issue(STACK_REPO, 552, ["enhancement"]),
+        title: "[bug] spi build leaves out the license files",
+      },
+    ];
+    stack(facts).openIssues = 1;
+    const { causes, canWait, lines } = project(facts);
+    const without = project(facts1208());
+    expect(causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`)).toMatchObject({
+      count: 1,
+      home: "environment",
+      detail: "spi build leaves out the license files",
+      forks: [
+        { objects: [{ label: "Issue #552", what: "spi build leaves out the license files" }] },
+      ],
+    });
+    expect(causes.rows.some(({ id }) => id === `dependabot:${STACK_REPO}`)).toBe(true);
+    expect(stackCounts(lines)).toEqual(stackCounts(without.lines));
+    expect(counts(canWait, "issues")?.count).toBe(counts(without.canWait, "issues")?.count);
   });
+
+  test.each([
+    [TEMPLATE_REPO, "engineering", [7]],
+    [STACK_REPO, "environment", [7, 8]],
+  ])(
+    "those on %s give it an issue row homed on %s that no fork row counts",
+    (repo, home, drawn) => {
+      const facts = facts1208([]);
+      const fact = facts.github.data?.repos[repo];
+      if (!fact) throw new Error(`16 Nov reads ${repo}`);
+      fact.issues = [issue(repo, 7), issue(repo, 8, ["question"])];
+      fact.openIssues = 2;
+      const { causes } = project(facts);
+      expect(causes.rows.filter((row) => row.kind === "issue" && row.repository)).toEqual([
+        expect.objectContaining({
+          id: `issue:${repo}`,
+          repository: repo,
+          home,
+          count: drawn.length,
+          detail: `Review ${repo} settings`,
+          forks: [
+            expect.objectContaining({
+              group: "program",
+              objects: drawn.map((number) =>
+                expect.objectContaining({ url: pull(`${repo}/issues/${number}`) }),
+              ),
+            }),
+          ],
+        }),
+      ]);
+      expect(
+        causes.rows
+          .filter((row) => !row.repository)
+          .flatMap(objects)
+          .filter((url) => url.includes(`${repo}/`)),
+      ).toEqual([]);
+      expect(
+        causes.notRead.issue.some((name) => name.startsWith(`${fact.repo.split("/")[1]}:`)),
+      ).toBe(false);
+    },
+  );
 
   test.each([
     ["capped", { openIssues: 3 }, 1, true],
@@ -987,24 +1056,35 @@ describe("a program repository's PR list kept from an earlier read", () => {
 });
 
 describe("a program repository's labels and checks not read whole", () => {
-  test("an issue whose labels were cut is not counted either way: the issue row is a lower bound or not read", () => {
+  test("an osdu-spi issue whose labels were cut is not counted either way: the issue row is a lower bound or not read", () => {
+    const facts = facts1208([]);
+    const template = facts.github.data?.repos[TEMPLATE_REPO];
+    if (!template) throw new Error("16 Nov reads osdu-spi");
+    template.issues = [{ ...issue(TEMPLATE_REPO, 8, ["question"]), labelsCut: true }];
+    template.openIssues = 1;
+    expect(
+      project(facts).causes.rows.find(({ id }) => id === `issue:${TEMPLATE_REPO}`),
+    ).toMatchObject({
+      count: 0,
+      forks: [{ notRead: true, objects: [] }],
+    });
+    template.issues.push(issue(TEMPLATE_REPO, 7));
+    template.openIssues = 2;
+    expect(
+      project(facts).causes.rows.find(({ id }) => id === `issue:${TEMPLATE_REPO}`),
+    ).toMatchObject({
+      count: 1,
+      forks: [{ notRead: true, objects: [{ url: pull(`${TEMPLATE_REPO}/issues/7`) }] }],
+    });
+  });
+
+  test("an osdu-spi-stack issue whose labels were cut is counted, since every one is drawn", () => {
     const facts = facts1208([]);
     stack(facts).issues = [{ ...issue(STACK_REPO, 8, ["question"]), labelsCut: true }];
     stack(facts).openIssues = 1;
-    expect(project(facts).causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`)).toMatchObject(
-      {
-        count: 0,
-        forks: [{ notRead: true, objects: [] }],
-      },
-    );
-    stack(facts).issues.push(issue(STACK_REPO, 7));
-    stack(facts).openIssues = 2;
-    expect(project(facts).causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`)).toMatchObject(
-      {
-        count: 1,
-        forks: [{ notRead: true, objects: [{ url: pull(`${STACK_REPO}/issues/7`) }] }],
-      },
-    );
+    const row = project(facts).causes.rows.find(({ id }) => id === `issue:${STACK_REPO}`);
+    expect(row).toMatchObject({ count: 1, forks: [{ count: 1 }] });
+    expect(row?.forks[0]).not.toHaveProperty("notRead");
   });
 
   test("a PR whose labels were cut and whose branch proves no kind is in no row, and every PR row is a lower bound", () => {

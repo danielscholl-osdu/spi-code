@@ -348,7 +348,13 @@
     }
   },
   "16 Nov": {
-    "today": ["release 12 on 12", "dependabot 26 on 8", "other 7 on 7", "issue 8 on 8"],
+    "today": [
+      "release 12 on 12",
+      "dependabot 26 on 8",
+      "other 7 on 7",
+      "issue 8 on 8",
+      "issue:Azure/osdu-spi-stack 1 on 0"
+    ],
     "forks": {
       "partition": {
         "cells": [
@@ -1005,7 +1011,8 @@
       "dependabot 26 on 8",
       "dependabot:Azure/osdu-spi 1 on 0",
       "other 7 on 7",
-      "issue 8 on 8"
+      "issue 8 on 8",
+      "issue:Azure/osdu-spi-stack 1 on 0"
     ],
     "forks": {
       "partition": {

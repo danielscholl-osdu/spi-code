@@ -280,8 +280,8 @@ export const EnvironmentSchema = z.strictObject({
   facts: z.array(BriefFactSchema),
   /** Positive proof that this sweep read osdu-spi-stack and the environment with no own work. */
   ownEmpty: z.literal(true).optional(),
-  /** On the same proof, with only osdu-spi-stack's open issues that carry no item: how many. */
-  ownIssues: z.number().int().positive().optional(),
+  /** Sent by versions that drew no row for an open issue. */
+  ownIssues: z.unknown().optional(),
   /** Whether the last lifecycle reading proves the stack deployable; no while a run is in flight or maintenance is set. */
   deployable: z.enum(["yes", "no", "unknown"]),
   lanes: z.array(EnvLaneSchema),

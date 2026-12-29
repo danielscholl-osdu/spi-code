@@ -230,7 +230,9 @@ it.each([
         ...(briefing.today && !causes ? { today: { ...briefing.today, causes: undefined } } : {}),
       },
     });
-    expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(causes ? 3 : 0);
+    expect(older.briefing.today?.causes?.rows.length ?? 0).toBe(
+      causes ? body.briefing.today?.causes?.rows.length : 0,
+    );
     await act(async () => watchStore.setState({ snapshot: { cursor: older.cursor, body: older } }));
     await act(async () => navigate({ kind: "today" }));
     expect(container.querySelectorAll(".yours-row[data-cause]")).toHaveLength(0);

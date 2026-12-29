@@ -109,16 +109,12 @@ function workAreaFresh(
 }
 
 /** Positive evidence that this sweep read both stack lists and the environment's work whole and empty. */
-/**
- * How many of osdu-spi-stack's open issues the table leaves undrawn when it is otherwise empty:
- * 0 is positive proof of no own work; undefined when any list or work area does not prove it.
- */
-export function environmentOwnOpen(
+export function environmentOwnEmpty(
   model: Model,
   facts: Facts,
   reads: SweepReads,
   stackRepo: string,
-): number | undefined {
+): boolean {
   const sweptAt = facts.sweep?.at;
   const githubAt = Date.parse(facts.github.at ?? "");
   const lifecycleAt = Date.parse(facts.lifecycle.at ?? "");
@@ -132,29 +128,28 @@ export function environmentOwnOpen(
     !Number.isFinite(sweptTime) ||
     githubAt < sweptTime ||
     lifecycleAt < sweptTime ||
-    listOpen(facts, reads, stackRepo, "pullRequests", sweptAt) !== 0
+    listOpen(facts, reads, stackRepo, "pullRequests", sweptAt) !== 0 ||
+    listOpen(facts, reads, stackRepo, "issues", sweptAt) !== 0
   )
-    return undefined;
-  const issues = listOpen(facts, reads, stackRepo, "issues", sweptAt);
-  if (issues === undefined) return undefined;
+    return false;
   const scopes = new Set(["Environment", shortRepo(stackRepo)]);
   const members = [
     ...model.queue.items,
     ...model.queue.dismissed.map(({ item }) => item),
   ].filter(({ scope }) => scopes.has(scope));
-  if (members.length > 0) return undefined;
+  if (members.length > 0) return false;
   const lifecycle = reads.lifecycle ?? [];
-  if (!workAreaFresh("lifecycle", lifecycle, facts, sweptAt)) return undefined;
+  if (!workAreaFresh("lifecycle", lifecycle, facts, sweptAt)) return false;
   const security = (reads.security ?? []).filter((read) => aboutStack(read, stackRepo));
-  if (!workAreaFresh("security", security, facts, sweptAt)) return undefined;
+  if (!workAreaFresh("security", security, facts, sweptAt)) return false;
   const alerts = model.repositories.rows.find(({ repo }) => repo === stackRepo)?.reads;
-  if (!alerts || !mayBeNone(alerts, "dependabot", "code")) return undefined;
+  if (!alerts || !mayBeNone(alerts, "dependabot", "code")) return false;
   for (const area of AREAS) {
     if (area === "lifecycle" || area === "security") continue;
     const records = (reads[area] ?? []).filter((read) => aboutStack(read, stackRepo));
-    if (records.length > 0 && !workAreaFresh(area, records, facts, sweptAt)) return undefined;
+    if (records.length > 0 && !workAreaFresh(area, records, facts, sweptAt)) return false;
   }
-  return issues;
+  return true;
 }
 
 function dateKeyIn(context: CoreContext) {

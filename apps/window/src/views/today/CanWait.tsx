@@ -28,6 +28,7 @@ import {
   GateStatus,
   gateNeedsRead,
   NewDot,
+  OpenStatus,
   PlaceLink,
   Relative,
   Row,
@@ -208,7 +209,11 @@ function loneWhat(cause: CanWaitCause, what: string) {
 
 type Held = Fork["objects"][number];
 
-const pullLink = ({ url, label }: Held): Link => ({ kind: "pr", label, url });
+const heldLink = ({ url, label }: Held, kind: CanWaitCause["kind"]): Link => ({
+  kind: kind === "issue" ? "issue" : "pr",
+  label,
+  url,
+});
 
 /** A row's objects as its card draws them: core's groups by id, else one group of every object. */
 function cardGroups(cause: CanWaitCause, forks: readonly Fork[]) {
@@ -267,7 +272,7 @@ function forksCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
             key: `${label ?? ""}/${fork.fork}/${pull.id}`,
             fork: fork.fork,
             ...(at > 0 ? { name: "" } : {}),
-            links: [pullLink(pull)],
+            links: [heldLink(pull, cause.kind)],
             what: whats.join(", ") || undefined,
             note: ageInOneUnit(pull.age),
           };
@@ -277,13 +282,13 @@ function forksCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
   });
 }
 
-/** A card of one fork's PRs: per group, one line per PR with what it is and its age. */
+/** A card of one repository's PRs or issues: per group, one line each with what it is and its age. */
 function pullsCard(cause: CanWaitCause, forks: readonly Fork[]): CardGroup[] {
   return cardGroups(cause, forks).map(({ label, members }) => ({
     label,
     lines: members.map(({ held }) => ({
       key: held.id,
-      name: <LinkPill link={pullLink(held)} />,
+      name: <LinkPill link={heldLink(held, cause.kind)} />,
       links: [],
       what: held.what,
       note: ageInOneUnit(held.age),
@@ -442,7 +447,7 @@ export function CanWait({
                 open={
                   /\/pull\/\d+$/.test(held.url) ? (
                     <>
-                      <LinkPill link={pullLink(held)} />
+                      <LinkPill link={heldLink(held, cause.kind)} />
                       <RequestOwner url={held.url} compact />
                     </>
                   ) : (
@@ -487,6 +492,9 @@ export function CanWait({
             cause.forks.some(({ objects }) => objects.some(({ url }) => url === own.waits?.url))
               ? own.waits.text
               : undefined;
+          const ownIssue =
+            own && cause.repository && cause.kind === "issue" ? oneObject : undefined;
+          const loneIssue = ownIssue && count === 1 && !gap ? ownIssue : undefined;
           const pairs: StatusPair[] = [
             { n: figure(count, gap), word: "open" },
             ...(ready ? [{ n: figure(ready, gap), word: "ready", tone: "ok" as const }] : []),
@@ -513,7 +521,12 @@ export function CanWait({
             pullRequests: PR_KINDS.has(cause.kind),
           };
           const lonePulls =
-            !pull && lone && PR_KINDS.has(cause.kind) && lone.objects.length > 1 ? lone : undefined;
+            !pull &&
+            lone &&
+            (PR_KINDS.has(cause.kind) || (own && cause.kind === "issue")) &&
+            lone.objects.length > 1
+              ? lone
+              : undefined;
           return (
             <Row
               key={cause.id}
@@ -541,12 +554,20 @@ export function CanWait({
                   where
                 )
               }
-              what={what}
+              what={loneIssue?.what ? plainTitle(loneIssue.what) : what}
               fresh={fresh && <NewDot words={fresh} />}
-              detail={waits ? [detail, waits].filter(Boolean).join(" · ") : detail}
+              detail={
+                loneIssue?.what
+                  ? undefined
+                  : waits
+                    ? [detail, waits].filter(Boolean).join(" · ")
+                    : detail
+              }
               status={
                 gate ? (
                   <GateStatus gate={gate} />
+                ) : loneIssue ? (
+                  <OpenStatus />
                 ) : (
                   <Status
                     pairs={own && cause.repository && pull ? pairs.slice(1) : pairs}
@@ -563,10 +584,12 @@ export function CanWait({
                     />
                     <RequestOwner url={pull.url} compact />
                   </>
+                ) : ownIssue ? (
+                  <LinkPill link={heldLink(ownIssue, "issue")} />
                 ) : lonePulls ? (
                   <RowCard
                     pill
-                    trigger={`${figure(lonePulls.objects.length, !!lonePulls.putOff)} PRs`}
+                    trigger={`${figure(lonePulls.objects.length, !!lonePulls.putOff)} ${cause.kind === "issue" ? "issues" : "PRs"}`}
                     end
                     groups={pullsCard(cause, [lonePulls])}
                     {...card}
