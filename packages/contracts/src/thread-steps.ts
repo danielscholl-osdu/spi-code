@@ -6,7 +6,17 @@ import type { ThreadWireEvent } from "./threads.js";
 /** The page a step read, which its box links to. */
 export type StepPlace =
   | { kind: "service"; service: string }
-  | { kind: "today" | "template" | "stack" | "upstream" | "releases" | "security" | "changes" };
+  | {
+      kind:
+        | "today"
+        | "template"
+        | "stack"
+        | "upstream"
+        | "releases"
+        | "security"
+        | "rollout"
+        | "changes";
+    };
 
 /** One tool call in plain words: while it runs, once it is done, and where it can be seen. */
 export interface StepWords {
@@ -133,6 +143,10 @@ export function stepWords(
       if (given === "none") return both(ASK, log);
       return both(READ, given === "part" ? `part of ${log}` : log);
     }
+    case "rollout_status": {
+      const unread = text(resultOf(result), "read") === "not read";
+      return both(unread ? ASK : READ, "the Rollout page", { kind: "rollout" });
+    }
     case "spi_guide": {
       const title = text(resultOf(result), "title");
       return both(READ, title ? `the guide “${title}”` : "a guide");
@@ -215,6 +229,12 @@ export function stepSaid(
     const refused = (Array.isArray(logs) ? logs : []).map((entry) => text(entry, "log"));
     return text(value, "reason") ?? refused.find(Boolean);
   }
+  if (name === "rollout_status") {
+    const [commit, headline, done] = ["commit", "headline", "done"].map((key) => text(value, key));
+    if (!commit || !headline || !done) return text(value, "reason");
+    const cut = text(value, "read") === "partly read" ? " This page was only partly read." : "";
+    return `Rollout ${commit}: ${headline}, ${done} done.${cut}`;
+  }
   if (name === "view" || name === "rg" || name === "grep" || name === "glob")
     return "Read from this thread's copy of the code.";
   const notRead = text(value, "read");
@@ -232,6 +252,10 @@ export interface SourceRead {
   at: number;
   /** When the sweep it came from started; absent for a file or a read that carries none. */
   sweptAt?: string;
+  /** When GitHub was read for the Rollout page, which no sweep dates. */
+  rolloutAt?: string;
+  /** What the Rollout page said was not read. */
+  notRead?: readonly string[];
 }
 
 /** An area read well before the sweep it is in; stale once the sweep itself calls it so. */
@@ -249,12 +273,15 @@ export interface NotRead {
 
 export interface TurnSources {
   /** The newest sweep the turn read. */
-  sweptAt: string;
+  sweptAt?: string;
+  /** The newest read of GitHub behind the Rollout page the turn read. */
+  rolloutAt?: string;
   late: readonly LateArea[];
   notRead: readonly NotRead[];
 }
 
 const SWEPT = /"sweptAt":"([^"]+)"/u;
+const READ_AT = /"readAt":"([^"]+)"/u;
 const AREAS: Readonly<Record<string, string>> = {
   github: "GitHub",
   runs: "runs",
@@ -315,36 +342,50 @@ function gapsOf(value: unknown, page: string): NotRead[] {
     : [];
 }
 
-export function sweptAtOf(result: unknown): string | undefined {
+function timeOf(result: unknown, key: string, cut: RegExp): string | undefined {
   const found =
-    text(resultOf(result), "sweptAt") ??
-    (typeof result === "string" ? SWEPT.exec(result)?.[1] : undefined);
+    text(resultOf(result), key) ?? (typeof result === "string" ? cut.exec(result)?.[1] : undefined);
   return found && !Number.isNaN(Date.parse(found)) ? found : undefined;
 }
 
-/** What one turn read of the sweep, or nothing when it read none. */
+export const sweptAtOf = (result: unknown) => timeOf(result, "sweptAt", SWEPT);
+
+const later = (a: string | undefined, b: string) => (a && Date.parse(a) >= Date.parse(b) ? a : b);
+
+/** What one turn read of the sweep and the Rollout page, or nothing when it asked for neither. */
 export function turnSources(
   events: readonly ThreadWireEvent[],
   turnId: string,
 ): TurnSources | undefined {
   let newest: string | undefined;
+  let rolloutAt: string | undefined;
+  const rollouts = new Set<string>();
   const pages = new Map<string, string>();
   const areas = new Map<string, LateArea>();
   const notRead = new Map<string, NotRead>();
   for (const event of events) {
-    if (event.type === "tool.started" && event.turnId === turnId)
+    if (event.type === "tool.started" && event.turnId === turnId) {
+      if (event.name === "rollout_status") rollouts.add(event.callId);
       pages.set(
         event.callId,
         stepWords(event.name, event.kind, event.arguments).done.replace(/^\S+ /u, ""),
       );
+    }
     if (event.type !== "tool.finished" || event.turnId !== turnId) continue;
     if (event.outcome !== "completed") continue;
+    const value = resultOf(event.result);
+    const gaps = gapsOf(value, pages.get(event.callId) ?? "one read");
+    if (rollouts.has(event.callId)) {
+      const readAt = timeOf(event.result, "readAt", READ_AT);
+      if (readAt) rolloutAt = later(rolloutAt, readAt);
+      if (readAt || text(value, "read") === "not read")
+        for (const gap of gaps) notRead.set(gap.what, gap);
+      continue;
+    }
     const sweptAt = sweptAtOf(event.result);
     if (!sweptAt) continue;
-    if (!newest || Date.parse(sweptAt) > Date.parse(newest)) newest = sweptAt;
-    const value = resultOf(event.result);
-    for (const gap of gapsOf(value, pages.get(event.callId) ?? "one read"))
-      notRead.set(gap.what, gap);
+    newest = later(newest, sweptAt);
+    for (const gap of gaps) notRead.set(gap.what, gap);
     const listed = own(value, "areas");
     for (const entry of Array.isArray(listed) ? listed : []) {
       const area = AREAS[text(entry, "area") ?? ""];
@@ -360,9 +401,10 @@ export function turnSources(
         });
     }
   }
-  if (!newest) return undefined;
+  if (!newest && !rolloutAt && notRead.size === 0) return undefined;
   return {
-    sweptAt: newest,
+    ...(newest ? { sweptAt: newest } : {}),
+    ...(rolloutAt ? { rolloutAt } : {}),
     late: [...areas.values()].filter(({ area }) => !notRead.has(area)),
     notRead: [...notRead.values()],
   };
@@ -379,13 +421,20 @@ export function threadReads(events: readonly ThreadWireEvent[]): SourceRead[] {
     if (!call || call.kind === "command" || hiddenStep(call.name)) continue;
     const words = stepWords(call.name, call.kind, call.arguments, event.result);
     if (!/^(?:Read|Checked|Searched|Looked) /u.test(words.done)) continue;
-    const sweptAt = sweptAtOf(event.result);
+    const rollout = call.name === "rollout_status";
+    const sweptAt = rollout ? undefined : sweptAtOf(event.result);
+    const rolloutAt = rollout ? timeOf(event.result, "readAt", READ_AT) : undefined;
+    const notRead = rollout
+      ? gapsOf(resultOf(event.result), "the Rollout page").map(({ what }) => what)
+      : [];
     reads.push({
       callId: event.callId,
       words: words.done,
       ...(words.place ? { place: words.place } : {}),
       at: event.at,
       ...(sweptAt ? { sweptAt } : {}),
+      ...(rolloutAt ? { rolloutAt } : {}),
+      ...(notRead.length ? { notRead } : {}),
     });
   }
   return reads.reverse();

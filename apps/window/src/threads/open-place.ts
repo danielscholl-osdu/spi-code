@@ -16,8 +16,10 @@ export function openPlace(threadId: string, place: StepPlace): void {
       ? { kind: "service", id: place.service }
       : place.kind === "upstream"
         ? { kind: "upstream" }
-        : place.kind === "today"
-          ? { kind: "today" }
-          : { kind: "today", tab: place.kind };
+        : place.kind === "rollout"
+          ? { kind: "rollout" }
+          : place.kind === "today"
+            ? { kind: "today" }
+            : { kind: "today", tab: place.kind };
   navigate(route);
 }

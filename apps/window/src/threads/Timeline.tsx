@@ -138,6 +138,7 @@ const PLACE_WORDS: Record<Exclude<StepPlace["kind"], "service">, string> = {
   upstream: "Open Upstream",
   releases: "Open Releases",
   security: "Open Security",
+  rollout: "Open Rollout",
   changes: "Open Changes",
 };
 const placeWords = (place: StepPlace) =>
@@ -338,7 +339,7 @@ const listed = (words: readonly string[]) =>
 
 const GAPS_SHOWN = 3;
 
-/** "From the sweep 12 min ago · upstream 40 min ago · not read: sync range", amber when old or not all read. */
+/** "From the sweep 12 min ago · upstream 40 min ago · Rollout page 1 min ago · not read: legal", amber when old or not all read. */
 function SourcesLine({
   events,
   turnId,
@@ -366,7 +367,10 @@ function SourcesLine({
   );
   const more = gaps.length - GAPS_SHOWN;
   const shown = more > 0 ? [...gaps.slice(0, GAPS_SHOWN), `${more} more`] : gaps;
-  const old = Date.parse(sources.sweptAt) < (answeredAt ?? now) - STALE_MS;
+  const { sweptAt, rolloutAt } = sources;
+  const old = [sweptAt, rolloutAt].some(
+    (at) => at && Date.parse(at) < (answeredAt ?? now) - STALE_MS,
+  );
   const stale = old || gaps.length > 0 || sources.late.some((area) => area.stale);
   return (
     <button
@@ -377,9 +381,10 @@ function SourcesLine({
       onClick={onSources}
     >
       {[
-        `From the sweep ${ago(sources.sweptAt, now)}`,
+        ...(sweptAt ? [`From the sweep ${ago(sweptAt, now)}`] : []),
         ...[...groups].map(([words, areas]) => `${listed(areas)} ${words}`),
-        ...(shown.length ? [`not read: ${listed(shown)}`] : []),
+        ...(rolloutAt ? [`${sweptAt ? "" : "From the "}Rollout page ${ago(rolloutAt, now)}`] : []),
+        ...(shown.length ? [`${sweptAt || rolloutAt ? "n" : "N"}ot read: ${listed(shown)}`] : []),
       ].join(" · ")}
     </button>
   );

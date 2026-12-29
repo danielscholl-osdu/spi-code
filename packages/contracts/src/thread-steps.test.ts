@@ -295,6 +295,74 @@ it("names an area that failed with its last read, and a page whose result was cu
   expect(turnSources(call(1, "spi_line", {}, sweep(), "t", "failed"), "t")).toBeUndefined();
 });
 
+const rollout = (over: object = {}) =>
+  JSON.stringify({
+    read: "read",
+    readAt: "2026-12-28T12:00:00Z",
+    commit: "aaaaaaa",
+    headline: "Checking",
+    done: "3 of 24",
+    ...over,
+  });
+const partly = rollout({ read: "partly read", notRead: ["legal", "file"] });
+const unread = JSON.stringify({ read: "not read", reason: "Nothing to show.", commit: "aaaaaaa" });
+
+it.each([
+  ["whole", rollout(), "Read", "Rollout aaaaaaa: Checking, 3 of 24 done.", []],
+  [
+    "in part",
+    partly,
+    "Read",
+    "Rollout aaaaaaa: Checking, 3 of 24 done. This page was only partly read.",
+    ["legal", "file"],
+  ],
+  ["cut short", partly.slice(0, 90), "Read", undefined, ["part of the Rollout page"]],
+])(
+  "dates a Rollout page read %s by its own read, not by a sweep",
+  (_, result, verb, said, gaps) => {
+    const events = call(1, "rollout_status", {}, result);
+    const notRead = gaps.map((what) => ({ what }));
+    const rolloutAt = "2026-12-28T12:00:00Z";
+    expect(stepSaid("rollout_status", "completed", result)).toBe(said);
+    expect(turnSources(events, "t")).toEqual({ rolloutAt, late: [], notRead });
+    expect(threadReads(events)).toEqual([
+      {
+        callId: "c1",
+        words: `${verb} the Rollout page`,
+        place: { kind: "rollout" },
+        at: 2,
+        rolloutAt,
+        ...(gaps.length ? { notRead: gaps } : {}),
+      },
+    ]);
+  },
+);
+
+it("names a Rollout page that was not read, and claims no read of it", () => {
+  const events = call(1, "rollout_status", {}, unread);
+  expect(turnSources(events, "t")).toEqual({
+    late: [],
+    notRead: [{ what: "the Rollout page" }],
+  });
+  expect(stepWords("rollout_status", "tool", {}, unread).done).toBe("Asked for the Rollout page");
+  expect(stepSaid("rollout_status", "completed", unread)).toBe("Nothing to show.");
+  expect(threadReads(events)).toEqual([]);
+});
+
+it("keeps the sweep's time and the Rollout page's apart in one turn, each at its newest", () => {
+  const events = [
+    ...call(1, "rollout_status", {}, rollout()),
+    ...call(3, "spi_line", { service: "storage" }, sweep({ areas: [] })),
+    ...call(5, "rollout_status", {}, rollout({ readAt: "2026-12-28T11:00:00Z" })),
+  ];
+  expect(turnSources(events, "t")).toEqual({
+    sweptAt: "2026-12-12T01:21:52.516Z",
+    rolloutAt: "2026-12-28T12:00:00Z",
+    late: [],
+    notRead: [],
+  });
+});
+
 it("lists what the thread read, newest first, without the host's own calls or its edits", () => {
   const events = [
     ...call(1, "workspace.reading", null, { head: "a" }),

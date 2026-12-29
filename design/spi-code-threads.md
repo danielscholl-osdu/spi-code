@@ -155,7 +155,7 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 
 A write to GitHub is a typed tool Copilot calls. The tool raises a card, and the operator decides it above the composer. Calling one never takes the action, and Copilot never claims it was taken.
 
-No tool is offered that raises one now. The [Rollout page](spi-code-rollout.md) is the only sender for the template, and a `sync_template` or `merge_pr` card from an earlier release can be declined but not approved. The rules for a tool that raises one:
+No tool is offered that raises one now. The [Rollout page](spi-code-rollout.md) is the only sender for the template, and a `sync_template` or `merge_pr` card from an earlier release says its action has been retired and offers Decline alone. The rules for a tool that raises one:
 
 - A named fork is resolved against the fleet's forks by service id or repository. An unknown or ambiguous name raises no card, and the tool says which names it knows.
 - A thread started on Upstream, or landing in Upstream or in a GitLab request, is offered none.
@@ -173,7 +173,7 @@ When a changed file's owner does not match where the thread lands, a strip above
 
 - A message sent while a turn runs reads "Copilot reads this at its next step", with Edit and Cancel until Copilot reads it.
 - A turn's steps are plain words. When the turn ends they fold, except a step that failed while the answer went on, and a step the sandbox refused, which reads "Blocked by sandbox". A refused step is titled by what Copilot tried to reach and never names a session id; a refused command reads "Ran a command".
-- A turn that read the sweep ends with "From the sweep 12 min ago", amber when the sweep was stale or a part it needed was not read, and names what was not read. A lookup that found nothing is not a part left unread. A log GitHub did not give reads "Asked for", never "Read".
+- A turn that read the sweep ends with "From the sweep 12 min ago", amber when the sweep was stale or a part it needed was not read, and names what was not read. An answer from the Rollout page is dated by the read of GitHub behind that page, "From the Rollout page 1 min ago", since no sweep dates it. A lookup that found nothing is not a part left unread. A log GitHub did not give reads "Asked for", never "Read".
 - An answer never claims a fix nothing built.
 - One notice row covers each degraded state (signed out, code not copied, a failed turn, no connection), says what still works and carries the fix beside Try again.
 - Each approval, decline, push and discard leaves a receipt line with who acted, what it did and when. An approved write whose result is not confirmed says so. Retry never repeats a write.

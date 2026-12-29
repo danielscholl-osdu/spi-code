@@ -132,7 +132,7 @@ it("routes Today item identifiers through preload, never paths, URLs or extra fi
   expect(listener).toHaveBeenCalledTimes(6);
 });
 
-it("routes a rollout banner's thread through the preload, never another address", () => {
+it("routes a thread by its id through the preload, never another address", () => {
   const { bridge, contents, deliver } = preload();
   const listener = vi.fn();
   bridge.onNavigate(listener);

@@ -1,30 +1,27 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Card, cardFacts, cardFork, cardNumber, cardUrl } from "@spi-code/contracts";
+import { type Card, cardFork, cardNumber, cardUrl } from "@spi-code/contracts";
 import { useState } from "react";
-import { bindingLine, cardStateWords } from "./cards.js";
+import { bindingLine } from "./cards.js";
 import type { CardDecisionState } from "./store.js";
 import type { Approval } from "./types.js";
 
-/** One write Copilot asked for: what it does, what it was checked on, and the button that names it. */
+/** A write an earlier release asked for. Nothing takes one now, so it can only be declined. */
 function CardBar({
   card,
   decision,
-  onDecide,
+  onDecline,
   onOpenLink,
 }: {
   card: Card;
   decision?: CardDecisionState | undefined;
-  onDecide(card: Card, decision: "approve" | "decline"): void;
+  onDecline(card: Card): void;
   onOpenLink(url: string): void;
 }) {
   const number = cardNumber(card);
   const url = cardUrl(card);
   const fork = cardFork(card);
-  const verb = number === undefined ? "Run" : "Merge";
-  const deciding = decision?.state === "deciding";
-  const pending = card.state === "pending";
   return (
     <section className="thread-bar thread-ask" aria-label="Approval" data-card={card.id}>
       <span className="thread-ask-words">
@@ -42,16 +39,14 @@ function CardBar({
               >
                 PR #{number} ↗
               </a>{" "}
-              into {fork}'s main?
+              into {fork}'s main
             </>
           ) : (
-            `Run Sync Template on ${fork}?`
+            `Run Sync Template on ${fork}`
           )}
         </b>
         <span className="thread-ask-facts" title={bindingLine(card)}>
-          {pending
-            ? [...cardFacts(card), `checked again on ${verb}`].join(" · ")
-            : cardStateWords(card)}
+          This action has been retired. Decline it to clear the card.
         </span>
         {decision?.state === "refused" && (
           <span className="thread-ask-refused" role="status">
@@ -62,21 +57,11 @@ function CardBar({
       <button
         type="button"
         className="thread-btn"
-        disabled={deciding}
-        onClick={() => onDecide(card, "decline")}
+        disabled={decision?.state === "deciding"}
+        onClick={() => onDecline(card)}
       >
         Decline
       </button>
-      {pending && (
-        <button
-          type="button"
-          className="thread-go"
-          disabled={deciding}
-          onClick={() => onDecide(card, "approve")}
-        >
-          {verb}
-        </button>
-      )}
     </section>
   );
 }
@@ -134,14 +119,14 @@ export function Approvals({
   cards,
   edits,
   decisions = {},
-  onDecide,
+  onDecline,
   onDecideEdit,
   onOpenLink,
 }: {
   cards: readonly Card[];
   edits: readonly Approval[];
   decisions?: Readonly<Record<string, CardDecisionState>> | undefined;
-  onDecide(card: Card, decision: "approve" | "decline"): void;
+  onDecline(card: Card): void;
   onDecideEdit(approval: Approval, approved: boolean): void;
   onOpenLink(url: string): void;
 }) {
@@ -155,7 +140,7 @@ export function Approvals({
           key={card.id}
           card={card}
           decision={decisions[card.id]}
-          onDecide={onDecide}
+          onDecline={onDecline}
           onOpenLink={onOpenLink}
         />
       ))}

@@ -274,7 +274,7 @@ const click = (element: HTMLElement | undefined) =>
     element.click();
   });
 
-it("declines a waiting card from the composer", async () => {
+it("offers a card left waiting for a lane nothing but Decline", async () => {
   await mount("Open");
   const waiting = card("waiting", "waiting", { reason: "lanes not read since never" });
   await act(async () =>
@@ -293,7 +293,7 @@ it("declines a waiting card from the composer", async () => {
   ]);
 });
 
-it("decides an Act card only in its thread's composer, beside native edit approvals", async () => {
+it("only declines a retired card, in its thread's composer, beside native edit approvals", async () => {
   await mount("Waiting on you");
   await act(async () =>
     host.events([
@@ -317,14 +317,19 @@ it("decides an Act card only in its thread's composer, beside native edit approv
 
   expect(asks().map((ask) => ask.querySelector("b")?.textContent)).toEqual([
     "Edit README.md?",
-    "Run Sync Template on partition?",
-    "Run Sync Template on legal?",
+    "Run Sync Template on partition",
+    "Run Sync Template on legal",
   ]);
   const [edit, first] = asks();
   for (const ask of asks()) expect(ask.closest(".thread-dock")).not.toBeNull();
   expect(first?.querySelector(".thread-ask-facts")?.getAttribute("title")).toBe(
     "Binds template main 4e1c2a9 · template target 8d04c6e · on main · no Sync Template running · not a mirror · lane room checked on approval · one call",
   );
+  expect(first?.querySelector(".thread-ask-facts")?.textContent).toBe(
+    "This action has been retired. Decline it to clear the card.",
+  );
+  for (const ask of asks().slice(1))
+    expect(all("button", ask).map(({ textContent }) => textContent)).toEqual(["Decline"]);
   const elsewhere = [".thread-timeline", "#app-sidebar", "#thread-card"].flatMap((place) =>
     all(`${place} button`).filter(({ textContent }) =>
       /^(?:Approve|Decline|Run|Apply edit)$/u.test(textContent ?? ""),
@@ -341,14 +346,14 @@ it("decides an Act card only in its thread's composer, beside native edit approv
     threadId: payload.threadId,
     cardId: payload.cardId,
     decided: false,
-    reason: "Another card still holds this fork.",
+    reason: "This card was already decided.",
   }));
-  await click(inAsk(first, "Run"));
+  await click(inAsk(first, "Decline"));
   expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
-    { threadId: "t1", cardId: "c1", decision: "approve" },
+    { threadId: "t1", cardId: "c1", decision: "decline" },
   ]);
   expect(first?.querySelector(".thread-ask-refused")?.textContent).toBe(
-    "Another card still holds this fork.",
+    "This card was already decided.",
   );
   expect((inAsk(first, "Decline") as HTMLButtonElement).disabled).toBe(false);
 

@@ -40,12 +40,14 @@ const failed: RolloutBar = {
 };
 
 it("gives each fork's state, facts, failed run and button as the Rollout page shows them", async () => {
-  const shown = page([failed, bar("storage", "done")], { sends: false });
+  const shown = page([failed, bar("storage", "done")]);
   expect(await ask(shown)).toMatchObject({
     commit: shown.target.short,
     headline: shown.headline.text,
-    done: `${shown.done} of ${shown.total}`,
-    readOnly: true,
+    read: "read",
+    readAt: shown.readAt,
+    done: "1 of 2",
+    auto: "off",
     forks: [
       {
         service: "legal",
@@ -56,6 +58,59 @@ it("gives each fork's state, facts, failed run and button as the Rollout page sh
       },
       { service: "storage" },
     ],
+  });
+});
+
+const send = { verb: "send", label: "Send partition" } as const;
+
+it("gives no count, fork, activity or button before the first full read", async () => {
+  const { readAt: _, ...opening } = page([bar("partition", "not-read", { press: send })], {
+    next: { service: "partition", press: send },
+    sends: false,
+  });
+  expect(await ask(opening)).toEqual({
+    read: "not read",
+    reason: expect.stringContaining("not been read in full"),
+    commit: opening.target.short,
+    url: opening.target.url,
+  });
+});
+
+it("names the forks that were not read beside those that were", async () => {
+  const shown = page([failed, bar("storage", "not-read"), bar("file", "not-read")]);
+  expect(await ask(shown)).toMatchObject({
+    read: "partly read",
+    readAt: shown.readAt,
+    notRead: ["storage", "file"],
+    done: "0 of 3",
+  });
+});
+
+it("says osdu-spi was not read again once it moved past what the forks were read against", async () => {
+  const headline = { text: "Not read", icon: "reading", tone: "work" } as const;
+  expect(await ask(page([failed], { headline }))).toMatchObject({
+    read: "partly read",
+    notRead: ["osdu-spi's newest commit"],
+  });
+});
+
+it("offers links and nothing that sends while the page is read only", async () => {
+  const url = "https://github.com/Azure/osdu-spi-file/pull/4";
+  const bars = [
+    bar("partition", "unsent", { press: send }),
+    bar("file", "different", { press: { verb: "open", label: "Open PR ↗", url } }),
+  ];
+  const next = { service: "partition", press: send };
+  const undo = { label: "Merging file", until: "2026-12-28T12:00:08Z" };
+  const said = await ask(page(bars, { next, undo, auto: { on: true }, sends: false }));
+  expect(said).toMatchObject({
+    readOnly: true,
+    forks: [{ service: "partition" }, { service: "file", link: `Open PR ↗ ${url}` }],
+  });
+  expect(JSON.stringify(said)).not.toMatch(/Send|Merging|"(?:auto|next|button)"/u);
+  expect(await ask(page(bars, { next }))).toMatchObject({
+    next: "Send partition (partition)",
+    forks: [{ button: "Send partition" }, {}],
   });
 });
 

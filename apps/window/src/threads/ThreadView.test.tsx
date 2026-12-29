@@ -113,7 +113,7 @@ it("shows an edit's exact path and diff, and passes each decision once", () => {
       <Approvals
         cards={[]}
         edits={[approval]}
-        onDecide={vi.fn()}
+        onDecline={vi.fn()}
         onDecideEdit={onDecideEdit}
         onOpenLink={vi.fn()}
       />,

@@ -493,7 +493,7 @@ function Conversation({ id }: { id: string }) {
                 cards={cards}
                 edits={approvals}
                 decisions={state.cardDecisions[id]}
-                onDecide={(card, decision) => decideCard(id, card.id, decision)}
+                onDecline={(card) => decideCard(id, card.id, "decline")}
                 onDecideEdit={({ turnId, approvalId }, approved) =>
                   decideApproval(id, turnId, approvalId, approved)
                 }

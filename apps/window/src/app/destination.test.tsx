@@ -142,7 +142,7 @@ it.each([
   expect(scrolled.mock.contexts).toContain(open[0]);
 });
 
-it("opens the thread a rollout banner names and no other address", async () => {
+it("opens the thread a destination names and no other address", async () => {
   await mount(nov16, "#today");
   for (const id of ["", "new", "../today", "a/b", "a".repeat(129), 3])
     await act(async () => openDestination({ to: "thread", id }));

@@ -91,7 +91,7 @@ function StartedFrom({ id, subject, now }: { id: string; subject: string; now: n
 
 const NO_EVENTS: readonly ThreadWireEvent[] = [];
 
-/** What the thread's answers read, newest first, each with the sweep it came from. */
+/** What the thread's answers read, newest first, each with the sweep or the read of GitHub it came from. */
 function Reads({ id, now, onPlace }: { id: string; now: number; onPlace(place: StepPlace): void }) {
   const events = useStore(threadStore, (state) => state.events[id]) ?? NO_EVENTS;
   const reads = useMemo(() => threadReads(events), [events]);
@@ -104,7 +104,7 @@ function Reads({ id, now, onPlace }: { id: string; now: number; onPlace(place: S
         </p>
       ) : (
         <ul className="source-reads">
-          {reads.map(({ callId, words, place, at, sweptAt }) => (
+          {reads.map(({ callId, words, place, at, sweptAt, rolloutAt, notRead }) => (
             <li key={callId}>
               {place ? (
                 <button type="button" onClick={() => onPlace(place)}>
@@ -116,8 +116,11 @@ function Reads({ id, now, onPlace }: { id: string; now: number; onPlace(place: S
               <small>
                 {sweptAt
                   ? `Sweep of ${clockTime(sweptAt, { now, hint: false })}`
-                  : clockTime(at, { now, hint: false })}
+                  : rolloutAt
+                    ? `GitHub read ${clockTime(rolloutAt, { now, hint: false })}`
+                    : clockTime(at, { now, hint: false })}
               </small>
+              {notRead && <small className="source-gaps">Not read: {notRead.join(", ")}</small>}
             </li>
           ))}
         </ul>

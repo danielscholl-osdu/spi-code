@@ -64,6 +64,8 @@ let mergeState: string;
 let pushed: string;
 let listed: { total: number; ids: number[] };
 let calls: string[];
+/** How many minutes each successful run took, by the query that lists them. */
+let took: Record<string, number[]>;
 let now: Date;
 
 beforeEach(() => {
@@ -76,6 +78,7 @@ beforeEach(() => {
   pushed = HEAD;
   listed = { total: 0, ids: [] };
   calls = [];
+  took = {};
   const data = required(facts.template.data);
   data.synced = {
     dirs: [".github/actions", ".github/fork-resources", "build"],
@@ -97,6 +100,29 @@ const exec: Exec = {
     calls.push(path);
     const sha = /\/git\/trees\/(\w+)/.exec(path)?.[1];
     if (sha === undefined) {
+      const minutes = took[path];
+      if (minutes)
+        return {
+          ok: true as const,
+          data: {
+            total: minutes.length && 240,
+            runs: minutes.map((length, i) => ({
+              id: i + 1,
+              name: "Validation",
+              path: ".github/workflows/validate.yml",
+              event: "push",
+              status: "completed",
+              conclusion: "success",
+              created_at: "2026-12-09T10:00:00Z",
+              updated_at: new Date(Date.UTC(2026, 11, 9, 10, length)).toISOString(),
+              head_branch: "main",
+              head_sha: HEAD,
+              display_title: "Merge pull request #4",
+              html_url: `https://github.com/${REPO}/actions/runs/${i + 1}`,
+              run_attempt: 1,
+            })),
+          } as T,
+        };
       const page = Number(/&page=(\d+)/.exec(path)?.[1] ?? 1);
       const ids = path.includes("created=") ? listed.ids.slice((page - 1) * 100, page * 100) : [];
       const runs = ids.map((id) => ({
@@ -408,6 +434,46 @@ describe("runs since the commit", () => {
     const page = await read();
     expect(page.failing).toEqual({ [REPO]: LIVE_NOW.toISOString() });
     expect(page.forks[REPO]).toBeUndefined();
+  });
+});
+
+describe("usual times", () => {
+  const successful = (workflow: string, event = "") =>
+    `repos/${REPO}/actions/workflows/${workflow}/runs?status=success${event}&per_page=10`;
+  const SYNC = successful("sync-template.yml");
+  const CHECKS = successful("validate.yml", "&event=pull_request");
+  const MAIN = successful("validate.yml", "&branch=main&event=push");
+  const MINUTE = 60_000;
+  const ten = (length: number, outlier: number) => [...Array(9).fill(length), outlier];
+
+  test("each step's is the median of its last ten successful runs", async () => {
+    took = {
+      [SYNC]: ten(2, 90),
+      [CHECKS]: ten(31, 1),
+      [MAIN]: [50, 44, 41, 0, 47, 0, 0, 0, 0, 300],
+    };
+    expect((await read()).usual?.[REPO]).toEqual({
+      at: LIVE_NOW.toISOString(),
+      sync: 2 * MINUTE,
+      checks: 31 * MINUTE,
+      main: 47 * MINUTE,
+    });
+    expect(calls.filter((path) => path.includes("status=success"))).toEqual([SYNC, CHECKS, MAIN]);
+  });
+
+  test("a step with no successful run yet has none", async () => {
+    took = { [SYNC]: ten(2, 2), [CHECKS]: [], [MAIN]: ten(44, 44) };
+    const usual = (await read()).usual?.[REPO];
+    expect(usual).toEqual({ at: usual?.at, sync: 2 * MINUTE, main: 44 * MINUTE });
+  });
+
+  test("a list cut short keeps the last times", async () => {
+    took = { [SYNC]: ten(2, 2), [CHECKS]: [31], [MAIN]: ten(44, 44) };
+    const page = await read();
+    expect(page.usual?.[REPO]).toBeUndefined();
+    const last = { at: "2026-12-01T00:00:00.000Z", sync: 3 * MINUTE };
+    facts.rolloutPage = { ...page, usual: { [REPO]: last } };
+    expect((await read()).usual?.[REPO]).toEqual(last);
   });
 });
 

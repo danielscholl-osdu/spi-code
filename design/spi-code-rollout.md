@@ -165,7 +165,7 @@ Forks with something under way or next to go: each minute. The rest, and everyth
 
 ## Copilot
 
-`rollout_status` and `read_run_log` answer in any thread, from this page's own `RolloutPage`. No tool sends, merges or approves. From a failed bar, Ask Copilot opens a thread on that run, as elsewhere.
+`rollout_status` and `read_run_log` answer in any thread, from this page's own `RolloutPage`. `rollout_status` holds back what the page does: before the first full read it says only that GitHub was not read, it names each fork not read, and while the page is read only it gives links and no button, next move or Auto. No tool sends, merges or approves. From a failed bar, Ask Copilot opens a thread on that run, as elsewhere.
 
 ## Not in this
 
