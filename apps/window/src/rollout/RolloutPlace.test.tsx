@@ -353,6 +353,108 @@ it("keeps a slide's own heads when one stops being up for approval before it end
   expect(JSON.stringify(sent)).not.toContain("c".repeat(40));
 });
 
+/** Approve all, once storage's checks have failed. */
+function storageFails() {
+  const { page } = rolloutState("Approve all");
+  const failed = rolloutState("Auto stopped").page.bars.find(
+    ({ service }) => service === "storage",
+  );
+  const services = page.selected.filter((service) => service !== "storage");
+  return {
+    headline: { text: "storage failed", icon: "failed" as const, tone: "error" as const },
+    selected: ["storage"],
+    bars: page.bars.map((bar) => (failed && bar.service === "storage" ? failed : bar)),
+    approve: { label: "Approve and merge 22", services },
+  };
+}
+
+it.each([
+  ["pointer", "all", "Re-run storage"],
+  ["focus", "all", "Re-run storage"],
+  ["pointer", "storage", "Re-run"],
+  ["focus", "storage", "Re-run"],
+])(
+  "keeps a Re-run off where an approval was held by the %s for %s, until it has left",
+  async (by, forks, words) => {
+    await read("Approve all");
+    if (forks === "storage") await click(bar("storage"));
+    if (by === "pointer") await pointer("pointerover", $(".rp-slide"));
+    else await act(async () => $(".rp-slide").focus());
+    if (forks === "all") await read("Auto stopped");
+    else await read("Approve all", storageFails());
+    const rerun = () => $("[data-rollout-act=press]") as HTMLButtonElement;
+    expect(area()).toContain(words);
+    expect(selected()).toEqual(["storage"]);
+    if (by === "pointer") {
+      expect(rerun().disabled).toBe(true);
+      await click(rerun());
+      // Chromium's own answer to a press on a button that is off.
+      await act(async () => $(".rp-act").focus());
+      await read("Auto stopped");
+      await click(rerun());
+      await key("Escape");
+      await click(rerun());
+    } else {
+      expect(document.activeElement?.id).toBe("rollout-bar-storage");
+      await key("Enter");
+    }
+    expect(sent).toEqual([]);
+    await pointer("pointerover", document.body);
+    expect(rerun().disabled).toBe(false);
+    if (by === "pointer") await pointer("pointerover", rerun());
+    else await act(async () => rerun().focus());
+    await click(rerun(), by === "pointer" ? 1 : 0);
+    expect(sent).toMatchObject([{ type: "rerun", repo: "Azure/osdu-spi-storage" }]);
+  },
+);
+
+it("forgets a press from the keyboard whose Undo never came, once the focus leaves", async () => {
+  await read("Approve all");
+  await act(async () => $(".rp-slide").focus());
+  await key("Enter");
+  expect(document.activeElement).toBe($(".rp-act"));
+  await act(async () => (document.activeElement as HTMLElement).blur());
+  await pointer("pointerover", $(".rp-slide"));
+  await read("Auto stopped");
+  await act(async () => $(".rp-act").focus());
+  await pointer("pointerover", document.body);
+  expect(($("[data-rollout-act=press]") as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("keeps an approval off under the pointer when it takes in a fork the held one had not", async () => {
+  await read("Approve some");
+  await pointer("pointerover", $(".rp-slide"));
+  const { bars, approve } = sixth();
+  const { bars: without } = legalDifferent();
+  const legal = without.find(({ service }) => service === "legal");
+  const services = approve.services.filter((service) => service !== "legal");
+  const change = {
+    bars: bars.map((bar) => (legal && bar.service === "legal" ? legal : bar)),
+    selected: services,
+    approve: { label: "Approve and merge 5", services },
+  };
+  await read("Approve some", change);
+  expect(area()).toBe("Approve and merge 5");
+  expect(selected()).toEqual(services);
+  expect(container.querySelector(".rp-slide")).toBeNull();
+  expect(($("[data-rollout-act=press]") as HTMLButtonElement).disabled).toBe(true);
+  await pointer("pointerover", document.body);
+  await slide(190);
+  expect(approved()).toEqual([services]);
+});
+
+it("keeps what replaces a slide off when it ends short, until the pointer has left", async () => {
+  await read("Approve all");
+  await pointer("pointerover", $(".rp-slide"));
+  await pointer("pointerdown", $(".rp-slide"), 100);
+  await read("Auto stopped");
+  expect(area()).toBe("Approve and merge 23");
+  await pointer("pointerup", $(".rp-slide"), 100);
+  expect(($("[data-rollout-act=press]") as HTMLButtonElement).disabled).toBe(true);
+  await pointer("pointerover", document.body);
+  expect(($("[data-rollout-act=press]") as HTMLButtonElement).disabled).toBe(false);
+});
+
 it.each(["pointer", "focus"])(
   "offers no approval held by the %s once the nightly sync begins",
   async (by) => {
