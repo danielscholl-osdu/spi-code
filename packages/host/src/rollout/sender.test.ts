@@ -14,7 +14,7 @@ import {
   type Verb,
 } from "../../test/rollout-fixture.js";
 import { openStore } from "../store/open.js";
-import { type RolloutSender, UNDO_MS } from "./sender.js";
+import { type RolloutSender, rolloutSends, UNDO_MS } from "./sender.js";
 import { RolloutStore } from "./store.js";
 
 // Fake timers do not wait for the disk.
@@ -280,7 +280,7 @@ it("reads the fork again just before a send, and every fork once the places are 
   expect(github.reads[0]).toEqual([legal, repoOf("file")]);
 });
 
-it("keeps GitHub's words for a refused send, and Auto leaves it to a person", async () => {
+it("keeps why GitHub refused a send, and Auto leaves it to a person", async () => {
   ready.merge();
   const sender = opened();
   github.answer = () => ({
@@ -291,7 +291,7 @@ it("keeps GitHub's words for a refused send, and Auto leaves it to a person", as
   sender.command({ type: "auto", target: T, on: true });
   await pass(30 * MINUTE);
   expect(github.sent).toHaveLength(1);
-  expect(lines()).toMatchObject([{ verb: "merge", refused: expect.stringMatching(/Head sha/u) }]);
+  expect(lines()).toMatchObject([{ verb: "merge", refused: "The pull request has new commits" }]);
   expect(stateOf(sender)).toBe("stuck");
 });
 
@@ -302,25 +302,37 @@ const REFUSALS: [Verb, ReturnType<typeof failed>, string][] = [
     failed(
       "could not create workflow dispatch event: HTTP 422: Workflow is disabled (https://x)\n",
     ),
-    "Workflow is disabled",
+    "The workflow is disabled",
   ],
-  ["merge", failed("GraphQL: HTTP 403: Forbidden (mergePullRequest)\n"), "Forbidden"],
+  [
+    "merge",
+    failed("GraphQL: HTTP 403: Forbidden (mergePullRequest)\n"),
+    "Your account may not do this",
+  ],
   [
     "rerun",
     failed("run 800 cannot be rerun; its workflow file may be broken\n"),
-    "cannot be rerun",
+    "The run can no longer be re-run",
   ],
-  ["rerun", failed("failed to rerun: HTTP 403: Must have admin rights (https://x)\n"), "admin"],
+  [
+    "rerun",
+    failed("failed to rerun: HTTP 429: slow down (https://x)\n"),
+    "Too many requests, try later",
+  ],
+  ["merge", failed("GraphQL: HTTP 422: something new (mergePullRequest)\n"), "GitHub refused it"],
 ];
-it.each(REFUSALS)("%s: a refusal keeps GitHub's words on the line", async (verb, answer, words) => {
-  const press = ready[verb]();
-  const sender = opened();
-  github.answer = () => answer;
-  sender.command(press);
-  await undoOver();
-  expect(lines()).toMatchObject([{ verb, refused: expect.stringContaining(words) }]);
-  expect(stateOf(sender)).toBe("stuck");
-});
+it.each(REFUSALS)(
+  "%s: a refusal keeps on the line the reason the app knows",
+  async (verb, answer, words) => {
+    const press = ready[verb]();
+    const sender = opened();
+    github.answer = () => answer;
+    sender.command(press);
+    await undoOver();
+    expect(lines()).toMatchObject([{ verb, refused: words }]);
+    expect(stateOf(sender)).toBe("stuck");
+  },
+);
 
 const UNSURE: [string, { stdout: string; stderr: string; exit: number | null }][] = [
   ["a server error", failed("gh: Bad gateway (HTTP 502)\n")],
@@ -389,8 +401,9 @@ it("approves exactly the pull requests it was given, and says which it skipped",
   expect(progress).toEqual([0, 3, 4].map((done) => ({ done, total: 5 })));
   expect(app.notices.filter(({ id }) => id.startsWith("approve:"))).toMatchObject([
     {
+      always: true,
       title: "Not approved: 3 of 5",
-      body: "schema: its head changed. file: it is different. unit: Can not approve your own pull request.",
+      body: "schema: its head changed. file: it is different. unit: You opened this pull request.",
     },
   ]);
   expect(["legal", "search", "late"].map((name) => stateOf(sender, name))).toEqual([
@@ -446,7 +459,11 @@ it("opens with Auto on: reads, waits out Undo, then sends; Undo turns it off", a
   ready.send();
   const first = opened();
   first.command({ type: "auto", target: T, on: true });
+  await undoOver();
   app.kill(first);
+  github.sent.length = 0;
+  github.forks.clear();
+  ready.send();
   const second = app.start();
   await pass(MINUTE);
   expect(second.page?.undo).toBeUndefined();
@@ -553,4 +570,300 @@ it("asks for a minute's read only of forks with something running, next to merge
   sender.command(press);
   await undoOver();
   expect(sender.watched()).toEqual([legal, repoOf("file")]);
+});
+
+const PRIVATE = "project-lantern demo@example.invalid";
+it.each(VERBS)("%s: nothing GitHub wrote in a refusal is kept or told", async (verb) => {
+  const press = ready[verb]();
+  const sender = opened();
+  const said: Record<Verb, { stdout: string; stderr: string; exit: number }> = {
+    send: failed(`could not create workflow dispatch event: HTTP 422: ${PRIVATE} (https://x)\n`),
+    merge: failed(`GraphQL: HTTP 403: ${PRIVATE} (mergePullRequest)\n`),
+    rerun: failed(`failed to rerun: HTTP 403: ${PRIVATE} (https://x)\n`),
+    approve: {
+      stdout: JSON.stringify({ message: PRIVATE, errors: [PRIVATE] }),
+      stderr: `gh: ${PRIVATE} (HTTP 403)\n`,
+      exit: 1,
+    },
+  };
+  github.answer = () => said[verb];
+  sender.command(press);
+  await undoOver();
+  expect(github.sent).toHaveLength(1);
+  const why = verb === "send" ? "GitHub refused it" : "Your account may not do this";
+  if (verb === "approve") expect(app.notices[0]?.body).toBe(`legal: ${why}.`);
+  else expect(lines()).toMatchObject([{ refused: why }]);
+  expect(JSON.stringify([lines(), app.notices, app.errors, sender.page])).not.toMatch(
+    /lantern|example/u,
+  );
+});
+
+const reopened = (sender: RolloutSender) => {
+  app.kill(sender);
+  return opened();
+};
+
+it.each(VERBS)("%s: a window that goes during Undo sends nothing", async (verb) => {
+  const press = ready[verb]();
+  const sender = opened();
+  sender.command(press);
+  await pass(UNDO_MS - 1);
+  sender.windowGone();
+  expect(sender.page?.undo).toBeUndefined();
+  await pass(5 * MINUTE);
+  expect(github.sent).toEqual([]);
+  expect(lines()).toEqual([]);
+  sender.windowBack();
+  expect(sender.command(press)).toEqual({ ok: true });
+});
+
+it.each([
+  [
+    "the window goes",
+    (sender: RolloutSender) => {
+      sender.windowGone();
+      return sender;
+    },
+  ],
+  ["the app quits", reopened],
+])("leaves Auto as it was when %s during Start Auto's Undo", async (_, go) => {
+  ready.send();
+  let sender = opened();
+  sender.command({ type: "auto", target: T, on: true });
+  expect(sender.page?.auto.on).toBe(true);
+  await pass(500);
+  sender = go(sender);
+  await pass(5 * MINUTE);
+  expect(sender.page?.auto.on).toBe(false);
+  expect(github.sent).toEqual([]);
+});
+
+it("keeps Auto on through a window that goes while an open waits, and waits for the window", async () => {
+  ready.merge();
+  Object.assign(github.forks.get(legal) ?? {}, { approved: undefined });
+  const first = opened();
+  first.command({ type: "auto", target: T, on: true });
+  await undoOver();
+  const second = reopened(first);
+  expect(second.page?.undo?.label).toBe("Start Auto");
+  second.windowGone();
+  github.apply("approve", legal);
+  app.sweep(second);
+  await pass(5 * MINUTE);
+  expect([github.sent, second.page?.undo, second.page?.auto.on]).toEqual([[], undefined, true]);
+  second.windowBack();
+  expect(second.page?.undo?.label).toBe("Start Auto");
+  await undoOver();
+  expect(github.sent.map(([command]) => command)).toEqual(["pr"]);
+});
+
+const PLACED: Exclude<Verb, "approve">[] = ["send", "merge", "rerun"];
+it.each(PLACED)(
+  "%s: waits while another fork's read fails, and goes a minute later",
+  async (verb) => {
+    const press = ready[verb]();
+    github.add("file");
+    const sender = opened();
+    await pass(80_000);
+    github.unreadable.add(repoOf("file"));
+    sender.command(press);
+    await undoOver();
+    expect(github.sent).toEqual([]);
+    expect(lines()).toEqual([]);
+    github.unreadable.clear();
+    await pass(MINUTE);
+    expect(github.sent).toHaveLength(1);
+  },
+);
+
+it("gives a press up after two more minutes, and Auto keeps looking", async () => {
+  const press = ready.send();
+  github.add("file", { merged: true });
+  const sender = opened();
+  await pass(80_000);
+  github.unreadable.add(repoOf("file"));
+  sender.command(press);
+  await pass(5 * MINUTE);
+  github.unreadable.clear();
+  await pass(5 * MINUTE);
+  expect(github.sent).toEqual([]);
+  expect(stateOf(sender)).toBe("unsent");
+  github.unreadable.add(repoOf("file"));
+  sender.command({ type: "auto", target: T, on: true });
+  await pass(5 * MINUTE);
+  expect(github.sent).toEqual([]);
+  github.unreadable.clear();
+  await pass(MINUTE);
+  expect(github.sent).toHaveLength(1);
+});
+
+it.each(PLACED)("%s: waits when a place ages out while it gets ready", async (verb) => {
+  const press = ready[verb]();
+  github.add("file");
+  const sender = opened();
+  await pass(17_000);
+  sender.command(press);
+  github.onSignIn = () => {
+    github.onSignIn = undefined;
+    vi.setSystemTime(Date.now() + 40_000);
+  };
+  await undoOver();
+  // Read 25 seconds before the press's own read, so 65 by now.
+  expect(github.reads.at(-1)).toEqual([legal]);
+  expect(github.sent).toEqual([]);
+  expect(lines()).toEqual([]);
+  await pass(MINUTE);
+  expect(github.sent).toHaveLength(1);
+});
+
+it.each(VERBS)("%s: sends nothing when T moves while it gets ready", async (verb) => {
+  const press = ready[verb]();
+  const sender = opened();
+  github.onSignIn = () => {
+    github.target = "b".repeat(40);
+    app.sweep(sender);
+  };
+  sender.command(press);
+  await pass(5 * MINUTE);
+  expect(github.sent).toEqual([]);
+  expect(lines()).toEqual([]);
+});
+
+it("writes nothing for Auto while any Undo runs, and carries on once it ends", async () => {
+  ready.send();
+  const { number } = github.add("file", { head: headOf("file") });
+  const approve: RolloutPageCommand = {
+    type: "approve",
+    target: T,
+    pulls: [{ repo: repoOf("file"), number, head: headOf("file") }],
+  };
+  const sender = opened();
+  sender.command({ type: "auto", target: T, on: true });
+  github.onSignIn = () => {
+    github.onSignIn = undefined;
+    expect(sender.command(approve)).toEqual({ ok: true });
+  };
+  await undoOver();
+  expect(sender.page?.undo).toBeDefined();
+  await pass(UNDO_MS - 100);
+  expect(github.sent).toEqual([]);
+  await pass(200);
+  expect(github.sent.map(([command]) => command)).toEqual(["api", "workflow", "pr"]);
+});
+
+it("leaves Auto on when it is turned off for an older commit", async () => {
+  ready.send();
+  const sender = opened();
+  const old = "b".repeat(40);
+  sender.command({ type: "auto", target: T, on: true });
+  expect(sender.command({ type: "auto", target: old, on: false })).toMatchObject({ ok: false });
+  await undoOver();
+  expect(sender.command({ type: "auto", target: old, on: false })).toMatchObject({ ok: false });
+  expect(sender.page?.auto.on).toBe(true);
+  expect(sender.command({ type: "auto", target: T, on: false })).toEqual({ ok: true });
+  expect(sender.page?.auto.on).toBe(false);
+});
+
+it("never posts a confirmed review twice, until a read has shown it", async () => {
+  const press = ready.approve();
+  const sender = opened();
+  Object.assign(github.forks.get(legal) ?? {}, { shownAt: Date.now() + 2 * MINUTE });
+  for (let again = 0; again < 3; again++) {
+    expect(sender.command(press)).toEqual({ ok: true });
+    await undoOver();
+  }
+  expect(github.sent).toHaveLength(1);
+  expect(app.notices).toEqual([]);
+  await pass(2 * MINUTE);
+  app.sweep(sender);
+  expect(stateOf(sender)).toBe("approved");
+  Object.assign(github.forks.get(legal) ?? {}, { approved: undefined });
+  app.sweep(sender);
+  sender.command(press);
+  await undoOver();
+  expect(github.sent).toHaveLength(2);
+});
+
+it("keeps the line of a send GitHub may have taken when the next press finds no sign-in", async () => {
+  const press = ready.send();
+  const sender = opened();
+  github.answer = () => ({ stdout: "", stderr: "", exit: null });
+  sender.command(press);
+  await pass(11 * MINUTE);
+  app.sweep(sender);
+  const before = lines();
+  github.signedIn = false;
+  expect(sender.command(press)).toEqual({ ok: true });
+  await undoOver();
+  expect(lines()).toEqual(before);
+});
+
+it.each([
+  ["SPI_CODE_ROLLOUT", { SPI_CODE_ROLLOUT: "0" }],
+  ["SPI_CODE_SYNC_TEMPLATE", { SPI_CODE_SYNC_TEMPLATE: "0" }],
+])("%s=0 reads and draws the page, and never writes to GitHub", async (_, env) => {
+  expect(rolloutSends({})).toBe(true);
+  expect(rolloutSends(env)).toBe(false);
+  const presses = VERBS.map((verb) => ready[verb]());
+  ready.send();
+  github.add("file", { head: headOf("file"), approved: headOf("file") });
+  const db = openStore(app.path);
+  new RolloutStore(db).setAuto({ target: T, since: new Date().toISOString() });
+  db.close();
+  const signIn = vi.fn();
+  github.onSignIn = signIn;
+  const sender = opened(rolloutSends(env));
+  for (const press of [...presses, { type: "auto", target: T, on: true } as const])
+    expect(sender.command(press)).toMatchObject({ ok: false });
+  for (let minute = 0; minute < 20; minute++) {
+    await pass(MINUTE);
+    app.sweep(sender);
+  }
+  expect(sender.page).toMatchObject({
+    sends: false,
+    bars: [{ state: "unsent" }, { state: "approved" }],
+  });
+  expect(sender.page?.undo).toBeUndefined();
+  expect(github.sent).toEqual([]);
+  expect(signIn).not.toHaveBeenCalled();
+});
+
+it("takes only Auto off while reviews are being posted", async () => {
+  const pulls = ["legal", "schema"].map((service) => {
+    const head = headOf(service);
+    const { number } = github.add(service, { head });
+    return { repo: repoOf(service), number, head };
+  });
+  github.add("file");
+  const sender = opened();
+  const approve: RolloutPageCommand = { type: "approve", target: T, pulls };
+  const answers: unknown[] = [];
+  github.onSend = () => {
+    for (const command of [
+      { type: "approve", target: T, pulls: pulls.slice(1) },
+      { type: "send", target: T, repo: repoOf("file") },
+      { type: "auto", target: T, on: true },
+      { type: "undo" },
+      { type: "auto", target: T, on: false },
+    ] satisfies RolloutPageCommand[])
+      answers.push(sender.command(command).ok);
+    expect(sender.page?.undo).toBeUndefined();
+    expect(sender.page?.approving?.total).toBe(2);
+  };
+  sender.command(approve);
+  await undoOver();
+  expect(answers).toEqual([false, false, false, false, true, false, false, false, false, true]);
+  expect(github.sent).toHaveLength(2);
+});
+
+it("goes on approving while another fork has not been read for minutes", async () => {
+  const press = ready.approve();
+  github.add("file");
+  const sender = opened();
+  github.unreadable.add(repoOf("file"));
+  await pass(5 * MINUTE);
+  sender.command(press);
+  await undoOver();
+  expect(github.sent.map(([command]) => command)).toEqual(["api"]);
+  expect(github.reads.at(-1)).toEqual([legal]);
 });

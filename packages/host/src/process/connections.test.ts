@@ -71,3 +71,20 @@ it("accepts runtime stop only on the parent channel without a transferred port",
   expect(stopThreadRuntime).toHaveBeenCalledExactlyOnceWith();
   expect(connect).not.toHaveBeenCalled();
 });
+
+it("hears of the window only on the parent channel without a transferred port", () => {
+  let receive: (event: HostConnection) => void = () => {};
+  const here = vi.fn();
+  const port = { on: vi.fn(), postMessage: vi.fn(), start: vi.fn(), close: vi.fn() };
+  const parent = {
+    on: (_event: "message", listener: typeof receive) => {
+      receive = listener;
+    },
+  };
+  attachHostConnections(parent, vi.fn(), vi.fn(), undefined, here);
+  receive({ data: "window-gone", ports: [port] });
+  expect(here).not.toHaveBeenCalled();
+  receive({ data: "window-gone", ports: [] });
+  receive({ data: "window-back", ports: [] });
+  expect(here.mock.calls).toEqual([[false], [true]]);
+});

@@ -98,6 +98,8 @@ export const RolloutNoticeSchema = z.strictObject({
     .optional(),
   title: id,
   body: id,
+  /** Shown with the page in front too, for what the page has no place to say. */
+  always: z.literal(true).optional(),
 });
 export type RolloutNotice = z.infer<typeof RolloutNoticeSchema>;
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);

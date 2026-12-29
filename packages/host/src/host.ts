@@ -45,7 +45,7 @@ import {
 } from "./process/port.js";
 import { WatchRoutes, watchFleet } from "./process/routes.js";
 import { probeStore } from "./process/store-probe.js";
-import { RolloutSender } from "./rollout/sender.js";
+import { RolloutSender, rolloutSends } from "./rollout/sender.js";
 import { PrivilegedGit } from "./scopes/git.js";
 import { ScopeRegistry } from "./scopes/registry.js";
 import { windowsConfinementEnabled } from "./scopes/windows-confinement.js";
@@ -390,7 +390,7 @@ export function startHost(options: HostOptions) {
       latest: watch.savedSweep,
       read: async (repos) => sweeps?.rolloutRead(repos),
       now: () => ctx.clock.now(),
-      sends: !stub && env.SPI_CODE_ROLLOUT !== "0" && env.SPI_CODE_SYNC_TEMPLATE !== "0",
+      sends: !stub && rolloutSends(env),
       changed: () => watch.publishRollout(),
       notice: (notice) => parentPort.postMessage?.(notice),
       awake: (active) => parentPort.postMessage?.({ type: "rollout-sending", active }),
@@ -482,11 +482,16 @@ export function startHost(options: HostOptions) {
       }
       threads.disconnect();
       connectedPort = port;
+      // A new page has taken the old one's place.
+      rollout?.windowGone();
+      rollout?.windowBack();
       (port as typeof port & { on(event: "close", listener: () => void): unknown }).on(
         "close",
         () => {
           ports.delete(port);
-          if (connectedPort === port) threads.disconnect();
+          if (connectedPort !== port) return;
+          threads.disconnect();
+          rollout?.windowGone();
         },
       );
       ports.set(port, attachHostPort(port, pid, routes, requestQueue));
@@ -507,6 +512,7 @@ export function startHost(options: HostOptions) {
     },
     console.error,
     managesPackages ? stopThreadRuntime : undefined,
+    (here) => (here ? rollout?.windowBack() : rollout?.windowGone()),
   );
   lifecycle.once("exit", () => {
     if (managesPackages) clearStaleWindowsPackages(threadRuntime);

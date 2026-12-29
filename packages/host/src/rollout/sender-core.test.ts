@@ -155,3 +155,111 @@ it("Auto sends the first fork alone, then nothing until GitHub shows it", async 
   ]);
   expect(app.awake).toEqual([true]);
 });
+
+const merged = () => github.sent.length;
+
+it("sends nothing on a press drawn before the fork had a failed sync or a conflict", async () => {
+  for (const change of [
+    () => world.sync("partition", 5, { conclusion: "failure" }),
+    () => world.pull("partition", { mergeState: "DIRTY" }),
+  ]) {
+    const sender = opened();
+    const press = pressOn(sender, "partition");
+    expect(press).toEqual({ type: "send", target: T, repo: repoOf("partition") });
+    sender.command(press);
+    change();
+    await undoOver();
+    expect(github.sent).toEqual([]);
+    world.row("partition").sync.length = 0;
+  }
+});
+
+it("refuses a merge that does not say what it was drawn from", () => {
+  world.done("partition").approved("file");
+  const press = { type: "merge", target: T, repo: repoOf("file") } as const;
+  expect(opened().command(press)).toMatchObject({ ok: false });
+  expect(merged()).toBe(0);
+});
+
+it("does not merge while another fork's last good read is over a minute old", async () => {
+  world.done("partition").approved("file");
+  const sender = opened();
+  const press = pressOn(sender, "file");
+  await vi.advanceTimersByTimeAsync(80_000);
+  const old = world.row("legal").readAt;
+  const read = github.read;
+  Object.assign(github, {
+    read(repos?: readonly string[]) {
+      read.call(github, [...(repos ?? [])]);
+      for (const [repo, row] of Object.entries<{ readAt: string }>(world.facts.rolloutPage.forks))
+        row.readAt = repo === repoOf("legal") ? old : world.now.toISOString();
+    },
+  });
+  sender.command(press);
+  await undoOver();
+  expect(merged()).toBe(0);
+  Object.assign(github, { read });
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  expect(merged()).toBe(1);
+});
+
+it("does not approve a pull request that became blocked while it got ready", async () => {
+  world.done("partition").toApprove("file");
+  const sender = opened();
+  const { number = 0, headSha: head = "" } = world.row("file").pulls[0] ?? {};
+  github.onSignIn = () => {
+    const pull = world.row("file").pulls[0];
+    if (pull) pull.openThreads = 1;
+    app.sweep(sender);
+  };
+  sender.command({ type: "approve", target: T, pulls: [{ repo: repoOf("file"), number, head }] });
+  await undoOver();
+  expect(github.sent).toEqual([]);
+  expect(app.notices.map(({ body }) => body).join()).toContain("file: file is blocked now.");
+});
+
+it("does not re-run a run whose next attempt began while it got ready", async () => {
+  world.done("partition");
+  world.pull("file", { checks: "failed" });
+  const sender = opened();
+  github.onSignIn = () => {
+    const [run] = world.row("file").validation;
+    if (run) run.attempt = 2;
+    app.sweep(sender);
+  };
+  sender.command(pressOn(sender, "file"));
+  await undoOver();
+  expect(github.sent).toEqual([]);
+});
+
+it("Auto merges the head it chose, bound like a press", async () => {
+  world.done("partition").approved("file");
+  const sender = opened();
+  sender.command({ type: "auto", target: T, on: true });
+  await undoOver();
+  expect(github.sent[0]?.at(-1)).toBe(world.row("file").pulls[0]?.headSha);
+});
+
+it.each([
+  ["cannot all start in time, which core gives no finish for", 60, 1],
+  ["all fit, with a finish", 5, 0],
+])("warns before the nightly sync when the merges %s", async (_, minutes, warnings) => {
+  world
+    .done("partition", "entitlements", "schema")
+    .approved("legal", "file", "storage", "indexer", "search");
+  const slot = new Date(+LIVE_NOW + 100 * MINUTE);
+  for (const { repo } of world.context.fleet.forks) {
+    const fact = world.facts.github.data?.repos[repo];
+    if (fact) fact.syncCrons = [`${slot.getUTCMinutes()} ${slot.getUTCHours()} * * *`];
+    const usual = world.facts.rolloutPage?.usual?.[repo];
+    if (usual) usual.main = minutes * MINUTE;
+  }
+  const sender = opened();
+  sender.command({ type: "auto", target: T, on: true });
+  github.answer = () => ({ stdout: "", stderr: "", exit: null });
+  await undoOver();
+  expect(sender.page?.auto.on).toBe(true);
+  expect(sender.page?.time.finish === undefined).toBe(warnings === 1);
+  const said = app.notices.filter(({ body }) => /may not merge before the nightly/u.test(body));
+  expect(said).toHaveLength(warnings);
+});

@@ -30,6 +30,7 @@ import { startHost } from "./host.js";
 import type { HostConnection } from "./process/connections.js";
 import type { ConversationBackend } from "./process/conversation.js";
 import { WatchRoutes, watchFleet } from "./process/routes.js";
+import { RolloutSender } from "./rollout/sender.js";
 import type { SetupService, SetupServiceOptions } from "./setup/service.js";
 import { createSnapshotStore } from "./store/snapshots.js";
 import type { SweepServiceOptions } from "./sweep/service.js";
@@ -872,8 +873,11 @@ it.skipIf(process.platform === "win32")(
 
 it("takes rollout presses on one route, with the old phases, cards and tools shut", async () => {
   const directory = await mkdtemp(join(tmpdir(), "spi-host-rollout-"));
+  const gone = vi.spyOn(RolloutSender.prototype, "windowGone");
+  const back = vi.spyOn(RolloutSender.prototype, "windowBack");
   let connect: (event: HostConnection) => void = () => {};
   let receive: (event: { data: unknown }) => void = () => {};
+  let lost = () => {};
   const sent: Message[] = [];
   const env = {
     SPI_CODE_ROLLOUT_PHASES: "1",
@@ -916,6 +920,7 @@ it("takes rollout presses on one route, with the old phases, cards and tools shu
         {
           on(event: string, listener: typeof receive) {
             if (event === "message") receive = listener;
+            if (event === "close") lost = listener as () => void;
           },
           postMessage: (message: Message) => sent.push(message),
           start() {},
@@ -923,6 +928,12 @@ it("takes rollout presses on one route, with the old phases, cards and tools shu
         },
       ],
     });
+    // The page that just connected took the last one's place.
+    expect([gone, back].map((spy) => spy.mock.calls.length)).toEqual([1, 1]);
+    connect({ data: "window-gone", ports: [] });
+    expect([gone, back].map((spy) => spy.mock.calls.length)).toEqual([2, 1]);
+    connect({ data: "window-back", ports: [] });
+    expect([gone, back].map((spy) => spy.mock.calls.length)).toEqual([2, 2]);
     const target = "a".repeat(40);
     const press = { type: "send", target, repo: "Azure/osdu-spi-legal" };
     expect(await ask("press", "rollout.command", press)).toMatchObject({
@@ -932,6 +943,8 @@ it("takes rollout presses on one route, with the old phases, cards and tools shu
     expect(await ask("old", "thread.phase.merge", { threadId: "thread-1" })).toMatchObject({
       type: "error",
     });
+    lost();
+    expect([gone, back].map((spy) => spy.mock.calls.length)).toEqual([3, 2]);
   } finally {
     await host.stop();
     await rm(directory, { recursive: true, force: true });

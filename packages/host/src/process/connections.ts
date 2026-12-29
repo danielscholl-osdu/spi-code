@@ -11,18 +11,16 @@ export interface HostConnection {
 }
 
 export const stopThreadRuntimeMessage = "stop-thread-runtime";
-type RolloutLifecycle =
-  | "pause-rollout-for-quit"
-  | "cancel-rollout-quit"
-  | "rollout-suspend"
-  | "rollout-wake";
+/** The window closed, reloaded or is quitting, or a hidden one is shown again. */
+export const windowGoneMessage = "window-gone";
+export const windowBackMessage = "window-back";
 
 export function attachHostConnections(
   parent: { on(event: "message", listener: (event: HostConnection) => void): unknown },
   connect: (port: TransferredPort) => void,
   log: (message: string) => void,
   stopThreadRuntime?: () => void,
-  rolloutLifecycle?: (message: RolloutLifecycle) => void,
+  windowHere?: (here: boolean) => void,
 ): void {
   let current: TransferredPort | undefined;
   parent.on("message", ({ data, ports }) => {
@@ -31,14 +29,11 @@ export function attachHostConnections(
       return;
     }
     if (
-      rolloutLifecycle &&
+      windowHere &&
       ports.length === 0 &&
-      (data === "pause-rollout-for-quit" ||
-        data === "cancel-rollout-quit" ||
-        data === "rollout-suspend" ||
-        data === "rollout-wake")
+      (data === windowGoneMessage || data === windowBackMessage)
     ) {
-      rolloutLifecycle(data);
+      windowHere(data === windowBackMessage);
       return;
     }
     const parsed = parseMessage(data);

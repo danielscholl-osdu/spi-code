@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 export { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
-export { stopThreadRuntimeMessage } from "./process/connections.js";
+export {
+  stopThreadRuntimeMessage,
+  windowBackMessage,
+  windowGoneMessage,
+} from "./process/connections.js";
 export { attachHostPort } from "./process/port.js";
 export { WatchRoutes } from "./process/routes.js";
 export { windowsConfinementEnabled } from "./scopes/windows-confinement.js";

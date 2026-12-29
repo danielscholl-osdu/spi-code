@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import {
   clearStaleWindowsPackages,
   stopThreadRuntimeMessage,
+  windowBackMessage,
+  windowGoneMessage,
   windowsConfinementEnabled,
 } from "@spi-code/host";
 import {
@@ -101,6 +103,8 @@ export function createDesktop({
       rolloutBlocker = undefined;
     }
   }
+
+  const windowGone = () => child?.postMessage(windowGoneMessage);
 
   function clearPackages(): void {
     if (managesPackages && storePath)
@@ -295,7 +299,10 @@ export function createDesktop({
   async function start() {
     let updates: ReturnType<typeof bindDesktopUpdates> | undefined;
     const lifecycle = createLifecycle(app, {
-      onQuitStart: () => updates?.stop(),
+      onQuitStart: () => {
+        windowGone();
+        updates?.stop();
+      },
       prepareInstall: () => updates?.prepareInstall(),
       onInstallError: (error) => console.warn(`Updates: ${installFailureReason(error)}`),
       stopHost,
@@ -336,6 +343,12 @@ export function createDesktop({
       },
     });
     lifecycle.setWindow(window);
+    window.on("close", windowGone);
+    window.on("show", () => child?.postMessage(windowBackMessage));
+    window.webContents.on("render-process-gone", windowGone);
+    window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) windowGone();
+    });
     const windowUpdates = bindDesktopUpdates(window, {
       smoke,
       proof,

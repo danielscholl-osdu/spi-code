@@ -96,3 +96,13 @@ it("keeps a banner's text on one bounded line and closes it with the app", () =>
   notifications.dispose();
   expect(banner?.close).toHaveBeenCalledOnce();
 });
+
+it("shows a notice the page has no place for even with the page in front", () => {
+  const always = createRolloutNotifications({ inView: () => true, open });
+  const { threadId: _, ...page } = notice;
+  always.receive(page);
+  expect(native.notifications).toHaveLength(0);
+  always.receive({ ...page, always: true });
+  expect(native.notifications).toHaveLength(1);
+  always.dispose();
+});

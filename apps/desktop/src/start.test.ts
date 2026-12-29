@@ -175,6 +175,34 @@ it("keeps the computer awake while the host asks, and quits without a question",
   expect(onError).not.toHaveBeenCalled();
 });
 
+it("tells the host at once when the window closes, reloads, crashes or the app starts to quit", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron fixture.");
+  const { createDesktop } = await import("./start.js");
+  const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  const window = current.BrowserWindow.windows[0];
+  if (!handles || !window) throw new Error("Missing desktop fixture.");
+  handles.startHost();
+  const told = (act: () => void) => {
+    current.host.postMessage.mockClear();
+    act();
+    return current.host.postMessage.mock.calls.map(([message]) => message);
+  };
+  const navigate = (isMainFrame: boolean, isSameDocument: boolean) => () =>
+    window.webContents.emit("did-start-navigation", { isMainFrame, isSameDocument });
+  expect(told(() => window.emit("close", { preventDefault: vi.fn() }))).toEqual(["window-gone"]);
+  expect(told(() => window.emit("show"))).toEqual(["window-back"]);
+  expect(told(navigate(true, false))).toEqual(["window-gone"]);
+  expect(told(navigate(true, true))).toEqual([]);
+  expect(told(navigate(false, false))).toEqual([]);
+  expect(told(() => window.webContents.emit("render-process-gone"))).toEqual(["window-gone"]);
+  expect(told(() => current.app.emit("before-quit", { preventDefault: vi.fn() }))).toEqual([
+    "window-gone",
+  ]);
+  expect(current.host.kill).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+});
+
 it("passes a rollout notice to the banners, and opens the Rollout page", async () => {
   const current = electron.current;
   if (!current) throw new Error("Missing Electron fixture.");
@@ -727,7 +755,10 @@ it.each(["normal quit", "normal quit before Electron reports exit", "host crash"
     } else {
       current.app.emit("before-quit", { preventDefault: vi.fn() });
       await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
-      expect(current.host.postMessage).toHaveBeenCalledExactlyOnceWith("stop-thread-runtime");
+      expect(current.host.postMessage.mock.calls).toEqual([
+        ["window-gone"],
+        ["stop-thread-runtime"],
+      ]);
       await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
     }
     await expect(readFile(canary, "utf8")).resolves.toBe("kept");
@@ -753,12 +784,12 @@ it("on confined Windows, closing the main window keeps Copilot running and Packa
   expect(window.hide).toHaveBeenCalledOnce();
   expect(handles.currentHost()).toBe(current.host);
   expect(current.host.kill).not.toHaveBeenCalled();
-  expect(current.host.postMessage).not.toHaveBeenCalled();
+  expect(current.host.postMessage).not.toHaveBeenCalledWith("stop-thread-runtime");
   expect((await lstat(link)).isSymbolicLink()).toBe(true);
   await expect(readFile(canary, "utf8")).resolves.toBe("kept");
   current.app.emit("activate");
   expect(window.show).toHaveBeenCalledOnce();
-  expect(current.host.postMessage).not.toHaveBeenCalled();
+  expect(current.host.postMessage).not.toHaveBeenCalledWith("stop-thread-runtime");
   await desktop.stopHost();
 });
 
@@ -795,6 +826,7 @@ it.each([
     current.utilityProcess.fork.mockImplementation(() => {
       const host = Object.assign(new EventEmitter(), {
         pid: pids.shift(),
+        postMessage: vi.fn(),
         kill: vi.fn(() => false),
       });
       return host as unknown as typeof current.host;

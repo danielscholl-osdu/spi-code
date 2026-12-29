@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
 import type {
   RolloutBinding,
   RolloutCommandResult,
@@ -29,17 +30,42 @@ import { RolloutStore } from "./store.js";
 export const UNDO_MS = 8_000;
 const LOOK_MS = 30_000;
 const PLACES_MS = 60_000;
+/** How often a press past its Undo is tried while a fork it relies on cannot be read, a minute apart. */
+const TRIES = 3;
+const MOVED = "The rollout has moved to another commit.";
 const core = { rolloutPage, nextMoves, mayPress, unsettledSends };
 export type RolloutRules = typeof core;
 
+/** Merging and delivery each have a switch in the environment; either one off makes the page read only. */
+export const rolloutSends = (env: NodeJS.ProcessEnv) =>
+  env.SPI_CODE_ROLLOUT !== "0" && env.SPI_CODE_SYNC_TEMPLATE !== "0";
+
 type Approve = Extract<RolloutPageCommand, { type: "approve" }>;
-interface Job {
+interface Write {
   repo: string;
   target: string;
+  verb: Sending["verb"];
+  /** What it was drawn from; absent, the fork must still have nothing to bind to. */
+  on?: RolloutBinding | undefined;
+  number?: number;
+  auto?: true;
+}
+interface Job extends Write {
   verb: RolloutSend["verb"];
   at: string;
-  on?: RolloutBinding | undefined;
-  auto?: true;
+}
+interface Undo {
+  label: string;
+  until: string;
+  timer: ReturnType<typeof setTimeout>;
+  /** The switch this turns on, kept on disk only once it has run out. */
+  auto?: NonNullable<RolloutHeld["auto"]>;
+  back?: () => void;
+}
+/** Why nothing was sent. `unread` may pass by itself. */
+interface Held {
+  why: string;
+  unread?: true;
 }
 
 export interface RolloutSenderOptions {
@@ -73,15 +99,11 @@ export class RolloutSender {
   private read = false;
   /** Auto's own Undo has run out since it was turned on or the app opened. */
   private armed = false;
-  private undo:
-    | {
-        label: string;
-        until: string;
-        auto?: true;
-        timer: ReturnType<typeof setTimeout>;
-        back?: () => void;
-      }
-    | undefined;
+  private undo: Undo | undefined;
+  /** The window is closed, reloading or gone, so an Undo would run where nobody sees it. */
+  private away = false;
+  /** Reviews GitHub confirmed that no read shows yet: the head, by fork. */
+  private readonly reviewed = new Map<string, string>();
   private approving: RolloutPage["approving"];
   private jobs: Job[] = [];
   private working = 0;
@@ -119,7 +141,15 @@ export class RolloutSender {
     this.read ||= full;
     this.guard(() => {
       const at = this.evidence();
-      if (at) this.store.keep(this.rules.unsettledSends(at.facts, at.reads, this.held(), at.now));
+      if (!at) return;
+      for (const [repo, head] of this.reviewed)
+        if (
+          at.facts.rolloutPage?.forks[repo]?.pulls.some(({ reviews }) =>
+            reviews.some((review) => review.state === "APPROVED" && review.headSha === head),
+          )
+        )
+          this.reviewed.delete(repo);
+      this.store.keep(this.rules.unsettledSends(at.facts, at.reads, this.held(), at.now));
     });
     this.refresh(false);
     this.next();
@@ -131,9 +161,21 @@ export class RolloutSender {
     return reason ? { ok: false, reason } : { ok: true };
   }
 
+  /** The window closed, reloaded or is quitting: what still waits out Undo never happens. */
+  windowGone(): void {
+    this.away = true;
+    this.dropUndo();
+    this.refresh();
+  }
+
+  windowBack(): void {
+    this.away = false;
+    this.next();
+  }
+
   async stop(): Promise<void> {
     clearInterval(this.timer);
-    clearTimeout(this.undo?.timer);
+    this.dropUndo();
     this.aborted.abort();
     await this.queue;
   }
@@ -172,6 +214,7 @@ export class RolloutSender {
     const queued = this.jobs.map(({ repo, target, verb, at }) => ({ repo, target, verb, at }));
     return {
       ...held,
+      ...(undo?.auto ? { auto: undo.auto } : {}),
       sends: [
         ...held.sends.filter(({ repo }) => !queued.some((job) => job.repo === repo)),
         ...queued,
@@ -194,7 +237,7 @@ export class RolloutSender {
       const draw = () => this.rules.rolloutPage(facts, reads, this.shown(), now, context);
       this.page = undefined;
       let page = draw();
-      const auto = this.store.auto();
+      const auto = this.undo?.auto ?? this.store.auto();
       if (page && auto && auto.target !== page.target.sha) {
         this.autoOff();
         page = draw();
@@ -223,24 +266,25 @@ export class RolloutSender {
     if (command.type === "undo") {
       const { undo } = this;
       if (!undo) return "Nothing is waiting to be undone.";
-      clearTimeout(undo.timer);
-      this.undo = undefined;
+      this.dropUndo();
       undo.back?.();
+      this.next();
       return;
     }
     if (command.type === "auto" && !command.on) {
+      const auto = this.undo?.auto ?? this.store.auto();
+      if (auto && auto.target !== command.target) return MOVED;
       this.autoOff();
       return;
     }
+    if (this.approving) return "Reviews are being posted.";
     if (!this.options.sends) return "Sending is turned off on this computer.";
     if (this.stopped) return "SPI Code is closing.";
     if (!this.read) return "GitHub has not been read since SPI Code opened.";
-    if (this.page?.target.sha !== command.target) return "The rollout has moved to another commit.";
+    if (this.page?.target.sha !== command.target) return MOVED;
     if (this.undo) return "Another press is waiting out Undo.";
     if (command.type === "auto") {
-      const before = this.store.auto();
-      this.store.setAuto({ target: command.target, since: this.options.now().toISOString() });
-      this.arm(before);
+      this.arm({ target: command.target, since: this.options.now().toISOString() });
     } else if (command.type === "approve") {
       const { on, stopped } = this.page.auto;
       const label = on && !stopped ? "Approve and merge" : "Approve";
@@ -249,7 +293,7 @@ export class RolloutSender {
       const { repo, target, on, type: verb } = command;
       const at = this.evidence();
       if (!at) return "GitHub is not read.";
-      const press = { repo, verb, ...(on ? { on } : {}) };
+      const press = { repo, verb, on: on ?? {} };
       const may = this.rules.mayPress(at.facts, at.reads, this.shown(), at.now, at.context, press);
       if (!may.ok) return may.why;
       const { bars, next } = this.page;
@@ -261,44 +305,41 @@ export class RolloutSender {
     }
   }
 
-  private wait(label: string, go: () => void, auto?: { back(): void }): void {
+  private wait(label: string, go: () => void, more: Pick<Undo, "auto" | "back"> = {}): void {
     const timer = setTimeout(() => {
       this.undo = undefined;
-      go();
+      this.guard(go);
       this.refresh();
+      this.next();
     }, UNDO_MS);
     this.undo = {
       label,
       until: new Date(+this.options.now() + UNDO_MS).toISOString(),
       timer,
-      ...(auto ? { auto: true as const, back: auto.back } : {}),
+      ...more,
     };
   }
 
-  /** Undo gives back the switch as it was; for one found on at open, that is off. */
-  private arm(before?: RolloutHeld["auto"]): void {
-    this.armed = false;
+  private dropUndo(): void {
+    clearTimeout(this.undo?.timer);
+    this.undo = undefined;
+  }
+
+  private arm(auto: NonNullable<RolloutHeld["auto"]>, back?: () => void): void {
     this.wait(
       "Start Auto",
       () => {
+        this.store.setAuto(auto);
         this.armed = true;
-        this.next();
       },
-      {
-        back: () => {
-          this.store.setAuto(before);
-          this.armed = !!before;
-        },
-      },
+      { auto, ...(back ? { back } : {}) },
     );
   }
 
   private autoOff(): void {
     this.store.setAuto(undefined);
     this.armed = false;
-    if (!this.undo?.auto) return;
-    clearTimeout(this.undo.timer);
-    this.undo = undefined;
+    if (this.undo?.auto) this.dropUndo();
   }
 
   /** Auto: the first allowed move, sent like a press. */
@@ -308,12 +349,18 @@ export class RolloutSender {
       const auto = this.store.auto();
       if (!auto) return;
       if (!this.armed) {
-        this.arm();
+        if (this.away) return;
+        // Undo of one found on at open turns it off.
+        this.arm(auto, () => this.autoOff());
         this.refresh();
         return;
       }
       const [move] = this.autoMoves();
-      if (move) this.send({ ...move, target: auto.target, auto: true });
+      if (!move) return;
+      const { verb, repo } = move;
+      const head = this.page?.bars.find((bar) => bar.repo === repo)?.pr?.head;
+      const on = verb === "merge" && head ? { head } : undefined;
+      this.send({ repo, verb, on, target: auto.target, auto: true });
     });
   }
 
@@ -356,49 +403,103 @@ export class RolloutSender {
     this.refresh();
   }
 
+  /** Whether it went to GitHub. A press waits a minute for a fork that could not be read; Auto just looks again. */
   private async sendNow(job: Job): Promise<boolean> {
-    const { repo, target, verb, on, auto } = job;
-    if (!(await this.fresh(repo))) return false;
-    const sending = this.allowed(job);
-    if (!sending) return false;
-    const prepared = await prepareSend(this.exec, sending);
-    if (this.stopped || (auto && (!this.armed || this.store.auto()?.target !== target)))
-      return false;
-    const line: RolloutSend = {
-      repo,
-      target,
-      verb,
-      at: this.options.now().toISOString(),
-      ...(on?.head ? { head: on.head } : {}),
-      ...(on?.run ? { run: on.run } : {}),
-      ...("head" in sending ? { head: sending.head } : {}),
-    };
-    if ("unready" in prepared) {
-      if (!auto) this.store.put({ ...line, refused: prepared.unready });
-      return false;
+    for (let tries = 1; ; tries++) {
+      const sent = await this.write(job);
+      if (typeof sent === "string" || !("why" in sent)) return true;
+      if (job.auto || !sent.unread || tries === TRIES) return false;
+      await this.pause();
+      if (this.stopped) return false;
     }
-    this.store.put(line);
-    this.jobs = this.jobs.filter((queued) => queued !== job);
-    this.refresh();
-    const sent = await prepared().catch((): Sent => "unknown");
-    if (typeof sent === "object") this.store.refuse(line, sent.refused);
-    this.refresh();
-    await this.reads([repo]);
-    return true;
   }
 
-  /** What core allows on the read just made, bound to what the press was drawn from. */
-  private allowed({ repo, target, verb, on, auto }: Job): Sending | undefined {
+  private pause(): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, PLACES_MS);
+      const stop = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this.aborted.signal.addEventListener("abort", stop, { once: true });
+    });
+  }
+
+  /** The only way to GitHub: reads, gets ready, and passes the gate again in the turn that sends. */
+  private async write(write: Write, also: readonly string[] = []): Promise<Sent | Held> {
+    const { repo, target, verb, on, auto } = write;
+    const began = +this.options.now();
+    await this.look(write, also);
+    const first = this.gate(write, began);
+    if ("why" in first) return first;
+    const prepared = await prepareSend(this.exec, first);
+    const sending = this.gate(write, began);
+    if ("why" in sending) return sending;
+    if (!isDeepStrictEqual(sending, first)) return { why: "its pull request changed" };
+    const line =
+      verb === "approve"
+        ? undefined
+        : {
+            repo,
+            target,
+            verb,
+            at: this.options.now().toISOString(),
+            ...(on?.head ? { head: on.head } : {}),
+            ...(on?.run ? { run: on.run } : {}),
+          };
+    if ("unready" in prepared) {
+      // A line already there is for a send GitHub may have taken, which this one is not.
+      if (line && !auto && !this.store.sends().some((held) => held.repo === repo))
+        this.store.put({ ...line, refused: prepared.unready });
+      return { why: prepared.unready };
+    }
+    if (line) {
+      this.store.put(line);
+      this.jobs = this.jobs.filter((queued) => queued !== write);
+      this.refresh();
+    }
+    const sent = await prepared().catch((): Sent => "unknown");
+    if (line) {
+      if (typeof sent === "object") this.store.refuse(line, sent.refused);
+      this.refresh();
+      await this.reads([repo]);
+    }
+    return sent;
+  }
+
+  /** What may go to GitHub at this moment, on everything read until now, or why nothing may. */
+  private gate({ repo, target, verb, on, number, auto }: Write, began: number): Sending | Held {
+    this.refresh();
     const at = this.evidence();
-    if (!at || this.stopped || this.page?.target.sha !== target) return;
-    if (auto && !this.autoMoves().some((move) => move.repo === repo && move.verb === verb)) return;
-    const press = { repo, verb, ...(on ? { on } : {}) };
+    if (this.stopped || !this.options.sends || !this.read)
+      return { why: "SPI Code is not sending" };
+    if (auto && (this.undo || !this.armed || this.store.auto()?.target !== target))
+      return { why: "Auto is waiting" };
+    if (!at || this.page?.target.sha !== target)
+      return { why: "the rollout moved to another commit" };
+    const { templateMain, forks = {} } = at.facts.rolloutPage ?? {};
+    const readAt = (fork: string) => Date.parse(forks[fork]?.readAt ?? "");
+    const lately = (fork: string) => +at.now - readAt(fork) < PLACES_MS;
+    // A review takes no place, so it relies on its own fork alone.
+    const places = verb === "approve" ? [] : at.context.fleet.forks;
+    if (
+      !templateMain ||
+      !(readAt(repo) >= began) ||
+      !lately(repo) ||
+      !places.every((fork) => lately(fork.repo))
+    )
+      return { why: "not read", unread: true };
+    if (auto && !this.autoMoves().some((move) => move.repo === repo && move.verb === verb))
+      return { why: "it is not Auto's turn" };
+    const press = { repo, verb, on: on ?? {} };
     const may = this.rules.mayPress(at.facts, at.reads, this.held(), at.now, at.context, press);
-    if (!may.ok) return;
+    if (!may.ok) return { why: may.why };
     if (verb === "send") return { verb, repo };
     if (verb === "rerun")
-      return on?.run && may.run === on.run.id ? { verb, repo, run: may.run } : undefined;
-    return may.number && may.head ? { verb, repo, number: may.number, head: may.head } : undefined;
+      return may.run ? { verb, repo, run: may.run } : { why: "its run changed" };
+    return may.number && may.head && may.number === (number ?? may.number)
+      ? { verb, repo, number: may.number, head: may.head }
+      : { why: "its pull request changed" };
   }
 
   private approve({ target, pulls }: Approve): void {
@@ -408,12 +509,9 @@ export class RolloutSender {
       async () => {
         let posted: string[] = [];
         for (const [index, pull] of pulls.entries()) {
-          const read = await this.fresh(pull.repo, posted);
-          posted = [];
           this.approving = { done: index, total: pulls.length };
           this.refresh();
-          if (this.stopped) return false;
-          const why = read ? await this.approveOne(target, pull) : "not read";
+          const why = await this.approveOne(target, pull, posted);
           if (this.stopped) return false;
           posted = [pull.repo];
           if (why) skipped.push(`${this.service(pull.repo)}: ${why.replace(/\.+$/u, "")}.`);
@@ -429,6 +527,7 @@ export class RolloutSender {
             id: `approve:${this.options.now().toISOString()}`,
             title: `Not approved: ${skipped.length} of ${pulls.length}`,
             body: skipped.join(" "),
+            always: true,
           });
       },
     );
@@ -438,19 +537,14 @@ export class RolloutSender {
   private async approveOne(
     target: string,
     { repo, number, head }: Approve["pulls"][number],
+    posted: readonly string[],
   ): Promise<string | undefined> {
-    const at = this.evidence();
-    if (!at || this.page?.target.sha !== target) return "the rollout moved to another commit";
-    const press = { repo, verb: "approve" as const, on: { head } };
-    const may = this.rules.mayPress(at.facts, at.reads, this.held(), at.now, at.context, press);
-    if (!may.ok) return may.why;
-    if (may.head !== head || may.number !== number) return "its pull request changed";
-    const prepared = await prepareSend(this.exec, { verb: "approve", repo, number, head });
-    if ("unready" in prepared) return prepared.unready;
-    if (this.stopped) return;
-    const sent = await prepared().catch((): Sent => "unknown");
+    if (this.reviewed.get(repo) === head) return;
+    const review: Write = { repo, target, verb: "approve", on: { head }, number };
+    const sent = await this.write(review, posted);
     if (sent === "unknown") return "GitHub did not confirm the review";
-    return sent === "sent" ? undefined : sent.refused;
+    if (sent !== "sent") return "why" in sent ? sent.why : sent.refused;
+    this.reviewed.set(repo, head);
   }
 
   private service(repo: string): string {
@@ -461,17 +555,15 @@ export class RolloutSender {
     await this.options.read(repos).catch(this.options.onError);
   }
 
-  /** Reads this fork and osdu-spi main now, and every fork when the places are over a minute old. */
-  private async fresh(repo: string, also: readonly string[] = []): Promise<boolean> {
-    const began = +this.options.now();
-    const repos = [...new Set([repo, ...also])];
+  /** Reads osdu-spi main and this fork now, and every fork before one it relies on is a minute old. */
+  private async look({ repo, verb }: Write, also: readonly string[]): Promise<void> {
     const at = this.evidence();
-    const old = at?.context.fleet.forks.some((fork) => {
-      const read = Date.parse(at.facts.rolloutPage?.forks[fork.repo]?.readAt ?? "");
-      return !repos.includes(fork.repo) && !(began - read <= PLACES_MS);
-    });
-    await this.reads(old ? undefined : repos);
-    const read = this.evidence()?.facts.rolloutPage;
-    return !!read?.templateMain && Date.parse(read.forks[repo]?.readAt ?? "") >= began;
+    const old =
+      verb !== "approve" &&
+      at?.context.fleet.forks.some((fork) => {
+        const read = Date.parse(at.facts.rolloutPage?.forks[fork.repo]?.readAt ?? "");
+        return !(+at.now - read < PLACES_MS / 2);
+      });
+    await this.reads(old ? undefined : [...new Set([repo, ...also])]);
   }
 }

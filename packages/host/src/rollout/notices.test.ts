@@ -98,13 +98,37 @@ it("says reads failed for 10 minutes with Auto on, but not after the computer sl
 it("warns 2 hours before the nightly sync when approved PRs will not all merge in time", () => {
   const sync = +at(120);
   const approved = [bar("a", "approved"), bar("b", "approved")];
-  const told = (finish: number, minutes: number) => {
+  const told = (finish: number | undefined, minutes: number) => {
     const notices = new RolloutNotices();
-    const more = { ...on, time: { finish: at(finish).toISOString() } };
+    const time = finish === undefined ? {} : { finish: at(finish).toISOString() };
+    const more = { ...on, time };
     notices.look(page([bar("a", "checking")], on), at(minutes), sync);
     return notices.look(page(approved, more), at(minutes), sync)?.body;
   };
   expect(told(100, 0)).toMatch(/^2 approved pull requests may not merge before the nightly sync/u);
   expect(told(80, 0)).toBeUndefined();
   expect(told(100, -1)).toBeUndefined();
+  expect(told(undefined, 0)).toMatch(/^2 approved/u);
+  expect(told(undefined, 89)).toMatch(/^2 approved/u);
+  expect(told(undefined, 90)).toBeUndefined();
+  expect(told(undefined, -1)).toBeUndefined();
+});
+
+it("leaves out a move Auto makes itself, and tells of one only a person makes", () => {
+  const told = (state: "unsent" | "failed", auto: { on: boolean; stopped?: boolean }) => {
+    const notices = new RolloutNotices();
+    const press = { verb: "send" as const, label: "Send file" };
+    const look = (off: boolean) =>
+      notices.look(
+        page([bar("file", state, { press: off ? { ...press, off } : press })], { auto }),
+        at(0),
+        undefined,
+      );
+    look(true);
+    return look(false)?.body;
+  };
+  expect(told("unsent", { on: true })).toBeUndefined();
+  expect(told("failed", { on: true })).toBe("Send file can go now.");
+  expect(told("unsent", { on: true, stopped: true })).toBe("Send file can go now.");
+  expect(told("unsent", { on: false })).toBe("Send file can go now.");
 });

@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { RolloutBar, RolloutNotice, RolloutPage } from "@spi-code/contracts";
 import {
   type ExecOptions,
@@ -108,8 +109,9 @@ export class FakeGithub {
     for (const repo of repos) {
       const fork = this.forks.get(repo);
       const before = this.seen.get(repo);
-      if (!fork || this.unreadable.has(repo)) this.seen.delete(repo);
-      else if ((fork.shownAt ?? 0) > Date.now() && before)
+      // As core does, a fork whose read failed keeps its last row and that row's time.
+      if (!fork || this.unreadable.has(repo)) continue;
+      if ((fork.shownAt ?? 0) > Date.now() && before)
         this.seen.set(repo, { ...before, readAt: Date.now() });
       else this.seen.set(repo, { ...structuredClone(fork), readAt: Date.now() });
     }
@@ -124,9 +126,14 @@ export class FakeGithub {
             target: this.target,
             templateMain: this.target,
             forks: Object.fromEntries(
-              [...this.seen].map(([repo, { readAt }]) => [
+              [...this.seen].map(([repo, { readAt, head, approved }]) => [
                 repo,
-                { readAt: new Date(readAt).toISOString() },
+                {
+                  readAt: new Date(readAt).toISOString(),
+                  pulls: head
+                    ? [{ reviews: approved ? [{ state: "APPROVED", headSha: approved }] : [] }]
+                    : [],
+                },
               ]),
             ),
           },
@@ -219,6 +226,7 @@ export class FakeGithub {
       failed: "rerun",
       "to-approve": "approve",
     };
+    const bound = { send: [], merge: ["head"], approve: ["head"], rerun: ["run"] };
     const settled = (sent: RolloutSend) => {
       const fork = this.seen.get(sent.repo);
       if (!fork || fork.readAt < Date.parse(sent.at)) return false;
@@ -238,6 +246,8 @@ export class FakeGithub {
         const fork = this.seen.get(repo);
         const again = state === "stuck" && line(held, repo)?.verb === verb;
         if (!again && verbs[state] !== verb) return { ok: false, why: `it is ${state}` };
+        if (!isDeepStrictEqual(Object.keys(on ?? {}), bound[verb]))
+          return { ok: false, why: "nothing says what it was drawn from" };
         if (on?.head && on.head !== fork?.head) return { ok: false, why: "its head changed" };
         if (on?.run && (on.run.id !== fork?.run?.id || on.run.attempt !== fork.run.attempt))
           return { ok: false, why: "its run changed" };

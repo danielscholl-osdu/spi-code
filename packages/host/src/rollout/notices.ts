@@ -62,7 +62,11 @@ export class RolloutNotices {
         });
       if (slow) found.push({ key: `${repo}:slow:${on}`, text: `${service}: Slow.` });
       const waited = `${repo}:${press?.verb}`;
-      if (press?.off) this.waited.add(waited);
+      const { on: auto, stopped } = page.auto;
+      // Auto makes this one itself.
+      if (auto && !stopped && (state === "unsent" || state === "approved"))
+        this.waited.delete(waited);
+      else if (press?.off) this.waited.add(waited);
       else if (press && this.waited.delete(waited))
         found.push({ key: `${waited}:${on}`, text: `${press.label} can go now.`, needsYou: true });
       return found;
@@ -88,12 +92,13 @@ export class RolloutNotices {
       ({ state, pr }) => state === "approved" || (state === "waiting" && pr),
     ).length;
     const { finish } = page.time;
+    const left = sync === undefined ? 0 : sync - now;
+    // Core gives no finish once the merges cannot all start in time.
     if (
       approved &&
-      finish &&
-      sync !== undefined &&
-      sync - now <= WARN_MS &&
-      Date.parse(finish) > sync - QUIET_MS
+      left > QUIET_MS &&
+      left <= WARN_MS &&
+      !(Date.parse(finish ?? "") <= now + left - QUIET_MS)
     )
       found.push({
         key: `sync:${sync}`,

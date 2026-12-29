@@ -54,5 +54,8 @@ The rollout page proves a sync PR by its trees, not its diff: every blob and mod
 
 - A line in `rollout_sends` that this build cannot read stops every send, because a send that is not counted could go twice.
 - A send counts as refused only on words GitHub or gh are known to use when nothing happened (`packages/host/src/rollout/gh.ts`). Any other failure, a 5xx included, leaves the line as sent.
-- A review has no line: `RolloutSend` has no approve verb. One GitHub refuses, or a pull request skipped, is told in a notification, and one that was lost shows as still to approve.
+- Every write goes through `gate` in `packages/host/src/rollout/sender.ts` twice: before the sign-in is read, and in the turn that writes the line and starts gh. Nothing that waits may come between the second and the send.
+- What GitHub wrote in a refusal is never kept or told, because it can hold anything. `REASONS` in `gh.ts` is the whole list of words, and the rest is "GitHub refused it".
+- A review has no line: `RolloutSend` has no approve verb. One GitHub refuses, or a pull request skipped, is told in a notification that shows with the page in front too. One GitHub confirmed is remembered until a read shows it.
+- `SPI_CODE_ROLLOUT=0` reads and draws the page and sends nothing.
 - `facts.rolloutPage` holds osdu-spi main's head from the last read. A new head stops every send until the next full sweep reads what the commit changes, even when it changes nothing for forks.

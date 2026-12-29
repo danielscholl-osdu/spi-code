@@ -20,8 +20,8 @@ export function createRolloutNotifications({
     receive(value: unknown) {
       const parsed = RolloutNoticeSchema.safeParse(value);
       if (!parsed.success) return;
-      const { id, threadId, title, body } = parsed.data;
-      if (shown.has(id) || inView(threadId) || !Notification.isSupported()) return;
+      const { id, threadId, title, body, always } = parsed.data;
+      if (shown.has(id) || (!always && inView(threadId)) || !Notification.isSupported()) return;
       shown.add(id);
       const notification = new Notification({
         title: notificationText(title, 60),
