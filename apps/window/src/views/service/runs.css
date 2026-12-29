@@ -2,11 +2,16 @@
 /* SPDX-License-Identifier: MIT */
 
 .service-bars { display: flex; flex-flow: row-reverse wrap; justify-content: flex-end; align-items: flex-end; align-content: flex-start; gap: 3px; height: 23px; padding-bottom: 4px; overflow: hidden; }
+.service-bars:empty { display: none; }
 .service-bars a { flex: none; box-sizing: border-box; width: 9px; height: 11px; margin-top: 6px; border-radius: 2px; background: var(--placeholder-fill); }
 .service-bars a:is([data-state="failed"], [data-state="running"]) { height: 17px; margin-top: 0; background: var(--error); }
 .service-bars a[data-state="running"] { background: var(--work); }
 .service-bars a[data-state="other"] { border: 1.5px solid var(--placeholder-fill); background: none; }
 .service-bars a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.service-runs .yours-status:has(> .yours-chip) { display: grid; grid-template-columns: max-content max-content; grid-auto-rows: 23px; row-gap: 0; align-content: start; align-items: center; }
+.service-runs .yours-status > .yours-chip { grid-column: 1; }
+.service-runs .yours-status:has(> .yours-chip) > .today-gap { grid-area: 1 / 2; }
+.service-runs .yours-status > .today-gap:only-child { grid-area: 1 / 1; height: 23px; }
 .service-result { display: flex; grid-column: 2 / -1; flex-direction: column; }
 .service-result > :first-child { display: flex; align-items: center; gap: 6px; }
 .service-result-running { color: var(--text-muted); }

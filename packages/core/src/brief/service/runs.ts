@@ -7,7 +7,7 @@ import type { ItemKind } from "../../model/queue.js";
 import { failedJobs } from "../../model/rerun-rule.js";
 import { workflowRunFailed } from "../../model/workflow-failure.js";
 import {
-  attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, readRunHistory, RECENT_LIMIT, type ServiceRun,
+  attemptKey, automation, branchRun, decisiveRun, latestResult, mainRun, readRunHistory, RECENT_LIMIT, runOrder, type ServiceRun,
   type ServiceRunsFact, unfinishedRun, WINDOW_MS, type WorkflowHistory, workflowPath,
 } from "../../service-runs.js";
 import { plural } from "../../util.js";
@@ -68,7 +68,8 @@ function attemptsInOrder(group: ServiceRun[]) {
   return group.sort((a, b) => key(a) - key(b) || a.id - b.id || a.attempt - b.attempt);
 }
 const startOf = (run: ServiceRun) => run.startedAt ?? (run.attempt === 1 ? run.createdAt : undefined);
-const stateOf = ({ status }: ServiceRun) => (status === "in_progress" ? "running" : status);
+const stateOf = ({ status }: ServiceRun) =>
+  status === "in_progress" ? "running" : status === "waiting" ? "waiting" : "queued";
 const endedAs = ({ conclusion, status }: ServiceRun) => (conclusion || status).replaceAll("_", " ");
 const lastOf = (times: readonly string[]) => [...times].sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
 const whole = (state: WorkflowHistory | undefined, observedAt: string) =>
@@ -230,18 +231,38 @@ function failedRow(input: ViewInput, entry: Failed, red: boolean): ServiceRow {
 }
 
 const wordOf = (run: ServiceRun) => (workflowRunFailed(run) ? "failed" : "passed");
+const runLink = (label: string, { url, attempt }: Pick<ServiceRun, "url" | "attempt">) =>
+  ({ kind: "run" as const, label, url: attemptUrl(url, attempt) });
+
+/** The one run a workflow's Status, Open, When and branch are all about. */
+function namedRun(state: WorkflowHistory | undefined, kept: Workflow["kept"], failing: Failed | undefined) {
+  const own = state?.result;
+  if (failing && (!failing.kept || kept || !own)) return { run: failing.run, word: "Failed", kept: !!failing.kept };
+  return own && { run: own, word: workflowRunFailed(own) ? "Failed" : "Passed", kept: false };
+}
+
+const LIVE = Object.freeze({
+  running: { text: "Running", tone: "work", mark: "run" }, queued: { text: "Queued", tone: "quiet" },
+  waiting: { text: "Waiting", tone: "quiet" },
+} as const);
+
+/** Where a run in flight is, and how long it has run when its start is known. */
+function liveNote(run: ServiceRun) {
+  const state = stateOf(run);
+  const text = `${state} on ${whereOf(run)}`;
+  return state === "running" && run.startedAt ? { text: `${text} for`, at: run.startedAt, as: "age" as const } : { text };
+}
 
 function workflowRow(
-  workflow: Workflow, onPage: ReadonlySet<number>, failing: Failed | undefined, red: boolean,
+  workflow: Workflow, onPage: ReadonlySet<number>, failing: Failed | undefined, red: boolean, fork: string,
 ): ServiceRow {
   const { id, name, runs, state, kept } = workflow;
-  const live = (run: ServiceRun) => !kept && unfinishedRun(run) && newestAttempt(run, runs);
-  const elsewhere = runs.filter((run) => live(run) && !mainRun(run) && onPage.has(run.id) && whereOf(run));
-  const running = runs.filter((run) => live(run) && mainRun(run)).at(-1);
-  const own = state?.result;
-  const overview = failing && (!failing.kept || kept || !own) ? failing : undefined;
-  const bars = runs.filter((run) => mainRun(run) || elsewhere.includes(run)).map((run) => {
-    const moving = live(run);
+  const live = runs.filter((run) => !kept && unfinishedRun(run) && newestAttempt(run, runs) &&
+    (mainRun(run) || (onPage.has(run.id) && whereOf(run)))).sort(runOrder).reverse();
+  const [newest] = live;
+  const named = namedRun(state, kept, failing);
+  const bars = runs.filter((run) => mainRun(run) || live.includes(run)).map((run) => {
+    const moving = live.includes(run);
     const at = moving ? startOf(run) : unfinishedRun(run) ? undefined : run.updatedAt;
     return {
       id: attemptKey(run),
@@ -253,23 +274,26 @@ function workflowRow(
       url: attemptUrl(run.url, run.attempt),
     };
   });
+  // A kept scope can be older than a main run the recent page brought.
+  const offMain = kept !== "never" && state?.scope === "off-main" && !runs.some(mainRun);
+  const branch = named?.run.branch;
   const notes = [
-    ...(own?.branch && own.branch !== "main" ? [own.branch] : []),
-    ...new Set(elsewhere.map((run) => `${stateOf(run)} on ${whereOf(run)}`)),
-  ].map((text) => ({ text }));
-  const word = overview ? overview.row?.status[0]?.word : own ? wordOf(own) : undefined;
-  const at = overview ? overview.run.updatedAt : own?.updatedAt;
-  const since = running && startOf(running);
+    ...(offMain ? [{ text: "No runs on main" }] : []),
+    ...(branch && branch !== "main" ? [{ text: branch }] : []),
+    ...live.map(liveNote),
+  ];
   return {
     id: `workflow:${id}`,
     icon: iconOf(workflow.path, name), part: name,
-    ...(kept === "held" ? {} : red ? { tone: "bad" as const } : running || elsewhere.length ? { tone: "work" as const } : {}),
+    ...(kept === "held" ? {} : red ? { tone: "bad" as const } : newest ? { tone: "work" as const } : {}),
     what: "", bars, ...(notes.length ? { notes } : {}),
     status: [],
-    ...(word ? { result: word } : {}),
-    ...(running ? { running: { text: stateOf(running), ...(since ? { at: since, as: "age" as const } : {}) } } : {}),
-    ...(!word || overview?.kept || kept || state?.unread || newestLost(workflow) ? { gaps: [{ id: `${id}`, text: name }] } : {}),
-    ...(word && at ? { at } : {}),
+    states: [...(named ? [{ text: named.word, tone: "quiet" as const }] : []), ...(newest ? [LIVE[stateOf(newest)]] : [])],
+    ...(named ? { link: runLink("Run", named.run) } : {}),
+    ...(newest ? { live: runLink("Live run", newest) } : {}),
+    ...(!named || named.kept || kept || state?.unread || newestLost(workflow)
+      ? { gaps: [{ id: `${fork}:runs`, text: name }] } : {}),
+    ...(named?.run.updatedAt ? { at: named.run.updatedAt } : {}),
     ...(kept === "held" ? { held: true as const } : {}),
   };
 }
@@ -288,9 +312,11 @@ function foldedRow(folded: readonly Workflow[], held: boolean, recentGap: boolea
     };
   });
   const newest = lastOf(items.flatMap(({ at }) => at ?? []));
+  const [first, ...rest] = folded;
   return {
     id: "workflows:folded", icon: "refresh", part: plural(folded.length, "more workflow"),
-    what: folded.map(({ name }) => name).join(", "), status: [], groups: [{ id: "folded", items }],
+    what: `${first?.name}${rest.length ? ` and ${plural(rest.length, "other")}` : ""}`,
+    status: [], groups: [{ id: "folded", items }],
     ...(newest ? { at: newest } : {}),
     ...(held ? { held: true as const } : {}),
   };
@@ -358,7 +384,7 @@ export function runsPage(
   const rank = ({ id }: Workflow) => ranks.get(id) ?? 0;
   const strips = [...shown].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id - b.id)
     .map((workflow): HeldRow => ({
-      row: workflowRow(workflow, onPage, failing(workflow.id).find((entry) => entry.main || isRed(entry)), reds.has(workflow.id)),
+      row: workflowRow(workflow, onPage, failing(workflow.id).find((entry) => entry.main || isRed(entry)), reds.has(workflow.id), input.fork),
       at: workflow.state?.lastReadAt,
     }));
   if (folded.length) strips.push({

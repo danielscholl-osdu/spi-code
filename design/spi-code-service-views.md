@@ -95,7 +95,13 @@ Failed, then Workflows over the last 14 days, or since the oldest run held when 
 
 Failed holds main's latest decisive result per workflow, passed or failed and never cancelled, or the named branch's for a workflow that runs nowhere on main. A failure stays until a later decisive result supersedes it or the workflow is gone, even past 14 days. A pull request's run neither makes nor clears a failure. A Failed row uses Overview's cause, names its attempt and its verdict (Environment or Real), and is red only when Overview's Blocked holds it. The next move stays on Overview.
 
-Workflows has one row per workflow, failing first. Its What is one bar per attempt on main, and any run in flight elsewhere: grey passed, red failed, blue running, hollow skipped. A pass is not an event, so it is not green. An attempt that was not read draws no bar, and an unknown result is the triangle, never passed. Housekeeping workflows with no failure share one row.
+Workflows has one row per workflow, failing first. Its What is one bar per attempt on main, and any run in flight elsewhere: grey passed, red failed, blue running, hollow skipped. A pass is not an event, so it is not green. An attempt that was not read draws no bar, and an unknown result is the triangle, never passed.
+
+- Status is "Passed" or "Failed" in grey. A run in flight adds a second line: "◐ Running" in blue, or "Queued" or "Waiting" in grey. A pending or requested run is Queued. With several in flight it is the newest attempt.
+- Open is Run, the very run and attempt Status names, and under it Live run, the newest in flight. With no result yet, Live run stands alone beside the triangle and the live state.
+- The grey line says where each run in flight is and how long it has run: "running on PR #127 for 38m", "queued on main". A run whose start is not known has no time. There is no usual time and no estimate.
+- A workflow that runs nowhere on main says "No runs on main · " and the branch of the run Status names, or "No runs on main" and the triangle when it has none. One whose runs on main are all older than 14 days says nothing about main.
+- Housekeeping workflows with no failure share one row, "8 more workflows", which names the first and how many are left: "Cascade Monitor and 7 others". It claims nothing about their results; it opens to each name and its result.
 
 ## Security
 

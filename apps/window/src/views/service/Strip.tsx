@@ -36,7 +36,7 @@ export function Bars({ name, bars }: { name: string; bars: NonNullable<ServiceRo
   );
 }
 
-/** A workflow's latest decisive result as a bare word, its not-read mark, then what runs now. */
+/** Status on a saved sweep whose row has no `states`: the latest result as a bare word, its not-read mark, then what runs. */
 export function Result({ row: { result, gaps, running } }: { row: ServiceRow }) {
   const now = useNow(60_000);
   return (
