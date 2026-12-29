@@ -30,7 +30,7 @@ export interface RolloutSend {
   at: string;
   head?: string;
   run?: { id: number; attempt: number };
-  /** GitHub's words. */
+  /** Why it did not go, in the app's own words. */
   refused?: string;
 }
 
@@ -185,7 +185,7 @@ function factsOf(p: Projection, rules: Rules, fork: PageFork, auto: boolean, now
     }
     case "stuck":
       add(fork.sent ? "Sent" : "Since", at(fork.since));
-      if (fork.sent?.refused) add("GitHub says", fork.sent.refused, { tone: "bad" });
+      if (fork.sent?.refused) add("Refused", fork.sent.refused, { tone: "bad" });
       else add("Missing", fork.why);
       break;
     case "blocked": add("Blocked by", fork.why); break;

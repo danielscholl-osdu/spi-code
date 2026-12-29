@@ -149,7 +149,8 @@ export class RolloutSender {
           )
         )
           this.reviewed.delete(repo);
-      this.store.keep(this.rules.unsettledSends(at.facts, at.reads, this.held(), at.now));
+      const { facts, reads, now, context } = at;
+      this.store.keep(this.rules.unsettledSends(facts, reads, this.held(), now, context));
     });
     this.refresh(false);
     this.next();

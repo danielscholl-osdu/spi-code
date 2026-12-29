@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { PROTOCOL_VERSION, parseMessage } from "@spi-code/contracts";
+import { parseMessage } from "@spi-code/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { changesStore } from "../panels/thread/changes-store.js";
 import { publicationStore } from "../panels/thread/publication-store.js";
@@ -10,20 +10,6 @@ import { threadStore } from "../threads/store.js";
 import { type Appearance, createAppearance } from "./appearance.js";
 import { openDestination, parseDestination } from "./destination.js";
 import { hostMessages } from "./host-messages.js";
-
-/** What the Rollout page raises for a press; the host answers with the page it leaves. */
-const ROLLOUT_COMMAND_EVENT = "spi-code:rollout-command";
-
-function sendRolloutCommand(event: Event) {
-  const parsed = parseMessage({
-    version: PROTOCOL_VERSION,
-    id: crypto.randomUUID(),
-    kind: "request",
-    type: "rollout.command",
-    payload: event instanceof CustomEvent ? event.detail : undefined,
-  });
-  if (parsed.ok) window.spi.postMessage(parsed.message);
-}
 
 /** The host's messages, tray destinations and appearance, and the line a bad message leaves. */
 export function useHostConnection({
@@ -94,9 +80,7 @@ export function useHostConnection({
       hostMessages.dispatch(message);
     });
     const unroute = window.spi.onNavigate?.((input) => routeDestination.current(input));
-    window.addEventListener(ROLLOUT_COMMAND_EVENT, sendRolloutCommand);
     return () => {
-      window.removeEventListener(ROLLOUT_COMMAND_EVENT, sendRolloutCommand);
       controller.dispose();
       unsubscribe();
       unroute?.();

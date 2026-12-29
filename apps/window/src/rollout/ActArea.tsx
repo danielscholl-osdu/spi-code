@@ -293,7 +293,9 @@ export function AutoSwitch({ auto, target }: { auto: RolloutPage["auto"]; target
       onPointerLeave={() => leave("pointer")}
       onFocus={() => enter("focus")}
       onBlur={() => leave("focus")}
-      onClick={() => {
+      onClick={(event) => {
+        // Kept, the focus would hold these words for as long as Auto runs.
+        if (event.detail !== 0) event.currentTarget.blur();
         setHeld((was) => was && { was: auto, pressed: true });
         sendRollout({ type: "auto", target, on: !shown.on || stopped });
       }}

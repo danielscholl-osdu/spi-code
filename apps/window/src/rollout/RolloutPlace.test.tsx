@@ -1,14 +1,18 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { RolloutPage, RolloutPageCommand, ViewSnapshot } from "@spi-code/contracts";
+import {
+  parseMessage,
+  type RolloutPage,
+  type RolloutPageCommand,
+  type ViewSnapshot,
+} from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import current from "../../../../fixtures/watch/snapshot-1106.json?raw";
 import { watchStore } from "../store/watch.js";
 import { installSpi } from "../test-utils/harness.js";
-import { ROLLOUT_COMMAND_EVENT } from "./command.js";
 import RolloutPlace from "./RolloutPlace.js";
 import { rolloutRow } from "./row.js";
 import { rolloutState, type StateName } from "./states.test-helper.js";
@@ -19,15 +23,19 @@ let harness: ReturnType<typeof installSpi>;
 let container: HTMLElement;
 let root: Root;
 let sent: RolloutPageCommand[];
-const heard = (event: Event) => sent.push((event as CustomEvent<RolloutPageCommand>).detail);
+/** What the host reads of a message the page posts. */
+const heard = (input: unknown) => {
+  const parsed = parseMessage(input);
+  if (!parsed.ok || parsed.message.type !== "rollout.command") throw new Error("Not a press");
+  sent.push(parsed.message.payload);
+};
 
 beforeEach(async () => {
   vi.useFakeTimers({
     toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"],
   });
   sent = [];
-  window.addEventListener(ROLLOUT_COMMAND_EVENT, heard);
-  harness = installSpi();
+  harness = installSpi({ postMessage: heard });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -41,7 +49,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  window.removeEventListener(ROLLOUT_COMMAND_EVENT, heard);
   watchStore.setState(previous, true);
   harness.restore();
   vi.restoreAllMocks();
@@ -233,6 +240,18 @@ it("turns Auto off, carries a stopped one on, and hides the switch on a page tha
   expect(sent.map((command) => command.type === "auto" && command.on)).toEqual([false, true, true]);
   await read("Merging", { sends: false });
   expect(container.querySelector(".rp-auto")).toBeNull();
+});
+
+it("says Auto stopped after a click turned it on and the pointer left", async () => {
+  await read("Resting");
+  const auto = () => $(".rp-auto");
+  await pointer("pointerover", auto());
+  await act(async () => auto().focus());
+  await click(auto());
+  await read("Merging");
+  await pointer("pointerout", auto());
+  await read("Auto stopped");
+  expect(auto().textContent).toBe("Auto stopped");
 });
 
 const FIVE = ["partition", "entitlements", "legal", "schema", "file"];

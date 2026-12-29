@@ -202,14 +202,3 @@ it("lets every store take one shared message without changing it", () => {
       expect(() => store.getState().receive(message), message.type).not.toThrow();
   expect(threadStore.getState().events.t1).toHaveLength(1);
 });
-
-it("posts a Rollout press to the host, and drops one the contract refuses", () => {
-  const raise = (detail: unknown) =>
-    window.dispatchEvent(new CustomEvent("spi-code:rollout-command", { detail }));
-  const press = { type: "send", target: "a".repeat(40), repo: "Azure/osdu-spi-legal" };
-  raise(press);
-  raise({ ...press, type: "fly" });
-  expect(vi.mocked(window.spi.postMessage).mock.calls).toEqual([
-    [expect.objectContaining({ kind: "request", type: "rollout.command", payload: press })],
-  ]);
-});

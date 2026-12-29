@@ -14,7 +14,7 @@ vi.mock("node:fs/promises", async (original) => ({
 
 // By a variable path: core's test helpers belong to no project this one can name.
 const helpers = "../../../core/test/";
-const { LIVE_NOW } = await import(`${helpers}live-template.ts`);
+const { landFix, LIVE_NOW } = await import(`${helpers}live-template.ts`);
 const { repoOf, T, World } = await import(`${helpers}rollout-page-world.ts`);
 
 /** The app with core's own rules, over core's fleet of eight forks. */
@@ -174,11 +174,47 @@ it("sends nothing on a press drawn before the fork had a failed sync or a confli
   }
 });
 
-it("refuses a merge that does not say what it was drawn from", () => {
+it.each([
+  ["merge", () => world.approved("file")],
+  ["rerun", () => world.pull("file", { checks: "failed" })],
+  ["send", () => world.sync("file", 5, { conclusion: "failure" })],
+] as const)("refuses a %s that does not say what it was drawn from", (type, put) => {
+  world.done("partition");
+  put();
+  const sender = opened();
+  expect(pressOn(sender, "file")).toMatchObject({ type, on: {} });
+  const press = { type, target: T, repo: repoOf("file") };
+  expect(sender.command(press)).toEqual({
+    ok: false,
+    reason: "file changed since the button was drawn",
+  });
+});
+
+it("keeps an older commit's send, and its fork's place, until it has had its time", async () => {
+  const TWO = "d".repeat(40);
   world.done("partition").approved("file");
-  const press = { type: "merge", target: T, repo: repoOf("file") } as const;
-  expect(opened().command(press)).toMatchObject({ ok: false });
-  expect(merged()).toBe(0);
+  const sender = opened();
+  sender.command(pressOn(sender, "file"));
+  await undoOver();
+  expect(merged()).toBe(1);
+
+  landFix(world.facts, world.ago(0), TWO);
+  Object.assign(world.facts.rolloutPage, { target: TWO, templateMain: TWO });
+  app.sweep(sender);
+  expect(sender.page?.target.sha).toBe(TWO);
+  const file = () => sender.page?.bars.find(({ service }) => service === "file");
+  expect(sender.watched()).toContain(repoOf("file"));
+  expect(file()).toMatchObject({ state: "merging" });
+  expect(file()?.press).toBeUndefined();
+
+  // The app is started again, so only the line on disk can say so.
+  app.kill(sender);
+  const again = opened();
+  expect(again.page?.bars.find(({ service }) => service === "file")?.state).toBe("merging");
+  await vi.advanceTimersByTimeAsync(11 * MINUTE);
+  app.sweep(again);
+  expect(again.watched()).not.toContain(repoOf("file"));
+  expect(merged()).toBe(1);
 });
 
 it("does not merge while another fork's last good read is over a minute old", async () => {
@@ -230,6 +266,43 @@ it("does not re-run a run whose next attempt began while it got ready", async ()
   sender.command(pressOn(sender, "file"));
   await undoOver();
   expect(github.sent).toEqual([]);
+});
+
+it("Auto merges a fork whose refused send its bar has moved on from", async () => {
+  world.done("partition");
+  const refused = "could not create workflow dispatch event: HTTP 422: No (https://x)\n";
+  github.answer = () => ({ stdout: "", stderr: refused, exit: 1 });
+  const sender = opened();
+  sender.command(pressOn(sender, "file"));
+  await undoOver();
+  expect(sender.page?.bars.find(({ service }) => service === "file")?.state).toBe("stuck");
+
+  world.approved("file");
+  github.answer = () => ({ stdout: "", stderr: "", exit: 0 });
+  app.sweep(sender);
+  sender.command({ type: "auto", target: T, on: true });
+  await undoOver();
+  expect(github.sent.some((argv) => argv[1] === "merge" && argv[4] === repoOf("file"))).toBe(true);
+});
+
+it("shows why GitHub refused a merge, in the app's own words", async () => {
+  world.done("partition").approved("file");
+  const sender = opened();
+  github.answer = () => ({
+    stdout: "",
+    stderr: "GraphQL: HTTP 403: made-up private words (mergePullRequest)\n",
+    exit: 1,
+  });
+  sender.command(pressOn(sender, "file"));
+  await undoOver();
+  const file = sender.page?.bars.find(({ service }) => service === "file");
+  expect(file).toMatchObject({ state: "stuck", press: { label: "Merge again" } });
+  expect(file?.facts).toContainEqual({
+    label: "Refused",
+    text: "Your account may not do this",
+    tone: "bad",
+  });
+  expect(JSON.stringify(sender.page)).not.toContain("private words");
 });
 
 it("Auto merges the head it chose, bound like a press", async () => {

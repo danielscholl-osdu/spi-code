@@ -46,7 +46,7 @@ The first line that holds, read from the top.
 |---|---|---|
 | Not read (dotted, `?`) | a read this fork needs is missing, or older than 12 minutes | none |
 | Merging, Checking | the app sent it something in the last 10 minutes that GitHub does not show: a merge or main re-run is Merging, a sync or PR re-run is Checking | none |
-| Stuck (amber, `…`) | that send does not show after 10 minutes, or GitHub refused it; its facts give GitHub's words | the same send again |
+| Stuck (amber, `…`) | that send does not show after 10 minutes, or GitHub refused it; its facts say why, in the app's own words | the same send again |
 | Taken out (grey, back arrow) | main does not carry T because a person reverted it here, or closed a PR for T unmerged, and no PR for T has an approval at its head since. Work still running on it counts for a place | Open PR ↗, when one is open |
 | **Main carries T** | as core settles the merge (`settleMerge`) | |
 | Done (full, tick) | main CI passed, a later run is core's proven repair, or it is proved not to run | none |
@@ -139,7 +139,7 @@ The change links to one of the PRs on GitHub. One approval never covers a PR tha
 ## What is kept on disk
 
 1. **The Auto switch**: on, for which T, since when.
-2. **Sends not yet seen**: for each sync, merge or re-run, the fork, T, the time, and GitHub's words if it refused. Written before the send. Usually empty.
+2. **Sends not yet seen**: for each sync, merge or re-run, the fork, T, the time, and why it was refused, in the app's own words: GitHub's text is never kept or shown. Written before the send. Usually empty.
 
 A line goes when a read begun after it shows the run, the merge or the new attempt, when the fork has moved on (a new head, run or merge), or when a person sends again. No send is repeated without a person. A second sync at worst rebuilds the same PR.
 

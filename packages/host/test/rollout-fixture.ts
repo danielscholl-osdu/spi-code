@@ -235,7 +235,11 @@ export class FakeGithub {
       return (fork.run?.attempt ?? 0) > (sent.run?.attempt ?? 0);
     };
     return {
-      unsettledSends: (_facts, _reads, held) => held.sends.filter((sent) => !settled(sent)),
+      // As core does, a fork the context does not know keeps its lines.
+      unsettledSends: (_facts, _reads, held, _now, context) =>
+        held.sends.filter(
+          (sent) => !context?.fleet.forks.some(({ repo }) => repo === sent.repo) || !settled(sent),
+        ),
       nextMoves: (_facts, _reads, held, now) =>
         [...this.forks.keys()].flatMap((repo) => {
           const verb = verbs[stateOf(repo, held, now)];
