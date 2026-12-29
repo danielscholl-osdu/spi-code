@@ -285,6 +285,63 @@ it("Auto merges a fork whose refused send its bar has moved on from", async () =
   expect(github.sent.some((argv) => argv[1] === "merge" && argv[4] === repoOf("file"))).toBe(true);
 });
 
+it("Auto never repeats a refused merge whose pull request was blocked and then cleared", async () => {
+  world.done("partition").approved("file");
+  const sender = opened();
+  github.answer = () => ({
+    stdout: "",
+    stderr: "GraphQL: HTTP 422: No (mergePullRequest)\n",
+    exit: 1,
+  });
+  sender.command(pressOn(sender, "file"));
+  await undoOver();
+  const merges = () => github.sent.filter((argv) => argv[4] === repoOf("file"));
+  expect(merges()).toHaveLength(1);
+  github.answer = () => ({ stdout: "", stderr: "", exit: 0 });
+
+  const [pull] = world.row("file").pulls;
+  const state = () => sender.page?.bars.find(({ service }) => service === "file")?.state;
+  if (pull) pull.openThreads = 1;
+  app.sweep(sender);
+  expect(state()).toBe("blocked");
+  sender.command({ type: "auto", target: T, on: true });
+  await vi.advanceTimersByTimeAsync(11 * MINUTE);
+  if (pull) pull.openThreads = 0;
+  for (let minute = 0; minute < 5; minute++) {
+    app.sweep(sender);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+  }
+  expect(state()).toBe("stuck");
+  expect(merges()).toHaveLength(1);
+
+  sender.command(pressOn(sender, "file"));
+  await undoOver();
+  expect(merges()).toHaveLength(2);
+});
+
+it("tells of a press the slow turn held, and never of one a read held", () => {
+  world.done("partition");
+  const run = world.sync("storage", 5, { status: "in_progress", conclusion: undefined });
+  const sender = opened();
+  const label = () => sender.page?.bars.find(({ service }) => service === "indexer")?.press?.label;
+  const { rolloutPage } = world.facts;
+  const read = (templateMain: string) => {
+    rolloutPage.templateMain = templateMain;
+    app.sweep(sender);
+  };
+  read("d".repeat(40));
+  expect(label()).toBe("Send indexer when GitHub is read");
+  read(T);
+  expect(label()).toBe("Send indexer after storage");
+  expect(app.notices).toEqual([]);
+  Object.assign(run, { status: "completed", conclusion: "failure" });
+  app.sweep(sender);
+  expect(label()).toBe("Send indexer");
+  expect(app.notices.map(({ body }) => body)).toEqual([
+    expect.stringMatching(/storage: Failed\..*Send indexer can go now\.$/u),
+  ]);
+});
+
 it("shows why GitHub refused a merge, in the app's own words", async () => {
   world.done("partition").approved("file");
   const sender = opened();

@@ -10,6 +10,8 @@ const WARN_MS = 120 * MINUTE;
 const QUIET_MS = 30 * MINUTE;
 /** A longer gap between looks means the computer slept, which is not reads failing. */
 const SLEPT_MS = 2 * MINUTE;
+/** How core ends the label of a press that waits on other work, and not on a read. */
+const WAITS = / (?:after .+|when the environment is free|when a place is free)$/u;
 const NEEDS_YOU = new Set(["failed", "stuck", "blocked", "different"]);
 
 interface Told {
@@ -32,7 +34,7 @@ export class RolloutNotices {
     this.lookedAt = at;
     const found = [
       ...this.bars(page),
-      ...(page.auto.on ? this.auto(page, at, sync) : []),
+      ...(page.auto.on && page.sends ? this.auto(page, at, sync) : []),
       ...this.done(page),
     ].map((told) => ({ ...told, key: `${page.target.short}:${told.key}` }));
     this.offered = !!page.approve;
@@ -66,8 +68,9 @@ export class RolloutNotices {
       // Auto makes this one itself.
       if (auto && !stopped && (state === "unsent" || state === "approved"))
         this.waited.delete(waited);
-      else if (press?.off) this.waited.add(waited);
-      else if (press && this.waited.delete(waited))
+      else if (press?.off) {
+        if (WAITS.test(press.label)) this.waited.add(waited);
+      } else if (press && this.waited.delete(waited) && page.sends)
         found.push({ key: `${waited}:${on}`, text: `${press.label} can go now.`, needsYou: true });
       return found;
     });

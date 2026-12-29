@@ -399,7 +399,7 @@ it("approves exactly the pull requests it was given, and says which it skipped",
   const commits = github.sent.map((argv) => argv.at(-1));
   expect(commits).toEqual(["legal", "unit", "search"].map((name) => `commit_id=${headOf(name)}`));
   expect(progress).toEqual([0, 3, 4].map((done) => ({ done, total: 5 })));
-  expect(app.notices.filter(({ id }) => id.startsWith("approve:"))).toMatchObject([
+  expect(app.notices.filter(({ id }) => id.startsWith("Not approved"))).toMatchObject([
     {
       always: true,
       title: "Not approved: 3 of 5",
@@ -617,6 +617,51 @@ it.each(VERBS)("%s: a window that goes during Undo sends nothing", async (verb) 
   expect(sender.command(press)).toEqual({ ok: true });
 });
 
+const NEW: [string, () => RolloutPageCommand][] = [
+  ...VERBS.map((verb): [string, () => RolloutPageCommand] => [verb, ready[verb]]),
+  [
+    "Start Auto",
+    () => {
+      ready.send();
+      return { type: "auto", target: T, on: true };
+    },
+  ],
+];
+it.each(NEW)("%s: a press the window's close overtook is not taken", async (_, put) => {
+  const press = put();
+  const sender = opened();
+  sender.windowGone();
+  expect(sender.command(press)).toEqual({ ok: false, reason: "The window is closed." });
+  expect(sender.page?.undo).toBeUndefined();
+  await pass(5 * MINUTE);
+  expect(github.sent).toEqual([]);
+  sender.windowBack();
+  expect(sender.command(press)).toEqual({ ok: true });
+});
+
+it("says so when a press ran out its Undo and sent nothing", async () => {
+  const press = ready.merge();
+  const sender = opened();
+  sender.command(press);
+  Object.assign(github.forks.get(legal) ?? {}, { head: T, approved: T });
+  await undoOver();
+  expect(github.sent).toEqual([]);
+  expect(app.notices).toMatchObject([
+    { always: true, title: "Not sent", body: "legal: its head changed." },
+  ]);
+});
+
+it("still takes Auto off while the window is away", async () => {
+  ready.send();
+  github.add("file", { merged: true });
+  const sender = opened();
+  sender.command({ type: "auto", target: T, on: true });
+  await undoOver();
+  sender.windowGone();
+  expect(sender.command({ type: "auto", target: T, on: false })).toEqual({ ok: true });
+  expect(sender.page?.auto.on).toBe(false);
+});
+
 it.each([
   [
     "the window goes",
@@ -764,24 +809,77 @@ it("leaves Auto on when it is turned off for an older commit", async () => {
   expect(sender.page?.auto.on).toBe(false);
 });
 
-it("never posts a confirmed review twice, until a read has shown it", async () => {
+it("does not post a confirmed review again while GitHub's reads lag, and says so", async () => {
   const press = ready.approve();
   const sender = opened();
   Object.assign(github.forks.get(legal) ?? {}, { shownAt: Date.now() + 2 * MINUTE });
-  for (let again = 0; again < 3; again++) {
-    expect(sender.command(press)).toEqual({ ok: true });
-    await undoOver();
-  }
-  expect(github.sent).toHaveLength(1);
+  sender.command(press);
+  await undoOver();
   expect(app.notices).toEqual([]);
-  await pass(2 * MINUTE);
+  expect(sender.command(press)).toEqual({ ok: true });
+  await undoOver();
+  expect(github.sent).toHaveLength(1);
+  expect(app.notices).toMatchObject([
+    {
+      always: true,
+      title: "Not approved: 1 of 1",
+      body: "legal: GitHub does not show its approval from a moment ago yet.",
+    },
+  ]);
+});
+
+it("approves again once a read shows the review dismissed, however soon", async () => {
+  const press = ready.approve();
+  const sender = opened();
+  const fork = github.forks.get(legal);
+  Object.assign(fork ?? {}, { shownAt: Date.now() + UNDO_MS + 2000 });
+  sender.command(press);
+  await undoOver();
+  await pass(2000);
+  Object.assign(fork ?? {}, {
+    approved: undefined,
+    review: { ...fork?.review, state: "DISMISSED" },
+  });
   app.sweep(sender);
-  expect(stateOf(sender)).toBe("approved");
-  Object.assign(github.forks.get(legal) ?? {}, { approved: undefined });
-  app.sweep(sender);
+  expect(stateOf(sender)).toBe("to-approve");
   sender.command(press);
   await undoOver();
   expect(github.sent).toHaveLength(2);
+  expect(app.notices).toEqual([]);
+});
+
+it.each([
+  ["a review from before the post does not end the memory", 0, 1],
+  ["a good read a minute after the post does, whatever it shows", MINUTE, 2],
+])("%s", async (_, later, posts) => {
+  const press = ready.approve();
+  const old = { headSha: headOf("legal"), at: "2026-12-28T11:00:00.000Z", state: "DISMISSED" };
+  const fork = github.forks.get(legal);
+  Object.assign(fork ?? {}, { review: old });
+  const sender = opened();
+  Object.assign(fork ?? {}, { shownAt: Date.now() + 10 * MINUTE });
+  sender.command(press);
+  await undoOver();
+  // The next press reads its fork itself.
+  await pass(later);
+  sender.command(press);
+  await undoOver();
+  expect(github.sent).toHaveLength(posts);
+});
+
+it("keeps the memory through reads of that fork that fail", async () => {
+  const press = ready.approve();
+  const sender = opened();
+  Object.assign(github.forks.get(legal) ?? {}, { shownAt: Date.now() + 10 * MINUTE });
+  sender.command(press);
+  await undoOver();
+  github.unreadable.add(legal);
+  await pass(3 * MINUTE);
+  app.sweep(sender);
+  sender.command(press);
+  await undoOver();
+  expect(github.sent).toHaveLength(1);
+  expect(app.notices).toHaveLength(1);
 });
 
 it("keeps the line of a send GitHub may have taken when the next press finds no sign-in", async () => {

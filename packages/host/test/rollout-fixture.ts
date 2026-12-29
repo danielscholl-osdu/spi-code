@@ -59,6 +59,7 @@ export interface Fork {
   head?: string;
   checks?: "passed" | "different";
   approved?: string;
+  review?: { headSha: string; at: string; state: "APPROVED" | "DISMISSED" };
   merged?: boolean;
   /** The sync run, or main CI once merged. */
   run?: { id: number; attempt: number; state: "running" | "failed" | "passed" };
@@ -126,13 +127,11 @@ export class FakeGithub {
             target: this.target,
             templateMain: this.target,
             forks: Object.fromEntries(
-              [...this.seen].map(([repo, { readAt, head, approved }]) => [
+              [...this.seen].map(([repo, { readAt, head, review }]) => [
                 repo,
                 {
                   readAt: new Date(readAt).toISOString(),
-                  pulls: head
-                    ? [{ reviews: approved ? [{ state: "APPROVED", headSha: approved }] : [] }]
-                    : [],
+                  pulls: head ? [{ reviews: review ? [review] : [] }] : [],
                 },
               ]),
             ),
@@ -148,7 +147,11 @@ export class FakeGithub {
     const fork = this.forks.get(repo);
     if (!fork) throw new Error("No such fork.");
     if (verb === "send") fork.run = { id: 900, attempt: 1, state: "running" };
-    if (verb === "approve") fork.approved = fork.head as string;
+    if (verb === "approve") {
+      const headSha = fork.head ?? "";
+      const at = new Date().toISOString();
+      Object.assign(fork, { approved: headSha, review: { headSha, at, state: "APPROVED" } });
+    }
     if (verb === "merge") {
       fork.merged = true;
       fork.run = { id: 901, attempt: 1, state: "running" };
@@ -201,7 +204,10 @@ export class FakeGithub {
     if (this.death === "after the answer") this.died = true;
     if (verb === "send") return ok(`https://github.com/${repo}/actions/runs/900\n`);
     const commit_id = argv.find((arg) => arg.startsWith("commit_id="))?.slice(10);
-    return ok(verb === "approve" ? JSON.stringify({ state: "APPROVED", commit_id }) : "");
+    const submitted_at = this.forks.get(repo)?.review?.at;
+    return ok(
+      verb === "approve" ? JSON.stringify({ state: "APPROVED", commit_id, submitted_at }) : "",
+    );
   }
 
   /** A small stand-in for core's rules, over what the last read saw. */

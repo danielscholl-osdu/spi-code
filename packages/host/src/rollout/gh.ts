@@ -12,10 +12,14 @@ const SEND_TIMEOUT_MS = 30_000;
 // Any other status can follow a send GitHub took.
 const HTTP_REFUSED = /HTTP (?:400|401|403|404|409|422|429)\b/u;
 const RERUN_REFUSED = /^run \d+ cannot be rerun;/mu;
-const reviewSchema = z.object({ state: z.string(), commit_id: z.string() });
+const reviewSchema = z.object({
+  state: z.string(),
+  commit_id: z.string(),
+  submitted_at: z.string().optional(),
+});
 
-/** `unknown` is a send GitHub may have taken. */
-export type Sent = "sent" | "unknown" | { refused: string };
+/** `unknown` is a send GitHub may have taken; `review` is when GitHub says it took an approval. */
+export type Sent = "sent" | "unknown" | { refused: string } | { review: string | undefined };
 export type Sending =
   | { verb: "send"; repo: string }
   | { verb: "merge" | "approve"; repo: string; number: number; head: string }
@@ -53,7 +57,9 @@ function reviewed(ran: ExecResult<string>, head: string): Sent {
   if (sent !== "sent") return refusal(`${ran.data} ${ran.stderr ?? ""}`);
   try {
     const review = reviewSchema.safeParse(JSON.parse(ran.data)).data;
-    return review?.state === "APPROVED" && review.commit_id === head ? "sent" : "unknown";
+    return review?.state === "APPROVED" && review.commit_id === head
+      ? { review: review.submitted_at }
+      : "unknown";
   } catch {
     return "unknown";
   }

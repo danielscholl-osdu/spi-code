@@ -32,6 +32,8 @@ const LOOK_MS = 30_000;
 const PLACES_MS = 60_000;
 /** How often a press past its Undo is tried while a fork it relies on cannot be read, a minute apart. */
 const TRIES = 3;
+/** GitHub shows a review it confirmed in any read begun this long after. */
+const LAG_MS = 60_000;
 const MOVED = "The rollout has moved to another commit.";
 const core = { rolloutPage, nextMoves, mayPress, unsettledSends };
 export type RolloutRules = typeof core;
@@ -102,8 +104,8 @@ export class RolloutSender {
   private undo: Undo | undefined;
   /** The window is closed, reloading or gone, so an Undo would run where nobody sees it. */
   private away = false;
-  /** Reviews GitHub confirmed that no read shows yet: the head, by fork. */
-  private readonly reviewed = new Map<string, string>();
+  /** Reviews GitHub confirmed that no read may show yet, by fork. It covers GitHub's lag and no more. */
+  private readonly reviewed = new Map<string, { head: string; at: number; review: number }>();
   private approving: RolloutPage["approving"];
   private jobs: Job[] = [];
   private working = 0;
@@ -142,13 +144,13 @@ export class RolloutSender {
     this.guard(() => {
       const at = this.evidence();
       if (!at) return;
-      for (const [repo, head] of this.reviewed)
-        if (
-          at.facts.rolloutPage?.forks[repo]?.pulls.some(({ reviews }) =>
-            reviews.some((review) => review.state === "APPROVED" && review.headSha === head),
-          )
-        )
-          this.reviewed.delete(repo);
+      for (const [repo, { head, at: posted, review }] of this.reviewed) {
+        const row = at.facts.rolloutPage?.forks[repo];
+        const shown = row?.pulls.some(({ reviews }) =>
+          reviews.some((one) => one.headSha === head && Date.parse(one.at) >= review),
+        );
+        if (shown || Date.parse(row?.readAt ?? "") >= posted + LAG_MS) this.reviewed.delete(repo);
+      }
       const { facts, reads, now, context } = at;
       this.store.keep(this.rules.unsettledSends(facts, reads, this.held(), now, context));
     });
@@ -278,6 +280,8 @@ export class RolloutSender {
       this.autoOff();
       return;
     }
+    // The close can overtake a press, whose Undo nobody would see.
+    if (this.away) return "The window is closed.";
     if (this.approving) return "Reviews are being posted.";
     if (!this.options.sends) return "Sending is turned off on this computer.";
     if (this.stopped) return "SPI Code is closing.";
@@ -409,7 +413,14 @@ export class RolloutSender {
     for (let tries = 1; ; tries++) {
       const sent = await this.write(job);
       if (typeof sent === "string" || !("why" in sent)) return true;
-      if (job.auto || !sent.unread || tries === TRIES) return false;
+      if (job.auto || this.stopped) return false;
+      if (!sent.unread || tries === TRIES) {
+        const { repo, at } = job;
+        // One that left a line is told of by its bar.
+        if (!this.store.sends().some((line) => line.repo === repo && line.at >= at))
+          this.tell("Not sent", [`${this.service(repo)}: ${sent.why}`]);
+        return false;
+      }
       await this.pause();
       if (this.stopped) return false;
     }
@@ -461,7 +472,7 @@ export class RolloutSender {
     }
     const sent = await prepared().catch((): Sent => "unknown");
     if (line) {
-      if (typeof sent === "object") this.store.refuse(line, sent.refused);
+      if (typeof sent === "object" && "refused" in sent) this.store.refuse(line, sent.refused);
       this.refresh();
       await this.reads([repo]);
     }
@@ -515,7 +526,7 @@ export class RolloutSender {
           const why = await this.approveOne(target, pull, posted);
           if (this.stopped) return false;
           posted = [pull.repo];
-          if (why) skipped.push(`${this.service(pull.repo)}: ${why.replace(/\.+$/u, "")}.`);
+          if (why) skipped.push(`${this.service(pull.repo)}: ${why}`);
         }
         await this.reads(posted);
         return true;
@@ -523,15 +534,20 @@ export class RolloutSender {
       () => {
         this.approving = undefined;
         if (skipped.length && !this.stopped)
-          this.options.notice({
-            type: "rollout-notice",
-            id: `approve:${this.options.now().toISOString()}`,
-            title: `Not approved: ${skipped.length} of ${pulls.length}`,
-            body: skipped.join(" "),
-            always: true,
-          });
+          this.tell(`Not approved: ${skipped.length} of ${pulls.length}`, skipped);
       },
     );
+  }
+
+  /** What a press did not do, which the page has no place for. */
+  private tell(title: string, reasons: readonly string[]): void {
+    this.options.notice({
+      type: "rollout-notice",
+      id: `${title} ${this.options.now().toISOString()}`,
+      title,
+      body: reasons.map((reason) => `${reason.replace(/\.+$/u, "")}.`).join(" "),
+      always: true,
+    });
   }
 
   /** Why this pull request was not approved, or nothing once GitHub took the review. */
@@ -540,12 +556,15 @@ export class RolloutSender {
     { repo, number, head }: Approve["pulls"][number],
     posted: readonly string[],
   ): Promise<string | undefined> {
-    if (this.reviewed.get(repo) === head) return;
-    const review: Write = { repo, target, verb: "approve", on: { head }, number };
-    const sent = await this.write(review, posted);
-    if (sent === "unknown") return "GitHub did not confirm the review";
-    if (sent !== "sent") return "why" in sent ? sent.why : sent.refused;
-    this.reviewed.set(repo, head);
+    const write: Write = { repo, target, verb: "approve", on: { head }, number };
+    const confirmed = () => this.reviewed.get(repo)?.head === head;
+    if (confirmed()) await this.look(write, posted);
+    if (confirmed()) return "GitHub does not show its approval from a moment ago yet";
+    const sent = await this.write(write, posted);
+    if (typeof sent === "string") return "GitHub did not confirm the review";
+    if (!("review" in sent)) return "why" in sent ? sent.why : sent.refused;
+    const at = +this.options.now();
+    this.reviewed.set(repo, { head, at, review: Date.parse(sent.review ?? "") });
   }
 
   private service(repo: string): string {

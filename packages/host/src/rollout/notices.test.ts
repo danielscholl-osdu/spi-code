@@ -52,10 +52,60 @@ it("joins what one read changed, and keeps quiet about a fork moving along", () 
 it("says when a press that had to wait can go", () => {
   const notices = new RolloutNotices();
   const press = { verb: "send" as const, label: "Send file" };
-  notices.look(page([bar("file", "unsent", { press: { ...press, off: true } })]), at(0), undefined);
+  const held = { ...press, label: "Send file after storage", off: true };
+  notices.look(page([bar("file", "unsent", { press: held })]), at(0), undefined);
   const free = page([bar("file", "unsent", { press })]);
   expect(notices.look(free, at(0), undefined)?.body).toBe("Send file can go now.");
   expect(notices.look(free, at(0), undefined)).toBeUndefined();
+});
+
+it("says nothing of a press that only a missing read held", () => {
+  const seven = ["a", "b", "c", "d", "e", "f", "g"];
+  const told = (...held: string[]) => {
+    const notices = new RolloutNotices();
+    const look = (after: string) =>
+      notices.look(
+        page(
+          seven.map((name) => {
+            const press = { verb: "send" as const, label: `Send ${name}${after}` };
+            return bar(name, "unsent", { press: after ? { ...press, off: true } : press });
+          }),
+        ),
+        at(0),
+        undefined,
+      );
+    for (const after of held) look(after);
+    return look("")?.body;
+  };
+  expect(told(" when GitHub is read")).toBeUndefined();
+  expect(told(" when GitHub can merge it")).toBeUndefined();
+  for (const after of [
+    " after storage",
+    " after the nightly sync",
+    " when the environment is free",
+    " when a place is free",
+  ])
+    expect(told(after, " when GitHub is read"), after).toMatch(/^Send a can go now\. .* g can go/u);
+});
+
+it("asks for no press on a page that cannot send, and still tells what changed", () => {
+  const notices = new RolloutNotices();
+  const pr = { number: 1, url: "https://github.com/p", head: T };
+  const press = { verb: "send" as const, label: "Send a" };
+  const only = { ...on, sends: false };
+  const look = (bars: RolloutBar[], more = {}) =>
+    notices.look(page(bars, { ...only, ...more }), at(0), +at(100))?.body;
+  look([
+    bar("a", "failed", { press: { ...press, label: "Send a after b", off: true } }),
+    bar("b", "checking"),
+    bar("c", "checking"),
+  ]);
+  expect(
+    look([bar("a", "failed", { press }), bar("b", "to-approve", { pr }), bar("c", "approved")], {
+      approve: { label: "Approve and merge 1", services: ["b"] },
+    }),
+  ).toBeUndefined();
+  expect(look([bar("a", "failed"), bar("b", "blocked"), bar("c", "approved")])).toBe("b: blocked.");
 });
 
 it("says a finished rollout once", () => {
@@ -120,7 +170,14 @@ it("leaves out a move Auto makes itself, and tells of one only a person makes", 
     const press = { verb: "send" as const, label: "Send file" };
     const look = (off: boolean) =>
       notices.look(
-        page([bar("file", state, { press: off ? { ...press, off } : press })], { auto }),
+        page(
+          [
+            bar("file", state, {
+              press: off ? { ...press, label: "Send file after storage", off } : press,
+            }),
+          ],
+          { auto },
+        ),
         at(0),
         undefined,
       );
