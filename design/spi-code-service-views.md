@@ -92,7 +92,7 @@ One gate for a fork's open pull request, on every tab. It is for a row that only
 - A check with no workflow counts for nothing here: CodeQL's own report is neutral and `license/cla` stays queued for ever.
 - The Ready to merge test is the one osdu-spi's own pull requests use ([Template](spi-code-template.md)). Only the test is shared; they keep their own words.
 - A pull request at Checks running sits in Automation on Overview and on PRs and issues, after what runs and before what is scheduled. Only its Status is blue. One with a row in Blocked, To do or Automation keeps that row.
-- One kept from an older read that was approved says "Approved" and stays with the older rows.
+- An approved one from a list kept from an older read says "Approved" and no more, and never moves to Automation. That holds too when the sweep put GitHub off, or read the list more than two sweeps ago, and the row still counts.
 
 The Environment lane row reads "PR #127 · <branch>" when the open pull requests were read whole and exactly one, with its head in the fork's own repository, has that branch. Else it names the branch alone.
 

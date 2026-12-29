@@ -39,8 +39,8 @@ const none = { requested: [], latest: [], cut: false };
 const REVIEW = { reviewDecision: "REVIEW_REQUIRED" };
 
 /** The gate as one line: its Status, its tone where that is not grey, its grey line and its triangle. */
-function said(edit: Partial<PrFact>, held = false, integration = false): string {
-  const { state, notes, gap } = prGate(pr(edit), { held, integration });
+function said(edit: Partial<PrFact>, kept = false, integration = false): string {
+  const { state, notes, gap } = prGate(pr(edit), { kept, integration });
   const mark = state.mark ? { cross: "✕ ", run: "◐ ", tick: "✓ " }[state.mark] : "";
   return [
     `${mark}${state.text}${state.tone === "quiet" ? "" : ` (${state.tone})`}`,

@@ -49,7 +49,7 @@ export type ListRead =
   | { kind: "retained"; at: string };
 
 /** Stale by envelopeOf's bound when the sweep ended, so a saved snapshot reads the same however late it is opened. */
-function old(read: ReadRecord, intervalMs: number, { sweep }: Pick<Facts, "sweep">, now: Date): boolean {
+export function oldRead(read: Pick<ReadRecord, "observedAt">, intervalMs: number, { sweep }: Pick<Facts, "sweep">, now: Date): boolean {
   const at = sweep ? Date.parse(sweep.at) + sweep.ms : now.getTime();
   return at - Date.parse(read.observedAt) > 2 * intervalMs;
 }
@@ -66,7 +66,7 @@ export function openListRead(
   const key = list === "pulls" ? "pullRequests" : "issues";
   const own = facts.github.data?.lists?.[repo]?.[key];
   const record = facts.github.data?.programReads?.[repo]?.[key] ?? own?.read;
-  if (!record || facts.github.error !== undefined || record.failure !== undefined || old(record, SWEEP_MS, facts, now)) {
+  if (!record || facts.github.error !== undefined || record.failure !== undefined || oldRead(record, SWEEP_MS, facts, now)) {
     const at = !record ? facts.github.at : record.failure === undefined ? record.observedAt : record.retainedFrom;
     return at ? { kind: "retained", at } : { kind: "unread" };
   }
@@ -125,7 +125,7 @@ export function alertLists(
   }
   const list = <T>({ read: record, hidden, rows }: AlertSource<T>): AlertList<T> => {
     if (hidden || !rows) return { read: hidden ? "hidden" : "unread", record };
-    const kept = record.retainedFrom ?? (old(record, SECURITY_EVERY_MS, facts, now) ? record.observedAt : undefined);
+    const kept = record.retainedFrom ?? (oldRead(record, SECURITY_EVERY_MS, facts, now) ? record.observedAt : undefined);
     if (kept) return { read: "retained", rows, record, at: kept };
     const whole = record.failure === undefined && record.completeness.kind === "complete" && !deferred(reads?.security);
     return { read: whole ? "complete" : "capped", rows, record };

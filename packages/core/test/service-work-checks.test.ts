@@ -131,7 +131,7 @@ function heldSweep(edit: (repos: Record<string, RepoFact>) => void = () => {}) {
     pulls.rows.flatMap((row) => (row.state === "open" ? [[row.url, row.checks] as const] : [])),
   );
   const rows = model.lines.flatMap((line) =>
-    forkRequests({ facts, reads: {} }, line).pulls.rows.map(
+    forkRequests({ facts, reads: {}, now: new Date() }, line).pulls.rows.map(
       ({ url, pr }) => [url, checksOf(pr?.checks ?? [])] as const,
     ),
   );

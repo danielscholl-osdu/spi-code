@@ -41,9 +41,9 @@ function issueItems(issue: IssueFact): Item[] {
   ];
 }
 
-/** What an open pull request in a list waits on; an issue has no gate. */
-export const gateIn = ({ line }: ViewInput, { pr }: Open, held: boolean): Gate | undefined =>
-  pr && prGate(pr, { integration: pr.url === line.cascadePr?.pr.url, held });
+/** What an open pull request in a list waits on; an issue has no gate. A list may count its rows and still be too old to pass one. */
+export const gateIn = ({ line, requests }: ViewInput, { pr }: Open, held: boolean): Gate | undefined =>
+  pr && prGate(pr, { integration: pr.url === line.cascadePr?.pr.url, kept: held || !requests.pulls.fresh });
 
 /** An open request's row where no Today member speaks for it: a pull request's Status is its gate. */
 export function openRow(input: ViewInput, open: Open, held: boolean): Child {

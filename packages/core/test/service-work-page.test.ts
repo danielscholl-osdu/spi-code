@@ -20,6 +20,7 @@ import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { withAlertSources } from "./harness";
+import { figures } from "./service-figures";
 import { type PageSection, sectionLines, servicePages, tabLines, wordLines } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
@@ -1975,4 +1976,60 @@ test("file's own fortnight", () => {
     "    Closed: 110 103 102",
     "  pulls:55 | 1 merged",
   ]);
+});
+
+describe("An approved PR on a list too old to pass a gate says Approved, and counts as before", () => {
+  const minutes = (n: number) => new Date(SWEEP_1116_NOW.getTime() - n * 60_000).toISOString();
+  const from = (at: string) => lists({ pullRequests: { at } });
+  const putOff: Edit = ({ reads }) => {
+    const record = { source: "github", object: "github", observedAt: NOW, completeness: complete };
+    const failure = "Read deferred: insufficient budget";
+    reads.github = [...(reads.github ?? []), { ...record, failure }];
+  };
+  const three = [open(5, { ...release, ...ready }), open(7, checking), bump(9), amend(9, REVIEW)];
+  const said = (...edits: Edit[]) => {
+    const view = page("16 Nov", "file", quiet, noAlerts, noRuns, ...three, ...edits);
+    const { sections, after = [] } = view.overview;
+    const pulls = (from: Parameters<typeof wordLines>[0]) =>
+      wordLines(from).filter((line) => !line.startsWith("  automation:"));
+    return {
+      view,
+      home: pulls([...sections, ...after]),
+      tab: pulls(view.work?.sections.filter(({ id }) => id !== "history")),
+    };
+  };
+  const old = ["  pulls:5 | Approved", "  pulls:9 | Needs review", "  pulls:7 | Approved"];
+
+  test.each<[string, Edit[]]>([
+    ["read 20 minutes ago", [from(minutes(20))]],
+    ["read 20 minutes ago, and GitHub put off since", [from(minutes(20)), putOff]],
+    ["read by the last sweep, and GitHub put off since", [from(minutes(5)), putOff]],
+  ])("%s", (_, edits) => {
+    const { home, tab } = said(...edits);
+    expect(home).toEqual(["Automation", "Backlog", ...old]);
+    expect(tab).toEqual(["Backlog", ...old]);
+  });
+
+  test("one read within two sweeps passes every gate", () => {
+    const { home, tab } = said(from(minutes(8)));
+    const [checks, rest] = [
+      `  pulls:7 | ${RUNS}`,
+      ["  pulls:5 | Ready to merge", "  pulls:9 | Needs review"],
+    ];
+    expect(home).toEqual(["Automation", checks, "Backlog", ...rest]);
+    expect(tab).toEqual(["Automation", checks, "Backlog", ...rest]);
+  });
+
+  test.each([
+    [8, "1 ready to merge, 1 to review"],
+    [20, "1 to review"],
+  ])("the calm line of a read %i minutes old says %s", (age, expected) => {
+    const aged: Edit = ({ facts }) => void Object.assign(facts.github, { at: minutes(age) });
+    const { calm, backlog } = said(aged).view.overview;
+    expect([calm, backlog]).toEqual(["clear", expected]);
+  });
+
+  test("its age alone changes no count, chip, cell or mark", () => {
+    expect(figures(said(from(minutes(20))).view)).toEqual(figures(said(from(NOW)).view));
+  });
 });

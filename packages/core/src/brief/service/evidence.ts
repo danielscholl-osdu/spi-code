@@ -92,7 +92,7 @@ export function forkEvidence({ model, facts, reads, now }: EvidenceInput, line: 
     },
     template: { read: page.template, word: "template", at: at("template", repo, "template") },
   };
-  const requests = forkRequests({ facts, reads }, line);
+  const requests = forkRequests({ facts, reads, now }, line);
   const gone = (url: string) =>
     (!!open && pulls.read && !open.rows.some((pr) => pr.url === url)) ||
     (past && !!lists?.pastPrs.data?.rows.some((pr) => pr.url === url && pr.mergedAt));

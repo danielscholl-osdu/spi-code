@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { CLOSED_ISSUE_PAGE } from "../../collect/github-read.js";
-import { PAST_PR_PAGE } from "../../config.js";
+import { PAST_PR_PAGE, SWEEP_MS } from "../../config.js";
 import type { Facts, IssueFact, PastPrFact, PrFact } from "../../facts.js";
 import { classifyPr, type PrClass } from "../../model/attribution.js";
 import type { LineModel } from "../../model/lines.js";
+import { oldRead } from "../../model/read-freshness.js";
 import type { SweepReads } from "../../sweep/index.js";
 import { plainText } from "../../readings/index.js";
 import { deferred } from "../../upstream/source-read.js";
@@ -55,7 +56,8 @@ export type DoneList = {
   since: string | null | undefined;
 };
 export type Requests = {
-  pulls: OpenList; issues: OpenList; past: DoneList; closed: DoneList;
+  /** `fresh` when its rows are what GitHub says now: not put off since, and not old. */
+  pulls: OpenList & { fresh: boolean }; issues: OpenList; past: DoneList; closed: DoneList;
   /** An older open copy of it lost to a merge or to a newer close. */
   finished(url: string | undefined): boolean;
   /** The repository record's open copies, by URL. */
@@ -92,7 +94,7 @@ function ended(done: Pick<PastPrFact, "mergedAt" | "closedAt">, doneAt: string |
 
 /** One fork's requests, each in the newest state any of its lists proves. */
 export function forkRequests(
-  { facts, reads }: { facts: Facts; reads: SweepReads }, line: LineModel,
+  { facts, reads, now }: { facts: Facts; reads: SweepReads; now: Date }, line: LineModel,
 ): Requests {
   const { repo } = line.fork;
   const github = facts.github.data?.repos[repo];
@@ -147,7 +149,10 @@ export function forkRequests(
     (historyBack === null || (historyBack !== undefined && time(historyBack) < time(issue.createdAt)));
   const pair = syncPair(open.pulls, open.issues, finishedPulls);
   const companions = new Map(pair && proved(pair.issue) ? [[pair.issue.url, pair.pr.url]] : []);
-  const pulled: OpenList = { rows: open.pulls.map(pullRow), ...lastPulls, at: pulls.at };
+  const pulled = {
+    rows: open.pulls.map(pullRow), ...lastPulls, at: pulls.at,
+    fresh: pulls.read && !off && !!pulls.at && !oldRead({ observedAt: pulls.at }, SWEEP_MS, facts, now),
+  };
   return {
     pulls: pulled,
     issues: { rows: open.issues.map(issueRow), ...lastIssues, at: issues.at },

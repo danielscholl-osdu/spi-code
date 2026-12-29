@@ -40,7 +40,7 @@ function runningNotes(pending: readonly CheckFact[]): ServicePart[] {
 }
 
 /** What an open PR that only waits in a list waits on; one kept from an older read says no more than that it was approved. */
-export function prGate(pr: PrFact, { integration, held }: { integration: boolean; held: boolean }): Gate {
+export function prGate(pr: PrFact, { integration, kept }: { integration: boolean; kept: boolean }): Gate {
   if (prVerdict(pr) === "red") {
     const failed = [...new Set(failedChecks(pr).map(({ name }) => name))].filter((name) => name !== SUMMARY_JOB).join(", ");
     return { kind: "failing", state: { ...quiet("Failing"), mark: "cross" }, notes: failed ? [{ text: failed }] : [] };
@@ -51,7 +51,7 @@ export function prGate(pr: PrFact, { integration, held }: { integration: boolean
     return { ...(kind ? { kind } : {}), state: quiet(text), notes: [] };
   }
   const approved = { state: quiet("Approved"), notes: [] };
-  if (held) return approved;
+  if (kept) return approved;
   // A status a run posted has no workflow and no start.
   const pending = pendingChecks(pr).filter(({ workflow }) => workflow);
   if (pending.length)
