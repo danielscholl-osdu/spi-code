@@ -307,6 +307,66 @@ it("follows a held fork's new head until the slide begins", async () => {
   expect(sent).toMatchObject([{ type: "approve", pulls: [{ head }] }]);
 });
 
+/** Approve some, once legal has a new head that is not exactly the template. */
+function legalDifferent() {
+  const services = FIVE.filter((service) => service !== "legal");
+  const bars = rolloutState("Approve some").page.bars.map((bar) =>
+    bar.service === "legal" && bar.pr
+      ? {
+          ...bar,
+          pr: { ...bar.pr, head: "c".repeat(40) },
+          state: "different" as const,
+          word: "Different",
+          press: { verb: "open" as const, url: bar.pr.url, label: "Open PR ↗" },
+        }
+      : bar,
+  );
+  return { bars, selected: services, approve: { label: "Approve and merge 4", services } };
+}
+
+it.each(["pointer", "focus"])(
+  "gives up an approval held by the %s for core's offer now, once a head in it is not to approve",
+  async (by) => {
+    await read("Approve some");
+    if (by === "pointer") await pointer("pointerover", $(".rp-slide"));
+    else await act(async () => $(".rp-slide").focus());
+    const change = legalDifferent();
+    await read("Approve some", change);
+    expect(area()).toBe("Approve and merge 4");
+    expect(selected()).toEqual(change.selected);
+    expect(facts()[0]).toBe("Selected 4 forks");
+    if (by === "pointer") await slide(190);
+    else await key("Enter");
+    expect(approved()).toEqual([change.selected]);
+  },
+);
+
+it("keeps a slide's own heads when one stops being up for approval before it ends", async () => {
+  await read("Approve some");
+  await pointer("pointerdown", $(".rp-slide"), 100);
+  await read("Approve some", legalDifferent());
+  expect(area()).toBe("Approve and merge 5");
+  expect(selected()).toEqual(FIVE);
+  await pointer("pointermove", $(".rp-slide"), 290);
+  await pointer("pointerup", $(".rp-slide"), 290);
+  expect(approved()).toEqual([FIVE]);
+  expect(JSON.stringify(sent)).not.toContain("c".repeat(40));
+});
+
+it.each(["pointer", "focus"])(
+  "offers no approval held by the %s once the nightly sync begins",
+  async (by) => {
+    await read("Taken out");
+    if (by === "pointer") await pointer("pointerover", $(".rp-slide"));
+    else await act(async () => $(".rp-slide").focus());
+    await read("Nightly");
+    expect(area()).toBe("");
+    expect(selected()).toEqual([]);
+    await key("Enter");
+    expect(sent).toEqual([]);
+  },
+);
+
 it.each(["pointer", "focus"])(
   "shows Undo and the approving count at once over a control held by the %s, which goes",
   async (by) => {
