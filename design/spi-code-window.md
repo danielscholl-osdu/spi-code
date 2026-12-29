@@ -5,8 +5,8 @@ These rules hold in every place: the top row, the sidebar's frame, the panes and
 ## The parts
 
 - The window is the sidebar and the centre. A thread adds its side panel on the right. Nothing else opens a side panel, and outside a thread there is no panel, no panel toggle, and the panel's shortcut does nothing.
-- The centre holds one thing: Today, a place, Evidence or a thread.
-- Panes are flush. Each is a full-height column that meets its neighbour at a 1 px line. A place never sits inside a card; only a separate object, such as a tile, a chip or a card, has its own border.
+- The centre holds one thing: Today, a place, the [Rollout page](spi-code-rollout.md), Evidence or a thread.
+- Panes are flush. Each is a full-height column that meets its neighbour at a 1 px line. A place never sits inside a card; only a separate object, such as a tile, a chip or a card, has its own border. The Rollout page is one such card with its activity below it.
 - Find or ask (⌘K), the scope picker and [Settings](spi-code-settings.md) (⌘,) open as dialogs over the current place and close without changing it.
 - Page content is padded and at most 960 px wide, left-aligned. Today's Forks tab and a thread take the full centre width.
 
@@ -16,7 +16,7 @@ These rules hold in every place: the top row, the sidebar's frame, the panes and
 - The empty space in every part drags the window. At 740 px at least 48 px of it stays free, and the end controls never wrap.
 - The sidebar's part holds the macOS window controls, SPI Code in muted ink, and the sidebar toggle (⌘B) at its right end. While the sidebar is hidden or off-canvas the toggle moves to the start of the centre's part, after the window controls.
 - The centre's part holds the view's title, then what the view puts at its end. Today and Upstream follow their title with the sweep's date, and Today keeps its title on every tab. A service's title is the fork's name, which opens its repository menu.
-- The end holds the amber "n not read" pill when the view has something not read; it opens Evidence. On a service the pin control comes last. Today, its tabs and Upstream have no pin control. In a thread the end holds the thread's card and side panel buttons ([threads](spi-code-threads.md)).
+- The end holds the amber "n not read" pill when the view has something not read; it opens Evidence. On a service the pin control comes last. Today, its tabs, Upstream and Rollout have no pin control. On Rollout the end holds the Auto switch. In a thread the end holds the thread's card and side panel buttons ([threads](spi-code-threads.md)).
 - Below 800 px of centre, what follows the title hides and the title ends in an ellipsis. The pill and the pin control stay.
 - On Windows there are no controls on the left, so SPI Code starts the row. The caption buttons sit over the right of whichever part ends the row, the centre's or an inline side panel's, and that part pads clear of them.
 - While a sweep runs, a 2 px line runs under the whole row, with the sidebar shown or not, filled by the share of sources settled. With no progress read there is no line. Nothing else sits under the row.
@@ -36,7 +36,7 @@ These rules hold in every place: the top row, the sidebar's frame, the panes and
 
 ## The sidebar's frame
 
-Top to bottom: its part of the top row; Find or ask (⌘K) with the New thread button beside it (⌘N), which opens the scope picker; Today and Upstream; a thin rule with no label; the services; Other threads while it holds one; the Settled list; the notice slot; the footer. The rows, their marks, pins and folds are on [Today](spi-code-today.md).
+Top to bottom: its part of the top row; Find or ask (⌘K) with the New thread button beside it (⌘N), which opens the scope picker; Today, Rollout while there is one, and Upstream; a thin rule with no label; the services; Other threads while it holds one; the Settled list; the notice slot; the footer. The rows, their marks, pins and folds are on [Today](spi-code-today.md).
 
 - The footer is 44 px tall: the gear at its start and the sweep at its end. The gear opens Settings, and carries a dot only when Readiness is known to need the operator: amber, or red when a tool failed.
 - The notice slot above the footer holds one band. A pin's "Unpinned partition · Undo" keeps the slot for its 8 s; a ready update's band waits until Undo clears, and is neither lost nor stacked beside it. While the sidebar is out of sight the Undo notice shows at the window's bottom left instead.
@@ -77,7 +77,7 @@ Outside a thread nothing opens to the side. A row's detail opens in one of four 
 - A popover: a mark on a place opens the one shared popover shell: 420 px wide, or the window less 24 px. It hangs 6 px under what was clicked, flips above when only that side fits, and otherwise takes the roomier side with its own scroll. It stays 12 px inside the window and, when its anchor scrolls out of view, waits at the nearest edge rather than closing. Focus moves in and returns to the opener. Escape, its close button or a click outside closes it, except a click on a control that acts on what is open, such as the footer sweep or Ask about this.
 - A page: Evidence opens in the centre.
 
-An opened row, a card and a popover say only what the row does not: the next step, the cause, the steps in order when there are two, and the source pills. A popover adds a title, because its subject is not otherwise on screen. None has tabs or labels above values.
+An opened row, a card and a popover say only what the row does not: the next step, the cause, the steps in order when there are two, and the source pills. A popover adds a title, because its subject is not otherwise on screen. None has tabs or labels above values. A bar on the Rollout page opens none of these: its facts, each with its label, take a strip inside the card.
 
 ## Evidence
 

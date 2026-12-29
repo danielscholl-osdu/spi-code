@@ -5,6 +5,7 @@ import type { ViewSnapshot } from "@spi-code/contracts";
 import { useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { isReachable, type Route, useRegistry } from "../../app/routes.js";
+import { rolloutRow } from "../../rollout/row.js";
 import { usePins } from "../../store/pins.js";
 import { useRollout, useRolloutPinned } from "../../threads/rollout.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
@@ -40,13 +41,22 @@ export function useSidebarRows(body: ViewSnapshot | undefined, route: Route | un
   const status = found?.thread?.status;
   const rolloutActive = status === "Open" || status === "Working" || status === "Waiting on you";
   const rollout =
-    threadsOn && found && !found.rollout.done && (rolloutPinned || rolloutActive) ? found : null;
+    !body?.rolloutPage &&
+    threadsOn &&
+    found &&
+    !found.rollout.done &&
+    (rolloutPinned || rolloutActive)
+      ? found
+      : null;
   const allThreadRows = useSidebarThreads();
   const pins = usePins();
   const listed = useListedThreads();
   return {
     threadsOn,
     rollout,
+    rolloutPage: isReachable({ kind: "rollout" }, registry)
+      ? rolloutRow(body?.rolloutPage, Date.now())
+      : undefined,
     rolloutPinned,
     allThreadRows,
     threadRows: allThreadRows.filter(

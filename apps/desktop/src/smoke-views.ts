@@ -60,6 +60,7 @@ import {
 } from "./smoke-report.js";
 import { captureResets } from "./smoke-reset.js";
 import { captureRollout } from "./smoke-rollout.js";
+import { captureRolloutPage } from "./smoke-rollout-page.js";
 import { captureSecurity, securitySnapshots } from "./smoke-security.js";
 import { captureService } from "./smoke-service.js";
 import { SECURITY_GROUP, withServiceLists } from "./smoke-service-lists.js";
@@ -1926,6 +1927,16 @@ export async function captureSmokeViews(
             (body) => fixture(window, "view.snapshot", body),
           );
           section(`template states ${appearance}`);
+          await captureRolloutPage(
+            window,
+            { ...snapshot, cursor: scheduledCursor + 70 },
+            output,
+            root,
+            appearance,
+            (condition) => rendered(window, condition),
+            (body) => fixture(window, "view.snapshot", body),
+          );
+          section(`rollout page ${appearance}`);
           await captureThreadHostNotes(window, output, appearance);
           section(`thread host notes ${appearance}`);
           fixture(window, "sweep.progress", progress.committed);

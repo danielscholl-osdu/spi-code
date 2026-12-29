@@ -819,7 +819,7 @@ describe("Watch protocol", () => {
     );
   });
   it("bumps the version for the optional member home, so a version 9 peer fails on the envelope", () => {
-    expect(PROTOCOL_VERSION).toBe(10);
+    expect(PROTOCOL_VERSION).toBe(11);
     const message = messages[8];
     if (message?.type !== "view.snapshot") throw new Error("messages[8] must be the snapshot");
     const current = {
