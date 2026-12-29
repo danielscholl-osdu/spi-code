@@ -6,6 +6,7 @@ import {
   type LastSweep,
   type Message,
   PROTOCOL_VERSION,
+  type RolloutPage,
   type SweepProgress,
   type SweepStatus,
   SweepStatusSchema,
@@ -66,6 +67,8 @@ export interface WatchRoutesOptions {
   }) => Promise<boolean>;
   readonly sweepProgress?: () => SweepProgress | undefined;
   readonly onResolvedServices?: (services: readonly ServiceDef[]) => void;
+  /** The rollout as it stands now, put on every view sent. */
+  readonly rolloutPage?: () => RolloutPage | undefined;
 }
 
 /** The snapshot key a SweepService writes for this context's fleet. */
@@ -176,6 +179,7 @@ export class WatchRoutes {
   /** The latest snapshot's view at the step a later poll read; memory only. */
   private polled: ViewSnapshot | undefined;
   private polledSequence = 0;
+  private rolloutSequence = 0;
   private progress: SweepProgress | undefined;
   private progressSequence = 0;
   private nextSweepAt: string | null = null;
@@ -319,6 +323,21 @@ export class WatchRoutes {
         `snapshot-${view.cursor}-polled-${++this.polledSequence}`,
         marked.apply(view),
       );
+    } catch (error) {
+      this.options.onError(error);
+    }
+  }
+
+  /** Sends the last view again, at the same cursor, for a rollout that moved between reads. */
+  publishRollout(): void {
+    try {
+      const { subscriber, marked } = this;
+      if (!subscriber || this.flush() || marked?.cursor !== subscriber.cursor) return;
+      const latest = this.latest()?.view;
+      const view = this.polled?.cursor === marked.cursor ? this.polled : latest;
+      if (view?.cursor !== marked.cursor) return;
+      const id = `snapshot-${view.cursor}-rollout-${++this.rolloutSequence}`;
+      this.sendView(subscriber.send, id, marked.apply(view));
     } catch (error) {
       this.options.onError(error);
     }
@@ -532,7 +551,9 @@ export class WatchRoutes {
     return true;
   }
 
-  private sendView(send: HostSend, id: string, payload: ViewSnapshot): void {
+  private sendView(send: HostSend, id: string, view: ViewSnapshot): void {
+    const rolloutPage = this.options.rolloutPage?.();
+    const payload = rolloutPage ? { ...view, rolloutPage } : view;
     send({ version: PROTOCOL_VERSION, id, kind: "event", type: "view.snapshot", payload });
   }
 

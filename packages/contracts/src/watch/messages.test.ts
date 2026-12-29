@@ -234,7 +234,26 @@ const messages = [
   },
   { ...envelope, kind: "event", type: "sweep.progress", payload: progress },
   { ...envelope, kind: "request", type: "sweep.request", payload: {} },
+  {
+    ...envelope,
+    kind: "request",
+    type: "rollout.command",
+    payload: {
+      type: "merge",
+      target: "a".repeat(40),
+      repo: "Azure/osdu-spi-legal",
+      on: { head: "b".repeat(40) },
+    },
+  },
+  {
+    ...envelope,
+    kind: "response",
+    type: "rollout.command.result",
+    payload: { ok: false, reason: "The rollout is not read." },
+  },
 ] satisfies [
+  WatchMessage,
+  WatchMessage,
   WatchMessage,
   WatchMessage,
   WatchMessage,

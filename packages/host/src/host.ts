@@ -41,9 +41,11 @@ import {
   type HostRequestQueue,
   type HostRoute,
   type HostRoutes,
+  type HostSend,
 } from "./process/port.js";
 import { WatchRoutes, watchFleet } from "./process/routes.js";
 import { probeStore } from "./process/store-probe.js";
+import { RolloutSender } from "./rollout/sender.js";
 import { PrivilegedGit } from "./scopes/git.js";
 import { ScopeRegistry } from "./scopes/registry.js";
 import { windowsConfinementEnabled } from "./scopes/windows-confinement.js";
@@ -148,6 +150,7 @@ export function startHost(options: HostOptions) {
   const fleet = watchFleet(ctx);
   const knownServices = createKnownServiceStore(db, console.error);
   const scopes = new ScopeRegistry(ctx.fleet.services, knownServices.list(fleet));
+  let rollout: RolloutSender | undefined;
   const watch = new WatchRoutes({
     db: () => db,
     fleet,
@@ -161,7 +164,9 @@ export function startHost(options: HostOptions) {
       knownServices.remember(fleet, services);
       scopes.replaceServices(services);
     },
+    rolloutPage: () => rollout?.page,
   });
+  let sweeps: SweepService | undefined;
   const budget = new GraphqlBudget(ctx.clock);
   // Setup gates Watch: the SweepService writes through watch.sweeper() so commits reach the subscriber.
   const setup: SetupService = new SetupService({
@@ -189,8 +194,8 @@ export function startHost(options: HostOptions) {
         resetAt: new Date(graphql.reset * 1000).toISOString(),
       });
     },
-    createSweep: () =>
-      new SweepService({
+    createSweep: () => {
+      sweeps = new SweepService({
         db,
         fleet: watchFleet(ctx),
         appData,
@@ -210,11 +215,19 @@ export function startHost(options: HostOptions) {
         onStatus: (status) => watch.publishStatus(status),
         createSweeper: watch.sweeper(),
         dispatched: (facts, reads) => threads.dispatched(facts, reads),
-        needsRolloutRead: () => threads.needsRolloutRead(),
-        onCommitted: (covered, coveredMerge) => threads.afterSweep(covered, coveredMerge),
-        onScopedCommitted: () => void threads.afterScopedRead(),
+        needsRolloutRead: () => rollout?.watched() ?? false,
+        onCommitted: (covered, coveredMerge) => {
+          threads.afterSweep(covered, coveredMerge);
+          rollout?.afterRead(true);
+        },
+        onScopedCommitted: () => {
+          void threads.afterScopedRead();
+          rollout?.afterRead();
+        },
         onPolled: (view) => watch.publishPolled(view),
-      }),
+      });
+      return sweeps;
+    },
     onError: console.error,
   });
   let activeBackend: ConversationBackend | undefined;
@@ -318,7 +331,13 @@ export function startHost(options: HostOptions) {
   const threads = new ThreadRoutes({
     db,
     storePath,
-    env,
+    // The Rollout page is the only sender: with these off no phase runs, no card or Copilot tool can send.
+    env: {
+      ...env,
+      SPI_CODE_ROLLOUT_PHASES: "0",
+      SPI_CODE_SYNC_TEMPLATE: "0",
+      SPI_CODE_ROLLOUT: "0",
+    },
     scopes,
     savedSweep: watch.savedSweep,
     requestSweep: () => setup.requestSweep({ now: true }),
@@ -339,8 +358,6 @@ export function startHost(options: HostOptions) {
     exec,
     forgeCwd: join(appData, "forge"),
     onCardError: () => console.error("Could not reconcile write cards."),
-    onRolloutSending: (active) => parentPort.postMessage?.({ type: "rollout-sending", active }),
-    onRolloutNotice: (notice) => parentPort.postMessage?.(notice),
     copilotReady: () =>
       !stub &&
       setup.current?.tools.some(({ tool, state }) => tool === "copilot" && state === "ready") ===
@@ -365,10 +382,38 @@ export function startHost(options: HostOptions) {
     },
   });
   threads.start();
+  try {
+    rollout = new RolloutSender({
+      db,
+      exec,
+      cwd: join(appData, "forge"),
+      latest: watch.savedSweep,
+      read: async (repos) => sweeps?.rolloutRead(repos),
+      now: () => ctx.clock.now(),
+      sends: !stub && env.SPI_CODE_ROLLOUT !== "0" && env.SPI_CODE_SYNC_TEMPLATE !== "0",
+      changed: () => watch.publishRollout(),
+      notice: (notice) => parentPort.postMessage?.(notice),
+      awake: (active) => parentPort.postMessage?.({ type: "rollout-sending", active }),
+      onError: console.error,
+    });
+  } catch (error) {
+    console.error("Could not open the rollout.", error);
+  }
   const registrations: HostRoutes = {
     ...watch.routes,
     ...setup.routes,
     ...threads.routes,
+    "rollout.command": (message: Message, send: HostSend) => {
+      if (message.type !== "rollout.command") return;
+      const reason = "The rollout could not be opened.";
+      send({
+        version: PROTOCOL_VERSION,
+        id: message.id,
+        kind: "response",
+        type: "rollout.command.result",
+        payload: rollout?.command(message.payload) ?? { ok: false, reason },
+      });
+    },
     "models.list": Object.assign((message: Message) => conversation(message), { serial: true }),
     "turn.start": Object.assign((message: Message) => conversation(message), { serial: true }),
   };
@@ -410,7 +455,7 @@ export function startHost(options: HostOptions) {
         await requestQueue.pending;
         if (activeBackend !== backend) await activeBackend?.stop();
       });
-    stopping = Promise.allSettled([threads.stop(), stoppedSetupAndBackend])
+    stopping = Promise.allSettled([threads.stop(), rollout?.stop(), stoppedSetupAndBackend])
       .then((results) => {
         const failure = results.find((result) => result.status === "rejected");
         if (failure) throw failure.reason;
@@ -462,25 +507,6 @@ export function startHost(options: HostOptions) {
     },
     console.error,
     managesPackages ? stopThreadRuntime : undefined,
-    env.SPI_CODE_ROLLOUT_PHASES === "1"
-      ? (message) => {
-          if (message === "rollout-suspend" || message === "rollout-wake") {
-            threads.rolloutPower(message === "rollout-suspend");
-            return;
-          }
-          if (message === "cancel-rollout-quit") {
-            void threads.cancelRolloutQuit()?.catch(console.error);
-            return;
-          }
-          void threads.pauseRolloutForQuit().then(
-            () => parentPort.postMessage?.("rollout-paused-for-quit"),
-            (error) => {
-              console.error("Could not pause the rollout for quit.", error);
-              parentPort.postMessage?.("rollout-pause-failed");
-            },
-          );
-        }
-      : undefined,
   );
   lifecycle.once("exit", () => {
     if (managesPackages) clearStaleWindowsPackages(threadRuntime);

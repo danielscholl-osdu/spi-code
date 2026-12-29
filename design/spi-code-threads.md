@@ -155,18 +155,11 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 
 A write to GitHub is a typed tool Copilot calls. The tool raises a card, and the operator decides it above the composer. Calling one never takes the action, and Copilot never claims it was taken.
 
-| Scope | Tools that raise a card |
-|---|---|
-| All services | `sync_template` and `merge_pr`, each for a named fork |
-| A service | `sync_template` and `merge_pr`, for its own fork |
-| Template | `sync_template` and `merge_pr`, each for a named fork |
-| Environment | none |
+No tool is offered that raises one now. The [Rollout page](spi-code-rollout.md) is the only sender for the template, so the host turns `sync_template` and `merge_pr` off, and a card of theirs from before cannot be approved. The rules for a tool that raises one:
 
 - A named fork is resolved against the fleet's forks by service id or repository. An unknown or ambiguous name raises no card, and the tool says which names it knows.
 - A thread started on Upstream, or landing in Upstream or in a GitLab request, is offered none.
-- `SPI_CODE_SYNC_TEMPLATE=0` withdraws `sync_template`, and `SPI_CODE_ROLLOUT=0` withdraws `merge_pr`.
-- When no card is offered, Copilot names the thread that can raise it.
-- The rollout's thread has its own tools and cards: [rollout phases](spi-code-rollout-phases.md).
+- Asked for a template sync or merge, Copilot says that the Rollout page sends it.
 
 ## The owner warning
 

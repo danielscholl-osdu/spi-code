@@ -155,70 +155,27 @@ afterEach(async () => {
   if (electron.current) await rm(electron.current.directory, { recursive: true, force: true });
 });
 
-it.each([undefined, "0", "1"])(
-  "gates the quit prompt and sleep blocker on a live phase dispatch, flag %s",
-  async (flag) => {
-    vi.stubEnv("SPI_CODE_ROLLOUT_PHASES", flag);
-    const current = electron.current;
-    if (!current) throw new Error("Missing Electron fixture.");
-    const { createDesktop } = await import("./start.js");
-    const onError = vi.fn();
-    const handles = await createDesktop({ smoke: false, proof: false, onError }).start();
-    if (!handles) throw new Error("Missing desktop fixture.");
-    const powerListeners = () =>
-      ["suspend", "resume", "unlock-screen"].map((event) =>
-        current.powerMonitor.listenerCount(event),
-      );
-    const attached = powerListeners();
-    current.powerMonitor.emit("suspend");
-    current.powerMonitor.emit("resume");
-    expect(current.host.postMessage).not.toHaveBeenCalled();
-    handles.startHost();
-    expect(powerListeners()).toEqual(attached);
-    const quit = () => current.app.emit("before-quit", { preventDefault: vi.fn() });
-    for (const [event, message] of [
-      ["suspend", "rollout-suspend"],
-      ["resume", "rollout-wake"],
-    ] as const) {
-      current.host.postMessage.mockClear();
-      current.powerMonitor.emit(event);
-      expect(
-        current.host.postMessage.mock.calls.filter(
-          ([value]) => value === "rollout-suspend" || value === "rollout-wake",
-        ),
-      ).toEqual(flag === "1" ? [[message]] : []);
-    }
-    current.host.emit("message", { type: "rollout-sending", active: true });
-    if (flag !== "1") {
-      quit();
-      await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
-      expect(current.powerSaveBlocker.start).not.toHaveBeenCalled();
-      expect(current.dialog.showMessageBox).not.toHaveBeenCalled();
-    } else {
-      expect(current.powerSaveBlocker.start).toHaveBeenCalledWith("prevent-app-suspension");
-      current.host.emit("message", { type: "rollout-sending", active: false });
-      expect(current.powerSaveBlocker.stop).toHaveBeenCalledWith(23);
-      current.host.emit("message", { type: "rollout-sending", active: true });
-      quit();
-      await vi.waitFor(() => expect(current.dialog.showMessageBox).toHaveBeenCalledOnce());
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      expect(current.host.kill).not.toHaveBeenCalled();
-      current.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
-      quit();
-      await vi.waitFor(() =>
-        expect(current.host.postMessage).toHaveBeenCalledWith("pause-rollout-for-quit"),
-      );
-      expect(current.host.kill).not.toHaveBeenCalled();
-      current.host.emit("message", "rollout-paused-for-quit");
-      await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
-    }
-    expect(powerListeners()).toEqual([0, 0, 0]);
-    expect(onError).not.toHaveBeenCalled();
-  },
-);
+it("keeps the computer awake while the host asks, and quits without a question", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron fixture.");
+  const { createDesktop } = await import("./start.js");
+  const onError = vi.fn();
+  const handles = await createDesktop({ smoke: false, proof: false, onError }).start();
+  if (!handles) throw new Error("Missing desktop fixture.");
+  handles.startHost();
+  current.host.emit("message", { type: "rollout-sending", active: true });
+  expect(current.powerSaveBlocker.start).toHaveBeenCalledWith("prevent-app-suspension");
+  current.host.emit("message", { type: "rollout-sending", active: false });
+  expect(current.powerSaveBlocker.stop).toHaveBeenCalledWith(23);
+  current.host.emit("message", { type: "rollout-sending", active: true });
+  current.app.emit("before-quit", { preventDefault: vi.fn() });
+  await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+  expect(current.dialog.showMessageBox).not.toHaveBeenCalled();
+  expect(current.powerSaveBlocker.stop).toHaveBeenCalledTimes(2);
+  expect(onError).not.toHaveBeenCalled();
+});
 
-it.each([undefined, "0", "1"])("passes a rollout notice to the banners, flag %s", async (flag) => {
-  vi.stubEnv("SPI_CODE_ROLLOUT_PHASES", flag);
+it("passes a rollout notice to the banners, and opens the Rollout page", async () => {
   const current = electron.current;
   if (!current) throw new Error("Missing Electron fixture.");
   receiveNotice.mockClear();
@@ -230,92 +187,23 @@ it.each([undefined, "0", "1"])("passes a rollout notice to the banners, flag %s"
   handles.startHost();
   const notice = {
     type: "rollout-notice",
-    id: "phase-1:done",
-    threadId: "thread-1",
+    id: "3fa9c21:done",
     title: "Rollout 3fa9c21",
     body: "Rollout done.",
   };
   current.host.emit("message", notice);
   const options = vi.mocked(createRolloutNotifications).mock.calls[0]?.[0];
-  if (flag !== "1") {
-    expect(options).toBeUndefined();
-    expect(receiveNotice).not.toHaveBeenCalled();
-    return;
-  }
   expect(receiveNotice).toHaveBeenCalledExactlyOnceWith(notice);
   const window = current.BrowserWindow.windows.at(-1);
   if (!options || !window) throw new Error("Missing the rollout banners.");
   window.isFocused.mockReturnValue(true);
-  expect(options.inView("thread-1")).toBe(false);
-  window.webContents.getURL.mockReturnValue("file:///window/index.html#thread/thread-1");
-  expect(options.inView("thread-1")).toBe(true);
-  expect(options.inView("thread-10")).toBe(false);
+  expect(options.inView(undefined)).toBe(false);
+  window.webContents.getURL.mockReturnValue("file:///window/index.html#rollout");
+  expect(options.inView(undefined)).toBe(true);
   window.isFocused.mockReturnValue(false);
-  expect(options.inView("thread-1")).toBe(false);
-  options.open({ to: "thread", id: "thread-1" });
-  expect(window.webContents.send).toHaveBeenCalledWith("window:navigate", {
-    to: "thread",
-    id: "thread-1",
-  });
-});
-
-it.each(["host exited", "timeout"] as const)(
-  "keeps the app open when quit waits and the %s",
-  async (failure) => {
-    vi.stubEnv("SPI_CODE_ROLLOUT_PHASES", "1");
-    const current = electron.current;
-    if (!current) throw new Error("Missing Electron fixture.");
-    const { createDesktop } = await import("./start.js");
-    const onError = vi.fn();
-    const handles = await createDesktop({ smoke: false, proof: false, onError }).start();
-    if (!handles) throw new Error("Missing desktop fixture.");
-    handles.startHost();
-    current.host.emit("message", { type: "rollout-sending", active: true });
-    current.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    current.app.emit("before-quit", { preventDefault: vi.fn() });
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(current.host.postMessage).toHaveBeenCalledWith("pause-rollout-for-quit");
-    if (failure === "host exited") {
-      current.host.emit("exit", 1);
-      expect(current.host.postMessage).not.toHaveBeenCalledWith("cancel-rollout-quit");
-    } else {
-      await vi.advanceTimersByTimeAsync(32_999);
-      expect(current.host.postMessage).not.toHaveBeenCalledWith("cancel-rollout-quit");
-      await vi.advanceTimersByTimeAsync(1);
-      expect(
-        current.host.postMessage.mock.calls.filter(([m]) => m === "cancel-rollout-quit"),
-      ).toHaveLength(1);
-      current.host.emit("message", "rollout-paused-for-quit");
-    }
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(warn).toHaveBeenCalledOnce();
-    expect(current.app.quit).not.toHaveBeenCalled();
-    expect(onError).not.toHaveBeenCalled();
-  },
-);
-
-it("keeps the app open and cancels the quit pause if the host cannot acknowledge it", async () => {
-  vi.stubEnv("SPI_CODE_ROLLOUT_PHASES", "1");
-  const current = electron.current;
-  if (!current) throw new Error("Missing Electron fixture.");
-  const { createDesktop } = await import("./start.js");
-  const onError = vi.fn();
-  const handles = await createDesktop({ smoke: false, proof: false, onError }).start();
-  handles?.startHost();
-  current.host.emit("message", { type: "rollout-sending", active: true });
-  current.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
-  current.app.emit("before-quit", { preventDefault: vi.fn() });
-  await vi.waitFor(() =>
-    expect(current.host.postMessage).toHaveBeenCalledWith("pause-rollout-for-quit"),
-  );
-  current.host.emit("message", "rollout-pause-failed");
-  await vi.waitFor(() =>
-    expect(current.host.postMessage).toHaveBeenCalledWith("cancel-rollout-quit"),
-  );
-  expect(current.app.quit).not.toHaveBeenCalled();
-  expect(onError).not.toHaveBeenCalled();
+  expect(options.inView(undefined)).toBe(false);
+  options.open({ to: "rollout" });
+  expect(window.webContents.send).toHaveBeenCalledWith("window:navigate", { to: "rollout" });
 });
 
 it("keeps every renderer limit when the start function builds a fake BrowserWindow", async () => {

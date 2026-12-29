@@ -57,6 +57,14 @@ it("shows one banner for a notice and opens its thread on a click", () => {
   expect(open).toHaveBeenCalledExactlyOnceWith({ to: "thread", id: "thread-1" });
 });
 
+it("opens the Rollout page from a notice with no thread", () => {
+  viewed = "thread-1";
+  const { threadId: _, ...page } = notice;
+  notifications.receive(page);
+  native.notifications[0]?.emit("click");
+  expect(open).toHaveBeenCalledExactlyOnceWith({ to: "rollout" });
+});
+
 it("shows nothing while the thread is in view, and another thread's notice still shows", () => {
   viewed = "thread-1";
   notifications.receive(notice);

@@ -14,6 +14,7 @@ import {
   type Message,
   PROTOCOL_VERSION,
   parseMessage,
+  type RolloutPage,
   SweepProgressSchema,
   SweepStatusSchema,
   type ViewSnapshot,
@@ -53,6 +54,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { z } from "zod";
 import { readServiceRuns } from "../../../core/src/collect/service-runs.js";
 import { mrBoard } from "../../../core/src/inspect/mr.js";
+import { bar, page } from "../../test/rollout-fixture.js";
 import { fixtureInput, oracle } from "../../test/watch/snapshot-fixture.js";
 import { phaseEvidence } from "../cards/phase-evidence.js";
 import { inspectResult } from "../inspect/item.js";
@@ -190,7 +192,10 @@ async function settle() {
   for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-function routes(database: () => DatabaseSync = () => db) {
+function routes(
+  database: () => DatabaseSync = () => db,
+  options: Partial<ConstructorParameters<typeof WatchRoutes>[0]> = {},
+) {
   return new WatchRoutes({
     db: database,
     fleet,
@@ -200,8 +205,41 @@ function routes(database: () => DatabaseSync = () => db) {
     onError: (error) => {
       throw error;
     },
+    ...options,
   });
 }
+
+it("puts the rollout on each view, and sends the view again when only the rollout moved", async () => {
+  let rollout: RolloutPage | undefined;
+  const watch = routes(undefined, { rolloutPage: () => rollout });
+  const port = host(watch);
+  const views = () =>
+    port.sent.flatMap((message) =>
+      message.type === "view.snapshot" ? [[message.id, message.payload] as const] : [],
+    );
+  watch.publishRollout();
+  const cursor = writeSnapshot();
+  watch.publishRollout();
+  expect(views()).toEqual([]);
+  port.request("view.subscribe", { fromCursor: 0 });
+  await settle();
+  expect(views()[0]?.[1]).not.toHaveProperty("rolloutPage");
+  for (const state of ["unsent", "checking"] as const) {
+    rollout = page([bar("legal", state)]);
+    watch.publishRollout();
+  }
+  expect(views().map(([, view]) => [view.cursor, view.rolloutPage?.bars[0]?.state])).toEqual([
+    [cursor, undefined],
+    [cursor, "unsent"],
+    [cursor, "checking"],
+  ]);
+  expect(new Set(views().map(([id]) => id)).size).toBe(3);
+  const [first, , last] = views().map(([, { rolloutPage: _, ...view }]) => view);
+  expect(last).toEqual(first);
+  expect(JSON.stringify(createSnapshotStore(db).latestSnapshot(fleet)?.envelope)).not.toContain(
+    "rolloutPage",
+  );
+});
 
 describe("view.subscribe", () => {
   it("ignores stale service progress and gives every update and replay a distinct event id", async () => {

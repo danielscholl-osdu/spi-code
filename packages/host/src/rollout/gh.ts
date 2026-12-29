@@ -1,0 +1,103 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import { type ExecResult, SYNC_TEMPLATE_WORKFLOW } from "@spi-code/core";
+import { z } from "zod";
+import { mergeArgv, sendMergePr } from "../cards/merge-pr-send.js";
+import { dispatchSyncTemplate } from "../cards/sync-template-send.js";
+import { liveText } from "../exec/live-redactor.js";
+import { neverStarted, type SendCredential, type SendExec } from "../exec/send-credential.js";
+import { readSyncTemplateRef } from "../tools/sync-template.js";
+
+const SEND_TIMEOUT_MS = 30_000;
+// Any other status can follow a send GitHub took.
+const HTTP_REFUSED = /HTTP (?:400|401|403|404|409|422|429)\b/u;
+const RERUN_REFUSED = /^run \d+ cannot be rerun;/mu;
+const reviewSchema = z.object({ state: z.string(), commit_id: z.string() });
+const errorSchema = z.object({
+  message: z.string(),
+  errors: z.array(z.union([z.string(), z.object({ message: z.string() })])).optional(),
+});
+
+/** `unknown` is a send GitHub may have taken. */
+export type Sent = "sent" | "unknown" | { refused: string };
+export type Sending =
+  | { verb: "send"; repo: string }
+  | { verb: "merge" | "approve"; repo: string; number: number; head: string }
+  | { verb: "rerun"; repo: string; run: number };
+
+const words = (text: string) => liveText(text).trim().split("\n", 1)[0]?.slice(0, 300) ?? "";
+
+function result(ran: ExecResult<string>, refused: RegExp): Sent {
+  const unsent = neverStarted(ran);
+  if (unsent) return { refused: unsent };
+  if (!ran.ok || ran.exitCode == null) return "unknown";
+  if (ran.exitCode === 0) return "sent";
+  return refused.test(ran.stderr ?? "") ? { refused: words(ran.stderr ?? "") } : "unknown";
+}
+
+function reviewed(ran: ExecResult<string>, head: string): Sent {
+  const sent = result(ran, HTTP_REFUSED);
+  if (!ran.ok || sent === "unknown") return sent;
+  let body: unknown;
+  try {
+    body = JSON.parse(ran.data);
+  } catch {
+    return sent === "sent" ? "unknown" : sent;
+  }
+  if (sent === "sent") {
+    const review = reviewSchema.safeParse(body).data;
+    return review?.state === "APPROVED" && review.commit_id === head ? "sent" : "unknown";
+  }
+  const said = errorSchema.safeParse(body).data;
+  if (!said) return sent;
+  const [first] = said.errors ?? [];
+  return { refused: words((typeof first === "string" ? first : first?.message) ?? said.message) };
+}
+
+/** Reads what a send needs first, so nothing is left to fail between the line on disk and GitHub. */
+export async function prepareSend(
+  exec: SendExec,
+  sending: Sending,
+): Promise<(() => Promise<Sent>) | { unready: string }> {
+  const { repo, verb } = sending;
+  const read = await exec.sendCredential("github.com").catch(() => undefined);
+  if (!read?.ok) return { unready: "gh gave no GitHub sign-in" };
+  const credential: SendCredential = read.data;
+  const run = (args: string[]) =>
+    exec.runText("gh", args, {
+      credential,
+      acceptNonZeroExit: true,
+      timeoutMs: SEND_TIMEOUT_MS,
+    });
+  switch (verb) {
+    case "send": {
+      const ref = await readSyncTemplateRef(exec, repo, {});
+      if (!ref || ref.startsWith("-")) return { unready: "The fork's default branch was not read" };
+      const args = ["workflow", "run", SYNC_TEMPLATE_WORKFLOW, "-R", repo, "--ref", ref];
+      return async () => {
+        const { kind, ...sent } = await dispatchSyncTemplate(exec, args, repo, credential);
+        if (kind === "refused" && "reason" in sent) return { refused: sent.reason };
+        return kind === "accepted" ? "sent" : "unknown";
+      };
+    }
+    case "merge":
+      return async () => {
+        const args = mergeArgv({ repo, number: sending.number, headSha: sending.head });
+        const { receipt, refusal, localRefusal } = await sendMergePr(exec, args, credential);
+        const refused = refusal ?? localRefusal;
+        return refused ? { refused } : receipt.exitCode === 0 ? "sent" : "unknown";
+      };
+    case "rerun": {
+      const args = ["run", "rerun", String(sending.run), "--failed", "-R", repo];
+      return async () =>
+        result(await run(args), new RegExp(`${RERUN_REFUSED.source}|${HTTP_REFUSED.source}`, "mu"));
+    }
+    case "approve": {
+      const { number, head } = sending;
+      const path = `repos/${repo}/pulls/${number}/reviews`;
+      const fields = ["-f", "event=APPROVE", "-f", `commit_id=${head}`];
+      return async () => reviewed(await run(["api", "--method", "POST", path, ...fields]), head);
+    }
+  }
+}

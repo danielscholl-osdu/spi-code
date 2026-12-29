@@ -870,6 +870,74 @@ it.skipIf(process.platform === "win32")(
   60_000,
 );
 
+it("takes rollout presses on one route, with the old phases, cards and tools shut", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "spi-host-rollout-"));
+  let connect: (event: HostConnection) => void = () => {};
+  let receive: (event: { data: unknown }) => void = () => {};
+  const sent: Message[] = [];
+  const env = {
+    SPI_CODE_ROLLOUT_PHASES: "1",
+    SPI_CODE_ROLLOUT: "1",
+    SPI_CODE_SYNC_TEMPLATE: "1",
+  };
+  const host = startHost({
+    storePath: join(directory, "runs.sqlite"),
+    stub: true,
+    smoke: true,
+    parentPort: { on: (_event, listener) => (connect = listener) },
+    env,
+    platform: process.platform,
+    pid: process.pid,
+    lifecycle: { once: vi.fn().mockReturnThis(), exit: vi.fn<() => never>() },
+  });
+  const ask = (id: string, type: string, payload: object) => {
+    receive({ data: { version: PROTOCOL_VERSION, id, kind: "request", type, payload } });
+    return vi.waitFor(() => {
+      const answer = sent.find((message) => message.id === id);
+      if (!answer) throw new Error("No answer yet.");
+      return answer;
+    });
+  };
+  try {
+    expect(mocks.threadOptions.at(-1)?.env).toMatchObject({
+      SPI_CODE_ROLLOUT_PHASES: "0",
+      SPI_CODE_ROLLOUT: "0",
+      SPI_CODE_SYNC_TEMPLATE: "0",
+    });
+    connect({
+      data: {
+        version: PROTOCOL_VERSION,
+        id: "connect",
+        kind: "request",
+        type: "ping",
+        payload: {},
+      },
+      ports: [
+        {
+          on(event: string, listener: typeof receive) {
+            if (event === "message") receive = listener;
+          },
+          postMessage: (message: Message) => sent.push(message),
+          start() {},
+          close() {},
+        },
+      ],
+    });
+    const target = "a".repeat(40);
+    const press = { type: "send", target, repo: "Azure/osdu-spi-legal" };
+    expect(await ask("press", "rollout.command", press)).toMatchObject({
+      type: "rollout.command.result",
+      payload: { ok: false, reason: "Sending is turned off on this computer." },
+    });
+    expect(await ask("old", "thread.phase.merge", { threadId: "thread-1" })).toMatchObject({
+      type: "error",
+    });
+  } finally {
+    await host.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it("saves only the services file roster when the host sweep has discovered more forks", async () => {
   const pin = [{ id: "unit", repo: "Azure/osdu-spi-unit", upstream: "osdu/unit" }];
   const capture = JSON.parse(

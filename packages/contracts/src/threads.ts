@@ -91,7 +91,11 @@ const definition = z.strictObject({
 export const RolloutNoticeSchema = z.strictObject({
   type: z.literal("rollout-notice"),
   id,
-  threadId: z.string().regex(/^[A-Za-z0-9-]{1,128}$/u),
+  /** Absent for a notice of the Rollout page. */
+  threadId: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{1,128}$/u)
+    .optional(),
   title: id,
   body: id,
 });

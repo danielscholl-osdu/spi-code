@@ -51,7 +51,7 @@ interface Options extends AdmissionOptions {
 type MergeBinding = NonNullable<CardIntent["mergePr"]>;
 type MergeRow = ReturnType<typeof projectTemplateMerges>["pullRequests"][number];
 
-export function mergeArgv({ repo, number, headSha }: MergeBinding) {
+export function mergeArgv({ repo, number, headSha }: Omit<MergeBinding, "baseSha">) {
   return ["pr", "merge", String(number), "-R", repo, "--merge", "--match-head-commit", headSha];
 }
 

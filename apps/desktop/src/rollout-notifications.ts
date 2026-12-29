@@ -6,12 +6,12 @@ import { Notification } from "electron";
 import { notificationText } from "./interrupts.js";
 import type { WindowDestination } from "./window-navigation.js";
 
-/** One banner per notice the host sends. The host's unread line is the record; a banner is never retried. */
+/** One banner per notice the host sends. The page is the record; a banner is never retried. */
 export function createRolloutNotifications({
   inView,
   open,
 }: {
-  inView(threadId: string): boolean;
+  inView(threadId: string | undefined): boolean;
   open(destination: WindowDestination): void;
 }) {
   const banners = new Set<Notification>();
@@ -30,7 +30,7 @@ export function createRolloutNotifications({
       banners.add(notification);
       notification.on("click", () => {
         banners.delete(notification);
-        open({ to: "thread", id: threadId });
+        open(threadId ? { to: "thread", id: threadId } : { to: "rollout" });
       });
       notification.on("close", () => banners.delete(notification));
       notification.on("failed", () => {

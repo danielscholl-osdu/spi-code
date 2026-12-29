@@ -9,6 +9,7 @@ export type WindowDestination =
   | { to: "evidence" }
   | { to: "readiness" }
   | { to: "about" }
+  | { to: "rollout" }
   | { to: "today"; item: string }
   | { to: "thread"; id: string };
 
@@ -20,6 +21,11 @@ export function showDestination(
 ) {
   open();
   if (!contents.isDestroyed()) contents.send(WINDOW_NAVIGATE_CHANNEL, destination);
+}
+
+/** Whether the window's address is the Rollout page. */
+export function showsRollout(url: string) {
+  return URL.canParse(url) && new URL(url).hash === "#rollout";
 }
 
 /** Whether the window's address is this thread's page. */

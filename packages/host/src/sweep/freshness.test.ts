@@ -14,6 +14,7 @@ import {
   INFLIGHT_POLL_MS,
   RecordingExec,
   ReplayExec,
+  readRolloutScope,
   SWEEP_MS,
 } from "@spi-code/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -714,6 +715,8 @@ async function upgradingFleet(name: string, wrap = (exec: Exec) => exec) {
   const rearmed = new Map<number, () => void>();
   const options: Partial<SweepServiceOptions> = {
     needsRolloutRead: () => true,
+    // The reader that writes to the areas' own records; the Rollout page's keeps its failures on the page.
+    readRollout: readRolloutScope,
     ttlMs: 10 * 60 * 60_000,
     onStatus: (status) => watch.publishStatus(status),
     timers: {

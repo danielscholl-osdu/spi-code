@@ -16,7 +16,7 @@ Both already hold the sign-ins the work needs: a GitHub account with a Copilot s
 - **A service page** holds one fork: its flow, its open work, its runs and its threads. See [the service page](spi-code-service-views.md).
 - **Upstream** shows what is open upstream, what is queued and what has synced, by fork and by change. See [Upstream](spi-code-upstream.md).
 - **Threads** put Copilot on one part of the program. Copilot reads through SPI Code's own tools and cites each result. A code thread works in its own worktree inside a sandbox, and the operator sends the change. See [threads](spi-code-threads.md).
-- **A template rollout** runs from its thread in two phases the operator starts, Deliver and Merge. See [rollout phases](spi-code-rollout-phases.md).
+- **A template rollout** runs from its own page: the operator approves, and sends and merges by hand or with Auto. See [the Rollout page](spi-code-rollout.md).
 - **Settings** names what SPI Code still needs, such as `gh` signed in and a Copilot seat, with one action to fix each. See [Settings](spi-code-settings.md).
 - **Updates** download in the background and install when the operator chooses Restart or quits.
 
@@ -25,7 +25,7 @@ Both already hold the sign-ins the work needs: a GitHub account with a Copilot s
 - It supports one agent provider, and has no MCP server, CLI or plugin system.
 - It does not run on Linux or Intel Macs.
 - It does not replace the `spi` CLI or the fork workflows in osdu-spi. It reads and dispatches them.
-- It never merges a cascade pull request or submits a review approval. Those stay a human review on GitHub.
+- It never merges a cascade pull request; that stays a human review on GitHub. The one review it submits is an approval a person presses on the [Rollout page](spi-code-rollout.md), as themselves, for the exact heads shown. Copilot has no way to submit one.
 - It does not provision environments, change entitlements or load data.
 
 ## How it is built

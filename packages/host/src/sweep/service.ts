@@ -39,7 +39,7 @@ import {
   polledFacts,
   ROLLOUT_READ_MS,
   type RolloutScopeResult,
-  readRolloutScope,
+  readRolloutPage,
   SWEEP_MS,
   type SweepInput,
   sweepStateSchema,
@@ -96,11 +96,12 @@ export interface SweepServiceOptions extends Omit<CollectorOptions, "persist" | 
   /** Called when a timer is armed, a sweep starts or finishes, cooldown expires, and on stop. */
   readonly onStatus?: (status: SweepSchedulerStatus) => void;
   readonly createSweeper?: typeof createSweeper;
-  /** The runner owns this decision; absence keeps rollout scoping off. */
-  readonly needsRolloutRead?: () => boolean;
+  /** Whether the rollout wants its one-minute read, or the forks that do; absence keeps it off. */
+  readonly needsRolloutRead?: () => boolean | readonly string[];
   readonly readRollout?: (
     input: SweepInput<CollectorCache>,
     budget: GraphqlBudget,
+    repos: readonly string[],
   ) => Promise<RolloutScopeResult>;
   readonly onCommitted?: (
     covered: CommittedSweepCoverage,
@@ -133,6 +134,16 @@ interface QueuedSweep {
 
 function resetBudget(cache: CollectorCache): void {
   cache.budget = { ...cache.budget, cost: 0, calls: 0 };
+}
+
+async function readRolloutForks(
+  input: SweepInput<CollectorCache>,
+  budget: GraphqlBudget,
+  repos: readonly string[],
+): Promise<RolloutScopeResult> {
+  await readRolloutPage(input, { repos, budget });
+  const { rolloutPage } = input.facts;
+  return { failed: !rolloutPage || repos.every((repo) => rolloutPage.failing?.[repo]) };
 }
 
 /** One owner per service lifetime, never a reusable PID or configured fleet id. */
@@ -864,14 +875,15 @@ export class SweepService {
 
   /** A focus request gets one read; the timer supplies the one-minute cadence. */
   scopedRead(requested = true): Promise<boolean> {
-    let needed = false;
+    let needed: boolean | readonly string[] = false;
     try {
       needed = this.options.needsRolloutRead?.() ?? false;
     } catch (error) {
       this.options.onError(error);
       return Promise.resolve(false);
     }
-    if (!this.started || !needed || this.running) return Promise.resolve(false);
+    const repos = needed === true ? undefined : needed || [];
+    if (!this.started || repos?.length === 0 || this.running) return Promise.resolve(false);
     if (
       requested &&
       (this.forceCooldownUntil !== null ||
@@ -880,17 +892,27 @@ export class SweepService {
       return Promise.resolve(false);
     }
     if (this.scopedRetryAt > this.now()) return Promise.resolve(false);
+    return this.startScoped(repos);
+  }
+
+  /** Reads these forks, or all of them, from now: after whatever is running, whenever the last one was. */
+  async rolloutRead(repos?: readonly string[]): Promise<boolean> {
+    while (this.running) await (this.queuedSweep?.promise ?? this.running).catch(() => {});
+    return this.started && (await this.startScoped(repos));
+  }
+
+  private startScoped(repos?: readonly string[]): Promise<boolean> {
     const holder = this.holder;
     if (!holder) return Promise.resolve(false);
     this.scopedRunning = true;
-    this.running = this.collectScoped(holder).finally(() => {
+    this.running = this.collectScoped(holder, repos).finally(() => {
       this.scopedRunning = false;
       this.running = undefined;
     });
     return this.running;
   }
 
-  private async collectScoped(holder: Holder): Promise<boolean> {
+  private async collectScoped(holder: Holder, repos?: readonly string[]): Promise<boolean> {
     this.guard(holder);
     const before = holder.budget.snapshot();
     const planned = this.pacer.plan({
@@ -901,7 +923,7 @@ export class SweepService {
         {
           area: "rollout",
           core: true,
-          estimate: 2 * this.options.ctx.fleet.forks.length + 1,
+          estimate: 3 * (repos?.length ?? this.options.ctx.fleet.forks.length) + 1,
         },
       ],
       now: this.now(),
@@ -919,8 +941,12 @@ export class SweepService {
             planned?.kind === "wait-until-reset" ? planned.until : undefined,
           );
         }
-        const reader = this.options.readRollout ?? readRolloutScope;
-        const result = await reader(input, holder.budget);
+        const reader = this.options.readRollout ?? readRolloutForks;
+        const result = await reader(
+          input,
+          holder.budget,
+          repos ?? input.ctx.fleet.forks.map(({ repo }) => repo),
+        );
         const spent = holder.budget.snapshot();
         input.cache.budget = {
           ...input.cache.budget,

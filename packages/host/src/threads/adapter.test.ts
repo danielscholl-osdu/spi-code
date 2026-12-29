@@ -3246,9 +3246,7 @@ it.each<{
           "Offered program operations: sync_template. Calling one raises a card for the operator to decide; it does not take the action.",
         );
       } else {
-        expect(authority).toContain(
-          "Program operations (sync, merge) are not offered in this thread.",
-        );
+        expect(authority).toContain("Program operations (sync, merge) are not offered to you.");
       }
       await expect(permission("sync_template")).resolves.toEqual({
         kind: offered ? "approve-once" : "reject",

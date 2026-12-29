@@ -16,7 +16,6 @@ import {
   app,
   BrowserWindow,
   clipboard,
-  dialog,
   ipcMain,
   MessageChannelMain,
   type MessagePortMain,
@@ -49,7 +48,7 @@ import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
 import { installFailureReason } from "./updates/install-failure.js";
 import { focusSweep, wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
-import { showDestination, showsThread } from "./window-navigation.js";
+import { showDestination, showsRollout, showsThread } from "./window-navigation.js";
 
 export function createDesktop({
   smoke,
@@ -93,10 +92,7 @@ export function createDesktop({
   /** A host started after the first stop would outlive quit unstopped. */
   let stopBegun = false;
   let stopping: Promise<void> | undefined;
-  const phasesEnabled = process.env.SPI_CODE_ROLLOUT_PHASES === "1";
   let rolloutBlocker: number | undefined;
-  const suspendRollout = () => child?.postMessage("rollout-suspend");
-  const wakeRollout = () => child?.postMessage("rollout-wake");
   function rolloutSending(active: boolean) {
     if (active && rolloutBlocker === undefined)
       rolloutBlocker = powerSaveBlocker.start("prevent-app-suspension");
@@ -106,44 +102,6 @@ export function createDesktop({
     }
   }
 
-  async function confirmRolloutQuit() {
-    const host = child;
-    if (!host || rolloutBlocker === undefined) return true;
-    const answer = await dialog.showMessageBox({
-      type: "warning",
-      message: "A rollout is sending. Quitting pauses it.",
-      buttons: ["Cancel", "Pause and quit"],
-      defaultId: 0,
-      cancelId: 0,
-    });
-    if (answer.response !== 1) return false;
-    if (child !== host) return false;
-    return await new Promise<boolean>((resolve) => {
-      const finish = (error?: Error) => {
-        clearTimeout(timer);
-        host.off("message", receive);
-        host.off("exit", exit);
-        if (error) {
-          if (child === host) host.postMessage("cancel-rollout-quit");
-          console.warn(error.message);
-        }
-        resolve(error === undefined);
-      };
-      const receive = (message: unknown) => {
-        if (message === "rollout-paused-for-quit") finish();
-        else if (message === "rollout-pause-failed")
-          finish(new Error("Could not pause the rollout."));
-      };
-      const exit = () => finish(new Error("The rollout host stopped before confirming pause."));
-      const timer = setTimeout(
-        () => finish(new Error("The rollout host did not confirm pause.")),
-        33_000,
-      );
-      host.on("message", receive);
-      host.once("exit", exit);
-      host.postMessage("pause-rollout-for-quit");
-    });
-  }
   function clearPackages(): void {
     if (managesPackages && storePath)
       clearStaleWindowsPackages(join(dirname(storePath), "thread-runtime"));
@@ -293,21 +251,19 @@ export function createDesktop({
       for (const [key, { ended = before }] of reported) if (ended < before) reported.delete(key);
       reported.set(`${value.pid}:${value.started}`, value);
     });
-    if (phasesEnabled) {
-      host.on("message", (value: unknown) => {
-        if (
-          child === host &&
-          value &&
-          typeof value === "object" &&
-          "type" in value &&
-          value.type === "rollout-sending" &&
-          "active" in value &&
-          typeof value.active === "boolean"
-        )
-          rolloutSending(value.active);
-        else if (child === host) rolloutNotices?.receive(value);
-      });
-    }
+    host.on("message", (value: unknown) => {
+      if (
+        child === host &&
+        value &&
+        typeof value === "object" &&
+        "type" in value &&
+        value.type === "rollout-sending" &&
+        "active" in value &&
+        typeof value.active === "boolean"
+      )
+        rolloutSending(value.active);
+      else if (child === host) rolloutNotices?.receive(value);
+    });
     host.stderr?.on("data", (data: Buffer) => process.stderr.write(data));
     host.stdout?.on("data", (data: Buffer) => process.stdout.write(data));
     host.once("spawn", () => spawnedHosts.add(host));
@@ -326,10 +282,6 @@ export function createDesktop({
 
   function dispose(): void {
     rolloutSending(false);
-    if (phasesEnabled) {
-      powerMonitor.off("suspend", suspendRollout);
-      powerMonitor.off("resume", wakeRollout);
-    }
     hostPorts?.dispose();
     relay?.dispose();
     wake?.dispose();
@@ -343,7 +295,6 @@ export function createDesktop({
   async function start() {
     let updates: ReturnType<typeof bindDesktopUpdates> | undefined;
     const lifecycle = createLifecycle(app, {
-      ...(phasesEnabled ? { confirmQuit: confirmRolloutQuit } : {}),
       onQuitStart: () => updates?.stop(),
       prepareInstall: () => updates?.prepareInstall(),
       onInstallError: (error) => console.warn(`Updates: ${installFailureReason(error)}`),
@@ -415,10 +366,6 @@ export function createDesktop({
         : {}),
     });
     wake = wakeSweep(powerMonitor, (message) => relay?.request(message) ?? false);
-    if (phasesEnabled) {
-      powerMonitor.on("suspend", suspendRollout);
-      powerMonitor.on("resume", wakeRollout);
-    }
     focus = focusSweep(window, (message) => relay?.request(message) ?? false);
     interrupts = createInterruptNotifications({
       focused: () => !window.isDestroyed() && window.isFocused(),
@@ -429,14 +376,15 @@ export function createDesktop({
       open: (destination) => showDestination(lifecycle.open, window.webContents, destination),
       power: powerMonitor,
     });
-    if (phasesEnabled)
-      rolloutNotices = createRolloutNotifications({
-        inView: (threadId) =>
-          !window.isDestroyed() &&
-          window.isFocused() &&
-          showsThread(window.webContents.getURL(), threadId),
-        open: (destination) => showDestination(lifecycle.open, window.webContents, destination),
-      });
+    rolloutNotices = createRolloutNotifications({
+      inView: (threadId) =>
+        !window.isDestroyed() &&
+        window.isFocused() &&
+        (threadId
+          ? showsThread(window.webContents.getURL(), threadId)
+          : showsRollout(window.webContents.getURL())),
+      open: (destination) => showDestination(lifecycle.open, window.webContents, destination),
+    });
     relay = trayChannel(
       () => new MessageChannelMain(),
       [leaving.observe, wake.observe, tray.observe, interrupts.observe, outage.observe],

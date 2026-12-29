@@ -81,7 +81,7 @@ export function scopeInstructions(
     ? "Do not request or take any action."
     : changes.length
       ? `Offered program operations: ${changes.map(({ name }) => name).join(", ")}. Calling one raises a card for the operator to decide; it does not take the action.`
-      : "Program operations (sync, merge) are not offered in this thread. When the operator asks for one, name the thread that can raise its card: All services, the Template thread, or the affected fork's own thread, as appropriate. The app runs an approved card; it is not a reason to use a forge by hand, and you never claim the action was taken.";
+      : "Program operations (sync, merge) are not offered to you. When the operator asks to sync or merge a template change, say that the Rollout page sends it. That is not a reason to use a forge by hand, and you never claim the action was taken.";
   const failedRuns =
     (scope.kind === "service" || scope.kind === "program") &&
     tools.some(({ name }) => name === READ_RUN_LOG)

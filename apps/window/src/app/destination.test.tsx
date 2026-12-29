@@ -16,6 +16,7 @@ it("accepts only the closed set of window destinations", () => {
   expect(parseDestination({ to: "evidence" })).toEqual({ to: "evidence" });
   expect(parseDestination({ to: "readiness" })).toEqual({ to: "readiness" });
   expect(parseDestination({ to: "about" })).toEqual({ to: "about" });
+  expect(parseDestination({ to: "rollout" })).toEqual({ to: "rollout" });
   expect(parseDestination({ to: "today", item: "halt:partition" })).toEqual({
     to: "today",
     item: "halt:partition",
@@ -25,6 +26,7 @@ it("accepts only the closed set of window destinations", () => {
     { to: "evidence", item: "x" },
     { to: "readiness", section: "sweep" },
     { to: "about", version: "0.2.0" },
+    { to: "rollout", target: "x" },
     { to: "updates" },
     { to: "constructor" },
     { to: ["evidence"] },

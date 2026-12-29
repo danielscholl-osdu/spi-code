@@ -12,7 +12,7 @@ const updateListeners = new Set();
 let latestUpdate;
 let pendingDestination;
 // The closed set of places desktop main may send the window to; anything else is dropped here.
-const DESTINATIONS = new Set(["evidence", "readiness", "about"]);
+const DESTINATIONS = new Set(["evidence", "readiness", "about", "rollout"]);
 function windowDestination(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
   const keys = Object.keys(input);

@@ -1,7 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Exec, type ExecResult, readDispatchAccount } from "@spi-code/core";
+import { mkdir } from "node:fs/promises";
+import { type Exec, type ExecOptions, type ExecResult, readDispatchAccount } from "@spi-code/core";
+import { remember } from "./live-redactor.js";
 
 const GITHUB = "github.com";
 // Git runs this through its own shell on every platform, so nothing but Git's environment holds the token.
@@ -96,4 +98,39 @@ export async function readSendCredential(
   return /^[\x21-\x7e]+$/u.test(token) && username
     ? { ok: true, data: new SendCredential(host, username, token) }
     : { ok: false, error: `${github ? "gh" : "glab"} gave no token for ${host}.`, code: null };
+}
+
+/** Runs every command in `cwd`, made on first use, until `signal` aborts. */
+export function sendExec(exec: Exec, cwd: string, signal: AbortSignal): SendExec {
+  let made: Promise<unknown> | undefined;
+  const within = async (opts: ExecOptions = {}): Promise<ExecOptions> => {
+    const either = opts.signal ? AbortSignal.any([opts.signal, signal]) : signal;
+    either.throwIfAborted();
+    made ??= mkdir(cwd, { recursive: true, mode: 0o700 }).catch((error: unknown) => {
+      made = undefined;
+      throw error;
+    });
+    await made;
+    return { ...opts, cwd, signal: either };
+  };
+  const sender: SendExec = {
+    runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
+      exec.runJSON<T>(cmd, args, await within(opts)),
+    runText: async (cmd, args, opts) => {
+      let ready: ExecOptions;
+      try {
+        ready = await within(opts);
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : "Command aborted.",
+          code: null,
+          notStarted: true,
+        };
+      }
+      return exec.runText(cmd, args, ready);
+    },
+    sendCredential: (host, abort) => readSendCredential(sender, host, cwd, remember, abort),
+  };
+  return sender;
 }

@@ -12,6 +12,7 @@ export type WindowDestination =
   | { to: "evidence" }
   | { to: "readiness" }
   | { to: "about" }
+  | { to: "rollout" }
   | { to: "today"; item: string }
   | { to: "thread"; id: string };
 
@@ -49,7 +50,9 @@ export function parseDestination(input: unknown): WindowDestination | undefined 
   }
   if (keys.length !== 1 || keys[0] !== "to") return undefined;
   const to = (input as { to: unknown }).to;
-  return to === "evidence" || to === "readiness" || to === "about" ? { to } : undefined;
+  return to === "evidence" || to === "readiness" || to === "about" || to === "rollout"
+    ? { to }
+    : undefined;
 }
 
 /** Native tray and notification clicks use the same validated route as the preload. Readiness and
@@ -59,5 +62,6 @@ export function openDestination(input: unknown) {
   if (destination?.to === "evidence") openFreshness(watchStore.getState().snapshot);
   else if (destination?.to === "today")
     openTodayRow(watchStore.getState().snapshot?.body.briefing.lines, destination.item);
+  else if (destination?.to === "rollout") window.location.hash = "#rollout";
   else if (destination?.to === "thread") navigate({ kind: "thread", id: destination.id });
 }

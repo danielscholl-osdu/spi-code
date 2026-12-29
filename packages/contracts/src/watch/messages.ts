@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
+import { RolloutPageCommandSchema } from "../rollout-page.js";
 import { IdentifierSchema, ObservedAtSchema } from "./evidence.js";
 import { InspectRequestSchema, InspectResultSchema } from "./inspect.js";
 import { ViewAcknowledgeSchema } from "./reading.js";
@@ -40,6 +41,12 @@ export const SweepReasonCodeSchema = z.enum([
   "save",
   "other",
 ]);
+/** Whether the host took the press; what it then did is on the page. */
+export const RolloutCommandResultSchema = z.discriminatedUnion("ok", [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: z.string().min(1) }),
+]);
+export type RolloutCommandResult = z.infer<typeof RolloutCommandResultSchema>;
 const cadenceMs = z.int().positive();
 /** The fixed cadences: every sweep, and the GitLab, Security and Releases reads within them. */
 export const SweepScheduleSchema = z.strictObject({
@@ -321,6 +328,18 @@ export const WatchMessageSchema = z.discriminatedUnion("type", [
     kind: z.literal("request"),
     type: z.literal("view.acknowledge"),
     payload: ViewAcknowledgeSchema,
+  }),
+  z.strictObject({
+    ...envelope,
+    kind: z.literal("request"),
+    type: z.literal("rollout.command"),
+    payload: RolloutPageCommandSchema,
+  }),
+  z.strictObject({
+    ...envelope,
+    kind: z.literal("response"),
+    type: z.literal("rollout.command.result"),
+    payload: RolloutCommandResultSchema,
   }),
 ]);
 export type WatchMessage = z.infer<typeof WatchMessageSchema>;

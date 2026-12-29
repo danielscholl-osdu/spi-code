@@ -246,6 +246,91 @@ it("reads a needed rollout each minute, stops while unneeded, and preserves the 
   expect(readRollout).toHaveBeenCalledTimes(3);
 });
 
+it("reads the forks a send asks for at once, after a running sweep, whatever the cooldown", async () => {
+  let release = () => {};
+  const read = vi.fn(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { data: auth, reads: [] };
+  });
+  const order: string[] = [];
+  const readRollout = vi.fn(
+    async (_input: SweepInput<CollectorCache>, _budget: unknown, repos: readonly string[]) => {
+      order.push(repos.join());
+      return { failed: false };
+    },
+  );
+  const watched = ["Azure/osdu-spi-file"];
+  const first = service([{ name: "auth", read }], {
+    needsRolloutRead: () => watched,
+    readRollout,
+    onCommitted: () => order.push("full sweep"),
+    onScopedCommitted: () => order.push("kept"),
+  });
+  const started = first.start();
+  await vi.advanceTimersByTimeAsync(0);
+  const press = first.rolloutRead(["Azure/osdu-spi-legal"]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(order).toEqual([]);
+  release();
+  await started;
+  await expect(press).resolves.toBe(true);
+  await expect(first.rolloutRead(["Azure/osdu-spi-legal"])).resolves.toBe(true);
+  expect(order).toEqual([
+    ...["full sweep", "Azure/osdu-spi-legal", "kept"],
+    ...["Azure/osdu-spi-legal", "kept"],
+  ]);
+  await expect(first.scopedRead(false)).resolves.toBe(true);
+  expect(order.at(-2)).toBe("Azure/osdu-spi-file");
+  watched.length = 0;
+  await expect(first.scopedRead(false)).resolves.toBe(false);
+  await first.stop();
+  await expect(first.rolloutRead()).resolves.toBe(false);
+});
+
+it("keeps a fork the Rollout page could not read on the page, and the sweep's own records as they were", async () => {
+  // By a variable path: core's test helpers belong to no project this one can name.
+  const helpers = "../../../core/test/";
+  const { repoOf, T, World } = await import(`${helpers}rollout-page-world.ts`);
+  const { LIVE_NOW } = await import(`${helpers}live-template.ts`);
+  vi.setSystemTime(LIVE_NOW);
+  const world = new World();
+  const down = async () => ({ ok: false as const, error: "HTTP 503", code: 1 });
+  const template = { nameWithOwner: "Azure/osdu-spi", main: { target: { oid: T } } };
+  const areas = (["github", "template", "runs", "fleet"] as const).map(
+    (name): SweepArea<CollectorCache> => ({
+      name,
+      read: async () => ({ data: world.facts[name].data, reads: world.reads[name] }),
+    }),
+  );
+  let saved: { facts: Facts; reads: unknown } | undefined;
+  const first = service(areas, {
+    ctx: world.context,
+    exec: {
+      runJSON: down,
+      runText: async (_cmd, args) =>
+        args.join(" ").includes("template: repository")
+          ? { ok: true, exitCode: 0, data: JSON.stringify({ data: { template } }) }
+          : down(),
+    },
+    dispatched: (facts, reads) => {
+      saved = structuredClone({ facts, reads });
+      return {};
+    },
+  });
+  await first.start();
+  const swept = saved;
+  expect(swept?.reads).toHaveProperty("github.length");
+  const legal = repoOf("legal");
+  // Every fork asked for failed, so the minute's read backs off.
+  await expect(first.rolloutRead([legal])).resolves.toBe(false);
+  expect(saved).not.toBe(swept);
+  expect(saved?.facts.rolloutPage?.failing).toEqual({ [legal]: LIVE_NOW.toISOString() });
+  expect(saved?.facts.github).toEqual(swept?.facts.github);
+  expect(saved?.reads).toEqual(swept?.reads);
+});
+
 it("never overlaps a rollout read with itself or a full sweep", async () => {
   let release: (() => void) | undefined;
   let active = 0;

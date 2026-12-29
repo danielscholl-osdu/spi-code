@@ -50,7 +50,7 @@ import { syncTemplateSender } from "../cards/sync-template-send.js";
 import { occupiedLanes } from "../cards/template-admission.js";
 import type { CopilotRuntime } from "../copilot/runtime.js";
 import { liveText, profiles, remember, rememberEnvironment } from "../exec/live-redactor.js";
-import { readSendCredential, type SendExec } from "../exec/send-credential.js";
+import { readSendCredential, type SendExec, sendExec } from "../exec/send-credential.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
@@ -143,19 +143,6 @@ export function openThreadHost(options: ThreadHostOptions) {
   };
   const forgeCwd = options.forgeCwd ?? join(dirname(storePath), "forge");
   const cardAbort = new AbortController();
-  let madeForgeCwd: Promise<string | undefined> | undefined;
-  const cardCommand = async (opts: ExecOptions = {}) => {
-    const signal = opts.signal
-      ? AbortSignal.any([opts.signal, cardAbort.signal])
-      : cardAbort.signal;
-    signal.throwIfAborted();
-    madeForgeCwd ??= mkdir(forgeCwd, { recursive: true, mode: 0o700 }).catch((error: unknown) => {
-      madeForgeCwd = undefined;
-      throw error;
-    });
-    await madeForgeCwd;
-    return { ...opts, cwd: forgeCwd, signal };
-  };
   const lock = new DatabaseSync(`${realpathSync(storePath)}.threads-lock`);
   try {
     // The rollback-mode lock is released by SQLite even if the host process dies.
@@ -206,26 +193,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         }
       },
     };
-    const cardExec: SendExec = {
-      runJSON: async <T>(cmd: string, args: string[], opts?: ExecOptions) =>
-        exec.runJSON<T>(cmd, args, await cardCommand(opts)),
-      runText: async (cmd, args, opts) => {
-        let ready: ExecOptions;
-        try {
-          ready = await cardCommand(opts);
-        } catch (error) {
-          return {
-            ok: false,
-            error: reason(error, "Command aborted."),
-            code: null,
-            notStarted: true,
-          };
-        }
-        return exec.runText(cmd, args, ready);
-      },
-      sendCredential: (host, signal) =>
-        readSendCredential(cardExec, host, forgeCwd, remember, signal),
-    };
+    const cardExec = sendExec(exec, forgeCwd, cardAbort.signal);
     // The push and its request go out as the sign-in Readiness checks, not one from the shell.
     const storedGlab = { ...glabEnv(), GLAB_IS_OAUTH2: "" };
     const publicationCommand = (cmd: string, opts: ExecOptions = {}) =>

@@ -2,7 +2,7 @@
 
 A template rollout runs from its thread in two phases the operator starts, Deliver and Merge, with the operator's reviews on GitHub between them. The app carries out a started phase, paced and recorded, and stops at a failure. Copilot reports and reads failed jobs; nothing waits on it.
 
-The phases run only with `SPI_CODE_ROLLOUT_PHASES=1`. Without it nothing can start a phase, and the rollout thread draws the rollout board ([threads](spi-code-threads.md)). `SPI_CODE_SYNC_TEMPLATE=0` turns delivery off and `SPI_CODE_ROLLOUT=0` turns merging off. osdu-spi is not changed for any of this.
+**The phases no longer run.** The [Rollout page](spi-code-rollout.md) is the only sender, and the host turns the phases, their cards and their tools off when it starts, whatever `SPI_CODE_ROLLOUT_PHASES` says. An old rollout thread keeps its messages and draws the rollout board ([threads](spi-code-threads.md)). A phase that was running sends nothing more, and a card that was waiting cannot be approved. The rest of this page says how the phases worked.
 
 ## Who does what
 
