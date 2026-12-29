@@ -683,6 +683,37 @@ it.each([
   expect(found).toEqual(tips);
 });
 
+it("names each alert row by its headline, and a list not read shows beside Critical alerts alone", async () => {
+  const alert = (id: string, headline: string, count: number) =>
+    cause({ id, kind: "alert", headline, count, forks: [held("legal", { count })] });
+  const draw = (rows: CanWaitCause[], notRead: string[] = []) =>
+    drawn(
+      <CanWait
+        causes={{
+          rows,
+          notRead: { release: [], dependabot: [], other: [], issue: [], alert: notRead },
+        }}
+        snapshot={recorded()}
+        services={new Set()}
+      />,
+    );
+  const said = ({ cells }: Awaited<ReturnType<typeof drawn>>) =>
+    cells.map(([, what, status]) => [what, status]);
+  const critical = alert("critical", "Critical alerts", 1);
+  expect(said(await draw([critical, alert("alert", "High alerts", 2)]))).toEqual([
+    ["Critical alert", "1open"],
+    ["High alerts", "2open"],
+  ]);
+  const short = await draw([critical], ["file: code scanning"]);
+  expect(said(short)).toEqual([
+    ["Critical alerts", "1+open"],
+    ["High alerts", "?open"],
+  ]);
+  expect(short.gaps).toHaveLength(2);
+  const many = ["a", "b", "c", "d", "e"].map((name) => `${name}: code scanning`);
+  expect((await draw([critical], many)).gaps[0]).toContain("Critical alerts on a, b, c, d, e");
+});
+
 it.each([
   ["9d", "9d ago"],
   [undefined, ""],

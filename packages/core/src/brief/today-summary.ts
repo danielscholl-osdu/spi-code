@@ -19,11 +19,11 @@ import type { RepoRow } from "../model/repos.js";
 import { stationSubstateOf } from "../model/substate.js";
 import { needsHuman } from "../model/work.js";
 import { releaseQueue } from "../readings/releases.js";
-import { securityPane } from "../security/index.js";
+import { classify } from "../security/classify.js";
 import type { SweepReads } from "../sweep/index.js";
 import { stamp } from "../util.js";
 import type { FocusItem, Tone } from "./index.js";
-import { canWaitCauses, type CauseObject, type ProgramObjects, type ProgramRead } from "./can-wait-causes.js";
+import { alertParts, canWaitCauses, type CauseObject, type ProgramObjects, type ProgramRead } from "./can-wait-causes.js";
 import { type TodayFlight, type TodayLine, type TodayMember, todayInFlight, todaySources } from "./lines.js";
 import { pullsComplete, pullsPutOff, syncCompanions } from "./repo-today.js";
 import { doorsOf } from "./service-home.js";
@@ -245,14 +245,14 @@ function canWait(input: Input) {
     names.filter((name) => !programRepos.has(name.split(":")[0] ?? name));
   const alerts = repos.flatMap((r) => r.alerts.filter((a) => a.reach === "shipped" &&
     !ids.has(`alert:${r.repo}:${a.id}`) && !sources.has(groupUrl(r, a)))
-    .map((a) => ({
-      id: `alert:${r.repo}:${a.id}`, repo: r.repo, fork: r.name, group: r.group, title: a.name,
-      since: a.since, label: a.source === "dependabot" ? "Dependabot" : "Code scanning",
+    .flatMap((a) => alertParts(r, a).map(({ id, fix: _, ...part }) => ({
+      id, repo: r.repo, fork: r.name, group: r.group, title: a.name, ...part,
+      label: a.source === "dependabot" ? "Dependabot" : "Code scanning",
       rule: a.source === "code" && a.rule ? `${a.tool ?? ""}:${a.rule}` : `dependabot:${a.name}`,
       name: `${r.name}: ${a.name}`, url: groupUrl(r, a),
-      count: (a.counts.critical ?? 0) + (a.counts.high ?? 0), owner: a.owner, source: a.source,
+      owner: a.owner, source: a.source,
       ...(readNow(r.reads[a.source]) ? {} : { notRead: true as const }),
-    }))).filter((a) => a.count > 0);
+    }))));
   const ownAlerts = alerts.filter((a) => a.owner !== "upstream" && !a.notRead);
   const [release, repositories, security]: [TodayPile, TodayPile, TodayPile] = [
     { id: "releases", label: "Release PRs", place: "releases", counts: [
@@ -460,26 +460,24 @@ export function todayHistory(model: Model, facts: Facts, since: Since | undefine
 
 export function todaySummary(input: Input) {
   const summary = canWait(input);
-  const alert = summary.causes.rows.find(({ kind }) => kind === "alert");
+  const alert = summary.causes.rows.find(({ id }) => id === "alert");
   if (alert) {
-    const security = securityPane({
+    const { alerts, unread } = classify({
       model: input.model,
       facts: input.facts,
       reads: input.reads ?? {},
       context: input.context,
       now: input.now,
     });
-    const high = (id: "spi" | "upstream") => security.lanes.find((lane) => lane.id === id)?.high;
-    const spi = high("spi");
-    const upstream = high("upstream");
-    if (
-      spi &&
-      upstream &&
-      !spi.atLeast &&
-      !upstream.atLeast &&
-      spi.n + upstream.n === alert.count
-    )
-      alert.split = { spi: spi.n, upstream: upstream.n };
+    const open = (id: "spi" | "upstream", of: "critical" | "high") =>
+      alerts.filter(({ lane, severity }) => lane === id && severity === of).length;
+    const spi = open("spi", "high");
+    const upstream = open("upstream", "high");
+    // A group in SPI code stays whole in this row, its criticals too.
+    const split = [spi, spi + open("spi", "critical")]
+      .map((n) => ({ spi: n, upstream }))
+      .find((lanes) => lanes.spi + lanes.upstream === alert.count);
+    if (split && !unread.length) alert.split = split;
   }
   return { ...summary, moving: moving(input), history: todayHistory(input.model, input.facts, input.since, input.now) };
 }

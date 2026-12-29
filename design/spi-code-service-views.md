@@ -65,7 +65,7 @@ No Overview row opens. Open is the one link out, and the rest is on a card that 
 
 - A Blocked or To do row's card holds the next move, the row's own groups without their links, and Ask about this. A failing pull request's card leads with one line of reason and the job and step it came from. With the job and no reason it says "Cause not known"; with neither, "Cause not read". The next move follows, unless it only says to open the failed job. A status the fork's own run posted is not a reason.
 - A release PR's card reads "What v2.1.0 would release": its notes by kind, a repeated line once with "×6", at most eight lines and then "and 3 more". It has no card when its notes were not read.
-- Alerts have no card. What names each package or rule once, with "×2" when it repeats.
+- Alerts have no card. What names each package or rule once, with "×2" when it repeats. Criticals in shipped upstream code have a Critical alerts row above High alerts, with "upstream's to fix" in grey; a lone one with a fix reads "name → version". A critical in SPI code is a To do row.
 
 A scheduled sync in Automation ends its grey line with its last run: "✓ passed 14h ago", "✕ failed 3h ago", "nothing new", "waiting for approval", "effect unknown", or "last run not read" with the triangle. It says nothing while a re-run hides how the first attempt ended. A failed Sync Upstream is a Blocked row instead, whether or not a sync PR is open; a cancelled or running retry leaves it Blocked, and a later passing run clears it.
 

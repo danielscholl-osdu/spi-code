@@ -1355,10 +1355,51 @@ describe("Today's lower sections on the unchanged 16 Nov sweep", () => {
       headline: "High alerts",
       split: { spi: 30, upstream: 109 },
     });
+    const raised = structuredClone(facts);
+    const upstream = Object.values(raised.securitySources ?? {}).flatMap(({ code }) =>
+      (code.rows ?? []).filter(({ path }) => /^[a-z-]+-core\/src\/main\//.test(path ?? "")),
+    );
+    const first = upstream.find(({ severity }) => severity === "high");
+    if (!first) throw new Error("an upstream high");
+    first.severity = "critical";
+    const alerts = todaySummary({
+      model: sweep1116Model(raised),
+      facts: raised,
+      items,
+      lines,
+      since,
+      now,
+      context,
+    }).causes.rows.filter(({ kind }) => kind === "alert");
+    expect(alerts.map(({ id, headline, count, split }) => [id, headline, count, split])).toEqual([
+      ["critical", "Critical alerts", 1, undefined],
+      ["alert", "High alerts", 138, { spi: 30, upstream: 108 }],
+    ]);
+    const own = structuredClone(facts);
+    const spi = Object.values(own.securitySources ?? {})
+      .flatMap(({ code }) => code.rows ?? [])
+      .find(
+        ({ path, severity }) =>
+          severity === "high" && /^provider\/[a-z-]+-azure\/src\/main\//.test(path ?? ""),
+      );
+    if (!spi) throw new Error("an SPI high");
+    spi.severity = "critical";
+    const held = todaySummary({
+      model: sweep1116Model(own),
+      facts: own,
+      items,
+      lines,
+      since,
+      now,
+      context,
+    }).causes.rows.filter(({ kind }) => kind === "alert");
+    expect(held.map(({ id, count, split }) => [id, count, split])).toEqual([
+      ["alert", 139, { spi: 30, upstream: 109 }],
+    ]);
     const failed = structuredClone(whole);
-    const [first] = Object.values(failed.securitySources ?? {});
-    if (!first) throw new Error("security read");
-    first.code.read = { ...first.code.read, failure: "offline" };
+    const [lists] = Object.values(failed.securitySources ?? {});
+    if (!lists) throw new Error("security read");
+    lists.code.read = { ...lists.code.read, failure: "offline" };
     const partial = todaySummary({
       model,
       facts: failed,

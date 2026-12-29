@@ -4,6 +4,7 @@
 import type { CanWaitCause, CanWaitCauses } from "@spi-code/contracts";
 import { z } from "zod";
 import type { ProgramPrGate } from "../model/queue.js";
+import type { AlertGroup, RepoRow, SeverityPart } from "../model/repos.js";
 import { plainText } from "../readings/index.js";
 import { age } from "../util.js";
 import { sentenceHeadline } from "./headline.js";
@@ -21,6 +22,8 @@ export type CauseObject = {
   title: string;
   since?: string | undefined;
   count?: number;
+  /** Of an alert: it stands for criticals upstream has to fix. */
+  critical?: true;
   package?: { ecosystem: string; name: string };
   rule?: string;
   gate?: ProgramPrGate;
@@ -164,6 +167,20 @@ function bumpGroups(objects: readonly CauseObject[]) {
   };
 }
 
+export type AlertPart = SeverityPart & { id: string; critical?: true };
+/** A group's critical and high alerts as Backlog's objects: a fork's upstream criticals apart from its highs, any other group whole. */
+export function alertParts({ repo, group }: Pick<RepoRow, "repo" | "group">, alerts: AlertGroup): AlertPart[] {
+  const id = `alert:${repo}:${alerts.id}`;
+  const { critical, high } = alerts.severities;
+  if (critical && group === "fork" && alerts.owner === "upstream")
+    return [{ ...critical, critical: true, id: high ? `${id}:critical` : id }, ...(high ? [{ ...high, id }] : [])];
+  const only = critical && high ? undefined : critical ?? high;
+  if (only) return [{ ...only, id }];
+  if (!critical || !high) return [];
+  const since = critical.since && high.since && (when(critical.since) < when(high.since) ? critical.since : high.since);
+  return [{ id, count: critical.count + high.count, ...(since ? { since } : {}) }];
+}
+
 export function canWaitCauses(
   objects: Readonly<Record<CauseKind, readonly CauseObject[]>>,
   notRead: CanWaitCauses["notRead"],
@@ -253,8 +270,15 @@ export function canWaitCauses(
   rows.push(...programRows("dependabot"));
   rows.push(...byTitle("other", "Other PRs"), ...byTitle("issue", "Issues"));
   rows.push(...programRows("other"), ...programRows("issue"));
-  if (objects.alert.length)
-    rows.push({ ...make("alert", "alert", "High alerts", objects.alert), place: "security",
-      rules: topRules(objects.alert.filter(({ group, notRead }) => group === "fork" && !notRead)) });
+  const alerts = (id: string, title: string, entries: readonly CauseObject[]) => {
+    if (entries.length)
+      rows.push({ ...make("alert", id, title, entries), place: "security",
+        rules: topRules(entries.filter(({ group, notRead }) => group === "fork" && !notRead)) });
+  };
+  const critical = objects.alert.filter((alert) => alert.critical);
+  const high = objects.alert.filter((alert) => !alert.critical);
+  alerts("critical", "Critical alerts", critical);
+  // A program repository's alerts count only when no fork has any, of either severity.
+  if (!critical.length || high.some(({ group }) => group === "fork")) alerts("alert", "High alerts", high);
   return { rows, notRead };
 }

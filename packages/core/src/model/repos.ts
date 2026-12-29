@@ -74,6 +74,13 @@ export interface DependencyPr {
   closes: number;
 }
 
+/** A group's alerts of one severity: the oldest, absent when one has no date, and the version that closes them all, absent when one has none. */
+export interface SeverityPart {
+  count: number;
+  since?: string;
+  fix?: string;
+}
+
 export interface AlertGroup {
   id: string;
   source: "dependabot" | "code";
@@ -88,6 +95,7 @@ export interface AlertGroup {
   count: number;
   since?: string;
   counts: Partial<Record<Severity, number>>;
+  severities: Partial<Record<Severity, SeverityPart>>;
   // The version that closes every alert in the group; undefined when one has no fix.
   fix?: string;
   unfixed: number;
@@ -267,8 +275,25 @@ const DATE = z.iso.datetime({ offset: true });
 export const openedAt = ({ createdAt }: Pick<DependencyAlertFact, "createdAt">) =>
   DATE.safeParse(createdAt).success ? createdAt : undefined;
 
+type Dated = Pick<DependencyAlertFact, "createdAt" | "fixed"> & { severity?: Severity };
+function severitiesOf(alerts: readonly Dated[]): AlertGroup["severities"] {
+  return Object.fromEntries(SEVERITY_ORDER.flatMap((severity) => {
+    const own = alerts.filter((alert) => alert.severity === severity);
+    if (!own.length) return [];
+    const opened = own.flatMap((alert) => openedAt(alert) ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
+    const fixes = own.flatMap(({ fixed }) => fixed || []).sort((a, b) => (newerVersion(a, b) ? -1 : 1));
+    const part: SeverityPart = {
+      count: own.length,
+      ...(opened[0] && opened.length === own.length ? { since: opened[0] } : {}),
+      ...(fixes[0] && fixes.length === own.length ? { fix: fixes[0] } : {}),
+    };
+    return [[severity, part]];
+  }));
+}
+
 function dependencyGroups(alerts: readonly DependencyAlertFact[], p: Paths): AlertGroup[] {
   const groups = new Map<string, AlertGroup>();
+  const members = new Map<string, Dated[]>();
   for (const a of alerts) {
     const id = `dep:${a.manifest}:${a.package.toLowerCase()}`;
     let g = groups.get(id);
@@ -282,6 +307,7 @@ function dependencyGroups(alerts: readonly DependencyAlertFact[], p: Paths): Ale
         reach: reachOf(a.manifest, a.scope),
         count: 0,
         counts: {},
+        severities: {},
         unfixed: 0,
         url: a.url,
         elsewhere: [],
@@ -295,11 +321,12 @@ function dependencyGroups(alerts: readonly DependencyAlertFact[], p: Paths): Ale
     if (opened && (!g.since || Date.parse(opened) < Date.parse(g.since))) g.since = opened;
     g.count++;
     g.counts[a.severity] = (g.counts[a.severity] ?? 0) + 1;
+    members.set(id, [...(members.get(id) ?? []), a]);
     if (!a.fixed) g.unfixed++;
     else if (!g.fix || newerVersion(a.fixed, g.fix)) g.fix = a.fixed;
   }
   return [...groups.values()].map((g) => {
-    const out = { ...g, severity: worst(g.counts) };
+    const out = { ...g, severity: worst(g.counts), severities: severitiesOf(members.get(g.id) ?? []) };
     if (g.unfixed > 0) delete out.fix;
     return out;
   });
@@ -307,6 +334,7 @@ function dependencyGroups(alerts: readonly DependencyAlertFact[], p: Paths): Ale
 
 function codeGroups(alerts: readonly CodeAlertFact[], p: Paths): AlertGroup[] {
   const groups = new Map<string, Map<string, AlertGroup>>();
+  const members = new Map<AlertGroup, Dated[]>();
   for (const a of alerts) {
     // A repository-level finding names no file; GitHub fills the path with a sentence.
     const path = a.path && !/\s/.test(a.path) ? a.path : undefined;
@@ -327,6 +355,7 @@ function codeGroups(alerts: readonly CodeAlertFact[], p: Paths): AlertGroup[] {
         reach,
         count: 0,
         counts: {},
+        severities: {},
         unfixed: 0,
         tool: a.tool,
         rule: a.rule,
@@ -340,6 +369,7 @@ function codeGroups(alerts: readonly CodeAlertFact[], p: Paths): AlertGroup[] {
     if (opened && (!g.since || Date.parse(opened) < Date.parse(g.since))) g.since = opened;
     g.count++;
     if (a.severity) g.counts[a.severity] = (g.counts[a.severity] ?? 0) + 1;
+    members.set(g, [...(members.get(g) ?? []), a]);
   }
   return [...groups.entries()].flatMap(([baseId, variants]) => {
     const ordered = [...variants.values()].sort(groupRank);
@@ -347,6 +377,7 @@ function codeGroups(alerts: readonly CodeAlertFact[], p: Paths): AlertGroup[] {
       ...g,
       id: index === 0 ? baseId : `${baseId}:${g.owner}:${g.reach}`,
       severity: worst(g.counts),
+      severities: severitiesOf(members.get(g) ?? []),
     }));
   });
 }

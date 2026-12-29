@@ -49,6 +49,11 @@ const KIND_NAMES: Readonly<Record<CanWaitCause["kind"], string>> = {
   alert: "High alerts",
 };
 
+const CRITICAL = "Critical alerts";
+/** A row's kind by name; the two alert rows share a kind. */
+const nameOf = ({ id, kind }: CanWaitCause) =>
+  kind === "alert" && id === "critical" ? CRITICAL : KIND_NAMES[kind];
+
 const ICONS: Readonly<Record<CanWaitCause["kind"], IconName>> = {
   release: "tag",
   dependabot: "bot",
@@ -120,7 +125,7 @@ export function causeReading(cause: CanWaitCause, notRead: readonly string[]) {
   return { subject, forks, one, gap, programOnly, carded: !one && forks.length > 1 };
 }
 
-/** Whose alerts a High alerts row names and counts: the forks', or a program repository's when no fork has one. */
+/** Whose alerts an alert row names and counts: the forks', or a program repository's when no fork has one. */
 function alertScope({ forks }: CanWaitCause): readonly Fork[] {
   const inFleet = forks.filter(({ group }) => group === "fork");
   return inFleet.length ? inFleet : forks;
@@ -144,10 +149,11 @@ function alertReading(cause: CanWaitCause, forks: readonly Fork[], gap: boolean)
 }
 
 /** A cause's noun, with the words a shared title adds under it. */
-function causeWords({ kind, headline }: CanWaitCause, single: boolean) {
+function causeWords(cause: CanWaitCause, single: boolean) {
+  const { kind, headline } = cause;
   const title = plainTitle(headline);
   const one = (name: string) => (single ? name.replace(/s$/, "") : name);
-  if (title === KIND_NAMES[kind]) return { what: one(title), detail: undefined };
+  if (title === nameOf(cause)) return { what: one(title), detail: undefined };
   if (kind === "other") {
     const chore = /^chore(?:\([^)]*\))?!?:/i.test(title);
     return chore
@@ -342,9 +348,9 @@ function causeGap(
   kind: CanWaitCause["kind"],
   notRead: readonly string[],
   snapshot: ViewSnapshot,
+  named = KIND_NAMES[kind],
 ): { what: string; sources: string[]; selection: EvidenceSelection | undefined } {
   const sources = [...new Set(notRead.map((name) => name.split(":")[0] ?? name))];
-  const named = KIND_NAMES[kind];
   const fleet = snapshot.briefing.today?.fleet;
   const area = kind === "alert" ? "area:security" : kind === "issue" ? "area:github" : undefined;
   const selection: EvidenceSelection | null | undefined =
@@ -366,11 +372,14 @@ function causeGap(
   };
 }
 
+/** Kinds not read whole with no row to say so; Critical alerts does not speak for High alerts. */
 const unreadKinds = (causes: CanWaitCauses) =>
   (Object.keys(causes.notRead) as CanWaitCause["kind"][]).filter(
     (kind) =>
       causes.notRead[kind].length > 0 &&
-      !causes.rows.some((row) => row.kind === kind && !row.repository),
+      !causes.rows.some(
+        (row) => row.kind === kind && !row.repository && nameOf(row) === KIND_NAMES[kind],
+      ),
   );
 
 export const holdsCauses = (causes: CanWaitCauses) =>
@@ -459,7 +468,7 @@ export function CanWait({
           );
           const ready = cause.kind === "release" ? readyCount(snapshot, forks) : 0;
           const fresh = newWords(newIn(cause.forks, newFrom, ["fork", "program"]), newFrom);
-          const missed = gap ? causeGap(cause.kind, notRead, snapshot) : undefined;
+          const missed = gap ? causeGap(cause.kind, notRead, snapshot, nameOf(cause)) : undefined;
           const kept = cause.retainedFrom;
           const pull = onePull(cause, count, gap);
           const heldObjects = cause.forks.flatMap(({ objects: held }) => held);

@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import type { TodayLine } from "../src/brief/lines";
 import type {
   ClosedIssueFact,
+  DependencyAlertFact,
   Facts,
   ForkRuns,
   GithubLists,
@@ -1052,7 +1053,7 @@ const error =
   ({ facts }) =>
     void Object.assign(facts[area], { error: "HTTP 504" });
 const high =
-  (number: number, pkg: string, count = 1): Edit =>
+  (number: number, pkg: string, count = 1, edit: Partial<DependencyAlertFact> = {}): Edit =>
   ({ facts, repo, url }) => {
     const alerts = facts.security.data?.[repo];
     for (let at = 0; at < count; at++)
@@ -1066,8 +1067,12 @@ const high =
         },
         ...{ scope: "runtime", advisory: `GHSA-0000-0000-000${number + at}`, summary: "A flaw" },
         ...{ url: `${url}/security/dependabot/${number + at}`, createdAt: "2026-10-01T00:00:00Z" },
+        ...edit,
       } as never);
   };
+const critical = (number: number, pkg: string, edit: Partial<DependencyAlertFact> = {}): Edit =>
+  high(number, pkg, 1, { severity: "critical", ...edit });
+const SPI = { manifest: "provider/file-azure/pom.xml" };
 const scanned =
   (number: number): Edit =>
   ({ facts, repo, url }) =>
@@ -1171,6 +1176,46 @@ describe("Overview's Backlog holds what Today's does", () => {
       ],
     ],
     [
+      "a critical in upstream code above a high",
+      [high(1, "com.example:a"), critical(2, "com.example:b")],
+      ["Backlog", "  backlog:critical | upstream's to fix | 1 open", "  backlog:alerts | 1 open"],
+    ],
+    [
+      "one group of both severities, and a second critical",
+      [critical(1, "com.example:a"), high(2, "com.example:a", 2), critical(4, "com.example:b")],
+      ["Backlog", "  backlog:critical | upstream's to fix | 2 open", "  backlog:alerts | 2 open"],
+    ],
+    [
+      "a critical and code scanning not read",
+      [critical(1, "com.example:a"), alertsRead({ code: "lost" })],
+      ["Backlog", "  backlog:critical | upstream's to fix | 1+ open | △ file's code scanning"],
+    ],
+    [
+      "both rows and code scanning not read",
+      [critical(1, "com.example:a"), high(2, "com.example:b"), alertsRead({ code: "lost" })],
+      [
+        "Backlog",
+        "  backlog:critical | upstream's to fix | 1+ open | △ file's code scanning",
+        "  backlog:alerts | 1+ open | △ file's code scanning",
+      ],
+    ],
+    [
+      "both severities kept from before",
+      [critical(1, "com.example:a"), high(2, "com.example:a"), alertsRead({ dependabot: "kept" })],
+      [
+        "Backlog",
+        "  Dependabot alerts not read 00:52",
+        "  ~backlog:critical:dependabot | upstream's to fix | 1 open",
+        "  ~backlog:alerts:dependabot | 1 open",
+      ],
+    ],
+    ["a critical in SPI code, which is a To do row", [critical(1, "com.example:a", SPI)], []],
+    [
+      "SPI code's group of both severities, whole in High alerts",
+      [critical(1, "com.example:a", SPI), high(2, "com.example:a", 1, SPI)],
+      ["Backlog", "  backlog:alerts | 2 open"],
+    ],
+    [
       "no alert, and neither list read",
       [alertsRead({ dependabot: "lost", code: "kept" })],
       ["Backlog △ file's vulnerabilities and code scanning"],
@@ -1186,6 +1231,67 @@ describe("Overview's Backlog holds what Today's does", () => {
       ],
     ],
   ])("%s ", overview("Backlog"));
+
+  const alertRow = (part: "critical" | "alerts", ...edits: Edit[]) =>
+    page("16 Nov", "file", quiet, noAlerts, noRuns, ...edits)
+      .overview.after?.flatMap(({ rows }) => rows)
+      .find(({ id }) => id === `backlog:${part}`);
+
+  test("a lone critical says its own fix, whatever the highs of its group have", () => {
+    const fixed = critical(1, "com.example:lib-a", { fixed: "2.4.1" });
+    const row = alertRow("critical", fixed, high(2, "com.example:lib-a"));
+    expect(row).toMatchObject({ part: "Critical alert", what: "lib-a → 2.4.1", opens: "security" });
+    expect(row?.states).toEqual([{ text: "Open", tone: "quiet" }]);
+    expect(row?.link ?? row?.hover).toBeUndefined();
+    expect(alertRow("critical", critical(1, "com.example:lib-a"))?.what).toBe("lib-a");
+    const more = [critical(2, "com.example:lib-a", { fixed: "2.5.0" }), critical(3, "x:lib-b")];
+    expect(alertRow("critical", fixed, ...more)).toMatchObject({
+      part: "Critical alerts",
+      what: "lib-a ×2, lib-b",
+    });
+  });
+
+  test("each row's age is its own severity's oldest, and none when one has no date", () => {
+    const old = { createdAt: "2026-08-01T00:00:00Z" };
+    const fresh = { createdAt: "2026-11-10T00:00:00Z" };
+    const ages = (...edits: Edit[]) => [
+      alertRow("critical", ...edits)?.at,
+      alertRow("alerts", ...edits)?.at,
+    ];
+    const [a, b] = [critical(1, "x:a", fresh), high(2, "x:a", 1, old)];
+    expect(ages(a, b)).toEqual([fresh.createdAt, old.createdAt]);
+    expect(ages(a, b, critical(3, "x:a", { createdAt: "" }))).toEqual([undefined, old.createdAt]);
+    expect(ages(a, b, high(3, "x:b", 1, { createdAt: "" }))).toEqual([fresh.createdAt, undefined]);
+    const today = (...edits: Edit[]) =>
+      pages("16 Nov", "file", [quiet, noAlerts, onlyFile, ...edits]).causes.rows.map(
+        ({ id, age: at }) => [id, at],
+      );
+    const rows = (critical: string | undefined, high: string | undefined) => [
+      ["critical", critical],
+      ["alert", high],
+    ];
+    const alerts = (found: ReturnType<typeof today>) =>
+      found.filter(([id]) => id === "critical" || id === "alert");
+    expect(alerts(today(a, b))).toEqual(rows("7d", "108d"));
+    expect(alerts(today(a, b, critical(3, "x:a", { createdAt: "" })))).toEqual(
+      rows(undefined, "108d"),
+    );
+  });
+
+  test("a mixed group's saved links open High alerts, and its critical part has its own", () => {
+    const edits = [critical(1, "x:a"), high(2, "x:a"), critical(3, "x:b")];
+    const own = alertRow("critical", ...edits)?.ids ?? [];
+    const highs = alertRow("alerts", ...edits)?.ids ?? [];
+    expect(own.filter((id) => highs.includes(id))).toEqual([]);
+    expect(own.filter((id) => id.startsWith("alert:"))).toEqual([
+      "alert:Azure/osdu-spi-file:dep:pom.xml:x:a:critical",
+      "alert:Azure/osdu-spi-file:dep:pom.xml:x:b",
+    ]);
+    expect(highs[0]).toBe("alert:Azure/osdu-spi-file:dep:pom.xml:x:a");
+    expect(own.filter((id) => id.startsWith("can:")).map((id) => id.endsWith(":critical"))).toEqual(
+      [true, false],
+    );
+  });
 
   test("a folded Backlog row reads its oldest request's age", () => {
     const view = page(
@@ -1255,6 +1361,163 @@ describe("Overview's Backlog holds what Today's does", () => {
     expect(differ).toEqual([["search", "https://github.com/Azure/osdu-spi-search/pull/29"]]);
     expect(forks.every(({ today, page: own }) => own.every((id) => today.includes(id)))).toBe(true);
   });
+});
+
+/** Leaves alerts to the edited fork alone. */
+const onlyFile: Edit = ({ facts, repo }) => {
+  for (const [name, lists] of Object.entries(facts.security.data ?? {}))
+    if (name !== repo) Object.assign(lists, { dependabot: [], code: [] });
+};
+
+describe("no critical vanishes and none counts twice", () => {
+  /** Each fork's critical and high alerts in Backlog, those read now and those kept, on Today and on its page. */
+  const totals = ({ views, causes }: ReturnType<typeof pages>) =>
+    [...views].map(([fork, view]) => {
+      const own = causes.rows
+        .filter(({ kind }) => kind === "alert")
+        .flatMap(({ id, forks }) => forks.map((entry) => ({ id, ...entry })))
+        .filter((entry) => entry.fork === fork);
+      const rows = (view.overview.after ?? []).flatMap(({ rows, held = [] }) => [
+        ...rows,
+        ...held.flatMap((band) => band.rows),
+      ]);
+      const shown = rows.filter(({ icon }) => icon === "shield");
+      const sum = (kept: boolean) => [
+        own.filter(({ notRead }) => !!notRead === kept).reduce((n, { count }) => n + count, 0),
+        shown
+          .filter(({ held }) => !!held === kept)
+          .reduce((n, { status }) => n + (status[0]?.count.n ?? 0), 0),
+      ];
+      return { fork, now: sum(false), kept: sum(true) };
+    });
+  const criticals = ({ causes }: ReturnType<typeof pages>) =>
+    causes.rows.find(({ id }) => id === "critical")?.count ?? 0;
+  /** Turns every nth high in shipped upstream code critical. */
+  const raise = (nth: number): Edit => {
+    const upstream = new Set(
+      [...pages("16 Nov", "file", []).views.values()].flatMap(({ security }) =>
+        (security?.sections ?? [])
+          .filter(({ id }) => id === "upstream")
+          .flatMap(({ rows }) => rows)
+          .flatMap(({ link, groups = [] }) => [
+            ...(link ? [link.url] : []),
+            ...groups.flatMap(({ items }) => items.flatMap((item) => item.link?.url ?? [])),
+          ]),
+      ),
+    );
+    return ({ facts }) => {
+      let at = 0;
+      for (const { dependabot = [], code = [] } of Object.values(facts.security.data ?? {}))
+        for (const alert of [...dependabot, ...code])
+          if (upstream.has(alert.url) && alert.severity === "high" && at++ % nth === 0)
+            alert.severity = "critical";
+    };
+  };
+  test.each<[string, Edit[]]>([
+    ["every list read", []],
+    ["Dependabot alerts kept", [alertsRead({ dependabot: "kept" })]],
+    ["code scanning kept", [alertsRead({ code: "kept" })]],
+    ["code scanning read in part", [alertsRead({ code: "cut" })]],
+    ["code scanning lost", [alertsRead({ code: "lost" })]],
+  ])("on 16 Nov, some or all of upstream's highs raised, %s", (_, edits) => {
+    const plain = totals(pages("16 Nov", "workflow", edits));
+    for (const nth of [1, 2, 3]) {
+      const raised = pages("16 Nov", "workflow", [raise(nth), ...edits]);
+      expect(totals(raised)).toEqual(plain);
+      expect(criticals(raised)).toBeGreaterThan(0);
+    }
+    for (const { now, kept } of plain) {
+      expect(now[0]).toBe(now[1]);
+      expect(kept[0]).toBe(kept[1]);
+    }
+  });
+
+  test.each([
+    ["6 Nov", 0],
+    ["16 Nov", 139],
+  ] as const)("on %s the forks' rows add up to %i", (sweep, sum) => {
+    const found = pages(sweep, "file", []);
+    expect(totals(found).reduce((n, { now }) => n + (now[1] ?? 0), 0)).toBe(sum);
+    const alerts = found.causes.rows.filter(({ kind }) => kind === "alert");
+    expect(alerts.reduce((n, { count }) => n + count, 0)).toBe(sum);
+  });
+
+  test("a program repository's alerts are High alerts' own, and only where no fork has any", () => {
+    const program = "Azure/osdu-spi-stack";
+    const alert = (repo: string, number: number, severity: "critical" | "high") => ({
+      ...{ number, severity, package: "x:a", ecosystem: "maven", manifest: "pom.xml" },
+      ...{ advisory: "GHSA-1", summary: "A flaw", createdAt: ago(3) },
+      url: `https://github.com/${repo}/security/dependabot/${number}`,
+    });
+    const own: Edit = ({ facts }) => {
+      if (facts.security.data)
+        facts.security.data[program] = { dependabot: [alert(program, 1, "high")], code: [] };
+    };
+    const rows = (...edits: Edit[]) =>
+      pages("16 Nov", "file", [noAlerts, onlyFile, own, ...edits])
+        .causes.rows.filter(({ kind }) => kind === "alert")
+        .map(({ id, count, forks }) => [id, count, forks.map(({ fork }) => fork)]);
+    expect(rows()).toEqual([["alert", 1, ["osdu-spi-stack"]]]);
+    expect(rows(critical(1, "x:a"))).toEqual([["critical", 1, ["file"]]]);
+    expect(rows(critical(1, "x:a"), high(2, "x:a"))).toEqual([
+      ["critical", 1, ["file"]],
+      ["alert", 1, ["osdu-spi-stack", "file"]],
+    ]);
+  });
+});
+
+test.each([
+  [
+    "6 Nov",
+    [
+      "partition: 0 blocked, 1+ to do, count 1, 3 open, 0+ alerts, radar:partition to rule, rollout:partition not read",
+      "entitlements: 1 blocked, 1+ to do, count 2, 3 open, 0+ alerts, conflict:entitlements:121 failed, release-red:Azure/osdu-spi-entitlements#89 to do+failing, rollout:entitlements not read",
+      "legal: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:legal to upgrade, rollout:legal not read",
+      "schema: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:schema to upgrade, rollout:schema not read",
+      "file: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:file to upgrade, rollout:file not read",
+      "storage: 0 blocked, 1+ to do, count 1, 3 open, 0+ alerts, gate1:storage to review, rollout:storage not read",
+      "indexer: 0 blocked, 2+ to do, count 2, 3 open, 0+ alerts, radar:indexer to upgrade, gate1:indexer to review, rollout:indexer not read",
+      "search: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:search to upgrade, rollout:search not read",
+      "workflow: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:workflow to upgrade, rollout:workflow not read",
+      "indexer-queue: 0 blocked, 1+ to do, count 1, 3 open, 0+ alerts, gate1:indexer-queue to review, rollout:indexer-queue not read",
+      "unit: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:unit to upgrade, rollout:unit not read",
+      "crs-catalog: 0 blocked, 0+ to do, unread, 2 open, 0+ alerts, rollout:crs-catalog not read",
+      "crs-conversion: 0 blocked, 1+ to do, count 1, 2 open, 0+ alerts, radar:crs-conversion to upgrade, rollout:crs-conversion not read",
+    ],
+  ],
+  [
+    "16 Nov",
+    [
+      "partition: 0 blocked, 1 to do, count 1, 2 open, 4 alerts, lane-deploy:partition failed",
+      "entitlements: 0 blocked, 1 to do, count 1, 3 open, 12 alerts, gate2:entitlements failing",
+      "legal: 0 blocked, 1 to do, count 1, 3 open, 3 alerts, gate2:legal failing",
+      "schema: 0 blocked, 1 to do, count 1, 3 open, 6 alerts, gate2:schema failing",
+      "file: 0 blocked, 0 to do, check, 1 open, 13 alerts",
+      "storage: 0 blocked, 1 to do, count 1, 5 open, 4 alerts, gate2:storage failing",
+      "indexer: 1 blocked, 2 to do, count 3, 9 open, 3 alerts, sync-run:indexer failed, rollout:indexer to dispatch, gate2:indexer failing",
+      "search: 1 blocked, 3 to do, count 4, 8 open, 9 alerts, sync-run:search failed, rollout:search to dispatch, gate2:search to approve, gate1:search to review",
+      "workflow: 0 blocked, 2 to do, count 2, 7 open, 33 alerts, rollout:workflow to dispatch, gate1:workflow to review",
+      "indexer-queue: 0 blocked, 1 to do, count 1, 8 open, 6 alerts, gate2:indexer-queue failing",
+      "unit: 0 blocked, 1 to do, count 1, 9 open, 11 alerts, gate1:unit to review",
+      "crs-catalog: 0 blocked, 1 to do, count 1, 9 open, 16 alerts, gate1:crs-catalog to review",
+      "crs-conversion: 1 blocked, 1 to do, count 2, 9 open, 87 alerts, halt:crs-conversion halted, gate1:crs-conversion to review",
+    ],
+  ],
+] as const)("on %s every count, chip, mark and To do row is as before", (sweep, expected) => {
+  const { views, homes } = pages(sweep, "file", []);
+  const n = ({ n: count, atLeast }: { n: number; atLeast: boolean }) =>
+    `${count}${atLeast ? "+" : ""}`;
+  const lines = [...views].map(([fork, { chips, work, security, overview }]) => {
+    const mark = homes.get(fork)?.mark;
+    const needs = overview.sections.filter(({ id }) => id !== "moving").flatMap(({ rows }) => rows);
+    return [
+      `${fork}: ${n(chips.blocked)} blocked, ${n(chips.todo)} to do, ${mark?.kind}${mark && "count" in mark ? ` ${mark.count}` : ""}`,
+      work && `${n(work.chip.open)} open`,
+      security && `${n(security.chip.open)} alerts`,
+      ...needs.map(({ id, status }) => `${id} ${status.map(({ word }) => word).join("+")}`),
+    ].join(", ");
+  });
+  expect(lines).toEqual(expected);
 });
 
 /** The Automation row of one scheduled workflow, on a fork with nothing else open. */
