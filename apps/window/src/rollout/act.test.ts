@@ -34,7 +34,7 @@ it.each<[StateName, string[][]]>([
   ["By hand", [["slide", "Approve 5", "approve"]]],
   ["Merging", []],
   ["Failed", [["primary", "Re-run after indexer", "off"]]],
-  ["Slow", [["quiet", "Open run", "opens"]]],
+  ["Slow", [["quiet", "Open run ↗", "opens"]]],
   ["Blocked", [["primary", "Send again", "send"]]],
   ["Stuck", [["primary", "Send again", "send"]]],
   ["Taken out", [["slide", "Approve 22", "approve"]]],
@@ -106,5 +106,5 @@ it("holds nothing but Undo or the count while a press goes out", () => {
 it("leaves only links on a page that cannot send", () => {
   for (const name of ["Ready", "Approve all", "Failed", "Auto stopped", "Stuck"] as const)
     expect(drawn(page(name, { sends: false })), name).toEqual([]);
-  expect(drawn(page("Slow", { sends: false }))).toEqual([["quiet", "Open run", "opens"]]);
+  expect(drawn(page("Slow", { sends: false }))).toEqual([["quiet", "Open run ↗", "opens"]]);
 });

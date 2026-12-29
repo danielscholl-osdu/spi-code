@@ -79,3 +79,30 @@ export function actOf(page: RolloutPage, selected: readonly string[]): Act {
         : byHand,
   };
 }
+
+/**
+ * A held act on the forks it is for as they are now, or undefined once it can no longer be what it
+ * says. `auto` is the switch it was drawn under, which decides whether an approval also merges.
+ */
+export function stillAct(
+  page: RolloutPage,
+  act: Act,
+  bars: readonly RolloutBar[],
+  auto: RolloutPage["auto"] | false,
+): Act | undefined {
+  const buttons = act.buttons.flatMap((button): ActButton[] => {
+    if (!("command" in button)) return [button];
+    if (!page.sends) return [];
+    const { command } = button;
+    if (command.type === "approve")
+      return auto && (auto.on !== page.auto.on || auto.stopped !== page.auto.stopped)
+        ? []
+        : approval(page, bars, button.label);
+    if (command.type === "auto" || command.type === "undo") return [button];
+    const press = page.bars.find(({ repo }) => repo === command.repo)?.press;
+    return press?.on && press.verb === command.type && !press.off
+      ? [{ ...button, command: { ...command, on: press.on } }]
+      : [button];
+  });
+  return buttons.length === act.buttons.length ? { ...act, buttons } : undefined;
+}
