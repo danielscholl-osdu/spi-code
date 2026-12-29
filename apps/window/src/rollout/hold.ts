@@ -3,7 +3,7 @@
 
 import type { RolloutBar, RolloutPage } from "@spi-code/contracts";
 import { useRef, useState } from "react";
-import { type Act, type ActButton, actOf, stillAct } from "./act.js";
+import { type Act, type ActButton, actOf, stillAct, stillOffered } from "./act.js";
 import { sendRollout } from "./command.js";
 
 /** One set of forks, as the bars mark them, the facts tell them and the control acts on them. */
@@ -22,7 +22,8 @@ const barsIn = (page: RolloutPage, selected: readonly string[]) =>
 
 /**
  * What the card shows of the forks chosen. While the pointer or the focus is on the control a read
- * changes neither it nor the forks it is for, and a slide freezes both until it ends. After a press,
+ * changes neither it nor the forks it is for, unless core no longer offers one of the approvals it
+ * holds: then core's offer now takes its place. A slide freezes both until it ends. After a press,
  * or once Undo or the approving count takes the control's place, no control comes back until both
  * have left.
  */
@@ -55,10 +56,11 @@ export function useHold(page: RolloutPage, picked: readonly string[] | null) {
 
   let shown = live;
   if (held && !inside) setHeld(null);
-  else if (held && !slide && held.own !== own) setHeld(hold());
+  else if (held && !slide && (held.own !== own || (held.act && !stillOffered(page, held.act))))
+    setHeld(hold());
   else if (held?.act) {
     const bars = slide ?? barsIn(page, held.selected);
-    const act = going ? undefined : stillAct(page, held.act, bars, !slide && held.auto);
+    const act = going ? undefined : stillAct(page, held.act, !slide && held.auto);
     if (act) shown = { selected: held.selected, bars, act };
     else {
       setHeld({ ...held, act: undefined });

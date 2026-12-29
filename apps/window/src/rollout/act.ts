@@ -80,14 +80,34 @@ export function actOf(page: RolloutPage, selected: readonly string[]): Act {
   };
 }
 
+/** Whether core still offers every pull request an act approves, each at the head it showed. */
+export function stillOffered(page: RolloutPage, act: Act): boolean {
+  return act.buttons.every((button) => {
+    if (!("command" in button) || button.command.type !== "approve") return true;
+    const { target, pulls } = button.command;
+    return (
+      target === page.target.sha &&
+      pulls.every(({ repo, number, head }) => {
+        const bar = page.bars.find((other) => other.repo === repo);
+        return (
+          bar?.pr?.number === number &&
+          bar.pr.head === head &&
+          (page.approve?.services.includes(bar.service) ||
+            (bar.press?.verb === "approve" && !bar.press.off))
+        );
+      })
+    );
+  });
+}
+
 /**
- * A held act on the forks it is for as they are now, or undefined once it can no longer be what it
- * says. `auto` is the switch it was drawn under, which decides whether an approval also merges.
+ * A held act as it is now, or undefined once it can no longer be what it says. An approval keeps
+ * the pull requests it showed. `auto` is the switch it was drawn under, which decides whether an
+ * approval also merges.
  */
 export function stillAct(
   page: RolloutPage,
   act: Act,
-  bars: readonly RolloutBar[],
   auto: RolloutPage["auto"] | false,
 ): Act | undefined {
   const buttons = act.buttons.flatMap((button): ActButton[] => {
@@ -97,7 +117,7 @@ export function stillAct(
     if (command.type === "approve")
       return auto && (auto.on !== page.auto.on || auto.stopped !== page.auto.stopped)
         ? []
-        : approval(page, bars, button.label);
+        : [button];
     if (command.type === "auto" || command.type === "undo") return [button];
     const press = page.bars.find(({ repo }) => repo === command.repo)?.press;
     return press?.on && press.verb === command.type && !press.off
