@@ -50,7 +50,7 @@ import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
 import { installFailureReason } from "./updates/install-failure.js";
 import { focusSweep, wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
-import { showDestination, showsRollout, showsThread } from "./window-navigation.js";
+import { showDestination, showsRollout } from "./window-navigation.js";
 
 export function createDesktop({
   smoke,
@@ -390,12 +390,8 @@ export function createDesktop({
       power: powerMonitor,
     });
     rolloutNotices = createRolloutNotifications({
-      inView: (threadId) =>
-        !window.isDestroyed() &&
-        window.isFocused() &&
-        (threadId
-          ? showsThread(window.webContents.getURL(), threadId)
-          : showsRollout(window.webContents.getURL())),
+      inView: () =>
+        !window.isDestroyed() && window.isFocused() && showsRollout(window.webContents.getURL()),
       open: (destination) => showDestination(lifecycle.open, window.webContents, destination),
     });
     relay = trayChannel(

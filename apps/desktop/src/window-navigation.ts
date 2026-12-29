@@ -27,8 +27,3 @@ export function showDestination(
 export function showsRollout(url: string) {
   return URL.canParse(url) && new URL(url).hash === "#rollout";
 }
-
-/** Whether the window's address is this thread's page. */
-export function showsThread(url: string, threadId: string) {
-  return URL.canParse(url) && new URL(url).hash === `#thread/${threadId}`;
-}

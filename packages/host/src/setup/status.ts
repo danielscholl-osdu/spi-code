@@ -50,10 +50,6 @@ function notAccepted(
   }
 }
 
-export async function ghStatus(exec: Exec): Promise<ToolStatus> {
-  return (await ghAccountStatus(exec)).status;
-}
-
 /** gh's row and, apart from it, the account the check named, which no row may show. */
 export async function ghAccountStatus(
   exec: Exec,
@@ -86,11 +82,11 @@ function ghRow(check: Awaited<ReturnType<Gh["signin"]>>): ToolStatus {
   };
 }
 
-export function missingGhScopes(scopes: readonly string[]) {
+function missingGhScopes(scopes: readonly string[]) {
   return GH_REQUIRED_SCOPES.filter((scope) => !scopes.includes(scope));
 }
 
-export function ghScopeFix(missing: readonly string[]) {
+function ghScopeFix(missing: readonly string[]) {
   return `gh is missing the ${missing.join(" and ")} scope. Sign in again to grant it.`;
 }
 

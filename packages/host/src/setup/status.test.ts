@@ -9,10 +9,12 @@ import { SetupToolSchema } from "@spi-code/contracts";
 import { type Exec, type ExecOptions, type ExecResult, Gh, Glab } from "@spi-code/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostExec } from "../exec/host-exec.js";
-import { ghAccountStatus, ghStatus, glabStatus } from "./status.js";
+import { ghAccountStatus, glabStatus } from "./status.js";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+
+const ghStatus = async (exec: Exec) => (await ghAccountStatus(exec)).status;
 
 interface Reply {
   stdout?: string;

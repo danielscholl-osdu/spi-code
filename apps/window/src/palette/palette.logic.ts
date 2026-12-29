@@ -42,10 +42,9 @@ import {
 } from "../components/repository/homes.js";
 import { pinOf } from "../store/pins.js";
 import { plainTitle } from "../text.js";
-import { knownRollouts } from "../threads/rollout.js";
 import { scopeLabel } from "../threads/scopes.js";
 import { statusWord } from "../threads/status.js";
-import type { RolloutCommit, ThreadSummary } from "../threads/store.js";
+import type { ThreadSummary } from "../threads/store.js";
 import { TABS, type TabFigures } from "../views/service/tabs.js";
 import { openRequests } from "../views/service/work.logic.js";
 import { causeNotRead, causeRow } from "../views/today/CanWait.js";
@@ -59,7 +58,6 @@ export type PaletteTarget =
   | { kind: "cause"; id: string }
   | { kind: "ask"; text: string }
   | { kind: "link"; url: string }
-  | { kind: "rollout"; sha: string }
   | { kind: "settings" };
 
 export type PaletteItem = {
@@ -316,19 +314,10 @@ function todayGroups(briefing: SnapshotBody["briefing"] | undefined): PaletteGro
  * routes, the snapshot and the host's threads; empty groups and routes with no registered view are
  * left out.
  */
-/** The commit prefix a query names, as in "Rollout 0a11" or "0a11f", for the host's rollout search. */
-export function rolloutPrefix(query: string): string | undefined {
-  const words = query.trim().toLowerCase().split(/\s+/u);
-  const named = words[0] === "rollout" ? words.slice(1) : words;
-  const [prefix] = named;
-  return named.length === 1 && prefix && /^[0-9a-f]{4,40}$/u.test(prefix) ? prefix : undefined;
-}
-
 export function buildPaletteGroups(
   body: ViewSnapshot | SnapshotBody | undefined,
   registry: Registry = DEFAULT_REGISTRY,
   threads: readonly ThreadSummary[] | null = null,
-  rolloutCommits: readonly RolloutCommit[] = [],
 ): PaletteGroup[] {
   const reachable = (route: Route) => isReachable(route, registry);
   const swept = body && "sweptAt" in body ? body : undefined;
@@ -341,9 +330,6 @@ export function buildPaletteGroups(
     return children ? { ...item, children } : item;
   });
   const page = reachable({ kind: "rollout" }) ? swept?.rolloutPage?.target : undefined;
-  const rollouts = reachable({ kind: "thread", id: "new" })
-    ? knownRollouts(swept, rolloutCommits, threads).filter(({ sha }) => sha !== page?.sha)
-    : [];
   const groups: PaletteGroup[] = [
     {
       value: "go-to",
@@ -358,13 +344,6 @@ export function buildPaletteGroups(
               },
             ]
           : []),
-        ...rollouts.map((rollout) => ({
-          value: `rollout:${rollout.sha}`,
-          label: rollout.title,
-          kind: "Thread",
-          keywords: ["Template", rollout.sha],
-          target: { kind: "rollout" as const, sha: rollout.sha },
-        })),
         ...PLACES.filter((route) => route.kind === "upstream" && reachable(route)).map((route) =>
           routeItem(route, "page"),
         ),

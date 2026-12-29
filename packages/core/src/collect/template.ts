@@ -16,7 +16,6 @@ import type {
 import { ForgeError, type Gh } from "../forge.js";
 import {
   mergeDeltaSchema,
-  readMergePrediction,
   type Reader,
   readBorrowEvidence,
   readReleaseEvidence,
@@ -1039,12 +1038,4 @@ export async function readTemplateProofs(
   const { state, reads, read } = templateReader(now, stored);
   const proofs = await readProofs(gh, read, prs);
   return { proofs, state, reads };
-}
-
-export async function readTemplateMergeProof(gh: Gh, repo: string, pr: PrFact, now: Date) {
-  const { reads, read } = templateReader(now, {});
-  const proofs = await readProofs(gh, read, [{ repo, pr }]);
-  const proof = proofs[templateProofKey(repo, pr.number)];
-  const borrow = await readMergePrediction(gh, read, proof);
-  return { proof, reads, borrow };
 }

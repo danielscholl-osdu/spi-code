@@ -181,7 +181,6 @@ function pushReceipt(event: Extract<ThreadWireEvent, { type: "thread.pushed" }>)
 }
 
 export interface ThreadEntriesOptions {
-  rollouts?: readonly { target: string; cardIds: readonly string[] }[] | undefined;
   /** The thread's scope before the journal names it, as for a draft being sent. */
   scope?: string | undefined;
   /** A message this window sent, shown at once until the journal holds it. */
@@ -208,10 +207,6 @@ export function threadEntries(
 ): ThreadEntries {
   const entries: TimelineEntry[] = [];
   const cards = new Map(threadCards(events).map((view) => [view.card.id, view]));
-  const boardCards = new Map<string, string[]>();
-  for (const { target, cardIds } of options.rollouts ?? [])
-    for (const id of cardIds) boardCards.set(id, [...(boardCards.get(id) ?? []), target]);
-  const placed = new Set<string>();
   const at = new Map<string, number>();
   const put = (entry: TimelineEntry) => {
     at.set(entry.id, entries.length);
@@ -596,16 +591,6 @@ export function threadEntries(
       case "card.state": {
         const view = cards.get(event.card.id);
         if (!view) break;
-        const boards = boardCards.get(event.card.id);
-        if (boards) {
-          if (scope === "template") break;
-          for (const target of boards) {
-            if (placed.has(target)) continue;
-            placed.add(target);
-            put({ kind: "rollout", id: `rollout:${target}`, target });
-          }
-          break;
-        }
         if (event.sequence === view.decidedAt)
           put(cardReceipt(view.card, event.at, running ? turn?.turnId : undefined));
         break;
@@ -676,20 +661,9 @@ export function threadEntries(
       ...(words ? { phase: words } : {}),
     });
   }
-  const asks = [...cards.values()].some(
-    ({ card }) => card.state === "pending" && !boardCards.has(card.id),
-  );
+  const asks = [...cards.values()].some(({ card }) => card.state === "pending");
   if (!running && turn?.state === "completed" && asks && turn.end !== undefined)
     patch(turn, { pausedAt: turn.end, phase: "Waiting for you" });
-
-  if (scope === "template")
-    entries.unshift(
-      ...(options.rollouts ?? []).map(({ target }) => ({
-        kind: "rollout" as const,
-        id: `rollout:${target}`,
-        target,
-      })),
-    );
 
   const { pending } = options;
   const echo =

@@ -13,7 +13,7 @@ import { type ForkBorrow, predicted } from "../borrow.js";
 import { FAILED_CONCLUSIONS, failedChecks, pendingChecks } from "../checks.js";
 import { buildModel, type Model } from "../index.js";
 import { noiseRule } from "../noise.js";
-import { forkFacts } from "../phase-plan.js";
+import { forkFacts } from "../fork-facts.js";
 import type { RolloutFork, RolloutModel } from "../rollout.js";
 import { carriesTemplateTarget, type EffectiveTemplateTarget, templatePosition, type TemplateRow } from "../template.js";
 import { assessed, isTemplateProofCandidate, templateProofKey } from "../template-proof.js";

@@ -124,9 +124,9 @@ export async function captureRollout(
       );
       assert(
         await js<boolean>(
-          '[...document.querySelectorAll(".template-cards button")].every((button) => button.matches(".template-thread-link, .todo-rollout, .todo-group, .tl-dot, .tl-group, .template-card-acts .ask-about"))',
+          '[...document.querySelectorAll(".template-cards button")].every((button) => button.matches(".template-rollout-link, .todo-rollout, .todo-group, .tl-dot, .tl-group, .template-card-acts .ask-about"))',
         ),
-        `${name}: the cards draw no button but Next move's Ask, the rollout thread links, a group row's toggle and the hovers`,
+        `${name}: the cards draw no button but Next move's Ask, the Rollout page's links, a group row's toggle and the hovers`,
       );
       assert(
         await js<boolean>(
@@ -206,25 +206,18 @@ export async function captureRollout(
     cursor += 1;
     fixture(asOldSnapshot(snapshot, cursor));
     await rendered(
-      'document.querySelector(".template-not-read") && !document.querySelector(".template-timeline") && document.querySelector(".template-next .template-thread-link") && document.querySelector(".template-own [data-section]")',
+      'document.querySelector(".template-not-read") && !document.querySelector(".template-timeline") && document.querySelector(".template-own [data-section]")',
     );
     assert(await js<boolean>('!document.querySelector(".template-version, .template-state")'));
     assert(
-      await js<boolean>('!document.querySelector(".template-next .todo-row")'),
-      "Next move holds no todo rows without core's todo",
-    );
-    assert.match(
-      await js<string>(
-        'document.querySelector(".template-next .template-thread-link").textContent',
-      ),
-      /^Rollout [0-9a-f]{7} ›$/u,
-      "the rollout's target keeps its link",
+      await js<boolean>('!document.querySelector(".template-next")'),
+      "Next move is not drawn without core's todo or a Rollout page",
     );
     await js(scrollTo(".template-not-read", null));
     await shot(
       `template-old-1440-${appearance}.png`,
       "Template from a snapshot older than the timeline",
-      "<h2>A snapshot older than the timeline</h2><p>No timeline, todo, status or head: the name line, Not read in place of the timeline, Next move holding only the rollout's link, and osdu-spi's own table.</p>",
+      "<h2>A snapshot older than the timeline</h2><p>No timeline, todo, status or head: the name line, Not read in place of the timeline, no Next move, and osdu-spi's own table.</p>",
     );
     writeFileSync(
       join(output, `template-${appearance}.html`),

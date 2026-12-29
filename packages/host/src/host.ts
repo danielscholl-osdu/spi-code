@@ -220,10 +220,7 @@ export function startHost(options: HostOptions) {
           threads.afterSweep(covered, coveredMerge);
           rollout?.afterRead(true);
         },
-        onScopedCommitted: () => {
-          void threads.afterScopedRead();
-          rollout?.afterRead();
-        },
+        onScopedCommitted: () => rollout?.afterRead(),
         onPolled: (view) => watch.publishPolled(view),
       });
       return sweeps;
@@ -331,13 +328,7 @@ export function startHost(options: HostOptions) {
   const threads = new ThreadRoutes({
     db,
     storePath,
-    // The Rollout page is the only sender: with these off no phase runs, no card or Copilot tool can send.
-    env: {
-      ...env,
-      SPI_CODE_ROLLOUT_PHASES: "0",
-      SPI_CODE_SYNC_TEMPLATE: "0",
-      SPI_CODE_ROLLOUT: "0",
-    },
+    env,
     scopes,
     savedSweep: watch.savedSweep,
     requestSweep: () => setup.requestSweep({ now: true }),
@@ -356,12 +347,9 @@ export function startHost(options: HostOptions) {
       });
     }),
     exec,
+    rolloutPage: () => rollout?.page,
     forgeCwd: join(appData, "forge"),
     onCardError: () => console.error("Could not reconcile write cards."),
-    copilotReady: () =>
-      !stub &&
-      setup.current?.tools.some(({ tool, state }) => tool === "copilot" && state === "ready") ===
-        true,
     workspaces: (git) => new ScopeWorkspaces(git),
     runtime: async (onCredential) => {
       await loginPath.ready();

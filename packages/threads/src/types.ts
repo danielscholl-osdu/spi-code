@@ -20,7 +20,7 @@ export interface ThreadDefinition {
   subject?: string;
   /** The thread this one continues. */
   parent?: string;
-  /** The template commit whose rollout this thread follows. */
+  /** Only in an old journal: the template commit the thread followed. */
   rollout?: string;
   startedOn?: "upstream";
   landsIn?: ThreadLanding;
@@ -115,7 +115,6 @@ export interface TurnRequest {
   turnId: string;
   message: Readonly<ThreadMessage>;
   signal: AbortSignal;
-  host?: true;
 }
 
 export interface ThreadWorkspace {
@@ -241,9 +240,6 @@ export interface ThreadEngineOptions<Tool> {
   /** Supply the journal profile from createToolOutputRedactor to include host-known secrets. */
   redactor?: JournalOutputRedactor;
   onUnreadableThread?(id: string): void;
-  /** Refuse an event that would reopen a settled thread before its journal commit. */
-  reopenRefusal?(thread: ThreadSummary): string | undefined;
-  blocksSettlement?(id: string): boolean;
   /** Synchronous host writes made in the legacy tombstone's journal-removal transaction. */
   recoverDeletedThread?(id: string): void;
 }
@@ -283,7 +279,7 @@ export type TurnEnd =
   | { outcome: "cancelled"; reason: InterruptionReason };
 export type TurnOutcome = TurnEnd["outcome"];
 
-export type ThreadNoteKind = "progress" | "stop" | "done" | "receipt";
+type ThreadNoteKind = "progress" | "stop" | "done" | "receipt";
 
 export interface ThreadCard {
   id: string;
@@ -326,7 +322,8 @@ export type CardEvent =
   | { type: "card.raised"; card: ThreadCard }
   | { type: "card.state"; card: ThreadCard };
 
-export interface PhaseEvent {
+/** Only in an old journal. */
+interface PhaseEvent {
   type: "phase.changed";
   phaseId: string;
   action:
@@ -358,6 +355,7 @@ export type JournalEntry =
   | { type: "thread.unsettled"; reason: "operator"; restore?: true }
   | { type: "thread.seen"; seenSequence: number }
   | { type: "thread.sandbox"; message: string; report?: "confined" }
+  /** Only in an old journal. */
   | { type: "thread.note"; text: string; kind: ThreadNoteKind }
   | { type: "thread.landed"; landsIn: ThreadLanding; request?: ThreadRequest }
   | ({ type: "thread.pushed" } & ThreadPush)

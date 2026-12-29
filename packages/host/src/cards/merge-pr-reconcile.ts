@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { stripVTControlCharacters } from "node:util";
-import type { CardIntent, CardOutcome, PhaseIntent } from "@spi-code/contracts";
+import type { CardIntent, CardOutcome } from "@spi-code/contracts";
 import type { Exec } from "@spi-code/core";
 import { z } from "zod";
 import type { CardStore } from "./store.js";
@@ -116,70 +116,14 @@ async function readPullState(exec: Exec, { repo, number }: MergeTarget) {
   return pr;
 }
 
-export async function observePhaseMerge(
-  exec: Exec,
-  intent: PhaseIntent,
-  target: MergeTarget,
-  now = Date.now,
-) {
-  const readAt = now();
-  const observation = await observe(exec, intent, target, true);
-  if ("outcome" in observation) {
-    const { outcome, kind } = observation;
-    return kind === "applied"
-      ? { state: "applied" as const, outcome }
-      : {
-          state: "failed" as const,
-          outcome: { ...outcome, reason: outcome.reason ?? "Merge not applied." },
-        };
-  }
-  const ended = intent.receipt?.sendEndedAt;
-  const stayedOpen =
-    observation.kind === "open" &&
-    ended !== undefined &&
-    ended >= intent.intentAt &&
-    readAt > ended + MERGE_VISIBILITY_MS &&
-    !reportsMerge(intent, target);
-  if (
-    observation.kind === "closed" ||
-    (observation.kind === "open" && observation.moved) ||
-    stayedOpen
-  )
-    return {
-      state: "failed" as const,
-      outcome: {
-        reason:
-          observation.kind === "closed"
-            ? "Pull request closed without merging."
-            : observation.kind === "open" && observation.moved
-              ? "Pull request head changed."
-              : "Pull request still open at the bound head after the merge wait.",
-      },
-    };
-  return {
-    state: "unknown" as const,
-    outcome: {
-      reason:
-        observation.kind === "unknown"
-          ? observation.reason
-          : reportsMerge(intent, target)
-            ? "GitHub acknowledged the merge, but the pull request still reads open."
-            : "Pull request still reads open at the approved head. Merge not confirmed.",
-    },
-  };
-}
-
 async function observe(
   exec: Exec,
   intent: Pick<CardIntent, "accountId" | "receipt">,
   target: MergeTarget,
-  phase = false,
 ): Promise<Observation> {
   const { repo, number, headSha } = target;
   const pr = await readPullState(exec, target);
   if (!pr) return unknown("Pull request not read.");
-  if (phase && pr.mergeQueueEntry) return unknown("Pull request is in the merge queue.");
-  if (phase && pr.autoMergeRequest) return unknown("Pull request has auto-merge enabled.");
   if (pr.state === "CLOSED") {
     if (pr.mergeCommit) return unknown("Closed pull request reported a merge commit.");
     return { kind: "closed" };

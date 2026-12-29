@@ -13,7 +13,6 @@ import {
 } from "@spi-code/core";
 import type { JsonValue, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
-import { phaseEvidence } from "../cards/phase-evidence.js";
 import type { CardStore } from "../cards/store.js";
 import { scopeIds } from "../inspect/refs.js";
 import { cutReading } from "../threads/context/chip.js";
@@ -205,22 +204,30 @@ type MergeCards = Pick<CardStore, "listCards" | "listIntents">;
 /** The template commit GitHub was read to be rolling out; undefined unless this sweep proved it. */
 function targetRead(sweep: SavedSweep, model: Model): string | undefined {
   const source = sweep.actionEvidence;
-  const evidence = phaseEvidence(sweep);
-  if (!source || !evidence) return;
-  if (model.rollout) return evidence.targetRead ? model.rollout.target.sha : undefined;
-  // With nothing rolling out there is no rollout to prove, only the template read itself.
-  const { facts, reads } = source;
-  const { currentReadAt, read } = evidence.schedule;
+  if (!source) return;
+  const { facts, reads, context } = source;
+  const now = +context.clock.now();
   const own = (reads.github ?? []).filter(
     (record) => record.source === "github" && record.object === TEMPLATE_REPO,
   );
-  const fresh =
-    facts.github.error === undefined &&
-    facts.template.error === undefined &&
-    own.every((record) => !record.inferred && record.retainedFrom === undefined) &&
-    envelopeOf(own, { now: +evidence.now, intervalMs: SWEEP_MS }).state === "fresh" &&
-    (currentReadAt === undefined || read?.templateMain === model.template.head?.sha);
-  return fresh ? model.template.target?.sha : undefined;
+  const mainReadAt = Math.max(...own.map(({ observedAt }) => Date.parse(observedAt)));
+  const scopedAt = Date.parse(facts.rolloutRead?.at ?? "");
+  const scope = scopedAt >= mainReadAt && scopedAt <= now ? facts.rolloutRead : undefined;
+  // With nothing rolling out there is no rollout to prove, only the template read itself.
+  const { rollout, template } = model;
+  const main = facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
+  const head = rollout ? main : template.head?.sha;
+  if (
+    facts.github.error !== undefined ||
+    facts.template.error !== undefined ||
+    own.some((record) => record.inferred || record.retainedFrom !== undefined) ||
+    envelopeOf(own, { now, intervalMs: SWEEP_MS }).state !== "fresh" ||
+    (scope && scope.templateMain !== head)
+  )
+    return;
+  if (!rollout) return template.target?.sha;
+  const proved = main !== undefined && main === rollout.head?.sha && mainReadAt <= now;
+  return proved ? rollout.target.sha : undefined;
 }
 
 /** A fork's applied merge that GitHub's own answer does not cover yet; without one the model alone decides. */
@@ -803,10 +810,6 @@ export interface TurnToolOffer {
   bind(request: TurnRequest): GatedTool;
 }
 
-export interface ChangeOffer extends TurnToolOffer {
-  readonly description: TurnToolOffer["description"] & { tier: "Change" | "Consequential" };
-}
-
 export function spiToolProvider(
   tools: readonly GatedTool[] | ((scope?: string) => readonly GatedTool[]),
   changes?: (thread: TurnThread) => readonly TurnToolOffer[],
@@ -822,27 +825,20 @@ export function spiToolProvider(
   const at = typeof tools === "function" ? tools : () => tools;
   const descriptions = offeredTools(at());
   return {
-    describe(thread: TurnThread, host?: true) {
-      return [
-        ...descriptions,
-        ...offered(thread)
-          .map(({ description }) => description)
-          .filter(({ tier }) => !host || tier === "Read"),
-      ];
+    describe(thread: TurnThread) {
+      return [...descriptions, ...offered(thread).map(({ description }) => description)];
     },
     offer(request?: TurnRequest) {
       const definitions = at(request?.thread.scope).map(({ tool }) => tool);
       if (!request) return definitions;
-      const extra = offered(request.thread)
-        .filter(({ description }) => !request.host || description.tier === "Read")
-        .map(({ description, bind }) => {
-          const { name, tier, tool } = bind(request);
-          if (name !== description.name || tool.name !== name || tier !== description.tier) {
-            const kind = description.tier === "Read" ? "turn" : "card";
-            throw new Error(`The ${kind} tool does not match its offer.`);
-          }
-          return { ...tool, description: description.description };
-        });
+      const extra = offered(request.thread).map(({ description, bind }) => {
+        const { name, tier, tool } = bind(request);
+        if (name !== description.name || tool.name !== name || tier !== description.tier) {
+          const kind = description.tier === "Read" ? "turn" : "card";
+          throw new Error(`The ${kind} tool does not match its offer.`);
+        }
+        return { ...tool, description: description.description };
+      });
       return [...definitions, ...extra];
     },
   };

@@ -18,7 +18,6 @@ import { Place } from "../../components/place/Place.js";
 import { Popover } from "../../components/popover/Popover.js";
 import { RepositoryMenu } from "../../components/repository/RepositoryMenu.js";
 import { watchStore } from "../../store/watch.js";
-import { useRollout } from "../../threads/rollout.js";
 import { focusForkPull } from "../today/Forks.js";
 import { homeLines } from "../today/Table.js";
 import { NextMove } from "./NextMove.js";
@@ -55,8 +54,6 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
     ? { ...recorded, content: { ...recorded.content, folded: null } }
     : recorded;
   const projection = snapshot && rolloutProjection(snapshot);
-  const commit = useRollout(snapshot)?.rollout;
-  const unsent = commit?.started === false && commit.rolledOut === false;
   const repository = snapshot?.briefing.repositories.rows.find(
     ({ name }) => name === TEMPLATE_REPOSITORY,
   );
@@ -97,7 +94,7 @@ export default function Template({ store = watchStore }: { store?: typeof watchS
                 {version}
               </code>
             )}
-            {projection?.status && <RolloutState status={projection.status} unsent={unsent} />}
+            {projection?.status && <RolloutState status={projection.status} />}
           </>
         }
         reading={reading}

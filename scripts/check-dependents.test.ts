@@ -140,7 +140,7 @@ it("narrows workspace generator inputs to dependents, the window and watch-fixtu
       expect.arrayContaining([
         "packages/contracts/src/watch/today.test.ts",
         "packages/core/test/readings.test.ts",
-        "packages/host/src/cards/merge-pr-send.test.ts",
+        "packages/host/src/threads/context/redaction.test.ts",
         "packages/host/src/watch/snapshot-1106.test.ts",
         "scripts/land-generated.test.ts",
         "scripts/watch-generated.test.ts",

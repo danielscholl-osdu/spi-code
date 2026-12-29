@@ -1088,7 +1088,7 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
     }
   });
 
-  it("uses the same evaluator for approval-time evidence and fails a moved binding", async () => {
+  it("holds on one source's failing required check with nothing else against it", async () => {
     const { facts, reads } = await collected({ checks: conflict });
     const pr = required(facts.github.data?.repos[repo]?.prs[0]);
     const proof = required(facts.template.data?.proofs?.[templateProofKey(repo, pr.number)]);
@@ -1106,8 +1106,5 @@ describe("template merge evidence from the sweep's raw forge reads", () => {
       rolloutHolds: [],
     };
     expect(evaluateTemplateMerge(input).heldReason).toBe("Validation Summary: failing");
-    expect(
-      evaluateTemplateMerge({ ...input, binding: { headSha: older, baseSha: base } }).heldReason,
-    ).toContain("head or base moved");
   });
 });

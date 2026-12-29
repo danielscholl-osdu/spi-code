@@ -11,7 +11,7 @@ export function createRolloutNotifications({
   inView,
   open,
 }: {
-  inView(threadId: string | undefined): boolean;
+  inView(): boolean;
   open(destination: WindowDestination): void;
 }) {
   const banners = new Set<Notification>();
@@ -20,8 +20,8 @@ export function createRolloutNotifications({
     receive(value: unknown) {
       const parsed = RolloutNoticeSchema.safeParse(value);
       if (!parsed.success) return;
-      const { id, threadId, title, body, always } = parsed.data;
-      if (shown.has(id) || (!always && inView(threadId)) || !Notification.isSupported()) return;
+      const { id, title, body, always } = parsed.data;
+      if (shown.has(id) || (!always && inView()) || !Notification.isSupported()) return;
       shown.add(id);
       const notification = new Notification({
         title: notificationText(title, 60),
@@ -30,7 +30,7 @@ export function createRolloutNotifications({
       banners.add(notification);
       notification.on("click", () => {
         banners.delete(notification);
-        open(threadId ? { to: "thread", id: threadId } : { to: "rollout" });
+        open({ to: "rollout" });
       });
       notification.on("close", () => banners.delete(notification));
       notification.on("failed", () => {

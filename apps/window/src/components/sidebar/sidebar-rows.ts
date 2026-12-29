@@ -7,11 +7,10 @@ import { useStore } from "zustand";
 import { isReachable, type Route, useRegistry } from "../../app/routes.js";
 import { rolloutRow } from "../../rollout/row.js";
 import { usePins } from "../../store/pins.js";
-import { useRollout, useRolloutPinned } from "../../threads/rollout.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
 import { serviceMark } from "./service-mark.js";
 import { serviceEntries } from "./service-rows.js";
-import { PHASE_TONES, type StatusMark, statusRows } from "./status-marks.js";
+import { type StatusMark, statusRows } from "./status-marks.js";
 import { useSidebarThreads } from "./ThreadRows.js";
 import { type ThreadEnd, threadEnd } from "./thread-groups.js";
 
@@ -32,36 +31,19 @@ function useListedThreads(): readonly ThreadSummary[] {
   }, [threads, listed, deleted]);
 }
 
-/** What the sidebar lists: its services, the rollout under Today and every thread. */
+/** What the sidebar lists: its services, the Rollout row under Today and every thread. */
 export function useSidebarRows(body: ViewSnapshot | undefined, route: Route | undefined) {
   const registry = useRegistry();
   const threadsOn = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
-  const found = useRollout(body);
-  const rolloutPinned = useRolloutPinned(found?.rollout.sha);
-  const status = found?.thread?.status;
-  const rolloutActive = status === "Open" || status === "Working" || status === "Waiting on you";
-  const rollout =
-    !body?.rolloutPage &&
-    threadsOn &&
-    found &&
-    !found.rollout.done &&
-    (rolloutPinned || rolloutActive)
-      ? found
-      : null;
-  const allThreadRows = useSidebarThreads();
+  const threadRows = useSidebarThreads();
   const pins = usePins();
   const listed = useListedThreads();
   return {
     threadsOn,
-    rollout,
     rolloutPage: isReachable({ kind: "rollout" }, registry)
       ? rolloutRow(body?.rolloutPage, Date.now())
       : undefined,
-    rolloutPinned,
-    allThreadRows,
-    threadRows: allThreadRows.filter(
-      ({ thread }) => !rollout || thread.rollout !== rollout.rollout.sha,
-    ),
+    threadRows,
     entries: isReachable({ kind: "service", id: "" }, registry)
       ? serviceEntries({
           pins,
@@ -73,29 +55,23 @@ export function useSidebarRows(body: ViewSnapshot | undefined, route: Route | un
   };
 }
 
-type SidebarRows = Pick<ReturnType<typeof useSidebarRows>, "rollout" | "threadRows" | "entries">;
+type SidebarRows = Pick<ReturnType<typeof useSidebarRows>, "threadRows" | "entries">;
 
 const END_TONES: Readonly<Partial<Record<ThreadEnd, StatusMark["tone"]>>> = {
   waiting: "warning",
   failed: "error",
 };
 
-/** The tones of the sidebar's marks and phase, less Today's own mark, which its Interrupts stand for. */
+/** The tones of the sidebar's marks, less Today's own mark, which its Interrupts stand for. */
 export function sidebarTones(
   body: ViewSnapshot | undefined,
-  { rollout, threadRows, entries }: SidebarRows,
+  { threadRows, entries }: SidebarRows,
   now: number,
 ): StatusMark["tone"][] {
   const marks = [
     statusRows(body, now)["place:upstream"].mark,
     ...entries.map(({ id }) => serviceMark(body, id)),
   ].flatMap((mark) => (mark ? [mark.tone] : []));
-  const phase = rollout?.rollout.phase && PHASE_TONES[rollout.rollout.phase];
   const ends = threadRows.map(threadEnd);
-  if (rollout?.thread?.status === "Waiting on you") ends.push("waiting");
-  return [
-    ...marks,
-    ...(phase ? [phase] : []),
-    ...ends.flatMap((end) => (end && END_TONES[end]) ?? []),
-  ];
+  return [...marks, ...ends.flatMap((end) => (end && END_TONES[end]) ?? [])];
 }

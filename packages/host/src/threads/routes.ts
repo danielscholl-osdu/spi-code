@@ -4,21 +4,11 @@
 import { type Message, PROTOCOL_VERSION, ThreadEventSchema } from "@spi-code/contracts";
 import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
-import { PhaseRefused } from "../cards/phase-store.js";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
-import type { HostRoute, HostRoutes } from "../process/port.js";
+import type { HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
 import { CHIP_ATTACHMENT_PREFIX, snapshotChips } from "./context/draft.js";
-import {
-  isOpenRolloutThread,
-  newestFirst,
-  provedRollout,
-  ROLLOUT_SCOPE,
-  type RolloutCommit,
-  RolloutLedger,
-  rolloutThread,
-} from "./rollout-thread.js";
 import { openThreadHost, type ThreadHostOptions } from "./wiring.js";
 
 type ThreadChipResult = Extract<Message, { type: "thread.chip.result" }>["payload"];
@@ -44,31 +34,13 @@ export class ThreadRoutes {
   /** The attachment each chip id last previewed, which a send must still match byte for byte. */
   private readonly previews = new Map<string, Attachment>();
   private publishThreads: (() => void) | undefined;
-  private readonly publishRollouts = new Map<string, () => void>();
-  private rolloutLedger: RolloutLedger | undefined;
-  /** What this process proved, which stands in for the ledger when it cannot be read. */
-  private readonly heldRollouts = new Map<string, RolloutCommit>();
-
-  private refreshRollouts() {
-    for (const publish of this.publishRollouts.values()) {
-      try {
-        publish();
-      } catch {
-        console.error("Could not publish a rollout board.");
-      }
-    }
-  }
-
   constructor(private readonly options: ThreadHostOptions) {}
 
   private open() {
     if (!this.host) {
       this.host = openThreadHost({
         ...this.options,
-        onThreadsChanged: () => {
-          this.publishThreads?.();
-          this.refreshRollouts();
-        },
+        onThreadsChanged: () => this.publishThreads?.(),
       });
     }
     return this.host;
@@ -88,89 +60,6 @@ export class ThreadRoutes {
 
   afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
     this.host?.reconcileAll(covered, coveredMerge);
-    this.refreshRollouts();
-    if (this.host?.phases.enabled) this.publishThreads?.();
-    this.recordRollout();
-  }
-
-  afterScopedRead(): Promise<void> {
-    return Promise.resolve(this.host?.reconcileAll(undefined, undefined, true)).then(() => {
-      this.refreshRollouts();
-      if (this.host?.phases.enabled) this.publishThreads?.();
-    }, console.error);
-  }
-
-  needsRolloutRead(): boolean {
-    return this.host?.needsRolloutRead() ?? false;
-  }
-
-  async pauseRolloutForQuit(): Promise<void> {
-    await this.host?.pauseRolloutForQuit();
-  }
-
-  cancelRolloutQuit() {
-    return this.host?.cancelRolloutQuit();
-  }
-
-  rolloutPower(asleep: boolean) {
-    this.host?.rolloutPower(asleep);
-  }
-
-  private ledger() {
-    this.open();
-    this.rolloutLedger ??= new RolloutLedger(this.options.db);
-    return this.rolloutLedger;
-  }
-
-  private rolloutCommits(): RolloutCommit[] {
-    const held = [...this.heldRollouts.values()];
-    try {
-      return newestFirst(this.ledger().list(), held);
-    } catch (error) {
-      console.error("Could not read the rollout commits.", error);
-      return newestFirst(held);
-    }
-  }
-
-  private searchRollouts(prefix: string): RolloutCommit[] {
-    const held = [...this.heldRollouts.values()].filter(({ sha }) => sha.startsWith(prefix));
-    try {
-      return newestFirst(this.ledger().search(prefix), held);
-    } catch (error) {
-      console.error("Could not search the rollout commits.", error);
-      return newestFirst(held);
-    }
-  }
-
-  /**
-   * Keeps what the sweep's rollout model proved, and settles a rollout's threads once, ever, when
-   * the model reads it done; a busy thread waits for a later sweep.
-   */
-  private recordRollout() {
-    if (!this.host) return;
-    const proved = provedRollout(this.options.savedSweep()?.view);
-    if (!proved) return;
-    const commit = { ...proved, provedAt: new Date().toISOString() };
-    this.heldRollouts.set(commit.sha, commit);
-    try {
-      const ledger = this.ledger();
-      ledger.record(commit);
-      if (commit.progress.done && !ledger.settled(commit.sha)) this.settleRollout(commit.sha);
-    } catch (error) {
-      console.error("Could not record the rollout commit.", error);
-    }
-    this.publishThreads?.();
-  }
-
-  private settleRollout(sha: string) {
-    const engine = this.engine();
-    const open = engine.list().filter((thread) => isOpenRolloutThread(thread, sha));
-    const settled = open.filter(({ id }) => engine.settle(id));
-    for (const { id } of settled)
-      void this.open()
-        .settle(id)
-        .catch((error) => console.error("Could not close the settled rollout session.", error));
-    if (settled.length === open.length) this.ledger().markSettled(sha);
   }
 
   private engine() {
@@ -219,111 +108,7 @@ export class ThreadRoutes {
     });
   }
 
-  private readonly phaseAction: HostRoute = (request, send) => {
-    try {
-      const host = this.open();
-      let payload: Extract<Message, { type: "thread.phase.changed" }>["payload"];
-      switch (request.type) {
-        case "thread.phase.deliver":
-        case "thread.phase.merge": {
-          const card = host.raisePhase(
-            request.payload.threadId,
-            request.type === "thread.phase.deliver" ? "deliver" : "merge",
-          );
-          payload = { threadId: card.threadId, phaseId: card.id, card };
-          break;
-        }
-        case "thread.phase.decide": {
-          const card = host.decidePhase(request.payload);
-          payload = { threadId: card.threadId, phaseId: card.id, card };
-          break;
-        }
-        case "thread.phase.decline":
-        case "thread.phase.pause":
-        case "thread.phase.resume":
-        case "thread.phase.hold":
-        case "thread.phase.keep-waiting":
-        case "thread.phase.read-again":
-        case "thread.phase.finish-first":
-        case "thread.phase.end":
-        case "thread.phase.supersede": {
-          const { type } = request;
-          const actions = {
-            "thread.phase.decline": "declined",
-            "thread.phase.pause": "pause",
-            "thread.phase.resume": "resume",
-            "thread.phase.hold": "hold",
-            "thread.phase.keep-waiting": "keep-waiting",
-            "thread.phase.read-again": "read-again",
-            "thread.phase.finish-first": "finish-first",
-            "thread.phase.end": "end",
-            "thread.phase.supersede": "supersede",
-          } as const;
-          const openedThreadId = host.operatePhase(actions[type], request.payload);
-          payload = {
-            threadId: request.payload.threadId,
-            phaseId: request.payload.phaseId,
-            ...(openedThreadId ? { openedThreadId } : {}),
-          };
-          break;
-        }
-        default:
-          return;
-      }
-      send({
-        version: PROTOCOL_VERSION,
-        id: request.id,
-        kind: "response",
-        type: "thread.phase.changed",
-        payload,
-      });
-    } catch (error) {
-      this.refreshRollouts();
-      this.failed(
-        request,
-        send,
-        error,
-        error instanceof PhaseRefused ? error.code : "phase_refused",
-      );
-    }
-  };
-
-  private readonly phaseRoutes: HostRoutes = {
-    "thread.phase.read": (request, send) => {
-      if (request.type !== "thread.phase.read") return;
-      try {
-        send({
-          version: PROTOCOL_VERSION,
-          id: request.id,
-          kind: "response",
-          type: "thread.phase.read-result",
-          payload: this.open().readPhase(request.payload),
-        });
-      } catch (error) {
-        this.failed(request, send, error, "phase_refused");
-      }
-    },
-    "thread.phase.deliver": this.phaseAction,
-    "thread.phase.merge": this.phaseAction,
-    "thread.phase.decide": this.phaseAction,
-    "thread.phase.decline": this.phaseAction,
-    "thread.phase.pause": this.phaseAction,
-    "thread.phase.resume": this.phaseAction,
-    "thread.phase.hold": this.phaseAction,
-    "thread.phase.keep-waiting": this.phaseAction,
-    "thread.phase.read-again": this.phaseAction,
-    "thread.phase.finish-first": this.phaseAction,
-    "thread.phase.end": this.phaseAction,
-    "thread.phase.supersede": this.phaseAction,
-  };
-
-  get routes(): HostRoutes {
-    return this.options.env.SPI_CODE_ROLLOUT_PHASES === "1"
-      ? { ...this.phaseRoutes, ...this.baseRoutes }
-      : this.baseRoutes;
-  }
-
-  private readonly baseRoutes: HostRoutes = {
+  readonly routes: HostRoutes = {
     "threads.active-count": (request, send) => {
       send({
         version: PROTOCOL_VERSION,
@@ -340,16 +125,7 @@ export class ThreadRoutes {
           id: request.id,
           kind: "response",
           type: "threads.result",
-          payload: (() => {
-            const threads = this.engine().list();
-            const rollouts = this.rolloutCommits();
-            const phaseRows = this.open().phaseRows();
-            const shown = phaseRows && (phaseRows.commit || Object.keys(phaseRows.threads).length);
-            const phases = this.open().phases.enabled
-              ? { phases: true as const, ...(shown ? { phaseRows } : {}) }
-              : {};
-            return rollouts.length ? { threads, rollouts, ...phases } : { threads, ...phases };
-          })(),
+          payload: { threads: this.engine().list() },
         });
       this.publishThreads = publish;
       publish();
@@ -402,33 +178,6 @@ export class ThreadRoutes {
         payload: { threadId, landsIn, thread, ...(notice ? { notice } : {}) },
       });
     },
-    "thread.rollout": async (request, send) => {
-      if (request.type !== "thread.rollout") return;
-      if (!this.options.scopes.lookup(ROLLOUT_SCOPE)?.canStart)
-        throw new Error("Thread scope is unavailable.");
-      const engine = this.engine();
-      const threadId = rolloutThread(engine, request.payload.sha);
-      const thread = engine.list().find(({ id }) => id === threadId);
-      if (!thread) throw new Error("The rollout's thread could not be read.");
-      send({
-        version: PROTOCOL_VERSION,
-        id: request.id,
-        kind: "response",
-        type: "thread.rollout.result",
-        payload: { threadId, thread },
-      });
-      this.publishThreads?.();
-    },
-    "thread.rollout.search": (request, send) => {
-      if (request.type !== "thread.rollout.search") return;
-      send({
-        version: PROTOCOL_VERSION,
-        id: request.id,
-        kind: "response",
-        type: "thread.rollout.search.result",
-        payload: { rollouts: this.searchRollouts(request.payload.prefix) },
-      });
-    },
     "thread.land": async (request, send) => {
       if (request.type !== "thread.land") return;
       const { threadId, landsIn } = request.payload;
@@ -451,8 +200,6 @@ export class ThreadRoutes {
       const { threadId } = request.payload;
       try {
         const kept = await this.open().delete(threadId);
-        this.publishRollouts.delete(threadId);
-        this.refreshRollouts();
         send({
           version: PROTOCOL_VERSION,
           id: request.id,
@@ -669,11 +416,7 @@ export class ThreadRoutes {
     },
     "thread.settle": async (request, send) => {
       if (request.type !== "thread.settle") return;
-      const thread = this.engine()
-        .list()
-        .find(({ id }) => id === request.payload.threadId);
       if (!this.engine().settle(request.payload.threadId)) {
-        const rolloutOpen = this.open().phases.blocksSettlement(request.payload.threadId);
         send({
           version: PROTOCOL_VERSION,
           id: request.id,
@@ -681,17 +424,11 @@ export class ThreadRoutes {
           type: "error",
           payload: {
             code: "thread_busy",
-            message: rolloutOpen
-              ? "An open rollout cannot be settled. End the rollout first."
-              : "A Working or Waiting on you thread cannot be settled.",
+            message: "A Working or Waiting on you thread cannot be settled.",
           },
         });
         return;
       }
-      if (thread?.thread.rollout)
-        await this.open()
-          .settle(thread.id)
-          .catch((error) => console.error("Could not close the settled rollout session.", error));
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -748,27 +485,11 @@ export class ThreadRoutes {
       });
       this.subscriptions.get(threadId)?.();
       this.subscriptions.set(threadId, unsubscribe);
-      let showedBoard = false;
-      const publish = () => {
-        const payload = this.open().rollouts(threadId);
-        if (payload.boards.length === 0 && !showedBoard) return;
-        showedBoard = payload.boards.length > 0;
-        send({
-          version: PROTOCOL_VERSION,
-          id: request.id,
-          kind: "event",
-          type: "thread.rollouts",
-          payload,
-        });
-      };
-      this.publishRollouts.set(threadId, publish);
-      publish();
     },
   };
 
   disconnect() {
     this.publishThreads = undefined;
-    this.publishRollouts.clear();
     for (const unsubscribe of this.subscriptions.values()) unsubscribe();
     this.subscriptions.clear();
   }

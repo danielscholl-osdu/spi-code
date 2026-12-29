@@ -14,7 +14,6 @@ import {
   INFLIGHT_POLL_MS,
   RecordingExec,
   ReplayExec,
-  readRolloutScope,
   SWEEP_MS,
 } from "@spi-code/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -715,8 +714,6 @@ async function upgradingFleet(name: string, wrap = (exec: Exec) => exec) {
   const rearmed = new Map<number, () => void>();
   const options: Partial<SweepServiceOptions> = {
     needsRolloutRead: () => true,
-    // The reader that writes to the areas' own records; the Rollout page's keeps its failures on the page.
-    readRollout: readRolloutScope,
     ttlMs: 10 * 60 * 60_000,
     onStatus: (status) => watch.publishStatus(status),
     timers: {
@@ -792,12 +789,12 @@ it("keeps an area put off through polls and rollout reads until a full sweep rea
   expect(shown()).toEqual(PUT_OFF);
   const queriesSince = (mark: number) =>
     fixture.log.slice(mark).filter((line) => line.includes("spicodeBudget")).length;
-  // At minute 11 the budget holds the rollout read back too; by 61 it has reset and the read runs.
-  for (const [minute, reads] of [
-    [11, false],
-    [61, true],
+  // At minute 11 the budget is still spent; by 61 it has reset.
+  for (const [minute, budget] of [
+    [11, 50],
+    [61, 4000],
   ] as const) {
-    if (reads) fixture.setBudget(4000);
+    fixture.setBudget(budget);
     at(minute);
     const mark = fixture.log.length;
     const cursor = instance.latest()?.cursor ?? 0;
@@ -808,7 +805,6 @@ it("keeps an area put off through polls and rollout reads until a full sweep rea
     await instance.scopedRead();
     expect(instance.latest()?.cursor).toBe(cursor + 1);
     const queries = queriesSince(mark);
-    expect(queries > 0).toBe(reads);
     expect(budgetLog().at(-1)).toMatchObject({ cost: 2 * queries, calls: queries });
     expect(shown()).toEqual(PUT_OFF);
   }
@@ -832,18 +828,10 @@ const DISABLED = "gh: Dependabot alerts are disabled for this repository (HTTP 4
 /** A GraphQL throttle as gh replies it, with a wait that outlasts the sweep: the query throws by class. */
 const HELD = "You have exceeded a secondary rate limit. Retry after 600 seconds.";
 
-/** The upgrading fleet with a sync schedule on its fork, so the rollout read runs, and requests that fail on demand. */
+/** The upgrading fleet, with requests that fail on demand. */
 async function failingFleet(name: string) {
   /** The latest rule that matches a request fails it. */
   let failing: { match: RegExp; error: string }[] = [];
-  const fork = {
-    nameWithOwner: REPO,
-    url: `https://github.com/${REPO}`,
-    main: { target: { oid: "head", committedDate: START } },
-    marker: { text: "head" },
-    pullRequests: { totalCount: 0, nodes: [] },
-    pastPrs: { nodes: [] },
-  };
   const fails = (args: readonly string[]) => {
     const rule = failing.find(({ match }) => args.some((arg) => match.test(arg)));
     return rule && { ok: false as const, error: rule.error, code: 1 };
@@ -855,19 +843,7 @@ async function failingFleet(name: string) {
       if (failed?.error === HELD)
         return { ok: true, data: JSON.stringify({ message: HELD }), stderr: HELD, exitCode: 1 };
       if (failed) return failed;
-      const query = args.find((arg) => arg.startsWith("query=")) ?? "";
-      const rollout = /\bfork: repository/.test(query)
-        ? { fork }
-        : /\btemplate: repository/.test(query) && query.includes("main: ref")
-          ? { template: { nameWithOwner: "Azure/osdu-spi", main: { target: { oid: "head" } } } }
-          : undefined;
-      if (rollout) return { ok: true, data: JSON.stringify({ data: rollout }), exitCode: 0 };
-      const reply = await exec.runText(cmd, args, options);
-      if (!reply.ok || !query.includes("r_fork0:")) return reply;
-      const body = JSON.parse(reply.data);
-      if (body.data?.r_fork0)
-        body.data.r_fork0.syncTemplate = { text: 'on:\n  schedule:\n    - cron: "0 2 * * *"\n' };
-      return { ...reply, data: JSON.stringify(body) };
+      return exec.runText(cmd, args, options);
     },
     runJSON: async (cmd, args, options) => fails(args) ?? exec.runJSON(cmd, args, options),
   }));
@@ -886,12 +862,10 @@ const WRITERS = {
   runs: {
     "a sweep losing one list": [SYNC_RUNS, "sweep"],
     "a sweep losing every list": [/repos\/.*\/actions\//, "sweep"],
-    "a rollout read": [SYNC_RUNS, "scopedRead"],
   },
   github: {
     "a sweep losing one repository": [/r_fork0:/, "sweep"],
     "a sweep losing every repository": [/r_(fork0|template):/, "sweep"],
-    "a rollout read": [/\bfork: repository/, "scopedRead"],
   },
   lifecycle: {
     "a sweep losing one workflow": [/env-upgrade\.yml\/runs/, "sweep"],

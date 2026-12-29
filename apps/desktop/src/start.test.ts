@@ -225,11 +225,11 @@ it("passes a rollout notice to the banners, and opens the Rollout page", async (
   const window = current.BrowserWindow.windows.at(-1);
   if (!options || !window) throw new Error("Missing the rollout banners.");
   window.isFocused.mockReturnValue(true);
-  expect(options.inView(undefined)).toBe(false);
+  expect(options.inView()).toBe(false);
   window.webContents.getURL.mockReturnValue("file:///window/index.html#rollout");
-  expect(options.inView(undefined)).toBe(true);
+  expect(options.inView()).toBe(true);
   window.isFocused.mockReturnValue(false);
-  expect(options.inView(undefined)).toBe(false);
+  expect(options.inView()).toBe(false);
   options.open({ to: "rollout" });
   expect(window.webContents.send).toHaveBeenCalledWith("window:navigate", { to: "rollout" });
 });

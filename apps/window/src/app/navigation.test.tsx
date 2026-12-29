@@ -153,7 +153,7 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     [...(nav?.querySelectorAll(`ul[aria-label="${group}"] .sidebar-row-label`) ?? [])].map(
       (row) => row.textContent,
     );
-  expect(rows("Program")).toEqual(["Today", "Rollout bb49a03"]);
+  expect(rows("Program")).toEqual(["Today"]);
   expect(rows("Inbox")).toEqual([]);
   expect(rows("Places")).toEqual([]);
   expect(rows("Services")).toEqual(["partition", "entitlements", "legal", "schema", "file"]);
@@ -174,7 +174,6 @@ it("lists only registered places in the sidebar and Find, and falls back from th
     "Stack",
     "Releases",
     "Security",
-    "Rollout bb49a03",
     "Settings",
   ]);
   expect(palette?.querySelectorAll('[data-group="go-to"] .pin-control')).toHaveLength(0);

@@ -5,8 +5,6 @@ import {
   type Card,
   type Message,
   PROTOCOL_VERSION,
-  rolloutCardTarget,
-  type ThreadRollouts,
   type ThreadWireEvent,
 } from "@spi-code/contracts";
 import { act } from "react";
@@ -276,126 +274,19 @@ const click = (element: HTMLElement | undefined) =>
     element.click();
   });
 
-it("replaces rollout cards in the timeline and sends each decision to the owner", async () => {
-  await mount("Open");
-  const local = card("local", "applied");
-  const remote = { ...card("remote", "pending"), tool: "merge_pr", threadId: "t2" };
-  const target = rolloutCardTarget(local);
-  if (!target) throw new Error("No target in the fixture.");
-  const rollout: ThreadRollouts = {
-    threadId: "t1",
-    merge: true,
-    sync: true,
-    boards: [
-      {
-        target,
-        cardIds: [local.id],
-        laneRoom: "not read",
-        rows: [
-          {
-            group: "Waiting for you",
-            service: "partition",
-            repo: remote.target.repo,
-            card: remote,
-          },
-        ],
-      },
-    ],
-  };
-  const publish = () =>
-    threadStore.getState().receive(
-      hostMessage({
-        version: PROTOCOL_VERSION,
-        id: "sub",
-        kind: "event",
-        type: "thread.rollouts",
-        payload: rollout,
-      }),
-    );
-  await act(async () => {
-    host.events([
-      { ...at(1), type: "thread.created", thread: { scope: "partition" } },
-      raised(2, { ...local, state: "pending" }),
-      moved(3, local),
-    ]);
-    publish();
-  });
-  expect(all(".rollout-board")).toHaveLength(1);
-  expect(all('[data-card="local"]')).toEqual([]);
-  await click(named(/^Decline merge_pr on /)[0]);
-  expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
-    { threadId: "t2", cardId: "remote", decision: "decline" },
-  ]);
-  const row = rollout.boards[0]?.rows[0];
-  if (!row) throw new Error("No rollout row.");
-  row.action = "merge";
-  row.group = "Ready to merge";
-  row.pr = { number: 94, url: "https://github.com/danielscholl-osdu/partition/pull/94" };
-  delete row.card;
-  rollout.merge = false;
-  await act(async () => publish());
-  expect(named(/^Merge partition$/u)).toHaveLength(0);
-  rollout.merge = true;
-  rollout.fork = "danielscholl-osdu/legal";
-  await act(async () => publish());
-  expect(named(/^Merge partition$/u)).toHaveLength(0);
-  rollout.fork = "danielscholl-osdu/partition";
-  await act(async () => publish());
-  await click(named(/^Merge partition$/u)[0]);
-  expect(host.sent("thread.send").map(({ payload }) => payload)).toMatchObject([
-    { threadId: "t1", message: { prompt: "Merge the template PR on partition (#94)." } },
-  ]);
-  expect(host.sent("thread.card.decide")).toHaveLength(1);
-});
-
-it.each(["rollout board", "composer"])("declines a waiting card from the %s", async (place) => {
+it("declines a waiting card from the composer", async () => {
   await mount("Open");
   const waiting = card("waiting", "waiting", { reason: "lanes not read since never" });
-  const target = rolloutCardTarget(waiting);
-  if (!target) throw new Error("No target in the fixture.");
-  await act(async () => {
+  await act(async () =>
     host.events([
       { ...at(1), type: "thread.created", thread: { scope: "partition" } },
       raised(2, { ...waiting, state: "pending" }),
       moved(3, waiting),
-    ]);
-    if (place === "rollout board")
-      threadStore.getState().receive(
-        hostMessage({
-          version: PROTOCOL_VERSION,
-          id: "sub",
-          kind: "event",
-          type: "thread.rollouts",
-          payload: {
-            threadId: "t1",
-            merge: true,
-            sync: true,
-            boards: [
-              {
-                target,
-                cardIds: [waiting.id],
-                laneRoom: "not read",
-                rows: [
-                  {
-                    group: "Running",
-                    service: "partition",
-                    repo: waiting.target.repo,
-                    card: waiting,
-                  },
-                ],
-              },
-            ],
-          },
-        }),
-      );
-  });
-
-  const actions =
-    place === "rollout board"
-      ? named(/^(Approve|Decline) sync_template on partition$/)
-      : asks().flatMap((ask) => all("button", ask));
+    ]),
+  );
+  expect(asks()).toHaveLength(1);
+  const actions = asks().flatMap((ask) => all("button", ask));
   expect(actions.map((button) => button.textContent)).toEqual(["Decline"]);
-  expect(asks()).toHaveLength(place === "rollout board" ? 0 : 1);
   await click(actions[0]);
   expect(host.sent("thread.card.decide").map(({ payload }) => payload)).toEqual([
     { threadId: "t1", cardId: waiting.id, decision: "decline" },

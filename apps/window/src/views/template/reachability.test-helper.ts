@@ -65,7 +65,7 @@ export function templateTabCases(snapshot: ViewSnapshot, home: Home): Reach[] {
     exemptAll(
       `${p}/progress`,
       projection.progress,
-      "spicode-svy.40: the rollout's sidebar row words its progress, and done takes the row away",
+      "spicode-svy.80: the Rollout page counts its own bars; only snapshots saved before it hold these",
     );
     const { status, head, nextSync, timeline, todo } = projection;
     if (status) {

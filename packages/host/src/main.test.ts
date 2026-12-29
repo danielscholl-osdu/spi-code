@@ -871,7 +871,7 @@ it.skipIf(process.platform === "win32")(
   60_000,
 );
 
-it("takes rollout presses on one route, with the old phases, cards and tools shut", async () => {
+it("takes rollout presses on one route", async () => {
   const directory = await mkdtemp(join(tmpdir(), "spi-host-rollout-"));
   const gone = vi.spyOn(RolloutSender.prototype, "windowGone");
   const back = vi.spyOn(RolloutSender.prototype, "windowBack");
@@ -879,17 +879,12 @@ it("takes rollout presses on one route, with the old phases, cards and tools shu
   let receive: (event: { data: unknown }) => void = () => {};
   let lost = () => {};
   const sent: Message[] = [];
-  const env = {
-    SPI_CODE_ROLLOUT_PHASES: "1",
-    SPI_CODE_ROLLOUT: "1",
-    SPI_CODE_SYNC_TEMPLATE: "1",
-  };
   const host = startHost({
     storePath: join(directory, "runs.sqlite"),
     stub: true,
     smoke: true,
     parentPort: { on: (_event, listener) => (connect = listener) },
-    env,
+    env: {},
     platform: process.platform,
     pid: process.pid,
     lifecycle: { once: vi.fn().mockReturnThis(), exit: vi.fn<() => never>() },
@@ -903,11 +898,6 @@ it("takes rollout presses on one route, with the old phases, cards and tools shu
     });
   };
   try {
-    expect(mocks.threadOptions.at(-1)?.env).toMatchObject({
-      SPI_CODE_ROLLOUT_PHASES: "0",
-      SPI_CODE_ROLLOUT: "0",
-      SPI_CODE_SYNC_TEMPLATE: "0",
-    });
     connect({
       data: {
         version: PROTOCOL_VERSION,
@@ -939,9 +929,6 @@ it("takes rollout presses on one route, with the old phases, cards and tools shu
     expect(await ask("press", "rollout.command", press)).toMatchObject({
       type: "rollout.command.result",
       payload: { ok: false, reason: "Sending is turned off on this computer." },
-    });
-    expect(await ask("old", "thread.phase.merge", { threadId: "thread-1" })).toMatchObject({
-      type: "error",
     });
     lost();
     expect([gone, back].map((spy) => spy.mock.calls.length)).toEqual([3, 2]);

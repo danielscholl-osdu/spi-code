@@ -1,6 +1,6 @@
 # Threads
 
-A thread is a conversation with Copilot about one part of the program. It takes the centre of the window, as a place does, and the sidebar, top row and palette stay SPI Code's. This page holds what a thread is, where it works, how it starts, what Copilot is told, what Copilot may do and where it is refused, and the rules the thread view keeps. The words a thread's state uses in the sidebar are on [Today](spi-code-today.md). The template rollout's thread, its phases and its cards are on [rollout phases](spi-code-rollout-phases.md).
+A thread is a conversation with Copilot about one part of the program. It takes the centre of the window, as a place does, and the sidebar, top row and palette stay SPI Code's. This page holds what a thread is, where it works, how it starts, what Copilot is told, what Copilot may do and where it is refused, and the rules the thread view keeps. The words a thread's state uses in the sidebar are on [Today](spi-code-today.md).
 
 ## What a thread is
 
@@ -87,8 +87,8 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 
 The sweep often says only that a run failed. `read_run_log` lets Copilot read the failed step itself.
 
-- It is offered in service and All services threads. Template and Environment threads have none; the rollout's thread has its own reader.
-- It takes a run's number and nothing else. The saved sweep must hold that run as failed in the thread's own fork, or for All services in any fork, the template or the stack. Any other number is refused with the reason before GitHub is asked.
+- It is offered in every thread.
+- It takes a run's number and nothing else. The saved sweep must hold that run as failed in a repository the thread may read: its own fork in a service thread, and any fork, the template or the stack in the others. A run the Rollout page shows failed on one of those forks counts too. Any other number is refused with the reason before GitHub is asked.
 - It reads the run's current attempt: up to five failed jobs, and in each the failed step's log, or the job's log when GitHub has none for the step. It says when the attempt or jobs differ from what the sweep holds.
 - The answer holds at most 200 log lines and 12,000 bytes after redaction, and a cut is marked. With no log, it says why in plain words.
 - The host reads with the operator's sign-in, outside the sandbox, and only in the repository where the sweep holds the run. It raises no card and starts nothing.
@@ -140,7 +140,7 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 - An edit the sandbox has not yet confirmed asks, and an edit already waiting still waits, whatever the mode.
 - Every GitHub and GitLab write asks: a push, opening a request, a merge. No message, resend, steer or reopened thread changes that.
 - An approval names the act as a question with its target linked, the facts the host bound, Decline and a button that names the act. An edit's approval shows its diff.
-- Enter alone never approves. A message sent while an approval or card waits declines it and redirects Copilot, and the composer's placeholder says "Send to decline and redirect". A rollout phase card is the exception.
+- Enter alone never approves. A message sent while an approval or card waits declines it and redirects Copilot, and the composer's placeholder says "Send to decline and redirect".
 - The host checks the bound facts again on approval, before anything is sent. A merge is never sent twice: after an interruption its outcome comes from a lookup.
 - Stop keeps the answer so far, marks the turn Stopped, puts unread messages back in the composer, and never cancels a write already approved.
 
@@ -155,7 +155,7 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 
 A write to GitHub is a typed tool Copilot calls. The tool raises a card, and the operator decides it above the composer. Calling one never takes the action, and Copilot never claims it was taken.
 
-No tool is offered that raises one now. The [Rollout page](spi-code-rollout.md) is the only sender for the template, so the host turns `sync_template` and `merge_pr` off, and a card of theirs from before cannot be approved. The rules for a tool that raises one:
+No tool is offered that raises one now. The [Rollout page](spi-code-rollout.md) is the only sender for the template, and a `sync_template` or `merge_pr` card from an earlier release can be declined but not approved. The rules for a tool that raises one:
 
 - A named fork is resolved against the fleet's forks by service id or repository. An unknown or ambiguous name raises no card, and the tool says which names it knows.
 - A thread started on Upstream, or landing in Upstream or in a GitLab request, is offered none.

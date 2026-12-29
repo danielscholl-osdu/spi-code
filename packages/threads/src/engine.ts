@@ -12,14 +12,12 @@ import type {
   CardEvent,
   DeliveryMode,
   JournalEntry,
-  PhaseEvent,
   RuntimeEvents,
   ThreadDefinition,
   ThreadEngineOptions,
   ThreadEvent,
   ThreadLanding,
   ThreadMessage,
-  ThreadNoteKind,
   ThreadPush,
   ThreadSummary,
   ThreadTimeline,
@@ -36,14 +34,12 @@ interface PendingMessage {
   message: ThreadMessage;
   steer?: true;
   stopped?: true;
-  host?: true;
   resolve(outcome: TurnOutcome): void;
   reject(error: unknown): void;
 }
 
 interface RunningTurn {
   turn: TimelineTurn;
-  host?: true;
   controller: AbortController;
   approvals: Map<string, PendingApproval>;
   assistant: ReturnType<JournalOutputRedactor["assistantText"]>;
@@ -153,7 +149,6 @@ export class ThreadEngine<Tool> {
           ...(thread.title === undefined ? {} : { title: firstTitle(text(thread.title)) }),
           ...(thread.subject === undefined ? {} : { subject: text(thread.subject) }),
           ...(thread.parent === undefined ? {} : { parent: text(thread.parent) }),
-          ...(thread.rollout === undefined ? {} : { rollout: thread.rollout }),
           ...(thread.startedOn === undefined ? {} : { startedOn: thread.startedOn }),
           ...(thread.accessMode === undefined ? {} : { accessMode: thread.accessMode }),
         },
@@ -177,41 +172,15 @@ export class ThreadEngine<Tool> {
     return this.threads.has(id);
   }
 
-  transactCards<T>(
-    write: (
-      emit: (
-        event:
-          | CardEvent
-          | ((PhaseEvent | Extract<JournalEntry, { type: "thread.note" }>) & {
-              threadId: string;
-            }),
-        note?: string,
-      ) => void,
-    ) => T,
-  ): T {
+  transactCards<T>(write: (emit: (event: CardEvent) => void) => T): T {
     this.assertOpen();
     const events: ThreadEvent[] = [];
     this.db.exec("BEGIN IMMEDIATE");
     let result: T;
     try {
-      result = write((entry, note) => {
-        const id = "threadId" in entry ? entry.threadId : entry.card.threadId;
-        if (!this.hasThread(id)) return;
-        if (entry.type === "phase.changed") {
-          const { threadId: _, ...phase } = entry;
-          events.push(
-            ...this.journal.append(
-              id,
-              note
-                ? [phase, { type: "thread.note", kind: "receipt", text: this.redactor.text(note) }]
-                : [phase],
-            ),
-          );
-        } else if (entry.type === "thread.note") {
-          const text = this.redactor.text(entry.text).trim();
-          if (!text) throw new Error("Thread note text is required");
-          events.push(...this.journal.append(id, [{ type: entry.type, kind: entry.kind, text }]));
-        } else events.push(...this.journal.append(id, [entry]));
+      result = write((entry) => {
+        const id = entry.card.threadId;
+        if (this.hasThread(id)) events.push(...this.journal.append(id, [entry]));
       });
       this.db.exec("COMMIT");
     } catch (error) {
@@ -299,19 +268,14 @@ export class ThreadEngine<Tool> {
       throw new Error("Thread is busy changing Lands in or deleting; try again shortly.");
     if (timeline.active && !this.running.has(id))
       throw new Error("Thread requires journal recovery");
-    this.refuseReopen(timeline);
     const input = structuredClone(message);
     const { text } = this.redactor;
     const { prompt, attachments, model, reasoningEffort } = input;
     const wake = this.running.get(id);
-    const interrupted = wake?.host && wake.turn.outcome === "running" ? wake : undefined;
-    const steer = mode === "steer" && wake && !wake.host && wake.turn.outcome === "running";
+    const steer = mode === "steer" && wake?.turn.outcome === "running";
     this.record(
       id,
       [
-        ...(interrupted
-          ? this.finishEntries(interrupted, { outcome: "stopped", reason: "operator" })
-          : []),
         {
           type: "message.sent",
           messageId,
@@ -333,10 +297,6 @@ export class ThreadEngine<Tool> {
       ],
       recorded,
     );
-    if (wake?.host) {
-      this.running.delete(id);
-      this.abort(wake, "operator");
-    }
     return new Promise((resolve, reject) => {
       const queue = this.queues.get(id) ?? [];
       queue.push({
@@ -390,44 +350,11 @@ export class ThreadEngine<Tool> {
     await running.done;
   }
 
-  /** A host report is admitted immediately or dropped; it is not an operator message. */
-  startHostTurn(id: string, message: ThreadMessage): Promise<TurnOutcome> | undefined {
-    const timeline = this.threads.get(id);
-    if (
-      this.closing ||
-      !timeline ||
-      timeline.summary().status !== "Open" ||
-      this.running.has(id) ||
-      this.queues.has(id) ||
-      this.transitions.has(id)
-    )
-      return;
-    return new Promise((resolve, reject) => {
-      this.startPending(timeline, { id: randomUUID(), message, host: true, resolve, reject });
-    });
-  }
-
-  cancelHostTurns(): void {
-    for (const [id, running] of this.running) {
-      if (!running.host || running.turn.outcome !== "running") continue;
-      try {
-        this.finish(id, running, { outcome: "cancelled", reason: "host-interrupted" });
-      } finally {
-        this.abort(running, "host-interrupted");
-      }
-    }
-  }
-
   settle(id: string): boolean {
     this.assertOpen();
     const timeline = this.get(id);
     const summary = timeline.summary();
-    if (
-      summary.status === "Waiting on you" ||
-      summary.status === "Working" ||
-      this.options.blocksSettlement?.(id)
-    )
-      return false;
+    if (summary.status === "Waiting on you" || summary.status === "Working") return false;
     if (summary.status !== "Settled")
       this.record(id, [
         {
@@ -444,7 +371,6 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     const timeline = this.get(id);
     if (timeline.summary().status === "Settled") {
-      this.refuseReopen(timeline);
       this.record(id, [
         {
           type: "thread.unsettled",
@@ -469,7 +395,6 @@ export class ThreadEngine<Tool> {
       const summary = timeline.summary();
       if (
         summary.status === "Open" &&
-        !this.options.blocksSettlement?.(id) &&
         !timeline.heldByOperator &&
         now - summary.updatedAt >= 7 * 24 * 60 * 60 * 1000
       ) {
@@ -612,16 +537,6 @@ export class ThreadEngine<Tool> {
       ]);
   }
 
-  note(id: string, text: string, kind: ThreadNoteKind = "progress"): void {
-    this.assertOpen();
-    this.get(id);
-    if (!["progress", "stop", "done", "receipt"].includes(kind))
-      throw new Error("Invalid thread note kind");
-    const note = this.redactor.text(text).trim();
-    if (!note) throw new Error("Thread note text is required");
-    this.record(id, [{ type: "thread.note", text: note, kind }]);
-  }
-
   /** Cancel accepted work, then let the runtime finish aborting before the caller closes SQLite. */
   shutdown(): Promise<void> {
     this.closing ??= Promise.resolve().then(async () => {
@@ -651,13 +566,6 @@ export class ThreadEngine<Tool> {
     const timeline = this.threads.get(id);
     if (!timeline) throw new Error("Unknown thread");
     return timeline;
-  }
-
-  private refuseReopen(timeline: Timeline): void {
-    const summary = timeline.summary();
-    if (summary.status !== "Settled") return;
-    const reason = this.options.reopenRefusal?.(summary);
-    if (reason) throw new Error(reason);
   }
 
   private apply(event: ThreadEvent): void {
@@ -714,7 +622,6 @@ export class ThreadEngine<Tool> {
           type: "turn.started",
           turnId: randomUUID(),
           messageId: pending.id,
-          ...(pending.host ? { host: true as const } : {}),
         },
       ]);
     } catch (error) {
@@ -747,7 +654,6 @@ export class ThreadEngine<Tool> {
     });
     const running: RunningTurn = {
       turn,
-      ...(pending.host ? { host: pending.host } : {}),
       controller: new AbortController(),
       approvals: new Map(),
       assistant: this.redactor.assistantText(),
@@ -791,7 +697,6 @@ export class ThreadEngine<Tool> {
       thread: { ...thread },
       turnId: running.turn.id,
       message: pending.message,
-      ...(pending.host ? { host: pending.host } : {}),
       signal,
     };
     let outcome: TurnEnd = { outcome: "completed" };
@@ -868,7 +773,7 @@ export class ThreadEngine<Tool> {
     running.approvals.clear();
   }
 
-  private abort(running: RunningTurn, reason: "operator" | "shutdown" | "host-interrupted"): void {
+  private abort(running: RunningTurn, reason: "operator" | "shutdown"): void {
     this.releaseApprovals(running);
     running.controller.abort(reason);
   }

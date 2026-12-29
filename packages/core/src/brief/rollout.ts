@@ -525,15 +525,6 @@ export function rolloutProjection(r: RolloutModel) {
   const status = rolloutStatus(r);
   return {
     status,
-    progress: {
-      total: r.total,
-      merged: r.merged,
-      ...(lowerBound(r) ? { atLeast: true as const } : {}),
-      review: r.reviews.length,
-      merge: r.mergeNext.length + r.mergeWaits.length,
-      stopped: r.stops.length,
-      done: status.state === "current",
-    },
     head: rolloutHead(r),
     target: { sha: r.target.sha, label: r.target.label, at: r.target.at },
   };

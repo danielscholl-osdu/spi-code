@@ -128,7 +128,6 @@ export type TimelineEntry =
   | Notice
   | Receipt
   | AgentEntry
-  | { kind: "rollout"; id: string; target: string }
   | HostNote
   | { kind: "sandbox"; id: string; turnId?: string; message: string; report?: "confined" };
 
@@ -236,7 +235,6 @@ export interface RowActions {
   onSources?: (() => void) | undefined;
   onAgent?: ((agentId: string) => void) | undefined;
   onPlace?: ((place: StepPlace) => void) | undefined;
-  renderRollout?: ((target: string) => ReactNode) | undefined;
   /** The way on from the last answer. */
   continueIn?: ReactNode;
 }

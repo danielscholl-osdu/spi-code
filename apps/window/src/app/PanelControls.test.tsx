@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type PhaseChip, type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
+import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -12,7 +12,6 @@ import { midSweep } from "../components/sweep/test-helper.js";
 import { PINS_STORAGE_KEY } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { dropRunning } from "../test-utils/environment.test-helper.js";
-import { ROLLOUT_PIN_STORAGE_KEY, rolloutOf } from "../threads/rollout.js";
 import { type ThreadSummary, threadStore } from "../threads/store.js";
 import type { Route } from "./navigation.js";
 import { SidebarToggle } from "./PanelControls.js";
@@ -34,7 +33,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   watchStore.setState(previous, true);
-  threadStore.setState({ threads: null, listed: null, phaseRows: undefined });
+  threadStore.setState({ threads: null, listed: null });
   localStorage.clear();
   window.dispatchEvent(new StorageEvent("storage", { key: PINS_STORAGE_KEY }));
 });
@@ -121,12 +120,9 @@ type Prepare = (body: ViewSnapshot) => void;
 type Case = {
   body?: Prepare;
   pins?: string[];
-  thread?: Partial<ThreadSummary> & { scope?: string; rollout?: string };
+  thread?: Partial<ThreadSummary> & { scope?: string };
   route?: Route;
-  phase?: PhaseChip;
-  unpinned?: boolean;
 };
-const rollout = rolloutOf(nov6)?.sha ?? "";
 const linesIn =
   (...sections: string[]): Prepare =>
   (body) => {
@@ -187,25 +183,6 @@ it.each<[string, Case, "error" | "warning" | undefined]>([
   ["a thread that failed", { thread: { lastOutcome: "failed" } }, "error"],
   ["no settled thread", { thread: { status: "Settled", lastOutcome: "failed" } }, undefined],
   [
-    "the rollout's thread waiting for approval",
-    { thread: { status: "Waiting on you", rollout } },
-    "warning",
-  ],
-  ["no rollout with phases off", { thread: { rollout } }, undefined],
-  ["a rollout Not started", { thread: { rollout }, phase: "Not started" }, "warning"],
-  ["no rollout Delivering", { thread: { rollout }, phase: "Delivering" }, undefined],
-  ["a rollout in Reviews", { thread: { rollout }, phase: "Reviews" }, "warning"],
-  ["no rollout Merging", { thread: { rollout }, phase: "Merging" }, undefined],
-  ["a rollout Paused", { thread: { rollout }, phase: "Paused" }, "warning"],
-  ["a rollout Held", { thread: { rollout }, phase: "Held" }, "error"],
-  ["no rollout Done", { thread: { rollout }, phase: "Done" }, undefined],
-  ["an unpinned rollout Held", { thread: { rollout }, phase: "Held", unpinned: true }, "error"],
-  [
-    "no rollout without a row",
-    { thread: { rollout, status: "Settled" }, phase: "Held", unpinned: true },
-    undefined,
-  ],
-  [
     "no maintenance on Environment",
     {
       body: (body) => {
@@ -225,37 +202,31 @@ it.each<[string, Case, "error" | "warning" | undefined]>([
     },
     undefined,
   ],
-])(
-  "dots the hidden sidebar's toggle for %s",
-  async (_, { body, pins, thread, route, phase, unpinned }, tone) => {
-    const calm = structuredClone(nov6);
-    Object.assign(calm.briefing, { focus: [], rest: [], lines: [] });
-    for (const { envelope } of sweepSources(calm)) {
-      envelope.state = "fresh";
-      envelope.completeness = { kind: "complete" };
-    }
-    body?.(calm);
-    localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(pins ?? []));
-    if (thread) {
-      const { scope = "program", rollout, ...summary } = thread;
-      const held: ThreadSummary = {
-        id: "t1",
-        thread: { scope, title: "t1", ...(rollout ? { rollout } : {}) },
-        status: "Open",
-        sequence: 1,
-        updatedAt: 1,
-        activeAt: 1,
-        settledAt: null,
-        unread: false,
-        ...summary,
-      };
-      threadStore.setState({ threads: [held], listed: [held] });
-    }
-    if (phase)
-      threadStore.setState({ phaseRows: { threads: { t1: { chip: phase, words: phase } } } });
-    if (unpinned) localStorage.setItem(ROLLOUT_PIN_STORAGE_KEY, JSON.stringify([rollout]));
-    await show(calm);
-    await mount("off-canvas", route);
-    expect(dot()).toBe(tone);
-  },
-);
+])("dots the hidden sidebar's toggle for %s", async (_, { body, pins, thread, route }, tone) => {
+  const calm = structuredClone(nov6);
+  Object.assign(calm.briefing, { focus: [], rest: [], lines: [] });
+  for (const { envelope } of sweepSources(calm)) {
+    envelope.state = "fresh";
+    envelope.completeness = { kind: "complete" };
+  }
+  body?.(calm);
+  localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(pins ?? []));
+  if (thread) {
+    const { scope = "program", ...summary } = thread;
+    const held: ThreadSummary = {
+      id: "t1",
+      thread: { scope, title: "t1" },
+      status: "Open",
+      sequence: 1,
+      updatedAt: 1,
+      activeAt: 1,
+      settledAt: null,
+      unread: false,
+      ...summary,
+    };
+    threadStore.setState({ threads: [held], listed: [held] });
+  }
+  await show(calm);
+  await mount("off-canvas", route);
+  expect(dot()).toBe(tone);
+});

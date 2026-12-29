@@ -56,7 +56,6 @@ import { readServiceRuns } from "../../../core/src/collect/service-runs.js";
 import { mrBoard } from "../../../core/src/inspect/mr.js";
 import { bar, page } from "../../test/rollout-fixture.js";
 import { fixtureInput, oracle } from "../../test/watch/snapshot-fixture.js";
-import { phaseEvidence } from "../cards/phase-evidence.js";
 import { inspectResult } from "../inspect/item.js";
 import { upstreamForkResult, upstreamPlanResult } from "../inspect/upstream.js";
 import { createLeaseStore } from "../store/leases.js";
@@ -1601,7 +1600,6 @@ describe("the kept snapshot", () => {
       const call = { sessionId: "s", toolCallId: "c", toolName: name, arguments: args };
       await expect(tool.handler?.(args, call), name).resolves.toBeDefined();
     }
-    expect(phaseEvidence(watch.savedSweep())?.merges()).toBeDefined();
   });
 });
 

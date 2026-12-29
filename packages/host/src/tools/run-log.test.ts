@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { RolloutPage } from "@spi-code/contracts";
 import {
   type CheckFact,
   type ExecOptions,
@@ -12,6 +13,7 @@ import {
 } from "@spi-code/core";
 import { createToolOutputRedactor, type TurnRequest } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
+import { bar, page } from "../../test/rollout-fixture.js";
 import { repo as partition, syncTemplateFixture } from "../../test/watch/sync-template-fixture.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { runLogOffers } from "./run-log.js";
@@ -160,6 +162,7 @@ interface Live {
   /** The failed step's own log; GitHub has none when only the job's is given. */
   stepLog?: Reply;
   scope?: string;
+  page?: RolloutPage;
   sweep?: null;
   change?(sweep: { facts: Facts; lanes: ForkRuns; checks: CheckFact[] }): void;
 }
@@ -198,6 +201,7 @@ function reader(live: Live = {}) {
   const scope = live.scope ?? "partition";
   const offers = runLogOffers(scopes.lookup(scope), () => scopes.list(), {
     latest: () => (live.sweep === null ? undefined : sweep),
+    page: () => live.page,
     exec: new RecordingExec(cli, () => {}),
     text: { known, text: (text) => model.text(journal.text(text)) },
     redact: (value) => journal.value(JSON.parse(JSON.stringify(value))),
@@ -238,13 +242,39 @@ const steps = (times: [string, string | null, string, string][]) =>
   }));
 
 describe("the failed run's log in a thread", () => {
-  it.each([
-    ["partition", 1],
-    ["program", 1],
-    ["template", 0],
-    ["environment", 0],
-  ])("offers a %s thread %i log readers", (scope, count) => {
-    expect(reader({ scope }).offers).toHaveLength(count);
+  it.each(["partition", "program", "template", "environment"])(
+    "offers a %s thread the log reader",
+    (scope) => {
+      expect(reader({ scope }).offers).toHaveLength(1);
+    },
+  );
+
+  it.each(["program", "template", "environment"])(
+    "reads any fork's failed run in a %s thread",
+    async (scope) => {
+      expect(await reader({ scope }).call({ run: OTHER_RUN })).toMatchObject({
+        repo: legal,
+        logs: [{ job: "Sync Build" }],
+      });
+    },
+  );
+
+  it("reads a run the Rollout page shows failed before the sweep holds it, in its own fork only", async () => {
+    const failed = 60_000_001;
+    const shown = page([
+      {
+        ...bar("legal", "failed"),
+        run: { id: failed, url: `https://github.com/${legal}/actions/runs/${failed}` },
+        press: { verb: "rerun", label: "Re-run legal", on: { run: { id: failed, attempt: 1 } } },
+      },
+    ]);
+    const read = await reader({ scope: "legal", page: shown }).call({ run: failed });
+    expect(read).toMatchObject({ repo: legal, attempt: 1, logs: [{ job: "Sync Build" }] });
+    expect(read).not.toHaveProperty("sweep");
+
+    const other = reader({ scope: "partition", page: shown });
+    expect(await other.call({ run: failed })).toMatchObject({ read: "not read" });
+    expect(other.cli).not.toHaveBeenCalled();
   });
 
   it("reads the failed step of the run the sweep holds, as evidence", async () => {

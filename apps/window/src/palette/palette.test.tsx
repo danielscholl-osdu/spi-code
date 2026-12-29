@@ -143,7 +143,6 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot", as
     "StackToday",
     "ReleasesToday",
     "SecurityToday",
-    "Rollout bb49a03Thread",
     "Upstreampage",
     "SettingsReadiness",
   ]);
@@ -161,14 +160,14 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot", as
   ]);
 });
 
-it("opens the Rollout page, and lists the thread of another commit beside it", async () => {
+it("opens the Rollout page", async () => {
   const { page } = rolloutState("Failed");
   await act(async () =>
     watchStore.setState({ snapshot: { cursor: 1, body: { ...body, rolloutPage: page } } }),
   );
   await act(async () => findField()?.click());
   await type("rollout");
-  expect(rows("go-to")).toEqual(["Rollout 7a3166apage", "Rollout bb49a03Thread"]);
+  expect(rows("go-to")).toEqual(["Rollout 7a3166apage"]);
   await key("Enter");
   expect(window.location.hash).toBe("#rollout");
 });

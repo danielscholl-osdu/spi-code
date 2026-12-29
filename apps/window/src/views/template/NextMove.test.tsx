@@ -15,7 +15,6 @@ import { templateTab } from "./tab.test-helper.js";
 const tab = templateTab(readFixture);
 const card = () => tab.container.querySelector<HTMLElement>(".template-next");
 const rows = () => tab.all("tr.todo-row:not(.todo-row--member)");
-const SHA = "7d269b57e9b114711a7de9d0052b5ae4fd261e97";
 const cells = (row: Element) => [...row.children].map(({ textContent }) => textContent);
 
 it("heads the card Next move, with one table of To do, Version, Link and Status", async () => {
@@ -101,8 +100,8 @@ it("gives a row not read the Evidence affordance in place of a link", async () =
 it("leads each row with its move, merge before review, and approved in green", async () => {
   await tab.inState("later");
   expect(rows().map(cells)).toEqual([
-    ["Merge 2 forks ›", "v2.1.0", "2 PRs", "approved · checks passed · 4 hours"],
-    ["Review 15 forks ›", "v2.1.0", "15 PRs", "review required · checks passed · 4 hours"],
+    ["Merge 2 forks", "v2.1.0", "2 PRs", "approved · checks passed · 4 hours"],
+    ["Review 15 forks", "v2.1.0", "15 PRs", "review required · checks passed · 4 hours"],
     ["osdu-spi", "release 2.2.0", "PR #319↗", "open 4 hours"],
   ]);
   expect(tab.text(".todo-verb")).toEqual(["Merge", "Review"]);
@@ -225,30 +224,18 @@ it("says what is left when no row is open, with its one link", async () => {
 });
 
 it("keeps the rollout's link when core holds no row, and draws no card with nothing to say", async () => {
-  await tab.inState("later", (projection) => {
+  const body = withState(tab.sweep(), "later", (projection) => {
     projection.todo = { rows: [] };
   });
-  expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
+  body.rolloutPage = rolloutState("Failed").page;
+  await tab.mount(body);
+  expect(tab.text(".template-next .template-rollout-link")).toEqual(["Rollout 7a3166a ›"]);
   expect(card()?.querySelector("table")).toBeNull();
   await tab.inState("later", (projection) => {
-    Reflect.deleteProperty(projection, "todo");
-  });
-  expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
-  await tab.inState("later", (projection) => {
     projection.todo = { rows: [] };
-    delete projection.target;
   });
   expect(card()).toBeNull();
   expect(tab.container.querySelector(".template-timeline")).not.toBeNull();
-});
-
-it("drops the rollout's link once every fork is current, and the card with it when nothing is left", async () => {
-  await tab.inState("released");
-  expect(tab.text(".template-next .template-thread-link")).toEqual([]);
-  await tab.inState("released", (projection) => {
-    projection.todo = { rows: [] };
-  });
-  expect(card()).toBeNull();
 });
 
 it("draws no Next sync chip, and puts Ask about this last in the header", async () => {
@@ -256,27 +243,16 @@ it("draws no Next sync chip, and puts Ask about this last in the header", async 
   expect(card()?.querySelector(".template-sync")).toBeNull();
   expect(card()?.textContent).not.toContain("Next sync");
   const acts = [...(card()?.querySelector(".template-card-acts")?.children ?? [])];
-  expect(acts.map((element) => element.className)).toEqual([
-    "template-thread-link",
-    expect.stringContaining("ask-about"),
-  ]);
+  expect(acts.map((element) => element.className)).toEqual([expect.stringContaining("ask-about")]);
 });
 
 it.each(["today", "after", "released", "later", "broke"] as const)(
-  "holds no button on %s but Ask about this, the rollout's links and a group's own toggle",
+  "holds no button on %s but Ask about this and a group's own toggle",
   async (name) => {
     await tab.inState(name);
     const buttons = tab.all("button", card() ?? tab.container);
     expect(card()?.querySelectorAll(".template-card-acts .ask-about")).toHaveLength(1);
-    const current = name === "after" || name === "released";
-    expect(tab.text(".template-next .template-thread-link")).toEqual(
-      current ? [] : ["Rollout 7d269b5 ›"],
-    );
-    expect(
-      buttons.every((button) =>
-        button.matches(".ask-about, .template-thread-link, .todo-rollout, .todo-group"),
-      ),
-    ).toBe(true);
+    expect(buttons.every((button) => button.matches(".ask-about, .todo-group"))).toBe(true);
   },
 );
 
@@ -290,34 +266,16 @@ it("asks about the Template place, an id the host can pack", async () => {
   });
 });
 
-it("opens the rollout's thread from the card's link and from a forks-behind row", async () => {
-  const opened = vi.spyOn(threadStore.getState(), "openRollout").mockImplementation(() => {});
-  try {
-    await tab.inState("later");
-    await act(async () =>
-      card()?.querySelector<HTMLButtonElement>(".template-thread-link")?.click(),
-    );
-    await act(async () => rows()[1]?.querySelector<HTMLButtonElement>(".todo-rollout")?.click());
-    expect(opened.mock.calls.map(([sha]) => sha)).toEqual([SHA, SHA]);
-    expect(tab.all(".todo-row--member")).toHaveLength(0);
-  } finally {
-    opened.mockRestore();
-  }
-});
-
 it("opens the Rollout page from both links once the sweep carries one", async () => {
-  const opened = vi.spyOn(threadStore.getState(), "openRollout");
   const body = withState(tab.sweep(), "later");
   body.rolloutPage = rolloutState("Failed").page;
   await tab.mount(body);
-  expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7a3166a ›"]);
-  for (const link of [".template-thread-link", ".todo-rollout"]) {
+  expect(tab.text(".template-next .template-rollout-link")).toEqual(["Rollout 7a3166a ›"]);
+  for (const link of [".template-rollout-link", ".todo-rollout"]) {
     window.location.hash = "#today/template";
     await act(async () => card()?.querySelector<HTMLButtonElement>(link)?.click());
     expect(window.location.hash, link).toBe("#rollout");
   }
-  expect(opened).not.toHaveBeenCalled();
-  opened.mockRestore();
 });
 
 it("marks the card for the rollout's selection, and opens no popover", async () => {
@@ -326,39 +284,4 @@ it("marks the card for the rollout's selection, and opens no popover", async () 
   await act(async () => setOpenSelection({ kind: "item", id: "rollout" }));
   expect(card()?.hasAttribute("data-selected")).toBe(true);
   expect(tab.container.querySelectorAll(".popover")).toHaveLength(0);
-});
-
-it("offers Plan rollout and says Not rolled out while the host reads no phase sent", async () => {
-  const unsent = {
-    threads: {},
-    commit: { sha: SHA, sent: false, started: false, rolledOut: false },
-  };
-  try {
-    await tab.inState("today");
-    await act(async () => threadStore.setState({ phaseRows: unsent }));
-    expect(tab.text(".template-next .template-thread-link")).toEqual(["Plan rollout ›"]);
-    const state = tab.container.querySelector<HTMLElement>(".template-state");
-    expect(state?.dataset.state).toBe("not-rolled-out");
-    expect(state?.querySelector(".template-state-word")?.textContent).toBe("Not rolled out");
-    expect(state?.querySelector(".template-state-card")).toBeNull();
-    const carried = { ...unsent, commit: { ...unsent.commit, rolledOut: true } };
-    await act(async () => threadStore.setState({ phaseRows: carried }));
-    expect(tab.text(".template-next .template-thread-link")).toEqual(["Plan rollout ›"]);
-    expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
-    const sending = {
-      ...unsent,
-      commit: { sha: SHA, sent: true, started: true, rolledOut: false },
-    };
-    await act(async () => threadStore.setState({ phaseRows: sending }));
-    expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
-    const ended = { ...unsent, commit: { sha: SHA, sent: false, started: true, rolledOut: false } };
-    await act(async () => threadStore.setState({ phaseRows: ended }));
-    expect(tab.text(".template-next .template-thread-link")).toEqual(["Plan rollout ›"]);
-    expect(tab.container.querySelector(".template-state-word")?.textContent).toBe("Rolling out");
-    const sent = { ...unsent, commit: { sha: SHA, sent: true, started: true, rolledOut: true } };
-    await act(async () => threadStore.setState({ phaseRows: sent }));
-    expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7d269b5 ›"]);
-  } finally {
-    await act(async () => threadStore.setState({ phaseRows: undefined }));
-  }
 });

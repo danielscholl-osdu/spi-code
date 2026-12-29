@@ -59,11 +59,9 @@ const TAG = "release/v1.0.0+build.2";
 /** The functions no sweep runs: a rollout's reads, and what the host asks of an open page. */
 const NOT_SWEPT = [
   "collect/filters.ts readTree",
-  "collect/github-read.ts readMergePull",
   "collect/github-read.ts readRolloutFork",
   "collect/github-read.ts readRolloutTemplateMain",
   "collect/lifecycle.ts pollRun",
-  "collect/template-active-runs.ts readTemplateActiveRuns",
   "collect/template-dispatch-runs.ts read",
 ];
 const CALL =

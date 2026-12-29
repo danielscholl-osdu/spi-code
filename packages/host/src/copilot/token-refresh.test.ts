@@ -134,7 +134,6 @@ async function setup() {
     threadId: string,
     model = "fake-model",
     { signal } = new AbortController(),
-    report = false,
   ): Promise<string> => {
     let text = "";
     const ignore = () => {};
@@ -147,7 +146,6 @@ async function setup() {
       context: {},
       tools: [],
       signal,
-      ...(report ? { host: true } : {}),
     };
     try {
       await adapter.run(
@@ -167,7 +165,6 @@ async function setup() {
   return {
     github,
     runtime,
-    adapter,
     ask,
     open,
     remembered,
@@ -428,11 +425,11 @@ it("throws away an answer for the old account that arrives after the account cha
   expect(github.modelCalls()).toEqual([OTHER]);
 });
 
-it.each(["stop", "stop before a model change", "settle"] as const)(
+it.each(["stop", "stop before a model change"] as const)(
   "keeps another thread's turn on %s while GitHub has not said whose token it is",
   async (leave) => {
     await using host = await setup();
-    const { github, runtime, adapter, ask } = host;
+    const { github, runtime, ask } = host;
     expect([await ask("1"), await ask("2")]).toEqual(["Done.", "Done."]);
     const generation = runtime.clientGeneration;
     const sent = gate();
@@ -458,8 +455,7 @@ it.each(["stop", "stop before a model change", "settle"] as const)(
     const started = performance.now();
     const left = ask("1", leave === "stop before a model change" ? "auto" : "fake-model", stop);
     await asked.opened;
-    if (leave === "settle") await adapter.settle("1");
-    else stop.abort("operator");
+    stop.abort("operator");
     await left;
     // Copilot gives an unanswered check 15 seconds; a stopped thread does not wait for it.
     expect(performance.now() - started).toBeLessThan(10_000);
@@ -478,15 +474,12 @@ it.each(["stop", "stop before a model change", "settle"] as const)(
   },
 );
 
-it.each(["an idle thread", "another thread's turn", "a rollout's report"] as const)(
+it.each(["an idle thread", "another thread's turn"] as const)(
   "recovers a thread whose token check is never answered, beside %s",
   async (beside) => {
     await using host = await setup();
     const { github, runtime, ask } = host;
-    const report = beside === "a rollout's report";
-    expect(await ask("1")).toBe("Done.");
-    // A warm session of the operator's would hide a report counted under the wrong lease.
-    if (!report) expect(await ask("2")).toBe("Done.");
+    expect([await ask("1"), await ask("2")]).toEqual(["Done.", "Done."]);
     const generation = runtime.clientGeneration;
     const idle = beside === "an idle thread";
     const sent = gate();
@@ -497,7 +490,7 @@ it.each(["an idle thread", "another thread's turn", "a rollout's report"] as con
       await reply.opened;
       return { text: "Still here." };
     };
-    const running = idle ? undefined : ask("2", "fake-model", undefined, report);
+    const running = idle ? undefined : ask("2");
     if (running) await sent.opened;
     host.refresh();
     const asked = gate();

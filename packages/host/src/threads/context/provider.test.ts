@@ -5,6 +5,7 @@ import { KNOWN_SERVICES } from "@spi-code/core";
 import type { ToolOutputRedactor } from "@spi-code/threads";
 import { describe, expect, it, vi } from "vitest";
 import { ScopeRegistry } from "../../scopes/registry.js";
+import { rolloutStatusOffers } from "../../tools/rollout-status.js";
 import { runLogOffers } from "../../tools/run-log.js";
 import { spiGuideTool } from "../../tools/spi-guide.js";
 import { offeredTools, spiReadTools } from "../../tools/spi-reads.js";
@@ -115,29 +116,19 @@ describe("scope instructions", () => {
     expect(instructions).not.toContain("are not offered to you");
   });
 
-  it("makes a Template thread read once and card every ready rollout row", () => {
-    const instructions = prepare("template", [
+  it("sends every thread to rollout_status for the rollout, and a Template thread on to spi_template", () => {
+    const offered = [
       ...tools,
-      {
-        name: "merge_pr",
-        description: "Raise a merge card.",
-        tier: "Change",
-      },
-    ]);
-    expect(instructions).toContain(
-      "For template rollout status, call spi_template once and answer from that read; its counts are complete even when rows are cut.",
-    );
-    expect(instructions).toContain(
-      "When the operator asks you to act on the rollout, raise one merge_pr card for every Ready row.",
-    );
-  });
-
-  it("does not tell a Template thread to raise merge cards it cannot offer", () => {
-    const instructions = prepare("template", tools);
-    expect(instructions).toContain(
-      "For template rollout status, call spi_template once and answer from that read; its counts are complete even when rows are cut.",
-    );
-    expect(instructions).not.toContain("raise one merge_pr card for every Ready row");
+      ...rolloutStatusOffers({ page: () => undefined, redact: (value) => value }).map(
+        ({ description }) => description,
+      ),
+    ];
+    const whole = "call spi_template once and answer from that read; its counts are complete";
+    for (const scope of ["program", "legal", "template", "environment"]) {
+      const instructions = prepare(scope, offered);
+      expect(instructions).toContain("For the template rollout's progress, call rollout_status");
+      expect(instructions.includes(whole)).toBe(scope === "template");
+    }
   });
 });
 

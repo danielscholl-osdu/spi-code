@@ -40,7 +40,6 @@ interface TemplateProjectionFork {
 interface TemplateProjection {
   forks: TemplateProjectionFork[];
   status?: ReturnType<typeof rolloutProjection>["status"];
-  progress?: ReturnType<typeof rolloutProjection>["progress"];
   head?: ReturnType<typeof rolloutProjection>["head"];
   target?: ReturnType<typeof rolloutProjection>["target"];
   nextSync?: {

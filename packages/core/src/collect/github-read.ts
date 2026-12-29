@@ -19,7 +19,7 @@ import type { GithubLists } from "../facts.js";
 import type { ReadCompleteness, ReadRecord } from "../evidence/index.js";
 import { failureOf, ForgeError, type Gh, type GqlError } from "../forge.js";
 import { errorText, pool } from "../util.js";
-import { checksEnded, parsePastPrs, parsePr, type RawPr, type RawRepo } from "./github-parse.js";
+import { parsePastPrs, parsePr, type RawPr, type RawRepo } from "./github-parse.js";
 
 const PULL_FIELDS = `
   number title url createdAt updatedAt isDraft headRefName baseRefName headRefOid mergeStateStatus reviewDecision
@@ -100,29 +100,6 @@ fragment Stack on Repository {
 function repoField(alias: string, repo: string, spread: string): string {
   const [owner = "", name = ""] = repo.split("/");
   return `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${spread} }`;
-}
-
-export async function readMergePull(gh: Gh, repo: string, number: number, now: Date) {
-  const field = repoField("fork", repo, `
-    nameWithOwner
-    main: ref(qualifiedName: "refs/heads/main") { target { oid } }
-    pullRequest(number: ${number}) { ${PULL_FIELDS} }
-  `);
-  const { data, errors } = await gh.graphql<{
-    fork?: {
-      nameWithOwner?: string;
-      main?: { target?: { oid?: string } | null } | null;
-      pullRequest?: Parameters<typeof parsePr>[1] | null;
-    } | null;
-  }>(`query { ${field} }`, 1, { resend: false });
-  const fork = data.fork;
-  if (errors.length || fork?.nameWithOwner?.toLowerCase() !== repo.toLowerCase() ||
-    fork.pullRequest?.number !== number) return;
-  const read: ReadRecord = {
-    source: "github", object: `${repo}#${number}`, observedAt: now.toISOString(),
-    completeness: { kind: "complete" },
-  };
-  return { pr: parsePr(repo, fork.pullRequest), prRead: read, forkHead: fork.main?.target?.oid };
 }
 
 export function rolloutForkQuery(repo: string): string {
@@ -211,7 +188,6 @@ export async function readRolloutFork(gh: Gh, repo: string, now: Date) {
       openPrs,
       ...(openPrs > rawPrs.length ? { prsUnread: true as const } : {}),
     },
-    checks: Object.fromEntries(rawPrs.map((pr) => [pr.number, checksEnded(pr)])),
     pullRequests: {
       read: openRead,
       data: { rows: prs, total: openPrs },

@@ -2,23 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
-import {
-  CardDecisionResultSchema,
-  CardDecisionSchema,
-  CardSchema,
-  PhaseActionSchema,
-  PhaseDecisionSchema,
-  PhaseHoldSchema,
-  PhaseLookupSchema,
-  PhaseOperatorSchema,
-  PhaseReadResultSchema,
-  PhaseReplySchema,
-} from "./cards.js";
-import { PhaseRowsSchema, ThreadRolloutsSchema } from "./rollout-board.js";
-import { RolloutProgressSchema } from "./watch/briefing.js";
+import { CardDecisionResultSchema, CardDecisionSchema, CardSchema } from "./cards.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
 
-export * from "./rollout-board.js";
 export * from "./thread-place.js";
 export * from "./thread-steps.js";
 
@@ -81,21 +67,16 @@ const identity = {
 };
 const definition = z.strictObject({
   ...identity,
-  /** The template commit whose rollout this thread follows: one thread per commit. */
+  /** A template commit, on threads of earlier versions that followed its rollout. */
   rollout: sha.optional(),
   landsIn: landing.optional(),
   request: threadRequest.optional(),
   pushedHead: sha.optional(),
 });
-/** What the host tells desktop main to notify, sent once after its line is in the thread. */
+/** What the host tells desktop main to notify about the Rollout page. */
 export const RolloutNoticeSchema = z.strictObject({
   type: z.literal("rollout-notice"),
   id,
-  /** Absent for a notice of the Rollout page. */
-  threadId: z
-    .string()
-    .regex(/^[A-Za-z0-9-]{1,128}$/u)
-    .optional(),
   title: id,
   body: id,
   /** Shown with the page in front too, for what the page has no place to say. */
@@ -230,9 +211,10 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
   z.strictObject({ ...event, type: z.literal("card.state"), card: CardSchema }),
   z.strictObject({
     ...event,
+    /** Only in journals of earlier versions. */
     type: z.literal("phase.changed"),
     phaseId: id,
-    action: PhaseActionSchema,
+    action: id,
     by: id,
   }),
   z.strictObject({
@@ -438,27 +420,9 @@ function envelope<
   });
 }
 
-/** A template commit whose rollout the sweep proved, newest first, kept whatever later reads find. */
-const rolloutCommit = z.strictObject({
-  sha,
-  label: z.string(),
-  /** When a sweep last proved its progress. */
-  provedAt: z.iso.datetime(),
-  progress: RolloutProgressSchema,
-});
-
 export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("threads.list", "request", z.strictObject({})),
-  envelope(
-    "threads.result",
-    "response",
-    z.strictObject({
-      threads: z.array(summary),
-      rollouts: z.array(rolloutCommit).optional(),
-      phases: z.literal(true).optional(),
-      phaseRows: PhaseRowsSchema.optional(),
-    }),
-  ),
+  envelope("threads.result", "response", z.strictObject({ threads: z.array(summary) })),
   envelope("threads.active-count", "request", z.strictObject({})),
   envelope(
     "threads.active-count.result",
@@ -474,19 +438,6 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     "thread.started",
     "response",
     threadId.extend({ landsIn: landing, thread: summary, notice: id.optional() }).strict(),
-  ),
-  envelope("thread.rollout", "request", z.strictObject({ sha })),
-  envelope("thread.rollout.result", "response", threadId.extend({ thread: summary }).strict()),
-  /** Every proved rollout commit whose sha starts with the prefix, however old. */
-  envelope(
-    "thread.rollout.search",
-    "request",
-    z.strictObject({ prefix: z.string().regex(/^[0-9a-f]{4,64}$/u) }),
-  ),
-  envelope(
-    "thread.rollout.search.result",
-    "response",
-    z.strictObject({ rollouts: z.array(rolloutCommit) }),
   ),
   envelope("thread.land", "request", threadId.extend({ landsIn: landingRequest }).strict()),
   envelope("thread.landed", "response", threadId.extend({ landsIn: landing }).strict()),
@@ -522,21 +473,6 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope("thread.sent", "response", threadId.extend({ outcome }).strict()),
   envelope("thread.card.decide", "request", CardDecisionSchema),
   envelope("thread.card.decided", "response", CardDecisionResultSchema),
-  envelope("thread.phase.deliver", "request", threadId.strict()),
-  envelope("thread.phase.merge", "request", threadId.strict()),
-  envelope("thread.phase.decide", "request", PhaseDecisionSchema),
-  envelope("thread.phase.decline", "request", PhaseOperatorSchema),
-  envelope("thread.phase.pause", "request", PhaseOperatorSchema),
-  envelope("thread.phase.resume", "request", PhaseOperatorSchema),
-  envelope("thread.phase.hold", "request", PhaseHoldSchema),
-  envelope("thread.phase.keep-waiting", "request", PhaseHoldSchema),
-  envelope("thread.phase.read-again", "request", PhaseHoldSchema),
-  envelope("thread.phase.finish-first", "request", PhaseHoldSchema),
-  envelope("thread.phase.end", "request", PhaseOperatorSchema),
-  envelope("thread.phase.supersede", "request", PhaseOperatorSchema),
-  envelope("thread.phase.read", "request", PhaseLookupSchema),
-  envelope("thread.phase.read-result", "response", PhaseReadResultSchema),
-  envelope("thread.phase.changed", "response", PhaseReplySchema),
   envelope(
     "thread.approval",
     "request",
@@ -618,7 +554,6 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     "event",
     threadId.extend({ events: z.array(ThreadEventSchema) }).strict(),
   ),
-  envelope("thread.rollouts", "event", ThreadRolloutsSchema),
 ]);
 
 export const ModelCatalogSchema = z.strictObject({

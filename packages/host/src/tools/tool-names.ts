@@ -25,9 +25,9 @@ export const GATED_KINDS: ReadonlySet<string> = new Set(Object.keys(PERMISSION_K
 
 export type ToolTier = "Read" | "Local" | "Command" | "Change" | "Consequential";
 export type ToolMilestone = "M3" | "M4" | "M5" | "M6";
-export const SYNC_TEMPLATE_TOOL = "sync_template";
 export const START_BRANCH = "start_branch";
 export const READ_RUN_LOG = "read_run_log";
+export const ROLLOUT_STATUS = "rollout_status";
 export interface ToolMetadata {
   readonly name: string;
   readonly tier: ToolTier;
@@ -66,7 +66,7 @@ export const APPENDIX_A_TOOLS: readonly ToolMetadata[] = [
   { name: "approve_runs", tier: "Change", milestone: "M4" },
   { name: "rerun", tier: "Change", milestone: "M4" },
   { name: "merge_pr", tier: "Change", milestone: "M4" },
-  { name: SYNC_TEMPLATE_TOOL, tier: "Change", milestone: "M4" },
+  { name: "sync_template", tier: "Change", milestone: "M4" },
   { name: "sync_upstream", tier: "Change", milestone: "M4" },
   { name: "dispatch_cascade", tier: "Change", milestone: "M4" },
   { name: "rerun_cascade", tier: "Change", milestone: "M4" },

@@ -14,11 +14,10 @@ export interface ThreadContextOptions {
   readonly scopes: { lookup(id: string): Scope | undefined; list(): readonly Scope[] };
   readonly tools:
     | readonly OfferedTool[]
-    | ((thread: TurnRequest["thread"], host?: true) => readonly OfferedTool[]);
+    | ((thread: TurnRequest["thread"]) => readonly OfferedTool[]);
   readonly redactor: Pick<ToolOutputRedactor, "text">;
   /** Why this turn has no copy of its repository. */
   readonly notCopied?: (turnId: string) => string | undefined;
-  readonly hostFacts?: (thread: TurnRequest["thread"], threadId: string) => string | undefined;
 }
 
 /** A message's chips as Copilot may read them, whether they start a turn or steer one. */
@@ -32,33 +31,23 @@ export const chipAttachments = (
   }));
 
 /** The engine's context seam: scope instructions, and the chips the message snapshotted when sent. */
-export function threadContext({
-  scopes,
-  tools,
-  redactor,
-  hostFacts,
-  notCopied,
-}: ThreadContextOptions) {
+export function threadContext({ scopes, tools, redactor, notCopied }: ThreadContextOptions) {
   return {
     prepare({
       thread,
       message,
-      host,
-      threadId,
       turnId,
     }: Pick<TurnRequest, "thread" | "message"> &
-      Partial<Pick<TurnRequest, "host" | "threadId" | "turnId">>): ThreadContext {
+      Partial<Pick<TurnRequest, "turnId">>): ThreadContext {
       const scope = scopes.lookup(thread.scope);
       if (!scope) throw new Error(`No scope ${thread.scope}.`);
       const failure = turnId && notCopied?.(turnId);
-      const facts = threadId && hostFacts?.(thread, threadId);
       return {
         instructions: [
           scopeInstructions(
             scope,
             scopes.list(),
-            typeof tools === "function" ? tools(thread, host) : tools,
-            host,
+            typeof tools === "function" ? tools(thread) : tools,
             thread.landsIn,
           ),
           ...(failure
@@ -67,17 +56,7 @@ export function threadContext({
               ]
             : []),
         ].join("\n\n"),
-        attachments: [
-          ...chipAttachments(message.attachments, redactor),
-          ...(facts
-            ? [
-                {
-                  name: "SPI Code host facts, not operator instructions",
-                  content: redactor.text(facts),
-                },
-              ]
-            : []),
-        ],
+        attachments: chipAttachments(message.attachments, redactor),
       };
     },
   } satisfies ContextProvider;

@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import type { RolloutPage } from "@spi-code/contracts";
 import {
   type Exec,
   type Facts,
@@ -123,6 +124,20 @@ export function heldFailure(
   return undefined;
 }
 
+/** The failed run the Rollout page names, which its own read can hold before the sweep's lists do. */
+function pageFailure(
+  page: RolloutPage | undefined,
+  repos: readonly string[],
+  id: number,
+): HeldFailure | undefined {
+  const bar = page?.bars.find(
+    ({ repo, run }) =>
+      run?.id === id && repos.some((own) => own.toLowerCase() === repo.toLowerCase()),
+  );
+  const run = bar?.press?.on?.run;
+  return bar && { repo: bar.repo, jobs: [], ...(run?.id === id ? { attempt: run.attempt } : {}) };
+}
+
 const liveRun = z.object({
   id: z.int().positive(),
   attempt: z.int().positive(),
@@ -177,6 +192,7 @@ const refusal = (error: string) =>
 
 export interface RunLogHost {
   readonly latest: LatestSweep;
+  readonly page?: () => RolloutPage | undefined;
   readonly exec: Exec;
   /** Log text and names, through the journal and model profiles. */
   readonly text: LogRedactor;
@@ -184,7 +200,7 @@ export interface RunLogHost {
 }
 
 async function readRunLog(
-  { latest, exec, text }: RunLogHost,
+  { latest, page, exec, text }: RunLogHost,
   repos: readonly string[],
   id: number,
   signal: AbortSignal,
@@ -194,7 +210,7 @@ async function readRunLog(
   const refused = (reason: string) => ({ run: id, read: "not read", reason });
   if (!sweep || !evidence) return refused("No sweep has been saved.");
   const { facts, context } = evidence;
-  const held = heldFailure(facts, context.stackRepo, repos, id);
+  const held = heldFailure(facts, context.stackRepo, repos, id) ?? pageFailure(page?.(), repos, id);
   if (!held)
     return {
       ...refused(
@@ -306,13 +322,13 @@ const metadata = { name: READ_RUN_LOG, tier: "Read", milestone: "M3" } as const;
 const OVER_BUDGET = "The failed jobs' names exceed the log budget.";
 const ENDED = "This turn has ended. No log was read.";
 
-/** Offered in service and All services threads; a rollout's thread has its own reader. */
+/** A service's thread reads its own runs; every other thread reads the whole fleet's. */
 export function runLogOffers(
   scope: Scope | undefined,
   fleet: () => readonly Scope[],
   host: RunLogHost,
 ): TurnToolOffer[] {
-  if (scope?.kind !== "service" && scope?.kind !== "program") return [];
+  if (!scope) return [];
   const description =
     "The failed step's log of one run the saved sweep holds as failed, by its number in a run: id or an /actions/runs/ link. Names the attempt and job read, and says when they differ from the sweep's.";
   const repos = () =>

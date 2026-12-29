@@ -146,7 +146,7 @@ Upstream reads "0 behind" or its count; Main reads "✓ Passing" or a red "✕ F
 
 ## The sidebar
 
-At the top sit Today and Upstream, with a template rollout's row under Today while there is one: [Rollout](spi-code-rollout.md) with its count done, or the rollout's thread while the sweep carries no such page ([rollout phases](spi-code-rollout-phases.md)). A thin rule follows, then one list of services, then Other threads, then the Settled list. Today and Upstream are never pins.
+At the top sit Today and Upstream, with a template rollout's row under Today while there is one: [Rollout](spi-code-rollout.md) with its count done. A thin rule follows, then one list of services, then Other threads, then the Settled list. Today and Upstream are never pins.
 
 ### Marks
 

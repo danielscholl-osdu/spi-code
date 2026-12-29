@@ -7,7 +7,7 @@ import { threadStore } from "./store.js";
 
 const SHOWN_MS = 6000;
 
-/** Why a press in the sidebar, or on a rollout's link, was refused; Undo after settling is in the sidebar. */
+/** Why a press in the sidebar was refused; Undo after settling is in the sidebar. */
 export function SettleToast() {
   const refused = useStore(threadStore, (state) => state.refused);
   useEffect(() => {

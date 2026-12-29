@@ -8,7 +8,6 @@ import {
   PROTOCOL_VERSION,
   parseMessage,
   ReasoningEffortSchema,
-  type ThreadRollouts,
   type ThreadWireEvent,
 } from "@spi-code/contracts";
 import { createStore } from "zustand/vanilla";
@@ -17,7 +16,6 @@ import { NOT_RUN, type PendingSend } from "./entries.js";
 import { LANDS_IN_LABELS, type LandsInChoice, landsInChoices } from "./lands-in.js";
 import { AUTO, type ModelPrefs, readModelPrefs } from "./model-prefs.js";
 import { startChoice } from "./models.js";
-import { type PhaseState, phaseActions } from "./phases.js";
 import type { ModelChoice } from "./types.js";
 
 type Request = Extract<Message, { kind: "request" }>;
@@ -26,9 +24,6 @@ export type ThreadSummary = Extract<
   { type: "threads.result" }
 >["payload"]["threads"][number];
 export type ChipResult = Extract<Message, { type: "thread.chip.result" }>["payload"];
-export type RolloutCommit = NonNullable<
-  Extract<Message, { type: "threads.result" }>["payload"]["rollouts"]
->[number];
 /** A card decision this window sent: on its way, or refused with the host's reason. */
 export type CardDecisionState =
   | { state: "deciding"; request: string }
@@ -92,7 +87,6 @@ type ThreadsState = {
   threads: readonly ThreadSummary[] | null;
   /** Each subscribed thread's journal so far; a hello resubscribes every key. */
   events: Readonly<Record<string, readonly ThreadWireEvent[]>>;
-  rollouts: Readonly<Record<string, ThreadRollouts>>;
   failures: Readonly<Record<string, string>>;
   /** Messages sent from this window whose turn has not ended. */
   pending: Readonly<Record<string, PendingSend>>;
@@ -110,10 +104,6 @@ type ThreadsState = {
   listed: readonly ThreadSummary[] | null;
   /** Threads the host started for this window that its list does not hold yet. */
   started: Readonly<Record<string, ThreadSummary>>;
-  /** Template commits whose rollout a sweep proved, newest first; kept when a list leaves them out. */
-  rolloutCommits: readonly RolloutCommit[];
-  /** The host's answer to the last rollout search. */
-  foundRollouts: readonly RolloutCommit[];
   catalog: ModelCatalogResult | null;
   /** Why the last read of Copilot's models failed; the catalog read before it stays. */
   catalogFailure: string | null;
@@ -122,7 +112,7 @@ type ThreadsState = {
   /** The row or popover open now, which ⌘N carries. */
   target: AskTarget | null;
   undo: { id: string; title: string } | null;
-  /** Why the last press in the sidebar, or on a control that opens a rollout, was refused. */
+  /** Why the last press in the sidebar was refused. */
   refused: { reason: string } | null;
   /** Card decisions sent from this window, by thread and card, until the host answers or refuses. */
   cardDecisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
@@ -130,15 +120,6 @@ type ThreadsState = {
   landing: Readonly<Record<string, { target: LandsInChoice } | { reason: string }>>;
   /** A branch being discarded, or why it was not. */
   discarding: Readonly<Record<string, { state: "discarding" } | { state: "kept"; reason: string }>>;
-  phases: PhaseState["phases"];
-  phaseCards: PhaseState["phaseCards"];
-  phaseAsks: PhaseState["phaseAsks"];
-  readPhase: PhaseState["readPhase"];
-  decidePhase: PhaseState["decidePhase"];
-  takePhaseWay: PhaseState["takePhaseWay"];
-  phaseRows?: PhaseState["phaseRows"];
-  phaseSteps: PhaseState["phaseSteps"];
-  stepPhase: PhaseState["stepPhase"];
   setTarget(target: AskTarget | null): void;
   startDraft(
     scope: string,
@@ -191,10 +172,6 @@ type ThreadsState = {
   /** Stop pressed while the host starts the draft's thread: its turn is stopped once it begins. */
   stopDraft(): void;
   open(threadId: string, entered?: boolean): void;
-  /** Opens the one thread that follows a template commit's rollout, which the host starts the first time. */
-  openRollout(sha: string, onOpened: (threadId: string) => void): void;
-  /** Asks the host for every proved rollout commit starting with the prefix, past the newest twenty. */
-  searchRollouts(prefix: string): void;
   /** A refusal reads at the window's bottom left; `inThread` puts it in the thread instead. */
   settle(
     thread: ThreadSummary,
@@ -313,38 +290,9 @@ const REDONE_AT_HELLO = new Set<Request["type"]>([
   "threads.list",
   "thread.subscribe",
   "thread.chip",
-  "thread.phase.read",
-]);
-/** Phase decisions a lost port drops: each is made again on the card the next read draws. */
-const NEVER_REPLAYED = new Set<Request["type"]>([
-  "thread.phase.decide",
-  "thread.phase.decline",
-  "thread.phase.deliver",
-  "thread.phase.merge",
-  "thread.phase.pause",
-  "thread.phase.resume",
-  "thread.phase.hold",
-  "thread.phase.keep-waiting",
-  "thread.phase.read-again",
-  "thread.phase.finish-first",
-  "thread.phase.end",
-  "thread.phase.supersede",
 ]);
 /** The thread.start refusal that means the chip's preview is no longer what Copilot would get. */
 const STALE_PREVIEW = "stale_preview";
-
-/** Each commit's newest proof from both lists, newest first: a partial list never drops one. */
-function withProofs(
-  held: readonly RolloutCommit[],
-  listed: readonly RolloutCommit[],
-): RolloutCommit[] {
-  const by = new Map(held.map((commit) => [commit.sha, commit]));
-  for (const commit of listed) {
-    const known = by.get(commit.sha);
-    if (!known || known.provedAt <= commit.provedAt) by.set(commit.sha, commit);
-  }
-  return [...by.values()].sort((a, b) => b.provedAt.localeCompare(a.provedAt));
-}
 
 export function createThreadStore(post: (message: Message) => void = postToHost) {
   /** Requests made before the host port arrived, posted after the next hello; a start keeps its draft's serial. */
@@ -365,7 +313,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       post(message);
     } catch {
       waiting.delete(message.id);
-      if (NEVER_REPLAYED.has(message.type as Request["type"])) return;
       held.push({
         message,
         ...(then ? { then } : {}),
@@ -481,7 +428,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       else if (prompt) set(({ unsent }) => ({ unsent: withWords(unsent, threadId, [prompt]) }));
     };
     const forget = (threadId: string) => {
-      phase.forget(threadId);
       lost.delete(threadId);
       for (const [id, { message }] of waiting)
         if (message.type === "thread.send" && message.payload.threadId === threadId)
@@ -489,7 +435,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       set((state) => ({
         deleted: { ...state.deleted, [threadId]: true },
         events: without(state.events, threadId),
-        rollouts: without(state.rollouts, threadId),
         failures: without(state.failures, threadId),
         choices: without(state.choices, threadId),
         pending: without(state.pending, threadId),
@@ -501,8 +446,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         cardDecisions: without(state.cardDecisions, threadId),
         landing: without(state.landing, threadId),
         discarding: without(state.discarding, threadId),
-        phases: without(state.phases, threadId),
-        phaseCards: without(state.phaseCards, threadId),
         undo: state.undo?.id === threadId ? null : state.undo,
       }));
       setListed(get().listed);
@@ -677,11 +620,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       if (next?.chip?.state === "packing" && next.subject) pack(next.subject.id);
     };
 
-    const phase = phaseActions(get, set, request);
     return {
       threads: null,
       events: {},
-      rollouts: {},
       failures: {},
       pending: {},
       unsent: {},
@@ -691,8 +632,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       deleted: {},
       listed: null,
       started: {},
-      rolloutCommits: [],
-      foundRollouts: [],
       catalog: null,
       catalogFailure: null,
       choices: {},
@@ -703,11 +642,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       cardDecisions: {},
       landing: {},
       discarding: {},
-      phases: {},
-      phaseCards: {},
-      phaseAsks: {},
-      phaseSteps: {},
-      ...phase.actions,
       setTarget: (target) => set({ target }),
       startDraft(scope, target, from, text, landsIn) {
         const { draft: before } = get();
@@ -1061,28 +995,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         set(({ events }) => ({ events: { ...events, [threadId]: [] } }));
         subscribe(threadId);
       },
-      openRollout(sha, onOpened) {
-        request("thread.rollout", { sha }, (reply) => {
-          if (reply.type !== "thread.rollout.result") {
-            const reason = failed(reply) ?? "The host gave no result.";
-            set({ refused: { reason: refusal("opened", `Rollout ${sha.slice(0, 7)}`, reason) } });
-            return;
-          }
-          const { threadId, thread } = reply.payload;
-          set(({ started, listed }) => ({
-            started: { ...started, [threadId]: thread },
-            listed: listed?.map((known) => (known.id === threadId ? thread : known)) ?? null,
-          }));
-          showThreads();
-          onOpened(threadId);
-        });
-      },
-      searchRollouts(prefix) {
-        request("thread.rollout.search", { prefix }, (reply) => {
-          if (reply.type === "thread.rollout.search.result")
-            set({ foundRollouts: reply.payload.rollouts });
-        });
-      },
       settle(thread, onSettled, { inThread } = {}) {
         request("thread.settle", { threadId: thread.id }, (reply) => {
           const reason = failed(reply);
@@ -1162,10 +1074,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
               lost.set(payload.threadId, [...(lost.get(payload.threadId) ?? []), entry]);
           }
           waiting.clear();
-          set({ rollouts: {} });
           keepDecisions(new Set(queued.map(({ message }) => message.id)));
           lose(null, replayed);
-          phase.hello();
           list();
           for (const threadId of new Set([...Object.keys(get().events), ...lost.keys()]))
             subscribe(threadId);
@@ -1182,7 +1092,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           waiting.clear();
           for (const { then } of unsent) then?.(reply);
           keepDecisions(new Set(held.map(({ message }) => message.id)));
-          phase.unavailable();
           lose(reply.payload.message);
           return;
         }
@@ -1192,18 +1101,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           then(reply);
         }
         if (reply.type === "threads.result") {
-          const { rollouts } = reply.payload;
-          phase.listed(reply.payload.phases === true, reply.payload.phaseRows);
-          if (rollouts)
-            set(({ rolloutCommits }) => ({ rolloutCommits: withProofs(rolloutCommits, rollouts) }));
           setListed(reply.payload.threads);
         } else if (reply.type === "models.result") set({ catalog: reply.payload });
-        else if (reply.type === "thread.rollouts") {
-          const { threadId } = reply.payload;
-          if (get().deleted[threadId]) return;
-          set(({ rollouts }) => ({ rollouts: { ...rollouts, [threadId]: reply.payload } }));
-          phase.swept(threadId);
-        } else if (reply.type === "thread.events") {
+        else if (reply.type === "thread.events") {
           const { threadId, events } = reply.payload;
           if (get().deleted[threadId]) return;
           if (events.some(({ type }) => type === "thread.deleted")) {
@@ -1245,7 +1145,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           }));
           if (answered) showThreads();
           if (fresh.some(({ type }) => STATUS_EVENTS.has(type))) list();
-          phase.events(threadId, fresh);
         }
       },
     };

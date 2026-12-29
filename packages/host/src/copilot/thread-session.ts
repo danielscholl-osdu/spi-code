@@ -97,7 +97,6 @@ export function isSandboxProofBlocked(
 }
 
 export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemMessage"> & {
-  readonly transient?: true;
   /** Whether this thread has a turn under way, from before it opens or sends until it ends. */
   readonly running?: () => boolean;
   readonly reasoningEffort?: NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"];
@@ -326,26 +325,9 @@ export async function openSandboxedThread(
   };
   const { resumeId } = options;
   const create = () => client.createSession(config);
-  const createTransient = async () => {
-    let opening: ReturnType<typeof create> | undefined;
-    try {
-      return await openWithin("session creation", () => (opening = create()), runtimeSignal);
-    } catch (error) {
-      void opening?.then(
-        (late) =>
-          sandboxRpc(() => late.disconnect(), 700).catch(() => {
-            console.error("Could not disconnect the late rollout report session.");
-          }),
-        () => {},
-      );
-      throw error;
-    }
-  };
   const session =
     resumeId === undefined
-      ? await (options.transient
-          ? createTransient()
-          : openWithin("session creation", create, runtimeSignal))
+      ? await openWithin("session creation", create, runtimeSignal)
       : await openWithin(
           "session resume",
           () => client.resumeSession(resumeId, { ...config, continuePendingWork: false }),
@@ -1068,7 +1050,6 @@ export async function openSandboxedThread(
       await session.send({ prompt, mode: "immediate" });
     },
     release() {
-      if (options.transient) return disconnect();
       if (!release) {
         stop();
         release = session.disconnect().finally(cleanSetup);

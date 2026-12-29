@@ -46,7 +46,7 @@ Before the first snapshot, Today shows the first sweep's sources live from `swee
 
 ## Threads
 
-What a thread is, its scopes, Lands in, how it starts, what Copilot is told and what it may do are in [threads](spi-code-threads.md). The words a thread's state uses are in [Today](spi-code-today.md#thread-states). A template rollout's thread is in [rollout phases](spi-code-rollout-phases.md).
+What a thread is, its scopes, Lands in, how it starts, what Copilot is told and what it may do are in [threads](spi-code-threads.md). The words a thread's state uses are in [Today](spi-code-today.md#thread-states).
 
 | ID | Requirement |
 |---|---|
@@ -91,23 +91,22 @@ A thread offers only what fits its scope and turn:
 | Tools | Tier | Offered in |
 |---|---|---|
 | `spi_brief`, `spi_line`, `spi_template`, `spi_stack`, `spi_release_notes`, `spi_security`, `spi_inspect`, `spi_evidence`, `spi_guide` | Read | Every thread |
-| `read_run_log` | Read | Service and All services threads |
+| `rollout_status`, `read_run_log` | Read | Every thread |
 | `start_branch` | Local | A service, Template or Environment thread while it is Asking |
 | `view`, `glob`, `grep`; `create`, `edit`, `apply_patch` | Local, Copilot's built-ins | Once the sandbox is proven: the first three with a clone, the rest with a worktree |
-| `sync_template`, `merge_pr` | Change | None: the [Rollout page](spi-code-rollout.md) is the only sender, and the host turns both off |
-| `rollout_status`, `read_run_log`, `start_delivery`, `start_merge`, `pause_rollout` | Read and Change | None: rollout phases no longer run |
+| `sync_template`, `merge_pr` | Change | None: the [Rollout page](spi-code-rollout.md) is the only sender |
 
 | ID | Requirement |
 |---|---|
 | AU-01 | Each tool validates its arguments with zod, then runs its tier check in its handler before any outside call. An error or unreadable answer in the check refuses the call. A non-Read tier refuses by default. |
 | AU-02 | A Read runs at once. A Local runs inside a code thread's worktree only. A command or a GitHub or GitLab write is never Local. |
-| AU-03 | A Change runs only after the operator approves its card, and one card is one call. A rollout phase card is the one exception: it covers one template commit and exactly the forks or pull requests it names ([rollout phases](spi-code-rollout-phases.md#the-cards)). |
-| AU-04 | A Consequential tool runs only after the operator types the target's name into an empty field, and its card is never batched. A rollout's Start merging card is confirmed by typing `merge <n>`, the count it names. |
+| AU-03 | A Change runs only after the operator approves its card, and one card is one call. |
+| AU-04 | A Consequential tool runs only after the operator types the target's name into an empty field, and its card is never batched. |
 | AU-05 | Neither Copilot nor any automation can approve a card. A button raises a card and never writes. The changes bar's commit, push and request are the exception: pressing them is the decision. |
 | AU-06 | On approval the host re-reads every binding field and runs only if all still hold. Otherwise the card moves to binding failed and names the field. A card waiting for lane room re-reads when room frees. |
-| AU-07 | Every merge is sent with `--match-head-commit`. The Rollout page's presses and Auto send without a card, by [their own rules](spi-code-rollout.md); `SPI_CODE_ROLLOUT=0` or `SPI_CODE_SYNC_TEMPLATE=0` makes that page read only. `merge_pr` merges template pull requests only. |
+| AU-07 | Every merge is sent with `--match-head-commit`. The Rollout page's presses and Auto send without a card, by [their own rules](spi-code-rollout.md); `SPI_CODE_ROLLOUT=0` or `SPI_CODE_SYNC_TEMPLATE=0` makes that page read only. |
 | AU-09 | Each card has one id and one state: pending, approved, waiting, executing, applied, not applied, unknown, binding failed, declined or invalidated. A card that waits 2 hours for lane room, or whose thread is deleted, is invalidated. A pending card is an Interrupt and counts once, with its waiting thread and the P0 it owns not counted again; the count falls when an item is resolved, not when it is acknowledged. The macOS dock badge, the Windows tray tooltip and "Today is ready" read the Today count instead, from the one `todayMembers` in `@spi-code/contracts`. The badge reads "9+" past nine and clears at zero; the tray icon never shows a number. With no Today lines the badge clears and the tooltip reads "Today not read", never "All fresh". |
-| AU-10 | A card is decided only in the composer strip of the thread that raised it, or on that thread's rollout board. A rollout's phase cards are decided only in the rollout thread's strip. Every other surface that shows a card shows its state and links to its thread, with no Approve or Decline of its own. |
+| AU-10 | A card is decided only in the composer strip of the thread that raised it. Every other surface that shows a card shows its state and links to its thread, with no Approve or Decline of its own. |
 | AU-11 | No tool exists for anything in Appendix A's Not offered row. The registry test checks the list. |
 | AU-12 | No child process inherits `SPI_SKIP_GUARD` or any other guard-bypass variable. |
 
@@ -132,10 +131,10 @@ How Evidence reads on screen is in [the window](spi-code-window.md#evidence). Re
 |---|---|
 | RN-01 | Before any outside write the host records an intent: the tool, its exact arguments, the bindings it checked and the facts that will identify the result. The intent closes with the result. |
 | RN-02 | If the app stops between intent and result, the card reopens as unknown. A retry is offered only after the tool's lookup proves the write not applied, and only as a new card. |
-| RN-04 | A write to several targets keeps a ledger with one outcome per target and never re-sends a target that is applied or unknown. A target whose last write is unknown is held out of new sends and named, across ended rollouts and deleted threads. |
+| RN-04 | A write to several targets keeps a ledger with one outcome per target and never re-sends a target that is applied or unknown. A target whose last write is unknown is held out of new sends and named. |
 | RN-06 | A Copilot tool call in flight at a restart is marked cancelled, and Copilot is told so on the next turn. |
 | RN-08 | A dispatch lookup matches only runs started by the operator's own account after the intent. |
-| RN-09 | Every template write (`sync_template`, `merge_pr` and a rollout phase's sends) passes one lane admission in the host. Under one lock the bounded binding reads finish, then the capacity check and the intent's commit happen together, and the lock is released before the send. A sync dispatch always borrows the lane; a merge borrows unless it is proved not to, and unread counts as borrowing. A charge stays until a committed sweep accounts for that run, and is released early only when the write is proved not applied. |
+| RN-09 | Every template write goes from the [Rollout page](spi-code-rollout.md)'s sender. It checks the press again on fresh reads before it reads the sign-in, and once more in the same turn that records the send and starts `gh`, so nothing that waits comes between the last check and the send. |
 
 ## Code threads
 
@@ -193,7 +192,7 @@ The host tells the window its state in the messages of `packages/contracts/src/w
 | NF-01 | Security. Copilot's built-in tools run only inside the SDK's sandbox (CT-07 to CT-10), each edit with Supervised on behind its approval, with no sign-in inside it. Copilot never gets a URL fetch, memory, subagent, command, commit, push or request tool. Where no sandbox is proven, a thread asks and reads only. |
 | NF-02 | Secrets. SPI Code stores no credential. Tokens stay in gh, glab and the OS keychain. |
 | NF-03 | Durability. No outside write is sent twice because of a crash. |
-| NF-04 | Store. `node:sqlite` in WAL with full sync holds threads and their journal, cards and intents, rollout phases and their targets and receipts, worktrees, the sweeper lease, seen baselines, the Rollout page's Auto switch and its sends not yet seen, and Facts snapshots. It keeps the latest snapshot per fleet and only the history acknowledging needs. A store read error never proves an empty record. |
+| NF-04 | Store. `node:sqlite` in WAL with full sync holds threads and their journal, cards and intents, worktrees, the sweeper lease, seen baselines, the Rollout page's Auto switch and its sends not yet seen, and Facts snapshots. It keeps the latest snapshot per fleet and only the history acknowledging needs. A store read error never proves an empty record. |
 | NF-05 | Platforms. macOS on Apple silicon and Windows x64, both built and smoke-tested in CI. |
 | NF-06 | API budget. One sweeper per fleet, held by a lease in the store. |
 | NF-07 | Appearance. Two palettes, Neutral by default and Warm, each light and dark, with every text role at WCAG AA in all four ([colour roles](spi-code-window.md#colour-roles)). A palette validator runs in CI. |
@@ -230,21 +229,18 @@ The registry reserves every name below at its tier and offers each to a session 
 | Tier | Tools | Binding re-read before running | Outcome lookup after an interruption |
 |---|---|---|---|
 | **Read** | `spi_brief`, `spi_watchstand`, `spi_incidents`, `spi_line`, `spi_stack`, `spi_template`, `spi_prs`, `spi_issues`, `spi_security`, `spi_radar`, `spi_release_notes`, `read_artifact`, `run_log`, `pr_diff`, `mr_diff`, `stack_status`, `stack_info`, `flux_state`, `pod_logs`, `k8s_get`, `az_show` | None. Built: `spi_brief`, `spi_line`, `spi_stack`, `spi_template`, `spi_security` and `spi_release_notes`, over the saved sweep | None; a read is repeated |
-| **Read (service and All services threads)** | `read_run_log`, which takes a run's number ([threads](spi-code-threads.md#a-failed-runs-log)) | The saved sweep holds the run as failed in the thread's scope | None; a read is repeated |
-| **Read / Change (rollout thread only)** | `rollout_status`, `read_run_log`, `start_delivery`, `start_merge`, `pause_rollout`; none takes arguments | The failed job is bound to the current stop. The start tools only ask for the card the host computes; the operator starts it. Pause only holds sends | The phase store records cards and pauses; a read is repeated |
+| **Read (every thread)** | `rollout_status`, which takes no argument, and `read_run_log`, which takes a run's number ([threads](spi-code-threads.md#a-failed-runs-log)) | None for `rollout_status`, which answers from the Rollout page. For `read_run_log`, the saved sweep holds the run as failed in a repository the thread may read, or the Rollout page shows it failed | None; a read is repeated |
 | **Local** | `read_file`, `search_files`, `edit_file`, `worktree_diff`, `commit` | Paths inside the sandbox's read or write paths; an edit waits for its row only with Supervised on. Copilot's built-ins stand in for the first three; diff and commit are the changes bar's | Applied if the branch head is the new commit |
 | **Command** | `run_command` | Not offered to Copilot. When built: the exact command and folder on its approval row in every mode, with the sandbox proven before the turn | None; a stopped command needs a new approval |
 | **Change** | `push_branch` | The changes bar's push, never offered to Copilot: remote at the expected commit, fast-forward, the `.github/` rule (CT-04), one thread on the branch | At the pushed commit is applied; at the expected commit is not applied; else unknown |
 | **Change** | `approve_runs`, `rerun` | Stubs. `approve_runs`: the run still waits and its PR's head matches. `rerun`: run id, attempt and conclusion, core's rerun eligibility, and no newer run of that workflow on main | `approve_runs` applied if the run left waiting after the intent; `rerun` applied if the attempt number rose |
-| **Change** | `merge_pr` | A template PR only, the same contract at offer and approval: authored by the template automation on the template-sync branch, head and base as bound, not a draft, approved at the bound head, every required check green at that head, merge state CLEAN, auto-merge off, no merge queue, core's held gates empty, and lane admission (RN-09). Sent with `--match-head-commit` | Merged by a merge commit whose parent is the bound head is applied, naming who merged it. Open at the bound head with no queue entry and auto-merge off is not applied. Anything else, or unread, is unknown. Never sent again |
-| **Change** | `sync_template` | One fork: osdu-spi main is the target commit, the workflow ref, no Sync Template run queued or running, not a mirror, and lane admission (RN-09) | The run URL from the dispatch is read back. Without one, a matching run by the operator's account after the intent is a candidate, and the card stays unknown until it is confirmed |
+| **Change** | `merge_pr` | Stub. A template PR only, the same contract at offer and approval: authored by the template automation on the template-sync branch, head and base as bound, not a draft, approved at the bound head, every required check green at that head, merge state CLEAN, auto-merge off, no merge queue, core's held gates empty, and room in the lane. Sent with `--match-head-commit` | Merged by a merge commit whose parent is the bound head is applied, naming who merged it. Open at the bound head with no queue entry and auto-merge off is not applied. Anything else, or unread, is unknown. Never sent again |
+| **Change** | `sync_template` | Stub. One fork: osdu-spi main is the target commit, the workflow ref, no Sync Template run queued or running, not a mirror, and room in the lane | The run URL from the dispatch is read back. Without one, a matching run by the operator's account after the intent is a candidate, and the card stays unknown until it is confirmed |
 | **Change** | `sync_upstream`, `dispatch_cascade`, `rerun_cascade`, `fleet_release`, `dispatch_env_refresh`, `dispatch_env_upgrade` | Stubs. No run of the same workflow queued or running, and the tracking issue open. The environment dispatches also need no lifecycle run, the declared version, and deployability fresh, complete and in agreement | The dispatch lookup above |
 | **Change** | `open_issue`, `open_pr`, `open_upstream_mr`, `comment`, `assign_coding_agent` | Stubs. The target repository or issue exists and is open | Applied if an item carrying the intent's marker exists, or the agent is an assignee |
-| **Consequential** | `sync_all_forks`, `roll_out`, `start_upstream`, `dispatch_env_reset` | Stubs. Per target: head and checks, `--match-head-commit` where it merges, core's pacing and ordering, and lane admission. A rollout runs as rollout phases instead of `roll_out` waves | Per target, in the run's ledger (RN-04) |
+| **Consequential** | `sync_all_forks`, `roll_out`, `start_upstream`, `dispatch_env_reset` | Stubs. Per target: head and checks, `--match-head-commit` where it merges, core's pacing and ordering, and room in the lane. The Rollout page runs a rollout, not `roll_out` | Per target, in the run's ledger (RN-04) |
 | **Consequential** | `stack_reconcile`, `maintenance_set`, `maintenance_clear`, `service_pin`, `service_reset` | Stubs. The cluster on the card, no lifecycle run in flight. Clearing maintenance needs the deployed ref at the declared stack version and `spi status` ready with maintenance as the only blocker, not deployable. A pin or reset needs the digest, the current pin owner and deployability fresh, complete and in agreement | Applied when `spi status`, the reconcile annotation or the live digest and pin owner show the new state |
 | **Not offered** | Copilot's built-in tools outside the sandbox, or a request to leave it; a sign-in for gh, glab, az or kubectl inside the sandbox; built-in URL fetch, memory and subagent tools; a command, commit, push or request tool for Copilot; merging a cascade PR; submitting a review approval; squash-merging release or upstream branches; force push; repository secrets; reading Kubernetes Secrets; `spi info --show-secrets`; `stack_reconcile --suspend`; any guard bypass | | |
-
-A rollout phase's sends are Sync Template dispatches bound as `sync_template` above, and its merges are bound as `merge_pr`, under the same lane admission. Neither is a wave of `sync_all_forks` or `roll_out`.
 
 ### Appendix B: tools Setup installs
 

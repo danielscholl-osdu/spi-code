@@ -126,64 +126,6 @@ async function runs(gh: Gh, path: string, window?: number, strictMain = false, j
   };
 }
 
-type RunList = Pick<Awaited<ReturnType<typeof runs>>, "data" | "history">;
-
-export interface RolloutForkRuns {
-  sync?: RunList;
-  main?: RunList;
-  scheduled?: RunList;
-  failures: string[];
-}
-
-/** The three run lists a rollout scope needs; one failed list does not hide the others. */
-export async function readRolloutForkRuns(
-  gh: Gh,
-  repo: string,
-  scheduledAt?: string,
-): Promise<RolloutForkRuns> {
-  const base = `repos/${repo}/actions/workflows`;
-  const read = async (
-    name: keyof Omit<RolloutForkRuns, "failures">,
-    path: string,
-    limit: number,
-  ): Promise<
-    { name: typeof name; list: RunList } |
-    { name: typeof name; failure: string }
-  > => {
-    try {
-      const result = await runs(gh, path, limit);
-      if (result.completeness.kind === "cut") throw new Error(result.completeness.reason);
-      return { name, list: { data: result.data, history: result.history } };
-    } catch (error) {
-      return { name, failure: errorText(error) };
-    }
-  };
-  const requests = [
-    read("sync", `${base}/sync.yml/runs?per_page=10`, 10),
-    read(
-      "main",
-      `${base}/validate.yml/runs?branch=main&event=push&per_page=5`,
-      5,
-    ),
-    ...(scheduledAt === undefined
-      ? []
-      : [
-          read(
-            "scheduled",
-            `${base}/${SYNC_TEMPLATE_WORKFLOW}/runs?event=schedule&created=%3E%3D${scheduledAt}&per_page=100`,
-            100,
-          ),
-        ]),
-  ];
-  const results = await Promise.all(requests);
-  const output: RolloutForkRuns = { failures: [] };
-  for (const result of results) {
-    if ("failure" in result) output.failures.push(result.failure);
-    else output[result.name] = result.list;
-  }
-  return output;
-}
-
 export const mainRunsPath = (repo: string) =>
   `repos/${repo}/actions/workflows/validate.yml/runs?branch=main&event=push&per_page=5`;
 

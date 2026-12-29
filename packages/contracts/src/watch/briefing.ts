@@ -31,8 +31,8 @@ export { type BriefFact, BriefFactSchema, type Tone, ToneSchema } from "./panes.
 
 /** In the system (forks, PRs, environment, template, releases), or coming from upstream GitLab. */
 
-/** A template rollout's counts as its model reads them. */
-export const RolloutProgressSchema = z.strictObject({
+/** A template rollout's counts, only in snapshots an earlier version saved. */
+const RolloutProgressSchema = z.strictObject({
   total: z.int().nonnegative(),
   /** Forks whose main carries the target, whatever happened after the merge. */
   merged: z.int().nonnegative(),
@@ -42,11 +42,9 @@ export const RolloutProgressSchema = z.strictObject({
   review: z.int().nonnegative(),
   merge: z.int().nonnegative(),
   stopped: z.int().nonnegative(),
-  /** Every fork verified on the target: the only done a thread may settle on. */
+  /** Every fork verified on the target. */
   done: z.boolean(),
 });
-
-export type RolloutProgress = z.infer<typeof RolloutProgressSchema>;
 
 export const OriginSchema = z.enum(["system", "upstream"]);
 
@@ -462,7 +460,7 @@ export const TemplateProjectionSchema = z.strictObject({
       last: z.string().optional(),
     })
     .optional(),
-  /** The rollout model's own counts; absent when core built no rollout model, which is never done. */
+  /** Only in snapshots an earlier version saved. */
   progress: RolloutProgressSchema.optional(),
   /** osdu-spi main for the name line: its latest tag and how far main is past it (T2). */
   head: z

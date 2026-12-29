@@ -13,7 +13,6 @@ import { PINS_STORAGE_KEY, pin, readPins, unpin, V3_PINS_STORAGE_KEY } from "../
 import { createWatchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
 import { watchFixtureText } from "../../test-utils/watch-fixtures.test-helper.js";
-import { isRolloutPinned, rolloutOf } from "../../threads/rollout.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { ProgramSidebar } from "./ProgramSidebar.js";
 import { serviceMark } from "./service-mark.js";
@@ -41,7 +40,7 @@ afterEach(async () => {
 
 const recordedBody = ViewSnapshotSchema.parse(JSON.parse(recorded));
 const currentBody = ViewSnapshotSchema.parse(JSON.parse(current));
-const FIXED_LABELS = ["Today", "Rollout bb49a03", "Upstream"];
+const FIXED_LABELS = ["Today", "Upstream"];
 const storePins = (pins: readonly string[]) =>
   localStorage.setItem(PINS_STORAGE_KEY, JSON.stringify(pins));
 
@@ -421,7 +420,7 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
     harness.restore();
   }
   for (const [key, init] of [
-    ["rollout", { key: "F10", shiftKey: true }],
+    ["today", { key: "F10", shiftKey: true }],
     ["service/schema", { key: "F10", shiftKey: true }],
     ["upstream", { key: "ContextMenu" }],
   ] as const) {
@@ -434,7 +433,7 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
   }
 });
 
-it("draws one Rollout row for the rollout page, with its count and no pin, in place of the thread's", async () => {
+it("draws one Rollout row for the rollout page, with its count and no pin", async () => {
   const { now, page } = rolloutState("Failed");
   vi.useFakeTimers({ toFake: ["Date"], now });
   try {
@@ -458,89 +457,30 @@ it("draws one Rollout row for the rollout page, with its count and no pin, in pl
   }
 });
 
-it("pins each rollout by default, lets its menu hide or pin it, and returns it for activity", async () => {
-  const rollout = rolloutOf(recordedBody);
-  if (!rollout) throw new Error("The recorded sweep has no rollout");
-  const summary = (status: ThreadSummary["status"]): ThreadSummary => ({
-    id: "rollout-thread",
-    thread: {
-      scope: "template",
-      title: rollout.title,
-      rollout: rollout.sha,
-    },
-    status,
-    sequence: 1,
-    updatedAt: 10,
-    activeAt: 10,
-    settledAt: status === "Settled" ? 10 : null,
-    unread: false,
-  });
-
-  await render();
-  expect(isRolloutPinned(rollout.sha)).toBe(true);
-  await openMenu("rollout");
-  expect(menuItems("rollout")).toEqual(["Open", "—", "Unpin"]);
-  await choose("rollout", "Unpin");
-  expect(row("rollout")).toBeNull();
-  expect(isRolloutPinned(rollout.sha)).toBe(false);
-
-  await setThreads([summary("Waiting on you")]);
-  const active = row("rollout");
-  expect(active?.closest("li")?.getAttribute("data-row-kind")).toBe("unpinned");
-  expect(active?.querySelector(".sidebar-icon-dashed")).not.toBeNull();
-  await openMenu("rollout");
-  expect(menuItems("rollout")).toEqual(["Open", "—", "Pin"]);
-  await choose("rollout", "Pin");
-  await setThreads([summary("Settled")]);
-  expect(row("rollout")).not.toBeNull();
-  expect(isRolloutPinned(rollout.sha)).toBe(true);
-  expect(container.querySelector(".sidebar-thread-count")?.textContent).toBe("1");
-  await act(async () =>
-    container.querySelector<HTMLButtonElement>(".sidebar-settled-toggle")?.click(),
-  );
-  expect(
-    [
-      ...container.querySelectorAll<HTMLElement>(
-        'ul[aria-label="Settled threads"] [data-thread-row]',
-      ),
-    ].map((item) => item.querySelector(".sidebar-row-label")?.textContent),
-  ).toEqual([rollout.title]);
-});
-
-it("removes a rollout row when the model reads it done, even while it is pinned", async () => {
-  const body = structuredClone(recordedBody);
-  const visual = body.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-  if (visual?.kind !== "rollout" || !visual.projection)
-    throw new Error("The recorded sweep has no rollout projection");
-  visual.projection.progress = {
-    total: 17,
-    merged: 17,
-    review: 0,
-    merge: 0,
-    stopped: 0,
-    done: true,
-  };
-  const rollout = rolloutOf(body);
-  if (!rollout) throw new Error("The recorded sweep has no rollout");
-  await setThreads([
-    {
-      id: "waiting-rollout",
-      thread: {
-        scope: "template",
-        title: rollout.title,
-        rollout: rollout.sha,
+it("lists an old rollout's thread as an ordinary Template thread, beside the page's row", async () => {
+  const { now, page } = rolloutState("Failed");
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  try {
+    await setThreads([
+      {
+        id: "old-rollout",
+        thread: { scope: "template", title: "Rollout 7a3166a", rollout: page.target.sha },
+        status: "Open",
+        sequence: 1,
+        updatedAt: 10,
+        activeAt: 10,
+        settledAt: null,
+        unread: false,
       },
-      status: "Waiting on you",
-      sequence: 1,
-      updatedAt: 10,
-      activeAt: 10,
-      settledAt: null,
-      unread: true,
-    },
-  ]);
-  await render({ kind: "today" }, vi.fn(), body);
-  expect(row("rollout")).toBeNull();
-  expect(container.querySelector('[data-thread-row="waiting-rollout"]')).not.toBeNull();
+    ]);
+    await render({ kind: "today" }, vi.fn(), { ...recordedBody, rolloutPage: page });
+    expect(row("rollout")?.textContent).toBe("Rollout13 of 24 done");
+    expect(container.querySelector('[data-thread-row="old-rollout"]')?.textContent).toContain(
+      "Rollout 7a3166a",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("offers no repository link core did not read, and no separator for none", async () => {

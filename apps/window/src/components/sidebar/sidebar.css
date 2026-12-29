@@ -116,14 +116,3 @@
 .thread-delete-button[data-danger] { border-color: var(--error-text); background: var(--error-text); color: var(--on-fill); font-weight: 600; }
 .thread-delete-button[data-danger]:hover { opacity: 0.9; }
 .sidebar-rule { flex: none; height: 1px; margin: 10px 4px 6px; border: 0; background: var(--border-soft); }
-.sidebar-rollout[data-unread] .sidebar-row-label { font-weight: 600; }
-.sidebar-rollout .sidebar-thread-sub { white-space: normal; }
-.sidebar-rollout-part { white-space: nowrap; }
-.sidebar-rollout-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--placeholder-fill); vertical-align: 1px; }
-.sidebar-thread-sub[data-tone="work"] { color: var(--accent-text); }
-.sidebar-thread-sub[data-tone="work"] .sidebar-rollout-dot { background: var(--accent); }
-.sidebar-thread-sub[data-tone="warning"] { color: var(--warning-text); }
-.sidebar-thread-sub[data-tone="warning"] .sidebar-rollout-dot { background: var(--warning); }
-.sidebar-thread-sub[data-tone="error"] { color: var(--error-text); }
-.sidebar-thread-sub[data-tone="error"] .sidebar-rollout-dot { background: var(--error); }
-.sidebar-thread-sub[data-tone="success"] .sidebar-rollout-dot { background: var(--success); }

@@ -33,10 +33,7 @@ import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
 import { AUTO, useModelPrefs } from "./model-prefs.js";
 import { catalogModels } from "./models.js";
 import { openPlace } from "./open-place.js";
-import { PhaseStrip } from "./PhaseCards.js";
 import { openScopePicker } from "./picker.js";
-import { RolloutBoard } from "./RolloutBoard.js";
-import { RolloutStatusLine } from "./RolloutStatusLine.js";
 import { requestLinks, resolveRequest } from "./request-links.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
 import { type Draft, NEW_THREAD, threadChoice, threadStore } from "./store.js";
@@ -241,16 +238,12 @@ function useWidth(ref: RefObject<HTMLElement | null>) {
   return width;
 }
 
-/**
- * Marks the thread seen when it opens, and again when an answer lands while it is shown. A rollout
- * run by phases keeps what lands while the window lacks the focus unread until the focus is back.
- */
+/** Marks the thread seen when it opens, and again when an answer lands while it is shown. */
 function useSeen(id: string) {
   const summary = useStore(threadStore, (state) =>
     state.threads?.find((thread) => thread.id === id),
   );
   const events = useStore(threadStore, (state) => state.events[id]);
-  const phased = useStore(threadStore, (state) => state.phases[id] !== undefined);
   const { open } = threadStore.getState();
   const opened = useRef(false);
   const observedStatus = useRef<string>(undefined);
@@ -258,7 +251,6 @@ function useSeen(id: string) {
   useEffect(() => {
     const sequence = Math.max(summary?.sequence ?? 0, events?.at(-1)?.sequence ?? 0);
     const entered = !opened.current;
-    if (!entered && phased && !document.hasFocus()) return;
     const changed = observedStatus.current !== (summary?.status ?? "");
     if (summary?.status !== "Can't be read" && (entered || (changed && sequence > seen.current))) {
       open(id, entered);
@@ -266,10 +258,9 @@ function useSeen(id: string) {
     }
     opened.current = true;
     observedStatus.current = summary?.status ?? "";
-  }, [id, open, phased, summary?.status, summary?.sequence, events]);
+  }, [id, open, summary?.status, summary?.sequence, events]);
   useEffect(() => {
     if (!summary || summary.status === "Can't be read") return;
-    if (phased && !document.hasFocus()) return;
     const unread = events?.some(
       (event) =>
         event.sequence > seen.current &&
@@ -279,22 +270,7 @@ function useSeen(id: string) {
     if (!unread) return;
     open(id);
     seen.current = Math.max(summary.sequence, events?.at(-1)?.sequence ?? 0);
-  }, [events, id, open, phased, summary]);
-  useEffect(() => {
-    if (!phased) return;
-    const focused = () => {
-      const { threads, events } = threadStore.getState();
-      const sequence = Math.max(
-        threads?.find((thread) => thread.id === id)?.sequence ?? 0,
-        events[id]?.at(-1)?.sequence ?? 0,
-      );
-      if (sequence <= seen.current) return;
-      open(id);
-      seen.current = sequence;
-    };
-    window.addEventListener("focus", focused);
-    return () => window.removeEventListener("focus", focused);
-  }, [id, open, phased]);
+  }, [events, id, open, summary]);
 }
 
 function Conversation({ id }: { id: string }) {
@@ -315,7 +291,6 @@ function Conversation({ id }: { id: string }) {
   useSeen(id);
 
   const { toggle } = state;
-  const rollouts = state.rollouts[id];
   const settle = useCallback(() => {
     if (!summary) return;
     toggle(summary, (threads) => {
@@ -324,11 +299,9 @@ function Conversation({ id }: { id: string }) {
     });
   }, [toggle, summary]);
   const locked =
-    !settled && rollouts?.phase?.open
-      ? "End the rollout to settle it"
-      : status === "Working" || status === "Waiting on you"
-        ? "Settle it when this turn ends"
-        : undefined;
+    status === "Working" || status === "Waiting on you"
+      ? "Settle it when this turn ends"
+      : undefined;
   const settles = summary !== undefined && status !== "Can't be read" && !locked;
   useEffect(() => {
     if (!settles) return;
@@ -340,32 +313,25 @@ function Conversation({ id }: { id: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [settles, settle]);
-  const rollout = summary?.thread.rollout;
-  const { readPhase } = state;
-  useEffect(() => {
-    if (rollout) readPhase(id);
-  }, [id, rollout, readPhase]);
 
   const pending = state.pending[id];
   const stopping = state.stopping[id] === true;
-  const { entries, running, busy, approvals } = useMemo(
+  const { entries, busy, approvals } = useMemo(
     () =>
       threadEntries(events ?? [], models.models, {
         scope,
         pending,
-        rollouts: rollouts?.boards,
         ...(stopping ? { stopping } : {}),
       }),
-    [events, models.models, scope, pending, rollouts, stopping],
+    [events, models.models, scope, pending, stopping],
   );
-  const cards = useMemo(() => {
-    const onBoard = new Set(rollouts?.boards.flatMap(({ cardIds }) => cardIds));
-    return threadCards(events ?? [])
-      .map(({ card }) => card)
-      .filter(
-        (card) => (card.state === "pending" || card.state === "waiting") && !onBoard.has(card.id),
-      );
-  }, [events, rollouts]);
+  const cards = useMemo(
+    () =>
+      threadCards(events ?? [])
+        .map(({ card }) => card)
+        .filter(({ state }) => state === "pending" || state === "waiting"),
+    [events],
+  );
   const working = busy && summary !== undefined;
   /** Without the host's word for the thread, a turn its journal left running is not known to run. */
   const shown = useMemo(
@@ -429,24 +395,6 @@ function Conversation({ id }: { id: string }) {
     onSources: () => showSide("sources"),
     onAgent: (agentId) => showSide(`agent:${agentId}`),
     onPlace: (place) => openPlace(id, place),
-    renderRollout: (target) => {
-      const board = rollouts?.boards.find((item) => item.target === target);
-      if (!board || !rollouts) return null;
-      return (
-        <RolloutBoard
-          key={target}
-          board={board}
-          offers={rollouts}
-          phase={board.target === rollouts.phase?.commit ? rollouts.phase : undefined}
-          decisions={state.cardDecisions}
-          busy={running || !!pending}
-          short={scope === "template" && !rollout}
-          onAsk={(words) => send(id, words)}
-          onDecide={(card, decision) => decideCard(card.threadId, card.id, decision)}
-          onOpenLink={openLink}
-        />
-      );
-    },
     continueIn:
       summary && scope === PROGRAM && !working && !asking && events ? (
         <ContinueIn thread={summary} events={events} />
@@ -541,20 +489,6 @@ function Conversation({ id }: { id: string }) {
           docked={docked && cardOpen}
           dock={
             <>
-              <PhaseStrip
-                view={state.phases[id]}
-                raised={state.phaseCards[id] ?? []}
-                asks={state.phaseAsks}
-                onDecide={(phaseId, decision, confirmation, revision) =>
-                  state.decidePhase(id, phaseId, decision, confirmation, revision)
-                }
-                onWay={(card, way) =>
-                  state.takePhaseWay(id, card, way, (threadId) =>
-                    navigate({ kind: "thread", id: threadId }),
-                  )
-                }
-                onOpenLink={openLink}
-              />
               <Approvals
                 cards={cards}
                 edits={approvals}
@@ -575,13 +509,6 @@ function Conversation({ id }: { id: string }) {
                   onOpenLink={openLink}
                 />
               )}
-              <RolloutStatusLine
-                phase={rollouts?.phase}
-                covered={(state.phaseCards[id]?.length ?? 0) > 0}
-                ask={state.phaseSteps[id]}
-                onStep={(step, phaseId) => state.stepPhase(id, step, phaseId)}
-                onOpenLink={openLink}
-              />
             </>
           }
           card={

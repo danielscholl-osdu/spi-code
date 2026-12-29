@@ -29,7 +29,6 @@ export type RepositoryScope = ScopeIdentity & {
   readonly upstream?: ScopeRemote;
 };
 export type Scope = ProgramScope | RepositoryScope;
-type FleetFork = { readonly id: string; readonly repo: string };
 
 function github(repo: string): ScopeRemote {
   return { repo, url: githubUrl(repo, ".git") };
@@ -48,7 +47,6 @@ function serviceScope(service: ServiceDef, canStart: boolean): RepositoryScope {
 
 export class ScopeRegistry {
   private readonly scopes = new Map<string, Scope>();
-  private forks: readonly FleetFork[] = [];
 
   constructor(
     services: readonly ServiceDef[] = KNOWN_SERVICES,
@@ -93,9 +91,6 @@ export class ScopeRegistry {
         this.scopes.set(service.id, serviceScope(service, true));
       }
     }
-    this.forks = services.flatMap(({ id, repo }) =>
-      repo && this.scopes.get(id)?.kind === "service" ? [{ id, repo }] : [],
-    );
   }
 
   list(): readonly Scope[] {
@@ -104,16 +99,5 @@ export class ScopeRegistry {
 
   lookup(id: string): Scope | undefined {
     return this.scopes.get(id);
-  }
-
-  fleetFork(scope: Scope): string | undefined {
-    if (scope.kind !== "service") return;
-    const matches = this.forks.filter(({ id }) => id === scope.id);
-    const [fork] = matches;
-    return matches.length === 1 && fork?.repo === scope.origin.repo ? fork.repo : undefined;
-  }
-
-  fleetForks(): readonly FleetFork[] {
-    return this.forks;
   }
 }

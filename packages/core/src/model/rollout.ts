@@ -137,11 +137,7 @@ export interface RolloutFork {
     // The repository's read succeeded, cut or not.
     repoRead?: boolean;
     pr?: PrFact;
-    autoMerge?: boolean;
     nextSync?: NextSyncState;
-    sync: "idle" | "active" | "not-read";
-    syncUrl?: string;
-    mergePress?: string;
     past?: readonly PastPrFact[];
     latestMerge?: CampaignMerge;
     latestSettlement?: Settlement;
@@ -184,7 +180,6 @@ export interface RolloutModel {
   phaseEvidence?: {
     history: string[];
     ahead: Record<string, number>;
-    laneLoad: LaneLoad;
   };
   forks: RolloutFork[];
   reviewPosition?: TemplateReviewPosition;
@@ -459,7 +454,6 @@ export function buildRollout(input: {
   prsRead?: Record<string, boolean>;
   kept?: boolean;
   phaseEvidence?: {
-    autoMerge: (pr: PrFact) => boolean | undefined;
     // Whether the repository's read, which holds main's marker, succeeded, cut or not.
     repoRead: (repo: string) => boolean;
     // Whether its open list would show a template pull request as one.
@@ -785,13 +779,7 @@ export function buildRollout(input: {
             (!!row.pr || input.phaseEvidence.openRead(row.repo)),
           repoRead: input.phaseEvidence.repoRead(row.repo),
           pr: row.pr,
-          autoMerge: row.pr && input.phaseEvidence.autoMerge(row.pr),
           nextSync: prediction?.state ?? (t.nextSyncProjection ? "unknown" : undefined),
-          sync: row.syncing || row.dispatched
-            ? "active" as const
-            : input.runsRead?.[row.repo] === true && forkRuns ? "idle" as const : "not-read" as const,
-          syncUrl: row.syncing?.url,
-          mergePress: input.pressed?.[row.repo],
           past: input.historyRead?.[row.repo] === true && input.phaseEvidence.pastRecent(row.repo)
             ? past : undefined,
           latestMerge: campaign,
@@ -1089,7 +1077,7 @@ export function buildRollout(input: {
     },
     ordering,
     ...(input.phaseEvidence ? {
-      phaseEvidence: { history: t.history, ahead: t.ahead, laneLoad: lanes },
+      phaseEvidence: { history: t.history, ahead: t.ahead },
     } : {}),
     forks,
     ...(t.reviewPosition ? { reviewPosition: t.reviewPosition } : {}),

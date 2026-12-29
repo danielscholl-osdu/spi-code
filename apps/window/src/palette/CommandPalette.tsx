@@ -23,7 +23,7 @@
 
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
-import { type ComponentProps, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useCovers } from "../app/covered.js";
 import { parseRoute } from "../app/navigation.js";
@@ -39,7 +39,6 @@ import { PinControl } from "../components/pin/PinControl.js";
 import { ServiceMark, serviceMark } from "../components/sidebar/service-mark.js";
 import { pin, togglePin, usePins } from "../store/pins.js";
 import type { createWatchStore } from "../store/watch.js";
-import { openRollout } from "../threads/rollout.js";
 import { scopeOfRoute } from "../threads/scopes.js";
 import { askFromFind } from "../threads/start.js";
 import { NEW_THREAD, threadStore } from "../threads/store.js";
@@ -51,7 +50,6 @@ import {
   buildPaletteGroups,
   filterPaletteGroups,
   type PaletteItem,
-  rolloutPrefix,
 } from "./palette.logic.js";
 import "./palette.css";
 
@@ -177,24 +175,9 @@ function PaletteContent({
   const registry = useRegistry();
   const pins = usePins();
   const threads = useStore(threadStore, (state) => state.threads);
-  const listedRollouts = useStore(threadStore, (state) => state.rolloutCommits);
-  const foundRollouts = useStore(threadStore, (state) => state.foundRollouts);
-  const prefix = rolloutPrefix(query);
-  useEffect(() => {
-    if (prefix) threadStore.getState().searchRollouts(prefix);
-  }, [prefix]);
-  const rolloutCommits = useMemo(
-    () => [
-      ...listedRollouts,
-      ...(prefix ? foundRollouts : []).filter(
-        ({ sha }) => !listedRollouts.some((listed) => listed.sha === sha),
-      ),
-    ],
-    [listedRollouts, foundRollouts, prefix],
-  );
   const groups = useMemo(
-    () => buildPaletteGroups(body, registry, threads, rolloutCommits),
-    [body, registry, threads, rolloutCommits],
+    () => buildPaletteGroups(body, registry, threads),
+    [body, registry, threads],
   );
   const asks = isReachable({ kind: "thread", id: NEW_THREAD }, registry);
   const shown = useMemo(() => {
@@ -214,7 +197,6 @@ function PaletteContent({
     else if (target.kind === "settings") onSettings();
     else if (target.kind === "ask") onAsk(target.text);
     else if (target.kind === "link") void window.spi?.openExternal(target.url);
-    else if (target.kind === "rollout") openRollout(target.sha);
     else if (target.kind === "line") openTodayLine(body?.briefing.lines, target.id);
     else if (body?.briefing.today?.causes?.rows.some(({ id }) => id === target.id))
       openCause(target.id);

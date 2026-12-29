@@ -4,12 +4,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parsePr } from "../../src/collect/github-parse.js";
-import { readTemplateMergeProof } from "../../src/collect/template.js";
+import { readTemplateProofs } from "../../src/collect/template.js";
 import { SWEEP_MS } from "../../src/config.js";
 import { RecordingExec } from "../../src/exec/index.js";
 import { Gh } from "../../src/forge.js";
 import { heldGates } from "../../src/model/template.js";
 import { evaluateTemplateMerge, type TemplateMergeInput } from "../../src/model/template-merge.js";
+import { templateProofKey } from "../../src/model/template-proof.js";
 import { required } from "../live-template.js";
 
 // Read-only captures from Azure/osdu-spi-crs-catalog #94 and #92 and
@@ -60,12 +61,12 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
     },
     () => {},
   );
-  const { proof, reads: proofReads } = await readTemplateMergeProof(new Gh(exec), repo, pr, now);
-  const validation = ".github/workflows/validate.yml";
-  // A PR that changes validate.yml merges under its own copy; any other under main's.
-  const ruledBy = capture.compare.files.some(({ filename }) => filename === validation)
-    ? pr.headSha
-    : baseSha;
+  const { proofs, reads: proofReads } = await readTemplateProofs(
+    new Gh(exec),
+    [{ repo, pr }],
+    now,
+    {},
+  );
   expect(calls).toEqual(
     [
       ["user"],
@@ -78,7 +79,6 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
       [`${checkRuns}?filter=latest&per_page=100&page=1`],
       [`${prefix}/commits/${pr.headSha}/status?per_page=100&page=1`],
       [`${prefix}/contents/.github/CODEOWNERS?ref=${baseSha}`, ...fileText],
-      [`${prefix}/contents/${validation}?ref=${ruledBy}`, ...fileText],
     ].map((args) => ["gh", ["api", ...args], { timeoutMs: 45_000 }]),
   );
   const prRead = {
@@ -95,10 +95,9 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
   return {
     repo,
     pr,
-    proof: required(proof),
+    proof: required(proofs[templateProofKey(repo, pr.number)]),
     proofReads,
     prRead,
-    binding: { headSha: pr.headSha, baseSha },
     forkHead: baseSha,
     held,
     rolloutHolds: [],
@@ -127,279 +126,6 @@ function changeRun(
 }
 
 describe("captured template merge checks", () => {
-  it("only refuses a phase bind for a proved R32 cause", async () => {
-    const captured = await collect();
-    const start = +now + 5_000;
-    type Input = typeof captured;
-    const cases: [string, (input: Input) => void, string?][] = [
-      [
-        "changed head",
-        (i) => {
-          i.binding.headSha = "a".repeat(40);
-        },
-        "pull request head changed",
-      ],
-      [
-        "changed base",
-        (i) => {
-          i.binding.baseSha = "a".repeat(40);
-        },
-      ],
-      [
-        "fork main moved",
-        (i) => {
-          i.forkHead = "a".repeat(40);
-        },
-      ],
-      [
-        "closed",
-        (i) => {
-          i.pr.state = "CLOSED";
-        },
-        "pull request closed without merging",
-      ],
-      [
-        "REST closed without a confirming GraphQL state",
-        (i) => {
-          i.proof.pullState = "CLOSED";
-        },
-      ],
-      [
-        "merged",
-        (i) => {
-          i.pr.state = "MERGED";
-        },
-        "already merged on GitHub",
-      ],
-      [
-        "draft",
-        (i) => {
-          i.pr.draft = true;
-        },
-        "draft pull request",
-      ],
-      [
-        "changes requested",
-        (i) => {
-          i.pr.reviewDecision = "CHANGES_REQUESTED";
-        },
-        "changes requested",
-      ],
-      [
-        "review required after an approval that counted before Start",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = i.proof.reviews?.map((r) => ({ ...r, submittedAt: at }));
-        },
-        "approval no longer holds",
-      ],
-      [
-        "review required, the approval's time not read",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-        },
-        "review required · earlier approval not read",
-      ],
-      [
-        "never approved",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = [];
-        },
-        "not approved yet",
-      ],
-      [
-        "only an approval at another head",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = i.proof.reviews?.map((r) => ({ ...r, headSha: "a".repeat(40) }));
-        },
-        "not approved yet",
-      ],
-      [
-        "only a contributor's approval",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = i.proof.reviews?.map((r) => ({
-            ...r,
-            authorAssociation: "CONTRIBUTOR",
-          }));
-        },
-        "not approved yet",
-      ],
-      [
-        "a bare dismissal",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = i.proof.reviews?.map((r) => ({ ...r, state: "DISMISSED" }));
-        },
-        "not approved yet",
-      ],
-      [
-        "an approval whose standing is not read",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = i.proof.reviews?.map(({ authorAssociation: _, ...r }) => ({
-            ...r,
-            submittedAt: at,
-          }));
-        },
-        "review required · earlier approval not read",
-      ],
-      [
-        "review required, review history not read",
-        (i) => {
-          i.pr.reviewDecision = "REVIEW_REQUIRED";
-          i.proof.reviews = undefined;
-        },
-        "review required · earlier approval not read",
-      ],
-      [
-        "approved on GitHub only since Start, after a bare dismissal",
-        (i) => {
-          const review = required(i.proof.reviews?.find(({ state }) => state === "APPROVED"));
-          i.proof.reviews = [
-            { ...review, state: "DISMISSED", submittedAt: at },
-            { ...review, submittedAt: new Date(start + 60_000).toISOString() },
-          ];
-        },
-        "not approved yet",
-      ],
-      [
-        "no bound approval",
-        (i) => {
-          i.proof.reviews = [];
-        },
-        "not approved yet",
-      ],
-      [
-        "approved on GitHub since Start by another member, after one that counted before it",
-        (i) => {
-          const review = required(i.proof.reviews?.find(({ state }) => state === "APPROVED"));
-          i.proof.reviews = [
-            { ...review, submittedAt: at },
-            { ...review, state: "DISMISSED", submittedAt: at },
-            {
-              ...review,
-              reviewer: 1,
-              submittedAt: new Date(start + 60_000).toISOString(),
-            },
-          ];
-        },
-        "approval no longer holds",
-      ],
-      [
-        "approval not read",
-        (i) => {
-          i.proof.reviews = undefined;
-        },
-      ],
-      [
-        "status red",
-        (i) => {
-          required(i.proof.checks).statuses.push({ state: "ERROR", context: "build" });
-        },
-        "checks failed",
-      ],
-      [
-        "status pending",
-        (i) => {
-          required(i.proof.checks).statuses.push({ state: "PENDING", context: "build" });
-        },
-      ],
-      [
-        "conflicts",
-        (i) => {
-          i.pr.mergeState = "DIRTY";
-        },
-        "conflicts with main",
-      ],
-      [
-        "blocked",
-        (i) => {
-          i.pr.mergeState = "BLOCKED";
-        },
-      ],
-      [
-        "behind",
-        (i) => {
-          i.pr.mergeState = "BEHIND";
-        },
-      ],
-      [
-        "unknown",
-        (i) => {
-          i.pr.mergeState = "UNKNOWN";
-        },
-      ],
-      [
-        "auto-merge",
-        (i) => {
-          i.proof.autoMerge = true;
-        },
-        "auto-merge is on",
-      ],
-      [
-        "queued",
-        (i) => {
-          i.pr.queueEntry = "queue";
-        },
-        "pull request is in the merge queue",
-      ],
-      [
-        "queue required",
-        (i) => {
-          required(i.proof.rules).mergeQueueRequired = true;
-        },
-        "base requires a merge queue",
-      ],
-      [
-        "queue not read",
-        (i) => {
-          i.pr.queueEntry = undefined;
-        },
-      ],
-      [
-        "rules not read",
-        (i) => {
-          i.proof.rules = undefined;
-        },
-      ],
-      [
-        "changed rules",
-        (i) => {
-          required(i.proof.rules).lastPushApproval = false;
-        },
-      ],
-      [
-        "sync mode",
-        (i) => {
-          Object.assign(i.syncVariables, { syncMode: "mirror" });
-        },
-      ],
-      [
-        "delta not read",
-        (i) => {
-          i.proof.delta = undefined;
-        },
-      ],
-      [
-        "hold not classed",
-        (i) => {
-          i.held.assessment.gates.push("not read");
-        },
-      ],
-    ];
-    for (const [name, adjust, refusal] of cases) {
-      const input = structuredClone(captured);
-      adjust(input);
-      const actual = evaluateTemplateMerge({ ...input, approvedBefore: start });
-      expect(actual.eligible, name).toBe(false);
-      expect(actual.phaseRefusals, name).toEqual(refusal ? [refusal] : []);
-      expect(evaluateTemplateMerge(input), name).not.toHaveProperty("phaseRefusals");
-    }
-  });
-
   it("accepts #94 with two CodeQL apps and only the external, unrequired CLA queued", async () => {
     const capture = structuredClone(captures["crs-catalog-94"]);
     const { cliCla } = capture;

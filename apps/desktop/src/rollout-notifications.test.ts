@@ -28,24 +28,23 @@ import { createRolloutNotifications } from "./rollout-notifications.js";
 
 const notice = {
   type: "rollout-notice",
-  id: "phase-1:stop:search",
-  threadId: "thread-1",
+  id: "3fa9c21:stop:search",
   title: "Needs you · Rollout 3fa9c21",
   body: "search failed CI on main after its merge. Paused: nothing more is sent.",
 };
-let viewed: string | undefined;
+let viewed = false;
 const open = vi.fn();
 let notifications: ReturnType<typeof createRolloutNotifications>;
 beforeEach(() => {
   native.notifications.length = 0;
   native.supported = true;
-  viewed = undefined;
+  viewed = false;
   open.mockClear();
-  notifications = createRolloutNotifications({ inView: (id) => id === viewed, open });
+  notifications = createRolloutNotifications({ inView: () => viewed, open });
 });
 afterEach(() => notifications.dispose());
 
-it("shows one banner for a notice and opens its thread on a click", () => {
+it("shows one banner for a notice and opens the Rollout page on a click", () => {
   notifications.receive(notice);
   notifications.receive(notice);
   expect(native.notifications.map(({ options }) => options)).toEqual([
@@ -54,22 +53,14 @@ it("shows one banner for a notice and opens its thread on a click", () => {
   expect(native.notifications[0]?.show).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
   native.notifications[0]?.emit("click");
-  expect(open).toHaveBeenCalledExactlyOnceWith({ to: "thread", id: "thread-1" });
-});
-
-it("opens the Rollout page from a notice with no thread", () => {
-  viewed = "thread-1";
-  const { threadId: _, ...page } = notice;
-  notifications.receive(page);
-  native.notifications[0]?.emit("click");
   expect(open).toHaveBeenCalledExactlyOnceWith({ to: "rollout" });
 });
 
-it("shows nothing while the thread is in view, and another thread's notice still shows", () => {
-  viewed = "thread-1";
+it("shows nothing while the page is in view, but for a notice the page has no place for", () => {
+  viewed = true;
   notifications.receive(notice);
   expect(native.notifications).toHaveLength(0);
-  notifications.receive({ ...notice, id: "phase-2:done", threadId: "thread-2" });
+  notifications.receive({ ...notice, always: true });
   expect(native.notifications).toHaveLength(1);
 });
 
@@ -77,7 +68,7 @@ it("ignores what is not a notice and a computer without notifications", () => {
   for (const value of [
     "rollout-paused-for-quit",
     { type: "rollout-sending", active: true },
-    { ...notice, threadId: "../today" },
+    { ...notice, threadId: "thread-1" },
     { ...notice, title: "" },
     { ...notice, url: "https://example.com" },
     undefined,
@@ -95,14 +86,4 @@ it("keeps a banner's text on one bounded line and closes it with the app", () =>
   expect(banner?.options.body.length).toBeLessThanOrEqual(200);
   notifications.dispose();
   expect(banner?.close).toHaveBeenCalledOnce();
-});
-
-it("shows a notice the page has no place for even with the page in front", () => {
-  const always = createRolloutNotifications({ inView: () => true, open });
-  const { threadId: _, ...page } = notice;
-  always.receive(page);
-  expect(native.notifications).toHaveLength(0);
-  always.receive({ ...page, always: true });
-  expect(native.notifications).toHaveLength(1);
-  always.dispose();
 });

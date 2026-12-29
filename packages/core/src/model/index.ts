@@ -34,7 +34,6 @@ import {
   type TemplateModel,
   templateMarkerRead,
 } from "./template.js";
-import { templateProofKey, templateReadCurrent } from "./template-proof.js";
 import { buildUpstream, type UpstreamModel } from "./upstream.js";
 import { latestTemplateMerge, verifiedForks } from "./verified.js";
 import { buildWork, type WorkModel } from "./work.js";
@@ -272,13 +271,6 @@ export function buildModel(
     kept: opts.rolloutKept,
     phaseEvidence: opts.rolloutPhaseEvidence
       ? {
-          autoMerge: (pr) => {
-            const proof = facts.template.data?.proofs?.[templateProofKey(pr.repo, pr.number)];
-            return proof?.headSha === pr.headSha &&
-              templateReadCurrent(opts.reads?.template, proof.reads.pull)
-              ? proof.autoMerge
-              : undefined;
-          },
           repoRead: (repo) => inFlightReadFresh("github", repo, facts, opts.reads) &&
             templateMarkerRead(opts.reads?.github, repo, "read", true, false),
           // A pull request whose labels were cut may be a template one no list names as such.

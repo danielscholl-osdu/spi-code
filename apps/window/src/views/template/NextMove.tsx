@@ -8,28 +8,23 @@ import { Icon } from "../../components/icons/Icon.js";
 import { LinkPill } from "../../components/kit/LinkPill.js";
 import { plainTitle } from "../../text.js";
 import { AskAboutThis, useAskAbout } from "../../threads/AskAboutThis.js";
-import { openRollout, useRollout } from "../../threads/rollout.js";
 import { GapMark } from "../today/marks.js";
-import { rolloutProjection, type Todo } from "./projection.js";
+import type { Todo } from "./projection.js";
 import { Mark, Name, StatusWords } from "./TodoCells.js";
 
 type TodoRow = Todo["rows"][number];
 
-/** The rollout, or its thread without a page for it, from the card's head and the forks-behind row. */
-type RolloutTarget = { title: string; words: string; open(): void };
+/** The Rollout page, from the card's head and the forks-behind row; nothing while the sweep carries none. */
+type RolloutTarget = { title: string; open(): void };
 
-function useRolloutTarget({
-  briefing,
+function rolloutTarget({
   rolloutPage,
-}: Pick<ViewSnapshot, "briefing" | "rolloutPage">): RolloutTarget | undefined {
-  const rollout = useRollout({ briefing })?.rollout;
-  if (rolloutPage) {
-    const title = `Rollout ${rolloutPage.target.short}`;
-    return { title, words: title, open: () => navigate({ kind: "rollout" }) };
-  }
-  if (!rollout || rolloutProjection({ briefing })?.status?.state === "current") return undefined;
-  const { sent, sha, title } = rollout;
-  return { title, words: sent === false ? "Plan rollout" : title, open: () => openRollout(sha) };
+}: Pick<ViewSnapshot, "rolloutPage">): RolloutTarget | undefined {
+  if (!rolloutPage) return undefined;
+  return {
+    title: `Rollout ${rolloutPage.target.short}`,
+    open: () => navigate({ kind: "rollout" }),
+  };
 }
 
 function Row({
@@ -146,7 +141,7 @@ export function NextMove({
   snapshot,
 }: {
   todo: Todo | undefined;
-  snapshot: Pick<ViewSnapshot, "briefing" | "rolloutPage">;
+  snapshot: Pick<ViewSnapshot, "rolloutPage">;
 }) {
   const marked = useOpenSelection();
   const selected = marked?.kind === "item" && marked.id === "rollout";
@@ -156,7 +151,7 @@ export function NextMove({
   }, [selected]);
   const rows = todo?.rows ?? [];
   const idle = todo?.idle;
-  const rollout = useRolloutTarget(snapshot);
+  const rollout = rolloutTarget(snapshot);
   const ask = useAskAbout(NEXT_MOVE_TARGET);
   if (rows.length === 0 && !idle && !rollout) return null;
   return (
@@ -171,8 +166,8 @@ export function NextMove({
         <h2 className="template-label">Next move</h2>
         <span className="template-card-acts">
           {rollout && (
-            <button type="button" className="template-thread-link" onClick={rollout.open}>
-              {rollout.words} ›
+            <button type="button" className="template-rollout-link" onClick={rollout.open}>
+              {rollout.title} ›
             </button>
           )}
           {ask && <AskAboutThis ask={ask} />}

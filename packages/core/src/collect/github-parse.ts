@@ -21,8 +21,6 @@ import type {
   ReleaseFact,
   RepoFact,
 } from "../facts.js";
-import { noiseRule } from "../model/noise.js";
-import { currentValidation } from "../model/rollout-stop.js";
 
 const LIFECYCLE_KINDS = Object.keys(LIFECYCLE_WORKFLOWS) as LifecycleKind[];
 
@@ -69,40 +67,6 @@ export interface RawPr {
   commits?: {
     nodes?: { commit?: { oid?: string; committedDate?: string | null; statusCheckRollup?: { contexts?: { totalCount?: number; nodes?: (RawCheck | null)[] } | null } | null } }[];
   };
-}
-
-export function checksEnded(
-  p: RawPr,
-): boolean {
-  const commit = p.commits?.nodes?.[0]?.commit;
-  if (!commit) return false;
-  if (commit.oid !== p.headRefOid) return false;
-  if (commit.statusCheckRollup === null || commit.statusCheckRollup === undefined) return false;
-  const contexts = commit.statusCheckRollup?.contexts;
-  if (
-    contexts === undefined ||
-    contexts === null ||
-    contexts.nodes === undefined ||
-    contexts.totalCount !== contexts.nodes.length ||
-    contexts.nodes.some((node) => node === null)
-  )
-    return false;
-  const fact = parsePr("", p);
-  const validation = currentValidation(fact);
-  if (!validation || validation.checks.some((check) => check.status !== "COMPLETED"))
-    return false;
-  const checks = new Map(fact.checks.map((check) => [check.id, check]));
-  return contexts.nodes.every((node) => {
-    if (!node) return false;
-    if (node.__typename === "CheckRun") {
-      const check = node.databaseId === undefined ? undefined : checks.get(node.databaseId);
-      return check !== undefined &&
-        (noiseRule(fact, check) !== undefined || check.status === "COMPLETED");
-    }
-    if (node.__typename === "StatusContext")
-      return node.state !== "EXPECTED" && node.state !== "PENDING";
-    return false;
-  });
 }
 
 interface RawIssue {

@@ -421,7 +421,6 @@ const ESTIMATES: Record<TimelineRow["kind"], number> = {
   receipt: 56,
   host: 27,
   sandbox: 40,
-  rollout: 400,
 };
 const WORK: ReadonlySet<TimelineRow["kind"]> = new Set(["call", "note", "agent", "host"]);
 const estimate = (row: TimelineRow) => ESTIMATES[row.kind];
@@ -510,8 +509,6 @@ export function Timeline({
             {row.message}
           </p>
         );
-      case "rollout":
-        return actions.renderRollout?.(row.target);
     }
   };
   return (

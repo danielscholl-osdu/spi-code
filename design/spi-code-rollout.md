@@ -2,8 +2,6 @@
 
 The Rollout page shows one template change on its way to every fork, one bar per fork, and is where it is approved, sent and merged. A template change has to reach every fork of osdu-spi: a sync opens a pull request (PR) on the fork, its checks deploy to one shared environment, a person approves it, it merges, and CI on the fork's main deploys again. Core works out every state, word and press on the page and hands it over as one `RolloutPage`; the window keeps only the layout, the selection and the slide.
 
-A sweep that carries no `RolloutPage` has no page to draw: the sidebar row and the Template tab then open the rollout's thread, which [rollout phases](spi-code-rollout-phases.md) describes.
-
 ## What the maintainer has ruled
 
 1. Its own page, not a thread. Little prose. State is shown by shape, position and fill, not by lists of names.
@@ -167,7 +165,7 @@ Forks with something under way or next to go: each minute. The rest, and everyth
 
 ## Copilot
 
-No rollout thread. `rollout_status` and `read_run_log` work from any thread. The start, merge and pause tools go. From a failed bar, Ask Copilot opens a thread on that run, as elsewhere.
+`rollout_status` and `read_run_log` answer in any thread, from this page's own `RolloutPage`. No tool sends, merges or approves. From a failed bar, Ask Copilot opens a thread on that run, as elsewhere.
 
 ## Not in this
 

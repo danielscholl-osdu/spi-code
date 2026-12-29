@@ -117,7 +117,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     string,
     NonNullable<ThreadSessionOptions["sandboxRetry"]>
   >();
-  /** The lease ID of each turn under way. */
+  /** The thread of each turn under way. */
   private readonly turns = new Map<object, string>();
   private closed = false;
 
@@ -139,14 +139,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       this.sandboxReopen.set(threadId, "requested");
   }
 
-  async settle(threadId: string): Promise<void> {
-    const lease = this.sessions.get(threadId);
-    if (lease) await this.release(threadId, lease);
-  }
-
   async run(input: RuntimeTurn<Tool>, events: RuntimeEvents): Promise<RuntimeStop | undefined> {
     const { threadId, message, signal } = input;
-    const leaseId = input.host ? input.turnId : threadId;
     const workspace = input.workspace as AskingTurnWorkspace;
     if (workspace.reading !== undefined) record(events, "workspace.reading", workspace.reading);
     const { data: reasoningEffort } = ReasoningEffortSchema.safeParse(message.reasoningEffort);
@@ -160,10 +154,10 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       if (needsNewProof(recovery) || pendingNotice === undefined)
         pendingNotice = sandboxRecoveryMessage(message, recovery);
     };
-    this.turns.set(input, leaseId);
+    this.turns.set(input, threadId);
     try {
-      const lease = await this.open(leaseId, input, workspace.sandbox, settings, events, notice);
-      if (!input.host) signal.throwIfAborted();
+      const lease = await this.open(input, workspace.sandbox, settings, events, notice);
+      signal.throwIfAborted();
       const { session } = lease;
       try {
         signal.throwIfAborted();
@@ -184,31 +178,24 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
           !disconnected &&
           isTokenRefused(error) &&
           (await session.tokenReplaced?.());
-        if (!input.host)
-          await this.release(threadId, lease, disconnected && !this.closed).catch(() => {});
+        await this.release(threadId, lease, disconnected && !this.closed).catch(() => {});
         if (!signal.aborted && disconnected && !isSandboxProofBlocked(error))
           throw new Error("Copilot disconnected. The in-flight tool effects are not known.");
         if (replaced) throw new Error(TOKEN_REPLACED);
         throw error;
       } finally {
         lease.active = undefined;
-        if (input.host)
-          void this.release(leaseId, lease).catch(() => {
-            console.error("Could not release the rollout's Copilot report session.");
-          });
       }
     } catch (error) {
-      if (!input.host && isSandboxProofBlocked(error)) {
+      if (isSandboxProofBlocked(error)) {
         this.applySandboxRecovery(threadId, error.cause);
         pendingNotice = undefined;
       }
       throw error;
     } finally {
       this.turns.delete(input);
-      if (!input.host) {
-        if (pendingNotice) this.reportSandbox(threadId, pendingNotice);
-        else if (confinedNotice) this.reportSandbox(threadId, DRIVE_VISIBLE, "confined");
-      }
+      if (pendingNotice) this.reportSandbox(threadId, pendingNotice);
+      else if (confinedNotice) this.reportSandbox(threadId, DRIVE_VISIBLE, "confined");
     }
   }
 
@@ -221,43 +208,38 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
   }
 
   private async open(
-    leaseId: string,
     input: RuntimeTurn<Tool>,
     workspace: SandboxWorkspace,
     settings: Settings,
     events: RuntimeEvents,
     notice: Notice,
   ): Promise<Lease> {
-    if (input.host) return this.acquire(leaseId, input, workspace, settings, events, notice);
-    const threadId = leaseId;
+    const { threadId } = input;
     let opening = this.opening.get(threadId);
     while (opening) {
       await opening.catch(() => {});
       opening = this.opening.get(threadId);
     }
-    const acquired = this.acquire(leaseId, input, workspace, settings, events, notice).finally(
-      () => {
-        this.opening.delete(threadId);
-      },
-    );
+    const acquired = this.acquire(input, workspace, settings, events, notice).finally(() => {
+      this.opening.delete(threadId);
+    });
     this.opening.set(threadId, acquired);
     return acquired;
   }
 
   private async acquire(
-    leaseId: string,
     input: RuntimeTurn<Tool>,
     workspace: SandboxWorkspace,
     settings: Settings,
     events: RuntimeEvents,
     notice: Notice,
   ): Promise<Lease> {
-    const { threadId, signal, context, tools, host } = input;
+    const { threadId, signal, context, tools } = input;
     const instructions = context.instructions;
     signal.throwIfAborted();
     if (this.closed) throw new Error("Thread runtime is shutting down.");
-    const existing = this.sessions.get(leaseId);
-    const reopening = !host && this.sandboxReopen.get(threadId) === "requested";
+    const existing = this.sessions.get(threadId);
+    const reopening = this.sandboxReopen.get(threadId) === "requested";
     if (
       !reopening &&
       existing?.session.connected &&
@@ -298,13 +280,13 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     signal.throwIfAborted();
     if (this.closed) throw new Error("Thread runtime is shutting down.");
     if (reopening) this.sandboxReopen.set(threadId, "required");
-    const sandboxRetry = (!host && this.sandboxRetries.get(threadId)) || { failures: 0 };
-    if (!host && workspace.clonePath) this.sandboxRetries.set(threadId, sandboxRetry);
+    const sandboxRetry = this.sandboxRetries.get(threadId) ?? { failures: 0 };
+    if (workspace.clonePath) this.sandboxRetries.set(threadId, sandboxRetry);
     if (reopening) {
       sandboxRetry.failures = 0;
       sandboxRetry.interrupted = false;
     }
-    const resumeId = host ? undefined : this.ids.get(threadId);
+    const resumeId = this.ids.get(threadId);
     let lease: Lease | undefined;
     const current = () => (lease?.active?.signal.aborted ? undefined : lease?.active?.events);
     const offeredTools = new Set(tools.map(({ name }) => name));
@@ -360,9 +342,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         mode: () => this.accessMode(threadId),
       }),
       sandboxRetry,
-      running: () => [...this.turns.values()].includes(leaseId),
-      ...(host ? { transient: true as const } : {}),
-      ...(!host && !reopening && this.sandboxReopen.get(threadId) === "required"
+      running: () => [...this.turns.values()].includes(threadId),
+      ...(!reopening && this.sandboxReopen.get(threadId) === "required"
         ? { skipSandboxProof: true }
         : {}),
       onSandboxLost: ({ cause, recovery }) => {
@@ -402,7 +383,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       await session.release();
       throw new Error("Thread was stopped before the session opened.");
     }
-    if (!host) this.ids.set(threadId, session.sessionId);
+    this.ids.set(threadId, session.sessionId);
     lease = {
       session,
       generation: this.runtime.clientGeneration,
@@ -412,10 +393,10 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
       active: undefined,
       tools,
     };
-    this.sessions.set(leaseId, lease);
+    this.sessions.set(threadId, lease);
     const { sandbox, sandboxRecovery } = session;
     const unsupported = unsupportedSandboxHost(sandbox);
-    if (!host && (sandboxRecovery || unsupported || (reopening && sandbox.kind === "confined")))
+    if (sandboxRecovery || unsupported || (reopening && sandbox.kind === "confined"))
       this.applySandboxRecovery(threadId, sandboxRecovery);
     if (sandbox.kind === "not-confined" && (needsNewProof(sandboxRecovery) || unsupported))
       notice(`Copilot is unconfined. ${sandboxFailureMessage(sandbox)}`, sandboxRecovery);

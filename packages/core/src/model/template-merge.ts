@@ -8,7 +8,6 @@ import type { ReadRecord } from "../evidence/index.js";
 import type { Facts, PrFact, TemplateProofFact, TemplateRequiredCheck } from "../facts.js";
 import type { SweepReads } from "../sweep/index.js";
 import { clip } from "../util.js";
-import { latestChecks } from "./checks.js";
 import { buildModel, type Model } from "./index.js";
 import type { RolloutFork } from "./rollout.js";
 import { heldGates, type TemplateRow } from "./template.js";
@@ -27,9 +26,6 @@ const unreadCoreGate = (gate: string) =>
   gate === "review not read" || gate === "mergeability not read";
 const ACTIONS_APP_ID = 15368;
 const PASSING_CONCLUSIONS: ReadonlySet<string> = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
-const RED_CONCLUSIONS: ReadonlySet<string> = new Set([
-  "FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "CANCELLED", "STALE",
-]);
 const IN_FLIGHT_CHECKS: ReadonlySet<string> = new Set([
   "QUEUED", "IN_PROGRESS", "REQUESTED", "WAITING", "PENDING",
 ]);
@@ -164,7 +160,7 @@ function unstableChecks(rules: readonly TemplateRequiredCheck[], checks: Checks)
 
 const REVIEW_STANDING: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head: string, before?: number) {
+function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head: string) {
   const decisive = reviews.filter(({ state }) =>
     state === "APPROVED" || state === "CHANGES_REQUESTED" || state === "DISMISSED",
   );
@@ -178,21 +174,7 @@ function approvalAtHead(reviews: NonNullable<TemplateProofFact["reviews"]>, head
   if (standing.some(({ state }) => state === "CHANGES_REQUESTED")) return "changes requested";
   if (atHead.some(({ authorAssociation }) => authorAssociation === undefined)) return NOT_READ;
   const approvals = standing.filter(({ state }) => state === "APPROVED");
-  if (before === undefined) return approvals.length > 0;
-  const active = new Map<number | undefined, typeof decisive>();
-  for (const review of decisive) {
-    const { reviewer, headSha, state } = review;
-    if (headSha !== head || state !== "APPROVED") active.delete(reviewer);
-    else active.set(reviewer, [...(active.get(reviewer) ?? []), review]);
-  }
-  const earlier = approvals.flatMap(({ reviewer }) => active.get(reviewer) ?? []);
-  const times = earlier
-    .filter(({ authorAssociation }) => authorAssociation !== undefined &&
-      REVIEW_STANDING.has(authorAssociation))
-    .map(({ submittedAt }) => Date.parse(submittedAt ?? ""));
-  return times.some((at) => at < Math.floor(before / 1000) * 1000)
-    ? true : times.some((at) => !Number.isFinite(at)) ||
-      earlier.some(({ authorAssociation }) => authorAssociation === undefined) ? NOT_READ : false;
+  return approvals.length > 0;
 }
 
 function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRecord[], pr: PrFact) {
@@ -211,11 +193,6 @@ function freshDelta(proof: TemplateProofFact | undefined, reads: readonly ReadRe
       templateReadCurrent(reads, object, TEMPLATE_REPO, (record) => !record.inferred));
 }
 
-export interface TemplateMergeBinding {
-  headSha: string;
-  baseSha: string;
-}
-
 export interface TemplateMergeInput {
   repo: string;
   pr: PrFact;
@@ -225,17 +202,14 @@ export interface TemplateMergeInput {
   proofReads: readonly ReadRecord[];
   syncVariables?: { syncMode?: string } | null;
   syncVariablesRead?: ReadRecord;
-  held?: TemplateMergeBinding & { assessment: TemplateProofAssessment };
+  held?: { headSha: string; baseSha: string; assessment: TemplateProofAssessment };
   rolloutHolds?: readonly RolloutFork["mergeHolds"][number][];
-  binding?: TemplateMergeBinding;
-  approvedBefore?: number;
   now: number;
 }
 
-/** The same evidence and binding requirements apply to a sweep and to an approval-time read. */
 export function evaluateTemplateMerge({
   repo, pr, prRead, forkHead, proof, proofReads, syncVariables, syncVariablesRead,
-  held, rolloutHolds, binding, approvedBefore, now,
+  held, rolloutHolds, now,
 }: TemplateMergeInput) {
   const read = freshRead(prRead, now);
   const headSha = (read && pr.headSha) || NOT_READ;
@@ -263,14 +237,14 @@ export function evaluateTemplateMerge({
   const base = (read && pr.base) || NOT_READ;
   const draft = read && !pr.draftUnread ? pr.draft : NOT_READ;
   const reviewDecision = (read && pr.reviewDecision) || NOT_READ;
-  const approval = reviews ? approvalAtHead(reviews, headSha, approvedBefore) : NOT_READ;
+  const approval = reviews ? approvalAtHead(reviews, headSha) : NOT_READ;
   const requiredChecks = rules
     ? rules.requiredChecks.map((required) =>
         checks ? checkResult(required, checks) : { ...required, state: NOT_READ },
       )
     : NOT_READ;
   const mergeState = (read && pr.mergeState) || NOT_READ;
-  const unstable = (mergeState === "UNSTABLE" || approvedBefore !== undefined) && rules && checks
+  const unstable = mergeState === "UNSTABLE" && rules && checks
     ? unstableChecks(rules.requiredChecks, checks)
     : undefined;
   const autoMerge = bound ? (proof?.autoMerge ?? NOT_READ) : NOT_READ;
@@ -320,8 +294,7 @@ export function evaluateTemplateMerge({
     !forkHead || !pullRead || !proof?.pullRefs)
     hold("head and base binding not read", true);
   else {
-    const moved = forkHead !== baseSha || proof.headSha !== headSha || proof.baseSha !== baseSha ||
-      (binding && (binding.headSha !== headSha || binding.baseSha !== baseSha));
+    const moved = forkHead !== baseSha || proof.headSha !== headSha || proof.baseSha !== baseSha;
     if (!bound || moved) hold("head or base moved", !moved &&
       [branch, base, headRepo, baseRepo].includes(NOT_READ));
   }
@@ -388,43 +361,10 @@ export function evaluateTemplateMerge({
   if (!rolloutHolds) hold("rollout not read", true);
   else bindingHolds.push(...rolloutHolds);
 
-  const phaseRefusals: string[] = [];
-  let reviewRefusal: string | undefined;
-  if (approvedBefore !== undefined) {
-    if (read && binding && headSha !== NOT_READ && headSha !== binding.headSha)
-      phaseRefusals.push("pull request head changed");
-    if (read && pr.state === "MERGED") phaseRefusals.push("already merged on GitHub");
-    else if (read && pr.state === "CLOSED")
-      phaseRefusals.push("pull request closed without merging");
-    if (draft === true) phaseRefusals.push("draft pull request");
-    const earlier = reviews?.filter(({ state, headSha: at, authorAssociation: by }) => state === "APPROVED" &&
-      at === (binding?.headSha ?? headSha) && (!by || REVIEW_STANDING.has(by)))
-      .map(({ authorAssociation, submittedAt }) => authorAssociation ? Date.parse(submittedAt ?? "") : NaN);
-    if (reviewDecision === "CHANGES_REQUESTED" || approval === "changes requested")
-      reviewRefusal = "changes requested";
-    else if (reviewDecision === "REVIEW_REQUIRED" || (reviewDecision === "APPROVED" && approval === false))
-      reviewRefusal = earlier?.some((at) => at < Math.floor(approvedBefore / 1000) * 1000)
-        ? "approval no longer holds"
-        : earlier?.every(Number.isFinite) ? "not approved yet" : "review required · earlier approval not read";
-    if (reviewRefusal) phaseRefusals.push(reviewRefusal);
-    if (checks?.runs.some(({ status, conclusion }) =>
-      status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? "")) ||
-      checks?.statuses.some(({ state }) => state === "FAILURE" || state === "ERROR") ||
-      (read && !pr.checksCut && latestChecks(corePr.checks).some(({ status, conclusion }) =>
-        status === "COMPLETED" && RED_CONCLUSIONS.has(conclusion ?? ""))))
-      phaseRefusals.push("checks failed");
-    if (mergeState === "DIRTY") phaseRefusals.push("conflicts with main");
-    if (autoMerge === true) phaseRefusals.push("auto-merge is on");
-    if (queueRequired === true) phaseRefusals.push("base requires a merge queue");
-    if (queueEntry !== null && queueEntry !== NOT_READ)
-      phaseRefusals.push("pull request is in the merge queue");
-  }
-
   const reasons = bindingHolds.map(({ reason }) => reason);
   return {
-    eligible: reasons.length === 0 && phaseRefusals.length === 0,
+    eligible: reasons.length === 0,
     bindingHolds,
-    ...(approvedBefore !== undefined ? { phaseRefusals, reviewRefusal } : {}),
     ...(!read ? { heldReason: "pull request not read" }
       : reasons.length ? { heldReason: [...new Set(reasons)].join(". ") } : {}),
     evidence: {

@@ -49,7 +49,6 @@ import { observePinFeedback, useJustPinned } from "../../store/pin-feedback.js";
 import { movePin, movePinBeside, pin, unpin } from "../../store/pins.js";
 import { selectStrip } from "../../store/strip.js";
 import type { createWatchStore } from "../../store/watch.js";
-import { openRollout, pinRollout, unpinRollout } from "../../threads/rollout.js";
 import { canStartIn, PROGRAM } from "../../threads/scopes.js";
 import { askIn, newThread } from "../../threads/start.js";
 import { NEW_THREAD, type ThreadSummary, threadStore } from "../../threads/store.js";
@@ -67,7 +66,6 @@ import {
 import { UpdateBand } from "../update/UpdateBand.js";
 import { useFolds } from "./collapse.js";
 import { openMenuFromKeyboard } from "./menu-key.js";
-import { RolloutRow } from "./RolloutRow.js";
 import { ServiceMark, type ServiceMarkView, serviceMark } from "./service-mark.js";
 import type { ServiceRowKind } from "./service-rows.js";
 import { useSidebarRows } from "./sidebar-rows.js";
@@ -496,8 +494,7 @@ export function ProgramSidebar({
     closeMobile();
   };
   const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
-  const { threadsOn, rollout, rolloutPage, rolloutPinned, allThreadRows, threadRows, entries } =
-    useSidebarRows(body, route);
+  const { threadsOn, rolloutPage, threadRows, entries } = useSidebarRows(body, route);
   const grouped = new Map<string, ThreadSummary[]>();
   for (const thread of threadRows) {
     const group = threadGroup(thread);
@@ -688,27 +685,6 @@ export function ProgramSidebar({
               menu={[{ label: "Open", run: rolloutItem.open }]}
             />
           )}
-          {rollout && (
-            <RolloutRow
-              rollout={rollout.rollout}
-              thread={rollout.thread}
-              current={route.kind === "thread" && route.id === rollout.thread?.id}
-              pinned={rolloutPinned}
-              buttonRef={(button) => {
-                if (button) rowRefs.current.set("rollout", button);
-                else rowRefs.current.delete("rollout");
-              }}
-              onOpen={() => openRollout(rollout.rollout.sha, closeMobile)}
-              onPinChange={(pinned) => {
-                if (pinned) pinRollout(rollout.rollout.sha);
-                else unpinRollout(rollout.rollout.sha);
-                setFocusAfter({
-                  id: "rollout",
-                  order: ["rollout", ...entries.map(({ id }) => id)],
-                });
-              }}
-            />
-          )}
           {upstreamRow && (
             <>
               <FixedItem
@@ -766,11 +742,7 @@ export function ProgramSidebar({
         )}
       </SidebarContent>
       {threadsOn && (
-        <SettledFooter
-          threads={allThreadRows}
-          route={route}
-          onNavigate={(target) => go(target)()}
-        />
+        <SettledFooter threads={threadRows} route={route} onNavigate={(target) => go(target)()} />
       )}
       <PinNotice placement="sidebar" />
       <UpdateBand />

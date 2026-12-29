@@ -419,14 +419,13 @@ export class CopilotRuntime {
     throw error;
   }
 
-  private async openSession<T>(operation: () => Promise<T>, transient = false): Promise<T> {
+  private async openSession<T>(operation: () => Promise<T>): Promise<T> {
     try {
       const session = await operation();
       this.shutdown.signal.throwIfAborted();
       return session;
     } catch (error) {
-      if (!transient && error instanceof RuntimeOpenTimeout)
-        return this.failedOpen(error, error.message);
+      if (error instanceof RuntimeOpenTimeout) return this.failedOpen(error, error.message);
       throw error;
     }
   }
@@ -591,53 +590,47 @@ export class CopilotRuntime {
     const otherAccount = new Error("The GitHub account changed while the session opened.");
     // A forced stop retires the client through the runtime, so its Packages link goes with it.
     const forceStop = async () => {
-      if (options.transient) {
-        console.error("Could not disconnect the rollout's Copilot report session.");
-        return;
-      }
       if (opened && this.threadSessions.get(opened.sessionId) === opened)
         this.threadSessions.delete(opened.sessionId);
       if (this.client === client) await this.disposeClient(true);
       else await client.forceStop();
     };
     try {
-      opened = await this.openSession(
-        () =>
-          openSandboxedThread(
-            client,
-            token,
-            canonical,
-            {
-              canaryRoot,
-              tempPath: this.threadRuntimeTemp,
-              sessionState: join(this.options.appDataDir, "copilot", "session-state"),
-              ...(prepared.packages ? { packages: prepared.packages } : {}),
-            },
-            options,
-            () => !released && this.client === client && connected(client),
-            (operation, adopt) =>
-              this.serialize(() => this.acquire("thread"))
-                .then(async (current) => {
-                  if (!released && current.client === client && current.token !== held) {
-                    credentials.add(current.token);
-                    held = undefined;
-                    const login = await adopt(current.token).catch(() => undefined);
-                    if (this.client === client) {
-                      if (!login) throw new Error(ACCOUNT_NOT_CHECKED);
-                      if (this.sameAccount(current.token, login)) held = current.token;
-                      else await this.retireAccount(client);
-                    }
+      opened = await this.openSession(() =>
+        openSandboxedThread(
+          client,
+          token,
+          canonical,
+          {
+            canaryRoot,
+            tempPath: this.threadRuntimeTemp,
+            sessionState: join(this.options.appDataDir, "copilot", "session-state"),
+            ...(prepared.packages ? { packages: prepared.packages } : {}),
+          },
+          options,
+          () => !released && this.client === client && connected(client),
+          (operation, adopt) =>
+            this.serialize(() => this.acquire("thread"))
+              .then(async (current) => {
+                if (!released && current.client === client && current.token !== held) {
+                  credentials.add(current.token);
+                  held = undefined;
+                  const login = await adopt(current.token).catch(() => undefined);
+                  if (this.client === client) {
+                    if (!login) throw new Error(ACCOUNT_NOT_CHECKED);
+                    if (this.sameAccount(current.token, login)) held = current.token;
+                    else await this.retireAccount(client);
                   }
-                  return operation();
-                })
-                .catch((error: unknown) => {
-                  throw redactError(error, credentials);
-                }),
-            process.platform,
-            this.shutdown.signal,
-            confined || options.transient ? forceStop : undefined,
-          ),
-        options.transient,
+                }
+                return operation();
+              })
+              .catch((error: unknown) => {
+                throw redactError(error, credentials);
+              }),
+          process.platform,
+          this.shutdown.signal,
+          confined ? forceStop : undefined,
+        ),
       );
       const login = await opened.account?.().catch(() => undefined);
       this.shutdown.signal.throwIfAborted();
@@ -700,15 +693,6 @@ export class CopilotRuntime {
       ...(thread.steer ? { steer: thread.steer } : {}),
       release: () => {
         released = true;
-        if (options.transient)
-          return thread.release().finally(() =>
-            this.serialize(async () => {
-              if (this.threadSessions.get(thread.sessionId) === thread)
-                this.threadSessions.delete(thread.sessionId);
-              if (confined) await this.unlinkWhenIdle(client);
-              else this.retireWhenIdle(client);
-            }),
-          );
         return this.serialize(async () => {
           try {
             if (this.threadSessions.get(thread.sessionId) === thread) {

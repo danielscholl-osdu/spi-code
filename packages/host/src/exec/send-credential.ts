@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { mkdir } from "node:fs/promises";
-import { type Exec, type ExecOptions, type ExecResult, readDispatchAccount } from "@spi-code/core";
+import type { Exec, ExecOptions, ExecResult } from "@spi-code/core";
 import { remember } from "./live-redactor.js";
 
 const GITHUB = "github.com";
@@ -49,18 +49,6 @@ export class SendCredential {
 /** The forge tools, and the sign-in a send carries. */
 export interface SendExec extends Exec {
   sendCredential(host: string, signal?: AbortSignal): Promise<ExecResult<SendCredential>>;
-}
-
-/** The account comes from the token the send carries, so a switch of accounts cannot part them. */
-export async function readGithubSender(exec: SendExec) {
-  const read = await exec.sendCredential(GITHUB).catch(() => undefined);
-  if (!read?.ok) return { unread: "GitHub token not read" };
-  const credential = read.data;
-  const accountId = await readDispatchAccount({
-    ...exec,
-    runJSON: (cmd, args, opts) => exec.runJSON(cmd, args, { ...opts, credential }),
-  }).catch(() => undefined);
-  return accountId ? { credential, accountId } : { unread: "GitHub account id not read" };
 }
 
 /** Why a send that never ran did not start, or undefined for one that ran. */

@@ -4,9 +4,7 @@
 import {
   FocusItemSchema,
   type Message,
-  type PlaceVisual,
   PROTOCOL_VERSION,
-  type RolloutProgress,
   type ThreadWireEvent,
   TodayLineSchema,
   ViewSnapshotSchema,
@@ -32,7 +30,6 @@ import { statusWord } from "./status.js";
 import {
   CHIP_ONLY_PROMPT,
   type ChipResult,
-  type RolloutCommit,
   type ThreadSummary,
   threadChoice,
   threadStore,
@@ -76,11 +73,6 @@ function fakeHost() {
   const chips = new Map<string, ChipResult>();
   const subscriptions = new Map<string, string>();
   const failing = new Set<Request["type"]>();
-  let rollouts = 0;
-  /** The rollout commits the host proved, which a list carries once there are any. */
-  const commits: RolloutCommit[] = [];
-  /** Proved commits only the host's search reaches, past its newest twenty. */
-  const archive: RolloutCommit[] = [];
   const silent = new Set<Request["type"]>();
   /** No port yet: the preload throws, as it does before the host port arrives. */
   let offline = false;
@@ -102,12 +94,7 @@ function fakeHost() {
       unread: false,
       ...details.get(id),
     }));
-  let phases = false;
-  const listing = () => ({
-    threads: summaries(),
-    ...(phases ? { phases } : {}),
-    ...(commits.length > 0 ? { rollouts: commits } : {}),
-  });
+  const listing = () => ({ threads: summaries() });
   const answer = (request: Request) => {
     if (offline) throw new Error("Host port is not connected");
     posted.push(request);
@@ -159,32 +146,6 @@ function fakeHost() {
           landsIn,
           thread: summaries().find((summary) => summary.id === id),
           ...(notLanded ? { notice: notLanded } : {}),
-        });
-      }
-      case "thread.rollout.search":
-        return send("thread.rollout.search.result", request.id, {
-          rollouts: archive.filter(({ sha }) => sha.startsWith(request.payload.prefix)),
-        });
-      case "thread.rollout": {
-        const { sha } = request.payload;
-        const known = started.find(
-          ({ id, thread }) => thread.rollout === sha && statuses.get(id) !== "Settled",
-        );
-        const id = known?.id ?? `r${++rollouts}`;
-        if (!known)
-          started.push({
-            id,
-            thread: {
-              scope: "template",
-              title: `Rollout ${sha.slice(0, 7)}`,
-              rollout: sha,
-              landsIn: { target: "asking" },
-            },
-          });
-        statuses.set(id, "Open");
-        return send("thread.rollout.result", request.id, {
-          threadId: id,
-          thread: summaries().find((summary) => summary.id === id),
         });
       }
       case "thread.subscribe":
@@ -245,8 +206,6 @@ function fakeHost() {
     posted,
     chips,
     statuses,
-    commits,
-    archive,
     failing,
     silent,
     hello: () => {
@@ -309,9 +268,6 @@ function fakeHost() {
       if (!request) throw new Error(`No posted ${type}`);
       posted.splice(posted.indexOf(request), 1);
       answer(request);
-    },
-    runPhases: () => {
-      phases = true;
     },
     relist: (id = "push") => send("threads.result", id, listing()),
     fail: (id: string, extra: Record<string, unknown> = refusal) =>
@@ -762,294 +718,6 @@ it("sends the whole prompt for the title, so the host redacts it before any cut"
   expect(host.sent("thread.start")[0]?.payload).toMatchObject({ title: prompt });
 });
 
-it("opens a rollout's thread from the sweep alone, from its row, the Template tab and ⌘K, reopened or started again", async () => {
-  const sha = "7d269b57e9b114711a7de9d0052b5ae4fd261e97";
-  const next = "9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3";
-  const row = () =>
-    container.querySelector<HTMLElement>('#app-sidebar [data-sidebar-row="rollout"]');
-  const sub = () => row()?.querySelector(".sidebar-thread-sub")?.textContent;
-  const opened = () => host.sent("thread.rollout").map(({ payload }) => payload);
-  const progress = (merged: number, extra: Partial<RolloutProgress> = {}): RolloutProgress => ({
-    total: 13,
-    merged,
-    review: 0,
-    merge: 0,
-    stopped: 0,
-    done: false,
-    ...extra,
-  });
-  const sweep = (
-    edit: (
-      projection: NonNullable<Extract<PlaceVisual, { kind: "rollout" }>["projection"]>,
-    ) => void,
-  ) => {
-    const body = structuredClone(watchStore.getState().snapshot?.body);
-    const visual = body?.briefing.places?.find(({ place }) => place === "engineering")?.visual;
-    if (!body || visual?.kind !== "rollout" || !visual.projection) throw new Error("No rollout");
-    edit(visual.projection);
-    return act(async () => watchStore.setState({ snapshot: { cursor: body.cursor, body } }));
-  };
-  const phase = (state: "ready" | "rolling" | "stopped" | "current", proved?: RolloutProgress) =>
-    sweep((projection) => {
-      projection.status = { state };
-      if (proved) projection.progress = proved;
-      else delete projection.progress;
-    });
-  const goTo = async (title: string) => {
-    await go("#today");
-    await act(async () => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
-      );
-    });
-    const item = [
-      ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
-    ].find((option) => option.textContent?.startsWith(title));
-    if (!item) throw new Error(`No ${title} in ⌘K`);
-    await click(item);
-  };
-
-  // A rollout no card started, with no thread yet, its forks not all read.
-  expect(host.sent("thread.start")).toHaveLength(0);
-  expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 7d269b5");
-  expect(sub()).toBe("Not read · 0+ of 13 merged");
-  await act(async () =>
-    row()?.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 8 }),
-    ),
-  );
-  const unpin = [
-    ...document.querySelectorAll<HTMLElement>('[data-sidebar-menu="rollout"] [role="menuitem"]'),
-  ].find((item) => item.textContent === "Unpin");
-  await click(unpin as HTMLElement);
-  expect(row()).toBeNull();
-
-  await goTo("Rollout 7d269b5");
-  expect(opened()).toEqual([{ sha }]);
-  expect(window.location.hash).toBe("#thread/r1");
-  expect(row()?.getAttribute("aria-current")).toBe("page");
-  expect(container.querySelector('#app-sidebar [data-thread-row="r1"]')).toBeNull();
-
-  // Settled mid-rollout: the quiet unpinned row leaves, but the Template link starts fresh.
-  host.statuses.set("r1", "Settled");
-  await act(async () => host.relist());
-  await go("#today");
-  expect(row()).toBeNull();
-  await go("#today/template");
-  await click(container.querySelector<HTMLElement>(".template-thread-link") as HTMLElement);
-  expect(window.location.hash).toBe("#thread/r2");
-  expect(host.statuses.get("r1")).toBe("Settled");
-  await go("#today");
-  await click(row() as HTMLElement);
-  expect(window.location.hash).toBe("#thread/r2");
-
-  // Deleted: a hidden rollout is still reachable from ⌘K and starts a new thread.
-  const summary = threadStore.getState().threads?.find(({ id }) => id === "r2");
-  if (!summary) throw new Error("No rollout thread");
-  await act(async () => threadStore.getState().remove(summary));
-  await goTo("Rollout 7d269b5");
-  expect(window.location.hash).toBe("#thread/r3");
-  expect(opened()).toEqual([{ sha }, { sha }, { sha }, { sha }]);
-  expect(host.sent("thread.start")).toHaveLength(0);
-
-  for (const state of ["ready", "rolling", "stopped"] as const) {
-    await phase(
-      state,
-      progress(state === "ready" ? 0 : 2, { stopped: state === "stopped" ? 1 : 0 }),
-    );
-    expect(row()?.querySelector(".sidebar-row-label")?.textContent, state).toBe("Rollout 7d269b5");
-  }
-  expect(sub()).toBe("2 of 13 merged · 1 stopped");
-
-  // A sweep that proves no rollout keeps the last proved one, as Not read.
-  host.commits.push({
-    sha,
-    label: "7d269b5",
-    provedAt: "2026-12-19T10:00:00.000Z",
-    progress: progress(2),
-  });
-  await act(async () => host.relist());
-  await sweep((projection) => {
-    projection.status = { state: "not-read" };
-    delete projection.progress;
-    delete projection.target;
-  });
-  expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 7d269b5");
-  expect(sub()).toBe("Not read · 2 of 13 merged");
-
-  // A current status without the rollout model's done is not done.
-  await sweep((projection) => {
-    projection.target = { sha, label: "7d269b5" };
-  });
-  await phase("current");
-  expect(sub()).toBe("Not read · 2 of 13 merged");
-
-  // Done: the row leaves, the Template tab drops its link, and ⌘K still opens the thread.
-  await phase("current", progress(13, { done: true }));
-  expect(row()).toBeNull();
-  expect(container.querySelector('#app-sidebar [data-thread-row="r3"]')).not.toBeNull();
-  await go("#today/template");
-  expect(container.querySelector(".template-thread-link")).toBeNull();
-  await goTo("Rollout 7d269b5");
-  expect(window.location.hash).toBe("#thread/r3");
-  expect(opened()).toHaveLength(5);
-
-  // The target moves on and the done rollout's thread is deleted: ⌘K still opens it by commit.
-  const done = threadStore.getState().threads?.find(({ id }) => id === "r3");
-  if (!done) throw new Error("No done rollout thread");
-  await act(async () => threadStore.getState().remove(done));
-  await sweep((projection) => {
-    projection.target = { sha: next, label: "9a8b7c6" };
-    projection.status = { state: "ready" };
-    projection.progress = progress(0);
-  });
-  expect(row()?.querySelector(".sidebar-row-label")?.textContent).toBe("Rollout 9a8b7c6");
-  await goTo("Rollout 7d269b5");
-  expect(opened().at(-1)).toEqual({ sha });
-  expect(window.location.hash).toBe("#thread/r4");
-});
-
-it("keeps an old rollout in ⌘K: from its thread when the host lists none, and by a commit prefix past the newest twenty", async () => {
-  const followed = "0b".padEnd(40, "4");
-  const archived = "0a".padEnd(40, "1");
-  const options = () => [
-    ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
-  ];
-  const openFind = () =>
-    act(async () => {
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }),
-      );
-    });
-  const typeFind = async (text: string) => {
-    const field = find()?.querySelector<HTMLInputElement>("input");
-    if (!field) throw new Error("Find is closed");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, text);
-      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
-    });
-  };
-  const pick = async (title: string) => {
-    const option = options().find((item) => item.textContent?.startsWith(title));
-    if (!option) throw new Error(`No ${title} in ⌘K`);
-    await click(option);
-  };
-
-  host.addThread(
-    "old",
-    {
-      scope: "template",
-      title: "Rollout 0b44444",
-      rollout: followed,
-      landsIn: { target: "asking" },
-    },
-    "Settled",
-  );
-  await act(async () => host.relist());
-  expect(threadStore.getState().rolloutCommits).toEqual([]);
-  await openFind();
-  await pick("Rollout 0b44444");
-  expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: followed });
-  expect(window.location.hash).toBe("#thread/r1");
-  expect(host.statuses.get("old")).toBe("Settled");
-
-  host.archive.push({
-    sha: archived,
-    label: "0a11111",
-    provedAt: "2026-01-01T00:00:00.000Z",
-    progress: { total: 13, merged: 13, review: 0, merge: 0, stopped: 0, done: true },
-  });
-  await go("#today");
-  await openFind();
-  await typeFind("rollout 0a1");
-  expect(host.sent("thread.rollout.search")).toEqual([]);
-  expect(options().some((item) => item.textContent?.startsWith("Rollout 0a11111"))).toBe(false);
-  await typeFind("rollout 0a11");
-  expect(host.sent("thread.rollout.search").map(({ payload }) => payload)).toEqual([
-    { prefix: "0a11" },
-  ]);
-  await pick("Rollout 0a11111");
-  expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: archived });
-  expect(window.location.hash).toBe("#thread/r2");
-});
-
-it("keeps a rollout the window was told of when a later list holds only another", async () => {
-  const older = "0d".padEnd(40, "7");
-  const newer = "0e".padEnd(40, "8");
-  const proof = (sha: string, provedAt: string): RolloutCommit => ({
-    sha,
-    label: sha.slice(0, 7),
-    provedAt,
-    progress: { total: 13, merged: 13, review: 0, merge: 0, stopped: 0, done: true },
-  });
-  host.commits.push(proof(older, "2026-12-01T00:00:00.000Z"));
-  await act(async () => host.relist());
-  host.commits.splice(0, host.commits.length, proof(newer, "2026-12-10T00:00:00.000Z"));
-  await act(async () => host.relist());
-  expect(threadStore.getState().rolloutCommits.map(({ sha }) => sha)).toEqual([newer, older]);
-  await act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
-  });
-  const option = [
-    ...(find()?.querySelectorAll<HTMLElement>("[data-group='go-to'] [role='option']") ?? []),
-  ].find((item) => item.textContent?.startsWith("Rollout 0d77777"));
-  if (!option) throw new Error("No Rollout 0d77777 in ⌘K");
-  await click(option);
-  expect(host.sent("thread.rollout").at(-1)?.payload).toEqual({ sha: older });
-});
-
-it("keeps Settle and its shortcut off while the thread's rollout is open, Held included", async () => {
-  await askAndSend("Why is the sync halted?");
-  host.statuses.set("t1", "Open");
-  await act(async () => host.relist());
-  const rollout = (open: boolean) =>
-    act(async () =>
-      threadStore.setState(({ rollouts }) => ({
-        rollouts: {
-          ...rollouts,
-          t1: {
-            threadId: "t1",
-            boards: [],
-            merge: false,
-            sync: false,
-            phase: {
-              commit: "3fa9c21".padEnd(40, "0"),
-              phaseId: "p1",
-              chip: open ? "Held" : "Ended",
-              count: { green: 0, taking: 2, notRead: 0 },
-              read: {},
-              sidebar: open ? "Held · storage" : "Ended",
-              ...(open ? { open } : {}),
-              rows: {},
-            },
-          },
-        },
-      })),
-    );
-  await rollout(true);
-  const settle = await titleItem("Settle");
-  expect(settle.getAttribute("aria-disabled")).toBe("true");
-  expect(settle.title).toBe("End the rollout to settle it");
-  const mac = /Mac|iPhone|iPad/u.test(navigator.userAgent);
-  const shortcut = () =>
-    act(async () =>
-      window.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "s",
-          shiftKey: true,
-          metaKey: mac,
-          ctrlKey: !mac,
-          bubbles: true,
-        }),
-      ),
-    );
-  await shortcut();
-  expect(host.sent("thread.settle")).toEqual([]);
-  await rollout(false);
-  await shortcut();
-  expect(host.sent("thread.settle")).toHaveLength(1);
-});
-
 it("settles with Undo, keeps settled threads in the footer, and nests below a pinned service", async () => {
   await askAndSend("Why is the sync halted?");
   host.statuses.set("t1", "Waiting on you");
@@ -1272,7 +940,6 @@ it.each<[string, Request["type"], string | RegExp, string]>([
   ["Settle", "thread.settle", "Settle Still open", "Not settled: Still open."],
   ["Reopen", "thread.unsettle", "Reopen Landed", "Not reopened: Landed."],
   ["Undo", "thread.unsettle", "Undo", "Not reopened: Landed."],
-  ["rollout link", "thread.rollout", "Rollout 7d269b5 ›", "Not opened: Rollout 7d269b5."],
 ])(
   "says at the window's bottom left why a refused %s did nothing",
   async (_, type, name, words) => {
@@ -1510,59 +1177,6 @@ it("sees an unread note once while its thread is on screen and leaves an off-scr
   );
   expect(host.sent("thread.seen")).toHaveLength(opened + 1);
   expect(threadStore.getState().threads?.find(({ id }) => id === "rollout")?.unread).toBe(true);
-});
-
-it("keeps a phased rollout's note unread while the window lacks the focus, and sees it once back", async () => {
-  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  try {
-    host.runPhases();
-    host.failing.add("thread.phase.read");
-    host.addThread(
-      "rollout",
-      { scope: "program", title: "Rollout 3fa9c21", rollout: "3fa9c21".padEnd(40, "0") },
-      "Open",
-      {
-        sequence: 1,
-        unread: false,
-      },
-    );
-    await act(async () => host.relist());
-    await go("#thread/rollout");
-    const opened = host.sent("thread.seen").length;
-    focus.mockReturnValue(false);
-    host.addThread(
-      "rollout",
-      { scope: "program", title: "Rollout 3fa9c21", rollout: "3fa9c21".padEnd(40, "0") },
-      "Open",
-      {
-        sequence: 2,
-        unread: true,
-      },
-    );
-    await act(async () =>
-      host.events("rollout", [
-        {
-          threadId: "rollout",
-          sequence: 2,
-          at: 1,
-          type: "thread.note",
-          kind: "stop",
-          text: "Storage stopped on CI.",
-        },
-      ]),
-    );
-    expect(host.sent("thread.seen")).toHaveLength(opened);
-    expect(threadStore.getState().threads?.find(({ id }) => id === "rollout")?.unread).toBe(true);
-
-    focus.mockReturnValue(true);
-    await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(host.sent("thread.seen").at(-1)?.payload).toEqual({ threadId: "rollout", sequence: 2 });
-    const seen = host.sent("thread.seen").length;
-    await act(async () => window.dispatchEvent(new Event("focus")));
-    expect(host.sent("thread.seen")).toHaveLength(seen);
-  } finally {
-    focus.mockRestore();
-  }
 });
 
 it("keeps an unreadable thread muted in place and does not open it", async () => {
@@ -2024,7 +1638,7 @@ describe("a send the host refuses", () => {
     expect(chipLabels()).toEqual([]);
   });
 
-  it("leaves a refused first message's chip for the composer when a board action sends", async () => {
+  it("leaves a refused first message's chip for the composer when a send holds no typed words", async () => {
     host.failing.add("thread.send");
     host.chips.set(PACKED.id, PACKED);
     await openRow(halted);
@@ -2036,30 +1650,7 @@ describe("a send the host refuses", () => {
     expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
 
     host.failing.delete("thread.send");
-    const target = "77e1a05".padEnd(40, "0");
-    await act(async () =>
-      threadStore.setState(({ rollouts }) => ({
-        rollouts: {
-          ...rollouts,
-          t1: {
-            threadId: "t1",
-            merge: false,
-            sync: true,
-            boards: [
-              {
-                target,
-                laneRoom: "no lane cap set",
-                rows: [
-                  { service: "partition", repo: "org/partition", group: "Held", action: "sync" },
-                ],
-                cardIds: [],
-              },
-            ],
-          },
-        },
-      })),
-    );
-    await click(buttonNamed("Sync partition"));
+    await act(async () => threadStore.getState().send("t1", "Sync Template on partition."));
     expect(host.sent("thread.send").at(-1)?.payload).toEqual({
       threadId: "t1",
       message: { prompt: "Sync Template on partition." },

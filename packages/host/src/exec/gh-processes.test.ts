@@ -18,11 +18,9 @@ import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, win32 } from "node:path";
 import { PassThrough } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import type { PhaseIntent } from "@spi-code/contracts";
 import { type Exec, type ExecOptions, Gh, Glab } from "@spi-code/core";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { sendCredential } from "../../test/send-credential.js";
-import { observePhaseMerge } from "../cards/merge-pr-reconcile.js";
 import { sendMergePr } from "../cards/merge-pr-send.js";
 import { ghAuthToken } from "../env/shell-environment.js";
 import { glabEnv, glabScopes } from "../setup/status.js";
@@ -181,32 +179,13 @@ const coloured = async (env: Record<string, string>) =>
   });
 
 it("keeps the line gh prints for a merge, which it prints only to a terminal", async () => {
-  const headSha = "a".repeat(40);
-  const pullRequest = {
-    number: 7,
-    state: "OPEN",
-    headRefOid: headSha,
-    mergeQueueEntry: null,
-    autoMergeRequest: null,
-    mergeCommit: null,
-  };
-  const exec = await coloured({
-    ANSWER: JSON.stringify({ data: { repository: { nameWithOwner: "org/repo", pullRequest } } }),
-  });
+  const exec = await coloured({});
   const { receipt } = await sendMergePr(
     exec,
     ["pr", "merge", "7", "--repo", "org/repo"],
     sendCredential,
   );
-  const target = { repo: "org/repo", number: 7, headSha, baseSha: headSha };
-  expect(
-    await observePhaseMerge(exec, { accountId: "1", intentAt: 0, receipt } as PhaseIntent, target),
-  ).toEqual({
-    state: "unknown",
-    outcome: {
-      reason: "GitHub acknowledged the merge, but the pull request still reads open.",
-    },
-  });
+  expect(receipt.output).toContain("Merged pull request org/repo#7");
 });
 
 it.each([

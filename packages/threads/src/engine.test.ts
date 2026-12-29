@@ -824,47 +824,6 @@ it("runs two durable queued messages in their original send order", async () => 
   database.close();
 });
 
-it("starts the operator before a stopped host runtime drains and keeps the queued message on late completion", async () => {
-  const { engine, turn, database } = harness();
-  const id = engine.create({ scope: "template", rollout: "a".repeat(40) });
-  const wake = engine.startHostTurn(id, { prompt: "Report the stop" });
-  const report = await turn();
-  report.events.toolStarted({ callId: "read", name: "read_run_log", kind: "tool", arguments: {} });
-
-  const first = engine.send(id, { prompt: "First" });
-  const second = engine.send(id, { prompt: "Second" });
-  const operator = await turn(1);
-  expect(operator.input.message.prompt).toBe("First");
-  expect(report.input.signal.reason).toBe("operator");
-  report.events.delta("Late report");
-  report.events.toolFinished({ callId: "read", outcome: "completed", result: "Late result" });
-  report.finish();
-  await expect(wake).resolves.toBe("stopped");
-  expect(engine.activeTurnCount()).toBe(1);
-  expect(engine.read(id).turns[0]).toMatchObject({
-    outcome: "stopped",
-    text: "",
-    tools: [{ end: { type: "tool.cancelled" } }],
-  });
-  operator.finish();
-  const next = await turn(2);
-  expect(next.input.message.prompt).toBe("Second");
-  next.finish();
-  await expect(Promise.all([first, second])).resolves.toEqual(["completed", "completed"]);
-  const reopened = harness(database);
-  expect(reopened.engine.read(id).messages.map(({ message }) => message.prompt)).toEqual([
-    "First",
-    "Second",
-  ]);
-  expect(reopened.engine.read(id).turns.map(({ outcome }) => outcome)).toEqual([
-    "stopped",
-    "completed",
-    "completed",
-  ]);
-  expect(reopened.runtime.run).not.toHaveBeenCalled();
-  database.close();
-});
-
 it("keeps a tool running for 400 seconds and journals its arguments, result, size and duration", async () => {
   vi.useFakeTimers();
   const { engine, turn, database } = harness();
@@ -896,42 +855,6 @@ it("keeps a tool running for 400 seconds and journals its arguments, result, siz
   ]);
   database.close();
 });
-
-it.each(["before runtime", "during runtime"])(
-  "does not replay a host wake interrupted %s",
-  async (when) => {
-    const dir = mkdtempSync(join(tmpdir(), "spi-host-turn-"));
-    try {
-      const path = join(dir, "journal.sqlite");
-      const first = harness(new DatabaseSync(path));
-      const id = first.engine.create({ scope: "template", rollout: "a".repeat(40) });
-      const wake = first.engine.startHostTurn(id, { prompt: "Host report, not a user message." });
-      expect(wake).toBeDefined();
-      if (when === "during runtime") expect((await first.turn()).input.host).toBe(true);
-      first.database.close();
-
-      const reopened = harness(new DatabaseSync(path));
-      expect(reopened.engine.read(id)).toMatchObject({
-        status: "Open",
-        messages: [],
-        turns: [{ outcome: "cancelled" }],
-      });
-      const events = reopened.engine.eventsSince(id, 0);
-      expect(events.filter((event) => event.type === "turn.started")).toEqual([
-        expect.objectContaining({ host: true }),
-      ]);
-      expect(reopened.runtime.run).not.toHaveBeenCalled();
-      reopened.database.close();
-
-      const again = harness(new DatabaseSync(path));
-      expect(again.engine.eventsSince(id, 0)).toEqual(events);
-      expect(again.runtime.run).not.toHaveBeenCalled();
-      again.database.close();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  },
-);
 
 it("cancels interrupted work on disk once, leaves process fate unknown and starts no turn on reopening", async () => {
   const dir = mkdtempSync(join(tmpdir(), "spi-threads-"));
@@ -1570,116 +1493,60 @@ it("journals a confined sandbox report beside a refusal and reads both back", ()
   database.close();
 });
 
-it("journals host notes in order with no turn and during a turn, and remembers their unread mark", async () => {
+it("reads an old rollout thread's journal as an ordinary thread that takes a message", async () => {
   const database = new DatabaseSync(":memory:");
-  const { engine, turn } = harness(database);
-  const id = engine.create({ scope: "program", rollout: "a".repeat(40) });
-  engine.seen(id, engine.read(id).sequence);
-
-  engine.note(id, "Delivery started on partition, alone.", "progress");
-  expect(engine.activeTurnCount()).toBe(0);
-  expect(engine.read(id).unread).toBe(false);
-
-  const sent = engine.send(id, { prompt: "Where are we?" });
-  const running = await turn();
-  engine.note(id, "partition #274 opened and passed its checks.", "receipt");
-  expect(engine.activeTurnCount()).toBe(1);
-  running.finish();
-  await sent;
-
-  const events = engine.eventsSince(id, 0);
-  expect(events.map((event) => event.type)).toEqual([
-    "thread.created",
-    "thread.seen",
-    "thread.note",
-    "message.sent",
-    "turn.started",
-    "thread.note",
-    "turn.finished",
-  ]);
-  expect(events.filter((event) => event.type === "thread.note")).toEqual([
-    expect.objectContaining({
-      type: "thread.note",
-      kind: "progress",
-      text: "Delivery started on partition, alone.",
-    }),
-    expect.objectContaining({
-      type: "thread.note",
-      kind: "receipt",
-      text: "partition #274 opened and passed its checks.",
-    }),
-  ]);
-
-  const reopened = harness(database).engine;
-  expect(reopened.read(id).unread).toBe(true);
-  reopened.seen(id, reopened.read(id).sequence);
-  expect(reopened.read(id).unread).toBe(false);
-  expect(harness(database).engine.read(id).unread).toBe(false);
-  database.close();
-});
-
-it("marks notifying notes unread without letting progress move an older unread event", async () => {
-  const database = new DatabaseSync(":memory:");
-  const { engine, turn } = harness(database);
-
-  for (const kind of ["progress", "stop", "done", "receipt"] as const) {
-    const id = engine.create({ scope: "program", rollout: "a".repeat(40) });
-    engine.seen(id, engine.read(id).sequence);
-    engine.note(id, `${kind} line`, kind);
-    expect(engine.read(id).unread, kind).toBe(kind !== "progress");
-  }
-
-  const stopped = engine.create({ scope: "program", rollout: "b".repeat(40) });
-  engine.seen(stopped, engine.read(stopped).sequence);
-  engine.note(stopped, "Stopped on storage.", "stop");
-  const stopSequence = engine.read(stopped).sequence;
-  engine.note(stopped, "The stop card is open.", "progress");
-  expect(engine.read(stopped).unread).toBe(true);
-
-  const finished = engine.create({ scope: "partition" });
-  const outcome = engine.send(finished, { prompt: "Inspect" });
-  (await turn()).finish();
-  await outcome;
-  const finishSequence = engine.read(finished).sequence;
-  engine.note(finished, "The batch is waiting for review.", "progress");
-  expect(engine.read(finished).unread).toBe(true);
-
-  const reopened = harness(database).engine;
-  expect(reopened.read(stopped).unread).toBe(true);
-  reopened.seen(stopped, stopSequence);
-  expect(reopened.read(stopped).unread).toBe(false);
-  expect(reopened.read(finished).unread).toBe(true);
-  reopened.seen(finished, finishSequence);
-  expect(reopened.read(finished).unread).toBe(false);
-  database.close();
-});
-
-it("trims engine and journal notes and refuses whitespace-only text", () => {
-  const database = new DatabaseSync(":memory:");
-  const { engine } = harness(database);
-  const id = engine.create({ scope: "program" });
-  expect(() => engine.note(id, " \n\t ")).toThrow("Thread note text is required");
-  engine.note(id, "  A trimmed line. \n", "progress");
-  expect(engine.eventsSince(id, 0).at(-1)).toMatchObject({
-    type: "thread.note",
-    text: "A trimmed line.",
-  });
-
+  const id = harness(database).engine.create({ scope: "template" });
+  const insert = database.prepare(
+    "INSERT INTO thread_engine_journal (thread_id, sequence, at, payload) VALUES (?, ?, ?, ?)",
+  );
   database
-    .prepare(
-      "INSERT INTO thread_engine_journal (thread_id, sequence, at, payload) VALUES (?, ?, ?, ?)",
-    )
+    .prepare("UPDATE thread_engine_journal SET payload = ? WHERE thread_id = ? AND sequence = 1")
     .run(
+      JSON.stringify({
+        type: "thread.created",
+        thread: { scope: "template", rollout: "a".repeat(40) },
+      }),
       id,
-      engine.read(id).sequence + 1,
-      Date.now(),
-      JSON.stringify({ type: "thread.note", kind: "done", text: "  A journal line. \n" }),
     );
-  const reopened = harness(database).engine;
-  expect(reopened.eventsSince(id, 0).at(-1)).toMatchObject({
-    type: "thread.note",
-    text: "A journal line.",
+  const old = [
+    { type: "phase.changed", phaseId: "phase-1", action: "raised", by: "operator" },
+    { type: "phase.changed", phaseId: "phase-1", action: "approved", by: "operator" },
+    { type: "thread.note", kind: "progress", text: "Delivery started on partition, alone." },
+    { type: "thread.note", kind: "stop", text: "  Stopped on storage. \n" },
+    { type: "turn.started", turnId: "turn-1", messageId: "report-1", host: true },
+    {
+      type: "turn.finished",
+      turnId: "turn-1",
+      outcome: "cancelled",
+      reason: "host-interrupted",
+      partialTextSeen: false,
+    },
+    { type: "thread.seen", seenSequence: 4 },
+    { type: "turn.started", turnId: "turn-2", messageId: "report-2", host: true },
+  ];
+  for (const [index, entry] of old.entries())
+    insert.run(id, index + 2, Date.now(), JSON.stringify(entry));
+
+  const { engine, runtime, turn } = harness(database);
+  expect(engine.list()).toMatchObject([
+    { id, status: "Open", unread: true, thread: { scope: "template", rollout: "a".repeat(40) } },
+  ]);
+  expect(engine.read(id)).toMatchObject({
+    messages: [],
+    turns: [{ outcome: "cancelled" }, { outcome: "cancelled" }],
   });
+  expect(engine.eventsSince(id, 0).find(({ sequence }) => sequence === 5)).toMatchObject({
+    type: "thread.note",
+    text: "Stopped on storage.",
+  });
+  expect(runtime.run).not.toHaveBeenCalled();
+
+  const sent = engine.send(id, { prompt: "Where did this stop?" });
+  (await turn()).finish();
+  await expect(sent).resolves.toBe("completed");
+  expect(engine.settle(id)).toBe(true);
+  engine.unsettle(id);
+  expect(harness(database).engine.read(id)).toMatchObject({ status: "Open" });
   database.close();
 });
 

@@ -1,14 +1,13 @@
 # Template
 
-Today's Template tab shows where the template rollout stands: which template commit each fork has, what moves next, and what osdu-spi itself holds. The tab is read-only. A rollout is run from the [Rollout page](spi-code-rollout.md), or from its thread while the sweep carries no such page, as [rollout phases](spi-code-rollout-phases.md) describes.
+Today's Template tab shows where the template rollout stands: which template commit each fork has, what moves next, and what osdu-spi itself holds. The tab is read-only. A rollout is run from the [Rollout page](spi-code-rollout.md).
 
 The tab holds four things, top to bottom, and nothing else: the name line, the Timeline, Next move and osdu-spi's own table. Core computes every word, count and group; the window draws them. A count that may be short carries `+`, and something not read says not read.
 
 ## The tab is read-only
 
 - No button on the tab changes anything: no merge, no sync, no approval, no typed card. The tab links to GitHub, links to the rollout, and offers Ask about this.
-- The operator gives every review on GitHub. No tool submits an approval.
-- The cards that send anything are raised and decided in a thread: the rollout's phase cards in the rollout thread, and the single-fork `sync_template` and `merge_pr` cards in the thread that raised them ([threads](spi-code-threads.md)).
+- A review, a sync and a merge go from the [Rollout page](spi-code-rollout.md), or on GitHub.
 
 ## The target
 
@@ -28,7 +27,6 @@ The state sits at the right end of the line. It is one of:
 
 | Word | When |
 |---|---|
-| Not rolled out | With rollout phases on: no phase has ever started for the target, and not every fork has it on main |
 | Rolling out | Any fork still lacks the target, or its merge is not settled on main |
 | Current | Every fork has the target and its merge is settled on main |
 | Not read | The rollout was not read; the word links to Evidence |
@@ -69,8 +67,7 @@ A fork hangs under the newest drawn node whose changes it has all of. A fork who
 
 The header reads Next move, then the link to the rollout, then Ask about this.
 
-- While the sweep carries the Rollout page the link reads `Rollout <short SHA> ›` and opens [it](spi-code-rollout.md). Without one it opens the rollout's thread.
-- The thread's link reads `Plan rollout ›` while no phase is sending for the target: none has started, or the last one ended. Otherwise it reads `Rollout <short SHA> ›`. It is gone once the state is Current. No link sends anything.
+- The link reads `Rollout <short SHA> ›` and opens the [Rollout page](spi-code-rollout.md). It is there while the sweep carries that page. It sends nothing.
 - The header has no next-sync chip.
 
 One table, To do, Version, Link and Status, holding every fork that is not green on latest and, last, osdu-spi's release pull request. Most urgent first: failed, not read, behind, verifying, the release pull request. Among behind rows, Merge comes first, then Review, then the rest.
@@ -95,11 +92,11 @@ An open pull request that carries the target names its move first, in To do:
 | Review | review required, checks passed or running | `Review 15 forks`, `Review partition` | `review required` |
 
 - Behind forks on one node with the same move and the same checks word, or else the same words, are one row, as `17 forks`. A hold only some of them have does not split the row: Status names the holds every member shares, and a hold only some have is on that fork's line and in the row's hover.
-- A grouped row opens to list each fork with its commit and pull request. While the header links to the rollout, the row's name opens the same place instead.
+- A grouped row opens to list each fork with its commit and pull request. While the header links to the Rollout page, the row's name opens that page instead.
 - `mergeability not read` never reaches the Status words, since GitHub works out mergeability only when asked. It is in the hover, and the fork still reads Merge.
 - With no row left and forks still to release, the card reads `Release the forks`, how many are on latest and how many have released, and links Fleet Release.
 
-The rollout thread draws this table with the same renderer for its own forks, with an Action column ([threads](spi-code-threads.md)). The tab's copy stays read-only. The next move on a failed run is on [the service page](spi-code-service-views.md).
+The next move on a failed run is on [the service page](spi-code-service-views.md).
 
 ## osdu-spi's own table
 
