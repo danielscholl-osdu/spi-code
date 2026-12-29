@@ -14,11 +14,13 @@ import {
   type RunsFact,
   recordedRuns,
   redMain,
+  runsFact,
   sweep1116Input,
   unreadBy,
   unreadWorkflow,
   withRuns,
 } from "../../test/watch/service-fixture.js";
+import { recordedInput } from "../../test/watch/snapshot-fixture.js";
 import { projectWatch, type WatchInput } from "./project.js";
 
 const ZONES = ["UTC", "Pacific/Kiritimati"];
@@ -61,14 +63,24 @@ const line = (found: ServiceRow) => {
   return found.held ? `[${text}]` : text;
 };
 const failed = (runs: Page) => all(section(runs, "failed")).map(line);
-/** The bare word, with the triangle and what runs on main now. */
+/** Status: the result, its triangle, then what is in flight. */
 const word = (runs: Page, part: string) => {
   const found = strip(runs, part);
-  const text = [found?.result, found?.gaps && "⚠", found?.running?.text].filter(Boolean).join(" ");
+  const states = found?.states?.map(({ text }) => text) ?? [];
+  const result = states.filter((text) => text === "Passed" || text === "Failed");
+  const text = [...result, ...(found?.gaps ? ["⚠"] : []), ...states.slice(result.length)].join(" ");
   return found?.held ? `[${text}]` : text;
 };
 const bars = (runs: Page, part: string) =>
   strip(runs, part)?.bars?.map(({ id, state, on }) => `${id} ${state} ${on}`);
+const attemptOf = (link: ServiceRow["link"]) =>
+  link?.url.replace(/^.*\/runs\/(\d+)\/attempts\/(\d+)$/, "$1#$2");
+/** Status, the attempts Run and Live run open, and the grey line. */
+const says = (runs: Page, part: string) => {
+  const found = strip(runs, part);
+  const grey = found?.notes?.map(({ text, at }) => [text, at].filter(Boolean).join(" "));
+  return [word(runs, part), attemptOf(found?.link), attemptOf(found?.live), grey?.join(" · ")];
+};
 const chip = ({ chip: { blocked, other, atLeast } }: Page) =>
   `${blocked} red, ${other} grey${atLeast ? "+" : ""}`;
 
@@ -215,7 +227,7 @@ describe("Failed and its chip", () => {
     for (const { tabs, item, groups } of all(kept.sections[0])) {
       expect([tabs, item, groups?.[0]?.tone]).toEqual([undefined, undefined, undefined]);
     }
-    expect(word(kept, "Validation")).toBe("[failing ⚠]");
+    expect(word(kept, "Validation")).toBe("[Failed ⚠]");
     expect(strip(kept, "Validation")?.tone).toBeUndefined();
 
     const attempts = page(
@@ -601,7 +613,7 @@ it("prefers a workflow's current result to a Main row kept from an older read", 
     })(entry);
     return unreadBy(entry, "runs");
   });
-  expect(word(runs, "Validation")).toBe("passed");
+  expect(word(runs, "Validation")).toBe("Passed");
 });
 
 describe("a retry in flight", () => {
@@ -615,8 +627,14 @@ describe("a retry in flight", () => {
     );
     expect(failed(runs)).toEqual([`${RED}, 1 running`, SYNC]);
     expect(row(runs, "main:search")?.retry).toMatchObject({ label: "Attempt 2" });
-    expect(word(runs, "Validation")).toBe("failing running");
-    expect(strip(runs, "Validation")?.running?.at).toBe("2026-11-17T01:04:00Z");
+    expect(word(runs, "Validation")).toBe("Failed Running");
+    expect(says(runs, "Validation")).toEqual([
+      "Failed Running",
+      `${MAIN}#1`,
+      `${MAIN}#2`,
+      "running on main for 2026-11-17T01:04:00Z",
+    ]);
+    expect(strip(runs, "Validation")?.link?.url).toBe(row(runs, "main:search")?.link?.url);
     expect(strip(runs, "Validation")?.at).toBe("2026-11-17T00:46:00Z");
     expect(bars(runs, "Validation")?.slice(-2)).toEqual([
       `${MAIN}#1 failed main`,
@@ -633,7 +651,7 @@ describe("a retry in flight", () => {
       ),
     );
     expect(failed(runs)).toEqual([RED, SYNC]);
-    expect(word(runs, "Validation")).toBe("[failing ⚠]");
+    expect(word(runs, "Validation")).toBe("[Failed ⚠]");
     expect(bars(runs, "Validation")?.at(-1)).toBe(`${MAIN}#2 other main`);
   });
 
@@ -648,20 +666,25 @@ describe("a retry in flight", () => {
         (entry) => [attempt(entry, 5, 9001, { ...FLYING, attempt: 2 })],
       ),
     );
-    expect(word(runs, "CodeQL Analysis")).toBe("⚠ running");
-    expect(strip(runs, "CodeQL Analysis")?.running).toEqual({ text: "running" });
+    expect(word(runs, "CodeQL Analysis")).toBe("⚠ Running");
+    expect(says(runs, "CodeQL Analysis")).toEqual([
+      "⚠ Running",
+      undefined,
+      "9001#2",
+      "running on main",
+    ]);
     expect(strip(runs, "CodeQL Analysis")?.at).toBeUndefined();
     expect(bars(runs, "CodeQL Analysis")?.slice(-1)).toEqual(["9001#2 running main"]);
     const passed = green((history) => {
       state(history, 5).unread = true;
     });
-    expect(word(page("file", passed), "CodeQL Analysis")).toBe("passed ⚠");
+    expect(word(page("file", passed), "CodeQL Analysis")).toBe("Passed ⚠");
     expect(chip(runs)).toBe("0 red, 0 grey+");
   });
 
   it.each([
-    ["9001#1", "failed ⚠ running"],
-    ["8999#1", "failed running"],
+    ["9001#1", "Failed ⚠ Running"],
+    ["8999#1", "Failed Running"],
   ])("marks its workflow when %s is gone, and counts the failure once", (gone, drawn) => {
     const runs = page(
       "file",
@@ -700,7 +723,7 @@ describe("a retry in flight", () => {
       { state: "passed", attempt: 2 },
     ]);
     expect(strip(runs, "CodeQL Analysis")?.bars?.at(-2)?.at).toBeUndefined();
-    expect(word(runs, "CodeQL Analysis")).toBe("passed");
+    expect(word(runs, "CodeQL Analysis")).toBe("Passed");
   });
 });
 
@@ -724,8 +747,11 @@ describe("a workflow's row", () => {
     expect(failed(runs)).toEqual(["grey run:9001#1 Run: Perform | 1 failed"]);
     expect(row(runs, "run:9001#1")?.notes).toEqual([{ text: "Analyze" }, { text: "release-0.28" }]);
     expect(chip(runs)).toBe("0 red, 1 grey");
-    expect(word(runs, "CodeQL Analysis")).toBe("failed running");
-    expect(strip(runs, "CodeQL Analysis")?.notes).toEqual([{ text: "release-0.28" }]);
+    expect(word(runs, "CodeQL Analysis")).toBe("Failed Running");
+    expect(strip(runs, "CodeQL Analysis")?.notes).toEqual([
+      { text: "release-0.28" },
+      { text: "running on main" },
+    ]);
     expect(bars(runs, "CodeQL Analysis")?.some((bar) => bar.startsWith("9001"))).toBe(false);
     expect(section(runs, "workflows")?.rows[0]?.part).toBe("CodeQL Analysis");
   });
@@ -775,7 +801,11 @@ describe("a workflow's row", () => {
       });
     });
     expect(failed(runs)).toEqual([]);
-    expect(word(runs, "CodeQL Analysis")).toBe("⚠");
+    const [note = ""] = notes;
+    const live = note.startsWith("running") ? "⚠ Running" : note ? "⚠ Queued" : "⚠";
+    expect(word(runs, "CodeQL Analysis")).toBe(live);
+    expect(strip(runs, "CodeQL Analysis")?.link).toBeUndefined();
+    expect(strip(runs, "CodeQL Analysis")?.live?.label).toBe(note ? "Live run" : undefined);
     expect(strip(runs, "CodeQL Analysis")?.notes?.map(({ text }) => text) ?? []).toEqual(notes);
     expect(bars(runs, "CodeQL Analysis")).toEqual(drawn);
   });
@@ -826,10 +856,10 @@ describe("a workflow's row", () => {
       ["Runs not read", HELD_AT, "CodeQL Analysis"],
       ["Runs not read", "2026-11-16T20:00:00Z", "Release Management"],
     ]);
-    expect(word(runs, "CodeQL Analysis")).toBe("[passed ⚠]");
+    expect(word(runs, "CodeQL Analysis")).toBe("[Passed ⚠]");
     expect(bars(runs, "CodeQL Analysis")?.at(-1)).toBe("9001#1 other main");
     expect(word(runs, "Sync Template")).toBe("⚠");
-    expect(word(runs, "Validation")).toBe("passed");
+    expect(word(runs, "Validation")).toBe("Passed");
   });
 
   it("stays with no bars while a failure older than the window stands", () => {
@@ -844,7 +874,7 @@ describe("a workflow's row", () => {
       withRuns(entry, kept, (_, history) => standing(history, old));
     });
     expect(failed(runs)).toEqual(["grey run:77#1 Run: Cause not read | 1 failed"]);
-    expect(word(runs, "CodeQL Analysis")).toBe("failed");
+    expect(word(runs, "CodeQL Analysis")).toBe("Failed");
     expect(bars(runs, "CodeQL Analysis")).toEqual([]);
     expect(strip(runs, "CodeQL Analysis")?.at).toBe("2026-10-20T01:00:00Z");
     expect(chip(runs)).toBe("0 red, 1 grey");
@@ -856,9 +886,186 @@ describe("a workflow's row", () => {
       const kept = recordedRuns(entry).filter(({ workflowId }) => workflowId !== 5);
       withRuns(entry, [...kept, attempt(entry, 5, 9001)]);
     });
-    expect(word(runs, "CodeQL Analysis")).toBe("passed");
+    expect(word(runs, "CodeQL Analysis")).toBe("Passed");
     expect(strip(runs, "CodeQL Analysis")?.at).toBeUndefined();
     expect(strip(runs, "CodeQL Analysis")?.bars?.[0]?.at).toBeUndefined();
+  });
+});
+
+describe("what is unusual on a workflow's row", () => {
+  const START = "2026-11-17T00:28:00Z";
+  const unstarted = { status: "in_progress", createdAt: "2026-11-17T00:20:00Z" };
+  const flying = { ...unstarted, startedAt: START };
+  const pull = { event: "pull_request", branch: "dev", prNumber: 127 };
+  const later = { startedAt: "2026-11-17T01:00:00Z", createdAt: "2026-11-17T00:10:00Z" };
+  const branch = { branch: "chore/timeout", updatedAt: HELD_AT };
+  const offMain = (history: History) => {
+    state(history, 5).scope = "off-main";
+  };
+  type Edits = Record<string, Parameters<typeof attempt>[3]>;
+
+  type Case = [
+    what: string,
+    edits: Edits,
+    said: ReturnType<typeof says>,
+    change?: Change | undefined,
+    alone?: true,
+  ];
+  it.each<Case>([
+    ["passed", {}, ["Passed", "5011#1", undefined, undefined]],
+    [
+      "failed",
+      { "9001#1": { conclusion: "failure" } },
+      ["Failed", "9001#1", undefined, undefined],
+      (history, _, entry) => standing(history, attempt(entry, 5, 9001, { conclusion: "failure" })),
+    ],
+    [
+      "in progress on a pull request",
+      { "9001#1": { ...flying, ...pull } },
+      ["Passed Running", "5011#1", "9001#1", `running on PR #127 for ${START}`],
+    ],
+    [
+      "in progress on main",
+      { "9001#1": flying },
+      ["Passed Running", "5011#1", "9001#1", `running on main for ${START}`],
+    ],
+    [
+      "in progress, its start not known",
+      { "9001#1": unstarted },
+      ["Passed Running", "5011#1", "9001#1", "running on main"],
+    ],
+    ...["queued", "pending", "requested"].map(
+      (status): Case => [
+        status,
+        { "9001#1": { ...flying, ...pull, status } },
+        ["Passed Queued", "5011#1", "9001#1", "queued on PR #127"],
+      ],
+    ),
+    [
+      "waiting",
+      { "9001#1": { ...flying, status: "waiting" } },
+      ["Passed Waiting", "5011#1", "9001#1", "waiting on main"],
+    ],
+    [
+      "two in flight, the older run's re-run the newest attempt",
+      {
+        "9001#1": { ...later, startedAt: later.createdAt, conclusion: "cancelled" },
+        "9001#2": { ...flying, ...later, status: "queued" },
+        "9002#1": { ...flying, ...pull },
+      },
+      ["Passed Queued", "5011#1", "9001#2", `queued on main · running on PR #127 for ${START}`],
+    ],
+    [
+      "in flight with no result",
+      { "9001#1": { ...flying, ...pull } },
+      ["⚠ Running", undefined, "9001#1", `running on PR #127 for ${START}`],
+      undefined,
+      true,
+    ],
+    [
+      "off main, with a result",
+      { "9001#1": branch },
+      ["Passed", "9001#1", undefined, "No runs on main · chore/timeout"],
+      (history, _, entry) => {
+        offMain(history);
+        state(history, 5).result = attempt(entry, 5, 9001, branch);
+      },
+      true,
+    ],
+    [
+      "off main, with a result and a run in flight",
+      { "9001#1": branch, "9002#1": { ...flying, ...pull } },
+      [
+        "Passed Running",
+        "9001#1",
+        "9002#1",
+        `No runs on main · chore/timeout · running on PR #127 for ${START}`,
+      ],
+      (history, _, entry) => {
+        offMain(history);
+        state(history, 5).result = attempt(entry, 5, 9001, branch);
+      },
+      true,
+    ],
+    ["off main, with no result", {}, ["⚠", undefined, undefined, "No runs on main"], offMain, true],
+    [
+      "off main by an older read, with a run on main since",
+      { "9001#1": flying },
+      ["⚠ Running", undefined, "9001#1", `running on main for ${START}`],
+      offMain,
+      true,
+    ],
+    [
+      "on main, its runs all older than 14 days",
+      {},
+      ["Passed", "77#1", undefined, undefined],
+      (history, _, entry) => {
+        state(history, 5).result = attempt(entry, 5, 77, { createdAt: "2026-10-20T00:00:00Z" });
+      },
+      true,
+    ],
+    [
+      "kept from an older read",
+      { "9001#1": flying },
+      ["[Passed ⚠]", "5011#1", undefined, undefined],
+      (history) => unreadWorkflow(history, 5, HELD_AT),
+    ],
+    [
+      "never read",
+      { "9001#1": { ...flying, ...pull } },
+      ["⚠", undefined, undefined, undefined],
+      (history) => {
+        offMain(history);
+        unreadWorkflow(history, 5);
+      },
+      true,
+    ],
+    [
+      "in flight, the recent runs not read",
+      { "9001#1": { ...flying, ...pull } },
+      ["Passed", "5011#1", undefined, undefined],
+      (_, fact) => Object.assign(fact.read, { failure: "HTTP 504" }),
+    ],
+  ])("%s", (_, edits, said, change, alone) => {
+    const runs = page("file", (entry) => {
+      clear(entry);
+      const own = Object.entries(edits).map(([key, edit]) => {
+        const [id, number] = key.split("#").map(Number);
+        return attempt(entry, 5, id ?? 0, { ...edit, attempt: number ?? 1 });
+      });
+      const recorded = recordedRuns(entry).filter(({ workflowId }) => !alone || workflowId !== 5);
+      withRuns(entry, [...recorded, ...own], (fact, history) => change?.(history, fact, entry));
+    });
+    expect(says(runs, "CodeQL Analysis")).toEqual(said);
+  });
+
+  it.each([
+    ["Main's failure", "read", "Failed", `${MAIN}#1`],
+    ["the workflow's own result beside a kept Main row", "kept", "Passed", "9001#1"],
+  ])("opens the very run Status names: %s", (_, main, status, run) => {
+    const runs = page("search", (entry) => {
+      red((history, _, own) => {
+        history.failures = [];
+        state(history, 1).result = attempt(own, 1, 9001, { createdAt: "2026-11-17T01:00:00Z" });
+      })(entry);
+      return main === "kept" ? unreadBy(entry, "runs") : undefined;
+    });
+    expect(says(runs, "Validation")).toEqual([status, run, undefined, undefined]);
+  });
+
+  it("marks what runs in blue and what has not started in grey", () => {
+    const tones = ["in_progress", "queued", "waiting"].map((status) => {
+      const runs = page(
+        "file",
+        green(undefined, (entry) => [attempt(entry, 5, 9001, { ...flying, status })]),
+      );
+      return strip(runs, "CodeQL Analysis")?.states?.at(-1);
+    });
+    expect(tones).toEqual([
+      { text: "Running", tone: "work", mark: "run" },
+      { text: "Queued", tone: "quiet" },
+      { text: "Waiting", tone: "quiet" },
+    ]);
   });
 });
 
@@ -899,9 +1106,16 @@ describe("housekeeping", () => {
     const fold = row(page("file", green()), "workflows:folded");
     expect(fold).toMatchObject({
       part: "4 more workflows",
-      what: "Cascade Monitor, GHCR Retention, OpenSSF Scorecard, Settings Apply",
+      what: "Cascade Monitor and 3 others",
       status: [],
     });
+    expect(fold?.states ?? fold?.link).toBeUndefined();
+    expect(fold?.groups?.[0]?.items.map(({ lead }) => lead)).toEqual([
+      "Cascade Monitor",
+      "GHCR Retention",
+      "OpenSSF Scorecard",
+      "Settings Apply",
+    ]);
     expect(fold?.groups?.[0]?.items[0]).toEqual({
       id: "20",
       lead: "Cascade Monitor",
@@ -928,7 +1142,7 @@ describe("housekeeping", () => {
 
     const runs = page("file", housekept(id, name, "failure"));
     expect(row(runs, "workflows:folded")?.part).toBe(others);
-    expect(word(runs, name)).toBe("failed");
+    expect(word(runs, name)).toBe("Failed");
     expect(failed(runs)).toEqual(["grey run:9022#1 Run: Cause not read | 1 failed"]);
   });
 
@@ -1060,5 +1274,69 @@ it("claims nothing from facts saved before each workflow had its own read", () =
   expect(chip(runs)).toBe("1 red, 0 grey+");
   expect(section(runs, "workflows")).toMatchObject({ gap: "workflow list" });
   expect(word(runs, "Cascade Integration")).toBe("⚠");
-  expect(word(runs, "Validation")).toBe("failing ⚠");
+  expect(word(runs, "Validation")).toBe("Failed ⚠");
+});
+
+/** Each fork's mark, Blocked and To do, Runs chip, To do rows and Failed rows. */
+const COUNTS: Record<string, string[]> = {
+  "6 Nov": [
+    "partition: count 1 | 0/1+ | 0 red, 0 grey | radar:partition 1 rollout:partition 0 | ",
+    "entitlements: count 2 | 1/1+ | 0 red, 0 grey | release-red:Azure/osdu-spi-entitlements#89 1 rollout:entitlements 0 | ",
+    "legal: count 1 | 0/1+ | 0 red, 0 grey | radar:legal 1 rollout:legal 0 | ",
+    "schema: count 1 | 0/1+ | 0 red, 0 grey | radar:schema 1 rollout:schema 0 | ",
+    "file: count 1 | 0/1+ | 0 red, 0 grey | radar:file 1 rollout:file 0 | ",
+    "storage: count 1 | 0/1+ | 0 red, 0 grey | gate1:storage 1 rollout:storage 0 | ",
+    "indexer: count 2 | 0/2+ | 0 red, 0 grey | radar:indexer 1 gate1:indexer 1 rollout:indexer 0 | ",
+    "search: count 1 | 0/1+ | 0 red, 0 grey | radar:search 1 rollout:search 0 | ",
+    "workflow: count 1 | 0/1+ | 0 red, 0 grey | radar:workflow 1 rollout:workflow 0 | ",
+    "indexer-queue: count 1 | 0/1+ | 0 red, 0 grey | gate1:indexer-queue 1 rollout:indexer-queue 0 | ",
+    "unit: count 1 | 0/1+ | 0 red, 0 grey | radar:unit 1 rollout:unit 0 | ",
+    "crs-catalog: unread | 0/0+ | 0 red, 0 grey | rollout:crs-catalog 0 | ",
+    "crs-conversion: count 1 | 0/1+ | 0 red, 0 grey | radar:crs-conversion 1 rollout:crs-conversion 0 | ",
+  ],
+  "16 Nov": [
+    "partition: count 1 | 0/1 | 0 red, 0 grey | lane-deploy:partition 1 | ",
+    "entitlements: count 1 | 0/1 | 0 red, 0 grey | gate2:entitlements 1 | ",
+    "legal: count 1 | 0/1 | 0 red, 0 grey | gate2:legal 1 | ",
+    "schema: count 1 | 0/1 | 0 red, 0 grey | gate2:schema 1 | ",
+    "file: check | 0/0 | 0 red, 0 grey | no To do | ",
+    "storage: count 1 | 0/1 | 0 red, 0 grey | gate2:storage 1 | ",
+    "indexer: count 3 | 1/2 | 1 red, 0 grey | rollout:indexer 1 gate2:indexer 1 | bad sync-run:indexer Run: Sync Upstream failed with halt issue #72 open | 1 failed",
+    "search: count 4 | 1/3 | 1 red, 0 grey | rollout:search 1 gate2:search 1 gate1:search 1 | bad sync-run:search Run: Sync failed | 1 failed",
+    "workflow: count 2 | 0/2 | 0 red, 0 grey | rollout:workflow 1 gate1:workflow 1 | ",
+    "indexer-queue: count 1 | 0/1 | 0 red, 0 grey | gate2:indexer-queue 1 | ",
+    "unit: count 1 | 0/1 | 0 red, 0 grey | gate1:unit 1 | ",
+    "crs-catalog: count 1 | 0/1 | 0 red, 0 grey | gate1:crs-catalog 1 | ",
+    "crs-conversion: count 2 | 1/1 | 0 red, 1 grey | gate1:crs-conversion 1 | grey run:43985138555#1 Run: Merge upstream | 1 failed",
+  ],
+};
+it.each([
+  ["6 Nov", recordedInput],
+  ["16 Nov", sweep1116Input],
+])("moves no count, chip, sidebar mark or To do row on the %s sweep", (name, load) => {
+  const input = load();
+  const pull = { ...FLYING, event: "pull_request", branch: "dev", prNumber: 112 };
+  input.facts.serviceRuns = Object.fromEntries(
+    input.context.fleet.forks.flatMap(({ id, repo }) => {
+      if (!input.facts.github.data?.repos[repo] || !input.facts.runs.data?.[repo]) return [];
+      const entry = forkOf(input, id);
+      return [
+        [entry.repo, runsFact(entry, [...recordedRuns(entry), attempt(entry, 1, 9001, pull)])],
+      ];
+    }),
+  );
+  const drawn = projectWatch(input).services?.map(({ service, home, view: own }) => {
+    if (!own?.runs) return `${service}: none`;
+    const { blocked, todo } = own.chips;
+    const { mark } = home ?? {};
+    const todos = own.overview.sections.find(({ id }) => id === "waiting")?.rows ?? [];
+    return [
+      `${service}: ${mark?.kind} ${mark?.kind === "count" ? mark.count : ""}`.trim(),
+      [blocked, todo].map(({ n, atLeast }) => `${n}${atLeast ? "+" : ""}`).join("/"),
+      chip(own.runs),
+      todos.map(({ id, status }) => `${id} ${status[0]?.count.n}`).join(" ") || "no To do",
+      failed(own.runs).join(" "),
+    ].join(" | ");
+  });
+  expect(drawn).toEqual(COUNTS[name]);
 });

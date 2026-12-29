@@ -1338,9 +1338,9 @@ export async function assertRenderedContrast(
         { selector: "yours-head-button", text: "Environment timeout" },
         { selector: "yours-what", text: "Deploy and Test · Prove" },
         { selector: "service-held", text: "Runs not read · Showing the read from", timed: true },
-        { selector: "service-result", text: "failing" },
-        { selector: "service-result-running", text: "running", timed: true },
-        { selector: "yours-what", text: "running on PR #112" },
+        { selector: "yours-chip[data-tone=quiet]", text: "Failed" },
+        { selector: "yours-chip[data-tone=work]", text: "Running" },
+        { selector: "yours-what", text: "running on PR #112 for", timed: true },
       ],
     });
     await js(`location.hash = "#service/${FIND_UNPINNED}"`);

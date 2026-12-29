@@ -522,15 +522,18 @@ export function ServiceRowView({ row, context }: { row: ServiceRow; context: Row
         open={
           carded && row.fold ? (
             <FoldCard row={row} fold={row.fold} context={context} />
-          ) : link ? (
+          ) : link || row.live ? (
             <>
-              <LinkPill
-                link={link}
-                title={`${linkPillText(link)}\n${link.url}`}
-                {...(link.kind === "run" ? { label: runLabel(link.label) } : {})}
-              />
+              {link && (
+                <LinkPill
+                  link={link}
+                  title={`${linkPillText(link)}\n${link.url}`}
+                  {...(link.kind === "run" ? { label: runLabel(link.label) } : {})}
+                />
+              )}
               {row.retry && <LinkPill link={row.retry} label={row.retry.label} />}
-              <RequestOwner url={link.url} compact />
+              {row.live && <LinkPill link={row.live} label={row.live.label} />}
+              {link && <RequestOwner url={link.url} compact />}
             </>
           ) : (
             <Leads row={row} id={context.id} />

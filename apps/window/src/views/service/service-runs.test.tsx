@@ -88,7 +88,11 @@ it("prints a red Main with its retry, then each workflow", async () => {
     "Attempt 1↗Attempt 2↗",
     "20m ago",
   ]);
-  expect(cells("workflow:1").slice(2)).toEqual(["failingrunning 2m", "", "20m ago"]);
+  expect(cells("workflow:1").slice(2)).toEqual(["Failed◐ Running", "Run↗Live run↗", "20m ago"]);
+  const links = [
+    ...container.querySelectorAll<HTMLAnchorElement>('[data-row="workflow:1"] .kit-link'),
+  ];
+  expect(links.map(({ href }) => href.split("/attempts/")[1])).toEqual(["1", "2"]);
   expect($('[data-row="workflow:1"] .service-bars > a')?.title).toMatch(
     /^Validation · running · .+ · attempt 2 · main$/,
   );
@@ -114,6 +118,33 @@ it.each<[string, Partial<ServiceRow>, string | undefined]>([
   expect(text('[data-row="main:search"] .yours-word-work')).toBe(word);
 });
 
+const PASSED = {
+  result: "passed",
+  running: { text: "running", at: "2026-11-17T01:04:00Z", as: "age" as const },
+};
+it.each<[string, Partial<ServiceRow>, string, string]>([
+  [
+    "draws Live run alone while nothing has a result",
+    { link: undefined },
+    "Failed◐ Running",
+    "Live run↗",
+  ],
+  [
+    "draws a row saved by 0.21.0 as it was",
+    { states: undefined, link: undefined, live: undefined, ...PASSED },
+    "passedrunning 2m",
+    "",
+  ],
+])("%s", async (_, edit, status, open) => {
+  const body = stateOf("runsRetry");
+  const runs = body.services?.find(({ service }) => service === "search")?.view?.runs;
+  const row = runs?.sections.flatMap(({ rows }) => rows).find(({ id }) => id === "workflow:1");
+  if (!row) throw new Error("No Validation row");
+  Object.assign(row, edit);
+  await mount(ViewSnapshotSchema.parse(JSON.parse(JSON.stringify(body))), "search");
+  expect(cells("workflow:1").slice(2, 4)).toEqual([status, open]);
+});
+
 it.each([
   ["UTC", "00:52"],
   ["Pacific/Kiritimati", "14:52"],
@@ -127,7 +158,7 @@ it.each([
     `Runs not read · Showing the read from ${at}`,
   ]);
   expect($(".ask-about, .upstream-opened .yours-place")).toBeNull();
-  expect($('[data-row="workflow:5"] .service-result .today-gap')).not.toBeNull();
+  expect($('[data-row="workflow:5"] .yours-status .today-gap')).not.toBeNull();
 });
 
 it.each([

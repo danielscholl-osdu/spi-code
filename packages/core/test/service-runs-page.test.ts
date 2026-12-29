@@ -177,7 +177,8 @@ test.each<[string, Cascade, string]>([
     link: { kind: "run", url: `${cascade.url}/attempts/${state.run?.attempt ?? 1}` },
     groups: [{ id: "jobs", tone: "bad" }],
   });
-  expect(strip).toMatchObject({ id: "workflow:3", tone: "bad", result: "failed" });
+  expect(strip).toMatchObject({ id: "workflow:3", tone: "bad", states: [{ text: "Failed" }] });
+  expect(strip?.link?.url).toBe(failed?.link?.url);
 });
 
 test.each<[string, Cascade]>([

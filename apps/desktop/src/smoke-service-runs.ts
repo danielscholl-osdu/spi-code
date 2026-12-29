@@ -47,10 +47,24 @@ function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
       result: RESULTS[state],
       at: before((states.length - at) * 8),
       attempt: 1,
-      on: rest.notes ? "PR #112" : "main",
+      on: rest.notes?.[0]?.text?.includes("PR #112") ? "PR #112" : "main",
       url: `${RUNS}/${id * 100 + at}/attempts/1`,
     }));
-    return { id: `workflow:${id}`, icon, part, what: "", status: [], bars, ...rest };
+    const live = bars.find(({ state }) => state === "running");
+    const named = bars.filter(({ state }) => state === "passed" || state === "failed").at(-1);
+    const link = (label: string, url: string) => ({ label, url, kind: "run" as const });
+    return {
+      ...{ id: `workflow:${id}`, icon, part, what: "", status: [], bars },
+      states: [
+        ...(named
+          ? [{ text: named.state === "failed" ? "Failed" : "Passed", tone: "quiet" as const }]
+          : []),
+        ...(live ? [{ text: "Running", tone: "work" as const, mark: "run" as const }] : []),
+      ],
+      ...(named ? { link: link("Run", named.url) } : {}),
+      ...(live ? { live: link("Live run", live.url) } : {}),
+      ...rest,
+    };
   }
   const main = failed(
     { id: "main:search", icon: "branch", part: "Validation", what: "Environment timeout" },
@@ -105,18 +119,16 @@ function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
             ["passed", "passed", "other", "passed", "failed", "running"],
             {
               tone: "bad",
-              result: "failing",
+              notes: [{ text: "running on main for", at: before(8), as: "age" }],
               at: before(16),
-              running: { text: "running", at: before(8), as: "age" },
             },
           ),
           workflow(3, "merge", "Cascade Integration", ["passed", "failed"], {
-            result: "failed",
             at: before(8),
           }),
           workflow(4, "shield", "CodeQL Analysis", ["running"], {
             tone: "work",
-            notes: [{ text: "running on PR #112" }],
+            notes: [{ text: "running on PR #112 for", at: before(8), as: "age" }],
             gaps: [{ id: "4", text: "CodeQL Analysis" }],
           }),
         ],
@@ -126,7 +138,6 @@ function runsPage(sweptAt: string): NonNullable<ServiceView["runs"]> {
             at: before(8),
             rows: [
               workflow(1, "upstream", "Sync Upstream", ["passed", "passed", "passed", "failed"], {
-                result: "failed",
                 gaps: [{ id: "1", text: "Sync Upstream" }],
                 held: true,
                 at: before(8),

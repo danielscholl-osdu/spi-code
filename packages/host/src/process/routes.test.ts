@@ -1327,9 +1327,9 @@ describe("a running run's step between sweeps", () => {
   });
 
   it.each([
-    { conclusion: "failure", chip: { blocked: 0, other: 1 }, result: "failed" },
-    { conclusion: "success", chip: { blocked: 0, other: 0 }, result: "passed" },
-    { chip: { blocked: 0, other: 0 }, result: "passed" },
+    { conclusion: "failure", chip: { blocked: 0, other: 1 }, result: "Failed" },
+    { conclusion: "success", chip: { blocked: 0, other: 0 }, result: "Passed" },
+    { chip: { blocked: 0, other: 0 }, result: "Passed" },
   ])(
     "orders a rerun of an older run by its own start: %o",
     async ({ conclusion, chip, result }) => {
@@ -1346,7 +1346,7 @@ describe("a running run's step between sweeps", () => {
       const view = await agrees(github, move, !!conclusion, first);
       expect(view?.runs?.chip).toEqual({ ...chip, atLeast: false });
       const strip = view?.runs?.sections.flatMap(({ rows }) => rows).find((row) => row.bars);
-      expect(strip?.result).toBe(result);
+      expect(strip?.states?.[0]?.text).toBe(result);
     },
   );
 
