@@ -13,6 +13,7 @@ import { askIn } from "../threads/start.js";
 import { NEW_THREAD } from "../threads/store.js";
 import { TimedText } from "../time.js";
 import { forksWord } from "../views/today/fleet.js";
+import { bare } from "./ActArea.js";
 
 function Out({ url, children }: { url: string; children: ReactNode }) {
   return (
@@ -45,7 +46,11 @@ function Fact({ fact: { label, text, tone, url } }: { fact: RolloutBar["facts"][
   return (
     <Cell label={label} bad={tone === "bad"}>
       {url && tone === "pill" ? (
-        <LinkPill link={{ label: text, url }} />
+        <LinkPill
+          link={{ kind: "pr", label: text, url }}
+          label={text}
+          accessibleName={`${label} ${text}`}
+        />
       ) : url ? (
         <Out url={url}>{words}</Out>
       ) : (
@@ -102,26 +107,20 @@ export function Facts({ bars }: { bars: readonly RolloutBar[] }) {
   if (!bar) return null;
   const one = others.length === 0;
   const change = widest(bars);
-  const facts = bar.facts.filter(({ label, text }) =>
-    others.every((other) => other.facts.some((fact) => fact.label === label && fact.text === text)),
+  const facts = bar.facts.filter(({ label, text, url }) =>
+    others.every((other) =>
+      other.facts.some((fact) => fact.label === label && fact.text === text && fact.url === url),
+    ),
   );
+  /** Core leads each fork's facts with its name and its pull request. */
+  const lead = one ? facts.filter(({ label }) => label === "Fork" || label === "PR") : [];
   return (
     <div className="rp-strip">
       <dl className="rp-facts">
-        {one ? (
-          <Cell label="Fork">{bar.service}</Cell>
-        ) : (
-          <Cell label="Selected">{forksWord(bars.length)}</Cell>
-        )}
-        {one && bar.pr && (
-          <Cell label="PR">
-            <LinkPill
-              link={{ kind: "pr", label: `#${bar.pr.number}`, url: bar.pr.url }}
-              label={`#${bar.pr.number}`}
-              accessibleName={`PR #${bar.pr.number}`}
-            />
-          </Cell>
-        )}
+        {!one && <Cell label="Selected">{forksWord(bars.length)}</Cell>}
+        {lead.map((fact) => (
+          <Fact key={fact.label} fact={fact} />
+        ))}
         {change && (
           <Cell label="Change">
             <Out url={change.url}>
@@ -131,9 +130,11 @@ export function Facts({ bars }: { bars: readonly RolloutBar[] }) {
             </Out>
           </Cell>
         )}
-        {facts.map((fact) => (
-          <Fact key={fact.label} fact={fact} />
-        ))}
+        {facts
+          .filter((fact) => !lead.includes(fact))
+          .map((fact) => (
+            <Fact key={fact.label} fact={fact} />
+          ))}
       </dl>
       {one && (bar.links?.length || bar.run) && (
         <div className="rp-links">
@@ -146,7 +147,7 @@ export function Facts({ bars }: { bars: readonly RolloutBar[] }) {
               title={url}
               onClick={() => void window.spi?.openExternal(url)}
             >
-              {label}
+              {bare(label)}
               <Icon name="external" size={13} />
             </button>
           ))}

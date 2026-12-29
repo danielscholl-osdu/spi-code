@@ -5,7 +5,6 @@ import type { RolloutPage } from "@spi-code/contracts";
 import {
   type KeyboardEvent,
   type PointerEvent,
-  type ReactNode,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -13,20 +12,45 @@ import {
 } from "react";
 import { useNow } from "../components/evidence/useNow.js";
 import { Icon } from "../components/icons/Icon.js";
-import type { Act, ActButton } from "./act.js";
+import type { ActButton } from "./act.js";
 import { sendRollout } from "./command.js";
+import type { useHold } from "./hold.js";
 
 const PAST = 0.85;
 
-/** Approves when dragged across or on Enter; a plain click nudges the handle to show that it slides. */
-function Slide({ label, onDone }: { label: string; onDone(byKey: boolean): void }) {
+/**
+ * Approves when dragged across, on Enter, or on a click no pointer made; a pointer's click nudges the
+ * handle to show that it slides. One slide belongs to the pointer that began it.
+ */
+function Slide({
+  label,
+  onStart,
+  onEnd,
+  onDone,
+}: {
+  label: string;
+  onStart(): void;
+  onEnd(): void;
+  onDone(byKey: boolean): void;
+}) {
   const handle = useRef<HTMLSpanElement>(null);
-  const drag = useRef<{ from: number; by: number; done: typeof onDone } | null>(null);
+  const drag = useRef<{ pointer: number; from: number; by: number; done: typeof onDone } | null>(
+    null,
+  );
   const move = (by: number) => {
     if (handle.current) handle.current.style.translate = `${by}px`;
   };
   const room = (event: PointerEvent<HTMLButtonElement>) =>
     Math.max(1, event.currentTarget.offsetWidth - (handle.current?.offsetWidth ?? 0) - 8);
+  /** The slide this pointer began, now over. */
+  const end = (event: PointerEvent) => {
+    const held = drag.current;
+    if (held?.pointer !== event.pointerId) return undefined;
+    drag.current = null;
+    move(0);
+    onEnd();
+    return held;
+  };
   return (
     <button
       type="button"
@@ -34,24 +58,22 @@ function Slide({ label, onDone }: { label: string; onDone(byKey: boolean): void 
       data-rollout-act="slide"
       aria-description="Slide across, or press Enter"
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        drag.current = { from: event.clientX, by: 0, done: onDone };
+        if (event.button !== 0 || drag.current) return;
+        drag.current = { pointer: event.pointerId, from: event.clientX, by: 0, done: onDone };
+        onStart();
         event.currentTarget.setPointerCapture?.(event.pointerId);
       }}
       onPointerMove={(event) => {
-        if (!drag.current) return;
-        drag.current.by = Math.max(0, Math.min(room(event), event.clientX - drag.current.from));
-        move(drag.current.by);
-      }}
-      onPointerCancel={() => {
-        drag.current = null;
-        move(0);
-      }}
-      onPointerUp={(event) => {
         const held = drag.current;
-        drag.current = null;
+        if (held?.pointer !== event.pointerId) return;
+        held.by = Math.max(0, Math.min(room(event), event.clientX - held.from));
+        move(held.by);
+      }}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
+      onPointerUp={(event) => {
+        const held = end(event);
         if (!held) return;
-        move(0);
         if (held.by >= room(event) * PAST) held.done(false);
         else if (held.by < 4)
           handle.current?.animate?.(
@@ -67,6 +89,13 @@ function Slide({ label, onDone }: { label: string; onDone(byKey: boolean): void 
         event.preventDefault();
         if (!event.repeat) onDone(true);
       }}
+      onKeyUp={(event: KeyboardEvent) => {
+        if (event.key === " ") event.preventDefault();
+      }}
+      onClick={({ detail, nativeEvent }) => {
+        const by = "pointerType" in nativeEvent && nativeEvent.pointerType;
+        if (detail === 0 && !by) onDone(true);
+      }}
     >
       <span ref={handle} className="rp-slide-handle" aria-hidden="true">
         <Icon name="arrowR" size={18} />
@@ -76,11 +105,23 @@ function Slide({ label, onDone }: { label: string; onDone(byKey: boolean): void 
   );
 }
 
-const bare = (label: string) => label.replace(/\s*↗$/u, "");
+type Hold = ReturnType<typeof useHold>;
 
-function Button({ button, onSend }: { button: ActButton; onSend(byKey: boolean): void }) {
+export const bare = (label: string) => label.replace(/\s*↗$/u, "");
+
+function Button({
+  button,
+  hold,
+  onSend,
+}: {
+  button: ActButton;
+  hold: Hold;
+  onSend(byKey: boolean): void;
+}) {
   if (button.look === "slide" && "command" in button)
-    return <Slide label={button.label} onDone={onSend} />;
+    return (
+      <Slide label={button.label} onStart={hold.startSlide} onEnd={hold.endSlide} onDone={onSend} />
+    );
   const link = "url" in button;
   return (
     <button
@@ -103,58 +144,42 @@ function Button({ button, onSend }: { button: ActButton; onSend(byKey: boolean):
   );
 }
 
-/** A value kept as it was while the pointer or the focus is on it. */
-type Kept<T> = { value: T; own: string };
-
-/**
- * The top right of the card. While the pointer or the focus is on it a read changes nothing a press
- * could hit; after a press only its Undo and its words appear there until both have left.
- */
+/** The top right of the card: what can be done now with the forks chosen, or what a press is doing. */
 export function ActArea({
-  act: live,
-  own,
+  hold,
   onLost,
 }: {
-  act: Act;
-  /** What the person has selected; their own change is followed at once. */
-  own: string;
+  hold: Hold;
   /** The control with the focus went away and nothing here replaces it. */
   onLost(): void;
 }) {
+  const { act, inside, enter, leave } = hold;
   const box = useRef<HTMLDivElement>(null);
-  const [on, setOn] = useState({ pointer: false, focus: false });
-  const [kept, setKept] = useState<Kept<Act> | null>(null);
-  const inside = on.pointer || on.focus;
-  const until = live.undo && Date.parse(live.undo.until);
+  const [on, setOn] = useState(false);
+  const until = act.undo && Date.parse(act.undo.until);
   const now = useNow(until ? 1000 : 60_000, until);
   const left = until ? Math.ceil((until - now) / 1000) : 0;
-  const act: Act = { ...live, buttons: live.undo ? [] : live.buttons };
-  const keep = () => setKept(act.buttons.length ? { value: act, own } : null);
-  if (inside && kept && kept.own !== own) keep();
-  const shown = !inside ? act : kept?.own === own ? kept.value : { ...act, buttons: [] };
-  const undoing = shown.undo && left > 0;
-
-  const enter = (by: "pointer" | "focus") => {
-    if (!inside) keep();
-    setOn((was) => ({ ...was, [by]: true }));
-  };
 
   // React tells of no leave when a read removes the button under the pointer.
-  const pointer = on.pointer;
+  const out = useRef(leave);
+  out.current = leave;
   useEffect(() => {
-    if (!pointer) return;
-    const out = () => setOn((was) => ({ ...was, pointer: false }));
+    if (!on) return;
+    const gone = () => {
+      setOn(false);
+      out.current("pointer");
+    };
     const over = (event: Event) => {
-      if (event.target instanceof Node && !box.current?.contains(event.target)) out();
+      if (event.target instanceof Node && !box.current?.contains(event.target)) gone();
     };
     const page = document.documentElement;
     document.addEventListener("pointerover", over);
-    page.addEventListener("pointerleave", out);
+    page.addEventListener("pointerleave", gone);
     return () => {
       document.removeEventListener("pointerover", over);
-      page.removeEventListener("pointerleave", out);
+      page.removeEventListener("pointerleave", gone);
     };
-  }, [pointer]);
+  }, [on]);
 
   // Emptied by a press, it would shrink from under the pointer and let the next button in.
   useLayoutEffect(() => {
@@ -166,25 +191,29 @@ export function ActArea({
 
   const focused = useRef<Element | null>(null);
   focused.current = document.activeElement;
+  /** A press took the focused button away, and its Undo is on the way. */
+  const awaiting = useRef(false);
   useLayoutEffect(() => {
     const before = focused.current;
     const undo = box.current?.querySelector<HTMLElement>("[data-rollout-act=undo]");
+    if (undo) awaiting.current = false;
     if (document.activeElement === box.current) return undo?.focus();
     if (before?.isConnected || !(before instanceof HTMLElement) || !before.dataset.rolloutAct)
       return;
-    if (undo) undo.focus();
-    else if (before.dataset.rolloutAct !== "undo") box.current?.focus();
+    const next =
+      undo ?? box.current?.querySelector<HTMLElement>("[data-rollout-act]:not([disabled])");
+    if (next) next.focus();
+    else if (awaiting.current) box.current?.focus();
     else {
-      setOn((was) => ({ ...was, focus: false }));
+      leave("focus");
       onLost();
     }
   });
 
   const send = (button: ActButton) => (byKey: boolean) => {
-    if (!("command" in button)) return;
-    setKept(null);
+    awaiting.current = byKey;
     if (!byKey && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    sendRollout(button.command);
+    hold.send(button);
   };
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it only watches for the pointer and the focus
@@ -192,15 +221,17 @@ export function ActArea({
       ref={box}
       className="rp-act"
       tabIndex={-1}
-      onPointerEnter={() => enter("pointer")}
+      onPointerEnter={() => {
+        setOn(true);
+        enter("pointer");
+      }}
       onFocus={() => enter("focus")}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget))
-          setOn((was) => ({ ...was, focus: false }));
+        if (!event.currentTarget.contains(event.relatedTarget)) leave("focus");
       }}
     >
-      {shown.words && <span className="rp-words">{shown.words}</span>}
-      {undoing && (
+      {act.words && <span className="rp-words">{act.words}</span>}
+      {act.undo && left > 0 && (
         <button
           type="button"
           className="rp-button"
@@ -214,8 +245,13 @@ export function ActArea({
           Undo <span className="rp-left">{left}</span>
         </button>
       )}
-      {shown.buttons.map((button) => (
-        <Button key={`${button.look} ${button.label}`} button={button} onSend={send(button)} />
+      {act.buttons.map((button) => (
+        <Button
+          key={`${button.look} ${button.label}`}
+          button={button}
+          hold={hold}
+          onSend={send(button)}
+        />
       ))}
     </div>
   );
@@ -224,31 +260,41 @@ export function ActArea({
 const sameAuto = (a: RolloutPage["auto"], b: RolloutPage["auto"]) =>
   a.on === b.on && a.stopped === b.stopped;
 
-/** The Auto switch at the end of the top row; a press on a stopped one carries on. */
+/**
+ * The Auto switch at the end of the top row; a press on a stopped one carries on. Under the pointer
+ * or the focus it keeps its words, and a press does what they say.
+ */
 export function AutoSwitch({ auto, target }: { auto: RolloutPage["auto"]; target: string }) {
+  const [on, setOn] = useState({ pointer: false, focus: false });
   const [held, setHeld] = useState<{ was: RolloutPage["auto"]; pressed?: boolean } | null>(null);
-  if (held?.pressed && !sameAuto(held.was, auto)) setHeld({ was: auto });
-  const { on, stopped } = held && !held.pressed ? held.was : auto;
-  const hold = () => setHeld((was) => was ?? { was: auto });
-  const words: ReactNode = on && stopped ? "Auto stopped" : "Auto";
+  const inside = on.pointer || on.focus;
+  if (held && !inside) setHeld(null);
+  else if (held?.pressed && !sameAuto(held.was, auto)) setHeld({ was: auto });
+  const shown = inside && held && !held.pressed ? held.was : auto;
+  const stopped = shown.on && Boolean(shown.stopped);
+  const enter = (by: "pointer" | "focus") => {
+    if (!inside) setHeld({ was: auto });
+    setOn((was) => ({ ...was, [by]: true }));
+  };
+  const leave = (by: "pointer" | "focus") => setOn((was) => ({ ...was, [by]: false }));
   return (
     <button
       type="button"
       role="switch"
       className="rp-auto"
-      aria-checked={on}
-      data-stopped={(on && stopped) || undefined}
-      onPointerEnter={hold}
-      onPointerLeave={() => setHeld(null)}
-      onFocus={hold}
-      onBlur={() => setHeld(null)}
+      aria-checked={shown.on}
+      data-stopped={stopped || undefined}
+      onPointerEnter={() => enter("pointer")}
+      onPointerLeave={() => leave("pointer")}
+      onFocus={() => enter("focus")}
+      onBlur={() => leave("focus")}
       onClick={() => {
         setHeld((was) => was && { was: auto, pressed: true });
-        sendRollout({ type: "auto", target, on: !on || Boolean(stopped) });
+        sendRollout({ type: "auto", target, on: !shown.on || stopped });
       }}
     >
       <span className="rp-auto-track" aria-hidden="true" />
-      {words}
+      {stopped ? "Auto stopped" : "Auto"}
     </button>
   );
 }

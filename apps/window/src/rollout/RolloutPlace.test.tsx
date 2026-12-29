@@ -84,6 +84,45 @@ const pointer = (type: string, element: Element, clientX = 0) =>
   act(async () => {
     element.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX, button: 0 }));
   });
+const touch = (type: string, pointerId: number, clientX: number) =>
+  act(async () => {
+    $(".rp-slide").dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId,
+        pointerType: "touch",
+        clientX,
+        button: 0,
+      }),
+    );
+  });
+const facts = () =>
+  [...container.querySelectorAll(".rp-fact")].map((fact) =>
+    [...fact.children].map(({ textContent }) => textContent).join(" "),
+  );
+/** The forks each approval sent so far was for. */
+const approved = () =>
+  sent.map((command) =>
+    command.type === "approve" ? command.pulls.map(({ repo }) => repo.slice(15)) : command.type,
+  );
+/** Approve some, once indexer's checks have passed too. */
+function sixth() {
+  const { bars } = rolloutState("Approve some").page;
+  const { bars: later } = rolloutState("Approve all").page;
+  const ready = bars.map((bar, index) => (index === 5 ? (later[5] ?? bar) : bar));
+  const services = ready.flatMap(({ state, service }) => (state === "to-approve" ? service : []));
+  const approve = { label: "Approve and merge 6", services };
+  return { bars: ready, selected: services, approve };
+}
+/** Approve some, once storage has failed. */
+function storageFailed() {
+  const { headline, bars } = rolloutState("Failed").page;
+  const failed = bars.find(({ service }) => service === "storage");
+  const change = rolloutState("Approve some").page.bars.map((bar) =>
+    failed && bar.service === "storage" ? failed : bar,
+  );
+  return { headline, bars: change, selected: ["storage"] };
+}
 async function slide(by: number) {
   const handle = $(".rp-slide");
   await pointer("pointerdown", handle, 100);
@@ -194,6 +233,196 @@ it("turns Auto off, carries a stopped one on, and hides the switch on a page tha
   expect(sent.map((command) => command.type === "auto" && command.on)).toEqual([false, true, true]);
   await read("Merging", { sends: false });
   expect(container.querySelector(".rp-auto")).toBeNull();
+});
+
+const FIVE = ["partition", "entitlements", "legal", "schema", "file"];
+
+it.each([
+  ["a sixth fork is ready", sixth],
+  ["storage failed", storageFailed],
+])("keeps the bars, the facts, the count and the pulls one set when %s", async (_, change) => {
+  for (const by of ["pointer", "focus"]) {
+    sent = [];
+    await read("Approve some");
+    if (by === "pointer") await pointer("pointerover", $(".rp-slide"));
+    else await act(async () => $(".rp-slide").focus());
+    await read("Approve some", change());
+    expect(area(), by).toBe("Approve and merge 5");
+    expect(selected(), by).toEqual(FIVE);
+    expect(facts()[0], by).toBe("Selected 5 forks");
+    if (by === "pointer") await slide(190);
+    else await key("Enter");
+    expect(approved(), by).toEqual([FIVE]);
+    await pointer("pointerover", document.body);
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    expect(selected(), by).toEqual(change().selected);
+  }
+});
+
+it("sends what was on screen as the slide began, and marks nothing else until it ends", async () => {
+  await read("Approve some");
+  const { page } = rolloutState("Approve some");
+  await pointer("pointerdown", $(".rp-slide"), 100);
+  const later = sixth();
+  const moved = later.bars.map((bar) => ({
+    ...bar,
+    ...(bar.pr ? { pr: { ...bar.pr, head: "b".repeat(40) } } : {}),
+    ...(bar.change ? { change: { ...bar.change, files: 99 } } : {}),
+  }));
+  const before = facts();
+  await read("Approve some", { ...later, bars: moved });
+  await key("Escape");
+  expect(selected()).toEqual(FIVE);
+  expect(area()).toBe("Approve and merge 5");
+  expect(facts()).toEqual(before);
+  await pointer("pointermove", $(".rp-slide"), 290);
+  await pointer("pointerup", $(".rp-slide"), 290);
+  expect(sent).toEqual([
+    {
+      type: "approve",
+      target: page.target.sha,
+      pulls: page.bars
+        .filter(({ service }) => FIVE.includes(service))
+        .map(({ repo, pr }) => ({ repo, number: pr?.number, head: pr?.head })),
+    },
+  ]);
+  await read("Approve some", { ...later, ...undoFor(8000) });
+  expect(selected()).toEqual(FIVE);
+  await read("Approve some", { ...later, approving: { done: 3, total: 5 } });
+  expect(selected()).toEqual(FIVE);
+  await read("Approve some", later);
+  expect(selected()).toHaveLength(6);
+});
+
+it("follows a held fork's new head until the slide begins", async () => {
+  await read("Approve some");
+  await click(bar("legal"));
+  await pointer("pointerover", $(".rp-slide"));
+  const head = "b".repeat(40);
+  const bars = rolloutState("Approve some").page.bars.map((bar) =>
+    bar.pr && bar.service === "legal" ? { ...bar, pr: { ...bar.pr, head } } : bar,
+  );
+  await read("Approve some", { bars });
+  await slide(190);
+  expect(sent).toMatchObject([{ type: "approve", pulls: [{ head }] }]);
+});
+
+it.each(["pointer", "focus"])(
+  "shows Undo and the approving count at once over a control held by the %s, which goes",
+  async (by) => {
+    await read("By hand");
+    if (by === "pointer") await pointer("pointerover", $(".rp-slide"));
+    else await act(async () => $(".rp-slide").focus());
+    const undo = { label: "Start Auto", until: new Date(Date.now() + 8000).toISOString() };
+    await read("By hand", { undo });
+    expect(area()).toBe("Start AutoUndo 8");
+    await read("By hand", { auto: { on: true }, undo });
+    expect(area()).toBe("Start AutoUndo 8");
+    await read("By hand", { approving: { done: 0, total: 5 } });
+    expect(area()).toBe("Approving 0 of 5");
+  },
+);
+
+it("drops a held approval once Auto changes what it does, or nothing can be sent", async () => {
+  await read("By hand");
+  await pointer("pointerover", $(".rp-slide"));
+  await read("Approve some");
+  expect(area()).toBe("");
+  await pointer("pointerover", document.body);
+  expect(area()).toBe("Approve and merge 5");
+  await pointer("pointerover", $(".rp-slide"));
+  await read("Approve some", { sends: false });
+  expect(area()).toBe("");
+});
+
+it("keeps the Auto switch's words while the pointer or the focus is on it, and does what they say", async () => {
+  await read("Auto stopped");
+  const auto = $(".rp-auto");
+  await act(async () => auto.focus());
+  await pointer("pointerover", auto);
+  await read("Merging");
+  await pointer("pointerout", auto);
+  expect(auto.textContent).toBe("Auto stopped");
+  await click(auto, 0);
+  expect(sent).toMatchObject([{ type: "auto", on: true }]);
+  await act(async () => auto.blur());
+  expect(auto.textContent).toBe("Auto");
+  await click(auto);
+  expect(sent[1]).toMatchObject({ type: "auto", on: false });
+});
+
+it("gives a slide to the finger that began it, and none to a cancel or a lost capture", async () => {
+  await read("Approve some");
+  // Two that hardly move, the second where the first would have to start.
+  await touch("pointerdown", 1, 290);
+  await touch("pointerdown", 2, 100);
+  await touch("pointermove", 1, 289);
+  await touch("pointerup", 1, 289);
+  await touch("pointerup", 2, 100);
+  // A tap while the first is across, which then goes back.
+  await touch("pointerdown", 1, 100);
+  await touch("pointermove", 1, 290);
+  await touch("pointerdown", 2, 285);
+  await touch("pointerup", 2, 285);
+  await touch("pointermove", 1, 104);
+  await touch("pointerup", 1, 104);
+  for (const lost of ["pointercancel", "lostpointercapture"]) {
+    await touch("pointerdown", 1, 100);
+    await touch("pointermove", 1, 290);
+    await touch(lost, 1, 290);
+    await touch("pointerup", 1, 290);
+  }
+  expect(sent).toEqual([]);
+  await touch("pointerdown", 3, 100);
+  await touch("pointerdown", 4, 285);
+  await touch("pointermove", 3, 290);
+  await touch("pointerup", 3, 290);
+  expect(approved()).toEqual([FIVE]);
+});
+
+it("approves on a click that no pointer made, as Enter does", async () => {
+  await read("Approve some");
+  await click($(".rp-slide"), 0);
+  expect(approved()).toEqual([FIVE]);
+});
+
+it("moves the focus to the control Escape brings, or to a bar when it brings none", async () => {
+  await read("Approve some");
+  await click(bar("legal"));
+  await act(async () => $(".rp-slide").focus());
+  await key("Escape");
+  expect(area()).toBe("Approve and merge 5");
+  expect(document.activeElement).toBe($(".rp-slide"));
+  await read("Failed", { bars: storageFailed().bars });
+  await act(async () => (document.activeElement as HTMLElement).blur());
+  await click(bar("legal"));
+  await act(async () => $(".rp-slide").focus());
+  await key("Escape");
+  expect(area()).toBe("Re-run after indexer");
+  expect(document.activeElement).toBe(bar("storage"));
+});
+
+it("says each of core's facts once, and shares one only when its words and its link are the same", async () => {
+  type World = {
+    held: { sends: []; sender?: { sends: boolean } };
+    pull(service: string, options?: { number: number }): void;
+    page(): RolloutPage;
+  };
+  const path = "../../../../packages/core/test/rollout-page-world.js";
+  const core: { World: new () => World } = await import(/* @vite-ignore */ path);
+  const world = new core.World();
+  world.held.sender = { sends: true };
+  world.pull("legal", { number: 31 });
+  world.pull("storage", { number: 31 });
+  await read("Approve some", world.page());
+  expect(facts()).toEqual(["Selected 2 forks", "Change 1 file −1 +2", "Checks Passed"]);
+  await click(bar("legal"));
+  expect(facts()).toEqual(["Fork legal", "PR #31↗", "Change 1 file −1 +2", "Checks Passed"]);
+  expect($(".rp-fact .kit-link").getAttribute("href")).toBe(
+    "https://github.com/Azure/osdu-spi-legal/pull/31",
+  );
+  await slide(190);
+  expect(approved()).toEqual([["legal"]]);
 });
 
 it("lists all activity with nothing selected, and one fork's own when it alone is", async () => {

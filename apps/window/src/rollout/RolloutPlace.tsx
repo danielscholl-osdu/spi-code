@@ -10,9 +10,10 @@ import { PaneTitle } from "../app/title-row.js";
 import { Icon, type IconName } from "../components/icons/Icon.js";
 import { watchStore } from "../store/watch.js";
 import { ActArea, AutoSwitch } from "./ActArea.js";
-import { actOf, sameServices } from "./act.js";
+import { sameServices } from "./act.js";
 import { Bars, barId, Counts } from "./Bars.js";
 import { Facts } from "./Facts.js";
+import { useHold } from "./hold.js";
 import { Activity, TimeBar } from "./Times.js";
 import "./rollout.css";
 
@@ -58,8 +59,8 @@ function Rollout({ page }: { page: RolloutPage }) {
   /** What the person selected, which no read changes; null follows the headline. */
   const [picked, setPicked] = useState<string[] | null>(null);
   const { headline, bars, done, total } = page;
-  const selected = picked ?? page.selected;
-  const chosen = bars.filter(({ service }) => selected.includes(service));
+  const hold = useHold(page, picked);
+  const { selected, bars: chosen } = hold;
   const opening = page.readAt === undefined;
   const pick = (services: string[]) =>
     setPicked(picked && sameServices(picked, services) ? null : services);
@@ -93,8 +94,7 @@ function Rollout({ page }: { page: RolloutPage }) {
             </div>
           </div>
           <ActArea
-            act={actOf(page, selected)}
-            own={picked?.join() ?? ""}
+            hold={hold}
             onLost={() => {
               const [first] = chosen.length ? chosen : bars;
               if (first) document.getElementById(barId(first.service))?.focus();

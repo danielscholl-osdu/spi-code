@@ -25,7 +25,7 @@ Drawn with the app's own parts: the real top row and sidebar, colour roles so al
 
 One card: a headline with the count done; one bar per fork in a fixed place; a count for each state present; the time bar. Selecting a bar opens its facts under the time bar. Below the card, Activity.
 
-- **What the headline names is already selected**: the forks to approve, or the first fork in rollout order that needs a person. So the usual next step takes one press. A selection the person made is never changed by a read; Escape goes back to the headline's. Nothing at the top right changes while the pointer or focus is on it, and after a press no other button takes its place until both have left.
+- **What the headline names is already selected**: the forks to approve, or the first fork in rollout order that needs a person. So the usual next step takes one press. A selection the person made is never changed by a read; Escape goes back to the headline's. The bars marked, the facts, the control and what it sends are always the same forks. While the pointer or focus is on the control a read changes none of them, and after a press no other button takes its place until both have left. Undo and the approving count show at once all the same.
 - **One place to act: the top right**, on what is selected. Only Approve acts on many forks. Every other press is for one fork and names it: `Re-run storage`. A button that cannot be pressed keeps its verb and says why: `Re-run after indexer`.
 - **Every press that sends waits out an 8-second Undo**, the app's usual length, in the same spot, with the press's own words beside it. Nothing is sent before that. A link opens at once.
 - **Click a bar** to select it, **click a count** to select every fork in it, **hover or arrow keys** name a bar. Bars never move.
@@ -126,7 +126,7 @@ Turning Auto off is how a rollout is left for days. Nothing to pause, resume, en
 
 ## Approving
 
-The forks to approve are already selected, so approving is one slide at the top right: `Approve and merge 22` with Auto running, else `Approve 22`. A slide, because one press reaches 22 forks; a plain click nudges the handle to show it slides; on the keyboard, Enter. Then the 8-second Undo, then `Approving 3 of 22` until each is posted and read back. The set is the one on screen when the slide began.
+The forks to approve are already selected, so approving is one slide at the top right: `Approve and merge 22` with Auto running, else `Approve 22`. A slide, because one press reaches 22 forks; a plain click nudges the handle to show it slides; on the keyboard, Enter. Then the 8-second Undo, then `Approving 3 of 22` until each is posted and read back. The set is the one on screen when the slide began, and it belongs to the finger or pointer that began it: a second one, a cancel or a lost capture approves nothing. A click from assistive technology acts as Enter does.
 
 **Exactly the template** is what puts a fork in the group: the PR makes the whole change this fork should take, and nothing else. Core already works out what a sync of this fork should add, update and remove (`next-sync.ts`). Every one of those is in the PR, no other file is, and each result has the content and mode of osdu-spi's file at T, at the path `sync-config.json` maps it from. The marker file names T, or a later osdu-spi commit with nothing for forks between them. A read that is cut short is Not read; anything else is Different. So the first fork and the last are proved like any other, and no fork is compared with another.
 
