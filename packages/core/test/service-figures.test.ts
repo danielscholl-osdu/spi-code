@@ -20,8 +20,13 @@ test("the sweeps with checks running do move rows to Automation, once each", () 
         sections.flatMap(({ id, rows }) =>
           rows.filter((row) => row.id.startsWith("pulls:")).map((row) => `${id} ${row.id}`),
         );
-      const drawn = at([...overview.sections, ...(overview.after ?? [])]);
-      expect(new Set(drawn.map((line) => line.split(" ")[1])).size).toBe(drawn.length);
+      const shown = [...overview.sections, ...(overview.after ?? [])];
+      const urls = shown
+        .flatMap(({ rows }) => rows)
+        .flatMap((row) => [row, ...(row.fold ?? []).flatMap((group) => group.rows)])
+        .flatMap(({ link }) => (link?.kind === "pr" ? [link.url] : []));
+      expect(urls.filter((url, i) => urls.indexOf(url) !== i)).toEqual([]);
+      const drawn = at(shown);
       return drawn
         .filter((line) => line.startsWith("moving"))
         .map((line) => at(work?.sections).includes(line));
