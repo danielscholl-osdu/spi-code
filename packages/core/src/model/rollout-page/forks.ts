@@ -71,6 +71,8 @@ export interface Projection {
   target?: { sha: string; at: string };
   page?: RolloutPageFacts;
   forks: PageFork[];
+  /** The sends still kept: one GitHub may yet show, or one a bar draws. */
+  sends: RolloutSend[];
 }
 
 const upper = (text: string | undefined) => (text ?? "").toUpperCase();
@@ -165,12 +167,10 @@ function asRead(facts: Facts, reads: SweepReads, now: Date): { facts: Facts; rea
 const spent = (send: RolloutSend, now: Date) => send.refused !== undefined || now.getTime() - time(send.at) >= SHOWS_MS;
 
 /** Whether a read begun after the send shows something that came after what it was bound to. */
-function sendSettled(send: RolloutSend, facts: Facts, now: Date): boolean {
-  const page = facts.rolloutPage;
-  const row = page?.forks[send.repo];
+function sendSettled(send: RolloutSend, facts: Facts): boolean {
+  const row = facts.rolloutPage?.forks[send.repo];
   const at = time(send.at);
   if (!row || time(row.readAt) <= at) return false;
-  if (page.target !== send.target && spent(send, now)) return true;
   if (send.head !== undefined && row.pulls.find(({ headSha }) => headSha === send.head)?.state !== "OPEN") return true;
   if (send.verb === "merge") return false;
   const swept = facts.runs.data?.[send.repo];
@@ -181,16 +181,8 @@ function sendSettled(send: RolloutSend, facts: Facts, now: Date): boolean {
   const recent = (run: RunFact) => time(run.createdAt) >= at - SKEW_MS;
   // Without the bound run's own time, only a run after the send is surely later.
   const later = (run: RunFact) => recent(run) && time(run.createdAt) > time(bound?.createdAt ?? send.at);
-  if (send.verb === "send" ? syncs.some(later) || (!send.run && row.sync.some(recent))
-    : runs.some((run) => run.path === bound?.path && run.branch === bound.branch && run.event === bound.event && later(run))) return true;
-  // A spent one drawn from no pull request goes once there is one, or once main has moved past its run.
-  return spent(send, now) && send.head === undefined && (bound && isMain(bound) ? row.main !== bound.sha
-    : row.pulls.some((pull) => pull.base === "main" && pull.marker === page.target));
-}
-
-export function unsettled(given: Facts, records: SweepReads, held: RolloutHeld, now: Date): RolloutSend[] {
-  const { facts } = asRead(given, records, now);
-  return held.sends.filter((send) => !sendSettled(send, facts, now));
+  return send.verb === "send" ? syncs.some(later) || (!send.run && row.sync.some(recent))
+    : runs.some((run) => run.path === bound?.path && run.branch === bound.branch && run.event === bound.event && later(run));
 }
 
 type Core = ReturnType<typeof forkFacts>;
@@ -322,16 +314,20 @@ function judge(input: {
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/** Whether the fork's own press is still the one that was sent. */
+const repeats = ({ can }: Judged, send: RolloutSend, target: string) => send.target === target && can?.verb === send.verb &&
+  isDeepStrictEqual([can.on?.head, can.on?.run], [send.head, send.run]);
+
 /** A send GitHub may still show stands before everything but an unread fork; a spent one only over the press it was. */
-function withSend(own: Judged, send: RolloutSend | undefined, row: RolloutPageFork | undefined, now: Date): Judged {
-  if (!send || own.state === "not-read") return own;
+function withSend(own: Judged, sends: readonly RolloutSend[], row: RolloutPageFork | undefined, target: string, now: Date): Judged {
+  const send = own.state === "not-read" ? undefined : [...sends].sort((a, b) => time(b.at) - time(a.at))
+    .find((one) => !spent(one, now) || repeats(own, one, target));
+  if (!send) return own;
   const main = send.verb === "merge" || row?.validation.some((run) => run.id === send.run?.id && isMain(run));
   if (!spent(send, now))
     return { state: main ? "merging" : "checking", step: main ? "main" : send.verb === "send" ? "sync" : "checks", since: send.at, sent: send };
-  const { can } = own;
-  if (can?.verb !== send.verb || !isDeepStrictEqual([can.on?.head, can.on?.run], [send.head, send.run])) return own;
   return {
-    state: "stuck", since: send.at, sent: send, can: { ...can, again: true },
+    state: "stuck", since: send.at, sent: send, ...(own.can ? { can: { ...own.can, again: true } } : {}),
     why: send.verb === "merge" ? "Merge" : send.verb === "send" ? "Sync run" : "Re-run",
   };
 }
@@ -376,11 +372,12 @@ export function project(given: Facts, records: SweepReads, held: RolloutHeld, no
   const { facts, reads } = asRead(given, records, now);
   const model = buildModel(facts, now, { reads, rolloutPhaseEvidence: true, rolloutKept: true }, context);
   const { rollout } = model;
+  const sends = held.sends.filter((send) => !sendSettled(send, facts));
   const target = model.template.target;
   const effective = { target, history: model.template.history, ahead: model.template.ahead };
   const page = target && facts.rolloutPage?.target === target.sha ? facts.rolloutPage : undefined;
   if (!target || !rollout) return {
-    context, facts, reads, model, page: facts.rolloutPage, forks: [],
+    context, facts, reads, model, page: facts.rolloutPage, forks: [], sends,
     ...(facts.rolloutPage ? { target: { sha: facts.rolloutPage.target, at: "" } } : {}),
   };
   const forks = rollout.forks.flatMap((fork: RolloutFork): PageFork[] => {
@@ -401,9 +398,7 @@ export function project(given: Facts, records: SweepReads, held: RolloutHeld, no
       f, repo, fact, row, pull, pr, member: member === "in", effective, facts, reads, now,
       template: model.template.rows.find((line) => line.repo === repo),
     });
-    const send = held.sends.filter((s) => s.repo === repo && !sendSettled(s, facts, now))
-      .sort((a, b) => time(b.at) - time(a.at))[0];
-    const shown = withSend(own, send, row, now);
+    const shown = withSend(own, sends.filter((send) => send.repo === repo), row, target.sha, now);
     const usual = usualOf(page, { repo, borrow: fork.borrow }, shown.step);
     const elapsed = now.getTime() - time(shown.since);
     const slow = (shown.state === "checking" || shown.state === "merging") && !!shown.run && !!usual &&
@@ -427,5 +422,10 @@ export function project(given: Facts, records: SweepReads, held: RolloutHeld, no
     });
     if (fork.waitsFor.length > 0) fork.state = "waiting";
   }
-  return { context, facts, reads, model, rollout, target, ...(page ? { page } : {}), forks: inOrder(forks, context) };
+  const known = new Set(rollout.forks.map(({ repo }) => repo));
+  const kept = sends.filter((send) => {
+    const fork = forks.find(({ repo }) => repo === send.repo);
+    return !spent(send, now) || !known.has(send.repo) || fork?.state === "not-read" || fork?.sent === send;
+  });
+  return { context, facts, reads, model, rollout, target, ...(page ? { page } : {}), forks: inOrder(forks, context), sends: kept };
 }

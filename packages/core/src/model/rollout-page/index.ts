@@ -6,13 +6,13 @@ import type {
   RolloutActivity, RolloutBar, RolloutBarState, RolloutBinding, RolloutPage, RolloutPress,
 } from "@spi-code/contracts";
 import { githubUrl, SLOW_SERVICES, TEMPLATE_REPO } from "../../config.js";
-import type { CoreContext } from "../../context.js";
+import { type CoreContext, defaultContext } from "../../context.js";
 import type { Facts, JobDetail } from "../../facts.js";
 import type { SweepReads } from "../../sweep/index.js";
 import { names, short, stamp } from "../../util.js";
 import { failedChecks, FAILED_CONCLUSIONS, pendingChecks } from "../checks.js";
 import {
-  after, clears, failedRun, isMain, MINUTE, type PageFork, project, type Projection, SHOWS_MS, type Step, unsettled, usualOf,
+  after, clears, failedRun, isMain, MINUTE, type PageFork, project, type Projection, SHOWS_MS, type Step, usualOf,
 } from "./forks.js";
 import { gate, type Move, plan, type Rules, rulesOf } from "./moves.js";
 
@@ -373,7 +373,9 @@ export function mayPress(
   };
 }
 
-/** The lines on disk a new read settles; the host drops the rest. */
-export function unsettledSends(facts: Facts, reads: SweepReads, held: RolloutHeld, now: Date): RolloutSend[] {
-  return unsettled(facts, reads, held, now);
+/** The lines on disk to keep; the host drops the rest. A fork the context does not know keeps its lines. */
+export function unsettledSends(
+  facts: Facts, reads: SweepReads, held: RolloutHeld, now: Date, context: CoreContext = defaultContext,
+): RolloutSend[] {
+  return project(facts, reads, held, now, context).sends;
 }

@@ -20,6 +20,7 @@ import {
   type RolloutHeld,
   type RolloutSend,
   rolloutPage,
+  unsettledSends,
 } from "../src/model/rollout-page/index.js";
 import type { SweepReads } from "../src/sweep/index.js";
 import {
@@ -416,13 +417,33 @@ export class World {
   get args() {
     return [this.facts, this.reads as SweepReads, this.held, this.now, this.context] as const;
   }
+  /** The lines kept, which must agree with the bars and with what Auto would do. */
+  kept(): RolloutSend[] {
+    const [facts, reads, held, now, context] = this.args;
+    const auto = { ...held, auto: { target: T, since: now.toISOString() } };
+    const kept = unsettledSends(facts, reads, held, now, context);
+    const bars = rolloutPage(facts, reads, held, now, context)?.bars ?? [];
+    const holding = ["checking", "merging", "stuck", "not-read"];
+    const wrong = [
+      ...nextMoves(facts, reads, auto, now, context).filter(({ repo }) =>
+        kept.some((line) => line.repo === repo),
+      ),
+      ...bars.filter(
+        ({ repo, state }) => kept.some((line) => line.repo === repo) && !holding.includes(state),
+      ),
+    ];
+    if (wrong.length > 0) throw new Error(`a kept line disagrees: ${JSON.stringify(wrong)}`);
+    return kept;
+  }
   page() {
+    this.kept();
     return required(rolloutPage(...this.args));
   }
   bar(service: Service) {
     return required(this.page().bars.find((bar) => bar.service === service));
   }
   moves(): string[] {
+    this.kept();
     return nextMoves(...this.args).map(
       ({ repo, verb }) => `${verb} ${repo.replace("Azure/osdu-spi-", "")}`,
     );

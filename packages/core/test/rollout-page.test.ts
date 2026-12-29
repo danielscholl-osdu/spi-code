@@ -4,6 +4,7 @@
 import { type RolloutBar, RolloutPageSchema } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { mainRunsPath } from "../src/collect/runs.js";
+import { createContext } from "../src/context.js";
 import type { RolloutRun } from "../src/facts.js";
 import { type RolloutSend, unsettledSends } from "../src/model/rollout-page/index.js";
 import { repoOf, type Service, T, World } from "./rollout-page-world.js";
@@ -1061,7 +1062,7 @@ describe("a press is held to what it was drawn from", () => {
 });
 
 describe("a send on disk", () => {
-  const left = (w: World) => unsettledSends(w.facts, w.reads, w.held, w.now).length;
+  const left = (w: World) => w.kept().length;
   const rows: [string, (w: World) => void, number][] = [
     [
       "a sync stays until a read begun after it",
@@ -1638,7 +1639,7 @@ describe("what settles a send, and what it holds until then", () => {
     },
     // No press re-runs a sync, so a spent one leaves the bar its own Send again.
     "Re-run, a sync": {
-      "never shown": ["1 checking held", "1 failed free", "1 failed free"],
+      "never shown": ["1 checking held", "0 failed free", "0 failed free"],
       "pull request closed": ["1 checking held", "0 taken-out free", "0 taken-out free"],
       "merged by hand": ["1 checking held", "0 done free", "0 done free"],
       "new head": ["1 checking held", "0 to-approve free", "0 to-approve free"],
@@ -1665,7 +1666,7 @@ describe("what settles a send, and what it holds until then", () => {
     outcomes[outcome]?.(w, line);
     w.sent("storage", line.verb, minutes, { ...line, ...(refused ? { refused } : {}) });
     w.row("storage").readAt = w.ago(0.5);
-    const left = unsettledSends(w.facts, w.reads, w.held, w.now).length;
+    const left = w.kept().length;
     const bar = w.bar("storage");
     if (bar.state === "stuck") expect(bar.press).toMatchObject({ verb: line.verb });
     return `${left} ${bar.state} ${w.may("merge", "indexer").ok ? "free" : "held"}`;
@@ -1690,11 +1691,11 @@ describe("what settles a send, and what it holds until then", () => {
     const run = w.sync("storage", 33 / 60, { conclusion: "failure" }, 0.1);
     w.sent("storage", "send", 12 / 60, id(run));
     w.row("storage").readAt = w.ago(0.1);
-    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toHaveLength(1);
+    expect(w.kept()).toHaveLength(1);
     expect(w.bar("storage").state).toBe("checking");
     expect(w.moves()).not.toContain("merge indexer");
     w.sync("storage", 11 / 60, { status: "in_progress" });
-    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toEqual([]);
+    expect(w.kept()).toEqual([]);
   });
 
   test("GitHub's clock may run a minute behind, and no more", () => {
@@ -1704,7 +1705,7 @@ describe("what settles a send, and what it holds until then", () => {
       w.sync("storage", minutes);
       w.sent("storage", "send", 5, run ? id(run) : {});
       w.row("storage").readAt = w.ago(1);
-      return unsettledSends(w.facts, w.reads, w.held, w.now).length;
+      return w.kept().length;
     };
     expect([left(5.5, false), left(5.5, true)]).toEqual([0, 0]);
     expect([left(7, false), left(7, true)]).toEqual([1, 1]);
@@ -1715,7 +1716,7 @@ describe("what settles a send, and what it holds until then", () => {
     w.sent("storage", "send", 0.2);
     w.swept("storage", "template", w.syncRun({}, 0.8, 0.5));
     w.row("storage").readAt = w.ago(0.1);
-    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toHaveLength(1);
+    expect(w.kept()).toHaveLength(1);
   });
 
   test("another event's run at the same head does not settle a re-run", () => {
@@ -1730,7 +1731,71 @@ describe("what settles a send, and what it holds until then", () => {
     w.row("storage").validation.unshift(other, red);
     w.sent("storage", "rerun", 0.2, { head, ...id(red) });
     w.row("storage").readAt = w.ago(0.1);
-    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toHaveLength(1);
+    expect(w.kept()).toHaveLength(1);
+  });
+
+  test.each([
+    ["refused", 5, "No"],
+    ["not shown after 10 minutes", 11, undefined],
+  ])(
+    "Send again %s goes once the checks it was for have passed, and Auto merges",
+    (_how, minutes, refused) => {
+      const w = new World().done("legal").approved("indexer").auto();
+      const run = w.sync("storage", 90);
+      const { headSha: head } = w.pull("storage", { checks: "none" });
+      w.sent("storage", "send", minutes, { head, ...id(run), ...(refused ? { refused } : {}) });
+      w.row("storage").readAt = w.ago(0.5);
+      expect([w.kept().length, w.bar("storage").state]).toEqual([1, "stuck"]);
+      expect(w.moves()).toContain("merge indexer");
+      w.row("storage").pulls = [];
+      w.pull("storage", { approved: true });
+      expect([w.kept(), w.bar("storage").state]).toEqual([[], "approved"]);
+      expect(w.moves()).toContain("merge storage");
+    },
+  );
+
+  test("a refused press is kept while its fork is Not read, and Auto does not repeat it after", () => {
+    const w = new World().done("legal").auto();
+    const { headSha: head } = w.pull("storage", { approved: true });
+    w.sent("storage", "merge", 5, { head, refused: "No" });
+    const read = w.row("storage");
+    read.readAt = w.ago(13);
+    expect([w.kept().length, w.bar("storage").state]).toEqual([1, "not-read"]);
+    read.readAt = w.ago(0.5);
+    expect([w.kept().length, w.bar("storage").state]).toEqual([1, "stuck"]);
+    expect(w.moves()).not.toContain("merge storage");
+  });
+
+  test("a refused first send goes once the bar offers to send another run again", () => {
+    const w = new World();
+    w.sync("storage", 8, { conclusion: "failure" });
+    w.sent("storage", "send", 5, { refused: "No" });
+    w.row("storage").readAt = w.ago(0.5);
+    expect([w.kept(), w.bar("storage").state]).toEqual([[], "failed"]);
+  });
+
+  test("a send not shown yet is kept under Not read, and on a fork with no bar", () => {
+    const w = new World();
+    w.sent("storage", "send", 5);
+    w.row("storage").readAt = w.ago(13);
+    expect([w.kept().length, w.bar("storage").state]).toEqual([1, "not-read"]);
+    w.fact("schema").marker = T;
+    w.sent("schema", "send", 5);
+    expect(w.kept()).toHaveLength(1);
+    w.sent("schema", "send", 11);
+    expect(w.kept()).toEqual([]);
+  });
+
+  test("a line whose fork the context does not know is kept", () => {
+    const w = new World();
+    w.pull("storage", { approved: true });
+    w.sent("storage", "send", 5, { refused: "No" });
+    expect(w.kept()).toEqual([]);
+    const { fleet } = w.context;
+    const services = fleet.services.filter((one) => one.id !== "storage");
+    const context = createContext({ ...w.context, fleet: { ...fleet, services } });
+    const [facts, reads, held, now] = w.args;
+    expect(unsettledSends(facts, reads, held, now, context)).toHaveLength(1);
   });
 
   test.each(["closed", "merged by hand"])(
