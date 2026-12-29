@@ -4,7 +4,8 @@
 import { type RolloutBar, RolloutPageSchema } from "@spi-code/contracts";
 import { describe, expect, test } from "vitest";
 import { mainRunsPath } from "../src/collect/runs.js";
-import { unsettledSends } from "../src/model/rollout-page/index.js";
+import type { RolloutRun } from "../src/facts.js";
+import { type RolloutSend, unsettledSends } from "../src/model/rollout-page/index.js";
 import { repoOf, type Service, T, World } from "./rollout-page-world.js";
 
 type Setup = (w: World) => void;
@@ -1529,4 +1530,223 @@ describe("what is not proved holds", () => {
     w.pull("file", { marker: w.fact("legal").marker });
     expect(w.page().activity).toEqual([]);
   });
+});
+
+describe("what settles a send, and what it holds until then", () => {
+  type Line = Partial<RolloutSend> & Pick<RolloutSend, "verb">;
+  const id = (run: RolloutRun | undefined) => ({ run: { id: run?.id ?? 0, attempt: 1 } });
+  const lines: Record<string, (w: World) => Line> = {
+    Send: () => ({ verb: "send" }),
+    "Send again, a failed sync": (w) => ({
+      verb: "send",
+      ...id(w.sync("storage", 30, { conclusion: "failure" })),
+    }),
+    "Send again, a pull request": (w) => {
+      const run = w.sync("storage", 90);
+      return { verb: "send", head: w.pull("storage", { mergeState: "DIRTY" }).headSha, ...id(run) };
+    },
+    Merge: (w) => ({ verb: "merge", head: w.pull("storage", { approved: true }).headSha }),
+    "Re-run, a sync": (w) => ({
+      verb: "rerun",
+      ...id(w.sync("storage", 30, { conclusion: "failure" })),
+    }),
+    "Re-run, checks": (w) => {
+      const { headSha: head } = w.pull("storage", { checks: "failed" });
+      return { verb: "rerun", head, ...id(w.row("storage").validation[0]) };
+    },
+    "Re-run, main CI": (w) => ({
+      verb: "rerun",
+      ...id(w.merge("storage", 60, { conclusion: "failure" })),
+    }),
+  };
+  const drop = (w: World) => {
+    w.row("storage").pulls = [];
+    Object.assign(w.fact("storage"), { prs: [], openPrs: 0 });
+  };
+  const land = (w: World, run: Partial<RolloutRun>, took?: number) => {
+    drop(w);
+    w.merge("storage", 4, run, took);
+  };
+  const mainMoves = (w: World) => {
+    w.row("storage").main = HEAD;
+    w.fact("storage").head = { sha: HEAD, at: w.ago(4) };
+  };
+  const outcomes: Record<string, (w: World, line: Line) => void> = {
+    shown: (w, line) => {
+      if (line.verb === "send") w.sync("storage", 4, { status: "in_progress" });
+      else if (line.verb === "merge") land(w, { status: "in_progress" });
+      else {
+        const { sync, validation } = w.row("storage");
+        const run = [...sync, ...validation].find((one) => one.id === line.run?.id);
+        Object.assign(run ?? {}, {
+          status: "in_progress",
+          conclusion: undefined,
+          attempt: 2,
+          startedAt: w.ago(4),
+        });
+      }
+    },
+    "never shown": () => {},
+    "pull request closed": (w) => {
+      drop(w);
+      w.pull("storage", { state: "CLOSED", closedAt: w.ago(4) });
+    },
+    "merged by hand": (w) => {
+      if (w.row("storage").pulls.some((pull) => pull.mergedAt)) {
+        mainMoves(w);
+        w.row("storage").validation.unshift(w.run({ sha: HEAD }, 4, 2));
+      } else land(w, {}, 2);
+    },
+    "new head": (w) => {
+      if (w.row("storage").pulls.some((pull) => pull.mergedAt)) return mainMoves(w);
+      drop(w);
+      w.pull("storage", { headSha: HEAD });
+    },
+    "newer template commit": (_w, line) => {
+      line.target = HEAD;
+    },
+  };
+  // Lines left, storage's bar, and whether indexer may take the slow turn: 5 minutes on, 11 minutes on, refused.
+  const table: Record<string, Record<string, [string, string, string]>> = {
+    Send: {
+      "never shown": ["1 checking held", "1 stuck free", "1 stuck free"],
+      "pull request closed": ["1 checking held", "0 taken-out free", "0 taken-out free"],
+      "merged by hand": ["1 checking held", "0 done free", "0 done free"],
+      "new head": ["1 checking held", "0 to-approve free", "0 to-approve free"],
+      "newer template commit": ["1 checking held", "0 unsent free", "0 unsent free"],
+    },
+    "Send again, a failed sync": {
+      "never shown": ["1 checking held", "1 stuck free", "1 stuck free"],
+      "pull request closed": ["1 checking held", "0 taken-out free", "0 taken-out free"],
+      "merged by hand": ["1 checking held", "0 done free", "0 done free"],
+      "new head": ["1 checking held", "0 to-approve free", "0 to-approve free"],
+      "newer template commit": ["1 checking held", "0 failed free", "0 failed free"],
+    },
+    "Send again, a pull request": {
+      "never shown": ["1 checking held", "1 stuck free", "1 stuck free"],
+      "pull request closed": ["0 taken-out free", "0 taken-out free", "0 taken-out free"],
+      "merged by hand": ["0 done free", "0 done free", "0 done free"],
+      "new head": ["0 to-approve free", "0 to-approve free", "0 to-approve free"],
+      "newer template commit": ["1 checking held", "0 blocked free", "0 blocked free"],
+    },
+    Merge: {
+      "never shown": ["1 merging held", "1 stuck free", "1 stuck free"],
+      "pull request closed": ["0 taken-out free", "0 taken-out free", "0 taken-out free"],
+      "merged by hand": ["0 done free", "0 done free", "0 done free"],
+      "new head": ["0 to-approve free", "0 to-approve free", "0 to-approve free"],
+      "newer template commit": ["1 merging held", "0 approved free", "0 approved free"],
+    },
+    // No press re-runs a sync, so a spent one leaves the bar its own Send again.
+    "Re-run, a sync": {
+      "never shown": ["1 checking held", "1 failed free", "1 failed free"],
+      "pull request closed": ["1 checking held", "0 taken-out free", "0 taken-out free"],
+      "merged by hand": ["1 checking held", "0 done free", "0 done free"],
+      "new head": ["1 checking held", "0 to-approve free", "0 to-approve free"],
+      "newer template commit": ["1 checking held", "0 failed free", "0 failed free"],
+    },
+    "Re-run, checks": {
+      "never shown": ["1 checking held", "1 stuck free", "1 stuck free"],
+      "pull request closed": ["0 taken-out free", "0 taken-out free", "0 taken-out free"],
+      "merged by hand": ["0 done free", "0 done free", "0 done free"],
+      "new head": ["0 to-approve free", "0 to-approve free", "0 to-approve free"],
+      "newer template commit": ["1 checking held", "0 failed free", "0 failed free"],
+    },
+    // Its pull request has merged: by hand means a later change on main, a new head one that starts no run.
+    "Re-run, main CI": {
+      "never shown": ["1 merging held", "1 stuck free", "1 stuck free"],
+      "merged by hand": ["0 failed free", "0 failed free", "0 failed free"],
+      "new head": ["1 merging held", "0 failed free", "0 failed free"],
+      "newer template commit": ["1 merging held", "0 failed free", "0 failed free"],
+    },
+  };
+  const cell = (kind: string, outcome: string, minutes: number, refused?: string) => {
+    const w = new World().done("legal").approved("indexer");
+    const line = lines[kind]?.(w) ?? { verb: "send" };
+    outcomes[outcome]?.(w, line);
+    w.sent("storage", line.verb, minutes, { ...line, ...(refused ? { refused } : {}) });
+    w.row("storage").readAt = w.ago(0.5);
+    const left = unsettledSends(w.facts, w.reads, w.held, w.now).length;
+    const bar = w.bar("storage");
+    if (bar.state === "stuck") expect(bar.press).toMatchObject({ verb: line.verb });
+    return `${left} ${bar.state} ${w.may("merge", "indexer").ok ? "free" : "held"}`;
+  };
+  test.each(
+    Object.entries(table).flatMap(([kind, row]) =>
+      Object.entries(row).map(([outcome, says]) => [kind, outcome, says] as const),
+    ),
+  )("%s: %s", (kind, outcome, says) => {
+    expect([cell(kind, outcome, 5), cell(kind, outcome, 11), cell(kind, outcome, 5, "No")]).toEqual(
+      says,
+    );
+  });
+  test.each(Object.keys(lines))("%s: shown", (kind) => {
+    const state = kind === "Merge" || kind === "Re-run, main CI" ? "merging" : "checking";
+    expect(cell(kind, "shown", 5)).toBe(`0 ${state} held`);
+  });
+
+  test("a failure older than the one sent again does not settle it", () => {
+    const w = new World().done("legal").approved("indexer").auto();
+    w.sync("storage", 57 / 60, { conclusion: "failure" }, 0.1);
+    const run = w.sync("storage", 33 / 60, { conclusion: "failure" }, 0.1);
+    w.sent("storage", "send", 12 / 60, id(run));
+    w.row("storage").readAt = w.ago(0.1);
+    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toHaveLength(1);
+    expect(w.bar("storage").state).toBe("checking");
+    expect(w.moves()).not.toContain("merge indexer");
+    w.sync("storage", 11 / 60, { status: "in_progress" });
+    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toEqual([]);
+  });
+
+  test("GitHub's clock may run a minute behind, and no more", () => {
+    const left = (minutes: number, bound: boolean) => {
+      const w = new World();
+      const run = bound ? w.sync("storage", 30, { conclusion: "failure" }) : undefined;
+      w.sync("storage", minutes);
+      w.sent("storage", "send", 5, run ? id(run) : {});
+      w.row("storage").readAt = w.ago(1);
+      return unsettledSends(w.facts, w.reads, w.held, w.now).length;
+    };
+    expect([left(5.5, false), left(5.5, true)]).toEqual([0, 0]);
+    expect([left(7, false), left(7, true)]).toEqual([1, 1]);
+  });
+
+  test("a sync from before the commit does not settle a first send", () => {
+    const w = new World();
+    w.sent("storage", "send", 0.2);
+    w.swept("storage", "template", w.syncRun({}, 0.8, 0.5));
+    w.row("storage").readAt = w.ago(0.1);
+    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toHaveLength(1);
+  });
+
+  test("another event's run at the same head does not settle a re-run", () => {
+    const w = new World();
+    const { headSha: head, branch } = w.pull("storage", { checks: "none" });
+    const red = w.run(
+      { event: "pull_request", sha: head, branch, conclusion: "failure" },
+      0.9,
+      0.1,
+    );
+    const other = w.run({ event: "workflow_dispatch", sha: head, branch }, 0.7, 0.1);
+    w.row("storage").validation.unshift(other, red);
+    w.sent("storage", "rerun", 0.2, { head, ...id(red) });
+    w.row("storage").readAt = w.ago(0.1);
+    expect(unsettledSends(w.facts, w.reads, w.held, w.now)).toHaveLength(1);
+  });
+
+  test.each(["closed", "merged by hand"])(
+    "a refused Send again does not hold search once storage's pull request is %s",
+    (how) => {
+      const w = new World().done("legal", "indexer").approved("search");
+      const run = w.sync("storage", 90);
+      const { headSha: head } = w.pull("storage", { mergeState: "BEHIND" });
+      w.sent("storage", "send", 10, { head, ...id(run), refused: "No" });
+      w.row("storage").readAt = w.ago(0.5);
+      expect([w.bar("storage").state, w.may("merge", "search").ok]).toEqual(["stuck", false]);
+      outcomes[how === "closed" ? "pull request closed" : how]?.(w, { verb: "send" });
+      expect([w.bar("storage").state, w.may("merge", "search").ok]).toEqual([
+        how === "closed" ? "taken-out" : "done",
+        true,
+      ]);
+    },
+  );
 });

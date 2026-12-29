@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { isDeepStrictEqual } from "node:util";
 import type { RolloutBarState, RolloutBinding, RolloutVerb } from "@spi-code/contracts";
 import type { CoreContext } from "../../context.js";
 import type { ReadRecord } from "../../evidence/index.js";
@@ -160,24 +161,31 @@ function asRead(facts: Facts, reads: SweepReads, now: Date): { facts: Facts; rea
   };
 }
 
-/** Whether a read begun after the send shows what it did, or that the fork has moved on from it. */
+/** Nothing more is expected of it: GitHub refused it, or it has had its time to show. */
+const spent = (send: RolloutSend, now: Date) => send.refused !== undefined || now.getTime() - time(send.at) >= SHOWS_MS;
+
+/** Whether a read begun after the send shows something that came after what it was bound to. */
 function sendSettled(send: RolloutSend, facts: Facts, now: Date): boolean {
   const page = facts.rolloutPage;
   const row = page?.forks[send.repo];
   const at = time(send.at);
   if (!row || time(row.readAt) <= at) return false;
-  // One for an older commit is this commit's business only while it could still show.
-  if (page.target !== send.target && (send.refused !== undefined || now.getTime() - at >= SHOWS_MS)) return true;
-  if (send.verb === "merge") return row.pulls.find(({ headSha }) => headSha === send.head)?.state !== "OPEN";
+  if (page.target !== send.target && spent(send, now)) return true;
+  if (send.head !== undefined && row.pulls.find(({ headSha }) => headSha === send.head)?.state !== "OPEN") return true;
+  if (send.verb === "merge") return false;
   const swept = facts.runs.data?.[send.repo];
   const syncs = merged(row.sync, swept?.template ?? []);
-  const runs = send.verb === "send" ? syncs : [...syncs, ...merged(row.validation, swept?.main ?? [])];
+  const runs = [...syncs, ...merged(row.validation, swept?.main ?? [])];
   const bound = runs.find(({ id }) => id === send.run?.id);
   if (bound && bound.attempt > (send.run?.attempt ?? 0)) return true;
-  const other = (run: RunFact) => run.id !== send.run?.id && time(run.createdAt) >= at - SKEW_MS;
-  if (send.verb === "send") return syncs.some(other);
-  return (send.head !== undefined && row.pulls.find(({ headSha }) => headSha === send.head)?.state !== "OPEN") ||
-    (!!bound && runs.some((run) => run.path === bound.path && run.branch === bound.branch && other(run)));
+  const recent = (run: RunFact) => time(run.createdAt) >= at - SKEW_MS;
+  // Without the bound run's own time, only a run after the send is surely later.
+  const later = (run: RunFact) => recent(run) && time(run.createdAt) > time(bound?.createdAt ?? send.at);
+  if (send.verb === "send" ? syncs.some(later) || (!send.run && row.sync.some(recent))
+    : runs.some((run) => run.path === bound?.path && run.branch === bound.branch && run.event === bound.event && later(run))) return true;
+  // A spent one drawn from no pull request goes once there is one, or once main has moved past its run.
+  return spent(send, now) && send.head === undefined && (bound && isMain(bound) ? row.main !== bound.sha
+    : row.pulls.some((pull) => pull.base === "main" && pull.marker === page.target));
 }
 
 export function unsettled(given: Facts, records: SweepReads, held: RolloutHeld, now: Date): RolloutSend[] {
@@ -314,16 +322,17 @@ function judge(input: {
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** A send GitHub does not show yet stands before everything but an unread fork. */
+/** A send GitHub may still show stands before everything but an unread fork; a spent one only over the press it was. */
 function withSend(own: Judged, send: RolloutSend | undefined, row: RolloutPageFork | undefined, now: Date): Judged {
   if (!send || own.state === "not-read") return own;
   const main = send.verb === "merge" || row?.validation.some((run) => run.id === send.run?.id && isMain(run));
-  if (send.refused === undefined && now.getTime() - time(send.at) < SHOWS_MS)
+  if (!spent(send, now))
     return { state: main ? "merging" : "checking", step: main ? "main" : send.verb === "send" ? "sync" : "checks", since: send.at, sent: send };
+  const { can } = own;
+  if (can?.verb !== send.verb || !isDeepStrictEqual([can.on?.head, can.on?.run], [send.head, send.run])) return own;
   return {
-    state: "stuck", since: send.at, sent: send,
+    state: "stuck", since: send.at, sent: send, can: { ...can, again: true },
     why: send.verb === "merge" ? "Merge" : send.verb === "send" ? "Sync run" : "Re-run",
-    ...(own.can?.verb === send.verb ? { can: { ...own.can, again: true } } : own.link ? { link: own.link } : {}),
   };
 }
 
