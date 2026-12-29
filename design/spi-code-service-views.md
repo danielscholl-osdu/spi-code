@@ -45,7 +45,7 @@ A count carries "+" when a source that could hide one of its rows was not read, 
 
 - The fork's count is its part of Today's: the Status its own members hold in Blocked and To do, plus 1 when a template dispatch names it. A Today line that counts 1 across the fleet counts 1 on each fork it names.
 - Overview's chips, its Blocked and To do and the sidebar's mark are that one sum.
-- A run in flight is under Automation and not counted. Pending requests are not counted. A row kept from an older read is in no total.
+- A run in flight is under Automation and not counted. A pull request at Checks running is under Automation too, stays in every count it would be in from Backlog, and never turns the sidebar's mark to the refresh. Pending requests are not counted. A row kept from an older read is in no total.
 
 ## Rows
 
@@ -69,9 +69,32 @@ No Overview row opens. Open is the one link out, and the rest is on a card that 
 
 A scheduled sync in Automation ends its grey line with its last run: "✓ passed 14h ago", "✕ failed 3h ago", "nothing new", "waiting for approval", "effect unknown", or "last run not read" with the triangle. It says nothing while a re-run hides how the first attempt ended. A failed Sync Upstream is a Blocked row instead, whether or not a sync PR is open; a cancelled or running retry leaves it Blocked, and a later passing run clears it.
 
-Backlog is Today's Backlog one fork deep: the release PR, Dependabot PRs, other PRs and alerts. A lone request says its gate in place of "1 open": "Needs review", "Needs reviewer", "Draft", "Update branch", "Merge conflicts", "Changes requested" or "Approved", or "✕ Failing" in grey before any gate. Two or more Dependabot or other PRs share a row whose Open is an "n PRs" pill.
+Backlog is Today's Backlog one fork deep: the release PR, Dependabot PRs, other PRs and alerts. A lone request says its gate in place of "1 open", and so does each member of a fold ([An open pull request's gate](#an-open-pull-requests-gate)). Two or more Dependabot or other PRs share a row whose Open is an "n PRs" pill.
 
-After a sync merges with no integration PR, a monitor that passes without starting the cascade raises "Cascade didn't start" in To do. When Blocked and To do are empty the calm line is Today's; when threads waiting on you are the only work it is "1 thread waiting ›", which does not change the mark.
+After a sync merges with no integration PR, a monitor that passes without starting the cascade raises "Cascade didn't start" in To do. When Blocked and To do are empty the calm line is Today's, then in grey what Backlog holds: "Backlog: 1 critical, 1 to review, 1 to update". It names, in this order and only when there are any, critical alerts and the pull requests that are failing, ready to merge, to review and to update, a fold's members one each. It leaves out rows kept from an older read, every other gate, issues and high alerts. While a sweep runs it reads "as of 15:21 · Backlog: 1 critical". The partial read's line and the waiting threads' take nothing beside them. When threads waiting on you are the only work it is "1 thread waiting ›", which does not change the mark.
+
+### An open pull request's gate
+
+One gate for a fork's open pull request, on every tab. It is for a row that only holds a request: Backlog's, a fold's members and the ones that move to Automation. A row in Blocked or To do, and the flow's own rows in Automation, keep their Status. The first match wins, and all are grey but Checks running, which is blue.
+
+| Status | When | Grey line adds |
+|---|---|---|
+| ✕ Failing | a check fails | the failed checks |
+| Draft, Merge conflicts, Update branch, Changes requested, Needs review, Needs reviewer | Today's gate says so | |
+| Open | GitHub gives no review decision | |
+| ◐ Checks running | approved, and a workflow's check has not finished | "Validation · 38m", the one that started first, or "Validation · queued" when none has started |
+| Ready to merge | approved, the checks all read, GitHub's merge state is clean, and at least one workflow's check ran and all that ran passed | |
+| Approved | approved, and GitHub blocks the merge | "GitHub blocks the merge" |
+| Approved ⚠ | approved, and the checks were not all read | "checks not all read" |
+| Approved ⚠ | approved, and no merge state is known | "merge state not known" |
+| Approved | approved, anything else | |
+
+- A check with no workflow counts for nothing here: CodeQL's own report is neutral and `license/cla` stays queued for ever.
+- The Ready to merge test is the one osdu-spi's own pull requests use ([Template](spi-code-template.md)). Only the test is shared; they keep their own words.
+- A pull request at Checks running sits in Automation on Overview and on PRs and issues, after what runs and before what is scheduled. Only its Status is blue. One with a row in Blocked, To do or Automation keeps that row.
+- One kept from an older read that was approved says "Approved" and stays with the older rows.
+
+The Environment lane row reads "PR #127 · <branch>" when the open pull requests were read whole and exactly one, with its head in the fork's own repository, has that branch. Else it names the branch alone.
 
 ## Opened rows
 
@@ -83,11 +106,13 @@ Ask about this is on the rows core holds an item for: Blocked and To do on any t
 
 The Upstream place for this fork, from the place's one classification ([Upstream](spi-code-upstream.md)). The sections are Blocked, To do, pending requests, Automation, Open upstream and Synced; a section proven empty is left out. Blocked and To do hold Overview's rows for the sync, the sync PR and the integration PR. The Upstream sync row opens to the commits in a pull request and those queued outside one.
 
+Status is Overview's: a word for one, a number and its word for more. Upstream sync reads "Latest" or "2 behind". A merge request says "In review", "Near merge" or "In conflict", and what else it needs, as "To upgrade", second in grey. A sync or integration pull request with no row in Blocked, To do or the flow's Automation says its gate.
+
 Synced has one row per sync PR merged in the last 14 days, opening to the commits between sync targets, or "range not read". An older sync's commits are read last and once, only in a sweep that put off no other read. A merge stays merged, so a kept "1 synced" keeps its number and takes the triangle.
 
 ## PRs and issues
 
-The sections are Blocked, To do, pending requests, Automation, Backlog and Activity, then All issues ↗. Every open pull request and issue is in one section, or rides on its sync PR as its tracking issue, which is not counted. In To do, Status is the gate in Today's words; in Backlog it is "1 open" with the gate in grey. A failing check adds "1 failing". There are no filters. A link to a pull request or issue opens and focuses its row; one the tab does not hold opens the tab.
+The sections are Blocked, To do, pending requests, Automation, Backlog and Activity, then All issues ↗. Every open pull request and issue is in one section, or rides on its sync PR as its tracking issue, which is not counted. In To do, Status is the gate in Today's words, and "To rule", "To upgrade" and "To adapt" keep their "To"; in Backlog it is the pull request's gate as Overview says it. An issue says "Open". A fold keeps "3 open" and "1 failing", and each member says its gate. A row kept from an older read says its word in grey. There are no filters. A link to a pull request or issue opens and focuses its row; one the tab does not hold opens the tab.
 
 ## Runs
 

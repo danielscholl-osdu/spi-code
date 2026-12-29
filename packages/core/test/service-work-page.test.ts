@@ -20,9 +20,10 @@ import { emptyFacts } from "../src/facts";
 import type { SweepReads } from "../src/sweep/index";
 import sweep1106 from "./fixtures/upstream-1106.json";
 import { withAlertSources } from "./harness";
-import { type PageSection, sectionLines, servicePages, tabLines } from "./service-page";
+import { type PageSection, sectionLines, servicePages, tabLines, wordLines } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts } from "./sweep-1116";
 
+const STARTED = "2026-11-17T00:28:00.000Z";
 const NOW = SWEEP_1116_NOW.toISOString();
 const KEPT = "2026-11-17T00:52:00.000Z";
 const complete = { kind: "complete" as const };
@@ -208,10 +209,10 @@ describe("each open request is counted once, where its member or nothing puts it
         "  gate2:search | carries sync #72 · branch is behind main | 1 to approve",
         "  gate1:search | brings os-core-common 10.0.1 | 1 to review",
         "Backlog",
-        "  pulls:29 | Review required | 1 open",
-        "  pulls:69 | Review required | 1 open",
-        "  pulls:68 | Review required | 1 open",
-        "  pulls:71 | Review required · Deploy and Test | 1 open, 1 failing",
+        "  pulls:29 | 1 open",
+        "  pulls:69 | 1 open",
+        "  pulls:68 | 1 open",
+        "  pulls:71 | Deploy and Test | 1 open, 1 failing",
         "  issues:65 | human-required | 1 open",
         "  issues:73 | upstream-sync, validated | 1 open",
       ],
@@ -225,7 +226,7 @@ describe("each open request is counted once, where its member or nothing puts it
         "To do",
         "  gate2:legal | Deploy and Test | 1 failing",
         "Backlog",
-        "  pulls:85 | Update branch | 1 open",
+        "  pulls:85 | 1 open",
         "  issues:89 | upstream-sync, validated | 1 open",
       ],
     ],
@@ -239,7 +240,7 @@ describe("each open request is counted once, where its member or nothing puts it
         "  gate1:storage | 1 to review",
         "  rollout:storage | 0+ not read",
         "Backlog",
-        "  pulls:57 | Review required | 1 open",
+        "  pulls:57 | 1 open",
       ],
     ],
     [
@@ -252,7 +253,7 @@ describe("each open request is counted once, where its member or nothing puts it
         "  gate1:indexer | 1 to review",
         "  rollout:indexer | 0+ not read",
         "Backlog",
-        "  pulls:33 | Review required | 1 open",
+        "  pulls:33 | 1 open",
       ],
     ],
     [
@@ -264,7 +265,7 @@ describe("each open request is counted once, where its member or nothing puts it
         "To do",
         "  rollout:unit | 0+ not read",
         "Backlog",
-        "  pulls:21 | Review required | 1 open",
+        "  pulls:21 | 1 open",
       ],
     ],
   ])("%s", (_, sweep, fork, expected) => {
@@ -287,17 +288,12 @@ describe("each open request is counted once, where its member or nothing puts it
     [
       "a draft nobody's member holds",
       [open(5, { draft: true })],
-      ["0 blocked, 0 to do, 1 open", "Backlog", "  pulls:5 | Draft | 1 open"],
+      ["0 blocked, 0 to do, 1 open", "Backlog", "  pulls:5 | 1 open"],
     ],
     [
       "the facts' words, and no words without facts",
       [behind, open(6)],
-      [
-        "0 blocked, 0 to do, 2 open",
-        "Backlog",
-        "  pulls:6 | 1 open",
-        "  pulls:5 | Update branch | 1 open",
-      ],
+      ["0 blocked, 0 to do, 2 open", "Backlog", "  pulls:6 | 1 open", "  pulls:5 | 1 open"],
     ],
     [
       "one failing, whatever else it waits on",
@@ -307,11 +303,7 @@ describe("each open request is counted once, where its member or nothing puts it
           reviewDecision: "REVIEW_REQUIRED",
         }),
       ],
-      [
-        "0 blocked, 0 to do, 1 open",
-        "Backlog",
-        "  pulls:5 | Review required · Build, Test | 1 open, 1 failing",
-      ],
+      ["0 blocked, 0 to do, 1 open", "Backlog", "  pulls:5 | Build, Test | 1 open, 1 failing"],
     ],
     [
       "checks pending or passing say nothing",
@@ -484,6 +476,243 @@ describe("each open request is counted once, where its member or nothing puts it
       ],
     ],
   ])("%s", check(OPEN));
+});
+
+const validation = (edit: object = {}): PrFact["checks"][number] => ({
+  ...{ id: 1, name: "Build", workflow: "Validation", status: "COMPLETED", conclusion: "SUCCESS" },
+  ...edit,
+});
+const pending = validation({ status: "IN_PROGRESS", conclusion: undefined, startedAt: STARTED });
+const REVIEW = { reviewDecision: "REVIEW_REQUIRED" };
+const APPROVED = { reviewDecision: "APPROVED", mergeState: "CLEAN" };
+const checking = { ...APPROVED, checks: [pending] };
+const ready = { ...APPROVED, checks: [validation()] };
+const release = { title: "chore: release 1.2.3", head: "release-please--branches--main" };
+const amend =
+  (number: number, edit: Partial<PrFact>): Edit =>
+  ({ github }) =>
+    void Object.assign(github.prs.find((pr) => pr.number === number) ?? {}, edit);
+const kept = lists({ pullRequests: "failed", issues: "failed" });
+const RUNS = `◐ Checks running (work) | Validation | ${STARTED}`;
+
+describe("Status says one thing on PRs and issues", () => {
+  const work = (...edits: Edit[]) =>
+    wordLines(page("16 Nov", "file", quiet, ...edits).work?.sections);
+  test.each<Case>([
+    ["a lone PR its gate", [open(5, REVIEW)], ["Backlog", "  pulls:5 | Needs review"]],
+    [
+      "a PR with no gate, and an issue",
+      [open(5), issue(6, { labels: ["bug"] })],
+      ["Backlog", "  pulls:5 | Open", "  issues:6 | Open | bug"],
+    ],
+    [
+      "a failing PR its checks and no gate",
+      [open(5, { ...REVIEW, checks: [red] })],
+      ["Backlog", "  pulls:5 | ✕ Failing | Build"],
+    ],
+    [
+      "a cut check list its triangle",
+      [open(5, { ...ready, checksCut: true })],
+      ["Backlog", "  pulls:5 | Approved | checks not all read | △ PR #5's checks"],
+    ],
+    [
+      "checks running, in Automation once",
+      [open(5, checking), open(7, REVIEW)],
+      ["Automation", `  pulls:5 | ${RUNS}`, "Backlog", "  pulls:7 | Needs review"],
+    ],
+    [
+      "checks running after the sync that runs",
+      [open(5, { ...SYNC, checks: [pending] }), open(7, checking)],
+      ["Automation", "  gate1:file | ◐ Running (work) | Build", `  pulls:7 | ${RUNS}`],
+    ],
+    [
+      "a second sync PR, which no Today row holds",
+      [open(5, SYNC), open(7, { ...SYNC, ...checking })],
+      ["To do", "  gate1:file | Review (line)", "Automation", `  pulls:7 | ${RUNS}`],
+    ],
+    [
+      "a row of To do its own word, whatever its checks do",
+      [open(5, { ...SYNC, ...ready })],
+      ["To do", "  gate1:file | Review (line)"],
+    ],
+    [
+      "rows kept from an older read in grey, one approved no more than that",
+      [open(5, checking), open(7, ready), open(9, REVIEW), open(11, SYNC), issue(6), kept],
+      [
+        "To do",
+        "  ~gate1:file | Review",
+        "Backlog",
+        "  ~pulls:9 | Needs review",
+        "  ~pulls:7 | Approved",
+        "  ~pulls:5 | Approved",
+        "  ~issues:6 | Open",
+      ],
+    ],
+    [
+      "a merge and a close, and a fold its numbers",
+      [
+        merged(3),
+        closed(4, ago(2)),
+        closedPr(7, ago(3), { head: "dependabot/a", author: "dependabot" }),
+        closedPr(8, ago(4), { head: "dependabot/b", author: "dependabot" }),
+      ],
+      [
+        "Activity",
+        "  pulls:3 | Merged (ok)",
+        "  issues:4 | Closed",
+        "  activity:dependabot | 2 closed",
+        "    pulls:7 | 1 closed",
+        "    pulls:8 | 1 closed",
+      ],
+    ],
+    [
+      "a merge kept from an older read, in grey",
+      [merged(3), lists({ pastPrs: "failed" })],
+      ["Activity", "  ~pulls:3 | Merged"],
+    ],
+  ])("%s", (_, edits, expected) => {
+    expect(work(...edits)).toEqual(expected);
+  });
+
+  test("a count not read whole stays a number", () => {
+    const { work } = page("6 Nov", "unit");
+    expect(wordLines(work?.sections)).toContain("  rollout:unit | 0+ not read");
+  });
+});
+
+describe("Overview moves a PR whose checks run to Automation", () => {
+  const home = (...edits: Edit[]) =>
+    page("16 Nov", "file", quiet, noAlerts, noRuns, ...edits).overview;
+  const lines = (...edits: Edit[]) => {
+    const { sections, after = [] } = home(...edits);
+    return wordLines([...sections, ...after]).map((line) =>
+      line.replace(/^( +automation:\w+):.*?Z/, "$1"),
+    );
+  };
+  const scheduled = [
+    "  automation:template | 0+ to dispatch | △ file's template",
+    "  automation:sync | 0+ behind | △ file's upstream",
+  ];
+
+  test("after what runs and before what is scheduled", () => {
+    expect(
+      lines(open(5, { ...SYNC, checks: [pending] }), open(7, checking), open(9, REVIEW)),
+    ).toEqual([
+      "Automation",
+      "  gate1:file | ◐ Running (work) | Build",
+      `  pulls:7 | ${RUNS}`,
+      ...scheduled,
+      "Backlog",
+      "  pulls:9 | Needs review",
+    ]);
+  });
+
+  test("out of its fold, with what it leaves behind on its own", () => {
+    expect(lines(bump(5), bump(6), amend(6, checking), amend(5, REVIEW))).toEqual([
+      "Automation",
+      `  pulls:6 | ${RUNS}`,
+      ...scheduled,
+      "Backlog",
+      "  pulls:5 | Needs review",
+    ]);
+  });
+
+  test("a fold keeps its numbers, and each member says its gate", () => {
+    expect(
+      lines(
+        bump(5),
+        bump(6),
+        bump(7),
+        amend(5, { ...REVIEW, checks: [red] }),
+        amend(6, REVIEW),
+        amend(7, ready),
+      ).slice(3),
+    ).toEqual([
+      "Backlog",
+      "  backlog:dependabot | 3 open, 1 failing",
+      "    pulls:7 | Ready to merge",
+      "    pulls:6 | Needs review",
+      "    pulls:5 | ✕ Failing | Build",
+    ]);
+  });
+
+  test("a release keeps its version, its links and no tone of its own", () => {
+    const row = home(open(5, { ...release, ...checking })).sections[0]?.rows[0];
+    const url = "https://github.com/Azure/osdu-spi-file/pull/5";
+    expect(row).toMatchObject({
+      id: "pulls:5",
+      what: "v1.2.3",
+      ids: [url, `can:releases:${url}`],
+      link: { url },
+    });
+    expect(row).not.toHaveProperty("tone");
+    expect(row?.status).toEqual([{ count: { n: 1, atLeast: false }, word: "open" }]);
+  });
+
+  test("never one kept from an older read", () => {
+    expect(lines(open(5, checking), lists({ pullRequests: "failed" })).slice(-2)).toEqual([
+      "Backlog",
+      "  ~pulls:5 | Approved",
+    ]);
+  });
+});
+
+describe("the calm line says what Backlog holds", () => {
+  const calm = (...edits: Edit[]) => {
+    const { calm, backlog } = page("16 Nov", "file", quiet, noAlerts, noRuns, ...edits).overview;
+    return [calm, backlog];
+  };
+  const reviewer = { ...REVIEW, reviewers: { requested: [], latest: [], cut: false } };
+  test.each<[string, Edit[], string | undefined]>([
+    ["nothing open", [], undefined],
+    ["one failing", [open(5, { ...REVIEW, checks: [red] })], "1 failing"],
+    ["one ready", [open(5, ready)], "1 ready to merge"],
+    ["to review, with a reviewer and without", [open(5, REVIEW), open(6, reviewer)], "2 to review"],
+    ["one to update", [open(5, { mergeState: "BEHIND" })], "1 to update"],
+    [
+      "all of them, a fold's members one each",
+      [
+        ...[
+          bump(5),
+          bump(6),
+          bump(7),
+          amend(5, REVIEW),
+          amend(6, REVIEW),
+          amend(7, { checks: [red] }),
+        ],
+        ...[open(8, ready), open(9, { mergeState: "BEHIND" })],
+      ],
+      "1 failing, 1 ready to merge, 2 to review, 1 to update",
+    ],
+    [
+      "none of the other gates, an issue, a high or one whose checks run",
+      [
+        ...[
+          open(5, { draft: true }),
+          open(6, { mergeState: "DIRTY" }),
+          open(7, { reviewDecision: "CHANGES_REQUESTED" }),
+        ],
+        ...[
+          open(8, { ...APPROVED, mergeState: "BLOCKED" }),
+          open(9),
+          open(10, checking),
+          issue(11),
+          high(1, "com.example:a"),
+        ],
+      ],
+      undefined,
+    ],
+  ])("%s", (_, edits, expected) => {
+    expect(calm(...edits)).toEqual(["clear", expected]);
+  });
+
+  test("a partial read and a row to act on have none", () => {
+    expect(calm(open(5, REVIEW), lists({ pullRequests: "failed" }))).toEqual([
+      "partial",
+      undefined,
+    ]);
+    expect(calm(open(5, REVIEW), open(7, SYNC))).toEqual([undefined, undefined]);
+  });
 });
 
 describe("the newest proof of a request wins", () => {
@@ -1337,7 +1566,13 @@ describe("Overview's Backlog holds what Today's does", () => {
         .flatMap(({ forks }) => forks.filter((entry) => entry.fork === fork))
         .flatMap((entry) => entry.objects.map(({ id }) => id))
         .sort(),
-      page: (view.overview.after ?? []).filter(({ id }) => id === "can-wait").flatMap(objects),
+      page: [
+        ...(view.overview.after ?? []).filter(({ id }) => id === "can-wait").flatMap(objects),
+        ...view.overview.sections
+          .flatMap(({ rows }) => rows)
+          .filter(({ id }) => id.startsWith("pulls:"))
+          .flatMap(({ ids = [] }) => ids.filter((id) => !id.startsWith("can:"))),
+      ].sort(),
     }));
   };
   test.each([
@@ -1349,6 +1584,17 @@ describe("Overview's Backlog holds what Today's does", () => {
     for (const { fork, today, page: own } of forks)
       expect([fork, ...own]).toEqual([fork, ...today]);
     expect(forks.flatMap(({ page: own }) => own)).toHaveLength(total);
+  });
+  test("and one whose checks run is on the page once, in Automation", () => {
+    const [search] = compare("16 Nov", [amend(29, checking)]).filter(
+      ({ fork }) => fork === "search",
+    );
+    expect(search?.page).toEqual(search?.today);
+    const { overview } = page("16 Nov", "search", amend(29, checking));
+    expect(overview.sections.flatMap(({ rows }) => rows).map(({ id }) => id)).toContain("pulls:29");
+    expect(overview.after?.flatMap(({ rows }) => rows).map(({ id }) => id)).not.toContain(
+      "pulls:29",
+    );
   });
   test("except search's #29, which its own list read merged since", () => {
     const forks = compare("16 Nov", [
@@ -1653,10 +1899,10 @@ test("a request two members name is the first one's", () => {
     "  gate2:search | carries sync #72 · branch is behind main | 1 to approve",
     "  gate1:search | brings os-core-common 10.0.1 | 1 to review",
     "Backlog",
-    "  pulls:29 | Review required | 1 open",
-    "  pulls:69 | Review required | 1 open",
-    "  pulls:68 | Review required | 1 open",
-    "  pulls:71 | Review required · Deploy and Test | 1 open, 1 failing",
+    "  pulls:29 | 1 open",
+    "  pulls:69 | 1 open",
+    "  pulls:68 | 1 open",
+    "  pulls:71 | Deploy and Test | 1 open, 1 failing",
     "  issues:65 | human-required | 1 open",
     "  issues:73 | upstream-sync, validated | 1 open",
   ]);

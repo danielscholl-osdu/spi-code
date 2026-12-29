@@ -42,6 +42,12 @@ const running: Change = (view) => {
   if (!moving || !row) throw new Error("16 Nov has partition's Automation");
   moving.rows = [{ ...row, tone: "work" }];
 };
+const checksRunning: Change = (view) => {
+  const moving = view.overview.sections.find(({ id }) => id === "moving");
+  const [row] = backlogOf(view).rows;
+  if (!moving || !row) throw new Error("16 Nov has partition's Automation");
+  moving.rows.push({ ...row, states: [{ text: "Checks running", tone: "work", mark: "run" }] });
+};
 const held: Change = (view) => {
   const moving = view.overview.sections.find(({ id }) => id === "moving");
   if (!moving) throw new Error("16 Nov has partition's Automation");
@@ -97,6 +103,7 @@ it.each([
   ["a gap before running work", [quiet, running, gap], TRIANGLE],
   ["fork work in flight, everything read", [quiet, running], { kind: "refresh" }],
   ["a running flow cell with no running row", [quiet, workCell], { kind: "check" }],
+  ["a pull request whose checks run", [quiet, checksRunning], { kind: "check" }],
   ["everything read and quiet", [quiet], { kind: "check" }],
 ] as const)("marks %s", (_, changes, expected) => {
   const body = generated();

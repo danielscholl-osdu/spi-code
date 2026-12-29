@@ -17,7 +17,7 @@ import {
   toolchainText,
 } from "./attribution.js";
 import { cascadeMonitor } from "./cascade-monitor.js";
-import { latestChecks, prReady, prVerdict } from "./checks.js";
+import { prReady, prVerdict, readyToMerge } from "./checks.js";
 import { type DismissEntry, fingerprintOf, quieted } from "./dismiss.js";
 import type { LineModel, LinePr } from "./lines.js";
 import type { RadarModel } from "./radar.js";
@@ -1271,18 +1271,7 @@ export function templatePrGate(pr: PrFact, failures: readonly Failure[]): Progra
     const policy = new Set(
       failures.filter(({ cls }) => cls === "POLICY").map(({ check }) => check),
     );
-    const actions = latestChecks(pr.checks).filter(
-      (check) =>
-        check.workflow && check.conclusion !== "SKIPPED" && !policy.has(check.name),
-    );
-    const affirmative =
-      !pr.checksCut &&
-      pr.mergeState === "CLEAN" &&
-      actions.length > 0 &&
-      actions.every(
-        (check) => check.status === "COMPLETED" && check.conclusion === "SUCCESS",
-      );
-    if (affirmative) return { state: "approved", text: text ?? "Approved" };
+    if (readyToMerge(pr, policy)) return { state: "approved", text: text ?? "Approved" };
     return pr.mergeState === "CLEAN"
       ? { state: "partial", text: "Gate not all read" }
       : { state: "unread", text: "Gate not read" };

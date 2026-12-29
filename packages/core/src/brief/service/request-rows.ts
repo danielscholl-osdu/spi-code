@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import type { IssueFact } from "../../facts.js";
-import { failedChecks, prVerdict } from "../../model/checks.js";
+import { prVerdict } from "../../model/checks.js";
 import { parseBump } from "../../model/repos.js";
-import { SUMMARY_JOB } from "../../model/rerun-rule.js";
 import { needsHuman } from "../../model/work.js";
 import { plainText } from "../../readings/index.js";
-import { gateOf } from "../pr-gate.js";
 import { branchWord } from "../service-work.js";
 import type { ServiceRow, ServiceView } from "@spi-code/contracts";
 import type { HeldSource } from "./evidence.js";
+import { type Gate, prGate } from "./gate.js";
 import type { ViewInput } from "./index.js";
 import { type Done, type DoneList, LOOKS, type Open, PART_ORDER } from "./requests.js";
 
@@ -42,18 +41,24 @@ function issueItems(issue: IssueFact): Item[] {
   ];
 }
 
-/** An open request's row where no Today member speaks for it. */
-export function openRow({ line }: ViewInput, open: Open, held: boolean): Child {
+/** What an open pull request in a list waits on; an issue has no gate. */
+export const gateIn = ({ line }: ViewInput, { pr }: Open, held: boolean): Gate | undefined =>
+  pr && prGate(pr, { integration: pr.url === line.cascadePr?.pr.url, held });
+
+/** An open request's row where no Today member speaks for it: a pull request's Status is its gate. */
+export function openRow(input: ViewInput, open: Open, held: boolean): Child {
   const { route, title, part, pr, issue } = open;
   const { one, icon } = LOOKS[part];
-  const gate = pr && gateOf(pr, pr.url === line.cascadePr?.pr.url);
   const red = !!pr && prVerdict(pr) === "red";
-  const failed = red ? [...new Set(failedChecks(pr).map(({ name }) => name))].filter((name) => name !== SUMMARY_JOB).join(", ") : "";
-  const notes = (pr ? [gate, failed] : [issue.labels.join(", ")]).flatMap((text) => (text ? [{ text }] : []));
+  const gate = gateIn(input, open, held);
+  const labels = issue?.labels.join(", ");
+  const notes = gate?.notes ?? (labels ? [{ text: labels }] : []);
   return {
     id: route, ids: aliases(open), part: one, icon, what: title,
     ...(notes.length ? { notes } : {}),
     status: [{ count: ONE, word: "open" }, ...(red ? [{ count: ONE, word: "failing" }] : [])],
+    states: [gate?.state ?? { text: "Open", tone: "quiet" }],
+    ...(gate?.gap ? { gaps: [{ id: input.fork, text: gate.gap }] } : {}),
     link: linkOf(open), ...dated((pr ?? issue).createdAt),
     ...(issue ? { groups: [{ id: "issue", items: issueItems(issue) }] } : {}),
     ...(held ? { held: true as const } : {}),

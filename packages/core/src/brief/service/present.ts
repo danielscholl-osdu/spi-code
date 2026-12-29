@@ -6,9 +6,9 @@ import { failedChecks } from "../../model/checks.js";
 import type { FormingEntry } from "../../model/releases.js";
 import { SUMMARY_JOB } from "../../model/rerun-rule.js";
 import { plainText } from "../../readings/index.js";
-import { gateOf } from "../pr-gate.js";
 import type { ServiceRow, ServiceSection } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
+import type { TabSection } from "./request-rows.js";
 
 type State = NonNullable<ServiceRow["states"]>[number];
 type Card = NonNullable<ServiceRow["hover"]>;
@@ -145,23 +145,37 @@ function releaseCard({ forming: all, fork }: ViewInput, row: ServiceRow): Card |
   };
 }
 
-const GATES: Readonly<Record<string, string>> = Object.freeze({
-  "Review required": "Needs review", "No reviewer": "Needs reviewer", "Update branch, then approve": "Update branch",
-});
-
-/** A Backlog row: a lone request says its gate, or that it fails, in place of "1 open". */
+/** A Backlog row, or one whose checks run: a lone request's own word, and what a release would hold. */
 export function backlogRow(input: ViewInput, row: ServiceRow): ServiceRow {
   const release = row.icon === "tag" ? releaseCard(input, row) : undefined;
-  const states = said(row, "can-wait").states;
-  const pull = input.line.prs.find(({ pr }) => pr.url === row.link?.url);
-  if (!states || row.fold) return { ...row, ...(release ? { hover: release } : {}) };
-  const red = states.find(({ mark }) => mark === "cross");
-  const gate = pull && gateOf(pull.pr, pull.pr.url === input.line.cascadePr?.pr.url);
-  const notes = row.notes?.filter(({ text }) => !text || text !== gate);
-  const { notes: _, ...rest } = row;
   return {
-    ...rest, ...(notes?.length ? { notes } : {}),
-    states: [red ?? (gate ? { text: GATES[gate] ?? gate, tone: "quiet" } : states[0] ?? { text: "Open", tone: "quiet" })],
+    ...row, ...(row.fold || row.states ? {} : said(row, "can-wait")),
     ...(release ? { hover: release } : {}),
+  };
+}
+
+/** What a sync would have to do, said whole: "Rule" alone would not say whose. */
+const WHOLE: ReadonlySet<string> = new Set(["to rule", "to upgrade", "to adapt"]);
+const SECTIONS: ReadonlySet<string> = new Set(["blocked", "waiting", "moving"] satisfies ServiceSection["id"][]);
+const isSection = (id: string): id is ServiceSection["id"] => SECTIONS.has(id);
+
+/** A row of another tab with its Status in Overview's words; a fold and a kept sync keep their number. */
+function tabRow(row: ServiceRow, where: Where): ServiceRow {
+  if (row.fold || row.states || (row.held && row.status.some(({ word }) => word === "synced"))) return row;
+  const states = statesOf(row, where)?.map((state, at): State => {
+    const { word = "", tone } = row.status[at] ?? {};
+    return {
+      ...state, ...(WHOLE.has(word) ? { text: capital(word) } : {}), ...(tone === "ok" && !row.held ? { tone } : {}),
+    };
+  });
+  return states ? { ...row, states } : row;
+}
+
+/** A tab's section with each row's Status in words. */
+export function inWords(section: TabSection): TabSection {
+  const say = (row: ServiceRow) => tabRow(row, isSection(section.id) ? section.id : "can-wait");
+  return {
+    ...section, rows: section.rows.map(say),
+    ...(section.held ? { held: section.held.map((group) => ({ ...group, rows: group.rows.map(say) })) } : {}),
   };
 }

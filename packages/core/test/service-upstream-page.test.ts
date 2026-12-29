@@ -22,7 +22,7 @@ import sweep1106 from "./fixtures/upstream-1106.json";
 import reads1106 from "./fixtures/upstream-1106-reads.json";
 import { ranges1116 } from "./fixtures/upstream-1116-ranges";
 import reads1116 from "./fixtures/upstream-1116-reads.json";
-import { type PageSection, servicePages } from "./service-page";
+import { type PageSection, servicePages, wordLines } from "./service-page";
 import { SWEEP_1116_NOW, sweep1116Context, sweep1116Facts, sweep1116Model } from "./sweep-1116";
 
 const NOW = SWEEP_1116_NOW.toISOString();
@@ -1296,6 +1296,78 @@ describe("Open upstream", () => {
     `,
     ],
   ])("%s", checks(["Open upstream"]));
+});
+describe("Status says one thing on Upstream", () => {
+  const said = (fork: string, label: string, ...edits: Edit[]) => on("16 Nov", fork, label, edits);
+  const on = (sweep: Sweep, fork: string, label: string, edits: Edit[] = []) =>
+    wordLines(page(view(sweep, fork, ...edits)).sections.filter((own) => own.label === label))
+      .slice(1)
+      .map((line) => line.trim().replace(/^(~?\w+):.*?( \| )/, "$1$2"));
+  const statuses =
+    (...status: string[]): Edit =>
+    ({ facts, fork }) => {
+      const live = (facts.radar.data?.services[fork]?.mrs ?? []).filter(
+        (mr) => !mr.draft && SWEEP_1116_NOW.getTime() - Date.parse(mr.updatedAt) < 30 * 86_400_000,
+      );
+      for (const [at, mergeStatus] of status.entries())
+        Object.assign(live[at] ?? {}, { mergeStatus });
+    };
+  test("a merge request its readiness, then what it would do, in grey; a fold its number", () => {
+    expect(
+      said("storage", "Open upstream", statuses("conflict", "mergeable", "not_approved")).filter(
+        (line) => !/^mr \| 1/.test(line),
+      ),
+    ).toEqual([
+      "mr | Near merge",
+      "mr | In review",
+      "mr | In conflict, To upgrade",
+      "mr | Open | merge status not read | △ storage's merge status",
+      "open | 7 open",
+      "open | 5 open",
+    ]);
+  });
+  test("a merge request kept from an older read, in grey", () => {
+    expect(said("file", "Open upstream", list(FAILED))).toEqual([
+      "~mr | Open, To upgrade | merge status not read | △ file's merge status",
+      "~open | 2 open",
+      "~mr | 1 open, 1 dropped | dropped",
+      "~mr | 1 open",
+    ]);
+  });
+  test("a sync none, and one kept from an older read its number", () => {
+    expect(said("search", "Synced")).toEqual([
+      "synced | Synced",
+      "synced | Synced",
+      "synced | Synced",
+    ]);
+    expect(said("search", "Synced", lists({ pastPrs: "failed" }))).toEqual([
+      "~synced | 1 synced | △ search's sync history",
+      "~synced | 1 synced | △ search's sync history",
+      "~synced | 1 synced | △ search's sync history",
+    ]);
+  });
+  test.each<[string, Sweep, string, Edit[], string]>([
+    ["a rule keeps its To", "6 Nov", "partition", [], "radar | To rule (line)"],
+    ["an upgrade keeps its To", "16 Nov", "workflow", [noSyncPr], "radar | To upgrade (line)"],
+    ["a sync PR says what Today asks", "16 Nov", "crs-conversion", [], "gate1 | Review (line)"],
+  ])("To do: %s", (_, sweep, fork, edits, expected) => {
+    expect(on(sweep, fork, "To do", edits)[0]?.split(" | ").slice(0, 2).join(" | ")).toBe(expected);
+  });
+  test("a sync PR no Today row holds its gate", () => {
+    const another: Edit = (entry) => {
+      const pr = { ...syncPr(entry), number: 999, url: `${entry.url}/pull/999`, checks: [] };
+      entry.github.prs.push({ ...pr, mergeState: "BEHIND" });
+      entry.github.openPrs = entry.github.prs.length;
+    };
+    expect(said("crs-conversion", "Automation", another)[0]).toMatch(/^pulls \| Update branch/);
+  });
+  test("the scheduled sync: Latest at none, a number behind", () => {
+    expect(said("crs-conversion", "Automation")).toEqual(["automation | 13 behind"]);
+    expect(said("file", "Automation")).toEqual(["automation | ✓ Latest (ok)"]);
+    expect(said("file", "Automation", putOff("upstream"))).toEqual([
+      "automation | 0+ behind | △ file's upstream | △ file's upstream queue",
+    ]);
+  });
 });
 describe("Synced", () => {
   test.each<Case>([

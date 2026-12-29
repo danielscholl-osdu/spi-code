@@ -88,3 +88,35 @@ export function tabLines(view: ServiceView, ...only: string[]): string[] {
     ...sections.filter(({ label }) => !only.length || only.includes(label)).flatMap(sectionLines),
   ];
 }
+
+const MARKS = { cross: "✕ ", tick: "✓ ", run: "◐ " };
+/** Status and the grey line as the window prints them: words where a row has them, a colour other than grey in brackets. */
+function worded({ id, held, states, notes = [], ...row }: ServiceRow): string {
+  const status = states
+    ?.map(({ text, tone, mark }) =>
+      [`${mark ? MARKS[mark] : ""}${text}`, ...(tone === "quiet" ? [] : [`(${tone})`])].join(" "),
+    )
+    .join(", ");
+  return [
+    `${held ? "~" : ""}${id}`,
+    status ?? pairs({ id, ...row }),
+    ...notes.map(({ text, at }) => text ?? at),
+    ...(row.gaps ?? []).map(({ text }) => `△ ${text}`),
+  ].join(" | ");
+}
+/** A tab's sections in words, a fold's members under their row. */
+export const wordLines = (
+  sections: readonly (Pick<PageSection, "label" | "rows"> & { held?: unknown })[] = [],
+): string[] =>
+  sections.flatMap(({ label, rows, held }) => [
+    label,
+    ...[
+      ...rows,
+      ...(Array.isArray(held)
+        ? (held as { rows: ServiceRow[] }[]).flatMap((band) => band.rows)
+        : []),
+    ].flatMap((row) => [
+      `  ${worded(row)}`,
+      ...(row.fold ?? []).flatMap((group) => group.rows.map((child) => `    ${worded(child)}`)),
+    ]),
+  ]);

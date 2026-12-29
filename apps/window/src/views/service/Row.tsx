@@ -216,14 +216,20 @@ function useFocus(focused: boolean, focus: number | undefined) {
   return control;
 }
 
+/** A folded request's Status in words and its grey line; a saved sweep's says no more than that it fails. */
+const saidIn = ({ states, status, notes = [] }: ChildRow) => [
+  ...(states ?? []).map(({ text }) => ({ text })),
+  ...notes,
+  ...(states
+    ? []
+    : status.filter(({ word }) => word === "failing").map(({ word }) => ({ text: word }))),
+];
+
 /** One request a fold holds, opened in place. */
 function FoldItem({ row, context }: { row: ChildRow; context: RowContext }) {
   const opened = opensAt(row, context);
   const head = useFocus(opened, context.focus);
-  const notes = [
-    ...(row.notes ?? []),
-    ...row.status.filter(({ word }) => word === "failing").map(({ word }) => ({ text: word })),
-  ];
+  const notes = saidIn(row);
   return (
     <>
       <div
@@ -311,12 +317,7 @@ function FoldCard({
       groups={fold.map(({ label, rows }) => ({
         label,
         lines: rows.map((child) => {
-          const notes = [
-            ...(child.notes ?? []),
-            ...child.status
-              .filter(({ word }) => word === "failing")
-              .map(({ word }) => ({ text: word })),
-          ];
+          const notes = saidIn(child);
           return {
             key: child.id,
             name: child.link && <LinkPill link={child.link} />,

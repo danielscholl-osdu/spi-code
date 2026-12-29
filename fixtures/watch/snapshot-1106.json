@@ -12447,9 +12447,10 @@
                   "at": "2026-10-20T19:31:50Z",
                   "part": "Release PR",
                   "what": "chore: release 1.3.4",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -12477,9 +12478,10 @@
                   "at": "2026-11-04T19:58:05Z",
                   "part": "Other PR",
                   "what": "chore(notice): refresh NOTICE from Component Governance",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Draft"
+                      "text": "Draft",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -13347,7 +13349,13 @@
                   "part": "Upstream sync",
                   "what": "No filter rule for schemathesis-tests",
                   "next": "Add schemathesis-tests to top_level in .github/upstream-filter.yml before the next Sync Upstream.",
-                  "item": "radar:partition"
+                  "item": "radar:partition",
+                  "states": [
+                    {
+                      "text": "To rule",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -13537,6 +13545,16 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -13849,7 +13867,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -15839,7 +15863,14 @@
                     }
                   ],
                   "item": "conflict:entitlements:121",
-                  "tabs": ["runs"]
+                  "tabs": ["runs"],
+                  "states": [
+                    {
+                      "text": "Failed",
+                      "tone": "bad",
+                      "mark": "cross"
+                    }
+                  ]
                 }
               ]
             },
@@ -15889,7 +15920,18 @@
                       "text": "📊 Code Coverage"
                     }
                   ],
-                  "item": "release-red:Azure/osdu-spi-entitlements#89"
+                  "item": "release-red:Azure/osdu-spi-entitlements#89",
+                  "states": [
+                    {
+                      "text": "To do",
+                      "tone": "line"
+                    },
+                    {
+                      "text": "Failing",
+                      "tone": "bad",
+                      "mark": "cross"
+                    }
+                  ]
                 },
                 {
                   "id": "rollout:entitlements",
@@ -16801,7 +16843,14 @@
                   ],
                   "next": "Resolve the conflict named in the issue on the fork, then dispatch the cascade.",
                   "item": "conflict:entitlements:121",
-                  "tabs": ["runs"]
+                  "tabs": ["runs"],
+                  "states": [
+                    {
+                      "text": "Failed",
+                      "tone": "bad",
+                      "mark": "cross"
+                    }
+                  ]
                 }
               ]
             },
@@ -17161,7 +17210,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:110",
@@ -17195,7 +17250,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -19192,9 +19253,10 @@
                   "at": "2026-10-21T19:46:30Z",
                   "part": "Release PR",
                   "what": "chore: release 1.2.2",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -20033,7 +20095,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.4.1-boot4-SNAPSHOT on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:legal"
+                  "item": "radar:legal",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -20314,6 +20382,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -20352,6 +20430,16 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To rule",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -20681,7 +20769,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:49",
@@ -20715,7 +20809,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -22185,9 +22285,10 @@
                   "at": "2026-10-13T23:52:58Z",
                   "part": "Release PR",
                   "what": "chore: release 1.2.1",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -22756,7 +22857,13 @@
                     }
                   ],
                   "part": "Integration PR",
-                  "what": "Upstream Integration to Main 3fb79f7b"
+                  "what": "Upstream Integration to Main 3fb79f7b",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "pulls:71",
@@ -22799,7 +22906,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "Sync with upstream a857439c"
+                  "what": "Sync with upstream a857439c",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "activity:other",
@@ -23061,7 +23174,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:schema"
+                  "item": "radar:schema",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -23332,6 +23451,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "Dropped",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -23364,6 +23493,12 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -23395,6 +23530,12 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -23649,7 +23790,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -25193,7 +25340,13 @@
                   },
                   "at": "2026-10-14T00:40:38Z",
                   "part": "Release PR",
-                  "what": "chore: release 1.2.1"
+                  "what": "chore: release 1.2.1",
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             },
@@ -26003,7 +26156,13 @@
                     }
                   ],
                   "part": "Other PR",
-                  "what": "build(deps): bump core-lib-azure to 4.0.0 in file-azure"
+                  "what": "build(deps): bump core-lib-azure to 4.0.0 in file-azure",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "pulls:75",
@@ -26045,7 +26204,13 @@
                     }
                   ],
                   "part": "Dependabot PR",
-                  "what": "build(deps): bump com.google.guava:guava from 33.4.8-jre to 33.7.1-jre"
+                  "what": "build(deps): bump com.google.guava:guava from 33.4.8-jre to 33.7.1-jre",
+                  "states": [
+                    {
+                      "text": "Closed",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -26126,7 +26291,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:file"
+                  "item": "radar:file",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -26287,6 +26458,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -26410,7 +26591,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:82",
@@ -26444,7 +26631,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:78",
@@ -26478,7 +26671,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:71",
@@ -26512,7 +26711,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -28149,7 +28354,13 @@
                   "part": "Sync PR",
                   "what": "Sync with upstream 21ac469f (Updated)",
                   "item": "gate1:storage",
-                  "tabs": ["upstream"]
+                  "tabs": ["upstream"],
+                  "states": [
+                    {
+                      "text": "Review",
+                      "tone": "line"
+                    }
+                  ]
                 },
                 {
                   "id": "rollout:storage",
@@ -28205,9 +28416,10 @@
                   "at": "2026-11-04T18:25:26Z",
                   "part": "Release PR",
                   "what": "chore: release 1.4.2",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -28842,7 +29054,13 @@
                     }
                   ],
                   "part": "Release PR",
-                  "what": "chore: release 1.4.1"
+                  "what": "chore: release 1.4.1",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "activity:cascade",
@@ -29382,7 +29600,13 @@
                       "text": "commits not read"
                     }
                   ],
-                  "item": "gate1:storage"
+                  "item": "gate1:storage",
+                  "states": [
+                    {
+                      "text": "Review",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -29603,6 +29827,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -29634,6 +29868,12 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -29667,6 +29907,12 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -29699,6 +29945,12 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -29730,6 +29982,12 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -30200,7 +30458,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:42",
@@ -30234,7 +30498,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:35",
@@ -30268,7 +30538,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -31790,7 +32066,13 @@
                   "part": "Sync PR",
                   "what": "Sync with upstream f3342aa8",
                   "item": "gate1:indexer",
-                  "tabs": ["upstream"]
+                  "tabs": ["upstream"],
+                  "states": [
+                    {
+                      "text": "Review",
+                      "tone": "line"
+                    }
+                  ]
                 },
                 {
                   "id": "rollout:indexer",
@@ -31846,9 +32128,10 @@
                   "at": "2026-10-22T22:27:16Z",
                   "part": "Release PR",
                   "what": "chore: release 1.4.1",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -32898,7 +33181,13 @@
                     }
                   ],
                   "part": "Dependabot PR",
-                  "what": "build(deps): bump com.fasterxml.jackson:jackson-bom from 2.21.7 to 2.21.8 in /provider/indexer-azure"
+                  "what": "build(deps): bump com.fasterxml.jackson:jackson-bom from 2.21.7 to 2.21.8 in /provider/indexer-azure",
+                  "states": [
+                    {
+                      "text": "Closed",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -32979,7 +33268,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 10.0.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:indexer"
+                  "item": "radar:indexer",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 },
                 {
                   "id": "gate1:indexer",
@@ -33015,7 +33310,13 @@
                       "text": "commits not read"
                     }
                   ],
-                  "item": "gate1:indexer"
+                  "item": "gate1:indexer",
+                  "states": [
+                    {
+                      "text": "Review",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -33369,6 +33670,12 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -33643,7 +33950,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:43",
@@ -33677,7 +33990,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:37",
@@ -33711,7 +34030,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:29",
@@ -33745,7 +34070,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -35219,9 +35550,10 @@
                   "at": "2026-10-16T19:56:00Z",
                   "part": "Release PR",
                   "what": "chore: release 1.4.1",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -36288,7 +36620,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:search"
+                  "item": "radar:search",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -36459,6 +36797,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -36491,6 +36839,12 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -36522,6 +36876,12 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -36903,7 +37263,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:52",
@@ -36937,7 +37303,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:43",
@@ -36971,7 +37343,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:37",
@@ -37005,7 +37383,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -38473,9 +38857,10 @@
                   "at": "2026-10-27T18:53:26Z",
                   "part": "Release PR",
                   "what": "chore: release 1.3.2",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -39158,7 +39543,13 @@
                     }
                   ],
                   "part": "Release PR",
-                  "what": "chore: release 1.3.1"
+                  "what": "chore: release 1.3.1",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "pulls:27",
@@ -39201,7 +39592,13 @@
                     }
                   ],
                   "part": "Dependabot PR",
-                  "what": "build(deps-dev): bump org.slf4j:slf4j-jdk14 from 1.7.25 to 1.7.36 in /testing/workflow-test-azure"
+                  "what": "build(deps-dev): bump org.slf4j:slf4j-jdk14 from 1.7.25 to 1.7.36 in /testing/workflow-test-azure",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "activity:other",
@@ -39392,7 +39789,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:workflow"
+                  "item": "radar:workflow",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -39572,6 +39975,16 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -39835,7 +40248,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:40",
@@ -39869,7 +40288,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:25",
@@ -39903,7 +40328,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -41144,7 +41575,13 @@
                   "part": "Sync PR",
                   "what": "Sync with upstream 606c103b",
                   "item": "gate1:indexer-queue",
-                  "tabs": ["upstream"]
+                  "tabs": ["upstream"],
+                  "states": [
+                    {
+                      "text": "Review",
+                      "tone": "line"
+                    }
+                  ]
                 },
                 {
                   "id": "rollout:indexer-queue",
@@ -41200,9 +41637,10 @@
                   "at": "2026-10-22T22:27:58Z",
                   "part": "Release PR",
                   "what": "chore: release 1.5.0",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -41622,7 +42060,13 @@
                     }
                   ],
                   "part": "Other PR",
-                  "what": "feat: build on Java 25 and run the suite in Deploy and Test"
+                  "what": "feat: build on Java 25 and run the suite in Deploy and Test",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "activity:dependabot",
@@ -42005,7 +42449,13 @@
                       "text": "commits not read"
                     }
                   ],
-                  "item": "gate1:indexer-queue"
+                  "item": "gate1:indexer-queue",
+                  "states": [
+                    {
+                      "text": "Review",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -43606,9 +44056,10 @@
                   "at": "2026-10-22T22:30:19Z",
                   "part": "Release PR",
                   "what": "chore: release 1.4.1",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -44486,7 +44937,13 @@
                     }
                   ],
                   "part": "Dependabot PR",
-                  "what": "build(deps): bump jackson.version from 2.21.5 to 2.21.8 in /provider/unit-azure/unit-aks"
+                  "what": "build(deps): bump jackson.version from 2.21.5 to 2.21.8 in /provider/unit-azure/unit-aks",
+                  "states": [
+                    {
+                      "text": "Closed",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -44574,7 +45031,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:unit"
+                  "item": "radar:unit",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -44818,7 +45281,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:29",
@@ -44852,7 +45321,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:18",
@@ -44886,7 +45361,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -46077,9 +46558,10 @@
                   "at": "2026-10-22T22:28:47Z",
                   "part": "Release PR",
                   "what": "chore: release 1.4.1",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -46609,7 +47091,13 @@
                     }
                   ],
                   "part": "Other PR",
-                  "what": "fix: classify schemathesis-tests in upstream filter"
+                  "what": "fix: classify schemathesis-tests in upstream filter",
+                  "states": [
+                    {
+                      "text": "Merged",
+                      "tone": "ok"
+                    }
+                  ]
                 },
                 {
                   "id": "activity:template",
@@ -46976,7 +47464,13 @@
                     }
                   ],
                   "part": "Dependabot PR",
-                  "what": "build(deps): bump jackson.version from 2.21.7 to 2.21.8 in /provider/crs-catalog-azure/crs-catalog-aks"
+                  "what": "build(deps): bump jackson.version from 2.21.7 to 2.21.8 in /provider/crs-catalog-azure/crs-catalog-aks",
+                  "states": [
+                    {
+                      "text": "Closed",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -47095,6 +47589,16 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -47255,7 +47759,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:33",
@@ -47289,7 +47799,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:27",
@@ -47323,7 +47839,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:21",
@@ -47357,7 +47879,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:16",
@@ -47391,7 +47919,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -48676,9 +49210,10 @@
                   "at": "2026-10-22T22:29:27Z",
                   "part": "Release PR",
                   "what": "chore: release 1.4.1",
-                  "notes": [
+                  "states": [
                     {
-                      "text": "Review required"
+                      "text": "Needs review",
+                      "tone": "quiet"
                     }
                   ]
                 }
@@ -49274,7 +49809,13 @@
                     }
                   ],
                   "part": "Dependabot PR",
-                  "what": "build(deps): bump jackson.version from 2.21.7 to 2.21.8 in /provider/crs-converter-azure/crs-converter-aks"
+                  "what": "build(deps): bump jackson.version from 2.21.7 to 2.21.8 in /provider/crs-converter-azure/crs-converter-aks",
+                  "states": [
+                    {
+                      "text": "Closed",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }
@@ -49355,7 +49896,13 @@
                     }
                   ],
                   "next": "Upgrade os-core-common 8.5.0 on the fork before the next Sync Upstream carries it.",
-                  "item": "radar:crs-conversion"
+                  "item": "radar:crs-conversion",
+                  "states": [
+                    {
+                      "text": "To upgrade",
+                      "tone": "line"
+                    }
+                  ]
                 }
               ]
             },
@@ -49516,6 +50063,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To upgrade",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -49555,6 +50112,16 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    },
+                    {
+                      "text": "To rule",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -49587,6 +50154,12 @@
                     {
                       "text": "merge status not read"
                     }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
+                    }
                   ]
                 },
                 {
@@ -49618,6 +50191,12 @@
                   "notes": [
                     {
                       "text": "merge status not read"
+                    }
+                  ],
+                  "states": [
+                    {
+                      "text": "Open",
+                      "tone": "quiet"
                     }
                   ]
                 },
@@ -49815,7 +50394,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 },
                 {
                   "id": "synced:14",
@@ -49849,7 +50434,13 @@
                     }
                   ],
                   "part": "Sync PR",
-                  "what": "range not read"
+                  "what": "range not read",
+                  "states": [
+                    {
+                      "text": "Synced",
+                      "tone": "quiet"
+                    }
+                  ]
                 }
               ]
             }

@@ -140,21 +140,12 @@ test("an Automation row's words are quiet but for what runs", () => {
   expect(at("running")).toEqual(["Running (work)"]);
 });
 
-test.each<[string, object, Status[], string]>([
-  ["its gate", { reviewDecision: "REVIEW_REQUIRED" }, [count(1, "open")], "Needs review (quiet)"],
-  ["a draft", { draft: true }, [count(1, "open")], "Draft (quiet)"],
-  ["no gate", {}, [count(1, "open")], "Open (quiet)"],
-  [
-    "failing before its gate, in grey",
-    { reviewDecision: "REVIEW_REQUIRED" },
-    [count(1, "failing")],
-    "Failing (quiet)",
-  ],
-])("a lone Backlog request says %s", (_, pr, status, expected) => {
-  const notes = [{ text: "Review required" }, { text: "minor release" }];
-  const got = backlogRow(input({ pr }), row({ status, notes }));
-  expect(words(got)).toEqual([expected]);
-  expect(got.notes?.some(({ text }) => text === "Review required")).toBe(!("reviewDecision" in pr));
+test("a Backlog row says its own word, else Open for one, and a fold its numbers", () => {
+  const states = [{ text: "Needs review", tone: "quiet" as const }];
+  const status = [count(1, "open")];
+  expect(words(backlogRow(input(), row({ status, states })))).toEqual(["Needs review (quiet)"]);
+  expect(words(backlogRow(input(), row({ status })))).toEqual(["Open (quiet)"]);
+  expect(words(backlogRow(input(), row({ status, fold: [] })))).toBeUndefined();
 });
 
 const release = (entries: FormingEntry[], state = "read") =>

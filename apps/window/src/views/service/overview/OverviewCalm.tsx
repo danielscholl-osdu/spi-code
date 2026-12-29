@@ -14,12 +14,18 @@ export function OverviewCalm({
   snapshot,
   threads,
   reading,
+  view,
   calm,
-}: Pick<TabProps, "id" | "snapshot" | "threads" | "reading"> & {
+}: Pick<TabProps, "id" | "snapshot" | "threads" | "reading" | "view"> & {
   calm: ServiceView["overview"]["calm"];
 }) {
   if (!calm) return null;
   const waiting = waitingThreads(threads, id);
+  const backlog = view?.overview.backlog;
+  const aside = [
+    ...(reading ? [`as of ${clockTime(snapshot.sweptAt, { hint: false })}`] : []),
+    ...(backlog ? [`Backlog: ${backlog}`] : []),
+  ].join(" · ");
   return (
     <>
       {waiting > 0 && (
@@ -39,9 +45,7 @@ export function OverviewCalm({
             line={{
               text: CALM,
               mark: "tick",
-              ...(reading
-                ? { aside: `as of ${clockTime(snapshot.sweptAt, { hint: false })}` }
-                : {}),
+              ...(aside ? { aside } : {}),
             }}
           />
         )

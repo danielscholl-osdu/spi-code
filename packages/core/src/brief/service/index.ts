@@ -20,7 +20,7 @@ import { classifyUpstream, type UpstreamFork, type UpstreamMember } from "../../
 import { emptySyncRuns } from "../since.js";
 import type { TodayMoving } from "../today-summary.js";
 import { backlogSection, type Causes } from "./after.js";
-import { automation } from "./automation.js";
+import { automation, withChecks } from "./automation.js";
 import { type ForkEvidence, forkEvidence } from "./evidence.js";
 import { type FlowEnvironment, serviceFlow } from "./flow.js";
 import { forkMembers, statusSums } from "./members.js";
@@ -121,10 +121,11 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
     const needs = serviceSections(input, members);
     const work = automation(input, needs, flights);
     const { section, targets } = work;
-    const sections = section ? [...needs, section] : needs;
-    const unread = evidence.gaps;
     const backlog = backlogSection(input, source.causes);
-    const after = backlog ? [backlog] : [];
+    const moving = withChecks(section, backlog.checks);
+    const sections = moving ? [...needs, moving] : needs;
+    const unread = evidence.gaps;
+    const after = backlog.section ? [backlog.section] : [];
     const shown = [...sections.flatMap(({ rows }) => rows), ...after.flatMap(({ rows, held }) => [...rows, ...(held ?? []).flatMap((group) => group.rows)])];
     const cells = serviceFlow(input, members, shown, targets);
     const use = cells.find(({ id }) => id === "environment")?.gap;
@@ -145,9 +146,11 @@ export function serviceViews(source: Source): Map<string, ServiceView> {
       sync: upstreamPage(input, members, needs, work),
       overview: {
         ...(members.length ? {} : { calm: gaps.length ? "partial" as const : "clear" as const }),
+        ...(!members.length && !gaps.length && backlog.holds ? { backlog: backlog.holds } : {}),
         sections: sections.map((own) => ({
           ...own,
-          rows: own.rows.map((row) => (own.id === "moving" ? movingRow(input, row, empty) : needRow(input, own.id, row))),
+          rows: own.rows.map((row) => (backlog.checks.includes(row) ? backlogRow(input, row)
+            : own.id === "moving" ? movingRow(input, row, empty) : needRow(input, own.id, row))),
         })),
         after: after.map((own) => ({
           ...own,

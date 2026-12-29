@@ -15,6 +15,7 @@ import { STATIONS, type Work } from "./automation.js";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
 import { heldBand, UPSTREAM } from "./overview.js";
+import { inWords } from "./present.js";
 import { covers, DAY, heldGroups, ONE, openRow, type TabSection, windowOf } from "./request-rows.js";
 
 type Page = NonNullable<ServiceView["sync"]>;
@@ -313,6 +314,6 @@ export function upstreamPage(input: ViewInput, members: readonly ForkMember[], n
       ...sections, moving ?? [],
       unread ? { id: "queue" as const, label: "Upstream queue", gap: gapOf(fork, "queue").text, rows: [] } : [],
       openSection(input) ?? [], syncedSection(input) ?? [],
-    ].flat()),
+    ].flat()).map(inWords),
   };
 }

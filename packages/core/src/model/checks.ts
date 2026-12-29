@@ -70,6 +70,19 @@ export function prReady(pr: PrFact, failures: readonly { hidden: boolean }[]): b
   );
 }
 
+/** GitHub would merge it and every Actions check that ran passed, from a whole list; `except` names the checks that do not count. */
+export function readyToMerge(pr: PrFact, except: ReadonlySet<string> = new Set()): boolean {
+  const actions = latestChecks(pr.checks).filter(
+    (check) => check.workflow && check.conclusion !== "SKIPPED" && !except.has(check.name),
+  );
+  return (
+    !pr.checksCut &&
+    pr.mergeState === "CLEAN" &&
+    actions.length > 0 &&
+    actions.every((check) => check.status === "COMPLETED" && check.conclusion === "SUCCESS")
+  );
+}
+
 // A main run proves main only when its Java Build ran; a skipped build says nothing.
 export function javaBuilt(jobs: readonly JobDetail[]): boolean {
   return jobs.some(

@@ -160,6 +160,34 @@ it("draws a Backlog fold as an n PRs card that opens nothing, one PR pill and ag
   expect(row?.nextElementSibling?.matches(".yours-body, .opened-body")).not.toBe(true);
 });
 
+it("says each folded PR's Status once, and a saved sweep's that one fails", async () => {
+  const body = current();
+  const fold = body.services
+    ?.find(({ service }) => service === "search")
+    ?.view?.overview.after?.flatMap(({ rows }) => rows)
+    .find(({ id }) => id === "backlog:dependabot")
+    ?.fold?.flatMap(({ rows }) => rows);
+  const [first, second] = fold ?? [];
+  if (!first || !second) throw new Error("16 Nov has two bumps on search");
+  const one = { n: 1, atLeast: false };
+  const failing = [
+    { count: one, word: "open" },
+    { count: one, word: "failing" },
+  ];
+  Object.assign(first, {
+    ...{ what: "first", notes: [{ text: "Build" }], status: failing },
+    states: [{ text: "Failing", tone: "quiet", mark: "cross" }],
+  });
+  Object.assign(second, { what: "second", notes: [{ text: "Build" }], status: failing });
+  delete second.states;
+  await mount(body, "#service/search");
+  const said = [...document.querySelectorAll('[data-row="backlog:dependabot"] .row-card-what')];
+  expect(said.slice(0, 2).map(({ textContent }) => textContent)).toEqual([
+    "first · Failing · Build",
+    "second · Build · failing",
+  ]);
+});
+
 const selected = () => $('[role="tab"][aria-selected="true"]')?.dataset.tab;
 
 it.each([

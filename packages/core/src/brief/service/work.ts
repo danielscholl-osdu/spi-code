@@ -4,7 +4,8 @@
 import type { ServiceRow, ServiceSection, ServiceView } from "@spi-code/contracts";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
-import { activity, DAY, heldGroups, inOrder, openRow, type Past, type TabSection, within } from "./request-rows.js";
+import { inWords } from "./present.js";
+import { activity, DAY, gateIn, heldGroups, inOrder, openRow, type Past, type TabSection, within } from "./request-rows.js";
 import { LOOKS, type Open, type Requests } from "./requests.js";
 
 type Page = NonNullable<ServiceView["work"]>;
@@ -87,26 +88,30 @@ export function workPage(
     if (list.read) return list.whole ? [] : [`every one of ${fork}'s ${word}`];
     return rest.some((request) => held(request) && !!request.pr === (kind === "pulls")) ? [] : [`${fork}'s ${word}`];
   });
+  const current = rest.filter((request) => !held(request)).map((request) => ({
+    runs: gateIn(input, request, false)?.kind === "running", row: openRow(input, request, false),
+  }));
+  const automated = [...flights, ...current.filter(({ runs }) => runs).map(({ row }) => row)];
   const backlog: TabSection = {
     id: "can-wait", label: "Backlog", ...(unread.length ? { gap: unread.join(" and ") } : {}),
-    rows: rest.filter((request) => !held(request)).map((request) => openRow(input, request, false)),
+    rows: current.filter(({ runs }) => !runs).map(({ row }) => row),
   };
   const kept = heldGroups(input, rest.filter(held).map((request) => ({
     ...openRow(input, request, true), from: request.pr ? "pulls" as const : "issues" as const,
   })));
   if (kept.length) backlog.held = kept;
 
-  const sections = [
+  const sections = ([
     ...actions,
-    ...(flights.length ? [{ id: "moving" as const, label: "Automation", rows: flights }] : []),
+    ...(automated.length ? [{ id: "moving" as const, label: "Automation", rows: automated }] : []),
     ...(backlog.rows.length || kept.length || unread.length ? [backlog] : []),
-  ].map((section): TabSection => ({
+  ] as TabSection[]).map((section): TabSection => ({
     ...section, rows: section.rows.map(ridden),
     ...(section.held ? { held: section.held.map((group) => ({ ...group, rows: group.rows.map(ridden) })) } : {}),
   }));
   const done = activity(input, [merges, closes], riding);
 
-  const current = sections.flatMap(({ rows }) => rows);
+  const shown = sections.flatMap(({ rows }) => rows);
   const sum = (id: TabSection["id"]) => sections.filter((section) => section.id === id)
     .flatMap(({ rows }) => rows).reduce((n, { status: [pair] }) => n + (pair?.count.n ?? 0), 0);
   const hides = (kinds: ReadonlySet<string>) => evidence.gaps.some(({ text }) => kinds.has(text)) ||
@@ -116,8 +121,8 @@ export function workPage(
     chip: {
       blocked: { n: sum("blocked"), atLeast: hides(HIDES.blocked) },
       todo: { n: sum("waiting"), atLeast: hides(HIDES.todo) },
-      open: { n: current.length - maybe, atLeast: !requests.pulls.whole || !requests.issues.whole || maybe > 0 },
+      open: { n: shown.length - maybe, atLeast: !requests.pulls.whole || !requests.issues.whole || maybe > 0 },
     },
-    sections: done ? [...sections, done] : sections,
+    sections: (done ? [...sections, done] : sections).map(inWords),
   };
 }

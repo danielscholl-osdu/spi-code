@@ -185,6 +185,28 @@ it.each([
   expect(window.location.hash).toBe(`#service/${states[state].fork}/threads`);
 });
 
+it.each([
+  [{}, "No action needed Backlog: 1 critical, 1 to review", null],
+  [
+    { reading: true },
+    /^No action needed as of \d\d:\d\d · Backlog: 1 critical, 1 to review$/,
+    null,
+  ],
+  [{ waiting: 1 }, null, "1 thread waiting ›"],
+] as const)(
+  "says what Backlog holds beside the calm line with %j",
+  async (options, calm, threads) => {
+    const body = stateOf("clean");
+    const view = body.services?.find(({ service }) => service === states.clean.fork)?.view;
+    if (!view) throw new Error("No clean fork");
+    view.overview.backlog = "1 critical, 1 to review";
+    await mount(body, states.clean.fork, options);
+    if (calm instanceof RegExp) expect(text(".today-calm")).toMatch(calm);
+    else expect(text(".today-calm") ?? null).toBe(calm);
+    expect(text(".service-waiting") ?? null).toBe(threads);
+  },
+);
+
 const card = (row: string) => $(`[data-row="${row}"] .yours-what .row-card-body`);
 
 it("opens no row in place; a row's next move, its cause and Ask are on its card", async () => {

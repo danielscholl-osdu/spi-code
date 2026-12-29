@@ -238,6 +238,16 @@ const lane =
     };
     github.deployments = [{ ...deployment, id: "77", runUrl: `${url}/actions/runs/77` }];
   };
+/** The fork's lane deploys the branch these pull requests have. */
+const laneOf =
+  (...prs: Partial<PrFact>[]): Edit =>
+  (entry) => {
+    clear(entry);
+    lane()(entry);
+    Object.assign(entry.github.deployments?.[0] ?? {}, { ref: "chore/timeout" });
+    const made = { number: 127, title: "Raise the timeout", base: "main", headRepo: entry.repo };
+    for (const pr of prs) open({ ...made, head: "chore/timeout", ...pr })(entry);
+  };
 const noResets: Edit = ({ facts }) => void delete facts.lifecycle.data?.reset;
 
 /** Attempt 1 of the newest main run failed and attempt 2 runs. */
@@ -328,6 +338,49 @@ const waits = `${CASCADE} | Cascade Integration, from sync PR #901 | 1 waiting |
 const before = at("2026-11-17T00:59:59.999Z");
 
 type Case = [what: string, fork: string, edits: Edit[], rows: string[]];
+describe("the lane row names the one open PR its branch is proved to be of", () => {
+  const cut: Edit = ({ github }) => void Object.assign(github, { openPrs: 140 });
+  test.each<[string, Edit[], string]>([
+    ["one PR", [laneOf({})], "Deployment, PR #127, chore/timeout"],
+    [
+      "a repository named in another case",
+      [laneOf({ headRepo: "azure/OSDU-SPI-file" })],
+      "Deployment, PR #127, chore/timeout",
+    ],
+    [
+      "beside a PR of another branch",
+      [laneOf({}, { number: 128, head: "other" })],
+      "Deployment, PR #127, chore/timeout",
+    ],
+    [
+      "beside the same branch name in another repository",
+      [laneOf({}, { number: 128, headRepo: "someone/file" })],
+      "Deployment, PR #127, chore/timeout",
+    ],
+    ["no PR", [laneOf()], "Deployment, chore/timeout"],
+    ["a list cut", [laneOf({}), cut], "Deployment, chore/timeout"],
+    ["two PRs on one branch", [laneOf({}, { number: 128 })], "Deployment, chore/timeout"],
+    [
+      "a head in another repository",
+      [laneOf({ headRepo: "someone/file" })],
+      "Deployment, chore/timeout",
+    ],
+    [
+      "a head whose repository was not read",
+      [laneOf({ headRepo: undefined })],
+      "Deployment, chore/timeout",
+    ],
+    [
+      "another PR on it whose repository was not read",
+      [laneOf({}, { number: 128, headRepo: undefined })],
+      "Deployment, chore/timeout",
+    ],
+  ])("%s", (_, edits, expected) => {
+    const row = page("file", ...edits).rows.find(({ id }) => id.startsWith("automation:lane:"));
+    expect([row?.what, ...(row?.notes ?? []).map(({ text }) => text)].join(", ")).toBe(expected);
+  });
+});
+
 describe("Automation holds what each state proves", () => {
   test.each<Case>([
     ["nothing but the schedule", "file", [], idle],

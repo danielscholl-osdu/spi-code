@@ -13,7 +13,7 @@ import { rangeRead } from "../../upstream/synced.js";
 import { plural } from "../../util.js";
 import { readOf } from "../read-of.js";
 import { classifyRolloutForks } from "../rollout.js";
-import type { ServiceCell, ServiceRow, ServiceSection } from "@spi-code/contracts";
+import type { ServiceCell, ServicePart, ServiceRow, ServiceSection } from "@spi-code/contracts";
 import { activeRun, coveredPr, environmentGap, gapOf } from "./flow.js";
 import type { ViewInput } from "./index.js";
 import type { ForkMember } from "./members.js";
@@ -108,6 +108,15 @@ function integrates({ line, environment }: ViewInput, lane: ServiceRow | undefin
   return branch !== undefined && (branch === "fork_integration" || branch === line.cascadePr?.pr.head);
 }
 
+/** The one open pull request the lane's branch is proved to be of. */
+function lanePr({ line, requests: { pulls } }: ViewInput, branch: string): ServicePart[] {
+  const own = line.fork.repo.toLowerCase();
+  const found = pulls.whole ? pulls.rows.flatMap(({ pr }) =>
+    pr?.head === branch && (pr.headRepo?.toLowerCase() ?? own) === own ? [pr] : []) : [];
+  const [only] = found;
+  return only?.headRepo && found.length === 1 ? [{ text: `PR #${only.number}` }] : [];
+}
+
 function laneRow(input: ViewInput): ServiceRow | undefined {
   const { fork, line, facts, reads, fleet, environment } = input;
   const lane = environment.status?.live?.find((live) => live.fork === fork);
@@ -119,7 +128,7 @@ function laneRow(input: ViewInput): ServiceRow | undefined {
   const gap = environmentGap(fleet.environment);
   return {
     id: `automation:lane:${lane.id}`, ...LANE, tone: "work", what: "Deployment",
-    ...(borrow?.branch ? { notes: [{ text: borrow.branch }] } : {}),
+    ...(borrow?.branch ? { notes: [...lanePr(input, borrow.branch), { text: borrow.branch }] } : {}),
     status: running(), ...(gap ? { gaps: [{ id: `${fork}:environment`, text: gap }] } : {}),
     ...(link ? { link } : { place: "environment" as const }),
     ...(borrow ? { at: borrow.start } : {}),
@@ -219,6 +228,13 @@ function cascadeScheduled(input: ViewInput): ServiceRow | undefined {
     ] }],
     opens: "upstream", due: monitor.at,
   };
+}
+
+/** Automation with the pull requests whose checks run after what runs and before what is scheduled. */
+export function withChecks(section: ServiceSection | undefined, checks: readonly ServiceRow[]): ServiceSection | undefined {
+  if (!checks.length) return section;
+  const { rows, ...rest } = section ?? { id: "moving" as const, label: "Automation", rows: [] };
+  return { ...rest, rows: [...rows.filter(({ due }) => !due), ...checks, ...rows.filter(({ due }) => due)] };
 }
 
 const time = (at: string | undefined) => (at && Number.isFinite(Date.parse(at)) ? Date.parse(at) : Infinity);
