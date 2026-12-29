@@ -133,6 +133,7 @@ it.each([false, true])(
         "engineering-system": [],
         releases: [],
         security: [],
+        rollout: [{ kind: "rollout" }],
         service: snapshot.stations.map(({ service }) => ({ kind: "service", id: service })),
         release: [],
         evidence: [{ kind: "evidence" }],

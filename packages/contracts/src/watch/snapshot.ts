@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
+import { RolloutPageSchema } from "../rollout-page.js";
 import { WatchBriefingSchema } from "./briefing.js";
 import {
   AREAS,
@@ -67,6 +68,8 @@ export const ViewSnapshotSchema = z
       .optional(),
     security: SecurityPaneSchema.optional(),
     upstreamPlace: UpstreamPlaceSchema.optional(),
+    /** Set as the host sends the view, never stored with it. */
+    rolloutPage: RolloutPageSchema.optional(),
     tree: TreeStatusSchema,
     reads: z.array(ReadRecordSchema),
     areas: z.array(AreaEnvelopeSchema),

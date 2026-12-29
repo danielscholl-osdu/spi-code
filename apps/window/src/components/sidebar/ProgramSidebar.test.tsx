@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import current from "../../../../../fixtures/watch/snapshot-1106.json?raw";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import type { Route } from "../../app/routes.js";
+import { rolloutState } from "../../rollout/states.test-helper.js";
 import { PINS_STORAGE_KEY, pin, readPins, unpin, V3_PINS_STORAGE_KEY } from "../../store/pins.js";
 import { createWatchStore } from "../../store/watch.js";
 import { installSpi } from "../../test-utils/harness.js";
@@ -430,6 +431,30 @@ it("offers each row kind its menu, from a right-click, Shift+F10 or the context-
       );
     });
     expect(menuItems(key).length, key).toBeGreaterThan(0);
+  }
+});
+
+it("draws one Rollout row for the rollout page, with its count and no pin, in place of the thread's", async () => {
+  const { now, page } = rolloutState("Failed");
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  try {
+    const onNavigate = vi.fn();
+    await render({ kind: "rollout" }, onNavigate, { ...recordedBody, rolloutPage: page });
+    expect(rows("Program")).toEqual(["Today", "Rollout", "Upstream"]);
+    expect(row("rollout")?.textContent).toBe("Rollout13 of 24 done");
+    expect(row("rollout")?.getAttribute("aria-current")).toBe("page");
+    await openMenu("rollout");
+    expect(menuItems("rollout")).toEqual(["Open"]);
+    await act(async () => row("rollout")?.click());
+    expect(onNavigate).toHaveBeenLastCalledWith({ kind: "rollout" });
+    vi.setSystemTime(now + 3 * 24 * 60 * 60_000);
+    await render({ kind: "today" }, vi.fn(), {
+      ...recordedBody,
+      rolloutPage: rolloutState("Done").page,
+    });
+    expect(rows("Program")).toEqual(["Today", "Upstream"]);
+  } finally {
+    vi.useRealTimers();
   }
 });
 

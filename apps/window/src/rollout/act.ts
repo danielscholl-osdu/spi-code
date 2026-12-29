@@ -1,0 +1,81 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import type {
+  RolloutBar,
+  RolloutPage,
+  RolloutPageCommand,
+  RolloutPress,
+} from "@spi-code/contracts";
+
+export type ActButton = {
+  look: "slide" | "primary" | "quiet";
+  label: string;
+  again?: boolean;
+} & ({ command: RolloutPageCommand } | { url: string } | { off: true });
+
+/** What the top right of the card holds: words, an Undo, and what can be pressed. */
+export type Act = {
+  words?: string;
+  undo?: NonNullable<RolloutPage["undo"]>;
+  buttons: ActButton[];
+};
+
+export const sameServices = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((service) => b.includes(service));
+
+function approval(page: RolloutPage, bars: readonly RolloutBar[], label: string): ActButton[] {
+  const pulls = bars.flatMap(({ repo, pr }) =>
+    pr ? [{ repo, number: pr.number, head: pr.head }] : [],
+  );
+  if (pulls.length === 0 || pulls.length < bars.length) return [];
+  return [{ look: "slide", label, command: { type: "approve", target: page.target.sha, pulls } }];
+}
+
+function pressed(
+  page: RolloutPage,
+  bar: RolloutBar,
+  press: RolloutPress,
+  look: ActButton["look"] = "primary",
+): ActButton[] {
+  const { verb, label, on, off, url } = press;
+  if (verb === "open") return url ? [{ look: "quiet", label, url }] : [];
+  if (!page.sends) return [];
+  if (off) return [{ look, label, off }];
+  if (verb === "approve") return approval(page, [bar], label);
+  return [
+    {
+      look,
+      label,
+      ...(verb === "rerun" ? { again: true } : {}),
+      command: { type: verb, target: page.target.sha, repo: bar.repo, ...(on ? { on } : {}) },
+    },
+  ];
+}
+
+/** The one place to act, for what is selected. */
+export function actOf(page: RolloutPage, selected: readonly string[]): Act {
+  const { sends, undo, approving, approve, next } = page;
+  if (sends && undo) return { words: undo.label, undo, buttons: [] };
+  if (approving) return { words: `Approving ${approving.done} of ${approving.total}`, buttons: [] };
+  const bars = page.bars.filter(({ service }) => selected.includes(service));
+  const [bar] = bars;
+  if (sends && approve && sameServices(selected, approve.services))
+    return { buttons: approval(page, bars, approve.label) };
+  if (bar) return { buttons: bars.length === 1 && bar.press ? pressed(page, bar, bar.press) : [] };
+  const first = next && page.bars.find(({ service }) => service === next.service);
+  const byHand = first ? pressed(page, first, next.press, page.ready ? "quiet" : "primary") : [];
+  return {
+    buttons:
+      sends && page.ready
+        ? [
+            ...byHand,
+            {
+              look: "primary",
+              label: "Start Auto",
+              command: { type: "auto", target: page.target.sha, on: true },
+            },
+          ]
+        : byHand,
+  };
+}

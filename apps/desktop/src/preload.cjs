@@ -223,7 +223,7 @@ if (process.argv.includes("--spi-smoke")) {
     if (!port) throw new Error("Smoke port is not connected");
     // Current PROTOCOL_VERSION, so the host rejects the probe for its extra field alone.
     port.postMessage({
-      version: 10,
+      version: 11,
       id: "bad",
       kind: "request",
       type: "ping",

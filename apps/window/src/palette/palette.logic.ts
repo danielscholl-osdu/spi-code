@@ -340,8 +340,9 @@ export function buildPaletteGroups(
     const children = swept ? serviceChildren(swept, route.id, threads) : undefined;
     return children ? { ...item, children } : item;
   });
+  const page = reachable({ kind: "rollout" }) ? swept?.rolloutPage?.target : undefined;
   const rollouts = reachable({ kind: "thread", id: "new" })
-    ? knownRollouts(swept, rolloutCommits, threads)
+    ? knownRollouts(swept, rolloutCommits, threads).filter(({ sha }) => sha !== page?.sha)
     : [];
   const groups: PaletteGroup[] = [
     {
@@ -349,6 +350,14 @@ export function buildPaletteGroups(
       label: "Go to",
       items: [
         ...(reachable(TODAY) ? [routeItem(TODAY, "page"), ...todayTabItems()] : []),
+        ...(page
+          ? [
+              {
+                ...routeItem({ kind: "rollout" }, "page", ["Template", page.sha]),
+                label: `Rollout ${page.short}`,
+              },
+            ]
+          : []),
         ...rollouts.map((rollout) => ({
           value: `rollout:${rollout.sha}`,
           label: rollout.title,

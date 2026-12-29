@@ -102,9 +102,11 @@ function rowFor(route: Route): string {
 }
 
 type Row = {
-  /** `today`, `upstream` or `service/<id>`. */
+  /** `today`, `rollout`, `upstream` or `service/<id>`. */
   key: string;
   label: string;
+  /** A second line under the label. */
+  sub?: string;
   icon: IconName;
   beforeSweep?: boolean;
   mark?: ServiceMarkView | undefined;
@@ -172,7 +174,14 @@ function RowContent({ row, kind }: { row: Row; kind?: ServiceRowKind }) {
         name={row.icon}
         className={dashed ? "sidebar-icon sidebar-icon-dashed" : "sidebar-icon"}
       />
-      <span className="sidebar-row-label">{row.label}</span>
+      {row.sub ? (
+        <span className="sidebar-thread-text">
+          <span className="sidebar-row-label">{row.label}</span>
+          <span className="sidebar-thread-sub">{row.sub}</span>
+        </span>
+      ) : (
+        <span className="sidebar-row-label">{row.label}</span>
+      )}
       {dashed && <span className="visually-hidden">, not pinned</span>}
       <ServiceMark mark={row.mark} />
       {row.status && <Mark row={row.status} />}
@@ -195,6 +204,7 @@ function groupKeys(event: KeyboardEvent<HTMLElement>, row: Row): boolean {
 function rowButtonProps(row: Row, ariaCurrent: "page" | undefined) {
   const { fold } = row;
   return {
+    className: row.sub ? "sidebar-thread" : undefined,
     isActive: ariaCurrent !== undefined,
     "aria-expanded": fold?.holds ? !fold.folded : undefined,
     "data-sidebar-row": row.key,
@@ -271,7 +281,7 @@ function RowMenu({
   );
 }
 
-/** Today or Upstream: no grip and no pin, and a menu of New thread and Open. */
+/** Today, Rollout or Upstream: no grip and no pin, and a menu of New thread and Open. */
 function FixedItem({
   row,
   ariaCurrent,
@@ -486,10 +496,8 @@ export function ProgramSidebar({
     closeMobile();
   };
   const ariaCurrent = (row: Row) => (active === row.key ? "page" : undefined);
-  const { threadsOn, rollout, rolloutPinned, allThreadRows, threadRows, entries } = useSidebarRows(
-    body,
-    route,
-  );
+  const { threadsOn, rollout, rolloutPage, rolloutPinned, allThreadRows, threadRows, entries } =
+    useSidebarRows(body, route);
   const grouped = new Map<string, ThreadSummary[]>();
   for (const thread of threadRows) {
     const group = threadGroup(thread);
@@ -527,6 +535,15 @@ export function ProgramSidebar({
         status: status["place:upstream"],
         fold: foldOf("upstream"),
         open: go(upstream),
+      }
+    : undefined;
+  const rolloutItem: Row | undefined = rolloutPage
+    ? {
+        key: "rollout",
+        label: "Rollout",
+        sub: rolloutPage,
+        icon: "layers",
+        open: go({ kind: "rollout" }),
       }
     : undefined;
   const todayItem: Row | undefined = isReachable({ kind: "today" }, registry)
@@ -663,6 +680,13 @@ export function ProgramSidebar({
               />
               {nest(todayItem.key)}
             </>
+          )}
+          {rolloutItem && (
+            <FixedItem
+              row={rolloutItem}
+              ariaCurrent={ariaCurrent(rolloutItem)}
+              menu={[{ label: "Open", run: rolloutItem.open }]}
+            />
           )}
           {rollout && (
             <RolloutRow

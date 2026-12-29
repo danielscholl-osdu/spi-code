@@ -5,10 +5,11 @@ import { act } from "react";
 import { expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { setOpenSelection } from "../../app/navigation.js";
+import { rolloutState } from "../../rollout/states.test-helper.js";
 import { threadStore } from "../../threads/store.js";
 import { dayClock } from "../../time.js";
 import type { Todo } from "./projection.js";
-import { stateProjection } from "./states.test-helper.js";
+import { stateProjection, withState } from "./states.test-helper.js";
 import { templateTab } from "./tab.test-helper.js";
 
 const tab = templateTab(readFixture);
@@ -302,6 +303,21 @@ it("opens the rollout's thread from the card's link and from a forks-behind row"
   } finally {
     opened.mockRestore();
   }
+});
+
+it("opens the Rollout page from both links once the sweep carries one", async () => {
+  const opened = vi.spyOn(threadStore.getState(), "openRollout");
+  const body = withState(tab.sweep(), "later");
+  body.rolloutPage = rolloutState("Failed").page;
+  await tab.mount(body);
+  expect(tab.text(".template-next .template-thread-link")).toEqual(["Rollout 7a3166a ›"]);
+  for (const link of [".template-thread-link", ".todo-rollout"]) {
+    window.location.hash = "#today/template";
+    await act(async () => card()?.querySelector<HTMLButtonElement>(link)?.click());
+    expect(window.location.hash, link).toBe("#rollout");
+  }
+  expect(opened).not.toHaveBeenCalled();
+  opened.mockRestore();
 });
 
 it("marks the card for the rollout's selection, and opens no popover", async () => {

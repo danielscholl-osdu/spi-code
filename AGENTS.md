@@ -8,6 +8,7 @@ A macOS and Windows desktop app for running the OSDU SPI program, with GitHub Co
 - `design/spi-code-today.md`: Today, its six tabs, counts and not-read marks, the sidebar of services, the new-thread control and the words a thread's state uses
 - `design/spi-code-service-views.md`: the service page, and the next move on a failed run
 - `design/spi-code-template.md`: the Template tab and why it is read-only
+- `design/spi-code-rollout.md`: the Rollout page: one bar per fork, what each state allows, approving, and Auto
 - `design/spi-code-rollout-phases.md`: a template rollout run from its thread in two phases, Deliver and Merge
 - `design/spi-code-environment.md`: the Stack tab: who has the shared environment and for how long
 - `design/spi-code-releases.md`: the Releases tab

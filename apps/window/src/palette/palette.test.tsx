@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { readFixture, readGenerated } from "../../../../scripts/watch-generated.mjs";
 import { navigate, openSelection, setOpenSelection } from "../app/navigation.js";
 import { Shell } from "../app/Shell.js";
+import { rolloutState } from "../rollout/states.test-helper.js";
 import { PINS_STORAGE_KEY, readPins } from "../store/pins.js";
 import { watchStore } from "../store/watch.js";
 import { fixtureLoader, installSpi } from "../test-utils/harness.js";
@@ -158,6 +159,18 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot", as
     "entitlements · Other PR · Test External Contribution flow",
     "5 forks · High alerts",
   ]);
+});
+
+it("opens the Rollout page, and lists the thread of another commit beside it", async () => {
+  const { page } = rolloutState("Failed");
+  await act(async () =>
+    watchStore.setState({ snapshot: { cursor: 1, body: { ...body, rolloutPage: page } } }),
+  );
+  await act(async () => findField()?.click());
+  await type("rollout");
+  expect(rows("go-to")).toEqual(["Rollout 7a3166apage", "Rollout bb49a03Thread"]);
+  await key("Enter");
+  expect(window.location.hash).toBe("#rollout");
 });
 
 it.each(WATCH_SNAPSHOTS)(

@@ -19,6 +19,7 @@ it.each<[string, Route, string]>([
   ["#today", { kind: "today" }, "Today"],
   ["#today/yours/sync", { kind: "today", station: "sync" }, "Today"],
   ["#upstream", { kind: "upstream" }, "Upstream"],
+  ["#rollout", { kind: "rollout" }, "Rollout"],
   ["#today/template", { kind: "today", tab: "template" }, "Today"],
   ["#today/stack", { kind: "today", tab: "stack" }, "Today"],
   ["#today/stack/7-days", { kind: "today", tab: "stack", range: "7-days" }, "Today"],

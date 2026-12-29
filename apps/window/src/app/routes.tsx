@@ -6,6 +6,7 @@ import { useStore } from "zustand";
 import { SidebarSweep } from "../components/capsule/SweepSegment.js";
 import { EvidencePage } from "../components/evidence/EvidencePage.js";
 import { BeforeFirstSweep } from "../components/sweep/BeforeFirstSweep.js";
+import RolloutPlace from "../rollout/RolloutPlace.js";
 import { OPEN_READINESS_EVENT, openReadiness } from "../settings/readiness.js";
 import { watchStore } from "../store/watch.js";
 import { ThreadPage } from "../threads/ThreadPage.js";
@@ -71,6 +72,7 @@ export const DEFAULT_REGISTRY: Registry = {
       ),
     upstream: (route) => gated(route, <Upstream stage={route.stage} />),
     service: (route) => gated(route, <ServicePage id={route.id} tab={route.tab} row={route.row} />),
+    rollout: (route) => gated(route, <RolloutPlace />),
     evidence: (route) => <Evidence route={route} />,
     thread: (route) => <ThreadPage key={route.id} id={route.id} />,
   },

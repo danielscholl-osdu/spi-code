@@ -43,6 +43,7 @@ export type PlaceRoute =
   | { kind: "engineering-system" }
   | { kind: "releases"; section?: ReleasesSection }
   | { kind: "security" }
+  | { kind: "rollout" }
   | ServiceRoute
   | { kind: "release"; month: string };
 
@@ -152,6 +153,7 @@ const PLAIN = new Set<string>([
   "engineering-system",
   "releases",
   "security",
+  "rollout",
 ]);
 /** Hashes from before the places, still parsed so saved locations keep working. */
 const ALIASES: Record<string, Route> = { template: { kind: "today", tab: "template" } };
@@ -365,6 +367,8 @@ export function routeLabel(route: Route): string {
       return "Releases";
     case "security":
       return "Security";
+    case "rollout":
+      return "Rollout";
     case "service":
       return route.id;
     case "release":
