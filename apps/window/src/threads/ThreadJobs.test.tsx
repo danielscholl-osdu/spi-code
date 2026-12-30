@@ -301,6 +301,7 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
 
   it("goes with the head it was read on once the thread pushes again", async () => {
     await show(own(), [pushed(HEAD, 100)]);
+    await sweep(150, "open");
     await answer(200, HEAD, "open");
     expect(sub()).toBe("PR #132 · 1 check failed");
     expect(card()).toContain("1 failed");
@@ -360,5 +361,26 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     expect(note()).toBeUndefined();
     await sweep(400, "open");
     expect(note()).toBeUndefined();
+  });
+
+  it("drops the forge's state and base once the thread pushes past the head they came with", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await answer(200, HEAD, "open", "passed");
+    expect(note()).toBe("· into main · open");
+    await show(own(), [pushed(HEAD, 100), pushed(NEXT, 300)]);
+    expect(card()).toContain("No result for bbbbbbb yet");
+    expect(note()).toBeUndefined();
+    await sweep(400, "closed");
+    expect(note()).toBeUndefined();
+    expect(sub()).toBe("PR #132 · Finished");
+  });
+
+  it("takes the row's state from the sweep once the forge's is of an older head", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await sweep(150, "open");
+    await answer(200, HEAD, "closed", "passed");
+    expect(sub()).toBe("PR #132 · Finished");
+    await show(own(), [pushed(HEAD, 100), pushed(NEXT, 300)]);
+    expect(sub()).toBe("PR #132 · Open");
   });
 });

@@ -309,7 +309,7 @@ describe("the request line", () => {
     [
       "a new push",
       over(good(rows(0, 0, 15), { head: OLD }), undefined, { journey: push(PUSHED, minutes(0)) }),
-      ["fork", open, "waiting", "No result for bbbbbbb yet"],
+      ["fork", undefined, "waiting", "No result for bbbbbbb yet"],
     ],
     [
       "a new head GitHub has listed nothing for",

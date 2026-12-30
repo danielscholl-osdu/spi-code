@@ -1992,6 +1992,12 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
     ]),
   );
   expect(reads().length).toBeGreaterThan(woken);
+  await list([running]);
+  const given = reads().length;
+  await act(async () =>
+    host.events("jobs", [{ ...at(400, 10), type: "job.given", turnId: "u3", jobId: "j1" }]),
+  );
+  expect(reads().length).toBeGreaterThan(given);
   await list([
     {
       threadId: "jobs",

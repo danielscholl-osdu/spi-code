@@ -384,6 +384,11 @@ function Conversation({ id }: { id: string }) {
       (events ?? []).filter(({ type }) => type === "turn.finished" || type === "job.notice").length,
     [events],
   );
+  /** Read before the turn ends, so an ending it was given is never still listed as held. */
+  const given = useMemo(
+    () => (events ?? []).filter(({ type }) => type === "job.given").length,
+    [events],
+  );
   const live =
     working ||
     status === "Waiting on a job" ||
@@ -391,7 +396,7 @@ function Conversation({ id }: { id: string }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a turn that ends may leave a job no call drew.
   useEffect(() => {
     jobsStore.getState().read(id);
-  }, [id, working, ends]);
+  }, [id, working, ends, given]);
   useEffect(() => {
     jobsStore.getState().follow(id, live);
   }, [id, live]);

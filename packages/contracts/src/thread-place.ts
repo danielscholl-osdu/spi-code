@@ -393,16 +393,16 @@ export function requestHead(facts: RequestFacts): string | undefined {
   return push?.head && push.at > (read?.headAt ?? 0) ? push.head : read?.head;
 }
 
-/** The last good read, while it is of the request's newest head. */
-function headRead(facts: RequestFacts) {
-  const read = ownRead(facts)?.read;
-  return read && read.head === requestHead(facts) ? read : undefined;
+/** What the forge gave with the request's newest head. Nothing it gave with another head is drawn. */
+function headAnswer(facts: RequestFacts): RequestRead | undefined {
+  const given = ownRead(facts);
+  return given?.head && given.head === requestHead(facts) ? given : undefined;
 }
 
 /** Whether a sidebar row's request is open, a draft or finished, by whichever read it last. */
 export function requestStateNow(facts: RequestFacts): PlaceFacts["requestState"] {
   const { requestState, requestSweptAt } = facts;
-  const read = ownRead(facts);
+  const read = headAnswer(facts);
   const said = read?.request?.state;
   const later = Date.parse(requestSweptAt ?? "") > (read?.headAt ?? 0);
   if (!said || (later && requestState !== undefined)) return requestState;
@@ -412,13 +412,14 @@ export function requestStateNow(facts: RequestFacts): PlaceFacts["requestState"]
 /** How many checks failed on the open request's newest head, only by a complete forge read of it. */
 export function failedOnHead(facts: RequestFacts): number | undefined {
   if (requestStateNow(facts) === "finished") return undefined;
-  const read = headRead(facts);
+  const read = headAnswer(facts)?.read;
   return read && checkCounts(read.rows).failed;
 }
 
 export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefined {
   const { request } = facts.thread;
-  const { unread, request: given } = ownRead(facts) ?? {};
+  const unread = ownRead(facts)?.unread;
+  const { read: last, request: given } = headAnswer(facts) ?? {};
   const { push } = facts.journey;
   if (request?.forge !== "github") return undefined;
   const head = requestHead(facts);
@@ -428,7 +429,6 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
     lead: `No result for ${shortSha(sha)} yet`,
     failed: [],
   });
-  const last = headRead(facts);
   if (!last) {
     if (unread && (!push || unread.at >= push.at))
       return {
@@ -486,10 +486,10 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
   return { tone: "ok", mark: "passed", lead: "Passed", rest: `${words} · ${at}`, failed };
 }
 
-/** "into main · merged 09:20": the base and state only as the forge answer that carried them did. */
+/** "into main · merged 09:20": the base and state the forge gave with the newest head. */
 function pullNote(facts: PlaceFacts): string {
   const { finished, clock } = facts;
-  const { state, base } = ownRead(facts)?.request ?? {};
+  const { state, base } = headAnswer(facts)?.request ?? {};
   const time = finished?.at && finished.as === state ? ` ${clock(finished.at)}` : "";
   return [base && `into ${base}`, state && `${state}${time}`].filter(Boolean).join(" · ");
 }
