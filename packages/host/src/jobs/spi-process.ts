@@ -226,7 +226,7 @@ export async function runSpiProcess(
         const flushStderr = capture(child.stderr, stderr.fd);
         signal.addEventListener("abort", endProcess, { once: true });
         child.on("error", failure);
-        child.once("close", async (exitCode) => {
+        child.once("close", async (exitCode, killedBy) => {
           signal.removeEventListener("abort", endProcess);
           await termination;
           clearTimeout(closePipes);
@@ -238,6 +238,7 @@ export async function runSpiProcess(
           }
           const result = output && jsonResult(output.join(""));
           const started = child.pid !== undefined;
+          if (killedBy && !termination) reason ??= `The spi process was ended by ${killedBy}.`;
           // A process the host ended after a failed log write has no exit code of its own.
           const code = started && !termination ? exitCode : null;
           resolve({

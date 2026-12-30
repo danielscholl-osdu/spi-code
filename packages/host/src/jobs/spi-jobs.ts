@@ -227,9 +227,11 @@ export class SpiJobs {
     const outcome = outcomeOf(ending, exitCode);
     if (wait && result?.kind === "json")
       result = { kind: "json", value: { ...(result.value as object), wait: ending } };
+    const logs =
+      result?.kind === "json" && !wait ? await spiResult(directory).catch(() => undefined) : result;
     const lastLine =
-      result?.kind === "text"
-        ? (outcome === "failed" && lastLineOf(result.stderr)) || lastLineOf(result.stdout)
+      logs?.kind === "text"
+        ? (outcome === "failed" && lastLineOf(logs.stderr)) || lastLineOf(logs.stdout)
         : undefined;
     this.ledger.end(
       jobId,

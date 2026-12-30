@@ -667,6 +667,75 @@ it("says a command that a signal ended was interrupted, and one stopped before i
   expect(waiting.ledger.get("other", cut.jobId)).toMatchObject({ ending: "cancelled" });
 });
 
+it.each([
+  [
+    "a failure that returned JSON",
+    `process.stdout.write("{}\\n"); process.stderr.write("reason\\n"); process.exitCode = 2`,
+    { outcome: "failed", exitCode: 2, lastLine: "reason", result: { kind: "json", value: {} } },
+  ],
+  [
+    "a failure that returned JSON and no error output",
+    `process.stdout.write("{}\\n"); process.exitCode = 2`,
+    { outcome: "failed", exitCode: 2, lastLine: "{}" },
+  ],
+  [
+    "a success that returned JSON",
+    `process.stdout.write("{}\\n")`,
+    { outcome: "succeeded", lastLine: "{}", result: { kind: "json", value: {} } },
+  ],
+  [
+    "a failure that returned text",
+    `process.stderr.write("reason\\n"); process.exitCode = 2`,
+    { outcome: "failed", exitCode: 2, lastLine: "reason", result: { kind: "text" } },
+  ],
+  [
+    "a success that returned text",
+    `process.stdout.write("okay\\n")`,
+    { outcome: "succeeded", lastLine: "okay", result: { kind: "text" } },
+  ],
+])("keeps the last line of %s", async (_name, code, expected) => {
+  const ended = await tools(host(node(code))).spi(["status"]);
+  expect(ended).toMatchObject({ ending: "exited", ...expected });
+  expect(ended).not.toHaveProperty("reason");
+});
+
+it("keeps a credential out of the last line of a command that returned JSON", async () => {
+  const code = `process.stdout.write("{}"); process.stderr.write("used ${token}\\n"); process.exitCode = 2`;
+  const ended = await tools(host(node(code))).spi(["status"]);
+  expect(ended).toMatchObject({ lastLine: expect.stringContaining("used ") });
+  expect(JSON.stringify(ended)).not.toContain(token);
+});
+
+it.skipIf(process.platform === "win32")("names the signal that ended a command", async () => {
+  const jobs = host(node(`process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000);`));
+  await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({
+    outcome: "failed",
+    ending: "interrupted",
+    exitCode: null,
+    reason: expect.stringContaining("SIGTERM"),
+  });
+});
+
+it.each([
+  ["stopped", "The job was stopped."],
+  ["quit", "SPI Code quit while the job was running."],
+])("does not blame a signal for a running command that was %s", async (ending, reason) => {
+  const jobs = host(node(`setInterval(() => {}, 1000);`), 10);
+  const { jobId } = await jobs.start("thread", ["status"]);
+  await vi.waitFor(() =>
+    expect(existsSync(join(root, "spi-jobs", jobId, "stderr.log"))).toBe(true),
+  );
+  await delay(50);
+  if (ending === "stopped") await jobs.stop("thread", jobId);
+  else await jobs.close();
+  expect(jobs.ledger.get("thread", jobId)).toMatchObject({
+    ending,
+    outcome: "cancelled",
+    exitCode: null,
+    reason,
+  });
+});
+
 it("ends a wait as quit, not as a command, when SPI Code quits or restarts", async () => {
   const jobs = host(node(echo));
   const { jobId } = await jobs.start("thread", ["wait_checks"], {
