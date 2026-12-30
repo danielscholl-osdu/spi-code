@@ -176,6 +176,24 @@ it("credits the sweep for what was read from it, never for a run's log or its ch
   });
 });
 
+const view = (sequence: number, result: string) =>
+  call(sequence, "view", { path: "example.json" }, result);
+const holding = (sweptAt: string) => JSON.stringify({ name: "example", sweptAt });
+const viewed = (sweptAt: string) =>
+  `\ndiff --git a/example.json b/example.json\n ${holding(sweptAt)}\n`;
+const EARLIER = "2026-12-12T01:00:00Z";
+const LATER = "2026-12-12T01:40:00Z";
+const pageRead = call(1, "spi_line", { service: "storage" }, sweep({ areas: [] }));
+const pageOnly = { sweptAt: "2026-12-12T01:21:52.516Z", late: [], notRead: [] };
+it.each([
+  ["a later sweptAt than the page's", [...pageRead, ...view(3, viewed(LATER))], pageOnly],
+  ["an earlier one, read beside the page", [...view(3, viewed(EARLIER)), ...pageRead], pageOnly],
+  ["one and nothing else is read", view(1, viewed(LATER)), undefined],
+  ["one as its whole JSON", view(1, holding(LATER)), undefined],
+])("takes no sweep time and no gap from a file that holds %s", (_name, events, sources) => {
+  expect(turnSources(events, "t")).toEqual(sources);
+});
+
 it("dates an answer by its turn's own sweep reads and names the areas read well before it", () => {
   const events = [
     ...call(1, "spi_line", { service: "storage" }, sweep()),
