@@ -382,12 +382,14 @@ export function turnSources(
   let newest: string | undefined;
   let rolloutAt: string | undefined;
   const rollouts = new Set<string>();
+  const runLogs = new Set<string>();
   const pages = new Map<string, string>();
   const areas = new Map<string, LateArea>();
   const notRead = new Map<string, NotRead>();
   for (const event of events) {
     if (event.type === "tool.started" && event.turnId === turnId) {
       if (event.name === "rollout_status") rollouts.add(event.callId);
+      if (event.name === "read_run_log") runLogs.add(event.callId);
       pages.set(
         event.callId,
         stepWords(event.name, event.kind, event.arguments).done.replace(/^\S+ /u, ""),
@@ -406,7 +408,8 @@ export function turnSources(
     }
     const sweptAt = sweptAtOf(event.result);
     if (!sweptAt) continue;
-    newest = later(newest, sweptAt);
+    // A run's log comes from GitHub; its sweptAt dates only the failure the sweep held.
+    if (!runLogs.has(event.callId)) newest = later(newest, sweptAt);
     for (const gap of gaps) notRead.set(gap.what, gap);
     const listed = own(value, "areas");
     for (const entry of Array.isArray(listed) ? listed : []) {

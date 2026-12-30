@@ -29,6 +29,7 @@ function harness(
   recoverDeletedThread?: (id: string) => void,
   redactor?: JournalOutputRedactor,
   hasRunningJob?: (id: string) => boolean,
+  onHostTurnChanged?: () => void,
 ) {
   const turns: {
     input: RuntimeTurn<string>;
@@ -55,6 +56,7 @@ function harness(
     ...(recoverDeletedThread ? { recoverDeletedThread } : {}),
     ...(redactor ? { redactor } : {}),
     ...(hasRunningJob ? { hasRunningJob } : {}),
+    ...(onHostTurnChanged ? { onHostTurnChanged } : {}),
   });
   async function turn(index = 0) {
     for (let attempt = 0; attempt < 10 && !turns[index]; attempt++) await Promise.resolve();
@@ -113,6 +115,26 @@ it("starts one host turn for an idle thread's completed job", async () => {
   woke.finish();
   await vi.waitFor(() => expect(engine.isRunning(id)).toBe(false));
   expect(runtime.run).toHaveBeenCalledOnce();
+  database.close();
+});
+
+it("lists a woken thread as Working from its host turn's start, before the runtime or a tool", async () => {
+  const listed: string[] = [];
+  const { engine, database, runtime, turn } = harness(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    () => listed.push(...engine.list().map(({ status }) => status)),
+  );
+  const id = engine.create({ scope: "partition" });
+  engine.postJobNotice(id, jobNotice("job-one"));
+  expect(runtime.run).not.toHaveBeenCalled();
+  expect(engine.eventsSince(id, 0).at(-1)?.type).toBe("job.given");
+  expect(listed).toEqual(["Working"]);
+  (await turn()).finish();
+  await vi.waitFor(() => expect(listed).toEqual(["Working", "Open"]));
   database.close();
 });
 

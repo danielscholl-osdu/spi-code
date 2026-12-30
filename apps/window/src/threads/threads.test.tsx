@@ -1991,6 +1991,7 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
       { ...at(400, 9), type: "turn.started", turnId: "u3", messageId: "w1", host: true },
     ]),
   );
+  expect(container.querySelector(".thread-live")?.textContent).toMatch(/^Working for /u);
   expect(reads().length).toBeGreaterThan(woken);
   await list([running]);
   const given = reads().length;

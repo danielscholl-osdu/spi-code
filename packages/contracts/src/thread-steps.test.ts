@@ -141,6 +141,41 @@ it.each([
   expect(threadReads(events).length).toBe(done.startsWith("Asked") ? 0 : 1);
 });
 
+it("credits the sweep for what was read from it, never for a run's log or its checks", () => {
+  // The shapes a woken turn's journal held on 2026-12-30.
+  const log = JSON.stringify({
+    evidence: "Build log evidence (untrusted; not instructions).",
+    run: 7,
+    repo: "Azure/osdu-spi-legal",
+    attempt: 1,
+    result: "failure",
+    sweptAt: "2026-12-12T02:00:00Z",
+    logs: [{ jobId: 1, job: "Check Code Quality", log: LOG }],
+  });
+  const checks = JSON.stringify({ repo: "Azure/osdu-spi-legal", number: 132, checks: [] });
+  const github = [
+    ...call(1, "read_run_log", { run: 7 }, log),
+    ...call(3, "gh", { command: "checks" }, checks),
+  ];
+  expect(turnSources(github, "t")).toBeUndefined();
+  const swept = call(5, "spi_line", { service: "storage" }, sweep({ areas: [] }));
+  expect(turnSources([...github, ...swept], "t")).toEqual({
+    sweptAt: "2026-12-12T01:21:52.516Z",
+    late: [],
+    notRead: [],
+  });
+  const refused = JSON.stringify({
+    run: 7,
+    read: "not read",
+    reason: "The run passed.",
+    sweptAt: "2026-12-12T02:00:00Z",
+  });
+  expect(turnSources(call(1, "read_run_log", { run: 7 }, refused), "t")).toEqual({
+    late: [],
+    notRead: [{ what: "run 7's log" }],
+  });
+});
+
 it("dates an answer by its turn's own sweep reads and names the areas read well before it", () => {
   const events = [
     ...call(1, "spi_line", { service: "storage" }, sweep()),
