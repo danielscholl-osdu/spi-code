@@ -5247,6 +5247,38 @@ it("reads GitHub checks when the forge directory has never been created", async 
   }
 });
 
+it("reads the operator's guides from the data folder at the start of each turn", async () => {
+  const { runtime, sessions, open } = recordedRuntime("own", "shipped");
+  const host = openThreadHost(dependencies(runtime));
+  const file = join(root, "guides", "stacks.md");
+  mkdirSync(dirname(file));
+  const turn = async (at: number) => {
+    const session = sessions[at];
+    const sending = host.engine.send(id, { prompt: "Which stack?" });
+    await session?.waitForSend();
+    session?.begin(`turn-${at}`);
+    const config = open.mock.calls[at]?.[1];
+    const guide = config?.tools?.find(({ name }) => name === SPI_GUIDE);
+    const answer = await guide?.handler?.({ id: "stacks" }, {} as never);
+    session?.finish(`turn-${at}`);
+    await sending;
+    return { instructions: config?.systemMessage?.content, answer: String(answer) };
+  };
+  const id = host.engine.create({ scope: "program" });
+  try {
+    writeFileSync(file, "---\ntitle: Ours\nwhen: a stack is named\n---\nAsk Ada.\n");
+    const own = await turn(0);
+    expect(own.instructions).toContain("- stacks (Ours): when a stack is named.");
+    expect(own.answer).toContain("Ask Ada.");
+    rmSync(file);
+    const shipped = await turn(1);
+    expect(shipped.instructions).toContain("- stacks (Find, switch and read a stack)");
+    expect(shipped.answer).toContain("kubectl config use-context");
+  } finally {
+    await host.stop();
+  }
+});
+
 it("tells Copilot which jobs were cancelled by restart on the next completed turn", async () => {
   const {
     runtime,

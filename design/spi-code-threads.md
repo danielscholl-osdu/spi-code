@@ -73,7 +73,7 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 | Program rules | Standing rules learned running the program, plus the rules for the scope's own repository | With the scope instructions |
 | Context chips | The place, row or popover the thread started from, packed from the saved sweep. Never a raw log, diff or issue body | On the first message, and when the operator adds one with @ or + |
 | SPI tools | Reads over the last saved sweep, each saying when the sweep read it | When Copilot asks |
-| Guides | The steps for recurring work, read with `spi_guide`. The instructions name each guide and when to use it, never its steps | When Copilot asks |
+| [Guides](#guides) | The steps for recurring work, read with `spi_guide`. The instructions give each guide's title and when to use it, never its steps | When Copilot asks |
 
 - The SPI read tools are `spi_brief`, `spi_line`, `spi_template`, `spi_stack`, `spi_release_notes`, `spi_security`, `spi_inspect`, `spi_evidence` and `spi_guide`. They only read. `spi_inspect` takes an item's id, a `pr:<owner>/<repo>#<number>` and the other id forms, or the GitHub URL of a pull request or run; an id it does not find is answered with ids it can find.
 - An area the sweep did not read is unknown, never zero or empty, and Copilot is told so.
@@ -82,6 +82,39 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 - Rules and guides hold what stays true between sweeps. Neither names a person, a tenant or a subscription.
 - Copilot is told it has no shell access. When the work is done, it can use `open_request` with its commit message, title and body, unless the operator asked to keep the branch unpublished.
 - Outside All services, Copilot is told that the session folder its setup names is closed, and not to list, read or write it.
+
+### Guides
+
+A guide is a markdown file. SPI Code ships a set, and the operator can add to it or replace one without a release.
+
+- The operator's files go in a `guides` folder in SPI Code's data folder: `~/Library/Application Support/spi-code/guides` on macOS, `%APPDATA%\spi-code\guides` on Windows. SPI Code does not create it.
+- The file's name is the guide's id: `stacks.md` is `stacks`. A file with a shipped guide's name replaces it, a new name adds one, and removing the file gives the shipped guide back.
+- A file starts with its title and when lines between two `---` lines, and the steps follow. A `checked` line can say what the steps were checked against.
+
+  ```markdown
+  ---
+  title: Hand over an on-call week
+  when: the operator starts or ends an on-call week
+  ---
+
+  1. Read what is open with spi_brief.
+  ```
+
+- The folder is read when a turn starts, so a change counts from the next turn. Every thread is told every guide's title and when line.
+- A file that cannot be used is skipped, and the instructions give its name and why, so Copilot can say so. The shipped guide of that name stays in use. A turn never fails over a guide.
+- Only files in that folder are read. A link is skipped, whether it is the file or the folder, and so is a file over 10,000 bytes.
+- `spi_guide` says whether SPI Code or the operator wrote the guide.
+
+The shipped guides on how Copilot works for the operator:
+
+| Guide | It says |
+|---|---|
+| `stacks` | List the kube contexts, switch with `kubectl config use-context`, read with `spi status --json`, and connect only when no context exists. "My stack" is the operator's current context, and an answer from the sweep says so. Copilot asks for a cluster or resource group and never guesses one |
+| `pull-requests` | Titles take a conventional prefix, which Check Code Quality enforces on a fork. Copilot fixes a title itself |
+| `landing` | Copilot decides where a change lands and says so in one line: the fork's main by default, fork_integration for integration work, and an upstream merge request only when the operator asks |
+| `ask-first` | Copilot does not merge its own pull request, a release starts from the Releases tab's button, and some commands wait until the operator asks for them |
+
+The others hold the steps for the program's own recurring work, such as a stopped cascade or a library move.
 
 ### A failed run's log
 

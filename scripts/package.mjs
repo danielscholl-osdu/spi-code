@@ -54,6 +54,17 @@ export function assertWorkspaceAsarEntries(entries) {
   );
 }
 
+/** @param {string[]} entries @param {string} root */
+export async function assertPackagedGuides(entries, root) {
+  const packaged = new Set(entries.map((entry) => entry.replaceAll("\\", "/")));
+  const guides = (await readdir(join(root, "packages/host/guides"))).filter((name) =>
+    name.endsWith(".md"),
+  );
+  assert(guides.length > 0, "No guides to package");
+  const missing = guides.filter((name) => !packaged.has(`/packages/host/guides/${name}`));
+  assert.deepEqual(missing, [], "Packaged asar is missing guides");
+}
+
 /** @param {NodeJS.ProcessEnv} inherited */
 export function packageTimeScale(inherited) {
   const raw = inherited.SPI_CODE_PACKAGE_TIME_SCALE;
@@ -726,6 +737,7 @@ const hostFixtureBuilder =
 export async function stageRuntimeFiles(root, stage) {
   for (const path of [
     ...runtimePackages.map((name) => `packages/${name}/dist`),
+    "packages/host/guides",
     "apps/desktop/dist",
     "apps/desktop/src/preload.cjs",
     "apps/window/build",
@@ -983,7 +995,9 @@ export async function packageDesktop(platform = process.platform) {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
-    assertWorkspaceAsarEntries(String(asarEntries).trim().split(/\r?\n/u));
+    const packagedEntries = String(asarEntries).trim().split(/\r?\n/u);
+    assertWorkspaceAsarEntries(packagedEntries);
+    await assertPackagedGuides(packagedEntries, root);
     await assertPackagedUpdateConfig(resources, winSigning?.publisherName);
     const installer = windows
       ? join(artifacts, (await readdir(artifacts)).find((name) => name.endsWith(".exe")) ?? "")

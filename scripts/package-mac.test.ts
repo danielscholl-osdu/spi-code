@@ -14,6 +14,7 @@ import { smokeTimeouts } from "../apps/desktop/src/smoke-report.js";
 import { detachDevice } from "./dmgbuild-launcher.mjs";
 import { withMacSigningKey } from "./mac-release-signing.mjs";
 import {
+  assertPackagedGuides,
   assertPackagedIcons,
   assertPackagedUpdateConfig,
   assertUpdateMetadata,
@@ -709,6 +710,7 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
     const keep = [
       "apps/desktop/src/preload.cjs",
       "apps/window/build/index.html",
+      "packages/host/guides/stacks.md",
       "scripts/packaged-host.mjs",
       "scripts/packaged-mxc.mjs",
       ...["report", "messages", "listeners", "snapshot", "supervision"].map(
@@ -789,6 +791,17 @@ ${directories.map((directory) => `\n  ${directory}: {}\n`).join("")}`;
         readFile(join(stage, "packages", name, "node_modules/@spi-code/core/package.json")),
       ).rejects.toMatchObject({ code: "ENOENT" });
     }
+  });
+
+  it("rejects an asar listing without a guide, on either platform's paths", async () => {
+    const root = await mkdtemp(join(tmpdir(), "spi-package-guides-"));
+    fixtures.push(root);
+    await mkdir(join(root, "packages/host/guides"), { recursive: true });
+    for (const name of ["a.md", "b.md"])
+      await writeFile(join(root, "packages/host/guides", name), name);
+    const entries = ["/packages/host/guides/a.md", "\\packages\\host\\guides\\b.md"];
+    await expect(assertPackagedGuides(entries, root)).resolves.toBeUndefined();
+    await expect(assertPackagedGuides(entries.slice(1), root)).rejects.toThrow("missing guides");
   });
 
   it("rejects nested @spi-code packages in an asar listing", () => {

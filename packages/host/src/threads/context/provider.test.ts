@@ -9,7 +9,8 @@ import { rolloutStatusOffers } from "../../tools/rollout-status.js";
 import { runLogOffers } from "../../tools/run-log.js";
 import { spiGuideTool } from "../../tools/spi-guide.js";
 import { offeredTools, spiReadTools } from "../../tools/spi-reads.js";
-import { allGuides, guidesFor, programRules, type ScopeKind } from "./knowledge.js";
+import { type Guides, readGuides } from "./guides.js";
+import { programRules, type ScopeKind } from "./knowledge.js";
 import { threadContext } from "./provider.js";
 
 const plain: Pick<ToolOutputRedactor, "text" | "value"> = {
@@ -18,7 +19,8 @@ const plain: Pick<ToolOutputRedactor, "text" | "value"> = {
 };
 const reads = offeredTools(spiReadTools(() => undefined, plain));
 const tools = [...reads, ...offeredTools([spiGuideTool()])];
-const INSTRUCTION_BYTE_BUDGET = 9_000;
+const { guides } = readGuides();
+const INSTRUCTION_BYTE_BUDGET = 10_000;
 const scopes = new ScopeRegistry();
 const prepare = (scope: string, offered = tools, registry = scopes) =>
   threadContext({ scopes: registry, tools: offered, redactor: plain }).prepare({
@@ -172,24 +174,48 @@ describe("program knowledge", () => {
     }
   });
 
-  it.each(KINDS)("a %s thread lists its guides by id, never their steps", (kind, scope) => {
+  it.each(KINDS)("a %s thread lists every guide by id, never its steps", (_kind, scope) => {
     const text = prepare(scope);
-    const listed = guidesFor(kind);
-    expect(listed.length).toBeGreaterThan(0);
-    for (const guide of allGuides()) {
-      const line = `- ${guide.id}: when ${guide.when}.`;
-      if (listed.includes(guide)) expect(text).toContain(line);
-      else expect(text).not.toContain(line);
-      expect(text).not.toContain(guide.steps);
-      expect(text).not.toContain(guide.steps.split("\n\n")[0]);
+    for (const { id, title, when, steps } of guides) {
+      expect(text).toContain(`- ${id} (${title}): when ${when}.`);
+      expect(text).not.toContain(steps.split("\n\n")[0]);
     }
+    expect(text).toContain('"My stack" is the operator\'s current kube context');
+    expect(text).not.toContain("SPI Code skipped");
+  });
+
+  it("names the operator's skipped files, a few of many, and redacts what the operator wrote", () => {
+    const fake = ["gh", "p_", "FAKE".repeat(9)].join("");
+    const listed = (read: Guides) =>
+      threadContext({
+        scopes,
+        tools,
+        redactor: { text: (text) => text.replaceAll(fake, "[redacted]") },
+        guides: () => read,
+      }).prepare({ thread: { scope: "legal" }, message: { prompt: "Question" } }).instructions;
+    const own = {
+      id: "oncall",
+      title: `On call ${fake}`,
+      when: `a lane is red ${fake}`,
+      steps: "Page nobody.",
+      from: "the operator",
+    } as const;
+    const text = listed({
+      guides: [own],
+      skipped: [{ file: "stacks.md", reason: "it has no title line" }],
+    });
+    expect(text).toContain("- oncall (On call [redacted]): when a lane is red [redacted].");
+    expect(text).toContain('operator\'s guides folder: "stacks.md" (it has no title line). ');
+    const many = Array.from({ length: 12 }, (_, at) => ({ file: `n${at}.md`, reason: "bad" }));
+    expect(listed({ guides: [], skipped: many })).toContain('"n9.md" (bad); and 2 more.');
   });
 
   it("names no guide when the tool that reads one is not offered", () => {
     for (const [, scope] of KINDS) {
       const text = prepare(scope, reads);
       expect(text).not.toContain("Guides hold the steps");
-      for (const guide of allGuides()) expect(text).not.toContain(`- ${guide.id}: when `);
+      for (const { id, title } of guides) expect(text).not.toContain(`- ${id} (${title})`);
+      expect(text).not.toContain("My stack");
       expect(text).toContain("Program rules, learned running this program:");
     }
   });

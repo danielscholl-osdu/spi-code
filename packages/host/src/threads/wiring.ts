@@ -54,6 +54,7 @@ import { type FileDiff, readChanges, readFileDiff, type ThreadChanges } from "./
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
 import { chipFromSweep } from "./context/draft.js";
 import { FINDING_PREFIX, packFinding } from "./context/finding.js";
+import { readGuides } from "./context/guides.js";
 import { chipAttachments, threadContext } from "./context/provider.js";
 import { redactSpiText, type SpiRedactor } from "./context/redaction.js";
 import type { LatestSweep } from "./context/sweep.js";
@@ -224,9 +225,10 @@ export function openThreadHost(options: ThreadHostOptions) {
     });
     let workspaces: ScopeWorkspaces | undefined;
     let cards: CardStore | undefined;
+    const guides = () => readGuides(dirname(storePath));
     const tools = (scope?: string) => [
       ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => cards, scope),
-      spiGuideTool(),
+      spiGuideTool(guides()),
     ];
     const rolloutPage = () => options.rolloutPage?.();
     const github = ghOffer(
@@ -344,6 +346,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       scopes,
       tools: turnTools.describe,
       redactor: chipRedactor,
+      guides,
       notCopied: (turnId) => {
         const failure = notCopied.get(turnId);
         notCopied.delete(turnId);

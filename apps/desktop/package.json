@@ -40,6 +40,7 @@
       "apps/desktop/src/preload.cjs",
       "apps/window/build/**/*",
       "packages/*/dist/**/*",
+      "packages/host/guides/*.md",
       "scripts/packaged-host.mjs",
       "scripts/packaged-mxc.mjs",
       "!**/*.test.js",

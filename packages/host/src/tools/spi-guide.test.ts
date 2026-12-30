@@ -3,13 +3,15 @@
 
 import { describe, expect, it } from "vitest";
 import { FakeSession } from "../testing/fake-session.js";
-import { allGuides } from "../threads/context/knowledge.js";
+import { type Guide, readGuides } from "../threads/context/guides.js";
 import { buildPermissionGate } from "./permission-gate.js";
 import { spiGuideTool } from "./spi-guide.js";
 import { SPI_RESULT_BYTE_BUDGET } from "./spi-reads.js";
 
-async function call(args: object) {
-  const { tool } = spiGuideTool();
+const { guides } = readGuides();
+
+async function call(args: object, offered?: readonly Guide[]) {
+  const { tool } = spiGuideTool(offered && { guides: offered });
   const session = new FakeSession({
     tools: [tool],
     availableTools: [`custom:${tool.name}`],
@@ -21,17 +23,17 @@ async function call(args: object) {
 }
 
 describe("spi_guide", () => {
-  it.each(allGuides().map((guide) => [guide.id, guide] as const))(
+  it.each(guides.map((guide) => [guide.id, guide] as const))(
     "answers %s with its steps and what they were checked against, inside the result budget",
     async (id, guide) => {
       const { output, answer } = await call({ id });
       expect(answer).toEqual({
         guide: id,
         title: guide.title,
+        from: "SPI Code",
         checked: guide.checked,
         steps: guide.steps,
       });
-      expect(guide.checked).not.toBe("");
       expect(Buffer.byteLength(output)).toBeLessThanOrEqual(SPI_RESULT_BYTE_BUDGET);
     },
   );
@@ -39,7 +41,7 @@ describe("spi_guide", () => {
   it("answers an id it does not know with the ids it has, and finds one by any case", async () => {
     const { answer } = await call({ id: "ports" });
     expect(answer).toMatchObject({ found: false, reason: "No guide ports." });
-    expect(answer.guides).toEqual(allGuides().map(({ id, when }) => ({ id, when })));
+    expect(answer.guides).toEqual(guides.map(({ id, when }) => ({ id, when })));
     expect((await call({ id: " Cascade " })).answer.guide).toBe("cascade");
   });
 
@@ -52,9 +54,19 @@ describe("spi_guide", () => {
     await expect(call({ id: "cascade", service: "legal" })).rejects.toThrow("arguments refused");
   });
 
-  it("gives every guide its own id and a scope kind to appear in", () => {
-    const ids = allGuides().map(({ id }) => id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const guide of allGuides()) expect(guide.kinds.length).toBeGreaterThan(0);
+  it("answers the operator's guide as theirs, and claims no check it does not state", async () => {
+    const own: Guide = {
+      id: "oncall",
+      title: "On call",
+      when: "a lane is red",
+      steps: "Page nobody.",
+      from: "the operator",
+    };
+    expect((await call({ id: "oncall" }, [own])).answer).toEqual({
+      guide: "oncall",
+      title: "On call",
+      from: "the operator",
+      steps: "Page nobody.",
+    });
   });
 });

@@ -14,7 +14,8 @@ import {
   START_BRANCH,
   type ToolTier,
 } from "../../tools/tool-names.js";
-import { guidesFor, programRules, SPI_GUIDE } from "./knowledge.js";
+import type { Guides } from "./guides.js";
+import { programRules, SPI_GUIDE } from "./knowledge.js";
 
 export interface OfferedTool {
   readonly name: string;
@@ -51,6 +52,27 @@ function remotes(scope: Scope, fleet: readonly Scope[]): string {
   return `Repository: one clone with origin ${scope.origin.repo} on GitHub${upstream}.`;
 }
 
+const SKIPPED_SHOWN = 10;
+
+function guideLines({ guides, skipped }: Guides): string[] {
+  const named = skipped
+    .slice(0, SKIPPED_SHOWN)
+    .map(({ file, reason }) => `${JSON.stringify(file)} (${reason})`);
+  const more = skipped.length - named.length;
+  return [
+    [
+      `Guides hold the steps for work that recurs. Read one with ${SPI_GUIDE} before you act or advise on its subject, and say what it was checked against.`,
+      ...guides.map(({ id, title, when }) => `- ${id} (${title}): when ${when}.`),
+    ].join("\n"),
+    ...(named.length
+      ? [
+          `SPI Code skipped these in the operator's guides folder: ${named.join("; ")}${more > 0 ? `; and ${more} more` : ""}. A guide of its own with the same name is used instead. Tell the operator when a skipped guide bears on what they ask.`,
+        ]
+      : []),
+    '"My stack" is the operator\'s current kube context, not the shared backing environment the sweep reads. Read it with spi status --json. When an answer comes from the sweep instead, say so.',
+  ];
+}
+
 /**
  * CP-06: the rib's Watch Officer prompt, ported for threads. The fleet and the offered tools are
  * arguments, so the tool and authority lines match what this thread can actually do.
@@ -59,6 +81,7 @@ export function scopeInstructions(
   scope: Scope,
   fleet: readonly Scope[],
   tools: readonly OfferedTool[],
+  guides: Guides,
   landsIn?: ThreadDefinition["landsIn"],
 ): string {
   const branch = branchOf(landsIn);
@@ -68,7 +91,6 @@ export function scopeInstructions(
   const template = fleet.find((entry) => entry.kind === "template");
   const stack = fleet.find((entry) => entry.kind === "environment");
   const rules = programRules(scope.kind);
-  const guides = tools.some(({ name }) => name === SPI_GUIDE) ? guidesFor(scope.kind) : [];
   const changes = tools.filter(
     ({ name, tier }) => name !== OPEN_REQUEST && (tier === "Change" || tier === "Consequential"),
   );
@@ -123,14 +145,7 @@ export function scopeInstructions(
     ["Program rules, learned running this program:", ...rules.map((rule) => `- ${rule}`)].join(
       "\n",
     ),
-    ...(guides.length
-      ? [
-          [
-            `Guides hold the steps for work that recurs. Read one with ${SPI_GUIDE} before advising on its subject, and say what it was checked against.`,
-            ...guides.map(({ id, when }) => `- ${id}: when ${when}.`),
-          ].join("\n"),
-        ]
-      : []),
+    ...(offers(SPI_GUIDE) ? guideLines(guides) : []),
     `Authority: ${authority} ${programOperations} Shell access is unavailable.`,
     ...(offers(SPI)
       ? [

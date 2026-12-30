@@ -8,6 +8,7 @@ import type {
   TurnRequest,
 } from "@spi-code/threads";
 import type { Scope } from "../../scopes/registry.js";
+import { type Guides, readGuides } from "./guides.js";
 import { type OfferedTool, scopeInstructions } from "./instructions.js";
 
 export interface ThreadContextOptions {
@@ -16,6 +17,8 @@ export interface ThreadContextOptions {
     | readonly OfferedTool[]
     | ((thread: TurnRequest["thread"]) => readonly OfferedTool[]);
   readonly redactor: Pick<ToolOutputRedactor, "text">;
+  /** Read at the start of each turn, so a changed file needs no restart. */
+  readonly guides?: () => Guides;
   /** Why this turn has no copy of its repository. */
   readonly notCopied?: (turnId: string) => string | undefined;
 }
@@ -30,8 +33,27 @@ export const chipAttachments = (
     content: redactor.text(content),
   }));
 
+/** The operator's own words as Copilot may read them; the app's guides hold nothing to redact. */
+const listed = (
+  { guides, skipped }: Guides,
+  redactor: ThreadContextOptions["redactor"],
+): Guides => ({
+  guides: guides.map((guide) =>
+    guide.from === "the operator"
+      ? { ...guide, title: redactor.text(guide.title), when: redactor.text(guide.when) }
+      : guide,
+  ),
+  skipped: skipped.map(({ file, reason }) => ({ file: redactor.text(file), reason })),
+});
+
 /** The engine's context seam: scope instructions, and the chips the message snapshotted when sent. */
-export function threadContext({ scopes, tools, redactor, notCopied }: ThreadContextOptions) {
+export function threadContext({
+  scopes,
+  tools,
+  redactor,
+  guides = readGuides,
+  notCopied,
+}: ThreadContextOptions) {
   return {
     prepare({
       thread,
@@ -48,6 +70,7 @@ export function threadContext({ scopes, tools, redactor, notCopied }: ThreadCont
             scope,
             scopes.list(),
             typeof tools === "function" ? tools(thread) : tools,
+            listed(guides(), redactor),
             thread.landsIn,
           ),
           ...(failure
