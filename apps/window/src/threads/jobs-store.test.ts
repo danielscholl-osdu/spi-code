@@ -25,11 +25,21 @@ const stopped: JobSummary = {
 
 function host() {
   const posted: Message[] = [];
-  const timers: { run(): void; ms: number }[] = [];
+  const timers = new Map<number, { run(): void; ms: number }>();
+  let next = 0;
   const store = createJobsStore((message) => posted.push(message), {
-    setTimeout: ((run: () => void, ms: number) => timers.push({ run, ms })) as never,
-    clearTimeout: (() => {}) as never,
+    setTimeout: ((run: () => void, ms: number) => {
+      timers.set(++next, { run, ms });
+      return next;
+    }) as never,
+    clearTimeout: ((id: number) => timers.delete(id)) as never,
   });
+  const tick = () => {
+    const due = [...timers.values()];
+    timers.clear();
+    for (const { run } of due) run();
+  };
+  const reads = () => posted.filter(({ type }) => type === "thread.jobs").length;
   const reply = (type: string, payload: unknown, request = posted.at(-1)) =>
     store.getState().receive(
       hostMessage({
@@ -42,23 +52,54 @@ function host() {
     );
   const list = (jobs: JobSummary[], request?: Message) =>
     reply("thread.jobs.result", { threadId: "t1", jobs }, request);
-  return { store, posted, timers, reply, list };
+  const fail = () =>
+    reply("error", { code: "host_failed", message: "The ledger could not be read." });
+  return { store, posted, timers, tick, reads, reply, list, fail };
 }
 
-it("reads again every two seconds while a job runs, and stops once none does", () => {
-  const { store, posted, timers, list } = host();
+it("reads a followed thread at once and every two seconds, one read at a time, whatever the last read returned", () => {
+  const { store, timers, tick, reads, list, fail } = host();
   store.getState().read("t1");
+  fail();
+  expect(timers.size).toBe(0);
+  store.getState().follow("t1", true);
+  expect(reads()).toBe(2);
+  expect([...timers.values()].map(({ ms }) => ms)).toEqual([POLL_MS]);
+  tick();
+  expect(reads()).toBe(2);
+  fail();
+  expect(timers.size).toBe(1);
+  tick();
+  expect(reads()).toBe(3);
+  list([]);
+  tick();
+  expect(reads()).toBe(4);
   list([running]);
-  expect(timers.map(({ ms }) => ms)).toEqual([POLL_MS]);
-  timers[0]?.run();
-  list([stopped]);
-  expect(posted.map(({ type }) => type)).toEqual(["thread.jobs", "thread.jobs"]);
-  expect(timers).toHaveLength(1);
-  expect(store.getState().lists.t1).toEqual([stopped]);
+  store.getState().follow("t1", true);
+  expect(reads()).toBe(4);
+  expect(timers.size).toBe(1);
+  store.getState().follow("t1", false);
+  expect(timers.size).toBe(0);
+  store.getState().read("t1");
+  fail();
+  expect(timers.size).toBe(0);
+});
+
+it("keeps reading while a Stop is pending after following stops, until the page closes", () => {
+  const { store, timers, tick, reads, list } = host();
+  store.getState().follow("t1", true);
+  list([running]);
+  store.getState().stop("t1", "j1");
+  store.getState().follow("t1", false);
+  expect(timers.size).toBe(1);
+  tick();
+  expect(reads()).toBe(2);
+  store.getState().leave("t1");
+  expect(timers.size).toBe(0);
 });
 
 it("sends Stop once, and says Stopping until a list read after the host answered", () => {
-  const { store, posted, timers, reply, list } = host();
+  const { store, posted, tick, reply, list } = host();
   const key = jobKey("t1", "j1");
   store.getState().read("t1");
   list([running]);
@@ -66,7 +107,7 @@ it("sends Stop once, and says Stopping until a list read after the host answered
   store.getState().stop("t1", "j1");
   expect(posted.filter(({ type }) => type === "thread.job.stop")).toHaveLength(1);
   const stop = posted.at(-1);
-  timers[0]?.run();
+  tick();
   const before = posted.at(-1);
   reply("thread.job.stopped", { threadId: "t1", jobId: "j1", stopped: true }, stop);
   list([running], before);
@@ -144,59 +185,20 @@ it("goes back to Running when the host answered a Stop and still lists the job r
 });
 
 it("reads again when the list read after a Stop fails, so the row does not stay on Stopping", () => {
-  const { store, posted, timers, reply, list } = host();
+  const { store, posted, timers, tick, reply, list, fail } = host();
   const key = jobKey("t1", "j1");
   store.getState().read("t1");
   list([running]);
   store.getState().stop("t1", "j1");
   reply("thread.job.stopped", { threadId: "t1", jobId: "j1", stopped: true });
-  const polls = timers.length;
-  reply("error", { code: "host_failed", message: "The ledger could not be read." });
+  fail();
   expect(store.getState().stopping[key]).toBe(true);
-  expect(timers).toHaveLength(polls + 1);
-  timers.at(-1)?.run();
+  expect(timers.size).toBe(1);
+  tick();
   expect(posted.at(-1)?.type).toBe("thread.jobs");
   list([stopped]);
   expect(store.getState().stopping[key]).toBeUndefined();
   expect(store.getState().lists.t1).toEqual([stopped]);
-});
-
-it("tries a failed read again while the thread is followed, one timer at a time, and not once it is not", () => {
-  const posted: Message[] = [];
-  const timers = new Map<number, () => void>();
-  let next = 0;
-  const store = createJobsStore((message) => posted.push(message), {
-    setTimeout: ((run: () => void) => {
-      timers.set(++next, run);
-      return next;
-    }) as never,
-    clearTimeout: ((id: number) => timers.delete(id)) as never,
-  });
-  const fail = () =>
-    store.getState().receive(
-      hostMessage({
-        version: PROTOCOL_VERSION,
-        id: posted.at(-1)?.id,
-        kind: "response",
-        type: "error",
-        payload: { code: "host_failed", message: "The ledger could not be read." },
-      }),
-    );
-  store.getState().read("t1");
-  fail();
-  expect(timers.size).toBe(0);
-  store.getState().follow("t1", true);
-  store.getState().read("t1");
-  fail();
-  expect(timers.size).toBe(1);
-  store.getState().read("t1");
-  expect(timers.size).toBe(0);
-  fail();
-  expect(timers.size).toBe(1);
-  [...timers.values()][0]?.();
-  expect(posted.filter(({ type }) => type === "thread.jobs")).toHaveLength(4);
-  fail();
-  expect(timers.size).toBe(1);
-  store.getState().follow("t1", false);
+  tick();
   expect(timers.size).toBe(0);
 });

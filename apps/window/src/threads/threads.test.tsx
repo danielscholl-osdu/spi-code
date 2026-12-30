@@ -2078,6 +2078,82 @@ it("reads the jobs again after a failed read while the thread waits on a job, an
   }
 });
 
+it("draws a running job when the turn-end read failed and the thread's summary says it waits on a job after", async () => {
+  const threadId = "late-waiting-jobs";
+  const thread = { scope: "partition", landsIn: { target: "asking" } } as const;
+  host.addThread(threadId, thread, "Working");
+  host.silent.add("threads.list");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      host.relist();
+      window.location.hash = `#thread/${threadId}`;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    const reads = () =>
+      host
+        .sent("thread.jobs")
+        .filter(({ payload }) => "threadId" in payload && payload.threadId === threadId);
+    for (let previous = -1; previous !== reads().length; ) {
+      previous = reads().length;
+      await act(async () =>
+        host.reply("thread.jobs", "thread.jobs.result", { threadId, jobs: [] }),
+      );
+    }
+    const at = (time: number, sequence: number) => ({ threadId, at: time, sequence });
+    await act(async () =>
+      host.events(threadId, [
+        { ...at(100, 1), type: "thread.created", thread: { scope: "partition" } },
+        { ...at(100, 2), type: "message.sent", messageId: "m1", message: { prompt: "Reconcile" } },
+        { ...at(100, 3), type: "turn.started", turnId: "u1", messageId: "m1" },
+      ]),
+    );
+    await act(async () => host.reply("thread.jobs", "thread.jobs.result", { threadId, jobs: [] }));
+    const turnEnd = reads().length;
+    await act(async () =>
+      host.events(threadId, [
+        { ...at(200, 4), type: "turn.finished", turnId: "u1", outcome: "completed" },
+      ]),
+    );
+    expect(reads()).toHaveLength(turnEnd + 1);
+    await act(async () => host.fail(reads().at(-1)?.id ?? ""));
+    host.addThread(threadId, thread, "Waiting on a job", { jobRunning: true });
+    await act(async () => host.relist());
+    expect(
+      container.querySelector(`#app-sidebar [data-thread-row="${threadId}"]`)?.textContent,
+    ).toContain("Waiting on a job");
+    expect(reads()).toHaveLength(turnEnd + 2);
+    await act(async () =>
+      host.reply("thread.jobs", "thread.jobs.result", {
+        threadId,
+        jobs: [
+          {
+            threadId,
+            jobId: "j1",
+            argv: ["reconcile"],
+            startedAt: 150,
+            elapsedMs: 100,
+            state: "running",
+          },
+        ],
+      }),
+    );
+    expect(all(".job-row button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
+    await act(async () => vi.advanceTimersByTime(2000));
+    expect(reads()).toHaveLength(turnEnd + 3);
+
+    window.location.hash = "#today";
+    await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
+    await act(async () => host.fail(reads().at(-1)?.id ?? ""));
+    const closed = reads().length;
+    await act(async () => vi.advanceTimersByTime(10000));
+    expect(reads()).toHaveLength(closed);
+  } finally {
+    await act(async () => host.unavailable("Test completed"));
+    vi.useRealTimers();
+  }
+});
+
 it("keeps an early Stop across a reconnect that replays the held start", async () => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));

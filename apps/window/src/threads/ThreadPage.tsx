@@ -349,16 +349,18 @@ function Conversation({ id }: { id: string }) {
       (events ?? []).filter(({ type }) => type === "turn.finished" || type === "job.notice").length,
     [events],
   );
-  const live = working || status === "Waiting on a job";
-  useEffect(() => {
-    if (!live) return;
-    jobsStore.getState().follow(id, true);
-    return () => jobsStore.getState().follow(id, false);
-  }, [id, live]);
+  const live =
+    working ||
+    status === "Waiting on a job" ||
+    (listed?.some(({ state }) => state === "running") ?? false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a turn that ends may leave a job no call drew.
   useEffect(() => {
     jobsStore.getState().read(id);
   }, [id, working, ends]);
+  useEffect(() => {
+    jobsStore.getState().follow(id, live);
+  }, [id, live]);
+  useEffect(() => () => jobsStore.getState().leave(id), [id]);
   /** Without the host's word for the thread, a turn its journal left running is not known to run. */
   const shown = useMemo(
     () =>
