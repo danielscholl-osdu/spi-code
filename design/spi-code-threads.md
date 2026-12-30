@@ -152,11 +152,12 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 
 - In any thread, Copilot can use `spi --help` and `spi <command> --help` to learn how to call the installed CLI. The host passes the argument array directly to the CLI from the job's own folder, using the operator's Kubernetes and Azure sign-ins. An Asking thread still cannot edit repository files.
 - The host refuses `token`, `up`, `down`, `users` and `update`, plus `--source`, `--jar`, `--env-file`, `--show-secrets`, `--watch`/`-w`, `--install-completion` and arguments after `--`. For `spi test`, the service is the only positional argument the host allows because the CLI treats extra words as Maven arguments. The operator can turn on Supervised to approve each SPI call from that thread.
-- One job runs per thread. A quick command returns its result in the call. A longer command returns its job id and keeps running. `job_status` gives its state and elapsed time, along with its exit code and result when it ends. The result is JSON when the CLI returns JSON within the result limit, or a capped tail of stdout and stderr. The host redacts credentials in the result and in the full log it keeps for the operator.
+- One command runs per thread. A check wait changes nothing, so it runs beside the command and beside a wait on another pull request or head. A quick command returns its result in the call. A longer command returns its job id and keeps running. `job_status` gives its state and elapsed time, along with its exit code and result when it ends. The result is JSON when the CLI returns JSON within the result limit, or a capped tail of stdout and stderr. The host redacts credentials in the result and in the full log it keeps for the operator.
 - A turn can finish while a job runs. The thread says Waiting on a job between turns. A turn that needs an approval or answer keeps waiting for the operator.
 - When a job that returned an id ends, SPI Code starts a turn with its id, outcome and result. Results that arrive during a turn are kept for the next turn and go in together. An operator message already queued can take them in its turn. A result arriving while an approval or question waits leaves it pending. Quick commands already returned their results in the call.
-- Stop on the thread holds job notices until the operator next sends a message. These notices survive a restart. The job's own Stop ends the local process tree. Quitting cancels running jobs, and a restart cancels any jobs still recorded as running. Copilot is told on the next turn that their effects are unknown.
-- A running job keeps the thread open and makes Delete and Discard unavailable. On Quit, SPI Code names the running jobs and lets the operator keep the app open.
+- Stop on the thread holds job notices until the operator next sends a message. These notices survive a restart. The job's own Stop ends the local process tree. Quitting cancels running jobs, and a restart cancels any jobs still recorded as running. Copilot is told on the next turn that a command's effects are unknown and that a check wait changes nothing.
+- A running job keeps the thread open and makes Delete and Discard unavailable. On Quit, SPI Code names each running command and wait with its thread, says that only the commands are stopped with effects unknown, and lets the operator keep the app open.
+- A job records how it ended, and its outcome follows from that. A command exited with its code, could not start, was interrupted (it ended without an exit code and nobody stopped it), was stopped, was cancelled before it ran, or was cut off when SPI Code quit. Only exit code 0 is succeeded. A check wait's endings are under [Pull request checks](#pull-request-checks).
 - A call that started a job draws as the job's row in place of its step: "spi" and its arguments, its state, its time, Stop while it runs and Log. The state is what the host last listed; a row the host has not listed, or a window that lost the host, claims no state and offers no Stop. A job the host lists that no step shows draws at once, running or ended, at the end of the turn it started in: the turn was stopped before its job id came back, Fusion set its draft aside, or the step's result has not come back yet. When a step's result carries the job's id, the step's row takes its place, so a job draws once; until then a running `spi` step and the job's row can show together.
 - The thread's job list is read when its page opens, when a turn ends and when the host says a job ended. While the thread works, waits on a job, has a job listed as running or has a Stop pending, the list is also read at once and then every two seconds, whether the last read worked or failed, never two reads at a time. Those reads stop when none of that holds or the page closes.
 - Stop is sent once and the row reads Stopping until a list read after the host answered. Log opens the job's full log in place, Output and then Errors, a page at a time with More. An end of output read while the job runs may grow: both streams are read again when the log reopens and once the job ends.
@@ -164,7 +165,23 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 ## Pull request checks
 
 - `gh checks` reads the pull request's head commit and gives each check's name, state, conclusion and link. It gives the failed job and step names GitHub Actions supplies. An unfinished check run, commit status or workflow run on that head keeps a complete read pending. A complete read with no checks or statuses and no unfinished workflow runs says none. An incomplete read says unknown. For a run's log, use `read_run_log`.
-- `gh wait_checks` starts a job for that head. It ends when GitHub confirms no check run, commit status or workflow run on the head is unfinished. If the read says none, the job waits until at least one minute has passed since it started. A changed head or a ten-minute polling limit also ends the wait. Failed job and step names are read once, when the wait ends. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
+- `gh wait_checks` starts a job for that head. It ends when GitHub confirms no check run, commit status or workflow run on the head is unfinished. If the read says none, the job waits until at least one minute has passed since it started. A changed head, Stop or a ten-minute polling limit also ends the wait. Failed job and step names are read once, when the wait ends. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
+- A wait ends with what its checks proved:
+
+| The wait ended because | Ending | Outcome |
+|---|---|---|
+| A complete read of its head had nothing unfinished and a failed check | failed | failed |
+| A complete read of its head had nothing unfinished and every check passed or was skipped | passed | succeeded |
+| The head still had no checks after the first minute | no_checks | succeeded |
+| No complete read was made by the time limit | not_read | failed |
+| The time limit came with checks unfinished | timed_out | cancelled |
+| The operator stopped it | stopped | cancelled |
+| The pull request's head moved. The new head is recorded | head_moved | cancelled |
+| SPI Code quit or restarted | quit | cancelled |
+
+- A check is running until it completes. Success and neutral are passed, skipped is skipped, and every other conclusion is failed, one GitHub adds later included. A finished check without a conclusion makes the read incomplete.
+- An ended wait keeps the last complete read it made. A later read that failed or was cut short does not replace it, and neither does Stop or the time limit.
+- A wait recorded before waits kept an ending takes one from its stored result. When that result proves nothing, the wait has no ending and claims no verdict.
 
 ## The sandbox
 
@@ -255,7 +272,8 @@ One thing at a time asks for a decision: an approval or card, then the owner war
 
 The thread card says where the thread works, as a rail of stations from the code it reads to the request it opens. Its head is the scope, which opens the scope's page, with the thread it came from and those it continued in.
 
-- A fact shows only once it was read. The fork is "0 behind at the 09:27 sweep", never up to date. A request the app opened is "pending until the next sweep reads it", never green.
+- A fact shows only once it was read. The fork is "0 behind at the 09:27 sweep", never up to date. A GitHub request's state, base and checks are read from GitHub at its current head, not taken from the sweep. A GitLab request keeps the sweep's: one the app opened is "pending until the next sweep reads it", never green.
+- The GitHub read happens when the thread opens, when a turn or a wait ends and when the window gets focus, then about once a minute while a check is unfinished and the thread is open. A failed read keeps the last good one with its time. A new head drops the old head's checks, and an answer for a head already replaced is not drawn.
 - A ring and a word mark where Copilot is: Reading, Editing, Here, or Waiting for you.
 - The card docks beside the conversation when there is room, and floats over it otherwise. Open or closed is kept per thread.
 

@@ -42,8 +42,8 @@ export function spiJobOffers(jobs: SpiJobs, approval: SpiApproval): TurnToolOffe
           async ({ argv }) => {
             const { threadId, signal } = request;
             signal.throwIfAborted();
-            const running = jobs.busy(threadId);
-            if (running) throw new Error(`This thread already has a running job (${running}).`);
+            const running = jobs.runningCommand(threadId);
+            if (running) throw new Error(`This thread already has a running command (${running}).`);
             const { supervised, events } = approval(request);
             if (supervised) {
               const approved = await events?.requestApproval({

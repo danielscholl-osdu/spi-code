@@ -5284,6 +5284,68 @@ it("reads the operator's guides from the data folder at the start of each turn",
   }
 });
 
+it("reads the checks of a thread's own GitHub request, and of no other", async () => {
+  const { runtime } = recordedRuntime();
+  const head = "a".repeat(40);
+  const exec = new RecordingExec(
+    async (_cmd, argv) => ({
+      stdout: JSON.stringify(
+        argv.at(-1)?.includes("/pulls/")
+          ? { head: { sha: head }, state: "open", draft: true, base: { ref: "main" } }
+          : { sha: head, total_count: 0, check_runs: [], statuses: [], workflow_runs: [] },
+      ),
+      stderr: "",
+      exit: 0,
+    }),
+    () => {},
+  );
+  const host = openThreadHost({ ...dependencies(runtime), exec, forgeCwd: root });
+  const land = (forge: "github" | "gitlab", repository: string) => {
+    const id = host.engine.create({ scope: "partition" });
+    const landsIn = {
+      target: "request" as const,
+      forge,
+      repository,
+      requestNumber: 88,
+      branch: "fix",
+      sourceBranch: "fix",
+      baseRef: "main",
+      worktree: root,
+      head,
+    };
+    host.engine.land(id, landsIn);
+    return id;
+  };
+  try {
+    const asking = host.engine.create({ scope: "partition" });
+    await expect(host.requestChecks(asking)).resolves.toEqual({
+      threadId: asking,
+      request: null,
+      read: null,
+    });
+    const gitlab = land("gitlab", "osdu/platform/system/partition");
+    await expect(host.requestChecks(gitlab)).resolves.toEqual({
+      threadId: gitlab,
+      request: { forge: "gitlab", repository: "osdu/platform/system/partition", number: 88 },
+      read: null,
+    });
+    const github = land("github", "Azure/osdu-spi-partition");
+    await expect(host.requestChecks(github)).resolves.toEqual({
+      threadId: github,
+      request: {
+        forge: "github",
+        repository: "Azure/osdu-spi-partition",
+        number: 88,
+        state: "draft",
+        base: "main",
+      },
+      read: { state: "read", at: expect.any(Number), head, settled: true, rows: [] },
+    });
+  } finally {
+    await host.stop();
+  }
+});
+
 it("tells Copilot which jobs were cancelled by restart on the next completed turn", async () => {
   const {
     runtime,
@@ -5367,12 +5429,27 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
     await expect(port.response(port.dispatch("threads.list", {}))).resolves.toMatchObject({
       payload: {
         threads: [
-          expect.objectContaining({ id: threadId, status: "Waiting on a job", jobRunning: true }),
+          expect.objectContaining({
+            id: threadId,
+            status: "Waiting on a job",
+            jobRunning: true,
+            work: [{ jobId: expect.any(String), kind: "command", label: "spi status --json" }],
+          }),
         ],
       },
     });
     await expect(port.response(port.dispatch("threads.active-count", {}))).resolves.toMatchObject({
-      payload: { count: 0, jobs: [{ jobId: expect.any(String), argv: ["status", "--json"] }] },
+      payload: {
+        count: 0,
+        jobs: [
+          {
+            jobId: expect.any(String),
+            kind: "command",
+            label: "spi status --json",
+            thread: "Untitled thread",
+          },
+        ],
+      },
     });
     await expect(
       port.response(port.dispatch("thread.delete", { threadId })),

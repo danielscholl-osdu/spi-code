@@ -1,13 +1,28 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { PROTOCOL_VERSION } from "@spi-code/contracts";
+import { PROTOCOL_VERSION, type RequestChecks } from "@spi-code/contracts";
 import type { HostRoutes } from "../process/port.js";
 import type { SpiJobs } from "./spi-jobs.js";
 
+export function requestCheckRoutes(read: (threadId: string) => Promise<RequestChecks>): HostRoutes {
+  return {
+    "thread.request.checks": async (request, send) => {
+      if (request.type !== "thread.request.checks") return;
+      send({
+        version: PROTOCOL_VERSION,
+        id: request.id,
+        kind: "response",
+        type: "thread.request.checks.result",
+        payload: await read(request.payload.threadId),
+      });
+    },
+  };
+}
+
 export function jobRoutes(jobs: () => SpiJobs): HostRoutes {
   return {
-    "thread.jobs": (request, send) => {
+    "thread.jobs": async (request, send) => {
       if (request.type !== "thread.jobs") return;
       const { threadId } = request.payload;
       send({
@@ -15,7 +30,7 @@ export function jobRoutes(jobs: () => SpiJobs): HostRoutes {
         id: request.id,
         kind: "response",
         type: "thread.jobs.result",
-        payload: { threadId, jobs: jobs().ledger.list(threadId) },
+        payload: { threadId, jobs: await jobs().list(threadId) },
       });
     },
     "thread.job.stop": async (request, send) => {

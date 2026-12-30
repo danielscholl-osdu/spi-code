@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { setTimeout as delay } from "node:timers/promises";
+import { checkCounts, checkCountWords, type JobEnding } from "@spi-code/contracts";
 import type { TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import type { SpiJobs } from "../jobs/spi-jobs.js";
 import type { SpiExit } from "../jobs/spi-process.js";
-import type { CheckSnapshot, GitHubChecks, Pull } from "./gh-checks.js";
+import { type CheckSnapshot, type GitHubChecks, type Pull, verdictOf } from "./gh-checks.js";
 import { buildGatedTool } from "./registry.js";
 import type { TurnToolOffer } from "./spi-reads.js";
 import { GH } from "./tool-names.js";
@@ -17,9 +18,22 @@ const target = z
   .optional()
   .describe("A fleet pull request. Omit to use this thread's GitHub pull request.");
 
-function ownPull({ request, landsIn }: TurnRequest["thread"]): Pull | undefined {
+/** The request the thread opened, or the one it lands in. */
+export function ownRequest({ request, landsIn }: TurnRequest["thread"]) {
   const bound = request ?? (landsIn?.target === "request" ? landsIn : undefined);
-  if (bound?.forge === "github") return { repo: bound.repository, number: bound.requestNumber };
+  return bound && { forge: bound.forge, repository: bound.repository, number: bound.requestNumber };
+}
+
+function ownPull(thread: TurnRequest["thread"]): Pull | undefined {
+  const own = ownRequest(thread);
+  if (own?.forge === "github") return { repo: own.repository, number: own.number };
+}
+
+/** "PR #132's checks" for the thread's own request, "storage PR #88's checks" for another. */
+function waitLabel({ repo, number }: Pull, own: Pull | undefined): string {
+  const mine = own?.number === number && own.repo.toLowerCase() === repo.toLowerCase();
+  const service = repo.split("/")[1]?.replace(/^osdu-spi-/u, "");
+  return `${mine ? "" : `${service} `}PR #${number}'s checks`;
 }
 
 function fleetPull(pull: Pull | undefined, repositories: readonly string[]): Pull {
@@ -32,6 +46,11 @@ function fleetPull(pull: Pull | undefined, repositories: readonly string[]): Pul
 
 const timing = { limitMs: 10 * 60_000, pollMs: 10_000, emptyGraceMs: 60_000 };
 
+type WaitEnding = Exclude<
+  JobEnding,
+  "exited" | "could_not_start" | "interrupted" | "cancelled" | "quit"
+>;
+
 async function waitForChecks(
   github: GitHubChecks,
   pull: Pull,
@@ -42,41 +61,47 @@ async function waitForChecks(
   const started = performance.now();
   const deadline = AbortSignal.timeout(limitMs);
   const signal = AbortSignal.any([stop, deadline]);
+  /** The last complete read. A later poll that fails or is cut short does not replace it. */
   let last: CheckSnapshot | undefined;
-  const finish = async (
-    wait: "completed" | "head_moved" | "timed_out",
-    currentHead?: string,
-  ): Promise<SpiExit> => {
+  let unread = "GitHub did not answer in time.";
+  const finish = async (wait: WaitEnding, reason?: string, movedTo?: string): Promise<SpiExit> => {
     const result = last
-      ? await last.withFailedJobs(stop)
+      ? await last.withFailedJobs(stop).catch(() => last?.result)
       : { ...pull, head, state: "unknown", checks: [] };
     return {
-      exitCode: wait === "completed" ? 0 : null,
-      ...(wait === "head_moved" ? { reason: "The pull request head moved." } : {}),
-      ...(wait === "timed_out" ? { reason: "The check wait reached its time limit." } : {}),
+      exitCode: null,
+      ending: wait,
+      ...(reason ? { reason } : {}),
+      ...(last ? { checks: last.read } : {}),
+      ...(movedTo ? { movedTo } : {}),
       result: {
         kind: "json",
-        value: z.json().parse({ ...result, wait, ...(currentHead ? { currentHead } : {}) }),
+        value: z.json().parse({ ...result, wait, ...(movedTo ? { currentHead: movedTo } : {}) }),
       },
     };
   };
   try {
     for (;;) {
-      last = await github.snapshot(pull, head, signal);
+      const snapshot = await github.snapshot(pull, head, signal);
+      const { read } = snapshot;
+      if (read.state === "read") last = snapshot;
+      else unread = read.reason;
       const current = await github.head(pull, signal);
-      if (current && current !== head) return finish("head_moved", current);
-      const { state } = last.result;
-      if (
-        current === head &&
-        (state === "completed" || (state === "none" && performance.now() - started >= emptyGraceMs))
-      )
-        return finish("completed");
+      if (current && current !== head)
+        return finish("head_moved", "The pull request head moved.", current);
+      const verdict = current && verdictOf(read, current);
+      if (verdict === "passed") return finish(verdict);
+      if (verdict === "failed" && read.state === "read")
+        return finish(verdict, `The checks ended with ${checkCountWords(checkCounts(read.rows))}.`);
+      if (verdict === "no_checks" && performance.now() - started >= emptyGraceMs)
+        return finish(verdict, "The pull request head has no checks.");
       await delay(pollMs, undefined, { signal });
     }
-  } catch (error) {
-    stop.throwIfAborted();
-    if (deadline.aborted) return finish("timed_out");
-    throw error;
+  } catch {
+    if (stop.aborted) return finish("stopped", "The check wait was stopped.");
+    if (deadline.aborted && last)
+      return finish("timed_out", "The check wait reached its time limit.");
+    return finish("not_read", `The checks were not read. ${unread}`);
   }
 }
 
@@ -118,18 +143,9 @@ export function ghOffer(
         return job?.state === "ended" ? job : receipt;
       }
       const started = jobs.start(threadId, ["wait_checks", `${pull.repo}#${pull.number}`], {
-        key,
-        run: async (_argv, _directory, signal) => {
-          try {
-            return await waitForChecks(github, pull, head, signal, waitTiming);
-          } catch {
-            return {
-              exitCode: null,
-              reason: signal.aborted ? "The check wait was stopped." : "Could not read checks.",
-              result: { kind: "json", value: null },
-            };
-          }
-        },
+        target: { forge: "github", repository: pull.repo, number: pull.number, head },
+        label: waitLabel(pull, ownPull(thread(threadId))),
+        run: (_argv, _directory, signal) => waitForChecks(github, pull, head, signal, waitTiming),
       });
       waits.set(key, started);
       return started.catch((error: unknown) => {

@@ -6,7 +6,14 @@ import { constants, writeFileSync } from "node:fs";
 import { access, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import { type JobResult, JobResultSchema, type JobStream } from "@spi-code/contracts";
+import { stripVTControlCharacters } from "node:util";
+import {
+  type CheckRead,
+  type JobEnding,
+  type JobResult,
+  JobResultSchema,
+  type JobStream,
+} from "@spi-code/contracts";
 import { mergePaths, readPath, scrubEnvironment } from "../env/shell-environment.js";
 import { killTree } from "../exec/host-exec.js";
 import { liveText, profiles } from "../exec/live-redactor.js";
@@ -14,6 +21,7 @@ import { liveText, profiles } from "../exec/live-redactor.js";
 const JSON_LIMIT = 256 * 1024;
 const TAIL_LIMIT = 8 * 1024;
 const LOG_PAGE = 64 * 1024;
+const LINE_LIMIT = 200;
 
 export function spiEnvironment(env: NodeJS.ProcessEnv, capturedPath?: string): NodeJS.ProcessEnv {
   const platform = process.platform;
@@ -60,6 +68,26 @@ async function tail(path: string) {
   }
 }
 
+export function lastLineOf(text: string): string | undefined {
+  const line = stripVTControlCharacters(text)
+    .split(/[\r\n]+/u)
+    .filter((candidate) => candidate.trim())
+    .at(-1);
+  return line
+    ?.trim()
+    .slice(0, LINE_LIMIT)
+    .replace(/[\uD800-\uDBFF]$/, "");
+}
+
+/** The newest line a running command wrote to its redacted log; undefined before there is one. */
+export async function lastOutput(directory: string): Promise<string | undefined> {
+  try {
+    return lastLineOf((await tail(logFile(directory, "stdout"))).text);
+  } catch {
+    return undefined;
+  }
+}
+
 function jsonResult(stdout: string): JobResult | undefined {
   try {
     const value = profiles.journal.value(JSON.parse(stdout));
@@ -87,7 +115,7 @@ export async function readJobLog(directory: string, stream: JobStream, offset: n
   const file = await open(logFile(directory, stream), "r").catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error;
   });
-  if (!file) return { text: "", nextOffset: offset, eof: true };
+  if (!file) return { text: "", nextOffset: offset, eof: true, available: false };
   try {
     const bytes = Buffer.alloc(LOG_PAGE + 3);
     const { bytesRead } = await file.read(bytes, 0, bytes.length, offset);
@@ -108,8 +136,14 @@ export interface SpiExit {
   exitCode: number | null;
   reason?: string;
   result?: JobResult;
+  /** How it ended, when an exit code does not say. */
+  ending?: JobEnding;
+  /** A wait: the last complete read it made, and the head the request moved to. */
+  checks?: CheckRead;
+  movedTo?: string;
 }
 
+/** Rejects only when the process never ran. */
 export type RunSpi = (argv: string[], directory: string, signal: AbortSignal) => Promise<SpiExit>;
 
 export function spiRunner(
@@ -203,8 +237,12 @@ export async function runSpiProcess(
             reason ??= "Could not finish writing the spi log.";
           }
           const result = output && jsonResult(output.join(""));
+          const started = child.pid !== undefined;
+          // A process the host ended after a failed log write has no exit code of its own.
+          const code = started && !termination ? exitCode : null;
           resolve({
-            exitCode: signal.aborted || child.pid === undefined ? null : exitCode,
+            exitCode: code,
+            ...(code === null ? { ending: started ? "interrupted" : "could_not_start" } : {}),
             ...(reason === undefined ? {} : { reason }),
             ...(result === undefined ? {} : { result }),
           });

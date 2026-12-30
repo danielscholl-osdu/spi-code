@@ -5,6 +5,12 @@
     "pull": {
       "head": {
         "sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239"
+      },
+      "state": "closed",
+      "draft": false,
+      "merged": true,
+      "base": {
+        "ref": "main"
       }
     },
     "checks": {
@@ -187,25 +193,29 @@
           "conclusion": "success",
           "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
           "id": 52648463964,
-          "status": "completed"
+          "status": "completed",
+          "name": "Running Copilot Code Review"
         },
         {
           "conclusion": "success",
           "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
           "id": 52648450877,
-          "status": "completed"
+          "status": "completed",
+          "name": "PR Title"
         },
         {
           "conclusion": "success",
           "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
           "id": 52648451075,
-          "status": "completed"
+          "status": "completed",
+          "name": "CodeQL"
         },
         {
           "conclusion": "success",
           "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
           "id": 52648450918,
-          "status": "completed"
+          "status": "completed",
+          "name": "Validate"
         }
       ]
     },
@@ -222,6 +232,12 @@
     "pull": {
       "head": {
         "sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6"
+      },
+      "state": "open",
+      "draft": false,
+      "merged": false,
+      "base": {
+        "ref": "main"
       }
     },
     "checks": {
@@ -500,25 +516,29 @@
           "conclusion": "success",
           "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
           "id": 51116424031,
-          "status": "completed"
+          "status": "completed",
+          "name": "Running Copilot Code Review"
         },
         {
           "conclusion": "success",
           "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
           "id": 51116397460,
-          "status": "completed"
+          "status": "completed",
+          "name": "CodeQL Analysis"
         },
         {
           "conclusion": "skipped",
           "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
           "id": 51116397387,
-          "status": "completed"
+          "status": "completed",
+          "name": "Dependabot Validation"
         },
         {
           "conclusion": "failure",
           "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
           "id": 51116397367,
-          "status": "completed"
+          "status": "completed",
+          "name": "Validation"
         }
       ]
     },

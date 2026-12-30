@@ -7,7 +7,12 @@ import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Tool } from "@microsoft/copilot-sdk";
-import type { CardDecision, CardDecisionResult, RolloutPage } from "@spi-code/contracts";
+import type {
+  CardDecision,
+  CardDecisionResult,
+  RequestChecks,
+  RolloutPage,
+} from "@spi-code/contracts";
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import {
   accessModeOf,
@@ -39,7 +44,7 @@ import {
   type MergeSweepCoverage,
   releaseCoveredMergeLanes,
 } from "../sweep/template-dispatch.js";
-import { ghOffer } from "../tools/gh.js";
+import { ghOffer, ownRequest } from "../tools/gh.js";
 import { GitHubChecks } from "../tools/gh-checks.js";
 import type { LogRedactor } from "../tools/log-credentials.js";
 import { type OpenRequest, openRequestOffer } from "../tools/open-request.js";
@@ -231,8 +236,9 @@ export function openThreadHost(options: ThreadHostOptions) {
       spiGuideTool(spiRedactor, guides()),
     ];
     const rolloutPage = () => options.rolloutPage?.();
+    const checks = new GitHubChecks(cardExec, forgeCwd);
     const github = ghOffer(
-      new GitHubChecks(cardExec, forgeCwd),
+      checks,
       jobs,
       () => scopes.githubRepos(),
       (id) => engine.read(id).thread,
@@ -370,7 +376,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           const runtime = await getAdapter();
           const interrupted = jobs.ledger.restartNotices(input.threadId);
           const instructions = interrupted.length
-            ? `${input.context.instructions}\n\nSPI Code cancelled these jobs when it quit or restarted: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
+            ? `${input.context.instructions}\n\nSPI Code cancelled these jobs when it quit or restarted: ${interrupted.join(", ")}. A command's effects are unknown; a check wait changes nothing. Use job_status to read them.`
             : input.context.instructions;
           jobApprovals.set(input.turnId, events);
           publicationApprovals.set(input.turnId, events.requestApproval);
@@ -608,6 +614,14 @@ export function openThreadHost(options: ThreadHostOptions) {
     let stopping: Promise<void> | undefined;
     return {
       jobs,
+      /** The thread's own request as its forge has it now. GitLab is not read. */
+      requestChecks: async (threadId: string): Promise<RequestChecks> => {
+        const own = ownRequest(engine.read(threadId).thread);
+        if (own?.forge !== "github") return { threadId, request: own ?? null, read: null };
+        const pull = { repo: own.repository, number: own.number };
+        const { read, ...facts } = await checks.request(pull, cardAbort.signal);
+        return { threadId, request: { ...own, ...facts }, read };
+      },
       reopen: async (id: string) => {
         (await adapter)?.reopen(id);
       },

@@ -10,9 +10,13 @@ import {
 } from "@spi-code/contracts";
 import { liveText } from "../exec/live-redactor.js";
 import { createRunStore } from "../store/store.js";
+import { legacyWait } from "./endings.js";
 
-type Started = Pick<JobStatus, "threadId" | "jobId" | "argv" | "startedAt">;
-type End = Pick<JobEnded, "endedAt" | "outcome" | "exitCode" | "reason" | "result">;
+type Started = Pick<
+  JobStatus,
+  "threadId" | "jobId" | "argv" | "startedAt" | "kind" | "wait" | "label"
+>;
+type End = Omit<JobEnded, keyof Started | "state" | "elapsedMs" | "queuedAt">;
 type JobRow = { id: string; created_at: string; started: string; ended: string | null };
 
 const jobRows = `
@@ -32,12 +36,14 @@ function status({ id, created_at, started, ended }: JobRow): JobStatus {
       elapsedMs: Math.max(0, Date.now() - startedAt),
     });
   const end: End = JSON.parse(ended);
-  return JobStatusSchema.parse({
-    ...base,
-    ...end,
-    state: "ended",
-    elapsedMs: Math.max(0, end.endedAt - startedAt),
-  });
+  return legacyWait(
+    JobStatusSchema.parse({
+      ...base,
+      ...end,
+      state: "ended",
+      elapsedMs: Math.max(0, end.endedAt - startedAt),
+    }),
+  );
 }
 
 export class JobLedger {
@@ -61,12 +67,12 @@ export class JobLedger {
        WHERE r.kind = 'spi' AND ${owner} AND n.run_id IS NULL ORDER BY r.created_at, r.rowid`);
   }
 
-  start({ jobId, threadId, argv, startedAt }: Started) {
+  start({ jobId, threadId, argv, startedAt, kind, wait, label }: Started) {
     this.store.create(
       { id: jobId, kind: "spi", createdAt: new Date(startedAt).toISOString() },
       {
         kind: "started",
-        data: { threadId, argv: argv.map(liveText) },
+        data: { threadId, argv: argv.map(liveText), kind, wait, label },
       },
     );
   }
@@ -93,6 +99,7 @@ export class JobLedger {
           exitCode: null,
           reason: "SPI Code restarted while the job was running.",
           result: null,
+          ending: "quit",
         },
         true,
       );

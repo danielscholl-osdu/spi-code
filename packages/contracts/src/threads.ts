@@ -122,6 +122,15 @@ export const ThreadAgentSchema = z.strictObject({
   endedAt: sequence.optional(),
 });
 export type ThreadAgent = z.infer<typeof ThreadAgentSchema>;
+/** A running job as a row or the quit dialog names it. */
+export const RunningWorkSchema = z.strictObject({
+  jobId: id,
+  kind: z.enum(["command", "wait"]),
+  label: id,
+  /** The head a wait waits on. */
+  head: sha.optional(),
+});
+export type RunningWork = z.infer<typeof RunningWorkSchema>;
 const cancellation = interruption.or(z.enum(["operator", "turn-ended", "refused-tool"]));
 const unknown = z.literal("not known");
 const summaryFields = {
@@ -147,6 +156,8 @@ const currentSummary = z.strictObject({
   lastOutcome: outcome.optional(),
   unread: z.boolean(),
   jobRunning: z.literal(true).optional(),
+  /** What runs, for a row whose thread is not open; absent when nothing does. */
+  work: z.array(RunningWorkSchema).optional(),
   /** The code was not copied, so its answers come from the sweep alone. */
   codeNotCopied: z.literal(true).optional(),
   /** How many of its agents run. */
@@ -459,7 +470,8 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
     "response",
     z.strictObject({
       count: z.int().nonnegative(),
-      jobs: z.array(z.strictObject({ jobId: id, argv: z.array(z.string()) })).optional(),
+      /** Each running job, with its thread's title. */
+      jobs: z.array(RunningWorkSchema.extend({ thread: id })).optional(),
     }),
   ),
   envelope(

@@ -53,6 +53,22 @@ import { focusSweep, wakeSweep } from "./wake.js";
 import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
 import { showDestination, showsRollout } from "./window-navigation.js";
 
+type RunningJobs = NonNullable<Awaited<ReturnType<ReturnType<typeof trayChannel>["runningJobs"]>>>;
+
+/** Names what quitting cuts off, by thread. Only a command is stopped; a wait changes nothing. */
+function quitDetail(jobs: RunningJobs): string {
+  const lines = (kind: "command" | "wait", heading: string) => {
+    const named = jobs.filter((job) => job.kind === kind);
+    return named.length
+      ? [[heading, ...named.map(({ label, thread }) => `${label} in ${thread}`)].join("\n")]
+      : [];
+  };
+  return [
+    ...lines("command", "Quitting stops these commands, with effects unknown:"),
+    ...lines("wait", "These waits end. The checks keep running on GitHub:"),
+  ].join("\n\n");
+}
+
 export function createDesktop({
   smoke,
   proof,
@@ -305,8 +321,8 @@ export function createDesktop({
         if (!jobs?.length) return true;
         const { response } = await dialog.showMessageBox({
           type: "warning",
-          message: "SPI jobs are still running",
-          detail: `Quitting stops these jobs:\n${jobs.map(({ jobId, argv }) => `spi ${argv.join(" ")} (${jobId})`).join("\n")}`,
+          message: "Quit SPI Code?",
+          detail: quitDetail(jobs),
           buttons: ["Keep Open", "Quit"],
           defaultId: 0,
           cancelId: 0,

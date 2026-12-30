@@ -5,20 +5,45 @@ import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { JobEnded, JobStream } from "@spi-code/contracts";
+import type {
+  JobEnded,
+  JobEnding,
+  JobStatus,
+  JobStream,
+  JobSummary,
+  RunningWork,
+} from "@spi-code/contracts";
 import { liveText } from "../exec/live-redactor.js";
+import { outcomeOf } from "./endings.js";
 import { JobLedger } from "./ledger.js";
-import { type RunSpi, readJobLog, spiResult } from "./spi-process.js";
+import {
+  lastLineOf,
+  lastOutput,
+  type RunSpi,
+  readJobLog,
+  type SpiExit,
+  spiResult,
+} from "./spi-process.js";
 
 const INLINE_MS = 1500;
 const APP_QUIT = Symbol("SPI Code quit");
 type Ended = (job: JobEnded) => void;
 
+/** A wait changes nothing, so it runs beside the thread's one command. */
+export interface Wait {
+  target: NonNullable<JobStatus["wait"]>;
+  label: string;
+  run: RunSpi;
+}
+
+const keyOf = ({ repository, number, head }: Wait["target"]) =>
+  `${repository.toLowerCase()}#${number}@${head}`;
+
 export class SpiJobs {
   readonly ledger: JobLedger;
   private readonly active = new Map<
     string,
-    { jobId: string; stop: AbortController; done: Promise<JobEnded>; key?: string }
+    { threadId: string; stop: AbortController; done: Promise<JobEnded>; wait?: string }
   >();
   private readonly listeners = new Set<Ended>();
   private closing = false;
@@ -39,41 +64,64 @@ export class SpiJobs {
     return () => this.listeners.delete(listener);
   }
 
+  /** Any running job of the thread, a wait included. */
   busy(threadId: string): string | undefined {
-    return this.active.get(threadId)?.jobId;
+    return this.find(threadId, () => true);
   }
 
-  runningJobs() {
-    return [...this.active].flatMap(([threadId, { jobId }]) => {
+  runningCommand(threadId: string): string | undefined {
+    return this.find(threadId, (wait) => wait === undefined);
+  }
+
+  /** What runs now, by thread, as the thread list and the quit dialog name it. */
+  runningWork(): Map<string, RunningWork[]> {
+    const work = new Map<string, RunningWork[]>();
+    for (const [jobId, { threadId }] of this.active) {
       const job = this.ledger.get(threadId, jobId);
-      return job?.state === "running" ? [{ jobId, argv: job.argv }] : [];
-    });
+      if (job?.state !== "running") continue;
+      const { kind = "command", label = ["spi", ...job.argv].join(" "), wait } = job;
+      const entry = { jobId, kind, label, ...(wait ? { head: wait.head } : {}) };
+      work.set(threadId, [...(work.get(threadId) ?? []), entry]);
+    }
+    return work;
   }
 
-  async start(threadId: string, argv: string[], detached?: { key: string; run: RunSpi }) {
+  /** The thread's jobs, each running command with the newest line it wrote. */
+  list(threadId: string): Promise<JobSummary[]> {
+    return Promise.all(
+      this.ledger.list(threadId).map(async (job) => {
+        if (job.state !== "running" || job.kind === "wait") return job;
+        const lastLine = await lastOutput(join(this.root, job.jobId));
+        return lastLine ? { ...job, lastLine } : job;
+      }),
+    );
+  }
+
+  async start(threadId: string, argv: string[], wait?: Wait) {
     if (this.closing) throw new Error("The thread host is shutting down.");
-    const running = this.active.get(threadId);
-    if (running) {
-      if (detached && running.key === detached.key)
-        return { jobId: running.jobId, state: "running" as const };
-      throw new Error(`This thread already has a running job (${running.jobId}).`);
-    }
+    const key = wait && keyOf(wait.target);
+    const running = this.find(threadId, (other) => other === key);
+    if (running && wait) return { jobId: running, state: "running" as const };
+    if (running) throw new Error(`This thread already has a running command (${running}).`);
     const jobId = randomUUID();
-    this.ledger.start({ threadId, jobId, startedAt: Date.now(), argv });
-    const stop = new AbortController();
-    let background = detached !== undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const done = this.execute(
+    const words = wait?.label ?? ["spi", ...argv.map(liveText)].join(" ");
+    this.ledger.start({
       threadId,
       jobId,
+      startedAt: Date.now(),
       argv,
-      stop.signal,
-      detached?.run ?? this.run,
-    ).finally(() => {
-      this.active.delete(threadId);
+      kind: wait ? "wait" : "command",
+      wait: wait?.target,
+      label: liveText(words.replace(/\s+/gu, " ").trim()),
+    });
+    const stop = new AbortController();
+    let background = wait !== undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = this.execute(threadId, jobId, argv, stop.signal, wait).finally(() => {
+      this.active.delete(jobId);
       clearTimeout(timer);
     });
-    this.active.set(threadId, { jobId, stop, done, ...(detached ? { key: detached.key } : {}) });
+    this.active.set(jobId, { threadId, stop, done, ...(key ? { wait: key } : {}) });
     this.runningChanged();
     const inline = done.then(
       (job) => {
@@ -95,7 +143,7 @@ export class SpiJobs {
         throw error;
       },
     );
-    if (detached) {
+    if (wait) {
       void inline.catch(() => {});
       return { jobId, state: "running" as const };
     }
@@ -111,8 +159,8 @@ export class SpiJobs {
   }
 
   async stop(threadId: string, jobId: string): Promise<boolean> {
-    const active = this.active.get(threadId);
-    if (active?.jobId !== jobId) return false;
+    const active = this.active.get(jobId);
+    if (active?.threadId !== threadId) return false;
     active.stop.abort();
     await active.done;
     return true;
@@ -132,6 +180,11 @@ export class SpiJobs {
     return readJobLog(join(this.root, jobId), stream, offset);
   }
 
+  private find(threadId: string, matches: (wait?: string) => boolean): string | undefined {
+    for (const [jobId, job] of this.active)
+      if (job.threadId === threadId && matches(job.wait)) return jobId;
+  }
+
   private runningChanged() {
     try {
       this.onRunningChanged?.();
@@ -145,33 +198,49 @@ export class SpiJobs {
     jobId: string,
     argv: string[],
     signal: AbortSignal,
-    run: RunSpi,
+    wait: Wait | undefined,
   ): Promise<JobEnded> {
     const directory = join(this.root, jobId);
-    let exitCode: number | null = null;
+    let exited: SpiExit | undefined;
     let reason: string | undefined;
     let result: JobEnded["result"] = null;
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       signal.throwIfAborted();
-      const exited = await run(argv, directory, signal);
-      ({ exitCode, reason } = exited);
+      exited = await (wait?.run ?? this.run)(argv, directory, signal);
+      reason = exited.reason;
       result = exited.result ?? (await spiResult(directory));
     } catch (error) {
       reason ??= error instanceof Error ? liveText(error.message) : "The job could not finish.";
     }
-    const cancelled = signal.aborted;
     const quit = signal.reason === APP_QUIT;
-    if (quit) reason = "SPI Code quit while the job was running.";
-    else if (cancelled && !reason) reason = "The job was stopped.";
+    const ran = exited !== undefined && exited.ending !== "could_not_start";
+    let ending: JobEnding;
+    if (signal.aborted) {
+      ending = !wait && !ran ? "cancelled" : quit ? "quit" : "stopped";
+      if (ending === "cancelled")
+        reason = quit ? "SPI Code quit before the job ran." : "The job was stopped before it ran.";
+      else if (quit) reason = "SPI Code quit while the job was running.";
+      else reason ??= "The job was stopped.";
+    } else ending = exited ? (exited.ending ?? "exited") : wait ? "not_read" : "could_not_start";
+    const exitCode = ending === "exited" ? (exited?.exitCode ?? null) : null;
+    const outcome = outcomeOf(ending, exitCode);
+    const lastLine =
+      result?.kind === "text"
+        ? (outcome === "failed" && lastLineOf(result.stderr)) || lastLineOf(result.stdout)
+        : undefined;
     this.ledger.end(
       jobId,
       {
         endedAt: Date.now(),
-        outcome: cancelled ? "cancelled" : exitCode === 0 ? "succeeded" : "failed",
-        exitCode: cancelled ? null : exitCode,
+        outcome,
+        exitCode,
         reason,
         result,
+        ending,
+        checks: exited?.checks,
+        movedTo: ending === "head_moved" ? exited?.movedTo : undefined,
+        lastLine,
       },
       quit,
     );

@@ -184,6 +184,16 @@ it("goes back to Running when the host answered a Stop and still lists the job r
   expect(store.getState().stopping).toEqual({});
 });
 
+it("keeps Stopping on a queued job, which has not ended", () => {
+  const { store, list } = host();
+  store.getState().read("t1");
+  list([{ ...running, state: "queued" }]);
+  store.getState().stop("t1", "j1");
+  store.getState().read("t1");
+  list([{ ...running, state: "queued" }]);
+  expect(store.getState().stopping[jobKey("t1", "j1")]).toBe(true);
+});
+
 it("reads again when the list read after a Stop fails, so the row does not stay on Stopping", () => {
   const { store, posted, timers, tick, reply, list, fail } = host();
   const key = jobKey("t1", "j1");

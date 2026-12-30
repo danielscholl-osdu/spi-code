@@ -17,7 +17,7 @@ import { parseAst } from "vitest/node";
 
 const electron = { current: undefined as ReturnType<typeof harness> | undefined };
 const runningJobs = vi.hoisted(() =>
-  vi.fn<() => Promise<{ jobId: string; argv: string[] }[] | undefined>>(),
+  vi.fn<ReturnType<typeof import("./tray.js").trayChannel>["runningJobs"]>(),
 );
 vi.mock("./tray.js", () => ({
   createSweepTray: vi.fn((..._args: Parameters<typeof import("./tray.js").createSweepTray>) => ({
@@ -220,8 +220,9 @@ it("names running SPI jobs and stops the host only after the operator confirms Q
   if (!handles) throw new Error("Missing desktop fixture.");
   handles.startHost();
   runningJobs.mockResolvedValue([
-    { jobId: "job-one", argv: ["status", "--json"] },
-    { jobId: "job-two", argv: ["test", "partition"] },
+    { jobId: "one", kind: "command", label: "spi test legal", thread: "Fix a small wording" },
+    { jobId: "two", kind: "wait", label: "PR #132's checks", thread: "Fix a small wording" },
+    { jobId: "three", kind: "wait", label: "storage PR #88's checks", thread: "All services" },
   ]);
   const closed = vi.fn();
   current.app.emit("before-quit", { preventDefault: closed });
@@ -229,9 +230,14 @@ it("names running SPI jobs and stops the host only after the operator confirms Q
   expect(closed).toHaveBeenCalledOnce();
   expect(current.dialog.showMessageBox).toHaveBeenCalledWith(
     expect.objectContaining({
-      detail: expect.stringMatching(
-        /spi status --json \(job-one\)\nspi test partition \(job-two\)/u,
-      ),
+      detail: [
+        "Quitting stops these commands, with effects unknown:",
+        "spi test legal in Fix a small wording",
+        "",
+        "These waits end. The checks keep running on GitHub:",
+        "PR #132's checks in Fix a small wording",
+        "storage PR #88's checks in All services",
+      ].join("\n"),
     }),
   );
   expect(current.host.kill).not.toHaveBeenCalled();

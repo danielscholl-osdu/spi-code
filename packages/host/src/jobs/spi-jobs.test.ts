@@ -11,6 +11,7 @@ import type { TurnRequest } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
+import { createRunStore } from "../store/store.js";
 import { ThreadRoutes } from "../threads/routes.js";
 import { JobLedger } from "./ledger.js";
 import { jobRoutes } from "./routes.js";
@@ -220,6 +221,7 @@ it("records a missing executable as failed and allows the thread to run another 
     state: "ended",
     outcome: "failed",
     exitCode: null,
+    ending: "could_not_start",
     reason: expect.stringContaining("ENOENT"),
   });
   expect(jobs.busy("thread")).toBeUndefined();
@@ -421,6 +423,7 @@ it("stops the child and its descendant through the thread's job route", async ()
     await expect(tools(jobs).status(pending.jobId)).resolves.toMatchObject({
       state: "ended",
       outcome: "cancelled",
+      ending: "stopped",
       exitCode: null,
     });
     expect(jobs.ledger.restartNotices("thread")).toEqual([]);
@@ -505,6 +508,7 @@ it("persists an interrupted-job notice across an ordinary quit", async () => {
   expect(reopened.ledger.get("thread", jobId)).toMatchObject({
     state: "ended",
     outcome: "cancelled",
+    ending: "quit",
     exitCode: null,
     reason: expect.stringContaining("SPI Code quit"),
   });
@@ -552,6 +556,7 @@ it("recovers a durable running job as cancelled and exposes it and its log throu
               jobId,
               state: "ended",
               outcome: "cancelled",
+              ending: "quit",
               exitCode: null,
               startedAt,
             }),
@@ -589,10 +594,231 @@ it("recovers a durable running job as cancelled and exposes it and its log throu
           text: "",
           nextOffset: 0,
           eof: true,
+          available: false,
         },
       }),
     );
   } finally {
     await routes.stop();
   }
+});
+
+const head = "a".repeat(40);
+const until = (promise: Promise<void>) => ({
+  target: { forge: "github" as const, repository: "Azure/osdu-spi-legal", number: 132, head },
+  label: "PR #132's checks",
+  run: async () => {
+    await promise;
+    return { exitCode: null, ending: "passed" as const };
+  },
+});
+
+it("runs a command beside a waiting check wait, but not beside another command", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const jobs = host(async (_argv, _dir, signal) => {
+    await Promise.race([held, once(signal)]);
+    return { exitCode: 0 };
+  }, 10);
+  const wait = await jobs.start("thread", ["wait_checks"], until(held));
+  await expect(jobs.start("thread", ["wait_checks"], until(held))).resolves.toEqual(wait);
+  const command = (await tools(jobs).spi(["status"])) as { jobId: string };
+  await expect(tools(jobs).spi(["reconcile"])).rejects.toThrow(command.jobId);
+  expect(jobs.runningWork().get("thread")).toEqual([
+    { jobId: wait.jobId, kind: "wait", label: "PR #132's checks", head },
+    { jobId: command.jobId, kind: "command", label: "spi status" },
+  ]);
+  await jobs.stop("thread", command.jobId);
+  expect(jobs.busy("thread")).toBe(wait.jobId);
+  const done = new Promise<void>((resolve) => jobs.onEnded(() => resolve()));
+  release();
+  await done;
+  expect(jobs.busy("thread")).toBeUndefined();
+});
+
+const once = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+
+it("says a command that a signal ended was interrupted, and one stopped before it ran never ran", async () => {
+  const jobs = host(node(`process.stderr.write("going down\\n"); process.kill(process.pid, 9);`));
+  if (process.platform !== "win32")
+    await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({
+      outcome: "failed",
+      ending: "interrupted",
+      exitCode: null,
+      lastLine: "going down",
+    });
+
+  const waiting = host(async (_argv, _dir, signal) => {
+    await once(signal);
+    throw new Error("aborted");
+  }, 10);
+  const started = await waiting.start("other", ["status"]);
+  await waiting.stop("other", started.jobId);
+  expect(waiting.ledger.get("other", started.jobId)).toMatchObject({
+    outcome: "cancelled",
+    ending: "cancelled",
+    reason: "The job was stopped before it ran.",
+  });
+  const cut = await waiting.start("other", ["status"]);
+  await waiting.close();
+  expect(waiting.ledger.get("other", cut.jobId)).toMatchObject({ ending: "cancelled" });
+});
+
+it("ends a wait as quit, not as a command, when SPI Code quits or restarts", async () => {
+  const jobs = host(node(echo));
+  const { jobId } = await jobs.start("thread", ["wait_checks"], {
+    ...until(Promise.resolve()),
+    run: async (_argv, _dir, signal) => {
+      await once(signal);
+      return { exitCode: null, ending: "stopped" as const };
+    },
+  });
+  await jobs.close();
+  expect(jobs.ledger.get("thread", jobId)).toMatchObject({
+    kind: "wait",
+    outcome: "cancelled",
+    ending: "quit",
+  });
+});
+
+it("lists a running command's newest line, and an ended one's own: stderr's when it failed", async () => {
+  const release = join(root, "release");
+  const jobs = host(
+    (argv, dir, signal) =>
+      node(`
+        const fs = require("node:fs");
+        process.stdout.write("first\\n\\u001b[32m" + "x".repeat(300) + "\\u001b[0m\\n\\n");
+        const timer = setInterval(() => {
+          if (!fs.existsSync(process.argv[1])) return;
+          clearInterval(timer);
+          process.stderr.write("it broke\\n");
+          process.exitCode = 2;
+        }, 20);
+      `)([release, ...argv], dir, signal),
+    10,
+  );
+  const ended = new Promise<JobEnded>((resolve) => jobs.onEnded(resolve));
+  await jobs.start("thread", ["test", "legal"]);
+  await vi.waitFor(async () =>
+    expect(await jobs.list("thread")).toEqual([
+      expect.objectContaining({
+        state: "running",
+        label: "spi test legal",
+        lastLine: "x".repeat(200),
+      }),
+    ]),
+  );
+  await writeFile(release, "");
+  await expect(ended).resolves.toMatchObject({
+    ending: "exited",
+    outcome: "failed",
+    exitCode: 2,
+    lastLine: "it broke",
+  });
+});
+
+/** A wait_checks record as 0.23.0 wrote it: no kind, and succeeded whenever the checks had ended. */
+function recordOldWait(jobId: string, result: unknown, end: object) {
+  const store = createRunStore(db);
+  const at = new Date(1_000).toISOString();
+  store.create(
+    { id: jobId, kind: "spi", createdAt: at },
+    {
+      kind: "started",
+      data: { threadId: "old", argv: ["wait_checks", "Azure/osdu-spi-legal#132"] },
+    },
+  );
+  store.appendEvent(jobId, { kind: "ended", data: { endedAt: 2_000, result, ...end } }, at);
+}
+
+const check = (name: string, conclusion: string | null, state = "completed") => ({
+  name,
+  state,
+  conclusion,
+  link: null,
+});
+const oldResult = (value: object) => ({
+  kind: "json",
+  value: {
+    repo: "Azure/osdu-spi-legal",
+    number: 132,
+    head,
+    state: "completed",
+    wait: "completed",
+    checks: [check("Build", "success"), check("Deploy and Test", "success")],
+    ...value,
+  },
+});
+const succeeded = { outcome: "succeeded", exitCode: 0 };
+const unended = { outcome: "failed", exitCode: null };
+
+it.each([
+  [
+    "a failed check it called succeeded",
+    oldResult({ checks: [check("Build", "success"), check("Deploy and Test", "failure")] }),
+    succeeded,
+    { ending: "failed", outcome: "failed", exitCode: null, wait: { number: 132, head } },
+  ],
+  ["only passed checks", oldResult({}), succeeded, { ending: "passed", outcome: "succeeded" }],
+  [
+    "no checks",
+    oldResult({ state: "none", checks: [] }),
+    succeeded,
+    { ending: "no_checks", outcome: "succeeded" },
+  ],
+  [
+    "a moved head",
+    oldResult({ state: "pending", wait: "head_moved", currentHead: "b".repeat(40) }),
+    unended,
+    { ending: "head_moved", outcome: "cancelled", movedTo: "b".repeat(40) },
+  ],
+  [
+    "its time limit",
+    oldResult({ state: "pending", wait: "timed_out", checks: [check("Build", null, "queued")] }),
+    unended,
+    { ending: "timed_out", outcome: "cancelled", checks: { settled: false } },
+  ],
+])("reads an old wait record that ended on %s", (_name, result, end, expected) => {
+  recordOldWait("old-wait", result, end);
+  const [listed] = new JobLedger(db).list("old");
+  expect(listed).toMatchObject({ state: "ended", kind: "wait", ...expected });
+});
+
+it.each([
+  ["with no result", null],
+  ["whose result does not parse", { kind: "json", value: { state: "completed" } }],
+  ["with a finished check that has no conclusion", oldResult({ checks: [check("Build", null)] })],
+])("gives an old wait record %s no verdict", (_name, result) => {
+  recordOldWait("old-wait", result, succeeded);
+  const [listed] = new JobLedger(db).list("old");
+  expect(listed).toMatchObject({ state: "ended", kind: "wait" });
+  expect(listed).not.toHaveProperty("ending");
+  expect(listed).not.toHaveProperty("checks");
+});
+
+it("lists an old command record as it was written", () => {
+  const store = createRunStore(db);
+  const at = new Date(1_000).toISOString();
+  store.create(
+    { id: "old-command", kind: "spi", createdAt: at },
+    { kind: "started", data: { threadId: "old", argv: ["status"] } },
+  );
+  const end = { endedAt: 2_000, outcome: "failed", exitCode: 3, result: null };
+  store.appendEvent("old-command", { kind: "ended", data: end }, at);
+  expect(new JobLedger(db).list("old")).toEqual([
+    {
+      threadId: "old",
+      jobId: "old-command",
+      argv: ["status"],
+      startedAt: 1_000,
+      elapsedMs: 1_000,
+      state: "ended",
+      endedAt: 2_000,
+      outcome: "failed",
+      exitCode: 3,
+    },
+  ]);
 });

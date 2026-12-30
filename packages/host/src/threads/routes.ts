@@ -12,7 +12,7 @@ import {
 import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
-import { jobRoutes } from "../jobs/routes.js";
+import { jobRoutes, requestCheckRoutes } from "../jobs/routes.js";
 import type { HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
@@ -126,7 +126,12 @@ export class ThreadRoutes {
 
   readonly routes: HostRoutes = {
     "threads.active-count": (request, send) => {
-      const jobs = this.host?.jobs.runningJobs() ?? [];
+      const titles = new Map(
+        this.host?.engine.list().map(({ id, thread }) => [id, thread.title] as const),
+      );
+      const jobs = [...(this.host?.jobs.runningWork() ?? [])].flatMap(([threadId, work]) =>
+        work.map((job) => ({ ...job, thread: titles.get(threadId) || "Untitled thread" })),
+      );
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
@@ -139,14 +144,22 @@ export class ThreadRoutes {
       });
     },
     "threads.list": (request, send) => {
-      const publish = () =>
+      const publish = () => {
+        const { engine, jobs } = this.open();
+        const running = jobs.runningWork();
         send({
           version: PROTOCOL_VERSION,
           id: request.id,
           kind: "response",
           type: "threads.result",
-          payload: { threads: this.engine().list() },
+          payload: {
+            threads: engine.list().map((summary) => {
+              const work = running.get(summary.id);
+              return work ? { ...summary, work } : summary;
+            }),
+          },
         });
+      };
       this.publishThreads = publish;
       publish();
     },
@@ -329,6 +342,7 @@ export class ThreadRoutes {
       });
     },
     ...jobRoutes(() => this.open().jobs),
+    ...requestCheckRoutes((threadId) => this.open().requestChecks(threadId)),
     "thread.changes": async (request, send) => {
       if (request.type !== "thread.changes") return;
       const { threadId } = request.payload;
