@@ -29,6 +29,8 @@ interface JobEntry {
   notice?: JobNotice | undefined;
   /** Only a message sent after this sequence brings the ending to a turn. */
   heldSince?: number | undefined;
+  /** A running turn read such a message, so a host turn may bring the ending instead. */
+  mayWake?: boolean;
   turnId?: string | undefined;
   reportedAt?: number;
 }
@@ -183,16 +185,23 @@ export class Timeline {
   /** The endings the turn for this message is given; without a message, those that start a turn. */
   jobNotices(messageId?: string): JobNotice[] {
     const sent = messageId === undefined ? 0 : (this.sentSequence.get(messageId) ?? 0);
-    return [...this.jobs.values()].flatMap(({ notice, turnId, heldSince }) =>
-      notice && turnId === undefined && (heldSince === undefined || sent > heldSince)
+    return [...this.jobs.values()].flatMap(({ notice, turnId, heldSince, mayWake }) =>
+      notice &&
+      turnId === undefined &&
+      (heldSince === undefined || (messageId === undefined ? mayWake : sent > heldSince))
         ? [notice]
         : [],
     );
   }
 
+  private hold(job: JobEntry, sequence: number): void {
+    job.heldSince = sequence;
+    job.mayWake = false;
+  }
+
   private stopJobNotices(sequence: number): void {
     this.stoppedSince = sequence;
-    for (const job of this.jobs.values()) if (job.notice) job.heldSince = sequence;
+    for (const job of this.jobs.values()) if (job.notice) this.hold(job, sequence);
   }
 
   instructions(): string {
@@ -351,7 +360,7 @@ export class Timeline {
         this.queuedMessage(event.messageId).status = "steered";
         const sent = this.sentSequence.get(event.messageId) ?? 0;
         for (const job of this.jobs.values())
-          if (job.heldSince !== undefined && sent > job.heldSince) job.heldSince = undefined;
+          if (job.heldSince !== undefined && sent > job.heldSince) job.mayWake = true;
         break;
       }
       case "job.given": {
@@ -393,7 +402,7 @@ export class Timeline {
           if (event.outcome === "completed") {
             job.notice = undefined;
             job.reportedAt = event.at;
-          } else job.heldSince = event.sequence;
+          } else this.hold(job, event.sequence);
         }
         if (event.outcome === "stopped" && event.reason === "operator")
           this.stopJobNotices(event.sequence);
