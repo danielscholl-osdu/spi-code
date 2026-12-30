@@ -142,3 +142,21 @@ it("goes back to Running when the host answered a Stop and still lists the job r
   list([running]);
   expect(store.getState().stopping).toEqual({});
 });
+
+it("reads again when the list read after a Stop fails, so the row does not stay on Stopping", () => {
+  const { store, posted, timers, reply, list } = host();
+  const key = jobKey("t1", "j1");
+  store.getState().read("t1");
+  list([running]);
+  store.getState().stop("t1", "j1");
+  reply("thread.job.stopped", { threadId: "t1", jobId: "j1", stopped: true });
+  const polls = timers.length;
+  reply("error", { code: "host_failed", message: "The ledger could not be read." });
+  expect(store.getState().stopping[key]).toBe(true);
+  expect(timers).toHaveLength(polls + 1);
+  timers.at(-1)?.run();
+  expect(posted.at(-1)?.type).toBe("thread.jobs");
+  list([stopped]);
+  expect(store.getState().stopping[key]).toBeUndefined();
+  expect(store.getState().lists.t1).toEqual([stopped]);
+});

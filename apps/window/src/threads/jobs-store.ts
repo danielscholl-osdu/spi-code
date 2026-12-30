@@ -83,7 +83,17 @@ export function createJobsStore(
       request("thread.jobs", { threadId }, (reply) => {
         reading.delete(threadId);
         if (again.delete(threadId)) return read(threadId);
-        if (reply.type !== "thread.jobs.result") return;
+        if (reply.type !== "thread.jobs.result") {
+          const stopped = Object.keys(get().stopping).some((key) =>
+            key.startsWith(`${threadId}\0`),
+          );
+          if (stopped)
+            polls.set(
+              threadId,
+              timers.setTimeout(() => read(threadId), POLL_MS),
+            );
+          return;
+        }
         const { jobs } = reply.payload;
         const stands = (key: string) => {
           if (!key.startsWith(`${threadId}\0`)) return true;

@@ -887,7 +887,7 @@ it("draws an spi call that started a job as the job, and keeps a refused or unre
   expect(work).toEqual([
     {
       kind: "job",
-      id: "s1",
+      id: "job:j1",
       turnId: "u1",
       threadId,
       jobId: "j1",
@@ -919,7 +919,7 @@ it("draws a job the host lists that no call drew in the turn it started, but not
   const journal = (third: boolean) => [
     created,
     timed(100, sent("m1", { prompt: "Reconcile" })),
-    { ...turn("u1"), type: "turn.started", messageId: "m1" } as ThreadWireEvent,
+    timed(100, { ...turn("u1"), type: "turn.started", messageId: "m1" } as ThreadWireEvent),
     on("u1", {
       type: "tool.started",
       callId: "s1",
@@ -930,7 +930,7 @@ it("draws a job the host lists that no call drew in the turn it started, but not
     on("u1", { type: "tool.cancelled", callId: "s1", reason: "operator", durationMs: 1 }),
     on("u1", { type: "turn.finished", outcome: "completed", reason: "operator" }),
     timed(300, sent("m2", { prompt: "Status" })),
-    { ...turn("u2"), type: "turn.started", messageId: "m2" } as ThreadWireEvent,
+    timed(300, { ...turn("u2"), type: "turn.started", messageId: "m2" } as ThreadWireEvent),
     on("u2", {
       type: "tool.started",
       callId: "s2",
@@ -948,7 +948,7 @@ it("draws a job the host lists that no call drew in the turn it started, but not
     }),
     on("u2", { type: "turn.finished", outcome: "completed" }),
     timed(500, sent("m3", { prompt: "Again" })),
-    { ...turn("u3"), type: "turn.started", messageId: "m3" } as ThreadWireEvent,
+    timed(500, { ...turn("u3"), type: "turn.started", messageId: "m3" } as ThreadWireEvent),
     ...(third
       ? [
           on("u3", {
@@ -984,4 +984,83 @@ it("draws a job the host lists that no call drew in the turn it started, but not
     jobId: "j1",
     argv: ["reconcile"],
   });
+});
+
+it("places a job by when its turn started, and holds back only a job the running spi call could have started", () => {
+  const timed = (time: number, body: ThreadWireEvent) => ({ ...body, at: time }) as ThreadWireEvent;
+  const job = (jobId: string, startedAt: number): JobSummary => ({
+    threadId,
+    jobId,
+    argv: ["reconcile"],
+    startedAt,
+    elapsedMs: 1,
+    state: "running",
+  });
+  const { entries } = threadEntries(
+    [
+      created,
+      timed(100, sent("m1", { prompt: "Reconcile" })),
+      timed(100, { ...turn("u1"), type: "turn.started", messageId: "m1" } as ThreadWireEvent),
+      timed(120, sent("m2", { prompt: "Then status" })),
+      timed(200, event("u1", { type: "turn.finished", outcome: "completed" })),
+      timed(200, { ...turn("u2"), type: "turn.started", messageId: "m2" } as ThreadWireEvent),
+      timed(
+        210,
+        event("u2", {
+          type: "tool.started",
+          callId: "s9",
+          name: "spi",
+          kind: "tool",
+          arguments: { argv: ["status"] },
+        }),
+      ),
+    ],
+    models,
+  );
+  const order = (listed: JobSummary[]) =>
+    ledgerJobs(entries, threadId, listed).flatMap((entry) =>
+      entry.kind === "turn" || entry.kind === "job"
+        ? [`${entry.kind}:${entry.turnId}:${"jobId" in entry ? entry.jobId : ""}`]
+        : [],
+    );
+  expect(order([job("j1", 150)])).toEqual(["turn:u1:", "job:u1:j1", "turn:u2:"]);
+  expect(order([job("j1", 150), job("j2", 220)])).toEqual(["turn:u1:", "job:u1:j1", "turn:u2:"]);
+});
+
+it("keys each job's row by its job, when two turns reuse a call id", () => {
+  const started = (turnId: string) =>
+    event(turnId, {
+      type: "tool.started",
+      callId: "s1",
+      name: "spi",
+      kind: "tool",
+      arguments: { argv: ["reconcile"] },
+    });
+  const finished = (turnId: string, jobId: string) =>
+    event(turnId, {
+      type: "tool.finished",
+      callId: "s1",
+      outcome: "completed",
+      result: JSON.stringify({ jobId, state: "running" }),
+      resultBytes: 1,
+      durationMs: 1,
+    });
+  const { entries } = threadEntries(
+    [
+      created,
+      sent("m1", { prompt: "Reconcile" }),
+      { ...turn("u1"), type: "turn.started", messageId: "m1" },
+      started("u1"),
+      finished("u1", "j1"),
+      event("u1", { type: "turn.finished", outcome: "completed" }),
+      sent("m2", { prompt: "Again" }),
+      { ...turn("u2"), type: "turn.started", messageId: "m2" },
+      started("u2"),
+      finished("u2", "j2"),
+      event("u2", { type: "turn.finished", outcome: "completed" }),
+    ],
+    models,
+  );
+  const rows = timelineRows(entries, new Set()).filter(({ kind }) => kind === "job");
+  expect(rows.map(({ id }) => id)).toEqual(["job:j1", "job:j2"]);
 });

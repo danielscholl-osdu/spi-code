@@ -406,6 +406,7 @@ export function threadEntries(
           id: `turn:${event.turnId}`,
           turnId: event.turnId,
           since: sentAt.get(event.messageId) ?? event.at,
+          startedAt: event.at,
           state: "running",
           files: 0,
           agents: 0,
@@ -497,14 +498,16 @@ export function threadEntries(
             : undefined;
         if (job) {
           const index = at.get(call.id);
-          if (index !== undefined)
+          if (index !== undefined) {
             entries[index] = {
               kind: "job",
-              id: call.id,
+              id: `job:${job.jobId}`,
               turnId: call.turnId,
               threadId: event.threadId,
               ...job,
             };
+            at.set(`job:${job.jobId}`, index);
+          }
           calls.delete(call.id);
           break;
         }

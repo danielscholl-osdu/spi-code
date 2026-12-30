@@ -74,6 +74,8 @@ export interface TurnMark {
   id: string;
   turnId: string;
   since: number;
+  /** When the host started it; `since` is when its message was sent. Absent before it starts. */
+  startedAt?: number;
   end?: number;
   state: "running" | "completed" | "stopped" | "failed" | "cancelled";
   /** What a running turn is doing; absent when its journal names nothing. */

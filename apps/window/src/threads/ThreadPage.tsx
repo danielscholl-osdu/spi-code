@@ -343,10 +343,16 @@ function Conversation({ id }: { id: string }) {
   );
   const working = busy && summary !== undefined;
   const listed = useStore(jobsStore, (jobs) => jobs.lists[id]);
+  /** A turn that ends, even into a queued turn, or a job the host says ended, may change the list. */
+  const ends = useMemo(
+    () =>
+      (events ?? []).filter(({ type }) => type === "turn.finished" || type === "job.notice").length,
+    [events],
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: a turn that ends may leave a job no call drew.
   useEffect(() => {
     jobsStore.getState().read(id);
-  }, [id, working]);
+  }, [id, working, ends]);
   /** Without the host's word for the thread, a turn its journal left running is not known to run. */
   const shown = useMemo(
     () =>

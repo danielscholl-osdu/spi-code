@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { JobEndedSchema, type JobSummary } from "@spi-code/contracts";
-import type { JobEntry, TimelineEntry } from "./types.js";
+import type { JobEntry, TimelineEntry, ToolCall } from "./types.js";
 
 export type EndedJob = Extract<JobSummary, { state: "ended" }>;
 
@@ -52,7 +52,8 @@ export function jobWords(job: JobSummary | undefined, stopping: boolean): string
 /**
  * The entries with each job the host lists that no call drew, at the end of the turn it started in:
  * a call stopped before its job id came back, or a draft Fusion set aside, leaves its job running
- * with no row. While an spi call runs, the newest such job may be that call's, so it waits for it.
+ * with no row. While an spi call runs, the newest such job may be that call's when it started
+ * after the call's turn did, so it waits for the call.
  */
 export function ledgerJobs(
   entries: readonly TimelineEntry[],
@@ -64,20 +65,27 @@ export function ledgerJobs(
   const unmatched = listed
     .filter(({ jobId }) => !drawn.has(jobId))
     .sort((a, b) => a.startedAt - b.startedAt);
-  if (
-    entries.some(
-      (entry) => entry.kind === "call" && entry.name === "spi" && entry.status === "running",
-    )
-  )
-    unmatched.pop();
+  const turns = entries.flatMap((entry) =>
+    entry.kind === "turn" && entry.startedAt !== undefined
+      ? [{ turnId: entry.turnId, startedAt: entry.startedAt }]
+      : [],
+  );
+  const active = entries.find(
+    (entry): entry is ToolCall =>
+      entry.kind === "call" && entry.name === "spi" && entry.status === "running",
+  );
+  if (active) {
+    const since = turns.find(({ turnId }) => turnId === active.turnId)?.startedAt;
+    const newest = unmatched.at(-1);
+    if (newest && (since === undefined || newest.startedAt >= since)) unmatched.pop();
+  }
   if (!unmatched.length) return entries;
-  const turns = entries.flatMap((entry) => (entry.kind === "turn" ? [entry] : []));
   const last = new Map<string, number>();
   for (const [at, entry] of entries.entries())
     if ("turnId" in entry && entry.turnId) last.set(entry.turnId, at);
   const after = new Map<number, JobEntry[]>();
   for (const job of unmatched) {
-    const turnId = turns.filter(({ since }) => since <= job.startedAt).at(-1)?.turnId ?? "";
+    const turnId = turns.filter(({ startedAt }) => startedAt <= job.startedAt).at(-1)?.turnId ?? "";
     const at = last.get(turnId) ?? entries.length - 1;
     const row: JobEntry = {
       kind: "job",

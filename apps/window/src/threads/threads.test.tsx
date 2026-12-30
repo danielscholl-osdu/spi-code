@@ -1907,6 +1907,111 @@ it("shows a sent message at once, stops a draft's turn once it begins, and reads
   expect(all(".thread-user-bubble p")).toHaveLength(1);
 });
 
+it("reads the thread's jobs again when a turn ends into a queued turn, and draws the job no call drew", async () => {
+  host.addThread("jobs", { scope: "partition", landsIn: { target: "asking" } }, "Working");
+  await act(async () => {
+    host.relist();
+    window.location.hash = "#thread/jobs";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  const reads = () =>
+    host
+      .sent("thread.jobs")
+      .filter(({ payload }) => "threadId" in payload && payload.threadId === "jobs");
+  const list = async (jobs: unknown[]) => {
+    for (let count = -1; count !== reads().length; ) {
+      count = reads().length;
+      await act(async () =>
+        host.reply("thread.jobs", "thread.jobs.result", { threadId: "jobs", jobs }),
+      );
+    }
+  };
+  const at = (time: number, sequence: number) => ({ threadId: "jobs", at: time, sequence });
+  await act(async () =>
+    host.events("jobs", [
+      { ...at(100, 1), type: "thread.created", thread: { scope: "partition" } },
+      { ...at(100, 2), type: "message.sent", messageId: "m1", message: { prompt: "Reconcile" } },
+      { ...at(100, 3), type: "turn.started", turnId: "u1", messageId: "m1" },
+      { ...at(120, 4), type: "message.sent", messageId: "m2", message: { prompt: "Then status" } },
+    ]),
+  );
+  await list([]);
+  const before = reads().length;
+  await act(async () =>
+    host.events("jobs", [
+      { ...at(200, 5), type: "turn.finished", turnId: "u1", outcome: "completed" },
+      { ...at(200, 6), type: "turn.started", turnId: "u2", messageId: "m2" },
+    ]),
+  );
+  expect(reads().length).toBeGreaterThan(before);
+  const running = {
+    threadId: "jobs",
+    jobId: "j1",
+    argv: ["reconcile", "--all"],
+    startedAt: 150,
+    elapsedMs: 50,
+    state: "running",
+  };
+  await list([running]);
+  const row = container.querySelector(".job-row");
+  expect(row?.querySelector(".job-command")?.textContent).toBe("spi reconcile --all");
+  expect(row?.querySelector(".job-state")?.textContent).toBe("Running");
+  const buttons = () =>
+    [...(container.querySelector(".job-row")?.querySelectorAll("button") ?? [])].map(
+      (b) => b.textContent,
+    );
+  expect(buttons()).toEqual(["Stop", "Log"]);
+
+  host.addThread(
+    "jobs",
+    { scope: "partition", landsIn: { target: "asking" } },
+    "Waiting on a job",
+    {
+      jobRunning: true,
+    },
+  );
+  await act(async () => {
+    host.relist();
+    host.events("jobs", [
+      { ...at(300, 7), type: "turn.finished", turnId: "u2", outcome: "completed" },
+    ]);
+  });
+  await list([running]);
+  expect(container.querySelector('#app-sidebar [data-thread-row="jobs"]')?.textContent).toContain(
+    "Waiting on a job",
+  );
+  expect(container.querySelector(".job-row .job-state")?.textContent).toBe("Running");
+  expect(buttons()).toEqual(["Stop", "Log"]);
+
+  const woken = reads().length;
+  await act(async () =>
+    host.events("jobs", [
+      {
+        ...at(400, 8),
+        type: "job.notice",
+        notice: { id: "j1", outcome: "succeeded", result: { ok: true }, exitCode: 0 },
+      },
+      { ...at(400, 9), type: "turn.started", turnId: "u3", messageId: "w1", host: true },
+    ]),
+  );
+  expect(reads().length).toBeGreaterThan(woken);
+  await list([
+    {
+      threadId: "jobs",
+      jobId: "j1",
+      argv: ["reconcile", "--all"],
+      startedAt: 150,
+      elapsedMs: 250,
+      state: "ended",
+      endedAt: 400,
+      outcome: "succeeded",
+      exitCode: 0,
+    },
+  ]);
+  expect(container.querySelector(".job-row .job-state")?.textContent).toBe("Done");
+  expect(buttons()).toEqual(["Log"]);
+});
+
 it("keeps an early Stop across a reconnect that replays the held start", async () => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
