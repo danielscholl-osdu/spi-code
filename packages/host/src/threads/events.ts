@@ -68,7 +68,6 @@ export function trackTurn(
   let consumed = false;
   let ended = false;
   let aborted = false;
-  let stopped = false;
   let fusionId: string | undefined;
   let phase: Parameters<RuntimeEvents["thinking"]>[0];
   let phaseFailure: CopilotTurnError | undefined;
@@ -94,6 +93,7 @@ export function trackTurn(
       return;
     }
     const fusion = "fusion" in event.data ? event.data.fusion : undefined;
+    if (aborted && refusal === "awaiting-reply" && fusion?.commitId) return;
     const provisional = fusion?.phaseId !== undefined && !fusion.commitId;
     switch (event.type) {
       case "user.message":
@@ -148,7 +148,7 @@ export function trackTurn(
       case "assistant.message":
         if (!provisional && event.data.originatingMessageId === messageId) {
           if (fusion?.commitId) {
-            if (stopped || committed.has(event.data.messageId)) break;
+            if (committed.has(event.data.messageId)) break;
             committed.add(event.data.messageId);
           }
           consumed = true;
@@ -214,16 +214,12 @@ export function trackTurn(
         if (turnId && event.data.turnId === turnId) ended = true;
         break;
       case "abort":
-        if (consumed) {
-          aborted = true;
-          stopped = fusionId !== undefined && event.data.reason === "user_initiated";
-        }
+        if (consumed) aborted = true;
         break;
       case "session.idle":
         if (!consumed) break;
-        if (stopped) {
-          finish({ outcome: "stopped", reason: "operator" });
-        } else if (aborted || event.data.aborted) {
+        if (aborted || event.data.aborted) {
+          aborted = true;
           finish(
             refusal === "awaiting-reply"
               ? { outcome: "stopped", reason: "refused-tool" }
@@ -241,10 +237,7 @@ export function trackTurn(
         break;
       case "session.error":
         if (
-          !stopped &&
-          (event.data.originatingMessageId
-            ? event.data.originatingMessageId === messageId
-            : consumed)
+          event.data.originatingMessageId ? event.data.originatingMessageId === messageId : consumed
         )
           finish(new CopilotTurnError(event.data.message, event.data.statusCode));
         break;

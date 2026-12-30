@@ -1066,6 +1066,15 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         request("models.list", {}, (reply) => set({ catalogFailure: failed(reply) ?? null })),
       receive(reply) {
         if (reply.kind === "request") return;
+        if (
+          reply.type === "setup.signin.progress" &&
+          reply.payload.tool === "gh" &&
+          (reply.payload.state === "completed" || reply.payload.state === "failed")
+        ) {
+          set({ catalog: null, catalogFailure: null });
+          get().listModels();
+          return;
+        }
         if (reply.type === "host.hello") {
           const queued = held;
           const replayed = heldStarts();

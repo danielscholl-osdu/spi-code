@@ -222,7 +222,7 @@ export interface RuntimeEvents {
   ): Promise<boolean>;
 }
 
-export type RuntimeStop = { outcome: "stopped"; reason: "refused-tool" | "operator" };
+export type RuntimeStop = { outcome: "stopped"; reason: "refused-tool" };
 
 export interface ThreadRuntime<Tool> {
   /**
@@ -248,7 +248,7 @@ export interface ThreadEngineOptions<Tool> {
 }
 
 type InterruptionReason = "restart" | "shutdown" | "host-interrupted";
-type StopReason = RuntimeStop["reason"];
+type StopReason = RuntimeStop["reason"] | "operator";
 type CancelReason = InterruptionReason | StopReason | "turn-ended";
 
 type TurnEvent = { turnId: string } & (

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ModelCatalogResult } from "@spi-code/contracts";
+import { type ModelCatalogResult, PROTOCOL_VERSION } from "@spi-code/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   AUTO,
@@ -11,7 +11,15 @@ import {
   startOn,
   toggleStar,
 } from "./model-prefs.js";
-import { catalogModels, pickerModels, settingsModels, startChoice } from "./models.js";
+import {
+  catalogModels,
+  displayedChoice,
+  FUSION_START,
+  pickerModels,
+  settingsModels,
+  startChoice,
+} from "./models.js";
+import { createThreadStore } from "./store.js";
 
 type Model = ModelCatalogResult["models"][number];
 const catalog = (...models: (string | Model)[]): ModelCatalogResult => ({
@@ -191,3 +199,57 @@ it("takes a model saved as both hidden and starred or started on as hidden", () 
   );
   expect(readModelPrefs()).toEqual({ starred: ["b"], hidden: ["a"], start: AUTO });
 });
+
+it.each([
+  ["gh", "completed", true],
+  ["gh", "failed", true],
+  ["gh", "waiting", false],
+  ["glab", "completed", false],
+] as const)(
+  "refreshes the Fusion choice after %s sign-in reports %s when needed",
+  (tool, state, refresh) => {
+    const post = vi.fn();
+    const store = createThreadStore(post);
+    const receiveCatalog = (id: string, payload: ModelCatalogResult) =>
+      store.getState().receive({
+        version: PROTOCOL_VERSION,
+        kind: "response",
+        id,
+        type: "models.result",
+        payload,
+      });
+    const tier = (tier: "standard" | "high") => ({
+      tier,
+      name: tier,
+      enabled: true,
+      visible: true,
+    });
+    receiveCatalog("before", { models: [], fusionTiers: [tier("standard")] });
+    const choice = () => displayedChoice(FUSION_START, store.getState().catalog);
+    expect(choice()).toMatchObject({ fusionTier: "standard" });
+
+    store.getState().receive({
+      version: PROTOCOL_VERSION,
+      kind: "event",
+      id: "signin-progress",
+      type: "setup.signin.progress",
+      payload:
+        state === "failed"
+          ? { tool, state, requestId: "signin", reason: "Sign-in failed." }
+          : { tool, state, requestId: "signin" },
+    });
+
+    if (refresh) {
+      expect(store.getState().catalog).toBeNull();
+      expect(choice()).toMatchObject({ fusionTier: "high" });
+      expect(post).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "models.list" }),
+      );
+      receiveCatalog(post.mock.calls[0]?.[0].id, { models: [], fusionTiers: [tier("high")] });
+      expect(choice()).toMatchObject({ fusionTier: "high" });
+    } else {
+      expect(post).not.toHaveBeenCalled();
+      expect(choice()).toMatchObject({ fusionTier: "standard" });
+    }
+  },
+);

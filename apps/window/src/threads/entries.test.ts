@@ -655,6 +655,7 @@ it("says the operator stopped a turn and after how long, and says a refused call
   expect(ended("refused-tool").entries.at(-1)).toMatchObject({
     kind: "notice",
     text: "Copilot stopped after a refused call.",
+    retry: "Why?",
   });
 });
 

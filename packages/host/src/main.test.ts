@@ -14,7 +14,13 @@ import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type Message, PROTOCOL_VERSION, ViewSnapshotSchema } from "@spi-code/contracts";
+import {
+  availableFusionTier,
+  type Message,
+  type ModelCatalogResult,
+  PROTOCOL_VERSION,
+  ViewSnapshotSchema,
+} from "@spi-code/contracts";
 import {
   cacheSchema,
   createContext,
@@ -1063,14 +1069,20 @@ async function composedHost() {
       },
       ports: [port],
     });
-  const request = (id: string, type = "models.list") =>
+  const request = (
+    id: string,
+    type = "models.list",
+    payload: Extract<Message, { kind: "request" }>["payload"] = type === "turn.start"
+      ? { modelId: "stub", prompt: id }
+      : {},
+  ) =>
     receive({
       data: {
         version: PROTOCOL_VERSION,
         id,
         kind: "request",
         type,
-        payload: type === "turn.start" ? { modelId: "stub", prompt: id } : {},
+        payload,
       },
     });
   return { ...host, sent, attach, request, lifecycle, port, setupStop };
@@ -1112,6 +1124,59 @@ it("the composed turn registration holds models.list on the shared queue", async
     expect(models).toHaveBeenCalledTimes(2);
   } finally {
     release();
+    await host.stop();
+  }
+});
+
+it.each([
+  ["no tier metadata", undefined],
+  ["failed catalog read", "high"],
+  ["gh sign-in", "high"],
+  ["glab sign-in", "standard"],
+] as const)("routes Auto after %s", async (action, expectedTier) => {
+  using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const host = await composedHost();
+  const models = vi.fn<() => Promise<ModelCatalogResult>>().mockResolvedValue({
+    models: [],
+    fusionTiers: [{ tier: "standard", name: "Standard", enabled: true, visible: true }],
+  });
+  mocks.createBackend.mockResolvedValue({
+    mode: "stub",
+    generation: 1,
+    models,
+    stop: async () => {},
+  });
+  const reply = (id: string) =>
+    vi.waitFor(() => {
+      const message = host.sent.find((message) => message.id === id && message.kind === "response");
+      if (!message) throw new Error(`No reply to ${id}`);
+      return message;
+    });
+  host.attach();
+  try {
+    const tiers = mocks.threadOptions.at(-1)?.fusionTiers;
+    if (!tiers) throw new Error("Host did not wire Fusion availability into thread routes");
+    const routeTier = () => availableFusionTier("high", tiers());
+    host.request("first-catalog");
+    expect(await reply("first-catalog")).toMatchObject({ type: "models.result" });
+    expect(routeTier()).toBe("standard");
+
+    if (action === "no tier metadata" || action === "failed catalog read") {
+      if (action === "no tier metadata") models.mockResolvedValueOnce({ models: [] });
+      else models.mockRejectedValueOnce(new Error("Catalog could not be read."));
+      host.request("new-catalog");
+      expect(await reply("new-catalog")).toMatchObject({
+        type: action === "no tier metadata" ? "models.result" : "error",
+      });
+    } else {
+      const tool = action === "gh sign-in" ? "gh" : "glab";
+      host.request("signin", "setup.signin", { tool });
+      // The smoke host prevents external sign-in commands, after the host takes the request.
+      expect(await reply("signin")).toMatchObject({ type: "error" });
+    }
+
+    expect(routeTier()).toBe(expectedTier);
+  } finally {
     await host.stop();
   }
 });

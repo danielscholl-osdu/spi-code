@@ -29,6 +29,7 @@ import {
 import { type ExecOptions, emptyCache } from "@spi-code/core";
 import { type AccessMode, journalOutputRedactor, ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { installedSdkVersion, readTrace } from "../../test/traces/trace.js";
 import { appStyle, mixedFixtureInput } from "../../test/watch/snapshot-fixture.js";
 import { CopilotRuntime, type ThreadCopilotSession } from "../copilot/runtime.js";
 import { sandboxToolList } from "../copilot/sandbox.js";
@@ -271,27 +272,634 @@ it.each(["approved", "rejected"])(
   },
 );
 
-it("ends the recorded stop in a Fusion draft without text or error", async () => {
-  const { id, events } = fusionRecording("stopped");
-  const {
-    runtime,
-    sessions: [session],
-  } = recordedRuntime("stopped");
-  if (!session) throw new Error("Missing session");
-  session.send.mockResolvedValue({ messageId: id, sandbox });
-  const port = await connect(runtime);
-  const send = port.send({ prompt: "Replay stopped Fusion draft" });
-  await port.waitForSend(session, send);
-  for (const event of events) session.emit(event);
-  await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "stopped" } });
-  expect(port.events().some(({ type }) => type === "assistant.delta")).toBe(false);
-  expect(port.events()).toContainEqual(
-    expect.objectContaining({
-      type: "turn.finished",
-      outcome: "stopped",
-      reason: "operator",
-    }),
+type EventOf<Type extends SessionEvent["type"]> = Extract<SessionEvent, { type: Type }>;
+
+function fusionEvent<Type extends SessionEvent["type"]>(
+  events: readonly SessionEvent[],
+  type: Type,
+  match: (event: EventOf<Type>) => boolean = () => true,
+) {
+  const event = events.find(
+    (event): event is EventOf<Type> => event.type === type && match(event as EventOf<Type>),
   );
+  if (!event) throw new Error(`Missing recorded ${type}`);
+  return event;
+}
+
+function refused(event: EventOf<"tool.execution_complete">) {
+  const { result: _, ...data } = event.data;
+  return {
+    ...event,
+    data: {
+      ...data,
+      success: false,
+      error: { code: "rejected", message: "The user rejected this tool call." },
+    },
+  } satisfies SessionEvent;
+}
+
+function fusionProbeRows() {
+  const approved = fusionRecording("approved");
+  const rejected = fusionRecording("rejected");
+  const cascade = fusionRecording("cascade-prefix");
+  const stopped = fusionRecording("stopped");
+  const abort = fusionEvent(stopped.events, "abort");
+  const idle = fusionEvent(approved.events, "session.idle");
+  const abortedIdle = { ...idle, data: { ...idle.data, aborted: true } };
+  const stoppedFailure = fusionEvent(stopped.events, "assistant.fusion_phase_failed");
+  function failedPhase(
+    event: EventOf<"assistant.fusion_phase_started">,
+    errorMessage?: string,
+    status: "failed" | "cancelled" = "failed",
+  ) {
+    const { fusionId, phaseId, phaseKind, conversationScope, model, role } = event.data;
+    return {
+      ...event,
+      id: `failed-${event.id}`,
+      type: "assistant.fusion_phase_failed",
+      data: {
+        fusionId,
+        phaseId,
+        phaseKind,
+        conversationScope,
+        model,
+        role,
+        durationMs: 1,
+        usage: stoppedFailure.data.usage,
+        reason: status === "failed" ? "provider_error" : "cancelled",
+        status,
+        ...(errorMessage ? { errorMessage } : {}),
+      },
+    } satisfies SessionEvent;
+  }
+  const stoppedIdle = fusionEvent(stopped.events, "session.idle");
+  const stoppedAt = stopped.events.indexOf(abort);
+  const draft = stopped.events.slice(0, stoppedAt);
+  const stoppedTail = stopped.events.slice(stoppedAt + 1, -1);
+  const draftStart = fusionEvent(draft, "assistant.fusion_phase_started");
+  const startPhase = (events: SessionEvent[], kind: string) =>
+    fusionEvent(events, "assistant.fusion_phase_started", (e) => e.data.phaseKind === kind);
+  const turnStart = (events: SessionEvent[]) =>
+    events.indexOf(fusionEvent(events, "assistant.turn_start"));
+  const approvedCommit = approved.events.slice(turnStart(approved.events), -1);
+  const critic = startPhase(approved.events, "critic");
+  const beforeCommit = approved.events.slice(0, turnStart(approved.events));
+  const revision = startPhase(rejected.events, "revision");
+  const revisionTool = fusionEvent(
+    rejected.events,
+    "tool.execution_complete",
+    (e) => e.data.fusion?.phaseKind === "revision",
+  );
+  const firstDraftTool = fusionEvent(rejected.events, "tool.execution_complete");
+  const rejectedCommit = rejected.events.slice(turnStart(rejected.events), -1);
+  const withRefusal = (events: SessionEvent[], tool: SessionEvent) =>
+    events.map((event) =>
+      event === tool && event.type === "tool.execution_complete" ? refused(event) : event,
+    );
+  const textOf = (events: SessionEvent[]) =>
+    events
+      .flatMap((event) =>
+        event.type === "assistant.message" && event.data.content ? [event.data.content] : [],
+      )
+      .join("\n\n");
+  const completed = ["completed"];
+  const interrupted = ["error:Copilot interrupted the turn."];
+  const denied = ["stopped:refused-tool"];
+  const approvedText = textOf(approvedCommit);
+  const rejectedText = textOf(rejectedCommit);
+  const criticFailure = failedPhase(critic, "Critic failed.");
+  const failure = failedPhase(draftStart, "The phase model failed.");
+  const message = fusionEvent(
+    approvedCommit,
+    "assistant.message",
+    (e) => !e.data.toolRequests?.length,
+  );
+  const draftMessage = fusionEvent(
+    beforeCommit,
+    "assistant.message",
+    (e) => !e.data.toolRequests?.length,
+  );
+  const stream = (event: EventOf<"assistant.message">, content: string, attributed = true) => {
+    const { id, parentId, timestamp } = event;
+    const fusion = attributed && event.data.fusion ? { fusion: event.data.fusion } : {};
+    const data = { messageId: event.data.messageId, ...fusion };
+    return [
+      {
+        id: `start-${id}`,
+        parentId,
+        timestamp,
+        ephemeral: true,
+        type: "assistant.message_start",
+        data,
+      },
+      {
+        id: `delta-${id}`,
+        parentId,
+        timestamp,
+        type: "assistant.message_delta",
+        ephemeral: true,
+        data: { ...data, deltaContent: content },
+      },
+    ] satisfies SessionEvent[];
+  };
+  const insert = (events: SessionEvent[], before: SessionEvent, extra: SessionEvent[]) => {
+    const index = events.indexOf(before);
+    return [...events.slice(0, index), ...extra, ...events.slice(index)];
+  };
+  type Probe = {
+    name: string;
+    id: string;
+    events: SessionEvent[];
+    finish: string[];
+    text?: string;
+    tools?: number;
+    progress?: string[];
+    steering?: boolean[];
+    history?: SessionEvent[];
+    interrupt?: "stop" | "shutdown";
+    tail?: SessionEvent[];
+  };
+
+  // Replay the original draft under a commit id, as in the critic-approved recording.
+  const commitDraft = (events: SessionEvent[], phase: "draft" | "primary") => {
+    const template = fusionEvent(approvedCommit, "assistant.turn_start");
+    const end = fusionEvent(approvedCommit, "assistant.turn_end");
+    return events.flatMap((event): SessionEvent[] => {
+      if (event.type !== "assistant.message" || event.data.fusion?.phaseKind !== phase) return [];
+      const turnId = event.data.turnId ?? "0";
+      return [
+        { ...template, id: `start-${event.id}`, data: { turnId } },
+        {
+          ...event,
+          id: `commit-${event.id}`,
+          data: { ...event.data, fusion: { ...event.data.fusion, commitId: "altered" } },
+        },
+        { ...end, id: `end-${event.id}`, data: { turnId } },
+      ];
+    });
+  };
+  const draftCommit = commitDraft(
+    rejected.events.filter((event) => !("fusion" in event.data && event.data.fusion?.commitId)),
+    "draft",
+  );
+  const primaryCommit = commitDraft(cascade.events, "primary");
+  const phaseCases = [
+    {
+      name: "draft",
+      id: stopped.id,
+      prefix: draft,
+      tool: fusionEvent(draft, "tool.execution_complete"),
+      replay: stoppedTail,
+      phase: draftStart,
+    },
+    {
+      name: "critic-approved draft",
+      id: approved.id,
+      prefix: beforeCommit,
+      tool: fusionEvent(beforeCommit, "tool.execution_complete"),
+      replay: approvedCommit,
+      phase: critic,
+    },
+    {
+      name: "revision",
+      id: rejected.id,
+      prefix: rejected.events.slice(0, rejected.events.indexOf(revisionTool) + 1),
+      tool: revisionTool,
+      replay: draftCommit,
+      phase: revision,
+    },
+    {
+      name: "repair",
+      id: cascade.id,
+      prefix: cascade.events,
+      tool: fusionEvent(
+        cascade.events,
+        "tool.execution_complete",
+        (e) => e.data.fusion?.phaseKind === "repair",
+      ),
+      replay: primaryCommit,
+      phase: startPhase(cascade.events, "repair"),
+    },
+  ];
+  const routeFailure = {
+    id: "route-failed",
+    parentId: null,
+    timestamp: idle.timestamp,
+    type: "session.fusion_route_failed",
+    data: {
+      attemptId: "altered-attempt",
+      reason: "provider_error",
+      policy: "standard",
+      fallbackModel: "fixture",
+      syntheticModel: "hydrafusion",
+    },
+  } satisfies SessionEvent;
+  const sdk = installedSdkVersion();
+  const shutdown = fusionEvent(
+    readTrace(sdk, "stop-mid-stream").flatMap((step) => (step.op === "event" ? [step.event] : [])),
+    "session.shutdown",
+  );
+  const single = readTrace(sdk, "denied-read");
+  const singleSent = single.find((step) => step.op === "sent");
+  if (!singleSent) throw new Error("Missing single-route send");
+  const singleEvents = single.flatMap((step) =>
+    step.op === "event" && step.sessionId === singleSent.sessionId ? [step.event] : [],
+  );
+  const singleTurn = singleEvents.slice(
+    singleEvents.indexOf(
+      fusionEvent(singleEvents, "user.message", (e) => e.data.messageId === singleSent.messageId),
+    ),
+  );
+  const singleTool = fusionEvent(
+    singleTurn,
+    "tool.execution_complete",
+    (e) => e.data.error?.code === "rejected",
+  );
+  const { fusion: _fusion, ...answerData } = message.data;
+  const { error: _error, ...toolData } = singleTool.data;
+  const fallbackAnswer = {
+    ...message,
+    data: { ...answerData, originatingMessageId: singleSent.messageId },
+  };
+  const singleStart = fusionEvent(singleTurn, "assistant.turn_start");
+  const singleEnd = {
+    ...fusionEvent(approvedCommit, "assistant.turn_end"),
+    data: { turnId: singleStart.data.turnId },
+  };
+  const singleSuccess = [
+    routeFailure,
+    ...singleTurn.slice(0, singleTurn.indexOf(singleTool)),
+    { ...singleTool, data: { ...toolData, success: true } },
+    fallbackAnswer,
+    singleEnd,
+    idle,
+  ] satisfies SessionEvent[];
+
+  const rows: Probe[] = [
+    ...phaseCases.flatMap(({ name, id, prefix, tool, replay, phase }): Probe[] => [
+      ...[false, true].map(
+        (idleFirst): Probe => ({
+          name: `operator stop in ${name}, ${idleFirst ? "idle first" : "abort first"}`,
+          id,
+          events: prefix,
+          interrupt: "stop",
+          tail: idleFirst
+            ? [stoppedIdle, abort, ...replay]
+            : [
+                abort,
+                ...(name === "draft"
+                  ? replay
+                  : [failedPhase(phase, undefined, "cancelled"), ...replay]),
+                stoppedIdle,
+              ],
+          finish: ["stopped:operator"],
+        }),
+      ),
+      ...[false, true].map(
+        (commit): Probe => ({
+          name: `refusal in ${name}${commit ? " with committed replay after the abort" : ""}`,
+          id,
+          events: [...withRefusal(prefix, tool), abort, ...(commit ? replay : []), abortedIdle],
+          finish: denied,
+        }),
+      ),
+    ]),
+    {
+      name: "operator stop before the user message",
+      ...stopped,
+      events: draft.slice(0, 1),
+      interrupt: "stop",
+      tail: [abort, abortedIdle, ...draft.slice(1)],
+      finish: ["stopped:operator"],
+    },
+    {
+      name: "abort and idle before the user message",
+      ...stopped,
+      events: [draftStart, abort, abortedIdle, ...draft.slice(1)],
+      finish: [],
+      tools: 1,
+    },
+    {
+      name: "host shutdown during draft",
+      ...stopped,
+      events: draft,
+      interrupt: "shutdown",
+      tail: [abort, ...stoppedTail, abortedIdle],
+      finish: ["cancelled:shutdown"],
+    },
+    ...(["user_initiated", "remote_command", "user_abort", "autopilot_credit_limit"] as const).map(
+      (reason): Probe => ({
+        name: `unrequested draft abort with reason ${reason}`,
+        id: stopped.id,
+        events: [...draft, { ...abort, data: { reason } }, abortedIdle],
+        finish: interrupted,
+      }),
+    ),
+    {
+      name: "aborted idle without an abort event",
+      ...stopped,
+      events: [...draft, abortedIdle],
+      finish: interrupted,
+    },
+    {
+      name: "draft refusal with an answering revision",
+      ...rejected,
+      events: withRefusal(rejected.events, firstDraftTool),
+      finish: completed,
+      text: rejectedText,
+      tools: 6,
+    },
+    {
+      name: "phase failed without an answer",
+      ...stopped,
+      events: [...draft, failure, idle],
+      finish: ["error:The phase model failed."],
+    },
+    {
+      name: "phase failure without a message",
+      ...stopped,
+      events: [...draft, failedPhase(draftStart), idle],
+      finish: ["error:A Copilot Fusion phase failed."],
+    },
+    {
+      name: "phase failure without a terminal event",
+      ...stopped,
+      events: [...draft, failure],
+      finish: [],
+    },
+    {
+      name: "cancelled phase and an idle without a turn end",
+      ...stopped,
+      events: [...draft, failedPhase(draftStart, undefined, "cancelled"), idle],
+      finish: [],
+    },
+    ...[undefined, stopped.id].map((originatingMessageId): Probe => {
+      const error: SessionEvent = {
+        id: "provider-error",
+        parentId: null,
+        timestamp: idle.timestamp,
+        type: "session.error",
+        data: {
+          errorType: "model_call",
+          message: "Synthetic provider failure.",
+          ...(originatingMessageId ? { originatingMessageId } : {}),
+        },
+      };
+      return {
+        name: originatingMessageId
+          ? "phase failure followed by a matching session error and idle"
+          : "session error without an originating message",
+        id: stopped.id,
+        events: originatingMessageId ? [...draft, failure, error, idle] : [...draft, error],
+        finish: originatingMessageId
+          ? ["error:Synthetic provider failure.", "error:The phase model failed."]
+          : ["error:Synthetic provider failure."],
+      };
+    }),
+    {
+      name: "matching session error during a draft",
+      ...stopped,
+      events: [
+        ...draft,
+        {
+          id: "provider-error",
+          parentId: null,
+          timestamp: idle.timestamp,
+          type: "session.error",
+          data: {
+            errorType: "model_call",
+            message: "Synthetic provider failure.",
+            originatingMessageId: stopped.id,
+          },
+        },
+      ],
+      finish: ["error:Synthetic provider failure."],
+    },
+    {
+      name: "Copilot session shutdown during draft",
+      ...stopped,
+      events: [...draft, shutdown],
+      finish: ["error:Copilot disconnected during the turn."],
+    },
+    {
+      name: "failed critic recovers with the recorded commit",
+      ...approved,
+      events: [...beforeCommit, criticFailure, ...approvedCommit, idle],
+      finish: completed,
+      text: approvedText,
+      tools: 1,
+    },
+    {
+      name: "failed revision recovers by committing the draft",
+      ...rejected,
+      events: [
+        ...rejected.events.slice(0, rejected.events.indexOf(revisionTool) + 1),
+        failedPhase(revision, "Revision failed."),
+        ...draftCommit,
+        idle,
+      ],
+      finish: completed,
+      text: textOf(draftCommit),
+      tools: 4,
+    },
+    {
+      name: "failed critic replays only a tool request",
+      ...approved,
+      events: [
+        ...beforeCommit,
+        criticFailure,
+        ...approvedCommit.filter((e) => e !== message),
+        idle,
+      ],
+      finish: ["error:Critic failed."],
+      text: textOf(approvedCommit.filter((e) => e !== message)),
+      tools: 1,
+    },
+    {
+      name: "phase-free route fallback",
+      id: singleSent.messageId,
+      events: singleSuccess,
+      finish: completed,
+      text: message.data.content,
+      tools: 1,
+      steering: [true],
+    },
+    {
+      name: "second staged turn with different recorded tool ids",
+      ...rejected,
+      history: approved.events.filter((e) => !e.ephemeral),
+      finish: completed,
+      text: rejectedText,
+      tools: 6,
+    },
+    {
+      name: "second staged turn with tool ids already in history",
+      ...rejected,
+      history: rejectedCommit,
+      finish: completed,
+      text: rejectedText,
+      tools: 3,
+    },
+    {
+      name: "stale idle before the user message",
+      ...approved,
+      events: [idle, ...approved.events],
+      finish: completed,
+      text: approvedText,
+    },
+    {
+      name: "stale abort and idle after the user message",
+      ...approved,
+      events: [...approved.events.slice(0, 2), abort, abortedIdle, ...approved.events.slice(2)],
+      finish: [...interrupted, ...interrupted],
+      text: approvedText,
+    },
+    {
+      name: "commit replay delivered twice",
+      ...approved,
+      events: [...beforeCommit, ...approvedCommit, ...approvedCommit, idle],
+      finish: completed,
+      text: approvedText,
+      tools: 1,
+    },
+    {
+      name: "attributed provisional deltas",
+      ...approved,
+      events: insert(approved.events, draftMessage, [
+        ...stream(draftMessage, "PROVISIONAL-DELTA"),
+        {
+          id: "draft-reasoning",
+          parentId: null,
+          timestamp: idle.timestamp,
+          type: "assistant.reasoning_delta",
+          ephemeral: true,
+          data: {
+            reasoningId: "draft",
+            deltaContent: "draft reasoning",
+            ...("fusion" in draftMessage.data && draftMessage.data.fusion
+              ? { fusion: draftMessage.data.fusion }
+              : {}),
+          },
+        },
+      ]),
+      finish: completed,
+      text: approvedText,
+      progress: ["drafting", "reviewing"],
+    },
+    {
+      name: "unattributed deltas",
+      ...approved,
+      events: insert(
+        approved.events,
+        draftMessage,
+        stream(draftMessage, "UNATTRIBUTED-DELTA", false),
+      ),
+      finish: completed,
+      text: `UNATTRIBUTED-DELTA\n\n${textOf(approvedCommit.filter((e) => e !== message))}`,
+    },
+    {
+      name: "committed deltas followed by the same whole message",
+      ...approved,
+      events: insert(approved.events, message, stream(message, message.data.content)),
+      finish: completed,
+      text: approvedText,
+    },
+    {
+      name: "cascade cut off mid-repair",
+      ...cascade,
+      finish: [],
+      tools: 4,
+      progress: ["drafting", "reviewing", "revising"],
+    },
+    {
+      name: "cascade judge accepts the primary",
+      ...cascade,
+      events: [
+        ...cascade.events.slice(0, cascade.events.indexOf(startPhase(cascade.events, "repair"))),
+        ...primaryCommit,
+        idle,
+      ],
+      finish: completed,
+      text: textOf(primaryCommit),
+      tools: 3,
+    },
+  ];
+  return rows;
+}
+
+it.each(fusionProbeRows())("replays Fusion probe $name", async (row) => {
+  if (row.interrupt || row.finish[0] === "stopped:refused-tool") {
+    const {
+      runtime,
+      sessions: [session],
+    } = recordedRuntime(row.name);
+    if (!session) throw new Error("Missing session");
+    session.send.mockResolvedValue({ messageId: row.id, sandbox });
+    let port = await connect(runtime);
+    const send = port.send({ prompt: "Replay Fusion" });
+    await port.waitForSend(session, send);
+    for (const event of row.events) session.emit(event);
+    if (row.interrupt) {
+      session.abort.mockImplementationOnce(async () => {
+        for (const event of row.tail ?? []) session.emit(event);
+      });
+      if (row.interrupt === "stop") {
+        await expect(port.response(port.stop())).resolves.toMatchObject({ type: "thread.stopped" });
+      } else {
+        await port.host.stop();
+        port = await connect(runtime, port.threadId);
+        await port.waitForEvent((event) => event.type === "turn.finished");
+      }
+      expect(session.abort).toHaveBeenCalledOnce();
+    } else {
+      expect(session.abort).not.toHaveBeenCalled();
+    }
+    if (row.interrupt !== "shutdown")
+      await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "stopped" } });
+    expect(
+      port
+        .events()
+        .flatMap((event) =>
+          event.type === "turn.finished"
+            ? [`${event.outcome}:${"reason" in event ? event.reason : ""}`]
+            : [],
+        ),
+    ).toEqual(row.finish);
+    expect(port.events().some((event) => event.type === "assistant.delta")).toBe(false);
+    return;
+  }
+  const text: string[] = [];
+  const finish = vi.fn();
+  const started = vi.fn();
+  const finished = vi.fn();
+  const thinking = vi.fn();
+  const step = vi.fn();
+  const tracker = trackTurn(
+    row.history ?? [],
+    {
+      delta: (chunk) => text.push(chunk),
+      thinking,
+      toolStarted: started,
+      toolFinished: finished,
+      requestApproval: async () => false,
+    },
+    finish,
+    step,
+  );
+  tracker.sent(row.id);
+  for (const event of row.events) tracker.observe(event);
+  expect(
+    finish.mock.calls.map(([result]) =>
+      result instanceof Error ? `error:${result.message}` : "completed",
+    ),
+  ).toEqual(row.finish);
+  expect(text.join("")).toBe(row.text ?? "");
+  if (row.tools !== undefined) {
+    expect(started).toHaveBeenCalledTimes(row.tools);
+    expect(finished).toHaveBeenCalledTimes(row.tools);
+  }
+  if (row.progress) expect(thinking.mock.calls.map(([phase]) => phase)).toEqual(row.progress);
+  if (row.steering) expect(step.mock.calls.map(([canSteer]) => canSteer)).toEqual(row.steering);
 });
 
 it("reports each actual Fusion tool step once and leaves steering for the next turn", () => {
@@ -317,45 +925,6 @@ it("reports each actual Fusion tool step once and leaves steering for the next t
   );
   expect(step.mock.calls).toEqual(completions.map(() => [false]));
   expect(finish).toHaveBeenCalledOnce();
-});
-
-it("ends an altered Fusion stream with the phase error if no answer follows", async () => {
-  const { id, events } = fusionRecording("stopped");
-  const {
-    runtime,
-    sessions: [session],
-  } = recordedRuntime("failed-phase");
-  if (!session) throw new Error("Missing session");
-  session.send.mockResolvedValue({ messageId: id, sandbox });
-  const port = await connect(runtime);
-  const send = port.send({ prompt: "Replay a failed phase" });
-  await port.waitForSend(session, send);
-  for (const event of events) {
-    if (event.type === "abort" || ("fusion" in event.data && event.data.fusion?.commitId)) continue;
-    if (event.type === "assistant.fusion_phase_failed") {
-      session.emit({
-        ...event,
-        data: {
-          ...event.data,
-          status: "failed",
-          reason: "provider_error",
-          errorMessage: "The phase model failed.",
-        },
-      } satisfies SessionEvent);
-    } else if (event.type === "session.idle") {
-      session.emit({ ...event, data: { ...event.data, aborted: false } } satisfies SessionEvent);
-    } else {
-      session.emit(event);
-    }
-  }
-  await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "failed" } });
-  expect(port.events()).toContainEqual(
-    expect.objectContaining({
-      type: "turn.finished",
-      outcome: "failed",
-      failure: "The phase model failed.",
-    }),
-  );
 });
 
 it.each(["route fallback", "finished cascade"])(
