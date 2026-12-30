@@ -352,7 +352,7 @@ function Conversation({ id }: { id: string }) {
   const live =
     working ||
     status === "Waiting on a job" ||
-    (listed?.some(({ state }) => state === "running") ?? false);
+    (listed?.some(({ state }) => state !== "ended") ?? false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a turn that ends may leave a job no call drew.
   useEffect(() => {
     jobsStore.getState().read(id);

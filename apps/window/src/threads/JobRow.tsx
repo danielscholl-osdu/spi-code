@@ -21,10 +21,10 @@ const STREAMS: readonly [JobStream, string][] = [
 function JobMark({ job, stopping }: { job: JobSummary | undefined; stopping: boolean }) {
   const words = jobWords(job, stopping);
   if (!job || !words) return <span className="thread-slot" aria-hidden="true" />;
-  const state = job.state === "ended" ? job.outcome : "running";
+  const state = job.state === "ended" ? job.outcome : job.state;
   return (
     <span className="job-mark" data-state={state} role="img" aria-label={words}>
-      {state === "running" ? (
+      {job.state !== "ended" ? (
         <Spinner />
       ) : (
         <Icon name={state === "succeeded" ? "tick" : "circleX"} size={14} />
@@ -36,7 +36,7 @@ function JobMark({ job, stopping }: { job: JobSummary | undefined; stopping: boo
 function JobLogs({ row, job }: { row: JobEntry; job: JobSummary | undefined }) {
   const { threadId, jobId } = row;
   const logs = useStore(jobsStore, (state) => state.logs);
-  const running = job?.state === "running";
+  const running = job !== undefined && job.state !== "ended";
   const ended = job?.state === "ended";
   const provisional = (log: JobLog | undefined) => !!log && log.eof && !log.final && !log.reason;
   /** An end read while the job ran is read again once it ended, even when a read was then in flight. */
@@ -119,7 +119,7 @@ export function JobRow({
             {elapsed(Math.max(0, (job.state === "ended" ? job.endedAt : now) - job.startedAt))}
           </span>
         )}
-        {job?.state === "running" && !stopping && (
+        {job && job.state !== "ended" && !stopping && (
           <button
             type="button"
             className="thread-btn"

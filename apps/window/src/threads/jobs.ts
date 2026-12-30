@@ -40,7 +40,7 @@ const OUTCOME: Record<EndedJob["outcome"], string> = {
   cancelled: "Stopped",
 };
 
-/** "Running", "Done", "Failed, exit 2", "Stopped". */
+/** "Queued", "Running", "Done", "Failed, exit 2", "Stopped". */
 export function jobWords(job: JobSummary | undefined, stopping: boolean): string | undefined {
   if (stopping && job?.state !== "ended") return "Stopping";
   if (!job) return undefined;

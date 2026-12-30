@@ -98,7 +98,7 @@ export function createJobsStore(
           if (!key.startsWith(`${threadId}\0`)) return true;
           if (answered.delete(key)) return false;
           const job = jobs.find(({ jobId }) => jobKey(threadId, jobId) === key);
-          return job?.state === "running";
+          return job !== undefined && job.state !== "ended";
         };
         set(({ lists, stopping }) => ({
           lists: { ...lists, [threadId]: jobs },
