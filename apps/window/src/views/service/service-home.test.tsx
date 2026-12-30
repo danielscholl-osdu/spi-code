@@ -417,13 +417,13 @@ const requestThread = (
   url: string,
   forge: "github" | "gitlab",
   requestNumber: number,
-  more: { id?: string; scope?: string; updatedAt?: number } = {},
+  more: { id?: string; scope?: string; updatedAt?: number; draft?: boolean } = {},
 ) => ({
   id: more.id ?? `thread-${forge}`,
   thread: {
     scope: more.scope ?? "search",
     title: "Fix the request",
-    request: { forge, repository: "fixture/repository", requestNumber, url },
+    request: { forge, repository: "fixture/repository", requestNumber, url, draft: more.draft },
   },
   status: "Open" as const,
   sequence: 1,
@@ -497,8 +497,8 @@ it("draws a fork's pending requests after To do on its own tabs, in no count", a
   await act(async () =>
     threadStore.setState({
       threads: [
-        requestThread(pr, "github", 901, { id: "a" }),
-        requestThread(mr, "gitlab", 9001, { id: "b" }),
+        requestThread(pr, "github", 901, { id: "a", draft: false }),
+        requestThread(mr, "gitlab", 9001, { id: "b", draft: true }),
         requestThread(`${REPO}/pull/902`, "github", 902, { id: "c", scope: "template" }),
         requestThread(`${REPO}/pull/903`, "github", 903, { id: "d", scope: "environment" }),
         requestThread(`${REPO}/pull/904`, "github", 904, { id: "e", scope: "storage" }),
@@ -511,6 +511,7 @@ it("draws a fork's pending requests after To do on its own tabs, in no count", a
   const section = $('[data-section="pending"]');
   expect(section?.previousElementSibling?.getAttribute("data-section")).toBe("waiting");
   expect(section?.nextElementSibling?.getAttribute("data-section")).toBe("can-wait");
+  expect($(`[data-request="${pr}"]`)?.textContent).toContain("Pull request");
   expect($(`[data-request="${mr}"]`)?.textContent).toContain("Draft MR");
   expect(tabs()).toEqual(bare);
 

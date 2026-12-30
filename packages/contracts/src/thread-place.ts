@@ -312,12 +312,12 @@ function askingStations(facts: PlaceFacts): RailStation[] {
   ];
 }
 
-/** What the sweep read, else a request this thread opened itself, which SPI Code opens as a draft. */
+/** The sweep takes precedence over the state at publication. Older threads opened drafts. */
 const isDraft = ({ requestState, journey, thread }: PlaceFacts) =>
   requestState === "draft" ||
   (requestState === undefined &&
-    journey.opened !== undefined &&
-    journey.opened.request?.url === thread.request?.url);
+    (thread.request?.draft ??
+      (journey.opened !== undefined && journey.opened.request?.url === thread.request?.url)));
 
 /** "main" in the fork, "upstream master" upstream, or whose branch it is until that was read. */
 const mergesInto = (landing: Branched, base: string | undefined) =>

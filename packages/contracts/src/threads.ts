@@ -51,6 +51,7 @@ const threadRequest = z.strictObject({
   repository: id,
   requestNumber: z.int().positive(),
   url: z.url({ protocol: /^https$/ }),
+  draft: z.boolean().optional(),
 });
 const accessMode = z.enum(["supervised", "auto-accept-edits"]);
 export type AccessMode = z.infer<typeof accessMode>;
@@ -172,6 +173,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...event,
     type: z.literal("thread.pushed"),
+    by: z.literal("copilot").optional(),
     head: sha,
     request: threadRequest.optional(),
     branch: id.optional(),

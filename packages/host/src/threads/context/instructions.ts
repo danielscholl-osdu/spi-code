@@ -6,6 +6,7 @@ import type { ThreadDefinition } from "@spi-code/threads";
 import type { Scope } from "../../scopes/registry.js";
 import {
   JOB_STATUS,
+  OPEN_REQUEST,
   READ_RUN_LOG,
   ROLLOUT_STATUS,
   SPI,
@@ -24,11 +25,11 @@ const LANDS_IN: Record<Scope["kind"], string> = {
   program:
     "Lands in: Asking only. A program thread reads across every repository and changes no code. When an answer needs a code change, name the service, Template or Environment it belongs in; the operator continues it in a child thread there.",
   service:
-    "Lands in: Asking (file reads, no branch); Fork · main (a spi/ branch from origin/main, a draft pull request into main); Fork · fork_integration (a spi/ branch from origin/fork_integration, a draft pull request into fork_integration); Upstream (a branch from upstream's default branch, a draft merge request on GitLab). Provider and Azure code the fork owns, and the fork's workflows, land on the fork. Shared OSDU code lands Upstream: an upstream change to fork-owned code never arrives by sync and is a port.",
+    "Lands in: Asking (file reads, no branch); Fork · main (a spi/ branch from origin/main, a pull request into main); Fork · fork_integration (a spi/ branch from origin/fork_integration, a pull request into fork_integration); Upstream (a branch from upstream's default branch, a draft merge request on GitLab). Provider and Azure code the fork owns, and the fork's workflows, land on the fork. Shared OSDU code lands Upstream: an upstream change to fork-owned code never arrives by sync and is a port.",
   template:
-    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a draft pull request into main). Every fork adopts the template's workflows from here.",
+    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a pull request into main). Every fork adopts the template's workflows from here.",
   environment:
-    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a draft pull request into main).",
+    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a pull request into main).",
 };
 
 const LANDED: Record<NonNullable<ReturnType<typeof branchOf>>["target"], string> = {
@@ -67,7 +68,13 @@ export function scopeInstructions(
   const stack = fleet.find((entry) => entry.kind === "environment");
   const rules = programRules(scope.kind);
   const guides = tools.some(({ name }) => name === SPI_GUIDE) ? guidesFor(scope.kind) : [];
-  const changes = tools.filter(({ tier }) => tier === "Change" || tier === "Consequential");
+  const changes = tools.filter(
+    ({ name, tier }) => name !== OPEN_REQUEST && (tier === "Change" || tier === "Consequential"),
+  );
+  const publication =
+    tools.some(({ name }) => name === OPEN_REQUEST) && branch
+      ? ` When the work is done, you may call ${OPEN_REQUEST} with a commit message, title and body to publish this branch where Lands in points. Skip it if the operator asked you to leave the branch unpublished. Supervised asks the operator before publishing. Leave .github/ changes for the operator to send from the changes bar.`
+      : " The operator publishes from the changes bar above the composer.";
   const authority =
     scope.kind === "program"
       ? "You have no file tools in this thread."
@@ -79,7 +86,7 @@ export function scopeInstructions(
                   ? ` When the operator asks for a change to files here, that is consent to a branch: call ${START_BRANCH}, then end your turn; SPI Code continues you in the new worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the Lands in chip; say so instead.`
                   : ""
               }`
-        } You do not commit, push or open a request; the operator does that from the changes bar above the composer.`;
+        }${publication}`;
   const programOperations = changes.length
     ? `Program operations that raise a card for the operator: ${changes.map(({ name }) => name).join(", ")}.`
     : "Program operations (sync, merge) are not offered to you. When the operator asks to sync or merge a template change, say that the Rollout page sends it. That is not a reason to use a forge by hand, and you never claim the action was taken.";

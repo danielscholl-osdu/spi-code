@@ -35,6 +35,7 @@ export interface ThreadRequest {
   repository: string;
   requestNumber: number;
   url: string;
+  draft?: boolean;
 }
 
 export interface ThreadPush {
@@ -45,6 +46,7 @@ export interface ThreadPush {
   remote?: "origin" | "operator-fork";
   /** This push opened the request. */
   opened?: true;
+  by?: "copilot";
 }
 
 export type LandingTarget = "fork-main" | "fork-integration" | "upstream";

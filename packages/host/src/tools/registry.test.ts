@@ -99,7 +99,10 @@ describe("appendix A session boundary", () => {
     for (const tool of APPENDIX_A_TOOLS) {
       const milestone = m6.has(tool.name)
         ? "M6"
-        : tool.tier === "Local" || tool.tier === "Command" || tool.name === "push_branch"
+        : tool.tier === "Local" ||
+            tool.tier === "Command" ||
+            tool.name === "push_branch" ||
+            tool.name === "open_request"
           ? "M5"
           : tool.tier === "Read"
             ? "M3"

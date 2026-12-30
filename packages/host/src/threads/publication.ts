@@ -599,7 +599,7 @@ async function existingRequest(
           "--state",
           "open",
           "--json",
-          "url,number,baseRefName,isCrossRepository,headRepositoryOwner",
+          "url,number,baseRefName,isCrossRepository,headRepositoryOwner,isDraft",
         ]
       : [
           "mr",
@@ -624,8 +624,16 @@ async function existingRequest(
     const url = entry.url ?? entry.web_url;
     const into = entry.baseRefName ?? entry.target_branch;
     if (typeof url !== "string" || typeof into !== "string") return unread;
-    const request = parsedRequest(url, creates, prepared);
-    if (!request) return unread;
+    const parsed = parsedRequest(url, creates, prepared);
+    if (!parsed) return unread;
+    const reportedDraft = creates === "pull-request" ? entry.isDraft : entry.draft;
+    const draft =
+      typeof reportedDraft === "boolean"
+        ? reportedDraft
+        : prepared.request?.url === parsed.url
+          ? prepared.request.draft
+          : undefined;
+    const request = draft === undefined ? parsed : { ...parsed, draft };
     if (creates === "pull-request") {
       const owner = entry.headRepositoryOwner;
       const expectedOwner = prepared.sourceRepository.split("/")[0]?.toLowerCase();
@@ -816,7 +824,7 @@ function gitOutcome(
     : { outcome: "failed", reason: resultError(result, `${operation} did not finish.`) };
 }
 
-/** Pushes at the displayed head, then opens a draft only when the landing is not an existing request. */
+/** Pushes the thread's branch, then opens a request if the branch has none. */
 export async function publishChanges(
   exec: SendExec,
   git: PublicationGit,
@@ -824,14 +832,15 @@ export async function publishChanges(
   threadId: string,
   title: string | undefined,
   baseHead: string,
-  displayedHead: string,
-  displayedRemoteHead: string | null,
+  displayedHead: string | undefined,
+  displayedRemoteHead: string | null | undefined,
   recorded: Prepared,
   forgeCwd: string,
   githubConfirmation?: string,
   commit?: { message: string; identity: () => Promise<CommitIdentity | undefined> },
   /** The request the pressed button updates; absent when it updates none. */
   updates?: number,
+  copilot?: { body: string; signal: AbortSignal; approve: (detail: string) => Promise<boolean> },
 ): Promise<{
   publication: PublicationOutcome;
   request?: ThreadRequest;
@@ -847,7 +856,7 @@ export async function publishChanges(
         reason: `Refusing to push protected branch ${publication.branch}.`,
       },
     };
-  if (!sha(displayedHead))
+  if (!copilot && !sha(displayedHead))
     return {
       publication: { outcome: "refused", reason: "The displayed commit is not a full head." },
     };
@@ -859,7 +868,8 @@ export async function publishChanges(
         reason: changes.state === "not read" ? changes.reason : "The worktree is still being read.",
       },
     };
-  if (changes.head !== displayedHead)
+  const currentHead = copilot ? changes.head : displayedHead;
+  if (!sha(currentHead) || changes.head !== currentHead)
     return {
       publication: {
         outcome: "refused",
@@ -881,7 +891,7 @@ export async function publishChanges(
   }
   const observed = await git.remoteHead(target, publication.remote, publication.branch);
   if (!observed.ok) return { publication: gitOutcome(observed, "Reading the remote branch") };
-  if (observed.data !== displayedRemoteHead) {
+  if (!copilot && observed.data !== displayedRemoteHead) {
     return {
       publication: {
         outcome: "refused",
@@ -911,11 +921,16 @@ export async function publishChanges(
     return {
       publication: { outcome: "refused", reason: "The base commit is not a full head." },
     };
-  const changed = await git.changedPaths(target, rangeBase, displayedHead);
+  const changed = await git.changedPaths(target, rangeBase, currentHead);
   if (!changed.ok) return { publication: gitOutcome(changed, "Reading the pushed range") };
   const uncommitted = await uncommittedGitHubPath(git, target);
   if (!uncommitted.ok) return { publication: gitOutcome(uncommitted, "Reading the worktree") };
+  const githubRefusal = {
+    outcome: "refused",
+    reason: "This push changes .github/. Use the changes bar and type its confirmation.",
+  } as const;
   if (changed.data.some(isGitHubPath) || uncommitted.data) {
+    if (copilot) return { publication: githubRefusal };
     const expected = githubConfirmationFor(prepared);
     if (githubConfirmation?.trim() !== expected.value) {
       return {
@@ -932,7 +947,7 @@ export async function publishChanges(
     const forge = publication.remote === "origin" ? "GitHub" : "GitLab";
     const unread = `The ${forge} sign-in was not read. ${signIn.error.replace(/[\s.]*$/u, ".")}`;
     const onlyRequest =
-      publication.opens !== "none" && !changes.uncommitted && observed.data === displayedHead;
+      publication.opens !== "none" && !changes.uncommitted && observed.data === currentHead;
     return {
       publication: onlyRequest
         ? { outcome: "failed", reason: unread, pushed: true }
@@ -940,7 +955,19 @@ export async function publishChanges(
     };
   }
   const credential = signIn.data;
-  let head = displayedHead;
+  const requestTitle = title?.trim() || `SPI Code thread ${threadId}`;
+  if (copilot) {
+    copilot.signal.throwIfAborted();
+    const send = `${changes.uncommitted ? "commit and push" : "push"} ${publication.branch} to ${prepared.sourceRepository}`;
+    const open =
+      publication.opens === "none" ? "" : ` and open “${requestTitle}” into ${prepared.base}`;
+    if (!(await copilot.approve(send + open)))
+      return {
+        publication: { outcome: "refused", reason: "The operator did not approve publication." },
+      };
+    copilot.signal.throwIfAborted();
+  }
+  let head = currentHead;
   if (changes.uncommitted && commit) {
     const operator = await commit.identity();
     if (!operator)
@@ -950,21 +977,40 @@ export async function publishChanges(
           reason: "Set user.name and user.email in your git config to commit.",
         },
       };
-    const committed = await commitChanges(git, target, commit.message, operator);
+    copilot?.signal.throwIfAborted();
+    const committed = await commitChanges(
+      git,
+      target,
+      commit.message,
+      operator,
+      copilot &&
+        (async () => {
+          copilot.signal.throwIfAborted();
+          const guarded = await uncommittedGitHubPath(git, target);
+          if (!guarded.ok) return { outcome: "refused", reason: guarded.error };
+          return guarded.data ? githubRefusal : undefined;
+        }),
+    );
     if (committed.outcome !== "committed") return { publication: committed };
     head = committed.head;
     const guarded = await git.changedPaths(target, rangeBase, head);
     if (!guarded.ok) return { publication: gitOutcome(guarded, "Reading the pushed range") };
     const expected = githubConfirmationFor(prepared);
-    if (guarded.data.some(isGitHubPath) && githubConfirmation?.trim() !== expected.value)
+    if (
+      guarded.data.some(isGitHubPath) &&
+      (copilot || githubConfirmation?.trim() !== expected.value)
+    )
       return {
-        publication: {
-          outcome: "refused",
-          code: "confirm",
-          reason: githubConfirmationReason(expected),
-        },
+        publication: copilot
+          ? githubRefusal
+          : {
+              outcome: "refused",
+              code: "confirm",
+              reason: githubConfirmationReason(expected),
+            },
       };
   }
+  copilot?.signal.throwIfAborted();
   const pushed = await git.push(
     target,
     {
@@ -993,8 +1039,8 @@ export async function publishChanges(
       ...updated,
     };
   }
-  const requestTitle = title?.trim() || `SPI Code thread ${threadId}`;
-  const body = `Draft request for SPI Code thread ${threadId}.`;
+  const body = copilot?.body ?? `Draft request for SPI Code thread ${threadId}.`;
+  const draft = !copilot || publication.opens === "merge-request";
   const existing = await existingRequest(exec, prepared, publication.opens, forgeCwd);
   if (!existing.ok)
     return {
@@ -1015,6 +1061,15 @@ export async function publishChanges(
       request: existing.request,
       pushedHead: head,
     };
+  if (copilot?.signal.aborted)
+    return {
+      publication: {
+        outcome: "failed",
+        reason: "The turn stopped after pushing the branch.",
+        pushed: true,
+      },
+      pushedHead: head,
+    };
   const created =
     publication.opens === "pull-request"
       ? await exec.runText(
@@ -1028,7 +1083,7 @@ export async function publishChanges(
             publication.branch,
             "--base",
             prepared.base,
-            "--draft",
+            ...(draft ? ["--draft"] : []),
             "--title",
             requestTitle,
             "--body",
@@ -1060,11 +1115,14 @@ export async function publishChanges(
         );
   if (!created.ok)
     return {
-      publication: { ...gitOutcome(created, "Opening the draft request"), pushed: true },
+      publication: {
+        ...gitOutcome(created, draft ? "Opening the draft request" : "Opening the request"),
+        pushed: true,
+      },
       pushedHead: head,
     };
-  const request = parsedRequest(created.data, publication.opens, prepared);
-  if (!request)
+  const parsed = parsedRequest(created.data, publication.opens, prepared);
+  if (!parsed)
     return {
       publication: {
         outcome: "not known",
@@ -1074,6 +1132,7 @@ export async function publishChanges(
       },
       pushedHead: head,
     };
+  const request = copilot ? { ...parsed, draft } : parsed;
   return {
     publication: { outcome: "published", head, request },
     request,

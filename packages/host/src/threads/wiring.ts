@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -12,6 +13,7 @@ import {
   accessModeOf,
   type RuntimeEvents,
   ThreadEngine,
+  type ThreadPush,
   type ToolOutputRedactor,
   type TurnRequest,
   type WorkspacePreparation,
@@ -38,6 +40,7 @@ import {
   releaseCoveredMergeLanes,
 } from "../sweep/template-dispatch.js";
 import type { LogRedactor } from "../tools/log-credentials.js";
+import { type OpenRequest, openRequestOffer } from "../tools/open-request.js";
 import { rolloutStatusOffers } from "../tools/rollout-status.js";
 import { runLogOffers } from "../tools/run-log.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
@@ -56,6 +59,7 @@ import { operatorIdentity } from "./identity.js";
 import {
   observePublication,
   PUSHED,
+  type PublicationOutcome,
   preparePublication,
   publishChanges,
   pushedUnrecorded,
@@ -220,6 +224,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     const rolloutPage = () => options.rolloutPage?.();
     const turnTools = spiToolProvider(tools, (thread) => [
       ...jobOffers,
+      openRequestOffer((turn, details) => publish(turn.threadId, { turn, ...details })),
       ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...rolloutStatusOffers({ page: rolloutPage, redact: spiRedactor.value }),
       ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {
@@ -332,6 +337,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     });
     /** The turns in which Copilot started the thread's branch, which go on in its worktree. */
     const branched = new Set<string>();
+    const publicationApprovals = new Map<string, RuntimeEvents["requestApproval"]>();
     engine = new ThreadEngine<Tool>(db, {
       runtime: {
         run: async (input, told) => {
@@ -349,6 +355,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             ? `${input.context.instructions}\n\nSPI Code cancelled these spi jobs when it quit or restarted: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
             : input.context.instructions;
           jobApprovals.set(input.turnId, events);
+          publicationApprovals.set(input.turnId, events.requestApproval);
           try {
             const stopped = await runtime.run(
               { ...input, context: { ...input.context, instructions } },
@@ -375,6 +382,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           } finally {
             jobApprovals.delete(input.turnId);
             branched.delete(input.turnId);
+            publicationApprovals.delete(input.turnId);
           }
         },
       },
@@ -467,6 +475,104 @@ export function openThreadHost(options: ThreadHostOptions) {
       return { git, target, base: landsIn.head };
     };
     const identity = options.identity ?? (() => operatorIdentity(options.env));
+    const publish = async (
+      id: string,
+      input:
+        | ({ turn: TurnRequest } & Parameters<OpenRequest>[1])
+        | {
+            head: string;
+            remoteHead: string | null;
+            githubConfirmation: string | undefined;
+            title: string | undefined;
+            updates: number | undefined;
+          },
+    ): Promise<PublicationOutcome> => {
+      const copilot = "turn" in input ? input : undefined;
+      const operator = "head" in input ? input : undefined;
+      if (operator && engine.isRunning(id))
+        return { outcome: "refused", reason: "A turn is running. Publish when it finishes." };
+      const action = async (
+        recordPush: (publication: ThreadPush) => void,
+      ): Promise<PublicationOutcome> => {
+        const summary = engine.read(id);
+        const atLanding = summary.thread.landsIn;
+        if (!atLanding || atLanding.target === "asking")
+          return { outcome: "refused", reason: "An Asking thread has nothing to push." };
+        await mkdir(forgeCwd, { recursive: true, mode: 0o700 });
+        const prepared = await preparePublication(
+          publicationExec,
+          scopeFor(id),
+          summary.thread,
+          forgeCwd,
+        );
+        if (!prepared.ok)
+          return {
+            outcome: "refused",
+            reason:
+              "reason" in prepared.publication
+                ? prepared.publication.reason
+                : "The thread has no worktree.",
+          };
+        const at = await worktreeOf(id);
+        if (!at) return { outcome: "refused", reason: "The thread has no worktree." };
+        const message = copilot?.message ?? operator?.title;
+        const result = await publishChanges(
+          publicationExec,
+          at.git,
+          at.target,
+          id,
+          input.title ?? summary.thread.title,
+          at.base,
+          operator?.head,
+          operator?.remoteHead,
+          prepared,
+          forgeCwd,
+          operator?.githubConfirmation,
+          message ? { message, identity } : undefined,
+          operator?.updates,
+          copilot && {
+            body: copilot.body,
+            signal: copilot.turn.signal,
+            approve: async (detail) => {
+              if (accessModeOf(engine.read(id).thread) !== "supervised") return true;
+              return (
+                (await publicationApprovals.get(copilot.turn.turnId)?.({
+                  approvalId: randomUUID(),
+                  kind: "publication",
+                  detail,
+                })) ?? false
+              );
+            },
+          },
+        );
+        if (result.pushedHead) {
+          const { remote, branch } = prepared.publication;
+          recordPush({
+            head: result.pushedHead,
+            branch,
+            ...(copilot ? { by: "copilot" as const } : {}),
+            ...(remote === "origin" ? { remote } : {}),
+            ...(remote === "operator" ? { remote: "operator-fork" as const } : {}),
+            ...(result.opened ? { opened: result.opened } : {}),
+            ...(result.request ? { request: result.request } : {}),
+          });
+          options.onThreadsChanged?.();
+        }
+        return result.publication;
+      };
+      try {
+        return copilot
+          ? await engine.publishInTurn(id, copilot.turn.turnId, action)
+          : await engine.transition(id, () =>
+              action((publication) => engine.publish(id, publication)),
+            );
+      } catch (error) {
+        return {
+          outcome: "failed",
+          reason: chipRedactor.text(reason(error, "Publishing failed.")),
+        };
+      }
+    };
     let stopping: Promise<void> | undefined;
     return {
       jobs,
@@ -526,77 +632,14 @@ export function openThreadHost(options: ThreadHostOptions) {
           };
         }
       },
-      publish: async (
+      publish: (
         id: string,
-        displayedHead: string,
-        observedHead: string | null,
+        head: string,
+        remoteHead: string | null,
         githubConfirmation?: string,
         title?: string,
         updates?: number,
-      ) => {
-        if (engine.isRunning(id))
-          return {
-            outcome: "refused" as const,
-            reason: "A turn is running. Publish when it finishes.",
-          };
-        try {
-          return await engine.transition(id, async () => {
-            const summary = engine.read(id);
-            await mkdir(forgeCwd, { recursive: true, mode: 0o700 });
-            const prepared = await preparePublication(
-              publicationExec,
-              scopeFor(id),
-              summary.thread,
-              forgeCwd,
-            );
-            if (!prepared.ok)
-              return {
-                outcome: "refused" as const,
-                reason:
-                  prepared.publication.state === "unavailable" ||
-                  prepared.publication.state === "not read"
-                    ? prepared.publication.reason
-                    : "An Asking thread has nothing to push.",
-              };
-            const at = await worktreeOf(id);
-            if (!at || !summary.thread.landsIn || summary.thread.landsIn.target === "asking")
-              return { outcome: "refused" as const, reason: "The thread has no worktree." };
-            const result = await publishChanges(
-              publicationExec,
-              at.git,
-              at.target,
-              id,
-              title ?? summary.thread.title,
-              summary.thread.landsIn.head,
-              displayedHead,
-              observedHead,
-              prepared,
-              forgeCwd,
-              githubConfirmation,
-              title ? { message: title, identity } : undefined,
-              updates,
-            );
-            if (result.pushedHead) {
-              const { remote } = prepared.publication;
-              engine.publish(id, {
-                head: result.pushedHead,
-                branch: prepared.publication.branch,
-                ...(remote === "origin" ? { remote } : {}),
-                ...(remote === "operator" ? { remote: "operator-fork" as const } : {}),
-                ...(result.opened ? { opened: result.opened } : {}),
-                ...(result.request ? { request: result.request } : {}),
-              });
-              options.onThreadsChanged?.();
-            }
-            return result.publication;
-          });
-        } catch (error) {
-          return {
-            outcome: "failed" as const,
-            reason: chipRedactor.text(reason(error, "Publishing failed.")),
-          };
-        }
-      },
+      ) => publish(id, { head, remoteHead, githubConfirmation, title, updates }),
       engine,
       cards,
       async decideCard(input: CardDecision): Promise<CardDecisionResult> {

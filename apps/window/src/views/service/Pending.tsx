@@ -7,11 +7,10 @@ import { useForkPending } from "../../threads/PendingRequests.js";
 import type { PendingRequest } from "../../threads/request-ownership.js";
 import { PlaceLink, Row, Status } from "../today/parts.js";
 
-/** A request a thread opened is a draft; one it was started on may not be. */
 function partOf({ thread: { thread }, request }: PendingRequest): string {
   const github = request.forge === "github";
-  if (thread.landsIn?.target === "request") return github ? "Pull request" : "Merge request";
-  return github ? "Draft PR" : "Draft MR";
+  const draft = request.draft ?? thread.landsIn?.target !== "request";
+  return draft ? (github ? "Draft PR" : "Draft MR") : github ? "Pull request" : "Merge request";
 }
 
 /** The requests this fork's threads opened that no row holds: dashed, in no count. */

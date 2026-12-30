@@ -98,7 +98,9 @@ class RecordedSession {
     const recording = this;
     return {
       sessionId: this.id,
-      sandbox: this.sandboxState,
+      get sandbox() {
+        return recording.sandboxState;
+      },
       sandboxRecovery: this.sandboxRecovery,
       get sandboxFailure() {
         return recording.sandboxFailure;
@@ -1770,6 +1772,7 @@ it("offers a Program thread no shell or file tools, even confined, and refuses t
   expect(custom.filter((name) => !isSpiReadTool(name))).toEqual([
     "spi",
     "job_status",
+    "open_request",
     "rollout_status",
     "read_run_log",
   ]);
@@ -4148,6 +4151,20 @@ describe("a thread that starts its branch from Asking", () => {
       arguments: {},
     } as never);
     expect(JSON.stringify(result)).toContain("spi/retry-the-port");
+    const askingPublish = open.mock.calls[0]?.[1].tools?.find(
+      ({ name }) => name === "open_request",
+    );
+    const publication = { message: "fix: retry the port", title: "Retry the port", body: "Retry." };
+    const refused = await askingPublish?.handler?.(publication, {
+      sessionId: "asking",
+      toolCallId: "publish-from-asking",
+      toolName: "open_request",
+      arguments: publication,
+    });
+    expect(JSON.parse(String(refused))).toEqual({
+      outcome: "refused",
+      reason: "An Asking thread has nothing to push.",
+    });
     expect(land).toHaveBeenCalledWith(
       database,
       expect.anything(),
@@ -4360,7 +4377,9 @@ describe("a thread that starts its branch from Asking", () => {
       expect(events.filter(({ type }) => type === "thread.pushed")).toEqual([]);
       const offered = toolNames(open, open.mock.calls.length - 1);
       expect(
-        offered.filter((name) => /bash|shell|push|publish|commit|request/u.test(name)),
+        offered.filter(
+          (name) => name !== "open_request" && /bash|shell|push|publish|commit|request/u.test(name),
+        ),
       ).toEqual([]);
     },
   );
@@ -4531,6 +4550,318 @@ describe("a thread that starts its branch from Asking", () => {
         failure: "the repository asked for a sign-in and git has none",
       }),
     );
+  });
+
+  describe("open_request", () => {
+    const details = {
+      message: "fix: handle port retries",
+      title: "Handle port retries",
+      body: "Retry when the port is briefly unavailable.\n\nTested locally.",
+    };
+    const committed = "b".repeat(40);
+    const github = "https://github.com/Azure/osdu-spi-partition/pull/42";
+    const gitlab =
+      "https://community.opengroup.org/osdu/platform/system/partition/-/merge_requests/42";
+
+    const setup = async (
+      target: "asking" | "fork-main" | "upstream",
+      status = " M src/app.ts\0",
+    ) => {
+      workspaces();
+      const { runtime, sessions, open } = recordedRuntime("publication");
+      const session = sessions[0];
+      if (!session) throw new Error("Incomplete recording");
+      let localHead = head;
+      let remoteHead: string | null = null;
+      let requestOpen = false;
+      let createResponse: string | undefined;
+      const calls: string[][] = [];
+      const text = (data: string) => ({ ok: true as const, data, exitCode: 0 });
+      const git = PrivilegedGit.prototype;
+      const commit = vi.spyOn(git, "commit").mockImplementation(async (_target, message) => {
+        calls.push(["git", "commit", message]);
+        status = "";
+        localHead = committed;
+        return { ok: true, data: "", afterExit: "not-known" };
+      });
+      const push = vi.spyOn(git, "push").mockImplementation(async (_target, request) => {
+        calls.push(["git", "push", request.remote, request.destination]);
+        remoteHead = request.source;
+        return { ok: true, data: "" };
+      });
+      spies.push(
+        commit,
+        push,
+        vi.spyOn(git, "head").mockImplementation(async () => text(localHead)),
+        vi
+          .spyOn(git, "remoteHead")
+          .mockImplementation(async () => ({ ok: true, data: remoteHead })),
+        vi.spyOn(git, "statusAll").mockImplementation(async () => text(status)),
+        vi.spyOn(git, "numstat").mockImplementation(async () => text("")),
+        vi.spyOn(git, "ahead").mockImplementation(async () => text(localHead === head ? "0" : "1")),
+        vi.spyOn(git, "changedPaths").mockResolvedValue({ ok: true, data: [] }),
+        vi.spyOn(git, "add").mockResolvedValue({ ok: true, data: "", afterExit: "not-known" }),
+      );
+      const host = openThreadHost({
+        ...dependencies(runtime),
+        identity: async () => ({ name: "Operator", email: "operator@example.com" }),
+        exec: {
+          async runJSON<T>(cmd: string, args: string[]) {
+            calls.push([cmd, ...args]);
+            const project = {
+              id: 101,
+              default_branch: "trunk",
+              permissions: { project_access: { access_level: 40 } },
+            };
+            const row =
+              cmd === "gh"
+                ? {
+                    url: github,
+                    number: 42,
+                    baseRefName: "main",
+                    isCrossRepository: false,
+                    headRepositoryOwner: { login: "Azure" },
+                    isDraft: false,
+                  }
+                : {
+                    web_url: gitlab,
+                    iid: 42,
+                    target_branch: "trunk",
+                    source_project_id: 101,
+                    draft: true,
+                  };
+            return {
+              ok: true,
+              data: (args[0] === "api" ? project : requestOpen ? [row] : []) as T,
+              exitCode: 0,
+            };
+          },
+          async runText(cmd, args) {
+            calls.push([cmd, ...args]);
+            if (args[0] === "auth")
+              return text(
+                cmd === "gh"
+                  ? "fixture-gh-token\n"
+                  : "username=oauth2\npassword=fixture-glab-token\n",
+              );
+            requestOpen = true;
+            return text(createResponse ?? (cmd === "gh" ? github : gitlab));
+          },
+        },
+      });
+      const id = host.engine.create({ scope: "partition" });
+      if (target !== "asking") host.engine.land(id, { ...landed(), target });
+      let invocations = 0;
+      return {
+        calls,
+        commit,
+        host,
+        id,
+        push,
+        setCreateResponse: (value: string) => {
+          createResponse = value;
+        },
+        edit: (value: string) => {
+          status = value;
+        },
+        async turn() {
+          const running = host.engine.send(id, { prompt: "Finish and publish" });
+          await session.waitForSend(1, AbortSignal.timeout(WAIT_TIMEOUT_MS));
+          session.begin("work");
+          const handler = open.mock.calls[0]?.[1].tools?.find(
+            ({ name }) => name === "open_request",
+          )?.handler;
+          if (!handler) throw new Error("open_request was not offered");
+          return {
+            async call() {
+              const result = await handler(details, {
+                sessionId: session.id,
+                toolCallId: String(++invocations),
+                toolName: "open_request",
+                arguments: details,
+              });
+              return typeof result === "string" ? JSON.parse(result) : result;
+            },
+            loseSandbox() {
+              session.sandboxState = { kind: "not-confined", reason: "preflight-failed" };
+            },
+            async finish() {
+              session.finish("work");
+              await running;
+            },
+          };
+        },
+      };
+    };
+
+    it.each([
+      ["fork-main", "gh", "pr", "main", "origin", "--body", github],
+      ["upstream", "glab", "mr", "trunk", "upstream", "--description", gitlab],
+    ] as const)(
+      "publishes the thread's %s work from inside the turn",
+      async (target, forge, request, base, remote, bodyFlag, url) => {
+        const { host, id, calls, commit, push, turn, edit } = await setup(target);
+        try {
+          const active = await turn();
+          expect(await host.publish(id, head, null, undefined, "Manual title")).toMatchObject({
+            outcome: "refused",
+            reason: expect.stringContaining("A turn is running"),
+          });
+          expect(await active.call()).toMatchObject({ outcome: "published", request: { url } });
+          expect(commit).toHaveBeenCalledWith(
+            expect.anything(),
+            details.message,
+            expect.anything(),
+          );
+          expect(push).toHaveBeenCalledWith(
+            expect.anything(),
+            {
+              remote,
+              source: committed,
+              destination: `refs/heads/${landed().branch}`,
+              expectedHead: null,
+            },
+            expect.anything(),
+          );
+          const create = calls.find(
+            ([cmd, kind, action]) => cmd === forge && kind === request && action === "create",
+          );
+          expect(create).toBeDefined();
+          expect(create?.includes("--draft")).toBe(forge === "glab");
+          expect(create?.slice(create.indexOf("--title"), create.indexOf("--title") + 4)).toEqual([
+            "--title",
+            details.title,
+            bodyFlag,
+            details.body,
+          ]);
+          expect(create).toContain(base);
+          expect(host.engine.eventsSince(id, 0)).toContainEqual(
+            expect.objectContaining({
+              type: "thread.pushed",
+              by: "copilot",
+              head: committed,
+              request: expect.objectContaining({ url, draft: forge === "glab" }),
+            }),
+          );
+          expect(
+            host.engine.eventsSince(id, 0).some(({ type }) => type === "approval.requested"),
+          ).toBe(false);
+          edit(" M src/app.ts\0");
+          expect(await active.call()).toMatchObject({ outcome: "pushed", request: { url } });
+          expect(calls.filter(([, , action]) => action === "create")).toHaveLength(1);
+          await active.finish();
+        } finally {
+          await host.stop();
+        }
+      },
+    );
+
+    it.each([
+      ["asking", " M src/app.ts\0", "An Asking thread has nothing to push."],
+      ["fork-main", "R  build.yml\0.github/workflows/build.yml\0", "This push changes .github/."],
+    ] as const)("refuses %s when the thread cannot publish", async (target, status, cause) => {
+      const { host, calls, turn } = await setup(target, status);
+      try {
+        const active = await turn();
+        expect(await active.call()).toMatchObject({
+          outcome: "refused",
+          reason: expect.stringContaining(cause),
+        });
+        expect(calls).toEqual([]);
+        await active.finish();
+      } finally {
+        await host.stop();
+      }
+    });
+
+    it("looks up an unconfirmed request before any second push or create", async () => {
+      const { host, calls, turn, setCreateResponse } = await setup("fork-main");
+      try {
+        const active = await turn();
+        setCreateResponse("Request created; URL unavailable");
+        expect(await active.call()).toMatchObject({ outcome: "not known", pushed: true });
+        calls.length = 0;
+        expect(await active.call()).toMatchObject({
+          outcome: "pushed",
+          request: { url: github, draft: false },
+        });
+        expect(calls[0]?.slice(0, 3)).toEqual(["gh", "pr", "list"]);
+        expect(calls.some(([, , action]) => action === "create")).toBe(false);
+        await active.finish();
+      } finally {
+        await host.stop();
+      }
+    });
+
+    it("refuses publication after the worktree sandbox is lost", async () => {
+      const { host, calls, turn } = await setup("fork-main");
+      try {
+        const active = await turn();
+        active.loseSandbox();
+        expect(await active.call()).toMatchObject({
+          resultType: "failure",
+          textResultForLlm: expect.stringContaining("sandbox could not be proven"),
+        });
+        expect(calls).toEqual([]);
+        await active.finish();
+      } finally {
+        await host.stop();
+      }
+    });
+
+    it("gates publication on the next approval when Supervised is turned on during the turn", async () => {
+      const { host, id, calls, turn, edit } = await setup("fork-main");
+      try {
+        const active = await turn();
+        host.engine.setAccess(id, "supervised");
+        async function decide(accepted: boolean) {
+          const waiting = new Promise<Extract<ThreadWireEvent, { type: "approval.requested" }>>(
+            (resolve) => {
+              const stop = host.engine.subscribe(id, host.engine.read(id).sequence, {
+                send(entries) {
+                  for (const entry of entries) {
+                    if (entry.type !== "approval.requested") continue;
+                    stop();
+                    resolve(entry);
+                    break;
+                  }
+                },
+              });
+            },
+          );
+          const pending = active.call();
+          const approval = await Promise.race([
+            waiting,
+            pending.then((answer) => {
+              throw new Error(`Publication finished before approval: ${JSON.stringify(answer)}`);
+            }),
+          ]);
+          expect(approval).toMatchObject({ kind: "publication", asked: true });
+          expect(await active.call()).toMatchObject({
+            outcome: "failed",
+            reason: expect.stringContaining("busy with another change"),
+          });
+          expect(calls.some(([cmd]) => cmd === "git")).toBe(false);
+          if (accepted) edit("R  build.yml\0.github/workflows/build.yml\0");
+          expect(
+            host.engine.decideApproval(id, approval.turnId, approval.approvalId, accepted),
+          ).toBe(true);
+          return pending;
+        }
+        expect(await decide(false)).toMatchObject({
+          outcome: "refused",
+          reason: expect.stringContaining("approve"),
+        });
+        expect(await decide(true)).toMatchObject({
+          outcome: "refused",
+          reason: expect.stringContaining(".github/"),
+        });
+        expect(calls.some(([cmd]) => cmd === "git")).toBe(false);
+        await active.finish();
+      } finally {
+        await host.stop();
+      }
+    });
   });
 
   it.each([

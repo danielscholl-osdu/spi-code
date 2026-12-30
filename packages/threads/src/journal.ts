@@ -140,13 +140,14 @@ function validateAgent(value: unknown): void {
 function validRequest(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const request = value as Record<string, unknown>;
-  strictKeys(request, ["forge", "repository", "requestNumber", "url"]);
+  strictKeys(request, ["forge", "repository", "requestNumber", "url"], ["draft"]);
   if (
     (request.forge !== "github" && request.forge !== "gitlab") ||
     !nonemptyString(request.repository) ||
     !nonnegativeInteger(request.requestNumber) ||
     request.requestNumber === 0 ||
-    !nonemptyString(request.url)
+    !nonemptyString(request.url) ||
+    (request.draft !== undefined && typeof request.draft !== "boolean")
   )
     return false;
   try {
@@ -241,8 +242,9 @@ function journalEntry(payload: string): JournalEntry {
         throw new Error("Invalid thread landed event");
       break;
     case "thread.pushed":
-      strictKeys(entry, ["type", "head"], ["request", "branch", "remote", "opened"]);
+      strictKeys(entry, ["type", "head"], ["request", "branch", "remote", "opened", "by"]);
       if (
+        (entry.by !== undefined && entry.by !== "copilot") ||
         (entry.branch !== undefined && !nonemptyString(entry.branch)) ||
         (entry.remote !== undefined &&
           entry.remote !== "origin" &&

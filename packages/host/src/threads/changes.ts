@@ -303,12 +303,15 @@ export async function commitChanges(
   target: WorktreeTarget,
   message: string,
   identity: CommitIdentity,
+  beforeCommit?: () => Promise<Exclude<CommitOutcome, { outcome: "committed" }> | undefined>,
 ): Promise<CommitOutcome> {
   if (!parseStatus(data(await git.statusAll(target))).uncommitted)
     return { outcome: "refused", reason: "Nothing to commit." };
   const before = data(await git.head(target)).trim();
   const staged = judged(await git.add(target, ["."]));
   if (staged) return staged;
+  const refusal = await beforeCommit?.();
+  if (refusal) return refusal;
   const result = await git.commit(target, message, identity);
   if (timedOut(result)) return afterTimeout(git, target, before);
   const committed = judged(result);

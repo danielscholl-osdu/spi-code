@@ -701,7 +701,7 @@ describe("publication destinations", () => {
     const commands = await readFile(record, "utf8");
     if (target === "fork-main")
       expect(commands).toContain(
-        '"--json","url,number,baseRefName,isCrossRepository,headRepositoryOwner"',
+        '"--json","url,number,baseRefName,isCrossRepository,headRepositoryOwner,isDraft"',
       );
     expect(commands).not.toMatch(CREATES_REQUEST);
   });
@@ -1651,7 +1651,7 @@ describe("publication gates", () => {
     expect(result).not.toHaveProperty("request");
   });
 
-  it("does not offer a publication or push tool to Copilot", () => {
+  it("keeps publication out of the read tools", () => {
     const tools = spiReadTools(() => undefined, { value: (value) => value });
     const names = tools.map(({ name }) => name);
     expect(names).not.toHaveLength(0);

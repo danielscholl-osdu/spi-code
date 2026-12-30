@@ -28,6 +28,7 @@ export type ToolMilestone = "M3" | "M4" | "M5" | "M6";
 export const SPI = "spi";
 export const JOB_STATUS = "job_status";
 export const START_BRANCH = "start_branch";
+export const OPEN_REQUEST = "open_request";
 export const READ_RUN_LOG = "read_run_log";
 export const ROLLOUT_STATUS = "rollout_status";
 export interface ToolMetadata {
@@ -65,6 +66,7 @@ export const APPENDIX_A_TOOLS: readonly ToolMetadata[] = [
   { name: "run_command", tier: "Command", milestone: "M5" },
   { name: SPI, tier: "Command", milestone: "M6" },
   { name: "push_branch", tier: "Change", milestone: "M5" },
+  { name: OPEN_REQUEST, tier: "Change", milestone: "M5" },
   { name: "approve_runs", tier: "Change", milestone: "M4" },
   { name: "rerun", tier: "Change", milestone: "M4" },
   { name: "merge_pr", tier: "Change", milestone: "M4" },

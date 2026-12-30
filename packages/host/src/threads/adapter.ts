@@ -27,6 +27,7 @@ import {
   sandboxFailureMessage,
 } from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
+import { OPEN_REQUEST } from "../tools/tool-names.js";
 import { isTokenRefused, trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 
@@ -319,6 +320,12 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
           const active = lease?.tools.find(({ name }) => name === tool.name);
           try {
             if (!current() || !active?.handler) throw new Error("No active thread turn.");
+            if (
+              tool.name === OPEN_REQUEST &&
+              lease?.workspace.worktreePath &&
+              lease.session.sandbox.kind !== "confined"
+            )
+              throw new Error("The worktree's sandbox could not be proven. Use the changes bar.");
             const result = await active.handler(args, invocation);
             return this.modelRedactor.value(z.json().parse(result));
           } catch (error) {

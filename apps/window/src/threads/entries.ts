@@ -164,7 +164,8 @@ function cardReceipt(card: Card, at: number, turnId: string | undefined): Receip
 }
 
 function pushReceipt(event: Extract<ThreadWireEvent, { type: "thread.pushed" }>): Receipt {
-  const { branch, remote, opened, request } = event;
+  const { branch, remote, opened, request, by } = event;
+  const who = by === "copilot" ? "Copilot" : "You";
   const what = branch ?? "the branch";
   const where = remote === "operator-fork" ? ` to your GitLab fork` : "";
   return {
@@ -172,12 +173,12 @@ function pushReceipt(event: Extract<ThreadWireEvent, { type: "thread.pushed" }>)
     id: `push:${event.sequence}`,
     tone: "ok",
     text: opened
-      ? `You pushed ${what}${where} and opened`
+      ? `${who} pushed ${what}${where} and opened`
       : request
-        ? `You pushed ${what} to`
-        : `You pushed ${what}${where}`,
+        ? `${who} pushed ${what} to`
+        : `${who} pushed ${what}${where}`,
     ...(request ? { request: { words: threadRequestName(request), url: request.url } } : {}),
-    ...(request ? { after: opened ? "Draft" : "Open" } : {}),
+    ...(request ? { after: (request.draft ?? opened) ? "Draft" : "Open" } : {}),
     at: event.at,
   };
 }

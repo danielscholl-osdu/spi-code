@@ -154,6 +154,14 @@ describe("the rail", () => {
     expect(threadStations(replaced).at(-1)?.value).toBe("PR #128");
     expect(changesBar(replaced)?.request?.words).toBe("PR #128");
     expect(changesBar({ ...replaced, thread })?.request?.words).toBe("PR #127 · Draft");
+    const regular = { ...thread, request: { ...thread.request, draft: false } };
+    expect(threadStations(facts({ thread: regular, journey, changes })).at(-1)).toMatchObject({
+      value: "PR #127",
+      sub: "Into main · pending until the next sweep reads it",
+    });
+    expect(changesBar(facts({ thread: regular, journey, changes }))?.request?.words).toBe(
+      "PR #127",
+    );
   });
 
   it.each([

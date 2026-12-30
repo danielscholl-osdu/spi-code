@@ -166,6 +166,12 @@ export function stepWords(
       });
     case "start_branch":
       return both(CREATE, "a branch from the fork's main", { kind: "changes" });
+    case "open_request": {
+      const outcome = text(resultOf(result), "outcome");
+      const done =
+        outcome === "published" || outcome === "pushed" ? "Published" : "Tried to publish";
+      return both(["Publishing", done], "the thread's branch", { kind: "changes" });
+    }
     case "view":
     case "read_file":
       return both(READ, file ?? "a file");

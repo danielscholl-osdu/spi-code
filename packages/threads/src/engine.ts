@@ -71,7 +71,7 @@ export class ThreadEngine<Tool> {
   private readonly threads = new Map<string, Timeline>();
   private readonly queues = new Map<string, PendingMessage[]>();
   private readonly running = new Map<string, RunningTurn>();
-  private readonly transitions = new Set<string>();
+  private readonly transitions = new Map<string, Promise<unknown>>();
   private readonly subscriptions = new Map<string, Set<Subscription>>();
   private readonly unreadable = new Map<string, ThreadSummary>();
   private closing?: Promise<void>;
@@ -264,7 +264,7 @@ export class ThreadEngine<Tool> {
   ): Promise<TurnOutcome> {
     this.assertOpen();
     const timeline = this.get(id);
-    if (this.transitions.has(id))
+    if (this.transitions.has(id) && !this.running.has(id))
       throw new Error("Thread is busy changing Lands in or deleting; try again shortly.");
     if (timeline.active && !this.running.has(id))
       throw new Error("Thread requires journal recovery");
@@ -470,6 +470,22 @@ export class ThreadEngine<Tool> {
     this.get(id);
     if (this.isRunning(id))
       throw new Error("Wait for the thread to finish before publishing its branch.");
+    this.recordPush(id, publication);
+  }
+
+  async publishInTurn<T>(
+    id: string,
+    turnId: string,
+    action: (record: (publication: ThreadPush) => void) => Promise<T>,
+  ): Promise<T> {
+    this.assertOpen();
+    const running = this.running.get(id);
+    if (running?.turn.id !== turnId || running.controller.signal.aborted)
+      throw new Error("The turn ended before the branch could publish.");
+    return this.runTransition(id, () => action((publication) => this.recordPush(id, publication)));
+  }
+
+  private recordPush(id: string, publication: ThreadPush): void {
     this.record(id, [
       {
         type: "thread.pushed",
@@ -485,13 +501,20 @@ export class ThreadEngine<Tool> {
   async transition<T>(id: string, action: () => Promise<T>): Promise<T> {
     this.assertOpen();
     if (!this.threads.has(id) && !this.unreadable.has(id)) throw new Error("Unknown thread");
-    if (this.transitions.has(id)) throw new Error("Thread is busy with another change.");
     if (this.isRunning(id)) throw new Error("Stop the thread before changing or deleting it.");
-    this.transitions.add(id);
+    return this.runTransition(id, action);
+  }
+
+  private async runTransition<T>(id: string, action: () => Promise<T>): Promise<T> {
+    if (this.transitions.has(id)) throw new Error("Thread is busy with another change.");
+    const pending = Promise.resolve().then(action);
+    this.transitions.set(id, pending);
     try {
-      return await action();
+      return await pending;
     } finally {
       this.transitions.delete(id);
+      const thread = this.threads.get(id);
+      if (thread) this.startNext(thread);
     }
   }
 
@@ -553,7 +576,10 @@ export class ThreadEngine<Tool> {
         throw error;
       } finally {
         for (const turn of running) this.abort(turn, "shutdown");
-        await Promise.allSettled(running.map(({ done }) => done));
+        await Promise.allSettled([
+          ...running.map(({ done }) => done),
+          ...this.transitions.values(),
+        ]);
       }
     });
     return this.closing;
@@ -607,7 +633,7 @@ export class ThreadEngine<Tool> {
 
   private startNext(timeline: Timeline): void {
     const { threadId: id } = timeline.created;
-    if (this.closing || this.running.has(id)) return;
+    if (this.closing || this.running.has(id) || this.transitions.has(id)) return;
     const queue = this.queues.get(id);
     const pending = queue?.shift();
     if (!pending) return;
