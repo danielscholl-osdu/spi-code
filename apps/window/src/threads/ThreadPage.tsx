@@ -409,7 +409,8 @@ function Conversation({ id }: { id: string }) {
     [summary, entries, id, jobs],
   );
   const asking = approvals.length > 0 || cards.length > 0;
-  const facts = usePlaceFacts(id, carded, events, working, body);
+  const waited = (jobs ?? []).filter(({ kind, state }) => kind === "wait" && state === "ended");
+  const facts = usePlaceFacts(id, carded, events, working, body, ends + waited.length);
   const agents = useMemo(() => threadAgents(events), [events]);
 
   const known = useMemo(

@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import type { CheckRead, JobSummary } from "./jobs.js";
+import type { RunningWork } from "./threads.js";
 
 type EndedJob = Extract<JobSummary, { state: "ended" }>;
 type Wait = NonNullable<JobSummary["wait"]>;
-/** What names a job, wherever it is listed. */
-export type JobNamed = Pick<JobSummary, "argv" | "label" | "kind" | "wait">;
+/** What names a job in a thread's own list. */
+type JobNamed = Pick<JobSummary, "argv" | "label" | "kind" | "wait">;
 
 export interface JobPart {
   text: string;
@@ -445,10 +446,12 @@ export function runningWords(jobs: readonly JobSummary[]): string | undefined {
 }
 
 /** What a sidebar row leads with while the thread's work runs; a command says more than a wait. */
-export function sidebarJobWords(work: readonly JobNamed[] | undefined): string {
+export function sidebarJobWords(
+  work: readonly Pick<RunningWork, "kind" | "label">[] | undefined,
+): string {
   const job = work?.find((each) => !isWait(each)) ?? work?.[0];
   if (!job) return "A job is running";
-  return isWait(job) ? "Waiting on checks" : `Running ${jobName(job)}`;
+  return isWait(job) ? "Waiting on checks" : `Running ${job.label}`;
 }
 
 /** " · " between a line's parts, except after a word that leads into the next. */

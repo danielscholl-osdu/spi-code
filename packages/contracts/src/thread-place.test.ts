@@ -234,16 +234,22 @@ describe("the request line", () => {
     rows: of,
     ...over,
   });
-  const unread = { state: "not_read", at: minutes(0), reason: "signed out of GitHub" } as const;
+  const unread = { at: minutes(0), reason: "signed out of GitHub" };
   const thread = { landsIn: forkMain, request: pr(132), pushedHead: PUSHED };
   const request = { forge: "github", repository: "azure/osdu-spi-storage", number: 132 } as const;
   const push = (head: string, at: number) =>
     ({ writes: [], push: { type: "thread.pushed", head, at, request: pr(132) } }) as never;
-  const over = (last?: Read, latest: CheckRead | undefined = last, more = {}) => ({
+  const given = (read: Read, state?: "open" | "draft" | "merged" | "closed") => ({
+    request: { ...request, ...(state ? { state, base: "main" } : {}) },
+    head: read.head,
+    headAt: read.at,
+    read,
+  });
+  const over = (read?: Read, failed?: typeof unread, more = {}) => ({
     thread,
     requestState: "open" as const,
     requestSweptAt: "2026-12-30T08:35:00Z",
-    requestRead: { request, last, latest },
+    requestRead: { ...(read ? given(read) : { request }), ...(failed ? { unread: failed } : {}) },
     ...more,
   });
   const said = (facts: Partial<PlaceFacts>) => {
@@ -338,11 +344,7 @@ describe("the request line", () => {
     [
       "closed, by a sweep later than the read that said open",
       over(good(rows(1, 0, 14)), undefined, {
-        requestRead: {
-          request: { ...request, state: "open" },
-          last: good(rows(1, 0, 14)),
-          latest: good(rows(1, 0, 14)),
-        },
+        requestRead: given(good(rows(1, 0, 14)), "open"),
         requestState: "finished",
         requestSweptAt: new Date(minutes(0)).toISOString(),
         finished: { as: "closed", at: "2026-12-30T09:25:00Z" },
@@ -352,11 +354,7 @@ describe("the request line", () => {
     [
       "merged, by the read, with the sweep's time",
       over(good(rows(0, 0, 15)), undefined, {
-        requestRead: {
-          request: { ...request, state: "merged", base: "main" },
-          last: good(rows(0, 0, 15)),
-          latest: good(rows(0, 0, 15)),
-        },
+        requestRead: given(good(rows(0, 0, 15)), "merged"),
         requestState: "finished",
         finished: { as: "merged", at: "2026-12-30T09:20:00Z" },
       }),
@@ -373,11 +371,7 @@ describe("the request line", () => {
     [
       "draft and reopened, by the read over the sweep",
       over(good(rows(0, 6, 9)), undefined, {
-        requestRead: {
-          request: { ...request, state: "draft" },
-          last: good(rows(0, 6, 9)),
-          latest: good(rows(0, 6, 9)),
-        },
+        requestRead: given(good(rows(0, 6, 9)), "draft"),
         requestState: "finished",
         finished: { as: "closed" },
       }),

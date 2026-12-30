@@ -744,6 +744,12 @@ export async function captureThreadJobs(context: ThreadJobsCapture): Promise<str
     if (type === "thread.job.stop") stops++;
     if (type === "thread.jobs")
       send("thread.jobs.result", { threadId: thread, jobs: jobsOf(scene) }, id);
+    else if (type === "thread.request.checks")
+      send(
+        "thread.request.checks.result",
+        { threadId: thread, ...(scene.checks ?? { request: null, read: null }) },
+        id,
+      );
     else if (type === "thread.changes")
       send(
         "thread.changes.result",
@@ -796,7 +802,14 @@ export async function captureThreadJobs(context: ThreadJobsCapture): Promise<str
       await js(`void (Date.now = () => ${scene.now})`);
       window.setContentSize(scene.width ?? 1240, scene.height ?? 880);
       await rendered(`innerWidth === ${scene.width ?? 1240}`);
-      const running = (scene.jobs ?? []).some(({ state }) => state === "running");
+      const work = (scene.jobs ?? [])
+        .filter(({ state }) => state === "running")
+        .map(({ jobId, kind = "command", argv, wait }) => ({
+          jobId,
+          kind,
+          label: ["spi", ...argv].join(" "),
+          ...(wait ? { head: wait.head } : {}),
+        }));
       send("threads.result", {
         threads: [
           {
@@ -808,14 +821,13 @@ export async function captureThreadJobs(context: ThreadJobsCapture): Promise<str
             activeAt: scene.now - 120_000,
             settledAt: null,
             unread: scene.unread ?? false,
-            ...(running ? { jobRunning: true } : {}),
+            ...(work.length ? { jobRunning: true, work } : {}),
           },
         ],
       });
       await js(`location.hash = ${JSON.stringify(`#thread/${id}`)}`);
       send("thread.events", { threadId: id, events });
       if (scene.swept) sweep(scene.swept);
-      if (scene.checks) send("thread.request.checks.result", { threadId: id, ...scene.checks });
       await rendered(`document.querySelector(".thread-area")`);
       if (scene.lost) {
         await rendered(`document.querySelector(".now-block")`);

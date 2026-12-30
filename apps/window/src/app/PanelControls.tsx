@@ -89,7 +89,10 @@ function useHiddenSidebarDot(route: Route | undefined) {
   const sweep = tone === "bad" ? "error" : tone === "warn" ? "warning" : undefined;
   const rows = useSidebarRows(body ?? undefined, route);
   const tones = sidebarTones(body ?? undefined, rows, Date.now());
-  const running = rows.threadRows.filter(({ jobRunning }) => jobRunning).length;
+  const running = rows.threadRows.reduce(
+    (sum, { jobRunning, work }) => sum + (work?.length ?? (jobRunning ? 1 : 0)),
+    0,
+  );
   const interrupts = body ? countInterrupts(body.briefing) : 0;
   return { dot: statusDot(interrupts, sweep ? [...tones, sweep] : tones, running), running };
 }

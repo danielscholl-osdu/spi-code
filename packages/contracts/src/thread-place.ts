@@ -154,11 +154,15 @@ export interface PlaceFacts {
 
 /** What the window holds of a thread's own request, read from its forge. */
 export interface RequestRead {
-  request: RequestChecks["request"];
-  /** The last read that answered; a new head clears the one before it. */
-  last?: Extract<CheckRead, { state: "read" }> | undefined;
-  /** The newest read, whether or not it answered. */
-  latest?: CheckRead | undefined;
+  /** null when the thread has none; absent when no read has said. */
+  request?: RequestChecks["request"];
+  /** The newest head the forge gave, and when it last gave it, with the request's state and base. */
+  head?: string;
+  headAt?: number;
+  /** The last complete read of that head's checks. */
+  read?: Extract<CheckRead, { state: "read" }>;
+  /** Why the newest read gave no checks; absent when it gave them. */
+  unread?: { at: number; reason: string };
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -375,29 +379,31 @@ export type RequestFacts = Pick<
 /** The read that belongs to the thread's request as it stands now, not to one before it. */
 function ownRead(facts: RequestFacts): RequestRead | undefined {
   const { requestRead, thread } = facts;
-  if (!requestRead?.request || !thread.request) return undefined;
-  return sameRequest(requestRead.request, ownRequest(thread.request)) ? requestRead : undefined;
+  if (!requestRead || !thread.request) return undefined;
+  const { request } = requestRead;
+  return request === undefined || sameRequest(request ?? undefined, ownRequest(thread.request))
+    ? requestRead
+    : undefined;
 }
 
-/** The request's head as last known: the newer of the last read and the thread's own push. */
+/** The request's head as last known: the newer of the one the forge gave and the thread's own push. */
 export function requestHead(facts: RequestFacts): string | undefined {
   const { push } = facts.journey;
   const read = ownRead(facts);
-  const latest = read?.latest?.head ? read.latest : read?.last;
-  return push?.head && push.at > (latest?.at ?? 0) ? push.head : latest?.head;
+  return push?.head && push.at > (read?.headAt ?? 0) ? push.head : read?.head;
 }
 
 /** The last good read, while it is of the request's newest head. */
 function headRead(facts: RequestFacts) {
-  const last = ownRead(facts)?.last;
-  return last && last.head === requestHead(facts) ? last : undefined;
+  const read = ownRead(facts)?.read;
+  return read && read.head === requestHead(facts) ? read : undefined;
 }
 
 /** The state the forge gave with its read, unless a sweep read the request later. */
 function forgeState(facts: RequestFacts) {
   const { requestState, requestSweptAt } = facts;
   const read = ownRead(facts);
-  const later = Date.parse(requestSweptAt ?? "") > (read?.latest?.at ?? 0);
+  const later = Date.parse(requestSweptAt ?? "") > (read?.headAt ?? 0);
   return later && requestState !== undefined ? undefined : read?.request?.state;
 }
 
@@ -408,19 +414,30 @@ export function requestStateNow(facts: RequestFacts): PlaceFacts["requestState"]
 }
 
 /**
- * How many checks failed on the open request's newest head. "not read" where the forge gave no
- * checks for any head of it, so the sweep is the only one that could say.
+ * Whether the sweep read the request's newest head. It names no head, so it speaks only for the one
+ * the thread pushed before it, and not once the forge later gave another.
  */
-export function failedOnHead(facts: RequestFacts): number | "not read" | undefined {
+function sweptHead(facts: RequestFacts): boolean {
+  const { push } = facts.journey;
+  const at = Date.parse(facts.requestSweptAt ?? "");
+  const { head, headAt } = ownRead(facts) ?? {};
+  return (!push || at > push.at) && (headAt === undefined || at >= headAt || head === push?.head);
+}
+
+/**
+ * How many checks failed on the open request's newest head. `swept` is what the sweep says, which
+ * stands in only while the forge has given no checks.
+ */
+export function failedOnHead(facts: RequestFacts, swept?: number): number | undefined {
   if (requestStateNow(facts) === "finished") return undefined;
-  if (!ownRead(facts)?.last) return "not read";
+  if (!ownRead(facts)?.read) return sweptHead(facts) ? swept : undefined;
   const read = headRead(facts);
   return read && checkCounts(read.rows).failed;
 }
 
 export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefined {
   const { request } = facts.thread;
-  const read = ownRead(facts);
+  const unread = ownRead(facts)?.unread;
   const { push } = facts.journey;
   if (request?.forge !== "github") return undefined;
   const head = requestHead(facts);
@@ -431,15 +448,13 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
     failed: [],
   });
   const last = headRead(facts);
-  const latest =
-    read?.latest && (!push || read.latest.at >= push.at || last) ? read.latest : undefined;
   if (!last) {
-    if (latest?.state === "not_read")
+    if (unread && (!push || unread.at >= push.at))
       return {
         tone: "warn",
         mark: "unread",
         lead: "Checks not read",
-        rest: latest.reason,
+        rest: unread.reason,
         failed: [],
       };
     return push?.head && head === push.head ? none(push.head) : undefined;
@@ -454,10 +469,9 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
   const counts = checkCounts(last.rows);
   const unfinished = counts.running > 0 || !last.settled;
   const at = `read ${facts.clock(last.at)}`;
-  const late = latest?.state === "not_read";
   const over = finishedWord(facts) !== undefined;
-  const fresh = !late && !over && now - last.at < FRESH_MS;
-  const stale = late || (unfinished && !fresh);
+  const fresh = !unread && !over && now - last.at < FRESH_MS;
+  const stale = !!unread || (unfinished && !fresh);
   const when = unfinished && fresh ? "reading every minute" : at;
   const rows = last.rows.filter(({ group }) => group === "failed");
   const failed = rows

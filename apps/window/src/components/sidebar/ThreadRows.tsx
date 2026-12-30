@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { changeCounts, runningJobs } from "@spi-code/contracts";
+import { changeCounts } from "@spi-code/contracts";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { parseRoute, type Route, replaceRoute } from "../../app/navigation.js";
 import { shiftShortcutLabel } from "../../app/shortcuts.js";
 import { changesStore } from "../../panels/thread/changes-store.js";
 import { watchStore } from "../../store/watch.js";
-import { jobsStore } from "../../threads/jobs-store.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { useThreadRequest } from "../../threads/usePlaceFacts.js";
 import { useNow } from "../evidence/useNow.js";
@@ -99,7 +98,6 @@ export function ThreadRow({
   const [deleting, setDeleting] = useState(false);
   const snapshot = useStore(watchStore, (state) => state.snapshot);
   const files = useStore(changesStore, ({ changes }) => changeCounts(changes[thread.id])?.files);
-  const jobs = useStore(jobsStore, ({ lists }) => lists[thread.id]);
   const request = useThreadRequest(thread, snapshot?.body);
   const sub =
     group &&
@@ -107,7 +105,6 @@ export function ThreadRow({
       files,
       request: request.state,
       failed: request.failed,
-      jobs: runningJobs(jobs),
     });
   const settle = () =>
     threadStore.getState().settle(thread, (threads) => {

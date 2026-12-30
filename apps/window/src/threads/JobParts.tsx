@@ -8,7 +8,7 @@ import { Spinner } from "./parts.js";
 import "./jobs.css";
 
 const MARKS: Readonly<Record<Exclude<JobMark, "spin">, IconName>> = {
-  command: "terminal",
+  command: "term",
   wait: "clock",
   passed: "tick",
   failed: "circleX",

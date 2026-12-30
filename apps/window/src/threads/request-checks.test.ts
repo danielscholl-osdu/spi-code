@@ -108,7 +108,12 @@ it("keeps the last good read with its time when a later read fails, and goes on 
   answer(good, { ...request, state: "open", base: "main" });
   vi.advanceTimersByTime(CHECKS_POLL_MS);
   answer(unread(2));
-  const kept = { request: { ...request, state: "open", base: "main" }, head: A, read: good };
+  const kept = {
+    request: { ...request, state: "open", base: "main" },
+    head: A,
+    headAt: 1,
+    read: good,
+  };
   expect(view()).toEqual({
     ...kept,
     unread: { at: 2, reason: "GitHub said: rate limited" },
@@ -138,11 +143,12 @@ it("clears the old head's read for a new head, even one whose checks were not re
   expect(view()).toEqual({
     request,
     head: B,
+    headAt: 2,
     unread: { at: 2, reason: "GitHub said: rate limited" },
   });
   open();
   answer(checks(B, 3, "running"));
-  expect(view()).toEqual({ request, head: B, read: checks(B, 3, "running") });
+  expect(view()).toEqual({ request, head: B, headAt: 3, read: checks(B, 3, "running") });
 });
 
 it("drops an answer for a head a newer one replaced, unless the next read says it again", () => {
@@ -198,6 +204,7 @@ it("keeps an older green out after a newer head's checks were not read", () => {
     expect(view()).toEqual({
       request,
       head: B,
+      headAt: 20,
       unread: { at: 20, reason: "GitHub said: rate limited" },
     });
   }

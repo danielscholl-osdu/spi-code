@@ -194,7 +194,7 @@ Where a thread nests is a display rule. It never changes the thread's scope or w
 A thread row's second line says where the thread stands, and there is none when it has nothing to say. Under Today a Template or Stack thread, and under Upstream any thread, starts that line with its scope.
 
 - While a job runs the line leads with it, in the work colour: "Running spi test legal", or "Waiting on checks" for a wait. A command is named before a wait. Failed checks follow in the error colour: "Running spi test legal · 1 failed". The scope moves to the hover, which has the whole of it, so what runs is never the part cut off.
-- With nothing running, failed checks on the thread's open request lead in the error colour: "PR #132 · 1 check failed".
+- With nothing running, failed checks on the thread's open request lead in the error colour: "PR #132 · 1 check failed". They are GitHub's for the request's newest head. The sweep's stand in only while GitHub has given no checks, and not once the thread has pushed or GitHub has named another head since the sweep read them.
 
 ### Folding a group
 

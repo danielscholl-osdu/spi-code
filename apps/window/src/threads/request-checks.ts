@@ -21,6 +21,8 @@ export interface RequestView {
   request?: RequestChecks["request"];
   /** The newest head GitHub gave for the request; absent until one was read. */
   head?: string;
+  /** When GitHub last gave that head, with the request's state and base. */
+  headAt?: number;
   /** The last complete read of that head's checks, kept when a later read fails. */
   read?: Extract<CheckRead, { state: "read" }>;
   /** Why the newest read gave no checks; absent when it gave them. */
@@ -125,6 +127,7 @@ export function createRequestChecksStore(
       }
       if (!read) return put(threadId, { request });
       const head = read.head ?? held?.head;
+      const headAt = read.head ? read.at : held?.headAt;
       if (read.head && stale(threadId, read.head, read.at, held?.head)) return;
       newest.set(threadId, read.at);
       if (held?.head && held.head !== head)
@@ -133,6 +136,7 @@ export function createRequestChecksStore(
       const view = {
         request: read.head ? request : request && { ...held?.request, ...request },
         ...(head ? { head } : {}),
+        ...(headAt === undefined ? {} : { headAt }),
       };
       if (read.state === "read") put(threadId, { ...view, read });
       else

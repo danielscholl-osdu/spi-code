@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import {
-  type CheckRead,
   type JobSummary,
-  type RequestChecks,
+  type Message,
+  PROTOCOL_VERSION,
   type ThreadWireEvent,
   ViewSnapshotSchema,
 } from "@spi-code/contracts";
@@ -14,9 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../../../../fixtures/watch/snapshot-1106.json?raw";
 import { Shell } from "../app/Shell.js";
 import { watchStore } from "../store/watch.js";
-import { installSpi } from "../test-utils/harness.js";
+import { hostMessage, installSpi } from "../test-utils/harness.js";
 import { jobsStore } from "./jobs-store.js";
-import { foldRead, requestReads } from "./request-line.js";
+import { requestChecksStore } from "./request-checks.js";
 import { type ThreadSummary, threadStore } from "./store.js";
 import { surfaceStore } from "./surface-store.js";
 
@@ -49,7 +49,12 @@ const surfaces = surfaceStore.getState();
 const jobs = jobsStore.getState();
 let container: HTMLElement;
 let unmount: () => Promise<void>;
-let posted: () => string[];
+let asked: () => Message[];
+const posted = () => asked().map(({ type }) => type);
+const lastRead = () =>
+  asked()
+    .filter(({ type }) => type === "thread.request.checks")
+    .at(-1)?.id;
 const seen = new Map<Element, (on: boolean) => void>();
 
 beforeEach(async () => {
@@ -67,7 +72,7 @@ beforeEach(async () => {
   threadStore.setState({ threads: [summary] });
   surfaceStore.getState().setCard("t1", false);
   const harness = installSpi();
-  posted = () => harness.spi.postMessage.mock.calls.map(([message]) => String(message.type));
+  asked = () => harness.spi.postMessage.mock.calls.map(([message]) => message as Message);
   container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -87,10 +92,15 @@ afterEach(async () => {
   threadStore.setState(threads, true);
   surfaceStore.setState(surfaces, true);
   jobsStore.setState(jobs, true);
-  requestReads.setState({ reads: {} });
+  // A restarted host drops the read a test left out.
+  requestChecksStore
+    .getState()
+    .receive(host({ id: "h", kind: "event", type: "host.hello", payload: { pid: 1 } }));
+  requestChecksStore.setState({ views: {} });
   window.location.hash = "";
 });
 
+const host = (message: object) => hostMessage({ version: PROTOCOL_VERSION, ...message });
 const list = (...listed: JobSummary[]) =>
   act(async () => jobsStore.setState({ lists: { t1: listed }, known: { t1: listed } }));
 const chip = () => container.querySelector<HTMLElement>(".job-chip");
@@ -179,7 +189,36 @@ it("keeps a failed check's name beside the note that Copilot has not read the wa
   expect(detail?.querySelector('[data-tone="error"]')?.textContent).toBe("Check Code Quality");
 });
 
+it("reads the request's checks again when a wait ends", async () => {
+  const reads = () => posted().filter((type) => type === "thread.request.checks").length;
+  const answered = () =>
+    act(async () => {
+      const id = lastRead();
+      const payload = { threadId: "t1", request: null, read: null };
+      requestChecksStore
+        .getState()
+        .receive(host({ id, kind: "response", type: "thread.request.checks.result", payload }));
+    });
+  await list(wait);
+  await answered();
+  const before = reads();
+  await list({
+    ...wait,
+    state: "ended",
+    endedAt: 2000,
+    outcome: "succeeded",
+    exitCode: null,
+    ending: "passed",
+  });
+  expect(reads()).toBe(before + 1);
+});
+
 describe("a request's failed checks, in the sidebar as on the card", () => {
+  /** The store takes no read older than one it took, so each test is later than the last. */
+  let from = 0;
+  beforeEach(() => {
+    from += 10_000;
+  });
   const NEXT = "b".repeat(40);
   const url = "https://github.com/Azure/osdu-spi-legal/pull/132";
   const request = {
@@ -194,14 +233,21 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     baseRef: "refs/remotes/origin/main",
     worktree: "/w",
   };
-  const pushed = (head: string, at: number) =>
-    ({ threadId: "t1", sequence: at, at, type: "thread.pushed", head, request }) as ThreadWireEvent;
+  const pushed = (head: string, after: number) =>
+    ({
+      threadId: "t1",
+      sequence: after,
+      at: from + after,
+      type: "thread.pushed",
+      head,
+      request,
+    }) as ThreadWireEvent;
   const own = (pushedHead = HEAD, updatedAt = 1000) =>
     ({
       ...summary,
       status: "Open",
       jobRunning: undefined,
-      updatedAt,
+      updatedAt: from + updatedAt,
       thread: { ...summary.thread, landsIn, request, pushedHead },
     }) as ThreadSummary;
   const sub = () => container.querySelector(".thread-item .sidebar-thread-sub")?.textContent;
@@ -211,25 +257,30 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
       surfaceStore.getState().setCard("t1", true);
       threadStore.setState({ threads: [thread], events: { t1: events } });
     });
-  const answer = (at: number, head: string, state: "open" | "closed" | "merged", failed = true) =>
-    act(async () =>
-      requestReads.setState(({ reads }) => ({
-        reads: {
-          t1: foldRead(reads.t1, {
-            threadId: "t1",
-            request: { forge: "github", repository: request.repository, number: 132, state },
-            read: {
-              state: "read",
-              at,
-              head,
-              settled: true,
-              rows: [{ name: "Lint", group: failed ? "failed" : "passed", link: null }],
-            },
-          }),
-        },
-      })),
-    );
-  const sweep = (at: number, state: "open" | "closed") =>
+  const answer = (
+    after: number,
+    head: string,
+    state: "open" | "closed" | "merged",
+    group: "failed" | "passed" | "not read" = "failed",
+  ) =>
+    act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      const id = lastRead();
+      const at = from + after;
+      const read =
+        group === "not read"
+          ? { state: "not_read", at, head, reason: "cut short" }
+          : { state: "read", at, head, settled: true, rows: [{ name: "Lint", group, link: null }] };
+      const payload = {
+        threadId: "t1",
+        request: { forge: "github", repository: request.repository, number: 132, state },
+        read,
+      };
+      requestChecksStore
+        .getState()
+        .receive(host({ id, kind: "response", type: "thread.request.checks.result", payload }));
+    });
+  const sweep = (after: number, state: "open" | "closed") =>
     act(async () => {
       const read = JSON.parse(recorded);
       const { work } = read.services.find(
@@ -237,7 +288,7 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
       );
       const checks = { state: "failing", passed: 0, failed: ["Lint"] };
       const pull = { number: 132, url, title: "Fix", head: "spi/a", base: "main", state };
-      work.pulls.at = new Date(at).toISOString();
+      work.pulls.at = new Date(from + after).toISOString();
       work.pulls.rows = [state === "open" ? { ...pull, draft: false, labels: [], checks } : pull];
       watchStore.setState({ snapshot: { body: ViewSnapshotSchema.parse(read) } as never });
     });
@@ -252,7 +303,7 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     expect(sub()).toBe("PR #132 · Open");
     await answer(400, NEXT, "open");
     expect(sub()).toBe("PR #132 · 1 check failed");
-    await answer(500, NEXT, "open", false);
+    await answer(500, NEXT, "open", "passed");
     expect(sub()).toBe("PR #132 · Open");
   });
 
@@ -285,17 +336,22 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     await show(own(NEXT, 100), []);
     expect(sub()).toBe("PR #132 · 1 check failed");
   });
-});
 
-it("keeps the last good read when a later one fails, and drops nothing it did not replace", () => {
-  const request = { forge: "github", repository: "Azure/osdu-spi-legal", number: 132 } as const;
-  const good: CheckRead = { state: "read", at: 1, head: HEAD, settled: true, rows: [] };
-  const bad: CheckRead = { state: "not_read", at: 2, reason: "rate limited" };
-  const checks = (read: CheckRead | null): RequestChecks => ({ threadId: "t1", request, read });
-  const first = foldRead(undefined, checks(good));
-  expect(first).toEqual({ request, last: good, latest: good });
-  const second = foldRead(first, checks(bad));
-  expect(second).toEqual({ request, last: good, latest: bad });
-  expect(foldRead(second, checks(null))).toEqual(second);
-  expect(foldRead(undefined, checks(bad))).toEqual({ request, last: undefined, latest: bad });
+  it("does not come from the sweep once the forge names a head pushed after it", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await sweep(200, "open");
+    expect(sub()).toBe("PR #132 · 1 check failed");
+    await answer(300, NEXT, "open", "not read");
+    expect(card()).toContain("Checks not read");
+    expect(sub()).toBe("PR #132 · Open");
+    await sweep(400, "open");
+    expect(sub()).toBe("PR #132 · 1 check failed");
+  });
+
+  it("still comes from the sweep when the forge names the head the sweep read", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await sweep(200, "open");
+    await answer(300, HEAD, "open", "not read");
+    expect(sub()).toBe("PR #132 · 1 check failed");
+  });
 });

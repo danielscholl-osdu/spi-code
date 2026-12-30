@@ -343,8 +343,6 @@ describe("what an ended job says", () => {
     }
     const live = { ...unnamed, state: "running" } as JobSummary;
     expect(words(live)).toMatchObject({ detail: undefined, opens: undefined });
-    expect(sidebarJobWords([live, running])).toBe("Running spi test legal");
-    expect(sidebarJobWords([live])).toBe("Waiting on checks");
   });
 
   it("claims no counts for a wait stopped before it read, nor done while something is unfinished", () => {
@@ -500,8 +498,10 @@ describe("the chip above the composer", () => {
 });
 
 it("leads a sidebar row with the command, else the wait", () => {
-  expect(sidebarJobWords([runningWait, running])).toBe("Running spi test legal");
-  expect(sidebarJobWords([runningWait])).toBe("Waiting on checks");
+  const wait = { kind: "wait", label: "PR #132" } as const;
+  const command = { kind: "command", label: "spi test legal" } as const;
+  expect(sidebarJobWords([wait, command])).toBe("Running spi test legal");
+  expect(sidebarJobWords([wait])).toBe("Waiting on checks");
   expect(sidebarJobWords([])).toBe("A job is running");
 });
 

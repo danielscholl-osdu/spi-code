@@ -17,7 +17,7 @@ import { codeLink, programRepository, serviceRepository } from "../components/re
 import { changesStore } from "../panels/thread/changes-store.js";
 import { type PublicationState, publicationStore } from "../panels/thread/publication-store.js";
 import { clockTime } from "../time.js";
-import { requestReads } from "./request-line.js";
+import { requestChecksStore, useRequestChecks } from "./request-checks.js";
 import { requestInSweep, requestKey } from "./request-ownership.js";
 import { PROGRAM } from "./scopes.js";
 import { type ThreadSummary, threadStore } from "./store.js";
@@ -123,7 +123,7 @@ export function useThreadRequest(
   const { id } = summary;
   const publication = useStore(publicationStore, (state) => state.publications[id]);
   const readAt = useStore(publicationStore, (state) => state.readAt[id] ?? 0);
-  const requestRead = useStore(requestReads, (state) => state.reads[id]);
+  const requestRead = useStore(requestChecksStore, (state) => state.views[id]);
   const { pushedHead } = summary.thread;
   const pushed = useStore(threadStore, (state) =>
     pushedHead ? lastPush(state.events[id]) : undefined,
@@ -139,14 +139,7 @@ export function useThreadRequest(
       requestSweptAt: swept?.at,
       requestRead,
     };
-    const failed = failedOnHead(facts);
-    // The sweep names no head, so it speaks for this one only when it read after the push.
-    const current = !push || Date.parse(swept?.at ?? "") > push.at;
-    return {
-      thread,
-      state: requestStateNow(facts),
-      failed: failed !== "not read" ? failed : current ? swept?.failed : undefined,
-    };
+    return { thread, state: requestStateNow(facts), failed: failedOnHead(facts, swept?.failed) };
   }, [summary, publication, readAt, body, requestRead, pushed, pushedHead]);
 }
 
@@ -193,11 +186,13 @@ export function usePlaceFacts(
   events: readonly ThreadWireEvent[] | undefined,
   running: boolean,
   body: Body,
+  /** How many turns and waits ended; each new end reads the request again. */
+  ends: number,
 ): PlaceFacts | undefined {
   useBranchReads(id, summary, running);
   const changes = useStore(changesStore, (state) => state.changes[id]);
   const publication = useStore(publicationStore, (state) => state.publications[id]);
-  const requestRead = useStore(requestReads, (state) => state.reads[id]);
+  const requestRead = useRequestChecks(id, ends);
   const readAt = useStore(publicationStore, (state) => state.readAt[id] ?? 0);
   /** The last whole read, which stands while the host reads again. */
   const held = useRef<{ id: string; changes: typeof changes }>(undefined);

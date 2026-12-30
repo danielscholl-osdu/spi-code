@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { JobNamed } from "@spi-code/contracts";
+import type { RunningWork } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import type { ThreadSummary } from "../../threads/store.js";
 import { type ThreadReads, threadState, threadSub } from "./thread-groups.js";
@@ -50,19 +50,16 @@ it.each<[string, ThreadSummary, ThreadReads, string | undefined]>([
   expect(threadState(thread, reads)?.words).toBe(words);
 });
 
-const wait: JobNamed = {
-  kind: "wait",
-  argv: [],
-  wait: { forge: "github", repository: "Azure/osdu-spi-storage", number: 301, head: "a" },
-};
-const command: JobNamed = { kind: "command", argv: ["test", "storage"] };
-const runs = { status: "Waiting on a job", jobRunning: true } as const;
+const wait: RunningWork = { jobId: "w1", kind: "wait", label: "PR #301", head: "a".repeat(40) };
+const command: RunningWork = { jobId: "c1", kind: "command", label: "spi test storage" };
+const runs = (...work: RunningWork[]) =>
+  ({ status: "Waiting on a job", jobRunning: true, ...(work.length ? { work } : {}) }) as const;
 
 it.each<[string, ThreadSummary, ThreadReads, ReturnType<typeof threadState>]>([
   [
     "a command, then the failed check",
-    row(opened, runs),
-    { jobs: [wait, command], failed: 1 },
+    row(opened, runs(wait, command)),
+    { failed: 1 },
     {
       words: "Running spi test storage",
       tone: "work",
@@ -70,8 +67,8 @@ it.each<[string, ThreadSummary, ThreadReads, ReturnType<typeof threadState>]>([
       title: "Running spi test storage · PR #301: 1 check failed",
     },
   ],
-  ["a wait", row(opened, runs), { jobs: [wait] }, { words: "Waiting on checks", tone: "work" }],
-  ["work it cannot name", row({}, runs), {}, { words: "A job is running", tone: "work" }],
+  ["a wait", row(opened, runs(wait)), {}, { words: "Waiting on checks", tone: "work" }],
+  ["work it cannot name", row({}, runs()), {}, { words: "A job is running", tone: "work" }],
   [
     "a failed check once nothing runs, over its changes",
     row(joined),
@@ -86,8 +83,8 @@ it.each<[string, ThreadSummary, ThreadReads, ReturnType<typeof threadState>]>([
   ],
   [
     "an approval, over what runs",
-    row(opened, { status: "Waiting on you", jobRunning: true }),
-    { jobs: [command], failed: 1 },
+    row(opened, { ...runs(command), status: "Waiting on you" }),
+    { failed: 1 },
     { words: "Needs approval" },
   ],
 ])("leads with %s", (_, thread, reads, state) => {
@@ -101,7 +98,7 @@ it("names the scope only where the group does not", () => {
   expect(threadSub(row({ scope: "template" }, waiting), "today")?.words).toBe(
     "Template · Needs approval",
   );
-  expect(threadSub(row({ scope: "template" }, runs), "today", { jobs: [command] })).toMatchObject({
+  expect(threadSub(row({ scope: "template" }, runs(command)), "today")).toMatchObject({
     words: "Running spi test storage",
     title: "Running spi test storage · Template",
   });

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { filesWords, type JobNamed, sidebarJobWords, threadRequestName } from "@spi-code/contracts";
+import { filesWords, sidebarJobWords, threadRequestName } from "@spi-code/contracts";
 import { PROGRAM, scopeLabel } from "../../threads/scopes.js";
 import type { ThreadSummary } from "../../threads/store.js";
 import { isServiceScope } from "./service-rows.js";
@@ -55,8 +55,6 @@ export interface ThreadReads {
   request?: "draft" | "open" | "finished" | undefined;
   /** How many of its request's checks failed, as last read. */
   failed?: number | undefined;
-  /** The work that runs, where the window has it by name. */
-  jobs?: readonly JobNamed[] | undefined;
 }
 
 /** A row's second line, what is wrong apart from the rest, and the whole of it for a hover. */
@@ -71,14 +69,14 @@ export interface ThreadState {
 /** The row's second line: what state the thread is in, or nothing. */
 export function threadState(
   thread: ThreadSummary,
-  { files, request: swept, failed: count, jobs }: ThreadReads,
+  { files, request: swept, failed: count }: ThreadReads,
 ): ThreadState | undefined {
   if (thread.status === "Waiting on you") return { words: "Needs approval" };
   const { request, landsIn, pushedHead } = thread.thread;
   const failed = request && swept !== "finished" && count ? count : undefined;
   const checks = failed && `${failed} ${failed === 1 ? "check" : "checks"} failed`;
   if (thread.jobRunning || thread.status === "Waiting on a job") {
-    const words = sidebarJobWords(jobs);
+    const words = sidebarJobWords(thread.work);
     return {
       words,
       tone: "work",

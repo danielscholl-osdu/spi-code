@@ -11,7 +11,7 @@ import { jobsStore } from "./jobs-store.js";
 import { useStopping } from "./use-jobs.js";
 
 const ICONS: Readonly<Record<JobView["icon"], IconName>> = {
-  command: "terminal",
+  command: "term",
   wait: "clock",
   stopped: "stop",
   unknown: "help",

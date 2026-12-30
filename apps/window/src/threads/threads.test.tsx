@@ -1964,6 +1964,7 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
     "Waiting on a job",
     {
       jobRunning: true,
+      work: [{ jobId: running.jobId, kind: "command", label: "spi reconcile --all" }],
     },
   );
   await act(async () => {
