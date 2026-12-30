@@ -18,7 +18,7 @@ const plain: Pick<ToolOutputRedactor, "text" | "value"> = {
   value: (value) => value,
 };
 const reads = offeredTools(spiReadTools(() => undefined, plain));
-const tools = [...reads, ...offeredTools([spiGuideTool()])];
+const tools = [...reads, ...offeredTools([spiGuideTool(plain)])];
 const { guides } = readGuides();
 const INSTRUCTION_BYTE_BUDGET = 10_000;
 const scopes = new ScopeRegistry();
@@ -184,7 +184,7 @@ describe("program knowledge", () => {
     expect(text).not.toContain("SPI Code skipped");
   });
 
-  it("names the operator's skipped files, a few of many, and redacts what the operator wrote", () => {
+  it("names the operator's skipped files, every one, and redacts what the operator wrote", () => {
     const fake = ["gh", "p_", "FAKE".repeat(9)].join("");
     const listed = (read: Guides) =>
       threadContext({
@@ -206,8 +206,10 @@ describe("program knowledge", () => {
     });
     expect(text).toContain("- oncall (On call [redacted]): when a lane is red [redacted].");
     expect(text).toContain('operator\'s guides folder: "stacks.md" (it has no title line). ');
-    const many = Array.from({ length: 12 }, (_, at) => ({ file: `n${at}.md`, reason: "bad" }));
-    expect(listed({ guides: [], skipped: many })).toContain('"n9.md" (bad); and 2 more.');
+    const many = [...Array.from({ length: 10 }, (_, at) => `bad-${at}.md`), "stacks.md"];
+    expect(
+      listed({ guides: [], skipped: many.map((file) => ({ file, reason: "bad" })) }),
+    ).toContain(`guides folder: ${many.map((file) => `"${file}" (bad)`).join("; ")}. `);
   });
 
   it("names no guide when the tool that reads one is not offered", () => {

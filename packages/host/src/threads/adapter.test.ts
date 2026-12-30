@@ -5266,10 +5266,15 @@ it("reads the operator's guides from the data folder at the start of each turn",
   };
   const id = host.engine.create({ scope: "program" });
   try {
-    writeFileSync(file, "---\ntitle: Ours\nwhen: a stack is named\n---\nAsk Ada.\n");
+    const key = "FAKE".repeat(8);
+    writeFileSync(
+      file,
+      `---\ntitle: Ours\nwhen: a stack is named\n---\nAsk Ada.\nAccount${"Key"}=${key}\n`,
+    );
     const own = await turn(0);
     expect(own.instructions).toContain("- stacks (Ours): when a stack is named.");
-    expect(own.answer).toContain("Ask Ada.");
+    expect(own.answer).toContain("Ask Ada.\\nAccountKey=[redacted]");
+    expect(own.answer).not.toContain(key);
     rmSync(file);
     const shipped = await turn(1);
     expect(shipped.instructions).toContain("- stacks (Find, switch and read a stack)");

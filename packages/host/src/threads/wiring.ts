@@ -228,7 +228,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     const guides = () => readGuides(dirname(storePath));
     const tools = (scope?: string) => [
       ...spiReadTools(options.savedSweep, spiRedactor, undefined, () => cards, scope),
-      spiGuideTool(guides()),
+      spiGuideTool(spiRedactor, guides()),
     ];
     const rolloutPage = () => options.rolloutPage?.();
     const github = ghOffer(

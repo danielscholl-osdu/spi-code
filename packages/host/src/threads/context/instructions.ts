@@ -52,13 +52,8 @@ function remotes(scope: Scope, fleet: readonly Scope[]): string {
   return `Repository: one clone with origin ${scope.origin.repo} on GitHub${upstream}.`;
 }
 
-const SKIPPED_SHOWN = 10;
-
 function guideLines({ guides, skipped }: Guides): string[] {
-  const named = skipped
-    .slice(0, SKIPPED_SHOWN)
-    .map(({ file, reason }) => `${JSON.stringify(file)} (${reason})`);
-  const more = skipped.length - named.length;
+  const named = skipped.map(({ file, reason }) => `${JSON.stringify(file)} (${reason})`);
   return [
     [
       `Guides hold the steps for work that recurs. Read one with ${SPI_GUIDE} before you act or advise on its subject, and say what it was checked against.`,
@@ -66,7 +61,7 @@ function guideLines({ guides, skipped }: Guides): string[] {
     ].join("\n"),
     ...(named.length
       ? [
-          `SPI Code skipped these in the operator's guides folder: ${named.join("; ")}${more > 0 ? `; and ${more} more` : ""}. A guide of its own with the same name is used instead. Tell the operator when a skipped guide bears on what they ask.`,
+          `SPI Code skipped these in the operator's guides folder: ${named.join("; ")}. A guide of its own with the same name is used instead. Tell the operator when a skipped guide bears on what they ask.`,
         ]
       : []),
     '"My stack" is the operator\'s current kube context, not the shared backing environment the sweep reads. Read it with spi status --json. When an answer comes from the sweep instead, say so.',
