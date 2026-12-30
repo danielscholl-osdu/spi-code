@@ -6,6 +6,7 @@ import {
   failedOnHead,
   type PlaceFacts,
   type RequestFacts,
+  requestHead,
   requestStateNow,
   type ThreadWireEvent,
   threadJourney,
@@ -116,7 +117,8 @@ export function useThreadRequest(
   body: Body,
 ): {
   thread: ThreadSummary["thread"];
-  state: PlaceFacts["requestState"];
+  /** "not read": nothing says it, not even the thread's own record. */
+  state: PlaceFacts["requestState"] | "not read";
   failed: number | undefined;
 } {
   const { id } = summary;
@@ -128,17 +130,26 @@ export function useThreadRequest(
     pushedHead ? lastPush(state.events[id]) : undefined,
   );
   return useMemo(() => {
-    const { thread, requestState, swept } = currentRequest(summary, publication, readAt, body);
     // Without its journal, the head on record was pushed no later than the last the thread did.
     const push = pushed === "not read" ? { head: pushedHead, at: summary.updatedAt } : pushed;
+    const journey = push ? { push } : {};
+    const read = currentRequest(summary, publication, readAt, body);
+    const head = requestHead({ thread: read.thread, journey, requestRead });
+    // A read of the branch at another head says nothing of the request as it is now.
+    const current = publication?.state === "ready" && !!head && publication.observedHead === head;
+    const recorded = summary.thread.request ? summary : { ...summary, thread: read.thread };
+    const { thread, requestState, swept } = current
+      ? read
+      : currentRequest(recorded, undefined, readAt, body);
     const facts: RequestFacts = {
       thread,
-      journey: push ? { push } : {},
+      journey,
       requestState,
       requestSweptAt: swept?.at,
       requestRead,
     };
-    return { thread, state: requestStateNow(facts), failed: failedOnHead(facts) };
+    const unsaid = current || summary.thread.request ? undefined : "not read";
+    return { thread, state: requestStateNow(facts) ?? unsaid, failed: failedOnHead(facts) };
   }, [summary, publication, readAt, body, requestRead, pushed, pushedHead]);
 }
 

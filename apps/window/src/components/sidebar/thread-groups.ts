@@ -51,8 +51,8 @@ export function showsFolded(
 export interface ThreadReads {
   /** Its changed files, once its worktree was read. */
   files?: number | undefined;
-  /** What the newest sweep says of its request. */
-  request?: "draft" | "open" | "finished" | undefined;
+  /** What the newest read says of its request; "not read" when the thread's record says nothing either. */
+  request?: "draft" | "open" | "finished" | "not read" | undefined;
   /** How many of its request's checks failed, as last read. */
   failed?: number | undefined;
 }
@@ -99,6 +99,7 @@ export function threadState(
   if (request) {
     // A record with no draft field is a draft SPI Code opened, or an open request it started from.
     const state = swept ?? ((request.draft ?? !startedFrom) ? "draft" : "open");
+    if (state === "not read") return { words: threadRequestName(request) };
     const word = { draft: "Draft", open: "Open", finished: "Finished" }[state];
     return { words: `${threadRequestName(request)} · ${word}` };
   }

@@ -129,6 +129,20 @@ export function createJobsStore(
       if (poll !== undefined) timers.clearTimeout(poll);
       polls.delete(threadId);
     };
+    /** A turn was given these endings, so the list kept stops saying they are held until a read lands. */
+    const give = (threadId: string, given: ReadonlySet<string>) => {
+      if (!given.size) return;
+      const mark = (all: JobsState["lists"]) => {
+        const jobs = all[threadId]?.map((job) =>
+          job.state === "ended" && job.delivery === "held" && given.has(job.jobId)
+            ? { ...job, delivery: "given" as const }
+            : job,
+        );
+        return jobs ? { ...all, [threadId]: jobs } : all;
+      };
+      set(({ lists, known }) => ({ lists: mark(lists), known: mark(known) }));
+      read(threadId);
+    };
     const lose = (restarted: boolean) => {
       const known = Object.keys(get().known);
       waiting.clear();
@@ -205,6 +219,11 @@ export function createJobsStore(
       receive(reply) {
         if (reply.type === "host.hello") return lose(true);
         if (reply.type === "error" && reply.payload.code === "host_unavailable") return lose(false);
+        if (reply.type === "thread.events") {
+          const { threadId, events } = reply.payload;
+          const given = events.flatMap((event) => (event.type === "job.given" ? event.jobId : []));
+          return give(threadId, new Set(given));
+        }
         if (reply.kind !== "response") return;
         const then = waiting.get(reply.id);
         if (!then) return;

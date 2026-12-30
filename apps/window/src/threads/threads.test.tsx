@@ -2016,6 +2016,67 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
   expect(block()).toEqual([]);
 });
 
+it("drops the note that Copilot has not read an ending once a turn is given it, before the list says so", async () => {
+  host.addThread("given", { scope: "partition", landsIn: { target: "asking" } }, "Open");
+  await act(async () => {
+    host.relist();
+    window.location.hash = "#thread/given";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  const at = (sequence: number) => ({ threadId: "given", at: 100, sequence });
+  const ended = {
+    threadId: "given",
+    jobId: "j1",
+    argv: ["reconcile"],
+    startedAt: 100,
+    elapsedMs: 100,
+    state: "ended",
+    endedAt: 200,
+    outcome: "succeeded",
+    exitCode: 0,
+    delivery: "held",
+  };
+  const list = async (delivery: string) => {
+    for (let count = -1; count !== host.sent("thread.jobs").length; ) {
+      count = host.sent("thread.jobs").length;
+      const jobs = [{ ...ended, delivery }];
+      await act(async () =>
+        host.reply("thread.jobs", "thread.jobs.result", { threadId: "given", jobs }),
+      );
+    }
+  };
+  const note = () => container.querySelector(".thread-area")?.textContent?.includes("next send");
+  await act(async () =>
+    host.events("given", [
+      { ...at(1), type: "thread.created", thread: { scope: "partition" } },
+      {
+        ...at(2),
+        type: "job.notice",
+        notice: { id: "j1", outcome: "succeeded", result: null, exitCode: 0 },
+      },
+    ]),
+  );
+  await list("held");
+  expect(note()).toBe(true);
+  await act(async () =>
+    host.events("given", [
+      { ...at(3), type: "message.sent", messageId: "m1", message: { prompt: "Status?" } },
+      { ...at(4), type: "turn.started", turnId: "u1", messageId: "m1" },
+    ]),
+  );
+  await list("held");
+  await act(async () => {
+    host.events("given", [{ ...at(5), type: "job.given", turnId: "u1", jobId: "j1" }]);
+    host.events("given", [
+      { ...at(6), type: "turn.finished", turnId: "u1", outcome: "stopped", reason: "operator" },
+    ]);
+  });
+  expect(container.querySelector(".thread-live")).toBeNull();
+  expect(note()).toBe(false);
+  await list("held");
+  expect(note()).toBe(true);
+});
+
 it("reads the jobs again after a failed read while the thread waits on a job, and draws the job", async () => {
   const threadId = "waiting-jobs";
   host.addThread(
