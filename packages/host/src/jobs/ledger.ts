@@ -116,7 +116,7 @@ export class JobLedger {
   list(threadId: string): JobSummary[] {
     return (this.threadJobs.all(threadId) as JobRow[]).map((row) => {
       const job = status(row);
-      if (job.state === "running") return job;
+      if (job.state !== "ended") return job;
       const { result: _, ...summary } = job;
       return summary;
     });

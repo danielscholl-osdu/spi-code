@@ -44,6 +44,7 @@ const OUTCOME: Record<EndedJob["outcome"], string> = {
 export function jobWords(job: JobSummary | undefined, stopping: boolean): string | undefined {
   if (stopping && job?.state !== "ended") return "Stopping";
   if (!job) return undefined;
+  if (job.state === "queued") return "Queued";
   if (job.state === "running") return "Running";
   const code = job.outcome === "failed" && job.exitCode !== null ? `, exit ${job.exitCode}` : "";
   return `${OUTCOME[job.outcome]}${code}`;
