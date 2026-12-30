@@ -101,7 +101,7 @@ export function ThreadRow({
   const request = useThreadRequest(thread, snapshot?.body);
   const sub =
     group &&
-    threadSub({ ...thread, thread: request.thread }, group, {
+    threadSub(thread, group, {
       files,
       request: request.state,
       failed: request.failed,

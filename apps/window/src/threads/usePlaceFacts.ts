@@ -6,7 +6,6 @@ import {
   failedOnHead,
   type PlaceFacts,
   type RequestFacts,
-  requestHead,
   requestStateNow,
   type ThreadWireEvent,
   threadJourney,
@@ -111,21 +110,17 @@ function lastPush(events: readonly ThreadWireEvent[] | undefined) {
   return undefined;
 }
 
-/** A thread's request as the rail has it: which one it is, its state and its newest head's failures. */
+/** A thread's request as the rail has it: its state and its newest head's failures. */
 export function useThreadRequest(
   summary: ThreadSummary,
   body: Body,
 ): {
-  thread: ThreadSummary["thread"];
-  /** "not read": nothing says it, not even the thread's own record. */
-  state: PlaceFacts["requestState"] | "not read";
+  state: PlaceFacts["requestState"];
   failed: number | undefined;
 } {
-  const { id } = summary;
-  const publication = useStore(publicationStore, (state) => state.publications[id]);
-  const readAt = useStore(publicationStore, (state) => state.readAt[id] ?? 0);
+  const { id, thread } = summary;
   const requestRead = useStore(requestChecksStore, (state) => state.views[id]);
-  const { pushedHead } = summary.thread;
+  const { pushedHead } = thread;
   const pushed = useStore(threadStore, (state) =>
     pushedHead ? lastPush(state.events[id]) : undefined,
   );
@@ -133,24 +128,16 @@ export function useThreadRequest(
     // Without its journal, the head on record was pushed no later than the last the thread did.
     const push = pushed === "not read" ? { head: pushedHead, at: summary.updatedAt } : pushed;
     const journey = push ? { push } : {};
-    const read = currentRequest(summary, publication, readAt, body);
-    const head = requestHead({ thread: read.thread, journey, requestRead });
-    // A read of the branch at another head says nothing of the request as it is now.
-    const current = publication?.state === "ready" && !!head && publication.observedHead === head;
-    const recorded = summary.thread.request ? summary : { ...summary, thread: read.thread };
-    const { thread, requestState, swept } = current
-      ? read
-      : currentRequest(recorded, undefined, readAt, body);
+    const swept = sweptAt(body, thread.scope, thread.request);
     const facts: RequestFacts = {
       thread,
       journey,
-      requestState,
+      requestState: swept?.state,
       requestSweptAt: swept?.at,
       requestRead,
     };
-    const unsaid = current || summary.thread.request ? undefined : "not read";
-    return { thread, state: requestStateNow(facts) ?? unsaid, failed: failedOnHead(facts) };
-  }, [summary, publication, readAt, body, requestRead, pushed, pushedHead]);
+    return { state: requestStateNow(facts), failed: failedOnHead(facts) };
+  }, [summary, thread, body, requestRead, pushed, pushedHead]);
 }
 
 export const placeScope = (scope: string): PlaceFacts["scope"] =>

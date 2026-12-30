@@ -29,22 +29,16 @@ it.each<[string, ThreadSummary, ThreadReads, string | undefined]>([
   ["running agents", row({}, { agents: 1 }), {}, "1 agent"],
   ["code that was not copied", row({}, { codeNotCopied: true }), { files: 0 }, "Sweep only"],
   ["changes not pushed", row({ landsIn: opened.landsIn }), { files: 2 }, "2 files changed"],
-  ["a request it opened, before a sweep", row(opened), { files: 2 }, "PR #301 · Draft"],
-  [
-    "a request it opened for review, before a sweep",
-    row({ ...opened, request: { ...opened.request, draft: false } }),
-    {},
-    "PR #301 · Open",
-  ],
+  ["a request it opened, before a sweep", row(opened), { files: 2 }, "PR #301"],
   ["a request it opened, as the sweep has it", row(opened), { request: "open" }, "PR #301 · Open"],
   ["a request that closed", row(opened), { request: "finished" }, "PR #301 · Finished"],
-  ["a request it was started from", row(joined), {}, "PR #301 · Open"],
+  ["a request it was started from", row(joined), {}, "PR #301"],
   ["its own changes to that request", row(joined), { files: 1 }, "1 file changed"],
   [
     "those changes once pushed",
     row({ ...joined, pushedHead: "a".repeat(40) }),
     { files: 1 },
-    "PR #301 · Open",
+    "PR #301",
   ],
 ])("says %s", (_, thread, reads, words) => {
   expect(threadState(thread, reads)?.words).toBe(words);

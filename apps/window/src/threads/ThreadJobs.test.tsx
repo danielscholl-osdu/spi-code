@@ -13,7 +13,6 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import recorded from "../../../../fixtures/watch/snapshot-1106.json?raw";
 import { Shell } from "../app/Shell.js";
-import { publicationStore } from "../panels/thread/publication-store.js";
 import { watchStore } from "../store/watch.js";
 import { hostMessage, installSpi } from "../test-utils/harness.js";
 import { jobsStore } from "./jobs-store.js";
@@ -48,7 +47,6 @@ const watched = watchStore.getState();
 const threads = threadStore.getState();
 const surfaces = surfaceStore.getState();
 const jobs = jobsStore.getState();
-const publications = publicationStore.getState();
 let container: HTMLElement;
 let unmount: () => Promise<void>;
 let asked: () => Message[];
@@ -94,7 +92,6 @@ afterEach(async () => {
   threadStore.setState(threads, true);
   surfaceStore.setState(surfaces, true);
   jobsStore.setState(jobs, true);
-  publicationStore.setState(publications, true);
   // A restarted host drops the read a test left out.
   requestChecksStore
     .getState()
@@ -384,48 +381,6 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     await answer(200, HEAD, "closed", "passed");
     expect(sub()).toBe("PR #132 · Finished");
     await show(own(), [pushed(HEAD, 100), pushed(NEXT, 300)]);
-    expect(sub()).toBe("PR #132 · Open");
-  });
-
-  /** The branch and its request as the host read them when the branch was at this head. */
-  const published = (observedHead: string, after: number, draft: boolean) =>
-    act(async () => {
-      const read = { state: "ready", remote: "origin", branch: "spi/a", opens: "none" } as const;
-      publicationStore.setState({
-        publications: { t1: { ...read, observedHead, request: { ...request, draft } } },
-        readAt: { t1: from + after },
-      });
-    });
-  const without = (summary: ThreadSummary) => {
-    const { request: _, ...thread } = summary.thread;
-    return { ...summary, thread };
-  };
-  const recorded132 = (draft: boolean) => {
-    const summary = own(NEXT);
-    return { ...summary, thread: { ...summary.thread, request: { ...request, draft } } };
-  };
-
-  it("does not go back to a draft the branch was read with before the push", async () => {
-    await show(own(), [pushed(HEAD, 100)]);
-    await published(HEAD, 150, true);
-    expect(sub()).toBe("PR #132 · Draft");
-    await answer(200, HEAD, "open", "passed");
-    expect(sub()).toBe("PR #132 · Open");
-    const pushes = [pushed(HEAD, 100), pushed(NEXT, 300)];
-    await show(recorded132(false), pushes);
-    expect(sub()).toBe("PR #132 · Open");
-    await show(without(recorded132(false)), pushes);
-    expect(sub()).toBe("PR #132");
-  });
-
-  it("does not take a closed request for open by a branch read before the push", async () => {
-    await show(own(), [pushed(HEAD, 100)]);
-    await sweep(150, "closed");
-    await published(HEAD, 200, false);
-    expect(sub()).toBe("PR #132 · Open");
-    await show(recorded132(false), [pushed(HEAD, 100), pushed(NEXT, 300)]);
-    expect(sub()).toBe("PR #132 · Finished");
-    await published(NEXT, 400, false);
     expect(sub()).toBe("PR #132 · Open");
   });
 });
