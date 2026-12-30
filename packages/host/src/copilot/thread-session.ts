@@ -13,6 +13,7 @@ import type {
   SandboxConfig,
   SessionEvent,
 } from "@microsoft/copilot-sdk";
+import type { FusionTier } from "@spi-code/contracts";
 import type { ApprovalCheck } from "@spi-code/threads";
 import { resolveRuntimePath } from "./runtime.js";
 import { openWithin } from "./runtime-open.js";
@@ -100,6 +101,7 @@ export type ThreadSessionOptions = Pick<CreateSessionOptions, "model" | "systemM
   /** Whether this thread has a turn under way, from before it opens or sends until it ends. */
   readonly running?: () => boolean;
   readonly reasoningEffort?: NonNullable<CreateSessionOptions["inference"]>["reasoningEffort"];
+  readonly fusionTier?: FusionTier;
   readonly tools?: NonNullable<CreateSessionOptions["tools"]>["definitions"];
   readonly hooks?: NonNullable<CreateSessionOptions["hooks"]>["handlers"];
   readonly resumeId?: string;
@@ -126,6 +128,7 @@ export interface ThreadCopilotSession {
   setModel(
     model: string,
     reasoningEffort: ThreadSessionOptions["reasoningEffort"],
+    fusionTier?: FusionTier,
   ): Promise<"confirmed" | "not known">;
   send(message: MessageOptions): Promise<{ messageId: string; sandbox: CopilotSandboxState }>;
   /** The GitHub login the session acts as, or undefined when Copilot does not know it. */
@@ -301,9 +304,11 @@ export async function openSandboxedThread(
   const cleanSetup = () =>
     setupDir ? rm(setupDir, { recursive: true, force: true }) : Promise.resolve();
   const initialTools = sandboxToolList(customTools, state, workspace);
+  const model = options.model ?? "auto";
+  const fusionTier = model === "auto" ? options.fusionTier : undefined;
   const config: CreateSessionOptions = {
-    model: options.model ?? "auto",
-    ...(options.reasoningEffort === undefined
+    model,
+    ...(model === "auto" || options.reasoningEffort === undefined
       ? {}
       : { inference: { reasoningEffort: options.reasoningEffort } }),
     ...(options.systemMessage ? { systemMessage: options.systemMessage } : {}),
@@ -317,7 +322,7 @@ export async function openSandboxedThread(
       availableTools: initialTools,
       search: { enabled: false },
     },
-    github: { token, telemetryEnabled: false },
+    github: { token, telemetryEnabled: false, ...(fusionTier ? { capi: { fusionTier } } : {}) },
     workingDirectory: workspace.worktreePath ?? workspace.clonePath ?? workspace.tempPath,
     enableConfigDiscovery: false,
     events: { streaming: true, onEvent: observe },
@@ -333,6 +338,17 @@ export async function openSandboxedThread(
           () => client.resumeSession(resumeId, { ...config, continuePendingWork: false }),
           runtimeSignal,
         );
+  const switchModel = (
+    modelId: string,
+    reasoningEffort: ThreadSessionOptions["reasoningEffort"],
+    tier?: FusionTier,
+  ) =>
+    session.rpc.model.switchTo({
+      modelId,
+      reasoningEffort: modelId === "auto" ? null : (reasoningEffort ?? null),
+      ...(modelId === "auto" ? (tier ? { fusionTier: tier } : { autoTier: null }) : {}),
+      requireAvailable: true,
+    });
   const update = async (
     params: Parameters<typeof session.rpc.options.update>[0],
     deadline?: number,
@@ -890,6 +906,16 @@ export async function openSandboxedThread(
   }
 
   try {
+    if (resumeId !== undefined && options.model === "auto" && !fusionTier) {
+      // A cold resume restores a previous routing preference when the new configuration omits it.
+      const switched = await openWithin(
+        "Fusion routing preference reset",
+        () => switchModel(model, undefined),
+        runtimeSignal,
+      );
+      if (switched.deferred || switched.confirmation)
+        throw new Error("Copilot did not clear the previous Fusion tier.");
+    }
     await openProof(performance.now() + (windows ? windowsProofMs : openingProofMs));
     if (preflights && state.kind === "not-confined") recordFailure(state, false);
   } catch (error) {
@@ -992,15 +1018,11 @@ export async function openSandboxedThread(
     on: session.on.bind(session),
     getEvents: session.getEvents.bind(session),
     abort: () => (active() ? session.abort() : Promise.resolve()),
-    async setModel(model, reasoningEffort) {
+    async setModel(model, reasoningEffort, fusionTier) {
       // Copilot may ask GitHub for the models, so a replaced token fails here too.
       const switched = await onCurrentToken(async () => {
         if (!active()) throw new Error("Reopen the Copilot session before sending.");
-        return session.rpc.model.switchTo({
-          modelId: model,
-          reasoningEffort: reasoningEffort ?? null,
-          requireAvailable: true,
-        });
+        return switchModel(model, reasoningEffort, fusionTier);
       });
       if (!switched.deferred && !switched.confirmation) {
         if (switched.modelId === model) return "confirmed";

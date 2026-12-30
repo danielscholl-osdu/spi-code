@@ -299,6 +299,7 @@ export function Composer(props: ComposerProps) {
         )}
         <ModelPicker
           models={props.models}
+          fusionTiers={props.fusionTiers}
           choice={props.choice}
           account={props.account}
           onChoose={props.onChoose}

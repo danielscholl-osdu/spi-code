@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  type FusionTiers,
   type Message,
   PROTOCOL_VERSION,
   parseMessage,
@@ -236,6 +237,7 @@ export function startHost(options: HostOptions) {
   const stopListeners = new Set<() => void>();
   const ports = new Map<HostPort, () => void>();
   let observeTurn: Parameters<typeof createConversationBackend>[2] | undefined;
+  let fusionTiers: FusionTiers | undefined;
   const requestQueue: HostRequestQueue = { pending: Promise.resolve() };
   function sendToWindow(message: Message): void {
     const parsed = parseMessage(message);
@@ -280,7 +282,17 @@ export function startHost(options: HostOptions) {
           get generation() {
             return backend.generation;
           },
-          models: () => whileRunning(() => backend.models()),
+          models: () =>
+            whileRunning(async () => {
+              try {
+                const catalog = await backend.models();
+                fusionTiers = catalog.fusionTiers ?? [];
+                return catalog;
+              } catch (error) {
+                fusionTiers = undefined;
+                throw error;
+              }
+            }),
           turn: (model, prompt, delta) =>
             whileRunning(() =>
               backend.turn(model, prompt, (text) => {
@@ -368,6 +380,7 @@ export function startHost(options: HostOptions) {
       }
       return runtime;
     },
+    fusionTiers: () => fusionTiers,
   });
   threads.start();
   try {
@@ -410,6 +423,7 @@ export function startHost(options: HostOptions) {
     if (!route) continue;
     const handle: HostRoute = (message, send) => {
       if (stopped || !connectedPort) throw new Error("Host is not connected or is stopped");
+      if (message.type === "setup.signin" && message.payload.tool === "gh") fusionTiers = undefined;
       if (
         message.type === "setup.signin" &&
         message.payload.tool === "glab" &&

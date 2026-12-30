@@ -84,12 +84,15 @@ export const RolloutNoticeSchema = z.strictObject({
 });
 export type RolloutNotice = z.infer<typeof RolloutNoticeSchema>;
 export const ReasoningEffortSchema = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
+export const FusionTierSchema = z.enum(["standard", "high", "max"]);
+export type FusionTier = z.infer<typeof FusionTierSchema>;
 export const ThreadNoteKindSchema = z.enum(["progress", "stop", "done", "receipt"]);
 const message = z.strictObject({
   prompt: z.string().trim().min(1),
   attachments: z.array(z.strictObject({ name: id, content: z.string() })).optional(),
   model: id.optional(),
   reasoningEffort: ReasoningEffortSchema.optional(),
+  fusionTier: FusionTierSchema.optional(),
 });
 const outcome = z.enum(["completed", "failed", "stopped", "cancelled"]);
 const interruption = z.enum(["restart", "shutdown", "host-interrupted"]);
@@ -249,7 +252,11 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     /** Why the code could not be copied; the turn answers without a folder. */
     failure: id.optional(),
   }),
-  z.strictObject({ ...turn, type: z.literal("assistant.thinking") }),
+  z.strictObject({
+    ...turn,
+    type: z.literal("assistant.thinking"),
+    phase: z.enum(["drafting", "reviewing", "revising"]).optional(),
+  }),
   z.strictObject({ ...turn, type: z.literal("assistant.delta"), text: z.string() }),
   z.strictObject({
     ...turn,
@@ -577,6 +584,16 @@ export const ModelCatalogSchema = z.strictObject({
         .optional(),
     }),
   ),
+  fusionTiers: z
+    .array(
+      z.strictObject({
+        tier: FusionTierSchema,
+        name: id,
+        enabled: z.boolean(),
+        visible: z.boolean(),
+      }),
+    )
+    .optional(),
   account: z.union([z.strictObject({ login: id }), unknown]).optional(),
   usage: z
     .union([
@@ -590,3 +607,17 @@ export const ModelCatalogSchema = z.strictObject({
     .optional(),
 });
 export type ModelCatalogResult = z.infer<typeof ModelCatalogSchema>;
+export type FusionTiers = NonNullable<ModelCatalogResult["fusionTiers"]>;
+
+/** Preserve a requested tier when the catalog is unavailable. Otherwise only move down. */
+export function availableFusionTier(
+  requested: FusionTier,
+  tiers: readonly FusionTiers[number][] | undefined,
+): FusionTier | undefined {
+  if (!tiers) return requested;
+  const order = FusionTierSchema.options;
+  return order
+    .slice(0, order.indexOf(requested) + 1)
+    .reverse()
+    .find((tier) => tiers.some((entry) => entry.tier === tier && entry.enabled));
+}

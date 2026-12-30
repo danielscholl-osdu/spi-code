@@ -498,6 +498,7 @@ function makeRuntime(
       paths = workspace,
       sandboxRetry?: NonNullable<ThreadSessionOptions["sandboxRetry"]>,
       skipSandboxProof?: boolean,
+      selection?: Pick<ThreadSessionOptions, "model" | "reasoningEffort" | "fusionTier">,
     ) =>
       openSandboxedThread(
         client as unknown as CopilotClient,
@@ -521,6 +522,7 @@ function makeRuntime(
           onSandboxRetryFailed,
           ...(sandboxRetry ? { sandboxRetry } : {}),
           ...(skipSandboxProof ? { skipSandboxProof } : {}),
+          ...selection,
         },
         () => current,
         async (operation, adopt) => {
@@ -2663,17 +2665,66 @@ describe("Copilot sandbox preflight and proof", () => {
     await thread.release();
   });
 
-  it("reports an effort switch on Auto as unknown when the RPC omits the Auto echo", async () => {
+  it("clears an old Fusion selection on a plain Auto switch when the RPC omits its model echo", async () => {
     const runtime = makeRuntime(root, paths);
     const thread = await runtime.open(undefined, "win32");
     await expect(thread.setModel("auto", "high")).resolves.toBe("not known");
     expect(runtime.session.rpc.model.switchTo).toHaveBeenCalledWith({
       modelId: "auto",
-      reasoningEffort: "high",
+      autoTier: null,
+      reasoningEffort: null,
       requireAvailable: true,
     });
     await expect(thread.setModel("picked", "high")).rejects.toThrow("did not confirm");
     await thread.release();
+  });
+
+  it("sends Fusion separately from named effort on create, resume and each switch", async () => {
+    const initial = makeRuntime(root, paths);
+    const high = { model: "auto", reasoningEffort: "high", fusionTier: "high" } as const;
+    const first = await initial.open(undefined, "win32", paths, undefined, undefined, high);
+    const created = initial.client.createSession.mock.calls[0]?.[0];
+    expect(created).toMatchObject({ model: "auto", github: { capi: { fusionTier: "high" } } });
+    expect(created).not.toHaveProperty("inference");
+
+    initial.session.rpc.model.switchTo
+      .mockResolvedValueOnce({ modelId: "picked" })
+      .mockResolvedValue({ modelId: "auto" });
+    await first.setModel("picked", "high");
+    await first.setModel("auto", undefined, "standard");
+    await first.setModel("auto", undefined, "high");
+    await first.setModel("auto", undefined, "max");
+    await first.setModel("auto", undefined, "high");
+    expect(initial.session.rpc.model.switchTo.mock.calls).toEqual([
+      [{ modelId: "picked", reasoningEffort: "high", requireAvailable: true }],
+      ...(["standard", "high", "max", "high"] as const).map((fusionTier) => [
+        { modelId: "auto", fusionTier, reasoningEffort: null, requireAvailable: true },
+      ]),
+    ]);
+    await first.release();
+
+    const cold = makeRuntime(root, paths);
+    const reopened = await cold.open("existing", "win32", paths, undefined, undefined, high);
+    const resumed = cold.client.resumeSession.mock.calls[0]?.[1];
+    expect(resumed).toMatchObject({
+      model: "auto",
+      continuePendingWork: false,
+      github: { capi: { fusionTier: "high" } },
+    });
+    expect(resumed).not.toHaveProperty("inference");
+    await reopened.release();
+
+    const fallback = makeRuntime(root, paths);
+    const plain = await fallback.open("existing", "win32", paths, undefined, undefined, {
+      model: "auto",
+    });
+    expect(fallback.session.rpc.model.switchTo).toHaveBeenCalledWith({
+      modelId: "auto",
+      reasoningEffort: null,
+      autoTier: null,
+      requireAvailable: true,
+    });
+    await plain.release();
   });
 
   it("rejects bypass requests even when the caller would approve them", async () => {

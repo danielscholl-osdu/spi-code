@@ -79,9 +79,13 @@ async function search(text: string) {
   });
 }
 
-it("numbers Auto and the starred models in the order they show, only while it is open", async () => {
+it("numbers Fusion and the starred models in the order they show, only while it is open", async () => {
   await open();
-  expect(rows("Auto and starred models")).toEqual(["Auto", "GPT-6.1 Sol", "Claude Opus 5.5"]);
+  expect(rows("Copilot Fusion and starred models")).toEqual([
+    "Copilot Fusion",
+    "GPT-6.1 Sol",
+    "Claude Opus 5.5",
+  ]);
   expect(rows("Models")).toEqual(["Claude Sonnet 5.5", "GPT-6 mini"]);
   await press("3");
   expect(onChoose).toHaveBeenLastCalledWith({ model: "claude-opus-5.5", effort: "high" });
@@ -93,7 +97,7 @@ it("numbers Auto and the starred models in the order they show, only while it is
 
   await click(chip());
   await search("opus");
-  expect(rows("Auto and starred models")).toEqual(["Claude Opus 5.5"]);
+  expect(rows("Copilot Fusion and starred models")).toEqual(["Claude Opus 5.5"]);
   await press("2");
   expect(onChoose).not.toHaveBeenCalled();
   await press("1");
@@ -105,12 +109,12 @@ it("moves a starred model up with focus on its star", async () => {
   const star = named("Star GPT-6 mini");
   star.focus();
   await click(star);
-  expect(rows("Auto and starred models").at(-1)).toBe("GPT-6 mini");
+  expect(rows("Copilot Fusion and starred models").at(-1)).toBe("GPT-6 mini");
   expect(document.activeElement).toBe(named("Star GPT-6 mini"));
   expect(onChoose).not.toHaveBeenCalled();
 });
 
-it("lists the chosen model's own levels, and none for Auto or a model without them", async () => {
+it("lists the chosen model's own levels, and none for a model without them", async () => {
   await open({ choice: { model: "claude-sonnet-5.5", effort: "high" } });
   const levels = () => rows("Reasoning");
   expect(levels()).toEqual(["Low", "Medium", "High"]);
@@ -126,10 +130,21 @@ it("lists the chosen model's own levels, and none for Auto or a model without th
 });
 
 it("chooses neither a model the account can't use nor a level of one", async () => {
-  await open();
+  await open({
+    fusionTiers: [
+      { tier: "standard", name: "Standard", enabled: true, visible: true },
+      { tier: "high", name: "High", enabled: false, visible: true },
+      { tier: "max", name: "Max", enabled: true, visible: false },
+    ],
+  });
+  await click(named("High"));
+  expect(onChoose).not.toHaveBeenCalled();
+  expect(rows("Fusion levels")).toEqual(["Standard", "High"]);
   await click(named(/^Gemini 3 Pro/));
   expect(onChoose).not.toHaveBeenCalled();
-  await click(chip());
+  await click(named("Standard"));
+  expect(onChoose).toHaveBeenCalledWith({ model: "auto", fusionTier: "standard" });
+  onChoose.mockClear();
 
   await open({
     models: FIXTURE_MODELS.map((model) =>

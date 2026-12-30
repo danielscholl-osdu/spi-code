@@ -107,6 +107,7 @@ export interface ThreadMessage {
   attachments?: readonly ThreadAttachment[];
   model?: string;
   reasoningEffort?: string;
+  fusionTier?: "standard" | "high" | "max";
 }
 
 export interface TurnRequest {
@@ -202,10 +203,12 @@ export interface ApprovalCheck {
   onConfirmed(accept: () => boolean | "decide again"): void;
 }
 
+type FusionProgress = "drafting" | "reviewing" | "revising";
+
 export interface RuntimeEvents {
   delta(text: string): void;
   /** Copilot is reasoning. Carries no text: nothing it reasons is journaled. */
-  thinking(): void;
+  thinking(phase?: FusionProgress): void;
   toolStarted(call: ToolStart): void;
   toolFinished(result: ToolCompletion): void;
   /** The model answering this turn, as the runtime reports it. */
@@ -219,7 +222,7 @@ export interface RuntimeEvents {
   ): Promise<boolean>;
 }
 
-export type RuntimeStop = { outcome: "stopped"; reason: "refused-tool" };
+export type RuntimeStop = { outcome: "stopped"; reason: "refused-tool" | "operator" };
 
 export interface ThreadRuntime<Tool> {
   /**
@@ -245,7 +248,7 @@ export interface ThreadEngineOptions<Tool> {
 }
 
 type InterruptionReason = "restart" | "shutdown" | "host-interrupted";
-type StopReason = "operator" | RuntimeStop["reason"];
+type StopReason = RuntimeStop["reason"];
 type CancelReason = InterruptionReason | StopReason | "turn-ended";
 
 type TurnEvent = { turnId: string } & (
@@ -254,7 +257,7 @@ type TurnEvent = { turnId: string } & (
   | { type: "workspace.finished"; failure?: string }
   | { type: "message.steered"; messageId: string }
   | { type: "turn.model"; model: string }
-  | { type: "assistant.thinking" }
+  | { type: "assistant.thinking"; phase?: FusionProgress }
   | { type: "assistant.delta"; text: string }
   | ({ type: "tool.started" } & ToolStart)
   | ({ type: "tool.finished"; resultBytes: number; durationMs: number } & ToolResult)

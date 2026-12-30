@@ -702,7 +702,7 @@ it("shows, hides and stars Copilot's models, with those the account can't use ap
       }),
     );
     expect(lists()).toEqual([["Opus", "Sol"], ["Pro"]]);
-    expect(starts()).toEqual(["Auto", "Opus", "Sol"]);
+    expect(starts()).toEqual(["Copilot Fusion", "Opus", "Sol"]);
     expect(counts()).toBe("2 shown · 0 hidden");
 
     await act(async () => control("Star Opus")?.click());
@@ -710,7 +710,7 @@ it("shows, hides and stars Copilot's models, with those the account can't use ap
     hide?.focus();
     await act(async () => hide?.click());
     expect(lists()).toEqual([["Sol"], ["Opus"], ["Pro"]]);
-    expect(starts()).toEqual(["Auto", "Sol"]);
+    expect(starts()).toEqual(["Copilot Fusion", "Sol"]);
     expect(counts()).toBe("1 shown · 1 hidden");
     const show = control("Show Opus in the picker");
     expect(show?.getAttribute("aria-checked")).toBe("false");

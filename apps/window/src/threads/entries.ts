@@ -15,11 +15,12 @@ import {
   threadRequestName,
 } from "@spi-code/contracts";
 import { cardStateWords, threadCards } from "./cards.js";
-import { effortWords, modelName } from "./models.js";
+import { effortWords, FUSION_NAME, modelName } from "./models.js";
 import { scopeLabel } from "./scopes.js";
 import type {
   AgentEntry,
   Approval,
+  ModelChoice,
   ModelOption,
   Notice,
   Receipt,
@@ -66,12 +67,13 @@ const SIGN_IN =
 /** "Claude Opus 5.6 High", or "Auto → Claude Opus 5.6" once Copilot said which model ran. */
 function modelLine(
   models: readonly ModelOption[],
-  asked: string,
-  effort: string | undefined,
+  { model, effort, fusionTier }: ModelChoice,
   ran: string | undefined,
 ) {
-  const words = `${modelName(models, asked)}${effort ? ` ${effortWords(effort)}` : ""}`;
-  return ran && ran !== asked ? `${words} → ${modelName(models, ran)}` : words;
+  const words = fusionTier
+    ? `${FUSION_NAME} ${effortWords(fusionTier)}`
+    : `${modelName(models, model)}${effort ? ` ${effortWords(effort)}` : ""}`;
+  return ran && ran !== model ? `${words} → ${modelName(models, ran)}` : words;
 }
 
 const json = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
@@ -225,7 +227,7 @@ export function threadEntries(
   const agents = new Map<string, AgentEntry>();
   const waiting = new Map<string, UserMessage>();
   const sentAt = new Map<string, number>();
-  const asked = new Map<string, { model: string; effort?: string }>();
+  const asked = new Map<string, ModelChoice>();
   let scope = options.scope;
   let shownAsk = "";
   let shownRan: string | undefined;
@@ -235,6 +237,7 @@ export function threadEntries(
   let running = false;
   let preparing = false;
   let last: ThreadWireEvent["type"] | undefined;
+  let fusionProgress: string | undefined;
   let notCopied: Notice | undefined;
   const open = new Map<string, string>();
   const held = new Set<string>();
@@ -250,6 +253,7 @@ export function threadEntries(
     if (preparing) return scope ? `Getting ${scopeLabel(scope)} ready` : "Getting ready";
     const busy = [...agents.values()].filter(({ agent }) => agent.state === "running").length;
     if (busy) return `Waiting on ${busy === 1 ? "1 agent" : `${busy} agents`}`;
+    if (fusionProgress) return fusionProgress;
     if (last === "assistant.thinking") return "Thinking";
     if (last === "assistant.delta") return "Writing the answer";
     return undefined;
@@ -258,7 +262,7 @@ export function threadEntries(
     const { waits: _, ...rest } = user;
     waiting.delete(user.id);
     const model = asked.get(user.id);
-    const words = model && modelLine(models, model.model, model.effort, undefined);
+    const words = model && modelLine(models, model, undefined);
     message = {
       ...rest,
       ...(turnId ? { turnId } : {}),
@@ -337,8 +341,12 @@ export function threadEntries(
         });
         break;
       case "message.sent": {
-        const { model, reasoningEffort: effort } = event.message;
-        asked.set(event.messageId, { model: model ?? "auto", ...(effort ? { effort } : {}) });
+        const { model, reasoningEffort: effort, fusionTier } = event.message;
+        asked.set(event.messageId, {
+          model: model ?? "auto",
+          ...(effort ? { effort } : {}),
+          ...(fusionTier ? { fusionTier } : {}),
+        });
         const chips = chipLabels((event.message.attachments ?? []).map(({ name }) => name));
         sentAt.set(event.messageId, event.at);
         const previous = entries.at(-1);
@@ -407,7 +415,7 @@ export function threadEntries(
         const model = message && asked.get(message.id);
         if (!message || !model) break;
         if (event.model === shownRan) break;
-        const words = modelLine(models, model.model, model.effort, event.model);
+        const words = modelLine(models, model, event.model);
         if (words !== shownAsk) message = patch(message, { model: words });
         shownRan = event.model;
         break;
@@ -436,7 +444,11 @@ export function threadEntries(
           put(notCopied);
         }
         break;
+      case "assistant.thinking":
+        if (event.phase) fusionProgress = effortWords(event.phase);
+        break;
       case "assistant.delta": {
+        fusionProgress = undefined;
         const previous = entries.at(-1);
         if (previous?.kind === "assistant" && previous.turnId === event.turnId)
           entries[entries.length - 1] = { ...previous, text: previous.text + event.text };
@@ -597,6 +609,7 @@ export function threadEntries(
       }
       case "turn.finished": {
         running = false;
+        fusionProgress = undefined;
         preparing = false;
         open.clear();
         held.clear();

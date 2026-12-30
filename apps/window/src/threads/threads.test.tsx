@@ -1769,8 +1769,10 @@ it("starts new threads on the Settings model, and a thread's own choice outlives
   await act(async () => startOn("sonnet"));
   expect(buttonNamed(/^Model: /).getAttribute("aria-label")).toBe("Model: Opus · High");
 
-  await askAndSend("And on Auto?", () => chooseModel("Auto"));
-  expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({ message: { model: "auto" } });
+  await askAndSend("And on Fusion?", () => chooseModel("Copilot Fusion"));
+  expect(host.sent("thread.send").at(-1)?.payload).toMatchObject({
+    message: { model: "auto", fusionTier: "high" },
+  });
 });
 
 it("keeps a thread whose messages name no model off the Settings model", () => {

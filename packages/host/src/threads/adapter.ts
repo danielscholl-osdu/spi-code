@@ -37,6 +37,7 @@ type Runtime = Pick<
 type Settings = {
   model: string;
   reasoningEffort?: NonNullable<ThreadSessionOptions["reasoningEffort"]>;
+  fusionTier?: NonNullable<ThreadSessionOptions["fusionTier"]>;
 };
 export type AskingTurnWorkspace = { cwd: string; sandbox: SandboxWorkspace; reading?: JsonValue };
 type Notice = (message: string, recovery?: ThreadCopilotSession["sandboxRecovery"]) => void;
@@ -144,9 +145,13 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     const workspace = input.workspace as AskingTurnWorkspace;
     if (workspace.reading !== undefined) record(events, "workspace.reading", workspace.reading);
     const { data: reasoningEffort } = ReasoningEffortSchema.safeParse(message.reasoningEffort);
+    const model = message.model ?? "auto";
+    const fusionTier =
+      model === "auto" ? (message.fusionTier ?? (message.model ? undefined : "high")) : undefined;
     const settings: Settings = {
-      model: message.model ?? "auto",
-      ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+      model,
+      ...(model !== "auto" && reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      ...(fusionTier ? { fusionTier } : {}),
     };
     let pendingNotice: string | undefined;
     let confinedNotice = false;
@@ -250,17 +255,20 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     ) {
       if (
         existing.settings.model !== settings.model ||
-        existing.settings.reasoningEffort !== settings.reasoningEffort
+        existing.settings.reasoningEffort !== settings.reasoningEffort ||
+        existing.settings.fusionTier !== settings.fusionTier
       ) {
         const stop = () => {
           if (existing.session.checkingToken) void this.release(threadId, existing).catch(() => {});
         };
         signal.addEventListener("abort", stop, { once: true });
         try {
-          const applied = await existing.session.setModel(settings.model, settings.reasoningEffort);
+          const applied = settings.fusionTier
+            ? await existing.session.setModel(settings.model, undefined, settings.fusionTier)
+            : await existing.session.setModel(settings.model, settings.reasoningEffort);
           existing.settings = settings;
           if (applied === "not known") {
-            record(events, "session.settings", { reasoningEffort: applied });
+            record(events, "session.settings", { fusionTier: applied });
           }
         } catch (error) {
           const replaced =
@@ -302,6 +310,7 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
     const options: ThreadSessionOptions = {
       model: settings.model,
       ...(settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+      ...(settings.fusionTier ? { fusionTier: settings.fusionTier } : {}),
       ...(instructions ? { systemMessage: { content: instructions } } : {}),
       tools: tools.map((tool) => ({
         ...tool,
@@ -433,8 +442,8 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
         (async () => {
           const history = await session.getEvents();
           signal.throwIfAborted();
-          const steer = () => {
-            if (signal.aborted || !session.steer) return;
+          const steer = (canSteer: boolean) => {
+            if (!canSteer || signal.aborted || !session.steer) return;
             for (const { prompt, attachments } of events.takeSteering?.() ?? [])
               void session
                 .steer(promptWith(attachments, prompt))

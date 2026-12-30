@@ -2,13 +2,22 @@
 // SPDX-License-Identifier: MIT
 
 import { Popover } from "@base-ui/react/popover";
+import type { FusionTiers } from "@spi-code/contracts";
 import { useEffect, useRef, useState } from "react";
 import { ariaShortcut, matchesShortcut, shortcutLabel } from "../app/shortcuts.js";
 import { Icon } from "../components/icons/Icon.js";
 import { openModelSettings } from "../settings/readiness.js";
 import { AUTO, toggleStar, useModelPrefs } from "./model-prefs.js";
 import "./model-picker.css";
-import { choiceOf, effortWords, modelName, pickerModels, usable } from "./models.js";
+import {
+  choiceOf,
+  effortWords,
+  FUSION_NAME,
+  FUSION_START,
+  modelName,
+  pickerModels,
+  usable,
+} from "./models.js";
 import type { CopilotAccount, ModelChoice, ModelOption } from "./types.js";
 import { useKeptFocus } from "./useKeptFocus.js";
 
@@ -17,6 +26,7 @@ const SHORTCUTS = 9;
 
 export interface ModelPickerProps {
   models: readonly ModelOption[];
+  fusionTiers?: FusionTiers | undefined;
   choice: ModelChoice;
   account?: CopilotAccount | undefined;
   onChoose(choice: ModelChoice): void;
@@ -28,8 +38,10 @@ export interface ModelPickerProps {
 /** The composer's model control: the thread's model and level, and the picker it opens (CP-09). */
 export function ModelPicker(props: ModelPickerProps) {
   const [open, setOpen] = useState(false);
-  const name = modelName(props.models, props.choice.model);
-  const level = props.choice.effort ? effortWords(props.choice.effort) : "";
+  const fusion = props.choice.model === AUTO;
+  const name = fusion ? FUSION_NAME : modelName(props.models, props.choice.model);
+  const levelId = fusion ? props.choice.fusionTier : props.choice.effort;
+  const level = levelId ? effortWords(levelId) : "";
   const search = useRef<HTMLInputElement>(null);
   const chip = useRef<HTMLButtonElement>(null);
   const [side, setSide] = useState<"top" | "bottom">("top");
@@ -43,7 +55,7 @@ export function ModelPicker(props: ModelPickerProps) {
       <Popover.Trigger
         ref={chip}
         className="model-chip"
-        aria-label={`Model: ${level ? `${name} · ${level}` : name}`}
+        aria-label={`Model: ${level ? `${name}${fusion ? " " : " · "}${level}` : name}`}
       >
         {name}
         {level && <span className="model-chip-level">{level}</span>}
@@ -69,6 +81,7 @@ export function ModelPicker(props: ModelPickerProps) {
 
 function Picker({
   models,
+  fusionTiers,
   choice,
   account,
   search,
@@ -89,16 +102,17 @@ function Picker({
   const starred = groups.starred.filter(matches);
   const rest = groups.rest.filter(matches);
   const unusable = groups.unusable.filter(matches);
-  const auto = matches({ name: "Auto" });
+  const auto = matches({ name: FUSION_NAME });
   const numbered = [...(auto ? [null] : []), ...starred].slice(0, SHORTCUTS);
   const chosen = models.find(({ id }) => id === choice.model);
   const levels = chosen?.reasoningEfforts ?? [];
+  const fusionLevels = fusionTiers?.filter(({ visible }) => visible) ?? [];
 
   /** Leaves the picker open while the model still has a level to choose. */
   const choose = (model: ModelOption | null, done = false) => {
     const id = model?.id ?? AUTO;
-    if (id !== choice.model) onChoose(model ? choiceOf(model) : { model: AUTO });
-    if (done || !model?.reasoningEfforts?.length) onClose();
+    if (id !== choice.model) onChoose(model ? choiceOf(model) : FUSION_START);
+    if (done || !(model ? model.reasoningEfforts?.length : fusionLevels.length)) onClose();
   };
 
   const pressed = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -117,7 +131,7 @@ function Picker({
 
   const row = (model: ModelOption | null) => {
     const id = model?.id ?? AUTO;
-    const name = model?.name ?? "Auto";
+    const name = model?.name ?? FUSION_NAME;
     const on = id === choice.model;
     const star = model !== null && prefs.starred.includes(id);
     const at = numbered.indexOf(model);
@@ -172,7 +186,7 @@ function Picker({
           />
           <div className="model-picker-list">
             {(auto || starred.length > 0) && (
-              <ul aria-label="Auto and starred models">
+              <ul aria-label="Copilot Fusion and starred models">
                 {auto && row(null)}
                 {starred.map(row)}
               </ul>
@@ -215,13 +229,36 @@ function Picker({
           </div>
         </div>
         <div className="model-picker-levels">
-          <p className="model-picker-head">Reasoning</p>
-          {!chosen ? (
-            <p className="model-picker-line">
-              {choice.model === AUTO
-                ? "Copilot picks the model and its reasoning."
-                : "Not known for this model."}
-            </p>
+          <p className="model-picker-head">{choice.model === AUTO ? "Level" : "Reasoning"}</p>
+          {choice.model === AUTO ? (
+            fusionLevels.length ? (
+              <ul aria-label="Fusion levels">
+                {fusionLevels.map(({ tier, enabled }) => (
+                  <li key={tier}>
+                    <button
+                      type="button"
+                      className="model-picker-name"
+                      aria-pressed={choice.fusionTier === tier}
+                      disabled={!enabled}
+                      onClick={() => {
+                        onChoose({ model: AUTO, fusionTier: tier });
+                        onClose();
+                      }}
+                    >
+                      <span>{effortWords(tier)}</span>
+                      {choice.fusionTier === tier && (
+                        <Icon name="tick" size={14} stroke={2.25} className="model-picker-tick" />
+                      )}
+                      {tier === "high" && enabled && <small>Default</small>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="model-picker-line">Copilot lists no Fusion levels.</p>
+            )
+          ) : !chosen ? (
+            <p className="model-picker-line">Not known for this model.</p>
           ) : levels.length === 0 ? (
             <p className="model-picker-line">Copilot lists no levels for this model.</p>
           ) : (

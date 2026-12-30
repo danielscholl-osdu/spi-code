@@ -270,7 +270,7 @@ export class ThreadEngine<Tool> {
       throw new Error("Thread requires journal recovery");
     const input = structuredClone(message);
     const { text } = this.redactor;
-    const { prompt, attachments, model, reasoningEffort } = input;
+    const { prompt, attachments, model, reasoningEffort, fusionTier } = input;
     const wake = this.running.get(id);
     const steer = mode === "steer" && wake?.turn.outcome === "running";
     this.record(
@@ -291,6 +291,7 @@ export class ThreadEngine<Tool> {
                 }),
             ...(model === undefined ? {} : { model: text(model) }),
             ...(reasoningEffort === undefined ? {} : { reasoningEffort: text(reasoningEffort) }),
+            ...(fusionTier === undefined ? {} : { fusionTier }),
           },
           ...(steer ? { steer } : {}),
         },
@@ -788,7 +789,7 @@ export class ThreadEngine<Tool> {
     const requestedApprovals = new Set<string>();
     const safeId = (runtimeId: string) =>
       runtimeId && this.redactor.text(runtimeId) === runtimeId ? runtimeId : randomUUID();
-    let thinking = false;
+    let thinking: boolean | NonNullable<Parameters<RuntimeEvents["thinking"]>[0]> = false;
     let reportedModel: string | undefined;
     const recordAfterAssistant = (entry: JournalEntry) => {
       const text = assistant.flush();
@@ -797,10 +798,11 @@ export class ThreadEngine<Tool> {
       this.record(id, [...entries, entry]);
     };
     return {
-      thinking: () => {
-        if (!live() || thinking) return;
-        thinking = true;
-        this.record(id, [{ type: "assistant.thinking", turnId }]);
+      thinking: (phase) => {
+        const next = phase ?? true;
+        if (!live() || thinking === next) return;
+        thinking = next;
+        this.record(id, [{ type: "assistant.thinking", turnId, ...(phase ? { phase } : {}) }]);
       },
       model: (name) => {
         if (!live() || !name || name === reportedModel) return;

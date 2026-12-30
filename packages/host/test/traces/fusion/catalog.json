@@ -1,0 +1,44 @@
+{
+  "defaultTier": "balance",
+  "tiers": [
+    {
+      "id": "balance",
+      "fusionTier": "standard",
+      "displayName": "Standard",
+      "type": "auto",
+      "status": {
+        "enabled": true,
+        "pickerVisible": true
+      }
+    },
+    {
+      "id": "hydrafusion",
+      "fusionTier": "high",
+      "displayName": "High",
+      "type": "fusion",
+      "status": {
+        "enabled": true,
+        "pickerVisible": true
+      }
+    },
+    {
+      "id": "hydrafusion-max",
+      "fusionTier": "max",
+      "displayName": "Max",
+      "type": "fusion",
+      "status": {
+        "enabled": true,
+        "pickerVisible": true
+      }
+    },
+    {
+      "id": "fast",
+      "displayName": "Fast",
+      "type": "auto",
+      "status": {
+        "enabled": true,
+        "pickerVisible": false
+      }
+    }
+  ]
+}

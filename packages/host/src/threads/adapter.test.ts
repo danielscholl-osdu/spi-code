@@ -20,6 +20,7 @@ import { setTimeout } from "node:timers/promises";
 import { MessageChannel } from "node:worker_threads";
 import { CopilotClient, type SessionEvent } from "@microsoft/copilot-sdk";
 import {
+  type FusionTiers,
   type Message,
   PROTOCOL_VERSION,
   type ThreadWireEvent,
@@ -45,6 +46,7 @@ import { projectWatch } from "../watch/project.js";
 import { CopilotThreadAdapter, DRIVE_VISIBLE } from "./adapter.js";
 import { SPI_GUIDE } from "./context/knowledge.js";
 import type { LatestSweep } from "./context/sweep.js";
+import { trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 import { ThreadRoutes } from "./routes.js";
 import { openThreadHost } from "./wiring.js";
@@ -178,6 +180,10 @@ class RecordedSession {
       parentId: null,
       timestamp: new Date().toISOString(),
     } as SessionEvent;
+    this.emit(event);
+  }
+
+  emit(event: SessionEvent) {
     this.history.push(event);
     this.listener?.(event);
   }
@@ -192,6 +198,332 @@ class RecordedSession {
     this.event("session.idle", {});
   }
 }
+
+function fusionRecording(name: string) {
+  const [id, ...events] = readFileSync(
+    new URL(`../../test/traces/fusion/${name}.jsonl`, import.meta.url),
+    "utf8",
+  )
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line)) as [string, ...SessionEvent[]];
+  return { id, events };
+}
+
+it.each(["approved", "rejected"])(
+  "shows the Fusion %s draft's committed text and actual tool calls",
+  async (name) => {
+    const { id, events } = fusionRecording(name);
+    const {
+      runtime,
+      sessions: [session],
+    } = recordedRuntime(name);
+    if (!session) throw new Error("Missing session");
+    session.send.mockResolvedValue({ messageId: id, sandbox });
+    const port = await connect(runtime);
+    const send = port.send({ prompt: "Replay Fusion" });
+    await port.waitForSend(session, send);
+    const commit = events.findIndex(
+      (event) => event.type === "assistant.message" && event.data.fusion?.commitId,
+    );
+    expect(commit).toBeGreaterThan(0);
+    const phase = name === "approved" ? "reviewing" : "revising";
+    for (const event of events.slice(0, commit)) session.emit(event);
+    await port.waitForEvent(
+      (event) => event.type === "assistant.thinking" && "phase" in event && event.phase === phase,
+      phase,
+    );
+    const expectedCalls = events
+      .slice(0, commit)
+      .flatMap((event) => (event.type === "tool.execution_start" ? [event.data.toolCallId] : []));
+    const calls = () =>
+      port.events().flatMap((event) => (event.type === "tool.started" ? [event.callId] : []));
+    expect(calls()).toEqual(expectedCalls);
+    expect(port.events().some(({ type }) => type === "assistant.delta")).toBe(false);
+    expect(
+      port
+        .events()
+        .flatMap((event) =>
+          event.type === "assistant.thinking" && "phase" in event ? [event.phase] : [],
+        ),
+    ).toEqual(
+      name === "approved" ? ["drafting", "reviewing"] : ["drafting", "reviewing", "revising"],
+    );
+    for (const event of events.slice(commit)) session.emit(event);
+    await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+    expect(calls()).toEqual(expectedCalls);
+    expect(port.events().filter(({ type }) => type === "tool.finished")).toHaveLength(
+      expectedCalls.length,
+    );
+    const text = port
+      .events()
+      .flatMap((event) => (event.type === "assistant.delta" ? [event.text] : []))
+      .join("");
+    const committed = events
+      .slice(commit)
+      .flatMap((event) =>
+        event.type === "assistant.message" && event.data.content ? [event.data] : [],
+      );
+    expect(text).toBe(committed.map(({ content }) => content).join("\n\n"));
+    expect(
+      port.events().flatMap((event) => (event.type === "turn.model" ? [event.model] : [])),
+    ).toEqual([...new Set(committed.map(({ model }) => model))]);
+  },
+);
+
+it("ends the recorded stop in a Fusion draft without text or error", async () => {
+  const { id, events } = fusionRecording("stopped");
+  const {
+    runtime,
+    sessions: [session],
+  } = recordedRuntime("stopped");
+  if (!session) throw new Error("Missing session");
+  session.send.mockResolvedValue({ messageId: id, sandbox });
+  const port = await connect(runtime);
+  const send = port.send({ prompt: "Replay stopped Fusion draft" });
+  await port.waitForSend(session, send);
+  for (const event of events) session.emit(event);
+  await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "stopped" } });
+  expect(port.events().some(({ type }) => type === "assistant.delta")).toBe(false);
+  expect(port.events()).toContainEqual(
+    expect.objectContaining({
+      type: "turn.finished",
+      outcome: "stopped",
+      reason: "operator",
+    }),
+  );
+});
+
+it("reports each actual Fusion tool step once and leaves steering for the next turn", () => {
+  const { id, events } = fusionRecording("rejected");
+  const step = vi.fn();
+  const finish = vi.fn();
+  const tracker = trackTurn(
+    [],
+    {
+      delta() {},
+      thinking() {},
+      toolStarted() {},
+      toolFinished() {},
+      requestApproval: async () => false,
+    },
+    finish,
+    step,
+  );
+  for (const event of events) tracker.observe(event);
+  tracker.sent(id);
+  const completions = events.filter(
+    (event) => event.type === "tool.execution_complete" && !event.data.fusion?.commitId,
+  );
+  expect(step.mock.calls).toEqual(completions.map(() => [false]));
+  expect(finish).toHaveBeenCalledOnce();
+});
+
+it("ends an altered Fusion stream with the phase error if no answer follows", async () => {
+  const { id, events } = fusionRecording("stopped");
+  const {
+    runtime,
+    sessions: [session],
+  } = recordedRuntime("failed-phase");
+  if (!session) throw new Error("Missing session");
+  session.send.mockResolvedValue({ messageId: id, sandbox });
+  const port = await connect(runtime);
+  const send = port.send({ prompt: "Replay a failed phase" });
+  await port.waitForSend(session, send);
+  for (const event of events) {
+    if (event.type === "abort" || ("fusion" in event.data && event.data.fusion?.commitId)) continue;
+    if (event.type === "assistant.fusion_phase_failed") {
+      session.emit({
+        ...event,
+        data: {
+          ...event.data,
+          status: "failed",
+          reason: "provider_error",
+          errorMessage: "The phase model failed.",
+        },
+      } satisfies SessionEvent);
+    } else if (event.type === "session.idle") {
+      session.emit({ ...event, data: { ...event.data, aborted: false } } satisfies SessionEvent);
+    } else {
+      session.emit(event);
+    }
+  }
+  await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "failed" } });
+  expect(port.events()).toContainEqual(
+    expect.objectContaining({
+      type: "turn.finished",
+      outcome: "failed",
+      failure: "The phase model failed.",
+    }),
+  );
+});
+
+it.each(["route fallback", "finished cascade"])(
+  "plays an altered %s through to its answer",
+  async (scenario) => {
+    const fallback = scenario === "route fallback";
+    const { id, events } = fusionRecording(fallback ? "approved" : "cascade-prefix");
+    const {
+      runtime,
+      sessions: [session],
+    } = recordedRuntime(scenario);
+    if (!session) throw new Error("Missing session");
+    session.send.mockResolvedValue({ messageId: id, sandbox });
+    const port = await connect(runtime);
+    const send = port.send({ prompt: scenario });
+    await port.waitForSend(session, send);
+    const first = events.find((e) => e.type === "assistant.fusion_phase_started");
+    const repair = events.filter((e) => e.type === "assistant.message").at(-1);
+    if (
+      first?.type !== "assistant.fusion_phase_started" ||
+      repair?.type !== "assistant.message" ||
+      !repair.data.fusion
+    )
+      throw new Error("Missing Fusion replay events");
+    let expected: string;
+    if (fallback) {
+      session.emit({
+        id: "route-failure",
+        parentId: first.parentId,
+        timestamp: first.timestamp,
+        type: "session.fusion_route_failed",
+        data: {
+          attemptId: "altered-attempt",
+          fusionId: first.data.fusionId,
+          reason: "provider_error",
+          policy: "standard",
+          fallbackModel: first.data.model,
+          syntheticModel: "hydrafusion",
+        },
+      } satisfies SessionEvent);
+      for (const event of events) {
+        if (event.type !== "assistant.fusion_phase_started" || event.data.phaseKind !== "critic")
+          session.emit(event);
+      }
+      expected = repair.data.content;
+    } else {
+      for (const event of events) session.emit(event);
+      const meta = { parentId: repair.parentId, timestamp: repair.timestamp };
+      const turnId = repair.data.turnId ?? "0";
+      expected = "The repair is the committed cascade answer.";
+      session.emit({
+        ...meta,
+        id: "repair-start",
+        type: "assistant.turn_start",
+        data: { turnId },
+      } satisfies SessionEvent);
+      session.emit({
+        ...repair,
+        id: "repair-answer",
+        data: {
+          ...repair.data,
+          messageId: "committed-repair",
+          content: expected,
+          toolRequests: [],
+          fusion: { ...repair.data.fusion, commitId: "repair-commit" },
+        },
+      } satisfies SessionEvent);
+      session.emit({
+        ...meta,
+        id: "repair-end",
+        type: "assistant.turn_end",
+        data: { turnId },
+      } satisfies SessionEvent);
+      session.emit({
+        ...meta,
+        id: "repair-idle",
+        type: "session.idle",
+        ephemeral: true,
+        data: {},
+      } satisfies SessionEvent);
+    }
+    await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+    const text = port
+      .events()
+      .flatMap((event) => (event.type === "assistant.delta" ? [event.text] : []))
+      .join("");
+    expect(text.split(expected)).toHaveLength(2);
+    if (!fallback) expect(text).toBe(expected);
+  },
+);
+
+it.each([true, false])(
+  "asks once for an altered Fusion draft edit when approved is %s",
+  async (approved) => {
+    const { id, events } = fusionRecording("approved");
+    const {
+      runtime,
+      sessions: [session],
+      open,
+    } = recordedRuntime("fusion-edit");
+    if (!session) throw new Error("Missing session");
+    session.send.mockResolvedValue({ messageId: id, sandbox });
+    const port = await connect(runtime, undefined, undefined, undefined, true, true, "supervised");
+    const send = port.send({ prompt: "Edit during the draft" });
+    await port.waitForSend(session, send);
+    const config = open.mock.calls[0]?.[1];
+    if (!config) throw new Error("Missing thread config");
+    for (const event of events) {
+      if (event.type === "tool.execution_start") {
+        session.emit({
+          ...event,
+          data: { ...event.data, toolName: "edit", arguments: { path: "src.ts" } },
+        } satisfies SessionEvent);
+        if (event.data.fusion?.commitId) continue;
+        const permission = config.onPermissionRequest(
+          {
+            kind: "write",
+            toolCallId: event.data.toolCallId,
+            canOfferSessionApproval: false,
+            fileName: join(root, "worktree", "src.ts"),
+            diff: "--- a/src.ts\n+++ b/src.ts\n@@\n-old\n+new",
+            intention: "Edit",
+          },
+          { sessionId: session.id },
+        );
+        const request = await port.waitForEvent(
+          (entry) => entry.type === "approval.requested" && entry.asked === true,
+          "draft edit approval",
+        );
+        if (request.type !== "approval.requested") throw new Error("Missing approval");
+        await port.response(
+          port.dispatch("thread.approval", {
+            threadId: port.threadId,
+            turnId: request.turnId,
+            approvalId: request.approvalId,
+            approved,
+          }),
+        );
+        await expect(permission).resolves.toEqual({ kind: approved ? "approve-once" : "reject" });
+      } else if (event.type === "tool.execution_complete" && !approved) {
+        const { result: _, ...data } = event.data;
+        session.emit({
+          ...event,
+          data: { ...data, success: false, error: { code: "rejected", message: "Edit denied." } },
+        } satisfies SessionEvent);
+      } else {
+        session.emit(event);
+      }
+    }
+    await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+    expect(port.events().filter(({ type }) => type === "approval.requested")).toHaveLength(1);
+    const edits = port
+      .events()
+      .filter((event) => event.type === "tool.started" && event.name === "edit");
+    expect(edits).toHaveLength(1);
+    const edit = edits[0];
+    expect(
+      port
+        .events()
+        .filter(
+          (event) =>
+            event.type === "tool.finished" &&
+            edit?.type === "tool.started" &&
+            event.callId === edit.callId,
+        ),
+    ).toMatchObject([{ outcome: approved ? "completed" : "failed" }]);
+  },
+);
 
 let root: string;
 let database: DatabaseSync;
@@ -302,9 +634,10 @@ async function connect(
   subscribe = true,
   writable = false,
   accessMode?: AccessMode,
+  fusionTiers?: () => FusionTiers | undefined,
 ) {
   const options = dependencies(runtime, savedSweep, writable);
-  const host = new ThreadRoutes({ ...options, env: { ...options.env, ...env } });
+  const host = new ThreadRoutes({ ...options, env: { ...options.env, ...env }, fusionTiers });
   hosts.push(host);
   const output: Message[] = [];
   const outputWaiters = new Set<() => void>();
@@ -1862,7 +2195,7 @@ it("stops a turn whose stop arrives right behind its send, before Copilot is ask
   expect(open).not.toHaveBeenCalled();
 });
 
-it("records unconfirmed Auto effort once and resumes with desired settings after a failed switch", async () => {
+it("records an unconfirmed Fusion switch once and resumes with desired settings after a failed switch", async () => {
   const {
     runtime,
     sessions: [first, second],
@@ -1876,9 +2209,9 @@ it("records unconfirmed Auto effort once and resumes with desired settings after
     prompt: string,
     session: RecordedSession,
     count: number,
-    reasoningEffort?: "high",
+    fusionTier?: "standard",
   ) => {
-    const id = port.send({ prompt, ...(reasoningEffort ? { reasoningEffort } : {}) });
+    const id = port.send({ prompt, ...(fusionTier ? { fusionTier } : {}) });
     await port.waitForSend(session, id, count);
     expect(session.send).toHaveBeenCalledTimes(count);
     session.begin(prompt);
@@ -1886,11 +2219,11 @@ it("records unconfirmed Auto effort once and resumes with desired settings after
     expect(await port.response(id)).toMatchObject({ payload: { outcome: "completed" } });
   };
   await ask("first", first, 1);
-  await ask("effort", first, 2, "high");
+  await ask("tier", first, 2, "standard");
   await ask("unchanged", first, 3);
-  expect(first.setModel.mock.calls).toEqual([["auto", "high"]]);
+  expect(first.setModel.mock.calls).toEqual([["auto", undefined, "standard"]]);
   expect(port.events()).toContainEqual(
-    expect.objectContaining({ type: "tool.finished", result: { reasoningEffort: "not known" } }),
+    expect.objectContaining({ type: "tool.finished", result: { fusionTier: "not known" } }),
   );
 
   const failure = await port.response(
@@ -1899,7 +2232,7 @@ it("records unconfirmed Auto effort once and resumes with desired settings after
   expect(failure).toMatchObject({ payload: { outcome: "failed" } });
   await ask("resumed", second, 1);
   expect(first.setModel.mock.calls).toEqual([
-    ["auto", "high"],
+    ["auto", undefined, "standard"],
     ["picked", "high"],
   ]);
   expect(open.mock.calls[1]?.[1]).toMatchObject({
@@ -1907,6 +2240,94 @@ it("records unconfirmed Auto effort once and resumes with desired settings after
     reasoningEffort: "high",
     resumeId: "auto",
   });
+});
+
+it("resolves Fusion tier availability before journaling, and restores the tier on reopen", async () => {
+  const {
+    runtime,
+    sessions: [session],
+    open,
+  } = recordedRuntime("fusion-tier");
+  if (!session) throw new Error("Missing session");
+  const standard = { tier: "standard", name: "Standard", enabled: true, visible: true } as const;
+  const high = { tier: "high", name: "High", enabled: true, visible: true } as const;
+  const max = { tier: "max", name: "Max", enabled: true, visible: true } as const;
+  let tiers: FusionTiers | undefined;
+  const port = await connect(
+    runtime,
+    undefined,
+    undefined,
+    undefined,
+    true,
+    false,
+    undefined,
+    () => tiers,
+  );
+  const ask = async (message: Parameters<typeof port.send>[0], count: number) => {
+    const send = port.send(message);
+    await port.waitForSend(session, send, count);
+    session.begin(String(count));
+    session.finish(String(count));
+    await expect(port.response(send)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+  };
+  await ask({ prompt: "Send before catalog", reasoningEffort: "low" }, 1);
+  expect(open.mock.calls[0]?.[1]).toMatchObject({ model: "auto", fusionTier: "high" });
+  expect(open.mock.calls[0]?.[1]).not.toHaveProperty("reasoningEffort");
+  tiers = [standard, high, max];
+  await ask({ prompt: "Named", model: "picked", reasoningEffort: "high", fusionTier: "max" }, 2);
+  await ask({ prompt: "Standard", model: "auto", fusionTier: "standard" }, 3);
+  await ask({ prompt: "Keep Standard" }, 4);
+  await ask({ prompt: "High", model: "auto", fusionTier: "high" }, 5);
+  await ask({ prompt: "Max", model: "auto", fusionTier: "max" }, 6);
+  await ask({ prompt: "High again", model: "auto", fusionTier: "high" }, 7);
+  tiers = [standard, { ...high, enabled: false }, max];
+  await ask({ prompt: "Only Standard below High" }, 8);
+  tiers = [max];
+  await ask({ prompt: "Plain Auto when only Max may run" }, 9);
+  expect(session.setModel.mock.calls).toEqual([
+    ["picked", "high"],
+    ["auto", undefined, "standard"],
+    ["auto", undefined, "high"],
+    ["auto", undefined, "max"],
+    ["auto", undefined, "high"],
+    ["auto", undefined, "standard"],
+    ["auto", undefined],
+  ]);
+  expect(
+    port
+      .events()
+      .flatMap((event) =>
+        event.type === "message.sent"
+          ? [[event.message.model, event.message.reasoningEffort, event.message.fusionTier]]
+          : [],
+      ),
+  ).toEqual([
+    ["auto", undefined, "high"],
+    ["picked", "high", undefined],
+    ["auto", undefined, "standard"],
+    ["auto", undefined, "standard"],
+    ["auto", undefined, "high"],
+    ["auto", undefined, "max"],
+    ["auto", undefined, "high"],
+    ["auto", undefined, "standard"],
+    ["auto", undefined, undefined],
+  ]);
+  await port.host.stop();
+
+  const reopened = recordedRuntime("fusion-tier");
+  const next = reopened.sessions[0];
+  if (!next) throw new Error("Missing resumed session");
+  const warm = await connect(reopened.runtime, port.threadId);
+  const send = warm.send({ prompt: "Migrate Auto without a tier" });
+  await warm.waitForSend(next, send);
+  expect(reopened.open.mock.calls[0]?.[1]).toMatchObject({
+    resumeId: "fusion-tier",
+    model: "auto",
+    fusionTier: "high",
+  });
+  next.begin("resumed");
+  next.finish("resumed");
+  await expect(warm.response(send)).resolves.toMatchObject({ payload: { outcome: "completed" } });
 });
 
 function savedFixtureSweep(releaseObject = "password: readable fixture-copilot-value") {

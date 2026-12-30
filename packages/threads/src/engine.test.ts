@@ -68,6 +68,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("reopens legacy Auto and keeps the Fusion tier with each new message", async () => {
+  const database = new DatabaseSync(":memory:");
+  const { engine, turn } = harness(database);
+  const id = engine.create({ scope: "partition" });
+  const legacy = { prompt: "Legacy", model: "auto" };
+  const fusion = { prompt: "New choice", model: "auto", fusionTier: "standard" } as const;
+  for (const [index, message] of [legacy, fusion].entries()) {
+    const sent = engine.send(id, message);
+    (await turn(index)).finish();
+    await sent;
+  }
+  const reopened = harness(database).engine;
+  expect(reopened.read(id).messages.map(({ message }) => message)).toEqual([legacy, fusion]);
+  database.close();
+});
+
 it("moves an Asking thread without changing its messages and resolves the next turn in the worktree", async () => {
   let cwd = "/workspace/clone";
   const { engine, turn, database } = harness(new DatabaseSync(":memory:"), () => ({ cwd }));

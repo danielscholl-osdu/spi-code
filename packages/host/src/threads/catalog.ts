@@ -18,6 +18,18 @@ function known<T>(schema: ZodType<T>, value: unknown): T | "not known" {
 }
 
 export function projectCatalog({ catalog, login, premium }: RuntimeCatalog): ModelCatalogResult {
+  const tier = fields.fusionTiers.unwrap().element;
+  const fusionTiers = Array.isArray(catalog.auto?.tiers)
+    ? catalog.auto.tiers.flatMap((entry) => {
+        const { data } = tier.safeParse({
+          tier: entry?.fusionTier,
+          name: entry?.displayName,
+          enabled: entry?.status?.enabled,
+          visible: entry?.status?.pickerVisible ?? true,
+        });
+        return data ? [data] : [];
+      })
+    : [];
   return {
     models: catalog.models.flatMap((model) => {
       const { data: id } = modelFields.id.safeParse(model.id);
@@ -44,6 +56,7 @@ export function projectCatalog({ catalog, login, premium }: RuntimeCatalog): Mod
             },
           ];
     }),
+    ...(fusionTiers.length ? { fusionTiers } : {}),
     account: known(fields.account, { login }),
     usage: premium
       ? {

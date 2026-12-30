@@ -1,7 +1,15 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { Card, StepPlace, StepWords, ThreadAgent, ThreadWireEvent } from "@spi-code/contracts";
+import type {
+  Card,
+  FusionTier,
+  FusionTiers,
+  StepPlace,
+  StepWords,
+  ThreadAgent,
+  ThreadWireEvent,
+} from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import type { IconName } from "../components/icons/Icon.js";
 import type { LandsInChipProps } from "./lands-in.js";
@@ -166,6 +174,7 @@ export interface ModelChoice {
   /** `auto` or a model id. */
   model: string;
   effort?: string;
+  fusionTier?: FusionTier;
 }
 
 export interface CopilotAccount {
@@ -182,6 +191,7 @@ export interface ComposerProps {
   places: readonly PlaceOption[];
   onAddPlace?(place: PlaceOption): void;
   models: readonly ModelOption[];
+  fusionTiers?: FusionTiers | undefined;
   choice: ModelChoice;
   onChoose(choice: ModelChoice): void;
   account?: CopilotAccount;

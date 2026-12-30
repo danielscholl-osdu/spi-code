@@ -50,7 +50,7 @@ export function trackTurn(
   history: readonly SessionEvent[],
   events: RuntimeEvents,
   finish: (result?: Error | RuntimeStop) => void,
-  onStep: () => void = () => {},
+  onStep: (canSteer: boolean) => void = () => {},
 ) {
   const oldCalls = new Set(
     history.flatMap((event) =>
@@ -58,14 +58,20 @@ export function trackTurn(
     ),
   );
   const calls = new Map<string, string>();
+  const finishedCalls = new Set<string>();
   const replies = new Set<string>();
   const streamed = new Set<string>();
+  const committed = new Set<string>();
   const buffered: SessionEvent[] = [];
   let messageId: string | undefined;
   let turnId: string | undefined;
   let consumed = false;
   let ended = false;
   let aborted = false;
+  let stopped = false;
+  let fusionId: string | undefined;
+  let phase: Parameters<RuntimeEvents["thinking"]>[0];
+  let phaseFailure: CopilotTurnError | undefined;
   /** The message whose text came last, with no tool since. */
   let writing: string | undefined;
   let refusal: "awaiting-reply" | "answered" | undefined;
@@ -87,11 +93,37 @@ export function trackTurn(
       buffered.push(event);
       return;
     }
+    const fusion = "fusion" in event.data ? event.data.fusion : undefined;
+    const provisional = fusion?.phaseId !== undefined && !fusion.commitId;
     switch (event.type) {
       case "user.message":
         if (event.data.messageId === messageId) {
           consumed = true;
           turnId = event.data.turnId;
+          if (phase) events.thinking(phase);
+        }
+        break;
+      case "assistant.fusion_phase_started":
+        fusionId = event.data.fusionId;
+        switch (event.data.phaseKind) {
+          case "critic":
+          case "judge":
+            phase = "reviewing";
+            break;
+          case "revision":
+          case "repair":
+            phase = "revising";
+            break;
+          default:
+            phase = "drafting";
+        }
+        if (consumed) events.thinking(phase);
+        break;
+      case "assistant.fusion_phase_failed":
+        if (consumed && fusionId === event.data.fusionId && event.data.status !== "cancelled") {
+          phaseFailure = new CopilotTurnError(
+            event.data.errorMessage || "A Copilot Fusion phase failed.",
+          );
         }
         break;
       case "assistant.turn_start":
@@ -101,22 +133,29 @@ export function trackTurn(
         }
         break;
       case "assistant.message_start":
-        if (turnId && !ended) replies.add(event.data.messageId);
+        if (!provisional && turnId && !ended) replies.add(event.data.messageId);
         break;
       case "assistant.reasoning_delta":
       case "assistant.intent":
-        if (turnId && !ended) events.thinking();
+        if (!provisional && turnId && !ended) events.thinking();
         break;
       case "assistant.message_delta":
-        if (!ended && replies.has(event.data.messageId)) {
+        if (!provisional && !ended && replies.has(event.data.messageId)) {
           streamed.add(event.data.messageId);
           write(event.data.messageId, event.data.deltaContent);
         }
         break;
       case "assistant.message":
-        if (event.data.originatingMessageId === messageId) {
+        if (!provisional && event.data.originatingMessageId === messageId) {
+          if (fusion?.commitId) {
+            if (stopped || committed.has(event.data.messageId)) break;
+            committed.add(event.data.messageId);
+          }
           consumed = true;
-          if (event.data.model) events.model?.(event.data.model);
+          if (event.data.content.trim() && !event.data.toolRequests?.length)
+            phaseFailure = undefined;
+          if (event.data.model && (!fusion?.commitId || event.data.content.trim()))
+            events.model?.(event.data.model);
           if (
             refusal === "awaiting-reply" &&
             event.data.content.trim() &&
@@ -128,7 +167,9 @@ export function trackTurn(
         break;
       case "tool.execution_start": {
         const { arguments: args, toolCallId, toolName, turnId: owner } = event.data;
-        if (!owner || owner !== turnId || ended || oldCalls.has(toolCallId)) break;
+        if (!owner || fusion?.commitId || oldCalls.has(toolCallId) || calls.has(toolCallId)) break;
+        if (provisional ? !consumed || fusion?.fusionId !== fusionId : owner !== turnId || ended)
+          break;
         calls.set(toolCallId, owner);
         writing = undefined;
         events.toolStarted({
@@ -141,7 +182,13 @@ export function trackTurn(
       }
       case "tool.execution_complete": {
         const { success, toolCallId, result, error, turnId: owner } = event.data;
-        if (calls.get(toolCallId) !== owner || !owner) break;
+        if (
+          !owner ||
+          fusion?.commitId ||
+          calls.get(toolCallId) !== owner ||
+          finishedCalls.has(toolCallId)
+        )
+          break;
         const output = result?.detailedContent ?? result?.content ?? error?.message ?? null;
         if (
           !success &&
@@ -150,6 +197,7 @@ export function trackTurn(
           )
         )
           break;
+        finishedCalls.add(toolCallId);
         if (!success && error?.code === "rejected") refusal = "awaiting-reply";
         events.toolFinished({
           callId: toolCallId,
@@ -159,23 +207,30 @@ export function trackTurn(
             : {}),
           result: output,
         });
-        onStep();
+        onStep(fusionId === undefined && !provisional);
         break;
       }
       case "assistant.turn_end":
         if (turnId && event.data.turnId === turnId) ended = true;
         break;
       case "abort":
-        if (consumed) aborted = true;
+        if (consumed) {
+          aborted = true;
+          stopped = fusionId !== undefined && event.data.reason === "user_initiated";
+        }
         break;
       case "session.idle":
         if (!consumed) break;
-        if (aborted || event.data.aborted) {
+        if (stopped) {
+          finish({ outcome: "stopped", reason: "operator" });
+        } else if (aborted || event.data.aborted) {
           finish(
             refusal === "awaiting-reply"
               ? { outcome: "stopped", reason: "refused-tool" }
               : new Error("Copilot interrupted the turn."),
           );
+        } else if (phaseFailure) {
+          finish(phaseFailure);
         } else if (!ended) {
           break;
         } else if (refusal === "awaiting-reply") {
@@ -186,7 +241,10 @@ export function trackTurn(
         break;
       case "session.error":
         if (
-          event.data.originatingMessageId ? event.data.originatingMessageId === messageId : consumed
+          !stopped &&
+          (event.data.originatingMessageId
+            ? event.data.originatingMessageId === messageId
+            : consumed)
         )
           finish(new CopilotTurnError(event.data.message, event.data.statusCode));
         break;

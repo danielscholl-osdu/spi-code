@@ -190,7 +190,7 @@ One thing at a time asks for a decision: an approval or card, then the owner war
 
 ### The composer
 
-- ↵ sends, and steers a running turn: Copilot reads the message at its next step. ⌥↵ holds it for the next turn. ⇧↵ is a new line. Escape or Stop stops the turn.
+- ↵ sends, and steers an ordinary running turn at a step boundary. During a staged Copilot Fusion turn, the message waits for the next turn. ⌥↵ holds a message for the next turn. ⇧↵ is a new line. Escape or Stop stops the turn.
 - @ completes places, and + lists the scope's page and its rows that need the operator. A row a thread already owns opens that thread instead.
 - The composer names no access mode; Supervised is in the + menu.
 
@@ -214,11 +214,13 @@ The host stores a request's URL when it opens it, and the request is pending unt
 
 The composer's model control names the thread's model and level. The choice belongs to the thread, and a new thread starts on Settings' [New threads start on](spi-code-settings.md#models).
 
-- Auto is first, then the starred models in the order they were starred, then the rest in Settings' order. A model hidden in Settings is not listed unless the thread is on it.
-- ⌘1 to ⌘9 (Ctrl on Windows) choose Auto and the starred models as the list shows them, only while the picker is open.
+- Copilot Fusion is first, then the starred models in the order they were starred, then the rest in Settings' order. A model hidden in Settings is not listed unless the thread is on it.
+- ⌘1 to ⌘9 (Ctrl on Windows) choose Copilot Fusion and the starred models as the list shows them, only while the picker is open.
 - A row shows its premium multiplier only when Copilot reports one.
 - Models the account cannot use come last and cannot be chosen, with GitHub settings ↗. A model with no policy is enabled.
-- Reasoning lists the chosen model's own levels and marks its default. Choosing a model with levels leaves the picker open; choosing a level, Auto or a model without levels closes it.
+- The level pane lists the visible Fusion tiers Copilot reports: Standard, High, and Max. A tier the account cannot use is disabled. Reasoning lists a named model's own levels and marks its default. Choosing a model with levels leaves the picker open. Choosing a level or a model without levels closes it.
+- High is the Fusion default, including the next message after a legacy Auto choice. The recorded choice stays with the thread. With a read catalog, the app moves down to an available tier when needed and uses plain Auto if none at or below the choice is available. Before a successful catalog read, Copilot receives the requested tier.
+- During a staged Fusion turn, the timeline shows Drafting, Reviewing, or Revising. Tool rows appear as the calls run. The timeline publishes the committed answer once and names the model that answered. Past Auto messages keep their name.
 - A search that finds nothing reads "No model matches. Hidden models are in Settings."
 - The foot holds Choose models…, which opens Settings on Models, and the premium requests used, or "Usage unavailable". Opening the picker reads the models again.
 

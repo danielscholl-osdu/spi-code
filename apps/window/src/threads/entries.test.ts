@@ -65,6 +65,10 @@ it("says the model under a message where it changes, and what Auto turned out to
       sent("m4", { prompt: "four", model: "auto" }),
       { ...turn("u4"), type: "turn.started", messageId: "m4" },
       { ...turn("u4"), type: "turn.model", model: "unlisted" },
+      { ...turn("u4"), type: "turn.finished", outcome: "completed" },
+      sent("m5", { prompt: "five", model: "auto", fusionTier: "high" }),
+      { ...turn("u5"), type: "turn.started", messageId: "m5" },
+      { ...turn("u5"), type: "turn.model", model: "opus" },
     ],
     models,
   );
@@ -73,6 +77,7 @@ it("says the model under a message where it changes, and what Auto turned out to
     undefined,
     "Opus High",
     "Auto → unlisted",
+    "Copilot Fusion High → Opus",
   ]);
 });
 

@@ -1,7 +1,11 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type ModelCatalogResult, ReasoningEffortSchema } from "@spi-code/contracts";
+import {
+  availableFusionTier,
+  type ModelCatalogResult,
+  ReasoningEffortSchema,
+} from "@spi-code/contracts";
 import { AUTO, type ModelPrefs } from "./model-prefs.js";
 import type { CopilotAccount, ModelChoice, ModelOption } from "./types.js";
 
@@ -11,6 +15,21 @@ const number = (value: unknown) => (typeof value === "number" ? value : undefine
 const EFFORT_WORDS: Readonly<Record<string, string>> = { xhigh: "Extra high" };
 export const effortWords = (effort: string) =>
   EFFORT_WORDS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
+
+export const FUSION_NAME = "Copilot Fusion";
+export const FUSION_START = { model: AUTO, fusionTier: "high" } as const satisfies ModelChoice;
+
+export function displayedChoice(
+  choice: ModelChoice,
+  catalog: ModelCatalogResult | null,
+): ModelChoice {
+  if (choice.model !== AUTO) return choice;
+  const fusionTier = availableFusionTier(
+    choice.fusionTier ?? "high",
+    catalog ? (catalog.fusionTiers ?? []) : undefined,
+  );
+  return { model: AUTO, ...(fusionTier ? { fusionTier } : {}) };
+}
 
 /** A model's name; one the catalog does not list reads as its id. */
 export const modelName = (models: readonly ModelOption[], id: string | undefined) =>

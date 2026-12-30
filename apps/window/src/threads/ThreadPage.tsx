@@ -30,8 +30,8 @@ import { threadCards } from "./cards.js";
 import { drawnRequests, finishedRequests } from "./drawn-requests.js";
 import { threadEntries } from "./entries.js";
 import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
-import { AUTO, useModelPrefs } from "./model-prefs.js";
-import { catalogModels } from "./models.js";
+import { useModelPrefs } from "./model-prefs.js";
+import { catalogModels, displayedChoice, FUSION_START } from "./models.js";
 import { openPlace } from "./open-place.js";
 import { openScopePicker } from "./picker.js";
 import { requestLinks, resolveRequest } from "./request-links.js";
@@ -77,12 +77,16 @@ const supervision = (
     : undefined;
 
 function useModels(key: string) {
-  const { catalog, choices, events, choose, listModels } = useStore(threadStore);
+  const { catalog, catalogFailure, choices, events, choose, listModels } = useStore(threadStore);
   const prefs = useModelPrefs();
   const { models, account } = useMemo(() => catalogModels(catalog), [catalog]);
-  const choice = threadChoice({ choices, events, catalog }, key, prefs) ?? { model: AUTO };
+  const choice = displayedChoice(
+    threadChoice({ choices, events, catalog }, key, prefs) ?? FUSION_START,
+    catalogFailure ? null : catalog,
+  );
   return {
     models,
+    fusionTiers: catalog?.fusionTiers,
     choice,
     onChoose: (next: typeof choice) => choose(key, next),
     ...(account ? { account } : {}),

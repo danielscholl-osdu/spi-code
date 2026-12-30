@@ -1,7 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type Message, PROTOCOL_VERSION, ThreadEventSchema } from "@spi-code/contracts";
+import {
+  availableFusionTier,
+  type FusionTiers,
+  type Message,
+  PROTOCOL_VERSION,
+  ThreadEventSchema,
+} from "@spi-code/contracts";
 import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
@@ -34,7 +40,11 @@ export class ThreadRoutes {
   /** The attachment each chip id last previewed, which a send must still match byte for byte. */
   private readonly previews = new Map<string, Attachment>();
   private publishThreads: (() => void) | undefined;
-  constructor(private readonly options: ThreadHostOptions) {}
+  constructor(
+    private readonly options: ThreadHostOptions & {
+      fusionTiers?: (() => FusionTiers | undefined) | undefined;
+    },
+  ) {}
 
   private open() {
     if (!this.host) {
@@ -246,8 +256,19 @@ export class ThreadRoutes {
         const previous = engine.read(threadId).messages.at(-1)?.message;
         const model = message.model ?? previous?.model ?? "auto";
         const effort =
-          message.reasoningEffort ??
-          (model === previous?.model ? previous.reasoningEffort : undefined);
+          model === "auto"
+            ? undefined
+            : (message.reasoningEffort ??
+              (model === previous?.model ? previous.reasoningEffort : undefined));
+        const fusionTier =
+          model === "auto"
+            ? availableFusionTier(
+                message.fusionTier ??
+                  (previous?.model === "auto" ? previous.fusionTier : undefined) ??
+                  "high",
+                this.options.fusionTiers?.(),
+              )
+            : undefined;
         const outcome = await engine.send(
           threadId,
           {
@@ -255,6 +276,7 @@ export class ThreadRoutes {
             model,
             ...(message.attachments ? { attachments: message.attachments } : {}),
             ...(effort ? { reasoningEffort: effort } : {}),
+            ...(fusionTier ? { fusionTier } : {}),
           },
           () => {
             recorded = true;

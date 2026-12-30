@@ -223,6 +223,7 @@ function lastChoice(events: readonly ThreadWireEvent[] | undefined): ModelChoice
   return {
     model: last.message.model,
     ...(last.message.reasoningEffort ? { effort: last.message.reasoningEffort } : {}),
+    ...(last.message.fusionTier ? { fusionTier: last.message.fusionTier } : {}),
   };
 }
 
@@ -460,6 +461,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         prompt: text,
         ...(attachment ? { attachments: [attachment] } : {}),
         ...(choice ? { model: choice.model } : {}),
+        ...(choice?.fusionTier ? { fusionTier: choice.fusionTier } : {}),
         ...(choice?.effort && ReasoningEffortSchema.safeParse(choice.effort).success
           ? { reasoningEffort: choice.effort }
           : {}),
@@ -1113,9 +1115,20 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           const known = get().events[threadId] ?? [];
           const after = known.at(-1)?.sequence ?? 0;
           const fresh = events.filter(({ sequence }) => sequence > after);
-          for (const event of fresh)
-            if (event.type === "message.sent") unrecorded.delete(event.messageId);
-            else if (event.type === "message.cancelled" && event.reason === "operator") {
+          const choice = get().choices[threadId];
+          let fusionRecorded = false;
+          for (const event of fresh) {
+            if (event.type === "message.sent") {
+              unrecorded.delete(event.messageId);
+              const sent = waiting.get(event.messageId)?.message;
+              if (
+                choice?.model === AUTO &&
+                sent?.type === "thread.send" &&
+                sent.payload.message.model === AUTO &&
+                sent.payload.message.fusionTier === choice.fusionTier
+              )
+                fusionRecorded = true;
+            } else if (event.type === "message.cancelled" && event.reason === "operator") {
               const sent = [...known, ...fresh].find(
                 (each) => each.type === "message.sent" && each.messageId === event.messageId,
               );
@@ -1123,6 +1136,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
               const prompt = known.length && sent?.type === "message.sent" && sent.message.prompt;
               takeBack(threadId, event.messageId, prompt || undefined);
             }
+          }
           // A subscription's first batch brings its thread up to date.
           const caughtUp = waiting.get(reply.id)?.then;
           waiting.delete(reply.id);
@@ -1136,8 +1150,11 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             (begun("turn.finished") ||
               begun("message.cancelled") ||
               (echo.mode !== undefined && begun("message.sent")));
-          set(({ events: all, pending, stopping }) => ({
+          set(({ events: all, pending, stopping, choices }) => ({
             events: { ...all, [threadId]: [...known, ...fresh] },
+            ...(fusionRecorded && choices[threadId] === choice
+              ? { choices: without(choices, threadId) }
+              : {}),
             ...(answered ? { pending: without(pending, threadId) } : {}),
             ...(stopping[threadId] && begun("turn.finished")
               ? { stopping: without(stopping, threadId) }

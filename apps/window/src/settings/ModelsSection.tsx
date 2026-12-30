@@ -6,7 +6,7 @@ import { useStore } from "zustand";
 import { Icon } from "../components/icons/Icon.js";
 import { GITHUB_SETTINGS } from "../threads/ModelPicker.js";
 import { AUTO, showModel, startOn, toggleStar, useModelPrefs } from "../threads/model-prefs.js";
-import { catalogModels, settingsModels, startChoice } from "../threads/models.js";
+import { catalogModels, FUSION_NAME, settingsModels, startChoice } from "../threads/models.js";
 import { threadStore } from "../threads/store.js";
 import type { ModelOption } from "../threads/types.js";
 import { useKeptFocus } from "../threads/useKeptFocus.js";
@@ -80,7 +80,7 @@ export function ModelsSection() {
       <label className="models-start">
         New threads start on
         <select value={start} onChange={(event) => startOn(event.target.value)}>
-          <option value={AUTO}>Auto</option>
+          <option value={AUTO}>{FUSION_NAME}</option>
           {!catalog && start !== AUTO && <option value={start}>{start}</option>}
           {shown.map(({ id, name }) => (
             <option key={id} value={id}>
