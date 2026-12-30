@@ -70,8 +70,7 @@ function sweptAt(body: Body, scope: string, request: ThreadSummary["thread"]["re
   const state = row.state !== "open" ? "finished" : row.draft ? "draft" : "open";
   const finished =
     row.state === "open" ? undefined : ({ as: row.state, at: row.finishedAt } as const);
-  const failed = row.state === "open" ? row.checks.failed.length : undefined;
-  return { state, at: pulls?.at, finished, failed } as const;
+  return { state, at: pulls?.at, finished } as const;
 }
 
 /** The thread with its request as the host last read it, and what the newest read says of that request. */
@@ -139,7 +138,7 @@ export function useThreadRequest(
       requestSweptAt: swept?.at,
       requestRead,
     };
-    return { thread, state: requestStateNow(facts), failed: failedOnHead(facts, swept?.failed) };
+    return { thread, state: requestStateNow(facts), failed: failedOnHead(facts) };
   }, [summary, publication, readAt, body, requestRead, pushed, pushedHead]);
 }
 

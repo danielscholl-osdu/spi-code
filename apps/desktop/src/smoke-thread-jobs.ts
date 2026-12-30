@@ -584,8 +584,8 @@ export const THREAD_JOB_SCENES: readonly Scene[] = [
     "not-read",
     "09:03:00",
     checks({ state: "not_read", at: at("09:02:00"), reason: "signed out of GitHub" }),
-    ["Checks not read · signed out of GitHub", "open · at the 08:02 sweep"],
-    { hides: ["No checks"], swept: { state: "open" } },
+    ["Checks not read · signed out of GitHub"],
+    { hides: ["No checks", "into main", "sweep"], swept: { state: "open" } },
   ),
   strip("draft", "08:55:26", checks(read("08:55:20", [0, 6, 9]), "draft"), ["into main · draft"]),
   strip("merged", "09:21:00", checks(read("09:18:00", [0, 0, 15]), "merged"), ["merged 09:20"], {

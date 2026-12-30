@@ -239,8 +239,8 @@ describe("the request line", () => {
   const request = { forge: "github", repository: "azure/osdu-spi-storage", number: 132 } as const;
   const push = (head: string, at: number) =>
     ({ writes: [], push: { type: "thread.pushed", head, at, request: pr(132) } }) as never;
-  const given = (read: Read, state?: "open" | "draft" | "merged" | "closed") => ({
-    request: { ...request, ...(state ? { state, base: "main" } : {}) },
+  const given = (read: Read, state: "open" | "draft" | "merged" | "closed" = "open") => ({
+    request: { ...request, state, base: "main" },
     head: read.head,
     headAt: read.at,
     read,
@@ -302,11 +302,6 @@ describe("the request line", () => {
       ["work", open, "spin", "running · 3 done · reading every minute"],
     ],
     [
-      "never read",
-      over(undefined, unread),
-      ["warn", `${open} · at the 08:35 sweep`, "unread", "Checks not read · signed out of GitHub"],
-    ],
-    [
       "a later read that failed",
       over(good(rows(1, 0, 14)), unread),
       ["fork", open, "waiting", `1 failed · 14 done · read @${minutes(1)}`],
@@ -342,16 +337,6 @@ describe("the request line", () => {
       ["error", open, "failed", `1 failed · read @${minutes(1)}`],
     ],
     [
-      "closed, by a sweep later than the read that said open",
-      over(good(rows(1, 0, 14)), undefined, {
-        requestRead: given(good(rows(1, 0, 14)), "open"),
-        requestState: "finished",
-        requestSweptAt: new Date(minutes(0)).toISOString(),
-        finished: { as: "closed", at: "2026-12-30T09:25:00Z" },
-      }),
-      ["error", "into main · closed 09:25", "failed", `1 failed · 14 done · read @${minutes(1)}`],
-    ],
-    [
       "merged, by the read, with the sweep's time",
       over(good(rows(0, 0, 15)), undefined, {
         requestRead: given(good(rows(0, 0, 15)), "merged"),
@@ -359,14 +344,6 @@ describe("the request line", () => {
         finished: { as: "merged", at: "2026-12-30T09:20:00Z" },
       }),
       ["ok", "into main · merged 09:20", "passed", `Passed · 15 done · read @${minutes(1)}`],
-    ],
-    [
-      "closed, by the sweep",
-      over(undefined, undefined, {
-        requestState: "finished",
-        finished: { as: "closed", at: "2026-12-30T09:25:00Z" },
-      }),
-      ["fork", "into main · closed 09:25", undefined, ""],
     ],
     [
       "draft and reopened, by the read over the sweep",
@@ -405,18 +382,27 @@ describe("the request line", () => {
       note: "into master · open · at the 08:35 sweep",
     });
     expect(line("request", gitlab)?.checks).toBeUndefined();
+    const finished = { as: "closed", at: "2026-12-30T09:25:00Z" } as const;
+    expect(line("request", { ...gitlab, requestState: "finished", finished })?.note).toBe(
+      "into master · closed 09:25",
+    );
   });
 
-  it("says when it was opened until a sweep or the host reads its state", () => {
-    const opened = { type: "thread.pushed", opened: true, at: 5, request: pr(132) } as never;
-    const fresh = { thread, journey: { writes: [], push: opened, opened } };
-    expect(line("request", fresh)?.note).toBe("into main · draft opened @5");
-    const regular = { ...thread, request: { ...thread.request, draft: false } };
-    expect(line("request", { ...fresh, thread: regular })?.note).toBe("into main · opened @5");
-    expect(line("request", { thread: regular })?.note).toBe("into main · not read yet");
+  it("says when a merge request was opened until a sweep or the host reads its state", () => {
+    const request = { ...pr(87), forge: "gitlab" as const };
+    const thread = { landsIn: upstream, request };
+    const publication = { ...ready, base: "master" };
+    const opened = { type: "thread.pushed", opened: true, at: 5, request } as never;
+    const fresh = { thread, publication, journey: { writes: [], push: opened, opened } };
+    expect(line("request", fresh)?.note).toBe("into master · draft opened @5");
+    const regular = { ...thread, request: { ...request, draft: false } };
+    expect(line("request", { ...fresh, thread: regular })?.note).toBe("into master · opened @5");
+    expect(line("request", { thread: regular, publication })?.note).toBe(
+      "into master · not read yet",
+    );
     expect(
-      line("request", { thread: regular, publication: { ...ready, opens: "none" } })?.note,
-    ).toBe(open);
+      line("request", { thread: regular, publication: { ...publication, opens: "none" } })?.note,
+    ).toBe("into master · open");
   });
 });
 
@@ -556,7 +542,7 @@ describe("the changes bar", () => {
   });
 
   it.each([
-    ["in the fork", forkMain, pr(42), "PR #42", "PR → other", "into other · open"],
+    ["in the fork", forkMain, pr(42), "PR #42", "PR → other", undefined],
     [
       "upstream",
       upstream,
@@ -581,7 +567,8 @@ describe("the changes bar", () => {
         },
       } as const;
       expect(bar(over)).toMatchObject({ where, blocked: reason, action: { disabled: reason } });
-      expect(line("request", over)).toMatchObject({ value: name, note });
+      expect(line("request", over)).toMatchObject({ value: name });
+      expect(line("request", over)?.note).toBe(note);
     },
   );
 

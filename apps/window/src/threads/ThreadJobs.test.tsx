@@ -252,6 +252,7 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     }) as ThreadSummary;
   const sub = () => container.querySelector(".thread-item .sidebar-thread-sub")?.textContent;
   const card = () => container.querySelector('[data-line="request"]')?.textContent;
+  const note = () => container.querySelector('[data-line="request"] .rail-note')?.textContent;
   const show = (thread: ThreadSummary, events: ThreadWireEvent[]) =>
     act(async () => {
       surfaceStore.getState().setCard("t1", true);
@@ -260,7 +261,7 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
   const answer = (
     after: number,
     head: string,
-    state: "open" | "closed" | "merged",
+    state: "open" | "closed" | "merged" | undefined,
     group: "failed" | "passed" | "not read" = "failed",
   ) =>
     act(async () => {
@@ -273,7 +274,12 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
           : { state: "read", at, head, settled: true, rows: [{ name: "Lint", group, link: null }] };
       const payload = {
         threadId: "t1",
-        request: { forge: "github", repository: request.repository, number: 132, state },
+        request: {
+          forge: "github",
+          repository: request.repository,
+          number: 132,
+          ...(state ? { state, base: "main" } : {}),
+        },
         read,
       };
       requestChecksStore
@@ -321,37 +327,38 @@ describe("a request's failed checks, in the sidebar as on the card", () => {
     await sweep(150, "closed");
     expect(sub()).toBe("PR #132 · 1 check failed");
     await sweep(300, "closed");
-    expect(card()).toContain("closed");
     expect(sub()).toBe("PR #132 · Finished");
   });
 
-  it("comes from the sweep only while no read answered and no later push is possible", async () => {
-    await sweep(200, "open");
+  it("never comes from the sweep, which may have read a head the branch left again", async () => {
     await show(own(), [pushed(HEAD, 100)]);
+    await answer(150, NEXT, "open");
     expect(sub()).toBe("PR #132 · 1 check failed");
-    await show(own(), [pushed(HEAD, 100), pushed(NEXT, 300)]);
-    expect(sub()).toBe("PR #132 · Open");
-    await show(own(NEXT, 300), []);
-    expect(sub()).toBe("PR #132 · Open");
-    await show(own(NEXT, 100), []);
-    expect(sub()).toBe("PR #132 · 1 check failed");
-  });
-
-  it("does not come from the sweep once the forge names a head pushed after it", async () => {
-    await show(own(), [pushed(HEAD, 100)]);
-    await sweep(200, "open");
-    expect(sub()).toBe("PR #132 · 1 check failed");
-    await answer(300, NEXT, "open", "not read");
-    expect(card()).toContain("Checks not read");
-    expect(sub()).toBe("PR #132 · Open");
-    await sweep(400, "open");
-    expect(sub()).toBe("PR #132 · 1 check failed");
-  });
-
-  it("still comes from the sweep when the forge names the head the sweep read", async () => {
-    await show(own(), [pushed(HEAD, 100)]);
     await sweep(200, "open");
     await answer(300, HEAD, "open", "not read");
-    expect(sub()).toBe("PR #132 · 1 check failed");
+    expect(card()).toContain("Checks not read");
+    expect(sub()).toBe("PR #132 · Open");
+  });
+
+  it("does not come back from the sweep when a reload clears what the forge said", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await sweep(200, "open");
+    await answer(300, NEXT, "open", "passed");
+    expect(sub()).toBe("PR #132 · Open");
+    await act(async () => requestChecksStore.setState({ views: {} }));
+    await show(own(HEAD, 100), []);
+    expect(sub()).toBe("PR #132 · Open");
+  });
+
+  it("has the state and base on the card only from the forge answer that carried them", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await sweep(150, "open");
+    await answer(200, HEAD, "closed", "passed");
+    expect(note()).toBe("· into main · closed");
+    await answer(300, NEXT, undefined, "not read");
+    expect(card()).toContain("Checks not read");
+    expect(note()).toBeUndefined();
+    await sweep(400, "open");
+    expect(note()).toBeUndefined();
   });
 });

@@ -399,45 +399,26 @@ function headRead(facts: RequestFacts) {
   return read && read.head === requestHead(facts) ? read : undefined;
 }
 
-/** The state the forge gave with its read, unless a sweep read the request later. */
-function forgeState(facts: RequestFacts) {
+/** Whether a sidebar row's request is open, a draft or finished, by whichever read it last. */
+export function requestStateNow(facts: RequestFacts): PlaceFacts["requestState"] {
   const { requestState, requestSweptAt } = facts;
   const read = ownRead(facts);
+  const said = read?.request?.state;
   const later = Date.parse(requestSweptAt ?? "") > (read?.headAt ?? 0);
-  return later && requestState !== undefined ? undefined : read?.request?.state;
+  if (!said || (later && requestState !== undefined)) return requestState;
+  return said === "merged" || said === "closed" ? "finished" : said;
 }
 
-/** Whether the thread's request is open, a draft or finished, by whichever read it last. */
-export function requestStateNow(facts: RequestFacts): PlaceFacts["requestState"] {
-  const said = forgeState(facts);
-  return said === "merged" || said === "closed" ? "finished" : (said ?? facts.requestState);
-}
-
-/**
- * Whether the sweep read the request's newest head. It names no head, so it speaks only for the one
- * the thread pushed before it, and not once the forge later gave another.
- */
-function sweptHead(facts: RequestFacts): boolean {
-  const { push } = facts.journey;
-  const at = Date.parse(facts.requestSweptAt ?? "");
-  const { head, headAt } = ownRead(facts) ?? {};
-  return (!push || at > push.at) && (headAt === undefined || at >= headAt || head === push?.head);
-}
-
-/**
- * How many checks failed on the open request's newest head. `swept` is what the sweep says, which
- * stands in only while the forge has given no checks.
- */
-export function failedOnHead(facts: RequestFacts, swept?: number): number | undefined {
+/** How many checks failed on the open request's newest head, only by a complete forge read of it. */
+export function failedOnHead(facts: RequestFacts): number | undefined {
   if (requestStateNow(facts) === "finished") return undefined;
-  if (!ownRead(facts)?.read) return sweptHead(facts) ? swept : undefined;
   const read = headRead(facts);
   return read && checkCounts(read.rows).failed;
 }
 
 export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefined {
   const { request } = facts.thread;
-  const unread = ownRead(facts)?.unread;
+  const { unread, request: given } = ownRead(facts) ?? {};
   const { push } = facts.journey;
   if (request?.forge !== "github") return undefined;
   const head = requestHead(facts);
@@ -469,7 +450,7 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
   const counts = checkCounts(last.rows);
   const unfinished = counts.running > 0 || !last.settled;
   const at = `read ${facts.clock(last.at)}`;
-  const over = finishedWord(facts) !== undefined;
+  const over = given?.state === "merged" || given?.state === "closed";
   const fresh = !unread && !over && now - last.at < FRESH_MS;
   const stale = !!unread || (unfinished && !fresh);
   const when = unfinished && fresh ? "reading every minute" : at;
@@ -505,28 +486,25 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
   return { tone: "ok", mark: "passed", lead: "Passed", rest: `${words} · ${at}`, failed };
 }
 
-/** "merged 09:20" or "closed", as the forge or the sweep said; undefined while it is not finished. */
-function finishedWord(facts: PlaceFacts): string | undefined {
+/** "into main · merged 09:20": the base and state only as the forge answer that carried them did. */
+function pullNote(facts: PlaceFacts): string {
   const { finished, clock } = facts;
-  if (requestStateNow(facts) !== "finished") return undefined;
-  const said = forgeState(facts);
-  const as = said === "merged" || said === "closed" ? said : undefined;
-  const time = finished?.at && (!as || as === finished.as) ? [clock(finished.at)] : [];
-  const word = as ?? finished?.as;
-  return word ? [word, ...time].join(" ") : "merged or closed";
+  const { state, base } = ownRead(facts)?.request ?? {};
+  const time = finished?.at && finished.as === state ? ` ${clock(finished.at)}` : "";
+  return [base && `into ${base}`, state && `${state}${time}`].filter(Boolean).join(" · ");
 }
 
-/** "open", "merged 09:20", and where it came from when the forge itself was not read. */
-function requestWords(facts: PlaceFacts, unread: boolean): string {
-  const { requestState, requestSweptAt, journey, clock } = facts;
+/** A merge request's state. Its forge is not read, so the sweep's words carry the sweep's time. */
+function mergeRequestWords(facts: PlaceFacts): string {
+  const { requestState, requestSweptAt, finished, journey, clock } = facts;
   const ready = readyOf(facts);
-  const done = finishedWord(facts);
-  if (done) return done;
-  const said = forgeState(facts);
-  if (said) return said;
+  if (requestState === "finished") {
+    const time = finished?.at ? ` ${clock(finished.at)}` : "";
+    return finished ? `${finished.as}${time}` : "merged or closed";
+  }
   const word = isDraft(facts) ? "draft" : "open";
-  if (requestState !== undefined && requestState !== "finished")
-    return unread && requestSweptAt ? `${word} · at the ${clock(requestSweptAt)} sweep` : word;
+  if (requestState !== undefined)
+    return requestSweptAt ? `${word} · at the ${clock(requestSweptAt)} sweep` : word;
   if (ready?.opens === "none" || ready?.elsewhere) return word;
   const { opened } = journey;
   return opened && opened.request?.url === facts.thread.request?.url
@@ -561,15 +539,16 @@ function requestLine(
       note: wasPushed(facts) ? "not confirmed" : "not opened",
     };
   const checks = checksLine(facts, now);
-  const unread = checks?.tone === "warn";
+  const note =
+    request.forge === "github" ? pullNote(facts) : `into ${into} · ${mergeRequestWords(facts)}`;
   return {
     id: "request",
     icon: "pull",
     tone: checks ? CHECK_TONES[checks.tone] : "fork",
     value: requestName(request),
     url: request.url,
-    ...(unread ? { dim: true as const } : {}),
-    note: `into ${ownRead(facts)?.request?.base ?? into} · ${requestWords(facts, unread || request.forge === "gitlab")}`,
+    ...(checks?.tone === "warn" ? { dim: true as const } : {}),
+    ...(note ? { note } : {}),
     ...(checks ? { checks } : {}),
   };
 }
