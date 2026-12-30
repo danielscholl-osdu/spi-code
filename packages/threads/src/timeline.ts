@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import type {
   EventOf,
+  JobDelivery,
+  JobNotice,
   JournalEntry,
   ThreadCard,
   ThreadDefinition,
@@ -20,6 +22,16 @@ import type {
 /** Takes redacted text: a cut can split a value. Half of a character cut in two goes as well. */
 export const cutTitle = (title: string, max = 200) =>
   title.slice(0, max).replace(/[\s\p{Cs}]+$/u, "");
+
+interface JobEntry {
+  sequence: number;
+  /** Dropped once reported. */
+  notice?: JobNotice | undefined;
+  /** Only a message sent after this sequence brings the ending to a turn. */
+  heldSince?: number | undefined;
+  turnId?: string | undefined;
+  reportedAt?: number;
+}
 
 export class Timeline {
   readonly messages: TimelineMessage[] = [];
@@ -45,9 +57,10 @@ export class Timeline {
   private lastUnreadSequence = 0;
   private codeNotCopied = false;
   private readonly runningAgents = new Set<string>();
-  private readonly jobNoticeIds = new Set<string>();
-  private readonly pendingJobNotices = new Map<number, EventOf<"job.notice">["notice"]>();
-  private jobNoticesHeld = false;
+  private readonly jobs = new Map<string, JobEntry>();
+  private readonly sentSequence = new Map<string, number>();
+  /** Where the operator stopped the thread; cleared by their next message. */
+  private stoppedSince: number | undefined;
   private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
   constructor(
@@ -150,17 +163,36 @@ export class Timeline {
   }
 
   hasJobNotice(id: string): boolean {
-    return this.jobNoticeIds.has(id);
+    return this.jobs.has(id);
   }
 
   get holdsJobNotices(): boolean {
-    return this.jobNoticesHeld;
+    return this.stoppedSince !== undefined;
   }
 
-  jobNotices() {
-    const through = Array.from(this.pendingJobNotices.keys()).at(-1);
-    if (this.jobNoticesHeld || through === undefined) return undefined;
-    return { through, notices: [...this.pendingJobNotices.values()] };
+  jobDelivery(id: string): JobDelivery | undefined {
+    const job = this.jobs.get(id);
+    if (!job) return undefined;
+    if (job.notice) return { delivery: job.turnId === undefined ? "held" : "given" };
+    return {
+      delivery: "reported",
+      ...(job.reportedAt === undefined ? {} : { reportedAt: job.reportedAt }),
+    };
+  }
+
+  /** The endings the turn for this message is given; without a message, those that start a turn. */
+  jobNotices(messageId?: string): JobNotice[] {
+    const sent = messageId === undefined ? 0 : (this.sentSequence.get(messageId) ?? 0);
+    return [...this.jobs.values()].flatMap(({ notice, turnId, heldSince }) =>
+      notice && turnId === undefined && (heldSince === undefined || sent > heldSince)
+        ? [notice]
+        : [],
+    );
+  }
+
+  private stopJobNotices(sequence: number): void {
+    this.stoppedSince = sequence;
+    for (const job of this.jobs.values()) if (job.notice) job.heldSince = sequence;
   }
 
   instructions(): string {
@@ -185,7 +217,8 @@ export class Timeline {
       event.type !== "thread.renamed" &&
       event.type !== "thread.access-changed" &&
       event.type !== "thread.sandbox" &&
-      event.type !== "thread.stopped"
+      event.type !== "thread.stopped" &&
+      !(event.type === "job.notice" && event.held)
     )
       this.updatedAt = event.at;
     switch (event.type) {
@@ -249,15 +282,19 @@ export class Timeline {
         this.cards.set(event.card.id, { card: event.card, sequence: event.sequence });
         return;
       case "thread.stopped":
-        this.jobNoticesHeld = true;
+        this.stopJobNotices(event.sequence);
         return;
       case "job.notice":
         assert(!this.hasJobNotice(event.notice.id), "Job notice is already in the journal");
-        this.jobNoticeIds.add(event.notice.id);
-        this.pendingJobNotices.set(event.sequence, event.notice);
+        this.jobs.set(event.notice.id, {
+          sequence: event.sequence,
+          notice: event.notice,
+          heldSince: event.held ? event.sequence : this.stoppedSince,
+        });
         return;
       case "message.sent": {
-        this.jobNoticesHeld = false;
+        this.stoppedSince = undefined;
+        this.sentSequence.set(event.messageId, event.sequence);
         this.activeAt = event.at;
         this.settledAt = null;
         this.settledBy = null;
@@ -279,14 +316,15 @@ export class Timeline {
         assert(!this.active, "A thread may run only one turn at a time");
         if (!event.host) this.queuedMessage(event.messageId).status = "started";
         if (event.jobNoticesThrough !== undefined) {
+          const through = event.jobNoticesThrough;
+          const claimed = [...this.jobs.values()].filter(
+            ({ notice, sequence }) => notice && sequence <= through,
+          );
           assert(
-            !this.jobNoticesHeld && this.pendingJobNotices.has(event.jobNoticesThrough),
+            !this.holdsJobNotices && claimed.at(-1)?.sequence === through,
             "Turn has no matching job notices",
           );
-          for (const sequence of this.pendingJobNotices.keys()) {
-            if (sequence > event.jobNoticesThrough) break;
-            this.pendingJobNotices.delete(sequence);
-          }
+          for (const job of claimed) job.notice = undefined;
         }
         this.turns.push({
           id: event.turnId,
@@ -309,9 +347,19 @@ export class Timeline {
       case "turn.model":
       case "assistant.thinking":
         break;
-      case "message.steered":
+      case "message.steered": {
         this.queuedMessage(event.messageId).status = "steered";
+        const sent = this.sentSequence.get(event.messageId) ?? 0;
+        for (const job of this.jobs.values())
+          if (job.heldSince !== undefined && sent > job.heldSince) job.heldSince = undefined;
         break;
+      }
+      case "job.given": {
+        const job = this.jobs.get(event.jobId);
+        assert(job?.notice && job.turnId === undefined, "Journal event has no ending to give");
+        job.turnId = event.turnId;
+        break;
+      }
       case "assistant.delta":
         turn.text += event.text;
         break;
@@ -339,7 +387,16 @@ export class Timeline {
       }
       case "turn.finished":
         turn.outcome = event.outcome;
-        if (event.outcome === "stopped" && event.reason === "operator") this.jobNoticesHeld = true;
+        for (const job of this.jobs.values()) {
+          if (job.turnId !== turn.id) continue;
+          job.turnId = undefined;
+          if (event.outcome === "completed") {
+            job.notice = undefined;
+            job.reportedAt = event.at;
+          } else job.heldSince = event.sequence;
+        }
+        if (event.outcome === "stopped" && event.reason === "operator")
+          this.stopJobNotices(event.sequence);
         this.lastTurnEnd = { sequence: event.sequence, outcome: event.outcome };
         this.lastUnreadSequence = event.sequence;
         this.activeAt = event.at;

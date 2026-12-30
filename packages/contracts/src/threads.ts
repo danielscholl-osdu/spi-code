@@ -242,7 +242,10 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
       exitCode: z.int().nullable(),
       reason: z.string().optional(),
     }),
+    /** It starts no turn; the operator's next message brings it to Copilot. */
+    held: z.literal(true).optional(),
   }),
+  z.strictObject({ ...turn, type: z.literal("job.given"), jobId: id }),
   z.strictObject({ ...event, type: z.literal("card.raised"), card: CardSchema }),
   z.strictObject({ ...event, type: z.literal("card.state"), card: CardSchema }),
   z.strictObject({

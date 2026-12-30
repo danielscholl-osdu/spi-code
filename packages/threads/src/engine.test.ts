@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   RuntimeEvents,
   RuntimeStop,
@@ -371,7 +371,7 @@ it("delivers jobs posted during a host turn in a second host turn", async () => 
   database.close();
 });
 
-it("holds later notices after stopping a host turn without repeating its claimed notice", async () => {
+it("gives the next send the ending of a stopped host turn with those that came after", async () => {
   const { engine, runtime, turn, database } = harness();
   const id = engine.create({ scope: "partition" });
   engine.postJobNotice(id, jobNotice("job-one"));
@@ -384,7 +384,7 @@ it("holds later notices after stopping a host turn without repeating its claimed
   expect(engine.isRunning(id)).toBe(false);
   const sent = engine.send(id, { prompt: "Go" });
   const active = await turn(1);
-  expectJobResults(active.input, "job-two");
+  expectJobResults(active.input, "job-one", "job-two");
   active.finish();
   await sent;
   expect(runtime.run).toHaveBeenCalledTimes(2);
@@ -437,7 +437,7 @@ it("replays the journal after idle and active Stops and an interrupted host turn
   await first.engine.stop(id);
   const second = first.engine.send(id, { prompt: "Two" });
   const next = await first.turn(1);
-  expectJobResults(next.input, "job-two", "job-three");
+  expectJobResults(next.input, "job-one", "job-two", "job-three");
   next.finish();
   await second;
 
@@ -454,7 +454,260 @@ it("replays the journal after idle and active Stops and an interrupted host turn
   expect(reopened.engine.list()[0]?.status).toBe("Open");
   expect(reopened.engine.isRunning(id)).toBe(false);
   expect(reopened.runtime.run).not.toHaveBeenCalled();
+  const last = reopened.engine.send(id, { prompt: "Three" });
+  const resumed = await reopened.turn();
+  expectJobResults(resumed.input, "job-four");
+  resumed.finish();
+  await last;
   first.database.close();
+});
+
+type Harness = ReturnType<typeof harness>;
+const give: Record<string, (host: Harness, id: string) => Promise<Active>> = {
+  "a wake": async ({ engine, turn }, id) => {
+    engine.postJobNotice(id, jobNotice("job-one"));
+    return turn();
+  },
+  "a status read before its wake": async ({ engine, turn }, id) => {
+    void engine.send(id, { prompt: "One" });
+    const active = await turn();
+    engine.postJobNotice(id, jobNotice("job-one"));
+    expect(engine.jobDelivery(id, "job-one")).toEqual({ delivery: "held" });
+    engine.giveJobNotice(id, active.input.turnId, jobNotice("job-one"));
+    return active;
+  },
+  "an inline result": async ({ engine, turn }, id) => {
+    void engine.send(id, { prompt: "One" });
+    const active = await turn();
+    engine.giveJobNotice(id, active.input.turnId, jobNotice("job-one"));
+    engine.postJobNotice(id, jobNotice("job-one"));
+    return active;
+  },
+};
+type Active = Awaited<ReturnType<Harness["turn"]>>;
+const settled = (engine: ThreadEngine<string>, id: string) =>
+  vi.waitFor(() => expect(engine.isRunning(id)).toBe(false));
+
+describe.each(Object.keys(give))("an ending given by %s", (by) => {
+  const start = async (host: Harness) => {
+    const id = host.engine.create({ scope: "partition" });
+    const active = await give[by]?.(host, id);
+    assert(active);
+    expect(host.engine.jobDelivery(id, "job-one")).toEqual({ delivery: "given" });
+    return { id, active };
+  };
+
+  it("is reported when the turn completes and never comes back", async () => {
+    const host = harness();
+    const { id, active } = await start(host);
+    active.finish();
+    await settled(host.engine, id);
+    expect(host.runtime.run).toHaveBeenCalledOnce();
+    const finished = host.engine.eventsSince(id, 0).at(-1);
+    const reported = { delivery: "reported", reportedAt: finished?.at };
+    expect(host.engine.jobDelivery(id, "job-one")).toEqual(reported);
+    await host.engine.shutdown();
+
+    const reopened = harness(host.database);
+    expect(reopened.engine.jobDelivery(id, "job-one")).toEqual(reported);
+    const sent = reopened.engine.send(id, { prompt: "Next" });
+    const next = await reopened.turn();
+    expectJobResults(next.input);
+    reopened.engine.giveJobNotice(id, next.input.turnId, jobNotice("job-one"));
+    await reopened.engine.stop(id);
+    await sent;
+    expect(reopened.engine.jobDelivery(id, "job-one")).toEqual(reported);
+    host.database.close();
+  });
+
+  it.each(["stopped", "failed", "refused", "quit"])(
+    "is held after the turn is %s, across a restart, and goes once to the next send",
+    async (ended) => {
+      const host = harness();
+      const refused = { outcome: "stopped", reason: "refused-tool" } as const;
+      const run = host.runtime.run.getMockImplementation();
+      assert(run);
+      if (ended === "failed" || ended === "refused")
+        host.runtime.run.mockImplementationOnce(async (input, events) => {
+          await run(input, events);
+          if (ended === "failed") throw new Error("Runtime failed");
+          return refused;
+        });
+      const { id, active } = await start(host);
+      const ending =
+        ended === "stopped"
+          ? host.engine.stop(id)
+          : ended === "quit"
+            ? host.engine.shutdown()
+            : undefined;
+      active.finish();
+      await ending;
+      if (ended !== "quit") await settled(host.engine, id);
+      expect(host.engine.jobDelivery(id, "job-one")).toEqual({ delivery: "held" });
+      host.engine.postJobNotice(id, jobNotice("job-one"));
+      expect(host.runtime.run).toHaveBeenCalledOnce();
+      await host.engine.shutdown();
+
+      const reopened = harness(host.database);
+      await Promise.resolve();
+      expect(reopened.engine.isRunning(id)).toBe(false);
+      expect(reopened.engine.jobDelivery(id, "job-one")).toEqual({ delivery: "held" });
+      const sent = reopened.engine.send(id, { prompt: "Next" });
+      const next = await reopened.turn();
+      expectJobResults(next.input, "job-one");
+      next.finish();
+      await sent;
+      const last = reopened.engine.send(id, { prompt: "Last" });
+      const after = await reopened.turn(1);
+      expectJobResults(after.input);
+      after.finish();
+      await last;
+      expect(reopened.runtime.run).toHaveBeenCalledTimes(2);
+      host.database.close();
+    },
+  );
+});
+
+it("holds both endings of a stopped turn, one from its start and one from a tool", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  engine.postJobNotice(id, jobNotice("job-one"));
+  const active = await turn();
+  engine.giveJobNotice(id, active.input.turnId, jobNotice("job-two"));
+  const stopped = engine.stop(id);
+  active.finish();
+  await stopped;
+  expect(engine.jobDelivery(id, "job-one")).toEqual({ delivery: "held" });
+  expect(engine.jobDelivery(id, "job-two")).toEqual({ delivery: "held" });
+  const sent = engine.send(id, { prompt: "Go" });
+  const next = await turn(1);
+  expectJobResults(next.input, "job-one", "job-two");
+  next.finish();
+  await sent;
+  database.close();
+});
+
+it("skips a message queued before Stop even when the operator sends another before it starts", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  engine.postJobNotice(id, jobNotice("job-one"));
+  const active = await turn();
+  const second = engine.send(id, { prompt: "Two" });
+  const stopped = engine.stop(id);
+  const third = engine.send(id, { prompt: "Three" });
+  active.finish();
+  await stopped;
+
+  const queued = await turn(1);
+  expect(queued.input.message.prompt).toBe("Two");
+  expectJobResults(queued.input);
+  queued.finish();
+  await second;
+  const next = await turn(2);
+  expect(next.input.message.prompt).toBe("Three");
+  expectJobResults(next.input, "job-one");
+  next.finish();
+  await third;
+  database.close();
+});
+
+it("wakes for a new ending after a failed turn without repeating the held one", async () => {
+  const { engine, runtime, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  runtime.run.mockRejectedValueOnce(new Error("Runtime failed"));
+  engine.postJobNotice(id, jobNotice("job-one"));
+  await vi.waitFor(() => expect(engine.read(id).lastOutcome).toBe("failed"));
+  await settled(engine, id);
+  engine.postJobNotice(id, jobNotice("job-two"));
+  const woke = await turn();
+  expectJobResults(woke.input, "job-two");
+  woke.finish();
+  await settled(engine, id);
+  expect(engine.jobDelivery(id, "job-one")).toEqual({ delivery: "held" });
+  expect(runtime.run).toHaveBeenCalledTimes(2);
+  database.close();
+});
+
+it("starts a turn for a held ending once the operator's next message was read by a running one", async () => {
+  const { engine, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const first = engine.send(id, { prompt: "One" });
+  const active = await turn();
+  const second = engine.send(id, { prompt: "Two" });
+  engine.postJobNotice(id, jobNotice("job-one"));
+  const stopped = engine.stop(id);
+  active.finish();
+  await stopped;
+  await first;
+  const queued = await turn(1);
+  void engine.send(id, { prompt: "Also this" }, undefined, "steer");
+  expect(queued.events.takeSteering?.()).toHaveLength(1);
+  queued.finish();
+  await second;
+  const woke = await turn(2);
+  expectJobResults(woke.input, "job-one");
+  woke.finish();
+  await settled(engine, id);
+  database.close();
+});
+
+it("posts an ending whose turn stopped before its tool returned", async () => {
+  const { engine, runtime, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const sent = engine.send(id, { prompt: "One" });
+  const active = await turn();
+  const stopped = engine.stop(id);
+  engine.giveJobNotice(id, active.input.turnId, jobNotice("job-one"));
+  active.finish();
+  await stopped;
+  await sent;
+  expect(engine.jobDelivery(id, "job-one")).toEqual({ delivery: "held" });
+  expect(runtime.run).toHaveBeenCalledOnce();
+  database.close();
+});
+
+it("holds an ending from a quit without starting a turn or moving the thread", async () => {
+  const { engine, runtime, turn, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const { updatedAt } = engine.read(id);
+  vi.spyOn(Date, "now").mockReturnValueOnce(updatedAt + 1000);
+  engine.postJobNotice(id, jobNotice("job-one"), { held: true });
+  expect(engine.isRunning(id)).toBe(false);
+  expect(engine.read(id).updatedAt).toBe(updatedAt);
+  const sent = engine.send(id, { prompt: "Go" });
+  const active = await turn();
+  expectJobResults(active.input, "job-one");
+  active.finish();
+  await sent;
+  expect(runtime.run).toHaveBeenCalledOnce();
+  database.close();
+});
+
+it("counts the endings an old journal gave a turn as reported, even one that was stopped", async () => {
+  const { engine, database } = harness();
+  const id = engine.create({ scope: "partition" });
+  const journal = new ThreadJournal(database);
+  const [notice] = journal.append(id, [{ type: "job.notice", notice: jobNotice("job-one") }]);
+  assert(notice);
+  journal.append(id, [
+    {
+      type: "turn.started",
+      turnId: "old-turn",
+      messageId: "old-message",
+      host: true,
+      jobNoticesThrough: notice.sequence,
+    },
+    { type: "turn.finished", turnId: "old-turn", outcome: "stopped", reason: "operator" },
+    { type: "job.notice", notice: jobNotice("job-two") },
+  ]);
+  const reopened = harness(database);
+  expect(reopened.engine.jobDelivery(id, "job-one")).toEqual({ delivery: "reported" });
+  const sent = reopened.engine.send(id, { prompt: "Go" });
+  const active = await reopened.turn();
+  expectJobResults(active.input, "job-two");
+  active.finish();
+  await sent;
+  database.close();
 });
 
 it("delivers a notice posted during a turn that then fails", async () => {
@@ -474,7 +727,7 @@ it("delivers a notice posted during a turn that then fails", async () => {
   database.close();
 });
 
-it("consumes a notice when its host turn fails before the runtime starts", async () => {
+it("holds a notice whose host turn fails before the runtime starts", async () => {
   let fail = true;
   const { engine, runtime, turn, database } = harness(undefined, () => {
     if (fail) throw new Error("Worktree missing");
@@ -488,7 +741,7 @@ it("consumes a notice when its host turn fails before the runtime starts", async
 
   const sent = engine.send(id, { prompt: "Go" });
   const active = await turn();
-  expectJobResults(active.input);
+  expectJobResults(active.input, "job-one");
   active.finish();
   await sent;
   expect(hostTurns(engine, id)).toBe(1);

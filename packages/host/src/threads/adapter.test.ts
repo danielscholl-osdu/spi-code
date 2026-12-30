@@ -5346,12 +5346,11 @@ it("reads the checks of a thread's own GitHub request, and of no other", async (
   }
 });
 
-it("tells Copilot which jobs were cancelled by restart on the next completed turn", async () => {
+it("tells Copilot of a job cancelled by restart until a turn completes", async () => {
   const {
     runtime,
-    sessions: [session],
-    open,
-  } = recordedRuntime("spi-restart");
+    sessions: [stopped, session],
+  } = recordedRuntime("spi-stopped", "spi-restart");
   const first = await connect(runtime);
   const ledger = new JobLedger(database);
   ledger.start({
@@ -5362,18 +5361,33 @@ it("tells Copilot which jobs were cancelled by restart on the next completed tur
   });
   await first.host.stop();
   const next = await connect(runtime, first.threadId);
-  const sent = next.send({ prompt: "What happened?" });
-  await next.waitForSend(session, sent);
-  expect(open.mock.calls[0]?.[1].systemMessage).toMatchObject({
-    content: expect.stringMatching(
-      /cancelled.*quit or restarted: spi-interrupted.*effects are unknown/u,
+  const delivery = async () => {
+    const listed = await next.response(next.dispatch("thread.jobs", { threadId: first.threadId }));
+    return listed.type === "thread.jobs.result" ? listed.payload.jobs : undefined;
+  };
+  const told = {
+    prompt: expect.stringMatching(
+      /spi-interrupted.*cancelled.*restarted while the job was running\. The command's effects are unknown\./u,
     ),
-  });
-  expect(ledger.restartNotices(first.threadId)).toEqual(["spi-interrupted"]);
+  };
+  await expect(delivery()).resolves.toMatchObject([{ delivery: "held" }]);
+  const sent = next.send({ prompt: "What happened?" });
+  await next.waitForSend(stopped, sent);
+  expect(stopped?.send).toHaveBeenCalledWith(told);
+  await expect(delivery()).resolves.toMatchObject([{ delivery: "given" }]);
+  await next.response(next.dispatch("thread.stop", { threadId: first.threadId }));
+  await next.response(sent);
+  await expect(delivery()).resolves.toMatchObject([{ delivery: "held" }]);
+
+  const again = next.send({ prompt: "Go on" });
+  await next.waitForSend(session, again);
+  expect(session?.send).toHaveBeenCalledWith(told);
   session?.begin("spi-restart");
   session?.finish("spi-restart");
-  await expect(next.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
-  expect(ledger.restartNotices(first.threadId)).toEqual([]);
+  await expect(next.response(again)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+  await expect(delivery()).resolves.toMatchObject([
+    { delivery: "reported", reportedAt: expect.any(Number) },
+  ]);
 });
 
 it("wakes Copilot only for a background SPI result and guards the idle job through the host routes", async () => {
@@ -5420,12 +5434,23 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
         arguments: args,
       });
     };
-    await expect(run("info")).resolves.toMatchObject({ state: "ended", exitCode: 0 });
+    const inline = await run("info");
+    expect(inline).toMatchObject({ state: "ended", exitCode: 0 });
+    expect(inline).not.toHaveProperty("delivery");
     const pending = await run("status");
     expect(pending).toMatchObject({ state: "running", jobId: expect.any(String) });
     operator.finish("job-parent");
     await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
-    expect(port.events().filter(({ type }) => type === "job.notice")).toEqual([]);
+    const listed = port.response(port.dispatch("thread.jobs", { threadId }));
+    await expect(listed).resolves.toMatchObject({
+      payload: {
+        jobs: [
+          { argv: ["info", "--json"], delivery: "reported", reportedAt: expect.any(Number) },
+          { argv: ["status", "--json"], state: "running" },
+        ],
+      },
+    });
+    expect(port.events().filter(({ type }) => type === "turn.started")).toHaveLength(1);
     await expect(port.response(port.dispatch("threads.list", {}))).resolves.toMatchObject({
       payload: {
         threads: [
@@ -5468,7 +5493,12 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
     const wake = await port.waitForEvent(
       (event) => event.type === "turn.started" && event.host === true,
     );
-    const notice = port.events().find((event) => event.type === "job.notice");
+    const notice = port
+      .events()
+      .find(
+        (event) =>
+          event.type === "job.notice" && event.notice.id !== (inline as { jobId: string }).jobId,
+      );
     expect(notice).toMatchObject({
       notice: {
         id: expect.any(String),

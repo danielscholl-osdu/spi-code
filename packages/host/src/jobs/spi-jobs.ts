@@ -15,7 +15,7 @@ import type {
 } from "@spi-code/contracts";
 import { liveText } from "../exec/live-redactor.js";
 import { outcomeOf } from "./endings.js";
-import { JobLedger } from "./ledger.js";
+import { type DeliveryOf, JobLedger } from "./ledger.js";
 import {
   lastLineOf,
   lastOutput,
@@ -54,8 +54,9 @@ export class SpiJobs {
     private readonly run: RunSpi,
     private readonly inlineMs = INLINE_MS,
     private readonly onRunningChanged?: () => void,
+    deliveryOf?: DeliveryOf,
   ) {
-    this.ledger = new JobLedger(db);
+    this.ledger = new JobLedger(db, deliveryOf);
     this.ledger.recover();
   }
 

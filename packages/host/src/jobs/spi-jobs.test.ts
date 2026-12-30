@@ -13,6 +13,7 @@ import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { createRunStore } from "../store/store.js";
 import { ThreadRoutes } from "../threads/routes.js";
+import { givesEndings } from "./delivery.js";
 import { JobLedger } from "./ledger.js";
 import { jobRoutes } from "./routes.js";
 import { SpiJobs } from "./spi-jobs.js";
@@ -426,7 +427,7 @@ it("stops the child and its descendant through the thread's job route", async ()
       ending: "stopped",
       exitCode: null,
     });
-    expect(jobs.ledger.restartNotices("thread")).toEqual([]);
+    expect(jobs.ledger.get("thread", pending.jobId)).toMatchObject({ delivery: "held" });
   } finally {
     await jobs.close();
     if (existsSync(ready)) {
@@ -512,8 +513,7 @@ it("persists an interrupted-job notice across an ordinary quit", async () => {
     exitCode: null,
     reason: expect.stringContaining("SPI Code quit"),
   });
-  expect(reopened.ledger.restartNotices("thread")).toEqual([jobId]);
-  expect(reopened.ledger.restartNotices("other")).toEqual([]);
+  expect(reopened.ledger.undelivered()).toEqual([{ threadId: "thread", jobId }]);
 });
 
 it("recovers a durable running job as cancelled and exposes it and its log through the thread routes", async () => {
@@ -565,7 +565,7 @@ it("recovers a durable running job as cancelled and exposes it and its log throu
       }),
     );
     const recovered = new JobLedger(db);
-    expect(recovered.restartNotices("thread")).toEqual([jobId]);
+    expect(recovered.undelivered()).toEqual([{ threadId: "thread", jobId }]);
     await routes.routes["thread.job.stop"]?.(
       { ...envelope, type: "thread.job.stop", payload: { threadId: "thread", jobId } },
       send,
@@ -929,7 +929,9 @@ it("lists an old command record as it was written", () => {
   );
   const end = { endedAt: 2_000, outcome: "failed", exitCode: 3, result: null };
   store.appendEvent("old-command", { kind: "ended", data: end }, at);
-  expect(new JobLedger(db).list("old")).toEqual([
+  const ledger = new JobLedger(db, () => ({ delivery: "held" }));
+  expect(ledger.undelivered()).toEqual([]);
+  expect(ledger.list("old")).toEqual([
     {
       threadId: "old",
       jobId: "old-command",
@@ -940,6 +942,85 @@ it("lists an old command record as it was written", () => {
       endedAt: 2_000,
       outcome: "failed",
       exitCode: 3,
+      delivery: "reported",
     },
   ]);
+});
+
+it("still tells of a job an older SPI Code cut off, once", () => {
+  const store = createRunStore(db);
+  const at = new Date(1_000).toISOString();
+  const data = { endedAt: 2_000, outcome: "cancelled", exitCode: null, result: null };
+  for (const jobId of ["told", "untold"]) {
+    store.create(
+      { id: jobId, kind: "spi", createdAt: at },
+      { kind: "started", data: { threadId: "old", argv: ["reconcile"] } },
+    );
+    store.appendEvent(jobId, { kind: "ended", data, message: "restart" }, at);
+  }
+  store.appendEvent("told", { kind: "restart-notified" }, at);
+  const jobId = "untold";
+  expect(new JobLedger(db).undelivered()).toEqual([{ threadId: "old", jobId }]);
+  const known = new JobLedger(db, (_thread, id) =>
+    id === jobId ? { delivery: "held" } : undefined,
+  );
+  expect(known.undelivered()).toEqual([]);
+});
+
+it("gives a turn only an ending job_status returned, without the host's own record of it", async () => {
+  const jobs = host(node(echo));
+  const store = createRunStore(db);
+  const at = new Date(1_000).toISOString();
+  store.create(
+    { id: "legacy", kind: "spi", createdAt: at },
+    { kind: "started", data: { threadId: "thread", argv: ["status"] } },
+  );
+  const legacy = { endedAt: 2_000, outcome: "succeeded", exitCode: 0, result: null };
+  store.appendEvent("legacy", { kind: "ended", data: legacy }, at);
+  jobs.ledger.start({ threadId: "thread", jobId: "live", argv: ["status"], startedAt: 1_000 });
+
+  const giveJobNotice = vi.fn();
+  const engine = {
+    giveJobNotice,
+    postJobNotice: vi.fn(),
+    hasThread: () => true,
+    jobDelivery: () => undefined,
+  };
+  const offer = spiJobOffers(jobs, () => ({ supervised: false, events: undefined })).find(
+    ({ description }) => description.name === "job_status",
+  );
+  if (!offer) throw new Error("Missing tool");
+  const { handler } = givesEndings(offer, () => engine).bind({
+    threadId: "thread",
+    turnId: "turn",
+    thread: { scope: "program" },
+    message: { prompt: "Do it" },
+    signal: new AbortController().signal,
+  }).tool;
+  const read = (jobId: string) =>
+    handler({ jobId }, { ...invocation, toolName: "job_status", arguments: { jobId } });
+
+  await expect(read("live")).resolves.toMatchObject({ state: "running" });
+  await expect(read("missing")).resolves.toMatchObject({ state: "unknown" });
+  await expect(read("legacy")).resolves.toMatchObject({ state: "ended" });
+  expect(giveJobNotice).not.toHaveBeenCalled();
+
+  jobs.ledger.end("live", {
+    endedAt: 3_000,
+    outcome: "cancelled",
+    exitCode: null,
+    result: null,
+    reason: "SPI Code quit while the job was running.",
+    ending: "quit",
+  });
+  const ended = await read("live");
+  expect(ended).toMatchObject({ jobId: "live", state: "ended", ending: "quit" });
+  expect(ended).not.toHaveProperty("delivery");
+  expect(giveJobNotice).toHaveBeenCalledExactlyOnceWith("thread", "turn", {
+    id: "live",
+    outcome: "cancelled",
+    result: null,
+    exitCode: null,
+    reason: "SPI Code quit while the job was running. The command's effects are unknown.",
+  });
 });

@@ -17,6 +17,9 @@ type Started = Pick<
   "threadId" | "jobId" | "argv" | "startedAt" | "kind" | "wait" | "label"
 >;
 type End = Omit<JobEnded, keyof Started | "state" | "elapsedMs" | "queuedAt">;
+type Delivery = Pick<JobEnded, "delivery" | "reportedAt">;
+/** What the thread's journal says of a job's ending; undefined when it does not hold it. */
+export type DeliveryOf = (threadId: string, jobId: string) => Delivery | undefined;
 type JobRow = { id: string; created_at: string; started: string; ended: string | null };
 
 const jobRows = `
@@ -26,7 +29,7 @@ const jobRows = `
     LEFT JOIN run_events e ON e.run_id = r.id AND e.seq = 2 AND e.kind = 'ended'
    WHERE r.kind = 'spi' `;
 
-function status({ id, created_at, started, ended }: JobRow): JobStatus {
+function status({ id, created_at, started, ended }: JobRow, deliveryOf?: DeliveryOf): JobStatus {
   const startedAt = Date.parse(created_at);
   const base = { ...JSON.parse(started), jobId: id, startedAt };
   if (!ended)
@@ -36,10 +39,14 @@ function status({ id, created_at, started, ended }: JobRow): JobStatus {
       elapsedMs: Math.max(0, Date.now() - startedAt),
     });
   const end: End = JSON.parse(ended);
+  const delivery: Delivery = end.delivery
+    ? (deliveryOf?.(base.threadId, id) ?? { delivery: "held" })
+    : { delivery: "reported" };
   return legacyWait(
     JobStatusSchema.parse({
       ...base,
       ...end,
+      ...delivery,
       state: "ended",
       elapsedMs: Math.max(0, end.endedAt - startedAt),
     }),
@@ -51,20 +58,25 @@ export class JobLedger {
   private readonly threadJobs;
   private readonly running;
   private readonly byId;
-  private readonly notices;
+  private readonly tracked;
 
-  constructor(db: DatabaseSync) {
+  constructor(
+    db: DatabaseSync,
+    private readonly deliveryOf?: DeliveryOf,
+  ) {
     this.store = createRunStore(db);
     const owner = "json_extract(s.data_json, '$.threadId') = ?";
     this.threadJobs = db.prepare(`${jobRows} AND ${owner} ORDER BY r.created_at, r.rowid`);
     this.byId = db.prepare(`${jobRows} AND ${owner} AND r.id = ?`);
     this.running = db.prepare(`${jobRows} AND e.run_id IS NULL`);
-    this.notices = db.prepare(`
-      SELECT r.id FROM runs r
+    this.tracked = db.prepare(`
+      SELECT r.id, json_extract(s.data_json, '$.threadId') AS threadId FROM runs r
         JOIN run_events s ON s.run_id = r.id AND s.seq = 1
-        JOIN run_events e ON e.run_id = r.id AND e.seq = 2 AND e.message = 'restart'
+        JOIN run_events e ON e.run_id = r.id AND e.seq = 2 AND e.kind = 'ended'
         LEFT JOIN run_events n ON n.run_id = r.id AND n.seq = 3 AND n.kind = 'restart-notified'
-       WHERE r.kind = 'spi' AND ${owner} AND n.run_id IS NULL ORDER BY r.created_at, r.rowid`);
+       WHERE r.kind = 'spi' AND n.run_id IS NULL
+         AND (e.message = 'restart' OR json_extract(e.data_json, '$.delivery') IS NOT NULL)
+       ORDER BY r.created_at, r.rowid`);
   }
 
   start({ jobId, threadId, argv, startedAt, kind, wait, label }: Started) {
@@ -82,7 +94,7 @@ export class JobLedger {
       jobId,
       {
         kind: "ended",
-        data,
+        data: { ...data, delivery: "held" },
         ...(restart ? { message: "restart" } : {}),
       },
       new Date(data.endedAt).toISOString(),
@@ -106,23 +118,22 @@ export class JobLedger {
     }
   }
 
-  restartNotices(threadId: string): string[] {
-    return this.notices.all(threadId).map(({ id }) => String(id));
-  }
-
-  markNotified(ids: readonly string[]) {
-    for (const id of ids)
-      this.store.appendEvent(id, { kind: "restart-notified" }, new Date().toISOString());
+  /** Endings the journal should hold, with those an older SPI Code cut off and never told of. */
+  undelivered(): { threadId: string; jobId: string }[] {
+    return this.tracked
+      .all()
+      .map(({ id, threadId }) => ({ threadId: String(threadId), jobId: String(id) }))
+      .filter(({ threadId, jobId }) => !this.deliveryOf?.(threadId, jobId));
   }
 
   get(threadId: string, jobId: string): JobStatus | undefined {
     const row = this.byId.get(threadId, jobId) as JobRow | undefined;
-    return row && status(row);
+    return row && status(row, this.deliveryOf);
   }
 
   list(threadId: string): JobSummary[] {
     return (this.threadJobs.all(threadId) as JobRow[]).map((row) => {
-      const job = status(row);
+      const job = status(row, this.deliveryOf);
       if (job.state !== "ended") return job;
       const { result: _, ...summary } = job;
       return summary;

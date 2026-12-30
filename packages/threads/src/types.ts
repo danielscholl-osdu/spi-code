@@ -263,8 +263,22 @@ export interface JobNotice {
   reason?: string;
 }
 
+/** held: no turn has the ending; given: the running turn does; reported: a turn given it completed. */
+export interface JobDelivery {
+  delivery: "held" | "given" | "reported";
+  reportedAt?: number;
+}
+
 type TurnEvent = { turnId: string } & (
-  | { type: "turn.started"; messageId: string; host?: true; jobNoticesThrough?: number }
+  | {
+      type: "turn.started";
+      messageId: string;
+      host?: true;
+      /** Only in an old journal: the endings up to here went to the turn, whatever its outcome. */
+      jobNoticesThrough?: number;
+    }
+  /** The turn has a job's ending, from its start or from a tool's result. */
+  | { type: "job.given"; jobId: string }
   | { type: "workspace.started"; operation: WorkspaceOperation }
   | { type: "workspace.finished"; failure?: string }
   | { type: "message.steered"; messageId: string }
@@ -380,7 +394,8 @@ export type JournalEntry =
   | { type: "agent.state"; agent: ThreadAgent }
   | { type: "thread.deleted" }
   | { type: "thread.stopped" }
-  | { type: "job.notice"; notice: JobNotice }
+  /** `held`: the ending starts no turn; it waits for the operator's next message. */
+  | { type: "job.notice"; notice: JobNotice; held?: true }
   | { type: "message.sent"; messageId: string; message: ThreadMessage; steer?: true }
   | { type: "message.cancelled"; messageId: string; reason: InterruptionReason | "operator" }
   | CardEvent

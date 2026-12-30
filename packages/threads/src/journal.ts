@@ -284,10 +284,11 @@ function journalEntry(payload: string): JournalEntry {
       strictKeys(entry, ["type"]);
       break;
     case "job.notice": {
-      strictKeys(entry, ["type", "notice"]);
+      strictKeys(entry, ["type", "notice"], ["held"]);
       const notice = object(entry.notice);
       strictKeys(notice, ["id", "outcome", "result", "exitCode"], ["reason"]);
       if (
+        (entry.held !== undefined && entry.held !== true) ||
         !nonemptyString(notice.id) ||
         (notice.outcome !== "succeeded" &&
           notice.outcome !== "failed" &&
@@ -298,6 +299,11 @@ function journalEntry(payload: string): JournalEntry {
         throw new Error("Invalid job notice");
       break;
     }
+    case "job.given":
+      strictKeys(entry, ["type", "turnId", "jobId"]);
+      if (!nonemptyString(entry.turnId) || !nonemptyString(entry.jobId))
+        throw new Error("Invalid job delivery event");
+      break;
     case "card.raised":
     case "card.state":
       strictKeys(entry, ["type", "card"]);

@@ -12,6 +12,7 @@ import type {
   AccessMode,
   CardEvent,
   DeliveryMode,
+  JobDelivery,
   JobNotice,
   JournalEntry,
   RuntimeEvents,
@@ -139,7 +140,7 @@ export class ThreadEngine<Tool> {
     }
     this.autoSettle();
     for (const timeline of this.threads.values()) {
-      if (timeline.jobNotices()) queueMicrotask(() => this.startNext(timeline));
+      if (timeline.jobNotices().length) queueMicrotask(() => this.startNext(timeline));
     }
   }
 
@@ -178,20 +179,46 @@ export class ThreadEngine<Tool> {
     return this.threads.has(id);
   }
 
-  postJobNotice(id: string, notice: JobNotice): void {
+  /** Undefined when the thread's journal has no such ending. */
+  jobDelivery(id: string, jobId: string): JobDelivery | undefined {
+    return this.threads.get(id)?.jobDelivery(jobId);
+  }
+
+  /** `held` leaves the ending for the operator's next message instead of starting a turn. */
+  postJobNotice(id: string, notice: JobNotice, { held = false } = {}): void {
     const timeline = this.threads.get(id);
     if (this.closing || !timeline || timeline.hasJobNotice(notice.id)) return;
-    this.record(id, [
-      {
-        type: "job.notice",
-        notice: {
-          ...notice,
-          result: this.redactor.value(notice.result),
-          ...(notice.reason === undefined ? {} : { reason: this.redactor.text(notice.reason) }),
-        },
-      },
-    ]);
+    this.record(id, [this.jobNotice(notice, held)]);
     this.startNext(timeline);
+  }
+
+  /** A tool returns the ending to this turn. When the turn is over, it is posted as any other. */
+  giveJobNotice(id: string, turnId: string, notice: JobNotice): void {
+    const timeline = this.threads.get(id);
+    if (this.closing || !timeline) return;
+    const running = this.running.get(id);
+    if (running?.turn.id !== turnId || running.turn.outcome !== "running") {
+      this.postJobNotice(id, notice);
+      return;
+    }
+    const known = timeline.jobDelivery(notice.id);
+    if (known && known.delivery !== "held") return;
+    this.record(id, [
+      ...(known ? [] : [this.jobNotice(notice)]),
+      { type: "job.given", turnId, jobId: notice.id },
+    ]);
+  }
+
+  private jobNotice(notice: JobNotice, held = false): JournalEntry {
+    return {
+      type: "job.notice",
+      notice: {
+        ...notice,
+        result: this.redactor.value(notice.result),
+        ...(notice.reason === undefined ? {} : { reason: this.redactor.text(notice.reason) }),
+      },
+      ...(held ? { held } : {}),
+    };
   }
 
   transactCards<T>(write: (emit: (event: CardEvent) => void) => T): T {
@@ -673,13 +700,13 @@ export class ThreadEngine<Tool> {
       this.threads.get(id) !== timeline
     )
       return;
-    const jobs = timeline.jobNotices();
     const queue = this.queues.get(id);
     const pending = queue?.shift();
     if (!queue?.length) this.queues.delete(id);
+    const jobs = pending?.stopped ? [] : timeline.jobNotices(pending?.id);
     if (pending) {
-      this.startPending(timeline, pending, pending.stopped ? undefined : jobs);
-    } else if (jobs) {
+      this.startPending(timeline, pending, jobs);
+    } else if (jobs.length) {
       const previous = timeline.messages.at(-1)?.message;
       this.startPending(
         timeline,
@@ -707,18 +734,19 @@ export class ThreadEngine<Tool> {
   private startPending(
     timeline: Timeline,
     pending: PendingMessage,
-    jobs?: ReturnType<Timeline["jobNotices"]>,
+    jobs: readonly JobNotice[],
   ): void {
     const { threadId: id } = timeline.created;
+    const turnId = randomUUID();
     try {
       this.record(id, [
         {
           type: "turn.started",
-          turnId: randomUUID(),
+          turnId,
           messageId: pending.id,
           ...(pending.host ? { host: true } : {}),
-          ...(jobs ? { jobNoticesThrough: jobs.through } : {}),
         },
+        ...jobs.map(({ id: jobId }) => ({ type: "job.given" as const, turnId, jobId })),
       ]);
     } catch (error) {
       this.rejectQueue(id, error);
@@ -742,7 +770,7 @@ export class ThreadEngine<Tool> {
         else signal.addEventListener("abort", boundAbort, { once: true });
       });
       try {
-        return await Promise.race([this.run(timeline, pending, running, jobs?.notices), promise]);
+        return await Promise.race([this.run(timeline, pending, running, jobs), promise]);
       } finally {
         clearTimeout(timer);
         signal.removeEventListener("abort", boundAbort);
@@ -787,7 +815,7 @@ export class ThreadEngine<Tool> {
     timeline: Timeline,
     pending: PendingMessage,
     running: RunningTurn,
-    jobs?: readonly JobNotice[],
+    jobs: readonly JobNotice[],
   ): Promise<TurnOutcome> {
     const { threadId } = timeline.created;
     const thread = timeline.summary().thread;
@@ -830,7 +858,7 @@ export class ThreadEngine<Tool> {
       const tools = await this.options.tools.offer(request, workspace);
       signal.throwIfAborted();
       const recovery = timeline.instructions();
-      const jobResults = jobs && jobBrief(jobs);
+      const jobResults = jobs.length ? jobBrief(jobs) : undefined;
       const instructions = [context.instructions, recovery, jobResults?.instructions]
         .filter(Boolean)
         .join("\n\n");

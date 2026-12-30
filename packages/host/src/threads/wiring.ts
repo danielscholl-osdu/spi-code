@@ -32,6 +32,7 @@ import {
 import type { CopilotRuntime } from "../copilot/runtime.js";
 import { liveText, profiles, remember, rememberEnvironment } from "../exec/live-redactor.js";
 import { readSendCredential, type SendExec, sendExec } from "../exec/send-credential.js";
+import { givesEndings, holdUndelivered, noticeOf } from "../jobs/delivery.js";
 import { SpiJobs } from "../jobs/spi-jobs.js";
 import { spiRunner } from "../jobs/spi-process.js";
 import { spiJobOffers } from "../jobs/tools.js";
@@ -218,6 +219,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       () => {
         if (!cardAbort.signal.aborted) options.onThreadsChanged?.();
       },
+      (threadId, jobId) => engine.jobDelivery(threadId, jobId),
     );
     const jobApprovals = new Map<string, RuntimeEvents>();
     const jobOffers = spiJobOffers(jobs, ({ threadId, turnId }) => {
@@ -244,10 +246,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       (id) => engine.read(id).thread,
     );
     const turnTools = spiToolProvider(tools, (thread) => [
-      ...jobOffers,
+      ...jobOffers.map((offer) => givesEndings(offer, () => engine)),
       openRequestOffer((turn, details) => publish(turn.threadId, { turn, ...details })),
       ...updatePlanOffers,
-      github,
+      givesEndings(github, () => engine),
       ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...rolloutStatusOffers({ page: rolloutPage, redact: spiRedactor.value }),
       ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {
@@ -374,18 +376,10 @@ export function openThreadHost(options: ThreadHostOptions) {
               })),
           });
           const runtime = await getAdapter();
-          const interrupted = jobs.ledger.restartNotices(input.threadId);
-          const instructions = interrupted.length
-            ? `${input.context.instructions}\n\nSPI Code cancelled these jobs when it quit or restarted: ${interrupted.join(", ")}. A command's effects are unknown; a check wait changes nothing. Use job_status to read them.`
-            : input.context.instructions;
           jobApprovals.set(input.turnId, events);
           publicationApprovals.set(input.turnId, events.requestApproval);
           try {
-            const stopped = await runtime.run(
-              { ...input, context: { ...input.context, instructions } },
-              events,
-            );
-            if (!stopped && !input.signal.aborted) jobs.ledger.markNotified(interrupted);
+            const stopped = await runtime.run(input, events);
             if (stopped || !branched.has(input.turnId)) return stopped;
             input.signal.throwIfAborted();
             events.rerun();
@@ -433,17 +427,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
-    const stopJobNotices = jobs.onEnded(
-      ({ threadId, jobId, outcome, result, exitCode, reason }) => {
-        engine.postJobNotice(threadId, {
-          id: jobId,
-          outcome,
-          result,
-          exitCode,
-          ...(reason === undefined ? {} : { reason }),
-        });
-      },
-    );
+    holdUndelivered(jobs.ledger, engine);
+    const stopJobNotices = jobs.onEnded((job) => engine.postJobNotice(job.threadId, noticeOf(job)));
     cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged, (card) => {
       if (card.tool === "sync_template" || card.tool === "merge_pr")
         void options.requestSweep?.().catch(() => {
