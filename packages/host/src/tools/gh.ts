@@ -6,7 +6,7 @@ import type { TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
 import type { SpiJobs } from "../jobs/spi-jobs.js";
 import type { SpiExit } from "../jobs/spi-process.js";
-import type { Checks, GitHubChecks, Pull } from "./gh-checks.js";
+import type { CheckSnapshot, GitHubChecks, Pull } from "./gh-checks.js";
 import { buildGatedTool } from "./registry.js";
 import type { TurnToolOffer } from "./spi-reads.js";
 import { GH } from "./tool-names.js";
@@ -30,36 +30,46 @@ function fleetPull(pull: Pull | undefined, repositories: readonly string[]): Pul
   return { repo, number: pull.number };
 }
 
-const timing = { limitMs: 10 * 60_000, pollMs: 10_000 };
+const timing = { limitMs: 10 * 60_000, pollMs: 10_000, emptyGraceMs: 60_000 };
 
 async function waitForChecks(
   github: GitHubChecks,
   pull: Pull,
   head: string,
   stop: AbortSignal,
-  { limitMs, pollMs }: typeof timing,
+  { limitMs, pollMs, emptyGraceMs }: typeof timing,
 ): Promise<SpiExit> {
+  const started = performance.now();
   const deadline = AbortSignal.timeout(limitMs);
   const signal = AbortSignal.any([stop, deadline]);
-  let last: Checks = { ...pull, head, state: "unknown", checks: [] };
-  const finish = (
+  let last: CheckSnapshot | undefined;
+  const finish = async (
     wait: "completed" | "head_moved" | "timed_out",
     currentHead?: string,
-  ): SpiExit => ({
-    exitCode: wait === "completed" ? 0 : null,
-    ...(wait === "head_moved" ? { reason: "The pull request head moved." } : {}),
-    ...(wait === "timed_out" ? { reason: "The check wait reached its time limit." } : {}),
-    result: {
-      kind: "json",
-      value: z.json().parse({ ...last, wait, ...(currentHead ? { currentHead } : {}) }),
-    },
-  });
+  ): Promise<SpiExit> => {
+    const result = last
+      ? await last.withFailedJobs(stop)
+      : { ...pull, head, state: "unknown", checks: [] };
+    return {
+      exitCode: wait === "completed" ? 0 : null,
+      ...(wait === "head_moved" ? { reason: "The pull request head moved." } : {}),
+      ...(wait === "timed_out" ? { reason: "The check wait reached its time limit." } : {}),
+      result: {
+        kind: "json",
+        value: z.json().parse({ ...result, wait, ...(currentHead ? { currentHead } : {}) }),
+      },
+    };
+  };
   try {
     for (;;) {
-      last = await github.checks(pull, head, signal);
+      last = await github.snapshot(pull, head, signal);
       const current = await github.head(pull, signal);
       if (current && current !== head) return finish("head_moved", current);
-      if (current === head && (last.state === "completed" || last.state === "none"))
+      const { state } = last.result;
+      if (
+        current === head &&
+        (state === "completed" || (state === "none" && performance.now() - started >= emptyGraceMs))
+      )
         return finish("completed");
       await delay(pollMs, undefined, { signal });
     }

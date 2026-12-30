@@ -130,8 +130,8 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 
 ## Pull request checks
 
-- `gh checks` reads the pull request's head commit and gives each check's name, state, conclusion and link. It gives the failed job and step names GitHub Actions supplies. An empty read says none. An incomplete read says unknown. For a run's log, use `read_run_log`.
-- `gh wait_checks` starts a job for that head. It ends when GitHub reports that all its checks have ended, that it has no checks, that the head moved, or when ten minutes pass. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
+- `gh checks` reads the pull request's head commit and gives each check's name, state, conclusion and link. It gives the failed job and step names GitHub Actions supplies. An unfinished check run, commit status or workflow run on that head keeps a complete read pending. A complete read with no checks or statuses and no unfinished workflow runs says none. An incomplete read says unknown. For a run's log, use `read_run_log`.
+- `gh wait_checks` starts a job for that head. It ends when GitHub confirms no check run, commit status or workflow run on the head is unfinished. If the read says none, the job waits until at least one minute has passed since it started. A changed head or a ten-minute polling limit also ends the wait. Failed job and step names are read once, when the wait ends. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
 
 ## The sandbox
 

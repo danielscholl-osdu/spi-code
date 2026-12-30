@@ -26,7 +26,7 @@ import {
   type ThreadWireEvent,
   todayMembers,
 } from "@spi-code/contracts";
-import { type ExecOptions, emptyCache } from "@spi-code/core";
+import { type ExecOptions, emptyCache, RecordingExec } from "@spi-code/core";
 import { type AccessMode, journalOutputRedactor, ThreadEngine } from "@spi-code/threads";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { installedSdkVersion, readTrace } from "../../test/traces/trace.js";
@@ -5198,6 +5198,54 @@ it.each([
     await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
   },
 );
+
+it("reads GitHub checks when the forge directory has never been created", async () => {
+  const {
+    runtime,
+    sessions: [session],
+    open,
+  } = recordedRuntime("gh-checks");
+  if (!session) throw new Error("Missing recorded session");
+  const head = "a".repeat(40);
+  const forgeCwd = join(root, "fresh-app-data", "forge");
+  const exec = new RecordingExec(
+    async (_cmd, argv, { cwd }) => {
+      const path = argv.at(-1);
+      const response = path?.includes("/pulls/")
+        ? { head: { sha: head } }
+        : { sha: head, total_count: 0, check_runs: [], statuses: [], workflow_runs: [] };
+      const stdout = execFileSync(
+        process.execPath,
+        ["-e", "process.stdout.write(process.argv[1])", JSON.stringify(response)],
+        { cwd, encoding: "utf8" },
+      );
+      return { stdout, stderr: "", exit: 0 };
+    },
+    () => {},
+  );
+  const host = openThreadHost({ ...dependencies(runtime), exec, forgeCwd });
+  try {
+    const id = host.engine.create({ scope: "program" });
+    const sending = host.engine.send(id, { prompt: "Read the pull request checks" });
+    await session.waitForSend();
+    session.begin("gh-checks");
+    const gh = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "gh");
+    if (!gh?.handler) throw new Error("Missing GitHub tool");
+    const args = { command: "checks", pull: { repo: "Azure/osdu-spi-stack", number: 569 } };
+    expect(existsSync(forgeCwd)).toBe(false);
+    const read = await gh.handler(args, {
+      sessionId: session.id,
+      toolCallId: "gh",
+      toolName: "gh",
+      arguments: args,
+    });
+    expect(read).toMatchObject({ head, state: "none" });
+    session.finish("gh-checks");
+    await sending;
+  } finally {
+    await host.stop();
+  }
+});
 
 it("tells Copilot which jobs were cancelled by restart on the next completed turn", async () => {
   const {

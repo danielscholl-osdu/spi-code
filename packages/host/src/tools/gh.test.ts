@@ -31,6 +31,10 @@ interface Capture {
     }[];
   };
   statuses: object;
+  workflows: {
+    total_count: number;
+    workflow_runs: { id: number; head_sha: string; status: string; conclusion: string | null }[];
+  };
   failed: Record<string, { steps: object[] | null }>;
 }
 
@@ -43,6 +47,8 @@ const checkPath = (capture: Capture, page = 1) =>
   `repos/${capture.repo}/commits/${capture.pull.head.sha}/check-runs?filter=latest&per_page=100&page=${page}`;
 const statusPath = (capture: Capture) =>
   `repos/${capture.repo}/commits/${capture.pull.head.sha}/status?per_page=100&page=1`;
+const workflowPath = (capture: Capture, page = 1) =>
+  `repos/${capture.repo}/actions/runs?head_sha=${capture.pull.head.sha}&per_page=100&page=${page}`;
 const pullPath = (capture: Capture) => `repos/${capture.repo}/pulls/${capture.number}`;
 
 function record(capture: Capture): ExecRunner {
@@ -53,6 +59,7 @@ function record(capture: Capture): ExecRunner {
     if (path === pullPath(capture)) return output(capture.pull);
     if (path === checkPath(capture)) return output(capture.checks);
     if (path === statusPath(capture)) return output(capture.statuses);
+    if (path === workflowPath(capture)) return output(capture.workflows);
     const job = path?.match(/^repos\/[^/]+\/[^/]+\/actions\/jobs\/(\d+)$/u)?.[1];
     if (job && capture.failed[job]) return output(capture.failed[job]);
     return { stdout: "unexpected output", stderr: "", exit: 1 };
@@ -88,7 +95,7 @@ afterEach(async () => {
 function tool(
   capture: Capture,
   runner: ExecRunner = record(capture),
-  waitTiming = { limitMs: 2_000, pollMs: 10 },
+  waitTiming = { limitMs: 2_000, pollMs: 0, emptyGraceMs: 60_000 },
 ) {
   const run = vi.fn(runner);
   const exec = new RecordingExec(run, () => {});
@@ -157,6 +164,7 @@ it("reads all the green checks on the head of the thread's current request", asy
     [...command, pullPath(green)],
     [...command, checkPath(green)],
     [...command, statusPath(green)],
+    [...command, workflowPath(green)],
   ]);
 });
 
@@ -208,7 +216,11 @@ it("distinguishes an empty check read from an unread, incomplete or malformed on
     [output({ ...emptyChecks, check_runs: null }), "unknown"],
   ] as const) {
     const { call } = tool(green, (cmd, argv, opts) =>
-      argv.at(-1) === checkPath(green) ? Promise.resolve(reply) : base(cmd, argv, opts),
+      argv.at(-1) === checkPath(green)
+        ? Promise.resolve(reply)
+        : argv.at(-1) === workflowPath(green)
+          ? Promise.resolve(output({ total_count: 0, workflow_runs: [] }))
+          : base(cmd, argv, opts),
     );
     expect(await call({ command: "checks" })).toMatchObject({ state });
   }
@@ -309,8 +321,8 @@ it("reuses a running wait and sends one notice after the head moves", async () =
   expect(notice).toHaveBeenCalledOnce();
 });
 
-it("ends at the wait limit with the last check read", async () => {
-  const { call } = tool(red, record(red), { limitMs: 200, pollMs: 30 });
+it("reads failed job details once, when a pending wait reaches its limit", async () => {
+  const { call, run } = tool(red, record(red), { limitMs: 200, pollMs: 15, emptyGraceMs: 60_000 });
   const received = deferred<JobEnded>();
   jobs.onEnded(received.resolve);
   await expect(call({ command: "wait_checks" })).resolves.toMatchObject({ state: "running" });
@@ -319,6 +331,25 @@ it("ends at the wait limit with the last check read", async () => {
     result: {
       kind: "json",
       value: { state: "pending", wait: "timed_out", head: red.pull.head.sha },
+    },
+  });
+  const paths = run.mock.calls.map(([, argv]) => argv.at(-1));
+  const lastPoll = paths.lastIndexOf(checkPath(red));
+  expect(paths.indexOf(checkPath(red))).toBeLessThan(lastPoll);
+  const detailPaths = paths.filter((path) => path?.includes("/actions/jobs/"));
+  expect(paths.indexOf(detailPaths[0])).toBeGreaterThan(lastPoll);
+  expect(detailPaths.sort()).toEqual(
+    Object.keys(red.failed)
+      .map((id) => `repos/${red.repo}/actions/jobs/${id}`)
+      .sort(),
+  );
+  expect((await received.promise).result).toMatchObject({
+    value: {
+      checks: expect.arrayContaining([
+        expect.objectContaining({
+          failedJobs: [{ name: "Deploy and Test", failedSteps: ["Prove"] }],
+        }),
+      ]),
     },
   });
 });
@@ -338,4 +369,144 @@ it("uses a job result and notice even when checks have already ended", async () 
   expect(ended).toEqual(jobs.ledger.get("thread", ended.jobId));
   expect(await call({ command: "wait_checks" })).toEqual(ended);
   expect(jobs.ledger.list("thread")).toHaveLength(1);
+});
+
+it("waits through empty and queued reads after a push before reporting completed", async () => {
+  const base = record(green);
+  const queued = green.checks.check_runs.map((entry) => ({
+    ...entry,
+    status: "queued",
+    conclusion: null,
+  }));
+  let polls = 0;
+  const { call } = tool(green, async (cmd, argv, opts) => {
+    if (argv.at(-1) === checkPath(green)) {
+      if (++polls === 1) return output(emptyChecks);
+      if (polls === 2) return output({ ...green.checks, check_runs: queued });
+    }
+    if (argv.at(-1) === workflowPath(green) && polls === 1)
+      return output({ total_count: 0, workflow_runs: [] });
+    return base(cmd, argv, opts);
+  });
+  const received = deferred<JobEnded>();
+  jobs.onEnded(received.resolve);
+  await call({ command: "wait_checks" });
+  await expect(received.promise).resolves.toMatchObject({
+    outcome: "succeeded",
+    result: { value: { state: "completed", wait: "completed" } },
+  });
+  expect(polls).toBe(3);
+});
+
+it("reports none only after the empty grace expires", async () => {
+  let now = 0;
+  using _clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const base = record(green);
+  const observed: number[] = [];
+  const { call } = tool(green, async (cmd, argv, opts) => {
+    if (argv.at(-1) === checkPath(green)) {
+      now = [0, 59_999, 60_000][observed.length] ?? now;
+      observed.push(now);
+      return output(emptyChecks);
+    }
+    if (argv.at(-1) === workflowPath(green)) return output({ total_count: 0, workflow_runs: [] });
+    return base(cmd, argv, opts);
+  });
+  const received = deferred<JobEnded>();
+  jobs.onEnded(received.resolve);
+  await call({ command: "wait_checks" });
+  await expect(received.promise).resolves.toMatchObject({
+    outcome: "succeeded",
+    result: { value: { state: "none", wait: "completed" } },
+  });
+  expect(observed).toEqual([0, 59_999, 60_000]);
+});
+
+function runningWorkflow(capture: Capture) {
+  const [first, ...later] = capture.workflows.workflow_runs;
+  if (!first) throw new Error("Workflow capture changed");
+  return {
+    ...capture.workflows,
+    workflow_runs: [{ ...first, status: "in_progress", conclusion: null }, ...later],
+  };
+}
+
+it.each([emptyChecks, green.checks])(
+  "shows pending during an unfinished workflow",
+  async (checks) => {
+    const { call } = tool({
+      ...green,
+      checks,
+      workflows: runningWorkflow(green),
+    });
+    expect(await call({ command: "checks" })).toMatchObject({ state: "pending" });
+  },
+);
+
+it("waits through the gap between stages of a running workflow", async () => {
+  const base = record(green);
+  const [first, ...later] = green.checks.check_runs;
+  if (!first) throw new Error("Check capture changed");
+  let polls = 0;
+  const { call } = tool(green, async (cmd, argv, opts) => {
+    if (argv.at(-1) === checkPath(green)) {
+      if (++polls === 1) return output({ total_count: 1, check_runs: [first] });
+      if (polls === 2)
+        return output({
+          ...green.checks,
+          check_runs: [
+            first,
+            ...later.map((entry) => ({ ...entry, status: "queued", conclusion: null })),
+          ],
+        });
+    }
+    if (argv.at(-1) === workflowPath(green) && polls < 3) return output(runningWorkflow(green));
+    return base(cmd, argv, opts);
+  });
+  const received = deferred<JobEnded>();
+  jobs.onEnded(received.resolve);
+  await call({ command: "wait_checks" });
+  await expect(received.promise).resolves.toMatchObject({
+    result: {
+      value: {
+        state: "completed",
+        wait: "completed",
+        checks: expect.arrayContaining(
+          later.map(({ name }) => expect.objectContaining({ name, conclusion: "success" })),
+        ),
+      },
+    },
+  });
+  expect(polls).toBe(3);
+});
+
+it("waits for a pending commit status even when all check runs and workflows have ended", async () => {
+  const base = record(green);
+  let reads = 0;
+  const { call } = tool(green, async (cmd, argv, opts) => {
+    if (argv.at(-1) !== statusPath(green)) return base(cmd, argv, opts);
+    const state = ++reads <= 2 ? "pending" : "success";
+    return output({
+      sha: green.pull.head.sha,
+      state,
+      total_count: 1,
+      statuses: [{ id: 7, context: "ci/legacy", state, target_url: null }],
+    });
+  });
+  expect(await call({ command: "checks" })).toMatchObject({ state: "pending" });
+  const received = deferred<JobEnded>();
+  jobs.onEnded(received.resolve);
+  await call({ command: "wait_checks" });
+  await expect(received.promise).resolves.toMatchObject({
+    result: {
+      value: {
+        state: "completed",
+        wait: "completed",
+        checks: expect.arrayContaining([
+          expect.objectContaining({ name: "ci/legacy", conclusion: "success" }),
+        ]),
+      },
+    },
+  });
+  expect(reads).toBe(3);
 });

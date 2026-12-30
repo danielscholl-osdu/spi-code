@@ -230,7 +230,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     ];
     const rolloutPage = () => options.rolloutPage?.();
     const github = ghOffer(
-      new GitHubChecks(exec, forgeCwd),
+      new GitHubChecks(cardExec, forgeCwd),
       jobs,
       () => scopes.githubRepos(),
       (id) => engine.read(id).thread,

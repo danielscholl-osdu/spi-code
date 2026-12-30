@@ -25,6 +25,7 @@ const run = z.object({
   details_url: linkText,
   app: z.object({ slug: name }).nullish(),
 });
+const workflow = run.pick({ id: true, head_sha: true, status: true });
 const status = z.object({
   id,
   context: name,
@@ -53,6 +54,11 @@ export interface Checks extends Pull {
   checks: Check[];
 }
 
+export interface CheckSnapshot {
+  result: Checks;
+  withFailedJobs(signal: AbortSignal): Promise<Checks>;
+}
+
 const PAGE_SIZE = 100;
 const PAGE_LIMIT = 10;
 const FAILED = new Set(["failure", "error", "timed_out", "startup_failure"]);
@@ -77,55 +83,81 @@ export class GitHubChecks {
   }
 
   async checks(pull: Pull, head: string, signal: AbortSignal): Promise<Checks> {
-    const base = `repos/${pull.repo}/commits/${head}`;
-    const [runs, statuses] = await Promise.all([
-      this.pages(`${base}/check-runs?filter=latest`, "check_runs", run, signal, {
-        belongs: (entry) => entry.head_sha === head,
-      }),
+    return (await this.snapshot(pull, head, signal)).withFailedJobs(signal);
+  }
+
+  async snapshot(pull: Pull, head: string, signal: AbortSignal): Promise<CheckSnapshot> {
+    const repo = `repos/${pull.repo}`;
+    const base = `${repo}/commits/${head}`;
+    const onHead = { belongs: ({ head_sha }: { head_sha: string }) => head_sha === head };
+    const [runs, statuses, workflows] = await Promise.all([
+      this.pages(`${base}/check-runs?filter=latest`, "check_runs", run, signal, onHead),
       this.pages(`${base}/status`, "statuses", status, signal, { head }),
+      this.pages(
+        `${repo}/actions/runs?head_sha=${head}`,
+        "workflow_runs",
+        workflow,
+        signal,
+        onHead,
+      ),
     ]);
-    const checks: Check[] = [
-      ...(await Promise.all(runs.items.map((entry) => this.checkRun(pull, entry, signal)))),
-      ...statuses.items.map(({ context, state, target_url }) => ({
-        name: context,
-        state,
-        conclusion: state === "pending" ? null : state,
-        link: httpsLink(target_url),
-        ...(FAILED.has(state) ? { failedJobs: null } : {}),
-      })),
-    ];
-    return {
+    const checkRuns = runs.items.map((entry) => {
+      const { name, status, conclusion, html_url, details_url } = entry;
+      const check: Check = {
+        name,
+        state: status,
+        conclusion: conclusion ?? null,
+        link: httpsLink(html_url, details_url),
+        ...(conclusion && FAILED.has(conclusion) ? { failedJobs: null } : {}),
+      };
+      return { entry, check };
+    });
+    const commitStatuses = statuses.items.map(({ context, state, target_url }) => ({
+      name: context,
+      state,
+      conclusion: state === "pending" ? null : state,
+      link: httpsLink(target_url),
+      ...(FAILED.has(state) ? { failedJobs: null } : {}),
+    }));
+    const checks = [...checkRuns.map(({ check }) => check), ...commitStatuses];
+    const pending =
+      runs.items.some(({ status }) => status !== "completed") ||
+      statuses.items.some(({ state }) => state === "pending") ||
+      workflows.items.some(({ status }) => status !== "completed");
+    const result: Checks = {
       ...pull,
       head,
       checks,
       state:
-        !runs.complete || !statuses.complete
+        !runs.complete || !statuses.complete || !workflows.complete
           ? "unknown"
-          : checks.length === 0
-            ? "none"
-            : runs.items.some(({ status }) => status !== "completed") ||
-                statuses.items.some(({ state }) => state === "pending")
-              ? "pending"
+          : pending
+            ? "pending"
+            : checks.length === 0
+              ? "none"
               : "completed",
+    };
+    return {
+      result,
+      withFailedJobs: async (signal) => ({
+        ...result,
+        checks: [
+          ...(await Promise.all(
+            checkRuns.map(({ check, entry }) => this.addFailedJob(pull, check, entry, signal)),
+          )),
+          ...commitStatuses,
+        ],
+      }),
     };
   }
 
-  private async checkRun(
+  private async addFailedJob(
     pull: Pull,
-    entry: z.output<typeof run>,
+    check: Check,
+    { id, app, conclusion }: z.output<typeof run>,
     signal: AbortSignal,
   ): Promise<Check> {
-    const { id, name, status, conclusion, html_url, details_url, app } = entry;
-    const check: Check = {
-      name,
-      state: status,
-      conclusion: conclusion ?? null,
-      link: httpsLink(html_url, details_url),
-    };
-    if (!conclusion || !FAILED.has(conclusion)) return check;
-    check.failedJobs = null;
-    if (app?.slug !== "github-actions") return check;
-
+    if (check.failedJobs !== null || app?.slug !== "github-actions") return check;
     const data = await this.read(`repos/${pull.repo}/actions/jobs/${id}`, job, signal);
     const binding = `https://api.github.com/repos/${pull.repo}/check-runs/${id}`;
     if (
@@ -133,15 +165,18 @@ export class GitHubChecks {
       data.check_run_url.toLowerCase() === binding.toLowerCase() &&
       data.conclusion === conclusion
     ) {
-      check.failedJobs = [
-        {
-          name: data.name,
-          failedSteps:
-            data.steps
-              ?.filter((step) => FAILED.has(step.conclusion ?? ""))
-              .map((step) => step.name) ?? null,
-        },
-      ];
+      return {
+        ...check,
+        failedJobs: [
+          {
+            name: data.name,
+            failedSteps:
+              data.steps
+                ?.filter((step) => FAILED.has(step.conclusion ?? ""))
+                .map((step) => step.name) ?? null,
+          },
+        ],
+      };
     }
     return check;
   }
