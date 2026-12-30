@@ -160,6 +160,63 @@ it("drops an answer for a head a newer one replaced, unless the next read says i
   expect(view()).toMatchObject({ head: A, read: { at: 4 } });
 });
 
+it("never lets a repeat of an older answer replace a newer one", () => {
+  const { open, answer, view } = host();
+  const next = (...args: Parameters<typeof answer>) => {
+    open();
+    answer(...args);
+  };
+  next(checks(A, 10, "passed"));
+  next(checks(B, 20, "failed"));
+  const newest = view();
+  next(checks(A, 10, "passed"));
+  next(checks(A, 10, "passed"));
+  expect(view()).toEqual(newest);
+  next(checks("c".repeat(40), 15, "passed"));
+  expect(view()).toEqual(newest);
+  next(checks(B, 20, "passed"));
+  next(unread(19));
+  next(checks(A, 10, "passed"), { ...request, number: 133 });
+  expect(view()).toEqual(newest);
+
+  next(checks(A, 30, "passed"));
+  next(checks(A, 30, "passed"));
+  expect(view()).toEqual(newest);
+  next(checks(A, 31, "passed"));
+  expect(view()).toMatchObject({ head: A, read: { at: 31 } });
+});
+
+it("keeps an older green out after a newer head's checks were not read", () => {
+  const { open, answer, view } = host();
+  open();
+  answer(checks(A, 10, "passed"));
+  open();
+  answer(unread(20, B));
+  for (const _ of [1, 2]) {
+    open();
+    answer(checks(A, 10, "passed"));
+    expect(view()).toEqual({
+      request,
+      head: B,
+      unread: { at: 20, reason: "GitHub said: rate limited" },
+    });
+  }
+});
+
+it.each([
+  ["a new head's checks", checks(B, 2, "failed")],
+  ["a new head whose checks were not read", unread(2, B)],
+  ["the same head's checks", checks(A, 2, "passed")],
+])("knows no state or base that %s did not carry", (_name, read) => {
+  const { open, answer, view } = host();
+  open();
+  answer(checks(A, 1, "passed"), { ...request, state: "draft", base: "old-base" });
+  open();
+  answer(read);
+  expect(view()).toMatchObject({ head: read.head });
+  expect(view()?.request).toEqual(request);
+});
+
 it("starts afresh for another request, and does not poll a GitLab one or none", () => {
   const { posted, open, answer, view } = host();
   open();

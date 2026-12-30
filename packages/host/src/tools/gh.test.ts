@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { checkCounts, type JobEnded } from "@spi-code/contracts";
 import { type ExecRunner, KNOWN_SERVICES, RecordingExec } from "@spi-code/core";
 import type { TurnRequest } from "@spi-code/threads";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpiJobs } from "../jobs/spi-jobs.js";
 import { spiJobOffers } from "../jobs/tools.js";
 import { ScopeRegistry } from "../scopes/registry.js";
@@ -336,7 +336,7 @@ it("reuses a running wait and sends one notice after the head moves", async () =
   expect(notice).toHaveBeenCalledOnce();
 });
 
-it("reads failed job details once, when a pending wait reaches its limit", async () => {
+it("reads no failed job details once a pending wait has reached its limit", async () => {
   const { call, run } = tool(red, record(red), { limitMs: 200, pollMs: 15, emptyGraceMs: 60_000 });
   const received = deferred<JobEnded>();
   jobs.onEnded(received.resolve);
@@ -356,24 +356,8 @@ it("reads failed job details once, when a pending wait reaches its limit", async
   expect(checks).toMatchObject({ head: red.pull.head.sha, settled: false });
   expect(checkCounts(checks.rows)).toEqual({ failed: 2, running: 1, done: 19 });
   const paths = run.mock.calls.map(([, argv]) => argv.at(-1));
-  const lastPoll = paths.lastIndexOf(checkPath(red));
-  expect(paths.indexOf(checkPath(red))).toBeLessThan(lastPoll);
-  const detailPaths = paths.filter((path) => path?.includes("/actions/jobs/"));
-  expect(paths.indexOf(detailPaths[0])).toBeGreaterThan(lastPoll);
-  expect(detailPaths.sort()).toEqual(
-    Object.keys(red.failed)
-      .map((id) => `repos/${red.repo}/actions/jobs/${id}`)
-      .sort(),
-  );
-  expect((await received.promise).result).toMatchObject({
-    value: {
-      checks: expect.arrayContaining([
-        expect.objectContaining({
-          failedJobs: [{ name: "Deploy and Test", failedSteps: ["Prove"] }],
-        }),
-      ]),
-    },
-  });
+  expect(paths.filter((path) => path === checkPath(red)).length).toBeGreaterThan(1);
+  expect(paths.filter((path) => path?.includes("/actions/jobs/"))).toEqual([]);
 });
 
 it("uses a job result and notice even when checks have already ended", async () => {
@@ -676,7 +660,19 @@ it("keeps a wait going while a check runs beside a failed one, and past reads th
     return base(cmd, argv, opts);
   });
   expect(polls).toBe(3);
-  expect(ended).toMatchObject({ ending: "failed", reason: expect.stringContaining("2 failed") });
+  expect(ended).toMatchObject({
+    ending: "failed",
+    reason: expect.stringContaining("2 failed"),
+    result: {
+      value: {
+        checks: expect.arrayContaining([
+          expect.objectContaining({
+            failedJobs: [{ name: "Deploy and Test", failedSteps: ["Prove"] }],
+          }),
+        ]),
+      },
+    },
+  });
 });
 
 it.each(["stopped", "timed_out"] as const)(
@@ -885,4 +881,331 @@ it.each([
     state: "not_read",
     reason: expect.stringMatching(/^GitHub said: .*rate limit exceeded$/u),
   });
+});
+
+const failing = { ...passing, id: 1, conclusion: "failure" };
+const withStatus = (state: string | null | undefined): Capture => ({
+  ...none,
+  statuses: {
+    sha: green.pull.head.sha,
+    total_count: 1,
+    statuses: [{ id: 7, context: "ci/legacy", state, target_url: null }],
+  },
+});
+const beside = (capture: Capture): Capture => ({ ...capture, workflows: runningWorkflow(green) });
+const moved = "c".repeat(40);
+
+describe.each([
+  ["no checks", none, "no_checks", "succeeded", true],
+  ["a success", withRuns([passing]), "passed", "succeeded", true],
+  ["a failure", withRuns([failing]), "failed", "failed", true],
+  [
+    "a skipped check",
+    withRuns([{ ...passing, conclusion: "skipped" }]),
+    "passed",
+    "succeeded",
+    true,
+  ],
+  [
+    "a failure beside a running check",
+    withRuns([failing, { ...passing, status: "in_progress", conclusion: null }]),
+    "timed_out",
+    "cancelled",
+    true,
+  ],
+  ["no checks yet from a running workflow", beside(none), "timed_out", "cancelled", true],
+  [
+    "a failure before its workflow ends",
+    beside(withRuns([failing])),
+    "timed_out",
+    "cancelled",
+    true,
+  ],
+  [
+    "a failure beside a check with no conclusion",
+    withRuns([failing, { ...passing, conclusion: null }]),
+    "not_read",
+    "failed",
+    false,
+  ],
+  ["a list missing a check", withRuns([passing], 2), "not_read", "failed", false],
+  ["a check listed twice", withRuns([passing, passing]), "not_read", "failed", false],
+  [
+    "a malformed page",
+    { ...green, checks: { total_count: 1, check_runs: null } } as unknown as Capture,
+    "not_read",
+    "failed",
+    false,
+  ],
+  [
+    "a check of another head",
+    withRuns([{ ...passing, head_sha: moved }]),
+    "not_read",
+    "failed",
+    false,
+  ],
+  [
+    "commit statuses of another head",
+    { ...green, statuses: { ...green.statuses, sha: moved } },
+    "not_read",
+    "failed",
+    false,
+  ],
+  ["output that is not JSON", undefined, "not_read", "failed", false],
+  ["a commit status of success", withStatus("success"), "passed", "succeeded", true],
+  ["a commit status of pending", withStatus("pending"), "timed_out", "cancelled", true],
+  ["a commit status of failure", withStatus("failure"), "failed", "failed", true],
+  ["a commit status of error", withStatus("error"), "failed", "failed", true],
+  ["a null commit status", withStatus(null), "not_read", "failed", false],
+  ["a commit status without a state", withStatus(undefined), "not_read", "failed", false],
+] as const)("a wait that reads %s", (_name, shape, ending, outcome, kept) => {
+  const capture = shape ?? green;
+  const base = record(capture);
+  const runner: ExecRunner = (cmd, argv, opts) =>
+    !shape && argv.at(-1) === checkPath(green)
+      ? Promise.resolve({ stdout: "not JSON", stderr: "", exit: 0 })
+      : base(cmd, argv, opts);
+
+  it(`ends ${ending}`, async () => {
+    const limitMs = ending === "timed_out" ? 400 : quick.limitMs;
+    const ended = await waited(capture, runner, { ...quick, limitMs });
+    expect(ended).toMatchObject({ ending, outcome, result: { value: { wait: ending } } });
+    expect(ended.checks !== undefined).toBe(kept);
+    expect(ended).not.toHaveProperty("movedTo");
+  });
+
+  it("ends head_moved when the head moved during the read", async () => {
+    let pulls = 0;
+    const ended = await waited(capture, (cmd, argv, opts) =>
+      argv.at(-1) === pullPath(green) && ++pulls > 1
+        ? Promise.resolve(output({ head: { sha: moved } }))
+        : runner(cmd, argv, opts),
+    );
+    expect(ended).toMatchObject({
+      ending: "head_moved",
+      outcome: "cancelled",
+      movedTo: moved,
+      result: { value: { wait: "head_moved" } },
+    });
+    expect(ended.checks !== undefined).toBe(kept);
+  });
+});
+
+it("counts a failure on the second page of checks, whatever GitHub calls it", async () => {
+  const base = record(green);
+  const first = Array.from({ length: 100 }, (_, id) => ({ ...passing, id: id + 1 }));
+  const last = { ...passing, id: 101, conclusion: "invented_by_github_later" };
+  const ended = await waited(green, (cmd, argv, opts) => {
+    if (argv.at(-1) === checkPath(green))
+      return Promise.resolve(output({ total_count: 101, check_runs: first }));
+    if (argv.at(-1) === checkPath(green, 2))
+      return Promise.resolve(output({ total_count: 101, check_runs: [last] }));
+    return base(cmd, argv, opts);
+  });
+  expect(ended).toMatchObject({
+    ending: "failed",
+    outcome: "failed",
+    reason: "The checks ended with 1 failed · 100 done.",
+  });
+});
+
+it.each([
+  ["with an error", {}, "failed"],
+  ["whose total changed", { total_count: 102 }, "not_read"],
+  ["that repeats a status", { statuses: [{ id: 1 }] }, "not_read"],
+  ["of another head", { sha: moved }, "not_read"],
+] as const)("reads a second page of commit statuses %s", async (_name, change, ending) => {
+  const entry = { context: "ci/legacy", state: "success", target_url: null };
+  const page = {
+    sha: green.pull.head.sha,
+    total_count: 101,
+    statuses: Array.from({ length: 100 }, (_, id) => ({ ...entry, id: id + 1 })),
+  };
+  const second = {
+    ...page,
+    ...change,
+    statuses: [{ ...entry, id: 101, state: "error", ...("statuses" in change && { id: 1 }) }],
+  };
+  const base = record(green);
+  const ended = await waited(green, (cmd, argv, opts) => {
+    if (argv.at(-1) === statusPath(green)) return Promise.resolve(output(page));
+    if (argv.at(-1) === statusPath(green).replace(/page=1$/u, "page=2"))
+      return Promise.resolve(output(second));
+    return base(cmd, argv, opts);
+  });
+  expect(ended.ending).toBe(ending);
+  expect(ended.checks !== undefined).toBe(ending === "failed");
+});
+
+it("times out on its last complete read when every later one is cut short", async () => {
+  const base = record(red);
+  let polls = 0;
+  const ended = await waited(
+    red,
+    (cmd, argv, opts) =>
+      argv.at(-1) === checkPath(red) && ++polls > 1
+        ? Promise.resolve(output({ ...red.checks, total_count: red.checks.total_count + 1 }))
+        : base(cmd, argv, opts),
+    { ...quick, limitMs: 400 },
+  );
+  expect(polls).toBeGreaterThan(1);
+  expect(ended).toMatchObject({
+    ending: "timed_out",
+    outcome: "cancelled",
+    checks: { settled: false },
+  });
+});
+
+const refused = { stdout: "", stderr: "gh: API rate limit exceeded", exit: 1 };
+
+it.each([
+  ["passed", green, 0, true],
+  ["failed", settledRed, 0, true],
+  ["unfinished", red, 0, false],
+  ["unfinished, confirmed once and never again", red, 1, false],
+] as const)(
+  "proves nothing from %s checks whose head GitHub did not confirm",
+  async (_name, capture, confirmed, settled) => {
+    const base = record(capture);
+    let pulls = 0;
+    let polls = 0;
+    const ended = await waited(
+      capture,
+      (cmd, argv, opts) => {
+        if (argv.at(-1) === checkPath(capture)) polls++;
+        return argv.at(-1) === pullPath(capture) && ++pulls > 1 + confirmed
+          ? Promise.resolve(refused)
+          : base(cmd, argv, opts);
+      },
+      { ...quick, limitMs: 400 },
+    );
+    expect(polls).toBeGreaterThan(1 + confirmed);
+    expect(ended).toMatchObject({
+      ending: "not_read",
+      outcome: "failed",
+      reason: expect.stringContaining("did not confirm"),
+      result: { value: { wait: "not_read" } },
+      checks: { state: "read", head: capture.pull.head.sha, settled },
+    });
+  },
+);
+
+function heldDetails(capture: Capture) {
+  const asked = deferred<void>();
+  const base = record(capture);
+  const runner: ExecRunner = (cmd, argv, opts) => {
+    if (!argv.at(-1)?.includes("/actions/jobs/")) return base(cmd, argv, opts);
+    asked.resolve();
+    return new Promise(() => {});
+  };
+  return { asked: asked.promise, runner };
+}
+
+it("ends at its limit while GitHub would still be answering for failed job details", async () => {
+  const pending = await waited(red, heldDetails(red).runner, { ...quick, limitMs: 200 });
+  expect(pending).toMatchObject({ ending: "timed_out", outcome: "cancelled" });
+
+  const settled = await waited(settledRed, heldDetails(settledRed).runner, {
+    ...quick,
+    limitMs: 400,
+  });
+  expect(settled).toMatchObject({
+    ending: "failed",
+    outcome: "failed",
+    result: { value: { wait: "failed" } },
+    checks: { settled: true },
+  });
+});
+
+it.each([
+  ["stopped", "The check wait was stopped."],
+  ["quit", "SPI Code quit while the job was running."],
+])("says %s everywhere when that comes during the details read", async (ending, reason) => {
+  const { asked, runner } = heldDetails(settledRed);
+  const { call } = tool(settledRed, runner, { ...quick, limitMs: 60_000 });
+  const { jobId } = (await call({ command: "wait_checks" })) as { jobId: string };
+  await asked;
+  if (ending === "stopped") await jobs.stop("thread", jobId);
+  else await jobs.close();
+  expect(jobs.ledger.get("thread", jobId)).toMatchObject({
+    ending,
+    outcome: "cancelled",
+    reason,
+    result: { value: { wait: ending } },
+    checks: { state: "read", settled: true },
+  });
+});
+
+describe.each(["stopped", "quit"])("a wait that is %s", (ending) => {
+  it.each([
+    ["before any read", undefined, false],
+    ["with checks unfinished", red, true],
+    ["with a failure before its workflow ended", beside(withRuns([failing])), true],
+    ["after a failure and then failed reads", red, true],
+  ] as const)("%s keeps what it read", async (name, shape, kept) => {
+    const capture = shape ?? green;
+    const base = record(capture);
+    const failsLater = name.startsWith("after");
+    const reached = deferred<void>();
+    let polls = 0;
+    const { call } = tool(
+      capture,
+      (cmd, argv, opts) => {
+        if (argv.at(-1) !== checkPath(capture)) return base(cmd, argv, opts);
+        if (++polls === 3 || !shape) reached.resolve();
+        if (!shape)
+          return new Promise((_, reject) =>
+            opts?.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            }),
+          );
+        return failsLater && polls > 1 ? Promise.resolve(refused) : base(cmd, argv, opts);
+      },
+      { ...quick, limitMs: 60_000 },
+    );
+    const { jobId } = (await call({ command: "wait_checks" })) as { jobId: string };
+    await reached.promise;
+    if (ending === "stopped") await jobs.stop("thread", jobId);
+    else await jobs.close();
+    const ended = jobs.ledger.get("thread", jobId) as JobEnded;
+    expect(ended).toMatchObject({
+      ending,
+      outcome: "cancelled",
+      result: { value: { wait: ending } },
+    });
+    expect(ended.checks?.state).toBe(kept ? "read" : undefined);
+  });
+});
+
+const newer = "b".repeat(40);
+it.each([
+  ["one head throughout", [newer], newer],
+  ["a head that moved during the read", ["a".repeat(40), newer], newer],
+])("names the newest head it saw when confirming it fails: %s", async (_name, heads, head) => {
+  for (const failure of ["refused", "thrown"]) {
+    let pulls = 0;
+    const answer = await reader((cmd, argv, opts) => {
+      if (argv.at(-1) !== pullPath(green))
+        return record({
+          ...withRuns([{ ...passing, head_sha: newer }]),
+          pull: { head: { sha: newer } },
+          statuses: { sha: newer, total_count: 0, statuses: [] },
+          workflows: { total_count: 0, workflow_runs: [] },
+        })(cmd, argv, opts);
+      const sha = heads[pulls++];
+      if (sha) return Promise.resolve(output({ head: { sha }, state: "open" }));
+      if (failure === "thrown") return Promise.reject(new Error("gh is gone"));
+      return Promise.resolve(refused);
+    }).request(green, signal);
+    expect(answer).toMatchObject({ state: "open", read: { state: "not_read", head } });
+  }
+});
+
+it("names the head it saw when the read is aborted", async () => {
+  const abort = new AbortController();
+  const answer = await reader((cmd, argv, opts) => {
+    if (argv.at(-1) === checkPath(red)) abort.abort();
+    return record(red)(cmd, argv, opts);
+  }).request(red, abort.signal);
+  expect(answer.read).toMatchObject({ state: "not_read", head: red.pull.head.sha });
 });

@@ -49,7 +49,9 @@ export function createRequestChecksStore(
   const polls = new Map<string, ReturnType<typeof setTimeout>>();
   /** Heads a newer one replaced, and the one an answer went back to. */
   const replaced = new Map<string, Set<string>>();
-  const doubted = new Map<string, string>();
+  const doubted = new Map<string, { head: string; at: number }>();
+  /** When the newest read taken for each thread was made, by the host's clock. */
+  const newest = new Map<string, number>();
 
   return createStore<RequestChecksState>()((set, get) => {
     const put = (threadId: string, view: RequestView) =>
@@ -96,31 +98,40 @@ export function createRequestChecksStore(
     };
     /**
      * Whether the answer is for a head a newer one already replaced. GitHub can answer from before
-     * a push, so one such answer is dropped; a second in a row is a branch that was put back.
+     * a push, so one such answer is dropped; a second, later one in a row is a branch that was put
+     * back.
      */
-    const stale = (threadId: string, head: string, held: string | undefined) => {
-      if (head === held || !replaced.get(threadId)?.has(head) || doubted.get(threadId) === head) {
+    const stale = (threadId: string, head: string, at: number, held: string | undefined) => {
+      const doubt = doubted.get(threadId);
+      if (doubt?.head === head && at <= doubt.at) return true;
+      if (head === held || !replaced.get(threadId)?.has(head) || doubt?.head === head) {
         doubted.delete(threadId);
         return false;
       }
-      doubted.set(threadId, head);
+      doubted.set(threadId, { head, at });
       return true;
     };
     const take = ({ threadId, request, read }: RequestChecks) => {
       const known = get().views[threadId];
       const held = known && same(known.request, request) ? known : undefined;
+      if (read) {
+        const taken = newest.get(threadId) ?? -1;
+        const repeated = held && (!read.head || read.head === held.head);
+        if (read.at < taken || (read.at === taken && repeated)) return;
+      }
       if (!held) {
         replaced.delete(threadId);
         doubted.delete(threadId);
       }
       if (!read) return put(threadId, { request });
       const head = read.head ?? held?.head;
-      if (read.head && stale(threadId, read.head, held?.head)) return;
+      if (read.head && stale(threadId, read.head, read.at, held?.head)) return;
+      newest.set(threadId, read.at);
       if (held?.head && held.head !== head)
         replaced.set(threadId, new Set([...(replaced.get(threadId) ?? []), held.head]));
       const kept = held?.head === head ? held?.read : undefined;
       const view = {
-        request: request && { ...held?.request, ...request },
+        request: read.head ? request : request && { ...held?.request, ...request },
         ...(head ? { head } : {}),
       };
       if (read.state === "read") put(threadId, { ...view, read });

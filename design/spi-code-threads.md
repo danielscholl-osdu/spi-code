@@ -165,7 +165,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 ## Pull request checks
 
 - `gh checks` reads the pull request's head commit and gives each check's name, state, conclusion and link. It gives the failed job and step names GitHub Actions supplies. An unfinished check run, commit status or workflow run on that head keeps a complete read pending. A complete read with no checks or statuses and no unfinished workflow runs says none. An incomplete read says unknown. For a run's log, use `read_run_log`.
-- `gh wait_checks` starts a job for that head. It ends when GitHub confirms no check run, commit status or workflow run on the head is unfinished. If the read says none, the job waits until at least one minute has passed since it started. A changed head, Stop or a ten-minute polling limit also ends the wait. Failed job and step names are read once, when the wait ends. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
+- `gh wait_checks` starts a job for that head. It ends when GitHub confirms no check run, commit status or workflow run on the head is unfinished. If the read says none, the job waits until at least one minute has passed since it started. A changed head, Stop or a ten-minute polling limit also ends the wait. Failed job and step names are read once, when the checks or a moved head end the wait. That read ends with the limit or Stop, and a wait that they ended does not start it. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
 - A wait ends with what its checks proved:
 
 | The wait ended because | Ending | Outcome |
@@ -173,8 +173,8 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 | A complete read of its head had nothing unfinished and a failed check | failed | failed |
 | A complete read of its head had nothing unfinished and every check passed or was skipped | passed | succeeded |
 | The head still had no checks after the first minute | no_checks | succeeded |
-| No complete read was made by the time limit | not_read | failed |
-| The time limit came with checks unfinished | timed_out | cancelled |
+| The time limit came without a complete read, or GitHub did not confirm that the last one was still the request's head | not_read | failed |
+| The time limit came with checks unfinished on the confirmed head | timed_out | cancelled |
 | The operator stopped it | stopped | cancelled |
 | The pull request's head moved. The new head is recorded | head_moved | cancelled |
 | SPI Code quit or restarted | quit | cancelled |
@@ -273,7 +273,7 @@ One thing at a time asks for a decision: an approval or card, then the owner war
 The thread card says where the thread works, as a rail of stations from the code it reads to the request it opens. Its head is the scope, which opens the scope's page, with the thread it came from and those it continued in.
 
 - A fact shows only once it was read. The fork is "0 behind at the 09:27 sweep", never up to date. A GitHub request's state, base and checks are read from GitHub at its current head, not taken from the sweep. A GitLab request keeps the sweep's: one the app opened is "pending until the next sweep reads it", never green.
-- The GitHub read happens when the thread opens, when a turn or a wait ends and when the window gets focus, then about once a minute while a check is unfinished and the thread is open. A failed read keeps the last good one with its time. A new head drops the old head's checks, and an answer for a head already replaced is not drawn.
+- The GitHub read happens when the thread opens, when a turn or a wait ends and when the window gets focus, then about once a minute while a check is unfinished and the thread is open. A failed read keeps the last good one with its time. A new head drops the old head's checks, and an answer older than the one held, or for a head already replaced, is not drawn. The state and base come from the read that gave the head, and one it left out is unknown.
 - A ring and a word mark where Copilot is: Reading, Editing, Here, or Waiting for you.
 - The card docks beside the conversation when there is room, and floats over it otherwise. Open or closed is kept per thread.
 

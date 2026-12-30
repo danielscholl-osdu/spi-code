@@ -64,19 +64,30 @@ async function waitForChecks(
   /** The last complete read. A later poll that fails or is cut short does not replace it. */
   let last: CheckSnapshot | undefined;
   let unread = "GitHub did not answer in time.";
-  const finish = async (wait: WaitEnding, reason?: string, movedTo?: string): Promise<SpiExit> => {
+  /** Whether the last complete read, its head confirmed in the same poll, had checks unfinished. */
+  let unfinished = false;
+  const finish = async (
+    ending: WaitEnding,
+    reason?: string,
+    movedTo?: string,
+  ): Promise<SpiExit> => {
     const result = last
-      ? await last.withFailedJobs(stop).catch(() => last?.result)
+      ? await Promise.race([
+          last.withFailedJobs(signal),
+          new Promise<never>((_, reject) =>
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+          ),
+        ]).catch(() => last?.result)
       : { ...pull, head, state: "unknown", checks: [] };
     return {
       exitCode: null,
-      ending: wait,
+      ending,
       ...(reason ? { reason } : {}),
       ...(last ? { checks: last.read } : {}),
       ...(movedTo ? { movedTo } : {}),
       result: {
         kind: "json",
-        value: z.json().parse({ ...result, wait, ...(movedTo ? { currentHead: movedTo } : {}) }),
+        value: z.json().parse({ ...result, ...(movedTo ? { currentHead: movedTo } : {}) }),
       },
     };
   };
@@ -84,11 +95,14 @@ async function waitForChecks(
     for (;;) {
       const snapshot = await github.snapshot(pull, head, signal);
       const { read } = snapshot;
-      if (read.state === "read") last = snapshot;
-      else unread = read.reason;
+      if (read.state === "read") {
+        last = snapshot;
+        unread = "GitHub did not confirm the pull request's head.";
+      } else unread = read.reason;
       const current = await github.head(pull, signal);
       if (current && current !== head)
         return finish("head_moved", "The pull request head moved.", current);
+      if (read.state === "read") unfinished = current === head && !read.settled;
       const verdict = current && verdictOf(read, current);
       if (verdict === "passed") return finish(verdict);
       if (verdict === "failed" && read.state === "read")
@@ -98,8 +112,8 @@ async function waitForChecks(
       await delay(pollMs, undefined, { signal });
     }
   } catch {
-    if (stop.aborted) return finish("stopped", "The check wait was stopped.");
-    if (deadline.aborted && last)
+    if (stop.aborted) return finish("stopped");
+    if (deadline.aborted && unfinished && last?.result.state === "pending")
       return finish("timed_out", "The check wait reached its time limit.");
     return finish("not_read", `The checks were not read. ${unread}`);
   }

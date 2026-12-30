@@ -142,23 +142,28 @@ export class GitHubChecks {
   /** The request as GitHub has it now, with the checks on its head. A push during the read starts it over once. */
   async request(pull: Pull, signal: AbortSignal): Promise<RequestFacts & { read: CheckRead }> {
     let facts: RequestFacts = {};
-    try {
-      let at = await this.pull(pull, signal);
-      for (let again = false; ; again = true) {
-        if (!at.data) return { ...facts, read: notRead(at.reason) };
+    let seen: string | undefined;
+    const look = async () => {
+      const at = await this.pull(pull, signal);
+      if (at.data) {
         facts = factsOf(at.data);
+        seen = at.data.head.sha;
+      }
+      return at;
+    };
+    try {
+      let at = await look();
+      for (let again = false; ; again = true) {
+        if (!at.data) return { ...facts, read: notRead(at.reason, seen) };
         const head = at.data.head.sha;
         const { read } = await this.snapshot(pull, head, signal);
-        at = await this.pull(pull, signal);
-        if (at.data?.head.sha === head) return { ...factsOf(at.data), read };
+        at = await look();
+        if (at.data?.head.sha === head) return { ...facts, read };
         if (at.data && again)
-          return {
-            ...factsOf(at.data),
-            read: notRead("The head moved while its checks were read.", at.data.head.sha),
-          };
+          return { ...facts, read: notRead("The head moved while its checks were read.", seen) };
       }
     } catch {
-      return { ...facts, read: notRead("The read did not finish.") };
+      return { ...facts, read: notRead("The read did not finish.", seen) };
     }
   }
 

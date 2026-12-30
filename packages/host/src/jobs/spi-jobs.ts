@@ -221,10 +221,12 @@ export class SpiJobs {
       if (ending === "cancelled")
         reason = quit ? "SPI Code quit before the job ran." : "The job was stopped before it ran.";
       else if (quit) reason = "SPI Code quit while the job was running.";
-      else reason ??= "The job was stopped.";
+      else reason = wait ? "The check wait was stopped." : (reason ?? "The job was stopped.");
     } else ending = exited ? (exited.ending ?? "exited") : wait ? "not_read" : "could_not_start";
     const exitCode = ending === "exited" ? (exited?.exitCode ?? null) : null;
     const outcome = outcomeOf(ending, exitCode);
+    if (wait && result?.kind === "json")
+      result = { kind: "json", value: { ...(result.value as object), wait: ending } };
     const lastLine =
       result?.kind === "text"
         ? (outcome === "failed" && lastLineOf(result.stderr)) || lastLineOf(result.stdout)
