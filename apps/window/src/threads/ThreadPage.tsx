@@ -29,6 +29,8 @@ import { ContinueIn } from "./ContinueIn.js";
 import { threadCards } from "./cards.js";
 import { drawnRequests, finishedRequests } from "./drawn-requests.js";
 import { threadEntries } from "./entries.js";
+import { ledgerJobs } from "./jobs.js";
+import { jobsStore } from "./jobs-store.js";
 import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
 import { useModelPrefs } from "./model-prefs.js";
 import { catalogModels, displayedChoice, FUSION_START } from "./models.js";
@@ -340,13 +342,22 @@ function Conversation({ id }: { id: string }) {
     [events],
   );
   const working = busy && summary !== undefined;
+  const listed = useStore(jobsStore, (jobs) => jobs.lists[id]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a turn that ends may leave a job no call drew.
+  useEffect(() => {
+    jobsStore.getState().read(id);
+  }, [id, working]);
   /** Without the host's word for the thread, a turn its journal left running is not known to run. */
   const shown = useMemo(
     () =>
-      summary
-        ? entries
-        : entries.filter((entry) => entry.kind !== "turn" || entry.state !== "running"),
-    [summary, entries],
+      ledgerJobs(
+        summary
+          ? entries
+          : entries.filter((entry) => entry.kind !== "turn" || entry.state !== "running"),
+        id,
+        listed,
+      ),
+    [summary, entries, id, listed],
   );
   const asking = approvals.length > 0 || cards.length > 0;
   const facts = usePlaceFacts(id, summary, events, working, body);

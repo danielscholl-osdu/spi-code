@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { JobEndedSchema, type JobSummary } from "@spi-code/contracts";
+import type { JobEntry, TimelineEntry } from "./types.js";
 
 export type EndedJob = Extract<JobSummary, { state: "ended" }>;
 
@@ -46,4 +47,49 @@ export function jobWords(job: JobSummary | undefined, stopping: boolean): string
   if (job.state === "running") return "Running";
   const code = job.outcome === "failed" && job.exitCode !== null ? `, exit ${job.exitCode}` : "";
   return `${OUTCOME[job.outcome]}${code}`;
+}
+
+/**
+ * The entries with each job the host lists that no call drew, at the end of the turn it started in:
+ * a call stopped before its job id came back, or a draft Fusion set aside, leaves its job running
+ * with no row. While an spi call runs, the newest such job may be that call's, so it waits for it.
+ */
+export function ledgerJobs(
+  entries: readonly TimelineEntry[],
+  threadId: string,
+  listed: readonly JobSummary[] | undefined,
+): readonly TimelineEntry[] {
+  if (!listed?.length) return entries;
+  const drawn = new Set(entries.flatMap((entry) => (entry.kind === "job" ? [entry.jobId] : [])));
+  const unmatched = listed
+    .filter(({ jobId }) => !drawn.has(jobId))
+    .sort((a, b) => a.startedAt - b.startedAt);
+  if (
+    entries.some(
+      (entry) => entry.kind === "call" && entry.name === "spi" && entry.status === "running",
+    )
+  )
+    unmatched.pop();
+  if (!unmatched.length) return entries;
+  const turns = entries.flatMap((entry) => (entry.kind === "turn" ? [entry] : []));
+  const last = new Map<string, number>();
+  for (const [at, entry] of entries.entries())
+    if ("turnId" in entry && entry.turnId) last.set(entry.turnId, at);
+  const after = new Map<number, JobEntry[]>();
+  for (const job of unmatched) {
+    const turnId = turns.filter(({ since }) => since <= job.startedAt).at(-1)?.turnId ?? "";
+    const at = last.get(turnId) ?? entries.length - 1;
+    const row: JobEntry = {
+      kind: "job",
+      id: `job:${job.jobId}`,
+      turnId,
+      threadId,
+      jobId: job.jobId,
+      argv: job.argv,
+    };
+    after.set(at, [...(after.get(at) ?? []), row]);
+  }
+  const joined: TimelineEntry[] = [...(after.get(-1) ?? [])];
+  for (const [at, entry] of entries.entries()) joined.push(entry, ...(after.get(at) ?? []));
+  return joined;
 }

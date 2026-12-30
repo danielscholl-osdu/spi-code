@@ -19,6 +19,8 @@ export interface JobLog {
   text: string;
   nextOffset: number;
   eof: boolean;
+  /** The end was read after the job ended; an end read while it ran may grow. */
+  final?: true;
   reading: boolean;
   /** Why the last page was not read. */
   reason?: string;
@@ -32,7 +34,8 @@ type JobsState = {
   logs: Readonly<Record<string, JobLog>>;
   read(threadId: string): void;
   stop(threadId: string, jobId: string): void;
-  readLog(threadId: string, jobId: string, stream: JobStream): void;
+  /** `ended`: the host listed the job as ended before this read, so its end is the log's end. */
+  readLog(threadId: string, jobId: string, stream: JobStream, ended?: boolean): void;
   receive(reply: Message): void;
 };
 
@@ -128,13 +131,14 @@ export function createJobsStore(
           read(threadId);
         });
       },
-      readLog(threadId, jobId, stream) {
+      readLog(threadId, jobId, stream, ended = false) {
         const key = logKey(threadId, jobId, stream);
         const known = get().logs[key];
         if (known?.reading) return;
         const offset = known?.nextOffset ?? 0;
         const page = { text: "", nextOffset: 0, eof: false, ...known, reading: true };
         delete page.reason;
+        delete page.final;
         set(({ logs }) => ({ logs: { ...logs, [key]: page } }));
         request("thread.job.log", { threadId, jobId, stream, offset }, (reply) => {
           const current = get().logs[key];
@@ -145,6 +149,7 @@ export function createJobsStore(
                   text: current.text + reply.payload.text,
                   nextOffset: reply.payload.nextOffset,
                   eof: reply.payload.eof,
+                  ...(ended && reply.payload.eof ? { final: true as const } : {}),
                   reading: false,
                 }
               : {

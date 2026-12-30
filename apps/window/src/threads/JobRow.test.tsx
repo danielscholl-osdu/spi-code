@@ -131,6 +131,58 @@ it("opens the job's full log in place, both streams, a page at a time", () => {
   expect(posted().at(-1)?.payload).toMatchObject({ stream: "stdout", offset: 18 });
 });
 
+it("reads a running job's end of output again on reopening and once the job ends", () => {
+  act(() => root.render(<Harness entry={row} />));
+  reply("thread.jobs.result", { threadId: "t1", jobs: [running] });
+  const logReads = () => posted().filter(({ type }) => type === "thread.job.log");
+  const page = (request: Message | undefined, text: string, nextOffset: number) =>
+    reply(
+      "thread.job.log.result",
+      {
+        threadId: "t1",
+        jobId: "j1",
+        stream: (request?.payload as { stream?: string } | undefined)?.stream,
+        text,
+        nextOffset,
+        eof: true,
+      },
+      request,
+    );
+  const answer = (texts: [string, string], offsets: [number, number]) => {
+    const [stdout, stderr] = logReads().slice(-2);
+    page(stdout, texts[0], offsets[0]);
+    page(stderr, texts[1], offsets[1]);
+  };
+  act(() => button("Log").click());
+  answer(["Reconciled 3 of 9\n", ""], [18, 0]);
+  act(() => button("Log").click());
+  act(() => button("Log").click());
+  expect(
+    logReads()
+      .slice(-2)
+      .map(({ payload }) => payload),
+  ).toMatchObject([
+    { stream: "stdout", offset: 18 },
+    { stream: "stderr", offset: 0 },
+  ]);
+  expect(logReads()).toHaveLength(4);
+  answer(["", ""], [18, 0]);
+  act(() => jobsStore.getState().read("t1"));
+  const ended = { ...running, state: "ended", endedAt: Date.now(), outcome: "failed", exitCode: 1 };
+  reply("thread.jobs.result", { threadId: "t1", jobs: [ended] });
+  expect(logReads()).toHaveLength(6);
+  answer(["Reconciled 9 of 9\n", "partition missing\n"], [36, 18]);
+  expect(host.querySelector(".job-log pre")?.textContent).toBe(
+    "Reconciled 3 of 9\nReconciled 9 of 9\n",
+  );
+  expect(host.querySelector("section[aria-label='Errors'] pre")?.textContent).toBe(
+    "partition missing\n",
+  );
+  act(() => button("Log").click());
+  act(() => button("Log").click());
+  expect(logReads()).toHaveLength(6);
+});
+
 it("draws no plan until Copilot sets one, and each step's state by mark and name", () => {
   act(() => root.render(<PlanDock events={[]} />));
   expect(host.innerHTML).toBe("");

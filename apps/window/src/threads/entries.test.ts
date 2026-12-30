@@ -1,9 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { ThreadAgent, ThreadWireEvent } from "@spi-code/contracts";
+import type { JobSummary, ThreadAgent, ThreadWireEvent } from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import { elapsed, threadEntries } from "./entries.js";
+import { ledgerJobs } from "./jobs.js";
 import { timelineRows, turnWords } from "./rows.js";
 import type { ModelOption } from "./types.js";
 
@@ -902,4 +903,85 @@ it("draws an spi call that started a job as the job, and keeps a refused or unre
   ]);
   expect(work[1]).not.toHaveProperty("ended.result");
   expect(timelineRows(entries, new Set()).filter(({ kind }) => kind === "job")).toHaveLength(2);
+});
+
+it("draws a job the host lists that no call drew in the turn it started, but not a running call's", () => {
+  const timed = (time: number, body: ThreadWireEvent) => ({ ...body, at: time }) as ThreadWireEvent;
+  const on = (turnId: string, body: Record<string, unknown>) => event(turnId, body);
+  const job = (jobId: string, startedAt: number): JobSummary => ({
+    threadId,
+    jobId,
+    argv: ["reconcile"],
+    startedAt,
+    elapsedMs: 1,
+    state: "running",
+  });
+  const journal = (third: boolean) => [
+    created,
+    timed(100, sent("m1", { prompt: "Reconcile" })),
+    { ...turn("u1"), type: "turn.started", messageId: "m1" } as ThreadWireEvent,
+    on("u1", {
+      type: "tool.started",
+      callId: "s1",
+      name: "spi",
+      kind: "tool",
+      arguments: { argv: ["reconcile"] },
+    }),
+    on("u1", { type: "tool.cancelled", callId: "s1", reason: "operator", durationMs: 1 }),
+    on("u1", { type: "turn.finished", outcome: "completed", reason: "operator" }),
+    timed(300, sent("m2", { prompt: "Status" })),
+    { ...turn("u2"), type: "turn.started", messageId: "m2" } as ThreadWireEvent,
+    on("u2", {
+      type: "tool.started",
+      callId: "s2",
+      name: "spi",
+      kind: "tool",
+      arguments: { argv: ["status"] },
+    }),
+    on("u2", {
+      type: "tool.finished",
+      callId: "s2",
+      outcome: "completed",
+      result: JSON.stringify({ jobId: "j2", state: "running" }),
+      resultBytes: 1,
+      durationMs: 1,
+    }),
+    on("u2", { type: "turn.finished", outcome: "completed" }),
+    timed(500, sent("m3", { prompt: "Again" })),
+    { ...turn("u3"), type: "turn.started", messageId: "m3" } as ThreadWireEvent,
+    ...(third
+      ? [
+          on("u3", {
+            type: "tool.started",
+            callId: "s3",
+            name: "spi",
+            kind: "tool",
+            arguments: { argv: ["reconcile"] },
+          }),
+        ]
+      : []),
+  ];
+  const listed = [job("j1", 150), job("j2", 310), job("j3", 510)];
+  const order = (third: boolean) =>
+    ledgerJobs(threadEntries(journal(third), models).entries, threadId, listed).flatMap((entry) =>
+      entry.kind === "turn" || entry.kind === "job"
+        ? [`${entry.kind}:${entry.turnId}:${"jobId" in entry ? entry.jobId : ""}`]
+        : [],
+    );
+  expect(order(true)).toEqual(["turn:u1:", "job:u1:j1", "turn:u2:", "job:u2:j2", "turn:u3:"]);
+  expect(order(false)).toEqual([
+    "turn:u1:",
+    "job:u1:j1",
+    "turn:u2:",
+    "job:u2:j2",
+    "turn:u3:",
+    "job:u3:j3",
+  ]);
+  const shown = ledgerJobs(threadEntries(journal(true), models).entries, threadId, listed);
+  expect(timelineRows(shown, new Set()).find((row) => row.id === "job:j1")).toMatchObject({
+    kind: "job",
+    threadId,
+    jobId: "j1",
+    argv: ["reconcile"],
+  });
 });

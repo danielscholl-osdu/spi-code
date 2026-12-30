@@ -8,7 +8,7 @@ import { useNow } from "../components/evidence/useNow.js";
 import { Icon } from "../components/icons/Icon.js";
 import { elapsed } from "./entries.js";
 import { jobWords } from "./jobs.js";
-import { jobKey, jobsStore, logKey } from "./jobs-store.js";
+import { type JobLog, jobKey, jobsStore, logKey } from "./jobs-store.js";
 import { Spinner } from "./parts.js";
 import type { JobEntry } from "./types.js";
 import "./jobs.css";
@@ -37,11 +37,22 @@ function JobLogs({ row, job }: { row: JobEntry; job: JobSummary | undefined }) {
   const { threadId, jobId } = row;
   const logs = useStore(jobsStore, (state) => state.logs);
   const running = job?.state === "running";
+  const ended = job?.state === "ended";
+  const provisional = (log: JobLog | undefined) => !!log && log.eof && !log.final && !log.reason;
+  /** An end read while the job ran is read again once it ended, even when a read was then in flight. */
+  const unsettled =
+    ended &&
+    STREAMS.some(([stream]) => {
+      const log = logs[logKey(threadId, jobId, stream)];
+      return provisional(log) && !log?.reading;
+    });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opening, the job ending and a stale end each read again.
   useEffect(() => {
-    for (const [stream] of STREAMS)
-      if (!jobsStore.getState().logs[logKey(threadId, jobId, stream)])
-        jobsStore.getState().readLog(threadId, jobId, stream);
-  }, [threadId, jobId]);
+    for (const [stream] of STREAMS) {
+      const log = jobsStore.getState().logs[logKey(threadId, jobId, stream)];
+      if (!log || provisional(log)) jobsStore.getState().readLog(threadId, jobId, stream, ended);
+    }
+  }, [threadId, jobId, ended, unsettled]);
   return (
     <div className="thread-step-box job-log">
       {job?.state === "ended" && job.reason && <p>{job.reason}</p>}
@@ -61,7 +72,7 @@ function JobLogs({ row, job }: { row: JobEntry; job: JobSummary | undefined }) {
               <button
                 type="button"
                 className="thread-quiet"
-                onClick={() => jobsStore.getState().readLog(threadId, jobId, stream)}
+                onClick={() => jobsStore.getState().readLog(threadId, jobId, stream, ended)}
               >
                 {log.reason ? "Read again" : "More"}
               </button>
