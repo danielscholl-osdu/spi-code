@@ -67,7 +67,12 @@ it.each<[string, JobSummary, (JobLog | undefined)[], string]>([
     [final("part"), log({ gone: true, final: true })],
     "not_available",
   ],
-  ["a log file not made yet", running, [log({ gone: true }), log()], "following"],
+  [
+    "one stream unavailable while it runs",
+    running,
+    [log({ text: "a" }), log({ gone: true })],
+    "not_available",
+  ],
   ["an end read while the job still ran", ended, [log({ text: "a" }), final()], "reading"],
   ["one stream not read yet", ended, [final("done"), undefined], "reading"],
   ["a page that failed", ended, [final("done"), log({ reason: "Gone." })], "not_read"],

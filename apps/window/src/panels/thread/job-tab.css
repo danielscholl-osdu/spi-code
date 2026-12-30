@@ -45,7 +45,7 @@
 
 .job-tab :is(.job-tab-log, .job-tab-checks) h3 { margin: 0 0 2px; color: var(--placeholder); font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .job-tab-checks { flex: 1; min-height: 0; padding: 12px 16px; overflow-y: auto; font-size: var(--text-xs); }
-.job-tab-checks > section + section { margin-top: 8px; }
+.job-tab-checks > :is(p, section) + section { margin-top: 8px; }
 .job-tab-checks :is(p, ul) { margin: 0; padding: 0; list-style: none; }
 .job-tab-checks > section :is(p, li) { display: flex; gap: 8px; line-height: 1.8; }
 .job-tab-checks > section svg { flex: none; height: 1.8em; }
