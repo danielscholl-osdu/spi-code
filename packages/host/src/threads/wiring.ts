@@ -346,7 +346,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           const runtime = await getAdapter();
           const interrupted = jobs.ledger.restartNotices(input.threadId);
           const instructions = interrupted.length
-            ? `${input.context.instructions}\n\nSPI Code marked these running spi jobs cancelled after restart: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
+            ? `${input.context.instructions}\n\nSPI Code cancelled these spi jobs when it quit or restarted: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
             : input.context.instructions;
           jobApprovals.set(input.turnId, events);
           try {

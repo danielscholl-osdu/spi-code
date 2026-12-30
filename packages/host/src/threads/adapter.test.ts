@@ -4885,7 +4885,7 @@ it("tells Copilot which jobs were cancelled by restart on the next completed tur
   await next.waitForSend(session, sent);
   expect(open.mock.calls[0]?.[1].systemMessage).toMatchObject({
     content: expect.stringMatching(
-      /cancelled after restart: spi-interrupted.*effects are unknown/u,
+      /cancelled.*quit or restarted: spi-interrupted.*effects are unknown/u,
     ),
   });
   expect(ledger.restartNotices(first.threadId)).toEqual(["spi-interrupted"]);

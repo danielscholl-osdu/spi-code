@@ -116,9 +116,9 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 ## SPI jobs
 
 - In any thread, Copilot can use `spi --help` and `spi <command> --help` to learn how to call the installed CLI. The host passes the argument array directly to the CLI from the job's own folder, using the operator's Kubernetes and Azure sign-ins. An Asking thread still cannot edit repository files.
-- The host refuses `token`, `up`, `down`, `users` and `update`, plus `--source`, `--jar`, `--env-file`, `--show-secrets`, `--watch`/`-w`, `--install-completion` and arguments after `--`. The operator can turn on Supervised to approve each SPI call from that thread.
+- The host refuses `token`, `up`, `down`, `users` and `update`, plus `--source`, `--jar`, `--env-file`, `--show-secrets`, `--watch`/`-w`, `--install-completion` and arguments after `--`. For `spi test`, the service is the only positional argument the host allows because the CLI treats extra words as Maven arguments. The operator can turn on Supervised to approve each SPI call from that thread.
 - One job runs per thread. A quick command returns its result in the call. A longer command returns its job id and keeps running. `job_status` gives its state and elapsed time, along with its exit code and result when it ends. The result is JSON when the CLI returns JSON within the result limit, or a capped tail of stdout and stderr. The host redacts credentials in the result and in the full log it keeps for the operator.
-- Stop ends the local process tree. After a restart, the host marks previously running jobs cancelled and tells Copilot about them on the next turn.
+- Stop ends the local process tree. Quitting cancels running jobs, and a restart cancels any jobs still recorded as running. Copilot is told on the next turn that their effects are unknown.
 
 ## The sandbox
 

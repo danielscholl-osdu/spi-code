@@ -11,6 +11,7 @@ import { JobLedger } from "./ledger.js";
 import { type RunSpi, readJobLog, spiResult } from "./spi-process.js";
 
 const INLINE_MS = 1500;
+const APP_QUIT = Symbol("SPI Code quit");
 type Ended = (job: JobEnded) => void;
 
 export class SpiJobs {
@@ -95,7 +96,7 @@ export class SpiJobs {
   async close() {
     this.closing = true;
     const active = [...this.active.values()];
-    for (const { stop } of active) stop.abort();
+    for (const { stop } of active) stop.abort(APP_QUIT);
     const results = await Promise.allSettled(active.map(({ done }) => done));
     const failure = results.find((result) => result.status === "rejected");
     if (failure) throw failure.reason;
@@ -127,13 +128,20 @@ export class SpiJobs {
         error instanceof Error ? liveText(error.message) : "The spi command could not finish.";
     }
     const cancelled = signal.aborted;
-    this.ledger.end(jobId, {
-      endedAt: Date.now(),
-      outcome: cancelled ? "cancelled" : exitCode === 0 ? "succeeded" : "failed",
-      exitCode: cancelled ? null : exitCode,
-      reason: cancelled && !reason ? "The spi job was stopped." : reason,
-      result,
-    });
+    const quit = signal.reason === APP_QUIT;
+    if (quit) reason = "SPI Code quit while the job was running.";
+    else if (cancelled && !reason) reason = "The spi job was stopped.";
+    this.ledger.end(
+      jobId,
+      {
+        endedAt: Date.now(),
+        outcome: cancelled ? "cancelled" : exitCode === 0 ? "succeeded" : "failed",
+        exitCode: cancelled ? null : exitCode,
+        reason,
+        result,
+      },
+      quit,
+    );
     const job = this.ledger.get(threadId, jobId);
     if (job?.state !== "ended") throw new Error("The spi job outcome could not be read.");
     return job;

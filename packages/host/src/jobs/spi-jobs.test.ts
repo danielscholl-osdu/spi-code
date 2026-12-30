@@ -86,15 +86,31 @@ describe("spi's argument boundary", () => {
     [["users"], "users"],
     [["update"], "update"],
     [["--version", "token"], "token"],
+    [["--", "token"], "after --"],
+    [["token", "--"], "token"],
+    [["-V", "users"], "users"],
+    [["--version", "--show-completion", "users", "list"], "users"],
     [["test", "partition", "--source", "here"], "--source"],
+    [["service", "pin", "p", "--source", "."], "--source"],
     [["test", "partition", "--jar=code.jar"], "--jar"],
     [["test", "partition", "--env-file=credentials"], "--env-file"],
+    [["test", "x", "--dry-run", "--env-file", "f"], "--env-file"],
     [["info", "--show-secrets"], "--show-secrets"],
+    [["info", "--show-secrets=1"], "--show-secrets"],
     [["status", "--watch"], "--watch"],
+    [["status", "--watch=true"], "--watch"],
     [["status", "-w"], "-w"],
     [["status", "-ww"], "-w"],
+    [["status", "-Vw"], "-w"],
     [["--install-completion"], "--install-completion"],
+    [["--install-completion=zsh"], "--install-completion"],
     [["status", "--", "--json"], "after --"],
+    [["test", "x", "--", "-Dfoo"], "after --"],
+    [["test", "partition", "help:system"], "Maven"],
+    [["test", "partition", "--suite", "acceptance", "verify", "exec:exec"], "Maven"],
+    [["test", "dags", "extraword"], "Maven"],
+    [["test", "partition", "--suite=acceptance", "verify"], "Maven"],
+    [["test", "partition", "-"], "Maven"],
   ] as const)("refuses %j before recording or running anything", async (argv, refusal) => {
     const run = vi.fn(node(echo));
     const jobs = host(run);
@@ -105,11 +121,26 @@ describe("spi's argument boundary", () => {
 
   it.each([
     ["status", "--json"],
+    ["status", "--json", "--"],
     ["test", "partition", "--suite", "x", "--json"],
+    ["test", "--suite=acceptance", "partition", "--set", "NAME=value"],
+    ["test", "dags", "--as", "me", "--partition", "primary", "--timeout", "60", "--json"],
+    ["TOKEN"],
     ["reconcile"],
     ["maintenance", "set"],
+    ["service", "list"],
+    ["onboard", "--list"],
+    ["service", "pin", "p", "--image", "x", "--source-sha", "abc"],
     ["service", "reset", "partition"],
-    ["test", "update", "--suite", "with spaces; $(touch should-not-exist)", "line\nbreak", ""],
+    [
+      "test",
+      "update",
+      "--suite",
+      "with spaces; $(touch should-not-exist)",
+      "--set=NAME=line\nbreak",
+      "--set",
+      "",
+    ],
     ["status", "--"],
   ])("passes %s and its exact argv to the child", async (...argv) => {
     const jobs = host(
@@ -146,6 +177,54 @@ describe("spi's argument boundary", () => {
       result: { kind: "json", value: { kube: null, azure: null, token: null } },
     });
   });
+
+  const installedSpi = process.env.SPICODE_TEST_SPI;
+  it.runIf(Boolean(installedSpi)).each([
+    [["tok", "--help"], "No such command 'tok'"],
+    [["Token", "--help"], "No such command 'Token'"],
+    [["TOKEN", "--help"], "No such command 'TOKEN'"],
+    [["info", "--show-sec", "--help"], "No such option: --show-sec"],
+    [["status", "--wat", "--help"], "No such option: --wat"],
+    [["test", "--env-f", "--help"], "No such option: --env-f"],
+  ] as const)("the installed spi rejects %j", async (argv, error) => {
+    if (!installedSpi) throw new Error("Set SPICODE_TEST_SPI to the installed executable path.");
+    const env = spiEnvironment(process.env);
+    const jobs = host((args, dir, signal) => runSpiProcess(installedSpi, args, env, dir, signal));
+    await expect(tools(jobs).spi([...argv])).resolves.toMatchObject({
+      outcome: "failed",
+      exitCode: 2,
+      result: { kind: "text", stderr: expect.stringContaining(error) },
+    });
+  });
+});
+
+it("records no job when the turn was already stopped", async () => {
+  const run = vi.fn(node(echo));
+  const jobs = host(run);
+  const turn = new AbortController();
+  turn.abort();
+  await expect(tools(jobs, "thread", turn.signal).spi(["status"])).rejects.toThrow();
+  expect(jobs.ledger.list("thread")).toEqual([]);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it("records a missing executable as failed and allows the thread to run another job", async () => {
+  const env = spiEnvironment(process.env);
+  const run = vi
+    .fn(node(echo, env))
+    .mockImplementationOnce((argv, dir, signal) =>
+      runSpiProcess(join(root, "missing-spi"), argv, env, dir, signal),
+    );
+  const jobs = host(run);
+  await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({
+    state: "ended",
+    outcome: "failed",
+    exitCode: null,
+    reason: expect.stringContaining("ENOENT"),
+  });
+  expect(jobs.busy("thread")).toBeUndefined();
+  await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({ outcome: "succeeded" });
+  expect(jobs.ledger.list("thread")).toHaveLength(2);
 });
 
 it("records before spawning, returns the pending job, and publishes its ended result once", async () => {
@@ -229,17 +308,77 @@ it("redacts a credential-shaped result, keeps the complete log, and emits no inl
   expect(end).not.toHaveBeenCalled();
 });
 
-it("redacts structured credentials before persisting the job result", async () => {
+it.each([
+  { stdoutMs: 60, stderrMs: 30 },
+  { stdoutMs: 150, stderrMs: 0 },
+])(
+  "redacts tokens split across writes ($stdoutMs ms stdout, $stderrMs ms stderr)",
+  async ({ stdoutMs, stderrMs }) => {
+    const code = `
+    const token = process.env.PROBE;
+    const write = (stream, delay) => {
+      if (!delay) {
+        stream.write("head " + token + " tail\\n");
+        return;
+      }
+      stream.write("head " + token.slice(0, 18));
+      setTimeout(() => stream.write(token.slice(18) + " tail\\n"), delay);
+    };
+    write(process.stdout, Number(process.argv[1]));
+    write(process.stderr, Number(process.argv[2]));
+  `;
+    const run = node(code, { ...spiEnvironment(process.env), PROBE: token });
+    const jobs = host((argv, dir, signal) =>
+      run([String(stdoutMs), String(stderrMs), ...argv], dir, signal),
+    );
+    const job = (await tools(jobs).spi(["status"])) as JobEnded;
+    const safe = "head [redacted] tail\n";
+    expect(job.result).toMatchObject({ kind: "text", stdout: safe, stderr: safe });
+    for (const stream of ["stdout", "stderr"] as const) {
+      await expect(
+        readFile(join(root, "spi-jobs", job.jobId, `${stream}.log`), "utf8"),
+      ).resolves.toBe(safe);
+    }
+  },
+);
+
+it("falls back to redacted text for a JSON line over the result limit", async () => {
   const jobs = host(
-    node(`process.stdout.write(JSON.stringify({token: process.env.PROBE}));`, {
-      ...spiEnvironment(process.env),
-      PROBE: token,
-    }),
+    node(`process.stdout.write(JSON.stringify({ payload: "a".repeat(330 * 1024) }));`),
   );
-  const job = (await tools(jobs).spi(["info"])) as JobEnded;
-  expect(job.result).toEqual({ kind: "json", value: { token: "[redacted]" } });
+  const job = (await tools(jobs).spi(["status", "--json"])) as JobEnded;
+  expect(job.result).toEqual({
+    kind: "text",
+    stdout: "[redacted]",
+    stderr: "",
+    truncated: false,
+  });
+  await expect(readFile(join(root, "spi-jobs", job.jobId, "stdout.log"), "utf8")).resolves.toBe(
+    "[redacted]",
+  );
+});
+
+it("redacts structured results and argv in the response and run ledger", async () => {
+  const jwt = "eyJmaXh0dXJlIn0.fixturePayload.fixtureSignature";
+  const jobs = host(
+    node(
+      `process.stdout.write(JSON.stringify({token: process.env.PROBE, nested: ["head " + process.env.JWT + " tail"]}));`,
+      { ...spiEnvironment(process.env), PROBE: token, JWT: jwt },
+    ),
+  );
+  const job = (await tools(jobs).spi(["test", "x", "--set", `T=${token}`])) as JobEnded;
+  const argv = ["test", "x", "--set", "T=[redacted]"];
+  expect(job.argv).toEqual(argv);
+  expect(job.result).toEqual({
+    kind: "json",
+    value: { token: "[redacted]", nested: ["head [redacted] tail"] },
+  });
+  expect(jobs.ledger.list("thread")).toEqual([expect.objectContaining({ argv })]);
   const events = db.prepare("SELECT data_json FROM run_events WHERE run_id = ?").all(job.jobId);
-  expect(JSON.stringify(events)).not.toContain(token);
+  for (const result of [job, events]) {
+    expect(JSON.stringify(result)).not.toContain(token);
+    expect(JSON.stringify(result)).not.toContain(jwt);
+  }
 });
 
 it("stops the child and its descendant through the thread's job route", async () => {
@@ -284,6 +423,7 @@ it("stops the child and its descendant through the thread's job route", async ()
       outcome: "cancelled",
       exitCode: null,
     });
+    expect(jobs.ledger.restartNotices("thread")).toEqual([]);
   } finally {
     await jobs.close();
     if (existsSync(ready)) {
@@ -295,6 +435,78 @@ it("stops the child and its descendant through the thread's job route", async ()
       }
     }
   }
+});
+
+it("stops a job even when a detached descendant holds the stdout pipe", async () => {
+  const ready = join(root, "ready");
+  const descendant = `
+    const fs = require("node:fs");
+    const ready = process.argv[1];
+    fs.writeFileSync(ready + ".tmp", String(process.pid));
+    fs.renameSync(ready + ".tmp", ready);
+    setTimeout(() => process.exit(0), 20_000);
+  `;
+  const code = `
+    process.on("SIGTERM", () => {});
+    require("node:child_process").spawn(
+      process.execPath, ["-e", process.env.PROBE, "--", process.argv[1]],
+      { detached: true, windowsHide: true, stdio: ["ignore", "inherit", "ignore"] }
+    );
+    setInterval(() => {}, 1000);
+  `;
+  const run = node(code, { ...spiEnvironment(process.env), PROBE: descendant });
+  const jobs = host((argv, dir, signal) => run([ready, ...argv], dir, signal), 50);
+  const pending = await jobs.start("thread", ["status"]);
+  expect(pending.state).toBe("running");
+  const deadline = new AbortController();
+  try {
+    await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 });
+    await expect(
+      Promise.race([
+        jobs.stop("thread", pending.jobId),
+        delay(10_000, "Stop timed out", { signal: deadline.signal }),
+      ]),
+    ).resolves.toBe(true);
+    expect(jobs.ledger.get("thread", pending.jobId)).toMatchObject({
+      state: "ended",
+      outcome: "cancelled",
+      exitCode: null,
+    });
+  } finally {
+    deadline.abort();
+    if (existsSync(ready)) {
+      try {
+        process.kill(Number(await readFile(ready, "utf8")), "SIGKILL");
+      } catch {
+        /* Already stopped. */
+      }
+    }
+  }
+});
+
+it("persists an interrupted-job notice across an ordinary quit", async () => {
+  const ready = join(root, "ready");
+  const run = node(`
+    require("node:fs").writeFileSync(process.argv[1], "");
+    setInterval(() => {}, 1000);
+  `);
+  const jobs = host((argv, dir, signal) => run([ready, ...argv], dir, signal), 50);
+  const { jobId, state } = await jobs.start("thread", ["status"]);
+  expect(state).toBe("running");
+  await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 });
+  await jobs.close();
+  db.close();
+  db = openStore(path);
+  const reopened = host(vi.fn());
+
+  expect(reopened.ledger.get("thread", jobId)).toMatchObject({
+    state: "ended",
+    outcome: "cancelled",
+    exitCode: null,
+    reason: expect.stringContaining("SPI Code quit"),
+  });
+  expect(reopened.ledger.restartNotices("thread")).toEqual([jobId]);
+  expect(reopened.ledger.restartNotices("other")).toEqual([]);
 });
 
 it("recovers a durable running job as cancelled and exposes it and its log through the thread routes", async () => {
